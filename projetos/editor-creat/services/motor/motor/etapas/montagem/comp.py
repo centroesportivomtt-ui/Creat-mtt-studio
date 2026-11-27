@@ -8,14 +8,17 @@ from __future__ import annotations
 import os
 import pathlib
 import subprocess
+import tempfile
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from motor.etapas import pessoa as PESSOA
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import maos as MAOS
-from motor.etapas.montagem.comum import quadro
+from motor.etapas.montagem.comum import _sem_recurso, quadro
 
 
 def _cv2():
@@ -24,57 +27,206 @@ def _cv2():
     return cv2
 
 
+def filter_threads() -> str:
+    """27/11 (teto de 1000 processos do contêiner): o filtro do ffmpeg abre uma thread por núcleo VISÍVEL (o host inteiro,
+    no Railway). Teto fixo, nunca 1 (leitor 4K com 1 ficou 70 a 85% mais lento)."""
+    try:
+        n = int(os.environ.get("EDITOR_FFMPEG_FILTER_THREADS") or 2)
+    except ValueError:
+        n = 2
+    return str(max(2, n))
+
+
+TENTATIVAS_LEITOR = 4
+
+
 def leitor(arq: str, W: int, H: int, pular_s: float = 0.0):
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2"]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-filter_threads", filter_threads()]
     if pular_s > 0:
         cmd += ["-ss", f"{pular_s:.4f}"]
     cmd += ["-i", arq, "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=bgr24", "-f", "rawvideo", "-"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=W * H * 3 * 2)
-    try:
-        while True:
-            b = p.stdout.read(W * H * 3)
-            if len(b) < W * H * 3:
-                break
-            yield np.frombuffer(b, np.uint8).reshape(H, W, 3)
-    finally:
-        p.stdout.close()
-        p.kill()
-        p.wait()
+    n = W * H * 3
+    # 27/11: o stderr fica num arquivo temporário (não DEVNULL) para separar a falta momentânea de thread (EAGAIN) do
+    # arquivo ruim; sem nenhum quadro por EAGAIN, tenta de novo em vez de o plano sair congelado no último quadro.
+    for tentativa in range(TENTATIVAS_LEITOR):
+        if tentativa:
+            time.sleep(0.25 * (2 ** (tentativa - 1)))
+        with tempfile.TemporaryFile() as err:
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, bufsize=n * 2)
+            except BlockingIOError:                       # o próprio fork foi negado (mesmo teto): mesma espera curta
+                if tentativa == TENTATIVAS_LEITOR - 1:
+                    raise
+                continue
+            lidos, rc = 0, None
+            try:
+                while True:
+                    b = p.stdout.read(n)
+                    if len(b) < n:
+                        break
+                    lidos += 1
+                    yield np.frombuffer(b, np.uint8).reshape(H, W, 3)
+                rc = p.wait()
+            finally:
+                p.stdout.close()
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
+            if rc == 0 or lidos or tentativa == TENTATIVAS_LEITOR - 1:
+                return
+            err.seek(0)
+            if not _sem_recurso(err.read()[-4000:]):
+                return
+
+
+def _ler_png(p: str):
+    """Lê e prepara um PNG do kit (roda no pool: o imread do OpenCV solta o GIL). 27/11: guarda rgb e alfa em uint8 e só a
+    caixa y0:y1 x x0:x1 que tem alfa (antes: uint16 na largura inteira, o dobro da memória e conta nos px vazios)."""
+    cv2 = _cv2()
+    o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
+    if o is None:
+        return None
+    if o.ndim == 3 and o.shape[2] == 4:
+        a = o[:, :, 3]
+        ys = np.flatnonzero(a.any(1))
+        if not len(ys):
+            return None
+        y0, y1 = int(ys[0]), int(ys[-1]) + 1
+        xs = np.flatnonzero(a[y0:y1].any(0))
+        x0, x1 = int(xs[0]), int(xs[-1]) + 1
+        return ("rgba", y0, y1, np.ascontiguousarray(o[y0:y1, x0:x1, :3]), np.ascontiguousarray(a[y0:y1, x0:x1, None]), x0, x1)
+    return ("opaco", o[:, :, :3] if o.ndim == 3 else cv2.cvtColor(o, cv2.COLOR_GRAY2BGR))
+
+
+def _tem_png(p: str) -> bool:
+    """Só a presença (a passada prévia não guarda o quadro): PNG legível e com algum alfa."""
+    cv2 = _cv2()
+    o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
+    if o is None:
+        return False
+    return bool(o[:, :, 3].any()) if (o.ndim == 3 and o.shape[2] == 4) else True
+
+
+def _rgba(val):
+    """(y0, y1, x0, x1, rgb, al) de uma camada rgba; aceita o formato antigo (largura inteira, sem x0:x1)."""
+    y0, y1, rgb, al = val[1:5]
+    x0, x1 = (val[5], val[6]) if len(val) > 5 else (0, rgb.shape[1])
+    return y0, y1, x0, x1, rgb, al
+
+
+def _misturar(base: np.ndarray, rgb: np.ndarray, al: np.ndarray) -> np.ndarray:
+    """Alfa do kit sobre a base, em inteiro: (base*(255-a) + rgb*a + 127) // 255, a mesma conta de antes (bit a bit),
+    com as operações nativas do OpenCV (de ~9 para ~2 ms numa faixa de 700 px)."""
+    cv2 = _cv2()
+    base, rgb = np.asarray(base, np.uint8), np.asarray(rgb, np.uint8)
+    a8 = np.asarray(al, np.uint8).reshape(al.shape[:2])
+    a3 = cv2.merge([a8] * 3)
+    s = cv2.add(cv2.multiply(base, cv2.bitwise_not(a3), dtype=cv2.CV_16U), cv2.multiply(rgb, a3, dtype=cv2.CV_16U))
+    s += 127
+    s //= 255
+    return s.astype(np.uint8)
 
 
 class Overlay:
-    """Lê os PNG do kit uma vez por arquivo (quadros repetidos são links físicos: mesmo inode = mesmo cache)."""
+    """Lê os PNG do kit uma vez por arquivo (quadros repetidos são links físicos: mesmo inode = mesmo cache).
 
-    def __init__(self, d: str | None):
+    27/11 (velocidade do comp): com `pool`, os PNG k+1..k+3 são lidos em outra thread enquanto o quadro k é composto
+    (um Future por inode, nunca o mesmo arquivo duas vezes). O cache é LRU de 16 camadas (antes: até 65 e clear(), de 300
+    a 900 MB de pico); o que é vazio fica num conjunto à parte, sem memória."""
+
+    PROFUNDIDADE = 3
+    LRU = 16
+
+    def __init__(self, d: str | None, pool: ThreadPoolExecutor | None = None):
         self.d = d
-        self.cache: dict = {}
+        self.pool = pool
+        self.cache: OrderedDict = OrderedDict()
+        self.vazios: set = set()
+        self.tem: dict = {}                         # inode -> tem conteúdo (passada prévia, sem guardar o quadro)
+        self.voo: dict = {}                         # inode -> (quadro pedido, Future)
+        self._inos: dict = {}
+        self.lidos = 0                              # PNG decodificados (medida e teste)
+
+    def _caminho(self, n: int) -> str:
+        return os.path.join(self.d, f"quadro_{n:05d}.png")
+
+    def _ino(self, n: int):
+        if n not in self._inos:
+            try:
+                self._inos[n] = os.stat(self._caminho(n)).st_ino
+            except FileNotFoundError:
+                self._inos[n] = None
+        return self._inos[n]
+
+    def _sabido(self, ino) -> bool:
+        return ino in self.cache or ino in self.vazios or self.tem.get(ino) is False
+
+    def _guardar(self, ino, val):
+        if val is None:
+            self.vazios.add(ino)
+            return
+        self.cache[ino] = val
+        self.cache.move_to_end(ino)
+        while len(self.cache) > self.LRU:
+            self.cache.popitem(last=False)
+
+    def _antecipar(self, n: int, atual=None):
+        for ino, (kq, f) in list(self.voo.items()):   # pedido que ficou para trás ou longe demais: solta (memória)
+            if kq < n or kq > n + self.PROFUNDIDADE:
+                f.cancel()
+                del self.voo[ino]
+        for j in range(n + 1, n + 1 + self.PROFUNDIDADE):
+            ino = self._ino(j)
+            if ino is None or ino == atual or ino in self.voo or self._sabido(ino):
+                continue
+            self.voo[ino] = (j, self.pool.submit(_ler_png, self._caminho(j)))
+            self.lidos += 1
 
     def pegar(self, n: int):
         if not self.d:
             return None
-        p = os.path.join(self.d, f"quadro_{n:05d}.png")
-        try:
-            ino = os.stat(p).st_ino
-        except FileNotFoundError:
+        ino = self._ino(n)
+        if ino is None:
             return None
+        meu = self.voo.pop(ino, None)                  # o pedido deste inode sai antes da limpeza dos atrasados
+        if self.pool is not None:
+            self._antecipar(n, ino)
         if ino in self.cache:
+            self.cache.move_to_end(ino)
             return self.cache[ino]
-        cv2 = _cv2()
-        o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
-        val = None
-        if o is not None:
-            if o.ndim == 3 and o.shape[2] == 4:
-                a = o[:, :, 3]
-                ys = np.where(a.any(1))[0]
-                if len(ys):
-                    y0, y1 = int(ys[0]), int(ys[-1]) + 1
-                    val = ("rgba", y0, y1, o[y0:y1, :, :3].astype(np.uint16), a[y0:y1, :, None].astype(np.uint16))
-            else:
-                val = ("opaco", o[:, :, :3] if o.ndim == 3 else cv2.cvtColor(o, cv2.COLOR_GRAY2BGR))
-        if len(self.cache) > 64:
-            self.cache.clear()
-        self.cache[ino] = val
+        if ino in self.vazios or self.tem.get(ino) is False:
+            return None
+        if meu is not None:
+            val = meu[1].result()
+        else:
+            val = _ler_png(self._caminho(n))
+            self.lidos += 1
+        self._guardar(ino, val)
         return val
+
+    def presentes(self, ks) -> list[int]:
+        """Quadros de `ks` com camada (alfa não vazio). Cada inode é decodificado uma vez, em paralelo no pool, e só o sim/não
+        fica guardado (antes a passada prévia preparava todo PNG em uint16, e o clear() jogava fora)."""
+        if not self.d:
+            return []
+        ks = list(ks)
+        falta: dict = {}
+        for k in ks:
+            ino = self._ino(k)
+            if ino is not None and ino not in self.tem and ino not in self.cache and ino not in self.vazios:
+                falta.setdefault(ino, self._caminho(k))
+        caminhos = list(falta.values())
+        if self.pool is not None and len(caminhos) > 1:
+            res = list(self.pool.map(_tem_png, caminhos))
+        else:
+            res = [_tem_png(c) for c in caminhos]
+        self.lidos += len(caminhos)
+        self.tem.update(zip(falta.keys(), res))
+
+        def tem(k):
+            ino = self._ino(k)
+            return ino is not None and (ino in self.cache or (ino not in self.vazios and self.tem.get(ino, False)))
+        return [k for k in ks if tem(k)]
 
     @staticmethod
     def aplicar(base: np.ndarray, val) -> np.ndarray:
@@ -82,8 +234,8 @@ class Overlay:
             return base
         if val[0] == "opaco":
             return val[1].copy()
-        _, y0, y1, rgb, al = val
-        base[y0:y1] = ((base[y0:y1].astype(np.uint16) * (255 - al) + rgb * al + 127) // 255).astype(np.uint8)
+        y0, y1, x0, x1, rgb, al = _rgba(val)
+        base[y0:y1, x0:x1] = _misturar(base[y0:y1, x0:x1], rgb, al)
         return base
 
 
@@ -101,9 +253,11 @@ def desfocar_fundo(img: np.ndarray, a: np.ndarray, forca: float) -> np.ndarray:
     num = cv2.GaussianBlur(peq * fpeq, (0, 0), sig)
     den = cv2.GaussianBlur(fpeq, (0, 0), sig)[:, :, None]
     borrado = np.where(den > 1e-3, num / np.maximum(den, 1e-3), peq)
-    borrado = cv2.resize(borrado, (w, h), interpolation=cv2.INTER_LINEAR)
-    a3 = a[:, :, None]
-    return np.clip(img * a3 + borrado * (1 - a3), 0, 255).astype(np.uint8)
+    # 27/11 (velocidade do comp): o borrado vira uint8 ainda em 1/4 e a mistura é nativa em uint8 (antes: float32 no quadro
+    # inteiro, ~36 ms); até 2 níveis de diferença por arredondamento, abaixo do grão do encode
+    borrado = cv2.resize(np.clip(borrado + 0.5, 0, 255).astype(np.uint8), (w, h), interpolation=cv2.INTER_LINEAR)
+    a = a.astype(np.float32, copy=False)
+    return cv2.blendLinear(img, borrado, a, 1.0 - a)
 
 
 def destacar(img: np.ndarray, a: np.ndarray, forca: float) -> np.ndarray:
@@ -159,20 +313,20 @@ def texto_atras(img: np.ndarray, val, a: np.ndarray) -> tuple[np.ndarray, float]
         return img, 0.0
     if val[0] == "opaco":
         return Overlay.aplicar(img, val), 0.0
-    _, y0, y1, rgb, al = val
-    faixa = img[y0:y1]                                    # só a faixa do texto: o resto do quadro não muda
-    sob = ((faixa.astype(np.uint16) * (255 - al) + rgb * al + 127) // 255).astype(np.float32)
-    a3 = a[y0:y1, :, None]
-    img[y0:y1] = (faixa.astype(np.float32) * a3 + sob * (1 - a3) + 0.5).astype(np.uint8)
-    return img, cobertura_por_linha(al[:, :, 0].astype(np.float32) / 255.0, a[y0:y1])
+    y0, y1, x0, x1, rgb, al = _rgba(val)
+    faixa = img[y0:y1, x0:x1]                             # só a caixa do texto: o resto do quadro não muda
+    sob = _misturar(faixa, rgb, al)
+    ab = a[y0:y1, x0:x1].astype(np.float32, copy=False)
+    img[y0:y1, x0:x1] = _cv2().blendLinear(faixa, sob, ab, 1.0 - ab)   # 27/11: uint8 nativo, só na caixa
+    return img, cobertura_por_linha(al[:, :, 0].astype(np.float32) / 255.0, ab)
 
 
 def cobertura(val, a: np.ndarray) -> float:
     """Só a medida (sem montar o quadro): parte da linha mais coberta do texto da camada `val` sob a máscara `a`."""
     if val is None or val[0] != "rgba":
         return 0.0
-    _, y0, y1, _rgb, al = val
-    return cobertura_por_linha(al[:, :, 0].astype(np.float32) / 255.0, a[y0:y1])
+    y0, y1, x0, x1, _rgb, al = _rgba(val)
+    return cobertura_por_linha(al[:, :, 0].astype(np.float32) / 255.0, a[y0:y1, x0:x1])
 
 
 def cobertura_por_linha(texto: np.ndarray, a: np.ndarray) -> float:
@@ -203,12 +357,12 @@ def deslocar(val, dy: int, H: int):
     """Camada RGBA do kit deslocada dy px na vertical (cortada nas bordas)."""
     if val is None or val[0] != "rgba" or dy == 0:
         return val
-    _, y0, y1, rgb, al = val
+    _, y0, y1, rgb, al = val[:5]
     a, b = y0 + dy, y1 + dy
     c0, c1 = max(0, -a), (y1 - y0) - max(0, b - H)
     if c1 <= c0:
         return None
-    return ("rgba", max(0, a), min(H, b), rgb[c0:c1], al[c0:c1])
+    return ("rgba", max(0, a), min(H, b), rgb[c0:c1], al[c0:c1], *val[5:])
 
 
 def janelas(ks: list[int]) -> list[tuple[int, int]]:
@@ -237,9 +391,18 @@ def escolher_posicao(cobertura: dict[float, list[float]], vazio: bool) -> tuple[
     return d, f"atrás da pessoa, {p90[d]:.0%} coberto" + (f", deslocado {d:+.0%} da altura" if d else "")
 
 
-def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
-           janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5, progresso=None,
-           dir_overlay_atras: str | None = None, recortador=None) -> dict:
+def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, **kw) -> dict:
+    """Ver `_compor`. 27/11: um pool de 2 threads, dividido pela camada da frente e pela de trás, lê os PNG do kit adiantado."""
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="overlay")
+    try:
+        return _compor(edl, planos_res, dir_overlay, mix_wav, saida, pool=pool, **kw)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
+            janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5, progresso=None,
+            dir_overlay_atras: str | None = None, recortador=None, pool: ThreadPoolExecutor | None = None) -> dict:
     """`dir_overlay_atras`: camadas que vão ATRÁS da pessoa; `recortador` (motor.etapas.pessoa) dá a máscara de pessoa por
     quadro. Sem recortador (ou sem modelo), as camadas de trás entram por cima como as outras e o fundo não é desfocado:
     o filme sai igual ao de antes, nunca com texto sumido."""
@@ -281,15 +444,15 @@ def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | 
     saida.parent.mkdir(parents=True, exist_ok=True)
     tmp = saida.with_name(saida.stem + ".tmp.mp4")
     cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-y",
-           "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+           "-filter_threads", filter_threads(), "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     if mix_wav:
         cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=c0s=2:c0f=t+u", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-x264-params", "aq-mode=3", "-threads", str(threads),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-t", f"{(fb - fa) / FPS:.4f}", "-movflags", "+faststart", str(tmp)]
-    ov = Overlay(dir_overlay)
-    ov_atras = Overlay(dir_overlay_atras)
+    ov = Overlay(dir_overlay, pool)
+    ov_atras = Overlay(dir_overlay_atras, pool)
     rec = recortador if (recortador is not None and getattr(recortador, "disponivel", False)) else None
     pessoa = {"quadros_mascara": 0, "maos_quadros": 0, "atras_quadros": 0, "atras_oculto_max": 0.0, "atras_oculto_medio": 0.0, "desfoque_quadros": 0, "destaque_quadros": 0, "pele_quadros": 0,
               "ms_mascara": 0.0, "sem_modelo": bool(dir_overlay_atras or any((p.get("fundo") or {}).get("desfoque") or (p.get("fundo") or {}).get("destaque")
@@ -309,7 +472,7 @@ def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | 
     estado_fim: dict[int, tuple[int, list]] = {}
     pessoa["janelas_atras"] = []
     if rec is not None and dir_overlay_atras:
-        ks = [k for k in range(fa, fb) if k in plano_de and ov_atras.pegar(k) is not None]
+        ks = ov_atras.presentes(k for k in range(fa, fb) if k in plano_de)
         for a0, b0 in janelas(ks):
             cob: dict[float, list[float]] = {}
             fora_da_zona: set[float] = set()
@@ -438,11 +601,13 @@ def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | 
                 img = Overlay.aplicar(img, atras_frente)
             frente_val = ov.pegar(k)
             if a is not None and mao > 0 and frente_val is not None:   # máscara já calculada neste quadro: sem custo extra
-                antes = img.copy()
+                caixa = MAOS.peso_maos_caixa(fr, a, mao)     # 27/11: antes do texto, e só a caixa da mão é guardada
+                if caixa is not None:
+                    y0, x0, pm = caixa
+                    antes = img[y0:y0 + pm.shape[0], x0:x0 + pm.shape[1]].copy()
                 img = Overlay.aplicar(img, frente_val)
-                peso = MAOS.peso_maos(fr, a, mao)
-                if peso.any():
-                    img = MAOS.por_cima(img, antes, peso)
+                if caixa is not None:
+                    img = MAOS.por_cima_caixa(img, antes, caixa)
                     pessoa["maos_quadros"] += 1
             else:
                 img = Overlay.aplicar(img, frente_val)
