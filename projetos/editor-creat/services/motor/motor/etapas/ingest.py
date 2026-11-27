@@ -3,6 +3,8 @@
 - Nunca decodifica o 4K inteiro: `-skip_frame:v nokey` só abre os quadros-chave (11x mais rápido, pesquisa B),
   reduzidos a 640 px no maior lado, com a rotação do celular já aplicada (e HDR -> SDR quando precisa).
 - Na mesma passada sai o áudio em WAV 48 kHz mono (base da transcrição e do mix).
+- 27/11 (E6): vídeo acima de 60 s lê os quadros-chave em fatias de tempo paralelas (EDITOR_INGEST_FATIAS) e o WAV num
+  processo à parte; a lista de tempos é a mesma da passada única, que volta sozinha se a contagem não bater.
 - sha256 do original calculado em paralelo (thread), sem segunda leitura cara.
 - Importação por link (Dropbox/Drive) acontece aqui quando o job traz `entrada.url` e o original ainda não existe.
 - Idempotente: `derivados/<p>/<a>/ingest.json` guarda a assinatura (chave, tamanho, mtime, versão do algoritmo);
@@ -12,19 +14,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import re
 import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from motor import banco, importar
 from motor.etapas import Contexto, ErroDefinitivo, etapa
 
-ALGO = "ingest-1"
+log = logging.getLogger("motor.ingest")
+ALGO = "ingest-1"          # 27/11: as fatias (E6) dão os mesmos quadros; não sobe, quem já foi lido não lê de novo
 LADO_KF = 640
 MAX_FOLHA = 48
+FATIA_MIN_S = 60.0         # 27/11 (E6): só fatia vídeo acima disso (abaixo, vários processos custam mais do que ganham)
 
 
 # ---------------- utilidades (também usadas pela análise) ----------------
@@ -102,16 +109,151 @@ def _sha256(caminho: Path, saida: dict) -> None:
     saida["sha256"] = h.hexdigest()
 
 
-def extrair(orig: Path, pasta: Path, midia: dict, threads: int) -> tuple[list[tuple[float, Path]], Path | None]:
-    """Uma decodificação: quadros-chave JPG (640 px, rotação aplicada) + WAV 48 kHz mono."""
-    kf = pasta / "kf"
-    kf.mkdir(parents=True, exist_ok=True)
+def _nucleos() -> int:
+    """Núcleos que o contêiner pode usar de fato: cpu.max do cgroup v2 (cota/período) quando houver, senão a afinidade."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        n = os.cpu_count() or 1
+    try:
+        cota, periodo = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if cota != "max":
+            n = min(n, max(1, int(float(cota) / float(periodo))))
+    except (OSError, ValueError):
+        pass
+    return max(1, n)
+
+
+def fatias_para(midia: dict) -> int:
+    """27/11 (E6): quantos processos leem os quadros-chave. 1 = passada única de antes. Só vídeo acima de 60 s.
+    EDITOR_INGEST_FATIAS fixa o número (1 desliga sem deploy); sem ela, clamp(núcleos // 2, 2, 4): no Hobby fica em até 4
+    enquanto a montagem não tiver controle próprio de processos e memória (8 só no Pro, pela variável)."""
+    if not midia.get("tem_video") or float(midia.get("duracao") or 0) <= FATIA_MIN_S:
+        return 1
+    v = os.environ.get("EDITOR_INGEST_FATIAS", "").strip()
+    if v:
+        try:
+            return max(1, min(8, int(v)))
+        except ValueError:
+            pass
+    return max(2, min(4, _nucleos() // 2))
+
+
+def _filtros() -> tuple[str, str]:
     escala = f"scale='if(gt(iw,ih),{LADO_KF},-2)':'if(gt(iw,ih),-2,{LADO_KF})':flags=bilinear"
     sdr = ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+    return escala, sdr
+
+
+def _pts(stderr: str) -> list[float]:
+    return [float(x) for x in re.findall(r"Parsed_showinfo.*?pts_time:\s*([-0-9.e]+)", stderr)]
+
+
+def _filter_threads() -> str:
+    # 27/11 (A1): teto de threads do filtro (fim do EAGAIN no teto de 1000 pids).
+    return os.environ.get("EDITOR_FFMPEG_FILTER_THREADS", "2").strip() or "2"
+
+
+def _fatia(orig: Path, pasta: Path, i: int, ini: float, dur: float | None, com_sdr: bool) -> list[tuple[float, Path]] | None:
+    """Uma fatia [ini, ini+dur) só com os quadros-chave, 1 thread de decode e 1 de filtro (o decode intra do 4K usa 1 núcleo
+    só; mais threads só gastam pids e memória). Tempo absoluto = ini + pts, com o clamp em 0 depois. None = falhou."""
+    escala, sdr = _filtros()
+    pk = pasta / f"kf{i:02d}"
+    pk.mkdir(parents=True, exist_ok=True)
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-y", "-threads", "1", "-filter_threads", "1",
+           "-skip_frame:v", "nokey", "-ss", f"{ini:.6f}"]
+    if dur is not None:
+        cmd += ["-t", f"{dur:.6f}"]
+    cmd += ["-i", str(orig), "-map", "0:v:0", "-fps_mode", "passthrough", "-vf", escala + (sdr if com_sdr else "") + ",showinfo",
+            "-q:v", "4", str(pk / "%04d.jpg")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    tempos, jpgs = _pts(r.stderr), sorted(pk.glob("*.jpg"))
+    if len(tempos) != len(jpgs):                     # cada fatia precisa do par pts<->jpg próprio (sem o rateio por igual)
+        return None
+    return [(max(0.0, ini + t), p) for t, p in zip(tempos, jpgs)]
+
+
+def _wav_sozinho(orig: Path, wav: Path) -> bool:
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-y", "-threads", "1", "-i", str(orig), "-vn",
+           "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", str(wav)]
+    return subprocess.run(cmd, capture_output=True, text=True).returncode == 0
+
+
+def juntar_fatias(partes: list[list[tuple[float, Path]]]) -> list[tuple[float, Path]]:
+    """Ordena pelo tempo absoluto e tira o quadro repetido na borda (mesmo tempo arredondado a 1 ms)."""
+    vistos, out = set(), []
+    for t, p in sorted((q for parte in partes for q in parte), key=lambda q: q[0]):
+        k = round(t, 3)
+        if k in vistos:
+            continue
+        vistos.add(k)
+        out.append((t, p))
+    return out
+
+
+def fatias_conferem(quadros: list[tuple[float, Path]], duracao: float, bordas: list[float]) -> bool:
+    """Rede de segurança: nenhuma borda pode ter perdido quadro-chave. O GOP sai dos intervalos (mediana); se o vão que
+    atravessa uma borda passar de 1,5 GOP, ou se o começo ou o fim ficarem descobertos, as fatias não batem."""
+    ts = [t for t, _ in quadros]
+    if len(ts) < 2:
+        return False
+    gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
+    gop = gaps[len(gaps) // 2]
+    tol = 1.5 * gop + 0.05
+    if ts[0] > tol or duracao - ts[-1] > tol:
+        return False
+    for b in bordas:
+        antes = [t for t in ts if t < b]
+        depois = [t for t in ts if t >= b]
+        if antes and depois and depois[0] - antes[-1] > tol:
+            return False
+    return True
+
+
+def _extrair_fatias(orig: Path, pasta: Path, midia: dict, k: int) -> tuple[list[tuple[float, Path]], Path | None] | None:
+    """K fatias de tempo em paralelo e o WAV num processo à parte. None = algo não bateu (quem chama refaz em passada única)."""
+    dur = float(midia["duracao"])
+    passo = dur / k
+    pasta.mkdir(parents=True, exist_ok=True)
+    wav = pasta / "audio.wav" if midia["tem_audio"] else None
+    with ThreadPoolExecutor(k + 1, thread_name_prefix="ingest-fatia") as ex:
+        fw = ex.submit(_wav_sozinho, orig, wav) if wav else None
+        futs = [ex.submit(_fatia, orig, pasta, i, i * passo, None if i == k - 1 else passo, midia["hdr"]) for i in range(k)]
+        partes = [f.result() for f in futs]
+        wav_ok = fw.result() if fw else True
+    if not wav_ok or any(p is None for p in partes):   # inclui a fatia HDR que teria de cair sem tone map: tudo ou nada
+        return None
+    quadros = juntar_fatias(partes)
+    if not fatias_conferem(quadros, dur, [i * passo for i in range(1, k)]):
+        return None
+    return quadros, wav
+
+
+def extrair(orig: Path, pasta: Path, midia: dict, threads: int, info: dict | None = None) -> tuple[list[tuple[float, Path]], Path | None]:
+    """Quadros-chave JPG (640 px, rotação aplicada) + WAV 48 kHz mono. Vídeo longo sai em fatias (E6, 27/11), com a passada
+    única de antes como volta se qualquer coisa não bater."""
+    k = fatias_para(midia)
+    if k > 1:
+        fp = pasta / "fatias"
+        r = _extrair_fatias(orig, fp, midia, k)
+        if r is not None:
+            if info is not None:
+                info["fatias"] = k
+            return r
+        log.warning("AVISO: quadros-chave em %d fatias não bateram em %s; refazendo em passada única", k, orig.name)
+        shutil.rmtree(fp, ignore_errors=True)
+    if info is not None:
+        info["fatias"] = 1
+    kf = pasta / "kf"
+    kf.mkdir(parents=True, exist_ok=True)
+    escala, sdr = _filtros()
     wav = pasta / "audio.wav" if midia["tem_audio"] else None
 
     def rodar(com_sdr: bool):
-        cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-y", "-threads", str(threads)]
+        cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-y", "-threads", str(threads),
+               "-filter_threads", _filter_threads()]
         if midia["tem_video"]:
             cmd += ["-skip_frame:v", "nokey"]
         cmd += ["-i", str(orig)]
@@ -127,7 +269,7 @@ def extrair(orig: Path, pasta: Path, midia: dict, threads: int) -> tuple[list[tu
         r = rodar(False)
     if r.returncode != 0:
         raise ErroDefinitivo(f"ffmpeg falhou ao ler o arquivo: {r.stderr.strip()[-300:]}")
-    tempos = [max(0.0, float(x)) for x in re.findall(r"Parsed_showinfo.*?pts_time:\s*([-0-9.e]+)", r.stderr)]
+    tempos = [max(0.0, t) for t in _pts(r.stderr)]
     jpgs = sorted(kf.glob("*.jpg"))
     quadros = list(zip(tempos, jpgs)) if len(tempos) >= len(jpgs) else [(i * (midia["duracao"] / max(1, len(jpgs))), p) for i, p in enumerate(jpgs)]
     return quadros, wav
@@ -302,7 +444,8 @@ def ingest(ctx: Contexto) -> dict:
     try:
         ctx.progresso(0.15, "Extraindo quadros-chave e áudio (sem decodificar o 4K inteiro)")
         t1 = time.time()
-        quadros, wav = extrair(orig, pasta, midia, cfg.threads)
+        info_ex: dict = {}
+        quadros, wav = extrair(orig, pasta, midia, cfg.threads, info_ex)
         t_extr = time.time() - t1
         if midia["tem_video"] and not quadros:
             raise ErroDefinitivo("não consegui extrair quadros do vídeo")
@@ -327,7 +470,7 @@ def ingest(ctx: Contexto) -> dict:
     if row["bytes"] != st.st_size:
         con.execute("UPDATE arquivos SET bytes=? WHERE projeto=? AND id=?", (st.st_size, p, a))
     tempos = {"ingest_probe": round(t_probe, 2), "ingest_extracao": round(t_extr, 2), "ingest_folha": round(t_folha, 2),
-              "ingest_total": round(time.time() - t0, 2)}
+              "ingest_fatias": info_ex.get("fatias", 1), "ingest_total": round(time.time() - t0, 2)}
     arm.gravar_json(kj, {
         "algo": ALGO, "assinatura": sig,
         "arquivo": {"id": a, "projeto": p, "nome": row["nome"], "chave": chave, "bytes": st.st_size,

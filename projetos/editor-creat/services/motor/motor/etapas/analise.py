@@ -15,8 +15,10 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -196,6 +198,27 @@ def movimento(arm, base: str, ing: dict, progresso=None) -> dict | None:
         return None
 
 
+def _paralela() -> bool:
+    """27/11 (E5): imagem em paralelo com a transcrição. EDITOR_ANALISE_PARALELA=0 volta ao caminho em série sem deploy."""
+    return os.environ.get("EDITOR_ANALISE_PARALELA", "1").strip().lower() not in ("0", "nao", "não", "false", "off")
+
+
+def _ramo_imagem(vl, quadros, arm, base: str, ing: dict) -> tuple[dict, dict | None, float, float]:
+    """Sinais locais dos quadros-chave (cv2 puro) e medidor de movimento (ffmpeg à parte). Roda FORA da thread do job:
+    aqui não pode haver ctx.progresso nem passos (a conexão sqlite é da thread do job; progresso de outra thread quebraria
+    o movimento e gravaria o cache negativo dele para sempre). Devolve (sinais, movimento, s_sinais, s_movimento)."""
+    t = time.time()
+    if quadros:
+        sinais = vl.sinais(quadros)
+        sinais.pop("_detector_rostos", None)
+    else:
+        sinais = {"tremor": {"passo": 0.0, "media_px": 0.0, "trechos": []}, "cenas": [], "rostos": [], "telas": []}
+    s_sin = time.time() - t
+    t = time.time()
+    mov = movimento(arm, base, ing, None) if ing["midia"].get("tem_video") else None
+    return sinais, mov, s_sin, time.time() - t
+
+
 def validar_analise(obj: dict) -> None:
     pasta = str(config.SCHEMAS / "py")
     if pasta not in sys.path:
@@ -241,58 +264,66 @@ def analise(ctx: Contexto) -> dict:
     t0 = time.time()
     tempos = dict(ing.get("tempos", {}))
     wav = arm.caminho_local(der["audio_wav"]) if der.get("audio_wav") else None
-
-    # 1. energia
-    ctx.progresso(0.05, "Medindo a energia do áudio")
-    db = energia(wav) if wav else None
-    pk = picos(db) if db is not None else []
-    buf = io.BytesIO()                      # sem áudio: série vazia (a chave do schema sempre existe)
-    np.save(buf, db if db is not None else np.zeros(0, dtype=np.float32))
-    arm.gravar_bytes(f"{base}/energia.npy", buf.getvalue())
-    tempos["analise_energia"] = round(time.time() - t0, 2)
-
-    # 2. transcrição (com cache próprio)
-    t1 = time.time()
-    ps_tr = passos.inicio("analise.transcricao", ferramenta=f"{tr_prov.nome} {tr_modelo}".strip())
-    if wav is None:
-        tr = {"provedor": "nenhum", "modelo": "-", "idioma": "pt", "vad": False, "segmentos": []}
-    else:
-        sig_tr = assinatura("tr-3", ing["assinatura"], tr_prov.nome, tr_modelo, ",".join(dicas))
-        ck = f"{base}/transcricao.json"
-        tr = None
-        if arm.existe(ck):
-            c = arm.ler_json(ck)
-            if c.get("assinatura") == sig_tr:
-                tr = c["transcricao"]
-        if tr is None:
-            ctx.progresso(0.1, f"Transcrevendo ({tr_prov.nome}, sem VAD)")
-            tr = tr_prov.transcrever(wav, idioma="pt", palavras=True, dicas=dicas,
-                                     progresso=lambda f: ctx.progresso(0.1 + 0.6 * f, "Transcrevendo"))
-            arm.gravar_json(ck, {"assinatura": sig_tr, "transcricao": tr, "segundos": round(time.time() - t1, 2)})
-        tr = filtrar_transcricao(tr, db)
-    tempos["analise_transcricao"] = round(time.time() - t1, 2)
-    falas = tr["segmentos"]
-    ps_tr.anotar(falas=len(falas), palavras=sum(len(x.get("palavras", [])) for x in falas))
-    ps_tr.achou("Sem áudio: nada para ouvir." if wav is None else
-                f"{len(falas)} fala{'s' if len(falas) != 1 else ''} em {midia.get('duracao', 0):.0f} s de vídeo" if falas else "Nenhuma fala neste vídeo.")
-    passos.fim(ps_tr)
-
-    # 3. sinais visuais locais
-    t2 = time.time()
-    ctx.progresso(0.75, "Lendo imagem: tremor, cenas, rostos e telas")
     vl = _visao_local(cfg)
     quadros = [(q["t"], arm.caminho_local(q["chave"])) for q in der["quadros_chave"]]
-    if quadros:
-        sinais = vl.sinais(quadros)
-        sinais.pop("_detector_rostos", None)
-    else:
-        sinais = {"tremor": {"passo": 0.0, "media_px": 0.0, "trechos": []}, "cenas": [], "rostos": [], "telas": []}
+    # 27/11 (E5): a imagem (sinais + movimento, ~96 s no 4K do a003) corre numa thread junto do áudio (energia e transcrição,
+    # ~43 s). Só a imagem sai da thread do job: progresso, passos e banco ficam aqui. Mesmas contas, mesmo cache.
+    ex = ThreadPoolExecutor(1, thread_name_prefix="analise-imagem") if _paralela() else None
+    fut = ex.submit(_ramo_imagem, vl, quadros, arm, base, ing) if ex else None
+    try:
+        # 1. energia
+        ctx.progresso(0.05, "Medindo a energia do áudio" + (" (imagem e movimento em paralelo)" if fut else ""))
+        db = energia(wav) if wav else None
+        pk = picos(db) if db is not None else []
+        buf = io.BytesIO()                      # sem áudio: série vazia (a chave do schema sempre existe)
+        np.save(buf, db if db is not None else np.zeros(0, dtype=np.float32))
+        arm.gravar_bytes(f"{base}/energia.npy", buf.getvalue())
+        tempos["analise_energia"] = round(time.time() - t0, 2)
+
+        # 2. transcrição (com cache próprio)
+        t1 = time.time()
+        ps_tr = passos.inicio("analise.transcricao", ferramenta=f"{tr_prov.nome} {tr_modelo}".strip())
+        if wav is None:
+            tr = {"provedor": "nenhum", "modelo": "-", "idioma": "pt", "vad": False, "segmentos": []}
+        else:
+            sig_tr = assinatura("tr-3", ing["assinatura"], tr_prov.nome, tr_modelo, ",".join(dicas))
+            ck = f"{base}/transcricao.json"
+            tr = None
+            if arm.existe(ck):
+                c = arm.ler_json(ck)
+                if c.get("assinatura") == sig_tr:
+                    tr = c["transcricao"]
+            if tr is None:
+                ctx.progresso(0.1, f"Transcrevendo ({tr_prov.nome}, sem VAD)")
+                tr = tr_prov.transcrever(wav, idioma="pt", palavras=True, dicas=dicas,
+                                         progresso=lambda f: ctx.progresso(0.1 + 0.6 * f, "Transcrevendo"))
+                arm.gravar_json(ck, {"assinatura": sig_tr, "transcricao": tr, "segundos": round(time.time() - t1, 2)})
+            tr = filtrar_transcricao(tr, db)
+        tempos["analise_transcricao"] = round(time.time() - t1, 2)
+        falas = tr["segmentos"]
+        ps_tr.anotar(falas=len(falas), palavras=sum(len(x.get("palavras", [])) for x in falas))
+        ps_tr.achou("Sem áudio: nada para ouvir." if wav is None else
+                    f"{len(falas)} fala{'s' if len(falas) != 1 else ''} em {midia.get('duracao', 0):.0f} s de vídeo" if falas else "Nenhuma fala neste vídeo.")
+        passos.fim(ps_tr)
+
+        # 3. sinais visuais locais + movimento (já correndo na thread, ou aqui em série com o interruptor desligado)
+        t2 = time.time()
+        ctx.progresso(0.75, "Lendo imagem: tremor, cenas, rostos e telas")
+        if fut is not None:
+            sinais_img, mov, s_sin, s_mov = fut.result()
+        else:
+            if midia["tem_video"]:
+                ctx.progresso(0.8, "Medindo movimento, tremor e nitidez a cada 0,5 s")
+            sinais_img, mov, s_sin, s_mov = _ramo_imagem(vl, quadros, arm, base, ing)
+    finally:
+        if ex is not None:
+            ex.shutdown(wait=True)              # erro no áudio: espera o ffmpeg do movimento (nada órfão na nova tentativa)
     fp = fala_pct(tr["segmentos"], float(midia["duracao"]))
-    sinais = {"energia": {"passo": PASSO_ENERGIA, "chave": f"{base}/energia.npy", "picos": pk, "fala_pct": fp}, **sinais}
-    mov = movimento(arm, base, ing, lambda m: ctx.progresso(0.8, m)) if midia["tem_video"] else None
+    sinais = {"energia": {"passo": PASSO_ENERGIA, "chave": f"{base}/energia.npy", "picos": pk, "fala_pct": fp}, **sinais_img}
     if mov:
         sinais["movimento"] = mov
-    tempos["analise_sinais"] = round(time.time() - t2, 2)
+    tempos["analise_sinais"] = round(time.time() - t2, 2)            # o que ficou no caminho (espera depois da transcrição)
+    tempos["analise_imagem"] = round(s_sin + s_mov, 2)               # o custo da imagem em si (sinais + movimento)
 
     # 4. visão (momentos)
     t3 = time.time()
