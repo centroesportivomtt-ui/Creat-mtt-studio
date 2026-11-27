@@ -99,6 +99,20 @@ def _retencao_conversa() -> int:
     return v
 
 
+# esforços que a API aceita no Opus 5.5 (skill claude-api, 27/11); a ordem importa: correção nunca passa do da direção
+ESFORCOS = ("low", "medium", "high", "xhigh", "max")
+
+
+def _esforco(nome: str, padrao: str) -> str:
+    """Esforço do ambiente, validado (27/11): erro de digitação cai no padrão com aviso, em vez de virar 400 na API."""
+    v = _env(nome, padrao).lower()
+    if v not in ESFORCOS:
+        import logging
+        logging.getLogger("motor.config").warning("%s=%r inválido (use %s); vale %s", nome, v[:20], "/".join(ESFORCOS), padrao)
+        return padrao
+    return v
+
+
 def _esforco_conversa() -> str:
     v = _env("EDITOR_CONVERSA_ESFORCO", "medium").lower()
     return v if v in ("low", "medium", "high") else "medium"
@@ -117,7 +131,11 @@ class Config:
     cerebro: str = field(default_factory=lambda: _env("EDITOR_CEREBRO", "fixture"))                # fixture | anthropic | sessao
     modelo_direcao: str = field(default_factory=lambda: _env("EDITOR_MODELO_DIRECAO", "claude-opus-5-5"))
     modelo_leve: str = field(default_factory=lambda: _env("EDITOR_MODELO_LEVE", "claude-haiku-5-5"))
-    esforco_direcao: str = field(default_factory=lambda: _env("EDITOR_ESFORCO_DIRECAO", "high"))
+    # 27/11: três esforços separados. A direção fica no que o dono escolher; correção do contrato e crítico não herdam
+    # o esforço da direção (com max no diretor, cada correção custaria 60 a 100 s a mais).
+    esforco_direcao: str = field(default_factory=lambda: _esforco("EDITOR_ESFORCO_DIRECAO", "high"))
+    esforco_correcao: str = field(default_factory=lambda: _esforco("EDITOR_ESFORCO_CORRECAO", "low"))
+    esforco_critico: str = field(default_factory=lambda: _esforco("EDITOR_ESFORCO_CRITICO", "medium"))
     orcamento_entrada: int = field(default_factory=lambda: int(_env("EDITOR_ORCAMENTO_ENTRADA", "15000")))
     orcamento_saida: int = field(default_factory=lambda: int(_env("EDITOR_ORCAMENTO_SAIDA", "4000")))
     render: str = field(default_factory=lambda: _env("EDITOR_RENDER", "cpu"))                      # cpu | modal

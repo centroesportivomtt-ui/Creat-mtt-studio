@@ -44,7 +44,7 @@ class Passo:
         self.t0 = time.time()
         self.ferramenta = ferramenta
         self.modelo = modelo
-        self.esforco = esforco if esforco in ("low", "medium", "high") else None
+        self.esforco = esforco if esforco in ("low", "medium", "high", "xhigh", "max") else None   # 27/11: xhigh e max também aparecem na mesa
         self.numeros: dict = {}
         self.anotar(**(numeros or {}))
         self.achado: str | None = None
@@ -80,7 +80,7 @@ class Passo:
         self.tokens["saida"] += int(uso.get("saida", 0) or 0)
         if uso.get("modelo") and not self.modelo:
             self.modelo = str(uso["modelo"])[:60]
-        if uso.get("esforco") in ("low", "medium", "high") and not self.esforco:
+        if uso.get("esforco") in ("low", "medium", "high", "xhigh", "max") and not self.esforco:
             self.esforco = uso["esforco"]
         c = conta(uso)
         if c:
