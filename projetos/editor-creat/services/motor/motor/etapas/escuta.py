@@ -98,7 +98,9 @@ def limite_mb() -> int:
 
 
 def threads() -> int:
-    return max(1, int(_num("EDITOR_ESCUTA_THREADS", min(4, os.cpu_count() or 2))))
+    # 27/11: núcleos pela cota do contêiner (cpu.max), não os do host que os.cpu_count() mostra
+    from motor.etapas.montagem.comum import nucleos
+    return max(1, int(_num("EDITOR_ESCUTA_THREADS", min(4, nucleos()))))
 
 
 def beam() -> int:

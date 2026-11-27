@@ -23,6 +23,11 @@ cd /app/projetos/editor-creat/services/motor
 # A memória da casa (regras que o dono ensinou, casos aprovados, estudos de caso) mora no volume e sobrevive a cada deploy.
 # A do git (imagem) é juntada a cada boot. Se a junção falhar, o motor sobe com a memória do git e avisa no log.
 export EDITOR_MEMORIA="${EDITOR_MEMORIA:-$DADOS/memoria}"
+# 27/11: threads do BLAS/OpenMP iguais ao EDITOR_THREADS (o teto de 1000 processos/threads do contêiner estourava com um
+# pool por núcleo visível em cada Python); quem precisa de mais (escuta, conversa) passa o número explícito no filho.
+# O Dockerfile deixa 2 de base; aqui segue o EDITOR_THREADS da hospedagem (ou EDITOR_BLAS_THREADS, se definido).
+BLAS_T="${EDITOR_BLAS_THREADS:-${EDITOR_THREADS:-2}}"
+export OPENBLAS_NUM_THREADS="$BLAS_T" OMP_NUM_THREADS="$BLAS_T" MKL_NUM_THREADS="$BLAS_T"
 python -m motor.memoria.semear || { echo "AVISO: não consegui juntar a memória no volume; usando a do repositório nesta subida" >&2; unset EDITOR_MEMORIA; }
 (python -m motor.modelos || echo "AVISO: modelos locais não baixaram agora; o editor tenta de novo no primeiro filme" >&2) & disown   # recorte de pessoa e voz; disown: o "wait -n" do fim não pode contar este (ele termina e derrubaria o contêiner)
 EDITOR_BACKUP_AGENDAR=1 uvicorn motor.api.app:criar --factory --host 127.0.0.1 --port "$MOTOR_PORTA" --no-access-log &   # sem log de acesso: o caminho do link do cliente leva o token

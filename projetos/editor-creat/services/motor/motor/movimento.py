@@ -51,7 +51,11 @@ def _meta(video) -> tuple[int, int, float, float]:
 def _quadros(video, w2: int, h2: int, pula: int, nice: bool = True):
     """Quadros em cinza, já reduzidos e girados (o ffmpeg aplica a rotação do arquivo), um por vez (memória fixa)."""
     vf = (f"select='not(mod(n\\,{pula}))'," if pula > 1 else "") + f"scale={w2}:{h2}:flags=area,format=gray"
-    cmd = (["nice", "-n", "10"] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-an",
+    # 27/11: -filter_threads fixo (o scale do 4K abria uma thread por núcleo visível: EAGAIN no teto de 1000 do contêiner).
+    # O -threads do decodificador fica como está: com 2 a análise ficou 27% mais lenta (contraprova E7).
+    from motor.etapas.montagem.comum import filter_threads
+    cmd = (["nice", "-n", "10"] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-filter_threads", filter_threads(),
+                                                     "-i", str(video), "-an",
                                                      "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:"]
     tam = w2 * h2
     # stderr num arquivo temporário, não num pipe: um arquivo corrompido gera milhares de "error while decoding" e, com

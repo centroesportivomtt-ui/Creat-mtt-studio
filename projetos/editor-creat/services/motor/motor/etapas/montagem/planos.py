@@ -16,14 +16,19 @@ import math
 import os
 import pathlib
 import subprocess
+import tempfile
 import time
+import uuid
 
 import numpy as np
 
 from motor.etapas import cor as CR
-from motor.etapas.montagem.comum import FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, hash_obj, interp_kf, meta, quadro
+from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, _sem_recurso, filter_threads, hash_obj,
+                                         interp_kf, meta, quadro)
 
-VERSAO = "p5"
+# p6 (27/11): buffer JPEG em 4:4:4 q95 (o 4:2:0 q96 dava 42 dB) e fim do cache de planos lidos pela metade (quadro congelado
+# que era reaproveitado em todas as versões); o p5 inteiro sai do cache uma vez.
+VERSAO = "p6"
 
 # ganho r,g,b; gama; contraste em S; saturação; ponto preto  (V2 calibrado em 17/11 + equivalentes dos looks do V1)
 COR = {
@@ -50,26 +55,72 @@ def _cv2():
 
 
 # ---------------------------------------------------------------- leitura
+def _cauda(f, n: int = 2000) -> bytes:
+    f.seek(0, 2)
+    f.seek(max(0, f.tell() - n))
+    return f.read()
+
+
 def ler(arq, m, n0: int, n: int, vf: str, w: int, h: int, ch: int, *, rapido: bool = False, nice: int = 5):
-    """Decodifica n quadros a partir do quadro-fonte n0 (busca rápida -ss antes do -i)."""
+    """Decodifica n quadros a partir do quadro-fonte n0 (busca rápida -ss antes do -i).
+
+    27/11 (estabilidade): o stderr vai para um arquivo temporário (PIPE sem leitor travaria o ffmpeg num .MOV corrompido) e a
+    leitura curta olha o código de saída. Falta de thread/memória antes do 1o quadro tenta de novo, como o ler_audio; leitor
+    que morre no meio (OOM, EAGAIN, sinal) vira erro em vez de quadro congelado calado. Curta com código 0 = fim do arquivo."""
     T = max(0.0, m.start + (n0 - 0.4) / m.fps)
-    cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2"]
+    cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2",
+                                                         "-filter_threads", filter_threads()]
     if rapido:
         cmd += ["-skip_loop_filter", "all"]
     cmd += ["-ss", f"{T:.4f}", "-i", str(arq), "-frames:v", str(n), "-fps_mode", "passthrough", "-vf", vf,
             "-pix_fmt", "bgr24" if ch == 3 else "gray", "-f", "rawvideo", "-"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=w * h * ch * 2)
     sz = w * h * ch
-    try:
-        for _ in range(n):
-            b = p.stdout.read(sz)
-            if len(b) < sz:
-                break
-            yield np.frombuffer(b, np.uint8).reshape((h, w, ch) if ch == 3 else (h, w))
-    finally:
-        p.stdout.close()
-        p.kill()
-        p.wait()
+    entregues = 0
+    for tentativa in range(4):
+        err_f = tempfile.TemporaryFile()
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_f, bufsize=w * h * ch * 2)
+        rc, err = 0, b""
+        try:
+            for _ in range(n):
+                b = p.stdout.read(sz)
+                if len(b) < sz:
+                    break
+                entregues += 1
+                yield np.frombuffer(b, np.uint8).reshape((h, w, ch) if ch == 3 else (h, w))
+            else:
+                return
+            try:
+                rc = p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                rc = None
+            err = _cauda(err_f)
+        finally:
+            p.stdout.close()
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            err_f.close()
+        if rc == 0:
+            return
+        if entregues == 0 and _sem_recurso(err) and tentativa < 3:
+            time.sleep(0.5 * (2 ** tentativa))
+            continue
+        raise RuntimeError(f"leitura truncada de {arq}: {entregues}/{n} quadros, ffmpeg saiu com {rc}: {err[-300:]!r}")
+
+
+def jpeg_buffer(cv2) -> list:
+    """Parâmetros do JPEG do buffer de plano grande. 27/11: 4:4:4 q95 (47 dB medidos) no lugar do 4:2:0 q96 (42 dB, abaixo do
+    alvo de 45): o croma não é mais cortado antes do warp e da cor."""
+    fator = getattr(cv2, "IMWRITE_JPEG_SAMPLING_FACTOR", None)
+    if fator is None:
+        return [cv2.IMWRITE_JPEG_QUALITY, 95]
+    return [cv2.IMWRITE_JPEG_QUALITY, 95, fator, getattr(cv2, "IMWRITE_JPEG_SAMPLING_FACTOR_444", 0x111111)]
+
+
+def marca_truncado(saida: str) -> pathlib.Path:
+    """Ao lado do clipe: a fonte acabou antes do fim do plano sem ser o fim real do arquivo. O clipe serve a ESTA montagem,
+    mas não vale como cache (a próxima versão lê de novo)."""
+    return pathlib.Path((saida[:-4] if saida.endswith(".mp4") else saida) + ".truncado")
 
 
 def entrada_vf(m) -> str:
@@ -203,6 +254,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     UMA decodificação do 4K (era o custo dominante: ~110 ms/quadro em HEVC 4K): os quadros saem já recortados na região
     de trabalho, a trajetória é medida neles mesmos (cinza reduzido) e ficam num buffer em RAM (cru, ou JPEG q96 se o
     plano for grande) até a correção ficar pronta. Turbo item 3.
+    27/11: JPEG do buffer em 4:4:4 q95; o tmp leva pid e sorteio no nome (dois processos nunca escrevem o mesmo arquivo).
     """
     cv2 = _cv2()
     t_ini = time.time()
@@ -255,6 +307,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     precisa = set(int(i) for i in idx) | (set(int(i) + 1 for i in idx) if lento else set())
     cru = (b0 - a0 + 1) * ww * wh * 3 <= float(os.environ.get("EDITOR_PLANO_RAM_MB", "1500")) * 1e6
     buf: dict = {}
+    jpg = None if cru else jpeg_buffer(cv2)
     gw = 360
     gh = max(2, int(round(gw * wh / ww)) // 2 * 2)
     gsx, gsy = (ww / gw) / fzx, (wh / gh) / fzy
@@ -281,7 +334,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                     tr.append((0.0, 0.0, 0.0))
             prev = g
         if n in precisa:
-            buf[n] = fr.copy() if cru else cv2.imencode(".jpg", fr, [cv2.IMWRITE_JPEG_QUALITY, 96])[1]
+            buf[n] = fr.copy() if cru else cv2.imencode(".jpg", fr, jpg)[1]
     if not buf:
         raise RuntimeError(f"plano {p['id']}: nenhum quadro decodificado de {arq}")
 
@@ -325,9 +378,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     k_meio = nf // 2
     antes_depois = None
     mblur = bool(p.get("mblur"))
-    tmp = saida + ".tmp.mp4"
+    tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.mp4"
     enc = subprocess.Popen((["nice", "-n", str(nice)] if nice else []) + [
-        "ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", filter_threads(), "-y",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
         "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
         "-g", str(int(FPS)), "-threads", "2", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         "-color_range", "tv", "-f", "mp4", tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -339,53 +393,68 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         x = buf[n]
         return x if cru else cv2.imdecode(x, cv2.IMREAD_COLOR)
 
-    ant = None
-    for k in range(nf):
-        n = int(idx[k])
-        fr = pega(n)
-        if lento and frac[k] > 0.02:                        # câmera lenta: mistura com o quadro seguinte
-            fr = cv2.addWeighted(fr, float(1 - frac[k]), pega(n + 1), float(frac[k]), 0)
-        base = cv2.addWeighted(ant, 0.5, fr, 0.5, 0) if (mblur and ant is not None) else fr
-        ant = fr
-        u = k / max(1, nf - 1)
-        cx, cy, ww_, wh_ = janela(u, mult)
-        th = 0.0
-        if d is not None:
-            dd = d[int(np.clip(n - a0, 0, len(d) - 1))]
-            cx = min(max(cx - dd[0], ww_ / 2), m.w - ww_ / 2)
-            cy = min(max(cy - dd[1], wh_ / 2), m.h - wh_ / 2)
-            th = -dd[2]
-        tt = k / FPS
-        ox = oy = 0.0
-        for t0_, du, f in tremores:
-            if t0_ <= tt < t0_ + du:
-                e = (1 - (tt - t0_) / du) ** 2
-                ox += sacode[k, 0] * 40 * f * e
-                oy += sacode[k, 1] * 40 * f * e
-        sc = ww_ / W                                       # px de fonte por px de saída
-        co, si = math.cos(th), math.sin(th)
-        A = np.array([[co * sc * fzx, -si * sc * fzx], [si * sc * fzy, co * sc * fzy]])
-        b = np.array([(cx - rx0) * fzx, (cy - ry0) * fzy]) - A @ np.array([W / 2 + ox, H / 2 + oy])
-        interp = cv2.INTER_LINEAR if sc * fzx >= 0.95 else cv2.INTER_CUBIC
-        o = cv2.warpAffine(base, np.hstack([A, b[:, None]]), (W, H), flags=interp | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
-        if caixas:
-            o = desfoca(o, caixas)
-        antes = o if k == k_meio else None
-        o = colorir(o)
-        bl = cv2.GaussianBlur(o, (0, 0), 1.0)
-        o = vinheta(cv2.addWeighted(o, 1.18, bl, -0.18, 0))
-        if antes is not None:
-            antes_depois = (antes, o.copy())
-        for t0_, du, f in flashes:
-            if t0_ <= tt < t0_ + du:
-                e = f * (1 - (tt - t0_) / du) ** 1.5
-                o = np.clip(o.astype(np.float32) * (1 + e * 0.6) + 255 * e * 0.55, 0, 255).astype(np.uint8)
-        enc.stdin.write(o.tobytes())
-    enc.stdin.close()
-    err = enc.stderr.read().decode(errors="replace")
-    if enc.wait() != 0:
-        raise RuntimeError(f"plano {p['id']}: encode falhou: {err[-500:]}")
+    try:
+        ant = None
+        for k in range(nf):
+            n = int(idx[k])
+            fr = pega(n)
+            if lento and frac[k] > 0.02:                    # câmera lenta: mistura com o quadro seguinte
+                fr = cv2.addWeighted(fr, float(1 - frac[k]), pega(n + 1), float(frac[k]), 0)
+            base = cv2.addWeighted(ant, 0.5, fr, 0.5, 0) if (mblur and ant is not None) else fr
+            ant = fr
+            u = k / max(1, nf - 1)
+            cx, cy, ww_, wh_ = janela(u, mult)
+            th = 0.0
+            if d is not None:
+                dd = d[int(np.clip(n - a0, 0, len(d) - 1))]
+                cx = min(max(cx - dd[0], ww_ / 2), m.w - ww_ / 2)
+                cy = min(max(cy - dd[1], wh_ / 2), m.h - wh_ / 2)
+                th = -dd[2]
+            tt = k / FPS
+            ox = oy = 0.0
+            for t0_, du, f in tremores:
+                if t0_ <= tt < t0_ + du:
+                    e = (1 - (tt - t0_) / du) ** 2
+                    ox += sacode[k, 0] * 40 * f * e
+                    oy += sacode[k, 1] * 40 * f * e
+            sc = ww_ / W                                   # px de fonte por px de saída
+            co, si = math.cos(th), math.sin(th)
+            A = np.array([[co * sc * fzx, -si * sc * fzx], [si * sc * fzy, co * sc * fzy]])
+            b = np.array([(cx - rx0) * fzx, (cy - ry0) * fzy]) - A @ np.array([W / 2 + ox, H / 2 + oy])
+            interp = cv2.INTER_LINEAR if sc * fzx >= 0.95 else cv2.INTER_CUBIC
+            o = cv2.warpAffine(base, np.hstack([A, b[:, None]]), (W, H), flags=interp | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+            if caixas:
+                o = desfoca(o, caixas)
+            antes = o if k == k_meio else None
+            o = colorir(o)
+            bl = cv2.GaussianBlur(o, (0, 0), 1.0)
+            o = vinheta(cv2.addWeighted(o, 1.18, bl, -0.18, 0))
+            if antes is not None:
+                antes_depois = (antes, o.copy())
+            for t0_, du, f in flashes:
+                if t0_ <= tt < t0_ + du:
+                    e = f * (1 - (tt - t0_) / du) ** 1.5
+                    o = np.clip(o.astype(np.float32) * (1 + e * 0.6) + 255 * e * 0.55, 0, 255).astype(np.uint8)
+            enc.stdin.write(o.tobytes())
+        enc.stdin.close()
+        err = enc.stderr.read().decode(errors="replace")
+        if enc.wait() != 0:
+            raise RuntimeError(f"plano {p['id']}: encode falhou: {err[-500:]}")
+    except BaseException:
+        # 27/11: plano que quebra no meio não deixa o .tmp no cache (volume de 5 GB)
+        if enc.poll() is None:
+            enc.kill()
+        enc.wait()
+        pathlib.Path(tmp).unlink(missing_ok=True)
+        raise
     os.replace(tmp, saida)
+    # 27/11: fonte que acaba antes do plano sem ser o fim real do arquivo (ult_idx < nb-1) é suspeita de leitura cortada; o
+    # clipe serve agora, mas fica marcado e não é reaproveitado pela próxima versão. Fim real do arquivo continua no cache.
+    truncado = ult_idx < int(idx.max()) and ult_idx < m.nb - 1
+    if truncado:
+        marca_truncado(saida).write_text(f"{ult_idx}/{int(idx.max())}")
+    else:
+        marca_truncado(saida).unlink(missing_ok=True)
     if antes_depois is not None:
         try:                                                # é só revisão: falha aqui nunca derruba o plano pronto
             info["cor"] = gravar_antes_depois(saida, p, *antes_depois)
@@ -396,6 +465,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     info["buffer"] = "cru" if cru else "jpeg"
     if ult_idx < int(idx.max()):
         info["aviso"] = f"fonte acabou no quadro {ult_idx}; segurou o último"
+        info["congelado_q"] = int(idx.max()) - ult_idx          # 27/11: vai ao relatório da montagem, não fica calado
+        info["truncado"] = truncado
     return info
 
 
@@ -459,12 +530,54 @@ def _trabalho(args):
         return {"id": p["id"], "erro": f"{type(e).__name__}: {e}"}
 
 
+OOM_FILHO = "800"
+
+
+def _filho_de_plano() -> None:
+    """initializer do pool de planos. 27/11: o filho (e o ffmpeg que ele abre, que herda) fica em 800 no oom_score_adj; num
+    aperto de memória o kernel mata um plano, que se refaz, e nunca o worker, a API ou o site (o `wait -n` do iniciar.sh
+    derrubaria o contêiner inteiro). Subir o próprio valor não exige privilégio; o ouvido fino fica em 1000 e morre antes."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write(OOM_FILHO)
+    except OSError:
+        pass
+
+
+def _pool(n: int):
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    return cf.ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"), initializer=_filho_de_plano)
+
+
+def _transitorio(erro: str) -> bool:
+    """Erro de recurso do momento (leitor cortado, falta de thread ou memória): vale refazer mesmo sem pool."""
+    e = (erro or "").lower()
+    return any(x in e for x in ("leitura truncada", "nenhum quadro decodificado", "resource temporarily unavailable",
+                                "cannot allocate memory"))
+
+
+def _pronto(destino: str) -> bool:
+    return os.path.exists(destino) and not marca_truncado(destino).exists()
+
+
+def _limpa_tmp(destino: str) -> None:
+    """.tmp.mp4 que um filho morto deixou pela metade no cache."""
+    d = pathlib.Path(destino)
+    for t in d.parent.glob(d.name + ".*tmp.mp4"):
+        t.unlink(missing_ok=True)
+
+
 def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int = 2, nice: int = 5,
-               ids: set | None = None, janela: tuple[float, float] | None = None, progresso=None) -> dict:
-    """Renderiza os planos que faltam no cache. Devolve {id: {'arquivo', 'info', 'cache'}}."""
+               ids: set | None = None, janela: tuple[float, float] | None = None, progresso=None,
+               estatisticas: dict | None = None) -> dict:
+    """Renderiza os planos que faltam no cache. Devolve {id: {'arquivo', 'info', 'cache'}}.
+    `estatisticas` (opcional) recebe quedas do pool, planos refeitos e os pools usados, para o relatório da montagem."""
     cache.mkdir(parents=True, exist_ok=True)
     fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
     res, tarefas = {}, []
+    est = estatisticas if estatisticas is not None else {}
+    est.update(quedas_pool=0, refeitos=0, pools=[])
     for p in edl["planos"]:
         if ids and p["id"] not in ids:
             continue
@@ -473,39 +586,64 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
         arq = str(fontes.video(p["fonte"]))
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = cache / f"{h}.mp4"
-        res[p["id"]] = {"arquivo": str(destino), "cache": destino.exists(), "info": None}
-        if destino.exists():
+        pronto = _pronto(str(destino))
+        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None}
+        if pronto:
             os.utime(destino)
             continue
         tarefas.append((p, arq, fontes.offset(p["fonte"]), str(destino), fmt, nice))
     if tarefas:
-        erros = []
-        if workers <= 1 or len(tarefas) == 1:
-            it = map(_trabalho, tarefas)
-            ex = None
-        else:
-            import concurrent.futures as cf
-            import multiprocessing as mp
-            ex = cf.ProcessPoolExecutor(max_workers=min(workers, len(tarefas)), mp_context=mp.get_context("spawn"))
-            it = ex.map(_trabalho, tarefas)
-        try:
-            for n, info in enumerate(it, 1):
-                if "erro" in info:
-                    erros.append(info)
-                else:
-                    res[info["id"]]["info"] = info
-                if progresso:
-                    progresso(n / len(tarefas), f"Planos: {n}/{len(tarefas)} renderizados")
-        finally:
-            if ex is not None:
+        import concurrent.futures.process as cfp
+        erros, feitos = [], set()
+
+        def receber(info):
+            feitos.add(info["id"])
+            if "erro" in info:
+                erros.append(info)
+            else:
+                res[info["id"]]["info"] = info
+            if progresso:
+                progresso(len(feitos) / len(tarefas), f"Planos: {len(feitos)}/{len(tarefas)} renderizados")
+
+        pendentes, n_pool, em_pool = list(tarefas), workers, False
+        while pendentes:
+            if n_pool <= 1 or len(pendentes) == 1:
+                for info in map(_trabalho, pendentes):
+                    receber(info)
+                break
+            em_pool = True
+            est["pools"].append(min(n_pool, len(pendentes)))
+            ex = _pool(min(n_pool, len(pendentes)))
+            try:
+                for info in ex.map(_trabalho, pendentes):
+                    receber(info)
+                pendentes = []
+            except cfp.BrokenProcessPool:
+                # 27/11: um filho morto pelo OOM quebrava o pool inteiro e derrubava a montagem (2 a 3 min refeitos). Agora
+                # o que não voltou e não chegou ao cache vai para um pool menor e, se cair de novo, para a série.
+                est["quedas_pool"] += 1
+                sobra = []
+                for t in pendentes:
+                    if t[0]["id"] in feitos:
+                        continue
+                    _limpa_tmp(t[3])
+                    if _pronto(t[3]):                       # terminou no filho, mas o resultado não voltou: já está no cache
+                        res[t[0]["id"]]["cache"] = True
+                    else:
+                        sobra.append(t)
+                pendentes = sobra
+                n_pool = max(1, workers - 1) if est["quedas_pool"] == 1 else 1
+            finally:
                 ex.shutdown()
-        if erros and ex is not None:
-            # 27/11 (Bastidores Super Kal, .MOV de 640 MB e 1,1 GB em 4K): com 3 leitores de 4K ao mesmo tempo a memória
-            # acaba e o leitor volta vazio ("nenhum quadro decodificado"); a montagem caía e só passava na 2a ou 3a tentativa
-            # do job. Os planos que falharam são refeitos aqui, UM POR VEZ, antes de dar erro.
+        # 27/11 (Bastidores Super Kal, .MOV de 640 MB e 1,1 GB em 4K): com 3 leitores de 4K ao mesmo tempo a memória acaba e
+        # o leitor volta vazio ou cortado; a montagem caía e só passava na 2a ou 3a tentativa do job. Os planos que falharam
+        # no paralelo são refeitos aqui, UM POR VEZ, antes de dar erro; em série, só os de falta de recurso.
+        de_novo_ids = {e["id"] for e in erros if em_pool or _transitorio(e["erro"])}
+        if de_novo_ids:
             por_id = {t[0]["id"]: t for t in tarefas}
-            de_novo, erros = [por_id[e["id"]] for e in erros if e["id"] in por_id], []
-            for info in map(_trabalho, de_novo):
+            erros = [e for e in erros if e["id"] not in de_novo_ids]
+            for info in map(_trabalho, [por_id[i] for i in por_id if i in de_novo_ids]):
+                est["refeitos"] += 1
                 if "erro" in info:
                     erros.append(info)
                 else:
@@ -526,7 +664,7 @@ def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:
         p = arqs.pop(0)
         s = p.stat().st_size
         p.unlink(missing_ok=True)
-        for extra in (".antes.jpg", ".depois.jpg", ".cor.json"):
+        for extra in (".antes.jpg", ".depois.jpg", ".cor.json", ".truncado"):
             p.with_name(p.stem + extra).unlink(missing_ok=True)
         total -= s
         apagado += s

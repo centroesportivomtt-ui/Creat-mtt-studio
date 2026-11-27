@@ -95,6 +95,17 @@ def _versao_kit() -> str:
     return hash_obj(itens)
 
 
+def _abaixo_do_worker(pid: int) -> None:
+    """oom_score_adj 800 no processo do kit (o mesmo dos filhos de plano). O pai escreve no /proc do filho logo depois de
+    abri-lo, como a escuta: preexec_fn num processo com threads pode travar no fork."""
+    from motor.etapas.montagem.planos import OOM_FILHO
+    try:
+        with open(f"/proc/{pid}/oom_score_adj", "w") as f:
+            f.write(OOM_FILHO)
+    except OSError:
+        pass
+
+
 def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers: int = 3, janela: tuple[float, float] | None = None,
                nice: int = 5, progresso=None, atras: bool | None = None) -> dict:
     """Devolve {'dir', 'stats', 'cena', 'cache'}. Idempotente por hash da cena + janela. `atras` como em cena_do_edl."""
@@ -118,7 +129,12 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     if progresso:
         progresso(0.0, f"Motion: {len(cena['camadas'])} camadas, {workers} workers")
     t0 = time.time()
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(KIT))
+    # 27/11: Popen para marcar o node logo ao abrir (o Chromium que ele lança herda): num aperto de memória o kernel mata o
+    # overlay, que se refaz, e não o worker, a API ou o site (ver planos._filho_de_plano)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(KIT))
+    _abaixo_do_worker(proc.pid)
+    out, err = proc.communicate()
+    r = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     m = re.search(r"MKSTATS (\{.*\})", r.stdout)
     if r.returncode != 0 or not m:
         raise RuntimeError(f"overlay do kit falhou ({r.returncode}): {r.stderr[-1200:]} {r.stdout[-400:]}")

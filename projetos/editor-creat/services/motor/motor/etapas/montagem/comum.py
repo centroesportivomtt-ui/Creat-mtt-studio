@@ -26,6 +26,17 @@ def threads(cfg=None) -> str:
     return str(getattr(cfg, "threads", 2) if cfg is not None else 2)
 
 
+def filter_threads() -> str:
+    """-filter_threads dos leitores e encoders de vídeo. 27/11: sem ele cada filtro (crop/scale do 4K) abre uma thread por
+    núcleo VISÍVEL; se o contêiner mostra os núcleos do host, isso estoura o teto de 1000 processos/threads (EAGAIN). Nunca
+    menos de 2: com 1 o leitor 4K ficou 70 a 85% mais lento (medição da contraprova)."""
+    try:
+        n = int(os.environ.get("EDITOR_FFMPEG_FILTER_THREADS") or 2)
+    except ValueError:
+        n = 2
+    return str(max(2, n))
+
+
 def ffmpeg(args: list[str], cfg=None, **kw) -> subprocess.CompletedProcess:
     cmd = nice_prefixo(cfg) + ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", *args]
     r = subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -141,6 +152,181 @@ def ler_audio(arq: pathlib.Path | str, s0: float = 0.0, dur: float | None = None
             x = np.concatenate([x, np.zeros((n - len(x),) + x.shape[1:], np.float32)])
         x = x[:n]
     return x
+
+
+# ---------------------------------------------------------------- recursos do contêiner (cgroup)
+# 27/11 (velocidade A0/A1): os.cpu_count() mostra os núcleos do HOST num contêiner; a cota real está no cpu.max do cgroup.
+# E o motivo de uma queda (OOM, teto de pids) era inferido pelo texto do erro; agora a montagem grava o fato.
+CGROUP = "/sys/fs/cgroup"
+PROC_CGROUP = "/proc/self/cgroup"
+
+
+def _ler_txt(p: pathlib.Path) -> str | None:
+    try:
+        return p.read_text().strip()
+    except (OSError, ValueError):
+        return None
+
+
+def _inteiro(s: str | None) -> int | None:
+    try:
+        return int(str(s).split()[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _chave(texto: str | None, nome: str) -> int | None:
+    """Valor de 'nome N' num arquivo de pares (memory.stat, memory.events, memory.oom_control)."""
+    for linha in (texto or "").splitlines():
+        k, _, v = linha.partition(" ")
+        if k == nome:
+            return _inteiro(v)
+    return None
+
+
+def _caminhos(proc: str) -> dict:
+    """{controlador: caminho} de /proc/self/cgroup; '' é a linha do cgroup v2 ('0::/caminho')."""
+    out: dict = {}
+    for linha in (_ler_txt(pathlib.Path(proc)) or "").splitlines():
+        partes = linha.split(":", 2)
+        if len(partes) == 3:
+            for c in (partes[1].split(",") if partes[1] else [""]):
+                out[c] = partes[2]
+    return out
+
+
+def _pasta(raiz: pathlib.Path, ctrl: str, rel: str | None, arquivo: str) -> pathlib.Path | None:
+    base = raiz / ctrl if ctrl else raiz
+    for d in ([base / rel.lstrip("/")] if rel and rel.strip("/") else []) + [base]:
+        if (d / arquivo).exists():
+            return d
+    return None
+
+
+def ler_cgroup(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> dict | None:
+    """Foto barata do cgroup (v2; sem ele, v1; sem nenhum, None): memória anônima (atual − inactive_file, o page cache não
+    conta), teto de memória, oom_kill acumulado, pids atuais/teto/pico e a cota de CPU em núcleos."""
+    raiz = pathlib.Path(raiz)
+    cam = _caminhos(proc)
+    f: dict = {}
+    if (raiz / "cgroup.controllers").exists():
+        d = _pasta(raiz, "", cam.get(""), "memory.current") or _pasta(raiz, "", cam.get(""), "pids.current") or raiz
+        f["cgroup"] = "v2"
+        atual = _inteiro(_ler_txt(d / "memory.current"))
+        inativo = _chave(_ler_txt(d / "memory.stat"), "inactive_file")
+        f["mem_max"] = _inteiro(_ler_txt(d / "memory.max"))
+        f["oom_kill"] = _chave(_ler_txt(d / "memory.events"), "oom_kill")
+        f["pids"] = _inteiro(_ler_txt(d / "pids.current"))
+        f["pids_max"] = _inteiro(_ler_txt(d / "pids.max"))
+        f["pids_peak"] = _inteiro(_ler_txt(d / "pids.peak"))
+        cpu = (_ler_txt(d / "cpu.max") or _ler_txt(raiz / "cpu.max") or "").split()
+        quota, periodo = (_inteiro(cpu[0]) if cpu else None), (_inteiro(cpu[1]) if len(cpu) > 1 else None)
+    else:
+        dm = _pasta(raiz, "memory", cam.get("memory"), "memory.usage_in_bytes")
+        dp = _pasta(raiz, "pids", cam.get("pids"), "pids.current")
+        dc = (_pasta(raiz, "cpu", cam.get("cpu") or cam.get("cpu,cpuacct"), "cpu.cfs_quota_us")
+              or _pasta(raiz, "cpu,cpuacct", cam.get("cpu,cpuacct") or cam.get("cpu"), "cpu.cfs_quota_us"))
+        if dm is None and dp is None and dc is None:
+            return None
+        f["cgroup"] = "v1"
+        atual = _inteiro(_ler_txt(dm / "memory.usage_in_bytes")) if dm else None
+        st = _ler_txt(dm / "memory.stat") if dm else None
+        inativo = _chave(st, "total_inactive_file")
+        inativo = inativo if inativo is not None else _chave(st, "inactive_file")
+        lim = _inteiro(_ler_txt(dm / "memory.limit_in_bytes")) if dm else None
+        f["mem_max"] = lim if lim is not None and lim < 1 << 60 else None          # sem teto, o v1 mostra ~2^63
+        f["oom_kill"] = _chave(_ler_txt(dm / "memory.oom_control"), "oom_kill") if dm else None
+        f["pids"] = _inteiro(_ler_txt(dp / "pids.current")) if dp else None
+        f["pids_max"] = _inteiro(_ler_txt(dp / "pids.max")) if dp else None
+        f["pids_peak"] = _inteiro(_ler_txt(dp / "pids.peak")) if dp else None
+        quota = _inteiro(_ler_txt(dc / "cpu.cfs_quota_us")) if dc else None
+        periodo = _inteiro(_ler_txt(dc / "cpu.cfs_period_us")) if dc else None
+    f["mem_anon"] = max(0, atual - (inativo or 0)) if atual is not None else None
+    f["cpu_cota"] = round(quota / periodo, 3) if quota and quota > 0 and periodo else None   # 'max' ou -1 = sem cota
+    return f if any(v is not None for k, v in f.items() if k != "cgroup") else None
+
+
+def nucleos(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> int:
+    """Núcleos que o processo pode usar de verdade: o menor entre os visíveis, a afinidade e a cota do cpu.max (arredondada
+    para baixo, no mínimo 1). Serve para dimensionar planos em paralelo e as threads do ouvido fino."""
+    n = os.cpu_count() or 1
+    try:
+        n = min(n, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        pass
+    try:
+        cota = (ler_cgroup(raiz, proc) or {}).get("cpu_cota")
+    except Exception:  # noqa: BLE001 - leitura do cgroup nunca derruba quem só quer um número
+        cota = None
+    if cota:
+        n = min(n, max(1, int(cota)))
+    return max(1, n)
+
+
+class Vigia:
+    """Amostra o cgroup numa thread (a cada `intervalo` s) enquanto a montagem roda: pico de memória anônima e de pids e o
+    delta de oom_kill. Sem cgroup legível, relatorio() devolve None e nada mais acontece. Nunca derruba a montagem."""
+
+    def __init__(self, intervalo: float = 0.5, raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP):
+        import threading
+        self.intervalo, self.raiz, self.proc = intervalo, raiz, proc
+        self.ini: dict | None = None
+        self.fim: dict | None = None
+        self.mem_pico = self.pids_pico = None
+        self.amostras = 0
+        self._parar = threading.Event()
+        self._t = threading.Thread(target=self._laco, name="vigia-cgroup", daemon=True)
+
+    def _foto(self) -> dict | None:
+        try:
+            return ler_cgroup(self.raiz, self.proc)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _amostrar(self) -> dict | None:
+        f = self._foto()
+        if f:
+            self.amostras += 1
+            for campo, attr in (("mem_anon", "mem_pico"), ("pids", "pids_pico")):
+                v = f.get(campo)
+                if v is not None and (getattr(self, attr) is None or v > getattr(self, attr)):
+                    setattr(self, attr, v)
+        return f
+
+    def _laco(self) -> None:
+        while not self._parar.wait(self.intervalo):
+            self._amostrar()
+
+    def __enter__(self):
+        self.ini = self._amostrar()
+        if self.ini:
+            self._t.start()
+        return self
+
+    def parar(self) -> None:
+        """Para a amostragem e tira a foto final (só na primeira chamada)."""
+        if self._parar.is_set():
+            return
+        self._parar.set()
+        if self._t.is_alive():
+            self._t.join(timeout=2)
+        self.fim = self._amostrar() if self.ini else None
+
+    def __exit__(self, *exc):
+        self.parar()
+        return False
+
+    def relatorio(self) -> dict | None:
+        if not self.ini:
+            return None
+        fim = self.fim or self.ini
+        a, b = self.ini.get("oom_kill"), fim.get("oom_kill")
+        mb = lambda v: round(v / 1e6) if v is not None else None   # noqa: E731
+        return {"cgroup": self.ini.get("cgroup"), "oom_kill": (b - a) if a is not None and b is not None else None,
+                "mem_anon_pico_mb": mb(self.mem_pico), "mem_max_mb": mb(fim.get("mem_max")),
+                "pids_pico": self.pids_pico, "pids_max": fim.get("pids_max"),
+                "pids_peak_cgroup": fim.get("pids_peak"),        # pico da vida do cgroup (não só desta montagem)
+                "cpu_cota": fim.get("cpu_cota"), "amostras": self.amostras}
 
 
 # ---------------------------------------------------------------- fontes do EDL

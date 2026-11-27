@@ -18,5 +18,8 @@ RUN cd apps/web && pnpm install --frozen-lockfile && pnpm build
 COPY deploy/iniciar.sh /usr/local/bin/iniciar.sh
 RUN chmod +x /usr/local/bin/iniciar.sh
 ENV PATH=/opt/venv/bin:$PATH EDITOR_DADOS=/dados MOTOR_URL=http://127.0.0.1:8787 NODE_ENV=production NODE_PATH=/usr/lib/node_modules:/usr/local/lib/node_modules
+# 27/11: teto das threads do BLAS/OpenMP (sem ele cada Python com numpy abre um pool por núcleo visível, até 63 se o contêiner
+# mostra o host) = EDITOR_THREADS. Vale também para `railway run` e ferramentas; a escuta sobrescreve no filho dela.
+ENV OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
 EXPOSE 3000
 CMD ["/usr/local/bin/iniciar.sh"]

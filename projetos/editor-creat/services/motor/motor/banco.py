@@ -186,7 +186,9 @@ def recolher_mortos(con) -> list[dict]:
     return linhas
 
 
-UMA_POR_VEZ = ("entregas", "espelho")
+# 27/11: montagem também, uma por vez no servidor (qualquer projeto): duas montagens 4K juntas no Hobby (8 GB) são OOM
+# provável (story.py enfileira várias versões; aparar, ajustar_cortes, aceite_c e dois projetos ao mesmo tempo)
+UMA_POR_VEZ = ("entregas", "espelho", "montagem")
 
 
 def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float = ALUGUEL_S,

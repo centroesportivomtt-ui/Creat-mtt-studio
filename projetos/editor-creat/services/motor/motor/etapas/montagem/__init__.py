@@ -33,7 +33,7 @@ from motor.etapas.montagem import planos as PL
 from motor.etapas.montagem import reais as REAIS
 from motor.etapas.montagem import trilha as TR
 from motor.etapas.montagem import voz as VZ
-from motor.etapas.montagem.comum import SR, Fontes, gravar_json, hash_obj
+from motor.etapas.montagem.comum import SR, Fontes, Vigia, gravar_json, hash_obj, nucleos
 
 _PY_SCHEMAS = str(config.SCHEMAS / "py")
 if _PY_SCHEMAS not in sys.path:
@@ -62,18 +62,67 @@ def validar_edl(edl: dict) -> None:
         raise ErroDefinitivo("EDL inválido: " + "; ".join(pr[:5]))
 
 
+def modo_seguro(job: dict | None) -> bool:
+    """27/11: a 2a tentativa do job (a 1a caiu: OOM, teto de processos) roda com menos paralelismo. A morte do worker pelo
+    OOM não deixa texto de erro, então a regra é só o número da tentativa (o banco conta a 1a como 1)."""
+    try:
+        return int((job or {}).get("tentativas") or 1) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
+def paralelismo(cfg, seguro: bool = False) -> tuple[int, int]:
+    """(planos, navegadores do overlay). Planos: EDITOR_PLANOS_WORKERS manda (com mais memória no servidor, sobe junto);
+    sem ela, até 3, pelos núcleos da cota do contêiner (cpu.max), não pelos do host (27/11). Modo seguro: 1 plano por vez e
+    um navegador a menos, sem baixar a RAM do buffer (JPEG a mais iria para o cache e degradaria as versões seguintes)."""
+    workers_ov = max(1, int(getattr(cfg, "render_workers", 3) or 3))
+    workers_pl = max(1, int(os.environ.get("EDITOR_PLANOS_WORKERS") or min(3, nucleos() // 2)))
+    if seguro:
+        workers_pl, workers_ov = 1, max(1, workers_ov - 1)
+    return workers_pl, workers_ov
+
+
+def _recursos_inicio(trabalho: pathlib.Path, vigia: Vigia) -> dict:
+    """Base do oom_kill gravada no começo; se a tentativa anterior morreu sem relatório, o arquivo dela ainda está lá e dá o
+    delta desde então (o OOM que matou o worker aparece na tentativa seguinte, como fato)."""
+    arq = trabalho / "recursos_inicio.json"
+    extra: dict = {}
+    try:
+        ant = json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else None
+    except (OSError, ValueError):
+        ant = None
+    agora = (vigia.ini or {}).get("oom_kill")
+    if ant and ant.get("oom_kill") is not None and agora is not None:
+        extra["oom_kill_desde_tentativa_anterior"] = agora - int(ant["oom_kill"])
+    if agora is not None:
+        try:
+            gravar_json(arq, {"oom_kill": agora, "ts": time.time()})
+        except OSError:
+            pass
+    return extra
+
+
 def montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela: tuple[float, float] | None = None,
-           progresso=None, cache_planos: pathlib.Path | None = None, sons_reais: dict | None = None) -> dict:
-    """`sons_reais` = relatório de `motor.sons_reais.preparar` (a etapa chama antes; aqui não há rede)."""
+           progresso=None, cache_planos: pathlib.Path | None = None, sons_reais: dict | None = None,
+           seguro: bool = False) -> dict:
+    """`sons_reais` = relatório de `motor.sons_reais.preparar` (a etapa chama antes; aqui não há rede).
+    `seguro` = modo seguro da nova tentativa (ver `paralelismo`)."""
     validar_edl(edl)
     trabalho = pathlib.Path(trabalho)
     trabalho.mkdir(parents=True, exist_ok=True)
+    with Vigia() as vigia:                                  # 27/11: pico de memória e de pids e oom_kill, gravados no relatório
+        return _montar(edl, trabalho, fontes, cfg, janela=janela, progresso=progresso, cache_planos=cache_planos,
+                       sons_reais=sons_reais, seguro=seguro, vigia=vigia)
+
+
+def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, progresso, cache_planos, sons_reais,
+            seguro: bool, vigia: Vigia) -> dict:
     nice = int(getattr(cfg, "nice", 5) or 0)
-    workers_ov = max(1, int(getattr(cfg, "render_workers", 3) or 3))
-    # planos em paralelo: EDITOR_PLANOS_WORKERS manda (com mais memória no servidor, sobe junto); sem ela, até 3
-    workers_pl = max(1, int(os.environ.get("EDITOR_PLANOS_WORKERS") or min(3, (os.cpu_count() or 4) // 2)))
+    workers_pl, workers_ov = paralelismo(cfg, seguro)
+    extra_rec = _recursos_inicio(trabalho, vigia)
     cache_planos = cache_planos or (pathlib.Path(cfg.dados) / "cache" / "planos")
     tempos: dict = {}
+    est_pl: dict = {}
     prog = progresso or (lambda p, m=None: None)
 
     def cronometro(nome, fn, *a, **k):
@@ -130,8 +179,12 @@ def montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela: tu
         ps_au = passos.inicio("montagem.voz", ferramenta="DeepFilterNet3 (limpeza com IA, local) + nivelamento", n=n_voz)
         f_au = ex.submit(audio)
         ps_pl = passos.inicio("montagem.planos", ferramenta="ffmpeg: cor por ambiente, estabilização e enquadre", n=n_pl)
+        if seguro:
+            ps_pl.anotar(modo="seguro", workers=workers_pl)
         res_pl = cronometro("planos", PL.renderizar, edl, fontes, cache_planos, workers=workers_pl, nice=nice, janela=janela,
-                            progresso=lambda p, m=None: prog(0.05 + 0.55 * p, m))
+                            progresso=lambda p, m=None: prog(0.05 + 0.55 * p, m), estatisticas=est_pl)
+        if est_pl.get("quedas_pool"):
+            ps_pl.anotar(quedas_pool=est_pl["quedas_pool"])
         do_cache = sum(1 for v in res_pl.values() if v.get("cache"))
         ps_pl.achou(f"{len(res_pl)} planos com cor e enquadre" + (f" ({do_cache} já estavam prontos)" if do_cache else ""))
         passos.fim(ps_pl, s=tempos.get("planos"))
@@ -158,22 +211,31 @@ def montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela: tu
         ps_cp.achou(f"{res_comp.get('quadros')} quadros compostos" + (f", {res_comp['quadros_sem_plano']} sem plano" if res_comp.get("quadros_sem_plano") else ""))
     tempos["total"] = round(time.time() - t_ini, 2)
     cor = revisao_cor(edl, res_pl, trabalho / "cor")
+    vigia.parar()
+    recursos = {**(vigia.relatorio() or {}), **extra_rec} or None
     st = res_ov.get("stats") or {}
     rel = {
         "versao": VERSAO, "edl_hash": hash_obj(edl), "kit": OV._versao_kit(), "janela": list(janela) if janela else None,
         "final": res_comp["final"], "mix": res_au["mix"], "stems": res_au["stems"], "overlay_dir": res_ov.get("dir"),
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
-        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x")} if v.get("info") else {})}
+        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x")} if v.get("info") else {}),
+                       **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer") if k2 in v["info"]} if v.get("info") else {})}
                    for k, v in res_pl.items()},
+        # 27/11: fonte que acabou antes do plano (quadro segurado) aparece aqui, não só no info do plano
+        "avisos_planos": [f"{k}: {v['info']['aviso']}" for k, v in res_pl.items() if (v.get("info") or {}).get("aviso")],
         "audio": {k: v for k, v in res_au.items() if k not in ("stems",)},
         "cor": cor, "avisos_cor": [f"{c['plano']}: {c['saturacao']['aviso']}" for c in cor if (c.get("saturacao") or {}).get("aviso")],
         "avisos_trilha": list((res_au.get("trilha") or {}).get("avisos") or []),   # música que acabou antes do filme (M4)
         "composicao": res_comp, "tempos": tempos,
+        # 27/11 (estabilidade): paralelismo usado, quedas do pool de planos e o que o cgroup viu (OOM, pids, memória)
+        "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro, **est_pl},
+        "recursos": recursos,
     }
     if edl.get("sons_reais"):
         rel["sons_reais"] = _sons_no_relatorio(edl, sons_reais, res_au.get("reais"))
     gravar_json(trabalho / "montagem.json", rel)
+    (trabalho / "recursos_inicio.json").unlink(missing_ok=True)   # terminou: a próxima tentativa não herda esta base
     prog(1.0, "Montagem pronta")
     return rel
 
@@ -390,7 +452,8 @@ def etapa_montagem(ctx) -> dict:
                 sons = {"itens": [], "faltaram": [{"id": it["id"], "desc": it["desc"], "motivo": f"preparação quebrou ({type(e).__name__})", "pendente": True}
                                                   for it in edl["sons_reais"]], "pendentes": len(edl["sons_reais"]), "avisos": [], "licenca": SONS.LICENCA}
             _achado_sons(ps_sr, sons, len(edl["sons_reais"]))
-    rel = montar(edl, trabalho, Fontes(edl, arm, ctx.cfg.dados), ctx.cfg, progresso=ctx.progresso, sons_reais=sons)
+    rel = montar(edl, trabalho, Fontes(edl, arm, ctx.cfg.dados), ctx.cfg, progresso=ctx.progresso, sons_reais=sons,
+                 seguro=modo_seguro(ctx.job))
     base = f"saidas/{p}/{v}"
     _gravar(arm, f"{base}/final.mp4", pathlib.Path(rel["final"]))
     _gravar(arm, f"{base}/mix.wav", pathlib.Path(rel["mix"]))
