@@ -155,6 +155,36 @@ def _retirar_das_entregas(con, pid: str, versao: str) -> None:
         banco.enfileirar(con, "entregas", pid, versao, entrada={"acao": "retirar"}, prioridade=6)
 
 
+@rotas.post("/projetos/{pid}/versoes/{versao}/consertar", status_code=202)
+def consertar_versao(pid: str, versao: str):
+    """28/11: "Consertar só o que falhou". A versão mais nova que a conferência segurou volta para a direção com o relatório da
+    conferência: o editor conserta só o ponto reprovado no EDL dela (sem refazer a direção) e monta a versão seguinte. O que não
+    tem conserto local cai na direção normal, como sempre."""
+    import re
+    if not re.fullmatch(r"v[0-9]{1,3}", versao):
+        raise HTTPException(422, "versão inválida")
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        v = con.execute("SELECT id, estado FROM versoes WHERE projeto=? ORDER BY criado DESC, rowid DESC LIMIT 1", (pid,)).fetchone()
+        if v is None or v["id"] != versao:
+            raise HTTPException(409, "só a versão mais nova pode ser consertada")
+        if v["estado"] != "reprovada_qa":
+            raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+                       (pid,)).fetchone():
+            raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
+        try:
+            qa = _armazem(cfg).ler_json(f"saidas/{pid}/{versao}/qa.json")
+        except FileNotFoundError:
+            raise HTTPException(404, "a conferência desta versão não foi guardada") from None
+        d = _projeto(con, pid)["dados"]
+        d["correcoes_auto"] = 0
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+        banco.enfileirar(con, "direcao", pid, entrada={"corrigir_qa": qa, "versao_anterior": versao}, prioridade=1)
+        banco.mudar_estado(con, pid, "dirigindo", f"Consertando só o que a conferência reprovou na {versao.upper()}.")
+        return {"consertando": True, "versao": versao}
+
+
 @rotas.post("/projetos/{pid}/versoes/{versao}/reprovar")
 def reprovar(pid: str, versao: str, corpo: Reprovacao):
     with _con() as (cfg, con):

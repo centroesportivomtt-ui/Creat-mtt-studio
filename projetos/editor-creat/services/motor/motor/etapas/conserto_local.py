@@ -1,0 +1,154 @@
+"""Conserto cirúrgico depois da conferência (pedido do Marcos, 28/11): quando a conferência reprova, o editor conserta SÓ o ponto
+que falhou, no EDL da versão anterior, e monta a versão seguinte. Nada de pedir ao diretor a direção inteira de novo (2,5 a 4 min
+e dinheiro por rodada, e o que já estava certo podia mudar).
+
+O que se conserta aqui, sem modelo e sem chamada paga:
+- cobertura_sintonia: plano de apoio com rosto por cima da fala de outra pessoa. O trecho que falhou volta para o plano de quem
+  fala (mesma câmera e mesmo relógio da peça de voz, então a boca bate por construção). O resto do plano fica como estava.
+- fala_cortada: o fim da peça sobe até a primeira pausa de verdade depois da palavra (e o começo desce até a pausa antes), com
+  as mesmas funções da conferência; o resto do filme anda no mapa de tempo de `cortes.aplicar`.
+
+O que não se conserta aqui (voz_externa, frase_repetida, tom de sala...) volta na lista `restantes`: aí a direção normal assume,
+como antes. Sem nada consertado, nada muda."""
+from __future__ import annotations
+
+import copy
+
+from motor.etapas.qa import cobertura_sintonia as CS
+
+MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada")
+Y_LEGENDA_MAX = 0.70       # a zona segura (QA) barra texto abaixo de ~0,78 da altura
+
+
+def _src(x: dict, t: float) -> float:
+    return CS._src(x, t)
+
+
+def _modelo(planos: list[dict], fonte: str, t: float, excluir: str) -> dict | None:
+    """Plano da mesma câmera (de preferência o mais perto no tempo) para herdar enquadre, cor e tratamento."""
+    cand = [p for p in planos if p["id"] != excluir and CS._base(p["fonte"]) == CS._base(fonte) and not p.get("janela") and not p.get("rampa")]
+    return min(cand, key=lambda p: abs((float(p["t0"]) + float(p["t1"])) / 2 - t)) if cand else None
+
+
+def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
+    """Troca, NO LUGAR, o trecho de cada plano reprovado que cobre fala que não é dele pelo plano de quem fala. Devolve as notas."""
+    planos = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
+    vozes = {v["id"]: v for v in edl.get("voz") or []}
+    alvo = set(reprovados or [])
+    novos, notas = [], []
+    for p in planos:
+        if p["id"] not in alvo or p.get("janela") or p.get("rampa"):
+            novos.append(p)
+            continue
+        cruz = sorted((x for x in CS.cruzamentos([p], list(vozes.values())) if not x["sincronizado"]), key=lambda x: x["a"])
+        if not cruz:
+            novos.append(p)
+            continue
+        t0, t1 = float(p["t0"]), float(p["t1"])
+        trechos = []                                         # [a, b, voz] sem sobreposição
+        for x in cruz:
+            if trechos and x["a"] < trechos[-1][1] + 1e-6:
+                if x["voz"] == trechos[-1][2]:
+                    trechos[-1][1] = max(trechos[-1][1], x["b"])
+                continue                                      # duas câmeras no mesmo trecho: fica o primeiro
+            trechos.append([x["a"], x["b"], x["voz"]])
+        for tr in trechos:                                    # sobra pequena nas pontas é absorvida pelo trecho trocado
+            if tr[0] - t0 < MIN_SOBRA_S:
+                tr[0] = t0
+            if t1 - tr[1] < MIN_SOBRA_S:
+                tr[1] = t1
+        cursor, n = t0, 0
+        for a, b, vid in trechos:
+            v = vozes[vid]
+            if a > cursor + 1e-6:                             # parte do plano antes do trecho: continua o plano de apoio
+                novos.append({**copy.deepcopy(p), "id": f"{p['id']}p{n}", "t0": round(cursor, 4), "t1": round(a, 4),
+                              "s0": round(_src(p, cursor), 4)})
+                n += 1
+            modelo = _modelo(planos, v["fonte"], (a + b) / 2, p["id"]) or p
+            q = copy.deepcopy(modelo)
+            q.update({"id": f"{p['id']}p{n}", "bloco": p.get("bloco", modelo.get("bloco")), "t0": round(a, 4), "t1": round(b, 4),
+                      "fonte": v["fonte"], "vel": float(v.get("vel", 1.0) or 1.0), "s0": round(_src(v, a), 4)})
+            novos.append(q)
+            notas.append(f"{p['id']}: {a:.2f}-{b:.2f} s volta para quem fala ({vid}, câmera {v['fonte']})")
+            n += 1
+            cursor = b
+        if t1 > cursor + 1e-6:                                # resto do plano depois do último trecho
+            novos.append({**copy.deepcopy(p), "id": f"{p['id']}p{n}", "t0": round(cursor, 4), "t1": round(t1, 4),
+                          "s0": round(_src(p, cursor), 4)})
+    novos.sort(key=lambda p: float(p["t0"]))
+    edl["planos"] = novos
+    return notas
+
+
+def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict) -> dict:
+    """{id da peça: {"s1"|"s0": novo ponto}} para as pontas que a conferência reprovou: o fim vai até a primeira pausa de verdade
+    depois da palavra, o começo volta até a pausa antes. Ponta que bateria em outra peça da mesma câmera fica de fora."""
+    from motor.etapas.montagem import cortes as C
+    vz = {v["id"]: v for v in edl.get("voz") or []}
+    out: dict[str, dict] = {}
+    for pr in problemas or []:
+        v = vz.get(pr.get("id"))
+        if v is None or v["fonte"] not in envs:
+            continue
+        env, off = envs[v["fonte"]], float(offs.get(v["fonte"], 0.0))
+        outras = [o for o in vz.values() if o is not v and o["fonte"] == v["fonte"]]
+        if pr.get("onde") == "fim":
+            depois = [o["s0"] - off for o in outras if o["s0"] - off > v["s1"] - off + 0.05]
+            ext = C._deixar_terminar(env, v["s1"] - off, (min(depois) - 0.05) if depois else None)
+            if ext is not None:
+                out.setdefault(v["id"], {})["s1"] = round(ext + off, 3)
+        elif pr.get("onde") == "inicio":
+            antes = [o["s1"] - off for o in outras if o["s1"] - off < v["s0"] - off - 0.05]
+            ext = C._deixar_comecar(env, v["s0"] - off, (max(antes) + 0.05) if antes else None)
+            if ext is not None:
+                out.setdefault(v["id"], {})["s0"] = round(ext + off, 3)
+    return out
+
+
+def checagens_que_barram(qa: dict) -> dict[str, dict]:
+    return {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("bloqueia")}
+
+
+def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list[str], list[str]]:
+    """(edl novo, o que foi consertado, o que NÃO tem conserto local). O EDL de entrada não é alterado."""
+    novo = copy.deepcopy(edl)
+    barram = checagens_que_barram(qa)
+    feitos, restantes = [], [i for i in barram if i not in IDS_CONSERTAVEIS]
+    cs = barram.get("cobertura_sintonia")
+    if cs:
+        notas = consertar_cobertura(novo, ((cs.get("valor") or {}).get("reprovados")) or [])
+        if notas:
+            feitos += notas
+        else:
+            restantes.append("cobertura_sintonia")
+    fc = barram.get("fala_cortada")
+    if fc:
+        forcar = {}
+        if fontes is not None:
+            try:
+                from motor.etapas.montagem import cortes as C
+                envs, offs = C.envelopes(novo, fontes, cfg)
+                forcar = forcar_cortes(novo, ((fc.get("valor") or {}).get("problemas")) or [], envs, offs)
+            except Exception:  # noqa: BLE001 - sem ouvir a fonte, a fala cortada volta para a direção
+                forcar = {}
+        if forcar:
+            from motor.etapas.montagem import cortes as C
+            rel = C.ajustar_edl(novo, fontes, cfg, forcar_marca=True, forcar=forcar)
+            if rel.get("estado") == "ajustado":
+                feitos += [f"{i}: fala termina na pausa de verdade" for i in sorted(forcar)]
+            else:
+                restantes.append("fala_cortada")
+        else:
+            restantes.append("fala_cortada")
+    rosto = [c for c in (qa or {}).get("checagens") or [] if c.get("id") == "legenda_sobre_rosto" and not c.get("ok")]
+    if rosto and feitos:
+        # a legenda tem um y só para o filme todo (0,62): com cruzamento no rosto, ela desce um passo (teto 0,70, dentro da
+        # zona segura). Só junto de outro conserto: a checagem sozinha é aviso e não gera versão nova.
+        leg = novo.get("legendas") or {}
+        y = float(leg.get("y", 0.62))
+        if y < Y_LEGENDA_MAX - 1e-6:
+            leg["y"] = round(min(Y_LEGENDA_MAX, y + 0.08), 3)
+            novo["legendas"] = leg
+            feitos.append(f"legendas: descem de {y:.2f} para {leg['y']:.2f} (estavam sobre o rosto)")
+    return novo, feitos, sorted(set(restantes))

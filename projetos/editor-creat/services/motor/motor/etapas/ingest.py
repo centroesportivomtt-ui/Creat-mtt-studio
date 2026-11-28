@@ -397,6 +397,30 @@ def _importar(ctx: Contexto, row, url: str):
     return con.execute("SELECT * FROM arquivos WHERE projeto=? AND id=?", (p, a)).fetchone()
 
 
+def _baixar_do_r2(ctx: Contexto, row, r2: dict):
+    """Original enviado direto do navegador ao R2: baixa para o disco do editor com 8 a 16 conexões (Range) e a cópia no R2 fica
+    como seguro (a regra de ciclo de vida do bucket apaga em 30 dias). A leitura e a montagem leem do volume."""
+    from motor import baixar_paralelo
+    from motor.provedores.envio_r2 import EnvioR2
+    con, arm, p, a = ctx.con, ctx.armazenamento, ctx.projeto, ctx.alvo
+    pasta = Path(ctx.cfg.dados) / "tmp" / f"r2_{p}_{a}"
+    pasta.mkdir(parents=True, exist_ok=True)
+
+    def prog(feito, total):
+        ctx.progresso(min(0.9, feito / total) if total else 0.05, f"Trazendo do armazenamento: {feito / 2**20:.0f} de {total / 2**20:.0f} MB")
+    try:
+        s3 = EnvioR2()
+        tam = baixar_paralelo.baixar(s3.url_leitura(r2["chave"]), pasta / "orig", conexoes=12, progresso=prog)
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(pasta, ignore_errors=True)
+        raise ErroDefinitivo(f"não consegui trazer o vídeo do armazenamento ({type(e).__name__}: {str(e)[:120]})") from e
+    arm.gravar(row["chave"], pasta / "orig", mover=True)
+    con.execute("UPDATE arquivos SET bytes=? WHERE projeto=? AND id=?", (tam, p, a))
+    shutil.rmtree(pasta, ignore_errors=True)
+    banco.emitir(con, p, "etapa_progresso", etapa="ingest", alvo=a, progresso=0.9, mensagem=f"Vídeo trazido do armazenamento ({tam / 2**20:.0f} MB)")
+    return con.execute("SELECT * FROM arquivos WHERE projeto=? AND id=?", (p, a)).fetchone()
+
+
 # ---------------- a etapa ----------------
 @etapa("ingest")
 def ingest(ctx: Contexto) -> dict:
@@ -407,7 +431,10 @@ def ingest(ctx: Contexto) -> dict:
     if row is None:
         raise ErroDefinitivo(f"arquivo {a} não está registrado no projeto {p}")
     url = (ctx.job.get("entrada") or {}).get("url")
-    if url and not arm.existe(row["chave"]):
+    r2 = (ctx.job.get("entrada") or {}).get("r2")
+    if r2 and not arm.existe(row["chave"]):
+        row = _baixar_do_r2(ctx, row, r2)                    # 28/11: o navegador subiu direto para o R2; aqui desce em várias conexões
+    elif url and not arm.existe(row["chave"]):
         row = _importar(ctx, row, url)
     chave = row["chave"]
     if not arm.existe(chave):

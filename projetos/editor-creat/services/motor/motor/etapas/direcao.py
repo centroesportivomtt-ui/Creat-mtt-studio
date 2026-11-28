@@ -290,6 +290,10 @@ def rodar(ctx) -> dict:
             correcao["direcao_anterior"] = arm.ler_json(f"projetos/{p}/direcao_{n_ant}.json")
         except FileNotFoundError:
             pass
+    if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
+        feito_local = _conserto_local(ctx, arm, indice, chave, correcao)      # 28/11: só o ponto que falhou, sem refazer a direção
+        if feito_local is not None:
+            return feito_local
     from motor.cerebro import edl_fixo
     if ctx.cfg.cerebro == "fixture" and edl_fixo.ativo():
         return _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao)
@@ -329,6 +333,68 @@ def rodar(ctx) -> dict:
                  mensagem=f"Direção pronta ({r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala). Custo: US$ {total['custo_usd']:.2f}.",
                  dados={"tokens": total, "avisos": r["avisos"][:5]})
     return {"versao": v, "duracao": r["edl"]["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"], "cerebro": cerebro.nome}
+
+
+MAX_CONSERTOS_SEGUIDOS = 2
+
+
+def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict | None:
+    """Pedido do Marcos (28/11): a conferência reprovou, então conserta SÓ o que falhou no EDL da versão anterior e monta a
+    seguinte, sem chamar o diretor (a direção inteira de novo custa 2,5 a 4 min e dinheiro, e o que estava certo podia mudar).
+    None = não há conserto local (ou ele já foi tentado duas vezes seguidas): a direção normal assume, como antes."""
+    import copy
+    import re
+    import validar
+    from motor.etapas import conserto_local
+    from motor.etapas.montagem.comum import Fontes
+    p = ctx.projeto
+    m = re.fullmatch(r"v([0-9]{1,3})", str(correcao.get("versao_anterior") or ""))
+    if not m:
+        return None
+    n_ant = int(m.group(1))
+    try:
+        edl_ant = arm.ler_json(f"saidas/{p}/v{n_ant}/edl.json")
+        d_ant = arm.ler_json(f"projetos/{p}/direcao_{n_ant}.json")
+    except FileNotFoundError:
+        return None
+    qa = correcao.get("corrigir_qa") or {}
+    if not qa.get("checagens"):
+        try:
+            qa = arm.ler_json(f"saidas/{p}/v{n_ant}/qa.json")
+        except FileNotFoundError:
+            return None
+    seguidos = int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
+    if seguidos >= MAX_CONSERTOS_SEGUIDOS:
+        return None
+    try:
+        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, arm, ctx.cfg.dados), cfg=ctx.cfg)
+    except Exception:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
+        return None
+    if not feitos:
+        return None
+    n = int(indice.get("ultima", 0)) + 1
+    v = f"v{n}"
+    novo["origem"].update({"versao": v, "cerebro": "conserto_local",
+                           "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})
+    erros = validar.erros("edl", novo)
+    if erros:
+        return None
+    arm.gravar_json(f"projetos/{p}/direcao_{n}.json", copy.deepcopy(d_ant))
+    arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
+                                                    "cerebro": "conserto_local"})
+    arm.gravar_json(f"saidas/{p}/{v}/edl.json", novo)
+    indice["por_entrada"][chave] = v
+    indice["ultima"] = n
+    arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
+    ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
+    resumo = f"Conserto só do que falhou na V{n_ant}: {len(feitos)} ajuste(s)" + (f"; sem conserto local: {', '.join(restantes)}" if restantes else "")
+    try:
+        passos.achou(resumo)
+    except Exception:  # noqa: BLE001 - o relato nunca derruba o conserto
+        pass
+    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Custo da direção: US$ 0,00.",
+                 dados={"conserto_local": feitos[:30], "restantes": restantes})
+    return {"versao": v, "duracao": novo["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "conserto_local"}
 
 
 def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict) -> dict:

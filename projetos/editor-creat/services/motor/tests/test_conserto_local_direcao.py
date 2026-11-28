@@ -1,0 +1,93 @@
+"""A direção escolhe o conserto local quando a conferência reprova (28/11): sem cérebro, sem custo, só o que falhou."""
+import json
+import pathlib
+
+from conversa_util import app_conversa, con, novo_projeto  # noqa: F401
+from motor import banco, config, worker
+from motor.etapas.qa import cobertura_sintonia as CS
+
+DADOS = pathlib.Path(__file__).parent / "dados"
+
+
+def _arm():
+    from motor.api.direcao import _armazem
+    return _armazem(config.carregar())
+
+
+def _sql(q, *a):
+    k = con()
+    try:
+        return [dict(r) for r in k.execute(q, a)]
+    finally:
+        k.close()
+
+
+def _projeto_reprovado(c, so=("cobertura_sintonia",), seguidos=0):
+    pid = novo_projeto(c, estado="dirigindo", versoes=[("v1", "reprovada_qa")])
+    edl = json.loads((DADOS / "bastidor21_v12_edl.json").read_text(encoding="utf-8"))
+    qa = json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8"))
+    qa["checagens"] = [x for x in qa["checagens"] if x["id"] in so]
+    edl["projeto"] = pid
+    edl["origem"]["versao"] = "v1"
+    if seguidos:
+        edl["origem"]["conserto_local"] = {"seguidos": seguidos}
+    arm = _arm()
+    arm.gravar_json(f"projetos/{pid}/catalogo.json", {"projeto": pid, "clipes": []})
+    arm.gravar_texto(f"projetos/{pid}/catalogo.txt", "catalogo")
+    arm.gravar_json(f"projetos/{pid}/pedido.json", {"versao": "1", "projeto": pid, "texto": "reel"})
+    arm.gravar_json(f"projetos/{pid}/direcao_1.json", {"conceito": "x", "blocos": []})
+    arm.gravar_json(f"projetos/{pid}/direcoes.json", {"por_entrada": {}, "ultima": 1})
+    arm.gravar_json(f"saidas/{pid}/v1/edl.json", edl)
+    k = con()
+    banco.enfileirar(k, "direcao", pid, entrada={"corrigir_qa": qa, "versao_anterior": "v1"})
+    k.close()
+    return pid, edl
+
+
+def test_reprovacao_de_cobertura_vira_versao_nova_sem_chamar_o_cerebro(app_conversa, monkeypatch):
+    import motor.provedores as P
+    chamadas = []
+    real = P.provedor
+    monkeypatch.setattr(P, "provedor", lambda tipo, cfg=None: chamadas.append(tipo) or (real(tipo, cfg) if cfg is not None else real(tipo)))
+    with app_conversa() as c:
+        pid, edl = _projeto_reprovado(c)
+        assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+        assert "cerebro" not in chamadas
+        arm = _arm()
+        v2 = arm.ler_json(f"saidas/{pid}/v2/edl.json")
+        assert v2["origem"]["cerebro"] == "conserto_local" and v2["origem"]["conserto_local"]["seguidos"] == 1
+        assert not CS.coberturas(v2["planos"], v2["voz"]).keys() & {"P00", "P17", "P25", "P34", "P35", "P37", "P38", "P42"}
+        assert v2["voz"] == edl["voz"] and v2["duracao"] == edl["duracao"]
+        assert arm.ler_json(f"projetos/{pid}/uso_2.json")["total"]["custo_usd"] == 0
+        assert arm.ler_json(f"projetos/{pid}/direcao_2.json") == arm.ler_json(f"projetos/{pid}/direcao_1.json")
+        assert arm.ler_json(f"projetos/{pid}/direcoes.json")["ultima"] == 2
+        assert {r["id"]: r["estado"] for r in _sql("SELECT id, estado FROM versoes WHERE projeto=?", pid)}["v2"] == "montando"
+        assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["montagem"]
+
+
+def test_conserto_seguido_duas_vezes_deixa_a_direcao_normal_assumir(app_conversa, monkeypatch):
+    import motor.provedores as P
+    chamadas = []
+    real = P.provedor
+    monkeypatch.setattr(P, "provedor", lambda tipo, cfg=None: chamadas.append(tipo) or (real(tipo, cfg) if cfg is not None else real(tipo)))
+    with app_conversa() as c:
+        pid, _ = _projeto_reprovado(c, seguidos=2)
+        worker.main(["--ate-ocioso", "--etapas", "direcao"])
+        assert "cerebro" in chamadas, "com 2 consertos seguidos o diretor assume (cai em erro no cérebro de teste, e tudo bem)"
+        assert not _arm().existe(f"saidas/{pid}/v2/edl.json") or _arm().ler_json(f"saidas/{pid}/v2/edl.json")["origem"].get("cerebro") != "conserto_local"
+
+
+def test_rota_consertar_enfileira_a_direcao_com_o_relatorio_da_conferencia(app_conversa):
+    with app_conversa() as c:
+        pid, _ = _projeto_reprovado(c)
+        k = con()
+        k.execute("DELETE FROM jobs WHERE projeto=?", (pid,))
+        k.close()
+        qa = json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8"))
+        _arm().gravar_json(f"saidas/{pid}/v1/qa.json", qa)
+        assert c.post(f"/v1/projetos/{pid}/versoes/v9/consertar").status_code == 409          # não é a mais nova
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
+        assert r.status_code == 202 and r.json() == {"consertando": True, "versao": "v1"}
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 409          # já está trabalhando
+        assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+        assert _arm().ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"

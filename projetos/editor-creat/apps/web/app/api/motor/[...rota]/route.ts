@@ -92,3 +92,4 @@ async function repassar(req: Request, ctx: Ctx): Promise<Response> {
 export const GET = repassar;
 export const HEAD = repassar;
 export const POST = repassar;
+export const DELETE = repassar;

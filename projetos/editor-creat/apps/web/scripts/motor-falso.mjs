@@ -550,6 +550,7 @@ async function rotear(req, res) {
     (async () => { await dormir(PASSO); a.nome = decodeURIComponent(u.split('/').pop()?.split('?')[0] || 'arquivo-importado.mp4'); a.bytes = 1; await lerArquivo(p, a); })();
     return json(res, 202, { id: a.id, mensagem: 'Importação na fila: o editor baixa e já começa a ler.' });
   }
+  if (r3 === 'envio' && M === 'POST' && r4 === 'iniciar') return json(res, 200, { ligado: false });   // 28/11: sem R2 (igual ao servidor real sem as chaves)
   if (r3 === 'fechar-envio') {
     if (!p.arquivos.length) return falha(res, 409, 'nenhum arquivo enviado ainda');
     p.dados.envio_fechado = true;

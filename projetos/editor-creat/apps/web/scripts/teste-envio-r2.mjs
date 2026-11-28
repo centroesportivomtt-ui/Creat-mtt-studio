@@ -45,6 +45,7 @@ function servidor({ parte = 64 * MiB, paralelas = 6, urlsIniciais = null, falhaI
     s.chamadas.push(`${metodo} ${rota}`);
     if (rota === '/iniciar') {
       if (falhaIniciar === 'rede') throw new TypeError('fetch failed');
+      if (falhaIniciar === 'desligado') return resp({ ligado: false }, 200);
       if (falhaIniciar) return resp({ detail: 'sem R2' }, falhaIniciar);
       const { tamanho } = JSON.parse(init.body);
       const n = Math.ceil(tamanho / parte);
@@ -153,4 +154,9 @@ test('falha definitiva depois de esgotar os recuos', async () => {
     EnvioFalhou,
   );
   assert.equal(s.concluido, null);
+});
+
+test('servidor sem R2 responde 200 com ligado:false e cai no envio antigo (sem erro de rede no console)', async () => {
+  const s = servidor({ falhaIniciar: 'desligado' });
+  await assert.rejects(enviarParaR2(arq(100 * MiB), { projeto: 'p_abcd', fetcher: s.fetcher, put: async () => ({ status: 200, etag: 'x' }), armazem: memoria(), espera: semEspera }), EnvioDiretoIndisponivel);
 });

@@ -172,7 +172,8 @@ export async function enviarParaR2(arquivo: ArquivoLike, op: Opcoes): Promise<{ 
     }
     if (r.status === 401) throw new EnvioFalhou('Sua sessão expirou. Entre de novo e escolha o arquivo para continuar.', 401);
     if (!r.ok) throw new EnvioDiretoIndisponivel(`iniciar respondeu ${r.status}`);
-    const ini = (await r.json()) as Iniciado;
+    const ini = (await r.json()) as Iniciado & { ligado?: boolean };
+    if (ini.ligado === false) throw new EnvioDiretoIndisponivel('envio direto desligado neste servidor');   // 200, sem erro no console
     if (!parteValida(ini.parte_bytes, total)) throw new EnvioDiretoIndisponivel('parte inválida');
     aid = ini.arquivo_id; parteBytes = ini.parte_bytes; paralelas = ini.paralelas;
     for (const p of ini.partes) urls.set(p.n, p.url);
