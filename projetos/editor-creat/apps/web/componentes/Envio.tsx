@@ -1,14 +1,16 @@
 'use client';
+// Envio direto ao R2 (multipart pré-assinado, 28/11) com queda silenciosa para o envio retomável (tus).
 // Envio retomável (tus). Partes de EDITOR_ENVIO_PARTE_MB; a impressão digital inclui o projeto, então o mesmo
 // arquivo em outro projeto não se mistura. Fechou a aba ou caiu a rede: escolha o mesmo arquivo e ele continua.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as tus from 'tus-js-client';
 import { bytesLegiveis } from '@/lib/estados';
+import { EnvioDiretoIndisponivel, EnvioFalhou, EnvioPausado, Medidor, enviarParaR2 } from '@/lib/envioR2';
 
 type EstadoEnvio = 'preparando' | 'enviando' | 'pausado' | 'concluido' | 'erro';
 type Item = {
   chave: string; nome: string; tamanho: number; enviados: number; estado: EstadoEnvio;
-  retomadoDe: number | null; velocidade: number; mensagem: string; upload?: tus.Upload;
+  retomadoDe: number | null; velocidade: number; mensagem: string; upload?: tus.Upload; controle?: AbortController; arquivo?: File;
 };
 type Pendente = { nome: string; tamanho: number; fracao: number | null; storageKey: string; url: string };
 
@@ -43,6 +45,7 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
   const [arrastando, setArrastando] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
   const medidas = useRef(new Map<string, { t: number; b: number }>());
+  const medidores = useRef(new Map<string, Medidor>());
 
   const atualizar = useCallback((chave: string, mudanca: Partial<Item>) => {
     setItens((lista) => lista.map((i) => (i.chave === chave ? { ...i, ...mudanca } : i)));
@@ -88,9 +91,39 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
     return () => window.removeEventListener('beforeunload', aviso);
   }, [itens]);
 
+  // Direto ao R2: partes em paralelo, sem passar pelo servidor. Devolve false se a rota não existe (503/rede):
+  // aí o chamador usa o tus sem o dono perceber.
+  const viaR2 = useCallback(async (arquivo: File, chave: string): Promise<boolean> => {
+    const controle = new AbortController();
+    const medidor = medidores.current.get(chave) ?? new Medidor();
+    medidores.current.set(chave, medidor);
+    atualizar(chave, { controle, arquivo });
+    try {
+      await enviarParaR2(arquivo, {
+        projeto, sinal: controle.signal,
+        aoIniciar: ({ retomadoDe }) => { if (retomadoDe > 0) atualizar(chave, { retomadoDe, enviados: retomadoDe, mensagem: `Retomando de ${Math.floor((retomadoDe / arquivo.size) * 100)}%` }); },
+        aoProgredir(enviados, total) {
+          medidor.amostrar(performance.now(), enviados);
+          setItens((l) => l.map((i) => (i.chave === chave ? { ...i, enviados, tamanho: total, estado: 'enviando', velocidade: medidor.velocidade() || i.velocidade, mensagem: '' } : i)));
+        },
+      });
+      atualizar(chave, { estado: 'concluido', enviados: arquivo.size, mensagem: 'No armazenamento. O motor já está lendo.' });
+      aoConcluir();
+      return true;
+    } catch (e) {
+      if (e instanceof EnvioDiretoIndisponivel) return false;
+      if (e instanceof EnvioPausado) { atualizar(chave, { estado: 'pausado', mensagem: 'Pausado. Toque em continuar quando quiser.' }); return true; }
+      const msg = e instanceof EnvioFalhou && e.status === 401 ? e.message : 'O envio parou. Toque em continuar: ele segue de onde parou.';
+      atualizar(chave, { estado: 'erro', mensagem: msg });
+      return true;
+    }
+  }, [projeto, atualizar, aoConcluir]);
+
   const comecar = useCallback(async (arquivo: File) => {
     const chave = `${impressao(projeto, arquivo)}|${Date.now()}`;
     setItens((l) => [{ chave, nome: arquivo.name, tamanho: arquivo.size, enviados: 0, estado: 'preparando', retomadoDe: null, velocidade: 0, mensagem: 'Preparando…' }, ...l]);
+    if (await viaR2(arquivo, chave)) return;
+    atualizar(chave, { controle: undefined });
     const upload = new tus.Upload(arquivo, {
       endpoint: '/api/envio',
       chunkSize: tamanhoParte(parteMB) * 1024 * 1024,
@@ -150,7 +183,7 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
     } catch { /* sem envio anterior: começa do zero */ }
     upload.start();
     setPendentes((p) => p.filter((x) => !(x.nome === arquivo.name && x.tamanho === arquivo.size)));
-  }, [projeto, parteMB, atualizar, aoConcluir, carregarPendentes]);
+  }, [projeto, parteMB, atualizar, aoConcluir, carregarPendentes, viaR2]);
 
   const [aviso, setAviso] = useState('');
   // Entre tocar em "Escolher" e o seletor devolver os vídeos, o iPhone prepara/baixa cada um (do app Dropbox ou da
@@ -179,10 +212,14 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
     if (entrada.current) entrada.current.value = '';
   };
 
-  const pausar = (i: Item) => { void i.upload?.abort(); atualizar(i.chave, { estado: 'pausado', mensagem: 'Pausado. Toque em continuar quando quiser.' }); };
-  const continuar = (i: Item) => { i.upload?.start(); atualizar(i.chave, { estado: 'enviando', mensagem: '' }); };
+  const pausar = (i: Item) => { i.controle?.abort(); void i.upload?.abort(); atualizar(i.chave, { estado: 'pausado', mensagem: 'Pausado. Toque em continuar quando quiser.' }); };
+  const continuar = (i: Item) => {
+    if (i.controle && i.arquivo) { atualizar(i.chave, { estado: 'enviando', mensagem: '' }); void viaR2(i.arquivo, i.chave); return; }
+    i.upload?.start(); atualizar(i.chave, { estado: 'enviando', mensagem: '' });
+  };
   // Seguir sem um vídeo é escolha explícita do dono: ele tira da lista e só então o envio pode fechar.
   const tirar = (i: Item) => {
+    i.controle?.abort();
     void i.upload?.abort(true).catch(() => null);
     setItens((l) => l.filter((x) => x.chave !== i.chave));
   };
@@ -260,7 +297,7 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
                     {i.retomadoDe !== null && i.estado === 'enviando' ? ` · retomado de ${Math.floor((i.retomadoDe / i.tamanho) * 100)}%` : ''}
                   </span>
                   {i.estado === 'enviando' && <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => pausar(i)}>Pausar</button>}
-                  {(i.estado === 'pausado' || i.estado === 'erro') && i.upload && <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => continuar(i)}>Continuar</button>}
+                  {(i.estado === 'pausado' || i.estado === 'erro') && (i.upload || i.controle) && <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => continuar(i)}>Continuar</button>}
                   {(i.estado === 'pausado' || i.estado === 'erro') && <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => tirar(i)}>Seguir sem ele</button>}
                 </div>
               </li>
