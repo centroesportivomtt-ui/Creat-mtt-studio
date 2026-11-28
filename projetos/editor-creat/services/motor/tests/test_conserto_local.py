@@ -68,3 +68,24 @@ def test_fim_nao_passa_de_outra_peca_da_mesma_camera():
     edl = {"voz": [{"id": "V1", "fonte": "A", "s0": 0.0, "s1": 1.0, "t0": 0, "t1": 1, "vel": 1.0},
                    {"id": "V2", "fonte": "A", "s0": 1.1, "s1": 1.3, "t0": 1, "t1": 1.2, "vel": 1.0}]}
     assert CL.forcar_cortes(edl, [{"id": "V1", "onde": "fim"}], {"A": env}, {"A": 0.0}) == {}
+
+
+def test_fim_sem_pausa_recua_para_antes_da_palavra_partida():
+    """V14 (28/11): «…pilar | Isso» sem pausa até 1,6 s: o fim volta para antes de «Isso» (a frase acaba em «pilar»)."""
+    from tests.test_onda4_cortes import _env_de
+    env = _env_de([(True, 1.0), (False, 0.2), (True, 3.0)])            # fala corrida depois de «Isso»: não há pausa para frente
+    pal = [(0.2, 0.98, "pilar"), (1.2, 1.6, "Isso")]
+    edl = {"voz": [{"id": "V1", "fonte": "A", "s0": 0.0, "s1": 1.3, "t0": 0, "t1": 1.3, "vel": 1.0}]}
+    out = CL.forcar_cortes(edl, [{"id": "V1", "onde": "fim"}], {"A": env}, {"A": 0.0}, {"A": pal})
+    assert 1.0 < out["V1"]["s1"] < 1.2
+
+
+def test_voz_externa_no_som_direto_silencia_so_o_plano_de_apoio():
+    edl, qa = _real()
+    p = next(x for x in edl["planos"] if x["id"] == "P03")
+    p["som_direto_db"] = -20
+    qa2 = {"checagens": [{"id": "voz_externa", "ok": False, "bloqueia": True,
+                          "valor": {"achados": [{"id": "P03", "tipo": "som_direto"}]}}]}
+    novo, feitos, restantes = CL.consertar(edl, qa2)
+    assert restantes == [] and next(x for x in novo["planos"] if x["id"] == "P03")["som_direto_db"] is None
+    assert [x["som_direto_db"] for x in novo["planos"] if x["id"] != "P03"] == [x["som_direto_db"] for x in edl["planos"] if x["id"] != "P03"]

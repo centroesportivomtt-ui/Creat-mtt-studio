@@ -17,7 +17,7 @@ import copy
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada")
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa")
 Y_LEGENDA_MAX = 0.70       # a zona segura (QA) barra texto abaixo de ~0,78 da altura
 
 
@@ -81,7 +81,33 @@ def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
     return notas
 
 
-def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict) -> dict:
+def _recuar_fim(env: dict, s1: float, pal: list, piso: float) -> float | None:
+    """Sem pausa para estender: o fim volta para a pausa ANTES da palavra que o corte partiu (a frase acaba na palavra anterior),
+    com a mesma régua de pausa da conferência (_deixar_terminar procurando do fim da palavra anterior até o começo da partida)."""
+    from motor.etapas.montagem import cortes as C
+    partidas = sorted((w for w in pal if w[0] < s1 - 0.02 < w[1] + 0.3), key=lambda w: -w[0])
+    for w in partidas:
+        antes = [x[1] for x in pal if x[1] <= w[0] + 0.01]
+        de = (max(antes) if antes else w[0] - 0.6) - 0.02
+        if de <= piso + 0.3:
+            continue
+        ext = C._deixar_terminar(env, de, w[0] - 0.01)
+        if ext is not None:
+            return ext
+    return None
+
+
+def _avancar_inicio(env: dict, s0: float, pal: list, teto: float) -> float | None:
+    """Começo colado sem pausa antes: a peça começa na palavra seguinte (sem o resto de sílaba)."""
+    from motor import audio_fala as AF
+    for w in sorted((w for w in pal if s0 + 0.02 < w[0] < s0 + 0.8), key=lambda w: w[0]):
+        for cand in (w[0] - 0.05, w[0] - 0.03):
+            if cand < teto - 0.3 and AF.corte_inicial_ok(env, cand)[0]:
+                return round(cand, 3)
+    return None
+
+
+def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals: dict | None = None) -> dict:
     """{id da peça: {"s1"|"s0": novo ponto}} para as pontas que a conferência reprovou: o fim vai até a primeira pausa de verdade
     depois da palavra, o começo volta até a pausa antes. Ponta que bateria em outra peça da mesma câmera fica de fora."""
     from motor.etapas.montagem import cortes as C
@@ -96,11 +122,17 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict) -> d
         if pr.get("onde") == "fim":
             depois = [o["s0"] - off for o in outras if o["s0"] - off > v["s1"] - off + 0.05]
             ext = C._deixar_terminar(env, v["s1"] - off, (min(depois) - 0.05) if depois else None)
+            if ext is None:
+                pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
+                ext = _recuar_fim(env, v["s1"] - off, pal, v["s0"] - off)
             if ext is not None:
                 out.setdefault(v["id"], {})["s1"] = round(ext + off, 3)
         elif pr.get("onde") == "inicio":
             antes = [o["s1"] - off for o in outras if o["s1"] - off < v["s0"] - off - 0.05]
             ext = C._deixar_comecar(env, v["s0"] - off, (max(antes) + 0.05) if antes else None)
+            if ext is None:
+                pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
+                ext = _avancar_inicio(env, v["s0"] - off, pal, v["s1"] - off)
             if ext is not None:
                 out.setdefault(v["id"], {})["s0"] = round(ext + off, 3)
     return out
@@ -122,6 +154,21 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             feitos += notas
         else:
             restantes.append("cobertura_sintonia")
+    ve = barram.get("voz_externa")
+    if ve:
+        achados = ((ve.get("valor") or {}).get("achados")) or []
+        diretos = {a["id"] for a in achados if a.get("tipo") == "som_direto"}
+        outros = [a for a in achados if a.get("tipo") != "som_direto"]
+        mudos = []
+        for p in novo.get("planos") or []:
+            base = p["id"].split("p")[0] if "p" in p["id"][1:] else p["id"]
+            if (p["id"] in diretos or base in diretos) and p.get("som_direto_db") is not None:
+                p["som_direto_db"] = None
+                mudos.append(p["id"])
+        if mudos:
+            feitos.append(f"som direto silenciado em {', '.join(mudos)} (tinha conversa de fundo)")
+        if outros or not mudos:
+            restantes.append("voz_externa")
     fc = barram.get("fala_cortada")
     if fc:
         forcar = {}
@@ -129,7 +176,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             try:
                 from motor.etapas.montagem import cortes as C
                 envs, offs = C.envelopes(novo, fontes, cfg)
-                forcar = forcar_cortes(novo, ((fc.get("valor") or {}).get("problemas")) or [], envs, offs)
+                pals = {fid: C.palavras(fontes, fid) for fid in envs}
+                forcar = forcar_cortes(novo, ((fc.get("valor") or {}).get("problemas")) or [], envs, offs, pals)
             except Exception:  # noqa: BLE001 - sem ouvir a fonte, a fala cortada volta para a direção
                 forcar = {}
         if forcar:
