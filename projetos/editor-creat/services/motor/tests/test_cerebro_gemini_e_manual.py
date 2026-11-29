@@ -117,7 +117,7 @@ def test_direcao_protegida_so_para_linhagem_manual(app_conversa):
     from motor import config
     with app_conversa() as c:
         arm = _armazem(config.carregar())
-        arm.gravar_json("saidas/p_x/v3/edl.json", {"origem": {"manual": True, "cerebro": "conserto_local"}})
+        arm.gravar_json("saidas/p_x/v3/edl.json", {"origem": {"cerebro": "direcao_manual"}})
         arm.gravar_json("saidas/p_x/v4/edl.json", {"origem": {"cerebro": "anthropic"}})
         assert _direcao_protegida(arm, "p_x", "v3") and not _direcao_protegida(arm, "p_x", "v4") and not _direcao_protegida(arm, "p_x", "v9")
 

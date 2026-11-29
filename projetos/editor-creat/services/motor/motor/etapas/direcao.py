@@ -362,7 +362,8 @@ def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:
     """A versão anterior nasceu de direção manual (ou de conserto local dela): o diretor não pode refazer o filme."""
     try:
         n = int(str(versao_anterior).lstrip("v"))
-        return bool(arm.ler_json(f"saidas/{projeto}/v{n}/edl.json").get("origem", {}).get("manual"))
+        o = arm.ler_json(f"saidas/{projeto}/v{n}/edl.json").get("origem", {})
+        return bool(o.get("manual") or o.get("cerebro") == "direcao_manual")
     except Exception:  # noqa: BLE001 - sem ler a versão, segue como sempre
         return False
 
@@ -407,6 +408,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         return None
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
+    if edl_ant.get("origem", {}).get("manual") or edl_ant.get("origem", {}).get("cerebro") == "direcao_manual":
+        novo["origem"]["manual"] = True                      # a linhagem do corte manual continua protegida do diretor
     novo["origem"].update({"versao": v, "cerebro": "conserto_local",
                            "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})
     erros = validar.erros("edl", novo)
