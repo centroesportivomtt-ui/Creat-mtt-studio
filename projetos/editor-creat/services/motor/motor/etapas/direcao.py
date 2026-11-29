@@ -390,10 +390,10 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     except FileNotFoundError:
         return None
     qa = correcao.get("corrigir_qa") or {}
-    if not qa.get("checagens"):
-        try:
-            qa = arm.ler_json(f"saidas/{p}/v{n_ant}/qa.json")
-        except FileNotFoundError:
+    try:                                                    # 29/11: o relatório COMPLETO da versão (a saída do job vem resumida)
+        qa = arm.ler_json(f"saidas/{p}/v{n_ant}/qa.json")
+    except FileNotFoundError:
+        if not qa.get("checagens"):
             return None
     seguidos = int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
     if seguidos >= teto:

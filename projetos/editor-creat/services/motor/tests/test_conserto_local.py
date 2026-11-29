@@ -120,3 +120,30 @@ def test_dentro_de_palavra_segue_a_regua_das_palavras_da_fonte():
     assert K._dentro_de_palavra(pal, 298.9)           # no meio de «Então»
     assert not K._dentro_de_palavra(pal, 298.46)      # no fim de «importante»
     assert not K._dentro_de_palavra(pal, 299.2)
+
+
+def test_novo_tom_sala_sai_de_cima_da_fala(monkeypatch):
+    """29/11 (V36): o tom de sala foi tirado de um trecho com fala. Procura pausa sem palavra e fora das peças usadas."""
+    from motor.etapas import conserto_local as K
+    from motor.etapas.montagem import cortes as C
+    monkeypatch.setattr(C, "palavras", lambda fontes, fid: [(0.0, 1.0, "a"), (1.2, 2.0, "b"), (9.0, 9.5, "c")])
+    edl = {"tom_sala": {"fonte": "C1", "s0": 1.2, "s1": 3.2, "db": -48}, "fontes": {"C1": {}},
+           "voz": [{"fonte": "C1", "s0": 0.0, "s1": 2.0}]}
+    novo = K._novo_tom_sala(edl, object())
+    assert novo["fonte"] == "C1" and 2.4 <= novo["s0"] and novo["s1"] <= 8.6 and round(novo["s1"] - novo["s0"], 2) == 2.0
+
+
+def test_limpar_legenda_tira_palavra_fora_da_voz():
+    from motor.etapas import conserto_local as K
+    edl = {"voz": [{"t0": 0.0, "t1": 2.0}, {"t0": 3.0, "t1": 4.0}], "legendas": {"palavras": [[0.1, 0.4, "a", 0], [2.2, 2.6, "x", 0], [3.1, 3.4, "b", 0]]}}
+    K._limpar_legenda(edl)
+    assert [w[2] for w in edl["legendas"]["palavras"]] == ["a", "b"]
+
+
+def test_recuo_longo_acha_pausa_anterior(monkeypatch):
+    from motor import audio_fala as AF
+    from motor.etapas import conserto_local as K
+    monkeypatch.setattr(AF, "corte_final_ok", lambda env, t: (abs(t - 5.0) < 1e-6, "x"))
+    pal = [(3.0, 5.0), (5.0, 9.0)]
+    assert K._recuo_longo({}, 9.5, pal, 0.0) == 5.0
+    assert K._recuo_longo({}, 9.5, [(3.0, 5.2)], 0.0) is None

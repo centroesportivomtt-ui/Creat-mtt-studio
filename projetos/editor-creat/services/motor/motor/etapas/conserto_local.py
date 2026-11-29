@@ -17,7 +17,7 @@ import copy
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa")
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz")
 Y_LEGENDA_MAX = 0.70       # a zona segura (QA) barra texto abaixo de ~0,78 da altura
 
 
@@ -123,6 +123,21 @@ def _varrer_fim(env: dict, s1: float, pal: list, piso: float, teto: float | None
     return None
 
 
+def _recuo_longo(env: dict, s1: float, pal: list, piso: float) -> float | None:
+    """Fala contínua, sem pausa nem para a frente nem por perto: o fim recua até a pausa natural anterior mais perto (até 8 s,
+    a peça mantém pelo menos 1,5 s). A frase fica mais curta, mas termina limpa, no fim de uma palavra e fora de palavra."""
+    from motor import audio_fala as AF
+    fins = sorted({round(w[1], 3) for w in pal if len(w) > 1}, reverse=True)
+    for x in fins:
+        if x >= s1 - 0.6 or x < max(piso + 1.5, s1 - 8.0):
+            continue
+        for d in (0.0, 0.03, 0.06, 0.1, 0.15):
+            c = x + d
+            if c < s1 and not _dentro_de_palavra(pal, c) and AF.corte_final_ok(env, c)[0]:
+                return round(c, 3)
+    return None
+
+
 def _avancar_inicio(env: dict, s0: float, pal: list, teto: float) -> float | None:
     """Começo colado sem pausa antes: a peça começa na palavra seguinte (sem o resto de sílaba)."""
     from motor import audio_fala as AF
@@ -157,6 +172,8 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
                     ext = None
                 if ext is None:
                     ext = _varrer_fim(env, v["s1"] - off, pal, v["s0"] - off, (min(depois) - 0.05) if depois else None)
+                if ext is None:
+                    ext = _recuo_longo(env, v["s1"] - off, pal, v["s0"] - off)
             if ext is not None:
                 out.setdefault(v["id"], {})["s1"] = round(ext + off, 3)
         elif pr.get("onde") == "inicio":
@@ -171,6 +188,55 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
 
 
 DIAGNOSTICO: dict = {}     # por que a fala cortada não teve conserto local (vai na mensagem do editor)
+
+
+def _novo_tom_sala(edl: dict, fontes) -> dict | None:
+    """O tom de sala (cama de ambiente sob as pausas) foi tirado de um trecho que tem fala (29/11, Bastidor: C08 102-105 s caía em
+    cima de «Qualidade mensurável»). Procura, na mesma fonte (e depois nas outras), a pausa mais longa sem nenhuma palavra da
+    transcrição e fora de qualquer peça de voz usada, com folga de 0,4 s de cada lado."""
+    from motor.etapas.montagem import cortes as C
+    ts = edl.get("tom_sala") or {}
+    if not ts:
+        return None
+    dur = float(ts["s1"]) - float(ts["s0"])
+    fontes_ids = [ts["fonte"]] + [f for f in (edl.get("fontes") or {}) if f != ts["fonte"]]
+    for fid in fontes_ids:
+        try:
+            pal = sorted((float(w[0]), float(w[1])) for w in C.palavras(fontes, fid) if len(w) > 1)
+        except Exception:  # noqa: BLE001
+            continue
+        if not pal:
+            continue
+        usados = [(float(v["s0"]), float(v["s1"])) for v in edl.get("voz") or [] if v.get("fonte") == fid]
+        folga = 0.4
+        melhor = None
+        bordas = [(0.0, pal[0][0])] + [(pal[i][1], pal[i + 1][0]) for i in range(len(pal) - 1)]
+        for a, b in bordas:
+            ini, fim = a + folga, b - folga
+            if fim - ini < dur:
+                continue
+            ini2 = ini
+            ok = False
+            while ini2 + dur <= fim:                          # desliza a janela até sair de cima das peças de voz
+                if all(ini2 + dur <= u0 - folga or ini2 >= u1 + folga for u0, u1 in usados):
+                    ok = True
+                    break
+                ini2 += 0.25
+            if ok and (melhor is None or (fim - ini) > melhor[2]):
+                melhor = (ini2, ini2 + dur, fim - ini)
+        if melhor:
+            return {**ts, "fonte": fid, "s0": round(melhor[0], 2), "s1": round(melhor[1], 2)}
+    return None
+
+
+def _limpar_legenda(edl: dict) -> None:
+    """A legenda só mostra palavra dita: tira as que ficaram fora de toda peça de voz (cauda cortada pelo conserto)."""
+    leg = edl.get("legendas") or {}
+    pal = leg.get("palavras")
+    if not pal:
+        return
+    faixas = [(float(v["t0"]) - 0.08, float(v["t1"]) + 0.08) for v in edl.get("voz") or []]
+    leg["palavras"] = [w for w in pal if any(a <= (float(w[0]) + float(w[1])) / 2 <= b for a, b in faixas)]
 
 
 def checagens_que_barram(qa: dict) -> dict[str, dict]:
@@ -205,6 +271,14 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             feitos.append(f"som direto silenciado em {', '.join(mudos)} (tinha conversa de fundo)")
         if outros or not mudos:
             restantes.append("voz_externa")
+    ts_ = barram.get("tom_sala_sem_voz")
+    if ts_:
+        nts = _novo_tom_sala(novo, fontes) if fontes is not None else None
+        if nts:
+            novo["tom_sala"] = nts
+            feitos.append(f"tom de sala trocado para {nts['fonte']} {nts['s0']:.2f}-{nts['s1']:.2f} s (o anterior tinha fala por cima)")
+        else:
+            restantes.append("tom_sala_sem_voz")
     fc = barram.get("fala_cortada")
     if fc:
         forcar = {}
@@ -231,6 +305,7 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             except Exception as e:  # noqa: BLE001 - a fala volta para a direção; os outros consertos ficam
                 rel = {"motivo": f"{type(e).__name__}: {str(e)[:160]}"}
             if rel.get("estado") == "ajustado":
+                _limpar_legenda(novo)
                 feitos += [f"{i}: fala termina na pausa de verdade" for i in sorted(forcar)]
             else:
                 DIAGNOSTICO["fala_cortada"] = f"o ajuste dos cortes não fechou ({rel.get('estado')}: {str(rel.get('motivo') or rel.get('avisos'))[:160]})"
