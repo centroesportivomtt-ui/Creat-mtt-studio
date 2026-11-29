@@ -262,6 +262,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     m = meta(arq)
     if not m.tem_video:
         raise RuntimeError(f"plano {p['id']}: a fonte não tem vídeo ({arq})")
+    giro = int(p.get("giro") or 0)
+    if giro in (90, 270):                                   # conteúdo de lado: a janela de corte vale na imagem JÁ girada
+        import dataclasses
+        m = dataclasses.replace(m, w=m.h, h=m.w)
     nf = quadro(p["t1"], FPS) - quadro(p["t0"], FPS)
     if nf <= 0:
         raise RuntimeError(f"plano {p['id']} sem quadros")
@@ -299,6 +303,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     wh = max(2, int((ry1 - ry0) * fz) // 2 * 2)
     fzx, fzy = ww / (rx1 - rx0), wh / (ry1 - ry0)
     vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos:{entrada_vf(m)}"
+    if giro:
+        vf = {90: "transpose=1", 270: "transpose=2", 180: "hflip,vflip"}[giro] + "," + vf
 
     # 1) decodificação única + trajetória (px da fonte) + buffer
     pad = 12 if medir else 0
@@ -584,6 +590,9 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
         if janela and (p["t1"] <= janela[0] or p["t0"] >= janela[1]):
             continue
         arq = str(fontes.video(p["fonte"]))
+        giro = fontes.giro(p["fonte"]) if hasattr(fontes, "giro") else 0
+        if giro:
+            p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = cache / f"{h}.mp4"
         pronto = _pronto(str(destino))

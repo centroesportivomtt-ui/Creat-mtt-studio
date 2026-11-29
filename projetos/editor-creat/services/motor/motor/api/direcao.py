@@ -187,6 +187,43 @@ def consertar_versao(pid: str, versao: str):
         return {"consertando": True, "versao": versao}
 
 
+@rotas.get("/projetos/{pid}/catalogo")
+def ler_catalogo(pid: str):
+    """29/11: o catálogo do projeto (o que o diretor lê: falas F.., momentos M.., trechos por fonte) para quem escreve a direção."""
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        arm = _armazem(cfg)
+        try:
+            return {"texto": arm.caminho(f"projetos/{pid}/catalogo.txt").read_text(encoding="utf-8"), "catalogo": arm.ler_json(f"projetos/{pid}/catalogo.json")}
+        except FileNotFoundError:
+            raise HTTPException(404, "o catálogo ainda não foi montado") from None
+
+
+@rotas.post("/projetos/{pid}/direcao-manual", status_code=202)
+def direcao_manual(pid: str, corpo: dict):
+    """29/11: direção escrita por uma pessoa (ou pela sessão do Claude) no lugar do diretor: o resolvedor do editor monta o EDL e a
+    montagem segue, sem chamar o cérebro e sem crédito de API. {"direcao": {...schema direcao...}, "giro": {"C07": 270}}."""
+    import validar
+    d = (corpo or {}).get("direcao")
+    if not isinstance(d, dict):
+        raise HTTPException(422, "mande {\"direcao\": {...}}")
+    erros = validar.erros("direcao", d)
+    if erros:
+        raise HTTPException(422, f"direção fora do schema: {erros[:4]}")
+    giro = {str(k): int(v) for k, v in ((corpo or {}).get("giro") or {}).items() if int(v) in (0, 90, 180, 270)}
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+                       (pid,)).fetchone():
+            raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
+        dd = _projeto(con, pid)["dados"]
+        dd["correcoes_auto"] = 0
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), pid))
+        banco.enfileirar(con, "direcao", pid, entrada={"direcao_manual": d, "giro": giro}, prioridade=1)
+        banco.mudar_estado(con, pid, "dirigindo", "Direção manual recebida: montando o filme com ela.")
+        return {"dirigindo": True}
+
+
 @rotas.post("/projetos/{pid}/versoes/{versao}/edl", status_code=202)
 def versao_de_edl(pid: str, versao: str, corpo: dict):
     """29/11: conserto feito fora (com a mesma régua da conferência, nas fontes do projeto) entra como versão nova e vai direto para

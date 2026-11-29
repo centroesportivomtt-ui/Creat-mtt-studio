@@ -173,6 +173,7 @@ class Config:
             ("visao", "gemini"): "GEMINI_API_KEY",
             ("visao", "claude-leve"): "ANTHROPIC_API_KEY",
             ("cerebro", "anthropic"): "ANTHROPIC_API_KEY",
+            ("cerebro", "gemini"): "EDITOR_VERTEX_KEY",
             ("render", "modal"): "MODAL_TOKEN_SECRET",
             ("publicacao", "metricool"): "METRICOOL_TOKEN",
             ("publicacao", "meta"): "META_ACCESS_TOKEN",

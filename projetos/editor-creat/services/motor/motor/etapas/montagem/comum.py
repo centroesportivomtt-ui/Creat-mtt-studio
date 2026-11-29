@@ -366,6 +366,15 @@ class Fontes:
     def offset(self, fid: str) -> float:
         return float(self.f.get(fid, {}).get("offset", 0) or 0)
 
+    def giro(self, fid: str) -> int:
+        """Giro EXTRA do conteúdo, em graus no sentido horário (0, 90, 180, 270), para arquivo gravado com a imagem de lado dentro
+        do quadro (29/11, Bastidor: a007, as duas pessoas deitadas mesmo com a rotação do arquivo já aplicada). 0 = não gira."""
+        try:
+            g = int(self.f.get(fid, {}).get("rotacao", 0) or 0) % 360
+        except (TypeError, ValueError):
+            return 0
+        return g if g in (90, 180, 270) else 0
+
     def assinatura(self, fid: str) -> list:
         p = self.video(fid)
         st = p.stat()

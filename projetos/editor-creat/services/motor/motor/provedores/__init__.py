@@ -15,6 +15,7 @@ MAPA = {
               "gemini": "motor.provedores.visao_gemini:VisaoGemini"},
     "cerebro": {"fixture": "motor.cerebro.fixture:CerebroFixture",
                 "anthropic": "motor.cerebro.anthropic_api:CerebroAnthropic",
+                "gemini": "motor.cerebro.gemini_vertex:CerebroGemini",
                 "sessao": "motor.cerebro.sessao:CerebroSessao"},
     "render": {"cpu": "motor.provedores.render_cpu:RenderCPU",
                "modal": "motor.provedores.render_modal:RenderModal"},

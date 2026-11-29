@@ -294,6 +294,8 @@ def rodar(ctx) -> dict:
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao)      # 28/11: só o ponto que falhou, sem refazer a direção
         if feito_local is not None:
             return feito_local
+    if (ctx.job.get("entrada") or {}).get("direcao_manual"):
+        return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido, ctx.job["entrada"])
     from motor.cerebro import edl_fixo
     if ctx.cfg.cerebro == "fixture" and edl_fixo.ativo():
         return _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao)
@@ -313,7 +315,17 @@ def rodar(ctx) -> dict:
     def ao_usar(u, i):   # cada chamada vai ao livro logo depois de feita (mesma linha e mesma ref de antes): o custo aparece no passo
         gastos.registrar(ctx.cfg, "critico" if u.get("chamada") == "critico" else "direcao", u, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#{i}")
     try:
-        r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
+        try:
+            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
+        except Exception as e:  # noqa: BLE001 - sem crédito no Claude, o Gemini (crédito do Google do dono) assume a direção
+            from motor.cerebro import gemini_vertex
+            if cerebro.nome == "anthropic" and passos.causa(e) == "acabou o crédito da API do Claude; recarregue em console.anthropic.com, em Billing" \
+                    and gemini_vertex.disponivel():
+                passos.achou("Sem crédito no Claude: a direção segue com o Gemini (crédito do Google).")
+                cerebro = gemini_vertex.CerebroGemini(ctx.cfg)
+                r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
+            else:
+                raise
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
@@ -401,6 +413,52 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Custo da direção: US$ 0,00.",
                  dados={"conserto_local": feitos[:30], "restantes": restantes})
     return {"versao": v, "duracao": novo["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "conserto_local"}
+
+
+def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: dict, entrada: dict) -> dict:
+    """29/11: a direção escrita por uma pessoa (ou por uma sessão do Claude fora do editor) entra no lugar do diretor: o mesmo
+    resolvedor transforma a direção em EDL (legenda por palavra, enquadre, cor, gráficos, efeitos), sem chamar o cérebro e sem
+    gastar crédito de API. `giro` {"C07": 270} corrige fonte gravada com a imagem de lado (vai em edl.fontes[...].rotacao)."""
+    import copy
+    import validar
+    d = copy.deepcopy(entrada["direcao_manual"])
+    erros = validar.erros("direcao", d)
+    if erros:
+        raise ErroDefinitivo("direção fora do schema: " + "; ".join(erros[:5]))
+    p = ctx.projeto
+    analises = {}
+    for k in arm.listar(f"derivados/{p}/"):
+        if k.endswith("/analise.json"):
+            a = arm.ler_json(k)
+            analises[a["arquivo"]["id"]] = a
+    loja = Loja()
+    ctx.progresso(0.2, "Direção manual: resolvendo falas, planos e legendas.")
+    edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=armazem_b.trilhas(ctx.cfg),
+                                   energias=_energias(arm, analises), movimentos=_movimentos(arm, analises), vocabulario=loja.vocabulario(),
+                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm),
+                                   ferramenta="direção manual (resolvedor do editor)")
+    if edl is None:
+        raise ErroDefinitivo("a direção não resolveu: " + "; ".join(str(x) for x in problemas[:8]))
+    for fid, g in (entrada.get("giro") or {}).items():
+        if fid in edl.get("fontes", {}) and int(g) in (0, 90, 180, 270):
+            edl["fontes"][fid]["rotacao"] = int(g)
+    validar.validar("edl", edl)
+    n = int(indice.get("ultima", 0)) + 1
+    v = f"v{n}"
+    edl["origem"].update({"versao": v, "cerebro": "direcao_manual"})
+    arm.gravar_json(f"projetos/{p}/direcao_{n}.json", d)
+    arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
+                                                    "cerebro": "direcao_manual"})
+    arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    passos.achou(f"{v.upper()}: {edl['duracao']:.0f} s, {len(edl['voz'])} trechos de fala (direção manual)")
+    indice["por_entrada"][chave] = v
+    indice["ultima"] = n
+    arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
+    ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
+    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0,
+                 mensagem=f"Direção manual pronta ({edl['duracao']:.0f} s, {len(edl['voz'])} trechos de fala). Custo: US$ 0,00.",
+                 dados={"avisos": edl["origem"].get("avisos", [])[:5]})
+    return {"versao": v, "duracao": edl["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "direcao_manual"}
 
 
 def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict) -> dict:
