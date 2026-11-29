@@ -112,3 +112,11 @@ def test_varrer_fim_nao_passa_da_proxima_peca(monkeypatch):
     from motor.etapas import conserto_local as K
     monkeypatch.setattr(AF, "corte_final_ok", lambda env, t: (t >= 42.1, "x"))
     assert K._varrer_fim({}, 40.95, [(41.24, 41.5)], 31.9, 41.8) is None
+
+
+def test_dentro_de_palavra_segue_a_regua_das_palavras_da_fonte():
+    from motor.etapas import conserto_local as K
+    pal = [(298.0, 298.46), (298.46, 299.2)]
+    assert K._dentro_de_palavra(pal, 298.9)           # no meio de «Então»
+    assert not K._dentro_de_palavra(pal, 298.46)      # no fim de «importante»
+    assert not K._dentro_de_palavra(pal, 299.2)

@@ -97,6 +97,11 @@ def _recuar_fim(env: dict, s1: float, pal: list, piso: float) -> float | None:
     return None
 
 
+def _dentro_de_palavra(pal: list, c: float) -> bool:
+    """A mesma régua das palavras da fonte da conferência (qa/fala_cortada.reguas_do_fim): corte no meio de uma palavra."""
+    return any(w[0] + 0.04 < c < w[1] - 0.05 for w in pal if len(w) > 1)
+
+
 def _varrer_fim(env: dict, s1: float, pal: list, piso: float, teto: float | None) -> float | None:
     """Último recurso, com a MESMA régua da conferência (audio_fala.corte_final_ok). Ordem: recuo curto (até 0,6 s, só tira
     a palavra partida), depois estender até a primeira pausa de verdade depois de uma palavra (até 2,5 s; a legenda não perde
@@ -111,7 +116,7 @@ def _varrer_fim(env: dict, s1: float, pal: list, piso: float, teto: float | None
     for x in perto + frente:
         for d in (0.0, 0.03, 0.06, 0.1, 0.15):
             c = x + d
-            if (x in perto and c >= s1) or (teto is not None and c > teto - 0.05):
+            if (x in perto and c >= s1) or (teto is not None and c > teto - 0.05) or _dentro_de_palavra(pal, c):
                 continue
             if AF.corte_final_ok(env, c)[0]:
                 return round(c, 3)
@@ -142,10 +147,14 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
         outras = [o for o in vz.values() if o is not v and o["fonte"] == v["fonte"]]
         if pr.get("onde") == "fim":
             depois = [o["s0"] - off for o in outras if o["s0"] - off > v["s1"] - off + 0.05]
+            pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
             ext = C._deixar_terminar(env, v["s1"] - off, (min(depois) - 0.05) if depois else None)
+            if ext is not None and _dentro_de_palavra(pal, ext):
+                ext = None                      # o som diz que acabou, mas a transcrição põe o corte no meio de uma palavra
             if ext is None:
-                pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
                 ext = _recuar_fim(env, v["s1"] - off, pal, v["s0"] - off)
+                if ext is not None and _dentro_de_palavra(pal, ext):
+                    ext = None
                 if ext is None:
                     ext = _varrer_fim(env, v["s1"] - off, pal, v["s0"] - off, (min(depois) - 0.05) if depois else None)
             if ext is not None:
