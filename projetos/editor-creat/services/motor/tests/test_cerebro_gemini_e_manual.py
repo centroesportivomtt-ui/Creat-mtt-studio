@@ -71,3 +71,12 @@ def test_rota_direcao_manual_valida_e_enfileira(app_conversa):
         assert c.post(f"/v1/projetos/{pid}/direcao-manual", json={"x": 1}).status_code == 422
         assert c.post(f"/v1/projetos/{pid}/direcao-manual", json={"direcao": {"conceito": "x"}}).status_code == 422
         assert c.get(f"/v1/projetos/{pid}/catalogo").status_code == 404
+
+
+def test_giro_remapeia_o_enquadre_da_fonte_deitada():
+    from motor.etapas.direcao import girar_enquadres
+    edl = {"planos": [{"id": "P1", "fonte": "C07", "enquadre": [[0, 1.0, 0.625, 0.295], [1, 1.02, 0.625, 0.295]]},
+                      {"id": "P2", "fonte": "C08", "enquadre": [[0, 1.0, 0.5, 0.5]]}]}
+    girar_enquadres(edl, "C07", 270)
+    assert edl["planos"][0]["enquadre"][0] == [0, 1.0, 0.295, 0.375]     # Marcos: de cima da imagem deitada para a esquerda da girada
+    assert edl["planos"][1]["enquadre"] == [[0, 1.0, 0.5, 0.5]]

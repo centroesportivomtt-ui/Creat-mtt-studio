@@ -415,6 +415,23 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
     return {"versao": v, "duracao": novo["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "conserto_local"}
 
 
+def girar_enquadres(edl: dict, fid: str, g: int) -> None:
+    """Os enquadres [t, zoom, cx, cy] do resolvedor nascem da imagem como ela é lida (de lado). Com o giro da fonte, o ponto (cx, cy)
+    vai para o mesmo lugar da imagem girada: 90 horário (x,y)->(1-y,x); 270 (anti-horário) (x,y)->(y,1-x); 180 (1-x,1-y)."""
+    mapa = {90: lambda x, y: (1 - y, x), 270: lambda x, y: (y, 1 - x), 180: lambda x, y: (1 - x, 1 - y)}.get(g)
+    if mapa is None:
+        return
+    for p in edl.get("planos") or []:
+        if p.get("fonte") != fid or not p.get("enquadre"):
+            continue
+        novos = []
+        for k in p["enquadre"]:
+            cx, cy = (k[2], k[3]) if len(k) >= 4 else (0.5, 0.5)
+            nx, ny = mapa(float(cx), float(cy))
+            novos.append([k[0], k[1], round(nx, 4), round(ny, 4)])
+        p["enquadre"] = novos
+
+
 def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: dict, entrada: dict) -> dict:
     """29/11: a direção escrita por uma pessoa (ou por uma sessão do Claude fora do editor) entra no lugar do diretor: o mesmo
     resolvedor transforma a direção em EDL (legenda por palavra, enquadre, cor, gráficos, efeitos), sem chamar o cérebro e sem
@@ -442,6 +459,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     for fid, g in (entrada.get("giro") or {}).items():
         if fid in edl.get("fontes", {}) and int(g) in (0, 90, 180, 270):
             edl["fontes"][fid]["rotacao"] = int(g)
+            girar_enquadres(edl, fid, int(g))
     validar.validar("edl", edl)
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
