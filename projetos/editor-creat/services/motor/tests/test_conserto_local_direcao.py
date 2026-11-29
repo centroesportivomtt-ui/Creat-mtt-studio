@@ -91,3 +91,21 @@ def test_rota_consertar_enfileira_a_direcao_com_o_relatorio_da_conferencia(app_c
         assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 409          # já está trabalhando
         assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
         assert _arm().ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"
+
+
+def test_rota_edl_cria_versao_nova_e_vai_direto_para_a_montagem(app_conversa):
+    """29/11: o EDL consertado fora (mesma régua da conferência) entra como versão nova, sem diretor nem crédito."""
+    with app_conversa() as c:
+        pid, edl = _projeto_reprovado(c)
+        k = con()
+        k.execute("DELETE FROM jobs WHERE projeto=?", (pid,))
+        k.close()
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/edl", json={"edl": {"x": 1}}).status_code == 422
+        assert c.post(f"/v1/projetos/{pid}/versoes/v7/edl", json={"edl": edl}).status_code == 404
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/edl", json={"edl": edl})
+        assert r.status_code == 202 and r.json() == {"versao": "v2", "de": "v1"}
+        arm = _arm()
+        assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["voz"] == edl["voz"]
+        assert arm.ler_json(f"projetos/{pid}/uso_2.json")["total"]["custo_usd"] == 0
+        assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["montagem"]
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/edl", json={"edl": edl}).status_code == 409   # já está montando

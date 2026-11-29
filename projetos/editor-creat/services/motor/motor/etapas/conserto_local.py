@@ -204,7 +204,12 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
                 from motor.etapas.montagem import cortes as C
                 envs, offs = C.envelopes(novo, fontes, cfg)
                 pals = {fid: C.palavras(fontes, fid) for fid in envs}
-                forcar = forcar_cortes(novo, ((fc.get("valor") or {}).get("problemas")) or [], envs, offs, pals)
+                probs = ((fc.get("valor") or {}).get("problemas")) or []
+                forcar = forcar_cortes(novo, probs, envs, offs, pals)
+                if not forcar:
+                    ids = {v["id"] for v in novo.get("voz") or []}
+                    DIAGNOSTICO["fala_cortada"] = (f"nenhuma pausa achada: {len(probs)} problema(s), {sum(1 for x in probs if x.get('id') in ids)} "
+                                                   f"com peça no EDL, fontes ouvidas {sorted(envs)}, palavras {sum(len(x) for x in pals.values())}")
             except Exception as e:  # noqa: BLE001 - sem ouvir a fonte, a fala cortada volta para a direção
                 DIAGNOSTICO["fala_cortada"] = f"não ouvi as fontes ({type(e).__name__}: {str(e)[:160]})"
                 forcar = {}

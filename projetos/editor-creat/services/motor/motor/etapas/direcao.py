@@ -373,6 +373,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
                      "a direção normal assume.")
         return None
     if not feitos:
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="Conserto local não achou o que consertar na "
+                     f"V{n_ant} (restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}).")
         return None
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"

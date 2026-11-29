@@ -187,6 +187,55 @@ def consertar_versao(pid: str, versao: str):
         return {"consertando": True, "versao": versao}
 
 
+@rotas.post("/projetos/{pid}/versoes/{versao}/edl", status_code=202)
+def versao_de_edl(pid: str, versao: str, corpo: dict):
+    """29/11: conserto feito fora (com a mesma régua da conferência, nas fontes do projeto) entra como versão nova e vai direto para
+    a montagem, sem diretor e sem crédito de API. `versao` é a versão de onde o EDL saiu (a direção dela é copiada)."""
+    import copy
+    import re
+    import validar
+    from motor import banco as B
+    if not re.fullmatch(r"v[0-9]{1,3}", versao):
+        raise HTTPException(422, "versão inválida")
+    edl = (corpo or {}).get("edl")
+    if not isinstance(edl, dict):
+        raise HTTPException(422, "mande {\"edl\": {...}}")
+    erros = validar.erros("edl", edl)
+    if erros:
+        raise HTTPException(422, f"EDL inválido: {erros[:3]}")
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        if con.execute("SELECT 1 FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone() is None:
+            raise HTTPException(404, "versão não encontrada")
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+                       (pid,)).fetchone():
+            raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
+        arm = _armazem(cfg)
+        indice = arm.ler_json(f"projetos/{pid}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
+        n = int(indice.get("ultima", 0)) + 1
+        v = f"v{n}"
+        try:
+            d_ant = arm.ler_json(f"projetos/{pid}/direcao_{versao[1:]}.json")
+        except FileNotFoundError:
+            raise HTTPException(404, "a direção desta versão não foi guardada") from None
+        edl = copy.deepcopy(edl)
+        edl.setdefault("origem", {}).update({"versao": v, "cerebro": "conserto_local", "conserto_externo": {"de": versao}})
+        arm.gravar_json(f"projetos/{pid}/direcao_{n}.json", d_ant)
+        arm.gravar_json(f"projetos/{pid}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
+                                                          "cerebro": "conserto_local"})
+        arm.gravar_json(f"saidas/{pid}/{v}/edl.json", edl)
+        indice["ultima"] = n
+        arm.gravar_json(f"projetos/{pid}/direcoes.json", indice)
+        con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, pid, "montando", B.agora_iso()))
+        d = _projeto(con, pid)["dados"]
+        d["correcoes_auto"] = 0
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+        B.enfileirar(con, "montagem", pid, v, prioridade=1)
+        B.mudar_estado(con, pid, "montando", f"Conserto da {versao.upper()} pronto. Montando a versão {v}.")
+
+        return {"versao": v, "de": versao}
+
+
 @rotas.post("/projetos/{pid}/versoes/{versao}/reprovar")
 def reprovar(pid: str, versao: str, corpo: Reprovacao):
     with _con() as (cfg, con):
