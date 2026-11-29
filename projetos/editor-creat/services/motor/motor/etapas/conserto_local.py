@@ -161,6 +161,9 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
     return out
 
 
+DIAGNOSTICO: dict = {}     # por que a fala cortada não teve conserto local (vai na mensagem do editor)
+
+
 def checagens_que_barram(qa: dict) -> dict[str, dict]:
     return {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("bloqueia")}
 
@@ -168,6 +171,7 @@ def checagens_que_barram(qa: dict) -> dict[str, dict]:
 def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list[str], list[str]]:
     """(edl novo, o que foi consertado, o que NÃO tem conserto local). O EDL de entrada não é alterado."""
     novo = copy.deepcopy(edl)
+    DIAGNOSTICO.clear()
     barram = checagens_que_barram(qa)
     feitos, restantes = [], [i for i in barram if i not in IDS_CONSERTAVEIS]
     cs = barram.get("cobertura_sintonia")
@@ -201,19 +205,24 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
                 envs, offs = C.envelopes(novo, fontes, cfg)
                 pals = {fid: C.palavras(fontes, fid) for fid in envs}
                 forcar = forcar_cortes(novo, ((fc.get("valor") or {}).get("problemas")) or [], envs, offs, pals)
-            except Exception:  # noqa: BLE001 - sem ouvir a fonte, a fala cortada volta para a direção
+            except Exception as e:  # noqa: BLE001 - sem ouvir a fonte, a fala cortada volta para a direção
+                DIAGNOSTICO["fala_cortada"] = f"não ouvi as fontes ({type(e).__name__}: {str(e)[:160]})"
                 forcar = {}
+        else:
+            DIAGNOSTICO["fala_cortada"] = "sem as fontes"
         if forcar:
             from motor.etapas.montagem import cortes as C
             try:
                 rel = C.ajustar_edl(novo, fontes, cfg, forcar_marca=True, forcar=forcar)
-            except Exception:  # noqa: BLE001 - a fala volta para a direção; os outros consertos ficam
-                rel = {}
+            except Exception as e:  # noqa: BLE001 - a fala volta para a direção; os outros consertos ficam
+                rel = {"motivo": f"{type(e).__name__}: {str(e)[:160]}"}
             if rel.get("estado") == "ajustado":
                 feitos += [f"{i}: fala termina na pausa de verdade" for i in sorted(forcar)]
             else:
+                DIAGNOSTICO["fala_cortada"] = f"o ajuste dos cortes não fechou ({rel.get('estado')}: {str(rel.get('motivo') or rel.get('avisos'))[:160]})"
                 restantes.append("fala_cortada")
         else:
+            DIAGNOSTICO.setdefault("fala_cortada", f"nenhuma pausa achada para {len(((fc.get('valor') or {}).get('problemas')) or [])} corte(s)")
             restantes.append("fala_cortada")
     rosto = [c for c in (qa or {}).get("checagens") or [] if c.get("id") == "legenda_sobre_rosto" and not c.get("ok")]
     if rosto and feitos:

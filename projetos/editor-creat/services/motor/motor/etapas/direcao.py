@@ -390,6 +390,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
     ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
     resumo = f"Conserto só do que falhou na V{n_ant}: {len(feitos)} ajuste(s)" + (f"; sem conserto local: {', '.join(restantes)}" if restantes else "")
+    if conserto_local.DIAGNOSTICO:
+        resumo += " (" + "; ".join(f"{k}: {v}" for k, v in conserto_local.DIAGNOSTICO.items()) + ")"
     try:
         passos.achou(resumo)
     except Exception:  # noqa: BLE001 - o relato nunca derruba o conserto
