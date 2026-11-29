@@ -368,7 +368,9 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
         return None
     try:
         novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, arm, ctx.cfg.dados), cfg=ctx.cfg)
-    except Exception:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
+    except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"Conserto local falhou ({type(e).__name__}: {str(e)[:160]}); "
+                     "a direção normal assume.")
         return None
     if not feitos:
         return None

@@ -97,6 +97,27 @@ def _recuar_fim(env: dict, s1: float, pal: list, piso: float) -> float | None:
     return None
 
 
+def _varrer_fim(env: dict, s1: float, pal: list, piso: float, teto: float | None) -> float | None:
+    """Último recurso, com a MESMA régua da conferência (audio_fala.corte_final_ok). Ordem: recuo curto (até 0,6 s, só tira
+    a palavra partida), depois estender até a primeira pausa de verdade depois de uma palavra (até 2,5 s; a legenda não perde
+    palavra dita). Recuo longo não entra: tiraria fala que a legenda ainda mostra."""
+    from motor import audio_fala as AF
+    fins = sorted({round(w[1], 3) for w in pal if len(w) > 1})
+    perto = [x for x in reversed(fins) if max(piso + 0.5, s1 - 0.6) < x < s1 - 0.02]
+    frente = [x for x in fins if s1 < x < s1 + 2.5 and (teto is None or x + 0.2 < teto)]
+    # a transcrição não pega tudo (fala sem palavra no fim do clipe): depois das palavras, varre de 10 em 10 ms
+    perto += [round(s1 - k * 0.01, 3) for k in range(2, 61) if s1 - k * 0.01 > piso + 0.5 and round(s1 - k * 0.01, 3) not in perto]
+    frente += [round(s1 + k * 0.01, 3) for k in range(1, 251) if teto is None or s1 + k * 0.01 < teto - 0.2]
+    for x in perto + frente:
+        for d in (0.0, 0.03, 0.06, 0.1, 0.15):
+            c = x + d
+            if (x in perto and c >= s1) or (teto is not None and c > teto - 0.05):
+                continue
+            if AF.corte_final_ok(env, c)[0]:
+                return round(c, 3)
+    return None
+
+
 def _avancar_inicio(env: dict, s0: float, pal: list, teto: float) -> float | None:
     """Começo colado sem pausa antes: a peça começa na palavra seguinte (sem o resto de sílaba)."""
     from motor import audio_fala as AF
@@ -125,6 +146,8 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
             if ext is None:
                 pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
                 ext = _recuar_fim(env, v["s1"] - off, pal, v["s0"] - off)
+                if ext is None:
+                    ext = _varrer_fim(env, v["s1"] - off, pal, v["s0"] - off, (min(depois) - 0.05) if depois else None)
             if ext is not None:
                 out.setdefault(v["id"], {})["s1"] = round(ext + off, 3)
         elif pr.get("onde") == "inicio":
@@ -182,7 +205,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
                 forcar = {}
         if forcar:
             from motor.etapas.montagem import cortes as C
-            rel = C.ajustar_edl(novo, fontes, cfg, forcar_marca=True, forcar=forcar)
+            try:
+                rel = C.ajustar_edl(novo, fontes, cfg, forcar_marca=True, forcar=forcar)
+            except Exception:  # noqa: BLE001 - a fala volta para a direção; os outros consertos ficam
+                rel = {}
             if rel.get("estado") == "ajustado":
                 feitos += [f"{i}: fala termina na pausa de verdade" for i in sorted(forcar)]
             else:

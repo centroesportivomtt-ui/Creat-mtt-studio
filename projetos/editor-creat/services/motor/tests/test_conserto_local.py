@@ -89,3 +89,26 @@ def test_voz_externa_no_som_direto_silencia_so_o_plano_de_apoio():
     novo, feitos, restantes = CL.consertar(edl, qa2)
     assert restantes == [] and next(x for x in novo["planos"] if x["id"] == "P03")["som_direto_db"] is None
     assert [x["som_direto_db"] for x in novo["planos"] if x["id"] != "P03"] == [x["som_direto_db"] for x in edl["planos"] if x["id"] != "P03"]
+
+
+def test_varrer_fim_estende_ate_a_pausa_quando_a_fala_segue_sem_palavra_transcrita(monkeypatch):
+    """29/11 (V28 do Bastidor): «Tamo junto demais» e mais fala sem transcrição até 42,03 s; o corte vai para depois dela."""
+    from motor import audio_fala as AF
+    from motor.etapas import conserto_local as K
+    monkeypatch.setattr(AF, "corte_final_ok", lambda env, t: (t >= 42.1, "x"))
+    pal = [(40.62, 40.9), (40.9, 41.12), (41.12, 41.24), (41.24, 41.5)]
+    assert K._varrer_fim({}, 40.95, pal, 31.9, None) == 42.1
+
+
+def test_varrer_fim_prefere_recuo_curto(monkeypatch):
+    from motor import audio_fala as AF
+    from motor.etapas import conserto_local as K
+    monkeypatch.setattr(AF, "corte_final_ok", lambda env, t: (abs(t - 40.5) < 1e-6 or t > 41.4, "x"))
+    assert K._varrer_fim({}, 40.95, [(40.06, 40.5), (40.56, 40.62)], 31.9, None) == 40.5
+
+
+def test_varrer_fim_nao_passa_da_proxima_peca(monkeypatch):
+    from motor import audio_fala as AF
+    from motor.etapas import conserto_local as K
+    monkeypatch.setattr(AF, "corte_final_ok", lambda env, t: (t >= 42.1, "x"))
+    assert K._varrer_fim({}, 40.95, [(41.24, 41.5)], 31.9, 41.8) is None

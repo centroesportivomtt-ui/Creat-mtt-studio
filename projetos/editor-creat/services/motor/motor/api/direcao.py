@@ -165,9 +165,11 @@ def consertar_versao(pid: str, versao: str):
         raise HTTPException(422, "versão inválida")
     with _con() as (cfg, con):
         _projeto(con, pid)
-        v = con.execute("SELECT id, estado FROM versoes WHERE projeto=? ORDER BY criado DESC, rowid DESC LIMIT 1", (pid,)).fetchone()
-        if v is None or v["id"] != versao:
-            raise HTTPException(409, "só a versão mais nova pode ser consertada")
+        # 29/11: qualquer versão segurada pela conferência (não só a mais nova): a V28 tinha menos erro que a V29 e era dela
+        # que o conserto devia partir
+        v = con.execute("SELECT id, estado FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone()
+        if v is None:
+            raise HTTPException(404, "versão não encontrada")
         if v["estado"] != "reprovada_qa":
             raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",

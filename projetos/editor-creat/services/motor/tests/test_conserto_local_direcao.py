@@ -85,7 +85,7 @@ def test_rota_consertar_enfileira_a_direcao_com_o_relatorio_da_conferencia(app_c
         k.close()
         qa = json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8"))
         _arm().gravar_json(f"saidas/{pid}/v1/qa.json", qa)
-        assert c.post(f"/v1/projetos/{pid}/versoes/v9/consertar").status_code == 409          # não é a mais nova
+        assert c.post(f"/v1/projetos/{pid}/versoes/v9/consertar").status_code == 404          # versão que não existe
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
         assert r.status_code == 202 and r.json() == {"consertando": True, "versao": "v1"}
         assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 409          # já está trabalhando
