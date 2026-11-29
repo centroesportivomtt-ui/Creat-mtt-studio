@@ -330,7 +330,9 @@ def rodar(ctx) -> dict:
             outro = _outro_cerebro(cerebro, ctx.cfg)
             if outro is None:
                 raise
-            passos.achou(f"O cérebro {cerebro.nome} falhou ({passos.causa(e) or type(e).__name__}): a direção segue com o {outro.nome}.")
+            msg = f"O cérebro {cerebro.nome} falhou ({passos.causa(e) or type(e).__name__}: {str(e)[:240]}): a direção segue com o {outro.nome}."
+            passos.achou(msg)
+            banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg)
             cerebro = outro
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
     except AguardandoDiretor as e:

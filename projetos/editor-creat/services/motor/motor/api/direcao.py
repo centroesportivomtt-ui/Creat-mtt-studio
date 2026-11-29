@@ -187,6 +187,32 @@ def consertar_versao(pid: str, versao: str):
         return {"consertando": True, "versao": versao}
 
 
+@rotas.get("/cerebro/teste")
+def cerebro_teste():
+    """29/11: pergunta curta a cada cérebro, de dentro do editor, para ver qual responde (e o erro real de quem não responde)."""
+    import os
+    import time as _t
+    out = {"cerebro_configurado": config.carregar().cerebro, "gemini": None, "claude": None}
+    from motor.cerebro import gemini_vertex
+    if gemini_vertex.disponivel():
+        t0 = _t.monotonic()
+        try:
+            texto, uso = gemini_vertex.CerebroGemini()._gerar(None, ["Responda só: ok"], max_saida=40, json_saida=False)
+            out["gemini"] = {"ok": True, "resposta": texto.strip()[:40], "s": round(_t.monotonic() - t0, 1)}
+        except Exception as e:  # noqa: BLE001 - o erro é o que interessa
+            out["gemini"] = {"ok": False, "erro": f"{type(e).__name__}: {str(e)[:400]}"}
+    else:
+        out["gemini"] = {"ok": False, "erro": "sem EDITOR_VERTEX_KEY"}
+    if os.environ.get("EDITOR_ANTHROPIC_KEY") or os.environ.get("ANTHROPIC_API_KEY"):
+        try:
+            cli = config.cliente_anthropic()
+            m = cli.messages.create(model=config.carregar().modelo_leve, max_tokens=10, messages=[{"role": "user", "content": "Responda só: ok"}])
+            out["claude"] = {"ok": True, "resposta": m.content[0].text[:40]}
+        except Exception as e:  # noqa: BLE001
+            out["claude"] = {"ok": False, "erro": f"{type(e).__name__}: {str(e)[:300]}"}
+    return out
+
+
 @rotas.post("/projetos/{pid}/parar")
 def parar(pid: str):
     """29/11: pare de editar. Cancela o que está na fila ou rodando deste projeto (a versão em andamento fica como está); nada novo
