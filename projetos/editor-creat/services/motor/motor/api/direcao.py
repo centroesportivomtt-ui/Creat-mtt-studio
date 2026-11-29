@@ -232,7 +232,7 @@ def direcao_manual(pid: str, corpo: dict):
         dd = _projeto(con, pid)["dados"]
         dd["correcoes_auto"] = 0
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), pid))
-        banco.enfileirar(con, "direcao", pid, entrada={"direcao_manual": d, "giro": giro}, prioridade=1)
+        banco.enfileirar(con, "direcao", pid, entrada={"direcao_manual": d, "giro": giro, "nonce": __import__("uuid").uuid4().hex}, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", "Direção manual recebida: montando o filme com ela.")
         return {"dirigindo": True}
 
