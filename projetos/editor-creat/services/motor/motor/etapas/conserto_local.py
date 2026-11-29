@@ -17,8 +17,8 @@ import copy
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz")
-Y_LEGENDA_MAX = 0.70       # a zona segura (QA) barra texto abaixo de ~0,78 da altura
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura")
+Y_LEGENDA_MAX = 0.66       # a zona segura (QA) barra texto abaixo de ~0,70 da altura com legenda de 2 linhas (V38, 29/11)
 
 
 def _src(x: dict, t: float) -> float:
@@ -313,14 +313,23 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
         else:
             DIAGNOSTICO.setdefault("fala_cortada", f"nenhuma pausa achada para {len(((fc.get('valor') or {}).get('problemas')) or [])} corte(s)")
             restantes.append("fala_cortada")
+    if "zona_segura" in barram:                              # texto fora da zona segura: a legenda sobe um passo (não desce nunca por isso)
+        leg = novo.get("legendas") or {}
+        y = float(leg.get("y", 0.62))
+        if y > 0.5:
+            leg["y"] = round(max(0.5, y - 0.03), 3)
+            novo["legendas"] = leg
+            feitos.append(f"legendas: sobem de {y:.2f} para {leg['y']:.2f} (texto fora da zona segura)")
+        else:
+            restantes.append("zona_segura")
     rosto = [c for c in (qa or {}).get("checagens") or [] if c.get("id") == "legenda_sobre_rosto" and not c.get("ok")]
     if rosto and feitos:
         # a legenda tem um y só para o filme todo (0,62): com cruzamento no rosto, ela desce um passo (teto 0,70, dentro da
         # zona segura). Só junto de outro conserto: a checagem sozinha é aviso e não gera versão nova.
         leg = novo.get("legendas") or {}
         y = float(leg.get("y", 0.62))
-        if y < Y_LEGENDA_MAX - 1e-6:
-            leg["y"] = round(min(Y_LEGENDA_MAX, y + 0.08), 3)
+        if y < Y_LEGENDA_MAX - 1e-6 and "zona_segura" not in barram:
+            leg["y"] = round(min(Y_LEGENDA_MAX, y + 0.03), 3)
             novo["legendas"] = leg
             feitos.append(f"legendas: descem de {y:.2f} para {leg['y']:.2f} (estavam sobre o rosto)")
     return novo, feitos, sorted(set(restantes))

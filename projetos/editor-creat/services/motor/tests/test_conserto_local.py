@@ -20,7 +20,7 @@ def test_cobertura_real_da_v12_e_consertada_so_no_trecho_que_falhou():
     assert len(reprovados) == 8
     novo, feitos, restantes = CL.consertar(edl, qa)               # sem fontes: a fala cortada fica para a direção
     assert restantes == ["fala_cortada"] and len([f for f in feitos if "volta para quem fala" in f]) == 8
-    assert novo["legendas"]["y"] == 0.70 and edl["legendas"]["y"] == 0.62 and any(f.startswith("legendas:") for f in feitos)
+    assert novo["legendas"]["y"] == 0.65 and edl["legendas"]["y"] == 0.62 and any(f.startswith("legendas:") for f in feitos)
     cob = CS.coberturas(novo["planos"], novo["voz"])
     assert not (set(cob) & set(reprovados)), "nenhum plano reprovado cobre fala de outra pessoa depois do conserto"
     assert validar.erros("edl", novo) == []
@@ -147,3 +147,11 @@ def test_recuo_longo_acha_pausa_anterior(monkeypatch):
     pal = [(3.0, 5.0), (5.0, 9.0)]
     assert K._recuo_longo({}, 9.5, pal, 0.0) == 5.0
     assert K._recuo_longo({}, 9.5, [(3.0, 5.2)], 0.0) is None
+
+
+def test_zona_segura_sobe_a_legenda_em_vez_de_descer():
+    from motor.etapas import conserto_local as K
+    edl = {"legendas": {"y": 0.70}, "planos": [], "voz": []}
+    qa = {"checagens": [{"id": "zona_segura", "ok": False, "bloqueia": True, "valor": {}}, {"id": "legenda_sobre_rosto", "ok": False, "bloqueia": False}]}
+    novo, feitos, restantes = K.consertar(edl, qa)
+    assert novo["legendas"]["y"] == 0.67 and restantes == [] and any("sobem" in f for f in feitos)
