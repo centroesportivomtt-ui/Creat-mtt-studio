@@ -80,3 +80,50 @@ def test_giro_remapeia_o_enquadre_da_fonte_deitada():
     girar_enquadres(edl, "C07", 270)
     assert edl["planos"][0]["enquadre"][0] == [0, 1.0, 0.295, 0.375]     # Marcos: de cima da imagem deitada para a esquerda da girada
     assert edl["planos"][1]["enquadre"] == [[0, 1.0, 0.5, 0.5]]
+
+
+def test_outro_cerebro_vai_nos_dois_sentidos(monkeypatch):
+    from motor.etapas.direcao import _outro_cerebro
+
+    class Fake:
+        def __init__(self, nome):
+            self.nome = nome
+    monkeypatch.delenv("EDITOR_VERTEX_KEY", raising=False)
+    monkeypatch.delenv("EDITOR_ANTHROPIC_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert _outro_cerebro(Fake("anthropic"), None) is None and _outro_cerebro(Fake("gemini"), None) is None
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.x")
+    assert _outro_cerebro(Fake("anthropic"), None).nome == "gemini"
+    assert _outro_cerebro(Fake("gemini"), None) is None                  # sem chave do Claude, o Gemini não tem para onde cair
+    monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "sk-x")
+    assert _outro_cerebro(Fake("gemini"), None).nome == "anthropic"
+    assert _outro_cerebro(Fake("fixture"), None) is None
+
+
+def test_maior_versao_olha_a_tabela(app_conversa):
+    from motor.etapas.direcao import maior_versao
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado="reprovado_qa", versoes=[("v1", "reprovada_qa"), ("v7", "reprovada_qa"), ("v12", "entregue")])
+        k = con()
+        try:
+            assert maior_versao(k, pid) == 12 and maior_versao(k, "p_nenhum") == 0
+        finally:
+            k.close()
+
+
+def test_direcao_protegida_so_para_linhagem_manual(app_conversa):
+    from motor.api.direcao import _armazem
+    from motor.etapas.direcao import _direcao_protegida
+    from motor import config
+    with app_conversa() as c:
+        arm = _armazem(config.carregar())
+        arm.gravar_json("saidas/p_x/v3/edl.json", {"origem": {"manual": True, "cerebro": "conserto_local"}})
+        arm.gravar_json("saidas/p_x/v4/edl.json", {"origem": {"cerebro": "anthropic"}})
+        assert _direcao_protegida(arm, "p_x", "v3") and not _direcao_protegida(arm, "p_x", "v4") and not _direcao_protegida(arm, "p_x", "v9")
+
+
+def test_rota_parar_cancela_a_fila(app_conversa):
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado="montando", versoes=[("v1", "montando")])
+        r = c.post(f"/v1/projetos/{pid}/parar")
+        assert r.status_code == 200 and r.json()["parado"] is True

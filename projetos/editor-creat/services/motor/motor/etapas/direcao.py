@@ -278,6 +278,7 @@ def rodar(ctx) -> dict:
     entrada = ctx.job.get("entrada") or {}
     correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
+    indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
     feito = indice["por_entrada"].get(chave)
     if feito and arm.existe(f"saidas/{p}/{feito}/edl.json"):
@@ -291,9 +292,13 @@ def rodar(ctx) -> dict:
         except FileNotFoundError:
             pass
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
-        feito_local = _conserto_local(ctx, arm, indice, chave, correcao)      # 28/11: só o ponto que falhou, sem refazer a direção
-        if feito_local is not None:
+        protegida = _direcao_protegida(arm, p, correcao["versao_anterior"])
+        feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
+        if feito_local is not None:                                           # 28/11: só o ponto que falhou, sem refazer a direção
             return feito_local
+        if protegida:
+            raise ErroDefinitivo("o conserto local não achou mais o que consertar sozinho; o corte escrito à mão foi preservado "
+                                 "(não chamo o diretor para não trocar o filme): a versão fica segurada para olhar")
     if (ctx.job.get("entrada") or {}).get("direcao_manual"):
         return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido, ctx.job["entrada"])
     from motor.cerebro import edl_fixo
@@ -317,15 +322,15 @@ def rodar(ctx) -> dict:
     try:
         try:
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
-        except Exception as e:  # noqa: BLE001 - sem crédito no Claude, o Gemini (crédito do Google do dono) assume a direção
-            from motor.cerebro import gemini_vertex
-            if cerebro.nome == "anthropic" and passos.causa(e) == "acabou o crédito da API do Claude; recarregue em console.anthropic.com, em Billing" \
-                    and gemini_vertex.disponivel():
-                passos.achou("Sem crédito no Claude: a direção segue com o Gemini (crédito do Google).")
-                cerebro = gemini_vertex.CerebroGemini(ctx.cfg)
-                r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
-            else:
+        except AguardandoDiretor:
+            raise
+        except Exception as e:  # noqa: BLE001 - o outro cérebro (Claude <-> Gemini) assume: crédito acabado, serviço fora, direção fora do contrato
+            outro = _outro_cerebro(cerebro, ctx.cfg)
+            if outro is None:
                 raise
+            passos.achou(f"O cérebro {cerebro.nome} falhou ({passos.causa(e) or type(e).__name__}): a direção segue com o {outro.nome}.")
+            cerebro = outro
+            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
@@ -348,9 +353,19 @@ def rodar(ctx) -> dict:
 
 
 MAX_CONSERTOS_SEGUIDOS = 2
+MAX_CONSERTOS_MANUAL = 8      # corte escrito à mão (29/11): só conserto local, quantas vezes precisar; o diretor nunca troca o filme
 
 
-def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict | None:
+def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:
+    """A versão anterior nasceu de direção manual (ou de conserto local dela): o diretor não pode refazer o filme."""
+    try:
+        n = int(str(versao_anterior).lstrip("v"))
+        return bool(arm.ler_json(f"saidas/{projeto}/v{n}/edl.json").get("origem", {}).get("manual"))
+    except Exception:  # noqa: BLE001 - sem ler a versão, segue como sempre
+        return False
+
+
+def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: int = MAX_CONSERTOS_SEGUIDOS) -> dict | None:
     """Pedido do Marcos (28/11): a conferência reprovou, então conserta SÓ o que falhou no EDL da versão anterior e monta a
     seguinte, sem chamar o diretor (a direção inteira de novo custa 2,5 a 4 min e dinheiro, e o que estava certo podia mudar).
     None = não há conserto local (ou ele já foi tentado duas vezes seguidas): a direção normal assume, como antes."""
@@ -376,7 +391,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict 
         except FileNotFoundError:
             return None
     seguidos = int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
-    if seguidos >= MAX_CONSERTOS_SEGUIDOS:
+    if seguidos >= teto:
         return None
     try:
         novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, arm, ctx.cfg.dados), cfg=ctx.cfg)
@@ -432,6 +447,32 @@ def girar_enquadres(edl: dict, fid: str, g: int) -> None:
         p["enquadre"] = novos
 
 
+def _outro_cerebro(atual, cfg):
+    """Claude <-> Gemini: o que não está em uso, se tiver chave. Nunca o mesmo duas vezes."""
+    import os
+    from motor.cerebro import gemini_vertex
+    try:
+        if atual.nome == "anthropic" and gemini_vertex.disponivel():
+            return gemini_vertex.CerebroGemini(cfg)
+        if atual.nome == "gemini" and (os.environ.get("EDITOR_ANTHROPIC_KEY") or os.environ.get("ANTHROPIC_API_KEY")):
+            from motor.cerebro.anthropic_api import CerebroAnthropic
+            return CerebroAnthropic(cfg)
+    except Exception:  # noqa: BLE001 - sem o outro, o erro do primeiro é o que vale
+        return None
+    return None
+
+
+def maior_versao(con, projeto: str) -> int:
+    """Maior número entre as versões do projeto (v1, v2...). 29/11: a direção manual numerou v1 por ler um índice vazio e escreveu
+    por cima de uma versão antiga; a tabela de versões é a verdade."""
+    n = 0
+    for r in con.execute("SELECT id FROM versoes WHERE projeto=?", (projeto,)).fetchall():
+        d = str(r["id"] if hasattr(r, "keys") else r[0]).lstrip("v")
+        if d.isdigit():
+            n = max(n, int(d))
+    return n
+
+
 def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: dict, entrada: dict) -> dict:
     """29/11: a direção escrita por uma pessoa (ou por uma sessão do Claude fora do editor) entra no lugar do diretor: o mesmo
     resolvedor transforma a direção em EDL (legenda por palavra, enquadre, cor, gráficos, efeitos), sem chamar o cérebro e sem
@@ -463,7 +504,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     validar.validar("edl", edl)
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
-    edl["origem"].update({"versao": v, "cerebro": "direcao_manual"})
+    edl["origem"].update({"versao": v, "cerebro": "direcao_manual", "manual": True})
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", d)
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "direcao_manual"})

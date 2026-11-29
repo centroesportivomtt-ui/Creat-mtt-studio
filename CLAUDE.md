@@ -19,6 +19,7 @@ Agentes em `.claude/agents/`, skills da casa em `.claude/skills/`, fluxo que coo
 | `som` | Eco | Designer de Som | microssons, trilha ambiente, Web Audio |
 | `copywriter` | Verbo | Redator & Conteúdo | textos, tom de voz, SEO |
 | `pesquisador` | Radar | Pesquisador | concorrentes, referências, docs |
+| `cacador-de-creditos` | Garimpo | Caçador de Créditos e Ferramentas | crédito de API grátis, desconto, promoção, programa de startup, modelo novo mais barato; só pesquisa e recomenda (`docs/creditos-e-descontos.md`) |
 | `revisor` | Crivo | Revisor de Código | depois de toda implementação |
 | `qa` | Lupa | Qualidade & Testes | testar no navegador, achar bugs |
 | `seguranca` | Muralha | Segurança | auditoria antes de publicar |
@@ -51,7 +52,7 @@ Nota: `.claude/agents/leitor-pedido.md`, `.claude/agents/redator-pedido.md` e `.
 
 ## Automações recorrentes
 
-- **Segunda, 05:47 (Bahia):** revisão do stack de ferramentas → `docs/stack-ferramentas-2026.md`.
+- **Segunda, 05:47 (Bahia):** revisão do stack de ferramentas → `docs/stack-ferramentas-2026.md`; na mesma rodada o `cacador-de-creditos` (Garimpo) atualiza `docs/creditos-e-descontos.md` (créditos grátis, descontos e promoções por função), sem agenda nova.
 - **Quinta, 05:53 (Bahia):** inteligência de mercado e redes sociais → `docs/inteligencia/semana-<data>.md`, com 10 "pulos do gato" para adotar.
 
 ## Modo de trabalho (governança automática dos modos)
@@ -59,7 +60,7 @@ Nota: `.claude/agents/leitor-pedido.md`, `.claude/agents/redator-pedido.md` e `.
 O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perguntar:
 - **Dentro da agência (automático de verdade):** modelo e esforço de cada agente são escolhidos por tarefa. Criar, desenhar, construir e escrever para vender → Opus, esforço alto ou máximo. Ler, revisar, auditar, pesquisar e sintetizar → Sonnet, esforço médio/alto. Verificação adversarial → esforço alto. Isso está nos arquivos de `.claude/agents/` e nos workflows e não depende do dono.
 - **Orquestração:** qualquer trabalho com mais de uma etapa roda pela agência (workflow), por autorização permanente do dono ("execute tudo da forma que verificar ser melhor"). Conversa, decisão e ajustes pequenos rodam direto, sem agentes, para poupar cota.
-- **Tabela de esforço (no frontmatter de cada agente, campo `effort`, desde 12/11):** `criativo` e `copywriter` máximo; construtores (`designer`, `frontend`, `backend`, `motion-3d`, `shader`, `som`), `arquiteto`, `diretor`, `trafego`, `conversao`, `vendas`, `revisor` e `seguranca` alto; `qa`, `pesquisador`, `devops`, `leitor-pedido` e `publicador-pedido` médio; `redator-pedido` alto. Sem o campo, o subagente herda o esforço da sessão, e a regra não fica garantida.
+- **Tabela de esforço (no frontmatter de cada agente, campo `effort`, desde 12/11):** `criativo` e `copywriter` máximo; construtores (`designer`, `frontend`, `backend`, `motion-3d`, `shader`, `som`), `arquiteto`, `diretor`, `trafego`, `conversao`, `vendas`, `revisor` e `seguranca` alto; `qa`, `pesquisador`, `cacador-de-creditos`, `devops`, `leitor-pedido` e `publicador-pedido` médio; `redator-pedido` alto. Sem o campo, o subagente herda o esforço da sessão, e a regra não fica garantida.
 - **Nível zero:** o que é mecânico (renomear no padrão do Dropbox, montar pastas, contar, conferir nomes, extrair metadado de vídeo) vira script e não gasta modelo. Haiku só para triagem mecânica que não cria nem decide; nunca para texto de venda, roteiro, edição ou revisão.
 - **Um escritor por arquivo:** toda tarefa declara os arquivos que escreve; duas tarefas da mesma onda com arquivo em comum rodam em série (`agencia.js`, sublotes). `package.json` e lockfile só com o `devops`.
 - **Lições com prova:** `criativo`, `copywriter`, `motion-3d`, `som`, `trafego` e `qa` têm `memory: local` (grava em `.claude/agent-memory-local/`, fora do git). Só entra lição com prova; nunca dado de cliente, gasto ou segredo. Nunca `memory: project`, que gravaria no repositório público.

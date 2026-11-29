@@ -20,6 +20,12 @@ BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/"
 PRECOS_GEMINI = {"gemini-3.1-pro-preview": (2.00, 12.00), "gemini-3.5-flash": (0.30, 2.50), "gemini-3.1-flash-lite": (0.10, 0.40)}
 REMENDOS = 2
 
+COBERTURA = ("COBERTURA DA DURAÇÃO (o Gemini tende a ficar curto): some o tempo das falas que você cita (fim menos início de cada F do "
+             "catálogo, dividido por vel_fala) e feche entre 90% e 110% de duracao_alvo; se faltar, entre com mais falas e mais blocos "
+             "(um filme de 3 minutos costuma ter de 8 a 12 blocos). Quando o pedido diz que várias pessoas falam, use as falas de vozB e "
+             "de terceiros que tenham graça, informação ou reação (resposta rápida a uma pergunta funciona muito bem), não só a vozA. "
+             "Varie a saída de cada bloco e não repita a mesma em blocos seguidos.")
+
 LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela e cta com no máximo 40 caracteres cada; de/ate com no "
            "máximo 60 caracteres; no máximo 14 blocos, 4 textos de tela, 3 chips e 3 sons por bloco; dur da cobertura entre 0.3 e 8; "
            "ids exatamente como no catálogo, em maiúscula (B1, F03.2, M12.1).")
@@ -85,7 +91,7 @@ class CerebroGemini:
     def _direcao(self, sistema: str, catalogo_txt: str, cauda: list[str], esquema: dict) -> tuple[dict, dict]:
         from motor.cerebro.anthropic_api import contrato_texto
         import jsonschema
-        partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES,
+        partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES, COBERTURA,
                   "Responda APENAS com um objeto JSON da direção que cumpra este contrato:\n" + contrato_texto(esquema)]
         usos = []
         texto, u = self._gerar(sistema, partes)

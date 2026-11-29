@@ -187,6 +187,19 @@ def consertar_versao(pid: str, versao: str):
         return {"consertando": True, "versao": versao}
 
 
+@rotas.post("/projetos/{pid}/parar")
+def parar(pid: str):
+    """29/11: pare de editar. Cancela o que está na fila ou rodando deste projeto (a versão em andamento fica como está); nada novo
+    começa sozinho depois. Para voltar: consertar, direção manual ou refazer."""
+    import time as _t
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        cur = con.execute("UPDATE jobs SET estado='cancelado', erro='parado pelo dono', atualizado=? WHERE projeto=? AND estado IN ('pendente','rodando')",
+                          (_t.time(), pid))
+        banco.mudar_estado(con, pid, "parado", "Edição parada.")
+        return {"parado": True, "cancelados": cur.rowcount}
+
+
 @rotas.get("/projetos/{pid}/catalogo")
 def ler_catalogo(pid: str):
     """29/11: o catálogo do projeto (o que o diretor lê: falas F.., momentos M.., trechos por fonte) para quem escreve a direção."""
@@ -249,7 +262,8 @@ def versao_de_edl(pid: str, versao: str, corpo: dict):
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
         arm = _armazem(cfg)
         indice = arm.ler_json(f"projetos/{pid}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
-        n = int(indice.get("ultima", 0)) + 1
+        from motor.etapas.direcao import maior_versao
+        n = max(int(indice.get("ultima", 0)), maior_versao(con, pid)) + 1
         v = f"v{n}"
         try:
             d_ant = arm.ler_json(f"projetos/{pid}/direcao_{versao[1:]}.json")
