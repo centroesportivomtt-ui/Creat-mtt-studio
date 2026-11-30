@@ -183,3 +183,10 @@ def test_visao_vertex_junta_janelas_e_normaliza(monkeypatch, tmp_path):
     out = v.descrever(None, [], ctx)
     assert len(chamadas) == 3 and out["provedor"] == "vertex" and len(out["momentos"]) == 3        # 800 s = 3 janelas de 6 min
     assert out["momentos"][0]["desc"].startswith("Xande bebe shake") and v.ultimo_uso["custo_usd"] == 0.03
+
+
+def test_ortografia_da_casa_corrige_sumerian():
+    from motor.etapas.resolvedor import ortografia_da_casa
+    assert ortografia_da_casa("Cimerian") == "Sumerian"
+    assert ortografia_da_casa("Cimerian,") == "Sumerian,"
+    assert ortografia_da_casa("treino") == "treino"

@@ -66,10 +66,12 @@ export default function legenda(ctx, c) {
       if (w.cru) s.style.textTransform = "none";
       s.dataset.i = w.i; s.dataset.f = k < pag.length - 1 ? pag[k + 1].i : fim;
       if (w.ponto) { const pt = el("span", "mk-ponto", s); pt.textContent = "."; }
-      // entrada: opacidade 1 já no 1º quadro; anima escala, subida e blur
+      // a PÁGINA inteira aparece de uma vez, em branco e nítida (30/11, queixa do dono: palavra "sumindo e voltando").
+      // Antes cada palavra nascia invisível e borrada no seu tempo; as curtas ("o", "a", "é") duravam milésimos e piscavam.
+      // Agora só a palavra falada ganha o pulo (escala e subida, sem blur nem opacidade) e a cor âmbar.
       tl.set(s, { opacity: 0 }, c.de);
-      tl.set(s, { opacity: 1 }, w.i);
-      tl.fromTo(s, { scale: 1.22, y: 14, filter: "blur(8px)" }, { scale: 1, y: 0, filter: "blur(0px)", duration: DUR.palavra, ease: EASE.chegadaForte, immediateRender: false }, w.i);
+      tl.set(s, { opacity: 1 }, ini);
+      tl.fromTo(s, { scale: 1.12, y: 8 }, { scale: 1, y: 0, duration: DUR.palavra, ease: EASE.chegadaForte, immediateRender: false }, w.i);
       // ativa: âmbar enquanto é a palavra falada; depois volta a branco (palavra-chave continua âmbar)
       tl.set(s, { color: "#F5B84D" }, w.i);
       const sai = k < pag.length - 1 ? pag[k + 1].i : null;

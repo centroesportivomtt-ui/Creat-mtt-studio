@@ -58,6 +58,21 @@ NOMES_DA_CASA = {"xande", "ruan", "marcos", "alexandre", "drako", "kal", "ctmtt"
                  "valente", "coite", "riachao", "jacuipe", "plex", "elite", "cimeria", "christian"}
 
 
+# 30/11 (dono): a transcrição escreve «Cimerian» para a marca de equipamentos Sumerian. Grafias que o ASR erra sempre, certas aqui.
+ORTOGRAFIA_DA_CASA = {"cimerian": "Sumerian", "cimeria": "Sumerian", "sumeria": "Sumerian", "cimerians": "Sumerian",
+                      "cimerianos": "Sumerian", "sumerians": "Sumerian"}
+
+
+def ortografia_da_casa(txt: str) -> str:
+    """Corrige só a palavra inteira (sem pontuação ao redor mudar): «Cimerian,» -> «Sumerian,»."""
+    m = re.match(r"^(\W*)(.*?)(\W*)$", str(txt), re.S)
+    if not m:
+        return txt
+    pre, miolo, pos = m.groups()
+    certo = ORTOGRAFIA_DA_CASA.get(norm(miolo))
+    return f"{pre}{certo}{pos}" if certo else txt
+
+
 def palavras_do_arquivo(analise: dict) -> list[list]:
     out = []
     for s in analise["transcricao"]["segmentos"]:
@@ -875,6 +890,7 @@ class Resolvedor:
                 if not (v["s0"] <= meio < v["s1"]):
                     continue
                 corrigida = aplicar_vocabulario(p[2], self.voc)
+                corrigida = ortografia_da_casa(corrigida)
                 if p[3] < conf_min and corrigida == p[2] and norm(corrigida) not in NOMES_DA_CASA:   # incerta e não confirmada: fica fora
                     continue
                 txt = _limpa(corrigida)
