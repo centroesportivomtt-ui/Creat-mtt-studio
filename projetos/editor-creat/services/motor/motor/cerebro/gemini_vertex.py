@@ -16,15 +16,22 @@ import urllib.request
 from motor.cerebro import orcamento
 
 MODELO_PADRAO = "gemini-3.1-pro-preview"
+# Do mais potente para o menos (pedido do dono, 29/11: sempre o mais forte, o crédito é do Google). O que a conta ainda não libera dá 404 e
+# passa para o próximo; o primeiro que responde fica guardado. Em 29/11 a conta do dono alcançava 3.1 Pro, 3.8 Flash e 3.5 Flash.
+MODELOS = ("gemini-4-argon", "gemini-4-pro", "gemini-3.8-pro", "gemini-3.5-pro", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")
 BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/"
-PRECOS_GEMINI = {"gemini-3.1-pro-preview": (2.00, 12.00), "gemini-3.5-flash": (0.30, 2.50), "gemini-3.1-flash-lite": (0.10, 0.40)}
+PRECOS_GEMINI = {"gemini-4-argon": (4.00, 24.00), "gemini-4-pro": (4.00, 24.00), "gemini-3.8-pro": (3.00, 18.00), "gemini-3.5-pro": (2.50, 15.00), "gemini-3.8-flash": (0.30, 2.50), "gemini-3.1-pro-preview": (2.00, 12.00), "gemini-3.5-flash": (0.30, 2.50), "gemini-3.1-flash-lite": (0.10, 0.40)}
 REMENDOS = 2
 
 COBERTURA = ("COBERTURA DA DURAÇÃO (o Gemini tende a ficar curto): some o tempo das falas que você cita (fim menos início de cada F do "
              "catálogo, dividido por vel_fala) e feche entre 90% e 110% de duracao_alvo; se faltar, entre com mais falas e mais blocos "
              "(um filme de 3 minutos costuma ter de 8 a 12 blocos). Quando o pedido diz que várias pessoas falam, use as falas de vozB e "
              "de terceiros que tenham graça, informação ou reação (resposta rápida a uma pergunta funciona muito bem), não só a vozA. "
-             "Varie a saída de cada bloco e não repita a mesma em blocos seguidos.")
+             "Varie a saída de cada bloco e não repita a mesma em blocos seguidos. COERÊNCIA (regra do dono, 30/11): cada trecho começa no "
+             "começo de uma frase e se entende sozinho; NUNCA use fala cuja transcrição esteja confusa, sem sentido ou tangente "
+             "(palavras soltas, nomes errados, assunto que o filme não apresentou); a ordem das falas segue a lógica de quem assiste: "
+             "quem pergunta antes de quem responde, o setup antes da piada, o que explica antes do que mostra; nunca ponha a fala de uma "
+             "pessoa sobre a imagem de outra; prefira 2 a 4 trechos fortes e completos por bloco a muitos pedaços.")
 
 LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela e cta com no máximo 40 caracteres cada; de/ate com no "
            "máximo 60 caracteres; no máximo 14 blocos, 4 textos de tela, 3 chips e 3 sons por bloco; dur da cobertura entre 0.3 e 8; "
@@ -51,7 +58,11 @@ class CerebroGemini:
         self.chave = os.environ.get("EDITOR_VERTEX_KEY", "").strip()
         if not self.chave:
             raise RuntimeError("Gemini desligado: falta EDITOR_VERTEX_KEY")
-        self.modelo = os.environ.get("EDITOR_VERTEX_MODELO", MODELO_PADRAO).strip() or MODELO_PADRAO
+        fixo = os.environ.get("EDITOR_VERTEX_MODELO", "").strip()
+        self.fixo = bool(fixo)
+        self.modelo = fixo or type(self)._melhor or MODELOS[0]
+
+    _melhor: str | None = None              # primeiro modelo da lista que a conta alcançou (vale para o processo todo)
 
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
     def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True) -> tuple[str, dict]:
@@ -59,17 +70,26 @@ class CerebroGemini:
                  "generationConfig": {"maxOutputTokens": max_saida, **({"responseMimeType": "application/json"} if json_saida else {})}}
         if sistema:
             corpo["systemInstruction"] = {"parts": [{"text": sistema}]}
-        url = f"{BASE}{self.modelo}:generateContent?key={self.chave}"
         ultimo: Exception | None = None
-        for tentativa in range(4):
+        candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(MODELOS)
+        for tentativa in range(4 + len(candidatos)):
+            if not candidatos:
+                raise RuntimeError(f"Gemini não respondeu: {ultimo}")
+            self.modelo = candidatos[0]
+            url = f"{BASE}{self.modelo}:generateContent?key={self.chave}"
             t0 = time.monotonic()
             try:
                 rq = urllib.request.Request(url, data=json.dumps(corpo).encode(), headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(rq, timeout=900) as f:
                     d = json.loads(f.read())
+                if not self.fixo:
+                    type(self)._melhor = self.modelo              # o mais forte que a conta alcança: vale para as próximas chamadas
                 break
             except urllib.error.HTTPError as e:
-                ultimo = RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode()[:300]}")
+                ultimo = RuntimeError(f"Gemini HTTP {e.code} ({self.modelo}): {e.read().decode()[:300]}")
+                if e.code == 404 and len(candidatos) > 1:       # a conta ainda não libera este modelo: o próximo da lista
+                    candidatos.pop(0)
+                    continue
                 if e.code not in (429, 500, 502, 503, 504):
                     raise ultimo from None
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:

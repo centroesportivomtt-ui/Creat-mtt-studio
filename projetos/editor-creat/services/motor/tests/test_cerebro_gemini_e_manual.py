@@ -29,12 +29,14 @@ ESQUEMA = {"type": "object", "required": ["conceito"], "additionalProperties": F
 
 def test_gemini_dirige_valida_e_remenda(monkeypatch):
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
+    monkeypatch.delenv("EDITOR_VERTEX_MODELO", raising=False)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
     respostas = iter([_resposta('{"conceito": "um conceito comprido demais para o limite"}'), _resposta('```json\n{"conceito": "curto"}\n```')])
     chamadas = []
     monkeypatch.setattr(G.urllib.request, "urlopen", lambda rq, timeout=0: chamadas.append(rq) or next(respostas))
     d, uso = G.CerebroGemini().dirigir(sistema="s", catalogo_txt="cat", pedido_txt="p", esquema=ESQUEMA)
     assert d == {"conceito": "curto"} and uso["correcoes"] == 1 and uso["cerebro"] == "gemini" and uso["custo_usd"] > 0
-    assert "key=AQ.teste" in chamadas[0].full_url and "gemini-3.1-pro-preview" in chamadas[0].full_url
+    assert "key=AQ.teste" in chamadas[0].full_url and G.MODELOS[0] in chamadas[0].full_url
 
 
 def test_gemini_sem_chave_nao_liga(monkeypatch):
@@ -127,3 +129,37 @@ def test_rota_parar_cancela_a_fila(app_conversa):
         pid = novo_projeto(c, estado="montando", versoes=[("v1", "montando")])
         r = c.post(f"/v1/projetos/{pid}/parar")
         assert r.status_code == 200 and r.json()["parado"] is True
+
+
+def test_gemini_cai_para_o_proximo_modelo_quando_a_conta_nao_libera(monkeypatch):
+    import urllib.error
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
+    monkeypatch.delenv("EDITOR_VERTEX_MODELO", raising=False)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    libera = "gemini-3.1-pro-preview"
+    chamadas = []
+
+    def abrir(rq, timeout=0):
+        chamadas.append(rq.full_url)
+        if libera not in rq.full_url:
+            raise urllib.error.HTTPError(rq.full_url, 404, "nf", {}, io.BytesIO(b"{}"))
+        return _resposta('{"conceito": "ok"}')
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    g = G.CerebroGemini()
+    assert g.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema=ESQUEMA)[0] == {"conceito": "ok"}
+    assert g.modelo == libera and G.CerebroGemini._melhor == libera
+    n = len(chamadas)
+    G.CerebroGemini().dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema=ESQUEMA)
+    assert len(chamadas) == n + 1                      # da segunda vez vai direto no modelo que respondeu
+
+
+def test_gemini_modelo_fixo_por_variavel(monkeypatch):
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
+    monkeypatch.setenv("EDITOR_VERTEX_MODELO", "gemini-3.5-flash")
+    assert G.CerebroGemini().modelo == "gemini-3.5-flash"
+
+
+def test_nomes_da_casa_ficam_na_legenda_mesmo_com_confianca_baixa():
+    from motor.etapas import resolvedor as R
+    assert {"xande", "ruan", "drako", "kal", "e", "t"} <= R.NOMES_DA_CASA
+    assert R.norm("Xande,") in R.NOMES_DA_CASA and R.norm("Drako") in R.NOMES_DA_CASA

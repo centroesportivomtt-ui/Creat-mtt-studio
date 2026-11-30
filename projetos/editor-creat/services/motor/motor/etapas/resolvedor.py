@@ -6,6 +6,8 @@ fala em vel_fala (atempo), blocos começando na batida da trilha, legenda só co
 """
 from __future__ import annotations
 
+import os
+
 import difflib
 import hashlib
 import json
@@ -51,6 +53,11 @@ class ErroResolucao(Exception):
 
 
 # ---------------- palavras ----------------
+# Nomes e siglas da casa: a legenda os mantém mesmo quando o reconhecimento de voz duvida (nome próprio quase nunca passa de 0,5).
+NOMES_DA_CASA = {"xande", "ruan", "marcos", "alexandre", "drako", "kal", "ctmtt", "ct", "mtt", "creat", "cre", "t", "e", "super", "black",
+                 "valente", "coite", "riachao", "jacuipe", "plex", "elite", "cimeria", "christian"}
+
+
 def palavras_do_arquivo(analise: dict) -> list[list]:
     out = []
     for s in analise["transcricao"]["segmentos"]:
@@ -857,7 +864,9 @@ class Resolvedor:
     # --- legendas: só palavra dita e confirmada, no tempo do filme
     def _legendas(self, L, resolvidas) -> dict:
         lm = self.m["legenda"]
-        conf_min = lm.get("conf_min", 0.5)
+        # 30/11 (Bastidor): com 0,5 o editor jogava fora 10% de todas as palavras (924 de 9.210) e SEMPRE os nomes (Drako 0,19, Kal 0,00,
+        # Xande e Ruan ~0,48) e as letras soltas («tira o E», «CRE T»). Só fica de fora o que tem confiança quase nula (alucinação).
+        conf_min = min(float(lm.get("conf_min", 0.5)), float(os.environ.get("EDITOR_LEGENDA_CONF_MIN", "0.15") or 0.15))
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
@@ -866,7 +875,7 @@ class Resolvedor:
                 if not (v["s0"] <= meio < v["s1"]):
                     continue
                 corrigida = aplicar_vocabulario(p[2], self.voc)
-                if p[3] < conf_min and corrigida == p[2]:        # incerta e não confirmada: fica fora (só legenda o que foi dito)
+                if p[3] < conf_min and corrigida == p[2] and norm(corrigida) not in NOMES_DA_CASA:   # incerta e não confirmada: fica fora
                     continue
                 txt = _limpa(corrigida)
                 if not txt:
