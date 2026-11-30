@@ -328,7 +328,8 @@ def analise(ctx: Contexto) -> dict:
     # 4. visão (momentos)
     t3 = time.time()
     ctx.progresso(0.9, "Marcando os momentos")
-    contexto = {"midia": midia, "transcricao": tr, "sinais": sinais, "picos": pk, "fala_pct": fp}
+    contexto = {"midia": midia, "transcricao": tr, "sinais": sinais, "picos": pk, "fala_pct": fp,
+                "quadros": [(q["t"], arm.caminho_local(q["chave"])) for q in der.get("quadros_chave") or []]}   # 30/11: a visão com modelo olha os quadros
     folha = arm.caminho_local(der["folha"]) if der.get("folha") else None
     with ctx.passo("analise.visao", ferramenta=f"visão {getattr(vis_prov, 'nome', '?')}") as ps_vi:
         visao = vis_prov.descrever(folha, [q["t"] for q in der["quadros_chave"]], contexto) if midia["tem_video"] or tr["segmentos"] else None

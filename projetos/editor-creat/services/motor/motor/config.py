@@ -171,6 +171,7 @@ class Config:
             ("armazenamento", "r2"): "R2_SECRET_ACCESS_KEY",
             ("transcricao", "scribe"): "ELEVENLABS_API_KEY",
             ("visao", "gemini"): "GEMINI_API_KEY",
+            ("visao", "vertex"): "EDITOR_VERTEX_KEY",
             ("visao", "claude-leve"): "ANTHROPIC_API_KEY",
             ("cerebro", "anthropic"): "ANTHROPIC_API_KEY",
             ("cerebro", "gemini"): "EDITOR_VERTEX_KEY",

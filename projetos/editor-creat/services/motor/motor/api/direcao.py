@@ -213,6 +213,56 @@ def cerebro_teste():
     return out
 
 
+@rotas.post("/projetos/{pid}/revisao", status_code=202)
+def revisao(pid: str):
+    """30/11: o editor passa a ENXERGAR o material: refaz só a visão (descrição do que aparece em cada cena, Gemini pelo Vertex) de
+    todos os arquivos do projeto, sem transcrever de novo, e refaz o catálogo (que dispara a direção). Custo: centavos do crédito do Google."""
+    import threading
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('catalogo','direcao','montagem','qa','entrega','analise','ingest') AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+            raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar (ou use /parar)")
+        from motor.cerebro import gemini_vertex
+        if not gemini_vertex.disponivel():
+            raise HTTPException(503, "sem EDITOR_VERTEX_KEY: a visão com Gemini não está ligada")
+        banco.mudar_estado(con, pid, "analisando", "Olhando o material de novo (visão com Gemini).")
+    threading.Thread(target=_revisar_visao, args=(pid,), daemon=True).start()
+    return {"revisando": True}
+
+
+def _revisar_visao(pid: str) -> None:
+    from motor.provedores.visao_vertex import VisaoVertex
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    try:
+        arm = _armazem(cfg)
+        vis = VisaoVertex(cfg)
+        chaves = sorted(k for k in arm.listar(f"derivados/{pid}/") if k.endswith("/analise.json"))
+        for i, k in enumerate(chaves, 1):
+            try:
+                a = arm.ler_json(k)
+                if (a.get("visao") or {}).get("provedor") == "vertex":
+                    continue
+                base = k.rsplit("/", 1)[0]
+                ing = arm.ler_json(f"{base}/ingest.json")
+                quadros = [(q["t"], arm.caminho(q["chave"])) for q in ing["derivados"].get("quadros_chave") or []]
+                ctx = {"midia": a["midia"], "transcricao": a["transcricao"], "sinais": a["sinais"],
+                       "picos": (a["sinais"].get("energia") or {}).get("picos", []), "fala_pct": (a["sinais"].get("energia") or {}).get("fala_pct", 0), "quadros": quadros}
+                v = vis.descrever(None, [], ctx)
+                if v and v.get("provedor") == "vertex":
+                    a["visao"] = v
+                    arm.gravar_json(k, a)
+                banco.emitir(con, pid, "etapa_progresso", etapa="analise", mensagem=f"Visão com Gemini: {i}/{len(chaves)} arquivos ({len((v or {}).get('momentos', []))} momentos).")
+            except Exception as e:  # noqa: BLE001 - um arquivo que falha não derruba os outros
+                banco.emitir(con, pid, "etapa_progresso", etapa="analise", mensagem=f"Visão: {k.split('/')[-2]} ficou como estava ({type(e).__name__}).")
+        banco.enfileirar(con, "catalogo", pid, prioridade=3)
+        banco.mudar_estado(con, pid, "catalogando", "Visão pronta: refazendo o catálogo e a direção.")
+    except Exception as e:  # noqa: BLE001
+        banco.emitir(con, pid, "etapa_erro", etapa="analise", mensagem=f"A revisão da visão parou ({type(e).__name__}: {str(e)[:160]}).")
+    finally:
+        con.close()
+
+
 @rotas.post("/projetos/{pid}/parar")
 def parar(pid: str):
     """29/11: pare de editar. Cancela o que está na fila ou rodando deste projeto (a versão em andamento fica como está); nada novo

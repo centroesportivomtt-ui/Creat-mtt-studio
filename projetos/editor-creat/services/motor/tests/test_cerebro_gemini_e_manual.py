@@ -163,3 +163,23 @@ def test_nomes_da_casa_ficam_na_legenda_mesmo_com_confianca_baixa():
     from motor.etapas import resolvedor as R
     assert {"xande", "ruan", "drako", "kal", "e", "t"} <= R.NOMES_DA_CASA
     assert R.norm("Xande,") in R.NOMES_DA_CASA and R.norm("Drako") in R.NOMES_DA_CASA
+
+
+def test_visao_vertex_junta_janelas_e_normaliza(monkeypatch, tmp_path):
+    from motor.provedores import visao_vertex as VV
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
+    jpg = tmp_path / "q.jpg"
+    jpg.write_bytes(b"\xff\xd8\xff\xd9")
+    quadros = [(float(t), jpg) for t in range(0, 800, 6)]
+    chamadas = []
+
+    def falso(self, sistema, partes, max_saida=0, json_saida=True):
+        chamadas.append(len([p for p in partes if isinstance(p, dict)]))
+        return json.dumps({"resumo": "carro", "pessoas": "dois", "camera": "tremida", "serve_para": "fala",
+                           "momentos": [{"t0": 1, "t1": 4, "tipo": "produto", "desc": "Xande bebe shake de chocolate no carro", "nota": 5, "emocao": ""}]}), {"entrada": 10, "saida": 5, "custo_usd": 0.01, "modelo": "m"}
+    monkeypatch.setattr(G.CerebroGemini, "_gerar", falso)
+    v = VV.VisaoVertex(None)
+    ctx = {"midia": {"duracao": 800.0}, "transcricao": {"segmentos": [{"s": 1.0, "e": 3.0, "texto": "oi"}]}, "sinais": {}, "picos": [], "quadros": quadros}
+    out = v.descrever(None, [], ctx)
+    assert len(chamadas) == 3 and out["provedor"] == "vertex" and len(out["momentos"]) == 3        # 800 s = 3 janelas de 6 min
+    assert out["momentos"][0]["desc"].startswith("Xande bebe shake") and v.ultimo_uso["custo_usd"] == 0.03

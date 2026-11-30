@@ -31,7 +31,12 @@ COBERTURA = ("COBERTURA DA DURAÇÃO (o Gemini tende a ficar curto): some o temp
              "começo de uma frase e se entende sozinho; NUNCA use fala cuja transcrição esteja confusa, sem sentido ou tangente "
              "(palavras soltas, nomes errados, assunto que o filme não apresentou); a ordem das falas segue a lógica de quem assiste: "
              "quem pergunta antes de quem responde, o setup antes da piada, o que explica antes do que mostra; nunca ponha a fala de uma "
-             "pessoa sobre a imagem de outra; prefira 2 a 4 trechos fortes e completos por bloco a muitos pedaços.")
+             "pessoa sobre a imagem de outra; prefira 2 a 4 trechos fortes e completos por bloco a muitos pedaços. IMAGEM QUE ENTENDE A FALA "
+             "(pedido do dono, 30/11): leia a descrição dos momentos M.. do catálogo e, quando a fala cita um produto, comida, máquina, lugar "
+             "ou ação (shake, proteína, sachê, máquina, supermercado, carro, academia), cubra aquele trecho com o M.. cuja descrição MOSTRA o "
+             "que foi dito (em `cobertura`, com `sobre` = id da fala e `dur` de 1 a 3 s), voltando para o rosto de quem fala depois; use "
+             "texto_tela curto com o nome do produto ou do lugar na hora em que ele é dito; nunca deixe mais de 6 s seguidos só no rosto "
+             "(alterne enquadre, cobertura e reação); closes do rosto só de quem está falando naquele momento.")
 
 LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela e cta com no máximo 40 caracteres cada; de/ate com no "
            "máximo 60 caracteres; no máximo 14 blocos, 4 textos de tela, 3 chips e 3 sons por bloco; dur da cobertura entre 0.3 e 8; "
@@ -66,7 +71,7 @@ class CerebroGemini:
 
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
     def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True) -> tuple[str, dict]:
-        corpo = {"contents": [{"role": "user", "parts": [{"text": t} for t in partes]}],
+        corpo = {"contents": [{"role": "user", "parts": [({"text": t} if isinstance(t, str) else t) for t in partes]}],
                  "generationConfig": {"maxOutputTokens": max_saida, **({"responseMimeType": "application/json"} if json_saida else {})}}
         if sistema:
             corpo["systemInstruction"] = {"parts": [{"text": sistema}]}

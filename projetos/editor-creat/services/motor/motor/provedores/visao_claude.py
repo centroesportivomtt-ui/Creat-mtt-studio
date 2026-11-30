@@ -61,10 +61,10 @@ def normalizar_saida(d: dict, dur: float, provedor: str) -> dict:
         t0, t1 = max(0.0, float(x["t0"])), min(dur, float(x["t1"]))
         if t1 <= t0:
             continue
-        ms.append({"t0": round(t0, 2), "t1": round(t1, 2), "tipo": str(x["tipo"])[:30], "desc": " ".join(str(x["desc"]).split()[:14]),
+        ms.append({"t0": round(t0, 2), "t1": round(t1, 2), "tipo": str(x["tipo"])[:30], "desc": " ".join(str(x["desc"]).split()[:18]),
                    "nota": max(1, min(5, int(x["nota"]))), "emocao": (str(x.get("emocao") or "").strip() or None)})
     return {"provedor": provedor, "resumo": str(d.get("resumo", ""))[:400], "pessoas": str(d.get("pessoas", ""))[:200],
-            "camera": str(d.get("camera", ""))[:200], "serve_para": str(d.get("serve_para", ""))[:200], "momentos": ms[:40]}
+            "camera": str(d.get("camera", ""))[:200], "serve_para": str(d.get("serve_para", ""))[:200], "momentos": ms[:90]}
 
 
 class VisaoClaude:
