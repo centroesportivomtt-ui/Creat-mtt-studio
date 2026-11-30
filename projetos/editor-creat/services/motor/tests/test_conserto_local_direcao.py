@@ -71,7 +71,7 @@ def test_conserto_seguido_duas_vezes_deixa_a_direcao_normal_assumir(app_conversa
     real = P.provedor
     monkeypatch.setattr(P, "provedor", lambda tipo, cfg=None: chamadas.append(tipo) or (real(tipo, cfg) if cfg is not None else real(tipo)))
     with app_conversa() as c:
-        pid, _ = _projeto_reprovado(c, seguidos=2)
+        pid, _ = _projeto_reprovado(c, seguidos=8)
         worker.main(["--ate-ocioso", "--etapas", "direcao"])
         assert "cerebro" in chamadas, "com 2 consertos seguidos o diretor assume (cai em erro no cérebro de teste, e tudo bem)"
         assert not _arm().existe(f"saidas/{pid}/v2/edl.json") or _arm().ler_json(f"saidas/{pid}/v2/edl.json")["origem"].get("cerebro") != "conserto_local"

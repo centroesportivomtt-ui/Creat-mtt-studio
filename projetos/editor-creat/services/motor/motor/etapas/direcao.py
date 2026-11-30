@@ -356,7 +356,7 @@ def rodar(ctx) -> dict:
     return {"versao": v, "duracao": r["edl"]["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"], "cerebro": cerebro.nome}
 
 
-MAX_CONSERTOS_SEGUIDOS = 2
+MAX_CONSERTOS_SEGUIDOS = 8     # custo zero: o editor conserta sozinho até 8 vezes seguidas (30/11); depois o diretor assume
 MAX_CONSERTOS_MANUAL = 8      # corte escrito à mão (29/11): só conserto local, quantas vezes precisar; o diretor nunca troca o filme
 
 
@@ -433,6 +433,13 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     try:
         passos.achou(resumo)
     except Exception:  # noqa: BLE001 - o relato nunca derruba o conserto
+        pass
+    try:                                                    # conserto local não gasta crédito: não conta nas 2 correções automáticas do pipeline
+        linha = ctx.con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        dd = json.loads((linha["dados"] if linha else None) or "{}")
+        dd["correcoes_auto"] = max(0, int(dd.get("correcoes_auto", 0)) - 1)
+        ctx.con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), p))
+    except Exception:  # noqa: BLE001 - contador é conforto, nunca derruba o conserto
         pass
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Custo da direção: US$ 0,00.",
                  dados={"conserto_local": feitos[:30], "restantes": restantes})
