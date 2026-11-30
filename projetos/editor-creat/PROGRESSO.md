@@ -772,3 +772,17 @@ Lições com prova:
 - Fala contínua de mais de 10 s sem pausa não tem corte limpo: escolher outro trecho.
 
 Falta (ordem): direção certa de primeira com pré-conferência dos cortes antes de montar; prévia leve para conferir antes do render 4K; detectar fonte deitada/tremida sozinho; medir Gemini 3.1 Pro x 3.8 Flash x Claude lado a lado; biblioteca de trilhas licenciadas.
+
+## 30/11/2026 · Mapa para continuar sem a sessão do Claude (créditos do dono acabando)
+
+**O que está rodando agora no editor (projeto `p_f26008b970`, Bastidor creat 27-11):** visão com Gemini feita nos 21 arquivos (`POST /projetos/{pid}/revisao`), catálogo refazendo, depois direção pelo Gemini 3.1 Pro (a reprovação da v49 virou regra da casa), montagem, conferência e conserto local, tudo sem ajuda. Quando a conferência passar, o editor entrega sozinho (estado «entregue»): o vídeo fica para baixar na página do projeto (`/v1/arquivos/saidas/<pid>/<versão>/final.mp4`).
+
+**Sem a sessão do Claude, o editor faz sozinho:** Gemini como cérebro principal (`EDITOR_CEREBRO=gemini`, modelo mais forte que a conta alcança, cai para o seguinte no 404; Claude de reserva), visão com Gemini (`EDITOR_VISAO=vertex`), conserto local de cobertura, fala cortada, som direto, tom de sala, zona segura e legenda (até 8 rodadas seguidas, custo zero, sem contar nas 2 correções automáticas), legenda que não corta nomes (`EDITOR_LEGENDA_CONF_MIN`, 0,15) e linhagem de corte manual protegida do diretor.
+
+**Onde ainda precisa de gente:**
+1. Se a conferência apontar algo sem conserto local (`frase_repetida`, `true_peak`, `voz_externa` de voz), depois das 8 rodadas o diretor (Gemini) assume até 2 vezes; passando disso o estado vira «reprovado_qa — precisa de olho humano». Saída: `POST /projetos/{pid}/versoes/{v}/consertar` ou `/direcao-manual`.
+2. **Dropbox**: o token da API do Dropbox do ambiente expirou (`expired_access_token`); só o conector do chat sobe arquivo. Sem a sessão do Claude, baixar o vídeo da página do projeto e pôr no Dropbox na pasta `/Creat.MTT Studio/creat.MTT/Bastidor creat 27-11/1 - Vídeos` (padrão da casa).
+3. Gemini 4 / 3.8 Pro / 3.5 Pro ainda dão 404 na conta Vertex do dono: quando liberarem, o editor sobe sozinho (lista em `motor/cerebro/gemini_vertex.py`).
+4. ElevenLabs: crédito mensal zerado, reseta em 1º/12 (a conta Creator não tem overage). Música licenciada de terceiros: só a trilha original `70 Abas` na biblioteca.
+
+**Falta construir (ordem):** pré-conferência dos cortes no roteiro antes de montar (cada rodada custa 17 min de CPU); prévia leve antes do render 4K; detectar fonte deitada/tremida sozinho; comparar Gemini 3.1 Pro x 3.8 Flash x Claude na mesma direção; biblioteca de trilhas licenciadas; ligar o Dropbox ao editor com token que renova.
