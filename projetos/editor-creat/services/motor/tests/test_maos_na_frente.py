@@ -98,7 +98,7 @@ def _compor(tmp_path, pessoa):
 
 
 def test_compor_mao_por_cima_da_legenda(tmp_path):
-    r, fr = _compor(tmp_path, {"pele": 0.3})
+    r, fr = _compor(tmp_path, {"pele": 0.3, "maos_na_frente": 1})
     assert r["pessoa"]["maos_quadros"] > 0
     assert fr[320, 135].min() < 200, "sobre a mão aparece a mão, não a letra branca"
     assert fr[320, 60].min() > 225, "fora da pessoa a letra continua branca"

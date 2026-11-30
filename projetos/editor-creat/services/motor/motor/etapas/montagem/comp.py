@@ -548,7 +548,10 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         dest = float((p.get("fundo") or {}).get("destaque") or 0.0)
         pele = float((p.get("pessoa") or {}).get("pele") or 0.0)
         mao = (p.get("pessoa") or {}).get("maos_na_frente")
-        mao = 1.0 if mao is None else float(mao)          # padrão: a mão passa por cima da legenda (o rosto nunca)
+        # 30/11 (dono, 4ª queixa: "legenda transparecendo com erro"): a mão por cima da legenda usa cor de pele e, em plano fechado,
+        # confundia pescoço, ombro e dobra da camisa com mão e APAGAVA as letras (AMBIENTE/PERCEBER/CADA, v70 aos 31 s).
+        # Legenda inteira vale mais que a mão na frente: padrão desligado; quem quiser liga com pessoa.maos_na_frente no plano.
+        mao = float(os.environ.get("EDITOR_MAOS_NA_FRENTE", "0") or 0.0) if mao is None else float(mao)
         if rec is not None:
             rec.novo_plano()                                 # a máscara tem memória entre quadros: zera no corte
         while k < min(p1, fb):
