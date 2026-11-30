@@ -58,9 +58,10 @@ NOMES_DA_CASA = {"xande", "ruan", "marcos", "alexandre", "drako", "kal", "ctmtt"
                  "valente", "coite", "riachao", "jacuipe", "plex", "elite", "cimeria", "christian"}
 
 
-# 30/11 (dono): a transcrição escreve «Cimerian» para a marca de equipamentos Sumerian. Grafias que o ASR erra sempre, certas aqui.
-ORTOGRAFIA_DA_CASA = {"cimerian": "Sumerian", "cimeria": "Sumerian", "sumeria": "Sumerian", "cimerians": "Sumerian",
-                      "cimerianos": "Sumerian", "sumerians": "Sumerian"}
+# 30/11 (dono, soletrado por ele: C-I-M-E-R-I-A-N): a marca de equipamentos é Cimerian. O ASR e o ditado dele escrevem de outros jeitos.
+# A internet não traz a marca (3 buscas, 30/11): vale a grafia do dono.
+ORTOGRAFIA_DA_CASA = {"cimeria": "Cimerian", "cimerians": "Cimerian", "cimerianos": "Cimerian", "sumerian": "Cimerian",
+                      "sumerians": "Cimerian", "sumeria": "Cimerian", "cimerian": "Cimerian"}
 
 
 def ortografia_da_casa(txt: str) -> str:

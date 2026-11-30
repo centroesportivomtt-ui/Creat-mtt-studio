@@ -185,8 +185,8 @@ def test_visao_vertex_junta_janelas_e_normaliza(monkeypatch, tmp_path):
     assert out["momentos"][0]["desc"].startswith("Xande bebe shake") and v.ultimo_uso["custo_usd"] == 0.03
 
 
-def test_ortografia_da_casa_corrige_sumerian():
+def test_ortografia_da_casa_corrige_cimerian():
     from motor.etapas.resolvedor import ortografia_da_casa
-    assert ortografia_da_casa("Cimerian") == "Sumerian"
-    assert ortografia_da_casa("Cimerian,") == "Sumerian,"
+    assert ortografia_da_casa("Sumerian") == "Cimerian"
+    assert ortografia_da_casa("Cimeria,") == "Cimerian,"
     assert ortografia_da_casa("treino") == "treino"
