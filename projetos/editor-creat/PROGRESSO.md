@@ -752,3 +752,23 @@ O dono reviu as peças e apontou três defeitos. Os três viraram checagem do QA
 - **Estrutura (pedido do dono, 27/11 à noite):** o projeto "Super Kal - Black" (entregue por fora) saiu do editor (fica nos backups): o disco foi de 0,1 para 0,9 GB livres. Versão substituída (nem entregue, nem aprovada) perde a mixagem e os stems quando a seguinte começa a montar; o filme fica para assistir. A leitura de áudio usa 1 thread e tenta de novo no "Resource temporarily unavailable" (o contêiner tem teto de 1000 processos; foi a queda da V4). `EDITOR_PLANOS_WORKERS` define quantos planos rendem juntos. Plano do Railway: Hobby (5 GB de volume, 8 vCPU, 8 GB); a troca para Pro é no painel, com o cartão do dono (a API não troca plano).
 - **Tom de sala difuso por padrão (V7 dos Bastidores):** o laço do trecho real, com o nível normalizado, fazia o Whisper da conferência "ouvir" «isso o que é» 17 vezes num trecho em que ninguém fala (conferido aqui: a origem não tem palavra no Whisper small, nem sozinha nem em laço de 6x). O resolvedor agora marca `tom_sala.difuso`: timbre do lugar com fase aleatória, sem palavra possível nem emenda de laço; a conferência prova pela modulação do envelope. `tom_sala.difuso: false` no modelo volta ao laço.
 - **Laço falso no som direto (V9):** "e o que" 74x num stem direto que só tinha 2,2 s de som (um plano); o resto era silêncio normalizado e o Whisper inventava. A `frase_repetida` só conta palavras do stem direto dentro dos planos com `som_direto_db` (folga de 0,3 s). Laço dentro do som direto continua reprovando (teste novo nos dois sentidos).
+
+## 29-30/11/2026 · Bastidor creat 27-11: da v33 à v49, e o que o editor aprendeu
+
+Entregue: `Bastidor creat 27-11`, v49, 3 min 14 s, no Dropbox do dono (pasta no padrão da casa).
+
+No ar (testes 1.037 passando): 
+- **Conserto cirúrgico** (`etapas/conserto_local.py`): cobertura sobre fala, fala cortada (pausa natural, recuo longo, extensão até a fala acabar, régua de palavras), som direto com conversa, tom de sala com fala, zona segura, legenda limpa da cauda cortada. Lê o relatório COMPLETO da conferência.
+- **Defeito de produção achado**: `Fontes` pedia `caminho_local` ao `Armazem` da direção; o conserto da fala nunca ouvia as fontes (causa de boa parte das rodadas caras). Corrigido com adaptador.
+- **Direção manual** (`POST /projetos/{pid}/direcao-manual`), catálogo pela API, `POST /versoes/{v}/consertar` (qualquer versão segurada), `POST /versoes/{v}/edl` (versão a partir de EDL consertado), `POST /projetos/{pid}/parar`. Linhagem de corte manual protegida do diretor (só conserto local, até 8 rodadas).
+- **Cérebro**: `motor/cerebro/gemini_vertex.py` (Gemini 3.1 Pro pelo Vertex, `EDITOR_VERTEX_KEY`), principal em produção (`EDITOR_CEREBRO=gemini`), Claude de reserva e vice-versa (`_outro_cerebro`). Teste real: ~US$ 0,31 a 0,40 por direção.
+- **Giro de fonte deitada** (`fonte.rotacao` + enquadre remapeado), numeração de versão pela tabela, cada envio manual único, envio direto ao R2, importação paralela, pacote de velocidade.
+- **Biblioteca de trilhas**: a única trilha é a original `70 Abas` (composta por código, 96 BPM, licença própria). ElevenLabs recusou por saldo.
+- **Agente Garimpo** (`.claude/agents/cacador-de-creditos.md`) e `docs/creditos-e-descontos.md` (primeira rodada feita).
+
+Lições com prova:
+- Fala em ruído (carro) reprova na régua `mix` por última palavra curta («pai», «Bold», «não»): terminar trechos em palavra longa e clara.
+- Começo de trecho que volta para antes do fim do anterior duplica áudio: juntar em peça contínua (`aplicar` com `s0` igual ao `s1` anterior).
+- Fala contínua de mais de 10 s sem pausa não tem corte limpo: escolher outro trecho.
+
+Falta (ordem): direção certa de primeira com pré-conferência dos cortes antes de montar; prévia leve para conferir antes do render 4K; detectar fonte deitada/tremida sozinho; medir Gemini 3.1 Pro x 3.8 Flash x Claude lado a lado; biblioteca de trilhas licenciadas.
