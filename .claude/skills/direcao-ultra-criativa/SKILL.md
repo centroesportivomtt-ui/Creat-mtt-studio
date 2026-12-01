@@ -30,6 +30,7 @@ Cada momento do catálogo traz `♥estado·energia N·detalhe` (visão Gemini do
 | calma, cansaço | longos, respiro | parado | ambiente | suave | dissolve |
 
 Regras fixas:
+0. **Estrutura de storytelling, nunca de relato** (estudo de 01/12, `docs/referencias/formato-storytelling-conflito-williamvmaia.md`): **conflito → contexto → mensagem → chamada**. Abra pelo momento de maior tensão, pelo problema ou pelo resultado; a ordem em que o dia aconteceu só vale dentro do contexto.
 1. **Gancho em 3 s** com a frase mais forte do material. Nunca abrir com fala de aquecimento.
 2. **Estímulo novo a cada 3 a 4 s** (enquadre, zoom, ângulo, texto, efeito). Rosto falando sem momento forte vira b-roll.
 3. **AUGE de cada bloco** = zoom + efeito sonoro + música sobe + corte na batida. Música baixa sob a fala (ducking) e cresce nas pausas e viradas; troca de bloco no compasso.
@@ -40,6 +41,13 @@ Regras fixas:
 8. Use o MELHOR de todos os vídeos enviados, não só dos primeiros; olhe o catálogo inteiro antes de escolher.
 9. Nome de marca, lugar ou pessoa: **pesquisar na internet** e, se a web não confirmar, **perguntar ao Marcos**. A grafia dele vale (ex.: marca de máquinas **Cimerian**). Nunca corrigir pelo ouvido.
 10. Fala que ele mesmo corrige na sequência, erro de verbo ou fato errado: sai.
+
+## 2b. Formatos estudados (01/12/2026), para variar o recurso a cada 3 a 4 s
+
+- **Tipografia cinética em cena** (`docs/referencias/formato-tipografia-cinetica-chamadegui.md`): palavras pequenas em volta de quem fala, palavra-chave gigante em vermelho, preto e branco na ênfase, cartão tipográfico com a tese, moldura de cartão. Na direção: `estilo: "cinetico"` e, por bloco, `tese`, `pb`, `moldura`.
+- **Vida real com interface de jogo** (`docs/referencias/formato-vida-em-jogo-matcreates.md`): um conceito visual único em todos os planos (missão, minimapa da rota, contador). Marca de jogo de terceiro nunca entra.
+- **Storytelling pelo conflito** (regra 0 acima).
+- Nunca o mesmo recurso duas vezes seguidas; um conceito só por vídeo.
 
 ## 3. Olhar de perto (antes de dizer "pronto")
 
