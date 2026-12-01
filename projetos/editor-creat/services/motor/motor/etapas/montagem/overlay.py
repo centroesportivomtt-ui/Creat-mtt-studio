@@ -5,6 +5,13 @@ Legendas: se o EDL não trouxer camadas `legenda` prontas (filme legado), as pal
 do modelo `legenda` do kit, quebrando em pausa > 0,45 s ou pontuação final (máx. 3 palavras por página). Ênfase 1 = *palavra*.
 Camada de legenda própria no EDL (`legenda` pronta ou `legenda_revelada`, a de frase inteira do kit): o overlay NÃO gera a
 legenda padrão; `legendas.palavras` continua sendo a lista das palavras ditas que o QA confere contra a fala.
+Legenda cinética (`legendas.modelo == "legenda_cinetica"`, direção com estilo "cinetico"): páginas de até 5 palavras
+(quebra em pausa > 0,45 s, pontuação final ou 2a palavra-chave), uma camada por página; ênfase 1 = palavra-chave gigante.
+Durante um `cartao_tipo` (cartão opaco de tela cheia com a tese) e durante o fecho/vitrine a legenda cinética dá lugar à
+camada de tela cheia: as palavras ditas sob ela (ou que começam a menos de 0,25 s dela, que não dariam para ler) não são
+desenhadas e continuam em `legendas.palavras` para o QA; a página que está no ar sai quando ela entra.
+A página nunca nasce com uma palavra curta sozinha ("a", "e", "em"...): a curta cola na seguinte no kit, a quebra de página
+não separa as duas, e se a seguinte é a palavra-chave a página nasce no tempo da chave (`nasce_pagina`, a mesma conta do kit).
 Imagens das camadas (src/imagem/logo) que são chaves do armazenamento ou caminhos absolutos viram `/@abs/<caminho>`.
 """
 from __future__ import annotations
@@ -22,7 +29,7 @@ from motor.etapas.montagem.comum import Fontes, gravar_json, hash_obj
 
 KIT = config.KIT
 CHAVES_IMG = ("src", "imagem", "logo", "logo_cliente", "logo_parceiro")
-MODELOS_LEGENDA = ("legenda", "legenda_revelada", "legenda_adesivo")   # camadas que JÁ são a legenda do filme: com uma delas, nada de padrão
+MODELOS_LEGENDA = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica")   # camadas que JÁ são a legenda do filme: com uma delas, nada de padrão
 
 
 def _fixa_caminhos(obj, fontes: Fontes | None):
@@ -40,11 +47,122 @@ def _fixa_caminhos(obj, fontes: Fontes | None):
     return obj
 
 
+CINETICA_POR_PAGINA = 5
+CINETICA_PAUSA = 0.45
+CINETICA_SOBRA = 0.6      # a página cinética fica no ar até 0,6 s depois da última palavra (ou até a próxima começar)
+CINETICA_JUSTA = 0.25     # palavra que começa a menos disto de um cartão/fecho não dá para ler: não é desenhada
+CINETICA_COLA = 0.45      # palavra curta cola na seguinte se ela começa até 0,45 s depois (COLA do legenda_cinetica.js)
+# as mesmas do kit (CURTAS em legenda_cinetica.js): artigo, preposição e conjunção que nunca ficam soltas na tela
+CURTAS = {"a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "um", "uma", "que", "pra",
+          "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"}
+COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "vitrine")   # camadas opacas de tela cheia: a legenda cinética sai
+CINETICA_BASE_CHIP = 0.66  # com chip no ar (placa encostada em y 1480, topo ~1300) o bloco cinético termina acima de y 1267
+CINETICA_TOPO_GANCHO = 0.6   # com o título do gancho no ar (centro y 0,42, pé ~0,57) o bloco começa abaixo de y 1152...
+CINETICA_CHAVE_GANCHO = 170  # ... com a chave menor (170 px), para caber entre o título e o fim da zona
+
+
+def _chave(w) -> bool:
+    return len(w) > 3 and bool(w[3])
+
+
+def _curta(txt) -> bool:
+    s = str(txt).strip()
+    nu = re.sub(r"[^\w]", "", s.lstrip("~*").rstrip("*").lower())
+    return bool(nu) and not re.search(r"\s", s) and (len(nu) <= 2 or nu in CURTAS)
+
+
+def _cola(w, nx) -> bool:
+    """A curta `w` cola na seguinte `nx` (regra do kit): nenhuma das duas é chave, sem pontuação na curta, até 0,45 s."""
+    return (_curta(w[2]) and not _chave(w) and not _chave(nx) and not re.search(r"[.,;:!?]$", str(w[2]).strip())
+            and nx[0] - w[0] <= CINETICA_COLA)
+
+
+def nasce_pagina(g: list) -> float:
+    """Quando a página aparece: na 1a palavra, ou na 2a se a 1a é curta, não cola na 2a (a 2a é a chave, ou a curta tem
+    pontuação) e a 2a vem até 0,45 s depois. Mesma regra do kit (legenda_cinetica.js, passo 3); a página anterior segura
+    até lá, para nunca haver uma curta sozinha nem tela vazia."""
+    if len(g) > 1 and _curta(g[0][2]) and not _cola(g[0], g[1]) and g[1][0] - g[0][0] <= CINETICA_COLA:
+        return g[1][0]
+    return g[0][0]
+
+
+def paginas_cineticas(pal: list, por_pagina: int = CINETICA_POR_PAGINA, por_chave: bool = True) -> list[list]:
+    """Páginas da legenda cinética, na mesma regra do kit (legenda_cinetica.js): enche com `por_pagina` palavras, quebra em
+    pausa > 0,45 s, depois de pontuação final e (por_chave) quando chega uma 2a palavra-chave. O resolvedor usa a mesma
+    função, sem por_chave, para escolher no máximo uma chave por página."""
+    pags, atual = [], []
+    for w in sorted(pal, key=lambda w: w[0]):
+        if atual and (len(atual) >= por_pagina or w[0] - atual[-1][1] > CINETICA_PAUSA or re.search(r"[.!?]$", str(atual[-1][2]))
+                      or (por_chave and _chave(w) and any(_chave(x) for x in atual))):
+            # página cheia: a curta do fim não fica separada da palavra em que ela cola (vai junto para a nova página)
+            leva = [atual.pop()] if (len(atual) >= por_pagina and len(atual) > 1 and _cola(atual[-1], w)) else []
+            pags.append(atual)
+            atual = leva
+        atual.append(w)
+    if atual:
+        pags.append(atual)
+    return pags
+
+
+def _texto_cinetico(txt: str) -> str:
+    """O kit põe tudo em minúsculas; sigla e marca (maiúscula depois da 1a letra: creat.MTT, CT) mantêm a caixa com '~'."""
+    return "~" + txt if re.search(r"[A-ZÀ-Ý]", txt[1:]) else txt
+
+
+def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
+    lg = edl.get("legendas") or {}
+    dur = float(edl["duracao"])
+    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
+    # sob o cartão opaco (ou o fecho) a legenda não é desenhada; a palavra que começa a menos de 0,25 s dele também não
+    # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra
+    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") == "chip"]
+    ganchos = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", [])
+               if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    # a página vira quando um cartão entra e quando o título do gancho sai (a de depois volta à altura normal)
+    viradas = [a for a, _ in cartoes] + [b for _, b in ganchos]
+    paginas, atual = [], []
+    for g in paginas_cineticas(pal):
+        for w in g:
+            if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
+                paginas.append(atual)
+                atual = []
+            atual.append(w)
+        paginas.append(atual)
+        atual = []
+    # página só de curtas ("e" que sobrou quando a chave seguinte caiu sob o cartão) não é desenhada: seria texto solto
+    paginas = [g for g in paginas if not all(_curta(w[2]) for w in g)]
+    camadas, antes = [], 0.0
+    for n, g in enumerate(paginas):
+        de = max(0.0, nasce_pagina(g) - 0.05, antes)        # nunca duas páginas no ar ao mesmo tempo
+        lim = nasce_pagina(paginas[n + 1]) if n + 1 < len(paginas) else dur
+        ate = min(g[-1][1] + CINETICA_SOBRA, lim - 0.04)
+        ate = max(ate, min(g[-1][1] + 0.02, lim))           # a última palavra fica inteira até acabar de ser dita
+        ate = min([ate, dur] + [a for a, _ in cartoes if a > de])   # o cartão opaco entra por cima: a página sai
+        antes = ate
+        palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
+                    for w in g]
+        props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": CINETICA_POR_PAGINA}
+        # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
+        # quadros), vale o que fica mais tempo junto da página
+        junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
+        com_chip, com_gancho = junto(chips), junto(ganchos)
+        if com_chip > 0 and com_chip >= com_gancho:
+            props["base"] = CINETICA_BASE_CHIP
+        elif com_gancho > 0:
+            props["topo"] = CINETICA_TOPO_GANCHO
+            props["tamanhoChave"] = CINETICA_CHAVE_GANCHO
+        camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinetica", "de": round(de, 3), "ate": round(ate, 3), "props": props})
+    return camadas
+
+
 def camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
     if not pal:
         return []
+    if lg.get("modelo") == "legenda_cinetica":
+        return camadas_legenda_cinetica(edl, pal)
     grupos, atual = [], []
     for w in pal:
         if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))):

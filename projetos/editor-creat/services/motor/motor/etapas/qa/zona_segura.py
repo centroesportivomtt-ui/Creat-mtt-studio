@@ -10,7 +10,11 @@ import numpy as np
 
 ID, BLOQUEIA = "zona_segura", True
 ZONA = {"topo": 285, "base": 440, "direita": 120, "esquerda": 60}
-TELA_CHEIA = {"fecho", "fecho2", "vitrine", "fundo", "transicao", "hud", "abas", "heroi", "camadas", "pilha", "stats", "papel"}
+# cartao_tipo (placa creme opaca) e moldura_cartao (placa creme com janela, alfa médio ~0,47, abaixo do CHEIO) são
+# grafismo de tela cheia: medidos como texto, toda moldura reprovava o filme (53 de ~60 quadros "fora", 01/12/2026).
+# O texto deles tem a regra "seguro" própria no kit (checar.cjs).
+TELA_CHEIA = {"fecho", "fecho2", "vitrine", "fundo", "transicao", "hud", "abas", "heroi", "camadas", "pilha", "stats", "papel",
+              "cartao_tipo", "moldura_cartao"}
 TOL = 16
 CHEIO = 0.95        # quadro com >= 95% do overlay opaco é tela cheia (preto inicial, cartão): não há texto "fora" a medir
 

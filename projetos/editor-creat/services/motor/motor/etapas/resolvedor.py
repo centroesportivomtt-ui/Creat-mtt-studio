@@ -29,6 +29,23 @@ DESFOQUE_FUNDO = 0.7    # "fundo_desfocado" do bloco: lente bem aberta, sem vira
 DESTAQUE_PESSOA = 0.6   # "destaque_pessoa" do bloco: fundo ~1/5 de ponto mais escuro e com menos cor
 PELE_TRATADA = 0.5      # regra do dono ("pele tratada"): sempre nos planos de fala, sutil (textura fina -27%)
 LENTO_FOLGA = 0.95      # câmera lenta verdadeira: fps_fonte * vel >= fps_saída * 0,95 (59,94 fps faz 0,5x em 30; 120 faz 0,25x)
+# formato tipografia cinética (referência estudada em 01/12: docs/referencias/formato-tipografia-cinetica-chamadegui.md)
+TESE_DUR = 2.2          # "tese" do bloco: cartão tipográfico de tela cheia nos últimos 2,2 s do bloco
+TESE_CURTA = 1.4        # ... encurtado quando cobriria o fim da fala sem 0,4 s de respiro depois dela
+TESE_RESPIRO = 0.4
+PB_DUR = 1.6            # "pb" do bloco: P&B nos últimos 1,6 s da última fala (só o texto fica em cor)
+MOLDURA_DUR = 2.4       # "moldura" do bloco: o primeiro plano de fala entra em moldura de cartão
+# janela da moldura alta o bastante para a legenda cinética (y 0,62, palavras de depois da chave abaixo dela) ficar
+# inteira sobre o vídeo: no padrão do kit (y 0,20 a 0,70) a última palavra caía no creme, branco sobre creme (print de 01/12)
+# 01/12 (revisão visual): a janela chega perto das bordas, como a referência (86% da largura), e segue alta até y 0,80
+MOLDURA_JANELA = {"x": 0.07, "y": 0.14, "w": 0.86, "h": 0.66}
+TESE_PASSO = 0.45       # partes da tese entram a cada 0,45 s no máximo: a frase fica inteira e parada mais tempo
+# palavras compridas que não carregam a frase: nunca viram a palavra-chave gigante da legenda cinética
+FRACAS_CINETICA = {norm(x) for x in ("porque", "quando", "também", "depois", "estava", "estavam", "estamos", "aquele", "aquela", "aquilo",
+                                     "aqueles", "aquelas", "outros", "outras", "alguma", "alguns", "algumas", "nenhum", "nenhuma", "enquanto",
+                                     "através", "embora", "dentro", "porquê", "vocês", "tinham", "seriam", "fazendo", "falando", "falar",
+                                     "coisas", "pessoal", "mesmos", "apenas", "sempre", "nesse", "nessa", "desse", "dessa", "daquele",
+                                     "daquela", "naquele", "naquela", "comigo", "conosco", "contigo", "assim", "estão", "esteve", "tipo")}
 
 
 def vel_minima(fps_fonte: float | None, fps_saida: float) -> float:
@@ -871,11 +888,79 @@ class Resolvedor:
             props["logo_cliente"] = f"marcas/{fe['logo_cliente']}/logo.png"
         motion.append({"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props})
         sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
+        self._formato_cinetico(L, motion, fx, sfx)
         sfx = [x for x in sfx if x.get("som")]           # som desligado pelo modo de edição
         motion.sort(key=lambda x: x["de"])
         fx.sort(key=lambda x: x["t"])
         sfx.sort(key=lambda x: x["t"])
         return motion, fx, sfx
+
+    def _formato_cinetico(self, L, motion: list, fx: list, sfx: list) -> None:
+        """Recursos por bloco do formato tipografia cinética (todos opcionais; sem eles nada muda no EDL):
+        - tese: cartão tipográfico (cartao_tipo) nos últimos 2,2 s do bloco, sem passar do fim do bloco (a fala seguinte
+          começa depois dele). Se cobriria o fim da última fala sem 0,4 s de respiro depois dela, encolhe para 1,4 s.
+          As partes entram em tempos fixos (o impacto cai na última, que é a maior).
+        - pb: P&B (fx pb) de 1,6 s terminando no fim da última fala do bloco.
+        - moldura: moldura_cartao por 2,4 s a partir do primeiro plano de fala do bloco."""
+        m, d = self.m, self.d
+        g_fim = float(m["gancho"]["dur"]) if (d.get("gancho") or {}).get("texto_tela") else 0.0
+        som_impacto = (m.get("sfx") or {}).get("impacto", (m.get("sfx") or {}).get("drop", "impacto"))
+        for b, bl in zip(d["blocos"], L["blocos"]):
+            if not (b.get("tese") or b.get("pb") or b.get("moldura")):
+                continue
+            falas = [v for v in L["voz"] if v.get("bloco") == b["id"]]
+            fim_fala = max((v["t1"] for v in falas), default=None)
+            if b.get("tese"):
+                ate = float(bl["t1"])
+                dur = TESE_DUR
+                if fim_fala is not None and fim_fala > ate - TESE_DUR and ate - fim_fala < TESE_RESPIRO:
+                    dur = TESE_CURTA
+                de = max(float(bl["t0"]), g_fim, ate - dur)
+                if ate - de < 0.9:
+                    self.avisos.append(f"tese do bloco {b['id']} ficou de fora: o bloco não tem {_br(TESE_CURTA, 1)} s livres no fim")
+                else:
+                    partes = [str(x) for x in b["tese"]][:4]
+                    # a 1ª parte já está à vista no 1º quadro do cartão (o kit a puxa para de - 0,1): nunca cartão vazio
+                    a, z = de, max(de, ate - 0.6)
+                    n = len(partes)
+                    passo = 0.0 if n == 1 else min(TESE_PASSO, (z - a) / (n - 1))
+                    tempos = [round(a + k * passo, 3) for k in range(n)]
+                    pesada = next((k for k, x in enumerate(partes) if re.match(r"^\*.+\*$", x)), n - 1)
+                    motion.append({"id": f"tese_{b['id']}", "modelo": "cartao_tipo", "de": round(de, 3), "ate": round(ate, 3),
+                                   "props": {"partes": partes, "tempos": tempos, "cor": "vermelho", "saida": "corte", "assinatura": "creat.MTT"}})
+                    sfx.append({"t": tempos[pesada], "som": som_impacto, "g": -6, "pan": 0})
+                    self._sem_texto_sobre_cartao(motion, sfx, de, ate, b["id"])
+            if b.get("pb"):
+                if fim_fala is None:
+                    self.avisos.append(f"pb do bloco {b['id']} ficou de fora: o bloco não tem fala")
+                else:
+                    t = max(float(bl["t0"]), fim_fala - PB_DUR)
+                    if (fim_fala - t) * float(self.formato["fps"]) >= 6:
+                        fx.append({"tipo": "pb", "t": round(t, 3), "dur": round(fim_fala - t, 3), "forca": 1.0})
+            if b.get("moldura"):
+                if not falas:
+                    self.avisos.append(f"moldura do bloco {b['id']} ficou de fora: o bloco não tem fala")
+                else:
+                    # a moldura não divide a tela com o título do gancho: começa depois dele
+                    de = max(min(v["t0"] for v in falas), g_fim)
+                    ate = min(de + MOLDURA_DUR, float(bl["t1"]))
+                    if ate - de < 0.8:
+                        self.avisos.append(f"moldura do bloco {b['id']} ficou de fora: menos de 0,8 s de fala depois do gancho")
+                    else:
+                        motion.append({"id": f"moldura_{b['id']}", "modelo": "moldura_cartao", "de": round(de, 3), "ate": round(ate, 3),
+                                       "props": dict(MOLDURA_JANELA)})
+
+    def _sem_texto_sobre_cartao(self, motion: list, sfx: list, de: float, ate: float, bid: str) -> None:
+        """O cartão da tese é opaco e foi feito para ficar sozinho. A ordem de empilhamento sai do `de` (motion.sort), então
+        chip ou texto de tela que COMEÇA dentro do cartão ficaria por cima dele: sai do filme (com o som de entrada) e vira
+        aviso. O que começou antes fica por baixo do cartão e é coberto por ele, como deve."""
+        for x in [x for x in motion if x["id"].startswith(("chip_", "texto_")) and de - 1e-6 <= float(x["de"]) < ate]:
+            motion.remove(x)
+            for y in [y for y in sfx if abs(float(y["t"]) - float(x["de"])) < 1e-3 and y.get("som") in
+                      ((self.m.get("sfx") or {}).get("chip"), (self.m.get("sfx") or {}).get("texto_tela"))]:
+                sfx.remove(y)
+                break
+            self.avisos.append(f"{x['id']} saiu: começaria por cima do cartão da tese do bloco {bid}")
 
     # --- legendas: só palavra dita e confirmada, no tempo do filme
     def _legendas(self, L, resolvidas) -> dict:
@@ -900,6 +985,8 @@ class Resolvedor:
                 t0 = v["t0"] + (max(p[0], v["s0"]) - v["s0"]) / v["vel"]
                 t1 = v["t0"] + (min(p[1], v["s1"]) - v["s0"]) / v["vel"]
                 out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if norm(txt).replace(" ", "") in enfase or norm(txt) in enfase else 0])
+        if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
+            return {"modelo": "legenda_cinetica", "y": lm.get("y", 0.62), "palavras": chaves_cineticas(out)}
         return {"modelo": lm.get("modelo", "legenda"), "y": lm.get("y", 0.62), "palavras": out}
 
     # --- tom de sala: trecho SEM fala, do mesmo ambiente da voz principal
@@ -1118,6 +1205,24 @@ class Resolvedor:
         if isinstance(riscos, list):
             riscos.extend(a for a in self.avisos[desde:] if a not in riscos)
         return edl
+
+
+def _letras(txt: str) -> int:
+    return len(re.findall(rf"[{LETRA}]", str(txt).lower()))
+
+
+def chaves_cineticas(palavras: list[list]) -> list[list]:
+    """Palavra-chave da legenda cinética: no máximo UMA por página (páginas do kit: 5 palavras, pausa > 0,45 s). Vale a
+    da lista de ênfase do modelo (a mais comprida, se houver duas); sem ela, a palavra mais comprida com 6 letras ou mais
+    que não seja palavra de ligação. Empate: a mais tarde (o peso da frase em português cai no fim)."""
+    from motor.etapas.montagem.overlay import paginas_cineticas
+    out = [list(w) + [0] * (4 - len(w)) for w in palavras]
+    for pag in paginas_cineticas(out, por_chave=False):
+        cands = [w for w in pag if w[3]] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA]
+        alvo = max(enumerate(cands), key=lambda kw: (_letras(kw[1][2]), kw[0]))[1] if cands else None
+        for w in pag:
+            w[3] = 1 if w is alvo else 0
+    return out
 
 
 def _bpm_real(t: dict) -> float | None:

@@ -1,0 +1,233 @@
+// LEGENDA CINÉTICA: tipografia que mora na cena (técnica estudada em docs/referencias/formato-tipografia-cinetica-chamadegui.md).
+// Palavras em minúsculas (Inter 900, apertadas) nascem no tempo da fala e ficam ACUMULADAS num bloco compacto em volta da
+// palavra-chave (2 a 3 degraus, no máximo 2 por linha). A palavra-chave entra GIGANTE (vermelho Aba 71 ou âmbar, ~62% da
+// largura) com soco de escala 1,25 -> 1, borrão direcional e rastro (ghost) nos primeiros 5 quadros, e pousa parada e nítida.
+//
+// Regras de legibilidade (regra dura do dono):
+//   - toda palavra nasce com opacidade 1 no seu tempo e não some mais até a página trocar (nada de fade-in);
+//   - artigo/preposição curta ("a", "e", "em", "de"...) nasce COLADA na palavra seguinte ("a gente"): nunca fica solta;
+//   - a página nunca começa com uma palavra curta sozinha: se a seguinte é a chave, as duas nascem juntas (a página
+//     anterior segura até lá; o motor faz a mesma conta em overlay.py, `nasce_pagina`);
+//   - a falada fica em 1, as já ditas em 0,92 (brancas e nítidas); sombra curta e dura (sem halo pastoso);
+//   - a palavra-chave só passa da zona segura nos <= 0,17 s do soco; a regra "seguro" vale para ela a partir do pouso.
+//
+// props:
+//   palavras: [{ p: "a", i: 0.20, f: 0.32, chave?: true }, ...]  tempos absolutos (como em legenda.js).
+//             "*palavra*" também marca a chave; "~creat.MTT" mantém a caixa original.
+//   y: centro do bloco em fração da altura (0.60)       largura: fração útil para as pequenas (0.78)
+//   topo, base: limites de cima e de baixo do bloco em fração da altura (opcionais; sem eles, a zona segura)
+//   tamanho: px das pequenas (72, ~3,75% da altura)     tamanhoChave: px máximo da chave (330)
+//   chaveLargura: fração da largura que a chave ocupa (0.62; encolhe para caber na zona segura)
+//   corChave: "vermelho" (#E5231B, padrão) | "ambar" (#F5B84D)
+//   porPagina: máximo de unidades por página, chave incluída (5). A página também troca em pausa > 0,45 s
+//              e quando chega uma 2ª chave (máximo 1 por página).
+export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
+  "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
+export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
+const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
+
+export default function legenda_cinetica(ctx, c) {
+  const { el, tl, EASE, W, H, ZONA, clamp, blurDirecional } = ctx;
+  const p = c.props;
+  const tam = p.tamanho ?? 72;
+  const tamK = p.tamanhoChave ?? 330;
+  const corK = p.corChave === "ambar" ? "#F5B84D" : "#E5231B";
+  const porPagina = p.porPagina ?? 5;
+  const PAUSA = 0.45;
+  const SOCO = 0.17;   // 5 quadros a 30 fps
+
+  // 1) palavras normalizadas
+  const cruas = (p.palavras ?? []).map((w) => {
+    let t = String(w.p ?? w.word ?? "").trim();
+    let chave = !!w.chave;
+    const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
+    if (m) { chave = true; t = m[1] + m[2]; }
+    const cru = t.startsWith("~"); if (cru) t = t.slice(1);
+    return { t: cru ? t : t.toLowerCase(), i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+  }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
+  if (!cruas.length) return;
+  cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
+
+  // 2) cola: curta + seguinte (não chave, sem pontuação no meio, até 0,45 s) viram UMA unidade, nascida no tempo da curta
+  const lista = [];
+  for (let k = 0; k < cruas.length; k++) {
+    const w = cruas[k], nx = cruas[k + 1];
+    if (nx && !w.chave && !nx.chave && curta(w.t) && !/[.,;:!?]$/.test(w.t) && nx.i - w.i <= COLA) {
+      lista.push({ t: w.t + " " + nx.t, i: w.i, f: nx.f, chave: false });
+      k++;
+    } else lista.push({ ...w });
+  }
+
+  // 3) páginas: enche (porPagina), pausa > 0,45 s ou segunda chave
+  const paginas = [];
+  for (const w of lista) {
+    const pag = paginas[paginas.length - 1];
+    const ant = pag?.[pag.length - 1];
+    const novo = !pag || pag.length >= porPagina || (w.i - ant.f) > PAUSA || (w.chave && pag.some((x) => x.chave));
+    if (novo) paginas.push([w]); else pag.push(w);
+  }
+  // página só de curtas (sobra de uma frase cortada) não é desenhada: seria texto solto (mesma regra do motor)
+  for (let n = paginas.length - 1; n >= 0; n--) if (paginas[n].every((w) => curta(w.t))) paginas.splice(n, 1);
+  if (!paginas.length) return;
+  // a página nunca nasce com uma curta sozinha: ela espera a seguinte (só acontece quando a seguinte é a chave)
+  paginas.forEach((pag) => { if (pag.length > 1 && curta(pag[0].t) && pag[1].i - pag[0].i <= COLA) pag[0].i = pag[1].i; });
+
+  // 4) medida real no DOM (fontes já carregadas pelo player antes de montar)
+  const regua = el("span", "", c.el, { position: "absolute", left: "0", top: "0", visibility: "hidden", whiteSpace: "nowrap" });
+  const medir = (txt, px, ls) => {
+    regua.style.font = `900 ${px}px 'Inter'`;
+    regua.style.letterSpacing = ls;
+    regua.textContent = txt;
+    return regua.getBoundingClientRect().width;
+  };
+
+  // limites: zona segura da casa com folga, para sombra e glifo não encostarem
+  const L = ZONA.esquerda + 14, R = W - ZONA.direita - 14;
+  // a base desconta a entrada das pequenas (sobem 14 px com escala 1.06), para nem o 1º quadro sair da zona
+  // topo/base: limites opcionais em fração da altura. O motor manda base 0.66 com chip no ar (o bloco sobe e não o cobre)
+  // e topo 0.6 com o título do gancho no ar (o bloco desce e não o cobre). Se não couber, vale a base.
+  const topoZ = Math.max(ZONA.topo + 10, p.topo != null ? H * p.topo : 0);
+  const baseZ = Math.min(H - ZONA.base - 10 - 20, p.base != null ? H * p.base : Infinity);
+  const cx = (L + R) / 2;
+  const larg = Math.min(W * (p.largura ?? 0.78), R - L);
+  const pL = cx - larg / 2, pR = cx + larg / 2;
+  const hb = tam * 1.08;           // caixa de uma palavra pequena (line-height 1.08)
+  const passo = tam * 1.12;        // linhas coladas, como bloco
+  const degrau = tam * 0.22;       // a 2ª palavra da linha sobe um degrau
+  const folgaK = tam * 0.12;       // respiro entre pequenas e chave
+  const vao = tam * 0.32;          // vão entre duas palavras da mesma linha
+  const LS = "-0.035em", LSK = "-0.055em";
+
+  // linhas gulosas: até 2 unidades por linha, se couberem na largura
+  function emLinhas(ws) {
+    const linhas = [];
+    for (const w of ws) {
+      const ult = linhas[linhas.length - 1];
+      if (ult && ult.length < 2 && ult[0].w + vao + w.w <= larg) ult.push(w); else linhas.push([w]);
+    }
+    return linhas;
+  }
+  // posiciona uma linha; r = índice global da linha (alterna o lado, pouco: o bloco fica junto da chave)
+  function porLinha(linha, r, y, ancora) {
+    const lado = r % 2 === 0 ? -1 : 1;
+    const rw = linha.reduce((s, w) => s + w.w, 0) + vao * (linha.length - 1);
+    const meio = ancora ?? cx;
+    let x0 = meio + lado * tam * 0.7 - rw / 2;
+    x0 = Math.min(Math.max(x0, pL), pR - rw);
+    linha.forEach((w, j) => { w.x = x0; w.y = y - (j === 1 ? degrau : 0); x0 += w.w + vao; });
+  }
+
+  const cueChaves = [];
+  paginas.forEach((pag, n) => {
+    const ini = pag[0].i;
+    const prox = paginas[n + 1]?.[0].i;
+    const fimFala = pag[pag.length - 1].f;
+    // a página fica até a próxima nascer; em silêncio longo sai 1,2 s depois da última palavra
+    const fim = prox !== undefined ? Math.min(prox, fimFala + 1.2) : Math.min(c.ate, Math.max(fimFala + 1.2, c.ate));
+
+    const caixa = el("div", "mk-lc-pagina", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px", display: "none" });
+    tl.set(caixa, { display: "none" }, c.de);
+    tl.set(caixa, { display: "block" }, ini);
+    tl.set(caixa, { display: "none" }, fim);
+
+    // medidas e tamanho da chave (~62% da largura, sem passar da zona segura)
+    const k = pag.findIndex((w) => w.chave);
+    let sk = tamK;
+    pag.forEach((w, j) => {
+      if (j === k) {
+        const w100 = medir(w.t, 100, LSK);
+        const alvo = Math.min(W * (p.chaveLargura ?? 0.62), R - L - 8);
+        sk = Math.max(tam * 1.8, Math.min(tamK, Math.floor((alvo / w100) * 100)));
+        w.w = medir(w.t, sk, LSK); w.h = sk * 0.96;
+      } else { w.w = medir(w.t, tam, LS); w.h = hb; }
+    });
+
+    // layout: pequenas antes da chave acima, depois abaixo; sem chave, um bloco só; tudo ancorado no centro da chave
+    const antes = k >= 0 ? pag.slice(0, k) : pag;
+    const depois = k >= 0 ? pag.slice(k + 1) : [];
+    const lA = emLinhas(antes), lD = emLinhas(depois);
+    let y = 0, r = 0;
+    lA.forEach((ln) => { const d = ln.length === 2 ? degrau : 0; porLinha(ln, r++, y + d); y += passo + d; });
+    if (k >= 0) {
+      const ch = pag[k];
+      if (lA.length) y += folgaK - (passo - hb);
+      ch.x = cx - ch.w / 2; ch.y = y;
+      y += ch.h + folgaK;
+    }
+    lD.forEach((ln) => { const d = ln.length === 2 ? degrau : 0; porLinha(ln, r++, y + d); y += passo + d; });
+
+    // centraliza o bloco em y e prende na zona segura
+    const topo = Math.min(...pag.map((w) => w.y)), base = Math.max(...pag.map((w) => w.y + w.h));
+    let dy = H * (p.y ?? 0.6) - (topo + base) / 2;
+    if (topo + dy < topoZ) dy = topoZ - topo;
+    if (base + dy > baseZ) dy = baseZ - base;
+    pag.forEach((w) => { w.y += dy; });
+
+    pag.forEach((w, j) => {
+      const ehK = j === k;
+      const css = {
+        position: "absolute", left: w.x.toFixed(1) + "px", top: w.y.toFixed(1) + "px", whiteSpace: "nowrap",
+        font: `900 ${ehK ? sk : tam}px/${ehK ? 0.96 : 1.08} 'Inter'`, letterSpacing: ehK ? LSK : LS,
+        color: ehK ? corK : "#FFFFFF", transformOrigin: "50% 55%",
+        // sombra curta e dura + contorno fino de 1 px e véu justo (8 px): sem o halo largo de antes, e ainda lê branco
+        // sobre camiseta branca e janela estourada (conferido sobre gravação real, 01/12)
+        textShadow: ehK ? "0 5px 0 rgba(0,0,0,0.28)"
+          : "0 0 1px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.6), 0 3px 0 rgba(0,0,0,0.5), 0 2px 9px rgba(0,0,0,0.5)",
+      };
+      const s = el("span", "mk-palavra mk-leg " + (ehK ? "mk-lc-k" : "mk-lc-p"), caixa, css);
+      s.textContent = w.t;
+      const sai = j < pag.length - 1 ? pag[j + 1].i : fim;
+      s.dataset.i = w.i; s.dataset.f = sai;
+      if (ehK) s.dataset.n = `${n}`;
+
+      // nasce visível no tempo exato (opacidade 1 desde o primeiro quadro)
+      tl.set(s, { opacity: 0 }, c.de);
+      tl.set(s, { opacity: 1 }, w.i);
+      if (ehK) {
+        // soco: 1,25 -> 1 vindo da direita, com borrão direcional + 2 rastros que somem em 5 quadros; pousa nítida
+        tl.fromTo(s, { scale: 1.25, x: 70 }, { scale: 1, x: 0, duration: SOCO, ease: EASE.chegadaForte, immediateRender: false }, w.i);
+        const mb = blurDirecional();
+        const rastros = [0.34, 0.16].map((a) => {
+          const g = el("span", "mk-lc-rastro", caixa, { ...css, opacity: "0", textShadow: "none", display: "none" });
+          g.textContent = w.t; g.dataset.a = a;
+          return g;
+        });
+        const t0 = w.i;
+        ctx.aCada((t) => {
+          const q = (t - t0) / SOCO;
+          const vivo = q >= 0 && q < 1;
+          const rest = 1 - clamp(q);
+          if (vivo) { mb.aplicar((26 * rest * rest).toFixed(2), "x"); s.style.filter = mb.url; } else s.style.filter = "none";
+          rastros.forEach((g, ri) => {
+            g.style.display = vivo ? "block" : "none";
+            if (!vivo) return;
+            const sc = 1 + 0.25 * rest * rest;   // acompanha a escala da chave
+            g.style.transform = `translateX(${(70 * rest + (ri + 1) * 90 * rest).toFixed(1)}px) scale(${sc.toFixed(3)})`;
+            g.style.opacity = (+g.dataset.a * rest).toFixed(3);
+            g.style.filter = mb.url;
+          });
+        });
+        cueChaves.push(w.i);
+      } else {
+        // pequena: sobe 14 px e assenta, sem fade nem blur
+        tl.fromTo(s, { y: 14, scale: 1.06 }, { y: 0, scale: 1, duration: 0.15, ease: EASE.chegadaForte, immediateRender: false }, w.i);
+        if (j < pag.length - 1) tl.to(s, { opacity: 0.92, duration: 0.1, ease: "none", immediateRender: false }, sai);
+      }
+    });
+  });
+  regua.remove();
+
+  ctx.cue(paginas[0][0].i, "legenda-entra", -14);
+  cueChaves.forEach((t) => ctx.cue(t, "impacto", -10));
+
+  const base = `[data-id="${c.id}"]`;
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate, minimo: 0.5 });
+  ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate });
+  // chave: âmbar passa no 0.5; o vermelho Aba 71 tem luminância ~0.18 (contraste ~4.6:1 sobre preto), então a régua é 0.15
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: p.corChave === "ambar" ? 0.5 : 0.15 });
+  paginas.forEach((pag, n) => {
+    const ch = pag.find((w) => w.chave);
+    if (ch) ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-k[data-n="${n}"]`, de: ch.i + SOCO + 0.02, ate: c.ate });
+  });
+}

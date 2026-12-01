@@ -49,6 +49,11 @@
       "default": 1.1,
       "description": "Aceleração da fala (1,08 a 1,15 normalmente)."
     },
+    "estilo": {
+      "enum": ["padrao", "cinetico"],
+      "default": "padrao",
+      "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. Sem o campo, a legenda padrão."
+    },
     "conceito": {
       "type": "string",
       "maxLength": 300,
@@ -300,6 +305,21 @@
           "destaque_pessoa": {
             "type": "boolean",
             "description": "Janela de luz em quem fala neste bloco: o fundo escurece um pouco e perde cor, a pessoa salta da loja sem desfocar o fundo."
+          },
+          "tese": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "description": "Frase-tese do bloco em 1 a 4 partes curtas, uma por linha ('CRIATIVIDADE', 'É SOLUÇÃO', 'DE PROBLEMAS'): vira um cartão tipográfico de tela cheia (creme e vermelho, bloco centrado) nos últimos 2,2 s do bloco, sobre a música ou o fim da fala. A parte de maior peso enche a largura e as outras têm metade do corpo dela; o peso é a última parte, ou a marcada com asteriscos ('*EQUIPE*'). Só a ideia central do vídeo; no máximo 1 ou 2 no filme."
+          },
+          "pb": {
+            "type": "boolean",
+            "description": "Ênfase em preto e branco no auge do bloco: os últimos 1,6 s da última fala viram P&B e só o texto fica em cor. Para o argumento mais forte; nunca em dois blocos seguidos."
+          },
+          "moldura": {
+            "type": "boolean",
+            "description": "O primeiro plano de fala do bloco entra numa moldura de cartão (placa creme com janela de canto arredondado) por 2,4 s. Troca de recurso visual; não use em bloco de cobertura."
           },
           "sons": {
             "type": "array",

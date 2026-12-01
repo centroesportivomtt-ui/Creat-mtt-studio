@@ -11,6 +11,9 @@ só tocam os quadros dentro da sua janela; fora dela o quadro passa intacto (cus
   menisco claro; os mesmos números da camada `revelacao` do kit (o texto latente nasce junto com a imagem);
 - salto: a película salta no projetor: o plano que sai sobe, o que entra chega de baixo, com a linha preta da emenda e
   borrão vertical. Precisa do quadro do plano vizinho (`vizinhos`, que a composição entrega).
+- pb: preto e branco na ênfase (tipografia cinética): na janela [t, t+dur] o quadro perde a cor (`forca` 0..1 = quanto
+  dessatura; 1 = P&B total) com uma curva S suave de contraste; entra e sai em 2 quadros (1/3, 2/3, cheio), sem piscar.
+  Roda antes do overlay da frente, então a legenda vermelha continua vermelha. Não é janela escura.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import numpy as np
 
 PADRAO_DUR = {"whip": 0.33, "flash": 0.25, "impacto": 0.30, "zoomt": 0.40, "bloom": 0.5, "leak": 0.9, "rush": 0.35,
               "gagueira": 0.4, "foto": 0.3, "fade": 0.5, "aba71": 0.8, "mascara": 0.5, "match": 0.0, "revela": 1.9,
-              "salto": 0.20}
+              "salto": 0.20, "pb": 0.8}
 CENTRADOS = ("whip", "aba71", "mascara", "rush", "salto")   # janela centrada no corte t
 
 # revela: base laranja do negativo (#C8742F em BGR / 255) e o breu do quarto escuro (#120D0A em BGR)
@@ -127,6 +130,14 @@ def problemas(edl: dict) -> list[str]:
         if e.get("tipo") == "salto" and planos and not any(abs(float(e["t"]) - c) <= tol for c in cortes):
             out.append(f"fx[{i}] salto t={float(e['t']):g}: fora da fronteira entre dois planos (cortes: "
                        f"{', '.join(f'{c:g}' for c in cortes) or 'nenhum'})")
+    for i, e in enumerate(edl.get("fx") or []):
+        if e.get("tipo") != "pb":
+            continue
+        if e.get("forca") is not None and not 0.0 <= float(e["forca"]) <= 1.0:
+            out.append(f"fx[{i}] pb t={float(e['t']):g}: forca {float(e['forca']):g} fora de 0..1")
+        if e.get("dur") is not None and float(e["dur"]) * fps < 2 * PB_RAMPA:
+            out.append(f"fx[{i}] pb t={float(e['t']):g}: dur {float(e['dur']):g} menor que {2 * PB_RAMPA} quadros "
+                       f"(entrada + saída): o P&B só pisca")
     camadas = {m.get("id"): m for m in edl.get("motion") or []}
     for m in edl.get("motion") or []:
         pr = m.get("props") or {}
@@ -210,6 +221,46 @@ def _revela(img, tt: float, e: dict) -> np.ndarray:
     out = pos * m + neg * (1 - m) if not fecha else neg * m + pos * (1 - m)
     out += 38.0 * (1.0 - np.abs(2.0 * m - 1.0))              # menisco: a borda molhada da frente brilha
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+# ---------------------------------------------------------------- pb
+PB_RAMPA = 2                  # quadros de entrada e de saída
+PB_FPS = 30.0                 # a rampa é medida em quadros de 1/30 s (aplicar não recebe o fps; a 60 fps vira 4 quadros)
+PB_CONTRASTE = 0.30           # quanto da curva S entra no cinza (0 = linear; 1 = smoothstep inteira)
+
+
+@lru_cache(maxsize=1)
+def _lut_pb() -> np.ndarray:
+    """Curva S suave sobre o cinza: y = x + c·(smoothstep(x) − x). Pretos e brancos ficam no lugar; meios-tons abrem."""
+    x = np.arange(256, dtype=np.float32) / 255.0
+    y = x + PB_CONTRASTE * (x * x * (3.0 - 2.0 * x) - x)
+    return np.clip(np.round(y * 255.0), 0, 255).astype(np.uint8)
+
+
+def peso_pb(e: dict, tt: float) -> float:
+    """Quanto do P&B entra em tt: forca × rampa. Rampa: 1/3, 2/3 nos 2 primeiros quadros da janela e nos 2 últimos, 1 no
+    meio; 0 fora da janela. Os índices de quadro são arredondados para o render por k/fps não cair no quadro errado."""
+    a, b = janela(e)
+    if not (a <= tt < b):
+        return 0.0
+    f = float(e["forca"]) if e.get("forca") is not None else 1.0
+    f = min(1.0, max(0.0, f))
+    n_in = int(round((tt - a) * PB_FPS))
+    n_out = int(round((b - tt) * PB_FPS)) - 1
+    rampa = min(1.0, (min(n_in, n_out) + 1) / (PB_RAMPA + 1))
+    return f * max(0.0, rampa)
+
+
+def _pb(img, tt: float, e: dict) -> np.ndarray:
+    k = peso_pb(e, tt)
+    if k <= 0.0:
+        return img
+    cv2 = _cv2()
+    g = cv2.LUT(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _lut_pb())
+    g = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+    if k >= 1.0:
+        return g
+    return cv2.addWeighted(img, 1.0 - k, g, k, 0)
 
 
 # ---------------------------------------------------------------- salto
@@ -316,6 +367,8 @@ def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict
             img = _revela(img, tt, e)
         elif tipo == "salto":
             img = _salto(img, tt, e, a, b, vizinhos)
+        elif tipo == "pb":
+            img = _pb(img, tt, e)
         elif tipo in ("aba71", "mascara"):
             k = 1 - abs(tt - t) / (d / 2)
             if tt < t:                                     # mergulho de câmera até o corte

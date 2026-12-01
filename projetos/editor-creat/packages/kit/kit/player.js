@@ -29,8 +29,12 @@ import legenda_adesivo from "./modelos/legenda_adesivo.js";
 import carimbo from "./modelos/carimbo.js";
 import receita from "./modelos/receita.js";
 import vitrine from "./modelos/vitrine.js";
+// formato tipografia cinética (referência estudada em 01/12): legenda cinética, cartão tipográfico e moldura de cartão
+import legenda_cinetica from "./modelos/legenda_cinetica.js";
+import cartao_tipo from "./modelos/cartao_tipo.js";
+import moldura_cartao from "./modelos/moldura_cartao.js";
 
-const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine };
+const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao };
 
 async function fontes() {
   await Promise.all([
