@@ -72,3 +72,25 @@ def test_provedor_pago_sem_chave_cai_no_local(dados, monkeypatch):
     cfg = config.carregar()
     assert cfg.provedor_efetivo("cerebro") == "fixture"
     assert cfg.provedor_efetivo("render") == "cpu"
+
+
+def test_job_cancelado_enquanto_rodava_nao_ressuscita(dados, monkeypatch):
+    """01/12 (Bastidor, v81 a v93): /parar marcava 'cancelado', mas o worker terminava a montagem, marcava 'feito' e encadeava a
+    conferência: nascia uma linhagem fantasma. Cancelado no meio fica cancelado e não enfileira nada."""
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    _projeto(con, envio_fechado=True, pedido={"texto": "reel"})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", ("v1", "p1", "montando", banco.agora_iso()))
+    jid = banco.enfileirar(con, "montagem", "p1", "v1")
+
+    def montagem_parada_no_meio(ctx):
+        ctx.con.execute("UPDATE jobs SET estado='cancelado', erro='parado pelo dono' WHERE id=?", (jid,))   # o dono mandou parar
+        return {"versao": "v1"}
+    falsas = {n: (lambda ctx: {}) for n in etapas.ORDEM}
+    falsas["montagem"] = montagem_parada_no_meio
+    monkeypatch.setattr(etapas, "_REGISTRO", falsas)
+    monkeypatch.setattr(worker, "carregar_todas", lambda: falsas)
+    assert worker.rodar_um(con, cfg, None, "w") is True
+    jobs = banco.jobs_do_projeto(con, "p1")
+    assert [(j["etapa"], j["estado"]) for j in jobs] == [("montagem", "cancelado")], jobs     # nada de qa enfileirado
+    assert worker.rodar_um(con, cfg, None, "w") is False

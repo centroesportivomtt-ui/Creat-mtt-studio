@@ -147,6 +147,15 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
             saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
 
         def fechar():   # concluir + evento + próxima etapa: tudo ou nada (reinício no meio não perde o encadeamento)
+            # 01/12: job cancelado enquanto rodava (/parar, reprovação do dono) NÃO volta à vida. Antes o worker terminava a montagem
+            # "cancelada", marcava feito e encadeava conferência e conserto: nascia uma linhagem fantasma que disputava a fila e a
+            # pasta com a versão seguinte (v81 a v93 do Bastidor: conferência com arquivo faltando).
+            r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
+            if r is not None and r["estado"] == "cancelado":
+                passos.fechar_raiz("fim")
+                banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
+                             dados={"s": round(time.time() - t0, 2), "cancelado": True})
+                return
             banco.concluir(con, job["id"], saida)
             passos.fechar_raiz("fim")
             banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, dados={"s": round(time.time() - t0, 2)})
