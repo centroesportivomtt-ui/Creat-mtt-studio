@@ -251,7 +251,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "final": res_comp["final"], "mix": res_au["mix"], "stems": res_au["stems"], "overlay_dir": res_ov.get("dir"),
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
-        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x")} if v.get("info") else {}),
+        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr") if k2 in v["info"]} if v.get("info") else {}),
                        **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer") if k2 in v["info"]} if v.get("info") else {})}
                    for k, v in res_pl.items()},
         # 27/11: fonte que acabou antes do plano (quadro segurado) aparece aqui, não só no info do plano

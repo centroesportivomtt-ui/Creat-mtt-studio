@@ -141,7 +141,9 @@ def fatias_para(midia: dict) -> int:
 
 def _filtros() -> tuple[str, str]:
     escala = f"scale='if(gt(iw,ih),{LADO_KF},-2)':'if(gt(iw,ih),-2,{LADO_KF})':flags=bilinear"
-    sdr = ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+    # 01/12: a mesma cadeia do render (cor.filtro_para_709: branco BT.2408 em 203 nits, mobius 0,6); antes npl=100 + hable deixava os
+    # quadros-chave ~17-20% mais escuros que o filme e o balanço clareava demais o plano HDR
+    sdr = ",zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.6:desat=0:peak=4.926,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
     return escala, sdr
 
 

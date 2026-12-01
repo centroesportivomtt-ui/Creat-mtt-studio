@@ -16,6 +16,11 @@ em 1/4 da resolução.
   saturação abaixo da fonte. O lift e o contraste também lavam a cor, então a saturação do nó 3 é medida numa paleta fixa
   e sobe até a saída ficar pelo menos tão saturada quanto a entrada (sat_efetiva). Só um look marcado `"dessatura": true`
   (pedido explícito da direção, ex.: bloco de memória) pode sair mais pálido. checar_saturacao() mede antes/depois por plano.
+- HDR DO iPHONE (01/12, estudo da casa "Imagem: cor"): HLG (e o Dolby Vision 8.4 do iPhone, que tem base HLG), PQ e BT.2020
+  viram Rec.709 ANTES da LUT por cena, com zscale + tonemap do ffmpeg (sem IA): filtro_para_709(). Antes o plano lia o
+  BT.2020 como se fosse BT.709: a pele girava ~10° no vetorscópio e a cor perdia 20 a 40% de saturação (medido em clipe HLG
+  feito de material real). Branco de referência BT.2408 (203 nits = 1,0), pico 1000 nits, mobius com joelho 0,6 (linear até
+  60% do branco, ombro suave até o pico) e desat=0 (a matiz da pele não muda; a saturação não é inventada).
 """
 from __future__ import annotations
 
@@ -365,6 +370,87 @@ def distancia_pele(pele: dict | None) -> float | None:
         return None
     return round(_dist_linha(float(pele["angulo"])), 1)
 
+
+
+# ---------------------------------------------------------------- HDR (HLG / Dolby Vision 8.4 / PQ / BT.2020) -> Rec.709
+VERSAO_HDR = "h1"            # entra na chave do cache dos planos de fonte HDR (trocar a curva refaz só eles)
+HDR_BRANCO_NITS = 203.0      # BT.2408: branco de referência do HDR = 1,0 do SDR
+HDR_PICO_NITS = 1000.0       # pico nominal do HLG (e do master típico de PQ de celular)
+HDR_TONEMAP = "mobius"       # medido em 01/12: mobius 0,6 mantém pele, saturação e exposição do SDR; hable (o do ingest) escurece ~17%
+HDR_JOELHO = 0.6
+_TRC_HDR = {"arib-std-b67": "arib-std-b67", "smpte2084": "smpte2084"}
+_MATRIZ = {"bt2020nc": "2020_ncl", "bt2020c": "2020_cl", "bt709": "709", "smpte170m": "170m", "bt470bg": "470bg"}
+_PRIM = {"bt2020": "2020", "bt709": "709", "smpte170m": "170m", "bt470bg": "470bg", "smpte432": "smpte432"}
+_COR_FONTE: dict = {}
+
+
+def cor_da_fonte(arq) -> dict:
+    """Etiquetas de cor do 1o vídeo (ffprobe, cache por caminho+tamanho+data). Sem vídeo ou sem leitura: {}."""
+    import json
+    import os
+    import subprocess
+    arq = str(arq)
+    try:
+        st = os.stat(arq)
+    except OSError:
+        return {}
+    k = (arq, st.st_size, st.st_mtime)
+    if k in _COR_FONTE:
+        return _COR_FONTE[k]
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries", "-of", "json", arq],
+                       capture_output=True, text=True)
+    info = {}
+    if r.returncode == 0:
+        try:
+            info = (json.loads(r.stdout).get("streams") or [{}])[0]
+        except ValueError:
+            info = {}
+    _COR_FONTE[k] = info
+    if len(_COR_FONTE) > 256:
+        _COR_FONTE.pop(next(iter(_COR_FONTE)))
+    return info
+
+
+def tipo_hdr(info: dict | None) -> str | None:
+    """'hlg', 'pq', 'bt2020' (gama de SDR mas primárias/matriz 2020) ou None (Rec.709/601 comum: nada a converter)."""
+    info = info or {}
+    trc = info.get("color_transfer")
+    if trc == "arib-std-b67":
+        return "hlg"
+    if trc == "smpte2084":
+        return "pq"
+    if info.get("color_primaries") == "bt2020" or str(info.get("color_space", "")).startswith("bt2020"):
+        return "bt2020"
+    return None
+
+
+def filtro_para_709(info: dict | None, faixa: str = "tv") -> str | None:
+    """Cadeia ffmpeg que leva a fonte para Rec.709 SDR, faixa tv, yuv420p 8 bits (o resto do motor lê como BT.709).
+    None quando a fonte já é Rec.709/601. As etiquetas de entrada vão explícitas (arquivo sem etiqueta no quadro não muda a
+    conta). HLG/PQ: linear com o branco BT.2408 em 1,0 -> primárias 709 -> tonemap mobius -> gama 709."""
+    tipo = tipo_hdr(info)
+    if tipo is None:
+        return None
+    info = info or {}
+    mat = _MATRIZ.get(str(info.get("color_space") or "bt2020nc"), "2020_ncl")
+    prim = _PRIM.get(str(info.get("color_primaries") or "bt2020"), "2020")
+    rin = "full" if faixa == "pc" else "limited"
+    fim = "zscale=t=709:m=709:r=limited,format=yuv420p"
+    if tipo == "bt2020":
+        trc = {"bt709": "709", "bt2020-10": "2020_10", "bt2020-12": "2020_12", "smpte170m": "601"}.get(str(info.get("color_transfer")), "709")
+        return (f"zscale=tin={trc}:min={mat}:pin={prim}:rin={rin}:t=linear,format=gbrpf32le,"
+                f"zscale=p=709,{fim}")
+    tin = _TRC_HDR[str(info["color_transfer"])]
+    pico = HDR_PICO_NITS / HDR_BRANCO_NITS
+    return (f"zscale=tin={tin}:min={mat}:pin={prim}:rin={rin}:t=linear:npl={HDR_BRANCO_NITS:g},format=gbrpf32le,"
+            f"zscale=p=709,tonemap=tonemap={HDR_TONEMAP}:param={HDR_JOELHO:g}:desat=0:peak={pico:.3f},{fim}")
+
+
+def assinatura_hdr(info: dict | None) -> str | None:
+    """O que entra na chave de cache de um plano de fonte HDR (None para fonte comum: a chave fica a de antes)."""
+    tipo = tipo_hdr(info)
+    return None if tipo is None else f"{VERSAO_HDR}:{tipo}:{HDR_TONEMAP}{HDR_JOELHO:g}:{HDR_BRANCO_NITS:g}/{HDR_PICO_NITS:g}"
 
 def catalogo() -> list[dict]:
     """Looks para o Caderno da casa e para o diretor."""

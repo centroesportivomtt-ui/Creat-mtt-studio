@@ -3,8 +3,12 @@
 Reaproveita o pipeline aprovado de 17/11 (V2/py/planos.py + V1/py/shot.py), agora como biblioteca sem caminho fixo:
 - reenquadre 9:16 por quadros-chave `enquadre` [[u, zoom, cx, cy]] (smoothstep), para fonte de qualquer tamanho/orientação;
 - rampa de velocidade (`rampa` [[u, s_fonte]]) ou velocidade constante (`vel`);
-- estabilização LK + caminho suave com correção limitada à margem (nunca borda preta) e zoom extra automático (até +16%);
-  regra do dono: medir o tremor de CADA plano e estabilizar quando há tremor (estab auto|sim; 'nao' desliga);
+- estabilização: o tremor de CADA plano é medido (LK afim global, `jit_antes`) e o plano que treme vai pelo ffmpeg vidstab em
+  2 passos (detect shakiness=8 accuracy=15 -> transform smoothing=20, zoom ótimo dinâmico, bicúbico, + unsharp leve), com o
+  tremor da saída MEDIDO de novo (`jit_depois`); sem libvidstab, com erro ou sem ganho, cai no método anterior (LK + caminho
+  suave com correção limitada à margem e zoom extra automático até +16%). `estab_metodo` diz qual valeu; o método entra na
+  chave do cache. Regra do dono: estabilizar o que treme, cortar o mínimo (estab auto|sim; 'nao' desliga);
+- fonte HDR do iPhone (HLG / Dolby Vision 8.4), PQ ou BT.2020 vira Rec.709 com zscale+tonemap ANTES da cor (cor.filtro_para_709);
 - cor por ambiente (tabela COR, LUT 1D + saturação), vinheta, nitidez leve;
 - faixa de cor lida do arquivo (iPhone = yuvj420p faixa cheia; o V2 forçava 'tv' e esmagava pretos — achado do turbo);
 - desfoque de telas (`desfocar`, caixas normalizadas da saída), `flash` e `tremor` de impacto ([u, dur, força]), `mblur`.
@@ -161,6 +165,213 @@ def jitter(c: np.ndarray, escala: float) -> float:
     return float(np.sqrt(np.mean(res[:, 0] ** 2 + res[:, 1] ** 2))) * escala
 
 
+def passo_lk(cv2, prev, g) -> tuple[float, float, float]:
+    """Movimento global entre dois quadros cinza (dx, dy em px do cinza, rotação em rad): LK em cantos + afim parcial RANSAC.
+    Sem pontos suficientes: (0, 0, 0)."""
+    gh, gw = g.shape[:2]
+    pts = cv2.goodFeaturesToTrack(prev, 400, 0.006, 8)
+    if pts is None or len(pts) < 12:
+        return 0.0, 0.0, 0.0
+    q, st, _ = cv2.calcOpticalFlowPyrLK(prev, g, pts, None)
+    ok = st.ravel() == 1
+    if ok.sum() < 8:
+        return 0.0, 0.0, 0.0
+    M, _ = cv2.estimateAffinePartial2D(pts[ok], q[ok], method=cv2.RANSAC, ransacReprojThreshold=1.5)
+    if M is None:
+        return 0.0, 0.0, 0.0
+    c = M @ np.array([gw / 2, gh / 2, 1.0])
+    return float(c[0] - gw / 2), float(c[1] - gh / 2), math.atan2(M[1, 0], M[0, 0])
+
+
+# ---------------------------------------------------------------- estabilização vidstab (01/12, estudo da casa)
+VIDSTAB_DETECT = "vidstabdetect=shakiness=8:accuracy=15"
+VIDSTAB_TRANSFORM = "vidstabtransform=smoothing=20:optzoom=2:zoomspeed=0.5:interpol=bicubic"
+VIDSTAB_NITIDEZ = "unsharp=5:5:0.5:5:5:0"                 # devolve o que o bicúbico amacia, sem halo (luma 0,5; croma 0)
+VIDSTAB_DESLOC_MAX = 0.07     # fração do menor lado: com o giro máximo, o zoom ótimo fica perto de +16% (o teto do LK)
+VIDSTAB_GIRO_MAX = 0.02       # rad (~1,1°)
+LK_FOLGA_PX = 1.0             # o vidstab perde para o LK só se deixar mais de 1 px (na saída 1080) acima do previsto do LK
+_TEM_VIDSTAB: list = []
+
+
+def tem_vidstab() -> bool:
+    """O ffmpeg desta máquina tem libvidstab (os dois filtros)? Cache por processo."""
+    if not _TEM_VIDSTAB:
+        try:
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20)
+            _TEM_VIDSTAB.append("vidstabdetect" in r.stdout and "vidstabtransform" in r.stdout)
+        except (OSError, subprocess.SubprocessError):
+            _TEM_VIDSTAB.append(False)
+    return _TEM_VIDSTAB[0]
+
+
+def metodo_estab() -> str:
+    """'vidstab' (padrão, se o ffmpeg tem libvidstab) ou 'lk'. EDITOR_ESTAB_METODO=lk força o método anterior."""
+    pedido = (os.environ.get("EDITOR_ESTAB_METODO") or "vidstab").strip().lower()
+    if pedido == "lk":
+        return "lk"
+    return "vidstab" if tem_vidstab() else "lk"
+
+
+def vidstab(n: int, w: int, h: int, fps: float, pega, recebe=None, *, nice: int = 5) -> list:
+    """Estabiliza n quadros BGR uint8 de w x h com o vidstab em 2 passos, por pipe (sem vídeo intermediário em disco; o .trf
+    fica numa pasta temporária). `pega(i)` devolve o quadro i (chamado uma vez por passo, em ordem: nada fica todo na RAM);
+    `recebe(i, quadro)` recebe cada quadro estabilizado. Sem `recebe`, devolve a lista estabilizada."""
+    import threading
+    saida_lista: list = []
+    if recebe is None:
+        recebe = lambda i, q: saida_lista.append(q)        # noqa: E731
+    if n < 3:
+        for i in range(n):
+            recebe(i, pega(i))
+        return saida_lista
+    pre = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2",
+                                                         "-filter_threads", filter_threads(), "-f", "rawvideo", "-pix_fmt", "bgr24",
+                                                         "-s", f"{w}x{h}", "-r", f"{fps:.6f}", "-i", "-"]
+    with tempfile.TemporaryDirectory(prefix="vidstab_") as td:
+        def rodar(nome: str, vf: str, ler_saida: bool) -> None:
+            err_f = tempfile.TemporaryFile()
+            cmd = pre + ["-vf", vf] + (["-pix_fmt", "bgr24", "-f", "rawvideo", "-"] if ler_saida else ["-f", "null", "-"])
+            pr = subprocess.Popen(cmd, cwd=td, stdin=subprocess.PIPE, stdout=subprocess.PIPE if ler_saida else subprocess.DEVNULL,
+                                  stderr=err_f)
+            falhas: list = []
+
+            def escrever():
+                try:
+                    for i in range(n):
+                        pr.stdin.write(np.ascontiguousarray(pega(i)).tobytes())
+                except Exception as e:  # noqa: BLE001 - o leitor vê a falha pelo código de saída/contagem
+                    falhas.append(e)
+                finally:
+                    try:
+                        pr.stdin.close()
+                    except OSError:
+                        pass
+            th = threading.Thread(target=escrever, daemon=True)
+            th.start()
+            lidos, rc, err = 0, None, b""
+            try:
+                if ler_saida:
+                    sz = w * h * 3
+                    while lidos < n:
+                        b = pr.stdout.read(sz)
+                        if len(b) < sz:
+                            break
+                        recebe(lidos, np.frombuffer(b, np.uint8).reshape(h, w, 3))
+                        lidos += 1
+                th.join()
+                rc = pr.wait()
+                err = _cauda(err_f)
+            finally:
+                if pr.stdout:
+                    pr.stdout.close()
+                if pr.poll() is None:
+                    pr.kill()
+                    pr.wait()
+                th.join(timeout=5)
+                err_f.close()
+            if rc != 0 or falhas:
+                raise RuntimeError(f"ffmpeg ({nome}) saiu com {rc}: {(falhas or [''])[0]!r} {err[-300:]!r}")
+            if ler_saida and lidos != n:
+                raise RuntimeError(f"vidstabtransform devolveu {lidos}/{n} quadros")
+
+        # o libvidstab só aceita formato planar (bgr24 aborta em vsFrameAllocate: planes==1): YUV 4:4:4 faixa cheia, ida e
+        # volta com a mesma matriz (sem perder croma nem faixa)
+        ida, volta = "scale=out_color_matrix=bt709:out_range=pc,format=yuv444p", "scale=in_color_matrix=bt709:in_range=pc"
+        rodar("vidstabdetect", f"{ida},{VIDSTAB_DETECT}:result=t.trf", False)
+        # teto do corte: deslocamento e giro limitados (o zoom ótimo segue o que foi limitado), no máximo o mesmo +16% do LK
+        teto = f"maxshift={max(4, int(VIDSTAB_DESLOC_MAX * min(w, h)))}:maxangle={VIDSTAB_GIRO_MAX}"
+        rodar("vidstabtransform", f"{ida},{VIDSTAB_TRANSFORM}:{teto}:input=t.trf,{VIDSTAB_NITIDEZ},{volta}", True)
+    return saida_lista
+
+
+class Trajetoria:
+    """Caminho acumulado (x, y, rot) quadro a quadro, na escala da medição do plano (px da fonte), alimentado aos poucos."""
+
+    def __init__(self, cv2, gw: int, gh: int, gsx: float, gsy: float, corte: float):
+        self.cv2, self.gw, self.gh, self.gsx, self.gsy, self.corte = cv2, gw, gh, gsx, gsy, corte
+        self.tr, self.prev = [(0.0, 0.0, 0.0)], None
+
+    def add(self, q) -> None:
+        cv2 = self.cv2
+        g = cv2.resize(cv2.cvtColor(q, cv2.COLOR_BGR2GRAY), (self.gw, self.gh), interpolation=cv2.INTER_AREA)
+        if self.prev is not None:
+            dx, dy, rot = passo_lk(cv2, self.prev, g)
+            self.tr.append((dx * self.gsx, dy * self.gsy, rot))
+        self.prev = g
+
+    def caminho(self) -> np.ndarray:
+        c = np.array(self.tr, np.float64)
+        c[np.hypot(c[:, 0], c[:, 1]) > self.corte] = 0
+        return np.cumsum(c, 0)
+
+
+def escala_entre(cv2, a, b) -> float | None:
+    """Escala do afim que leva o quadro a ao b (quanto a estabilização ampliou), em cinza de 360 px."""
+    gw = 360
+    gh = max(2, int(round(gw * a.shape[0] / a.shape[1])))
+    ga = cv2.resize(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), (gw, gh), interpolation=cv2.INTER_AREA)
+    gb = cv2.resize(cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), (gw, gh), interpolation=cv2.INTER_AREA)
+    pts = cv2.goodFeaturesToTrack(ga, 400, 0.006, 8)
+    if pts is None or len(pts) < 12:
+        return None
+    q, st, _ = cv2.calcOpticalFlowPyrLK(ga, gb, pts, None)
+    ok = st.ravel() == 1
+    if ok.sum() < 8:
+        return None
+    M, _ = cv2.estimateAffinePartial2D(pts[ok], q[ok], method=cv2.RANSAC, ransacReprojThreshold=1.5)
+    return None if M is None else float(math.hypot(M[0, 0], M[1, 0]))
+
+
+def _estabilizar_vidstab(cv2, buf: dict, cru: bool, jpg, idx: np.ndarray, fps: float, gwh: tuple, gs: tuple, corte: float,
+                         esc_saida: float, nice: int) -> dict:
+    """Passa os quadros do buffer do plano (em ordem) pelo vidstab e MEDE o tremor que sobrou na imagem estabilizada, com a
+    mesma métrica e escala do `jit_antes` (a janela do plano recorta a imagem já ampliada, então a escala é a mesma).
+    Em streaming: buffer JPEG (plano grande) nunca é aberto inteiro na RAM. Devolve {'buf', 'jit', 'zoom'}."""
+    chaves = sorted(buf)
+    h, w = (buf[chaves[0]] if cru else cv2.imdecode(buf[chaves[0]], cv2.IMREAD_COLOR)).shape[:2]
+    pega = (lambda i: buf[chaves[i]]) if cru else (lambda i: cv2.imdecode(buf[chaves[i]], cv2.IMREAD_COLOR))
+    amostras = set(np.linspace(0, len(chaves) - 1, min(6, len(chaves))).astype(int).tolist())
+    traj = Trajetoria(cv2, gwh[0], gwh[1], gs[0], gs[1], corte)
+    novo: dict = {}
+    zs = [1.0]
+
+    def recebe(i, q):
+        traj.add(q)
+        if i in amostras:
+            z = escala_entre(cv2, pega(i), q)
+            if z:
+                zs.append(z)
+        novo[chaves[i]] = q if cru else cv2.imencode(".jpg", q, jpg)[1]
+
+    vidstab(len(chaves), w, h, fps, pega, recebe, nice=nice)
+    c = traj.caminho()
+    pos = {n: i for i, n in enumerate(chaves)}
+    sel = np.array([pos.get(int(n), 0) for n in idx])
+    return {"buf": novo, "jit": round(jitter(c[sel], esc_saida), 2), "zoom": round(max(zs), 3)}
+
+
+def jitter_arquivo(arq: str, largura: int = 360) -> float:
+    """Tremor residual de um clipe pronto (px da largura real do clipe), com a mesma métrica do plano: para comparar
+    métodos pela imagem que sai, não pela correção prevista."""
+    cv2 = _cv2()
+    cap = cv2.VideoCapture(str(arq))
+    traj, n, esc = None, 0, 1.0
+    while True:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        if traj is None:
+            h, w = fr.shape[:2]
+            esc = w / largura
+            traj = Trajetoria(cv2, largura, max(2, int(round(largura * h / w)) // 2 * 2), esc, esc, 0.12 * w)
+        traj.add(fr)
+        n += 1
+    cap.release()
+    if traj is None or n < 5:
+        return 0.0
+    return round(jitter(traj.caminho(), 1.0), 2)
+
+
 # ---------------------------------------------------------------- cor e acabamento
 _LUT: dict = {}
 
@@ -302,7 +513,12 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     ww = max(2, int((rx1 - rx0) * fz) // 2 * 2)
     wh = max(2, int((ry1 - ry0) * fz) // 2 * 2)
     fzx, fzy = ww / (rx1 - rx0), wh / (ry1 - ry0)
-    vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos:{entrada_vf(m)}"
+    f709 = CR.filtro_para_709(CR.cor_da_fonte(arq), m.faixa)   # 01/12: HLG/DV/PQ/BT.2020 -> Rec.709 antes da cor
+    if f709:
+        info["hdr"] = CR.tipo_hdr(CR.cor_da_fonte(arq))
+        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos,{f709},scale=in_color_matrix=bt709:in_range=tv"
+    else:
+        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos:{entrada_vf(m)}"
     if giro:
         vf = {90: "transpose=1", 270: "transpose=2", 180: "hflip,vflip"}[giro] + "," + vf
 
@@ -326,18 +542,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         if medir:
             g = cv2.resize(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY), (gw, gh), interpolation=cv2.INTER_AREA)
             if prev is not None:
-                M = None
-                pts = cv2.goodFeaturesToTrack(prev, 400, 0.006, 8)
-                if pts is not None and len(pts) >= 12:
-                    q, st, _ = cv2.calcOpticalFlowPyrLK(prev, g, pts, None)
-                    ok = st.ravel() == 1
-                    if ok.sum() >= 8:
-                        M, _ = cv2.estimateAffinePartial2D(pts[ok], q[ok], method=cv2.RANSAC, ransacReprojThreshold=1.5)
-                if M is not None:
-                    c = M @ np.array([gw / 2, gh / 2, 1.0])
-                    tr.append(((c[0] - gw / 2) * gsx, (c[1] - gh / 2) * gsy, math.atan2(M[1, 0], M[0, 0])))
-                else:
-                    tr.append((0.0, 0.0, 0.0))
+                dx, dy, rot = passo_lk(cv2, prev, g)
+                tr.append((dx * gsx, dy * gsy, rot))
             prev = g
         if n in precisa:
             buf[n] = fr.copy() if cru else cv2.imencode(".jpg", fr, jpg)[1]
@@ -351,8 +557,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         c[np.hypot(c[:, 0], c[:, 1]) > 0.12 * m.w] = 0          # corte/varrida não é tremor
         c = np.cumsum(c, 0)
         sel = np.clip(idx - a0, 0, len(c) - 1)
-        info["jit_antes"] = round(jitter(c[sel], W / (bw / zmin)), 2)
+        esc_saida = W / (bw / zmin)                              # px de fonte -> px da saída 1080
+        info["jit_antes"] = round(jitter(c[sel], esc_saida), 2)
         if estab == "sim" or info["jit_antes"] > 1.5:
+            # LK primeiro (só conta, não renderiza): é o plano B e a régua do vidstab
             for mult in MULTS:
                 mx = (bw - bw / (zmin * mult)) / 2 * 0.92
                 my = (bh - bh / (zmin * mult)) / 2 * 0.92
@@ -361,10 +569,26 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                 d = correcao(c, 12.0, mx, my)
                 if np.mean((np.abs(d[sel, 0]) >= mx * 0.999) | (np.abs(d[sel, 1]) >= my * 0.999)) < 0.2:
                     break
-            if d is not None:
-                info.update(estab=True, zoom_x=mult, jit_depois=round(jitter((c + d)[sel], W / (bw / (zmin * mult))), 2))
-            else:
+            jit_lk = round(jitter((c + d)[sel], W / (bw / (zmin * mult))), 2) if d is not None else None
+            if d is None:
                 mult = 1.0
+            metodo = p.get("estab_metodo") or metodo_estab()
+            if metodo == "vidstab":
+                try:
+                    r = _estabilizar_vidstab(cv2, buf, cru, jpg, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice)
+                    # vale se o tremor MEDIDO na saída caiu e não ficou visivelmente (> 1 px) pior que o previsto do LK
+                    limite = min(info["jit_antes"], jit_lk + LK_FOLGA_PX if jit_lk is not None else info["jit_antes"])
+                    info["jit_vidstab"] = r["jit"]
+                    if r["jit"] < limite:
+                        buf, d, mult = r["buf"], None, 1.0
+                        info.update(estab=True, estab_metodo="vidstab", jit_depois=r["jit"], zoom_x=r["zoom"], jit_lk_previsto=jit_lk)
+                    else:
+                        info["aviso_estab"] = (f"vidstab deixou {r['jit']} px de tremor (antes {info['jit_antes']}, LK previsto "
+                                               f"{jit_lk}); foi pelo LK")
+                except Exception as e:  # noqa: BLE001 - qualquer falha do vidstab cai no método anterior
+                    info["aviso_estab"] = f"vidstab falhou ({type(e).__name__}: {str(e)[:200]}); foi pelo LK"
+            if not info["estab"] and d is not None:
+                info.update(estab=True, estab_metodo="lk", zoom_x=mult, jit_depois=jit_lk)
 
     # 2) quadros
     seed = int(hash_obj(p["id"])[:8], 16)
@@ -486,6 +710,20 @@ def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     return hash_obj(q, assinatura, fmt, COR.get(cor, COR["neutro"]), VERSAO)
 
 
+def com_metodos(p: dict, arq: str) -> dict:
+    """01/12: o que muda a imagem sem estar no EDL entra no plano (e portanto na chave do cache): o método de estabilização
+    (só quando estabiliza; 'lk' é o de antes e não muda a chave) e a conversão HDR -> Rec.709 (só fonte HDR/BT.2020)."""
+    extra = {}
+    if p.get("estab", "auto") != "nao" and not p.get("estab_metodo"):
+        metodo = metodo_estab()
+        if metodo != "lk":
+            extra["estab_metodo"] = metodo
+    hdr = CR.assinatura_hdr(CR.cor_da_fonte(arq))
+    if hdr:
+        extra["hdr"] = hdr
+    return {**p, **extra} if extra else p
+
+
 def _look_novo(p: dict) -> bool:
     """Look da biblioteca nova. 'neutro' e 'palco' existem também na tabela antiga: sem balanço medido, o plano é de
     EDL antigo e continua no caminho (e na chave de cache) de antes."""
@@ -593,6 +831,7 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
         giro = fontes.giro(p["fonte"]) if hasattr(fontes, "giro") else 0
         if giro:
             p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
+        p = com_metodos(p, arq)
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = cache / f"{h}.mp4"
         pronto = _pronto(str(destino))
