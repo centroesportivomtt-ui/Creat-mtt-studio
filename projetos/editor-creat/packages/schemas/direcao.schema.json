@@ -1,506 +1,582 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://creatmtt.local/schemas/direcao.schema.json",
-  "title": "Direção (saída do cérebro)",
-  "description": "A ÚNICA coisa que o Claude escreve por vídeo: decisões, por id do catálogo, sem tempos de quadro, sem palavras de legenda, sem código. O resolvedor (motor/etapas/resolvedor.py) expande isto no EDL de montagem. Meta: <= 4 000 tokens de saída. Usado como output_config.format (structured outputs) na API.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "versao",
-    "tipo_video",
-    "modelo",
-    "duracao_alvo",
-    "conceito",
-    "blocos",
-    "trilha",
-    "fecho"
-  ],
-  "properties": {
-    "versao": {
-      "const": "1"
-    },
-    "tipo_video": {
-      "enum": [
-        "evento",
-        "empresa",
-        "daily_vlog",
-        "anuncio",
-        "depoimento",
-        "bastidor"
-      ]
-    },
-    "modelo": {
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://creatmtt.local/schemas/direcao.schema.json",
+ "title": "Direção (saída do cérebro)",
+ "description": "A ÚNICA coisa que o Claude escreve por vídeo: decisões, por id do catálogo, sem tempos de quadro, sem palavras de legenda, sem código. O resolvedor (motor/etapas/resolvedor.py) expande isto no EDL de montagem. Meta: <= 4 000 tokens de saída. Usado como output_config.format (structured outputs) na API.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "versao",
+  "tipo_video",
+  "modelo",
+  "duracao_alvo",
+  "conceito",
+  "blocos",
+  "trilha",
+  "fecho"
+ ],
+ "properties": {
+  "versao": {
+   "const": "1"
+  },
+  "tipo_video": {
+   "enum": [
+    "evento",
+    "empresa",
+    "daily_vlog",
+    "anuncio",
+    "depoimento",
+    "bastidor"
+   ]
+  },
+  "modelo": {
+   "type": "string",
+   "description": "Modelo de vídeo (template) do catálogo."
+  },
+  "duracao_alvo": {
+   "type": "number",
+   "minimum": 5,
+   "maximum": 600
+  },
+  "sem_fala": {
+   "type": "boolean",
+   "description": "Filme SEM fala, cortado pela música (viagem, natureza, evento sem depoimento): blocos com falas vazias; a cobertura do bloco é opcional (vazia = o editor escolhe os melhores trechos em ordem de gravação). O editor põe a virada da música no bloco de trilha.drop_em, corta na batida pela energia de cada parte da música e usa a trilha cheia. Sem o campo, o modo liga sozinho quando nenhum bloco tem fala; false força o resolvedor com fala."
+  },
+  "vel_fala": {
+   "type": "number",
+   "minimum": 1.0,
+   "maximum": 1.25,
+   "default": 1.1,
+   "description": "Aceleração da fala (1,08 a 1,15 normalmente)."
+  },
+  "estilo": {
+   "enum": [
+    "padrao",
+    "cinetico",
+    "cinema"
+   ],
+   "default": "padrao",
+   "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. 'cinema' = podcast dentro do cinema: linha comum em caixa alta fina e espaçada, pequena, que aparece inteira; de vez em quando (no máximo a cada 3 s) a frase-chave em três tamanhos com a palavra forte em serifa itálica dourada; planos de fala de 3 a 5 s com push-in lento (1,00 a 1,06), sem corte de escala; combina com 'serie'. Para fala reflexiva, de autoridade (Mesa de Negócios, depoimento). Nunca trecho de filme nem música de terceiro. Sem o campo, a legenda padrão."
+  },
+  "serie": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 32,
+   "description": "Selo de série no canto de baixo (chip_serie), o filme todo, do fim do título do gancho até o fecho: nome e número do episódio em minúsculas ('mesa de negócios #012'). Use com estilo 'cinema'. Um bloco pode ter o seu."
+  },
+  "tese_serie": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 60,
+   "description": "A tese do episódio em UMA linha curta, embaixo do nome da série no selo ('quem vende sem prova, vende no desconto'). Só com 'serie'. Frase do Marcos ou do cliente, nunca de outro autor."
+  },
+  "conceito": {
+   "type": "string",
+   "maxLength": 300,
+   "description": "A ideia do vídeo em uma frase (o 'pulo do gato')."
+  },
+  "alem_do_pedido": {
+   "type": "array",
+   "maxItems": 5,
+   "items": {
+    "type": "string",
+    "maxLength": 200
+   },
+   "description": "O que a direção faz a mais do que foi pedido."
+  },
+  "gancho": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "texto_tela"
+   ],
+   "properties": {
+    "texto_tela": {
+     "type": "array",
+     "items": {
       "type": "string",
-      "description": "Modelo de vídeo (template) do catálogo."
+      "maxLength": 40
+     },
+     "maxItems": 4
     },
-    "duracao_alvo": {
-      "type": "number",
-      "minimum": 5,
-      "maximum": 600
+    "troca": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "risca": {
+       "type": "string"
+      },
+      "para": {
+       "type": "string"
+      }
+     }
     },
-    "sem_fala": {
+    "atras_da_pessoa": {
+     "type": "boolean",
+     "description": "O título do gancho fica ATRÁS de quem fala (a pessoa passa na frente do texto). Use quando o gancho abre com a pessoa em quadro, de frente, e o texto é grande."
+    }
+   }
+  },
+  "blocos": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 14,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "funcao",
+     "intensidade",
+     "falas",
+     "cobertura",
+     "saida"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^B[0-9]{1,2}$"
+     },
+     "funcao": {
+      "enum": [
+       "gancho",
+       "contexto",
+       "prova",
+       "bastidor",
+       "virada",
+       "climax",
+       "emocao",
+       "oferta",
+       "convite"
+      ]
+     },
+     "intensidade": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+     },
+     "falas": {
+      "type": "array",
+      "description": "Falas na ordem em que entram. 'de'/'ate' = primeiras/últimas palavras do trecho (o resolvedor acha os tempos por palavra).",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "id"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^F[0-9]{2,3}\\.[0-9]+$"
+        },
+        "de": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "maxLength": 60
+        },
+        "ate": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "maxLength": 60
+        },
+        "corrigir": {
+         "type": [
+          "array",
+          "null"
+         ],
+         "maxItems": 6,
+         "description": "Correções de legenda confirmadas, em pares: [{'de': 'voando a', 'para': 'Ruan na'}]. 'de' = palavras como a transcrição escreveu (uma ou mais); 'para' = o que foi dito de fato. Vale só dentro desta fala.",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "de",
+           "para"
+          ],
+          "properties": {
+           "de": {
+            "type": "string",
+            "maxLength": 60
+           },
+           "para": {
+            "type": "string",
+            "maxLength": 60
+           }
+          }
+         }
+        },
+        "imagem": {
+         "enum": [
+          "falante",
+          "cobertura",
+          "misto"
+         ],
+         "default": "misto"
+        }
+       }
+      }
+     },
+     "cobertura": {
+      "type": "array",
+      "description": "B-roll por momento do catálogo.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "m"
+       ],
+       "properties": {
+        "m": {
+         "type": "string",
+         "pattern": "^M[0-9]{2,3}\\.[0-9]+$"
+        },
+        "sobre": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "Id da fala sob a qual entra (null = entre falas / na música)."
+        },
+        "dur": {
+         "type": [
+          "number",
+          "null"
+         ],
+         "minimum": 0.3,
+         "maximum": 8
+        },
+        "efeito": {
+         "enum": [
+          "nenhum",
+          "punch",
+          "lento",
+          "rampa",
+          "congela",
+          "janela",
+          "atras"
+         ],
+         "default": "nenhum"
+        }
+       }
+      }
+     },
+     "texto_tela": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+       "type": "string",
+       "maxLength": 40
+      }
+     },
+     "chips": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "nome"
+       ],
+       "properties": {
+        "nome": {
+         "type": "string",
+         "maxLength": 40
+        },
+        "funcao": {
+         "type": "string",
+         "maxLength": 50
+        },
+        "sobre": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       }
+      }
+     },
+     "saida": {
+      "enum": [
+       "corte_batida",
+       "whip",
+       "mascara",
+       "aba71",
+       "impacto",
+       "match",
+       "flash",
+       "fade",
+       "chicote",
+       "zoom_blur",
+       "luma",
+       "pixelize",
+       "glitch",
+       "pessoa"
+      ],
+      "description": " Shader (01/12): chicote, zoom_blur, luma, pixelize, glitch, pessoa (a pessoa do plano que entra revela o resto)."
+     },
+     "fundo_desfocado": {
       "type": "boolean",
-      "description": "Filme SEM fala, cortado pela música (viagem, natureza, evento sem depoimento): blocos com falas vazias; a cobertura do bloco é opcional (vazia = o editor escolhe os melhores trechos em ordem de gravação). O editor põe a virada da música no bloco de trilha.drop_em, corta na batida pela energia de cada parte da música e usa a trilha cheia. Sem o campo, o modo liga sozinho quando nenhum bloco tem fala; false força o resolvedor com fala."
-    },
-    "vel_fala": {
-      "type": "number",
-      "minimum": 1.0,
-      "maximum": 1.25,
-      "default": 1.1,
-      "description": "Aceleração da fala (1,08 a 1,15 normalmente)."
-    },
-    "estilo": {
-      "enum": ["padrao", "cinetico", "cinema"],
-      "default": "padrao",
-      "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. 'cinema' = podcast dentro do cinema: linha comum em caixa alta fina e espaçada, pequena, que aparece inteira; de vez em quando (no máximo a cada 3 s) a frase-chave em três tamanhos com a palavra forte em serifa itálica dourada; planos de fala de 3 a 5 s com push-in lento (1,00 a 1,06), sem corte de escala; combina com 'serie'. Para fala reflexiva, de autoridade (Mesa de Negócios, depoimento). Nunca trecho de filme nem música de terceiro. Sem o campo, a legenda padrão."
-    },
-    "serie": {
+      "description": "Desfoca o fundo atrás da pessoa nos planos de fala deste bloco (fundo poluído de loja; o foco vai para quem fala)."
+     },
+     "destaque_pessoa": {
+      "type": "boolean",
+      "description": "Janela de luz em quem fala neste bloco: o fundo escurece um pouco e perde cor, a pessoa salta da loja sem desfocar o fundo."
+     },
+     "tese": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 24
+      },
+      "description": "Frase-tese do bloco em 1 a 4 partes curtas, uma por linha ('CRIATIVIDADE', 'É SOLUÇÃO', 'DE PROBLEMAS'): vira um cartão tipográfico de tela cheia (creme e vermelho, bloco centrado) nos últimos 2,2 s do bloco, sobre a música ou o fim da fala. A parte de maior peso enche a largura e as outras têm metade do corpo dela; o peso é a última parte, ou a marcada com asteriscos ('*EQUIPE*'). Só a ideia central do vídeo; no máximo 1 ou 2 no filme."
+     },
+     "pb": {
+      "type": "boolean",
+      "description": "Ênfase em preto e branco no auge do bloco: os últimos 1,6 s da última fala viram P&B e só o texto fica em cor. Para o argumento mais forte; nunca em dois blocos seguidos."
+     },
+     "moldura": {
+      "type": "boolean",
+      "description": "O primeiro plano de fala do bloco entra numa moldura de cartão (placa creme com janela de canto arredondado) por 2,4 s. Troca de recurso visual; não use em bloco de cobertura."
+     },
+     "numero": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "numero"
+      ],
+      "properties": {
+       "linha": {
+        "type": "string",
+        "maxLength": 18,
+        "description": "Linha pequena em cima, minúscula ('eu tenho')."
+       },
+       "numero": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4,
+        "description": "O número gigante ('40', '3x', '+70')."
+       },
+       "cor": {
+        "enum": [
+         "vermelho",
+         "creme"
+        ],
+        "default": "vermelho"
+       }
+      },
+      "description": "Cartão de número (cartao_numero): tela cheia vermelha com 'eu tenho' pequeno e o NÚMERO gigante, 0,9 s no começo do bloco, com impacto. Para o número que a fala diz e que choca. Um recurso por frase: nunca dois blocos seguidos com o mesmo."
+     },
+     "relogio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "hora"
+      ],
+      "properties": {
+       "hora": {
+        "type": "string",
+        "pattern": "^[0-9][0-9:h.]{0,7}$",
+        "description": "Hora no mostrador ('03:00')."
+       },
+       "apoio": {
+        "type": "string",
+        "maxLength": 28,
+        "description": "Linha de apoio abaixo ('às três da manhã')."
+       }
+      },
+      "description": "Cartão de relógio (cartao_relogio): tela preta com a hora em dígitos de relógio vermelho neon, que viram e param em 0,4 s, e a linha de apoio; 1,2 s no começo do bloco, com tique. Para quando a fala cita uma hora."
+     },
+     "palavra_tela": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 22,
+      "description": "Palavra ou frase curta em caixa alta condensada POR CIMA DA CENA, no terço de baixo ('FALTA DE FOCO'), 1,2 s a partir da 1a fala do bloco. A dúvida ou o rótulo que a fala dá; a legenda dá lugar a ela."
+     },
+     "contorno": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10,
+      "description": "Palavra gigante em contorno empilhado (palavra_contorno: 5 cópias em diagonal, só a da frente preenchida, sobre vermelho escuro), 1,1 s no começo do bloco. Para a VIRADA ('TDAH'); palavra curta."
+     },
+     "cores": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 14,
+      "description": "Palavra com uma cor por letra e um pulinho por letra (palavra_cores), 1,3 s a partir da 1a fala do bloco, por cima da cena. Para a palavra leve e positiva ('criativa'); uma vez no filme."
+     },
+     "pixelado": {
+      "type": "boolean",
+      "description": "Saída do bloco em mosaico tingido de vermelho (fx pixelado: bloco de 4 a 80 px e volta, 0,5 s centrados no fim do bloco), com som de glitch. Troca a transição do bloco."
+     },
+     "serie": {
       "type": "string",
       "minLength": 1,
       "maxLength": 32,
-      "description": "Selo de série no canto de baixo (chip_serie), o filme todo, do fim do título do gancho até o fecho: nome e número do episódio em minúsculas ('mesa de negócios #012'). Use com estilo 'cinema'. Um bloco pode ter o seu."
-    },
-    "tese_serie": {
+      "description": "Selo de série só neste bloco (manda sobre o 'serie' da direção): 'mesa de negócios #012'."
+     },
+     "tese_serie": {
       "type": "string",
       "minLength": 1,
       "maxLength": 60,
-      "description": "A tese do episódio em UMA linha curta, embaixo do nome da série no selo ('quem vende sem prova, vende no desconto'). Só com 'serie'. Frase do Marcos ou do cliente, nunca de outro autor."
-    },
-    "conceito": {
-      "type": "string",
-      "maxLength": 300,
-      "description": "A ideia do vídeo em uma frase (o 'pulo do gato')."
-    },
-    "alem_do_pedido": {
+      "description": "Tese do selo deste bloco, uma linha. Só com 'serie' no bloco."
+     },
+     "sons": {
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 3,
+      "description": "Som REAL do banco (gravações Sonniss GDC; nada sintetizado). Só o que a imagem mostra. ambiente = lugar e hora, cobre o bloco (ou os planos do momento m); pontual = objeto e ação, cai no momento m da cobertura. Nunca gente, multidão, voz ou cidade cheia. No máximo 8 no filme.",
       "items": {
-        "type": "string",
-        "maxLength": 200
-      },
-      "description": "O que a direção faz a mais do que foi pedido."
-    },
-    "gancho": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "texto_tela"
-      ],
-      "properties": {
-        "texto_tela": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "maxLength": 40
-          },
-          "maxItems": 4
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "desc",
+        "papel"
+       ],
+       "properties": {
+        "desc": {
+         "type": "string",
+         "minLength": 2,
+         "maxLength": 60,
+         "description": "O som em português, honesto: 'água de riacho', 'porta-malas abrindo'."
         },
-        "troca": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "risca": {
-              "type": "string"
-            },
-            "para": {
-              "type": "string"
-            }
-          }
+        "busca": {
+         "type": "string",
+         "minLength": 2,
+         "maxLength": 60,
+         "description": "Termos em inglês, vocabulário das bibliotecas: 'creek water flowing', 'car trunk open'."
         },
-        "atras_da_pessoa": {
-          "type": "boolean",
-          "description": "O título do gancho fica ATRÁS de quem fala (a pessoa passa na frente do texto). Use quando o gancho abre com a pessoa em quadro, de frente, e o texto é grande."
+        "papel": {
+         "enum": [
+          "ambiente",
+          "pontual"
+         ]
+        },
+        "m": {
+         "type": "string",
+         "pattern": "^M[0-9]{2,3}\\.[0-9]+$",
+         "description": "Momento da cobertura (obrigatório no pontual)."
+        },
+        "forca": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 3,
+         "default": 2,
+         "description": "Só no pontual: 1 discreto, 2 normal, 3 em destaque."
         }
+       }
       }
-    },
-    "blocos": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 14,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "funcao",
-          "intensidade",
-          "falas",
-          "cobertura",
-          "saida"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^B[0-9]{1,2}$"
-          },
-          "funcao": {
-            "enum": [
-              "gancho",
-              "contexto",
-              "prova",
-              "bastidor",
-              "virada",
-              "climax",
-              "emocao",
-              "oferta",
-              "convite"
-            ]
-          },
-          "intensidade": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 5
-          },
-          "falas": {
-            "type": "array",
-            "description": "Falas na ordem em que entram. 'de'/'ate' = primeiras/últimas palavras do trecho (o resolvedor acha os tempos por palavra).",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "id"
-              ],
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "pattern": "^F[0-9]{2,3}\\.[0-9]+$"
-                },
-                "de": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "maxLength": 60
-                },
-                "ate": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "maxLength": 60
-                },
-                "corrigir": {
-                  "type": [
-                    "array",
-                    "null"
-                  ],
-                  "maxItems": 6,
-                  "description": "Correções de legenda confirmadas, em pares: [{'de': 'voando a', 'para': 'Ruan na'}]. 'de' = palavras como a transcrição escreveu (uma ou mais); 'para' = o que foi dito de fato. Vale só dentro desta fala.",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "de",
-                      "para"
-                    ],
-                    "properties": {
-                      "de": {
-                        "type": "string",
-                        "maxLength": 60
-                      },
-                      "para": {
-                        "type": "string",
-                        "maxLength": 60
-                      }
-                    }
-                  }
-                },
-                "imagem": {
-                  "enum": [
-                    "falante",
-                    "cobertura",
-                    "misto"
-                  ],
-                  "default": "misto"
-                }
-              }
-            }
-          },
-          "cobertura": {
-            "type": "array",
-            "description": "B-roll por momento do catálogo.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "m"
-              ],
-              "properties": {
-                "m": {
-                  "type": "string",
-                  "pattern": "^M[0-9]{2,3}\\.[0-9]+$"
-                },
-                "sobre": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "description": "Id da fala sob a qual entra (null = entre falas / na música)."
-                },
-                "dur": {
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "minimum": 0.3,
-                  "maximum": 8
-                },
-                "efeito": {
-                  "enum": [
-                    "nenhum",
-                    "punch",
-                    "lento",
-                    "rampa",
-                    "congela",
-                    "janela",
-                    "atras"
-                  ],
-                  "default": "nenhum"
-                }
-              }
-            }
-          },
-          "texto_tela": {
-            "type": "array",
-            "maxItems": 4,
-            "items": {
-              "type": "string",
-              "maxLength": 40
-            }
-          },
-          "chips": {
-            "type": "array",
-            "maxItems": 3,
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "nome"
-              ],
-              "properties": {
-                "nome": {
-                  "type": "string",
-                  "maxLength": 40
-                },
-                "funcao": {
-                  "type": "string",
-                  "maxLength": 50
-                },
-                "sobre": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              }
-            }
-          },
-          "saida": {
-            "enum": [
-              "corte_batida",
-              "whip",
-              "mascara",
-              "aba71",
-              "impacto",
-              "match",
-              "flash",
-              "fade"
-            ]
-          },
-          "fundo_desfocado": {
-            "type": "boolean",
-            "description": "Desfoca o fundo atrás da pessoa nos planos de fala deste bloco (fundo poluído de loja; o foco vai para quem fala)."
-          },
-          "destaque_pessoa": {
-            "type": "boolean",
-            "description": "Janela de luz em quem fala neste bloco: o fundo escurece um pouco e perde cor, a pessoa salta da loja sem desfocar o fundo."
-          },
-          "tese": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 4,
-            "items": { "type": "string", "minLength": 1, "maxLength": 24 },
-            "description": "Frase-tese do bloco em 1 a 4 partes curtas, uma por linha ('CRIATIVIDADE', 'É SOLUÇÃO', 'DE PROBLEMAS'): vira um cartão tipográfico de tela cheia (creme e vermelho, bloco centrado) nos últimos 2,2 s do bloco, sobre a música ou o fim da fala. A parte de maior peso enche a largura e as outras têm metade do corpo dela; o peso é a última parte, ou a marcada com asteriscos ('*EQUIPE*'). Só a ideia central do vídeo; no máximo 1 ou 2 no filme."
-          },
-          "pb": {
-            "type": "boolean",
-            "description": "Ênfase em preto e branco no auge do bloco: os últimos 1,6 s da última fala viram P&B e só o texto fica em cor. Para o argumento mais forte; nunca em dois blocos seguidos."
-          },
-          "moldura": {
-            "type": "boolean",
-            "description": "O primeiro plano de fala do bloco entra numa moldura de cartão (placa creme com janela de canto arredondado) por 2,4 s. Troca de recurso visual; não use em bloco de cobertura."
-          },
-          "numero": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["numero"],
-            "properties": {
-              "linha": { "type": "string", "maxLength": 18, "description": "Linha pequena em cima, minúscula ('eu tenho')." },
-              "numero": { "type": "string", "minLength": 1, "maxLength": 4, "description": "O número gigante ('40', '3x', '+70')." },
-              "cor": { "enum": ["vermelho", "creme"], "default": "vermelho" }
-            },
-            "description": "Cartão de número (cartao_numero): tela cheia vermelha com 'eu tenho' pequeno e o NÚMERO gigante, 0,9 s no começo do bloco, com impacto. Para o número que a fala diz e que choca. Um recurso por frase: nunca dois blocos seguidos com o mesmo."
-          },
-          "relogio": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["hora"],
-            "properties": {
-              "hora": { "type": "string", "pattern": "^[0-9][0-9:h.]{0,7}$", "description": "Hora no mostrador ('03:00')." },
-              "apoio": { "type": "string", "maxLength": 28, "description": "Linha de apoio abaixo ('às três da manhã')." }
-            },
-            "description": "Cartão de relógio (cartao_relogio): tela preta com a hora em dígitos de relógio vermelho neon, que viram e param em 0,4 s, e a linha de apoio; 1,2 s no começo do bloco, com tique. Para quando a fala cita uma hora."
-          },
-          "palavra_tela": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 22,
-            "description": "Palavra ou frase curta em caixa alta condensada POR CIMA DA CENA, no terço de baixo ('FALTA DE FOCO'), 1,2 s a partir da 1a fala do bloco. A dúvida ou o rótulo que a fala dá; a legenda dá lugar a ela."
-          },
-          "contorno": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 10,
-            "description": "Palavra gigante em contorno empilhado (palavra_contorno: 5 cópias em diagonal, só a da frente preenchida, sobre vermelho escuro), 1,1 s no começo do bloco. Para a VIRADA ('TDAH'); palavra curta."
-          },
-          "cores": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 14,
-            "description": "Palavra com uma cor por letra e um pulinho por letra (palavra_cores), 1,3 s a partir da 1a fala do bloco, por cima da cena. Para a palavra leve e positiva ('criativa'); uma vez no filme."
-          },
-          "pixelado": {
-            "type": "boolean",
-            "description": "Saída do bloco em mosaico tingido de vermelho (fx pixelado: bloco de 4 a 80 px e volta, 0,5 s centrados no fim do bloco), com som de glitch. Troca a transição do bloco."
-          },
-          "serie": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32,
-            "description": "Selo de série só neste bloco (manda sobre o 'serie' da direção): 'mesa de negócios #012'."
-          },
-          "tese_serie": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 60,
-            "description": "Tese do selo deste bloco, uma linha. Só com 'serie' no bloco."
-          },
-          "sons": {
-            "type": "array",
-            "maxItems": 3,
-            "description": "Som REAL do banco (gravações Sonniss GDC; nada sintetizado). Só o que a imagem mostra. ambiente = lugar e hora, cobre o bloco (ou os planos do momento m); pontual = objeto e ação, cai no momento m da cobertura. Nunca gente, multidão, voz ou cidade cheia. No máximo 8 no filme.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["desc", "papel"],
-              "properties": {
-                "desc": { "type": "string", "minLength": 2, "maxLength": 60, "description": "O som em português, honesto: 'água de riacho', 'porta-malas abrindo'." },
-                "busca": { "type": "string", "minLength": 2, "maxLength": 60, "description": "Termos em inglês, vocabulário das bibliotecas: 'creek water flowing', 'car trunk open'." },
-                "papel": { "enum": ["ambiente", "pontual"] },
-                "m": { "type": "string", "pattern": "^M[0-9]{2,3}\\.[0-9]+$", "description": "Momento da cobertura (obrigatório no pontual)." },
-                "forca": { "type": "integer", "minimum": 1, "maximum": 3, "default": 2, "description": "Só no pontual: 1 discreto, 2 normal, 3 em destaque." }
-              }
-            }
-          }
-        }
-      }
-    },
-    "trilha": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "clima"
-      ],
-      "properties": {
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "clima": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "curva": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 5
-          },
-          "description": "Intensidade por bloco (curva emocional de verdade, não loop)."
-        },
-        "drop_em": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Id do bloco onde a música explode."
-        },
-        "ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 3,
-          "items": {
-            "type": "string"
-          },
-          "description": "Opcional: 2 ou 3 trilhas da biblioteca em sequência (a 1a é a principal). O editor troca no fim de uma parte, no 1 do compasso, casando tom e tempo."
-        },
-        "troca_em": {
-          "type": "array",
-          "maxItems": 2,
-          "items": {
-            "type": "string"
-          },
-          "description": "Opcional: id do bloco em que cada música seguinte assume (sem isso, o filme se divide por igual)."
-        }
-      }
-    },
-    "fecho": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "cta"
-      ],
-      "properties": {
-        "cta": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "apoio": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 60
-        },
-        "arroba": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "logo_cliente": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Chave da marca em memoria/marcas (nunca logo de baixa resolução)."
-        }
-      }
-    },
-    "riscos": {
-      "type": "array",
-      "maxItems": 6,
-      "items": {
-        "type": "string",
-        "maxLength": 200
-      },
-      "description": "Dúvidas que o QA deve checar (palavra incerta, rosto de terceiro, tela legível)."
+     },
+     "push": {
+      "type": "number",
+      "minimum": 1.0,
+      "maximum": 1.2,
+      "description": "Push-in lento nos planos de fala do bloco (1,00 a 1,20; padrão 1,02; cinema 1,06)."
+     }
     }
+   }
+  },
+  "trilha": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "clima"
+   ],
+   "properties": {
+    "id": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "clima": {
+     "type": "string",
+     "maxLength": 80
+    },
+    "curva": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+     },
+     "description": "Intensidade por bloco (curva emocional de verdade, não loop)."
+    },
+    "drop_em": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Id do bloco onde a música explode."
+    },
+    "ids": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 3,
+     "items": {
+      "type": "string"
+     },
+     "description": "Opcional: 2 ou 3 trilhas da biblioteca em sequência (a 1a é a principal). O editor troca no fim de uma parte, no 1 do compasso, casando tom e tempo."
+    },
+    "troca_em": {
+     "type": "array",
+     "maxItems": 2,
+     "items": {
+      "type": "string"
+     },
+     "description": "Opcional: id do bloco em que cada música seguinte assume (sem isso, o filme se divide por igual)."
+    }
+   }
+  },
+  "fecho": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "cta"
+   ],
+   "properties": {
+    "cta": {
+     "type": "string",
+     "maxLength": 40
+    },
+    "apoio": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 60
+    },
+    "arroba": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "logo_cliente": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Chave da marca em memoria/marcas (nunca logo de baixa resolução)."
+    }
+   }
+  },
+  "riscos": {
+   "type": "array",
+   "maxItems": 6,
+   "items": {
+    "type": "string",
+    "maxLength": 200
+   },
+   "description": "Dúvidas que o QA deve checar (palavra incerta, rosto de terceiro, tela legível)."
   }
+ }
 }

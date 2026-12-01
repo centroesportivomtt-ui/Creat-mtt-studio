@@ -86,6 +86,42 @@
    "fx": "fade",
    "dur": 0.5,
    "sfx": null
+  },
+  "chicote": {
+   "fx": "gl",
+   "nome": "chicote",
+   "dur": 0.3,
+   "sfx": "whip"
+  },
+  "zoom_blur": {
+   "fx": "gl",
+   "nome": "zoom_blur",
+   "dur": 0.4,
+   "sfx": "whip"
+  },
+  "luma": {
+   "fx": "gl",
+   "nome": "luma",
+   "dur": 0.45,
+   "sfx": null
+  },
+  "pixelize": {
+   "fx": "gl",
+   "nome": "pixelize",
+   "dur": 0.4,
+   "sfx": "risco"
+  },
+  "glitch": {
+   "fx": "gl",
+   "nome": "glitch",
+   "dur": 0.35,
+   "sfx": "risco"
+  },
+  "pessoa": {
+   "fx": "gl",
+   "nome": "pessoa",
+   "dur": 0.55,
+   "sfx": "mascara"
   }
  },
  "intensidade": {

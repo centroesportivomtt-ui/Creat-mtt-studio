@@ -777,6 +777,7 @@ class Resolvedor:
         intens = {b["id"]: b["intensidade"] for b in self.d["blocos"]}
         desfoca = {b["id"] for b in self.d["blocos"] if b.get("fundo_desfocado")}
         destaca = {b["id"] for b in self.d["blocos"] if b.get("destaque_pessoa")}
+        pushes = {b["id"]: float(b["push"]) for b in self.d["blocos"] if b.get("push")}   # 01/12: push-in por bloco (dono: "jogada de câmera")
         base = []
         alterna = 0
         for v in L["voz"]:
@@ -806,9 +807,10 @@ class Resolvedor:
                     b = v["t0"] + dur * (k + 1) / partes
                     zk = 1.0 if alterna % 2 == 0 else max(z, 1.14)     # salto de escala que se lê como corte (1,06 quase não aparece)
                     alterna += 1
-                    base.append(self._plano(f"P{len(base)}", v["bloco"], a, b, v["clipe"], v["s0"] + (a - v["t0"]) * v["vel"], v["vel"], zk, **extra))
+                    base.append(self._plano(f"P{len(base)}", v["bloco"], a, b, v["clipe"], v["s0"] + (a - v["t0"]) * v["vel"], v["vel"], zk,
+                                            pushes.get(v["bloco"], 1.02), **extra))
                 continue
-            base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], zoom, **extra))
+            base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], zoom, pushes.get(v["bloco"], 1.02), **extra))
         cobertos = []
         som = self.m.get("cobertura", {}).get("som_direto_db", {})
         lento = self.m.get("cobertura", {}).get("lento_vel", 0.5)
