@@ -214,7 +214,7 @@ def cerebro_teste():
 
 
 @rotas.post("/projetos/{pid}/revisao", status_code=202)
-def revisao(pid: str):
+def revisao(pid: str, corpo: dict | None = None):
     """30/11: o editor passa a ENXERGAR o material: refaz só a visão (descrição do que aparece em cada cena, Gemini pelo Vertex) de
     todos os arquivos do projeto, sem transcrever de novo, e refaz o catálogo (que dispara a direção). Custo: centavos do crédito do Google."""
     import threading
@@ -226,11 +226,12 @@ def revisao(pid: str):
         if not gemini_vertex.disponivel():
             raise HTTPException(503, "sem EDITOR_VERTEX_KEY: a visão com Gemini não está ligada")
         banco.mudar_estado(con, pid, "analisando", "Olhando o material de novo (visão com Gemini).")
-    threading.Thread(target=_revisar_visao, args=(pid,), daemon=True).start()
+    threading.Thread(target=_revisar_visao, args=(pid, bool((corpo or {}).get("forcar"))), daemon=True).start()
     return {"revisando": True}
 
 
-def _revisar_visao(pid: str) -> None:
+def _revisar_visao(pid: str, forcar: bool = False) -> None:
+    """forcar (01/12): refaz a visão de TODOS os arquivos, mesmo os já vistos pelo Gemini (prompt novo com emoção por momento)."""
     from motor.provedores.visao_vertex import VisaoVertex
     cfg = config.carregar()
     con = banco.conectar(cfg.banco)
@@ -241,7 +242,7 @@ def _revisar_visao(pid: str) -> None:
         for i, k in enumerate(chaves, 1):
             try:
                 a = arm.ler_json(k)
-                if (a.get("visao") or {}).get("provedor") == "vertex":
+                if not forcar and (a.get("visao") or {}).get("provedor") == "vertex":
                     continue
                 base = k.rsplit("/", 1)[0]
                 ing = arm.ler_json(f"{base}/ingest.json")
