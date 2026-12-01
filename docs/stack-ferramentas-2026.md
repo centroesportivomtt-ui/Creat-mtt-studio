@@ -543,3 +543,155 @@ Conclusão:
 | Avisos (toasts) | sonner 2.0.8 (MIT) | empilha, arrasta no celular, pouco código; o Base UI também tem Toast, que fica como troca possível para zerar uma dependência | `npm view sonner` |
 
 Fonte de verdade do desenho: `projetos/editor-creat/docs/design-editor-25-11.md`, seção (e).
+
+## Plano de adoção "tudo do melhor e mais avançado" para o editor (01/12/2026)
+
+Relatório do Nimbus, Diretor de Operações, sobre a ordem do dono de 01/12/2026 ("Quero usar tudo do melhor e mais avançado", "nem que eu tenha que pagar algo"). Oito funções do editor pesquisadas pelo Radar e contestadas por dois refutadores cada. Regra aplicada: recomendação com 2 refutações cai (seção 4); com 1, fica com ressalva (seção 5). Leituras de 01/12/2026, salvo quando a fonte traz data própria. Câmbio de referência R$ 5,50 por US$ (aproximado, não cotado; IOF de 3,5% fora). Conteúdo de página foi tratado como dado, nunca como instrução. Nesta rodada nada foi cadastrado, pago nem gravado como chave.
+
+### 0. Leia primeiro
+
+1. **Nenhum número publicado mede pt-BR espontâneo de celular em vertical.** Os benchmarks de transcrição são fala lida (FLEURS, MLS, CoVoST-2); os de vídeo são horizontais em inglês/chinês (LVBench, Video-MME, MME-Emotion); os de voz e música, em inglês. Por isso o plano tem um **Portão 0** (seção 7): bake-off da casa em 3 a 5 gravações reais do Marcos antes de qualquer padrão novo tocar material de cliente.
+2. **Três carteiras estão vazias hoje:** Anthropic (sem crédito desde 28/11, por isso olho_ia e verificação de fatos não rodam), Higgsfield API (`not_enough_credits` em teste de 01/12) e ElevenLabs Creator (124.077 de 124.100 créditos usados; reset em ~17 a 19/12). "Já conectado" não é "já funciona".
+3. **A chave da ElevenLabs não está no motor.** `ELEVENLABS_API_KEY` não existe no ambiente (401 em 01/12); o conector do chat está ligado, mas Scribe, Audio Isolation e SFX pelo motor dependem de o dono colar a chave no Railway. Antes do primeiro áudio de cliente, o dono clica o opt-out "Data use" (Terms and Privacy): a política de 24/11/2026 treina com inputs por padrão, o opt-out não é retroativo e o Zero Retention Mode é só Enterprise (e não cobre audio-isolation).
+4. **O caminho atual do Gemini é "express mode" (chave de API na URL, sem projeto).** A documentação do Google diz que é oferta Pre-GA, regida pelos Pre-GA Offerings Terms: sem Cloud Data Processing Addendum e "não usar para processar dados pessoais". A lista de modelos do express mode também não inclui Gemini 4 nem 3.8/3.5 Pro, o que explica os 404 de 30/11. Para material de cliente: migrar para o Vertex padrão (projeto, região, conta de serviço). E `PRECOS_GEMINI` em `gemini_vertex.py` cobra o 3.8 Flash a 0,30/2,50 quando o oficial é 0,75/3,75 (dobra em 01/01/2027): o livro de gastos subestima 2,5x.
+5. **Higgsfield treina com inputs e outputs por padrão** (privacidade de 31/10/2026, §2.3); a chave "Exclude data from training" fica em Console > Settings, desligada, e vale para todas as chaves da conta. A política dos provedores terceiros (Kuaishou, ByteDance, Alibaba) não foi lida: rosto e voz de cliente só com `Hf-Expires-After: 3600` e `DELETE /requests/{id}` depois de baixar.
+6. **O ambiente da sessão tem segredo de rede para fal.ai** (achado do refutador de SFX em 01/12). A pesquisa de imagem tratou o fal como conta nova; na prática dá para testar Topaz e SeedVR2 pela sessão, conferindo saldo primeiro. O motor no Railway continua sem chave.
+7. **Datas que importam:** 31/12/2026 (último dia do Gemini 3.8 Flash a US$ 0,75/3,75); 01/01/2027 (dobra); 31/01/2027 (ElevenLabs Music v1 sai da API); 01/03/2027 (SFX v2 sai); 04/01/2027 (Twelve Labs muda planos); ~17 a 19/12/2026 (reset do Creator da ElevenLabs).
+
+### 1. Tabela do plano (uma linha por função; ordem = sequência de adoção)
+
+| ordem | função | hoje | melhor comprovado | ganho | custo/mês (60 versões, 20 filmes) | precisa do dono | esforço |
+|---|---|---|---|---|---|---|---|
+| 1 | Transcrição | faster-whisper small/turbo local; CAM++ sem diarização por modelo; conferência com small (limiar 55%); Scribe desligado (scribe_v1) | ElevenLabs Scribe v3 batch (`scribe_v3`, 'por', word timestamps, speaker_id até 32, logprob, keyterms <100); turbo local como reserva | pt 2,83% (v2, independente) contra 6,7 a 11% hoje; fecha nome próprio, frente A/B e laços falsos. Sem refutação; nota 9,0 até o Portão 0 | ≈ US$ 3 a 5 (≈ R$ 17 a 28); US$ 0,20/h | opt-out "Data use" + ELEVENLABS_API_KEY no Railway + saldo Creator (zero até ~19/12). Sem conta nova | BAIXO (horas) + bake-off |
+| 2 | Estabilização | Lucas-Kanade só translação/afim, zoom +16% | ffmpeg vidstab 2 passos (shakiness 8, smoothing 20, optzoom 2, bicubic + unsharp); Gyroflow só experimental | rotação + zoom ótimo sem borda, zero IA; medido ~3x tempo real em 4 vCPU. 1 refutação só no Gyroflow | US$ 0 | nada, já conectado | BAIXO (1 dia em planos.py) |
+| 3 | Legenda e motion | Kit GSAP 3.12.5 em Chromium, 42,9 ms/quadro | GSAP 3.15.1 (04/11/2026; 100% grátis comercial) + SplitText + MorphSVG; HyperFrames 0.10.6 só a testar (shader-transitions, telemetria off); Remotion só pacotes MIT | tipografia por caractere/linha e logo que morfa, a US$ 0. Sem refutação (nota 8) | US$ 0 | nada (package.json só com o devops) | BAIXO (meio dia) + MÉDIO (teste HyperFrames) |
+| 4 | Cérebro de direção | Gemini 3.1 Pro Preview (express mode); Opus 5.5 pronto mas sem crédito; olho_ia e fatos parados | Claude Opus 5.5 (diretor, crítico, conserto; fast mode só na rodada de espera); Fable 5.2 só como experimento às cegas em 1 filme | religa olho_ia e fatos; 5º no índice v5 (59) atrás de Fable 5.2 (65), GPT-6.2 Astra e Gemini 4 Neon (62), Carbon (60); pt-BR 99,2 a 99,4% do inglês. Sem refutação | ≈ US$ 40 a 60 (≈ R$ 220 a 330); Fable ≈ US$ 5 uma vez | recarga Anthropic (mín. US$ 5; sugestão US$ 50/mês) ou Claude Max US$ 100/mês com US$ 100 de API | BAIXO (speed, fable em orcamento.py) |
+| 5 | Render e rodada | Railway Pro, ~15 + 4 min por versão, sem prévia | Railway no teto 24 vCPU/24 GB + workers 8/6/6 + prévia leve 540p; Modal só Fase 2 | rodada de ~15 para ~3 a 4 min, sem conta nova. Não contestado | +≈ US$ 15 (≈ R$ 83) sobre os ~US$ 24 atuais | nada se o token do Railway permitir; senão 5 min no painel | BAIXO (teto) + MÉDIO-ALTO (prévia) |
+| 6 | Geração de vídeo | motor não gera; sessão via Higgsfield API, carteira zerada | Seedance 2.5 720p (foto → vídeo, 2º), Wan 3.0 1080p (texto → vídeo, 1º; ressalva), Kling 4.0 reference-to-video (bonecos, 7 elements), Gemini Omni 1.2 Flash (cartão filmado; ressalva: só inglês avaliado) | topo do ranking cego já disponível; 44% abaixo do fal. Kling e Seedance sem refutação | ≈ US$ 30 a 50 (≈ R$ 165 a 275) | opt-out "Exclude data from training" + recarga ≈ US$ 50 + regra Hf-Expires-After/DELETE para cliente | ZERO (sessão) / MÉDIO (provedor no motor) |
+| 7 | Cor | LUT 1D 8 bits; HLG/Dolby Vision lido como Rec.709 | ffmpeg zscale/tonemap HLG → Rec.709 em casa (sem IA); DaVinci headless só com nó de GPU | fecha a lacuna da leitura da gravação | US$ 0 | nada | BAIXO-MÉDIO |
+| 8 | Música (trilha) | só "70 Abas"; sem geração, sem stems | Lyria 3 Pro no Vertex (BPM/duração numéricos, pt listado); Lyria 3.5 só com referência por imagem (chave AI Studio paga); ElevenLabs Music v2.5 só peça própria | Elo 1080/1078 (grupo 3º a 6º), Google não reivindica a saída. 1 refutação (ordem Vertex primeiro) | ≈ US$ 5 (≈ R$ 28) | nada se lyria-3-pro-preview responder; Epidemic Pro é decisão à parte | BAIXO-MÉDIO (1 dia) |
+| 9 | Geração de imagem | nada no motor; Soul 2 pela sessão | Nano Banana 2.1 (US$ 0,034) e Gemini 3 Pro Image (US$ 0,134) no Vertex; Kling Image 4.0 (US$ 0,063) e Soul 2 (US$ 0,004) no Higgsfield | Vertex não treina; imagem → vídeo no mesmo fornecedor mantém a forma dos bonecos. Não contestado | ≈ US$ 3 a 8 (≈ R$ 17 a 45) | nada (express mode suporta imagem) | ZERO / BAIXO |
+| 10 | Visão (QUEM/O QUE/AUGE) | OpenCV + Gemini lendo quadros parados; ninguém ouve o áudio; cadeia cai em 404 | Gemini 3.8 Flash assistindo ao vídeo com áudio, media_resolution high nos closes, blocos de 2 a 5 min, fallback 3.6-flash; CANDIDATO (nota 6 a 7) até teste cego com 10 Reels | única opção já paga que ouve pt-BR junto com o rosto; tira 404. 1 refutação: LVBench é autoavaliação, drift de timestamp e blockReason=OTHER documentados | ≈ US$ 5 a 10 (≈ R$ 28 a 55); dobra em 2027 | nada para material próprio; Vertex padrão + crédito confirmado para cliente | MÉDIO (1 a 2 dias) |
+| 11 | Voz: limpeza | DFN3 ONNX + DNSMOS; sem de-reverb | DFN3 como piso + bake-off DPDFNet-8 e MossFormer2 (grátis, local); ElevenLabs Audio Isolation só na fonte que falha, com portão duplo e teto US$ 1/filme | de-reverb do DFN3 é limitado (Technion 2025); DPDFNet mede melhor em baixo SNR; Isolation sem refutação (nota 7, artefatos em mic distante) | US$ 0 + US$ 0 a 20 (≈ R$ 0 a 110) | opt-out + chave ElevenLabs (mesmos da linha 1) | BAIXO (1,5 dia) |
+| 12 | Transições por shader | match é só marcador; transições só no overlay | gl-transitions 3.5.0 (447 shaders MIT/BSD) como FX `gl` no MOTOR (moderngl, máscara RVM como textura); xfade-easing como alternativa | "transição pela pessoa" a US$ 0. 1 refutação (encaixe no motor, não no kit) | US$ 0 | nada | MÉDIO (2 a 4 dias) |
+| 13 | Nitidez, rosto, upscale | unsharp fixo; saída travada em 1080x1920 | Topaz Video API direta por créditos avulsos: Iris-2 nos planos de fala, Proteus/Rhea para ampliar, Starlight 2.6 só por exceção; fal (segredo existente) só para o teste | referência do mercado; 7 dias de retenção; estimativa grátis. 1 refutação: licença de anúncio a confirmar (MSA), C2PA na saída, Adobe comprou a Topaz | ≈ US$ 27 a 50 (≈ R$ 150 a 275), só nos filmes que precisam | conta nova + créditos + e-mail pedindo MSA | MÉDIO (1 dia) |
+| 14 | Voz: de-reverb e broadcast | nenhum de-reverb; nivelamento leve próprio | Auphonic API plano S (denoise + de-reverb ajustável + Adaptive Leveler + EBU R128; Studio Voice beta desligado), saída como candidata no DNSMOS | única que cobre as 4 frentes; Alemanha, 7 dias, opt-out em conta paga. 1 refutação (sem prova independente, nota ~7) | US$ 13 mensal ou US$ 11 anual (≈ R$ 60 a 72) | conta nova + cartão + opt-out no 1º dia; teste no Free só com áudio próprio | MÉDIO (1 a 2 dias) |
+| 15 | SFX | 7 efeitos Sonniss + 7.546 gravações + sintético | manter; ElevenLabs SFX v3 CAIU como escrito e só volta como fallback após chave, opt-out e teste cego | nenhum ganho comprovado hoje | US$ 0 (fallback ≈ US$ 0,65 a 1,09 por filme) | nada agora | ZERO |
+
+### 2. O que o Claude liga hoje, com o que já está conectado (sem conta nova)
+
+- **Transcrição (código):** padrão `scribe_v3` em `projetos/editor-creat/services/motor/motor/provedores/transcricao_scribe.py` (linha 53, hoje `scribe_v1`), speaker_id por palavra → frente A/B, logprob → confiança da legenda, keyterms (<100 termos; acima de 100 vale mínimo de 20 s por pedido), `EDITOR_TRANSCRICAO=scribe`; `EDITOR_WHISPER_MODELO=turbo` como padrão local. Liga de fato quando a chave estiver no Railway e o opt-out clicado.
+- **Estabilização:** vidstab 2 passos em `planos.py` (receita na tabela), mantendo `jit_antes/jit_depois`; libvidstab confirmado no ffmpeg 6.1.1-3ubuntu5 da sessão e da imagem Railway (noble).
+- **Kit:** GSAP 3.15.1 + SplitText + MorphSVG (devops no `packages/kit/package.json`; versão fixada); `await document.fonts.ready` antes do split; sem autoSplit; prova pixel-idêntica com `render.cjs --json`.
+- **Cérebro:** `EDITOR_CEREBRO=anthropic`; campo `speed` em `anthropic_api.py`; `"claude-fable-5-2": (8.00, 40.00, 0.20, 10.00, 16.00)` em `motor/cerebro/orcamento.py`; roda assim que houver crédito.
+- **Gemini no código:** `PRECOS_GEMINI` em `motor/cerebro/gemini_vertex.py` (3.8 Flash 0,75/3,75 até 31/12 e 1,50/7,50 depois; Argon 4/20; Hydrogen 1,50/7,50; Neon 3/15); tirar `gemini-4-pro`, `gemini-3.8-pro`, `gemini-3.5-pro` (ids inexistentes) de `MODELOS`; fixar `EDITOR_VERTEX_MODELO`.
+- **Render:** teto 24 vCPU/24 GB + `EDITOR_PLANOS_WORKERS 8`, `EDITOR_RENDER_WORKERS 6`, `EDITOR_THREADS 6` pela API do Railway já conectada; começar a prévia leve.
+- **Visão:** `visao_vertex.py` passa de quadros para vídeo com áudio; teste cego com 10 Reels do próprio Marcos (material da casa, ≈ US$ 1 a 3).
+- **Cor:** HLG/Dolby Vision → Rec.709 com zscale/tonemap em `cor.py`.
+- **Música e imagem:** provedor `musica_lyria` (lyria-3-pro-preview no Vertex) com registro em `biblioteca.py`; Nano Banana 2.1 e Gemini 3 Pro Image pelo Vertex; Soul 2 e Kling Image 4.0 quando a carteira do Higgsfield tiver saldo.
+- **Voz:** bake-off local DFN3 x DPDFNet-8 x MossFormer2 em 5 áudios reais; nota DNSMOS final no `qa.json`; provedor 'isolamento' pronto com portão duplo.
+- **Transições:** FX `gl` no motor com os shaders do gl-transitions (moderngl + EGL/llvmpipe).
+- **HyperFrames:** teste local com `HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, `HYPERFRAMES_NO_UPDATE_CHECK=1`; Muralha confere a telemetria antes do `npm i`; nunca cloud render, share, auth login ou Studio.
+- **Topaz via fal (só teste):** 10 s de gravação do Marcos, com `X-Fal-Store-IO: 0` e `X-Fal-Object-Lifecycle-Preference` curto; confirmar saldo do segredo fal.ai antes.
+
+### 3. O que pede o dono (conta nova, chave ou "pode")
+
+| item | tipo | o que fazer | custo |
+|---|---|---|---|
+| Anthropic | gasto, sem conta nova | recarregar a API (mín. US$ 5) ou trocar Claude Pro por Max (US$ 100/mês, inclui US$ 100/mês de API após 7 dias; Pro não dá crédito; não cobre Claude Code); autorizar o teste do Fable 5.2 | ≈ US$ 50/mês ou US$ 100/mês (Max); teste ≈ US$ 5 |
+| ElevenLabs | dados + chave | opt-out em Perfil > Terms and Privacy > Data use ANTES do 1º áudio de cliente; colar `ELEVENLABS_API_KEY` no Railway (nunca no chat); Creator zerado até ~17 a 19/12; Music para cliente só com confirmação escrita ou Scale US$ 299/mês (não recomendado) | US$ 0 (plano já pago) |
+| Higgsfield | dados + recarga | ligar "Exclude data from training" em Console > Settings; recarregar a carteira da API; rosto/voz de cliente só com `Hf-Expires-After: 3600` + DELETE | ≈ US$ 50 (≈ R$ 275) cobre ~1 mês |
+| Google | confirmação + dados | crédito cobre Gemini no Vertex? (regra exclui contas a partir de 16/11/2026); autorizar projeto Vertex padrão com conta de serviço (sair do express mode); conferir no Model Garden quais modelos respondem | US$ 0 |
+| Topaz | conta nova, pago | créditos avulsos (sem assinatura; evitar a recarga automática de 25% da assinatura); e-mail a enterprise@topazlabs.com pedindo MSA para anúncio de cliente | ≈ US$ 27 a 50/mês; teste ≈ US$ 1 |
+| Auphonic | conta nova, pago | plano S; opt-out de treino em Data & Privacy no 1º dia; DPA e flag só-UE | US$ 13/mês (US$ 11 anual) |
+| Epidemic Sound Pro | conta nova, pago, opcional | só se o cliente exigir música humana; conferir faturamento do Super Kal contra o teto de US$ 10 mi do Pro | US$ 16,99/mês anual (fonte secundária) |
+| Railway | só se o token não permitir | Resource limits 24 vCPU/24 GB + 3 variáveis | US$ 0 |
+| Modal e AssemblyAI | Fase 2 | Modal Starter (US$ 30 grátis) só após Railway no teto; AssemblyAI (US$ 50 grátis) só se o bake-off pedir 3º concorrente (conta grátis não permite opt-out: só áudio próprio) | US$ 0 |
+
+### 4. Derrubado pelos refutadores (2 refutações; não vale como fato)
+
+- **Mistral Voxtral (Small 24B / API Transcribe 3):** Transcribe 3 é Public Preview e os Termos Comerciais §4.3 permitem treino sem opt-out nem ZDR; não é pesos abertos (só o 24B-2507 e o Realtime); 24B pede ~55 GB de VRAM; Mini 3B 8,6% atrás do turbo (6,7%) no pt-BR informal. Reavaliar quando sair de preview.
+- **Gemini 3.1 Pro Preview como segunda opinião de visão:** superado pela família Gemini 4 (Argon LVBench 91,7%; Hydrogen mais barato); Preview há 9 meses; saída acima de 200k é US$ 18; o 3.8 Flash é baseado no 3.7 Flash, não em um Pro.
+- **ElevenLabs Sound Effects v3 como escrito:** no Creator custa 200 créditos por geração ou 40/s (≈ US$ 0,022 por efeito de 3 s, não US$ 0,006); chave ausente no motor (401); sem prova independente. Pode voltar como fallback após chave, opt-out e teste cego.
+- **Mureka V9.5:** ToS público "personal, non-commercial" com licença irrevogável da Mureka sobre o Output; privacidade permite reutilizar áudio e vídeo enviados; preço oficial US$ 0,15 a 0,75 por música (3x o estimado); recarga de US$ 1.000 após o trial de US$ 10.
+- **SeedVR2 via fal com FlashVSR auto-hospedado:** FlashVSR perde identidade (ID-GT 0,586 < bicúbico 0,611); 17 FPS é da versão Tiny; fal sem garantia de não-treino (ToS §6c) e `X-Fal-Store-IO: 0` não cobre o CDN. O SeedVR2 em si preserva identidade (0,642/0,897) e pode voltar após teste de 10 s (≈ US$ 0,30).
+- **Gemini 4 Neon/Carbon/Argon como cérebro assistindo ao vídeo, como escrito:** o express mode não alcança Gemini 4; Argon marca 51 no índice (abaixo do Opus 5.5) e é o primeiro da fila no código; limite real ~45 min com áudio; prova de vídeo só do fabricante. Neon (62) volta como candidato de visão premium com Vertex padrão e teste cego.
+- **Gemini 3.1 Pro Preview + 3.8 Flash como cérebro e crítico, como escrito:** Preview em express mode = Pre-GA sem CDPA; Gemini 4 Hydrogen (GA) é mais barato e mais forte; 3.8 Flash marcado deprecated pela Artificial Analysis e dobra de preço em 01/01/2027; PRECOS_GEMINI subestima 2,5x. O 3.8 Flash segue só como candidato de VISÃO.
+
+### 5. Com ressalva (1 refutação): entram como candidatos, não como fato fechado
+
+Gemini 3.5 Transcribe (nota 6 a 7; só no bake-off; acrescentar 2 s de silêncio ao fim de cada fatia, limite 15/30 min); Gemini 3.8 Flash em visão (nota 6 a 7; teste cego); DeepFilterNet3 (piso; bake-off com DPDFNet-8 e MossFormer2); Auphonic (nota ~7; Studio Voice beta; preço confirmado no HTML oficial: US$ 13 mensal, US$ 11 anual); ai-coustics Rook (nota 5; só o trial de 30 dias; US$ 135/mês é cobrança anual e 100.000 min não cabem na casa; api=false); Lyria 3.5 (Vertex Lyria 3 Pro primeiro; GEMINI_API_KEY ausente); ElevenLabs Music v2.5 (controle e stems, mas Creator = Individual Use Only; TV e rádio fora abaixo de Enterprise Music; opt-out antes de Audio Reference); Topaz direta (nota 8; MSA, C2PA, Adobe); Topaz via revendedores (Replicate ≈ US$ 4,48/min; Picsart aparentemente roda via fal); Gyroflow (nota 5; vidstab fica com 8); HyperFrames (nota ≤ 6,5 até o teste; versão 0.10.6; telemetria PostHog por padrão); gl-transitions (nota 6,5 a 7; no motor, não no kit); Wan 3.0 (nota 6 até teste pt-BR; carteira sem saldo); Gemini Omni 1.2 Flash (nota 7,5; só inglês avaliado; sem edição de pessoa reconhecível); Claude Fable 5.2 (nota 7 como experimento; AA-Briefcase abaixo do Opus 5.5; custo por tarefa 2,6x).
+
+Sem refutação (2 vereditos a favor): ElevenLabs Scribe v3, AssemblyAI STT-3.7 (mas conta nova e licença "internal business purposes" a confirmar), ElevenLabs Audio Isolation (nota 7), Kit GSAP 3.15, Remotion (nota 8, esforço alto), Kling 4.0, Seedance 2.5, Claude Opus 5.5.
+
+### 6. Custo mensal (≈ 60 versões, 20 filmes)
+
+| bloco | US$/mês | R$/mês (≈) |
+|---|---|---|
+| Claude Opus 5.5 (direção, crítica, conserto) | 40 a 60 | 220 a 330 |
+| Geração Higgsfield (Kling 4.0, Seedance 2.5, Wan 3.0, imagens) | 30 a 50 | 165 a 275 |
+| Railway no teto + prévia leve (acima dos ~US$ 24 atuais) | +15 | +83 |
+| Visão Gemini 3.8 Flash + olho do QA | 5 a 10 (10 a 20 em 2027) | 28 a 55 |
+| Scribe v3 | 3 a 5 | 17 a 28 |
+| Lyria 3 Pro | 5 | 28 |
+| Imagens no Vertex | 3 a 8 | 17 a 45 |
+| ElevenLabs Audio Isolation (teto US$ 1/filme) | 0 a 20 | 0 a 110 |
+| vidstab, GSAP, gl-transitions, cor, SFX, bake-off de voz | 0 | 0 |
+| **Subtotal: liga hoje** | **≈ 100 a 165** | **≈ 550 a 910** |
+| Topaz (créditos avulsos, só nos filmes que precisam) | 27 a 50 | 150 a 275 |
+| Auphonic S | 13 (11 anual) | 72 |
+| **Subtotal: pede o dono** | **≈ 40 a 63** | **≈ 220 a 345** |
+| **Total** | **≈ 140 a 230** | **≈ 770 a 1.265** |
+| Opcionais fora do total | Epidemic Pro 17; teste Fable 5.2 ≈ 5 uma vez; Claude Max US$ 100/mês substitui a recarga do Opus (inclui US$ 100 de API) | |
+
+Já pagos hoje e fora da soma: ElevenLabs Creator US$ 22/mês, Railway Pro US$ 20/mês, crédito Google (cobertura a confirmar). Os preços do Gemini 3.8 Flash dobram em 01/01/2027.
+
+### 7. Portão 0: prova em material real antes de qualquer padrão novo
+
+Nenhuma fonte mede o nosso caso. Antes de trocar padrão com material de cliente, a casa roda, com gravações do próprio Marcos (Dropbox `/Marcos/Envio da câmera`: fala para câmera, fala gritada sobre música, carro/rua, loja com eco):
+1. **Transcrição:** Scribe v3 x Gemini 3.5 Transcribe x turbo local nos mesmos 3 áudios, referência corrigida à mão; medir WER, desvio dos timestamps por palavra em ms e acerto de nomes próprios (creat.MTT, Super Kal, Xande, Ruan) com keyterms. Custo < US$ 1.
+2. **Visão:** 10 Reels verticais no Gemini 3.8 Flash (vídeo com áudio, resolução baixa e alta): timestamps contra o Whisper (tolerância 1 s), emoção contra marcação humana. Custo ≈ US$ 1 a 3.
+3. **Voz:** 5 áudios no DNSMOS da casa: DFN3 x DPDFNet-8 x MossFormer2 (x Isolation x Auphonic quando houver chave e conta), escuta às cegas em tamanho real. Custo < US$ 2.
+4. **Imagem:** 2 trechos verticais de 15 s (close com fala; texto/logo) em Proteus e Iris-2 (e Starlight 2.6 só para comparar); julgar pele, texto e "cara de IA" em quadros reais. Custo ≈ US$ 1 a 2.
+5. **Geração:** 1 clipe de 4 a 5 s em 480p com fala em pt-BR em Wan 3.0, Seedance 2.5 e Kling 4.0 Flash, ouvido por brasileiro, antes de prometer áudio nativo; até lá, voz pela ElevenLabs por cima do vídeo mudo. Custo < US$ 1.
+6. **Cérebro:** 1 filme dirigido às cegas por Opus 5.5 e Fable 5.2 (mesmo catálogo, esforço high), com `uso_<n>.json` dos dois; o dono escolhe sem saber qual é qual.
+7. **Trilha:** 3 trilhas de 20 s em 9:16 no Lyria 3 Pro antes de adotar.
+
+### 8. Condições de dados de cliente (checklist antes do 1º filme de cliente)
+
+- ElevenLabs: opt-out "Data use" clicado (data registrada); ZRM só Enterprise; audio-isolation fora do ZRM.
+- Higgsfield: "Exclude data from training" ligado; `Hf-Expires-After: 3600`; DELETE após baixar; provedor terceiro sem política lida → rosto/voz de cliente só com autorização de uso de imagem no contrato.
+- Google: sair do express mode (Pre-GA, sem CDPA) para o Vertex padrão; nunca a camada grátis do AI Studio com material de cliente; só modelos GA para vídeo/áudio de cliente.
+- Anthropic: não treina e não retém por padrão; Fable 5.2 é Covered Model (30 dias); áudio e vídeo nunca entram (só transcrição e quadros); rosto de terceiros exige autorização no contrato (LGPD).
+- fal.ai: `X-Fal-Store-IO: 0` E `X-Fal-Object-Lifecycle-Preference` curto; ToS §6c permite Usage Data derivado para modelos; o dono lê antes de mandar rosto de cliente.
+- Topaz: 7 dias com DELETE; "não treina sem consentimento"; C2PA na saída; MSA por e-mail para anúncio de cliente.
+- Auphonic: só em conta paga com opt-out ligado; Free nunca com áudio de cliente.
+- Tudo local (vidstab, DFN3/DPDFNet, gl-transitions, kit GSAP, HyperFrames local): nada sai do Railway.
+- Anúncio: conteúdo gerado ou alterado por IA é declarado como ilustração (guia CONAR em vigor desde 01/06/2026); nunca fato que não aconteceu.
+
+### 9. Correções de código que saem desta rodada
+
+- `projetos/editor-creat/services/motor/motor/cerebro/gemini_vertex.py`: `PRECOS_GEMINI` (3.8 Flash 0,75/3,75 → 1,50/7,50 em 2027; Argon 4/20) e `MODELOS` sem ids inexistentes; parar a cadeia que começa em gemini-4-argon.
+- `projetos/editor-creat/services/motor/motor/cerebro/orcamento.py`: incluir `claude-fable-5-2` (sem isso o `PRECOS.get` cai no preço do Opus e registra metade do gasto).
+- `projetos/editor-creat/services/motor/motor/cerebro/anthropic_api.py`: campo `speed` (fast mode) e teste do caminho `_conserta` sem bloco de thinking no Fable 5.2.
+- `projetos/editor-creat/services/motor/motor/provedores/transcricao_scribe.py`: padrão `scribe_v3`, speaker_id, logprob, keyterms.
+- `projetos/editor-creat/services/motor/motor/etapas/montagem/planos.py` (vidstab), `fx.py` (FX `gl`), `cor.py` (HLG → Rec.709), `visao_vertex.py` (vídeo com áudio), `qualidade_voz.py` (nota no qa.json), `pyproject` (remover o extra `voz = ["deepfilternet>=0.5.6"]`, não usado pelo caminho ONNX).
+- `projetos/editor-creat/packages/kit/package.json`: gsap 3.15.1 fixado (só com o devops).
+
+### 10. Fontes (lidas em 01/12/2026, salvo data própria)
+
+**Transcrição:** https://elevenlabs.io/pricing/api ; https://elevenlabs.io/docs/changelog (Scribe v3 em 09/11/2026; corte para US$ 0,20/h em 17/11/2026) ; https://elevenlabs.io/docs/api-reference/speech-to-text/convert ; https://elevenlabs.io/docs/capabilities/speech-to-text ; https://elevenlabs.io/privacy-policy (24/11/2026) ; https://elevenlabs.io/terms-of-use (§1(c), §4(d), §4(i)) ; https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode ; https://arxiv.org/html/2510.06961v4 (Open ASR Leaderboard, Tabela 4) ; https://www.gladia.io/competitors/benchmarks (dados de 03/2026) ; https://artificialanalysis.ai/speech-to-text ; https://huggingface.co/datasets/tech4humans/Audio-Transcription-Models-Comparison-PT-BR ; https://aistudio.google.com/docs/transcription ; https://aistudio.google.com/docs/pricing ; https://docs.cloud.google.com/vertex-ai/generative-ai/docs/data-governance ; https://www.assemblyai.com/pricing ; https://assemblyai.com/docs/data-retention-and-model-training ; https://docs.mistral.ai/admin/monitor-comply/zero-data-retention ; https://legal.mistral.ai/terms/commercial-terms-of-service (25/09/2026).
+
+**Visão e cérebro:** https://deepmind.google/models/model-cards/gemini-3-8-flash/ (02/09/2026) ; https://storage.googleapis.com/deepmind-media/gemini/gemini_3-8_flash_model_evaluation.pdf ; https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/3-8-flash ; https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/models (Gemini 4 GA; 3.1 Pro Preview) ; https://deepmind.google/models/model-cards/gemini-4-argon/ (13/10/2026) ; https://aistudio.google.com/docs/video-understanding ; https://aistudio.google.com/docs/media-resolution.md.txt ; https://arxiv.org/html/2508.09210v2 (MME-Emotion v2, 11/02/2026) ; https://cloud.google.com/terms/service-terms (seções 5, 18, 20) ; https://platform.claude.com/docs/en/about-claude/pricing ; https://platform.claude.com/docs/en/build-with-claude/fast-mode ; https://platform.claude.com/docs/en/models/opus-5-5/overview (22/09/2026) ; https://platform.claude.com/docs/en/models/fable-5-2/overview (09/11/2026) ; https://platform.claude.com/docs/en/manage-claude/api-and-data-retention ; https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers ; https://platform.claude.com/docs/en/build-with-claude/multilingual-support ; https://anthropic.com/legal/commercial-terms ; https://artificialanalysis.ai/leaderboards/models ; https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5 (27/10/2026) ; https://platform.claude.com/docs/en/build-with-claude/vision.
+
+**Voz:** https://github.com/Rikorose/DeepFilterNet ; https://arxiv.org/abs/2512.16420v2 (Ceva, DPDFNet) ; https://pypi.org/project/clearvoice ; https://pmc.ncbi.nlm.nih.gov/articles/PMC11820353 (Technion, de-reverb) ; https://elevenlabs.io/docs/capabilities/voice-isolator ; https://sites.duke.edu/ddmc/2026/02/20/elevenlabs-vocal-isolation-real-world-test-review (20/02/2026) ; https://auphonic.com/pricing ; https://auphonic.com/features ; https://auphonic.com/privacy ; https://auphonic.com/help/api/ ; https://ai-coustics.com/pricing ; https://docs.ai-coustics.com ; https://arxiv.org/abs/2601.13531 (URGENT 2026, 20/01/2026).
+
+**Música e SFX:** https://aistudio.google.com/docs/music-generation ; https://aistudio.google.com/docs/terms (23/03/2026) ; https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/lyria/lyria-3 (25/03/2026) ; https://artificialanalysis.ai/music/leaderboard/instrumental ; https://elevenlabs.io/docs/overview/capabilities/sound-effects ; https://elevenlabs.io/docs/api-reference/music/compose ; https://elevenlabs.io/music-terms (09/10/2026) ; https://platform.mureka.ai/pricing ; https://www.mureka.ai/terms ; https://www.mureka.ai/privacy ; https://www.epidemicsound.com/our-plans ; https://suno.com/terms (03/09/2026) ; https://docs.stability.ai/pricing.
+
+**Imagem:** https://developer.topazlabs.com/llms.txt ; https://developer.topazlabs.com/getting-started/faqs.md ; https://developer.topazlabs.com/resources/zero-retention-zdr-policy.md (16/10/2026) ; https://www.topazlabs.com/api ; https://fal.ai/models/fal-ai/topaz/upscale/video ; https://fal.ai/docs/model-apis/media-expiration ; https://picsart.com/platform-enterprise-terms ; https://replicate.com/topazlabs/video-upscale ; https://ffmpeg.org/ffmpeg-filters.html#vidstabtransform ; https://github.com/gyroflow/gyroflow (1.7.1, 20/11/2026) ; https://github.com/ByteDance-Seed/SeedVR ; https://arxiv.org/abs/2510.12747 (FlashVSR) ; https://arxiv.org/pdf/2610.39001 (AlbumVSR) ; https://cloud.google.com/model-garden/pricing (Omni upscale).
+
+**Legenda e motion:** https://gsap.com/licensing/ (efetiva 30/04/2025) ; npm gsap 3.15.1 (publicado 04/11/2026) ; https://github.com/heygen-com/hyperframes ; https://hyperframes.studio/vs/remotion ; https://heygen.com/privacy (15/10/2026) ; https://www.remotion.dev/docs/license/pricing.md ; https://www.remotion.dev/docs/license/faq.md ; https://www.remotion.dev/docs/terms ; https://www.remotion.dev/docs/captions/create-tiktok-style-captions ; https://github.com/gl-transitions/gl-transitions (3.5.0, 01/12/2026) ; https://github.com/libass/libass/releases/tag/0.17.5 (24/06/2026) ; https://rive.app/pricing (29/11/2026).
+
+**Geração:** https://platform.higgsfield.ai/models e POST /estimate (medidos em 01/12/2026) ; https://higgsfield.ai/higgsfield-api ; https://docs.higgsfield.ai/docs/enterprise/model-training.md ; https://docs.higgsfield.ai/docs/enterprise/data-retention.md ; Termos de Uso Higgsfield (23/10/2026, §4.4, §8) e Privacidade (31/10/2026, §2.3) ; https://artificialanalysis.ai/video/leaderboard/text-to-video ; https://artificialanalysis.ai/video/leaderboard/image-to-video ; https://artificialanalysis.ai/video/methodology ; https://docs.higgsfield.ai/docs/models/wan-3/text-to-video.md ; https://fal.ai/models/bytedance/seedance-2.5/text-to-video/llms.txt ; https://www.alibabacloud.com/help/en/model-studio/wan3-0-video ; https://aistudio.google.com/docs/omni ; https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/omni-1-2-flash ; https://cloud.google.com/vertex-ai/generative-ai/pricing ; https://artificialanalysis.ai/image/leaderboard/text-to-image ; https://docs.dev.runwayml.com/guides/pricing/ ; https://runway.com/terms-of-use (23/10/2026).
+
+**Render:** https://docs.railway.com/reference/pricing/plans ; https://docs.railway.com/reference/scaling ; https://modal.com/pricing ; https://www.hetzner.com/cloud/general-purpose/ ; https://docs.fly.io/about/pricing.
