@@ -428,7 +428,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     crf = int(crf if crf is not None else (edl.get("master") or {}).get("crf", 17))
     planos = sorted(edl["planos"], key=lambda p: p["t0"])
     efeitos = FX.preparar(list(edl.get("fx", []) or []), planos)
-    saltos = [e for e in efeitos if e["tipo"] == "salto"]
+    saltos = [e for e in efeitos if e["tipo"] in ("salto", "gl")]
     um_cache: dict = {}
 
     def um_quadro(i: int, ultimo: bool):

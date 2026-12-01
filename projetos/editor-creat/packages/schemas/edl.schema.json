@@ -111,8 +111,9 @@
       "items": {
         "type": "object", "additionalProperties": false, "required": ["tipo", "t"],
         "properties": {
-          "tipo": { "enum": ["whip", "mascara", "aba71", "impacto", "bloom", "leak", "zoomt", "gagueira", "rush", "foto", "flash", "match", "fade", "revela", "salto", "pb", "pixelado"] },
-          "t": { "type": "number" }, "dur": { "type": "number" }, "forca": { "type": "number" }, "dir": { "type": "number" }, "nome": { "type": "string" },
+          "tipo": { "enum": ["whip", "mascara", "aba71", "impacto", "bloom", "leak", "zoomt", "gagueira", "rush", "foto", "flash", "match", "fade", "revela", "salto", "pb", "pixelado", "gl"] },
+          "t": { "type": "number" }, "dur": { "type": "number" }, "forca": { "type": "number" }, "dir": { "type": "number" }, "nome": { "type": "string", "description": "gl: apelido da casa (chicote, zoom_blur, luma, pixelize, glitch, pessoa) ou nome de um shader do gl-transitions 3.5.0 (ex.: CrossWarp)." },
+          "params": { "type": "object", "description": "gl: uniforms do shader (sobrescrevem o padrão da casa) e, nos de mapa, mapa (luz|sombra|radial|vertical|horizontal|pessoa) e quem (entra|sai).", "additionalProperties": { "type": ["number", "boolean", "string", "array"] } },
           "modo": { "enum": ["abre", "fecha"], "default": "abre", "description": "revela: 'abre' = negativo vira positivo a partir da origem; 'fecha' = o negativo cresce a partir da origem e fica." },
           "origem": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "revela: centro da frente [x, y] em px do quadro 1080x1920 (padrão [540,960] no abre, [540,1980] no fecha)." },
           "rmax": { "type": "number", "exclusiveMinimum": 0, "description": "revela: raio final da frente em px; sem ele, cobre o quadro inteiro." },

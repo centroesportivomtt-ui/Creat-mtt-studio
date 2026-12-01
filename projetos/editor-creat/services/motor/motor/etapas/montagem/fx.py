@@ -18,6 +18,9 @@ só tocam os quadros dentro da sua janela; fora dela o quadro passa intacto (cus
   janela centrada no corte t; o bloco cresce de 4 a 80 px (no quadro 1080x1920) em dur/2 = 0,25 s até o corte e volta
   nos 0,25 s seguintes, em escala geométrica (cada quadro cresce na mesma proporção). `tinta` 0..1 tinge o mosaico de
   vermelho Aba 71 pela luz (sombra vinho, luz vermelha), no máximo junto do corte. Determinístico, sem sorteio.
+- gl: transição por shader (gl-transitions 3.5.0 vendorizado + os da casa; gl.py). `nome` = apelido da casa (chicote,
+  zoom_blur, luma, pixelize, glitch, pessoa) ou qualquer nome do gl-transitions; `params` = uniforms do shader. Janela
+  centrada no corte; mistura o quadro ao vivo com o do plano vizinho (`vizinhos`, o mesmo contrato do salto).
 """
 from __future__ import annotations
 
@@ -26,12 +29,16 @@ from functools import lru_cache
 
 import numpy as np
 
+from motor.etapas.montagem import gl as GL
+
 PADRAO_DUR = {"whip": 0.33, "flash": 0.25, "impacto": 0.30, "zoomt": 0.40, "bloom": 0.5, "leak": 0.9, "rush": 0.35,
               "gagueira": 0.4, "foto": 0.3, "fade": 0.5, "aba71": 0.8, "mascara": 0.5, "match": 0.0, "revela": 1.9,
               "salto": 0.20, "pb": 0.8}
 CENTRADOS = ("whip", "aba71", "mascara", "rush", "salto")   # janela centrada no corte t
 PADRAO_DUR["pixelado"] = 0.5
 CENTRADOS += ("pixelado",)
+PADRAO_DUR["gl"] = GL.DUR_PADRAO       # sem `dur`, vale a do apelido (gl.CATALOGO)
+CENTRADOS += ("gl",)
 
 # revela: base laranja do negativo (#C8742F em BGR / 255) e o breu do quarto escuro (#120D0A em BGR)
 _BASE_NEG = np.array([0x2F, 0x74, 0xC8], np.float32) / 255.0
@@ -51,6 +58,8 @@ def janela(e: dict) -> tuple[float, float]:
     no modo 'fecha' vale de t até `ate` (fim do plano; sem ele, só a transição), porque depois dela tudo fica negativo.
     `preparar()` preenche `desde`/`ate` com os limites do plano que contém t."""
     d = float(e.get("dur") or PADRAO_DUR.get(e["tipo"], 0.3))
+    if e["tipo"] == "gl" and not e.get("dur"):
+        d = GL.dur_padrao(e.get("nome"))
     t = float(e["t"])
     if e["tipo"] == "revela":
         if e.get("modo", "abre") == "fecha":
@@ -151,6 +160,9 @@ def problemas(edl: dict) -> list[str]:
             out.append(f"fx[{i}] pixelado t={float(e['t']):g}: tinta {float(e['tinta']):g} fora de 0..1")
         if e.get("dur") is not None and float(e["dur"]) * fps < 4:
             out.append(f"fx[{i}] pixelado t={float(e['t']):g}: dur {float(e['dur']):g} menor que 4 quadros: o mosaico só pisca")
+    for i, e in enumerate(edl.get("fx") or []):
+        if e.get("tipo") == "gl":
+            out += GL.problemas_fx(e, f"fx[{i}] gl t={float(e['t']):g}", fps)
     camadas = {m.get("id"): m for m in edl.get("motion") or []}
     for m in edl.get("motion") or []:
         pr = m.get("props") or {}
@@ -356,7 +368,7 @@ def _salto(img, tt: float, e: dict, a: float, b: float, vizinhos: dict | None) -
 
 
 def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict | None = None) -> np.ndarray:
-    """`vizinhos` (opcional, só o salto usa): {"anterior": último quadro do plano anterior, "seguinte": primeiro quadro do
+    """`vizinhos` (opcional, o salto e o gl usam): {"anterior": último quadro do plano anterior, "seguinte": primeiro quadro do
     plano seguinte}; cada valor pode ser o quadro ou uma função sem argumentos que o devolve (leitura sob demanda)."""
     cv2 = _cv2()
     for e in efeitos:
@@ -422,6 +434,8 @@ def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict
             img = _salto(img, tt, e, a, b, vizinhos)
         elif tipo == "pixelado":
             img = _pixelado(img, tt, e)
+        elif tipo == "gl":
+            img = GL.aplicar_fx(img, tt, e, a, b, vizinhos)
         elif tipo == "pb":
             img = _pb(img, tt, e)
         elif tipo in ("aba71", "mascara"):

@@ -908,7 +908,8 @@ class Resolvedor:
             tr = m["transicoes"].get(b["saida"])
             corte = bl["t1"]
             if tr:
-                fx.append({"tipo": tr["fx"], "t": round(corte, 3), "dur": tr["dur"], "forca": 0.6 + 0.1 * b["intensidade"]})
+                fx.append({"tipo": tr["fx"], "t": round(corte, 3), "dur": tr["dur"], "forca": 0.6 + 0.1 * b["intensidade"],
+                           **({"nome": tr["nome"]} if tr.get("nome") else {}), **({"params": tr["params"]} if tr.get("params") else {})})
                 if tr["fx"] in ("whip", "mascara", "aba71"):
                     motion.append({"id": f"trans_{b['id']}", "modelo": "transicao", "de": round(corte - tr["dur"] / 2, 3), "ate": round(corte + tr["dur"] / 2, 3),
                                    "props": {"tipo": tr["fx"], "corte": round(corte, 3)}})
