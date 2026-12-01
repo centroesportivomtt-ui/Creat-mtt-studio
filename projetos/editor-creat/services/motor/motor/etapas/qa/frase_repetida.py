@@ -138,6 +138,14 @@ def checar(c):
             # janelas com som direto não existe no filme: não conta.
             jan = janelas_direto(c.edl)
             pal = [w for w in pal if any(a <= float(w[0]) <= b for a, b in jan)]
+        if nome == "mix":
+            # 01/12 (Bastidor, v109): o Whisper inventa frase na música do fecho, depois da última fala ("tchau pessoal tchau" 7x,
+            # 0x no roteiro e na fonte). Palavra do mix dentro do cartão de fecho e depois de toda fala não é fala do filme.
+            vz = c.edl.get("voz") or []
+            fechos = [float(m["de"]) for m in (c.edl.get("motion") or []) if str(m.get("modelo", "")).startswith("fecho")]
+            if vz and fechos:
+                corte = max(max(float(v["t1"]) for v in vz) + 0.6, min(fechos))
+                pal = [w for w in pal if float(w[0]) < corte]
         toks = [w[2] for w in pal]
         ouvidos[nome] = len(toks)
         for ng, k in _ngramas(toks, n).items():
