@@ -41,6 +41,8 @@ TENTATIVAS_LEITOR = 4
 
 
 def leitor(arq: str, W: int, H: int, pular_s: float = 0.0):
+    """Quadros BGR do plano a partir de `pular_s`. Para começar no quadro n, passe meio quadro ANTES de n (ver `pular` em
+    `_compor`): o -ss sai com 4 casas e, arredondado para cima, a busca exata do ffmpeg descarta o próprio quadro n."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-filter_threads", filter_threads()]
     if pular_s > 0:
         cmd += ["-ss", f"{pular_s:.4f}"]
@@ -431,6 +433,15 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     saltos = [e for e in efeitos if e["tipo"] == "salto"]
     um_cache: dict = {}
 
+    def pular(n: int) -> float:
+        """Segundos a pular num plano para o leitor começar no quadro n DELE: meio quadro antes de n. O -ss com 4 casas
+        arredonda n/fps para cima (20/30 vira 0,6667 > 0,66667) e o ffmpeg, com busca exata, descarta o próprio quadro n:
+        o trecho saía um quadro adiantado (01/12, visto na composição em partes). Meio quadro antes cai sempre entre n-1 e n
+        (o erro do arredondamento é < 0,0001 s) e o primeiro quadro devolvido é o n. Vale para toda busca no meio de um plano:
+        a janela, a passada prévia do texto de trás, os planos sobrepostos, o quadro anterior a uma parte e o primeiro quadro
+        de cada parte (antes só este último). n <= 0: do começo, como sempre."""
+        return (n - 0.5) / FPS if n > 0 else 0.0
+
     def um_quadro(i: int, ultimo: bool):
         """Primeiro (ou último) quadro do plano i, lido sob demanda e guardado: o salto mostra o vizinho na emenda."""
         if not 0 <= i < len(planos):
@@ -441,7 +452,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             fr = None
             if arq and os.path.exists(arq):
                 n = quadro(pl["t1"], FPS) - quadro(pl["t0"], FPS)
-                rd = leitor(arq, W, H, max(0, n - 3) / FPS if ultimo else 0.0)
+                rd = leitor(arq, W, H, pular(n - 3) if ultimo else 0.0)
                 for q in rd:
                     fr = q
                     if not ultimo:
@@ -500,7 +511,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                         rd.close()
                     pl = planos[i]
                     arq = planos_res.get(pl["id"], {}).get("arquivo")
-                    rd = leitor(arq, W, H, max(0, k - quadro(pl["t0"], FPS)) / FPS) if arq and os.path.exists(arq) else iter(())
+                    rd = leitor(arq, W, H, pular(k - quadro(pl["t0"], FPS))) if arq and os.path.exists(arq) else iter(())
                     rec.novo_plano()
                     i_atual = i
                 fr = next(rd, None)
@@ -541,14 +552,6 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     preto = np.zeros((H, W, 3), np.uint8)
     semente: list = [] if (quadros is not None and fa > 0) else [None]
 
-    def pular(n: int, k: int | None = None) -> float:
-        """Segundos a pular no plano para começar no quadro n dele. No primeiro quadro de uma parte (k == fa), meio quadro
-        antes: o -ss com 4 casas arredonda n/fps para cima (20/30 vira 0,6667 > 0,66667) e o ffmpeg descartaria o próprio
-        quadro n (a parte sairia um quadro adiantada). Em todo o resto, a conta de sempre (igual ao filme inteiro)."""
-        if quadros is not None and n > 0 and k == fa:
-            return (n - 0.5) / FPS
-        return max(0, n) / FPS
-
     def reserva():
         """O quadro segurado quando falta imagem: o último visto; no começo de uma parte, o que o filme inteiro estaria
         segurando em fa (lido uma vez, só se precisar). No filme inteiro (sem `quadros`) é exatamente o `ult` ou o preto."""
@@ -566,7 +569,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         arq = planos_res.get(pl["id"], {}).get("arquivo")
         fr = None
         if arq and os.path.exists(arq):
-            rd = leitor(arq, W, H, pular(c - 1 - quadro(pl["t0"], FPS), fa))
+            rd = leitor(arq, W, H, pular(c - 1 - quadro(pl["t0"], FPS)))
             fr = next(rd, None)
             rd.close()
         return fr if fr is not None else um_quadro(i, True)
@@ -588,7 +591,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             escritos += 1
             buracos += 1
         arq = planos_res.get(p["id"], {}).get("arquivo")
-        rd = leitor(arq, W, H, pular(k - p0, k)) if arq and os.path.exists(arq) else iter(())
+        rd = leitor(arq, W, H, pular(k - p0)) if arq and os.path.exists(arq) else iter(())
         anterior = ult                                       # último quadro do plano anterior (o salto mostra na emenda)
         desf = float((p.get("fundo") or {}).get("desfoque") or 0.0)
         dest = float((p.get("fundo") or {}).get("destaque") or 0.0)
