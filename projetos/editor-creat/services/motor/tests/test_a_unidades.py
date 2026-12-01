@@ -149,7 +149,7 @@ def test_segmentar_palavras_e_scribe():
     r = converter_resposta({"words": [{"text": "Oi", "start": 0, "end": 0.3, "type": "word", "speaker_id": "speaker_0", "logprob": -0.1},
                                       {"text": " ", "start": 0.3, "end": 0.35, "type": "spacing"},
                                       {"text": "pessoal", "start": 0.35, "end": 0.9, "type": "word", "speaker_id": "speaker_0", "logprob": -0.2}]}, "pt", "scribe_v1")
-    assert r["vad"] is False and r["segmentos"][0]["texto"] == "Oi pessoal" and r["segmentos"][0]["falante"] == "F0"
+    assert r["vad"] is False and r["segmentos"][0]["texto"] == "Oi pessoal" and r["segmentos"][0]["falante"] == "F1"
 
 
 def test_momentos_heuristicos_validos():

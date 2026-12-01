@@ -7,6 +7,7 @@ Mesma interface do CerebroAnthropic: dirigir/criticar/leve devolvem (resultado, 
 (US$ por milhão de tokens; conferir no console do Google, é só para o livro de gastos)."""
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import time
@@ -18,10 +19,38 @@ from motor.cerebro import orcamento
 MODELO_PADRAO = "gemini-3.1-pro-preview"
 # Do mais potente para o menos (pedido do dono, 29/11: sempre o mais forte, o crédito é do Google). O que a conta ainda não libera dá 404 e
 # passa para o próximo; o primeiro que responde fica guardado. Em 29/11 a conta do dono alcançava 3.1 Pro, 3.8 Flash e 3.5 Flash.
-MODELOS = ("gemini-4-argon", "gemini-4-pro", "gemini-3.8-pro", "gemini-3.5-pro", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")
+# 01/12/2026: saíram gemini-4-pro, gemini-3.8-pro e gemini-3.5-pro, que NÃO existem na lista oficial de modelos do Vertex
+# (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/models, lida em 01/12/2026: GA = 4 Argon, 4 Carbon, 4 Neon,
+# 4 Hydrogen, 3.8/3.7/3.6/3.5 Flash...; Preview = 3.1 Pro). Ids conferidos em https://aistudio.google.com/docs/pricing (mesma
+# data). gemini-4-argon segue no topo como estava (existe e é GA); o express mode (chave na URL) não alcança o Gemini 4 e
+# devolve 404, que a cascata pula numa chamada só por processo. Trocar a ordem (Neon/Hydrogen) é decisão à parte, não
+# desta correção. Para fixar um modelo: EDITOR_VERTEX_MODELO.
+MODELOS = ("gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")
 BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/"
-PRECOS_GEMINI = {"gemini-4-argon": (4.00, 24.00), "gemini-4-pro": (4.00, 24.00), "gemini-3.8-pro": (3.00, 18.00), "gemini-3.5-pro": (2.50, 15.00), "gemini-3.8-flash": (0.30, 2.50), "gemini-3.1-pro-preview": (2.00, 12.00), "gemini-3.5-flash": (0.30, 2.50), "gemini-3.1-flash-lite": (0.10, 0.40)}
+# US$ por milhão de tokens (entrada, saída com o pensamento), tabela paga padrão de https://aistudio.google.com/docs/pricing,
+# lida em 01/12/2026. O gemini-3.8-flash muda de preço na virada do ano: até 31/12/2026 0,75/3,75; de 01/01/2027 1,50/7,50
+# (PRECOS_DATADOS, lido pela data de hoje). 3.1 Pro Preview: preço até 200 mil tokens de prompt (acima, 4/18).
+# gemini-3.5-flash: não está na página de preços lida (só o 3.5 Flash-Lite, 0,30/2,50); fica o valor antigo, NÃO conferido.
+PRECOS_GEMINI = {"gemini-4-argon": (4.00, 20.00), "gemini-4-carbon": (4.00, 20.00), "gemini-4-neon": (3.00, 15.00),
+                 "gemini-4-hydrogen": (1.50, 7.50), "gemini-3.8-flash": (0.75, 3.75), "gemini-3.1-pro-preview": (2.00, 12.00),
+                 "gemini-3.5-flash": (0.30, 2.50), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50)}
+PRECOS_DATADOS = {"gemini-3.8-flash": ((datetime.date(2027, 1, 1), (1.50, 7.50)),)}   # (a partir de, preço)
+PRECO_DESCONHECIDO = (4.00, 20.00)      # modelo fora da tabela: o maior preço da tabela (o livro erra para cima, nunca para baixo)
 REMENDOS = 2
+
+
+def _hoje() -> datetime.date:
+    return datetime.date.today()
+
+
+def precos(modelo: str, hoje: datetime.date | None = None) -> tuple[float, float]:
+    """(entrada, saída) em US$ por milhão de tokens para o modelo na data `hoje` (padrão: hoje)."""
+    hoje = hoje or _hoje()
+    p = PRECOS_GEMINI.get(modelo, PRECO_DESCONHECIDO)
+    for desde, novo in PRECOS_DATADOS.get(modelo, ()):
+        if hoje >= desde:
+            p = novo
+    return p
 
 COBERTURA = ("COBERTURA DA DURAÇÃO (o Gemini tende a ficar curto): some o tempo das falas que você cita (fim menos início de cada F do "
              "catálogo, dividido por vel_fala) e feche entre 90% e 110% de duracao_alvo; se faltar, entre com mais falas e mais blocos "
@@ -108,7 +137,7 @@ class CerebroGemini:
             raise RuntimeError("o Gemini estourou o limite de saída")
         m = d.get("usageMetadata") or {}
         entrada, saida = int(m.get("promptTokenCount", 0) or 0), int((m.get("candidatesTokenCount", 0) or 0) + (m.get("thoughtsTokenCount", 0) or 0))
-        pe, ps = PRECOS_GEMINI.get(self.modelo, (2.0, 12.0))
+        pe, ps = precos(self.modelo)
         uso = {"modelo": self.modelo, "entrada": entrada, "entrada_cache": 0, "cache_escrito": 0, "saida": saida,
                "custo_usd": round((entrada * pe + saida * ps) / 1e6, 5), "estimado": True, "cerebro": "gemini", "s": round(time.monotonic() - t0, 1)}
         return texto, uso

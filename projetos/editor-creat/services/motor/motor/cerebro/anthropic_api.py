@@ -7,6 +7,9 @@ o teste real fica marcado 'pago' e só roda com a chave e a autorização do don
 - Cache: prefixo = sistema (regras + modelos + casos) + catálogo, os dois com cache_control. A crítica reusa o mesmo
   prefixo (lido do cache a 10%) e só acrescenta a direção proposta.
 - Leve: EDITOR_MODELO_LEVE (claude-haiku-5-5), effort low.
+- Modo rápido (01/12): EDITOR_ANTHROPIC_SPEED=fast manda `speed: "fast"` (parâmetro do topo, sem beta) só nos modelos que
+  aceitam assim (MODELOS_RAPIDOS: Opus 5.5, Fable 5.2, Mythos 5.2); custa 2x (orcamento.FATOR_RAPIDO). Tem limite de uso
+  próprio: num 429 em modo rápido a mesma chamada é refeita uma vez em velocidade normal. Vazio ou "standard" = normal.
 Uso gravado por chamada em uso_<n>.json: entrada, cache lido/escrito, saída e custo em US$, e (27/11) o `detalhe` de
 cada passo do conserto: caminho (principal, local, remendo, completo), esforço, saída, segundos e os erros.
 """
@@ -14,6 +17,8 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import os
 import re
 import time
 
@@ -21,6 +26,23 @@ from motor import config
 from motor.cerebro import orcamento
 
 BETAS = ["server-side-fallback-2026-07-01"]
+log = logging.getLogger("motor.cerebro.anthropic")
+# speed "fast" sem beta (skill claude-api, conferida em 01/12/2026). Opus 5 e Opus 4.8 só em prévia com beta: ficam de fora.
+MODELOS_RAPIDOS = frozenset({"claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"})
+
+
+def velocidade() -> str | None:
+    """EDITOR_ANTHROPIC_SPEED: "fast" liga o modo rápido; vazio, "standard" ou "normal" = velocidade padrão (None).
+    Valor desconhecido não liga nada (e avisa): modo pago não sobe por erro de digitação."""
+    v = os.environ.get("EDITOR_ANTHROPIC_SPEED", "").strip().lower()
+    if v in ("", "standard", "normal", "padrao", "padrão"):
+        return None
+    if v == "fast":
+        return "fast"
+    log.warning("EDITOR_ANTHROPIC_SPEED=%r não existe (use fast ou standard): seguindo em velocidade normal", v[:20])
+    return None
+
+
 _FORA = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern",
          "minItems", "maxItems", "uniqueItems", "default", "$schema", "$id", "title", "prefixItems"}
 
@@ -177,6 +199,7 @@ class CerebroAnthropic:
         import anthropic  # dependência opcional: pip install 'editor-motor[cerebro]'
         self._anthropic = anthropic
         self.cli = config.cliente_anthropic()
+        self.speed = velocidade()
 
     # --- montagem da chamada
     def _base(self, sistema: str, catalogo_txt: str, cauda: list[dict]) -> dict:
@@ -211,13 +234,26 @@ class CerebroAnthropic:
                                                      "sem cercas de código) que siga exatamente este JSON Schema:\n" + contrato})
         extra = {"betas": BETAS, "fallbacks": "default"} if modelo != self.cfg.modelo_leve else {}
         api = self.cli.beta.messages if extra else self.cli.messages
+        rapido = getattr(self, "speed", None) == "fast" and modelo in MODELOS_RAPIDOS
         t0 = time.monotonic()
-        with api.stream(model=modelo, max_tokens=max_tokens, thinking={"type": "adaptive"}, output_config=oc, **extra, **corpo) as st:
-            msg = st.get_final_message()
+        try:
+            with api.stream(model=modelo, max_tokens=max_tokens, thinking={"type": "adaptive"}, output_config=oc,
+                            **({"speed": "fast"} if rapido else {}), **extra, **corpo) as st:
+                msg = st.get_final_message()
+        except self._anthropic.RateLimitError:
+            if not rapido:
+                raise
+            # o modo rápido tem limite próprio: esgotado, a direção segue em velocidade normal (o cache troca de prefixo)
+            log.warning("modo rápido sem limite (429) em %s: refazendo em velocidade normal", modelo)
+            rapido = False
+            with api.stream(model=modelo, max_tokens=max_tokens, thinking={"type": "adaptive"}, output_config=oc, **extra, **corpo) as st:
+                msg = st.get_final_message()
         u = msg.usage
+        sp = getattr(u, "speed", None)
+        sp = sp if isinstance(sp, str) else ("fast" if rapido else None)    # a API diz em usage.speed qual velocidade rodou
         uso = orcamento.uso(getattr(msg, "model", modelo), entrada=int(u.input_tokens or 0), saida=int(u.output_tokens or 0),
                             cache_lido=int(getattr(u, "cache_read_input_tokens", 0) or 0), cache_escrito=int(getattr(u, "cache_creation_input_tokens", 0) or 0),
-                            estimado=False, cerebro="anthropic", esforco=esforco)
+                            estimado=False, cerebro="anthropic", esforco=esforco, speed=sp)
         uso["s"] = round(time.monotonic() - t0, 1)     # 27/11: segundos de cada chamada, para medir a direção de verdade
         if msg.stop_reason == "refusal":
             raise RuntimeError(f"o modelo recusou a direção ({getattr(msg, 'stop_details', None)})")
