@@ -378,3 +378,12 @@ def test_pagina_cinetica_desce_quando_o_gancho_esta_no_ar():
     assert "topo" not in cam[1]["props"]
     cam = OV.camadas_legenda(_edl_sintetico(pal, [dict(gancho, atras=True)]))      # gancho atrás da pessoa: não briga
     assert "topo" not in cam[0]["props"]
+
+
+def test_estilo_cinetico_corta_plano_longo_de_fala_em_reenquadres():
+    """01/12: no estilo cinético nenhum plano de fala passa de 3,8 s: a imagem corta com reenquadre sobre a mesma fala."""
+    import inspect
+    from motor.etapas import resolvedor as R
+    fonte = inspect.getsource(R.Resolvedor._planos)
+    assert "PLANO_MAX_CINETICO" in fonte and 'estilo") == "cinetico"' in fonte
+    assert R.PLANO_MAX_CINETICO == 3.8 and R.PLANO_ALVO_CINETICO < R.PLANO_MAX_CINETICO

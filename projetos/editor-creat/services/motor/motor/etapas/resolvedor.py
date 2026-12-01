@@ -38,6 +38,8 @@ MOLDURA_DUR = 2.4       # "moldura" do bloco: o primeiro plano de fala entra em 
 # janela da moldura alta o bastante para a legenda cinética (y 0,62, palavras de depois da chave abaixo dela) ficar
 # inteira sobre o vídeo: no padrão do kit (y 0,20 a 0,70) a última palavra caía no creme, branco sobre creme (print de 01/12)
 # 01/12 (revisão visual): a janela chega perto das bordas, como a referência (86% da largura), e segue alta até y 0,80
+PLANO_MAX_CINETICO = 3.8      # 01/12: no estilo cinético nenhum plano de fala passa disto sem corte de reenquadre
+PLANO_ALVO_CINETICO = 2.8
 MOLDURA_JANELA = {"x": 0.07, "y": 0.14, "w": 0.86, "h": 0.66}
 TESE_PASSO = 0.45       # partes da tese entram a cada 0,45 s no máximo: a frase fica inteira e parada mais tempo
 # palavras compridas que não carregam a frase: nunca viram a palavra-chave gigante da legenda cinética
@@ -581,6 +583,18 @@ class Resolvedor:
             fundo = {**({"desfoque": DESFOQUE_FUNDO} if v["bloco"] in desfoca else {}),
                      **({"destaque": DESTAQUE_PESSOA} if v["bloco"] in destaca else {})}
             extra = {"pessoa": {"pele": PELE_TRATADA}, **({"fundo": fundo} if fundo else {})}   # pele tratada: regra do dono
+            dur = v["t1"] - v["t0"]
+            if self.d.get("estilo") == "cinetico" and dur > PLANO_MAX_CINETICO:
+                # 01/12 (dono: "dinamismo"): o editor fazia UM plano por frase e frase de 8 s virava plano de 8 s. No estilo cinético a imagem
+                # corta a cada ~3 s com reenquadre (afasta, aproxima): salto de escala sobre a MESMA fala, sem mexer no som.
+                partes = max(2, round(dur / PLANO_ALVO_CINETICO))
+                for k in range(partes):
+                    a = v["t0"] + dur * k / partes
+                    b = v["t0"] + dur * (k + 1) / partes
+                    zk = 1.0 if alterna % 2 == 0 else max(z, 1.14)     # salto de escala que se lê como corte (1,06 quase não aparece)
+                    alterna += 1
+                    base.append(self._plano(f"P{len(base)}", v["bloco"], a, b, v["clipe"], v["s0"] + (a - v["t0"]) * v["vel"], v["vel"], zk, **extra))
+                continue
             base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], zoom, **extra))
         cobertos = []
         som = self.m.get("cobertura", {}).get("som_direto_db", {})
