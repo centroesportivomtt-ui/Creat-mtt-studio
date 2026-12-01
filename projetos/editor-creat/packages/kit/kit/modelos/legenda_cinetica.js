@@ -126,7 +126,9 @@ export default function legenda_cinetica(ctx, c) {
     // a página fica até a próxima nascer; em silêncio longo sai 1,2 s depois da última palavra
     const fim = prox !== undefined ? Math.min(prox, fimFala + 1.2) : Math.min(c.ate, Math.max(fimFala + 1.2, c.ate));
 
-    const caixa = el("div", "mk-lc-pagina", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px", display: "none" });
+    // a página é recortada na zona segura: o soco de entrada da chave (escala, deslocamento e borrão) nunca desenha fora dela
+    const caixa = el("div", "mk-lc-pagina", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px", display: "none",
+      clipPath: `inset(${ZONA.topo}px ${ZONA.direita}px ${ZONA.base}px ${ZONA.esquerda}px)` });
     tl.set(caixa, { display: "none" }, c.de);
     tl.set(caixa, { display: "block" }, ini);
     tl.set(caixa, { display: "none" }, fim);
@@ -138,7 +140,10 @@ export default function legenda_cinetica(ctx, c) {
       if (j === k) {
         const w100 = medir(w.t, 100, LSK);
         const alvo = Math.min(W * (p.chaveLargura ?? 0.62), R - L - 8);
-        sk = Math.max(tam * 1.8, Math.min(tamK, Math.floor((alvo / w100) * 100)));
+        // 01/12 (v111 a v119): o piso de 1,8x estourava a zona segura em palavra comprida ("acompanhamento", 14 letras).
+        // A chave nunca passa da largura útil; o piso só vale quando cabe.
+        const cabe = Math.floor(((R - L - 8) / w100) * 100);
+        sk = Math.min(cabe, Math.max(tam * 1.8, Math.min(tamK, Math.floor((alvo / w100) * 100))));
         w.w = medir(w.t, sk, LSK); w.h = sk * 0.96;
       } else { w.w = medir(w.t, tam, LS); w.h = hb; }
     });
