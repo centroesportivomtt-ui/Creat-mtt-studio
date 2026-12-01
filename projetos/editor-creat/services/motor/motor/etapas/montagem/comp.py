@@ -18,7 +18,7 @@ import numpy as np
 from motor.etapas import pessoa as PESSOA
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import maos as MAOS
-from motor.etapas.montagem.comum import _sem_recurso, quadro
+from motor.etapas.montagem.comum import CODEC_AUDIO, _sem_recurso, quadro
 
 
 def _cv2():
@@ -461,7 +461,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-y",
            "-filter_threads", filter_threads(), "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     if mix_wav and not so_video:
-        cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
+        cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", *CODEC_AUDIO]
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=c0s=2:c0f=t+u", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-x264-params", "aq-mode=3", "-threads", str(threads),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
@@ -895,7 +895,7 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
         cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-y",
                "-f", "concat", "-safe", "0", "-i", str(lista)]
         if mix_wav:
-            cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
+            cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", *CODEC_AUDIO]
         cmd += ["-c:v", "copy", "-t", f"{(fb - fa) / FPS:.4f}", "-movflags", "+faststart", str(tmp)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:

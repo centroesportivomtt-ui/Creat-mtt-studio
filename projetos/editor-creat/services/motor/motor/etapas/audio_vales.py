@@ -42,6 +42,7 @@ MARGEM = 0.05               # dentro do trecho que passa, o corte fica a 50 ms d
 PALAVRA_DENTRO = 0.04       # a ponta não entra mais que isto na primeira/última palavra da peça (régua 3 do QA tolera 40/50 ms)
 EXPANDIR = 0.30             # quanto se anda para medir o trecho que passa
 PAUSA_JUNTA = 0.06          # falas seguidas da mesma fonte com menos que isto entre as pontas no vale viram uma peça só
+FADE_CAUDA = 0.06           # corte sem vale limpo (cauda curta, murmúrio logo depois): a peça sai com fade de 60 ms
 VERSAO_CACHE = 1
 
 
@@ -87,6 +88,30 @@ def ouvido(arm=None, cfg=None):
     segue com o corte antigo e a conferência continua sendo a régua)."""
     from motor.etapas.montagem.comum import ler_audio
     memo: dict = {}
+    crus: dict = {}
+    assin: list = []
+
+    def _caminho(chave: str) -> pathlib.Path:
+        return pathlib.Path(arm.caminho(chave)) if arm is not None else pathlib.Path(chave)
+
+    def audio(chave: str):
+        """Áudio cru a 16 kHz da fonte (só o diálogo pede, para comparar as vozes); None quando não se lê."""
+        if chave not in crus:
+            try:
+                crus[chave] = ler_audio(_caminho(chave), sr=SR, cfg=cfg)
+            except Exception:  # noqa: BLE001
+                crus[chave] = None
+        return crus[chave]
+
+    def assinador():
+        """A assinatura de voz da conferência (falante.Assinador); sem modelo, None (fica só a altura da voz)."""
+        if not assin:
+            try:
+                from motor.etapas.falante import Assinador
+                assin.append(Assinador(cfg))
+            except Exception:  # noqa: BLE001
+                assin.append(None)
+        return assin[0]
 
     def ouvir(chave: str) -> dict | None:
         if not chave:
@@ -95,7 +120,7 @@ def ouvido(arm=None, cfg=None):
             return memo[chave]
         env = None
         try:
-            caminho = pathlib.Path(arm.caminho(chave)) if arm is not None else pathlib.Path(chave)
+            caminho = _caminho(chave)
             st = caminho.stat()
             assinatura = [chave, st.st_size, int(st.st_mtime)]
             ck = chave_cache(chave)
@@ -115,6 +140,8 @@ def ouvido(arm=None, cfg=None):
             env = None
         memo[chave] = env
         return env
+    ouvir.audio = audio
+    ouvir.assinador = assinador
     return ouvir
 
 
@@ -188,34 +215,63 @@ def _procurar(passa, x: float, lo: float, hi: float, lado: str) -> float | None:
     return round(k * PASSO, 2)
 
 
+def _quer_estender(estender, lado: str, x: float, s: float) -> bool:
+    """`estender` é True/False ou uma função (lado, corte atual, corte estendido) -> bool (o diálogo pergunta se é a mesma pessoa)."""
+    return estender(lado, x, s) if callable(estender) else bool(estender)
+
+
+def _cauda(env: dict, x0: float, lo: float, hi: float, pal: list | None, off: float) -> float:
+    """Sem vale que passe (cauda curta, chiado, murmúrio de outra pessoa logo depois): o ponto mais baixo logo depois da cauda,
+    entre os que passam na régua 2 da conferência (`medir_corte` + `reguas_do_fim`) e não caem dentro de palavra. Ninguém passa:
+    o mais baixo fora de palavra. Até FORA (450 ms) depois do corte atual e nunca depois de `hi`."""
+    from motor.etapas.qa import fala_cortada as FC
+    e = env["db"]
+    a = max(x0, lo)
+    if hi < a:                                             # a próxima palavra começa antes: o corte fica no começo dela
+        return round(min(x0, hi), 2)
+    ks = range(int(math.ceil(a / PASSO - 1e-6)), int(math.floor(hi / PASSO + 1e-6)) + 1)
+    fora = [k for k in ks if 0 <= k < len(e) and not _dentro_de_palavra(pal, k * PASSO + off)]
+    bons = [k for k in fora if not FC.reguas_do_fim({"id": "-"}, k * PASSO + off, medir_corte(env, k * PASSO), pal, None, None)[0]]
+    pool = bons or fora
+    if not pool:
+        return round(a, 2)
+    return round(min(pool, key=lambda k: (float(e[k]), k)) * PASSO, 2)
+
+
 def ajustar_fim(env: dict, x: float, piso: float | None = None, pal: list | None = None, off: float = 0.0,
-                teto: float | None = None, estender: bool = True) -> dict:
+                teto: float | None = None, estender=True, prox: float | None = None) -> dict:
     """Fim novo (tempo do arquivo) para o corte em `x`.
 
-    `piso`: não corta antes daqui (fim da última palavra da peça menos PALAVRA_DENTRO); `teto`: não passa daqui (fim do áudio).
-    `estender=False` (diálogo): sem vale perto, o corte fica no ponto mais baixo (a conferência aceita o corte no vale colado
-    na fala de OUTRA pessoa) em vez de levar a fala do outro para dentro da peça.
-    Devolve {"s", "como": "ok" | "vale" | "estendido" | "colada", "nota"}."""
+    `piso`: não corta antes daqui (fim da última palavra da peça menos PALAVRA_DENTRO); `teto`: não passa daqui (outra fala da
+    direção, fim do áudio). `prox` (tempo do ARQUIVO): começo da próxima palavra transcrita que a peça não leva. Sem estender, o
+    corte NUNCA passa dela (v173: o vale caía dentro de «bastidores» e «Trazer»); só a extensão até o fim de uma palavra com
+    vale passa, e aí a peça leva a palavra. `estender`: True/False ou função (lado, x, s) -> bool (diálogo: só a mesma pessoa).
+    Sem vale nem extensão: o ponto mais baixo logo depois da cauda (`_cauda`), com fade de FADE_CAUDA.
+    Devolve {"s", "como": "ok" | "vale" | "estendido" | "colada", "nota"[, "fade"]}."""
     dur = len(env["db"]) * PASSO
     teto = min(dur - PASSO, teto) if teto is not None else dur - PASSO
+    lim = min(teto, prox) if prox is not None else teto          # sem estender, nunca depois do começo da próxima palavra
     x0 = _grade(x)
-    if x0 <= teto and fim_passa(env, x0, pal, off)[0]:
+    if x0 <= lim and fim_passa(env, x0, pal, off)[0]:
         # na grade de 10 ms a régua 2 daqui cai nos mesmos quadros da conferência (fora dela, a até meio quadro de diferença)
         return {"s": x0, "como": "ok", "nota": ""}
     lo = max(x0 - DENTRO, piso if piso is not None else -1.0, 0.0)
-    if teto < lo:                                         # outra fala começa antes de onde dá para cortar: fica como está
-        return {"s": x, "como": "colada", "nota": "a fala seguinte da direção começa colada: sem corte limpo antes dela"}
 
     def passa(t):
         return fim_passa(env, t, pal, off)[0]
-    s = _procurar(passa, x0, lo, min(teto, x0 + FORA), "fim")
-    if s is not None:
-        return {"s": s, "como": "vale", "nota": f"fim no vale {s - x:+.2f} s"}
-    s = _procurar(passa, x0 + FORA, x0 + FORA, min(teto, x0 + ESTENDER_MAX), "fim") if estender else None
-    if s is not None:
-        return {"s": s, "como": "estendido", "nota": f"sem pausa depois da palavra: a frase segue até a pausa, +{s - x:.2f} s"}
-    s = max(_vale(env, lo, min(teto, x0 + FORA)), lo)
-    return {"s": s, "como": "colada", "nota": f"fala colada sem pausa por mais de {ESTENDER_MAX:.1f} s depois do corte"}
+    if lim >= lo:
+        s = _procurar(passa, x0, lo, min(lim, x0 + FORA), "fim")
+        if s is not None:
+            return {"s": s, "como": "vale", "nota": f"fim no vale {s - x:+.2f} s"}
+    # extensão: só quando leva a próxima palavra transcrita inteira (som sem transcrição, como o murmúrio de outra pessoa, não)
+    ini = max(lo, min(lim, x0 + FORA))
+    if prox is not None and prox < teto:
+        s = _procurar(passa, ini, ini, min(teto, x0 + ESTENDER_MAX), "fim")
+        if s is not None and s > prox and _quer_estender(estender, "fim", x, s):
+            return {"s": s, "como": "estendido", "nota": f"sem pausa depois da palavra: a frase segue até a pausa, +{s - x:.2f} s"}
+    s = _cauda(env, x0, lo, min(lim, x0 + FORA), pal, off)
+    return {"s": s, "como": "colada", "fade": FADE_CAUDA,
+            "nota": f"sem pausa limpa depois da palavra (até {ESTENDER_MAX:.1f} s): corte no ponto mais baixo depois da cauda, com fade"}
 
 
 def _dentro_de_palavra(pal: list | None, s: float) -> bool:
@@ -223,26 +279,59 @@ def _dentro_de_palavra(pal: list | None, s: float) -> bool:
     return any(float(w[0]) + 0.04 < s < float(w[1]) - 0.05 for w in pal or [])
 
 
+def _depois_do_vale(env: dict, a: float, hi: float) -> float:
+    """Começo sem vale que passe: o FIM do vale mais baixo em [a, hi] (o último quadro abaixo do limiar antes de a voz voltar),
+    nunca antes dele acabar (v173: o começo puxado para dentro da fala anterior)."""
+    e, lim = env["db"], env["limiar"]
+    i, j = max(0, int(math.ceil(a / PASSO - 1e-6))), min(len(e) - 1, int(math.floor(hi / PASSO + 1e-6)))
+    if j < i:
+        return round(min(a, hi), 2)
+    k = i + int(np.argmin(e[i:j + 1]))
+    while k + 1 <= j and e[k + 1] <= lim:
+        k += 1
+    return round(k * PASSO, 2)
+
+
 def ajustar_inicio(env: dict, x: float, teto: float | None = None, piso: float | None = None, pal: list | None = None,
-                   off: float = 0.0, estender: bool = True) -> dict:
+                   off: float = 0.0, estender=True, ant: float | None = None) -> dict:
     """Começo novo (tempo do arquivo) para o corte em `x`. `teto`: não começa depois daqui (começo da primeira palavra da peça
-    mais PALAVRA_DENTRO); `piso`: não volta antes daqui; `pal` (tempo da fonte, x + off): o começo não cai no miolo de uma
-    palavra (a conferência não olha isso no começo, mas a oclusão de "t/p/k" no meio da palavra passaria na régua 1).
+    mais PALAVRA_DENTRO); `piso`: não volta antes daqui (outra fala da direção); `ant` (tempo do arquivo): fim da palavra
+    transcrita anterior, que a peça não leva: sem estender, o começo nunca volta para antes dela. `pal` (tempo da fonte): o
+    começo não cai no miolo de uma palavra. Sem vale nem extensão: logo DEPOIS do vale (`_depois_do_vale`).
     Devolve {"s", "como", "nota"} como `ajustar_fim`."""
     x0 = _grade(x)
     if inicio_passa(env, x)[0] and not _dentro_de_palavra(pal, x + off):
         return {"s": x, "como": "ok", "nota": ""}
     piso = max(0.0, piso if piso is not None else 0.0)
+    base = max(piso, ant) if ant is not None else piso            # sem estender, nunca antes do fim da palavra anterior
     hi = min(x0 + DENTRO, teto) if teto is not None else x0 + DENTRO
 
     def passa(t):
         return not _dentro_de_palavra(pal, t + off) and inicio_passa(env, t)[0]
-    s = _procurar(passa, x0, max(piso, x0 - FORA), hi, "inicio")
-    if s is not None:
-        return {"s": s, "como": "vale", "nota": f"começo no vale {s - x:+.2f} s"}
-    if estender and x0 - FORA > piso:
-        s = _procurar(passa, x0 - FORA, max(piso, x0 - ESTENDER_MAX), x0 - FORA, "inicio")
+    if hi >= base:
+        s = _procurar(passa, x0, max(base, x0 - FORA), hi, "inicio")
         if s is not None:
+            return {"s": s, "como": "vale", "nota": f"começo no vale {s - x:+.2f} s"}
+    fim_ext = min(hi, max(base, x0 - FORA))
+    if ant is not None and ant > piso:
+        s = _procurar(passa, fim_ext, max(piso, x0 - ESTENDER_MAX), fim_ext, "inicio")
+        if s is not None and s < ant and _quer_estender(estender, "inicio", x, s):
             return {"s": s, "como": "estendido", "nota": f"sem pausa antes da palavra: a frase volta até a pausa, -{x - s:.2f} s"}
-    s = min(_vale(env, max(piso, x0 - FORA), hi), hi)
-    return {"s": s, "como": "colada", "nota": f"fala colada sem pausa por mais de {ESTENDER_MAX:.1f} s antes do corte"}
+    s = _depois_do_vale(env, max(base, x0 - FORA), hi)
+    return {"s": s, "como": "colada", "nota": f"fala colada sem pausa por mais de {ESTENDER_MAX:.1f} s antes do corte: começo logo depois do vale"}
+
+
+# ------------------------------------------------------------------ diálogo: a continuação é da mesma pessoa?
+def mesma_pessoa(env: dict, x: np.ndarray, lado: str, corte: float, peca: tuple[float, float], assinador=None) -> tuple[bool, str]:
+    """A fala colada do outro lado do corte (tempo do arquivo) é da MESMA pessoa da peça? As funções da conferência
+    (`fala_cortada._fala_vizinha` e `outra_pessoa`: assinatura de voz e altura da voz). Só OUTRA voz medida bloqueia; sem como
+    medir (trecho curto), vale como a mesma pessoa."""
+    from motor.etapas.qa import fala_cortada as FC
+    from motor.etapas.qa import voz_externa as VE
+    viz = FC._fala_vizinha(env, corte, lado)
+    if viz is None:
+        return True, "sem fala colada para comparar"
+    a0, a1 = peca
+    a0, a1 = (max(a0, a1 - FC.TRECHO_MAX_S), a1) if lado == "fim" else (a0, min(a1, a0 + FC.TRECHO_MAX_S))
+    eh, quem = FC.outra_pessoa(VE._trecho(x, SR, a0, a1), VE._trecho(x, SR, viz[0], viz[1]), SR, assinador)
+    return eh is not True, quem

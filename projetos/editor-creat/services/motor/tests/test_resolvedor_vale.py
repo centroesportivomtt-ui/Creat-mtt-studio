@@ -189,11 +189,84 @@ def test_extensao_nao_repete_palavra_de_outra_fala(material, tmp_path, dados):
     assert any("F01.3" in x and "colada" in x for x in edl["origem"]["avisos"])
 
 
-def test_dialogo_nao_estende_para_dentro_da_fala_do_outro(material):
-    """vozes "varias": a palavra colada pode ser de OUTRA pessoa; o fim fica no vale (a conferência tem a regra do diálogo para
-    isso) em vez de levar a fala do outro para dentro da peça."""
+class _Assinador:
+    """Assinatura de voz falsa (sem modelo): `iguais` diz se a peça e a fala colada são da mesma voz."""
+    disponivel = True
+    iguais = True
+
+    def __init__(self, *_a, **_k):
+        self.n = 0
+
+    def assinar(self, x, sr, minimo=0.45):
+        if len(x) < minimo * sr:
+            return None
+        self.n += 1
+        return np.array([1.0, 0.0, 0.0] if self.iguais or self.n % 2 else [0.0, 1.0, 0.0], np.float32)
+
+
+def _dialogo(material, monkeypatch, iguais: bool, blocos):
+    from motor.etapas import falante
+    monkeypatch.setattr(_Assinador, "iguais", iguais)
+    monkeypatch.setattr(falante, "Assinador", _Assinador)
     loja = Loja()
-    edl = resolvedor.resolver(VS.direcao([["F01.3"]]), material["cat"], [material["an"]], loja.modelo("evento-reel"), TRILHAS,
-                              vocabulario=loja.vocabulario(), ouvido=material["ouvido"], vozes="varias")
+    return resolvedor.resolver(VS.direcao(blocos), material["cat"], [material["an"]], loja.modelo("evento-reel"), TRILHAS,
+                               vocabulario=loja.vocabulario(), ouvido=AV.ouvido(), vozes="varias")
+
+
+def test_dialogo_outra_voz_nao_estende(material, monkeypatch):
+    """vozes "varias" e a fala colada é de OUTRA voz (assinatura com cosseno 0): o fim fica antes de «aqui», marcado colado."""
+    edl = _dialogo(material, monkeypatch, False, [["F01.3"]])
     v = edl["voz"][0]
-    assert v["s1"] <= 7.0 and "aqui" not in v["texto"].split() and v.get("colada"), v
+    assert v["s1"] <= 6.99 and "aqui" not in v["texto"].split() and v.get("colada"), v
+    assert any("outra pessoa" in a for a in edl["origem"]["avisos"])
+
+
+def test_dialogo_mesma_pessoa_estende(material, monkeypatch, tmp_path, dados):
+    """v173 item 2: no diálogo, a continuação da MESMA pessoa (assinatura igual, mesma altura de voz) deixa estender, como fora
+    do diálogo, e a conferência passa."""
+    edl = _dialogo(material, monkeypatch, True, [["F01.3"]])
+    v = edl["voz"][0]
+    assert 7.49 <= v["s1"] < 7.70 and v["texto"].endswith("aqui") and not v.get("colada"), v
+    c = _conferir(material, edl, tmp_path)
+    assert c["ok"], c["detalhe"]
+
+
+
+# ------------------------------------------------------------------ v173 (Bastidor 27-11, direção manual no servidor)
+def test_v173_1_fim_nunca_passa_do_comeco_da_proxima_palavra(material, tmp_path, dados):
+    """F01.8 «... receio» com «bastidores» colada (20 ms) e um buraco de 60 ms DENTRO de «bastidores» (o vale mais fundo da janela).
+    Sem extensão possível, o corte fica antes do começo de «bastidores» (16,92 s), nunca dentro dela; a régua 3 da conferência
+    não acusa "dentro da palavra"."""
+    edl = _resolver(material, [["F01.8"]])
+    v = edl["voz"][0]
+    assert v["s1"] <= 16.92 and v["texto"].endswith("receio") and v.get("colada"), v
+    c = _conferir(material, edl, tmp_path)
+    assert "dentro da palavra" not in c["detalhe"], c["detalhe"]
+
+
+def test_v173_3_cauda_curta_vai_ao_ponto_mais_baixo_com_fade(material, tmp_path, dados):
+    """F01.10 «velho»: a voz vai até 20,00 s (o Whisper diz 19,70) e um murmúrio de outra pessoa entra em 20,08 s. Nenhum corte
+    passa na régua 1; o corte vai para o ponto mais baixo logo depois da cauda (antes do murmúrio), a régua 2 (cauda) passa ali
+    e a peça sai com fade de 60 ms."""
+    from motor.etapas.qa import fala_cortada as FC
+    edl = _resolver(material, [["F01.10"]])
+    v = edl["voz"][0]
+    assert 20.00 <= v["s1"] <= 20.08 and v.get("fade_fim") == pytest.approx(0.06), v
+    m = AV.medir_corte(_env(material), v["s1"])
+    assert FC.reguas_do_fim(v, v["s1"], m, None, None, None)[0] == [], m
+    c = _conferir(material, edl, tmp_path)
+    assert "sílaba continua" not in c["detalhe"], c["detalhe"]
+    assert validar.erros("edl", edl) == []
+
+
+def test_v173_4_comeco_fica_depois_do_vale(material, tmp_path, dados):
+    """F01.12 «você» começa 70 ms depois de uma fala corrida de 2 s (sem pausa para voltar): o começo fica no FIM do vale, depois
+    de a fala anterior acabar (23,00 s), nunca dentro dela."""
+    edl = _resolver(material, [["F01.12"]])
+    v = edl["voz"][0]
+    assert 23.00 <= v["s0"] <= 23.07 and v["texto"] == "você" and v.get("colada"), v
+    assert any("F01.12" in a and "depois do vale" in a for a in edl["origem"]["avisos"])
+    # o corte não parte som nenhum; o que a conferência ainda aponta é o próprio áudio (pausa de 70 ms + 1a sílaba curta, o
+    # "resto de palavra" de comeco_colado), que só some voltando até uma pausa de verdade: vai colada para a direção decidir
+    c = _conferir(material, edl, tmp_path)
+    assert "cai no meio de um som" not in c["detalhe"] and "70 ms depois de outra fala" in c["detalhe"], c["detalhe"]

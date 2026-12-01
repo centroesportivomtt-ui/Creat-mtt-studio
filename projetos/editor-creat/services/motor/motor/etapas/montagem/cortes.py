@@ -34,6 +34,7 @@ import pathlib
 import numpy as np
 
 from motor import audio_fala as AF
+from motor.etapas.montagem import voz as VZ
 
 ALGO = "cortes-2"
 SR = 16000                  # o mesmo da conferência (qa/fala_cortada.SR_FALA): a decisão de quem corta bate com a de quem confere
@@ -317,6 +318,9 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             grupos.append({**{k: v[k] for k in v if not k.startswith("_")}, "_s0": v["_s0"], "_s1": v["_s1"], "pecas": [v],
                            "ganho_db": v.get("ganho_db", 0)})
     # tempo novo de cada grupo, mantendo os intervalos (o pequeno só encolhe o que ESTA rodada acrescentou, até 80 ms)
+    # 01/12: e nunca por cima da anterior. Peça que vinha sobreposta (vão negativo) começa onde a anterior acaba: a montagem da voz
+    # SOMA peças sobrepostas (voz em dobro, pico alto); empurrar não corta palavra nenhuma, o resto do filme anda junto pelo mapa
+    sobrepostas: list[str] = []
     t = None
     for k, g in enumerate(grupos):
         p0 = g["pecas"][0]
@@ -327,6 +331,10 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             vao = p0["t0"] - ant["t1"]
             ganho = (max(0.0, grupos[k - 1]["_s1"] - ant["s1"]) + max(0.0, p0["s0"] - g["_s0"])) / g["vel"]
             t0 = t + (vao if vao > 0.4 or ganho <= 0 else max(0.03, vao - min(0.08, ganho)))
+            if t0 < t - VZ.SOBREPOE_TOL:
+                sobrepostas.append(f"voz {g['id']} começava {t - t0:.2f} s antes do fim de {grupos[k - 1]['id']}: foi para depois "
+                                   "dela (sobreposta, a voz sairia em dobro)".replace(".", ","))
+            t0 = max(t0, t)
         g["_t0"] = round(t0, 4)
         g["_t1"] = round(t0 + (g["_s1"] - g["_s0"]) / g["vel"], 4)
         t = g["_t1"]
@@ -395,7 +403,7 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg.get("palavras", [])]
     for lg in (novo.get("qa") or {}).get("logos", []):
         lg["t"] = f(lg["t"])
-    avisos: list[str] = []
+    avisos: list[str] = list(sobrepostas)
     novo["duracao"] = round(fim_novo, 4)
     tr = novo.get("trilha") or {}
     if tr.get("acorde_final"):
@@ -427,6 +435,33 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
                     "mexeu": sorted({x for p in g["pecas"] for x in p["_mexeu"]}),
                     "notas": [n for p in g["pecas"] for n in p["_nota"]]})
     return novo, rel, avisos
+
+
+# ------------------------------------------------------------------ voz sobreposta
+def separar_sobrepostas(edl: dict) -> dict:
+    """01/12: nenhuma peça de voz por cima de outra no filme. Sem sobreposição, nada muda (nem a marca). Com: as peças passam por
+    `aplicar` sem mexer em ponta nenhuma, que empurra a sobreposta para depois da anterior e reacomoda o resto do filme pelo mapa
+    de tempo; o aviso vai para `origem.avisos` e `qa.riscos`. Ajusta `edl` NO LUGAR. Devolve {"sobrepostas", "avisos"}."""
+    sob = VZ.sobreposicoes(edl.get("voz") or [])
+    if not sob:
+        return {"sobrepostas": [], "avisos": []}
+    vz = sorted(copy.deepcopy(edl["voz"]), key=lambda v: v["t0"])
+    for v in vz:
+        v["_s0"], v["_s1"], v["_nota"], v["_mexeu"] = v["s0"], v["s1"], [], set()
+    novo, _, avisos = aplicar(edl, vz)
+    resto = VZ.sobreposicoes(novo.get("voz") or [])
+    if resto:                                               # não devia: aplicar garante t0 >= t1 anterior
+        avisos.append("voz ainda sobreposta depois de separar: " + ", ".join(f"{x['antes']}/{x['depois']}" for x in resto))
+    marca = ((edl.get("origem") or {}).get("cortes_audio") or {}).get("voz") == hash_voz(edl.get("voz") or [])
+    edl.clear()
+    edl.update(novo)
+    origem = edl.setdefault("origem", {})
+    if marca:                                               # o corte pelo som já tinha rodado nesta lista: a marca acompanha
+        origem["cortes_audio"]["voz"] = hash_voz(edl["voz"])
+    origem["avisos"] = list(origem.get("avisos") or []) + [a for a in avisos if a not in (origem.get("avisos") or [])]
+    qa = edl.setdefault("qa", {})
+    qa["riscos"] = list(qa.get("riscos") or []) + [a for a in avisos if a not in (qa.get("riscos") or [])]
+    return {"sobrepostas": sob, "avisos": avisos}
 
 
 # ------------------------------------------------------------------ o passo

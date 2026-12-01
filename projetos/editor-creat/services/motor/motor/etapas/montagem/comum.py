@@ -16,6 +16,12 @@ from dataclasses import dataclass
 W_PADRAO, H_PADRAO, FPS_PADRAO = 1080, 1920, 30
 SR = 48000
 
+# Áudio do filme (AAC 256 kb/s, 48 kHz). Um lugar só: a composição codifica com isto e a mixagem mede o pico DEPOIS deste mesmo
+# codec (mix.limitar_no_codec). `-aac_pns 0` (01/12, Bastidor 27-11 V168/V172 +0,70 dBTP com o mix em -1,8): a substituição
+# perceptual de ruído do AAC do ffmpeg troca a banda aguda ruidosa (embaralha, risco, chimbal) por ruído sintético de fase
+# aleatória e o pico real sobe até +7 dB depois do limitador. Em 256 kb/s ela não economiza nada audível.
+CODEC_AUDIO = ["-c:a", "aac", "-b:a", "256k", "-ar", str(SR), "-aac_pns", "0"]
+
 
 def nice_prefixo(cfg=None) -> list[str]:
     n = getattr(cfg, "nice", 5) if cfg is not None else 5

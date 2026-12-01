@@ -17,7 +17,7 @@ import copy
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura")
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak")
 Y_LEGENDA_MAX = 0.66       # a zona segura (QA) barra texto abaixo de ~0,70 da altura com legenda de 2 linhas (V38, 29/11)
 
 
@@ -322,6 +322,18 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             feitos.append(f"legendas: sobem de {y:.2f} para {leg['y']:.2f} (texto fora da zona segura)")
         else:
             restantes.append("zona_segura")
+    tp = barram.get("true_peak")
+    if tp:
+        # 01/12 (Bastidor 27-11 V168/V172, +0,70 dBTP com o mix em -1,8): o estouro nascia no codec, não no EDL. A montagem nova
+        # (m2) mede o pico depois do AAC e limita ali; o EDL fica igual e a versão seguinte só monta de novo
+        feitos.append(f"pico real: {tp.get('detalhe') or tp.get('valor')} no filme; a montagem nova limita o som medido depois do codec")
+    if feitos:                                               # 01/12: o conserto nunca entrega voz por cima de voz
+        from motor.etapas.montagem import cortes as C
+        sb = C.separar_sobrepostas(novo)
+        if sb["sobrepostas"]:
+            _limpar_legenda(novo)
+            feitos += [f"voz {x['depois']} separada de {x['antes']} ({x['s']:.2f} s por cima; sairia em dobro)".replace(".", ",")
+                       for x in sb["sobrepostas"]]
     rosto = [c for c in (qa or {}).get("checagens") or [] if c.get("id") == "legenda_sobre_rosto" and not c.get("ok")]
     if rosto and feitos:
         # a legenda tem um y só para o filme todo (0,62): com cruzamento no rosto, ela desce um passo (teto 0,70, dentro da

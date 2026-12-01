@@ -45,8 +45,20 @@ FALAS = [
     [("e", 10.12, 10.40, 0.0), ("depois", 10.40, 11.30, 0.0), ("mais", 11.30, 12.20, 0.0)],
     # F01.7: pausa de 0,5 s NO MEIO da fala (o aperto de pausa do resolvedor corta ali), com «primeiro» também 300 ms cedo
     [("primeiro", 12.80, 13.30, 0.0, CEDO), ("segundo", 13.80, 14.25, 0.0)],
+    # v173 item 1 — F01.8 «fica com receio» e logo depois (20 ms) F01.9 «bastidores hoje», que a peça NÃO leva: «bastidores» tem
+    # um buraco de 60 ms no meio (o vale mais fundo da janela), e a fala segue colada até 18,6 s (sem extensão possível)
+    [("fica", 15.40, 15.80, 0.0), ("com", 15.90, 16.20, 0.0), ("receio", 16.30, 16.90, 0.0)],
+    [("bastidores", 16.92, 17.05, 0.0), ("", 17.11, 17.80, 0.0), ("hoje", 17.80, 18.60, 0.0)],
+    # v173 item 3 — F01.10 «velho»: a última sílaba vai 270 ms além do Whisper e um murmúrio de outra pessoa (RUIDOS) entra
+    # 80 ms depois do fim da voz: nenhum corte passa na régua 1
+    [("velho", 19.40, 20.00, 0.0)],
+    # v173 item 4 — F01.11 fala corrida de 2 s e, 70 ms depois, F01.12 «você» com a 1a sílaba curta (oclusão de 70 ms)
+    [("papo", 21.00, 22.00, 0.0), ("longo", 22.00, 23.00, 0.0)],
+    [("você", 23.07, 23.25, 0.0), ("", 23.32, 23.60, 0.0)],
 ]
-DUR = 15.0
+# som sem transcrição: (início, duração, f0, amplitude) — murmúrio de outra pessoa depois de «velho»
+RUIDOS = [(20.08, 0.32, 120, 0.06)]
+DUR = 24.5
 
 
 def fonte(pasta: pathlib.Path, nome: str = "fonte.wav") -> pathlib.Path:
@@ -61,6 +73,10 @@ def fonte(pasta: pathlib.Path, nome: str = "fonte.wav") -> pathlib.Path:
                 c = chiado(ch, 0.08)
                 j = int(round(b * SR)) - int(0.01 * SR)
                 x[j:j + len(c)] += c
+    for a, d, f0, amp in RUIDOS:
+        v = _voz(d, f0, amp, SR)
+        i = int(round(a * SR))
+        x[i:i + len(v)] += v
     p = pasta / nome
     sf.write(p, x, SR)
     return p
@@ -70,10 +86,16 @@ def montar(pasta: pathlib.Path) -> tuple[dict, pathlib.Path]:
     """Análise com as palavras do Whisper (fim CEDO antes do som) e o áudio da fonte; grava analise.json ao lado do áudio
     (a régua 3 da conferência lê a transcrição dali)."""
     wav = fonte(pasta)
-    an = analise(falas=[(f[0][1], " ".join(w[0] for w in f)) for f in FALAS], dur=DUR)
+    an = analise(falas=[(f[0][1], " ".join(w[0] for w in f if w[0])) for f in FALAS], dur=DUR)
     for seg, fala in zip(an["transcricao"]["segmentos"], FALAS):
-        seg["palavras"] = [[w[1], round(w[2] - (w[4] if len(w) > 4 else CEDO if k == len(fala) - 1 else 0.05), 2), w[0], 0.95]
-                           for k, w in enumerate(fala)]
+        pal = []
+        for k, w in enumerate(fala):
+            fim = round(w[2] - (w[4] if len(w) > 4 else CEDO if k == len(fala) - 1 else 0.05), 2)
+            if w[0]:
+                pal.append([w[1], fim, w[0], 0.95])
+            else:                                       # "" = o resto da palavra anterior (sílaba depois de uma oclusão)
+                pal[-1][1] = fim
+        seg["palavras"] = pal
         seg["s"], seg["e"] = seg["palavras"][0][0], seg["palavras"][-1][1]
     an["arquivo"]["chave"] = str(wav)
     an["derivados"]["audio_wav"] = str(wav)

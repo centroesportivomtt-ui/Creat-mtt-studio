@@ -39,7 +39,7 @@ _PY_SCHEMAS = str(config.SCHEMAS / "py")
 if _PY_SCHEMAS not in sys.path:
     sys.path.insert(0, _PY_SCHEMAS)
 
-VERSAO = "m1"
+VERSAO = "m2"   # m2 (01/12): AAC sem PNS + pico medido depois do codec; render antigo (m1) não é reaproveitado
 STEMS_PRIVADOS = ("reais",)          # nunca vão para o armazenamento (licença dos sons do banco)
 
 
@@ -241,6 +241,11 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
             tempos["composicao_juncao"] = res_comp.get("s_juncao")
             ps_cp.anotar(partes=len(res_comp["partes"]))
         ps_cp.achou(f"{res_comp.get('quadros')} quadros compostos" + (f", {res_comp['quadros_sem_plano']} sem plano" if res_comp.get("quadros_sem_plano") else ""))
+    if not janela and res_au.get("mix"):                   # 01/12: o pico real conferido no áudio DENTRO do filme, como a conferência
+        try:
+            res_au.update(cronometro("pico_final", MIX.conferir_final, res_comp["final"], res_au["mix"], edl, trabalho / "audio"))
+        except Exception as e:  # noqa: BLE001 - a trava nunca derruba a montagem: a conferência mede de novo e segura
+            res_au["pico_final_erro"] = f"{type(e).__name__}: {str(e)[:160]}"
     tempos["total"] = round(time.time() - t_ini, 2)
     cor = revisao_cor(edl, res_pl, trabalho / "cor")
     vigia.parar()
@@ -462,7 +467,11 @@ def etapa_montagem(ctx) -> dict:
     with passos.passo("montagem.cortes", ferramenta="régua de fala do editor (envelope do áudio da fonte, sem modelo)",
                       n=len(edl.get("voz") or [])) as ps_ct:
         rel_ct = CORTES.ajustar_edl(edl, fontes_edl, ctx.cfg)
-        ps_ct.anotar(mexidas=rel_ct.get("mexidas"), juntadas=rel_ct.get("juntadas")).achou(CORTES.achado(rel_ct))
+        # 01/12: nenhuma peça de voz por cima de outra no filme (somaria a voz em dobro); a que nasceu sobreposta é empurrada
+        rel_sb = CORTES.separar_sobrepostas(edl)
+        ps_ct.anotar(mexidas=rel_ct.get("mexidas"), juntadas=rel_ct.get("juntadas"),
+                     sobrepostas=len(rel_sb["sobrepostas"]) or None).achou(CORTES.achado(rel_ct) + (
+                         f"; {len(rel_sb['sobrepostas'])} peça(s) de voz sobreposta(s) separada(s)" if rel_sb["sobrepostas"] else ""))
     _sincronizar(edl, fontes_edl, ctx.cfg)
     if hash_obj(edl) != antes:
         arm.gravar(chave_edl, _bytes_json(edl))

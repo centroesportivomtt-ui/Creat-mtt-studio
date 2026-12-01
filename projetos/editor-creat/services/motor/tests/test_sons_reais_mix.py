@@ -72,7 +72,12 @@ def test_reais_none_sai_identico_ao_mix_de_antes(tmp_path):
     fx, _ = trilha.montar_sfx(edl, None)
     a = antigo.mixar(edl, voz.copy(), mus.copy(), fx.copy(), Fontes(edl), tmp_path / "a", None)
     b = MIX.mixar(edl, voz.copy(), mus.copy(), fx.copy(), Fontes(edl), tmp_path / "b", None, reais=None)
-    assert {k: v for k, v in a.items() if k not in ("mix", "stems")} == {k: v for k, v in b.items() if k not in ("mix", "stems")}
+    # 01/12: o limitador medido depois do codec (mix.limitar_no_codec) é posterior à M6 e só acrescenta o relatório dele; aqui
+    # o codec não passa do teto, então o mix sai idêntico ao de antes
+    novo = {k: v for k, v in b.items() if k not in ("mix", "stems")}
+    assert b["true_peak_codec_db"] <= -1.3 and b["codec_passadas"] == [b["true_peak_codec_db"]]
+    assert {k: v for k, v in a.items() if k not in ("mix", "stems")} == {k: v for k, v in novo.items()
+                                                                        if not (k.startswith("codec_") or k == "true_peak_codec_db")}
     assert set(b["stems"]) == {"voz", "trilha", "sfx", "direto", "ambiente"}
     assert np.array_equal(sf.read(a["mix"])[0], sf.read(b["mix"])[0])
     for k in a["stems"]:

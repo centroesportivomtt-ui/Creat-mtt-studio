@@ -51,6 +51,7 @@ CHIP_SERIE_FOLGA = 0.15       # o chip de série sai da frente do chip de nome (
 CHIP_SERIE_MIN = 1.5          # pedaço do chip de série menor que isto (entre dois chips de nome) não entra
 CHIP_SERIE_EMENDA = 1.0       # blocos com a mesma série separados por até 1 s (transição entre blocos): o chip fica, não sai e volta
 TESE_PASSO = 0.45       # partes da tese entram a cada 0,45 s no máximo: a frase fica inteira e parada mais tempo
+SOBREPOE_MAX = 0.5      # 01/12: voz sobreposta até isto é separada (a de trás anda); mais que isto é defeito do layout: recusa
 # formato "problema que é dom" (referência estudada em 01/12: docs/referencias/formato-criativo-demais-guilhermeleal.md):
 # um recurso tipográfico por frase. Cartões de tela cheia no começo do bloco, em série; palavras por cima da cena a partir
 # da 1a fala do bloco; mosaico na saída. Durações dentro do que o kit pede (cartão de número 0,6 a 1,2 s).
@@ -337,7 +338,7 @@ class Resolvedor:
                 a = g1 - manter
         pecas.append((a, s1))
         return {"clipe": c["id"], "fala": f, "s0": s0, "s1": s1, "pecas": pecas, "palavras": palavras,
-                "coladas": [[None, None] for _ in pecas], "i0": ws, "i1": we, "id": fd["id"], "corrigir": fd.get("corrigir") or []}
+                "coladas": [[None, None, None] for _ in pecas], "i0": ws, "i1": we, "id": fd["id"], "corrigir": fd.get("corrigir") or []}
 
     # --- corte no vale (01/12): a régua da conferência (fala_cortada) do lado de quem corta
     def _env(self, fid: str):
@@ -346,8 +347,9 @@ class Resolvedor:
             return None
         if fid not in self._env_memo:
             info = self._fontes({fid})[fid]
-            env = self.ouvido(info.get("audio") or info["chave"])
-            self._env_memo[fid] = (env, float(info.get("offset") or 0.0)) if env is not None else None
+            chave = info.get("audio") or info["chave"]
+            env = self.ouvido(chave)
+            self._env_memo[fid] = (env, float(info.get("offset") or 0.0), chave) if env is not None else None
         return self._env_memo[fid]
 
     def _vales_todas(self, resolvidas: dict) -> None:
@@ -376,41 +378,65 @@ class Resolvedor:
                  piso: float | None = None) -> tuple[list, list, list[str]]:
         """Cada ponta de peça vai para o vale de energia que passa na régua da conferência (audio_vales). Peças da mesma fala que
         se encostam (ou ficam sem corte limpo entre si) viram uma. `teto`/`piso` (tempo da fonte): a peça não passa daqui (outra
-        fala da direção começa/acaba ali). Devolve (peças, coladas, notas); coladas[k] = [nota do começo colado ou None, nota do
-        fim colado ou None]."""
+        fala da direção começa/acaba ali). Sem estender, o fim nunca passa do começo da próxima palavra transcrita e o começo
+        nunca volta para antes do fim da anterior (v173). Devolve (peças, coladas, notas); coladas[k] = [nota do começo colado
+        ou None, nota do fim colado ou None, fade do fim (s) ou None]."""
         out, notas = [], []
         for a, b in pecas:
             fid = self.fonte_de(cid, a)
             ev = self._env(fid)
             if ev is None:
-                out.append([a, b, None, None])
+                out.append([a, b, None, None, None])
                 continue
-            env, off = ev
-            dentro = [w for w in pal[ws:we + 1] if a <= (w[0] + w[1]) / 2 < b]
-            w_ini = dentro[0][0] if dentro else a
-            w_fim = dentro[-1][1] if dentro else b
+            env, off, chave = ev
+            idx = [i for i in range(ws, we + 1) if a <= (pal[i][0] + pal[i][1]) / 2 < b]
+            w_ini = pal[idx[0]][0] if idx else a
+            w_fim = pal[idx[-1]][1] if idx else b
+            prox = pal[idx[-1] + 1][0] - off if idx and idx[-1] + 1 < len(pal) else None
+            ant = pal[idx[0] - 1][1] - off if idx and idx[0] > 0 else None
+            estender = self._estender(env, off, chave, a, b, notas)
             ri = AV.ajustar_inicio(env, a - off, teto=w_ini - off + AV.PALAVRA_DENTRO, pal=pal, off=off,
-                                   piso=(piso - off) if piso is not None else None, estender=self.vozes != "varias")
+                                   piso=(piso - off) if piso is not None else None, estender=estender, ant=ant)
             rf = AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
-                                teto=(teto - off) if teto is not None else None, estender=self.vozes != "varias")
+                                teto=(teto - off) if teto is not None else None, estender=estender, prox=prox)
             a2, b2 = round(ri["s"] + off, 4), round(rf["s"] + off, 4)
             if b2 <= a2 + 0.05:                              # nada que se ouça entre as pontas novas: fica como estava
-                out.append([a, b, None, None])
+                out.append([a, b, None, None, None])
                 continue
             for r in (ri, rf):
                 self._vales["ajustados"] += r["como"] != "ok"
                 if r["como"] == "estendido":
                     self._vales["estendidos"] += 1
                     notas.append(r["nota"])
-            out.append([a2, b2, ri["nota"] if ri["como"] == "colada" else None, rf["nota"] if rf["como"] == "colada" else None])
+            out.append([a2, b2, ri["nota"] if ri["como"] == "colada" else None, rf["nota"] if rf["como"] == "colada" else None,
+                        rf.get("fade")])
         juntas = [out[0]]
-        for p in out[1:]:
+        for q2 in out[1:]:
             q = juntas[-1]
-            if p[0] <= q[1] + 1e-6 or q[3] or p[2]:          # sem corte limpo entre duas partes da mesma fala: uma peça só
-                q[1], q[3] = max(q[1], p[1]), p[3]
+            if q2[0] <= q[1] + 1e-6 or q[3] or q2[2]:        # sem corte limpo entre duas partes da mesma fala: uma peça só
+                q[1], q[3], q[4] = max(q[1], q2[1]), q2[3], q2[4]
             else:
-                juntas.append(p)
-        return [(q[0], q[1]) for q in juntas], [[q[2], q[3]] for q in juntas], notas
+                juntas.append(q2)
+        return [(q[0], q[1]) for q in juntas], [[q[2], q[3], q[4]] for q in juntas], notas
+
+    def _estender(self, env: dict, off: float, chave: str, a: float, b: float, notas: list):
+        """Pode estender a peça pela fala colada? Fora do diálogo, sim. No diálogo (vozes "varias"), só quando a continuação é da
+        MESMA pessoa (assinatura de voz e altura da voz, as funções da conferência); outra voz bloqueia (v173: sem extensão, 24
+        peças ficaram coladas em fala da mesma pessoa)."""
+        if self.vozes != "varias":
+            return True
+        audio = getattr(self.ouvido, "audio", None)
+        assinador = getattr(self.ouvido, "assinador", None)
+
+        def pode(lado: str, x: float, s: float) -> bool:
+            xa = audio(chave) if audio else None
+            if xa is None:
+                return False
+            ok, quem = AV.mesma_pessoa(env, xa, lado, x, (a - off, b - off), assinador() if assinador else None)
+            if not ok:
+                notas.append(f"diálogo: a fala colada {'depois' if lado == 'fim' else 'antes'} é de outra pessoa ({quem}): sem extensão")
+            return ok
+        return pode
 
     def _energia(self, aid, s0, s1, w0, w1):
         serie = self.energias.get(aid)
@@ -513,7 +539,7 @@ class Resolvedor:
                 if not rf:
                     continue
                 f0 = t
-                pecas = list(enumerate(zip(rf["pecas"], rf.get("coladas") or [[None, None]] * len(rf["pecas"]))))
+                pecas = list(enumerate(zip(rf["pecas"], rf.get("coladas") or [[None, None, None]] * len(rf["pecas"]))))
                 ant = voz[-1] if voz else None
                 if rf.get("junta_anterior") and ant is not None and ant["chaves"][-1] == (b["id"], kf - 1):
                     # junção (01/12): a fala continua a anterior na fonte, sem pausa: a peça anterior segue até o fim da 1a
@@ -524,6 +550,7 @@ class Resolvedor:
                     ant["t1"] = round(ant["t0"] + (ant["s1"] - ant["s0"]) / vel, 4)
                     ant["chaves"].append((b["id"], kf))
                     ant["colada"] = bool(ant["colada_ini"] or col[1])
+                    ant["fade_fim"] = col[2]
                     t = ant["t1"]
                     pecas = pecas[1:]
                 for k, ((s0, s1), col) in pecas:
@@ -531,7 +558,8 @@ class Resolvedor:
                     voz.append({"id": f"{b['id']}.{kf}.{k}", "bloco": b["id"], "fala": fd["id"], "chave": (b["id"], kf), "chaves": [(b["id"], kf)],
                                 "fonte": self.fonte_de(rf["clipe"], s0),
                                 "clipe": rf["clipe"], "s0": round(s0, 4), "s1": round(s1, 4), "t0": round(t, 4), "t1": round(t1, 4), "vel": vel,
-                                "imagem": fd.get("imagem", "misto"), "colada": bool(col[0] or col[1]), "colada_ini": bool(col[0])})
+                                "imagem": fd.get("imagem", "misto"), "colada": bool(col[0] or col[1]), "colada_ini": bool(col[0]),
+                                "fade_fim": col[2]})
                     t = t1
                 janelas_fala.setdefault(fd["id"], (f0, t, fd.get("imagem", "misto"), b))
                 if rf.get("fala_usada"):                    # cobertura/chip que citam a repetição também acham a janela
@@ -612,7 +640,8 @@ class Resolvedor:
             "blocos": L["blocos"],
             "fontes": self._fontes(usadas),
             "voz": [{k: v[k] for k in ("id", "bloco", "fala", "fonte", "s0", "s1", "t0", "t1", "vel")} | {"ganho_db": 0, "limpeza": {"atenuacao_db": 15, "mistura": 0.8, "auto": True},
-                     "texto": None} | ({"colada": True} if v.get("colada") else {}) for v in L["voz"]],
+                     "texto": None} | ({"colada": True} if v.get("colada") else {}) | ({"fade_fim": v["fade_fim"]} if v.get("fade_fim") else {})
+                    for v in L["voz"]],
             "planos": planos, "motion": motion, "legendas": legendas, "fx": fx,
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
@@ -623,7 +652,23 @@ class Resolvedor:
         }
         for v, vl in zip(edl["voz"], L["voz"]):
             v["texto"] = " ".join(_limpa(aplicar_vocabulario(p[2], self.voc)) for p in _palavras_da_peca(vl, resolvidas)) or None
+        self._sem_voz_sobreposta(edl)
         return edl
+
+    def _sem_voz_sobreposta(self, edl: dict) -> None:
+        """01/12: nenhuma peça de voz por cima de outra no filme (a montagem soma as duas: voz em dobro e pico alto). Sobreposição
+        pequena (junção, arredondamento) é separada como na montagem: a peça de trás anda para depois da anterior, sem cortar
+        palavra, e o resto do filme acompanha (aviso). Maior que SOBREPOE_MAX: o layout errou, o EDL é recusado."""
+        from motor.etapas.montagem import cortes as CORTES
+        from motor.etapas.montagem import voz as VZ
+        sob = VZ.sobreposicoes(edl.get("voz") or [])
+        if not sob:
+            return
+        grandes = [x for x in sob if x["s"] > SOBREPOE_MAX]
+        if grandes:
+            raise ErroResolucao([f"voz {x['depois']} começa {_br(x['s'])} s antes do fim de {x['antes']} (sobreposta no filme: a voz "
+                                 "sairia em dobro)" for x in grandes])
+        CORTES.separar_sobrepostas(edl)
 
     def _juntar_falas(self, resolvidas: dict) -> None:
         """Junção (01/12): falas seguidas no mesmo bloco, da mesma fonte, sem palavra entre elas na transcrição e sem pausa que dê
@@ -643,10 +688,10 @@ class Resolvedor:
                     continue
                 if b0 - a1 < AV.PAUSA_JUNTA or ra["coladas"][-1][1] or rb["coladas"][0][0]:
                     rb["junta_anterior"] = True
-                    ra["coladas"][-1][1] = rb["coladas"][0][0] = None
+                    ra["coladas"][-1][1] = rb["coladas"][0][0] = ra["coladas"][-1][2] = None
                     self._vales["juncoes"] += 1
         for rf in resolvidas.values():
-            for ini, fim in rf.get("coladas") or []:
+            for ini, fim, _fade in rf.get("coladas") or []:
                 for nota in (ini, fim):
                     if nota:
                         self._vales["coladas"] += 1

@@ -22,6 +22,23 @@ FADE = 0.025
 ALVO_LUFS = -17.0
 
 
+SOBREPOE_TOL = 0.005    # s: menos que isto é arredondamento (a emenda colada de 28 ms é feita aqui, a partir de t0 = t1 anterior)
+
+
+def sobreposicoes(voz: list[dict], tol: float = SOBREPOE_TOL) -> list[dict]:
+    """Peças de voz que começam antes de uma anterior acabar NO FILME (t0 < t1 de alguma peça anterior - tol). A colocação abaixo
+    SOMA as duas: voz em dobro, pico alto e palavra repetida. Devolve [{"antes", "depois", "s"}] na ordem do filme."""
+    out = []
+    ordem = sorted(voz or [], key=lambda v: (float(v["t0"]), float(v["t1"])))
+    fim, dono = None, None
+    for v in ordem:
+        if fim is not None and float(v["t0"]) < fim - tol:
+            out.append({"antes": dono, "depois": v.get("id"), "s": round(fim - float(v["t0"]), 4)})
+        if fim is None or float(v["t1"]) > fim:
+            fim, dono = float(v["t1"]), v.get("id")
+    return out
+
+
 CONTEXTO = 2.0           # s de áudio antes da peça só para a IA (a normalização dela tem memória de ~1 s); é descartado
 MISTURAS = (0.0, 0.6, 0.7, 0.8, 0.9, 1.0)
 QUEDA_VOZ_MAX = 0.15     # a nota da VOZ (DNSMOS SIG) não pode cair mais que isso em relação à melhor: regra "sem artefato"
@@ -171,12 +188,13 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         inicio = int(round(v["t0"] * SR)) - (xf if colar_ant else 0)
         y = y[max(0, corta - (xf if colar_ant else 0)):]
         alvo = int(round((v["t1"] - v["t0"]) * SR)) + (xf if colar_ant else 0)
-        y = y[: alvo + fd]
+        fade_fim = int(round(float(v.get("fade_fim") or 0) * SR))     # 01/12: corte sem vale limpo, fade que TERMINA no corte
+        y = y[: alvo + (0 if fade_fim else fd)]
         if len(y) == 0:
             continue
         ent = min(xf, len(y))
         y[:ent] *= np.sin(np.linspace(0, np.pi / 2, ent)) ** 2
-        sai = min(fd, len(y))
+        sai = min(fade_fim or fd, len(y))
         y[-sai:] *= np.cos(np.linspace(0, np.pi / 2, sai)) ** 2
         a = max(0, inicio)
         b = min(N, a + len(y))
