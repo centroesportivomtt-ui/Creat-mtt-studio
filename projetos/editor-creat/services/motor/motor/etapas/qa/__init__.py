@@ -10,8 +10,10 @@ cortada antes de terminar, voz da equipe dentro da peça e cobertura com a pesso
 """
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -47,6 +49,25 @@ def nome_janela(fid: str, a: float, b: float) -> str:
     return f"janela:{fid}:{float(a):.2f}-{float(b):.2f}"
 
 
+def _env_int(nome: str) -> int | None:
+    try:
+        v = int(str(os.environ.get(nome, "")).strip())
+    except ValueError:
+        return None
+    return v if v > 0 else None
+
+
+def escuta_paralela(cfg) -> tuple[int, int]:
+    """(transcrições ao mesmo tempo, threads do CTranslate2 em cada uma) da conferência.
+
+    EDITOR_QA_PARALELO (padrão 3; 1 desliga) e o orçamento EDITOR_QA_THREADS (senão EDITOR_ESCUTA_THREADS, senão
+    EDITOR_THREADS), dividido igualmente. O texto não muda: cada áudio passa pelo mesmo algoritmo, um por thread
+    (medido em 01/12: mesma saída, palavra e tempo, com 2 ou 4 threads e com 3 em paralelo)."""
+    total = _env_int("EDITOR_QA_THREADS") or _env_int("EDITOR_ESCUTA_THREADS") or max(1, int(getattr(cfg, "threads", 2) or 2))
+    n = max(1, min(_env_int("EDITOR_QA_PARALELO") or 3, total))
+    return n, max(1, total // n)
+
+
 class Conferencia:
     """Tudo que as checagens precisam, carregado só quando alguma pede (transcrição é cara: cache por arquivo)."""
 
@@ -69,6 +90,8 @@ class Conferencia:
         self._audio = None
         self._tr: dict = {}
         self._transcritor = False
+        self._futuros: dict = {}                # nome -> Future da transcrição adiantada (antecipar)
+        self._pool = None
         self._fonte_audio: dict = {}
         self.memo: dict = {}                    # medidas que mais de uma checagem usa (envelope da fonte, F0...)
 
@@ -141,8 +164,8 @@ class Conferencia:
         """Transcrição, pelo mesmo transcritor da conferência, do trecho [a, b] (tempo de fonte do EDL) da fonte `fid` (cache
         por janela). As palavras voltam em tempo relativo à janela. None sem as fontes ou sem transcritor."""
         nome = nome_janela(fid, a, b)
-        if nome in self._tr:
-            return self._tr[nome]
+        if nome in self._tr or nome in self._futuros:
+            return self.transcrever(nome, None)
         au = self.audio_fonte(fid, 16000)
         if au is None or b - a <= 0.05:
             return None
@@ -167,46 +190,128 @@ class Conferencia:
         if self._transcritor is False:
             try:
                 from motor.provedores import provedor
-                self._transcritor = provedor("transcricao", self.cfg)
+                tr = provedor("transcricao", self.cfg)
+                if getattr(tr, "concorrente", False):
+                    # a conferência tem o próprio orçamento de threads (EDITOR_QA_THREADS / EDITOR_ESCUTA_THREADS), dividido
+                    # entre as transcrições simultâneas; num_workers = n para o CTranslate2 rodar as n juntas de verdade
+                    n, th = escuta_paralela(self.cfg)
+                    tr = type(tr)(self.cfg, threads=th, trabalhadores=n)
+                self._transcritor = tr
             except Exception:  # noqa: BLE001
                 self._transcritor = None
         return self._transcritor
 
     def transcrever(self, nome: str, arq: pathlib.Path, *, normalizar_nivel: bool = False) -> dict | None:
-        """Transcrição (cache por nome). normalizar_nivel: leva o áudio a -20 LUFS antes (stem baixo, tipo tom de sala)."""
+        """Transcrição (cache por nome). normalizar_nivel: leva o áudio a -20 LUFS antes (stem baixo, tipo tom de sala).
+        Se `antecipar` já mandou este nome para a fila, espera o resultado de lá (mesmos parâmetros, mesmo texto)."""
         if nome in self._tr:
             return self._tr[nome]
-        tr = self.transcritor()
-        if tr is None or arq is None or not pathlib.Path(arq).exists():
-            self._tr[nome] = None
-            return None
-        alvo = pathlib.Path(arq)
-        if normalizar_nivel:
-            import soundfile as sf
-            x, sr = sf.read(str(arq), dtype="float32", always_2d=True)
-            x = x.mean(1)
-            if float(np.abs(x).max()) < 1e-7:
-                self._tr[nome] = {"segmentos": [], "silencio": True}
-                return self._tr[nome]
-            try:
-                import pyloudnorm as pyln
-                lf = pyln.Meter(sr).integrated_loudness(x.astype(np.float64))
-                g = 10 ** ((-20 - lf) / 20) if np.isfinite(lf) else 1.0
-            except Exception:  # noqa: BLE001
-                g = 0.1 / (np.sqrt(np.mean(x ** 2)) + 1e-9)
-            x = np.clip(x * g, -1, 1)
-            alvo = self.evid / f"_{nome}_norm.wav"
-            sf.write(str(alvo), x, sr, subtype="PCM_16")
+        fut = self._futuros.pop(nome, None)
+        self._tr[nome] = fut.result() if fut is not None else self._transcrever_agora(nome, arq, normalizar_nivel)
+        return self._tr[nome]
+
+    def _transcrever_agora(self, nome: str, arq, normalizar_nivel: bool = False, apagar: bool = False) -> dict | None:
+        """O trabalho de `transcrever`, sem mexer no cache (roda também nas threads de `antecipar`). apagar: o wav é
+        temporário desta chamada (janela adiantada) e sai no fim."""
         try:
-            r = tr.transcrever(alvo, idioma="pt", palavras=True)
-        except BaseException as e:  # noqa: BLE001 - MemoryError incluso; KeyboardInterrupt/SystemExit sobem
-            if isinstance(e, (KeyboardInterrupt, SystemExit)):
-                raise
-            r = {"segmentos": [], "erro": f"{type(e).__name__}: {e}"}
-        if normalizar_nivel:
-            alvo.unlink(missing_ok=True)
-        self._tr[nome] = r
-        return r
+            tr = self.transcritor()
+            if tr is None or arq is None or not pathlib.Path(arq).exists():
+                return None
+            alvo = pathlib.Path(arq)
+            if normalizar_nivel:
+                import soundfile as sf
+                x, sr = sf.read(str(arq), dtype="float32", always_2d=True)
+                x = x.mean(1)
+                if float(np.abs(x).max()) < 1e-7:
+                    return {"segmentos": [], "silencio": True}
+                try:
+                    import pyloudnorm as pyln
+                    lf = pyln.Meter(sr).integrated_loudness(x.astype(np.float64))
+                    g = 10 ** ((-20 - lf) / 20) if np.isfinite(lf) else 1.0
+                except Exception:  # noqa: BLE001
+                    g = 0.1 / (np.sqrt(np.mean(x ** 2)) + 1e-9)
+                x = np.clip(x * g, -1, 1)
+                alvo = self.evid / f"_{nome}_norm.wav"
+                sf.write(str(alvo), x, sr, subtype="PCM_16")
+            try:
+                extra = {"lote": True} if getattr(tr, "aceita_lote", False) else {}     # EDITOR_WHISPER_LOTE decide (padrão: não)
+                return tr.transcrever(alvo, idioma="pt", palavras=True, **extra)
+            except BaseException as e:  # noqa: BLE001 - MemoryError incluso; KeyboardInterrupt/SystemExit sobem
+                if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                    raise
+                return {"segmentos": [], "erro": f"{type(e).__name__}: {e}"}
+            finally:
+                if normalizar_nivel:
+                    alvo.unlink(missing_ok=True)
+        finally:
+            if apagar and arq is not None:
+                pathlib.Path(arq).unlink(missing_ok=True)
+
+    def antecipar(self, nomes) -> list[str]:
+        """Manda para uma fila de threads, logo no começo da conferência, as transcrições que as checagens de `nomes` vão
+        pedir (mix, stems e, no diálogo, as janelas de fonte da frase_repetida), com os MESMOS nomes de cache e parâmetros.
+        Elas correm juntas e por baixo das checagens de imagem; cada checagem só espera a dela. Só com transcritor que aceita
+        chamadas simultâneas (faster-whisper) e EDITOR_QA_PARALELO >= 2. Devolve os nomes adiantados."""
+        nomes = set(nomes)
+        n, _ = escuta_paralela(self.cfg)
+        if n < 2 or not ({"legenda_x_fala", "fala_cortada", "frase_repetida", "tom_sala_sem_voz"} & nomes):
+            return []
+        tr = self.transcritor()
+        if tr is None or not getattr(tr, "concorrente", False):
+            return []
+        tarefas: list[tuple] = []
+        if {"legenda_x_fala", "fala_cortada", "frase_repetida"} & nomes:
+            tarefas.append(("mix", self.mix if self.mix is not None else self.final, False, False))
+        ts = self.edl.get("tom_sala") or {}
+        difuso = bool(ts.get("difuso"))
+        if "ambiente" in self.stems:
+            # frase_repetida pula o ambiente difuso sem sílaba; tom_sala_sem_voz só transcreve o tom de sala não difuso
+            sem_silaba = False
+            if difuso and "frase_repetida" in nomes:
+                with contextlib.suppress(Exception):      # na dúvida, adianta (se ninguém usar, só gastou CPU)
+                    sem_silaba = modulacao_db(self.stems["ambiente"]) <= 2.5
+            if ("frase_repetida" in nomes and not (difuso and sem_silaba)) or ("tom_sala_sem_voz" in nomes and ts and not difuso):
+                tarefas.append(("stem_ambiente", self.stems["ambiente"], True, False))
+        if "direto" in self.stems and "frase_repetida" in nomes:
+            tarefas.append(("stem_direto", self.stems["direto"], True, False))
+        if "frase_repetida" in nomes and self.modo_vozes() == "varias" and self.fontes is not None:
+            # janela que não se prepara aqui é ouvida na hora, pela própria checagem
+            with contextlib.suppress(Exception):
+                import soundfile as sf
+
+                from motor.etapas.qa.frase_repetida import janelas_no_filme
+                for fid, js in janelas_no_filme(self.edl).items():
+                    for a, b in js:
+                        nome = nome_janela(fid, a, b)
+                        au = self.audio_fonte(fid, 16000)
+                        if au is None or b - a <= 0.05 or nome in self._tr or any(t[0] == nome for t in tarefas):
+                            continue
+                        x, off = au
+                        i, j = max(0, round((a - off) * 16000)), max(0, round((b - off) * 16000))
+                        arq = self.evid / f"_pre_{nome.replace(':', '_').replace('/', '_')}.wav"
+                        sf.write(str(arq), np.asarray(x[i:j], np.float32), 16000, subtype="PCM_16")
+                        tarefas.append((nome, arq, False, True))
+        tarefas = [t for t in tarefas if t[0] not in self._tr and t[0] not in self._futuros]
+        if len(tarefas) < 2:          # uma só: não há o que paralelizar, a checagem transcreve na hora como antes
+            for _, arq, _, apagar in tarefas:
+                if apagar:
+                    pathlib.Path(arq).unlink(missing_ok=True)
+            return []
+        from concurrent.futures import ThreadPoolExecutor
+        self._pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="qa-escuta")
+        for nome, arq, normal, apagar in tarefas:
+            self._futuros[nome] = self._pool.submit(self._transcrever_agora, nome, arq, normal, apagar)
+        return [t[0] for t in tarefas]
+
+    def encerrar(self) -> None:
+        """Fim da conferência: transcrição adiantada que ninguém pediu é cancelada (a que já começou termina antes de
+        sair) e o wav de janela adiantada que sobrou some."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
+        self._futuros.clear()
+        for p in self.evid.glob("_pre_janela_*.wav"):
+            p.unlink(missing_ok=True)
 
     @staticmethod
     def nao_verificado(tr: dict | None, onde: str = "mix") -> dict | None:
@@ -296,17 +401,24 @@ def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, e
     itens = []
     nomes = [n for n in CHECAGENS if not so or n in so]
     from motor.etapas import passos
-    for i, nome in enumerate(nomes):
-        c.ja_reprovou = any((not x["ok"]) and x["bloqueia"] for x in itens)     # checagem paga não roda em versão já reprovada
-        # mesa ao vivo: um passo da Lupa por checagem, com o resultado e o achado (o detalhe da checagem, sem o tempo)
-        with passos.passo(f"qa.{nome}", ferramenta=f"motor.etapas.qa.{nome}", nome=nome) as ps:
-            item = _rodar(nome, c)
-            itens.append(item)
-            ps.anotar(resultado="ok" if item["ok"] else ("reprovou" if item["bloqueia"] else "aviso"))
-            det = re.sub(r"\s*\[\d+(\.\d+)? s\]$", "", item.get("detalhe") or "").strip()
-            ps.achou(("reprovou: " if not item["ok"] and item["bloqueia"] else "") + det if det else ("reprovou" if not item["ok"] and item["bloqueia"] else None))
-        if progresso:
-            progresso((i + 1) / len(nomes), f"Conferência: {nome}")
+    try:
+        # mix, stems e janelas do diálogo transcritos juntos, por baixo das checagens de imagem; se adiantar quebrar, cada
+        # checagem transcreve na hora, como antes (mais lento, mesmo texto)
+        with contextlib.suppress(Exception):
+            c.antecipar(nomes)
+        for i, nome in enumerate(nomes):
+            c.ja_reprovou = any((not x["ok"]) and x["bloqueia"] for x in itens)     # checagem paga não roda em versão já reprovada
+            # mesa ao vivo: um passo da Lupa por checagem, com o resultado e o achado (o detalhe da checagem, sem o tempo)
+            with passos.passo(f"qa.{nome}", ferramenta=f"motor.etapas.qa.{nome}", nome=nome) as ps:
+                item = _rodar(nome, c)
+                itens.append(item)
+                ps.anotar(resultado="ok" if item["ok"] else ("reprovou" if item["bloqueia"] else "aviso"))
+                det = re.sub(r"\s*\[\d+(\.\d+)? s\]$", "", item.get("detalhe") or "").strip()
+                ps.achou(("reprovou: " if not item["ok"] and item["bloqueia"] else "") + det if det else ("reprovou" if not item["ok"] and item["bloqueia"] else None))
+            if progresso:
+                progresso((i + 1) / len(nomes), f"Conferência: {nome}")
+    finally:
+        c.encerrar()
     rel = {"versao": "1", "projeto": edl.get("projeto", "p"), "video": video_chave or str(final),
            "aprovado": not any((not x["ok"]) and x["bloqueia"] for x in itens), "checagens": itens, "tempo_s": round(time.time() - t0, 1)}
     from validar import erros
