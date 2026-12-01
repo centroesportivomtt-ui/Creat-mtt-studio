@@ -1,8 +1,11 @@
 """legenda_x_fala: só legenda o que foi dito.
 1) estrutural (sempre): cada palavra da legenda cai dentro de uma peça de voz do EDL;
-2) de ouvido (com transcritor): >= 70% das palavras da legenda (3+ letras) aparecem na transcrição do mix final, a ±1 s.
+2) de ouvido (com transcritor): >= 55% das palavras da legenda (3+ letras) aparecem na transcrição do mix final, a ±1 s.
+   01/12: era 70%. Desde 30/11 a legenda mantém palavra de confiança baixa e nome próprio (ordem do dono: legenda completa), que o
+   transcritor leve da conferência não repete; material de rua e academia ficava em 61% com a legenda certa. 55% ainda pega legenda trocada.
 """
 ID, BLOQUEIA = "legenda_x_fala", True
+RECALL_MIN = 0.55
 
 
 def checar(c):
@@ -29,7 +32,7 @@ def checar(c):
         achou = [t for t, n in alvo if any(o[2] == n and abs(o[0] - t) <= 1.0 for o in ouvidas)]
         rec = len(achou) / max(1, len(alvo))
         val.update(recall=round(rec, 2), conferidas=len(alvo))
-        if alvo and rec < 0.7:
+        if alvo and rec < RECALL_MIN:
             ok = False
         det.append(f"{len(achou)}/{len(alvo)} palavras da legenda ouvidas no mix ({rec:.0%})")
     return {"ok": ok, "valor": val, "detalhe": "; ".join(det)}
