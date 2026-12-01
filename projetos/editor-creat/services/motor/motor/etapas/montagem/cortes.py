@@ -269,6 +269,34 @@ def _pode_juntar(g: dict, v: dict) -> bool:
             and v["s0"] >= ult["s1"] - 0.03 and v.get("ganho_db", 0) == g["ganho_db"] and bool(mexida))
 
 
+PLANO_MAX_CINETICO = 3.8
+PLANO_ALVO_CINETICO = 2.8
+
+
+def reenquadrar_longos(planos: list[dict]) -> list[dict]:
+    """01/12 (estilo cinético): a junção de frases vizinhas da mesma fonte (`aplicar`) recriava plano de 7 s. Plano de fala que passa de
+    3,8 s é cortado em partes de ~2,8 s com salto de escala (1,0 <-> +14%) sobre a MESMA fonte: a imagem corta, o som não muda."""
+    import math
+    out = []
+    for p in planos:
+        dur = p["t1"] - p["t0"]
+        if dur <= PLANO_MAX_CINETICO or p.get("janela"):
+            out.append(p)
+            continue
+        n = max(2, round(dur / PLANO_ALVO_CINETICO))
+        for k in range(n):
+            a = p["t0"] + dur * k / n
+            b = p["t0"] + dur * (k + 1) / n
+            q = copy.deepcopy(p)
+            q["id"] = f"{p['id']}r{k}"
+            q["t0"], q["t1"] = round(a, 4), round(b, 4)
+            q["s0"] = round(p["s0"] + (a - p["t0"]) * p.get("vel", 1.0), 4)
+            if k % 2 == 1 and q.get("enquadre"):
+                q["enquadre"] = [[kf[0], round(kf[1] * 1.14, 4), *kf[2:]] for kf in q["enquadre"]]
+            out.append(q)
+    return out
+
+
 def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = False) -> tuple[dict, list[dict], list[str]]:
     """EDL novo (cópia), relatório por peça e avisos. `duracao_musica(chave) -> s | None` deixa a emenda única acompanhar."""
     antigo_dur = edl["duracao"]
@@ -337,6 +365,8 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             pl["s0"] = round(g["_s0"] + (t0n - g["_t0"]) * g["vel"], 4)
         pl["t0"], pl["t1"] = t0n, t1n
     novo["planos"] = [p for p in novo["planos"] if p["t1"] - p["t0"] > 0.02]
+    if (edl.get("legendas") or {}).get("modelo") == "legenda_cinetica":
+        novo["planos"] = reenquadrar_longos(novo["planos"])
     novo["voz"] = []
     for g in grupos:
         v = {k: g[k] for k in g if not k.startswith("_") and k != "pecas"}

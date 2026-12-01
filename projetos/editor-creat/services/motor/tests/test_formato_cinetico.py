@@ -387,3 +387,13 @@ def test_estilo_cinetico_corta_plano_longo_de_fala_em_reenquadres():
     fonte = inspect.getsource(R.Resolvedor._planos)
     assert "PLANO_MAX_CINETICO" in fonte and 'estilo") == "cinetico"' in fonte
     assert R.PLANO_MAX_CINETICO == 3.8 and R.PLANO_ALVO_CINETICO < R.PLANO_MAX_CINETICO
+
+
+def test_reenquadrar_longos_corta_plano_de_7_s_sem_mexer_na_fonte():
+    from motor.etapas.montagem.cortes import reenquadrar_longos
+    p = {"id": "P18", "t0": 38.9, "t1": 46.1, "fonte": "C08", "s0": 33.6, "vel": 1.12, "enquadre": [[0, 1.0, 0.5, 0.4], [1, 1.02, 0.5, 0.4]]}
+    out = reenquadrar_longos([p, {"id": "P19", "t0": 46.1, "t1": 47.0, "fonte": "C08", "s0": 1.0, "vel": 1.0, "enquadre": [[0, 1.0, 0.5, 0.4]]}])
+    assert len(out) == 4 and all(q["t1"] - q["t0"] <= 3.8 for q in out)
+    assert abs(out[0]["t0"] - 38.9) < 1e-6 and abs(out[2]["t1"] - 46.1) < 1e-3 and out[3]["id"] == "P19"
+    assert out[1]["enquadre"][0][1] > out[0]["enquadre"][0][1] * 1.1          # salto de escala se lê como corte
+    assert abs(out[1]["s0"] - (33.6 + (out[1]["t0"] - 38.9) * 1.12)) < 1e-3     # a fonte continua no ponto certo
