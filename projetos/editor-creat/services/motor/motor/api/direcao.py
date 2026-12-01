@@ -431,3 +431,15 @@ def memoria():
             "modos": [m for m in (loja.modo(n) for n in MODOS) if m],
             "looks": COR.catalogo(),
             "raiz_isolada": bool(os.environ.get("EDITOR_MEMORIA"))}
+
+
+@rotas.post("/projetos/{pid}/limpar-versoes")
+def limpar_versoes_rota(pid: str, corpo: dict):
+    """01/12: apaga todas as versões do projeto menos as de `manter` (arquivos, página de entregas e linhas do banco).
+    {"manter": ["v138"], "simular": true} só conta o que sairia."""
+    from motor import apagar
+    with _con() as (cfg, _):
+        try:
+            return apagar.limpar_versoes(cfg, pid, list((corpo or {}).get("manter") or []), simular=bool((corpo or {}).get("simular")))
+        except apagar.Recusa as e:
+            raise HTTPException(e.status, e.frase) from None

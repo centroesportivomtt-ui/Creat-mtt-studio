@@ -506,3 +506,87 @@ def varrer(con, agora: float | None = None) -> dict:
             arq.unlink(missing_ok=True)
             out["encerrados"] += 1
     return out
+
+
+# ---------------- limpar versões (01/12) ----------------
+RE_VERSAO = re.compile(r"^v[0-9]{1,3}$")
+
+
+def limpar_versoes(cfg, pid: str, manter: list[str], *, simular: bool = False) -> dict:
+    """Pedido do dono (01/12): depois do filme final, só ele fica. Apaga o que saiu de TODAS as outras versões do projeto:
+    arquivos em saidas/<pid>/<v>/, a pasta de montagem em <dados>/tmp/montagem/<pid>/<v>, a cópia na página de entregas
+    (Cloudflare) e as linhas de versoes e jobs. Fica: as versões em `manter`, as gravações (entrada/) e as leituras delas
+    (derivados/), o catálogo e a conversa. Recusa se algum job do projeto está pendente ou rodando."""
+    if not pid_valido(pid):
+        raise Recusa(404, "projeto não encontrado")
+    manter = [v for v in manter if isinstance(v, str)]
+    if not manter or any(not RE_VERSAO.fullmatch(v) for v in manter):
+        raise Recusa(422, "manter precisa de ao menos uma versão no formato v12")
+    con = banco.conectar(cfg.banco)
+    try:
+        if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+            raise Recusa(404, "projeto não encontrado")
+        for v in manter:
+            if con.execute("SELECT 1 FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone() is None:
+                raise Recusa(422, f"a versão {v} não existe neste projeto")
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+            raise Recusa(409, "o editor ainda está trabalhando neste projeto; espere a fila esvaziar")
+        alvo = [r["id"] for r in con.execute("SELECT id FROM versoes WHERE projeto=?", (pid,)).fetchall() if r["id"] not in manter]
+        entregas = (_dados(con, pid).get("entregas") or {})
+        rel = {"simulado": simular, "versoes": sorted(alvo, key=_ordem_v), "mantidas": sorted(manter), "arquivos": 0,
+               "pastas_tmp": 0, "r2": 0, "restos": []}
+        if simular:
+            return rel
+        from motor import refazer
+        arm = refazer._arm(cfg)
+        base_tmp = pathlib.Path(cfg.dados) / "tmp" / "montagem" / pid
+        s3 = b = None
+        from motor import entregas_r2
+        if entregas_r2.ligado():
+            try:
+                s3, b = entregas_r2.cliente_s3(), entregas_r2.bucket()
+            except Exception as e:  # noqa: BLE001
+                rel["restos"].append(f"r2: {type(e).__name__}")
+        for v in alvo:
+            pref = f"saidas/{pid}/{v}/"
+            try:
+                for k in arm.listar(pref):
+                    if isinstance(k, str) and k.startswith(pref):
+                        _apagar_chave(arm, k)
+                        rel["arquivos"] += 1
+            except Exception as e:  # noqa: BLE001
+                rel["restos"].append(f"{v}: {type(e).__name__}")
+            pasta = base_tmp / v
+            if pasta.is_dir() and not pasta.is_symlink() and pasta.resolve().parent == base_tmp.resolve():
+                shutil.rmtree(pasta, ignore_errors=True)
+                rel["pastas_tmp"] += 1
+            e = entregas.get(v) or {}
+            if s3 is not None:
+                for k in (e.get("video_k"), e.get("capa_k")):
+                    if k:
+                        try:
+                            s3.delete_object(Bucket=b, Key=k)
+                            rel["r2"] += 1
+                        except Exception as ex:  # noqa: BLE001
+                            rel["restos"].append(f"r2 {v}: {type(ex).__name__}")
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+                raise Recusa(409, "o editor começou a trabalhar; tente de novo quando a fila esvaziar")
+            for v in alvo:
+                con.execute("DELETE FROM versoes WHERE projeto=? AND id=?", (pid, v))
+                con.execute("DELETE FROM jobs WHERE projeto=? AND alvo=?", (pid, v))
+            d = _dados(con, pid)
+            for k in ("entregas", "aprovadas"):
+                if isinstance(d.get(k), dict):
+                    for v in alvo:
+                        d[k].pop(v, None)
+            con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+        log.info("limpar_versoes %s: %s", pid, rel)
+        return rel
+    finally:
+        con.close()
