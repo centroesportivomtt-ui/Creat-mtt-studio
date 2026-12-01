@@ -46,6 +46,7 @@ Nota: `.claude/agents/leitor-pedido.md`, `.claude/agents/redator-pedido.md` e `.
 - `agent-browser`: o navegador da casa com o método do agent-browser (sessão por tarefa, espera por condição).
 - `estudar-referencia`: o processo fixo quando o dono manda um vídeo ou post de referência de qualquer nicho (ler, transcrever, olhar quadros, classificar, separar diferencial de modismo, trazer pelo caminho seguro, responder curto, registrar em `docs/referencias/README.md`).
 - `edicao-de-video`: o processo de edição do bruto à entrega no Dropbox, com o pulo do gato, o portão de áudio e a ferramenta de inventário `edicao-de-video/ingerir.py`.
+- `direcao-ultra-criativa`: o padrão de direção da creat.MTT: o Claude é o cérebro, lê a emoção de cada cena e da fala (♥estado·energia·AUGE), dirige corte, zoom, música, cor, letra e transição pela vibe, e só diz "pronto" depois de olhar quadros em tamanho real. **Ler antes de dirigir qualquer vídeo.**
 - `painel-de-objecoes`: compradores simulados para achar objeção, frase e gancho antes de anunciar ou editar (hipótese, nunca previsão). Vem do founder-skill (MIT).
 - `calculadora-de-oferta`: a conta da oferta em reais, com CAC, mensalidade, LTV, teto de CAC e veredito calculado. Vem do founder-skill (MIT).
 - `oferta-empilhada`: montar a oferta (obstáculos, bônus que matam objeção, garantia com custo, equação de valor). Vem do founder-skill (MIT).
