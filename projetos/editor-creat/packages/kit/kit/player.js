@@ -42,9 +42,11 @@ import cartao_relogio from "./modelos/cartao_relogio.js";
 import palavra_tela from "./modelos/palavra_tela.js";
 import palavra_contorno from "./modelos/palavra_contorno.js";
 import palavra_cores from "./modelos/palavra_cores.js";
+// GSAP 3.15.1 (01/12): exemplo mínimo de SplitText por caractere
+import legenda_letra from "./modelos/legenda_letra.js";
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
-Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores });
+Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
 
 async function fontes() {
   await Promise.all([
