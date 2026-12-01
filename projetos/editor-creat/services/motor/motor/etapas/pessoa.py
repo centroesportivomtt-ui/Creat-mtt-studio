@@ -138,9 +138,9 @@ def ampliar(pequena: np.ndarray, w: int, h: int) -> np.ndarray:
 
 
 def usa_mascara(p: dict) -> bool:
-    """O plano pede a máscara? (fundo desfocado, pessoa em destaque ou pele tratada)"""
+    """O plano pede a máscara? (fundo desfocado, pessoa em destaque, pele tratada ou pessoa dentro da cena de outro momento)"""
     f, s = p.get("fundo") or {}, p.get("pessoa") or {}
-    return bool(f.get("desfoque") or f.get("destaque") or s.get("pele"))
+    return bool(f.get("desfoque") or f.get("destaque") or s.get("pele") or (p.get("cena") or {}).get("fundo"))
 
 
 def precisa(edl: dict) -> bool:

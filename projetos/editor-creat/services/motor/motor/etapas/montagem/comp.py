@@ -306,6 +306,205 @@ def suavizar_pele(img: np.ndarray, a: np.ndarray, forca: float) -> np.ndarray:
     return img
 
 
+# ---------------------------------------------------------------- pessoa dentro da cena (01/12)
+# Referência docs/referencias/formato-cinema-podcast-deepstory.md: quem fala sai do fundo real (máscara RVM) e entra no
+# plano de outro momento do catálogo (`plano.cena.fundo`, renderizado como um plano comum, id `<plano>~cena`). O áudio
+# continua o da fala; a imagem do falante é a mesma câmera da voz (o QA cobertura_sintonia vê o plano como sincronizado).
+CENA_ALTURA = 0.70         # a pessoa ocupa ~70% da altura do quadro
+CENA_POS = {"esq": 0.32, "centro": 0.50, "dir": 0.68}   # centro horizontal da pessoa (fração da largura)
+CENA_DESFOQUE = 0.35       # fundo: lente um pouco aberta (profundidade, não borrão)
+CENA_DESSAT = 0.30         # fundo: -30% de cor
+CENA_LUZ = 0.92            # fundo: -8% de luz (a pessoa, na frente, lê como mais perto)
+CENA_SOMBRA = 0.40         # sombra suave no contato (opacidade máxima)
+CENA_PE = 0.93             # pés visíveis: a base da pessoa pousa a 93% da altura
+CENA_ESCALA = (0.35, 1.0)  # nunca amplia o falante (nitidez); no mínimo 35%
+CENA_AMOSTRAS = 8          # quadros do começo do plano que fixam a escala e a posição (mediana da caixa)
+CENA_TOQUE_ALTO = 0.70     # pessoa que encosta nas DUAS laterais acima disto (fração da altura): close, o enquadre fica
+                           # (01/12, prova real: selfie com o ombro na lateral a 0,59 da altura virava ombro fantasma ao encolher)
+CENA_RAMPA = 0.14          # dissolve lateral (fração da largura) onde o tronco encosta nas laterais da fonte e a pessoa encolhe
+
+
+def caixa_pessoa(a: np.ndarray, limiar: float = 0.5) -> tuple[int, int, int, int, int, int] | None:
+    """(x0, y0, x1, y1, ye, yd, cx_cabeca) da pessoa na máscara; linha/coluna só conta com >= 0,5% de pixels de pessoa (fio solto não
+    estica a caixa). ye/yd = 1a linha em que a pessoa encosta na lateral esquerda/direita da fonte (h = não encosta). None sem
+    pessoa."""
+    m = a > limiar
+    h, w = m.shape
+    ys = np.flatnonzero(m.sum(1) >= max(1, 0.005 * w))
+    xs = np.flatnonzero(m.sum(0) >= max(1, 0.005 * h))
+    if len(ys) < 2 or len(xs) < 2:
+        return None
+    b = max(1, int(0.01 * w))
+
+    def toque(col: np.ndarray) -> int:
+        lin = np.flatnonzero(col)
+        return int(lin[0]) if len(lin) >= max(1, 0.005 * h) else h
+    cab = m[ys[0]:ys[0] + max(2, int(0.10 * h))]                 # a cabeça (10% da altura do topo da pessoa): é ela que o olho centra
+    hx = np.flatnonzero(cab.any(0))
+    meio = int(round(float(hx.mean()))) if len(hx) else (int(xs[0]) + int(xs[-1])) // 2
+    return (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1, toque(m[:, :b].any(1)), toque(m[:, w - b:].any(1)), meio)
+
+
+def transformacao_cena(caixas: list, W: int, H: int, cena: dict) -> dict | None:
+    """Função pura: caixas da pessoa nos primeiros quadros do plano -> escala e posição FIXAS no plano inteiro (a pessoa não
+    pula de tamanho quadro a quadro; o push-in do plano continua lendo como câmera). Pessoa cortada pela base do quadro (busto)
+    fica apoiada na base; com os pés à vista, pousa em CENA_PE com sombra de contato."""
+    cx = [c for c in caixas if c is not None]
+    if not cx:
+        return None
+    x0, y0, x1, y1 = (float(np.median([c[i] for c in cx])) for i in range(4))
+    toca = {"esq": x0 <= 0.01 * W, "dir": x1 >= 0.99 * W, "topo": y0 <= 0.01 * H, "base": y1 >= 0.97 * H}
+    te = float(np.median([c[4] if len(c) > 4 else (0 if c[0] <= 0.01 * W else H) for c in cx]))
+    td = float(np.median([c[5] if len(c) > 5 else (0 if c[2] >= 0.99 * W else H) for c in cx]))
+    pos = str(cena.get("pos") or "centro")
+    alto = toca["esq"] and toca["dir"] and min(te, td) < CENA_TOQUE_ALTO * H
+    if toca["topo"] or alto:
+        # cabeça cortada no topo, ou rosto/ombros encostando nas duas laterais (close de selfie): encolher deixaria o corte
+        # da fonte solto no meio do quadro. O enquadre fica o da fala, só o fundo muda.
+        return {"M": np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], np.float32), "s": 1.0, "busto": True, "toca": toca,
+                "ancora": "quadro", "pos": "enquadre da fala (close: o corte da fonte fica na borda)", "pes": None}
+    alt = max(1.0, y1 - y0)
+    s = float(np.clip(float(cena.get("altura") or CENA_ALTURA) * H / alt, *CENA_ESCALA))
+    busto = bool(toca["base"])
+    base = float(H) if busto else CENA_PE * H
+    ty = base - s * (float(H) if busto else y1)       # busto: a base do QUADRO da fonte vai para a base (o corte some na borda)
+    alvo = CENA_POS.get(pos, 0.5) * W
+    cab = float(np.median([c[6] if len(c) > 6 else (c[0] + c[2]) / 2 for c in cx]))
+    tx = alvo - s * cab                               # a cabeça no ponto pedido (o corpo se ajusta dentro do quadro abaixo)
+    larg = s * (x1 - x0)
+    ancora = None
+    if toca["esq"] and not toca["dir"]:               # braço/perna cortados pela lateral da fonte: o corte fica na borda do
+        tx, ancora = 0.0, "esq"                       # quadro (a pessoa entra pela lateral), nunca solto no meio
+    elif toca["dir"] and not toca["esq"]:
+        tx, ancora = W - s * W, "dir"
+    elif not (toca["esq"] or toca["dir"]) and larg < 0.96 * W:   # a pessoa inteira dentro do quadro (2% de folga)
+        tx = float(np.clip(tx, 0.02 * W - s * x0, 0.98 * W - s * x1))
+    else:                                             # tronco largo (encosta embaixo nas duas laterais): a borda do quadro corta
+        tx = float(np.clip(tx, 0.15 * W - s * cab, 0.85 * W - s * cab))   # o corpo, a cabeça fica a 15% da borda no mínimo
+    if ancora and ancora != pos:
+        pos = f"{ancora} (pedido {cena.get('pos') or 'centro'}: o corte da fonte fica na borda)"
+    return {"M": np.array([[s, 0.0, tx], [0.0, s, ty]], np.float32), "s": round(s, 4), "busto": busto, "toca": toca,
+            "ancora": ancora, "pos": pos, "toque": (round(te / H, 3), round(td / H, 3)),
+            "pes": None if busto else (round(tx + s * (x0 + x1) / 2, 1), round(base, 1), round(larg, 1))}
+
+
+def preparar_mascara(a: np.ndarray, tf: dict) -> np.ndarray:
+    """Máscara do recorte no quadro da FONTE: borda apertada (sem o anel de fundo antigo), pena de ~2 px (no quadro de 1080) e
+    rampa nas bordas da fonte que a pessoa toca (ombro cortado pela lateral, cabeça cortada no topo), menos na base do busto,
+    que fica na base do quadro."""
+    cv2 = _cv2()
+    h, w = a.shape[:2]
+    m = np.clip((a.astype(np.float32) - 0.2) / 0.6, 0.0, 1.0)   # aperta a meia-tinta da borda (o halo mora em a < 0,2)
+    sig = max(0.5, 0.85 * w / 1080.0)                            # pena ~2 px
+    m = cv2.GaussianBlur(m, (0, 0), sig)
+    toca, ancora = tf.get("toca") or {}, tf.get("ancora")
+    if ancora == "quadro":                                       # enquadre da fala mantido: as bordas da fonte são as do quadro
+        return m
+    # tronco/braço cortado pela lateral da fonte com a pessoa encolhida: dissolve largo (14% da largura), com curva suave e
+    # só da altura em que encosta para baixo (o rosto e os ombros de cima ficam inteiros)
+    r = max(2, int(CENA_RAMPA * w))
+    u = np.linspace(0.0, 1.0, r, dtype=np.float32)
+    rampa = u * u * (3.0 - 2.0 * u)
+    te, td = tf.get("toque") or (1.0, 1.0)
+    for lado, frac in (("esq", te), ("dir", td)):
+        if not toca.get(lado) or ancora == lado:
+            continue
+        y0 = max(0, int((frac - 0.08) * h))
+        alt = np.clip((np.arange(h - y0, dtype=np.float32)) / max(1.0, 0.08 * h), 0.0, 1.0)[:, None]   # entra em 8% da altura
+        fator = 1.0 - alt * (1.0 - (rampa[None, :] if lado == "esq" else rampa[::-1][None, :]))
+        if lado == "esq":
+            m[y0:, :r] *= fator
+        else:
+            m[y0:, w - r:] *= fator
+    if toca.get("base") and not tf.get("busto"):
+        rb = max(2, int(0.06 * h))
+        m[h - rb:, :] *= np.linspace(1.0, 0.0, rb, dtype=np.float32)[:, None]
+    return m
+
+
+def _cor_da_pessoa(fr: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """Descontaminação da borda: onde a máscara é parcial, a cor do pixel ainda tem o fundo ANTIGO; troca pela cor da própria
+    pessoa vizinha (convolução normalizada do miolo, em 1/4 da resolução: a cor de borda não pede detalhe). Sem isso o recorte
+    sai com um anel da sala original. Só a caixa da borda é misturada (de ~47 para ~12 ms em 1080x1920)."""
+    cv2 = _cv2()
+    h, w = fr.shape[:2]
+    borda = (a > 0.02) & (a < 0.95)
+    ys, xs = np.flatnonzero(borda.any(1)), np.flatnonzero(borda.any(0))
+    if not len(ys):
+        return fr
+    pw, ph = max(8, w // 4), max(8, h // 4)
+    peq = cv2.resize(fr, (pw, ph), interpolation=cv2.INTER_AREA).astype(np.float32)
+    miolo = cv2.resize((a > 0.9).astype(np.float32), (pw, ph), interpolation=cv2.INTER_AREA)
+    sig = max(1.0, 1.5 * pw / 270.0)
+    num = cv2.GaussianBlur(peq * miolo[:, :, None], (0, 0), sig)
+    den = cv2.GaussianBlur(miolo, (0, 0), sig)[:, :, None]
+    viz = np.clip(np.where(den > 1e-3, num / np.maximum(den, 1e-3), peq) + 0.5, 0, 255).astype(np.uint8)
+    y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
+    fy, fx = h / ph, w / pw
+    qy0, qx0 = max(0, int(y0 / fy) - 1), max(0, int(x0 / fx) - 1)
+    qy1, qx1 = min(ph, int(np.ceil(y1 / fy)) + 1), min(pw, int(np.ceil(x1 / fx)) + 1)
+    Y0, X0 = int(round(qy0 * fy)), int(round(qx0 * fx))
+    sub = cv2.resize(viz[qy0:qy1, qx0:qx1], (int(round(qx1 * fx)) - X0, int(round(qy1 * fy)) - Y0), interpolation=cv2.INTER_LINEAR)
+    viz = sub[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0]
+    peso = np.clip((a[y0:y1, x0:x1].astype(np.float32) - 0.5) / 0.45, 0.0, 1.0)   # a >= 0,95: o pixel é da pessoa, fica
+    out = fr.copy()
+    out[y0:y1, x0:x1] = cv2.blendLinear(fr[y0:y1, x0:x1], viz, peso, 1.0 - peso)
+    return out
+
+
+def fundo_profundo(fundo: np.ndarray, cena: dict) -> np.ndarray:
+    """O plano do momento atrás da pessoa: leve desfoque, menos cor e um pouco menos de luz (profundidade)."""
+    cv2 = _cv2()
+    h, w = fundo.shape[:2]
+    desf = float(cena.get("desfoque", CENA_DESFOQUE) or 0.0)
+    dess = float(cena.get("dessat", CENA_DESSAT) or 0.0)
+    out = fundo
+    if desf > 0:
+        pw, ph = max(8, w // 2), max(8, h // 2)
+        peq = cv2.resize(fundo, (pw, ph), interpolation=cv2.INTER_AREA)
+        peq = cv2.GaussianBlur(peq, (0, 0), (1.0 + 7.0 * desf) * pw / 540.0)
+        out = cv2.resize(peq, (w, h), interpolation=cv2.INTER_LINEAR)
+    if dess > 0 or CENA_LUZ != 1.0:
+        cinza = cv2.cvtColor(cv2.cvtColor(out, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        out = cv2.addWeighted(out, CENA_LUZ * (1.0 - dess), cinza, CENA_LUZ * dess, 0.5)
+    return out
+
+
+def compor_cena(fr: np.ndarray, a: np.ndarray, fundo: np.ndarray, tf: dict, cena: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Função pura: falante `fr` (máscara `a` 0..1, no quadro da fonte) recortado, escalado e posto (tf) sobre o `fundo` (outro
+    plano, mesmo tamanho). Devolve (quadro, máscara da pessoa JÁ no quadro final): o texto de trás e a mão na frente usam ela."""
+    cv2 = _cv2()
+    h, w = fr.shape[:2]
+    pessoa = _cor_da_pessoa(fr, a)
+    pw_ = cv2.warpAffine(pessoa, tf["M"], (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    mw = mascara_na_cena(a, tf)
+    bg = fundo_profundo(fundo, cena)
+    forca = float(cena.get("sombra", CENA_SOMBRA) or 0.0)
+    if forca > 0:
+        # sombra suave: a silhueta borrada, um pouco abaixo e ao lado (luz de cima), só no fundo; em 1/4 da resolução
+        qw, qh = max(8, w // 4), max(8, h // 4)
+        sq = cv2.resize(mw, (qw, qh), interpolation=cv2.INTER_AREA)
+        sq = cv2.warpAffine(sq, np.float32([[1, 0, 0.010 * qw], [0, 1, 0.008 * qh]]), (qw, qh))
+        sq = cv2.GaussianBlur(sq, (0, 0), 0.012 * qh + 0.5) * (0.55 * forca)
+        pes = tf.get("pes")
+        if pes:                                          # pés à vista: sombra de contato (elipse achatada no chão)
+            el = np.zeros((qh, qw), np.float32)
+            cx, cy, larg = pes[0] * qw / w, pes[1] * qh / h, pes[2] * qw / w
+            cv2.ellipse(el, (int(round(cx)), int(round(cy))), (max(1, int(0.45 * larg)), max(1, int(0.012 * qh))), 0, 0, 360, 1.0, -1)
+            sq = np.maximum(sq, cv2.GaussianBlur(el, (0, 0), 0.008 * qh + 0.5) * forca)
+        sombra = cv2.resize(sq, (w, h), interpolation=cv2.INTER_LINEAR)
+        bg = cv2.blendLinear(np.zeros_like(bg), bg, sombra, 1.0 - sombra)
+    out = cv2.blendLinear(pw_, bg, mw, 1.0 - mw)
+    return out, mw
+
+
+def mascara_na_cena(a: np.ndarray, tf: dict) -> np.ndarray:
+    """A máscara da pessoa no lugar em que ela fica no quadro final (a mesma de `compor_cena`)."""
+    cv2 = _cv2()
+    h, w = a.shape[:2]
+    return cv2.warpAffine(preparar_mascara(a, tf), tf["M"], (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
 def texto_atras(img: np.ndarray, val, a: np.ndarray) -> tuple[np.ndarray, float]:
     """Camada do kit ATRÁS da pessoa: fundo + texto, e a pessoa (máscara a) volta por cima. Devolve (quadro, parte do texto que
     a pessoa cobre, 0..1)."""
@@ -447,8 +646,66 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     if not ultimo:
                         break
                 rd.close()
-            um_cache[(i, ultimo)] = fr
+            um_cache[(i, ultimo)] = cena_solta(i, fr, ultimo)
         return um_cache[(i, ultimo)]
+
+    from motor.etapas.montagem.planos import id_cena
+    tf_cache: dict = {}
+
+    def cena_de(i: int) -> dict | None:
+        c = planos[i].get("cena") if 0 <= i < len(planos) else None
+        return c if isinstance(c, dict) and c.get("fundo") else None
+
+    def arq_fundo(i: int) -> str | None:
+        a2 = planos_res.get(id_cena(planos[i]["id"]), {}).get("arquivo")
+        return a2 if a2 and os.path.exists(a2) else None
+
+    def com_memoria_guardada(fn):
+        """Roda fn com o modelo zerado e devolve a memória como estava (passada prévia e composição seguem de onde estavam)."""
+        guarda = list(rec._estado) if getattr(rec, "_estado", None) is not None else None
+        rec.novo_plano()
+        try:
+            return fn()
+        finally:
+            if guarda is not None:
+                rec._estado = guarda
+
+    def tf_cena(i: int) -> dict | None:
+        """Escala e posição da pessoa no plano i: mediana da caixa nos CENA_AMOSTRAS primeiros quadros, uma vez por plano. É
+        a mesma conta em toda parte da composição em partes (mesmos quadros, mesmo modelo): a pessoa nunca pula de lugar."""
+        if i not in tf_cache:
+            tf = None
+            arq = planos_res.get(planos[i]["id"], {}).get("arquivo")
+            if rec is not None and cena_de(i) and arq_fundo(i) and arq and os.path.exists(arq):
+                def medir():
+                    caixas = []
+                    rd = leitor(arq, W, H, 0.0)
+                    for q in rd:
+                        caixas.append(caixa_pessoa(rec.alfa(q)))
+                        if len(caixas) >= CENA_AMOSTRAS:
+                            break
+                    rd.close()
+                    return caixas
+                tf = transformacao_cena(com_memoria_guardada(medir), W, H, cena_de(i))
+            tf_cache[i] = tf
+        return tf_cache[i]
+
+    def cena_solta(i: int, fr, ultimo: bool):
+        """Quadro solto do plano i (o vizinho que o salto/gl mostra na emenda) já com a pessoa dentro da cena."""
+        if fr is None or cena_de(i) is None or tf_cena(i) is None:
+            return fr
+        n = quadro(planos[i]["t1"], FPS) - quadro(planos[i]["t0"], FPS)
+        rd = leitor(arq_fundo(i), W, H, max(0, n - 3) / FPS if ultimo else 0.0)
+        f2 = None
+        for q in rd:
+            f2 = q
+            if not ultimo:
+                break
+        rd.close()
+        if f2 is None:
+            return fr
+        a = com_memoria_guardada(lambda: rec.alfa(fr))
+        return compor_cena(fr, a, f2, tf_cena(i), cena_de(i))[0]
 
     def vizinhos(tt: float, i: int, anterior):
         """Só quando um salto está no ar: o anterior é o último quadro já visto (ou lido do plano i-1); o seguinte, o 1o de i+1."""
@@ -473,7 +730,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
               "ms_mascara": 0.0, "sem_modelo": bool(dir_overlay_atras or any((p.get("fundo") or {}).get("desfoque") or (p.get("fundo") or {}).get("destaque")
                                                      for p in edl["planos"]))
               and rec is None,
-              "pele_sem_modelo": rec is None and any((p.get("pessoa") or {}).get("pele") for p in edl["planos"])}   # automática: só registra
+              "pele_sem_modelo": rec is None and any((p.get("pessoa") or {}).get("pele") for p in edl["planos"]),   # automática: só registra
+              "cena_quadros": 0, "cena_planos": [], "cena_sem_modelo": rec is None and any((p.get("cena") or {}).get("fundo") for p in edl["planos"])}
     oculto_soma = 0.0
     t_masc = 0.0
 
@@ -513,6 +771,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     guardadas[k] = pq                        # a composição reaproveita (não roda o modelo duas vezes)
                 t_masc += time.time() - tm
                 pessoa["quadros_mascara"] += 1
+                if tf_cena(i) is not None:                   # pessoa dentro da cena: o texto é medido contra a pessoa já posta
+                    a = mascara_na_cena(a, tf_cena(i))
                 pessoa_vista = pessoa_vista or float(a.mean()) > 0.02
                 val = ov_atras.pegar(k)
                 for d in DESLOCA:
@@ -598,6 +858,22 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         # confundia pescoço, ombro e dobra da camisa com mão e APAGAVA as letras (AMBIENTE/PERCEBER/CADA, v70 aos 31 s).
         # Legenda inteira vale mais que a mão na frente: padrão desligado; quem quiser liga com pessoa.maos_na_frente no plano.
         mao = float(os.environ.get("EDITOR_MAOS_NA_FRENTE", "0") or 0.0) if mao is None else float(mao)
+        cena = cena_de(i)
+        rd2, tf, f2 = None, None, None
+        if cena is not None:
+            tf = tf_cena(i)                                  # antes do novo_plano: a medida devolve a memória como estava
+            info = {"plano": p["id"], "momento": cena.get("momento")}
+            if rec is None:
+                info["decisao"] = "sem modelo de pessoa: o plano da fala entra como gravado"
+            elif arq_fundo(i) is None:
+                info["decisao"] = "sem o clipe do fundo: o plano da fala entra como gravado"
+            elif tf is None:
+                info["decisao"] = "nenhuma pessoa achada no começo do plano: o plano da fala entra como gravado"
+            else:
+                rd2 = leitor(arq_fundo(i), W, H, pular(k - p0, k))
+                info.update(escala=tf["s"], pos=tf["pos"], busto=tf["busto"], decisao="pessoa dentro da cena")
+            pessoa["cena_planos"].append(info)
+        ult_cena = None
         if rec is not None:
             rec.novo_plano()                                 # a máscara tem memória entre quadros: zera no corte
         while k < min(p1, fb):
@@ -606,6 +882,11 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 fr = reserva()
             ult = fr
             img = fr.copy()
+            if rd2 is not None:
+                q2 = next(rd2, None)
+                if q2 is not None:
+                    f2 = q2                                  # fundo que acaba antes do plano: segura o último quadro
+            na_cena = rd2 is not None and f2 is not None
             atras_val = ov_atras.pegar(k)
             a = None
             d_at = posicao.get(k, 0.0)
@@ -614,7 +895,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             else:
                 atras_frente = None
                 atras_val = deslocar(atras_val, int(round((d_at or 0.0) * H)), H)
-            if rec is not None and (desf > 0 or dest > 0 or pele > 0 or atras_val is not None):
+            if rec is not None and (desf > 0 or dest > 0 or pele > 0 or atras_val is not None or na_cena):
                 tm = time.time()
                 if k in estado_fim and estado_fim[k][0] == i:   # saiu da janela guardada: o modelo segue quente, sem pulo
                     rec._estado = estado_fim.pop(k)[1]
@@ -628,10 +909,14 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 if pele > 0:
                     img = suavizar_pele(img, a, pele)
                     pessoa["pele_quadros"] += 1
-                if dest > 0:
+                if na_cena:                                  # o fundo real sai; o destaque e o desfoque dele não se aplicam
+                    img, a = compor_cena(img, a, f2, tf, cena)
+                    ult_cena = img.copy()                    # cópia: o texto de trás escreve no img logo abaixo
+                    pessoa["cena_quadros"] += 1
+                if dest > 0 and not na_cena:
                     img = destacar(img, a, dest)
                     pessoa["destaque_quadros"] += 1
-                if desf > 0:
+                if desf > 0 and not na_cena:
                     img = desfocar_fundo(img, a, desf)
                     pessoa["desfoque_quadros"] += 1
                 if atras_val is not None:
@@ -641,16 +926,17 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     pessoa["atras_oculto_max"] = max(pessoa["atras_oculto_max"], round(oc, 3))
             elif atras_val is not None:                     # sem modelo: por cima e depois do FX, exatamente como antes
                 atras_frente = atras_val
+            base_pessoa = ult_cena if na_cena and ult_cena is not None else fr   # o quadro SEM texto (gagueira, mão na frente)
             if efeitos:
                 img = FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, i, anterior))
-                hist.append(fr)
+                hist.append(base_pessoa)
                 if len(hist) > 4:
                     hist.pop(0)
             if atras_frente is not None:
                 img = Overlay.aplicar(img, atras_frente)
             frente_val = ov.pegar(k)
             if a is not None and mao > 0 and frente_val is not None:   # máscara já calculada neste quadro: sem custo extra
-                caixa = MAOS.peso_maos_caixa(fr, a, mao)     # 27/11: antes do texto, e só a caixa da mão é guardada
+                caixa = MAOS.peso_maos_caixa(base_pessoa, a, mao)     # 27/11: antes do texto, e só a caixa da mão é guardada
                 if caixa is not None:
                     y0, x0, pm = caixa
                     antes = img[y0:y0 + pm.shape[0], x0:x0 + pm.shape[1]].copy()
@@ -667,6 +953,10 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 progresso(escritos / max(1, fb - fa), f"Composição: {escritos}/{fb - fa} quadros")
         if hasattr(rd, "close"):
             rd.close()
+        if rd2 is not None:
+            rd2.close()
+        if ult_cena is not None:
+            ult = ult_cena                                   # o vizinho do salto e o buraco seguram o quadro COMPOSTO
     while k < fb:                                            # depois do último plano (fecho cheio do kit)
         img = reserva().copy()
         img = frente(FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, len(planos) - 1, ult)), k)
@@ -815,7 +1105,7 @@ def _parte(idx: int, edl: dict, planos_res: dict, dir_overlay, saida: str, quadr
 def _juntar_pessoa(rs: list[dict]) -> dict:
     ps = [r["pessoa"] for r in rs]
     out = dict(ps[0])
-    for c in ("quadros_mascara", "maos_quadros", "atras_quadros", "desfoque_quadros", "destaque_quadros", "pele_quadros"):
+    for c in ("quadros_mascara", "maos_quadros", "atras_quadros", "desfoque_quadros", "destaque_quadros", "pele_quadros", "cena_quadros"):
         out[c] = sum(p.get(c, 0) for p in ps)
     out["atras_oculto_max"] = max(p.get("atras_oculto_max", 0.0) for p in ps)
     out["atras_oculto_medio"] = (round(sum(p.get("atras_oculto_medio", 0.0) * p.get("atras_quadros", 0) for p in ps)
@@ -823,6 +1113,8 @@ def _juntar_pessoa(rs: list[dict]) -> dict:
     out["ms_mascara"] = round(sum(p.get("ms_mascara", 0.0) * p.get("quadros_mascara", 0) for p in ps)
                               / max(1, out["quadros_mascara"]), 1)
     out["janelas_atras"] = [j for p in ps for j in p.get("janelas_atras", [])]
+    vistos: set = set()
+    out["cena_planos"] = [c for p in ps for c in p.get("cena_planos", []) if not (c["plano"] in vistos or vistos.add(c["plano"]))]
     return out
 
 

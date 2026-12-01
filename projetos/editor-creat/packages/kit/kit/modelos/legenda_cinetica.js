@@ -21,13 +21,16 @@
 //   corChave: "vermelho" (#E5231B, padrão) | "ambar" (#F5B84D)
 //   porPagina: máximo de unidades por página, chave incluída (5). A página também troca em pausa > 0,45 s
 //              e quando chega uma 2ª chave (máximo 1 por página).
+//   letras: true -> a palavra-chave entra LETRA POR LETRA (SplitText, ctx.dividir): 1 letra a cada quadro, cada letra com
+//           escala 1,3 -> 1 em 0,12 s, sem borrão e sem rastro (lição do v138: borrão virava barra). O resto da página
+//           continua como sempre (cada palavra visível desde o seu quadro). Sem `letras`, o soco da palavra inteira de sempre.
 export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
 
-export default function legenda_cinetica(ctx, c) {
+export default async function legenda_cinetica(ctx, c) {
   const { el, tl, EASE, W, H, ZONA, clamp, blurDirecional } = ctx;
   const p = c.props;
   const tam = p.tamanho ?? 72;
@@ -36,6 +39,8 @@ export default function legenda_cinetica(ctx, c) {
   const porPagina = p.porPagina ?? 5;
   const PAUSA = 0.45;
   const SOCO = 0.17;   // 5 quadros a 30 fps
+  const LETRA_DUR = 0.12;                    // letra por letra: cada letra pousa (1,3 -> 1) em 0,12 s
+  const porLetra = [];                       // chaves que entram letra por letra: divididas depois de montar a página
 
   // 1) palavras normalizadas
   const cruas = (p.palavras ?? []).map((w) => {
@@ -191,7 +196,10 @@ export default function legenda_cinetica(ctx, c) {
       // nasce visível no tempo exato (opacidade 1 desde o primeiro quadro)
       tl.set(s, { opacity: 0 }, c.de);
       tl.set(s, { opacity: 1 }, w.i);
-      if (ehK) {
+      if (ehK && p.letras) {
+        porLetra.push({ s, w, caixa, n });
+        cueChaves.push(w.i);
+      } else if (ehK) {
         // 01/12 (v138, olhar de perto): o soco com borrão direcional de 26 px e dois rastros virava uma BARRA vermelha lisa por
         // 3 a 13 quadros a cada chave (12,7 s; 16,3 a 16,7 s; 18,7 s do Bastidor). Agora a chave pousa nítida em todo quadro:
         // só escala 1,18 -> 1 em 0,12 s, sem filtro e sem rastro.
@@ -206,6 +214,31 @@ export default function legenda_cinetica(ctx, c) {
   });
   regua.remove();
 
+  // letra por letra: a quebra em letras mede glifos, então acontece com a página exibida por um instante (display block)
+  // e a chave é recentrada pela largura nova (letras em inline-block perdem o kerning do par). 1 letra por quadro:
+  // a letra k aparece no quadro f0 + k (f0 = 1º quadro em que a chave está no ar), opacidade 1 seca, escala 1,3 -> 1.
+  const fimLetras = {};
+  for (const { s, w, caixa, n } of porLetra) {
+    const corte = await ctx.dividir(s, { type: "chars", charsClass: "mk-lc-letra" });
+    const antes = caixa.style.display;
+    caixa.style.display = "block";
+    const larg = s.getBoundingClientRect().width;
+    caixa.style.display = antes;
+    if (larg > 0) s.style.left = (cx - larg / 2).toFixed(1) + "px";
+    const fps = ctx.fps || 30;
+    const f0 = Math.ceil(w.i * fps - 1e-6);
+    let ult = w.i;
+    corte.chars.forEach((ch, k) => {
+      ch.style.transformOrigin = "50% 60%";
+      const tk = k === 0 ? w.i : Math.max(w.i, (f0 + k) / fps - 0.002);
+      tl.set(ch, { opacity: 0 }, c.de);
+      tl.set(ch, { opacity: 1 }, tk);
+      tl.fromTo(ch, { scale: 1.3 }, { scale: 1, duration: LETRA_DUR, ease: EASE.chegadaForte, immediateRender: false }, tk);
+      ult = tk;
+    });
+    fimLetras[n] = ult + LETRA_DUR;
+  }
+
   ctx.cue(paginas[0][0].i, "legenda-entra", -14);
   cueChaves.forEach((t) => ctx.cue(t, "impacto", -10));
 
@@ -216,6 +249,7 @@ export default function legenda_cinetica(ctx, c) {
   ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: p.corChave === "ambar" ? 0.5 : 0.15 });
   paginas.forEach((pag, n) => {
     const ch = pag.find((w) => w.chave);
-    if (ch) ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-k[data-n="${n}"]`, de: ch.i + SOCO + 0.02, ate: c.ate });
+    // letra por letra: a regra vale depois que a última letra pousou (a escala 1,3 de uma letra da ponta é recortada na zona)
+    if (ch) ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-k[data-n="${n}"]`, de: (fimLetras[n] ?? ch.i + SOCO) + 0.02, ate: c.ate });
   });
 }

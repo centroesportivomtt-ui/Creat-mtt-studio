@@ -219,6 +219,23 @@
           "misto"
          ],
          "default": "misto"
+        },
+        "fundo_de": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "pattern": "^M[0-9]{2,3}\\.[0-9]+$",
+         "description": "Pessoa dentro da cena: id de um momento do catálogo (outra gravação real). A imagem desta fala vira a PESSOA recortada de quem fala posta dentro do plano desse momento (fundo levemente desfocado e com menos cor, sombra suave). O áudio continua o da fala. Uma cena por ideia; use quando o momento ilustra a frase (a loja cheia, a estrada, o palco)."
+        },
+        "pos": {
+         "enum": [
+          "esq",
+          "dir",
+          "centro"
+         ],
+         "default": "centro",
+         "description": "Com fundo_de: onde a pessoa fica na cena (esquerda, direita ou centro). Ocupa ~70% da altura."
         }
        }
       }
@@ -480,6 +497,45 @@
       "minimum": 1.0,
       "maximum": 1.2,
       "description": "Push-in lento nos planos de fala do bloco (1,00 a 1,20; padrão 1,02; cinema 1,06)."
+     },
+     "rota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "atual"
+      ],
+      "properties": {
+       "pontos": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 4,
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 10
+        },
+        "description": "Nomes curtos dos pontos da rota, na ordem ('RIACHÃO', 'COITÉ', 'VALENTE'). Basta no 1o bloco com rota: os seguintes herdam."
+       },
+       "atual": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3,
+        "description": "Índice do ponto onde a história está neste bloco (0 = o primeiro)."
+       },
+       "progresso": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0,
+        "description": "Quanto do caminho do ponto atual até o seguinte já foi feito (0 a 1)."
+       },
+       "hora": {
+        "type": "string",
+        "pattern": "^[0-2]?[0-9][:h][0-5][0-9]$",
+        "description": "Horário do bloco no mostrador ('11:41')."
+       }
+      },
+      "description": "Minimapa da rota (formato vida em jogo): chip no canto de cima à direita com a linha da rota, o ponto atual pulsando em vermelho, um traço que avança e o horário. Fica no ar o bloco todo (some no título do gancho e nos cartões de tela cheia, e sai da frente de texto_tela longo). Blocos colados com rota viram um mapa só: o traço anda de um para o outro. Para vídeo de dia/viagem com várias paradas."
      }
     }
    }
@@ -577,6 +633,11 @@
     "maxLength": 200
    },
    "description": "Dúvidas que o QA deve checar (palavra incerta, rosto de terceiro, tela legível)."
+  },
+  "letras": {
+   "type": "boolean",
+   "default": false,
+   "description": "Só com estilo 'cinetico': a palavra-chave vermelha entra letra por letra (1 letra por quadro, cada uma de 1,3 para 1, sem borrão), como se fosse digitada na tela. O resto da página não muda. Use quando a palavra-chave é nome ou conceito que merece ser soletrado (lugar, marca, número por extenso)."
   }
  }
 }

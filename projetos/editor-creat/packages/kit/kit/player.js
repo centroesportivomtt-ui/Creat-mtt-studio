@@ -44,9 +44,12 @@ import palavra_contorno from "./modelos/palavra_contorno.js";
 import palavra_cores from "./modelos/palavra_cores.js";
 // GSAP 3.15.1 (01/12): exemplo mínimo de SplitText por caractere
 import legenda_letra from "./modelos/legenda_letra.js";
+// formato "vida em jogo" (referência estudada em 01/12): minimapa da rota, interface de jogo da casa
+import minimapa from "./modelos/minimapa.js";
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
 Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
+Object.assign(modelos, { minimapa });
 
 async function fontes() {
   await Promise.all([

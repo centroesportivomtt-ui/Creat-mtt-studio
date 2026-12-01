@@ -151,6 +151,8 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
         props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": CINETICA_POR_PAGINA}
+        if lg.get("letras"):                                  # chave letra por letra (direção `letras`, kit legenda_cinetica.js)
+            props["letras"] = True
         # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
         # quadros), vale o que fica mais tempo junto da página
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731

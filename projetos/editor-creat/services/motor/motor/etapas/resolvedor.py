@@ -46,6 +46,8 @@ MOLDURA_JANELA = {"x": 0.07, "y": 0.14, "w": 0.86, "h": 0.66}
 PLANO_MAX_CINEMA = 5.0        # estilo cinema: ritmo de cinema, plano de fala de 3 a 5 s (nada do corte de 2,8 s do cinético)
 PLANO_ALVO_CINEMA = 4.0       # plano de fala mais longo que 5 s vira partes de ~4 s sobre a mesma fala
 PUSH_CINEMA = 1.06            # push-in lento ao longo do plano de fala (1,00 -> 1,06), no lugar do 1,02 padrão
+PUSH_FUNDO_CENA = 1.04        # 01/12 (pessoa dentro da cena): o fundo empurra um pouco menos que a pessoa (paralaxe leve)
+FUNDO_CENA_MARGEM = 0.15      # começa 0,15 s dentro do momento (o momento costuma nascer num corte de cena)
 CHAVE_CINEMA_INTERVALO = 3.0  # frase-chave dourada no máximo a cada 3 s: estímulo novo a cada 3 a 4 s, sem virar ouro em toda página
 CHIP_SERIE_FOLGA = 0.15       # o chip de série sai da frente do chip de nome (mesmo canto) com esta folga de cada lado
 CHIP_SERIE_MIN = 1.5          # pedaço do chip de série menor que isto (entre dois chips de nome) não entra
@@ -64,6 +66,14 @@ TIPO_MIN = 0.6          # peça que não cabe com pelo menos 0,6 s no bloco fica
 TIPO_Y_CHIP = 0.56      # palavra por cima da cena sobe com chip no ar (placa do chip encostada em y 1480, topo ~1300)
 PIXELADO_DUR = 0.5      # "pixelado" na saída do bloco: mosaico 4 -> 80 px em 0,25 s até o corte e volta
 PIXELADO_TINTA = 0.6
+# minimapa da rota (formato "vida em jogo", 01/12): chip no canto de cima à direita da zona segura (x 624 a 944, y 301 a 425)
+MAPA_SOME = ("cartao_tipo", "cartao_numero", "cartao_relogio", "palavra_contorno")   # cartões opacos de tela cheia: o mapa sai
+MAPA_X = 624            # borda esquerda do chip do minimapa (minimapa.js: W - 120 - 16 - 320)
+MAPA_TEXTO_X = 130      # rotulo do texto_tela: x 60 + respiros, ponto e vão (~70 px) antes do título
+MAPA_LETRA = 22.5       # px por letra do título do rotulo (Inter 900 30 px em caixa alta, conta folgada)
+MAPA_FOLGA = 0.15       # o mapa sai da frente do texto_tela longo com esta folga de cada lado
+MAPA_MIN = 1.0          # pedaço de mapa menor que isto não entra (entrar 0,3 s + sair 0,2 s precisa de ar no meio)
+MAPA_EMENDA = 1.0       # blocos com a mesma rota separados por até 1 s (transição entre blocos): um mapa só, sem sair e entrar
 # palavras compridas que não carregam a frase: nunca viram a palavra-chave gigante da legenda cinética
 FRACAS_CINETICA = {norm(x) for x in ("porque", "quando", "também", "depois", "estava", "estavam", "estamos", "aquele", "aquela", "aquilo",
                                      "aqueles", "aquelas", "outros", "outras", "alguma", "alguns", "algumas", "nenhum", "nenhuma", "enquanto",
@@ -559,7 +569,7 @@ class Resolvedor:
                                 "fonte": self.fonte_de(rf["clipe"], s0),
                                 "clipe": rf["clipe"], "s0": round(s0, 4), "s1": round(s1, 4), "t0": round(t, 4), "t1": round(t1, 4), "vel": vel,
                                 "imagem": fd.get("imagem", "misto"), "colada": bool(col[0] or col[1]), "colada_ini": bool(col[0]),
-                                "fade_fim": col[2]})
+                                "fade_fim": col[2], "fundo_de": fd.get("fundo_de"), "pos": fd.get("pos")})
                     t = t1
                 janelas_fala.setdefault(fd["id"], (f0, t, fd.get("imagem", "misto"), b))
                 if rf.get("fala_usada"):                    # cobertura/chip que citam a repetição também acham a janela
@@ -597,6 +607,9 @@ class Resolvedor:
             for cb in b["cobertura"]:
                 if cb["m"] not in self.mom:
                     self.problemas.append(f"momento {cb['m']} não existe no catálogo")
+            for fd in b["falas"]:
+                if fd.get("fundo_de") and fd["fundo_de"] not in self.mom:
+                    self.problemas.append(f"fala {fd['id']}: fundo_de {fd['fundo_de']} não existe no catálogo")
         if self.problemas:
             raise ErroResolucao(self.problemas)
         self._vales_todas(resolvidas)
@@ -621,7 +634,11 @@ class Resolvedor:
         self._casar_transicoes(planos, fx, sfx)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
-        usadas = {v["fonte"] for v in L["voz"]} | {p["fonte"] for p in planos}
+        if d.get("letras") and legendas.get("modelo") == "legenda_cinetica":   # chave letra por letra (só no cinético)
+            legendas["letras"] = True
+        elif d.get("letras"):
+            self.avisos.append("letras ficou de fora: a chave letra por letra só existe no estilo cinetico")
+        usadas = {v["fonte"] for v in L["voz"]} | {p["fonte"] for p in planos} | {p["cena"]["fundo"]["fonte"] for p in planos if p.get("cena")}
         tom = self._tom_sala(L)
         if tom:
             usadas.add(tom["fonte"])
@@ -787,6 +804,13 @@ class Resolvedor:
             fundo = {**({"desfoque": DESFOQUE_FUNDO} if v["bloco"] in desfoca else {}),
                      **({"destaque": DESTAQUE_PESSOA} if v["bloco"] in destaca else {})}
             extra = {"pessoa": {"pele": PELE_TRATADA}, **({"fundo": fundo} if fundo else {})}   # pele tratada: regra do dono
+            if v.get("fundo_de"):
+                # 01/12 (pessoa dentro da cena): o falante sai do fundo real e entra no plano de outro momento. Sem corte de
+                # escala (a pessoa inteira na máscara) e sem fundo desfocado/destaque (o fundo real não aparece).
+                ref = self._ref_cena(v, L)
+                if ref is not None:
+                    zoom = 1.0
+                    extra = {"pessoa": {"pele": PELE_TRATADA}, "_cena_ref": ref}
             dur = v["t1"] - v["t0"]
             if self.d.get("estilo") == "cinema":
                 # 01/12 (formato cinema): ritmo de cinema, sem corte de escala entre frases. Todo plano de fala empurra devagar
@@ -798,7 +822,7 @@ class Resolvedor:
                     base.append(self._plano(f"P{len(base)}", v["bloco"], a, b, v["clipe"], v["s0"] + (a - v["t0"]) * v["vel"], v["vel"], 1.0,
                                             PUSH_CINEMA, **extra))
                 continue
-            if self.d.get("estilo") == "cinetico" and dur > PLANO_MAX_CINETICO:
+            if self.d.get("estilo") == "cinetico" and dur > PLANO_MAX_CINETICO and "_cena_ref" not in extra:
                 # 01/12 (dono: "dinamismo"): o editor fazia UM plano por frase e frase de 8 s virava plano de 8 s. No estilo cinético a imagem
                 # corta a cada ~3 s com reenquadre (afasta, aproxima): salto de escala sobre a MESMA fala, sem mexer no som.
                 partes = max(2, round(dur / PLANO_ALVO_CINETICO))
@@ -873,6 +897,9 @@ class Resolvedor:
             p["id"] = f"P{k:02d}"
             p.pop("_cob", None)
             p.pop("_clipe", None)
+            ref = p.pop("_cena_ref", None)
+            if ref is not None:
+                p["cena"] = self._cena_do_plano(ref, p["t0"], p["t1"])
             amp = p.pop("_amp", 1.0)
             if amp > 1.0 + 1e-3:
                 self._ampliados[p["id"]] = amp
@@ -888,6 +915,40 @@ class Resolvedor:
                                    f"{self.formato['w']}x{self.formato['h']}; até {_br(self._amp[cid])}x com o enquadre); "
                                    "acima de 1,0 a imagem perde nitidez")
         return out
+
+    # --- pessoa dentro da cena (01/12, referência formato-cinema-podcast-deepstory)
+    def _ref_cena(self, v: dict, L: dict) -> dict | None:
+        """Relógio do fundo de uma fala com `fundo_de`: o momento corre junto com a fala INTEIRA (do começo da 1a peça ao fim da
+        última), então os planos partidos (cobertura, cinema, cinético) continuam o mesmo fundo sem pulo. Momento mais curto que
+        a fala: o fundo vai em câmera lenta até caber (dentro do que a fonte permite); se nem assim couber, aviso."""
+        c, m = self.mom[v["fundo_de"]]
+        f0, f1 = L["janelas"].get(v["fala"], (v["t0"], v["t1"], None, None))[:2]
+        fala = max(0.05, f1 - f0)
+        cabe = m["t1"] - m["t0"]
+        s_ini = m["t0"] + FUNDO_CENA_MARGEM if cabe > fala + 2 * FUNDO_CENA_MARGEM else m["t0"]
+        util = m["t1"] - s_ini
+        vel = 1.0
+        if util < fala:
+            vel = self._vel_real(c["id"], max(0.05, util / fala), "fundo da cena em câmera lenta")
+            if util < fala * vel - 0.05:
+                chave = ("cena_curta", v["fundo_de"], v["fala"])
+                if chave not in self.__dict__.setdefault("_cena_avisada", set()):
+                    self._cena_avisada.add(chave)
+                    self.avisos.append(f"fala {v['fala']}: o momento {m['id']} ({_br(cabe, 1)} s) é curto para a fala ({_br(fala, 1)} s); "
+                                       f"o fundo segue o clipe depois do fim do momento")
+        self._mom_usados.add(m["id"])
+        return {"cid": c["id"], "momento": m["id"], "s_ini": s_ini, "f0": f0, "vel": vel, "pos": v.get("pos") or "centro"}
+
+    def _cena_do_plano(self, ref: dict, t0: float, t1: float) -> dict:
+        cid = ref["cid"]
+        s0 = round(ref["s_ini"] + max(0.0, t0 - ref["f0"]) * ref["vel"], 4)
+        s1 = s0 + (t1 - t0) * ref["vel"]
+        fundo = {"fonte": self.fonte_de(cid, s0), "s0": s0, "vel": round(ref["vel"], 4), "enquadre": self._enquadre(cid, s0, 1.0, PUSH_FUNDO_CENA),
+                 "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0), "desfocar": self._desfocar(cid, s0, s1)}
+        bal = self._balanco(cid, s0)
+        if bal:
+            fundo["balanco"] = bal
+        return {"momento": ref["momento"], "pos": ref["pos"], "fundo": fundo}
 
     # --- movimento, tremor e ampliação (M2)
     def _serie(self, cid: str) -> dict | None:
@@ -1122,6 +1183,7 @@ class Resolvedor:
         sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
         self._formato_cinetico(L, motion, fx, sfx)
         self._formato_tipografico(L, motion, fx, sfx)
+        self._minimapa(L, motion, sfx)
         self._chip_serie(L, motion, sfx)
         sfx = [x for x in sfx if x.get("som")]           # som desligado pelo modo de edição
         motion.sort(key=lambda x: x["de"])
@@ -1279,6 +1341,62 @@ class Resolvedor:
                         sfx.remove(y)
                 fx.append({"tipo": "pixelado", "t": round(corte, 3), "dur": PIXELADO_DUR, "tinta": PIXELADO_TINTA})
                 sfx.append({"t": round(corte - 0.08, 3), "som": som("embaralha", "texto_tela"), "g": -6, "pan": 0})
+
+    def _minimapa(self, L, motion: list, sfx: list) -> None:
+        """Minimapa da rota (formato "vida em jogo", docs/referencias/formato-vida-em-jogo-matcreates.md): `rota` {pontos?, atual,
+        progresso?, hora?} no bloco vira uma peça `minimapa` no canto de cima à direita durante o bloco. Os `pontos` valem a partir
+        do bloco que os traz (os seguintes herdam). O mapa não divide a tela com o título do gancho nem passa do fecho; sai durante
+        os cartões opacos de tela cheia (tese, número, relógio, contorno), como o chip, e sai da frente do texto_tela (rotulo à
+        esquerda, y 330) cujo título chegaria perto do canto dele. Blocos com rota separados por até 1 s (sem cartão no vão) viram
+        um mapa só: o anterior segura o vão e não sai, o seguinte não entra de novo, e o traço anda do estado anterior para o novo. Sem `rota` em nenhum bloco, nada muda no EDL."""
+        d, m = self.d, self.m
+        if not any(b.get("rota") for b in d["blocos"]):
+            return
+        g_fim = float(m["gancho"]["dur"]) if (d.get("gancho") or {}).get("texto_tela") else 0.0
+        fim_filme = float(L["fecho_t"])
+        tampa = [(float(x["de"]), float(x["ate"])) for x in motion if x.get("modelo") in MAPA_SOME]
+        for x in motion:
+            tit = str((x.get("props") or {}).get("titulo") or "")
+            if x["id"].startswith("texto_") and MAPA_TEXTO_X + MAPA_LETRA * len(tit) > MAPA_X - 24:
+                tampa.append((float(x["de"]) - MAPA_FOLGA, float(x["ate"]) + MAPA_FOLGA))
+        faixas, pontos = [], None
+        for b, bl in zip(d["blocos"], L["blocos"]):
+            r = b.get("rota")
+            if not r:
+                continue
+            pontos = [str(x).strip() for x in (r.get("pontos") or []) if str(x).strip()] or pontos
+            if not pontos:
+                self.avisos.append(f"rota do bloco {b['id']} ficou de fora: nenhum bloco até aqui disse os pontos da rota")
+                continue
+            atual = int(r.get("atual", 0))
+            if atual >= len(pontos):
+                self.avisos.append(f"rota do bloco {b['id']}: ponto {atual} não existe em {len(pontos)} pontos (ficou no último)")
+                atual = len(pontos) - 1
+            estado = {"atual": atual, "progresso": round(float(r.get("progresso", 0) or 0), 3)}
+            de, ate = max(float(bl["t0"]), g_fim), min(float(bl["t1"]), fim_filme)
+            pedacos = [(de, ate)] if ate > de else []
+            for a, z in tampa:
+                pedacos = [q for p0, p1 in pedacos for q in ((p0, min(p1, a)), (max(p0, z), p1)) if q[1] > q[0]]
+            for a, z in pedacos:
+                if z - a >= MAPA_MIN:
+                    faixas.append((a, z, list(pontos), estado, r.get("hora")))
+                else:
+                    self.avisos.append(f"rota do bloco {b['id']}: pedaço de {_br(z - a)} s sem mapa (menos de {_br(MAPA_MIN, 1)} s livres)")
+        ant = None
+        for n, (a, z, pts, estado, hora) in enumerate(faixas):
+            props = {"pontos": pts, "atual": estado["atual"], "progresso": estado["progresso"], **({"hora": str(hora)} if hora else {})}
+            peca = {"id": f"mapa_{n}", "modelo": "minimapa", "de": round(a, 3), "ate": round(z, 3), "props": props}
+            vao = (float(ant["ate"]), a) if ant else None
+            if ant and ant["props"]["pontos"] == pts and a - vao[0] <= MAPA_EMENDA and not any(x < vao[1] and vao[0] < y for x, y in tampa):
+                ant["props"]["saida"] = False
+                ant["ate"] = round(a, 3)                      # o mapa segura o vão entre os blocos (a transição passa por baixo)
+                props["entrada"] = False
+                if (ant["props"]["atual"], ant["props"]["progresso"]) != (estado["atual"], estado["progresso"]):
+                    props["anterior"] = {"atual": ant["props"]["atual"], "progresso": ant["props"]["progresso"]}
+            elif (m.get("sfx") or {}).get("chip"):
+                sfx.append({"t": round(a, 3), "som": m["sfx"]["chip"], "g": -16, "pan": 0})
+            motion.append(peca)
+            ant = peca
 
     def _chip_serie(self, L, motion: list, sfx: list) -> None:
         """Selo de série do formato cinema (`chip_serie`): `serie` e `tese_serie` na direção valem para o filme todo; no bloco,

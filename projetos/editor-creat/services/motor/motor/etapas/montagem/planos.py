@@ -700,8 +700,29 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     return info
 
 
+SUFIXO_CENA = "~cena"
+CHAVES_FUNDO = ("fonte", "s0", "vel", "rampa", "enquadre", "estab", "cor", "balanco", "desfocar")
+
+
+def id_cena(pid: str) -> str:
+    """Id do clipe de FUNDO de um plano com `cena` (pessoa dentro da cena) no resultado de `renderizar`."""
+    return f"{pid}{SUFIXO_CENA}"
+
+
+def plano_de_fundo(p: dict) -> dict | None:
+    """01/12 (pessoa dentro da cena): o fundo de `p["cena"]` vira um plano comum (mesmo render, mesma cor, mesma estabilização,
+    mesmo cache), do MESMO tamanho no filme (t0..t1 do plano da fala). None sem cena."""
+    fundo = (p.get("cena") or {}).get("fundo") if isinstance(p.get("cena"), dict) else None
+    if not fundo or not fundo.get("fonte"):
+        return None
+    q = {k: fundo[k] for k in CHAVES_FUNDO if k in fundo}
+    q.setdefault("vel", 1.0)
+    return {**q, "id": id_cena(p["id"]), "t0": p["t0"], "t1": p["t1"]}
+
+
 def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
-    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela")}
+    # "cena" não muda a imagem do plano da fala (o fundo é outro clipe, com chave própria): fora da chave
+    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena")}
     q["t1"] = round(p["t1"] - p["t0"], 4)
     q.pop("t0", None)
     cor = p.get("cor", "neutro")
@@ -822,11 +843,17 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
     res, tarefas = {}, []
     est = estatisticas if estatisticas is not None else {}
     est.update(quedas_pool=0, refeitos=0, pools=[])
+    lista = []
     for p in edl["planos"]:
         if ids and p["id"] not in ids:
             continue
         if janela and (p["t1"] <= janela[0] or p["t0"] >= janela[1]):
             continue
+        fundo = plano_de_fundo(p)
+        lista.append({k: v for k, v in p.items() if k != "cena"} if "cena" in p else p)
+        if fundo is not None:                               # pessoa dentro da cena: o fundo é renderizado como mais um plano
+            lista.append(fundo)
+    for p in lista:
         arq = str(fontes.video(p["fonte"]))
         giro = fontes.giro(p["fonte"]) if hasattr(fontes, "giro") else 0
         if giro:
