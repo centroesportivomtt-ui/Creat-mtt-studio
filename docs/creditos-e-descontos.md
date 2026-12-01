@@ -2,6 +2,66 @@
 
 Mantido pelo agente `cacador-de-creditos`. Cada linha tem data da checagem e fonte. Promoção com prazo vem marcada.
 
+## Velocidade do editor (01/12/2026)
+
+Pedido do dono: entregar cada versão de filme muito mais rápido, aceitando pagar. Conta de referência: Reel de 100 s, fonte 4K vertical, ~15 min de montagem + ~4 min de conferência (QA) = **~19 min por versão**. Câmbio assumido R$ 5,50 por US$ 1 (não verificado). "Estimativa minha" = conta feita em cima de dado de fonte e do código, **sem medição real**; o ganho em minutos só vale depois de medir uma versão (o `montagem.json` já traz `tempos` por etapa).
+
+### O que o código mostra (lido hoje em projetos/editor-creat/services/motor/motor)
+
+- **`render: modal` é só a opção.** `provedores/render_modal.py` tem `implementado = False` e todos os métodos levantam `NotImplementedError` ("Fase 2"). Ligar `EDITOR_RENDER=modal` hoje não acelera nada (e sem `MODAL_TOKEN_SECRET` cai em cpu).
+- **O gargalo é CPU em Python/numpy, não encode.** Planos: ffmpeg decodifica o 4K, numpy/OpenCV faz cor, estabilização e enquadre quadro a quadro (`planos.py`, 142 ms/quadro medido em PROGRESSO.md), regrava em x264 crf 14. Composição (`comp.py`): **um laço único em Python** lê plano + PNG do overlay + máscara de pessoa (~45 ms/quadro) e empurra BGR cru para um x264 `veryfast` crf 17. Placa de vídeo não acelera numpy/OpenCV; NVENC só trocaria o x264 (que não é o gargalo) por um encoder de qualidade pior.
+- **O trecho serial é a composição.** Planos (`EDITOR_PLANOS_WORKERS`), overlay (`EDITOR_RENDER_WORKERS`) e voz rodam em paralelo; a composição vem depois, sozinha, em ~3000 quadros. Mais núcleos não a aceleram. A função já aceita `janela=(a, b)`, mas a montagem não a usa para dividir o filme.
+- **Whisper do QA é CPU int8 sem batching.** `transcricao_fw.py` usa `WhisperModel(..., device="cpu", compute_type="int8")`; não há `BatchedInferencePipeline` no código (grep). O QA transcreve o mix, vários stems e janelas, **um por vez** (`qa/__init__.py::transcrever`). O `olho_ia` (Claude olhando a versão) tem espera de até 180 s; parte dos ~4 min pode ser ele, não o Whisper: **medir antes**.
+- **Cache que já existe:** clipe de plano por hash (só refaz o que mudou), overlay por hash da cena inteira (`ov2`), `montagem.json` reaproveitado se EDL+kit iguais, `olho` por sha. **Falta:** cache da limpeza de voz DFN3 por trecho (só há hash do pacote do modelo), overlay por camada (mudar uma legenda refaz todos os quadros), e a "prévia leve antes do 4K" que o próprio PROGRESSO.md lista como pendência (cada rodada custa 17 min).
+- Quadros do kit já usam **`HeadlessExperimental.beginFrame`** (299 -> ~60-120 ms/quadro, pixel-idêntico; 42,9 ms efetivos com 3 workers, PROGRESSO.md). Gravação contínua (CDP screencast, Playwright video) perderia a exatidão de tempo por quadro e não está no caminho crítico: **não recomendo**.
+
+### Fontes de preço (checadas em 01/12/2026)
+
+| Item | Valor | Fonte |
+|---|---|---|
+| Railway Pro | US$ 20/mês com US$ 20 de uso incluído; CPU US$ 0,000463 por vCPU-min (US$ 0,0278/h = R$ 0,15/h); RAM US$ 0,000231 por GB-min (US$ 0,0139/GB-h); volume US$ 0,15/GB-mês | docs.railway.com/reference/pricing/plans, 01/12 |
+| Railway, teto por réplica | **Pro: até 24 vCPU e 24 GB por réplica** (Hobby: tabela diz 48 vCPU somando réplicas; teto por réplica não declarado). Volume de 87 GB só cabe no Pro (Hobby 5 GB), então o plano atual é quase certamente Pro: **confirmar no painel** | docs.railway.com/reference/scaling e /plans, 01/12 |
+| Modal Starter | US$ 30/mês de computação grátis; CPU US$ 0,0000131 por núcleo físico-s (= 2 vCPU); memória US$ 0,00000222 por GiB-s; T4 US$ 0,000150/s, L4 US$ 0,000206/s (US$ 0,74/h), L40S US$ 0,000553/s (US$ 1,99/h), A10 US$ 0,000275/s, H100 US$ 0,001192/s. Crédito de startup não vale para a creat.MTT (já registrado em 01/12) | modal.com/pricing, 01/12 |
+| RunPod pod | RTX 4090 US$ 0,34/h (Community) a 0,89/h (Secure); L4 US$ 0,44 a 0,69/h; L40S US$ 0,79 a 1,09/h; serverless 4090 US$ 1,34/h; sem crédito grátis | runpod.io/pricing, 01/12 |
+| Groq Whisper | `whisper-large-v3-turbo` **US$ 0,04 por hora** de áudio (216x tempo real, WER 12%); `large-v3` US$ 0,111/h (WER 10,3%); mínimo cobrado 10 s por pedido; arquivo até 25 MB (grátis) / 100 MB (dev), mais via `url`; **word timestamps** com `verbose_json` e `timestamp_granularities[]=word`. pt aceito como código de idioma, mas a página não lista qualidade em pt-BR | console.groq.com/docs/speech-to-text, 01/12 |
+| Deepgram Nova-3 | US$ 0,0043/min monolíngue (US$ 0,258/h); **US$ 200 de crédito grátis, sem cartão, sem validade**; suporte a português não confirmado na página de preços | deepgram.com/pricing, 01/12 |
+| ElevenLabs Scribe v3 | US$ 0,20/h (registro de 29/11, não re-checado) | elevenlabs.io/pricing/api |
+| faster-whisper | Benchmark do repositório: large-v2 na RTX 3070 Ti, 13 min de áudio: 1 min 03 s sem batching, **17 s com `batch_size=8`**. Small na CPU i7-12700K (int8): 1 min 42 s -> **51 s com batching** | github.com/SYSTRAN/faster-whisper, 01/12 |
+| Hetzner AX102 (dedicado, Ryzen 9 7950X3D, 128 GB) | €259/mês + €129 de setup; **cobrança por hora €0,415** (reserva) | hetzner.com/dedicated-rootserver/ax102, 01/12 |
+
+**Não confirmei:** se o ffmpeg com NVENC roda na imagem da Modal (a página de GPU não fala disso); tempo de subida a frio da Modal (sem número oficial); política de dados da Groq (página "your-data" deu 404): **não mandar áudio de cliente à Groq ou à Deepgram sem o dono ler os termos de treinamento e retenção**; Cloud Run GPU, Lambda, Vast e Fly GPU (páginas de preço não renderizaram ou não foram lidas: sem fonte, fora da tabela).
+
+### Opções, com a conta (estimativas minhas)
+
+1. **Subir o teto de CPU/RAM do serviço no Railway (24 vCPU/24 GB) e subir os workers.** Mudar no painel (Settings, Resource limits) e nas variáveis: `EDITOR_PLANOS_WORKERS` 5 -> 8, `EDITOR_RENDER_WORKERS` 3 -> 6, `EDITOR_THREADS` 4 -> 6; manter OMP baixo por processo. O código já dimensiona pelo cgroup (`nucleos()`), mas cada plano pode usar até 1500 MB (`planos.py`, lacunas-25-11) e há histórico de OOM: subir RAM junto. Cobrança pelo preço por minuto da página (se é por uso medido ou por limite reservado, a página não diz: ver a fatura do primeiro dia). Conta: 24 vCPU x 10 min x US$ 0,000463 = US$ 0,11 + 16 GB x 10 min x 0,000231 = US$ 0,04, **~US$ 0,15 por versão, ~US$ 9/mês com 60 versões** (R$ 50), contra ~US$ 4 hoje. Ganho: planos e overlay escalam bem, composição não: **montagem ~15 -> ~9 a 10 min**.
+2. **Dividir a composição em 4 janelas em paralelo** (usar o `janela=` que já existe; cada janela vira um .mp4 com IDR no começo, junção por `concat -c copy`; o áudio é codificado uma vez só e entra no fim, para não ter emenda de AAC). Sem custo extra de serviço. Ganho: a composição (parte serial) cai a ~1/3: **~ -2 a 3 min por versão**, e só rende junto da opção 1 (precisa dos núcleos). Esforço médio de código, risco: conferir a emenda quadro a quadro (efeitos `salto` e máscara de pessoa leem vizinhos).
+3. **Whisper do QA mais rápido, em três degraus.** (a) `BatchedInferencePipeline` com `batch_size=8` no mesmo modelo, em CPU: o benchmark do repositório mostra ~2x; e transcrever mix e stems **ao mesmo tempo** em vez de um por vez. Custo zero, mudança pequena, sem dado saindo do servidor. (b) API: Groq turbo, ~12 min de áudio por versão (mix + stems de 100 s) = US$ 0,008 por versão = **~US$ 0,50/mês** com 60 versões; tempo de rede de segundos. Mas a precisão em pt-BR do turbo é pior que a do `small` + `turbo` local em fala sobre música? **Não testado**; o QA bloqueia entrega por palavra, então um modelo mais fraco gera falso bloqueio. E o áudio do cliente vai para fora. (c) GPU Modal L4 com faster-whisper turbo: ~US$ 0,004 por versão, 20 s de execução, mas pede a mesma função Modal da opção 5. Ganho esperado do (a): **QA ~4 -> ~2,5 min**; (b) ~4 -> ~1,5 min (se o resto do QA, olho_ia incluso, não for o grosso: medir).
+4. **Prévia leve antes do 4K** (já listada como falta no PROGRESSO.md): montar a 540x960, 15 fps, crf 28, sem pele/destaque, só para aprovar corte, legenda e música; o 4K só roda depois do "pode". Como cada rodada de ajuste custa 15 min hoje, isso corta o tempo **percebido** por filme (3 rodadas de ajuste de 15 min viram 3 prévias de ~3 a 4 min + 1 render final). Custo zero de serviço; esforço médio-alto de código.
+5. **Render na Modal (CPU grande ou GPU), implementando a "Fase 2".** Conta: 16 núcleos físicos (32 vCPU) x 600 s x US$ 0,0000131 = US$ 0,13 + 32 GiB x 600 s x 0,00000222 = US$ 0,04, **~US$ 0,17 por versão, ~US$ 10/mês, dentro dos US$ 30 grátis**. Preço igual ao da opção 1 e sem ganho de arquitetura (a composição continua serial, e ainda há envio dos 4K e volta do filme). GPU L4 (US$ 0,74/h) só ajudaria na decodificação 4K HEVC (NVDEC), que é uma fatia da etapa de planos; e NVENC não foi confirmado na Modal. **Esforço alto (dias), ganho menor que o das opções 1 e 2. Deixar para depois.**
+6. **Servidor dedicado por hora (Hetzner AX102, 16 núcleos Zen 4, 128 GB, €0,415/h)** ligado só quando há fila: ~€0,10 por versão de 15 min. Desempenho por núcleo muito acima de um vCPU compartilhado; mas exige sair do Railway para esse trabalho (fila remota, volume, entrega). Esforço alto; só se a opção 1 não bastar.
+7. **Cache e peças pequenas:** (a) cache da limpeza de voz DFN3 por trecho (hash do trecho de fonte + parâmetros): versão 2 em diante não repete; (b) overlay por camada em vez de por cena inteira (mudar uma legenda hoje refaz todos os quadros); (c) legenda simples por Skia/libass (a própria ARQUITETURA.md cita 7 e 4 ms/quadro contra ~43 do Chromium). Custo zero; esforço médio cada; ganho de **-1 a -3 min nas versões 2+** (estimativa minha; depende do que muda).
+8. **Fora do caminho:** NVENC/AV1 (encode não é o gargalo; AV1 ainda quebra no Instagram e reencoda); `ultrafast` em vez de `veryfast` (ganho pequeno, arquivo maior, qualidade igual só com crf menor); screencast/gravação contínua do Chromium (perde a exatidão por quadro); RunPod/Lambda/Vast/Cloud Run GPU (sem ganho para código numpy e sem crédito grátis).
+
+### Tabela de decisão (versão de 100 s, ~60 versões/mês)
+
+| Opção | Ganho estimado (min por versão) | Custo mensal estimado | Esforço para ligar | Recomendação |
+|---|---|---|---|---|
+| 3a. Whisper em lote + transcrições em paralelo (CPU) | QA 4 -> ~2,5 | US$ 0 | Pequeno (poucas linhas em `transcricao_fw.py` e `qa/__init__.py`), pode ser feito hoje | **1ª (mais rápida de ligar)** |
+| 1. Railway 24 vCPU/24 GB + mais workers | montagem 15 -> ~9 a 10 | ~+US$ 5 (US$ 9 no total; R$ 50) | Pequeno: painel + 3 variáveis; vigiar RAM no 1º filme | **1ª (melhor resultado/custo, junto da 3a)** |
+| 2. Composição em 4 janelas em paralelo | -2 a 3 (soma com a 1) | US$ 0 | Médio (código + conferir emenda) | **2ª** |
+| 4. Prévia leve antes do 4K | tempo percebido: 3 rodadas de 15 min -> ~3 de 3 a 4 min + 15 | US$ 0 | Médio-alto | **2ª (maior ganho de verdade por filme com ajustes)** |
+| 7. Cache DFN3, overlay por camada, Skia | -1 a -3 nas versões 2+ | US$ 0 | Médio, por peça | 3ª |
+| 3b. Whisper por API (Groq turbo) | QA 4 -> ~1,5 | ~US$ 0,50 | Pequeno, mas **pede teste de qualidade pt-BR e leitura dos termos de dados** | 3ª (só se a 3a não bastar e o dono aprovar o envio do áudio) |
+| 3c / 5. Render ou Whisper na Modal | 5: igual à 1; 3c: igual à 3b | ~US$ 10, dentro dos US$ 30 grátis | Alto (implementar a Fase 2, NVENC não confirmado) | 4ª |
+| 6. Hetzner por hora | igual ou melhor que a 1 | ~US$ 7 (60 x €0,10) | Alto | Reserva |
+
+**Soma realista das três primeiras linhas (1 + 3a + 2): de ~19 min para ~10 a 11 min por versão, por ~US$ 5 a mais por mês.** Com a prévia (4), o tempo até o "pode" do dono cai mais ainda.
+
+**Melhor relação resultado/custo:** subir o teto do Railway para 24 vCPU/24 GB com mais workers (opção 1) junto do Whisper em lote (3a): ~+US$ 5/mês, quase metade do tempo, sem código novo grande. **Mais rápida de ligar hoje:** a opção 1 (painel do Railway e variáveis, em minutos; precisa do dono ou de quem tem acesso ao painel, eu não mexo nele) e a 3a (poucas linhas de código, entra pelo `devops`/`backend`, sem mexer em `package.json`).
+
+**Passos para o dono (duas linhas):** Railway, serviço do editor, Settings, limites de recurso: 24 vCPU e 24 GB (teto do Pro). Depois mandar o `montagem.json` da próxima versão para eu comparar os tempos por etapa antes e depois.
+
+
 ## O que mudou desde 29/11 (rodada de 01/12/2026, foco: skill de edição de vídeo)
 
 - A promoção de assinatura da Higgsfield (75% off, até 28/11) e o Market (86% off, até 30/11) **acabaram**. Os pacotes de crédito com até 50% off começaram em 23/11 e a página de 27/11 não trazia data final; **não consegui confirmar hoje se ainda valem** (higgsfield.ai/blog/higgsfield-black-friday-2026, página de 27/11) nem se há oferta de Cyber Monday (nenhuma fonte confirma).
