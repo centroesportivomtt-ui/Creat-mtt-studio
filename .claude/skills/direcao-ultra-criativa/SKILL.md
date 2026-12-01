@@ -49,6 +49,14 @@ Regras fixas:
 - **Storytelling pelo conflito** (regra 0 acima).
 - Nunca o mesmo recurso duas vezes seguidas; um conceito só por vídeo.
 
+## 2c. Conferência dos 5 elementos antes de montar (`docs/referencias/formato-cinco-elementos-daniel-srocha.md`)
+
+1. **Narrativa** definida em uma frase (conflito → contexto → mensagem → chamada).
+2. **Música escolhida primeiro**: o clima e a batida decidem o ritmo do corte.
+3. **Corte com motivo**: cada corte muda ritmo ou informação; nada de corte por hábito.
+4. **Som em 3 camadas em todo bloco**: ambiente, ação e impacto (campo `sons` da direção + sfx).
+5. **Cor que atrai e não distrai**: nada de saturação exagerada nem imagem escura demais.
+
 ## 3. Olhar de perto (antes de dizer "pronto")
 
 Passar na conferência do editor só prova que não há erro técnico. Antes de mandar o link:
