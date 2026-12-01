@@ -391,8 +391,17 @@ def escolher_posicao(cobertura: dict[float, list[float]], vazio: bool) -> tuple[
     return d, f"atrás da pessoa, {p90[d]:.0%} coberto" + (f", deslocado {d:+.0%} da altura" if d else "")
 
 
-def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, **kw) -> dict:
-    """Ver `_compor`. 27/11: um pool de 2 threads, dividido pela camada da frente e pela de trás, lê os PNG do kit adiantado."""
+def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
+           partes: int | None = None, **kw) -> dict:
+    """Ver `_compor`. 27/11: um pool de 2 threads, dividido pela camada da frente e pela de trás, lê os PNG do kit adiantado.
+
+    01/12: `partes` (padrão: EDITOR_COMP_PARTES, 1) > 1 divide a linha do tempo em trechos compostos em processos separados
+    (`_compor_partes`); sem corte seguro, ou com recortador que não vai para outro processo, cai no caminho de sempre."""
+    n = partes_comp() if partes is None else max(1, int(partes))
+    if n > 1 and kw.get("quadros") is None:
+        r = _compor_partes(edl, planos_res, dir_overlay, mix_wav, pathlib.Path(saida), n, **kw)
+        if r is not None:
+            return r
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="overlay")
     try:
         return _compor(edl, planos_res, dir_overlay, mix_wav, saida, pool=pool, **kw)
@@ -402,14 +411,20 @@ def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | 
 
 def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
             janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5, progresso=None,
-            dir_overlay_atras: str | None = None, recortador=None, pool: ThreadPoolExecutor | None = None) -> dict:
+            dir_overlay_atras: str | None = None, recortador=None, pool: ThreadPoolExecutor | None = None,
+            quadros: tuple[int, int] | None = None, so_video: bool = False) -> dict:
     """`dir_overlay_atras`: camadas que vão ATRÁS da pessoa; `recortador` (motor.etapas.pessoa) dá a máscara de pessoa por
     quadro. Sem recortador (ou sem modelo), as camadas de trás entram por cima como as outras e o fundo não é desfocado:
-    o filme sai igual ao de antes, nunca com texto sumido."""
+    o filme sai igual ao de antes, nunca com texto sumido.
+
+    `quadros` (a, b) e `so_video` são da composição em partes (`_compor_partes`): só os quadros [a, b), sem áudio e sem
+    faststart; o quadro "anterior" (o que o filme inteiro estaria segurando em a) é lido do plano sob demanda."""
     fmt = edl.get("formato", {})
     W, H, FPS = int(fmt.get("w", 1080)), int(fmt.get("h", 1920)), float(fmt.get("fps", 30))
     NF = quadro(edl["duracao"], FPS)
     fa, fb = (quadro(janela[0], FPS), min(NF, quadro(janela[1], FPS))) if janela else (0, NF)
+    if quadros is not None:
+        fa, fb = int(quadros[0]), int(quadros[1])
     crf = int(crf if crf is not None else (edl.get("master") or {}).get("crf", 17))
     planos = sorted(edl["planos"], key=lambda p: p["t0"])
     efeitos = FX.preparar(list(edl.get("fx", []) or []), planos)
@@ -445,12 +460,12 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     tmp = saida.with_name(saida.stem + ".tmp.mp4")
     cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-y",
            "-filter_threads", filter_threads(), "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
-    if mix_wav:
+    if mix_wav and not so_video:
         cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=c0s=2:c0f=t+u", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-x264-params", "aq-mode=3", "-threads", str(threads),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-            "-t", f"{(fb - fa) / FPS:.4f}", "-movflags", "+faststart", str(tmp)]
+            "-t", f"{(fb - fa) / FPS:.4f}"] + ([] if so_video else ["-movflags", "+faststart"]) + [str(tmp)]
     ov = Overlay(dir_overlay, pool)
     ov_atras = Overlay(dir_overlay_atras, pool)
     rec = recortador if (recortador is not None and getattr(recortador, "disponivel", False)) else None
@@ -524,6 +539,37 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         return Overlay.aplicar(Overlay.aplicar(img, ov_atras.pegar(k)), ov.pegar(k))
     enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)   # depois da passada prévia: erro nela não deixa o ffmpeg pendurado
     preto = np.zeros((H, W, 3), np.uint8)
+    semente: list = [] if (quadros is not None and fa > 0) else [None]
+
+    def pular(n: int, k: int | None = None) -> float:
+        """Segundos a pular no plano para começar no quadro n dele. No primeiro quadro de uma parte (k == fa), meio quadro
+        antes: o -ss com 4 casas arredonda n/fps para cima (20/30 vira 0,6667 > 0,66667) e o ffmpeg descartaria o próprio
+        quadro n (a parte sairia um quadro adiantada). Em todo o resto, a conta de sempre (igual ao filme inteiro)."""
+        if quadros is not None and n > 0 and k == fa:
+            return (n - 0.5) / FPS
+        return max(0, n) / FPS
+
+    def reserva():
+        """O quadro segurado quando falta imagem: o último visto; no começo de uma parte, o que o filme inteiro estaria
+        segurando em fa (lido uma vez, só se precisar). No filme inteiro (sem `quadros`) é exatamente o `ult` ou o preto."""
+        if ult is not None:
+            return ult
+        if not semente:
+            semente.append(_quadro_antes(fa))
+        return semente[0] if semente[0] is not None else preto
+
+    def _quadro_antes(c: int):
+        i = plano_de.get(c - 1)
+        if i is None:
+            return None
+        pl = planos[i]
+        arq = planos_res.get(pl["id"], {}).get("arquivo")
+        fr = None
+        if arq and os.path.exists(arq):
+            rd = leitor(arq, W, H, pular(c - 1 - quadro(pl["t0"], FPS), fa))
+            fr = next(rd, None)
+            rd.close()
+        return fr if fr is not None else um_quadro(i, True)
     t0 = time.time()
     ult = None
     hist: list = []
@@ -535,14 +581,14 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         if p1 <= fa or p0 >= fb:
             continue
         while k < min(p0, fb):                               # buraco entre planos: segura o último quadro
-            img = (ult if ult is not None else preto).copy()
+            img = reserva().copy()
             img = frente(FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, i - 1, ult)), k)
             enc.stdin.write(img.tobytes())
             k += 1
             escritos += 1
             buracos += 1
         arq = planos_res.get(p["id"], {}).get("arquivo")
-        rd = leitor(arq, W, H, max(0, k - p0) / FPS) if arq and os.path.exists(arq) else iter(())
+        rd = leitor(arq, W, H, pular(k - p0, k)) if arq and os.path.exists(arq) else iter(())
         anterior = ult                                       # último quadro do plano anterior (o salto mostra na emenda)
         desf = float((p.get("fundo") or {}).get("desfoque") or 0.0)
         dest = float((p.get("fundo") or {}).get("destaque") or 0.0)
@@ -557,7 +603,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         while k < min(p1, fb):
             fr = next(rd, None)
             if fr is None:
-                fr = ult if ult is not None else preto
+                fr = reserva()
             ult = fr
             img = fr.copy()
             atras_val = ov_atras.pegar(k)
@@ -622,7 +668,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         if hasattr(rd, "close"):
             rd.close()
     while k < fb:                                            # depois do último plano (fecho cheio do kit)
-        img = (ult if ult is not None else preto).copy()
+        img = reserva().copy()
         img = frente(FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, len(planos) - 1, ult)), k)
         enc.stdin.write(img.tobytes())
         k += 1
@@ -639,3 +685,231 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     pessoa["ms_mascara"] = round(t_masc * 1000 / max(1, pessoa["quadros_mascara"]), 1)
     return {"final": str(saida), "quadros": escritos, "quadros_sem_plano": buracos, "s": round(dt, 1), "pessoa": pessoa,
             "ms_quadro": round(dt * 1000 / max(1, escritos), 1), "janela": [fa / FPS, fb / FPS]}
+
+
+# ---------------------------------------------------------------- composição em partes (01/12)
+# Medido no v138: composição = 158 de 234 s (3061 quadros, ~52 ms por quadro), um laço Python por quadro num processo só,
+# com 9 de 24 vCPU ocupadas no pico. Cada parte é o mesmo laço em outro processo (spawn: o laço é CPU em Python, thread não
+# ajuda), sobre um trecho contíguo de quadros, para um parte_k.mp4 só de vídeo com os mesmos parâmetros de codificação; o
+# demuxer concat junta sem recodificar e uma passada final põe o áudio e o faststart.
+# O corte só cai onde nenhum estado de um quadro passa para o seguinte: fora da janela de qualquer FX (com folga, o
+# `gagueira` olha 2 quadros para trás e o `salto` o vizinho), fora de uma janela do texto de trás (a posição é escolhida
+# para a janela inteira) e, no meio de um plano, só se o plano não usa a máscara de pessoa (ela tem memória).
+
+PARTES_MAX = 16
+FOLGA_FX = 4                  # quadros livres de FX antes e depois do corte
+
+
+def partes_comp() -> int:
+    """EDITOR_COMP_PARTES: em quantos processos a composição roda (padrão 1 = um processo, o comportamento de sempre)."""
+    try:
+        n = int(os.environ.get("EDITOR_COMP_PARTES") or 1)
+    except ValueError:
+        n = 1
+    return max(1, min(PARTES_MAX, n))
+
+
+def escolher_cortes(edl: dict, planos_res: dict, fa: int, fb: int, n: int, *, mascara: bool = False,
+                    atras_presentes=None) -> list[int]:
+    """Quadros onde a linha do tempo [fa, fb) pode ser cortada em `n` trechos sem mudar nenhum quadro. Função pura (fora
+    `atras_presentes(ks) -> lista`, a presença do texto de trás, que lê PNG). Prefere a fronteira de plano mais perto do
+    alvo (até 20% do tamanho da parte); sem ela, um quadro no meio de um plano que não usa a máscara; trecho com menos de
+    1 s ou de 1/4 da parte não vira parte. Devolve os cortes em ordem (vazio = não divide)."""
+    fmt = edl.get("formato", {})
+    FPS = float(fmt.get("fps", 30))
+    tot = fb - fa
+    if n <= 1 or tot < 2 * max(1, int(FPS)):
+        return []
+    planos = sorted(edl["planos"], key=lambda p: p["t0"])
+    pq = [(quadro(p["t0"], FPS), quadro(p["t1"], FPS)) for p in planos]
+    bloq = np.zeros(tot + 1, bool)                       # bloq[c - fa]: corte em c proibido pelo FX
+    for e in FX.preparar(list(edl.get("fx", []) or []), planos):
+        a, b = FX.janela(e)
+        k0 = max(fa, int(np.floor(a * FPS)) - FOLGA_FX)
+        k1 = min(fb, int(np.ceil(b * FPS)) + FOLGA_FX)
+        if k1 >= k0:
+            bloq[k0 - fa:k1 - fa + 1] = True
+
+    def existe(i: int) -> bool:
+        arq = planos_res.get(planos[i]["id"], {}).get("arquivo")
+        return bool(arq and os.path.exists(arq))
+
+    fronteiras, meio = [], np.zeros(tot + 1, bool)
+    for i, (p0, p1) in enumerate(pq):
+        if fa < p0 < fb and not bloq[p0 - fa] and i > 0 and all(q0 < p0 for q0, _ in pq[:i]) \
+                and max(q1 for _, q1 in pq[:i]) == p0 and existe(i) and existe(i - 1):
+            fronteiras.append(p0)                        # contíguo: nem buraco nem sobreposição antes do plano
+        if p1 - p0 < 2 or not existe(i) or (mascara and PESSOA.usa_mascara(planos[i])):
+            continue
+        a, b = max(fa + 1, p0 + 1), min(fb - 1, p1 - 1)
+        if b < a:
+            continue
+        outros = [(q0, q1) for j, (q0, q1) in enumerate(pq) if j != i and q1 > a - 1 and q0 < b + 1]
+        for c in range(a, b + 1):
+            if not bloq[c - fa] and not any(q0 < c + 1 and q1 > c - 1 for q0, q1 in outros):
+                meio[c - fa] = True
+    fronteiras = sorted(set(fronteiras))
+    meios = [fa + int(x) for x in np.flatnonzero(meio)]
+    tam = tot / n
+    minimo = max(int(FPS), int(tam / 4))
+    vetados: set = set()
+
+    def pode(c: int) -> bool:
+        if c in vetados:
+            return False
+        if mascara and atras_presentes is not None and len(atras_presentes([c - 1, c])) == 2:
+            vetados.add(c)                               # dentro de uma janela do texto de trás
+            return False
+        return True
+
+    cortes: list[int] = []
+    for j in range(1, n):
+        alvo = fa + tam * j
+        escolha = None
+        for lista, raio in ((fronteiras, 0.2 * tam), (meios, 0.5 * tam), (fronteiras, tam)):
+            for c in sorted((c for c in lista if abs(c - alvo) <= raio), key=lambda c: abs(c - alvo)):
+                ant = cortes[-1] if cortes else fa
+                if c - ant >= minimo and fb - c >= minimo and pode(c):
+                    escolha = c
+                    break
+            if escolha is not None:
+                break
+        if escolha is not None:
+            cortes.append(escolha)
+    return cortes
+
+
+_CONTADOR = None
+
+
+def _filho_de_comp(contador) -> None:
+    """initializer das partes: o mesmo oom_score_adj dos filhos de plano (num aperto, o kernel mata uma parte, que se refaz
+    no processo principal, e nunca o worker) e o contador de quadros compartilhado (progresso)."""
+    global _CONTADOR
+    from motor.etapas.montagem.planos import _filho_de_plano
+    _filho_de_plano()
+    _CONTADOR = contador
+
+
+def _parte(idx: int, edl: dict, planos_res: dict, dir_overlay, saida: str, quadros: tuple[int, int], kw: dict,
+           rec_bytes: bytes | None) -> dict:
+    """Uma parte, no processo filho: o mesmo `compor`, só os quadros [a, b), só vídeo."""
+    import pickle
+    import resource
+    rec = pickle.loads(rec_bytes) if rec_bytes else None
+    nq = quadros[1] - quadros[0]
+    cont = _CONTADOR
+
+    def prog(p, m=None):
+        if cont is not None:
+            cont[idx] = int(p * nq)
+    r = compor(edl, planos_res, dir_overlay, None, pathlib.Path(saida), partes=1, quadros=quadros, so_video=True,
+               progresso=prog, recortador=rec, **kw)
+    if cont is not None:
+        cont[idx] = nq
+    r["rss_pico_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    r["rss_filho_pico_mb"] = round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024)   # o maior ffmpeg da parte
+    return r
+
+
+def _juntar_pessoa(rs: list[dict]) -> dict:
+    ps = [r["pessoa"] for r in rs]
+    out = dict(ps[0])
+    for c in ("quadros_mascara", "maos_quadros", "atras_quadros", "desfoque_quadros", "destaque_quadros", "pele_quadros"):
+        out[c] = sum(p.get(c, 0) for p in ps)
+    out["atras_oculto_max"] = max(p.get("atras_oculto_max", 0.0) for p in ps)
+    out["atras_oculto_medio"] = (round(sum(p.get("atras_oculto_medio", 0.0) * p.get("atras_quadros", 0) for p in ps)
+                                       / out["atras_quadros"], 3) if out["atras_quadros"] else 0.0)
+    out["ms_mascara"] = round(sum(p.get("ms_mascara", 0.0) * p.get("quadros_mascara", 0) for p in ps)
+                              / max(1, out["quadros_mascara"]), 1)
+    out["janelas_atras"] = [j for p in ps for j in p.get("janelas_atras", [])]
+    return out
+
+
+def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, n: int, *,
+                   janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5,
+                   progresso=None, dir_overlay_atras: str | None = None, recortador=None) -> dict | None:
+    """Composição em `n` processos. Devolve o mesmo relatório de `_compor` (mais `partes`), ou None quando não dá para
+    dividir com segurança (o chamador compõe num processo só)."""
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    import pickle
+    import shutil
+    from concurrent.futures.process import BrokenProcessPool
+    fmt = edl.get("formato", {})
+    FPS = float(fmt.get("fps", 30))
+    NF = quadro(edl["duracao"], FPS)
+    fa, fb = (quadro(janela[0], FPS), min(NF, quadro(janela[1], FPS))) if janela else (0, NF)
+    rec = recortador if (recortador is not None and getattr(recortador, "disponivel", False)) else None
+    rec_bytes = None
+    if rec is not None:
+        try:
+            rec_bytes = pickle.dumps(rec)
+        except Exception:  # noqa: BLE001 - recortador que não vai para outro processo: compõe num processo só
+            return None
+    ov_at = Overlay(dir_overlay_atras) if (rec is not None and dir_overlay_atras) else None
+    cortes = escolher_cortes(edl, planos_res, fa, fb, n, mascara=rec is not None,
+                             atras_presentes=ov_at.presentes if ov_at is not None else None)
+    if not cortes:
+        return None
+    limites = [fa, *cortes, fb]
+    trechos = list(zip(limites, limites[1:]))
+    m = len(trechos)
+    th = max(2, int(threads) // m + 1)
+    pasta = saida.with_name(saida.stem + ".partes")
+    shutil.rmtree(pasta, ignore_errors=True)
+    pasta.mkdir(parents=True, exist_ok=True)
+    arqs = [str(pasta / f"parte_{k}.mp4") for k in range(m)]
+    kw = {"crf": crf, "threads": th, "nice": nice, "dir_overlay_atras": dir_overlay_atras}
+    t0 = time.time()
+    res: list = [None] * m
+    ctx = mp.get_context("spawn")
+    contador = ctx.Array("l", m, lock=False)
+    try:
+        try:
+            with cf.ProcessPoolExecutor(max_workers=m, mp_context=ctx, initializer=_filho_de_comp, initargs=(contador,)) as ex:
+                fut = {ex.submit(_parte, k, edl, planos_res, dir_overlay, arqs[k], trechos[k], kw, rec_bytes): k for k in range(m)}
+                pendentes = set(fut)
+                while pendentes:
+                    feitos, pendentes = cf.wait(pendentes, timeout=0.5)
+                    for f in feitos:
+                        try:
+                            res[fut[f]] = f.result()
+                        except Exception:  # noqa: BLE001 - parte que caiu (OOM, teto de processos) refaz abaixo
+                            pass
+                    if progresso:
+                        q = sum(contador[k] for k in range(m))
+                        progresso(min(0.99, q / max(1, fb - fa)), f"Composição em {m} partes: {q}/{fb - fa} quadros")
+        except BrokenProcessPool:
+            pass
+        refeitas = [k for k in range(m) if res[k] is None]
+        for k in refeitas:                               # no processo principal, uma por vez (como os planos que caem)
+            if rec is not None and hasattr(rec, "novo_plano"):
+                rec.novo_plano()
+            res[k] = compor(edl, planos_res, dir_overlay, None, pathlib.Path(arqs[k]), partes=1, quadros=trechos[k],
+                            so_video=True, recortador=recortador, **kw)
+        t_comp = time.time() - t0
+        lista = pasta / "lista.txt"
+        lista.write_text("".join("file '" + a.replace("'", "'\\''") + "'\n" for a in arqs), encoding="utf-8")
+        tmp = saida.with_name(saida.stem + ".tmp.mp4")
+        cmd = (["nice", "-n", str(nice)] if nice else []) + ["ffmpeg", "-nostdin", "-v", "error", "-y",
+               "-f", "concat", "-safe", "0", "-i", str(lista)]
+        if mix_wav:
+            cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
+        cmd += ["-c:v", "copy", "-t", f"{(fb - fa) / FPS:.4f}", "-movflags", "+faststart", str(tmp)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"composição (junção das partes) falhou: {r.stderr[-800:]}")
+        os.replace(tmp, saida)
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    dt = time.time() - t0
+    escritos = sum(x["quadros"] for x in res)
+    return {"final": str(saida), "quadros": escritos, "quadros_sem_plano": sum(x["quadros_sem_plano"] for x in res),
+            "s": round(dt, 1), "pessoa": _juntar_pessoa(res), "ms_quadro": round(dt * 1000 / max(1, escritos), 1),
+            "janela": [fa / FPS, fb / FPS],
+            "partes": [{"de": round(a / FPS, 3), "ate": round(b / FPS, 3), "quadros": x["quadros"], "s": x["s"],
+                        "ms_quadro": x["ms_quadro"], "rss_pico_mb": x.get("rss_pico_mb"),
+                        "rss_filho_pico_mb": x.get("rss_filho_pico_mb"), "refeita": k in refeitas}
+                       for k, ((a, b), x) in enumerate(zip(trechos, res))],
+            "s_partes": round(t_comp, 1), "s_juncao": round(dt - t_comp, 1), "threads_parte": th}

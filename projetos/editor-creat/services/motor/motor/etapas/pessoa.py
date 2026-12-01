@@ -76,6 +76,7 @@ class Recortador:
     def __init__(self, cfg):
         self.sessao = None
         self._estado = None
+        self._dados = str(getattr(cfg, "dados", "") or "")
         m = _modelo(cfg)
         if m is None:
             return
@@ -92,6 +93,11 @@ class Recortador:
     @property
     def disponivel(self) -> bool:
         return self.sessao is not None
+
+    def __reduce__(self):
+        """01/12 (composição em partes): vai para outro processo como "carregue o mesmo modelo de novo", com a memória zerada
+        (a sessão do onnxruntime não se copia). O processo filho herda EDITOR_PESSOA e lê o arquivo já baixado pelo pai."""
+        return (_recortador_de, (self._dados,))
 
     def novo_plano(self) -> None:
         z = np.zeros((1, 1, 1, 1), np.float32)
@@ -117,6 +123,11 @@ class Recortador:
                                                 "downsample_ratio": np.array([REDUCAO], np.float32)})
         self._estado = rs
         return (np.clip(pha[0, 0], 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+
+
+def _recortador_de(dados: str) -> "Recortador":
+    import types
+    return Recortador(types.SimpleNamespace(dados=dados))
 
 
 def ampliar(pequena: np.ndarray, w: int, h: int) -> np.ndarray:

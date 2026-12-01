@@ -71,14 +71,41 @@ def modo_seguro(job: dict | None) -> bool:
         return False
 
 
+def memoria_gb() -> float | None:
+    """Teto de memória do contêiner (memory.max do cgroup), em GB; None sem teto legível."""
+    from motor.etapas.montagem.comum import ler_cgroup
+    try:
+        m = (ler_cgroup() or {}).get("mem_max")
+    except Exception:  # noqa: BLE001 - leitura do cgroup nunca derruba quem só quer um número
+        m = None
+    return m / 1e9 if m else None
+
+
+TETO_PLANOS, TETO_OVERLAY = 6, 6
+
+
 def paralelismo(cfg, seguro: bool = False) -> tuple[int, int]:
     """(planos, navegadores do overlay). Planos: EDITOR_PLANOS_WORKERS manda (com mais memória no servidor, sobe junto);
-    sem ela, até 3, pelos núcleos da cota do contêiner (cpu.max), não pelos do host (27/11). Modo seguro: 1 plano por vez e
-    um navegador a menos, sem baixar a RAM do buffer (JPEG a mais iria para o cache e degradaria as versões seguintes)."""
+    sem ela, pelos núcleos da cota do contêiner (cpu.max), não pelos do host (27/11). Modo seguro: 1 plano por vez e
+    um navegador a menos, sem baixar a RAM do buffer (JPEG a mais iria para o cache e degradaria as versões seguintes).
+
+    01/12 (contêiner de 24 vCPU e 24 GB usava 9 vCPU no pico): sem a variável, planos = o de antes (até 3, núcleos/2) ou
+    núcleos/4 até 6, o maior, limitado a 1 por 3 GB do teto de memória (buffer de plano de até 1,5 GB + leitor 4K);
+    overlay = EDITOR_RENDER_WORKERS se existe, senão o de antes (3) ou núcleos/4 até 6, limitado a 1 por 2 GB (um
+    Chromium por navegador). Com 8 vCPU / 8 GB fica (3, 3) como antes; com 24 / 24, (6, 6)."""
+    mem = memoria_gb()
     workers_ov = max(1, int(getattr(cfg, "render_workers", 3) or 3))
-    workers_pl = max(1, int(os.environ.get("EDITOR_PLANOS_WORKERS") or min(3, nucleos() // 2)))
-    if seguro:
-        workers_pl, workers_ov = 1, max(1, workers_ov - 1)
+    if seguro:                                              # a nova tentativa depois de um OOM não sobe nada
+        return 1, max(1, workers_ov - 1)
+    if not os.environ.get("EDITOR_RENDER_WORKERS"):
+        mais = min(TETO_OVERLAY, nucleos() // 4, int(mem // 2) if mem else TETO_OVERLAY)
+        workers_ov = max(workers_ov, mais)
+    if os.environ.get("EDITOR_PLANOS_WORKERS"):
+        workers_pl = max(1, int(os.environ["EDITOR_PLANOS_WORKERS"]))
+    else:
+        antes = min(3, nucleos() // 2)
+        mais = min(TETO_PLANOS, nucleos() // 4, int(mem // 3) if mem else TETO_PLANOS)
+        workers_pl = max(1, antes, mais)
     return workers_pl, workers_ov
 
 
@@ -208,6 +235,11 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
                               progresso=lambda p, m=None: prog(0.65 + 0.33 * p, m), dir_overlay_atras=res_at.get("dir"),
                               recortador=PESSOA.recortador_para(edl, cfg))
         ps_cp.anotar(Q=res_comp.get("quadros"))
+        if res_comp.get("partes"):                          # 01/12: composição em partes (EDITOR_COMP_PARTES)
+            tempos["partes"] = len(res_comp["partes"])
+            tempos["composicao_partes"] = [x["s"] for x in res_comp["partes"]]
+            tempos["composicao_juncao"] = res_comp.get("s_juncao")
+            ps_cp.anotar(partes=len(res_comp["partes"]))
         ps_cp.achou(f"{res_comp.get('quadros')} quadros compostos" + (f", {res_comp['quadros_sem_plano']} sem plano" if res_comp.get("quadros_sem_plano") else ""))
     tempos["total"] = round(time.time() - t_ini, 2)
     cor = revisao_cor(edl, res_pl, trabalho / "cor")

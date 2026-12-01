@@ -214,6 +214,29 @@ def test_monta_o_filme_sem_fala(material, monkeypatch):
     assert depois > 4 * antes                                                    # a virada da música está no auge do filme
 
 
+def test_monta_o_filme_sem_fala_em_partes(material, monkeypatch):
+    """01/12: com EDITOR_COMP_PARTES a montagem compõe em processos separados e o relatório traz o tempo de cada parte; o
+    filme tem a mesma duração e o mesmo número de quadros."""
+    from motor.etapas import montagem
+    from motor.etapas.montagem import overlay as OV
+    from motor.etapas.montagem.comum import Fontes
+    edl = _resolver(material)
+    edl["formato"] = {"w": 180, "h": 320, "fps": 30}
+    monkeypatch.setattr(OV, "renderizar", lambda *a, **k: {"dir": None, "stats": {}})
+    monkeypatch.setenv("EDITOR_COMP_PARTES", "3")
+    pasta = material["pasta"]
+    cfg = types.SimpleNamespace(dados=str(pasta / "dados"), nice=0, render_workers=1, threads=2, som=str(pasta / "sem_kit"))
+    rel = montagem.montar(edl, pasta / "trab", Fontes(edl), cfg, cache_planos=pasta / "cache")
+    t = rel["tempos"]
+    assert t["partes"] >= 2 and len(t["composicao_partes"]) == t["partes"] and t["composicao_juncao"] is not None
+    assert rel["composicao"]["quadros"] == round(edl["duracao"] * 30)
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries",
+                        "stream=nb_read_packets:format=duration", "-of", "json", rel["final"]], capture_output=True, text=True)
+    info = json.loads(r.stdout)
+    assert int(info["streams"][0]["nb_read_packets"]) == rel["composicao"]["quadros"]
+    assert abs(float(info["format"]["duration"]) - edl["duracao"]) < 0.15
+
+
 def test_sem_mapa_da_musica_e_sem_trilha(material):
     """Trilha antiga (sem virada nem partes) e projeto sem trilha: EDL válido, cortes na batida, energia pelo bloco."""
     import validar

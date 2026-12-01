@@ -241,14 +241,40 @@ def test_modo_seguro_so_na_segunda_tentativa():
 def test_paralelismo_pela_cota_e_modo_seguro(monkeypatch):
     cfg = types.SimpleNamespace(render_workers=3)
     monkeypatch.delenv("EDITOR_PLANOS_WORKERS", raising=False)
-    monkeypatch.setattr(M, "nucleos", lambda: 48)
-    assert M.paralelismo(cfg) == (3, 3)
+    monkeypatch.setenv("EDITOR_RENDER_WORKERS", "3")    # a variável do overlay existe: o número dela manda
+    monkeypatch.setattr(M, "memoria_gb", lambda: 8.6)
+    monkeypatch.setattr(M, "nucleos", lambda: 8)
+    assert M.paralelismo(cfg) == (3, 3)                 # 8 vCPU / 8 GB: como antes
     monkeypatch.setattr(M, "nucleos", lambda: 2)
     assert M.paralelismo(cfg) == (1, 3)
     monkeypatch.setenv("EDITOR_PLANOS_WORKERS", "5")
     assert M.paralelismo(cfg) == (5, 3)                 # a variável manda
     assert M.paralelismo(cfg, seguro=True) == (1, 2)    # modo seguro: 1 plano, um navegador a menos
     assert M.paralelismo(types.SimpleNamespace(render_workers=1), seguro=True) == (1, 1)
+
+
+def test_paralelismo_sobe_com_nucleos_e_memoria_quando_as_variaveis_nao_vem(monkeypatch):
+    """01/12: 24 vCPU e 24 GB usavam 9 vCPU no pico. Sem EDITOR_PLANOS_WORKERS nem EDITOR_RENDER_WORKERS, planos e overlay
+    sobem com os núcleos (até 6), limitados pela memória; o modo seguro não sobe nada."""
+    cfg = types.SimpleNamespace(render_workers=3)
+    monkeypatch.delenv("EDITOR_PLANOS_WORKERS", raising=False)
+    monkeypatch.delenv("EDITOR_RENDER_WORKERS", raising=False)
+    monkeypatch.setattr(M, "nucleos", lambda: 24)
+    monkeypatch.setattr(M, "memoria_gb", lambda: 25.7)
+    assert M.paralelismo(cfg) == (6, 6)
+    monkeypatch.setattr(M, "memoria_gb", lambda: 8.6)
+    assert M.paralelismo(cfg) == (3, 4)                 # memória curta: planos 1 por 3 GB (o de antes fica), overlay 1 por 2 GB
+    monkeypatch.setattr(M, "nucleos", lambda: 48)
+    monkeypatch.setattr(M, "memoria_gb", lambda: None)  # sem teto legível: só os núcleos e o teto de 6
+    assert M.paralelismo(cfg) == (6, 6)
+    monkeypatch.setattr(M, "nucleos", lambda: 8)
+    monkeypatch.setattr(M, "memoria_gb", lambda: 8.6)
+    assert M.paralelismo(cfg) == (3, 3)
+    assert M.paralelismo(cfg, seguro=True) == (1, 2)
+    monkeypatch.setenv("EDITOR_PLANOS_WORKERS", "2")
+    monkeypatch.setenv("EDITOR_RENDER_WORKERS", "2")
+    monkeypatch.setattr(M, "nucleos", lambda: 24)
+    assert M.paralelismo(types.SimpleNamespace(render_workers=2)) == (2, 2)   # com as variáveis: exatamente elas
 
 
 def test_oom_da_tentativa_anterior_vem_no_relatorio(tmp_path):
