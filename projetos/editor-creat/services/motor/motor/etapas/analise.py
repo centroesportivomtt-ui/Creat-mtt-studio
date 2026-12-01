@@ -219,6 +219,11 @@ def _ramo_imagem(vl, quadros, arm, base: str, ing: dict) -> tuple[dict, dict | N
     return sinais, mov, s_sin, time.time() - t
 
 
+def _fontes_video(caminho, ing: dict):
+    from motor.provedores.visao_vertex import fontes_video
+    return fontes_video(caminho, ing)
+
+
 def validar_analise(obj: dict) -> None:
     pasta = str(config.SCHEMAS / "py")
     if pasta not in sys.path:
@@ -329,7 +334,8 @@ def analise(ctx: Contexto) -> dict:
     t3 = time.time()
     ctx.progresso(0.9, "Marcando os momentos")
     contexto = {"midia": midia, "transcricao": tr, "sinais": sinais, "picos": pk, "fala_pct": fp,
-                "quadros": [(q["t"], arm.caminho_local(q["chave"])) for q in der.get("quadros_chave") or []]}   # 30/11: a visão com modelo olha os quadros
+                "quadros": [(q["t"], arm.caminho_local(q["chave"])) for q in der.get("quadros_chave") or []],   # 30/11: a visão com modelo olha os quadros
+                "video": lambda: _fontes_video(arm.caminho_local, ing)}   # 01/12: a visão vertex assiste o vídeo com áudio (só baixa se usar)
     folha = arm.caminho_local(der["folha"]) if der.get("folha") else None
     with ctx.passo("analise.visao", ferramenta=f"visão {getattr(vis_prov, 'nome', '?')}") as ps_vi:
         visao = vis_prov.descrever(folha, [q["t"] for q in der["quadros_chave"]], contexto) if midia["tem_video"] or tr["segmentos"] else None

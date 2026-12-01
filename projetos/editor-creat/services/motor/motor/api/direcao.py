@@ -232,7 +232,7 @@ def revisao(pid: str, corpo: dict | None = None):
 
 def _revisar_visao(pid: str, forcar: bool = False) -> None:
     """forcar (01/12): refaz a visão de TODOS os arquivos, mesmo os já vistos pelo Gemini (prompt novo com emoção por momento)."""
-    from motor.provedores.visao_vertex import VisaoVertex
+    from motor.provedores.visao_vertex import VisaoVertex, fontes_video
     cfg = config.carregar()
     con = banco.conectar(cfg.banco)
     try:
@@ -248,7 +248,8 @@ def _revisar_visao(pid: str, forcar: bool = False) -> None:
                 ing = arm.ler_json(f"{base}/ingest.json")
                 quadros = [(q["t"], arm.caminho(q["chave"])) for q in ing["derivados"].get("quadros_chave") or []]
                 ctx = {"midia": a["midia"], "transcricao": a["transcricao"], "sinais": a["sinais"],
-                       "picos": (a["sinais"].get("energia") or {}).get("picos", []), "fala_pct": (a["sinais"].get("energia") or {}).get("fala_pct", 0), "quadros": quadros}
+                       "picos": (a["sinais"].get("energia") or {}).get("picos", []), "fala_pct": (a["sinais"].get("energia") or {}).get("fala_pct", 0), "quadros": quadros,
+                       "video": lambda ing=ing: fontes_video(arm.caminho, ing)}       # 01/12: assiste o vídeo com áudio
                 v = vis.descrever(None, [], ctx)
                 if v and v.get("provedor") == "vertex":
                     a["visao"] = v
