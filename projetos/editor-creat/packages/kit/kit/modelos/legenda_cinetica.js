@@ -175,6 +175,8 @@ export default function legenda_cinetica(ctx, c) {
         position: "absolute", left: w.x.toFixed(1) + "px", top: w.y.toFixed(1) + "px", whiteSpace: "nowrap",
         font: `900 ${ehK ? sk : tam}px/${ehK ? 0.96 : 1.08} 'Inter'`, letterSpacing: ehK ? LSK : LS,
         color: ehK ? corK : "#FFFFFF", transformOrigin: "50% 55%",
+        // 01/12: chave vermelha sumia sobre parede vermelha (academia): contorno creme fino + sombra dura separam do fundo de qualquer cor
+        ...(ehK && p.corChave !== "ambar" ? { WebkitTextStroke: "3px #F4EFE4", paintOrder: "stroke fill", textShadow: "0 3px 0 rgba(0,0,0,0.45)" } : {}),
         // sombra curta e dura + contorno fino de 1 px e véu justo (8 px): sem o halo largo de antes, e ainda lê branco
         // sobre camiseta branca e janela estourada (conferido sobre gravação real, 01/12)
         textShadow: ehK ? "0 5px 0 rgba(0,0,0,0.28)"

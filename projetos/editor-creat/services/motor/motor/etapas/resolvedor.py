@@ -934,9 +934,13 @@ class Resolvedor:
                 if fim_fala is None:
                     self.avisos.append(f"pb do bloco {b['id']} ficou de fora: o bloco não tem fala")
                 else:
-                    t = max(float(bl["t0"]), fim_fala - PB_DUR)
-                    if (fim_fala - t) * float(self.formato["fps"]) >= 6:
-                        fx.append({"tipo": "pb", "t": round(t, 3), "dur": round(fim_fala - t, 3), "forca": 1.0})
+                    fim_pb = fim_fala
+                    cart = [m for m in motion if m["id"] == f"tese_{b['id']}"]
+                    if cart:                      # 01/12: o cartão opaco cobria o P&B; o efeito termina antes de ele entrar
+                        fim_pb = min(fim_fala, float(cart[0]["de"]) - 0.05)
+                    t = max(float(bl["t0"]), fim_pb - PB_DUR)
+                    if (fim_pb - t) * float(self.formato["fps"]) >= 6:
+                        fx.append({"tipo": "pb", "t": round(t, 3), "dur": round(fim_pb - t, 3), "forca": 1.0})
             if b.get("moldura"):
                 if not falas:
                     self.avisos.append(f"moldura do bloco {b['id']} ficou de fora: o bloco não tem fala")
@@ -986,7 +990,7 @@ class Resolvedor:
                 t1 = v["t0"] + (min(p[1], v["s1"]) - v["s0"]) / v["vel"]
                 out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if norm(txt).replace(" ", "") in enfase or norm(txt) in enfase else 0])
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
-            return {"modelo": "legenda_cinetica", "y": lm.get("y", 0.62), "palavras": chaves_cineticas(out)}
+            return {"modelo": "legenda_cinetica", "y": lm.get("y_cinetico", 0.74), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
         return {"modelo": lm.get("modelo", "legenda"), "y": lm.get("y", 0.62), "palavras": out}
 
     # --- tom de sala: trecho SEM fala, do mesmo ambiente da voz principal
