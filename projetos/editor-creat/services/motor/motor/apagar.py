@@ -537,8 +537,8 @@ def limpar_versoes(cfg, pid: str, manter: list[str], *, simular: bool = False) -
                "pastas_tmp": 0, "r2": 0, "restos": []}
         if simular:
             return rel
-        from motor import refazer
-        arm = refazer._arm(cfg)
+        from motor.provedores import armazenamento_de
+        arm = armazenamento_de(cfg)
         base_tmp = pathlib.Path(cfg.dados) / "tmp" / "montagem" / pid
         s3 = b = None
         from motor import entregas_r2
@@ -547,19 +547,22 @@ def limpar_versoes(cfg, pid: str, manter: list[str], *, simular: bool = False) -
                 s3, b = entregas_r2.cliente_s3(), entregas_r2.bucket()
             except Exception as e:  # noqa: BLE001
                 rel["restos"].append(f"r2: {type(e).__name__}")
+        # varre tudo o que há em saidas/<pid>/ e apaga o que não é de uma versão mantida (acha também sobras de rodadas anteriores)
+        raiz_s = f"saidas/{pid}/"
+        try:
+            for k in list(arm.listar(raiz_s)):
+                ver = k[len(raiz_s):].split("/", 1)[0] if isinstance(k, str) and k.startswith(raiz_s) else None
+                if ver and ver not in manter and RE_VERSAO.fullmatch(ver):
+                    _apagar_chave(arm, k)
+                    rel["arquivos"] += 1
+        except Exception as e:  # noqa: BLE001
+            rel["restos"].append(f"saidas: {type(e).__name__}: {e}")
+        if base_tmp.is_dir():
+            for pasta in sorted(base_tmp.iterdir()):
+                if pasta.name not in manter and RE_VERSAO.fullmatch(pasta.name) and pasta.is_dir() and not pasta.is_symlink():
+                    shutil.rmtree(pasta, ignore_errors=True)
+                    rel["pastas_tmp"] += 1
         for v in alvo:
-            pref = f"saidas/{pid}/{v}/"
-            try:
-                for k in arm.listar(pref):
-                    if isinstance(k, str) and k.startswith(pref):
-                        _apagar_chave(arm, k)
-                        rel["arquivos"] += 1
-            except Exception as e:  # noqa: BLE001
-                rel["restos"].append(f"{v}: {type(e).__name__}")
-            pasta = base_tmp / v
-            if pasta.is_dir() and not pasta.is_symlink() and pasta.resolve().parent == base_tmp.resolve():
-                shutil.rmtree(pasta, ignore_errors=True)
-                rel["pastas_tmp"] += 1
             e = entregas.get(v) or {}
             if s3 is not None:
                 for k in (e.get("video_k"), e.get("capa_k")):

@@ -39,3 +39,20 @@ def test_recusa_com_job_rodando(tmp_path, monkeypatch):
     banco.enfileirar(con, "montagem", "p_abcd1", "v3")
     with pytest.raises(apagar.Recusa):
         apagar.limpar_versoes(cfg, "p_abcd1", ["v3"])
+
+
+def test_apaga_arquivos_das_outras_e_poupa_a_mantida(tmp_path, monkeypatch):
+    cfg, con = _montar(tmp_path, monkeypatch)
+    from motor.provedores import armazenamento_de
+    arm = armazenamento_de(cfg)
+    for v in ("v1", "v3"):
+        arm.salvar(f"saidas/p_abcd1/{v}/final.mp4", b"x") if hasattr(arm, "salvar") else None
+    import pathlib
+    for v in ("v1", "v3"):
+        p = pathlib.Path(arm.raiz) / "saidas" / "p_abcd1" / v
+        p.mkdir(parents=True, exist_ok=True)
+        (p / "final.mp4").write_bytes(b"x")
+    r = apagar.limpar_versoes(cfg, "p_abcd1", ["v3"])
+    base = pathlib.Path(arm.raiz) / "saidas" / "p_abcd1"
+    assert not (base / "v1" / "final.mp4").exists() and (base / "v3" / "final.mp4").exists()
+    assert r["restos"] == []
