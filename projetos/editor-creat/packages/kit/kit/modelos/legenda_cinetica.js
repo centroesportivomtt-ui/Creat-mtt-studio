@@ -192,29 +192,10 @@ export default function legenda_cinetica(ctx, c) {
       tl.set(s, { opacity: 0 }, c.de);
       tl.set(s, { opacity: 1 }, w.i);
       if (ehK) {
-        // soco: 1,25 -> 1 vindo da direita, com borrão direcional + 2 rastros que somem em 5 quadros; pousa nítida
-        tl.fromTo(s, { scale: 1.25, x: 70 }, { scale: 1, x: 0, duration: SOCO, ease: EASE.chegadaForte, immediateRender: false }, w.i);
-        const mb = blurDirecional();
-        const rastros = [0.34, 0.16].map((a) => {
-          const g = el("span", "mk-lc-rastro", caixa, { ...css, opacity: "0", textShadow: "none", display: "none" });
-          g.textContent = w.t; g.dataset.a = a;
-          return g;
-        });
-        const t0 = w.i;
-        ctx.aCada((t) => {
-          const q = (t - t0) / SOCO;
-          const vivo = q >= 0 && q < 1;
-          const rest = 1 - clamp(q);
-          if (vivo) { mb.aplicar((26 * rest * rest).toFixed(2), "x"); s.style.filter = mb.url; } else s.style.filter = "none";
-          rastros.forEach((g, ri) => {
-            g.style.display = vivo ? "block" : "none";
-            if (!vivo) return;
-            const sc = 1 + 0.25 * rest * rest;   // acompanha a escala da chave
-            g.style.transform = `translateX(${(70 * rest + (ri + 1) * 90 * rest).toFixed(1)}px) scale(${sc.toFixed(3)})`;
-            g.style.opacity = (+g.dataset.a * rest).toFixed(3);
-            g.style.filter = mb.url;
-          });
-        });
+        // 01/12 (v138, olhar de perto): o soco com borrão direcional de 26 px e dois rastros virava uma BARRA vermelha lisa por
+        // 3 a 13 quadros a cada chave (12,7 s; 16,3 a 16,7 s; 18,7 s do Bastidor). Agora a chave pousa nítida em todo quadro:
+        // só escala 1,18 -> 1 em 0,12 s, sem filtro e sem rastro.
+        tl.fromTo(s, { scale: 1.18 }, { scale: 1, duration: 0.12, ease: EASE.chegadaForte, immediateRender: false }, w.i);
         cueChaves.push(w.i);
       } else {
         // pequena: sobe 14 px e assenta, sem fade nem blur
