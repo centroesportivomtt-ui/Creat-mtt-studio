@@ -2,6 +2,7 @@
 GET  /v1/biblioteca                   -> fichas (com licença, se pode tocar e por quê) e o que está entrando
 POST /v1/biblioteca {url, tipo, titulo, nome?, clima?, licenca{...}} -> baixa pelo link (Dropbox/Drive) e registra em segundo plano
 POST /v1/biblioteca/{tipo}/{id}/retirar -> tira de uso (a ficha fica, para histórico)
+POST /v1/biblioteca/gerar {clima, bpm?, duracao_s, curva?, titulo?} -> trilha original por IA (Google Lyria), `gerada_ia`, em segundo plano
 """
 from __future__ import annotations
 
@@ -81,6 +82,41 @@ def novo(corpo: NovoSom):
     _ANDAMENTO[rid] = {"id": rid, "titulo": corpo.titulo, "estado": "entrando"}
     threading.Thread(target=_importar, args=(corpo.model_dump(), rid), daemon=True).start()
     return {"id": rid, "estado": "entrando"}
+
+
+class NovaTrilhaIA(BaseModel):
+    clima: str = Field(min_length=2, max_length=80)
+    bpm: Optional[float] = Field(default=None, ge=50, le=200)
+    duracao_s: float = Field(ge=10, le=184)
+    curva: Optional[list[int]] = Field(default=None, max_length=14)
+    titulo: Optional[str] = Field(default=None, min_length=2, max_length=80)
+
+
+def _gerar(corpo: dict, rid: str):
+    from motor.provedores import armazenamento_de
+    from motor.provedores import musica_lyria as ML
+    cfg = config.carregar()
+    try:
+        item = ML.gerar_e_registrar(cfg, armazenamento_de(cfg), clima=corpo["clima"], bpm=corpo.get("bpm"), duracao_s=corpo["duracao_s"],
+                                    curva=corpo.get("curva"), titulo=corpo.get("titulo"))
+        _ANDAMENTO.pop(rid, None)
+        return item
+    except Exception as e:  # noqa: BLE001 - o motivo aparece para o dono
+        _ANDAMENTO[rid] = {"id": rid, "titulo": corpo.get("titulo") or corpo["clima"], "estado": "erro", "erro": str(e)[:300]}
+        return None
+
+
+@rotas.post("/biblioteca/gerar", status_code=202)
+def gerar(corpo: NovaTrilhaIA):
+    from motor.provedores import musica_lyria as ML
+    if corpo.curva and any(not 1 <= v <= 5 for v in corpo.curva):
+        raise HTTPException(422, "curva vai de 1 a 5 por bloco")
+    if not ML.rotas_disponiveis():
+        raise HTTPException(503, "música por IA desligada: falta a credencial do Google (projeto + OAuth no Vertex, ou GEMINI_API_KEY)")
+    rid = uuid.uuid4().hex[:10]
+    _ANDAMENTO[rid] = {"id": rid, "titulo": corpo.titulo or f"IA {corpo.clima}", "estado": "gerando", "estimativa": ML.estimar()}
+    threading.Thread(target=_gerar, args=(corpo.model_dump(), rid), daemon=True).start()
+    return {"id": rid, "estado": "gerando", "estimativa": ML.estimar()}
 
 
 @rotas.post("/biblioteca/{tipo}/{ident}/retirar")

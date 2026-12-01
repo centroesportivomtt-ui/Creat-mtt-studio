@@ -176,8 +176,9 @@ def _ident(titulo: str, existentes: set[str]) -> str:
 
 
 def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenca: dict, clima: str | None = None,
-              nome: str | None = None, origem_url: str | None = None) -> dict:
-    """Converte, mede e registra. Recusa sem licença válida. Efeito com o mesmo nome substitui o anterior."""
+              nome: str | None = None, origem_url: str | None = None, geracao: dict | None = None) -> dict:
+    """Converte, mede e registra. Recusa sem licença válida. Efeito com o mesmo nome substitui o anterior.
+    `geracao`: ficha da trilha gerada por IA (modelo, rota, pedido, custo, bpm alvo; motor/provedores/musica_lyria.py)."""
     if tipo not in ("trilha", "sfx"):
         raise ValueError("tipo deve ser trilha ou sfx")
     prob = problema_licenca(licenca)
@@ -207,6 +208,9 @@ def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenc
         if tipo == "trilha":
             item.update(bpm=bpm or 120.0, bpm_medido=bpm is not None, fase=fase, clima=(clima or "").strip()[:40] or None)
             item.update({k: v for k, v in ouvida.items() if v})
+        if geracao:
+            item["geracao"] = {**{k: geracao[k] for k in ("modelo", "rota", "prompt", "custo_usd", "bpm_alvo", "dur_pedida", "curva",
+                                                           "marca_dagua", "mime") if geracao.get(k) is not None}, "gerada_em": _agora()}
         itens = [i for i in itens if i.get("id") != ident] + [item]
         _gravar(cfg, tipo, itens)
         return item
@@ -237,7 +241,7 @@ def sfx_da_casa() -> list[dict]:
 def listar(cfg, arm=None) -> dict:
     def ficha(i):
         prob = problema_licenca(i.get("licenca"))
-        return {**{k: i.get(k) for k in ("id", "tipo", "titulo", "dur", "bpm", "bpm_medido", "clima", "ativo", "licenca")},
+        return {**{k: i.get(k) for k in ("id", "tipo", "titulo", "dur", "bpm", "bpm_medido", "clima", "ativo", "licenca", "geracao")},
                 "pode_tocar": bool(i.get("ativo", True)) and prob is None and (arm is None or _audio_ok(arm, i)), "problema": prob}
     proprios = [ficha(i) for i in ler(cfg, "sfx")]
     ativos = {s["id"] for s in proprios if s.get("ativo", True)}
