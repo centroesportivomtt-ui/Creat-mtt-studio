@@ -46,6 +46,7 @@ Regras fixas:
 
 - **Tipografia cinética em cena** (`docs/referencias/formato-tipografia-cinetica-chamadegui.md`): palavras pequenas em volta de quem fala, palavra-chave gigante em vermelho, preto e branco na ênfase, cartão tipográfico com a tese, moldura de cartão. Na direção: `estilo: "cinetico"` e, por bloco, `tese`, `pb`, `moldura`.
 - **Vida real com interface de jogo** (`docs/referencias/formato-vida-em-jogo-matcreates.md`): um conceito visual único em todos os planos (missão, minimapa da rota, contador). Marca de jogo de terceiro nunca entra.
+- **Podcast dentro do cinema** (`docs/referencias/formato-cinema-podcast-deepstory.md`): quem fala é recortado e composto numa cena que ilustra a ideia (gerada por IA ou da própria gravação), uma cena por ideia, ritmo de 3 a 5 s por plano, tipografia de duas vozes (caixa alta fina espaçada + palavra forte em serifa itálica dourada), chip de série com a tese, trilha orquestral original. Na direção: `estilo: "cinema"`. Nunca trecho de filme nem música de terceiro.
 - **Storytelling pelo conflito** (regra 0 acima).
 - Nunca o mesmo recurso duas vezes seguidas; um conceito só por vídeo.
 
