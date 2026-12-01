@@ -16,6 +16,7 @@ import re
 
 from motor import movimento as MV
 from motor import musica as MU
+from motor.etapas import audio_vales as AV
 from motor.etapas import cor as COR
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
@@ -204,12 +205,31 @@ def _silabas_db(serie, passo: float) -> float:
     return float(np.std(x[k // 2:k // 2 + len(media)] - media))
 
 
+def _palavras_da_peca(v: dict, resolvidas: dict) -> list[list]:
+    """Palavras dentro da peça de voz `v` (meio da palavra em [s0, s1)), de todas as falas que ela leva (junção), sem repetir."""
+    out, vistas = [], set()
+    chaves = v.get("chaves") or [v["chave"]]
+    for ch in chaves:
+        desta = [p for p in resolvidas[ch]["palavras"] if v["s0"] <= (p[0] + p[1]) / 2 < v["s1"]
+                 and (round(p[0], 3), round(p[1], 3)) not in vistas]
+        vistas.update((round(p[0], 3), round(p[1], 3)) for p in desta)
+        out += desta
+    if len(chaves) > 1:
+        out.sort(key=lambda p: p[0])
+    return out
+
+
 class Resolvedor:
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
                  ambiente: str | None = None, vozes: str | None = None, movimentos: dict | None = None,
-                 ouvinte=None, marca_existe=None, cliente: str | None = None):
+                 ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
+        # corte no vale (01/12): ouvido(chave do áudio da fonte) -> envelope da conferência (audio_vales.ouvido). Sem ele, o corte
+        # é o de sempre (palavra do Whisper + série de energia da análise) e a montagem.cortes conserta depois.
+        self.ouvido = ouvido
+        self._env_memo: dict = {}
+        self._vales = {"ajustados": 0, "estendidos": 0, "coladas": 0, "juncoes": 0}
         # tom de sala (onda 4, D45): ouvinte(arquivo_id, s0, s1) -> trechos de voz contínua, a régua física da conferência
         self.ouvinte = ouvinte
         self._tom_info: dict | None = None
@@ -316,7 +336,81 @@ class Resolvedor:
                 pecas.append((a, max(fim, g0 + manter)))
                 a = g1 - manter
         pecas.append((a, s1))
-        return {"clipe": c["id"], "fala": f, "s0": s0, "s1": s1, "pecas": pecas, "palavras": palavras}
+        return {"clipe": c["id"], "fala": f, "s0": s0, "s1": s1, "pecas": pecas, "palavras": palavras,
+                "coladas": [[None, None] for _ in pecas], "i0": ws, "i1": we, "id": fd["id"], "corrigir": fd.get("corrigir") or []}
+
+    # --- corte no vale (01/12): a régua da conferência (fala_cortada) do lado de quem corta
+    def _env(self, fid: str):
+        """(envelope, offset) do MESMO áudio que a conferência ouve para a fonte `fid`; None sem ouvido ou sem áudio."""
+        if self.ouvido is None:
+            return None
+        if fid not in self._env_memo:
+            info = self._fontes({fid})[fid]
+            env = self.ouvido(info.get("audio") or info["chave"])
+            self._env_memo[fid] = (env, float(info.get("offset") or 0.0)) if env is not None else None
+        return self._env_memo[fid]
+
+    def _vales_todas(self, resolvidas: dict) -> None:
+        """Corte no vale em todas as falas resolvidas. A extensão de uma ponta nunca entra numa palavra que OUTRA fala da direção
+        usa (do mesmo clipe): repetir fala é pior que a ponta colada (que a junção ou o aviso resolvem)."""
+        if self.ouvido is None:
+            return
+        usos = [(ch, rf["clipe"], self.pal(rf["clipe"])[rf["i0"]][0], self.pal(rf["clipe"])[rf["i1"]][1]) for ch, rf in resolvidas.items()]
+        for ch, rf in resolvidas.items():
+            pal, ws, we = self.pal(rf["clipe"]), rf["i0"], rf["i1"]
+            w0, w1 = pal[ws][0], pal[we][1]
+            depois = [a for k, c, a, _ in usos if k != ch and c == rf["clipe"] and a > w1 - 1e-6]
+            antes = [b for k, c, _, b in usos if k != ch and c == rf["clipe"] and b < w0 + 1e-6]
+            pecas, coladas, notas = self._no_vale(rf["clipe"], rf["pecas"], pal, ws, we,
+                                                  teto=min(depois) if depois else None, piso=max(antes) if antes else None)
+            s0, s1 = pecas[0][0], pecas[-1][1]
+            dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1]
+            i0, i1 = min([ws] + dentro), max([we] + dentro)
+            if (i0, i1) != (ws, we):
+                rf["palavras"] = aplicar_corrigir(pal[i0:i1 + 1], rf["corrigir"])
+            rf.update(pecas=pecas, coladas=coladas, s0=s0, s1=s1, i0=i0, i1=i1)
+            for nota in notas:
+                self.avisos.append(f"fala {rf['id']}: {nota}")
+
+    def _no_vale(self, cid: str, pecas: list, pal: list, ws: int, we: int, teto: float | None = None,
+                 piso: float | None = None) -> tuple[list, list, list[str]]:
+        """Cada ponta de peça vai para o vale de energia que passa na régua da conferência (audio_vales). Peças da mesma fala que
+        se encostam (ou ficam sem corte limpo entre si) viram uma. `teto`/`piso` (tempo da fonte): a peça não passa daqui (outra
+        fala da direção começa/acaba ali). Devolve (peças, coladas, notas); coladas[k] = [nota do começo colado ou None, nota do
+        fim colado ou None]."""
+        out, notas = [], []
+        for a, b in pecas:
+            fid = self.fonte_de(cid, a)
+            ev = self._env(fid)
+            if ev is None:
+                out.append([a, b, None, None])
+                continue
+            env, off = ev
+            dentro = [w for w in pal[ws:we + 1] if a <= (w[0] + w[1]) / 2 < b]
+            w_ini = dentro[0][0] if dentro else a
+            w_fim = dentro[-1][1] if dentro else b
+            ri = AV.ajustar_inicio(env, a - off, teto=w_ini - off + AV.PALAVRA_DENTRO, pal=pal, off=off,
+                                   piso=(piso - off) if piso is not None else None, estender=self.vozes != "varias")
+            rf = AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
+                                teto=(teto - off) if teto is not None else None, estender=self.vozes != "varias")
+            a2, b2 = round(ri["s"] + off, 4), round(rf["s"] + off, 4)
+            if b2 <= a2 + 0.05:                              # nada que se ouça entre as pontas novas: fica como estava
+                out.append([a, b, None, None])
+                continue
+            for r in (ri, rf):
+                self._vales["ajustados"] += r["como"] != "ok"
+                if r["como"] == "estendido":
+                    self._vales["estendidos"] += 1
+                    notas.append(r["nota"])
+            out.append([a2, b2, ri["nota"] if ri["como"] == "colada" else None, rf["nota"] if rf["como"] == "colada" else None])
+        juntas = [out[0]]
+        for p in out[1:]:
+            q = juntas[-1]
+            if p[0] <= q[1] + 1e-6 or q[3] or p[2]:          # sem corte limpo entre duas partes da mesma fala: uma peça só
+                q[1], q[3] = max(q[1], p[1]), p[3]
+            else:
+                juntas.append(p)
+        return [(q[0], q[1]) for q in juntas], [[q[2], q[3]] for q in juntas], notas
 
     def _energia(self, aid, s0, s1, w0, w1):
         serie = self.energias.get(aid)
@@ -419,11 +513,25 @@ class Resolvedor:
                 if not rf:
                     continue
                 f0 = t
-                for k, (s0, s1) in enumerate(rf["pecas"]):
+                pecas = list(enumerate(zip(rf["pecas"], rf.get("coladas") or [[None, None]] * len(rf["pecas"]))))
+                ant = voz[-1] if voz else None
+                if rf.get("junta_anterior") and ant is not None and ant["chaves"][-1] == (b["id"], kf - 1):
+                    # junção (01/12): a fala continua a anterior na fonte, sem pausa: a peça anterior segue até o fim da 1a
+                    # peça desta, sem corte interno (o vão da fala anterior some)
+                    _, ((s0, s1), col) = pecas[0]
+                    f0 = ant["t0"] + (s0 - ant["s0"]) / vel
+                    ant["s1"] = round(max(ant["s1"], s1), 4)
+                    ant["t1"] = round(ant["t0"] + (ant["s1"] - ant["s0"]) / vel, 4)
+                    ant["chaves"].append((b["id"], kf))
+                    ant["colada"] = bool(ant["colada_ini"] or col[1])
+                    t = ant["t1"]
+                    pecas = pecas[1:]
+                for k, ((s0, s1), col) in pecas:
                     t1 = t + (s1 - s0) / vel
-                    voz.append({"id": f"{b['id']}.{kf}.{k}", "bloco": b["id"], "fala": fd["id"], "chave": (b["id"], kf), "fonte": self.fonte_de(rf["clipe"], s0),
+                    voz.append({"id": f"{b['id']}.{kf}.{k}", "bloco": b["id"], "fala": fd["id"], "chave": (b["id"], kf), "chaves": [(b["id"], kf)],
+                                "fonte": self.fonte_de(rf["clipe"], s0),
                                 "clipe": rf["clipe"], "s0": round(s0, 4), "s1": round(s1, 4), "t0": round(t, 4), "t1": round(t1, 4), "vel": vel,
-                                "imagem": fd.get("imagem", "misto")})
+                                "imagem": fd.get("imagem", "misto"), "colada": bool(col[0] or col[1]), "colada_ini": bool(col[0])})
                     t = t1
                 janelas_fala.setdefault(fd["id"], (f0, t, fd.get("imagem", "misto"), b))
                 if rf.get("fala_usada"):                    # cobertura/chip que citam a repetição também acham a janela
@@ -463,6 +571,8 @@ class Resolvedor:
                     self.problemas.append(f"momento {cb['m']} não existe no catálogo")
         if self.problemas:
             raise ErroResolucao(self.problemas)
+        self._vales_todas(resolvidas)
+        self._juntar_falas(resolvidas)
         trilha = self._trilha()
         vel = float(d.get("vel_fala") or 1.1)
         L = self._layout(vel, resolvidas, trilha)
@@ -495,13 +605,14 @@ class Resolvedor:
                        **({"vozes": self.vozes} if getattr(self, "vozes", None) else {}),
                        **({"ampliacao": ampliados} if ampliados else {}),
                        **({"sons_reais": self._sons_reais} if sons is not None else {}),
-                       **({"tom_sala": self._tom_info} if self._tom_info is not None else {})},
+                       **({"tom_sala": self._tom_info} if self._tom_info is not None else {}),
+                       **({"cortes_vale": dict(self._vales)} if self.ouvido is not None else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,
             "blocos": L["blocos"],
             "fontes": self._fontes(usadas),
             "voz": [{k: v[k] for k in ("id", "bloco", "fala", "fonte", "s0", "s1", "t0", "t1", "vel")} | {"ganho_db": 0, "limpeza": {"atenuacao_db": 15, "mistura": 0.8, "auto": True},
-                     "texto": None} for v in L["voz"]],
+                     "texto": None} | ({"colada": True} if v.get("colada") else {}) for v in L["voz"]],
             "planos": planos, "motion": motion, "legendas": legendas, "fx": fx,
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
@@ -511,9 +622,36 @@ class Resolvedor:
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
         for v, vl in zip(edl["voz"], L["voz"]):
-            rf = resolvidas[vl["chave"]]
-            v["texto"] = " ".join(_limpa(aplicar_vocabulario(p[2], self.voc)) for p in rf["palavras"] if v["s0"] <= (p[0] + p[1]) / 2 < v["s1"]) or None
+            v["texto"] = " ".join(_limpa(aplicar_vocabulario(p[2], self.voc)) for p in _palavras_da_peca(vl, resolvidas)) or None
         return edl
+
+    def _juntar_falas(self, resolvidas: dict) -> None:
+        """Junção (01/12): falas seguidas no mesmo bloco, da mesma fonte, sem palavra entre elas na transcrição e sem pausa que dê
+        corte limpo (as pontas no vale se encostam, ou uma delas ficou colada) viram UMA peça contínua: a segunda ganha
+        `junta_anterior` e o _layout estende a peça anterior por ela, sem corte interno. Depois avisa as pontas que ficaram coladas."""
+        if self.ouvido is None:
+            return
+        for b in self.d["blocos"]:
+            for kf in range(1, len(b["falas"])):
+                ra, rb = resolvidas.get((b["id"], kf - 1)), resolvidas.get((b["id"], kf))
+                if not ra or not rb or ra["clipe"] != rb["clipe"] or "i0" not in ra or "i0" not in rb:
+                    continue
+                (a0, a1), (b0, _) = ra["pecas"][-1], rb["pecas"][0]
+                if self.fonte_de(ra["clipe"], a0) != self.fonte_de(rb["clipe"], b0) or b0 < a0:
+                    continue
+                if not (ra["i0"] < rb["i0"] <= ra["i1"] + 1) or b0 - a1 > AV.ESTENDER_MAX:
+                    continue
+                if b0 - a1 < AV.PAUSA_JUNTA or ra["coladas"][-1][1] or rb["coladas"][0][0]:
+                    rb["junta_anterior"] = True
+                    ra["coladas"][-1][1] = rb["coladas"][0][0] = None
+                    self._vales["juncoes"] += 1
+        for rf in resolvidas.values():
+            for ini, fim in rf.get("coladas") or []:
+                for nota in (ini, fim):
+                    if nota:
+                        self._vales["coladas"] += 1
+                        self.avisos.append(f"fala {rf.get('id')}: {nota}; a peça vai com colada:true (ouvir: a direção ou o jurado "
+                                           "decide se troca o trecho)")
 
     # --- imagem
     def _enquadre(self, cid: str, s: float, zoom: float, push: float = 1.02) -> list:
@@ -882,6 +1020,8 @@ class Resolvedor:
         primeira = {}
         for v in L["voz"]:
             primeira.setdefault(v["fala"], v["t0"])
+        for fid, jan in L["janelas"].items():             # fala que entrou por junção dentro da peça da anterior
+            primeira.setdefault(fid, jan[0])
         for rep, orig in self._usadas_por.items():         # chip "sobre" a repetição acha o tempo do ditado trocado
             if orig in primeira:
                 primeira.setdefault(rep, primeira[orig])
@@ -1158,10 +1298,7 @@ class Resolvedor:
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
-            for p in resolvidas[v["chave"]]["palavras"]:
-                meio = (p[0] + p[1]) / 2
-                if not (v["s0"] <= meio < v["s1"]):
-                    continue
+            for p in _palavras_da_peca(v, resolvidas):
                 corrigida = aplicar_vocabulario(p[2], self.voc)
                 corrigida = ortografia_da_casa(corrigida)
                 if p[3] < conf_min and corrigida == p[2] and norm(corrigida) not in NOMES_DA_CASA:   # incerta e não confirmada: fica fora

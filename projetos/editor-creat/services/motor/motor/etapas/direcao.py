@@ -16,6 +16,7 @@ import json
 from motor import banco
 from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
+from motor.etapas import audio_vales
 from motor.etapas.resolvedor import ErroResolucao, resolver
 from motor.memoria.loja import Loja
 
@@ -174,7 +175,7 @@ def _encaixe(ps, edl: dict | None, problemas: list, direcao: dict) -> None:
 def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict | None, trilhas: list[dict], energias: dict | None = None,
                   movimentos: dict | None = None, vocabulario: list | None = None,
                   ferramenta: str = "resolvedor do editor (encaixe por palavra e batida)", ouvinte=None,
-                  marca_existe=None) -> tuple[dict | None, list]:
+                  marca_existe=None, ouvido=None) -> tuple[dict | None, list]:
     """Uma passada do resolvedor (direção -> EDL) dentro do passo da mesa. Devolve (edl, []) ou (None, problemas).
     Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha)."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
@@ -184,7 +185,7 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
             r = resolver(d, catalogo, analises, modelo, trilhas, vocabulario=voc, energias=energias, movimentos=movimentos,
                          projeto=catalogo["projeto"],
                          ambiente=(pedido or {}).get("ambiente"), vozes=(pedido or {}).get("vozes"), ouvinte=ouvinte,
-                         marca_existe=marca_existe, cliente=(pedido or {}).get("cliente")), []
+                         marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido), []
         except ErroResolucao as e:
             r = None, e.problemas
         _encaixe(pr, r[0], r[1], d)
@@ -193,7 +194,7 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
 
 def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str, pedido: dict, analises: dict, trilhas: list[dict],
                        energias: dict | None = None, correcao: dict | None = None, criticar: bool = True, cfg=None,
-                       movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None) -> dict:
+                       movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None) -> dict:
     """Núcleo testável sem banco: devolve {direcao, edl, usos, prompt_tokens, direcao_tokens, avisos, critica}.
     Mesa ao vivo: diretor, resolvedor e crítico viram passos (sem job, não emitem nada). `ao_usar(uso, i)` é chamado logo
     depois de cada chamada ao cérebro, para o gasto entrar no livro (e no passo certo) na hora."""
@@ -223,7 +224,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
 
     def tentar(d):
         return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
-                             movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe)
+                             movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido)
 
     edl, problemas = tentar(direcao)
     critica = "não rodou"
@@ -261,7 +262,7 @@ def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, corre
     return dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
                               trilhas=armazem_b.trilhas(ctx.cfg), energias=_energias(arm, analises), correcao=correcao, cfg=ctx.cfg,
                               movimentos=_movimentos(arm, analises), ao_usar=ao_usar, ouvinte=ouvinte(arm, analises),
-                              marca_existe=marca_existe(arm))
+                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg))
 
 
 @etapa("direcao")
@@ -509,7 +510,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     ctx.progresso(0.2, "Direção manual: resolvendo falas, planos e legendas.")
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=armazem_b.trilhas(ctx.cfg),
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises), vocabulario=loja.vocabulario(),
-                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm),
+                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
                                    ferramenta="direção manual (resolvedor do editor)")
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(str(x) for x in problemas[:8]))
@@ -574,7 +575,7 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas,
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises),
                                    ferramenta="resolvedor do editor (troca de música, sem nova direção)",
-                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm))
+                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg))
     if edl is None:
         raise ErroDefinitivo("a música nova não encaixou no filme: " + "; ".join(str(x) for x in problemas[:3]))
     validar.validar("edl", edl)
