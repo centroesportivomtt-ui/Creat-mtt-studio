@@ -114,3 +114,17 @@ def test_versao_superada_nao_segue_na_esteira_e_montagens_do_projeto_nao_rodam_j
     banco.concluir(con, j1, {})
     pipeline.depois(con, a, {})
     assert [(j["etapa"], j["alvo"]) for j in banco.jobs_do_projeto(con, "p1") if j["estado"] == "pendente"] == [("montagem", "v2")]
+
+
+def test_job_cancelado_que_quebra_nao_volta_para_a_fila(tmp_path, monkeypatch):
+    """01/12: /parar marcou 'cancelado'; a exceção da etapa chamava falhar(), que devolvia o job à fila como 'pendente'."""
+    monkeypatch.setenv("EDITOR_DADOS", str(tmp_path))
+    from motor import banco, config
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    con.execute("INSERT INTO projetos (id,nome,estado,criado,atualizado,dados) VALUES ('p_zz01','x','montando','a','a','{}')")
+    jid = banco.enfileirar(con, "montagem", "p_zz01", "v9")
+    con.execute("UPDATE jobs SET estado='cancelado' WHERE id=?", (jid,))
+    con.commit()
+    assert banco.falhar(con, jid, "quebrou") == "cancelado"
+    assert con.execute("SELECT estado FROM jobs WHERE id=?", (jid,)).fetchone()["estado"] == "cancelado"

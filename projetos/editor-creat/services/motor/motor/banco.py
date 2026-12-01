@@ -251,7 +251,11 @@ def concluir(con, job_id: str, saida: Any = None) -> None:
 
 def falhar(con, job_id: str, erro: str) -> str:
     """Devolve à fila se ainda há tentativa; senão marca 'falhou'. Retorna o estado novo."""
-    r = con.execute("SELECT tentativas, max_tentativas FROM jobs WHERE id=?", (job_id,)).fetchone()
+    r = con.execute("SELECT tentativas, max_tentativas, estado FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if r is not None and r["estado"] == "cancelado":
+        # 01/12 (v161 do Bastidor): job cancelado pelo /parar que quebrou no meio voltava à fila como 'pendente' e ressuscitava
+        # uma linhagem fantasma ao lado da versão nova. Cancelado fica cancelado.
+        return "cancelado"
     estado = "pendente" if r and r["tentativas"] < r["max_tentativas"] else "falhou"
     con.execute("UPDATE jobs SET estado=?, erro=?, aluguel_ate=NULL, atualizado=? WHERE id=?", (estado, erro[-4000:], time.time(), job_id))
     return estado
