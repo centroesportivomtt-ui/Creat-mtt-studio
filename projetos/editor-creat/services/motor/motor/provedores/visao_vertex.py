@@ -30,7 +30,12 @@ INSTRUCAO = (
     "«sachê da Bold sobre a bancada», «máquina articulada de academia, instrutor ao lado». Para quem fala, diga se fala PARA a câmera ou com outra pessoa. "
     "Pessoas da equipe (use o nome só se o aspecto bater): Marcos = barba grande e quadrada, cabelo curto crespo, camiseta branca com logo mtt; "
     "Xande (Alexandre) = faixa na cabeça, cachos, óculos de lente colorida, alargador na orelha, tatuagens; Ruan = cabelo ondulado grande. "
-    "Terceiros sem nome (instrutores, clientes) descreva só pela função. nota 5 = imagem forte que o corte deve ter. Não descreva o que não está visível."
+    "Terceiros sem nome (instrutores, clientes) descreva só pela função. nota 5 = imagem forte que o corte deve ter. Não descreva o que não está visível. "
+    "EMOÇÃO (obrigatória em TODO momento, é o que o diretor usa para montar com vibe): campo emocao no formato «estado·energia N·detalhe», com "
+    "estado em {alegria, humor, empolgação, orgulho, surpresa, tensão, seriedade, cansaço, anúncio, neutro}, energia de 1 (calma) a 5 (explosiva) e detalhe curto "
+    "do que se VÊ e OUVE: sorriso aberto, riso, olha para a câmera, olha para o lado, gesto grande, sobrancelha levantada, fala acelerada, voz baixa, silêncio, "
+    "grito, aplauso. Exemplos: «humor·energia 4·ri alto e olha para a câmera», «seriedade·energia 2·explica baixo, olhar fixo», «empolgação·energia 5·gesto grande e fala acelerada». "
+    "Comece a emocao com «AUGE: » quando for o ponto mais forte do trecho (riso, virada, frase de impacto, gesto marcante, revelação), no máximo 1 a cada ~20 s."
 )
 
 

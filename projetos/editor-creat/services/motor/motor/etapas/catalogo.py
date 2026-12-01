@@ -157,7 +157,8 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
         momentos = []
         for k, m in enumerate(sorted(vis.get("momentos", []), key=lambda m: (m["t0"], m["t1"])), 1):
             momentos.append({"id": f"M{num}.{k}", "t0": round(m["t0"], 2), "t1": round(m["t1"], 2), "tipo": m["tipo"],
-                             "nota": int(m["nota"]), "desc": " ".join((m.get("desc") or "").split()[:DESC_PALAVRAS])[:140]})
+                             "nota": int(m["nota"]), "desc": " ".join((m.get("desc") or "").split()[:DESC_PALAVRAS])[:140],
+                             "emocao": " ".join(str(m.get("emocao") or "").split())[:70]})
         pessoas = _pessoas(falas, momentos)
         amb = []
         for c in a["sinais"].get("cenas", []):
@@ -312,7 +313,7 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
     trilhas = ", ".join(_musica(t) for t in cat.get("trilhas", []))
     linhas = [f"# PROJETO {cat['projeto']} · {len(cl)} clipes · {_num(total / 60)} min · momentos: {','.join(tipos)}",
               f"# trilhas: {trilhas or 'nenhuma'} · modelos: {', '.join(cat.get('modelos') or []) or 'evento-reel'}",
-              "# C=clipe (arquivo \"nome\" dur · câmera · pessoas · ambientes · resumo) · M=momento t0-t1 tipo nota(1-5) desc · "
+              "# C=clipe (arquivo \"nome\" dur · câmera · pessoas · ambientes · resumo) · M=momento t0-t1 tipo nota(1-5) desc ♥emoção(estado·energia 1-5·detalhe; AUGE=ponto forte) · "
               "F=fala t0-t1 FALANTE e.energia «texto». Tempos em s da fonte. Use só estes ids."]
     com_mov = [c for c in cl if c.get("movimento")]
     if com_mov:                                       # pedido do dono: foco nos vídeos de mais alta qualidade
@@ -350,7 +351,8 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
             desc = " ".join(m["desc"].split()[: P["desc"]])
             if (not P["desc_fala"] and m["tipo"].startswith("fala_")) or (not P["desc_n3"] and m["nota"] <= 3):
                 desc = ""
-            linhas.append(f" {m['id']} {_num(m['t0'])}-{_num(m['t1'])} {m['tipo']} n{m['nota']} {desc}".rstrip())
+            emo = f" ♥{m['emocao']}" if m.get("emocao") else ""     # 01/12: a vibe de cada momento (estado·energia·detalhe; AUGE = ponto forte)
+            linhas.append(f" {m['id']} {_num(m['t0'])}-{_num(m['t1'])} {m['tipo']} n{m['nota']} {desc}{emo}".rstrip())
         if P["agrega"] and fracos:
             tipos_f = sorted({m["tipo"] for m in fracos})
             linhas.append(f" M{c['id'][1:]}.* {'/'.join(tipos_f)} n<=2 ×{len(fracos)} ({' '.join(m['id'].split('.')[1] for m in fracos)})")

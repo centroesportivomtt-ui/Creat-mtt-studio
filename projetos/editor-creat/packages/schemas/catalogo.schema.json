@@ -51,7 +51,8 @@
                 "t0": { "type": "number" }, "t1": { "type": "number" },
                 "tipo": { "type": "string" },
                 "nota": { "type": "integer", "minimum": 1, "maximum": 5 },
-                "desc": { "type": "string", "maxLength": 140 }
+                "desc": { "type": "string", "maxLength": 140 },
+                "emocao": { "type": "string", "maxLength": 80, "description": "Vibe do momento: estado·energia 1-5·detalhe; começa com AUGE: no ponto mais forte do trecho (01/12)." }
               }
             }
           },
