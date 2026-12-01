@@ -41,7 +41,27 @@ MOLDURA_DUR = 2.4       # "moldura" do bloco: o primeiro plano de fala entra em 
 PLANO_MAX_CINETICO = 3.8      # 01/12: no estilo cinético nenhum plano de fala passa disto sem corte de reenquadre
 PLANO_ALVO_CINETICO = 2.8
 MOLDURA_JANELA = {"x": 0.07, "y": 0.14, "w": 0.86, "h": 0.66}
+# formato "podcast dentro do cinema" (referência estudada em 01/12: docs/referencias/formato-cinema-podcast-deepstory.md)
+PLANO_MAX_CINEMA = 5.0        # estilo cinema: ritmo de cinema, plano de fala de 3 a 5 s (nada do corte de 2,8 s do cinético)
+PLANO_ALVO_CINEMA = 4.0       # plano de fala mais longo que 5 s vira partes de ~4 s sobre a mesma fala
+PUSH_CINEMA = 1.06            # push-in lento ao longo do plano de fala (1,00 -> 1,06), no lugar do 1,02 padrão
+CHAVE_CINEMA_INTERVALO = 3.0  # frase-chave dourada no máximo a cada 3 s: estímulo novo a cada 3 a 4 s, sem virar ouro em toda página
+CHIP_SERIE_FOLGA = 0.15       # o chip de série sai da frente do chip de nome (mesmo canto) com esta folga de cada lado
+CHIP_SERIE_MIN = 1.5          # pedaço do chip de série menor que isto (entre dois chips de nome) não entra
+CHIP_SERIE_EMENDA = 1.0       # blocos com a mesma série separados por até 1 s (transição entre blocos): o chip fica, não sai e volta
 TESE_PASSO = 0.45       # partes da tese entram a cada 0,45 s no máximo: a frase fica inteira e parada mais tempo
+# formato "problema que é dom" (referência estudada em 01/12: docs/referencias/formato-criativo-demais-guilhermeleal.md):
+# um recurso tipográfico por frase. Cartões de tela cheia no começo do bloco, em série; palavras por cima da cena a partir
+# da 1a fala do bloco; mosaico na saída. Durações dentro do que o kit pede (cartão de número 0,6 a 1,2 s).
+TIPO_DUR = {"numero": 0.9, "relogio": 1.2, "contorno": 1.1, "palavra_tela": 1.2, "cores": 1.3}
+TIPO_MODELO = {"numero": "cartao_numero", "relogio": "cartao_relogio", "contorno": "palavra_contorno", "palavra_tela": "palavra_tela",
+               "cores": "palavra_cores"}
+TIPO_TELA_CHEIA = ("numero", "relogio", "contorno")     # nessa ordem, colados, a partir do corte de entrada do bloco
+TIPO_SOBRE_CENA = ("palavra_tela", "cores")             # nessa ordem, a partir da 1a fala do bloco
+TIPO_MIN = 0.6          # peça que não cabe com pelo menos 0,6 s no bloco fica de fora (aviso)
+TIPO_Y_CHIP = 0.56      # palavra por cima da cena sobe com chip no ar (placa do chip encostada em y 1480, topo ~1300)
+PIXELADO_DUR = 0.5      # "pixelado" na saída do bloco: mosaico 4 -> 80 px em 0,25 s até o corte e volta
+PIXELADO_TINTA = 0.6
 # palavras compridas que não carregam a frase: nunca viram a palavra-chave gigante da legenda cinética
 FRACAS_CINETICA = {norm(x) for x in ("porque", "quando", "também", "depois", "estava", "estavam", "estamos", "aquele", "aquela", "aquilo",
                                      "aqueles", "aquelas", "outros", "outras", "alguma", "alguns", "algumas", "nenhum", "nenhuma", "enquanto",
@@ -556,11 +576,11 @@ class Resolvedor:
                                f"(câmera lenta de verdade precisa de {float(self.formato['fps']) * LENTO_FOLGA / vel:.0f} fps)")
         return vmin
 
-    def _plano(self, pid, bloco, t0, t1, cid, s0, vel=1.0, zoom=1.0, **extra) -> dict:
+    def _plano(self, pid, bloco, t0, t1, cid, s0, vel=1.0, zoom=1.0, push=1.02, **extra) -> dict:
         vel = self._vel_real(cid, vel)
         s1 = s0 + (t1 - t0) * vel
         p = {"id": pid, "bloco": bloco, "t0": round(t0, 4), "t1": round(t1, 4), "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": round(vel, 4),
-             "enquadre": self._enquadre(cid, s0, zoom), "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0),
+             "enquadre": self._enquadre(cid, s0, zoom, push), "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0),
              "som_direto_db": None, "desfocar": self._desfocar(cid, s0, s1), "janela": None, "mblur": False}
         bal = self._balanco(cid, s0)
         if bal:
@@ -584,6 +604,16 @@ class Resolvedor:
                      **({"destaque": DESTAQUE_PESSOA} if v["bloco"] in destaca else {})}
             extra = {"pessoa": {"pele": PELE_TRATADA}, **({"fundo": fundo} if fundo else {})}   # pele tratada: regra do dono
             dur = v["t1"] - v["t0"]
+            if self.d.get("estilo") == "cinema":
+                # 01/12 (formato cinema): ritmo de cinema, sem corte de escala entre frases. Todo plano de fala empurra devagar
+                # (1,00 -> 1,06); frase de mais de 5 s vira partes de ~4 s sobre a MESMA fala (o recomeço do push é o corte).
+                partes = max(2, round(dur / PLANO_ALVO_CINEMA)) if dur > PLANO_MAX_CINEMA else 1
+                for k in range(partes):
+                    a = v["t0"] + dur * k / partes
+                    b = v["t0"] + dur * (k + 1) / partes
+                    base.append(self._plano(f"P{len(base)}", v["bloco"], a, b, v["clipe"], v["s0"] + (a - v["t0"]) * v["vel"], v["vel"], 1.0,
+                                            PUSH_CINEMA, **extra))
+                continue
             if self.d.get("estilo") == "cinetico" and dur > PLANO_MAX_CINETICO:
                 # 01/12 (dono: "dinamismo"): o editor fazia UM plano por frase e frase de 8 s virava plano de 8 s. No estilo cinético a imagem
                 # corta a cada ~3 s com reenquadre (afasta, aproxima): salto de escala sobre a MESMA fala, sem mexer no som.
@@ -903,6 +933,8 @@ class Resolvedor:
         motion.append({"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props})
         sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
         self._formato_cinetico(L, motion, fx, sfx)
+        self._formato_tipografico(L, motion, fx, sfx)
+        self._chip_serie(L, motion, sfx)
         sfx = [x for x in sfx if x.get("som")]           # som desligado pelo modo de edição
         motion.sort(key=lambda x: x["de"])
         fx.sort(key=lambda x: x["t"])
@@ -968,6 +1000,142 @@ class Resolvedor:
                         motion.append({"id": f"moldura_{b['id']}", "modelo": "moldura_cartao", "de": round(de, 3), "ate": round(ate, 3),
                                        "props": dict(MOLDURA_JANELA)})
 
+    def _formato_tipografico(self, L, motion: list, fx: list, sfx: list) -> None:
+        """Recursos por bloco do formato "problema que é dom" (todos opcionais; sem eles nada muda no EDL):
+        - numero {linha, numero, cor?} -> cartao_numero (0,9 s); relogio {hora, apoio?} -> cartao_relogio (1,2 s);
+          contorno "TDAH" -> palavra_contorno (1,1 s). Tela cheia, no começo do bloco (depois do título do gancho e da
+          moldura do bloco), um depois do outro, sem passar do cartão da tese nem do fim do bloco.
+        - palavra_tela "FALTA DE FOCO" -> palavra_tela (1,2 s); cores "criativa" -> palavra_cores (1,3 s). Por cima da cena,
+          a partir da 1a fala do bloco (ou do fim dos cartões), em série; com chip no ar a palavra sobe (y 0,56).
+        - pixelado: true -> fx pixelado de 0,5 s centrado no fim do bloco, tingido de vermelho; troca a transição de saída
+          do bloco (o fx dela, a camada `transicao` e o som saem).
+        Cada peça tem o seu som. Peça que não cabe (menos de 0,6 s) fica de fora com aviso."""
+        m, d = self.m, self.d
+        campos = TIPO_TELA_CHEIA + TIPO_SOBRE_CENA
+        if not any(b.get(k) for b in d["blocos"] for k in campos + ("pixelado",)):
+            return
+        sons = m.get("sfx") or {}
+
+        def som(nome: str, chave: str):
+            return sons[chave] and nome if chave in sons else nome   # família desligada pelo modo (None): sem som
+
+        g_fim = float(m["gancho"]["dur"]) if (d.get("gancho") or {}).get("texto_tela") else 0.0
+        for b, bl in zip(d["blocos"], L["blocos"]):
+            if not any(b.get(k) for k in campos + ("pixelado",)):
+                continue
+            t0, t1 = float(bl["t0"]), float(bl["t1"])
+            falas = [v for v in L["voz"] if v.get("bloco") == b["id"]]
+            tese = next((x for x in motion if x["id"] == f"tese_{b['id']}"), None)
+            mold = next((x for x in motion if x["id"] == f"moldura_{b['id']}"), None)
+            limite = min(t1, float(tese["de"]) if tese else t1, float(L["fecho_t"]))
+            cursor = max(t0, g_fim, float(mold["ate"]) if mold else 0.0)
+
+            def por(k: str, de: float) -> float:
+                ate = min(de + TIPO_DUR[k], limite)
+                if ate - de < TIPO_MIN:
+                    self.avisos.append(f"{k} do bloco {b['id']} ficou de fora: o bloco não tem {_br(TIPO_MIN, 1)} s livres para ele")
+                    return de
+                props = {"numero": lambda v: {"linha": v.get("linha", "eu tenho"), "numero": str(v["numero"]), "cor": v.get("cor", "vermelho")},
+                         "relogio": lambda v: {"hora": str(v["hora"]), "apoio": v.get("apoio") or ""},
+                         "contorno": lambda v: {"texto": str(v)},
+                         "palavra_tela": lambda v: {"texto": str(v)},
+                         "cores": lambda v: {"texto": str(v)}}[k](b[k])
+                chips = [(float(x["de"]), float(x["ate"])) for x in motion if x.get("modelo") in ("chip", "chip_serie")]
+                if k in TIPO_SOBRE_CENA and any(a < ate and de < z for a, z in chips):
+                    props["y"] = TIPO_Y_CHIP
+                motion.append({"id": f"{k}_{b['id']}", "modelo": TIPO_MODELO[k], "de": round(de, 3), "ate": round(ate, 3), "props": props})
+                if k == "numero":
+                    sfx.append({"t": round(de, 3), "som": som("impacto", "drop"), "g": -6, "pan": 0})
+                elif k == "relogio":
+                    sfx.append({"t": round(de, 3), "som": som("embaralha", "texto_tela"), "g": -10, "pan": 0})
+                    sfx.append({"t": round(de + 0.4, 3), "som": som("risco", "troca"), "g": -8, "pan": 0})   # os dígitos param
+                elif k == "contorno":
+                    sfx.append({"t": round(de, 3), "som": som("abre", "drop"), "g": -6, "pan": 0})
+                elif k == "palavra_tela":
+                    sfx.append({"t": round(de, 3), "som": som("risco", "texto_tela"), "g": -8, "pan": 0})
+                else:
+                    sfx.append({"t": round(de, 3), "som": som("chip", "chip"), "g": -10, "pan": 0})
+                if k in TIPO_TELA_CHEIA:
+                    # cartão opaco: chip ou texto que nasceria por cima dele (a ordem de empilhamento sai do `de`) espera o
+                    # cartão sair e entra logo depois, com o seu som (o nome de quem fala não se perde, como na tese)
+                    for x in [x for x in motion if x["id"].startswith(("chip_", "texto_")) and de - 1e-6 <= float(x["de"]) < ate]:
+                        delta = ate + 0.05 - float(x["de"])
+                        for y in [y for y in sfx if abs(float(y["t"]) - float(x["de"])) < 1e-3 and y.get("som") in (sons.get("chip"), sons.get("texto_tela"))]:
+                            y["t"] = round(float(y["t"]) + delta, 3)
+                            break
+                        x["de"], x["ate"] = round(float(x["de"]) + delta, 3), round(float(x["ate"]) + delta, 3)
+                        self.avisos.append(f"{x['id']} entrou {_br(delta)} s depois: nasceria por cima do cartão {TIPO_MODELO[k]} do bloco {b['id']}")
+                return ate
+
+            for k in TIPO_TELA_CHEIA:
+                if b.get(k):
+                    cursor = por(k, cursor)
+            if falas:
+                cursor = max(cursor, min(v["t0"] for v in falas))
+            for k in TIPO_SOBRE_CENA:
+                if b.get(k):
+                    cursor = por(k, cursor)
+
+            if b.get("pixelado"):
+                corte = t1
+                if corte + PIXELADO_DUR / 2 > float(L["duracao"]) or corte - PIXELADO_DUR / 2 < 0:
+                    self.avisos.append(f"pixelado do bloco {b['id']} ficou de fora: o corte fica colado no começo ou no fim do filme")
+                    continue
+                tr = (m.get("transicoes") or {}).get(b.get("saida")) or {}
+                if tr.get("fx"):                           # o mosaico É a transição: a do modelo sai, com camada e som
+                    for e in [e for e in fx if e["tipo"] == tr["fx"] and abs(float(e["t"]) - corte) < 1e-3]:
+                        fx.remove(e)
+                    for x in [x for x in motion if x["id"] == f"trans_{b['id']}"]:
+                        motion.remove(x)
+                    for y in [y for y in sfx if tr.get("sfx") and y.get("som") == tr["sfx"] and corte - 0.13 <= float(y["t"]) <= corte + 1e-3]:
+                        sfx.remove(y)
+                fx.append({"tipo": "pixelado", "t": round(corte, 3), "dur": PIXELADO_DUR, "tinta": PIXELADO_TINTA})
+                sfx.append({"t": round(corte - 0.08, 3), "som": som("embaralha", "texto_tela"), "g": -6, "pan": 0})
+
+    def _chip_serie(self, L, motion: list, sfx: list) -> None:
+        """Selo de série do formato cinema (`chip_serie`): `serie` e `tese_serie` na direção valem para o filme todo; no bloco,
+        valem para aquele bloco (e mandam sobre os da direção). Blocos seguidos com a mesma série viram UM chip, do fim do
+        título do gancho até o fecho (vão de até 1 s entre blocos não tira o chip). O chip de série mora no canto de baixo, o mesmo do chip de nome: sai da frente dele
+        (com 0,15 s de folga) e volta depois; pedaço com menos de 1,5 s não entra. Sem os campos, nada muda no EDL."""
+        d, m = self.d, self.m
+        if not (d.get("serie") or any(b.get("serie") for b in d["blocos"])):
+            return
+        g_fim = float(m["gancho"]["dur"]) if (d.get("gancho") or {}).get("texto_tela") else 0.0
+        fim_filme = float(L["fecho_t"])
+        faixas = []                                       # [de, ate, serie, tese]
+        for b, bl in zip(d["blocos"], L["blocos"]):
+            serie = b.get("serie") or d.get("serie")
+            if not serie:
+                continue
+            tese = b.get("tese_serie") if b.get("serie") else d.get("tese_serie")
+            de, ate = max(float(bl["t0"]), g_fim), min(float(bl["t1"]), fim_filme)
+            if ate <= de:
+                continue
+            if faixas and faixas[-1][2:] == [serie, tese] and de - faixas[-1][1] < CHIP_SERIE_EMENDA:
+                faixas[-1][1] = ate
+            else:
+                faixas.append([de, ate, serie, tese])
+        nomes = sorted((float(x["de"]) - CHIP_SERIE_FOLGA, float(x["ate"]) + CHIP_SERIE_FOLGA) for x in motion if x.get("modelo") == "chip")
+        # o cartão opaco da tese cobre o chip que já estava no ar; um pedaço que nasceria dentro dele ficaria POR CIMA (a ordem
+        # de empilhamento sai do `de`): esse pedaço começa quando o cartão sai
+        cartoes = [(float(x["de"]), float(x["ate"])) for x in motion if x.get("modelo") == "cartao_tipo"]
+        n = 0
+        for de, ate, serie, tese in faixas:
+            pedacos = [(de, ate)]
+            for a, b in nomes:
+                pedacos = [q for p0, p1 in pedacos for q in ((p0, min(p1, a)), (max(p0, b), p1)) if q[1] > q[0]]
+            pedacos = [(next((b for a, b in cartoes if a <= p0 < b), p0), p1) for p0, p1 in pedacos]
+            primeiro = True
+            for a, b in pedacos:
+                if b - a < CHIP_SERIE_MIN:
+                    continue
+                props = {"serie": serie, **({"tese": tese} if tese else {})}
+                motion.append({"id": f"serie_{n}", "modelo": "chip_serie", "de": round(a, 3), "ate": round(b, 3), "props": props})
+                n += 1
+                if primeiro and (m.get("sfx") or {}).get("chip"):
+                    sfx.append({"t": round(a, 3), "som": m["sfx"]["chip"], "g": -14, "pan": 0})
+                primeiro = False
+
     def _sem_texto_sobre_cartao(self, motion: list, sfx: list, de: float, ate: float, bid: str) -> None:
         """O cartão da tese é opaco e foi feito para ficar sozinho. A ordem de empilhamento sai do `de` (motion.sort), então
         chip ou texto de tela que COMEÇA dentro do cartão ficaria por cima dele: sai do filme (com o som de entrada) e vira
@@ -1005,6 +1173,8 @@ class Resolvedor:
                 out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if norm(txt).replace(" ", "") in enfase or norm(txt) in enfase else 0])
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
             return {"modelo": "legenda_cinetica", "y": lm.get("y_cinetico", 0.74), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
+        if self.d.get("estilo") == "cinema":                  # duas vozes: linha fina em caixa alta + frase-chave dourada
+            return {"modelo": "legenda_cinema", "y": lm.get("y_cinema", 0.72), "palavras": chaves_cinema(out)}
         return {"modelo": lm.get("modelo", "legenda"), "y": lm.get("y", 0.62), "palavras": out}
 
     # --- tom de sala: trecho SEM fala, do mesmo ambiente da voz principal
@@ -1240,6 +1410,22 @@ def chaves_cineticas(palavras: list[list]) -> list[list]:
         alvo = max(enumerate(cands), key=lambda kw: (_letras(kw[1][2]), kw[0]))[1] if cands else None
         for w in pag:
             w[3] = 1 if w is alvo else 0
+    return out
+
+
+def chaves_cinema(palavras: list[list]) -> list[list]:
+    """Frase-chave da legenda cinema: a mesma escolha da cinética (`chaves_cineticas`, no máximo uma por página de 5), mais
+    rara: uma chave só fica se a anterior que ficou começou há 3 s ou mais (CHAVE_CINEMA_INTERVALO). O dourado marca a ideia,
+    não toda página; o resto vira linha comum."""
+    out = chaves_cineticas(palavras)
+    ult = None
+    for w in out:
+        if not w[3]:
+            continue
+        if ult is not None and w[0] - ult < CHAVE_CINEMA_INTERVALO:
+            w[3] = 0
+        else:
+            ult = w[0]
     return out
 
 

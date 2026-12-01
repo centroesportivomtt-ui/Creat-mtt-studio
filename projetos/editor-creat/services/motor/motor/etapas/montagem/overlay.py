@@ -10,6 +10,11 @@ Legenda cinética (`legendas.modelo == "legenda_cinetica"`, direção com estilo
 Durante um `cartao_tipo` (cartão opaco de tela cheia com a tese) e durante o fecho/vitrine a legenda cinética dá lugar à
 camada de tela cheia: as palavras ditas sob ela (ou que começam a menos de 0,25 s dela, que não dariam para ler) não são
 desenhadas e continuam em `legendas.palavras` para o QA; a página que está no ar sai quando ela entra.
+Legenda cinema (`legendas.modelo == "legenda_cinema"`, direção com estilo "cinema"): a frase quebra em pausa > 0,45 s,
+pontuação final ou 2a palavra-chave e vira páginas EQUILIBRADAS de até 6 palavras (`paginas_cinema`, a mesma conta do kit);
+uma camada por página, que aparece inteira. Com chip de série ou de nome no ar, o bloco sobe (`base`); com o título do gancho,
+desce (`topo`). A página troca por corte quando a seguinte nasce logo depois (`saida`), e dá lugar ao cartão e ao fecho
+como a cinética.
 A página nunca nasce com uma palavra curta sozinha ("a", "e", "em"...): a curta cola na seguinte no kit, a quebra de página
 não separa as duas, e se a seguinte é a palavra-chave a página nasce no tempo da chave (`nasce_pagina`, a mesma conta do kit).
 Imagens das camadas (src/imagem/logo) que são chaves do armazenamento ou caminhos absolutos viram `/@abs/<caminho>`.
@@ -29,7 +34,7 @@ from motor.etapas.montagem.comum import Fontes, gravar_json, hash_obj
 
 KIT = config.KIT
 CHAVES_IMG = ("src", "imagem", "logo", "logo_cliente", "logo_parceiro")
-MODELOS_LEGENDA = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica")   # camadas que JÁ são a legenda do filme: com uma delas, nada de padrão
+MODELOS_LEGENDA = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica", "legenda_cinema")   # camadas que JÁ são a legenda do filme: com uma delas, nada de padrão
 
 
 def _fixa_caminhos(obj, fontes: Fontes | None):
@@ -56,6 +61,9 @@ CINETICA_COLA = 0.45      # palavra curta cola na seguinte se ela começa até 0
 CURTAS = {"a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "um", "uma", "que", "pra",
           "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"}
 COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "vitrine")   # camadas opacas de tela cheia: a legenda cinética sai
+# formato "problema que é dom" (01/12): os cartões de tela cheia cobrem a legenda; a palavra na tela e a palavra em cores
+# SÃO a legenda daquele instante (um recurso por frase): a cinética e a cinema dão lugar a elas do mesmo jeito
+COBRE_LEGENDA += ("cartao_numero", "cartao_relogio", "palavra_contorno", "palavra_tela", "palavra_cores")
 CINETICA_BASE_CHIP = 0.66  # com chip no ar (placa encostada em y 1480, topo ~1300) o bloco cinético termina acima de y 1267
 CINETICA_TOPO_GANCHO = 0.6   # com o título do gancho no ar (centro y 0,42, pé ~0,57) o bloco começa abaixo de y 1152...
 CINETICA_CHAVE_GANCHO = 170  # ... com a chave menor (170 px), para caber entre o título e o fim da zona
@@ -156,6 +164,86 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     return camadas
 
 
+CINEMA_POR_PAGINA = 6      # porPagina do legenda_cinema.js
+CINEMA_SOBRA = 0.6         # a página cinema fica no ar até 0,6 s depois da última palavra (ou até a próxima nascer)
+CINEMA_CORTE = 0.25        # CORTE do kit: a próxima nasce até 0,25 s depois -> troca por corte, sem fade de saída
+CINEMA_BASE_CHIP = 0.66    # chip de nome no ar (topo da placa ~1300 px): o bloco termina acima
+CINEMA_BASE_SERIE = 0.69   # chip de série no ar (topo da placa ~1365 px): o bloco termina acima
+
+
+def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA) -> list[list]:
+    """Páginas da legenda cinema, a mesma conta do kit (`paginar` em legenda_cinema.js): frase = quebra em pausa > 0,45 s,
+    pontuação final ou 2a palavra-chave; frase maior que `por_pagina` vira páginas equilibradas (7 = 4 + 3, nunca 6 + 1);
+    a curta do fim de uma página (sem pontuação, não chave) passa para a seguinte se ela tem vaga."""
+    frases = []
+    for w in sorted(pal, key=lambda w: w[0]):
+        fr = frases[-1] if frases else None
+        if not fr or w[0] - fr[-1][1] > CINETICA_PAUSA or re.search(r"[.!?]$", str(fr[-1][2])) or (_chave(w) and any(_chave(x) for x in fr)):
+            frases.append([w])
+        else:
+            fr.append(w)
+    out = []
+    for fr in frases:
+        k = -(-len(fr) // por_pagina)
+        pags, a = [], 0
+        for j in range(k):
+            n = len(fr) // k + (1 if j < len(fr) % k else 0)
+            pags.append(fr[a:a + n])
+            a += n
+        for j in range(len(pags) - 1):
+            ult = pags[j][-1]
+            if len(pags[j]) > 1 and len(pags[j + 1]) < por_pagina and _curta(ult[2]) and not re.search(r"[.,;:!?]$", str(ult[2]).strip()) and not _chave(ult):
+                pags[j + 1].insert(0, pags[j].pop())
+        out += pags
+    return out
+
+
+def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
+    lg = edl.get("legendas") or {}
+    dur = float(edl["duracao"])
+    mot = edl.get("motion", []) or []
+    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") in COBRE_LEGENDA)
+    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    chips = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip"]
+    series = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip_serie"]
+    ganchos = [(float(m["de"]), float(m["ate"])) for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    # a página vira quando um cartão entra. Quando o título do gancho sai, NÃO (diferente da cinética): a linha aparece inteira,
+    # e virar ali deixava uma página de uma palavra por 0,3 s ("Ruan", sonda de 01/12); a página fica toda abaixo do título
+    viradas = [a for a, _ in cartoes]
+    paginas = []
+    for g in paginas_cinema(pal):
+        atual = []
+        for w in g:
+            if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
+                paginas.append(atual)
+                atual = []
+            atual.append(w)
+        paginas.append(atual)
+    paginas = [g for g in paginas if not all(_curta(w[2]) for w in g)]
+    camadas, antes = [], 0.0
+    for n, g in enumerate(paginas):
+        de = max(0.0, g[0][0] - 0.05, antes)                 # a página aparece inteira na 1a palavra
+        prox = paginas[n + 1][0][0] if n + 1 < len(paginas) else dur   # a seguinte nasce na 1a palavra dela (o kit faz igual)
+        ate = min(g[-1][1] + CINEMA_SOBRA, prox)
+        ate = max(ate, min(g[-1][1] + 0.02, prox))
+        corte_cartao = [a for a, _ in cartoes if a > de]
+        ate = min([ate, dur] + corte_cartao)
+        antes = ate
+        palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
+                    for w in g]
+        # corte quando a seguinte emenda (ou o cartão/fecho entra por cima); fade curto quando vem silêncio
+        emenda = (n + 1 < len(paginas) and prox - ate < CINEMA_CORTE) or any(abs(ate - a) < 1e-6 for a in corte_cartao) or ate >= dur - 1e-6
+        props = {"palavras": palavras, "y": lg.get("y", 0.72), "porPagina": CINEMA_POR_PAGINA, "saida": "corte" if emenda else "fade"}
+        junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
+        bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
+        if bases and junto(chips) + junto(series) >= junto(ganchos):
+            props["base"] = min(bases)
+        elif junto(ganchos) > 0:
+            props["topo"] = CINETICA_TOPO_GANCHO
+        camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinema", "de": round(de, 3), "ate": round(ate, 3), "props": props})
+    return camadas
+
+
 def camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
@@ -163,6 +251,8 @@ def camadas_legenda(edl: dict) -> list[dict]:
         return []
     if lg.get("modelo") == "legenda_cinetica":
         return camadas_legenda_cinetica(edl, pal)
+    if lg.get("modelo") == "legenda_cinema":
+        return camadas_legenda_cinema(edl, pal)
     grupos, atual = [], []
     for w in pal:
         if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))):

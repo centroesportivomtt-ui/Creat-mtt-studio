@@ -90,7 +90,7 @@
     },
     "motion": {
       "type": "array",
-      "description": "Camadas do kit (mesmo contrato de packages/kit/cenas/*.json -> camadas).",
+      "description": "Camadas do kit (mesmo contrato de packages/kit/cenas/*.json -> camadas). Estilo cinema: chip_serie {serie, tese?} no canto de baixo, fora da frente do chip de nome.",
       "items": {
         "type": "object", "additionalProperties": false, "required": ["id", "modelo", "de", "ate", "props"],
         "properties": { "id": { "type": "string" }, "modelo": { "type": "string" }, "de": { "type": "number" }, "ate": { "type": "number" }, "props": { "type": "object" },
@@ -100,7 +100,7 @@
     "legendas": {
       "type": "object", "additionalProperties": false, "required": ["palavras"],
       "properties": {
-        "modelo": { "type": "string", "default": "legenda" },
+        "modelo": { "type": "string", "default": "legenda", "description": "Modelo do kit que desenha a legenda: legenda (padrão), legenda_cinetica (estilo cinetico) ou legenda_cinema (estilo cinema: linha fina em caixa alta e frase-chave dourada; ênfase 1 = palavra forte). O overlay gera uma camada por página." },
         "y": { "type": "number", "default": 0.62 },
         "palavras": { "type": "array", "description": "[t0, t1, texto, ênfase 0/1] na linha do tempo do filme. Só palavra dita e confirmada.", "items": { "type": "array", "minItems": 3, "maxItems": 4 } }
       }
@@ -111,7 +111,7 @@
       "items": {
         "type": "object", "additionalProperties": false, "required": ["tipo", "t"],
         "properties": {
-          "tipo": { "enum": ["whip", "mascara", "aba71", "impacto", "bloom", "leak", "zoomt", "gagueira", "rush", "foto", "flash", "match", "fade", "revela", "salto", "pb"] },
+          "tipo": { "enum": ["whip", "mascara", "aba71", "impacto", "bloom", "leak", "zoomt", "gagueira", "rush", "foto", "flash", "match", "fade", "revela", "salto", "pb", "pixelado"] },
           "t": { "type": "number" }, "dur": { "type": "number" }, "forca": { "type": "number" }, "dir": { "type": "number" }, "nome": { "type": "string" },
           "modo": { "enum": ["abre", "fecha"], "default": "abre", "description": "revela: 'abre' = negativo vira positivo a partir da origem; 'fecha' = o negativo cresce a partir da origem e fica." },
           "origem": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "revela: centro da frente [x, y] em px do quadro 1080x1920 (padrão [540,960] no abre, [540,1980] no fecha)." },
@@ -120,7 +120,8 @@
           "amp": { "type": "number", "minimum": 0, "default": 70, "description": "revela: amplitude do ruído na borda em px." },
           "seed": { "type": "integer", "default": 7, "description": "revela: semente do ruído (mesma semente = mesma borda)." },
           "desde": { "type": "number", "description": "revela abre: início da janela (antes da frente tudo é negativo); padrão = início do plano que contém t." },
-          "ate": { "type": "number", "description": "revela fecha: fim da janela (depois da frente tudo fica negativo); padrão = fim do plano que contém t." }
+          "ate": { "type": "number", "description": "revela fecha: fim da janela (depois da frente tudo fica negativo); padrão = fim do plano que contém t." },
+          "tinta": { "type": "number", "minimum": 0, "maximum": 1, "description": "pixelado: quanto o mosaico tinge de vermelho Aba 71 junto do corte (0 = só mosaico, 1 = vermelho e vinho)." }
         }
       }
     },

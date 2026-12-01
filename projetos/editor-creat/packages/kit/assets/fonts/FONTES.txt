@@ -14,3 +14,9 @@ Linguagem "Em Revelação" (20/11/2026), baixadas de github.com/google/fonts (ra
 Marca Maryna Biscoitos (25/11/2026), baixadas de github.com/google/fonts (raw.githubusercontent.com, ramo main):
 - LilitaOne-Regular.ttf: Copyright 2011 Juan Montoreano. SIL OFL 1.1 (OFL.txt). Papel: legenda adesivo e números da ficha de receita.
 - KaushanScript-Regular.ttf: Copyright 2011 Pablo Impallari. SIL OFL 1.1 (OFL.txt). Papel: assinatura manuscrita da marca.
+
+Estilo "cinema" (01/12/2026), copiadas do pacote fonts-inter 4.0 (Debian, /usr/share/fonts/opentype/inter/), licença conferida
+em /usr/share/doc/fonts-inter/copyright: Copyright 2016-2023 The Inter Project Authors, SIL OFL 1.1 (OFL.txt), o mesmo projeto
+das Inter Medium e Black acima:
+- Inter-Light.otf (300), Inter-Regular.otf (400). Registradas como família "Inter Fino" no tokens.css (a família "Inter"
+  continua só com 500 e 900, para nenhum modelo antigo trocar de peso). Papel: a linha comum da legenda_cinema.

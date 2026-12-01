@@ -271,19 +271,23 @@ def _pode_juntar(g: dict, v: dict) -> bool:
 
 PLANO_MAX_CINETICO = 3.8
 PLANO_ALVO_CINETICO = 2.8
+PLANO_MAX_CINEMA = 5.0      # os mesmos do resolvedor (PLANO_MAX_CINEMA, PLANO_ALVO_CINEMA)
+PLANO_ALVO_CINEMA = 4.0
 
 
-def reenquadrar_longos(planos: list[dict]) -> list[dict]:
+def reenquadrar_longos(planos: list[dict], maximo: float = None, alvo: float = None, salto: float = 1.14) -> list[dict]:
     """01/12 (estilo cinético): a junção de frases vizinhas da mesma fonte (`aplicar`) recriava plano de 7 s. Plano de fala que passa de
-    3,8 s é cortado em partes de ~2,8 s com salto de escala (1,0 <-> +14%) sobre a MESMA fonte: a imagem corta, o som não muda."""
-    import math
+    3,8 s é cortado em partes de ~2,8 s com salto de escala (1,0 <-> +14%) sobre a MESMA fonte: a imagem corta, o som não muda.
+    Estilo cinema: maximo 5,0, alvo 4,0 e salto 1,0 (cada parte recomeça o push-in lento 1,00 -> 1,06 do plano)."""
+    maximo = PLANO_MAX_CINETICO if maximo is None else maximo
+    alvo = PLANO_ALVO_CINETICO if alvo is None else alvo
     out = []
     for p in planos:
         dur = p["t1"] - p["t0"]
-        if dur <= PLANO_MAX_CINETICO or p.get("janela"):
+        if dur <= maximo or p.get("janela"):
             out.append(p)
             continue
-        n = max(2, round(dur / PLANO_ALVO_CINETICO))
+        n = max(2, round(dur / alvo))
         for k in range(n):
             a = p["t0"] + dur * k / n
             b = p["t0"] + dur * (k + 1) / n
@@ -291,8 +295,8 @@ def reenquadrar_longos(planos: list[dict]) -> list[dict]:
             q["id"] = f"{p['id']}r{k}"
             q["t0"], q["t1"] = round(a, 4), round(b, 4)
             q["s0"] = round(p["s0"] + (a - p["t0"]) * p.get("vel", 1.0), 4)
-            if k % 2 == 1 and q.get("enquadre"):
-                q["enquadre"] = [[kf[0], round(kf[1] * 1.14, 4), *kf[2:]] for kf in q["enquadre"]]
+            if k % 2 == 1 and q.get("enquadre") and abs(salto - 1.0) > 1e-9:
+                q["enquadre"] = [[kf[0], round(kf[1] * salto, 4), *kf[2:]] for kf in q["enquadre"]]
             out.append(q)
     return out
 
@@ -367,6 +371,8 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
     novo["planos"] = [p for p in novo["planos"] if p["t1"] - p["t0"] > 0.02]
     if (edl.get("legendas") or {}).get("modelo") == "legenda_cinetica":
         novo["planos"] = reenquadrar_longos(novo["planos"])
+    elif (edl.get("legendas") or {}).get("modelo") == "legenda_cinema":
+        novo["planos"] = reenquadrar_longos(novo["planos"], PLANO_MAX_CINEMA, PLANO_ALVO_CINEMA, 1.0)
     novo["voz"] = []
     for g in grupos:
         v = {k: g[k] for k in g if not k.startswith("_") and k != "pecas"}

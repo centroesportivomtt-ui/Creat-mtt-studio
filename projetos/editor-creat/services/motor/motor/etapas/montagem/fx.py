@@ -14,6 +14,10 @@ só tocam os quadros dentro da sua janela; fora dela o quadro passa intacto (cus
 - pb: preto e branco na ênfase (tipografia cinética): na janela [t, t+dur] o quadro perde a cor (`forca` 0..1 = quanto
   dessatura; 1 = P&B total) com uma curva S suave de contraste; entra e sai em 2 quadros (1/3, 2/3, cheio), sem piscar.
   Roda antes do overlay da frente, então a legenda vermelha continua vermelha. Não é janela escura.
+- pixelado: transição em mosaico (formato "problema que é dom", docs/referencias/formato-criativo-demais-guilhermeleal.md):
+  janela centrada no corte t; o bloco cresce de 4 a 80 px (no quadro 1080x1920) em dur/2 = 0,25 s até o corte e volta
+  nos 0,25 s seguintes, em escala geométrica (cada quadro cresce na mesma proporção). `tinta` 0..1 tinge o mosaico de
+  vermelho Aba 71 pela luz (sombra vinho, luz vermelha), no máximo junto do corte. Determinístico, sem sorteio.
 """
 from __future__ import annotations
 
@@ -26,6 +30,8 @@ PADRAO_DUR = {"whip": 0.33, "flash": 0.25, "impacto": 0.30, "zoomt": 0.40, "bloo
               "gagueira": 0.4, "foto": 0.3, "fade": 0.5, "aba71": 0.8, "mascara": 0.5, "match": 0.0, "revela": 1.9,
               "salto": 0.20, "pb": 0.8}
 CENTRADOS = ("whip", "aba71", "mascara", "rush", "salto")   # janela centrada no corte t
+PADRAO_DUR["pixelado"] = 0.5
+CENTRADOS += ("pixelado",)
 
 # revela: base laranja do negativo (#C8742F em BGR / 255) e o breu do quarto escuro (#120D0A em BGR)
 _BASE_NEG = np.array([0x2F, 0x74, 0xC8], np.float32) / 255.0
@@ -138,6 +144,13 @@ def problemas(edl: dict) -> list[str]:
         if e.get("dur") is not None and float(e["dur"]) * fps < 2 * PB_RAMPA:
             out.append(f"fx[{i}] pb t={float(e['t']):g}: dur {float(e['dur']):g} menor que {2 * PB_RAMPA} quadros "
                        f"(entrada + saída): o P&B só pisca")
+    for i, e in enumerate(edl.get("fx") or []):
+        if e.get("tipo") != "pixelado":
+            continue
+        if e.get("tinta") is not None and not 0.0 <= float(e["tinta"]) <= 1.0:
+            out.append(f"fx[{i}] pixelado t={float(e['t']):g}: tinta {float(e['tinta']):g} fora de 0..1")
+        if e.get("dur") is not None and float(e["dur"]) * fps < 4:
+            out.append(f"fx[{i}] pixelado t={float(e['t']):g}: dur {float(e['dur']):g} menor que 4 quadros: o mosaico só pisca")
     camadas = {m.get("id"): m for m in edl.get("motion") or []}
     for m in edl.get("motion") or []:
         pr = m.get("props") or {}
@@ -263,6 +276,46 @@ def _pb(img, tt: float, e: dict) -> np.ndarray:
     return cv2.addWeighted(img, 1.0 - k, g, k, 0)
 
 
+# ---------------------------------------------------------------- pixelado
+PIXEL_MIN, PIXEL_MAX = 4.0, 80.0          # lado do bloco em px do quadro 1080 de largura (nas pontas e no corte)
+PIXEL_SOMBRA = np.array([0x07, 0x0A, 0x4A], np.float32)   # #4A0A07 (BGR): o preto do mosaico tingido vira vinho
+PIXEL_LUZ = np.array([0x1B, 0x23, 0xE5], np.float32)      # #E5231B (BGR): a luz vira o vermelho Aba 71
+
+
+def lado_pixelado(e: dict, tt: float) -> float:
+    """Lado do bloco (px do quadro 1080) em tt: 0 fora da janela; dentro, PIXEL_MIN·(MAX/MIN)^k com k = 1 − |tt − t|/(dur/2),
+    então 4 px nas pontas, 80 px no corte, e cada quadro cresce na mesma proporção (sem salto no fim)."""
+    a, b = janela(e)
+    if not (a <= tt < b):
+        return 0.0
+    k = max(0.0, 1.0 - abs(tt - float(e["t"])) / max(1e-6, (b - a) / 2))
+    return PIXEL_MIN * (PIXEL_MAX / PIXEL_MIN) ** k
+
+
+def _pixelado(img, tt: float, e: dict) -> np.ndarray:
+    lado = lado_pixelado(e, tt)
+    if lado <= 0.0:
+        return img
+    cv2 = _cv2()
+    h, w = img.shape[:2]
+    s = max(1, int(round(lado * w / REF_W)))
+    if s > 1:
+        pw, ph = -(-w // s), -(-h // s)
+        # grade presa ao canto: completa a borda repetindo a última linha/coluna, média por bloco (INTER_AREA) e volta
+        # em blocos inteiros (INTER_NEAREST); o corte final tira a sobra
+        cheio = cv2.copyMakeBorder(img, 0, ph * s - h, 0, pw * s - w, cv2.BORDER_REPLICATE)
+        peq = cv2.resize(cheio, (pw, ph), interpolation=cv2.INTER_AREA)
+        img = cv2.resize(peq, (pw * s, ph * s), interpolation=cv2.INTER_NEAREST)[:h, :w]
+    tinta = min(1.0, max(0.0, float(e.get("tinta") or 0.0)))
+    if tinta > 0.0:
+        a, b = janela(e)
+        k = tinta * max(0.0, 1.0 - abs(tt - float(e["t"])) / max(1e-6, (b - a) / 2))
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)[:, :, None] / 255.0
+        tingido = PIXEL_SOMBRA * (1.0 - g) + PIXEL_LUZ * g
+        img = np.clip(img.astype(np.float32) * (1.0 - k) + tingido * k, 0, 255).astype(np.uint8)
+    return img
+
+
 # ---------------------------------------------------------------- salto
 def _vizinho(vizinhos: dict | None, nome: str, w: int, h: int):
     v = (vizinhos or {}).get(nome)
@@ -367,6 +420,8 @@ def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict
             img = _revela(img, tt, e)
         elif tipo == "salto":
             img = _salto(img, tt, e, a, b, vizinhos)
+        elif tipo == "pixelado":
+            img = _pixelado(img, tt, e)
         elif tipo == "pb":
             img = _pb(img, tt, e)
         elif tipo in ("aba71", "mascara"):

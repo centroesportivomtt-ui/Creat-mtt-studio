@@ -4,6 +4,10 @@
            cantoneiras vermelhas pequenas, tudo dentro das zonas seguras 9:16. */
 
 @font-face { font-family: "Anton"; src: url("../assets/fonts/Anton-Regular.ttf") format("truetype"); font-display: block; }
+/* estilo "cinema" (01/12/2026): linha comum fina em caixa alta (legenda_cinema). Família à parte ("Inter Fino") para
+   nenhum modelo antigo que pede Inter 400 ou sem peso trocar a Medium pela Regular sem querer. */
+@font-face { font-family: "Inter Fino"; font-weight: 300; src: url("../assets/fonts/Inter-Light.otf") format("opentype"); font-display: block; }
+@font-face { font-family: "Inter Fino"; font-weight: 400; src: url("../assets/fonts/Inter-Regular.otf") format("opentype"); font-display: block; }
 @font-face { font-family: "Inter"; font-weight: 500; src: url("../assets/fonts/static_InterMedium.ttf") format("truetype"); font-display: block; }
 @font-face { font-family: "Inter"; font-weight: 900; src: url("../assets/fonts/static_InterBlack.ttf") format("truetype"); font-display: block; }
 @font-face { font-family: "Montserrat"; font-weight: 900; src: url("../assets/fonts/static_MontserratBlack.ttf") format("truetype"); font-display: block; }

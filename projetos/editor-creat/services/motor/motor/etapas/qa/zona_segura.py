@@ -3,6 +3,9 @@
 Mede o alfa REAL dos quadros do overlay (amostra a cada 3 quadros) nos instantes em que só há camadas de texto no ar
 (legenda, chip, gancho, rótulo, selo...). Camadas de tela cheia (fecho, fundo, transição, HUD) ficam fora da medida.
 Tolerância de 16 px (sombra do texto e cantoneiras do chip, que o kit encosta no limite). Evidência: o quadro do pior caso com a zona desenhada.
+Estilo cinema (01/12/2026): `legenda_cinema` e `chip_serie` são TEXTO e ficam fora de TELA_CHEIA, medidos como qualquer legenda.
+O véu atrás da legenda (alfa <= 0,26) e o fundo translúcido do chip (alfa 0,66) ficam abaixo do limite de alfa da medida (> 200
+de 255): só a letra conta.
 """
 import os
 
@@ -15,6 +18,9 @@ ZONA = {"topo": 285, "base": 440, "direita": 120, "esquerda": 60}
 # O texto deles tem a regra "seguro" própria no kit (checar.cjs).
 TELA_CHEIA = {"fecho", "fecho2", "vitrine", "fundo", "transicao", "hud", "abas", "heroi", "camadas", "pilha", "stats", "papel",
               "cartao_tipo", "moldura_cartao"}
+# formato "problema que é dom" (01/12/2026): cartão de número, cartão de relógio e contorno empilhado são placas opacas de
+# tela cheia (o texto deles tem "seguro" no kit). palavra_tela e palavra_cores ficam POR CIMA DA CENA: são texto, medidos aqui.
+TELA_CHEIA |= {"cartao_numero", "cartao_relogio", "palavra_contorno"}
 TOL = 16
 CHEIO = 0.95        # quadro com >= 95% do overlay opaco é tela cheia (preto inicial, cartão): não há texto "fora" a medir
 

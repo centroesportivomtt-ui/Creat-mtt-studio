@@ -50,9 +50,21 @@
       "description": "Aceleração da fala (1,08 a 1,15 normalmente)."
     },
     "estilo": {
-      "enum": ["padrao", "cinetico"],
+      "enum": ["padrao", "cinetico", "cinema"],
       "default": "padrao",
-      "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. Sem o campo, a legenda padrão."
+      "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. 'cinema' = podcast dentro do cinema: linha comum em caixa alta fina e espaçada, pequena, que aparece inteira; de vez em quando (no máximo a cada 3 s) a frase-chave em três tamanhos com a palavra forte em serifa itálica dourada; planos de fala de 3 a 5 s com push-in lento (1,00 a 1,06), sem corte de escala; combina com 'serie'. Para fala reflexiva, de autoridade (Mesa de Negócios, depoimento). Nunca trecho de filme nem música de terceiro. Sem o campo, a legenda padrão."
+    },
+    "serie": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "Selo de série no canto de baixo (chip_serie), o filme todo, do fim do título do gancho até o fecho: nome e número do episódio em minúsculas ('mesa de negócios #012'). Use com estilo 'cinema'. Um bloco pode ter o seu."
+    },
+    "tese_serie": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "A tese do episódio em UMA linha curta, embaixo do nome da série no selo ('quem vende sem prova, vende no desconto'). Só com 'serie'. Frase do Marcos ou do cliente, nunca de outro autor."
     },
     "conceito": {
       "type": "string",
@@ -320,6 +332,61 @@
           "moldura": {
             "type": "boolean",
             "description": "O primeiro plano de fala do bloco entra numa moldura de cartão (placa creme com janela de canto arredondado) por 2,4 s. Troca de recurso visual; não use em bloco de cobertura."
+          },
+          "numero": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["numero"],
+            "properties": {
+              "linha": { "type": "string", "maxLength": 18, "description": "Linha pequena em cima, minúscula ('eu tenho')." },
+              "numero": { "type": "string", "minLength": 1, "maxLength": 4, "description": "O número gigante ('40', '3x', '+70')." },
+              "cor": { "enum": ["vermelho", "creme"], "default": "vermelho" }
+            },
+            "description": "Cartão de número (cartao_numero): tela cheia vermelha com 'eu tenho' pequeno e o NÚMERO gigante, 0,9 s no começo do bloco, com impacto. Para o número que a fala diz e que choca. Um recurso por frase: nunca dois blocos seguidos com o mesmo."
+          },
+          "relogio": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hora"],
+            "properties": {
+              "hora": { "type": "string", "pattern": "^[0-9][0-9:h.]{0,7}$", "description": "Hora no mostrador ('03:00')." },
+              "apoio": { "type": "string", "maxLength": 28, "description": "Linha de apoio abaixo ('às três da manhã')." }
+            },
+            "description": "Cartão de relógio (cartao_relogio): tela preta com a hora em dígitos de relógio vermelho neon, que viram e param em 0,4 s, e a linha de apoio; 1,2 s no começo do bloco, com tique. Para quando a fala cita uma hora."
+          },
+          "palavra_tela": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 22,
+            "description": "Palavra ou frase curta em caixa alta condensada POR CIMA DA CENA, no terço de baixo ('FALTA DE FOCO'), 1,2 s a partir da 1a fala do bloco. A dúvida ou o rótulo que a fala dá; a legenda dá lugar a ela."
+          },
+          "contorno": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10,
+            "description": "Palavra gigante em contorno empilhado (palavra_contorno: 5 cópias em diagonal, só a da frente preenchida, sobre vermelho escuro), 1,1 s no começo do bloco. Para a VIRADA ('TDAH'); palavra curta."
+          },
+          "cores": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 14,
+            "description": "Palavra com uma cor por letra e um pulinho por letra (palavra_cores), 1,3 s a partir da 1a fala do bloco, por cima da cena. Para a palavra leve e positiva ('criativa'); uma vez no filme."
+          },
+          "pixelado": {
+            "type": "boolean",
+            "description": "Saída do bloco em mosaico tingido de vermelho (fx pixelado: bloco de 4 a 80 px e volta, 0,5 s centrados no fim do bloco), com som de glitch. Troca a transição do bloco."
+          },
+          "serie": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "Selo de série só neste bloco (manda sobre o 'serie' da direção): 'mesa de negócios #012'."
+          },
+          "tese_serie": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Tese do selo deste bloco, uma linha. Só com 'serie' no bloco."
           },
           "sons": {
             "type": "array",

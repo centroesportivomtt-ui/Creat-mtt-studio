@@ -33,14 +33,26 @@ import vitrine from "./modelos/vitrine.js";
 import legenda_cinetica from "./modelos/legenda_cinetica.js";
 import cartao_tipo from "./modelos/cartao_tipo.js";
 import moldura_cartao from "./modelos/moldura_cartao.js";
+// formato "podcast dentro do cinema" (referência estudada em 01/12): legenda de duas vozes e chip de série
+import legenda_cinema from "./modelos/legenda_cinema.js";
+import chip_serie from "./modelos/chip_serie.js";
+// formato "problema que é dom" (referência estudada em 01/12): cartões de número e relógio, palavra na tela, contorno e cores
+import cartao_numero from "./modelos/cartao_numero.js";
+import cartao_relogio from "./modelos/cartao_relogio.js";
+import palavra_tela from "./modelos/palavra_tela.js";
+import palavra_contorno from "./modelos/palavra_contorno.js";
+import palavra_cores from "./modelos/palavra_cores.js";
 
-const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao };
+const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
+Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores });
 
 async function fontes() {
   await Promise.all([
     document.fonts.load('100px "Anton"'),
     document.fonts.load('500 40px "Inter"'),
     document.fonts.load('900 40px "Inter"'),
+    document.fonts.load('300 40px "Inter Fino"', "ÇÃÉ"),
+    document.fonts.load('400 40px "Inter Fino"', "ÇÃÉ"),
     document.fonts.load('700 40px "JetBrains Mono"'),
     document.fonts.load('900 40px "Montserrat"'),
     document.fonts.load('400 68px "Instrument Serif"', "çãé"),
