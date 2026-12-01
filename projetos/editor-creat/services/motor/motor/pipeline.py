@@ -48,6 +48,23 @@ def tentar_dirigir(con, projeto: str) -> bool:
     return False
 
 
+def _superada(con, projeto: str, versao) -> bool:
+    """01/12: versão que já tem outra MAIS NOVA no projeto não segue na esteira (nem conferência, nem conserto). Sem isto, uma
+    versão antiga que terminava de montar depois abria uma segunda linha de conserto e disputava a fila com a atual."""
+    import re
+    if not versao or not re.match(r"^v[0-9]{1,4}\Z", str(versao)):
+        return False
+    n = int(str(versao)[1:])
+    # só conta versão mais nova que está NA ESTEIRA agora (montando ou conferindo): remontar uma versão antiga a pedido do dono segue valendo
+    ativas = [r["alvo"] for r in con.execute(
+        "SELECT alvo FROM jobs WHERE projeto=? AND etapa IN ('montagem','qa') AND estado IN ('pendente','rodando')", (projeto,))]
+    if not any(re.match(r"^v[0-9]{1,4}\Z", str(a or "")) and int(str(a)[1:]) > n for a in ativas):
+        return False
+    banco.emitir(con, projeto, "etapa_progresso", etapa="montagem", alvo=versao,
+                 mensagem=f"A {versao} foi deixada de lado: já existe uma versão mais nova.")
+    return True
+
+
 def depois(con, job: dict, saida: dict | None) -> None:
     etapa, projeto, alvo = job["etapa"], job["projeto"], job.get("alvo")
     saida = saida or {}
@@ -70,12 +87,16 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.enfileirar(con, "montagem", projeto, versao, prioridade=2)
         banco.mudar_estado(con, projeto, "montando", f"Direção pronta. Montando a versão {versao}.")
     elif etapa == "montagem":
+        if _superada(con, projeto, alvo):
+            return
         banco.enfileirar(con, "qa", projeto, alvo, prioridade=1)
         banco.mudar_estado(con, projeto, "conferindo", "Conferência automática (áudio, logo, legendas, zona segura).")
     elif etapa == "qa":
         if saida.get("aprovado"):
             banco.enfileirar(con, "entrega", projeto, alvo, prioridade=1)
         else:
+            if _superada(con, projeto, alvo):
+                return
             d = _dados(con, projeto)
             n = int(d.get("correcoes_auto", 0))
             if _cerebro_fixo(d):

@@ -94,3 +94,23 @@ def test_job_cancelado_enquanto_rodava_nao_ressuscita(dados, monkeypatch):
     jobs = banco.jobs_do_projeto(con, "p1")
     assert [(j["etapa"], j["estado"]) for j in jobs] == [("montagem", "cancelado")], jobs     # nada de qa enfileirado
     assert worker.rodar_um(con, cfg, None, "w") is False
+
+
+def test_versao_superada_nao_segue_na_esteira_e_montagens_do_projeto_nao_rodam_juntas(dados):
+    """01/12: com a v2 na esteira, a v1 que termina de montar não vai para a conferência; e dois workers não pegam
+    montagem/conferência do mesmo projeto ao mesmo tempo."""
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    _projeto(con, envio_fechado=True)
+    for v in ("v1", "v2"):
+        con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, "p1", "montando", banco.agora_iso()))
+    j1 = banco.enfileirar(con, "montagem", "p1", "v1")
+    banco.enfileirar(con, "montagem", "p1", "v2")
+    a = banco.pegar(con, "w1")
+    assert a["id"] == j1
+    assert banco.pegar(con, "w2") is None                      # a v2 espera a v1 sair: nunca duas juntas no mesmo projeto
+    assert pipeline._superada(con, "p1", "v1") is True         # v2 está na esteira: a v1 não segue
+    assert pipeline._superada(con, "p1", "v2") is False
+    banco.concluir(con, j1, {})
+    pipeline.depois(con, a, {})
+    assert [(j["etapa"], j["alvo"]) for j in banco.jobs_do_projeto(con, "p1") if j["estado"] == "pendente"] == [("montagem", "v2")]

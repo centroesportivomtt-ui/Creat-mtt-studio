@@ -207,6 +207,8 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
         args = [*args, *sem]
     con.execute("BEGIN IMMEDIATE")
     try:
+        # 01/12: montagem e conferência do MESMO projeto nunca rodam juntas (dois workers): a conferência de uma versão quebrava
+        # ("overlay indisponível", stems sem abrir, transcritor indisponível) enquanto outra versão do projeto montava.
         # etapas de fundo que sobem para o Cloudflare rodam UMA de cada vez (cada uma com a sua): duas entregas juntas
         # disputavam o índice e a versão mais nova da página; dois espelhos de GB prenderiam os dois workers
         r = con.execute(
@@ -214,8 +216,11 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
                 AND tentativas < max_tentativas {filtro}
                 AND NOT (etapa IN ({','.join('?' * len(UMA_POR_VEZ))}) AND EXISTS (
                     SELECT 1 FROM jobs j2 WHERE j2.etapa=jobs.etapa AND j2.id<>jobs.id AND j2.estado='rodando' AND j2.aluguel_ate >= ?))
+                AND NOT (etapa IN ('montagem','qa') AND EXISTS (
+                    SELECT 1 FROM jobs j3 WHERE j3.projeto=jobs.projeto AND j3.id<>jobs.id AND j3.etapa IN ('montagem','qa')
+                    AND j3.estado='rodando' AND j3.aluguel_ate >= ?))
                 ORDER BY prioridade, criado LIMIT 1""",
-            [t, *args, *UMA_POR_VEZ, t],
+            [t, *args, *UMA_POR_VEZ, t, t],
         ).fetchone()
         if r is None:
             con.execute("COMMIT")
