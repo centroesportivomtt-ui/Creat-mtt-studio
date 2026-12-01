@@ -47,6 +47,7 @@ Regras fixas:
 - **Tipografia cinética em cena** (`docs/referencias/formato-tipografia-cinetica-chamadegui.md`): palavras pequenas em volta de quem fala, palavra-chave gigante em vermelho, preto e branco na ênfase, cartão tipográfico com a tese, moldura de cartão. Na direção: `estilo: "cinetico"` e, por bloco, `tese`, `pb`, `moldura`.
 - **Vida real com interface de jogo** (`docs/referencias/formato-vida-em-jogo-matcreates.md`): um conceito visual único em todos os planos (missão, minimapa da rota, contador). Marca de jogo de terceiro nunca entra.
 - **Podcast dentro do cinema** (`docs/referencias/formato-cinema-podcast-deepstory.md`): quem fala é recortado e composto numa cena que ilustra a ideia (gerada por IA ou da própria gravação), uma cena por ideia, ritmo de 3 a 5 s por plano, tipografia de duas vozes (caixa alta fina espaçada + palavra forte em serifa itálica dourada), chip de série com a tese, trilha orquestral original. Na direção: `estilo: "cinema"`. Nunca trecho de filme nem música de terceiro.
+- **Problema que é dom** (`docs/referencias/formato-criativo-demais-guilhermeleal.md`): conflito em 5 passos (problema → exemplos visuais → dúvida → virada → convite) em 25 a 40 s, UM recurso tipográfico novo por frase, nunca repetido (`cartao_numero`, `cartao_relogio`, `palavra_tela`, `palavra_contorno`, `palavra_cores`, `fx pixelado`, recorte em fundo creme com arrasto), som em cada corte. É o molde do "70 abas".
 - **Storytelling pelo conflito** (regra 0 acima).
 - Nunca o mesmo recurso duas vezes seguidas; um conceito só por vídeo.
 
