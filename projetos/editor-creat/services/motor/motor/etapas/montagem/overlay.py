@@ -60,7 +60,7 @@ CINETICA_COLA = 0.45      # palavra curta cola na seguinte se ela começa até 0
 # as mesmas do kit (CURTAS em legenda_cinetica.js): artigo, preposição e conjunção que nunca ficam soltas na tela
 CURTAS = {"a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "um", "uma", "que", "pra",
           "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"}
-COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "fecho_logo", "vitrine")   # camadas opacas de tela cheia: a legenda cinética sai
+COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "fecho_logo", "vitrine", "segue_perfil")   # camadas opacas de tela cheia: a legenda cinética sai
 # formato "problema que é dom" (01/12): os cartões de tela cheia cobrem a legenda; a palavra na tela e a palavra em cores
 # SÃO a legenda daquele instante (um recurso por frase): a cinética e a cinema dão lugar a elas do mesmo jeito
 COBRE_LEGENDA += ("cartao_numero", "cartao_relogio", "palavra_contorno", "palavra_tela", "palavra_cores")
