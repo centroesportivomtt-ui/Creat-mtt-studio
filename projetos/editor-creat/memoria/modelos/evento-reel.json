@@ -48,7 +48,7 @@
  "fecho": {
   "modelo": "fecho",
   "dur": 3.6,
-  "logo": "assets/marca/logo_creatMTT_claro.png"
+  "logo": "assets/marca/logo_creatMTT_studio_claro.svg"
  },
  "transicoes": {
   "corte_batida": null,

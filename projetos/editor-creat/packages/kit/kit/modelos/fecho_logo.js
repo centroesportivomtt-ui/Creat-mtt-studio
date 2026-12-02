@@ -1,390 +1,313 @@
-// FECHO_LOGO: a vinheta de assinatura da creat.MTT (02/12/2026). O plano escurece num véu quase preto com vinheta
-// vermelha, as letras de "creat" sobem uma a uma por máscara, o ".MTT" vermelho é ESCRITO com uma ponta de caneta
-// acesa, a marca dá uma batida (soco de escala, feixe de luz, pulso vermelho) e o CTA sobe embaixo. A logo respira até
-// o fim; nada sai de cena (o filme termina no cartão).
-// O logo é PNG: na montagem ele é separado por cor num canvas (parte branca / parte vermelha) e as colunas de cada
-// letra do "creat" saem do alfa (vales de coluna). Tudo depende só de t (tl pausada + ctx.aCada).
+// FECHO_LOGO: a vinheta de assinatura da creat.MTT com a marca OFICIAL (creat.MTT STUDIO), refeita em 02/12/2026.
+// REGRA DO DONO (02/12/2026): logo em vídeo entra SEMPRE animada, a partir do VETOR, rasterizada no tamanho final ou
+// maior, com fundo transparente (nunca dentro de selo, caixa, pílula ou quadrado de cor; nunca PNG ampliado; nunca parada).
+// A marca é lida do SVG oficial (kit/marca.js): cada parte é o PRÓPRIO path em SVG em linha, nítido em qualquer escala.
+// Coreografia (segundos a partir do início do cartão; janela padrão 4,3 s; tudo é função pura de t):
+//   0,00–0,24  o plano escurece ATÉ O FIM (véu >= 0,95 em 0,24 s) com vinheta radial vermelho-escura nas bordas
+//   0,24–0,82  "creat" letra a letra, com peso: 46 px abaixo, escala 0,86, opacidade 0 -> back.out(1.15) em 0,22 s,
+//              intervalo 0,09 s. Sem máscara cortando a base (a letra sobe inteira).
+//   0,98       a BATIDA: o ponto vermelho nasce de 0 a 1,25 e assenta em 1,0 (5 quadros), clarão vermelho de 2 quadros
+//              (bloom 40 px), a marca pulsa 1,00 -> 1,035 -> 1,00 em 4 quadros e treme 6 px em 3 quadros
+//   1,05–1,65  "MTT" ESCRITO: máscara que percorre as guias g-0..g-4 na ordem (traço data-largura x 1,25), tempo
+//              proporcional ao comprimento, microparada entre traços, brilho na ponta da caneta. Acabou o traço, a
+//              parte volta a ser o vetor puro (sem máscara): 100% igual ao arquivo.
+//   1,60–1,99  "STUDIO": cada letra chega de 40 px à direita, opacidade 0 -> 1, power2.out (cúbica) em 0,16 s,
+//              intervalo 0,045 s: o espaçamento "fecha" no lugar
+//   1,65       bloom vermelho menor (60%) quando a última barra do T termina; 1,72 feixe de luz pela marca inteira
+//   1,75       CTA linha 1 sobe 24 px com fade em 8 quadros (cúbica); linha 2 três quadros depois; apoio 0,2 s depois
+//              da linha 1 (5 quadros). Cartão completo em ~2,07 s: >= 2,2 s parado e legível numa janela de 4,3 s.
+//   1,25–fim   a marca respira 1,00 <-> 1,02 (nunca parada); sombra suave do "creat" com as medidas da arte oficial
 // props:
-//   cta: ["TEM RECEIO DE", "*CÂMERA?* SIGA @creat.mtt"]   (duas linhas; *palavra* em âmbar; "." final vermelho;
+//   cta: ["TEM RECEIO DE *CÂMERA?*", "SIGA @creat.mtt"]   (até 2 linhas; *palavra* em âmbar; "." final vermelho;
 //        palavra que começa com @ mantém a caixa original)
-//   apoio: "Com você na tela ou sem aparecer, a gente comunica."   (linha pequena embaixo do CTA)
-//   logo: "assets/marca/logo_creatMTT_claro.png"   larguraLogo: 780 (px em tela; nunca além de 1,15x o PNG)
-//   y_logo: 0.40 (centro da logo em fração da altura)   y: 0.54 (centro do bloco do CTA)
-//   letras: 5 (quantas letras brancas separar)   cortes: [x, ...] (colunas de corte em px do PNG, se quiser forçar)
-// Janela típica: 3,6 s. Tempos internos (relativos a `de`) escalam pela duração quando ela foge de 3,6 s.
+//   apoio: "Com você na tela ou sem aparecer, a gente comunica."   (36 px, #EDE6DE a 92%, 2 linhas equilibradas)
+//   logo: "assets/marca/logo_creatMTT_studio_claro.svg"   larguraLogo: 800 (largura da TINTA em px)
+//   y_logo: 0.40 (centro da marca, fração da altura)   y: 0.57 (centro do CTA)   larguraCta: 720
+// Logo sem a estrutura oficial (outro SVG ou PNG): sobe inteira, dá a batida e respira (o QA do motor reprova PNG).
+// Janela menor que 4,3 s: a coreografia encolhe na mesma proporção.
+import { lerMarca, svgDaMarca, mascaraDaMarca, pontoNaGuia, MARCA_CLARA } from "../marca.js";
+
+const VERM = "255,26,26";
+
 export default async function fecho_logo(ctx, c) {
-  await document.fonts.ready;   // as métricas de tinta (fio, apoio) dependem das fontes carregadas
-  const { el, tl, EASE, W, H, palavras, ajustar, medir, ZONA, gsap, semente, clamp } = ctx;
+  await document.fonts.ready;   // as métricas do CTA e do apoio dependem das fontes carregadas
+  const { el, tl, W, H, palavras, ajustar, ZONA, gsap, clamp } = ctx;
   const p = c.props;
   const t0 = c.de;
-  const dur = Math.max(2.6, c.ate - c.de);
-  // os tempos da direção valem para 3,6 s; numa janela maior a coreografia não estica (só o respiro dura mais)
-  const T = (s) => t0 + s * Math.min(1, dur / 3.6);
+  const fps = ctx.fps ?? 30, Q = 1 / fps;
+  const dur = Math.max(2.8, c.ate - c.de);
+  const k = Math.min(1, dur / 4.3);
+  const T = (s) => t0 + s * k;
   const ez = (n) => gsap.parseEase(n);
 
-  // ---------- 1. o PNG separado em camadas ----------
-  const img = new Image();
-  img.src = p.logo ?? "assets/marca/logo_creatMTT_claro.png";
-  await img.decode();
-  const IW = img.naturalWidth, IH = img.naturalHeight;
-  const larg = Math.min(p.larguraLogo ?? 780, IW * 1.15, W - ZONA.esquerda - ZONA.direita - 40);
-  const s = larg / IW;
-  const Wd = Math.round(IW * s), Hd = Math.round(IH * s);
-
-  const fonte = document.createElement("canvas");
-  fonte.width = IW; fonte.height = IH;
-  const gf = fonte.getContext("2d", { willReadFrequently: true });
-  gf.drawImage(img, 0, 0);
-  const dados = gf.getImageData(0, 0, IW, IH);
-  const px = dados.data;
-  const branco = new ImageData(IW, IH), verm = new ImageData(IW, IH);
-  const perfil = new Float32Array(IW);           // alfa branco por coluna
-  const vermA = new Uint8Array(IW * IH);          // alfa vermelho (para a ponta da caneta)
-  let rx0 = IW, rx1 = 0, ry0 = IH, ry1 = 0, by1 = 0;
-  for (let y = 0; y < IH; y++) {
-    for (let x = 0; x < IW; x++) {
-      const i = (y * IW + x) * 4, a = px[i + 3];
-      if (a < 4) continue;
-      const ehVerm = px[i] > 110 && px[i + 1] < px[i] * 0.55;
-      const alvo = ehVerm ? verm : branco;
-      alvo.data[i] = px[i]; alvo.data[i + 1] = px[i + 1]; alvo.data[i + 2] = px[i + 2]; alvo.data[i + 3] = a;
-      if (ehVerm) {
-        vermA[y * IW + x] = a;
-        if (a > 40) { rx0 = Math.min(rx0, x); rx1 = Math.max(rx1, x); ry0 = Math.min(ry0, y); ry1 = Math.max(ry1, y); }
-      } else {
-        perfil[x] += a / 255;
-        if (a > 40) by1 = Math.max(by1, y);
-      }
-    }
-  }
-
-  // colunas das letras brancas: grupos separados por coluna vazia; grupos largos (letras encostadas) são divididos nos
-  // vales mais fundos do perfil (proeminência numa janela de 16 px), sem criar pedaço mais estreito que 11% do bloco
-  const grupos = [];
-  for (let x = 0, ini = -1; x <= IW; x++) {
-    const v = x < IW ? perfil[x] : 0;
-    if (v > 0.5 && ini < 0) ini = x;
-    if (v <= 0.5 && ini >= 0) { grupos.push([ini, x - 1]); ini = -1; }
-  }
-  const bx0 = grupos[0]?.[0] ?? 0, bx1 = grupos[grupos.length - 1]?.[1] ?? IW - 1;
-  let cortes = Array.isArray(p.cortes) ? p.cortes.slice() : [];
-  if (!cortes.length) {
-    const nLetras = p.letras ?? 5, minLarg = (bx1 - bx0) * 0.11, JAN = 16;
-    const cand = [];
-    for (const [a, b] of grupos) {
-      for (let x = a + 20; x < b - 20; x++) {
-        const v = perfil[x];
-        if (!(v <= perfil[x - 1] && v <= perfil[x + 1])) continue;
-        let esq = 0, dir = 0;
-        for (let k = 1; k <= JAN; k++) { esq = Math.max(esq, perfil[x - k]); dir = Math.max(dir, perfil[Math.min(IW - 1, x + k)]); }
-        const prom = Math.min(esq, dir) - v;
-        if (prom >= 6) cand.push({ x, prom });
-      }
-    }
-    cand.sort((u, v) => v.prom - u.prom);
-    const bordas = () => [...grupos.flatMap(([a, b]) => [a, b + 1]), ...cortes].sort((u, v) => u - v);
-    for (const c2 of cand) {
-      if (grupos.length + cortes.length >= nLetras) break;
-      const bs = bordas();
-      const antes = bs.filter((b) => b <= c2.x).pop(), depois = bs.find((b) => b > c2.x);
-      if (c2.x - antes < minLarg || depois - c2.x < minLarg) continue;
-      cortes.push(c2.x);
-    }
-  }
-  // pedaços [x0, x1) em px do PNG
-  const pedacos = [];
-  for (const [a, b] of grupos) {
-    const dentro = cortes.filter((x) => x > a && x <= b).sort((u, v) => u - v);
-    let ini = a;
-    for (const x of dentro) { pedacos.push([ini, x]); ini = x; }
-    pedacos.push([ini, b + 1]);
-  }
-  // fronteiras em px de tela INTEIROS (pedaços encostados se juntam sem fio)
-  const X = (x) => Math.round(x * s);
-
-  // camadas já na escala de tela (redução de alta qualidade uma vez, na montagem)
-  const emTela = (dadosCamada) => {
-    const cv = document.createElement("canvas"); cv.width = IW; cv.height = IH;
-    cv.getContext("2d").putImageData(dadosCamada, 0, 0);
-    const out = document.createElement("canvas"); out.width = Wd; out.height = Hd;
-    const g = out.getContext("2d"); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-    g.drawImage(cv, 0, 0, Wd, Hd);
-    return out;
-  };
-  const brancoTela = emTela(branco), vermTela = emTela(verm);
-  const inteiroTela = (() => { const o = document.createElement("canvas"); o.width = Wd; o.height = Hd; const g = o.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, Wd, Hd); return o; })();
-  const mascaraLogo = inteiroTela.toDataURL("image/png");
-
-  // ---------- 2. véu, vinheta vermelha e granulado ----------
-  const veu = el("div", "", c.el, {
+  // ---------- 1. véu: escurece até o fim antes da 1ª letra; vinheta vermelho-escura nas bordas ----------
+  const veu = el("div", "mk-fecho-veu", c.el, {
     position: "absolute", inset: "0",
-    background: "radial-gradient(120% 70% at 50% 42%, rgba(30,6,8,0.945) 0%, rgba(13,4,5,0.955) 55%, rgba(5,2,3,0.96) 100%)",
+    background: "radial-gradient(90% 62% at 50% 41%, rgba(7,3,4,0.99) 0%, rgba(9,3,4,0.988) 46%, rgba(34,6,8,0.98) 78%, rgba(66,9,11,0.975) 100%)",
   });
-  // chega a ~0,89 de alfa em 0,24 s (quando a 1ª letra sobe): a letra branca nunca disputa com o rosto
-  tl.fromTo(veu, { opacity: 0 }, { opacity: 1, duration: T(0.32) - t0, ease: "power2.out" }, t0);
-  // poça de luz vermelha atrás da marca (respira e acende na batida)
-  const cy = Math.round(H * (p.y_logo ?? 0.40));
-  const poca = el("div", "", c.el, {
-    position: "absolute", left: "50%", top: cy + "px", width: Wd * 1.5 + "px", height: Hd * 4.2 + "px",
-    transform: "translate(-50%,-50%)",
-    background: "radial-gradient(closest-side, rgba(218,41,28,0.34), rgba(218,41,28,0.10) 55%, rgba(218,41,28,0) 100%)",
-    opacity: "0",
-  });
-  // granulado: 4 placas com semente, trocadas a 15 fps (o grão "ferve" sem relógio)
-  const rnd = semente(71);
-  const graos = [];
-  for (let k = 0; k < 4; k++) {
-    const cv = document.createElement("canvas"); cv.width = 540; cv.height = 960;
-    const g = cv.getContext("2d"); const im = g.createImageData(540, 960);
-    for (let i = 0; i < im.data.length; i += 4) { const v = rnd() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
-    g.putImageData(im, 0, 0);
-    Object.assign(cv.style, { position: "absolute", inset: "0", width: W + "px", height: H + "px", opacity: "0", mixBlendMode: "soft-light" });
-    c.el.appendChild(cv); graos.push(cv);
+  tl.fromTo(veu, { opacity: 0 }, { opacity: 1, duration: T(0.24) - t0, ease: "power2.out" }, t0);
+
+  // ---------- 2. a marca ----------
+  const src = p.logo ?? MARCA_CLARA;
+  const ehSvg = /\.svg(?:[?#]|$)/i.test(src) || /^data:image\/svg/i.test(src);
+  const mk = ehSvg ? await lerMarca(src) : null;
+  const oficial = !!mk?.oficial;
+  const larguraUtil = W - ZONA.esquerda - ZONA.direita - 40;   // folga para o pulso (1,035) e o tremor (6 px)
+  const larg = Math.min(p.larguraLogo ?? 800, larguraUtil);
+  const cy = H * (p.y_logo ?? 0.40);
+  const caixa = el("div", "mk-fecho-logo", c.el, { position: "absolute", left: "0px", top: "0px", transformOrigin: "50% 50%", background: "none" });
+  caixa.dataset.fonte = oficial ? "svg-oficial" : ehSvg ? "svg" : "raster";
+
+  let alt, s = 1, partes = null, pontoPx = null, imgGenerica = null;
+  if (oficial) {
+    s = larg / mk.caixa.w;
+    alt = mk.caixa.h * s;
+    const g = mk.grupos;
+    partes = {
+      creat: svgDaMarca(mk, g.creat, larg),
+      ponto: svgDaMarca(mk, g.ponto, larg),
+      mtt: svgDaMarca(mk, g.mtt, larg),
+      studio: svgDaMarca(mk, g.studio, larg),
+    };
+    const bbP = g.ponto[0]?.bb ?? { x: mk.caixa.x + mk.caixa.w * 0.6, y: mk.caixa.y + mk.caixa.h * 0.6, w: 1, h: 1 };
+    pontoPx = { x: (bbP.x + bbP.w / 2 - mk.caixa.x) * s, y: (bbP.y + bbP.h / 2 - mk.caixa.y) * s, vx: bbP.x + bbP.w / 2, vy: bbP.y + bbP.h / 2 };
+  } else {
+    imgGenerica = new Image(); imgGenerica.src = src; await imgGenerica.decode();
+    alt = (larg * imgGenerica.naturalHeight) / imgGenerica.naturalWidth;
+    Object.assign(imgGenerica.style, { position: "absolute", left: "0px", top: "0px", width: larg + "px", height: alt + "px", display: "block" });
+  }
+  Object.assign(caixa.style, { left: (W / 2 - larg / 2).toFixed(2) + "px", top: (cy - alt / 2).toFixed(2) + "px", width: larg + "px", height: alt + "px" });
+
+  // halo do feixe (atrás da tinta: a luz aparece em volta das letras brancas), clarão da batida e ponta da caneta
+  const halo = el("div", "", caixa, { position: "absolute", left: "0px", top: (-alt * 0.35) + "px", width: "220px", height: (alt * 1.7) + "px", marginLeft: "-110px",
+    background: "radial-gradient(closest-side, rgba(255,240,228,0.30), rgba(255,200,180,0.10) 55%, rgba(255,200,180,0) 100%)", opacity: "0", pointerEvents: "none" });
+  const clarao = el("div", "", caixa, { position: "absolute", left: (pontoPx?.x ?? larg * 0.6) + "px", top: (pontoPx?.y ?? alt * 0.6) + "px", width: "240px", height: "240px",
+    marginLeft: "-120px", marginTop: "-120px", background: `radial-gradient(circle, rgba(255,120,100,0.85) 0%, rgba(${VERM},0.45) 30%, rgba(${VERM},0) 70%)`, opacity: "0", pointerEvents: "none" });
+
+  const camadas = oficial ? [partes.creat.svg, partes.mtt.svg, partes.ponto.svg, partes.studio.svg] : [imgGenerica];
+  for (const cv of camadas) caixa.appendChild(cv);
+  const ponta = el("div", "", caixa, { position: "absolute", left: "0px", top: "0px", width: "34px", height: "34px", marginLeft: "-17px", marginTop: "-17px",
+    background: `radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(255,226,214,0.9) 16%, rgba(255,80,60,0.55) 38%, rgba(${VERM},0.16) 60%, rgba(${VERM},0) 74%)`,
+    opacity: "0", pointerEvents: "none" });
+  const mascara = oficial ? mascaraDaMarca(mk) : imgGenerica.src;
+  const feixe = el("div", "", caixa, { position: "absolute", left: "0px", top: "0px", width: larg + "px", height: alt + "px", opacity: "0", pointerEvents: "none",
+    maskImage: `url("${mascara}")`, WebkitMaskImage: `url("${mascara}")`, maskSize: "100% 100%", WebkitMaskSize: "100% 100%", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" });
+
+  // ---------- 3. "MTT" escrito: máscara SVG que percorre as guias ----------
+  const E0 = T(1.05), E1 = T(1.65);
+  let escrita = null;
+  if (oficial) {
+    const NS = "http://www.w3.org/2000/svg";
+    const sv = partes.mtt.svg;
+    const defs = document.createElementNS(NS, "defs");
+    sv.insertBefore(defs, sv.firstChild);
+    const idBase = `mkfl-${String(c.id).replace(/[^\w-]/g, "")}`;
+    const vbx = mk.vb;
+    const novaMascara = (sufixo) => {
+      const m = document.createElementNS(NS, "mask");
+      m.setAttribute("id", `${idBase}-${sufixo}`);
+      m.setAttribute("maskUnits", "userSpaceOnUse");
+      m.setAttribute("x", vbx[0] - 200); m.setAttribute("y", vbx[1] - 200); m.setAttribute("width", vbx[2] + 400); m.setAttribute("height", vbx[3] + 400);
+      defs.appendChild(m);
+      return m;
+    };
+    // qual guia escreve qual path: g-0 = M (m-1); g-1..g-4 = os dois T (m-2). Sem os ids esperados: tudo numa máscara só.
+    const pathsM = Object.values(partes.mtt.paths);
+    const donoDe = (gu) => (gu.id === "g-0" ? partes.mtt.paths["m-1"] : partes.mtt.paths["m-2"]) ?? null;
+    const mascs = new Map();
+    const tracos = mk.guias.map((gu) => {
+      const alvo = donoDe(gu);
+      const chave = alvo ? alvo.dataset.id : "todos";
+      if (!mascs.has(chave)) mascs.set(chave, { m: novaMascara(chave), alvos: alvo ? [alvo] : pathsM, guias: [] });
+      const reg = mascs.get(chave);
+      const q = document.createElementNS(NS, "path");
+      q.setAttribute("d", gu.d); q.setAttribute("fill", "none"); q.setAttribute("stroke", "#fff");
+      q.setAttribute("stroke-width", String(gu.largura * 1.25)); q.setAttribute("stroke-linecap", "round"); q.setAttribute("stroke-linejoin", "round");
+      q.setAttribute("stroke-dasharray", `${gu.L} ${gu.L * 2 + 10}`);
+      reg.m.appendChild(q);
+      const tr = { gu, q, reg };
+      reg.guias.push(tr);
+      return tr;
+    });
+    for (const [chave, reg] of mascs) for (const a of reg.alvos) a.setAttribute("mask", `url(#${reg.m.id})`);
+    // tempo proporcional ao comprimento; microparada (caneta levanta) entre traços
+    const PAUSA = 0.03 * k;
+    const total = tracos.reduce((u, tr) => u + tr.gu.L, 0);
+    const util = (E1 - E0) - PAUSA * (tracos.length - 1);
+    let tt = E0;
+    for (const tr of tracos) { tr.a = tt; tr.b = tt + (util * tr.gu.L) / total; tt = tr.b + PAUSA; }
+    for (const reg of mascs.values()) reg.fim = Math.max(...reg.guias.map((tr) => tr.b));
+    escrita = { tracos, mascs };
   }
 
-  // ---------- 3. a marca ----------
-  const caixa = el("div", "mk-fecho-logo", c.el, {
-    position: "absolute", left: Math.round(W / 2 - Wd / 2) + "px", top: Math.round(cy - Hd / 2) + "px",
-    width: Wd + "px", height: Hd + "px", transformOrigin: "50% 55%",
-  });
-  // letras brancas: cada uma numa fenda com máscara embaixo
-  const fundoTinta = Math.min(Hd, Math.ceil((by1 + 2) * s));
-  const folgaCima = Math.round(Hd * 0.9);
-  const letras = pedacos.map(([a, b]) => {
-    const x0 = X(a), x1 = Math.min(Wd, X(b));
-    const fenda = el("div", "", caixa, { position: "absolute", left: x0 + "px", top: -folgaCima + "px", width: x1 - x0 + "px", height: folgaCima + fundoTinta + "px", overflow: "hidden" });
-    const cv = document.createElement("canvas"); cv.width = x1 - x0; cv.height = Hd;
-    cv.getContext("2d").drawImage(brancoTela, x0, 0, x1 - x0, Hd, 0, 0, x1 - x0, Hd);
-    Object.assign(cv.style, { position: "absolute", left: "0px", top: folgaCima + "px", transformOrigin: `50% ${fundoTinta}px` });
-    fenda.appendChild(cv);
-    return { fenda, cv };
-  });
-  // depois do pouso as fendas dão lugar à camada inteira (mesmos pixels, sem emenda entre letras encostadas)
-  const brancoInteiro = brancoTela;
-  Object.assign(brancoInteiro.style, { position: "absolute", left: "0px", top: "0px", display: "none" });
-  caixa.appendChild(brancoInteiro);
-
-  const L0 = 0.24, PASSO = 0.06, DL = 0.5;
-  letras.forEach(({ cv }, i) => {
-    const em = T(L0 + i * PASSO);
-    tl.fromTo(cv, { y: fundoTinta + 12 }, { y: 0, duration: DL, ease: "back.out(1.55)" }, em);
-    // esticar na subida, assentar no pouso (volume constante)
-    tl.fromTo(cv, { scaleY: 1.16, scaleX: 0.9 }, { scaleY: 1, scaleX: 1, duration: DL * 0.85, ease: "power3.out" }, em);
-  });
-  const pousoLetras = T(L0 + (letras.length - 1) * PASSO) + DL + 0.02;
-
-  // .MTT vermelho escrito: a camada visível é um canvas redesenhado a cada quadro (vermelho inteiro, depois
-  // destination-in com uma frente de borda curta, inclinada no eixo da caligrafia). À direita da frente: alfa 0.
-  const vermVis = document.createElement("canvas"); vermVis.width = Wd; vermVis.height = Hd;
-  Object.assign(vermVis.style, { position: "absolute", left: "0px", top: "0px" });
-  caixa.appendChild(vermVis);
-  const gV = vermVis.getContext("2d");
-  const altVerm = Math.max(8, (ry1 - ry0) * s);
-  const SUAVE = Math.max(3, Math.round(altVerm * 0.08));   // borda macia: 8% da altura do bloco vermelho
-  const INCL = Math.tan((18 * Math.PI) / 180);               // frente inclinada 18° (topo à direita, como as hastes)
-  const E0 = T(0.75), E1 = T(1.30);                          // a caneta termina antes da batida
-  const tinta = ez("power1.inOut");
-  // ponta da caneta: em cada coluna, o traço vermelho mais perto do anterior (segue a escrita, não o centro da letra)
-  const pontaY = new Float32Array(IW);
-  {
-    let ant = null;
-    for (let x = 0; x < IW; x++) {
-      const runs = [];
-      for (let y = 0, ini = -1; y <= IH; y++) {
-        const on = y < IH && vermA[y * IW + x] > 110;
-        if (on && ini < 0) ini = y;
-        if (!on && ini >= 0) { runs.push((ini + y - 1) / 2); ini = -1; }
-      }
-      if (runs.length) {
-        if (ant === null) ant = runs.reduce((u, v) => u + v, 0) / runs.length;
-        ant = runs.reduce((m, v) => (Math.abs(v - ant) < Math.abs(m - ant) ? v : m), runs[0]);
-      }
-      pontaY[x] = ant ?? IH / 2;
-    }
-    const sua = new Float32Array(IW);
-    for (let x = 0; x < IW; x++) { let soma = 0, n = 0; for (let k = -6; k <= 6; k++) { const j = x + k; if (j >= 0 && j < IW) { soma += pontaY[j]; n++; } } sua[x] = soma / n; }
-    pontaY.set(sua);
-  }
-  const yPonta = (xTela) => pontaY[Math.min(IW - 1, Math.max(0, Math.round(xTela / s)))] * s;
-  // curso da ponta (x em tela, na linha da ponta): começa com a frente inteira antes da 1ª tinta e termina com a borda
-  // macia inteira depois da última (a inclinação adianta a frente no alto da letra)
-  const xIni = X(rx0), xFim = X(rx1);
-  // conta exata por linha de tinta: a frente (x = xc + 4 + INCL·(yp - y)) começa encostada na 1ª tinta de cada linha e
-  // termina com a borda macia além da última (sem quadro de ponta parada esperando a máscara)
-  const extremos = [];   // [y de tela, x mais à esquerda, x mais à direita] por linha do PNG com tinta vermelha
-  for (let y = ry0; y <= ry1; y++) {
-    let e0 = -1, e1 = -1;
-    for (let x = rx0; x <= rx1; x++) if (vermA[y * IW + x] > 40) { if (e0 < 0) e0 = x; e1 = x; }
-    if (e0 >= 0) extremos.push([y * s, e0 * s, (e1 + 1) * s]);
-  }
-  const yIni = yPonta(xIni), yFim = yPonta(xFim);
-  const px0 = Math.min(...extremos.map(([y, a]) => a - INCL * (yIni - y))) - 5;
-  const px1 = Math.max(...extremos.map(([y, , b]) => b - INCL * (yFim - y))) + SUAVE - 3;
-  const desenhaVerm = (xp, yp, cheio) => {
-    gV.globalCompositeOperation = "source-over";
-    gV.clearRect(0, 0, Wd, Hd);
-    if (cheio === 0) return;
-    gV.drawImage(vermTela, 0, 0);
-    if (cheio === 1) return;
-    const xF = xp + 4;                                  // a frente presa 4 px à frente da ponta
-    gV.save();
-    gV.globalCompositeOperation = "destination-in";
-    gV.setTransform(1, 0, -INCL, 1, INCL * yp, 0);     // x' = x + INCL·(yp - y): no alto a frente vai mais à direita
-    const gr = gV.createLinearGradient(xF - SUAVE, 0, xF, 0);
-    gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-    gV.fillStyle = gr;
-    gV.fillRect(-Wd, -Hd, xF + Wd, Hd * 3);
-    gV.restore();
-  };
-  const ponta = el("div", "", caixa, {
-    position: "absolute", left: "0px", top: "0px", width: "44px", height: "44px", marginLeft: "-22px", marginTop: "-22px",
-    background: "radial-gradient(circle, rgba(255,255,255,0.98) 0%, rgba(255,214,196,0.9) 15%, rgba(255,70,50,0.5) 36%, rgba(255,26,26,0.14) 58%, rgba(255,26,26,0) 72%)",
-    opacity: "0", pointerEvents: "none",
-  });
-  // feixe de luz por máscara (a forma da própria logo)
-  const feixe = el("div", "", caixa, {
-    position: "absolute", left: "0px", top: "0px", width: Wd + "px", height: Hd + "px", opacity: "0",
-    maskImage: `url(${mascaraLogo})`, WebkitMaskImage: `url(${mascaraLogo})`, maskSize: "100% 100%", WebkitMaskSize: "100% 100%",
-  });
-
-  // ---------- 4. CTA e apoio ----------
-  const linhas = (p.cta ?? ["SIGA", "*@creat.mtt*"]).slice(0, 2);
-  const yCta = Math.round(H * (p.y ?? 0.54));
-  const largCta = Math.min(p.larguraCta ?? 700, W - ZONA.esquerda - ZONA.direita - 60);
+  // ---------- 4. CTA e apoio (sem máscara: nada corta texto no meio) ----------
+  const linhas = (p.cta ?? ["TEM RECEIO DE *CÂMERA?*", "SIGA @creat.mtt"]).slice(0, 2);
+  const yCta = Math.round(H * (p.y ?? 0.57));
+  const largCta = Math.min(p.larguraCta ?? 720, W - ZONA.esquerda - ZONA.direita - 60);
   const limpa = (l) => l.replace(/\*/g, "").split(/\s+/).map((w) => (/^@/.test(w) ? w : w.toUpperCase())).join(" ");
   const tam = Math.min(96, ...linhas.map((l) => ajustar(limpa(l), "Anton", largCta, 96, 56)));
-  const bloco = el("div", "", c.el, { position: "absolute", left: "50%", top: yCta + "px", transform: "translate(-50%,-50%)", textAlign: "center" });
-  const linhaEls = linhas.map((l) => {
-    const fenda = el("div", "", bloco, { overflow: "hidden", padding: `${Math.round(tam * 0.12)}px 0.18em ${Math.round(tam * 0.06)}px`, margin: `${-Math.round(tam * 0.06)}px 0` });
-    const ln = el("div", "mk-display mk-sombra", fenda, { fontSize: tam + "px", lineHeight: "1" });
-    palavras(l).forEach((w, k, arr) => {
+  const bloco = el("div", "mk-fecho-cta", c.el, { position: "absolute", left: "50%", top: yCta + "px", transform: "translate(-50%,-50%)", textAlign: "center" });
+  const linhaEls = linhas.map((l, i) => {
+    const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", lineHeight: "1.08", marginTop: i ? Math.round(tam * 0.04) + "px" : "0px" });
+    palavras(l).forEach((w, j, arr) => {
       const sp = el("span", "mk-palavra" + (w.destaque ? " mk-destaque" : ""), ln);
       sp.textContent = w.t;
       if (/^@/.test(w.t)) sp.style.textTransform = "none";
       if (w.ponto) { const pt = el("span", "mk-ponto", sp); pt.textContent = "."; }
-      if (k < arr.length - 1) ln.appendChild(document.createTextNode(" "));
+      if (j < arr.length - 1) ln.appendChild(document.createTextNode(" "));
     });
     return ln;
   });
-  // ritmo vertical pela TINTA (não pela caixa): topo das maiúsculas e linha de base saem das métricas da fonte
-  const fonteCta = getComputedStyle(linhaEls[0]).fontFamily;
-  const metr = (fonte, px, lh, amostra) => {
-    const g = document.createElement("canvas").getContext("2d"); g.font = `${fonte.peso ?? ""} ${px}px ${fonte.familia}`;
-    const m = g.measureText(amostra);
-    const base = (lh - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
-    return { topo: base - m.actualBoundingBoxAscent, base };
-  };
-  const escDom = bloco.getBoundingClientRect().height / Math.max(1, bloco.offsetHeight) || 1;
-  const topoBloco = yCta - bloco.offsetHeight / 2;
-  const relTopo = (ln) => (ln.getBoundingClientRect().top - bloco.getBoundingClientRect().top) / escDom;
-  const mCta = metr({ familia: fonteCta }, tam, tam, "TEMCÂ");
-  const mCtaSemAcento = metr({ familia: fonteCta }, tam, tam, "TEM");
-  const tintaTopoCta = topoBloco + relTopo(linhaEls[0]) + mCtaSemAcento.topo;
-  const tintaBaseCta = topoBloco + relTopo(linhaEls[linhaEls.length - 1]) + mCta.base;
-  const tintaBaseLogo = cy - Hd / 2 + Math.max(by1, ry1) * s;
-  // fio vermelho na metade exata entre a base da logo e o topo do CTA (risca do centro para fora)
-  const fio = el("div", "", c.el, {
-    position: "absolute", left: "50%", top: Math.round((tintaBaseLogo + tintaTopoCta) / 2 - 2.5) + "px", width: "132px", height: "5px",
-    marginLeft: "-66px", background: "var(--mk-ponto)", borderRadius: "3px", transformOrigin: "50% 50%",
-  });
-  // apoio: a mesma caixa do CTA (700 px, centrada no eixo), 2 linhas equilibradas, 44 px abaixo da tinta do CTA (o "@" e o "?" descem ~4 px da linha de base: 48 na conta)
-  let apoio = null, tintaBaseApoio = tintaBaseCta;
+  const fimCta = yCta + bloco.offsetHeight / 2;
+  let apoio = null, fimApoio = fimCta;
   if (p.apoio) {
-    const APOIO_PX = 31, APOIO_LH = Math.round(31 * 1.25), largApoio = Math.min(largCta, 700);
-    const mAp = metr({ familia: "'Inter', sans-serif", peso: 600 }, APOIO_PX, APOIO_LH, "Com");
+    const PX = 36, LH = Math.round(36 * 1.24);
     apoio = el("div", "mk-fecho-apoio", c.el, {
-      position: "absolute", left: Math.round(W / 2 - largApoio / 2) + "px", width: largApoio + "px",
-      top: Math.round(tintaBaseCta + 48 - mAp.topo) + "px", textAlign: "center", textWrap: "balance",
-      font: `600 ${APOIO_PX}px/${APOIO_LH}px 'Inter', sans-serif`, letterSpacing: "0.01em", color: "rgba(241,235,226,0.92)",
-      textShadow: "0 2px 10px rgba(0,0,0,0.6)",
+      position: "absolute", left: Math.round(W / 2 - largCta / 2) + "px", width: largCta + "px", top: Math.round(fimCta + 30) + "px",
+      textAlign: "center", textWrap: "balance", whiteSpace: "pre-line", font: `600 ${PX}px/${LH}px 'Inter', sans-serif`, letterSpacing: "0.005em",
+      color: "rgba(237,230,222,0.92)", textShadow: "0 2px 10px rgba(0,0,0,0.6)",
     });
     apoio.textContent = p.apoio;
-    tintaBaseApoio = tintaBaseCta + 48 - mAp.topo + apoio.offsetHeight;
+    fimApoio = fimCta + 30 + apoio.offsetHeight;
   }
-  // almofada escura atrás do CTA e do apoio, ATRÁS da marca: cheia de 80 px acima do CTA até 260 px abaixo do apoio
-  // (com o véu: cobertura ~0,99 ali; rosto e legenda queimada do plano não aparecem como fantasma)
-  const almTopo = tintaTopoCta - 190, almFim = tintaBaseApoio + 420;
+  // almofada escura local atrás do texto (cobertura ~0,997 ali: nada do plano aparece como fantasma atrás do CTA)
+  const almTopo = yCta - bloco.offsetHeight / 2 - 120, almFim = fimApoio + 300;   // cobre também a faixa da legenda queimada do plano
   const almofada = el("div", "", c.el, {
     position: "absolute", left: "0px", width: W + "px", top: Math.round(almTopo) + "px", height: Math.round(almFim - almTopo) + "px",
-    background: "linear-gradient(180deg, rgba(5,2,3,0) 0px, rgba(5,2,3,0.88) 110px, rgba(5,2,3,0.88) calc(100% - 160px), rgba(5,2,3,0) 100%)",
-    maskImage: "linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 14%, #000 30%, #000 70%, rgba(0,0,0,0.55) 86%, rgba(0,0,0,0) 100%)",
-    WebkitMaskImage: "linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 14%, #000 30%, #000 70%, rgba(0,0,0,0.55) 86%, rgba(0,0,0,0) 100%)",
+    background: "radial-gradient(60% 50% at 50% 50%, rgba(5,2,3,0.8) 0%, rgba(5,2,3,0.8) 55%, rgba(5,2,3,0) 100%)",
   });
   c.el.insertBefore(almofada, caixa);
-  tl.fromTo(almofada, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, T(1.3));   // nasce com o CTA: nunca uma caixa escura vazia
-  const C1 = T(1.34), C2 = T(1.42);
+  const C1 = T(1.75), C2 = C1 + 3 * Q, CA = C1 + 0.15 * k;
+  const DC = 8 * Q;
+  tl.fromTo(almofada, { opacity: 0 }, { opacity: 1, duration: DC, ease: "power2.out" }, C1);
   linhaEls.forEach((ln, i) => {
-    const em = i ? C2 : C1;
-    tl.fromTo(ln, { yPercent: 105 }, { yPercent: 0, duration: 0.5, ease: EASE.chegada }, em);
-    tl.fromTo(ln, { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, em);
+    tl.fromTo(ln, { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: DC, ease: "power2.out" }, i ? C2 : C1);   // power2 = cúbica
   });
-  tl.fromTo(fio, { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.42, ease: "expo.out" }, T(1.40));
-  if (apoio) tl.fromTo(apoio, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: EASE.chegada }, T(1.72));
+  if (apoio) tl.fromTo(apoio, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 5 * Q, ease: "power3.out" }, CA);
 
   // ---------- 5. tudo o que é função pura de t ----------
-  const B = T(1.40);                         // a batida
-  const antecipa = ez("power2.in"), soco = ez("power3.out"), feixeE = ez("power2.inOut");
-  const RESPIRA = T(1.80);
+  const L0 = T(0.24), PASSO = 0.09 * k, DL = 0.22 * k;
+  const chegaLetra = ez("back.out(1.15)"), suave = ez("power2.out");
+  const B = T(0.98);                                         // a batida (ponto)
+  const S0 = T(1.60), SP = 0.045 * k, SD = 0.16 * k;         // STUDIO
+  const F0 = T(1.72), FD = 0.5 * k, feixeE = ez("power2.inOut");
+  const R0 = T(1.25), RP = 2.0;                              // respiro: escala exatamente 1 em R0 + n·RP
+  const pincel = ez("sine.inOut");
+  const sombraCreat = oficial ? `drop-shadow(0 ${(37.3 * s).toFixed(2)}px ${(2 * 23.4 * s).toFixed(2)}px rgba(0,0,0,0.078))` : "none";
+  const tremor = [[5, -3], [-3, 2], [1.5, -1]];
+  // letras (creat e STUDIO): transform em unidades do viewBox, origem na base (creat) ou no centro (STUDIO)
+  const letrasC = oficial ? mk.grupos.creat.map((f, i) => ({ el: partes.creat.paths[f.id], ox: f.bb.x + f.bb.w / 2, oy: f.bb.y + f.bb.h, em: L0 + i * PASSO })) : [];
+  const letrasS = oficial ? mk.grupos.studio.map((f, i) => ({ el: partes.studio.paths[f.id], em: S0 + i * SP })) : [];
+  const pontoEl = oficial ? Object.values(partes.ponto.paths) : [];
+
   ctx.aCada((t) => {
-    const r = t - t0;
-    // granulado acompanha o véu
-    const op = clamp(r / (T(0.4) - t0));
-    const k = Math.floor(Math.max(0, r) * 15) % graos.length;
-    graos.forEach((g, i) => { g.style.opacity = i === k ? String(0.10 * op) : "0"; });
-    // fendas -> camada inteira
-    const inteiro = t >= pousoLetras;
-    letras.forEach(({ fenda }) => { fenda.style.display = inteiro ? "none" : ""; });
-    brancoInteiro.style.display = inteiro ? "" : "none";
-
-    // escrita do .MTT
-    const e = clamp((t - E0) / (E1 - E0));
-    const xc = px0 + (px1 - px0) * tinta(e);                 // a frente (na linha da ponta)
-    const xp = clamp(xc, xIni, xFim);                         // a ponta fica sobre a tinta
-    const yp = yPonta(xp);
-    desenhaVerm(xc, yPonta(clamp(xc, xIni, xFim)), t < E0 ? 0 : (t >= E1 ? 1 : 2));
-    // ponta da caneta: acende no começo, segue o traço e apaga em 0,08 s, antes da batida (sem crescer)
-    let opP = 0, escP = 1;
-    if (t >= E0 && t < E1) { opP = clamp((t - E0) / 0.06); escP = 0.95 + 0.07 * Math.sin(r * 47); }
-    else if (t >= E1 && t < E1 + 0.08) { opP = 1 - (t - E1) / 0.08; escP = 1 - 0.3 * ((t - E1) / 0.08); }
-    ponta.style.opacity = opP.toFixed(3);
-    ponta.style.transform = `translate(${xp.toFixed(1)}px, ${yp.toFixed(1)}px) scale(${escP.toFixed(3)})`;
-
-    // escala da marca: antecipação -> soco 1,06 -> 1 -> respiro 1,00 <-> 1,02
-    let esc = 1;
-    if (t >= B - 0.08 && t < B) esc = 1 - 0.015 * antecipa((t - (B - 0.08)) / 0.08);
-    else if (t >= B && t < B + 0.34) esc = 1.06 - 0.06 * soco((t - B) / 0.34);
-    if (t >= RESPIRA) esc *= 1 + 0.01 * (1 - Math.cos(((t - RESPIRA) / 1.6) * Math.PI * 2));
-    caixa.style.transform = `scale(${esc.toFixed(5)})`;
-
-    // pulso vermelho (brilho do .MTT) e poça de luz
-    let glowA = 0, glowR = 0;
-    if (t >= E1) {
-      const a = clamp((t - B) / 0.7);
-      glowA = t < B ? 0.25 * clamp((t - E1) / 0.05) : 0.8 * (1 - soco(a)) + 0.28 * soco(a);
-      glowR = t < B ? 10 : 30 - 14 * soco(a);
-      if (t >= RESPIRA) glowA *= 0.9 + 0.1 * Math.sin(((t - RESPIRA) / 1.6) * Math.PI * 2);
+    // "creat": sobe com peso (46 px, 0,86 -> 1, back.out 1.15), opacidade rápida
+    if (oficial) {
+      for (const L of letrasC) {
+        const u = clamp((t - L.em) / DL);
+        const e = chegaLetra(u);
+        const dy = (46 * (1 - e)) / s, sc = 0.86 + 0.14 * e;
+        L.el.setAttribute("opacity", clamp((t - L.em) / (0.09 * k)).toFixed(3));
+        L.el.setAttribute("transform", u >= 1 ? "" : `translate(${L.ox.toFixed(2)} ${(L.oy + dy).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${(-L.ox).toFixed(2)} ${(-L.oy).toFixed(2)})`);
+      }
+      partes.creat.svg.style.filter = t >= L0 + 4 * PASSO + DL ? sombraCreat : "none";
+    } else {
+      const u = clamp((t - L0) / (0.4 * k));
+      imgGenerica.style.opacity = clamp((t - L0) / (0.12 * k)).toFixed(3);
+      imgGenerica.style.transform = `translateY(${(46 * (1 - chegaLetra(u))).toFixed(2)}px)`;
     }
-    vermVis.style.filter = glowA > 0.01 ? `drop-shadow(0 0 ${glowR.toFixed(1)}px rgba(255,26,26,${glowA.toFixed(3)}))` : "none";
-    const pocaA = clamp((t - E0) / 0.6) * 0.55 + (t >= B ? 0.45 * (1 - soco(clamp((t - B) / 0.8))) : 0);
-    poca.style.opacity = pocaA.toFixed(3);
 
-    // feixe de luz varrendo a marca (só pela máscara do PNG: nada de brilho solto fora da tinta)
-    const fe = clamp((t - B) / 0.55);
+    // a batida: ponto 0 -> 1,25 (2,5 quadros, saída rápida) -> 1,0 (2,5 quadros)
+    let escP = 0;
+    if (t >= B) {
+      const a = (t - B) / (2.5 * Q);
+      escP = a < 1 ? 1.25 * suave(a) : 1.25 - 0.25 * ez("power2.inOut")(clamp((t - B - 2.5 * Q) / (2.5 * Q)));
+    }
+    for (const q of pontoEl) {
+      q.setAttribute("transform", escP === 1 ? "" : `translate(${pontoPx.vx} ${pontoPx.vy}) scale(${escP.toFixed(4)}) translate(${-pontoPx.vx} ${-pontoPx.vy})`);
+      q.setAttribute("opacity", escP > 0 ? "1" : "0");
+    }
+    // clarão: 2 quadros cheios a partir do pico do ponto, depois some em 0,2 s
+    const P = B + 2 * Q;
+    const cl = t < P - Q ? 0 : t < P + 2 * Q ? 1 : 1 - suave(clamp((t - P - 2 * Q) / 0.2));
+    clarao.style.opacity = (0.9 * cl).toFixed(3);
+    clarao.style.transform = `scale(${(0.7 + 0.5 * clamp((t - (P - Q)) / (4 * Q))).toFixed(3)})`;
+    if (oficial) partes.ponto.svg.style.filter = cl > 0.01 ? `drop-shadow(0 0 ${(40 * cl).toFixed(1)}px rgba(${VERM},${cl.toFixed(3)}))` : "none";
+
+    // "MTT" escrito
+    let pontaOp = 0, px = 0, py = 0;
+    if (escrita) {
+      for (const tr of escrita.tracos) {
+        const q = clamp((t - tr.a) / (tr.b - tr.a));
+        if (q <= 0) tr.q.setAttribute("display", "none");
+        else {
+          tr.q.removeAttribute("display");
+          tr.q.setAttribute("stroke-dashoffset", (tr.gu.L * (1 - pincel(q))).toFixed(2));
+        }
+        if (t >= tr.a && t < tr.b + 0.02 * k) {
+          const pt = pontoNaGuia(tr.gu, pincel(q));
+          px = (pt.x - mk.caixa.x) * s; py = (pt.y - mk.caixa.y) * s;
+          pontaOp = Math.min(clamp((t - tr.a) / 0.02), 1 - clamp((t - tr.b) / (0.02 * k)));
+        }
+      }
+      for (const reg of escrita.mascs.values()) {
+        const pronto = t >= reg.fim;
+        const vazio = t < Math.min(...reg.guias.map((tr) => tr.a));
+        for (const a of reg.alvos) {
+          if (pronto) a.removeAttribute("mask"); else a.setAttribute("mask", `url(#${reg.m.id})`);
+          a.setAttribute("opacity", vazio ? "0" : "1");
+        }
+      }
+    }
+    ponta.style.opacity = pontaOp.toFixed(3);
+    ponta.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+
+    // bloom do MTT pronto (60% do clarão) que assenta num brilho de repouso leve
+    if (oficial) {
+      let gA = 0, gR = 0;
+      if (t >= E1 - Q) {
+        const d = t - (E1 - Q);
+        const pico = d < 2 * Q ? 1 : 1 - suave(clamp((d - 2 * Q) / 0.3));
+        gA = 0.6 * pico + 0.16 * (1 - pico); gR = 24 * pico + 10 * (1 - pico);
+        if (t >= R0) gA *= 0.9 + 0.1 * Math.sin(((t - R0) / RP) * Math.PI * 2);
+      }
+      partes.mtt.svg.style.filter = gA > 0.01 ? `drop-shadow(0 0 ${gR.toFixed(1)}px rgba(${VERM},${gA.toFixed(3)}))` : "none";
+    }
+
+    // STUDIO: de 40 px à direita, opacidade 0 -> 1 (cúbica, 0,16 s): o espaçamento fecha no lugar
+    for (const L of letrasS) {
+      const u = suave(clamp((t - L.em) / SD));
+      L.el.setAttribute("opacity", u.toFixed(3));
+      L.el.setAttribute("transform", u >= 1 ? "" : `translate(${((40 * (1 - u)) / s).toFixed(2)} 0)`);
+    }
+
+    // marca inteira: pulso da batida (1 -> 1,035 -> 1 em 4 quadros), tremor de 6 px em 3 quadros, respiro 1 <-> 1,02
+    let esc = 1, tx = 0, ty = 0;
+    const dp = (t - P) / (4 * Q);
+    if (dp >= 0 && dp < 1) esc = 1 + 0.035 * Math.sin(dp * Math.PI);
+    const iq = Math.floor((t - P) / Q + 1e-6);
+    if (iq >= 0 && iq < tremor.length) [tx, ty] = tremor[iq];
+    if (t >= R0) esc *= 1 + 0.01 * (1 - Math.cos(((t - R0) / RP) * Math.PI * 2));
+    caixa.style.transform = `translate(${tx}px, ${ty}px) scale(${esc.toFixed(5)})`;
+
+    // feixe de luz: faixa clara pela máscara da própria marca + halo atrás (lê sobre o "creat" branco)
+    const fe = clamp((t - F0) / FD);
     if (fe > 0 && fe < 1) {
-      const xf = -160 + (Wd + 320) * feixeE(fe);
+      const xf = -140 + (larg + 280) * feixeE(fe);
       feixe.style.opacity = "1";
-      feixe.style.background = `linear-gradient(105deg, rgba(255,255,255,0) ${(xf - 110).toFixed(0)}px, rgba(255,250,240,0.55) ${(xf - 26).toFixed(0)}px, rgba(255,255,255,0.95) ${xf.toFixed(0)}px, rgba(255,250,240,0.55) ${(xf + 26).toFixed(0)}px, rgba(255,255,255,0) ${(xf + 110).toFixed(0)}px)`;
-    } else feixe.style.opacity = "0";
+      feixe.style.background = `linear-gradient(105deg, rgba(255,255,255,0) ${(xf - 120).toFixed(0)}px, rgba(255,236,226,0.5) ${(xf - 30).toFixed(0)}px, rgba(255,255,255,0.95) ${xf.toFixed(0)}px, rgba(255,236,226,0.5) ${(xf + 30).toFixed(0)}px, rgba(255,255,255,0) ${(xf + 120).toFixed(0)}px)`;
+      halo.style.opacity = "0";   // 02/12: o halo atrás do feixe lia como mancha de fumaça fora da tinta (juiz de arte): fica só o brilho mascarado pela marca
+      halo.style.transform = `translateX(${xf.toFixed(1)}px)`;
+    } else { feixe.style.opacity = "0"; halo.style.opacity = "0"; }
   });
 
-  // ---------- 6. sons, QA ----------
-  ctx.cue(T(0.24), "legenda-entra", -6);
-  ctx.cue(T(0.75), "risco", -4);
-  ctx.cue(B, "impacto", -2);
-  ctx.cue(C1, "cta", -6);
+  // ---------- 6. sons e QA ----------
+  ctx.cue(B, "impacto", -2);         // a batida do ponto
+  ctx.cue(E0, "risco", -6);          // a caneta começa a escrever o MTT
+  ctx.cue(C1, "cta", -8);            // o CTA sobe
 
-  const pousa = T(1.42) + 0.45;
-  ctx.exigir({ tipo: "cta", alvo: `[data-id="${c.id}"] .mk-palavra`, de: C2 + 0.12, ate: c.ate, minimo: Math.min(2, c.ate - (C2 + 0.12) - 0.05) });
-  ctx.exigir({ tipo: "parado", alvo: `[data-id="${c.id}"] .mk-display`, de: pousa, ate: c.ate });
-  ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-display, [data-id="${c.id}"] .mk-fecho-logo, [data-id="${c.id}"] .mk-fecho-apoio`, de: pousa, ate: c.ate });
+  const completo = Math.max(C2 + DC, apoio ? CA + 5 * Q : 0);
+  ctx.exigir({ tipo: "cta", alvo: `[data-id="${c.id}"] .mk-palavra`, de: C1, ate: c.ate, minimo: Math.min(2, Math.max(0.5, c.ate - completo - 0.05)) });
+  ctx.exigir({ tipo: "parado", alvo: `[data-id="${c.id}"] .mk-display, [data-id="${c.id}"] .mk-fecho-apoio`, de: completo, ate: c.ate });
+  ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-fecho-logo, [data-id="${c.id}"] .mk-display, [data-id="${c.id}"] .mk-fecho-apoio`, de: t0, ate: c.ate });
 }

@@ -21,7 +21,7 @@ TABELA: dict[str, tuple[str, str]] = {
     "true_peak": ("Som estourando", "O som passa do pico e pode estourar no celular"),
     "quadros_pretos": ("Tela preta", "Aparece tela preta no meio do filme"),
     "zona_segura": ("Texto na borda", "Um texto fica embaixo dos botões do Instagram, fora da área segura"),
-    "logo_100": ("Logo", "A logo não aparece inteira e nítida"),
+    "logo_100": ("Logo", "A logo não veio do vetor (SVG) ou não aparece inteira e nítida"),
     "legenda_sobre_rosto": ("Legenda no rosto", "A legenda cobre o rosto de quem fala"),
     "telas_desfocadas": ("Tela sem desfoque", "Uma tela que devia estar desfocada aparece legível"),
     "regra_memoria": ("Regra da casa", "Uma regra que você ensinou ao editor não foi seguida"),

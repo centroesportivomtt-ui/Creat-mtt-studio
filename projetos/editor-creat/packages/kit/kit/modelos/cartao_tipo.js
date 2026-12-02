@@ -10,17 +10,20 @@
 //   tempos: [t0, t1, ...]  tempos ABSOLUTOS de entrada de cada parte (ex.: transcrição). A 1ª é puxada para o início da
 //           camada. Sem tempos, as partes entram a cada 0,45 s no máximo (a frase fica inteira e parada mais tempo)
 //   cor: "vermelho" (#E5231B, padrão) | "preto" (#0B0B0C) | "#hex"
-//   assinatura: texto pequeno no rodapé (ex.: "creat.MTT"); vem com a etiqueta Aba 71 ao lado
+//   assinatura: true (ou qualquer texto, compatibilidade) = a marca OFICIAL pequena no rodapé (~240 px, vetor, sem caixa);
+//               o cartão é creme, então vai a versão escura (logo_creatMTT_studio_escuro.svg). logoAssinatura troca o arquivo.
+//               Regra do dono (02/12/2026): marca nunca em quadrado de cor e nunca parada: entra com deslize curto e respira.
 //   alinhar: "centro" (padrão) | "esquerda" (escada editorial na margem da casa)
 //   saida: "corte" (padrão, corte seco no c.ate) | "wipe" (as linhas sobem e somem, e a placa sobe com uma faixa
 //          vermelha na borda, revelando o plano de baixo: nenhuma letra é cortada ao meio)
 //   y: centro vertical do bloco em fração da altura (padrão: centro da zona segura)
 //   maior: corpo máximo da parte de maior peso em px (360)
+import { lerMarca, svgDaMarca, formasDaMarca, MARCA_ESCURA } from "../marca.js";
 const CREME = "#E9E4D8";
 const VERMELHO = "#E5231B";
 const CORES = { vermelho: VERMELHO, preto: "#0B0B0C" };   // âmbar sobre creme não passa no contraste: fica de fora
 
-export default function cartao_tipo(ctx, c) {
+export default async function cartao_tipo(ctx, c) {
   const { el, tl, EASE, W, H, ZONA, medir } = ctx;
   const p = c.props;
   const cruas = (p.partes ?? ["CRIATIVIDADE", "É SOLUÇÃO", "DE PROBLEMAS"]).slice(0, 4).map((s) => String(s).trim());
@@ -88,16 +91,25 @@ export default function cartao_tipo(ctx, c) {
   // a parte de maior peso pesa: o bloco dá um tranco de 1,5% e volta (comprimir e assentar), sem mexer depois
   if (n > 1) tl.fromTo(bloco, { scale: 1.015, transformOrigin: centro ? "50% 50%" : "0% 50%" }, { scale: 1, duration: 0.24, ease: EASE.chegadaForte, immediateRender: false }, tempos[peso]);
 
-  // 5) assinatura no rodapé: etiqueta Aba 71 + texto pequeno, dentro da zona segura
+  // 5) assinatura no rodapé: a marca oficial pequena (vetor em linha, transparente), dentro da zona segura.
+  //    Entra com deslize curto (18 px, 0,3 s) e respira 1,00 <-> 1,02 até o fim (nunca parada).
   let rod = null;
   if (p.assinatura) {
-    rod = el("div", "mk-cartao-assina", c.el, { position: "absolute", left: ZONA.margem + "px", top: (H - ZONA.base - 64) + "px",
-      height: "48px", display: "flex", alignItems: "center", gap: "16px" });
-    const marca = el("div", "", rod, { position: "relative", width: "40px", height: "40px", flex: "0 0 auto" });
-    ctx.aba(marca, 40, { left: "0", top: "0" });
-    const tx = el("div", "", rod, { font: "900 26px 'Inter'", letterSpacing: "-0.02em", color: cor, whiteSpace: "nowrap" });
-    tx.textContent = p.assinatura;
-    tl.fromTo(rod, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: EASE.chegada, immediateRender: false }, tempos[0] + 0.1);
+    const mk = await lerMarca(p.logoAssinatura ?? MARCA_ESCURA);
+    const LA = p.larguraAssinatura ?? 240;   // 240: o STUDIO fica com ~12 px de altura, legível no celular (juiz de arte, 02/12)
+    const { svg } = svgDaMarca(mk, formasDaMarca(mk), LA);
+    const hA = mk.caixa.h * (LA / mk.caixa.w);
+    rod = el("div", "mk-cartao-assina", c.el, { position: "absolute", left: ZONA.margem + "px", top: Math.round(H - ZONA.base - 24 - hA) + "px",
+      width: LA + "px", height: hA + "px", transformOrigin: "0% 50%", background: "none" });
+    rod.dataset.fonte = "svg-oficial";
+    rod.appendChild(svg);
+    const tA = tempos[0] + 0.1, respira = tA + 0.3;
+    tl.fromTo(rod, { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.3, ease: EASE.chegada, immediateRender: false }, tA);
+    ctx.aCada((t) => {
+      const esc = t < respira ? 1 : 1 + 0.01 * (1 - Math.cos(((t - respira) / 1.8) * Math.PI * 2));
+      svg.style.transform = `scale(${esc.toFixed(5)})`;
+      svg.style.transformOrigin = "0% 50%";
+    });
   }
 
   // 6) saída: corte seco (a camada some no c.ate) ou wipe desenhado: as linhas sobem e fecham a máscara (0,12 s, de baixo

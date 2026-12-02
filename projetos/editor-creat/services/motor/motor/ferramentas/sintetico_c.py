@@ -101,7 +101,7 @@ def _palavras_reais(a: float, b: float, t0: float) -> list:
 
 def edl_sintetico(f: dict, *, projeto: str = "p_aceite_c", tom_com_voz: bool = False, logo_pequena: bool = False) -> dict:
     real = tem_real()
-    logo = str(f["logo300"]) if logo_pequena else str(config.KIT / "assets" / "marca" / "logo_creatMTT_claro.png")
+    logo = str(f["logo300"]) if logo_pequena else str(config.KIT / "assets" / "marca" / "logo_creatMTT_studio_claro.svg")
     fontes = {"a001": {"chave": str(f["retrato"]), "offset": 0, "rotacao": 0, "fps": 30},
               "a002": {"chave": str(f["paisagem"]), "offset": 0, "rotacao": 0, "fps": 30},
               "s001": {"chave": str(f["sala"]), "offset": 0}}

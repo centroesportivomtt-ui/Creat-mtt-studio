@@ -53,6 +53,7 @@ def test_quadro_preto_reprova_fora_do_fade(tmp_path, dados):
 
 
 def test_logo_pequena_reprova(tmp_path, dados):
+    """Regra do dono (02/12/2026): logo raster reprova mesmo sem ampliação; a ampliação continua medida e a evidência salva."""
     from PIL import Image
     from motor.etapas.qa import conferir
     f = _video(tmp_path)
@@ -62,8 +63,20 @@ def test_logo_pequena_reprova(tmp_path, dados):
     rel = conferir(f, edl, config.carregar(), so=["logo_100"])
     c = rel["checagens"][0]
     assert not c["ok"] and c["valor"][0]["ampliacao"] == 3.6 and c["evidencia"]
-    edl["motion"][0]["props"]["larguraLogo"] = 300
-    assert conferir(f, edl, config.carregar(), so=["logo_100"])["aprovado"]
+    edl["motion"][0]["props"]["larguraLogo"] = 300          # sem ampliar: ainda reprova (não é vetor)
+    c = conferir(f, edl, config.carregar(), so=["logo_100"])["checagens"][0]
+    assert not c["ok"] and "02/12/2026" in c["detalhe"] and "SVG" in c["detalhe"] and "assets/marca" in c["detalhe"], c["detalhe"]
+    assert c["valor"][0]["ampliacao"] == 1.0 and c["evidencia"]
+
+
+def test_logo_svg_passa_e_salva_o_quadro(tmp_path, dados):
+    from motor.etapas.qa import conferir
+    f = _video(tmp_path)
+    svg = config.KIT / "assets" / "marca" / "logo_creatMTT_studio_claro.svg"
+    for props in ({"logo": str(svg), "larguraLogo": 1080}, {"cta": ["SIGA"]}):   # caminho explícito e o padrão da casa
+        edl = _edl(motion=[{"id": "fe", "modelo": "fecho_logo", "de": 0.2, "ate": 2.0, "props": props}])
+        c = conferir(f, edl, config.carregar(), so=["logo_100"])["checagens"][0]
+        assert c["ok"] and c["valor"][0]["vetor"] and c["evidencia"], c
 
 
 class _Falso:

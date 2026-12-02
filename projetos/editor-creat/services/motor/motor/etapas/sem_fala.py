@@ -31,9 +31,10 @@ import math
 
 from motor import movimento as MV
 
-# instante, depois do início do fecho, em que a logo está pousada (evidência do qa.logos). O fecho_logo (02/12) só termina
-# de escrever o ".MTT" e dá a batida em 1,4 s; os outros fechos pousam a logo em 0,6 s.
-POUSO_LOGO = {"fecho_logo": 1.8}
+# instante, depois do início do fecho, em que a logo está pousada (evidência do qa.logos). O fecho_logo (marca oficial,
+# 02/12) dá a batida do ponto em 0,98 s, termina de escrever o MTT em 1,65 s e pousa o STUDIO em ~2,0 s: 2,2 s; os outros
+# fechos pousam a logo em 0,6 s.
+POUSO_LOGO = {"fecho_logo": 2.2}
 
 
 def pouso_logo(m: dict) -> float:

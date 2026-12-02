@@ -2,13 +2,16 @@
 // props:
 //   cta: ["MANDA NO", "*DIRECT*."]   (linhas; *palavra* em âmbar; "." vermelho)
 //   apoio: "conta o que você quer vender"   (linha pequena embaixo do CTA)
-//   logo: "assets/marca/logo_creatMTT_claro.png"  larguraLogo: 620
-//   icone: true (aviãozinho do direct desenhado em traço)   aba: true (selo Aba 71 no canto)
+//   logo: "assets/marca/logo_creatMTT_studio_claro.svg" (marca OFICIAL, vetor)  larguraLogo: 620
+//   icone: true (aviãozinho do direct desenhado em traço)   aba: false (monograma "c." em quadrado vermelho no canto: só se
+//     pedido; regra do dono de 02/12/2026: a marca não entra em quadrado de cor)
 //   y: centro do bloco do CTA em fração da altura (0.5)
 //   logo_cliente: logo do cliente em alta (chave do armazenamento). Quando existe, ELA é a protagonista no topo
 //     (altura alturaCliente, 430 px) e a logo da creat.MTT vira assinatura pequena embaixo (larguraAssinatura, 230 px).
 //   logo_parceiro: segunda marca (parceria): as duas lado a lado no topo.
 //   veu: escurece o fundo para o CTA ler sobre qualquer plano (padrão: true com logo_cliente)
+import { MARCA_CLARA } from "../marca.js";
+
 export default async function fecho(ctx, c) {
   const { el, tl, EASE, DUR, W, H, palavras, ajustar, cantos, aba, ZONA } = ctx;
   const p = c.props;
@@ -38,7 +41,7 @@ export default async function fecho(ctx, c) {
     tl.to(b, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, t0 + 1.3);
     logo = a;
     const ass = el("img", "", c.el, { position: "absolute", left: "50%", top: H - ZONA.base - 40 + "px", width: (p.larguraAssinatura ?? 230) + "px", transform: "translate(-50%,-50%)", opacity: "0.92" });
-    ass.src = p.logo ?? "assets/marca/logo_creatMTT_claro.png";
+    ass.src = p.logo ?? MARCA_CLARA;
     await ass.decode().catch(() => {});
     tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: EASE.chegada }, t0 + 1.0);
   } else if (comCliente) {
@@ -49,14 +52,17 @@ export default async function fecho(ctx, c) {
     tl.fromTo(logo, { scale: 0.6, opacity: 0, y: 30 }, { scale: 1, opacity: 1, y: 0, duration: 0.55, ease: EASE.mola }, t0 + 0.05);
     tl.to(logo, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, t0 + 0.75);
     const ass = el("img", "", c.el, { position: "absolute", left: "50%", top: H - ZONA.base - 40 + "px", width: (p.larguraAssinatura ?? 230) + "px", transform: "translate(-50%,-50%)", opacity: "0.92" });
-    ass.src = p.logo ?? "assets/marca/logo_creatMTT_claro.png";
+    ass.src = p.logo ?? MARCA_CLARA;
     await ass.decode().catch(() => {});
     tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: EASE.chegada }, t0 + 1.0);
   } else {
     logo = el("img", "", c.el, { position: "absolute", left: "50%", top: H * 0.3 + "px", width: (p.larguraLogo ?? 620) + "px", transform: "translate(-50%,-50%)" });
-    logo.src = p.logo ?? "assets/marca/logo_creatMTT_claro.png";
+    logo.src = p.logo ?? MARCA_CLARA;
     await logo.decode().catch(() => {});
     tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)", y: 18 }, { clipPath: "inset(0% 0% 0% 0%)", y: 0, duration: 0.6, ease: EASE.chegada }, t0 + 0.05);
+    // marca nunca parada (regra do dono, 02/12/2026): respiro 1,00 <-> 1,02 depois da revelação
+    const r0 = t0 + 0.7, lg = logo;
+    ctx.aCada((t) => { lg.style.scale = t < r0 ? "1" : (1 + 0.01 * (1 - Math.cos(((t - r0) / 2) * Math.PI * 2))).toFixed(5); });   // `scale` CSS: não briga com o transform do GSAP
   }
 
   const bloco = el("div", "", c.el, { position: "absolute", left: "50%", top: H * (p.y ?? 0.5) + "px", transform: "translate(-50%,-50%)", textAlign: "center" });
@@ -65,7 +71,7 @@ export default async function fecho(ctx, c) {
   const tam = Math.min(...linhas.map((l) => ajustar(l.replace(/\*/g, ""), "Anton", larg, 210)));
   const spans = [];
   linhas.forEach((l, i) => {
-    const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", lineHeight: "0.95" });
+    const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", lineHeight: "1.04" });   // 1,04: o acento de maiúscula (CÂMERA) não encosta na linha de cima
     palavras(l).forEach((w, k, arr) => {
       const s = el("span", "mk-palavra" + (w.destaque ? " mk-destaque" : ""), ln);
       s.textContent = w.t;
@@ -112,7 +118,7 @@ export default async function fecho(ctx, c) {
     apoio.appendChild(document.createTextNode(p.apoio));
     tl.fromTo(apoio, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: EASE.chegada }, t0 + 0.85);
   }
-  if (p.aba ?? !comCliente) {
+  if (p.aba === true) {
     const a = aba(c.el, 84, { left: W - ZONA.direita - 84 - 24 + "px", top: H - ZONA.base - 84 + "px" });
     tl.fromTo(a, { scale: 0, rotation: -120 }, { scale: 1, rotation: 0, duration: 0.5, ease: EASE.mola }, t0 + 0.95);
   }
