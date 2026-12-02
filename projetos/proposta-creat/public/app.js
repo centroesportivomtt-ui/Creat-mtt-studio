@@ -534,6 +534,8 @@
     mostrar("montagem");
     $("#mEmpresa").textContent = r.empresa;
     const envio = gravar(registro);
+    // aviso automático no WhatsApp do Marcos (função do servidor; se estiver desligada, nada muda para o cliente)
+    try { fetch("/api/aviso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref, resumo: registro.resumo }), keepalive: true }).catch(() => {}); } catch (_) {}
     await montagem();
     const res = await envio;
     const ok = res === "ok";
