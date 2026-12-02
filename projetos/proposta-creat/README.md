@@ -88,3 +88,19 @@ Gancho preferido, 8 de 8: "Revendedor compra prova de que o produto sai. Vídeo 
 O que mudou no app: o argumento do revendedor nos ramos de alimentos e indústria, a opção "Não sei, me indiquem", "sem parar a produção" na imersão e o aviso de que o Marcos mostra vídeos já entregues no WhatsApp.
 
 Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade ou um vídeo avulso de teste, e um caso real de fábrica com número.
+
+## Aviso no WhatsApp do Marcos (cada proposta nova)
+
+- `api/aviso.js` (função no Vercel) manda o resumo de cada proposta para o WhatsApp do Marcos pelo CallMeBot. É grátis e só envia para o número do próprio Marcos.
+- Variáveis no projeto `proposta-creatmtt`:
+  - `CALLMEBOT_PHONE` (+5575981151202): já configurada;
+  - `CALLMEBOT_APIKEY`: o Marcos coloca, como "Sensitive". Nunca no repositório nem no chat.
+- Ativação, uma vez só:
+  1. salvar o contato +34 644 71 81 99;
+  2. mandar a ele "I allow callmebot to send me messages";
+  3. o bot responde com a apikey.
+- Sem a chave, a função responde 503 e o app segue normal.
+- Proteção:
+  - só aceita resumo do app com `ref` no formato certo;
+  - no máximo 3 avisos por minuto por IP;
+  - o mesmo `ref` não repete.
