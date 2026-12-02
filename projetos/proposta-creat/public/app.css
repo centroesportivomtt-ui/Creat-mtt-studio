@@ -27,7 +27,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--tinta); font-family: var(--fonte); -webkit-font-smoothing: antialiased; }
 body { min-height: 100svh; overflow-x: hidden; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--vermelho); outline-offset: 3px; border-radius: 8px; }
 
@@ -203,3 +203,10 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* campo livre: o cliente escreve com as próprias palavras */
+.campo.livre { margin-top: 16px; }
+.campo.livre em { font-style: normal; font-weight: 500; color: var(--tinta2); }
+.campo textarea { width: 100%; background: var(--cartao); border: 1.5px dashed var(--linha); border-radius: 14px; padding: 13px 16px; font-size: 16px; line-height: 1.4; resize: vertical; min-height: 64px; }
+.campo textarea:focus { border-style: solid; border-color: var(--vermelho); outline: none; }
+.lgpd { margin-top: 6px; }
