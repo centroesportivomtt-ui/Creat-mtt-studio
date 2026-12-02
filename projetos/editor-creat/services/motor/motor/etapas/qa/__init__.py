@@ -68,11 +68,15 @@ def escuta_paralela(cfg) -> tuple[int, int]:
     return n, max(1, total // n)
 
 
+class LoteDivergiu(RuntimeError):
+    """A leitura em lote não deu o mesmo quadro que o seek: quem chamou refaz pelo caminho de sempre."""
+
+
 class Conferencia:
     """Tudo que as checagens precisam, carregado só quando alguma pede (transcrição é cara: cache por arquivo)."""
 
     def __init__(self, final: pathlib.Path, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, evidencias=None, fontes=None, cor=None,
-                 montagem: dict | None = None):
+                 montagem: dict | None = None, previas: dict | None = None):
         self.cor = cor or []
         self.montagem = montagem or {}          # montagem.json (sons reais: o que entrou e o que faltou)
         self.final = pathlib.Path(final)
@@ -94,6 +98,7 @@ class Conferencia:
         self._pool = None
         self._fonte_audio: dict = {}
         self.memo: dict = {}                    # medidas que mais de uma checagem usa (envelope da fonte, F0...)
+        self._previas: dict = dict(previas or {})   # 02/12: transcrições feitas durante a composição (adiantar_escuta)
 
     # ---------- mídia
     def probe(self) -> dict:
@@ -124,6 +129,51 @@ class Conferencia:
         if len(r.stdout) < n:
             return None
         return np.frombuffer(r.stdout[:n], np.uint8).reshape(self.H, self.W, 3).copy()
+
+    def indice_quadro(self, t: float) -> int:
+        """O quadro que `quadro(t)` devolve: o primeiro com tempo >= t arredondado a 3 casas (o -ss do ffmpeg com seek exato).
+        Medido em 02/12 no ffmpeg 6.1 (o da imagem): 1590 tempos (grade, aleatórios, exatos e +-0,5 ms), 0 diferenças."""
+        import math
+        return max(0, math.ceil(float(f"{max(0.0, t):.3f}") * self.FPS - 1e-6))
+
+    def quadros_em(self, ts, *, threads: int = 4):
+        """(t, quadro) para cada t de `ts` (ordem crescente), IGUAIS aos de `quadro(t)`, numa leitura só do arquivo (o
+        `select` do ffmpeg converte para BGR só os quadros pedidos). 02/12: legenda_sobre_rosto fazia um seek por amostra
+        (66 s no v238). A primeira, a do meio e a última amostra são conferidas byte a byte contra `quadro(t)`; se alguma
+        diferir, levanta `LoteDivergiu` e quem chamou refaz tudo pelo caminho de sempre (um seek por t)."""
+        ts = list(ts)
+        idx = [self.indice_quadro(t) for t in ts]
+        if len(ts) < 6 or any(b < a for a, b in zip(idx, idx[1:], strict=False)):
+            for t in ts:
+                yield t, self.quadro(t)
+            return
+        unicos = sorted(set(idx))
+        expr = "+".join(f"eq(n,{k})" for k in unicos)
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", str(max(1, threads)), "-i", str(self.final), "-an",
+               "-vf", f"select='{expr}'", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+        n = self.W * self.H * 3
+        conferir = {0, len(ts) // 2, len(ts) - 1}
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        prox, atual_k, atual, fim = 0, None, None, False
+        try:
+            for j, (t, k) in enumerate(zip(ts, idx)):
+                while atual_k != k and not fim:
+                    b = proc.stdout.read(n)
+                    if len(b) < n:
+                        fim, atual_k, atual = True, None, None
+                        break
+                    atual_k, atual = unicos[prox], np.frombuffer(b, np.uint8).reshape(self.H, self.W, 3)
+                    prox += 1
+                q = atual.copy() if (atual_k == k and atual is not None) else None
+                if j in conferir:
+                    ref = self.quadro(t)
+                    if (ref is None) != (q is None) or (ref is not None and not np.array_equal(ref, q)):
+                        raise LoteDivergiu(f"quadro em {t:.3f} s difere do seek")
+                yield t, q
+        finally:
+            proc.stdout.close()
+            proc.kill()
+            proc.wait()
 
     def audio_fonte(self, fid: str, sr: int = 16000) -> tuple[np.ndarray, float] | None:
         """Áudio inteiro da FONTE `fid` (mono, cache por fonte) e o offset dela: o tempo s do EDL cai em s - offset no arquivo.
@@ -207,8 +257,32 @@ class Conferencia:
         if nome in self._tr:
             return self._tr[nome]
         fut = self._futuros.pop(nome, None)
+        if fut is None:
+            pv = self.previa(nome, arq, normalizar_nivel)
+            if pv is not None:
+                self._tr[nome] = pv
+                return pv
         self._tr[nome] = fut.result() if fut is not None else self._transcrever_agora(nome, arq, normalizar_nivel)
         return self._tr[nome]
+
+    def previa(self, nome: str, arq, normalizar_nivel: bool = False) -> dict | None:
+        """A transcrição feita na montagem (`adiantar_escuta`), só se for EXATAMENTE a que a conferência faria agora: mesmo
+        nome, o mesmo arquivo (sha256 dos bytes), o mesmo nivelamento e o mesmo transcritor (provedor, modelo, beam,
+        temperaturas e modo em lote). Qualquer diferença: None, e a conferência transcreve como sempre."""
+        e = self._previas.get(nome)
+        if not e or arq is None or not pathlib.Path(arq).exists():
+            return None
+        if bool(e.get("normalizar")) != bool(normalizar_nivel) or not isinstance(e.get("resultado"), dict):
+            return None
+        tr = self.transcritor()
+        if tr is None or e.get("transcritor") != assinatura_transcritor(tr):
+            return None
+        try:
+            if e.get("sha256") != sha256_arquivo(pathlib.Path(arq)):
+                return None
+        except OSError:
+            return None
+        return e["resultado"]
 
     def _transcrever_agora(self, nome: str, arq, normalizar_nivel: bool = False, apagar: bool = False) -> dict | None:
         """O trabalho de `transcrever`, sem mexer no cache (roda também nas threads de `antecipar`). apagar: o wav é
@@ -259,6 +333,29 @@ class Conferencia:
         tr = self.transcritor()
         if tr is None or not getattr(tr, "concorrente", False):
             return []
+        tarefas = self.tarefas_escuta(nomes, janelas=True)
+        for t in list(tarefas):                         # 02/12: a que a montagem já transcreveu (e confere) não volta à fila
+            pv = self.previa(t[0], t[1], t[2])
+            if pv is not None:
+                self._tr[t[0]] = pv
+                if t[3]:
+                    pathlib.Path(t[1]).unlink(missing_ok=True)
+        tarefas = [t for t in tarefas if t[0] not in self._tr and t[0] not in self._futuros]
+        if len(tarefas) < 2:          # uma só: não há o que paralelizar, a checagem transcreve na hora como antes
+            for _, arq, _, apagar in tarefas:
+                if apagar:
+                    pathlib.Path(arq).unlink(missing_ok=True)
+            return []
+        from concurrent.futures import ThreadPoolExecutor
+        self._pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="qa-escuta")
+        for nome, arq, normal, apagar in tarefas:
+            self._futuros[nome] = self._pool.submit(self._transcrever_agora, nome, arq, normal, apagar)
+        return [t[0] for t in tarefas]
+
+    def tarefas_escuta(self, nomes, *, janelas: bool = True) -> list[tuple]:
+        """(nome, arquivo, normalizar_nivel, apagar_depois) de cada transcrição que as checagens de `nomes` vão pedir, com os
+        MESMOS nomes de cache e parâmetros que elas usam. `janelas`: inclui as janelas de fonte do diálogo (wav temporário)."""
+        nomes = set(nomes)
         tarefas: list[tuple] = []
         if {"legenda_x_fala", "fala_cortada", "frase_repetida"} & nomes:
             tarefas.append(("mix", self.mix if self.mix is not None else self.final, False, False))
@@ -274,7 +371,7 @@ class Conferencia:
                 tarefas.append(("stem_ambiente", self.stems["ambiente"], True, False))
         if "direto" in self.stems and "frase_repetida" in nomes:
             tarefas.append(("stem_direto", self.stems["direto"], True, False))
-        if "frase_repetida" in nomes and self.modo_vozes() == "varias" and self.fontes is not None:
+        if janelas and "frase_repetida" in nomes and self.modo_vozes() == "varias" and self.fontes is not None:
             # janela que não se prepara aqui é ouvida na hora, pela própria checagem
             with contextlib.suppress(Exception):
                 import soundfile as sf
@@ -291,17 +388,7 @@ class Conferencia:
                         arq = self.evid / f"_pre_{nome.replace(':', '_').replace('/', '_')}.wav"
                         sf.write(str(arq), np.asarray(x[i:j], np.float32), 16000, subtype="PCM_16")
                         tarefas.append((nome, arq, False, True))
-        tarefas = [t for t in tarefas if t[0] not in self._tr and t[0] not in self._futuros]
-        if len(tarefas) < 2:          # uma só: não há o que paralelizar, a checagem transcreve na hora como antes
-            for _, arq, _, apagar in tarefas:
-                if apagar:
-                    pathlib.Path(arq).unlink(missing_ok=True)
-            return []
-        from concurrent.futures import ThreadPoolExecutor
-        self._pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="qa-escuta")
-        for nome, arq, normal, apagar in tarefas:
-            self._futuros[nome] = self._pool.submit(self._transcrever_agora, nome, arq, normal, apagar)
-        return [t[0] for t in tarefas]
+        return tarefas
 
     def encerrar(self) -> None:
         """Fim da conferência: transcrição adiantada que ninguém pediu é cancelada (a que já começou termina antes de
@@ -366,11 +453,76 @@ class Conferencia:
         return sorted(pal)
 
 
+def assinatura_transcritor(tr) -> str:
+    """O que muda o texto da transcrição sem estar no arquivo: provedor, modelo, beam, temperaturas e o modo em lote/dicas
+    do ambiente. As threads e os trabalhadores não entram (medido em 01/12: mesma saída com 2 ou 4 threads e 3 em paralelo)."""
+    return hash_obj(type(tr).__name__, getattr(tr, "nome", None), str(getattr(tr, "modelo", None)), getattr(tr, "beam", None),
+                    getattr(tr, "temperaturas", None), os.environ.get("EDITOR_WHISPER_LOTE"), os.environ.get("EDITOR_WHISPER_DICAS"))
+
+
+def adiantar_escuta(edl: dict, cfg, *, mix, stems: dict | None, pasta: pathlib.Path, fontes=None) -> dict:
+    """02/12 (item 4): as transcrições que a conferência vai pedir do mix e dos stems, feitas na MONTAGEM, enquanto o vídeo é
+    composto (o áudio fica pronto antes). Mesmo transcritor, mesmos nomes e parâmetros da conferência; cada uma é gravada com o
+    sha256 do arquivo ouvido em <pasta>/escuta.json. A conferência só usa a que bate (`Conferencia.previa`); a que falta ou não
+    bate, ela transcreve como sempre. Só com transcritor local que aceita chamadas simultâneas (faster-whisper): nada pago roda
+    aqui. Devolve {"arquivo", "nomes", "s"} ou {} quando não há o que adiantar. Nunca levanta."""
+    t0 = time.time()
+    try:
+        pasta = pathlib.Path(pasta)
+        shutil_rm = __import__("shutil").rmtree
+        shutil_rm(pasta, ignore_errors=True)
+        pasta.mkdir(parents=True, exist_ok=True)
+        c = Conferencia(pasta / "_sem_final.mp4", edl, cfg, mix=mix, stems=stems, evidencias=pasta, fontes=fontes)
+        tr = c.transcritor()
+        if tr is None or not getattr(tr, "concorrente", False):
+            return {}
+        tarefas = c.tarefas_escuta(CHECAGENS, janelas=False)
+        if not tarefas:
+            return {}
+        n, _ = escuta_paralela(cfg)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max(1, min(n, len(tarefas))), thread_name_prefix="escuta-adiantada") as ex:
+            futs = {t[0]: (t, ex.submit(c._transcrever_agora, t[0], t[1], t[2], False)) for t in tarefas}
+        assin = assinatura_transcritor(tr)
+        saida: dict = {}
+        for nome, (t, f) in futs.items():
+            r = f.result()
+            if not isinstance(r, dict) or r.get("erro"):
+                continue                              # quebrou: a conferência transcreve de novo (e reprova se quebrar lá)
+            saida[nome] = {"sha256": sha256_arquivo(pathlib.Path(t[1])), "normalizar": bool(t[2]), "transcritor": assin, "resultado": r}
+        if not saida:
+            return {}
+        arq = pasta / "escuta.json"
+        tmp = pasta / "escuta.json.tmp"
+        tmp.write_text(json.dumps(saida, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, arq)
+        return {"arquivo": str(arq), "nomes": sorted(saida), "s": round(time.time() - t0, 1)}
+    except Exception as e:  # noqa: BLE001 - adiantar é só atalho: nunca derruba a montagem
+        return {"erro": f"{type(e).__name__}: {str(e)[:160]}", "s": round(time.time() - t0, 1)}
+
+
+def carregar_previas(arq) -> dict:
+    """O escuta.json da montagem (vazio se não existe ou não se lê)."""
+    try:
+        if arq and pathlib.Path(arq).is_file():
+            d = json.loads(pathlib.Path(arq).read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 # Checagens recém-chegadas que ainda estão em revisão: medem e avisam, mas não seguram a entrega. Sai daqui = bloqueia.
 # Desde a integração de 19/11, fala_cortada, voz_externa e cobertura_sintonia BLOQUEIAM (ordem do dono: "QA que
 # bloqueia"); o recuo para uma delas é explícito no EDL (qa.cortes_confirmados, qa.vozes_confirmadas, plano.cobertura).
 # olho_ia (revisão por IA, item C) segue em observação até vermos como se comporta em peças reais.
 EM_OBSERVACAO: tuple[str, ...] = ()          # vazio desde 19/11: o olho de IA também segura a entrega (dono: "resolva tudo")
+
+# 02/12 (QA mais rápido, nada afrouxado): checagens de imagem pesadas que não leem o resultado de outra checagem nem mexem no
+# estado compartilhado da conferência. Começam juntas, em threads, no início da conferência; o laço segue na ordem de sempre e,
+# quando chega a vez delas, só espera o resultado (o item, o passo da mesa e a ordem do relatório não mudam). Medido no v238:
+# legenda_sobre_rosto 66 s e zona_segura 14 s, em série. EDITOR_QA_IMAGEM_PARALELA=0 volta ao laço em série.
+PARALELAS: tuple[str, ...] = ("legenda_sobre_rosto", "zona_segura")
 
 
 def _rodar(nome: str, c: Conferencia) -> dict:
@@ -394,23 +546,34 @@ def _rodar(nome: str, c: Conferencia) -> dict:
 
 
 def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, evidencias=None, fontes=None, cor=None,
-             video_chave: str | None = None, so: list[str] | None = None, progresso=None, montagem: dict | None = None) -> dict:
+             video_chave: str | None = None, so: list[str] | None = None, progresso=None, montagem: dict | None = None,
+             previas: dict | None = None) -> dict:
     t0 = time.time()
+    if previas is None and montagem and os.environ.get("EDITOR_QA_ADIANTADO", "1") != "0":
+        previas = carregar_previas(((montagem.get("qa_previo") or {}) if isinstance(montagem.get("qa_previo"), dict) else {}).get("arquivo"))
     c = Conferencia(final, edl, cfg, mix=mix, stems=stems, overlay_dir=overlay_dir, evidencias=evidencias, fontes=fontes, cor=cor,
-                    montagem=montagem)
+                    montagem=montagem, previas=previas)
     itens = []
     nomes = [n for n in CHECAGENS if not so or n in so]
+    pool_img = None
     from motor.etapas import passos
     try:
         # mix, stems e janelas do diálogo transcritos juntos, por baixo das checagens de imagem; se adiantar quebrar, cada
         # checagem transcreve na hora, como antes (mais lento, mesmo texto)
         with contextlib.suppress(Exception):
             c.antecipar(nomes)
+        adiantadas: dict = {}
+        if os.environ.get("EDITOR_QA_IMAGEM_PARALELA", "1") != "0":
+            par = [n for n in nomes if n in PARALELAS]
+            if par:
+                from concurrent.futures import ThreadPoolExecutor
+                pool_img = ThreadPoolExecutor(max_workers=len(par), thread_name_prefix="qa-imagem")
+                adiantadas = {n: pool_img.submit(_rodar, n, c) for n in par}
         for i, nome in enumerate(nomes):
             c.ja_reprovou = any((not x["ok"]) and x["bloqueia"] for x in itens)     # checagem paga não roda em versão já reprovada
             # mesa ao vivo: um passo da Lupa por checagem, com o resultado e o achado (o detalhe da checagem, sem o tempo)
             with passos.passo(f"qa.{nome}", ferramenta=f"motor.etapas.qa.{nome}", nome=nome) as ps:
-                item = _rodar(nome, c)
+                item = adiantadas.pop(nome).result() if nome in adiantadas else _rodar(nome, c)
                 itens.append(item)
                 ps.anotar(resultado="ok" if item["ok"] else ("reprovou" if item["bloqueia"] else "aviso"))
                 det = re.sub(r"\s*\[\d+(\.\d+)? s\]$", "", item.get("detalhe") or "").strip()
@@ -418,6 +581,8 @@ def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, e
             if progresso:
                 progresso((i + 1) / len(nomes), f"Conferência: {nome}")
     finally:
+        if pool_img is not None:
+            pool_img.shutdown(wait=True, cancel_futures=True)
         c.encerrar()
     rel = {"versao": "1", "projeto": edl.get("projeto", "p"), "video": video_chave or str(final),
            "aprovado": not any((not x["ok"]) and x["bloqueia"] for x in itens), "checagens": itens, "tempo_s": round(time.time() - t0, 1)}

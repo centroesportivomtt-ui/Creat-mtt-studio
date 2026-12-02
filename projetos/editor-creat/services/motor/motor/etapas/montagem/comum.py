@@ -219,7 +219,9 @@ def ler_cgroup(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> di
         d = _pasta(raiz, "", cam.get(""), "memory.current") or _pasta(raiz, "", cam.get(""), "pids.current") or raiz
         f["cgroup"] = "v2"
         atual = _inteiro(_ler_txt(d / "memory.current"))
-        inativo = _chave(_ler_txt(d / "memory.stat"), "inactive_file")
+        st2 = _ler_txt(d / "memory.stat")
+        inativo = _chave(st2, "inactive_file")
+        cache_total = _chave(st2, "file")
         f["mem_max"] = _inteiro(_ler_txt(d / "memory.max"))
         f["oom_kill"] = _chave(_ler_txt(d / "memory.events"), "oom_kill")
         f["pids"] = _inteiro(_ler_txt(d / "pids.current"))
@@ -239,6 +241,8 @@ def ler_cgroup(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> di
         st = _ler_txt(dm / "memory.stat") if dm else None
         inativo = _chave(st, "total_inactive_file")
         inativo = inativo if inativo is not None else _chave(st, "inactive_file")
+        cache_total = _chave(st, "total_cache")
+        cache_total = cache_total if cache_total is not None else _chave(st, "cache")
         lim = _inteiro(_ler_txt(dm / "memory.limit_in_bytes")) if dm else None
         f["mem_max"] = lim if lim is not None and lim < 1 << 60 else None          # sem teto, o v1 mostra ~2^63
         f["oom_kill"] = _chave(_ler_txt(dm / "memory.oom_control"), "oom_kill") if dm else None
@@ -248,6 +252,9 @@ def ler_cgroup(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> di
         quota = _inteiro(_ler_txt(dc / "cpu.cfs_quota_us")) if dc else None
         periodo = _inteiro(_ler_txt(dc / "cpu.cfs_period_us")) if dc else None
     f["mem_anon"] = max(0, atual - (inativo or 0)) if atual is not None else None
+    # 02/12: sem NENHUM page cache (ativo ou não): o arquivo de vídeo lido várias vezes vira active_file e o mem_anon acima o
+    # conta. Para decidir quantos processos ainda cabem (comp.decidir_partes), vale esta (o kernel devolve o cache antes do OOM).
+    f["mem_sem_cache"] = max(0, atual - cache_total) if (atual is not None and cache_total is not None) else f["mem_anon"]
     f["cpu_cota"] = round(quota / periodo, 3) if quota and quota > 0 and periodo else None   # 'max' ou -1 = sem cota
     return f if any(v is not None for k, v in f.items() if k != "cgroup") else None
 

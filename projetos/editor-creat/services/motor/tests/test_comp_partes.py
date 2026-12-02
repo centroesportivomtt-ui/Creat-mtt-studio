@@ -104,6 +104,7 @@ def _mesmo_filme(a, b):
 
 # ---------------------------------------------------------------- variável e cortes
 def test_partes_padrao_e_variavel(monkeypatch):
+    monkeypatch.setattr(C, "_recursos_agora", lambda: {"nucleos": 4, "mem_livre_gb": None, "pids_livres": None})
     monkeypatch.delenv("EDITOR_COMP_PARTES", raising=False)
     assert C.partes_comp() == 1
     for v, n in (("4", 4), ("1", 1), ("0", 1), ("abc", 1), ("99", C.PARTES_MAX)):
@@ -194,3 +195,160 @@ def test_recortador_do_motor_vai_para_outro_processo(dados):
     rec = PESSOA.Recortador(types.SimpleNamespace(dados=str(dados)))
     de_novo = pickle.loads(pickle.dumps(rec))
     assert isinstance(de_novo, PESSOA.Recortador) and de_novo._dados == str(dados) and not de_novo.disponivel
+
+
+# ---------------------------------------------------------------- 02/12: quantas partes (regra explícita)
+def test_regra_de_partes():
+    assert C.regra_partes(163, 24, 20.0, 800)[0] == 8                  # produção (v238): 24 vCPU, 163 s
+    assert C.regra_partes(120, 24, 20.0, 800)[0] == 8                  # 2 min
+    assert C.regra_partes(163, 8, 6.0, 800)[0] == 2                    # Hobby: 8 vCPU / 8 GB
+    assert C.regra_partes(20, 24, 20.0, 800)[0] == 1                   # filme curto: um processo, como antes
+    assert C.regra_partes(45, 24, 20.0, 800)[0] == 3                   # 15 s por parte, no mínimo
+    assert C.regra_partes(163, 24, 4.0, 800)[0] == 2                   # pouca memória livre segura
+    n, conta = C.regra_partes(163, 24, 20.0, 400)                      # poucos pids livres seguram (folga de 200, 40 por parte)
+    assert n == 5 and conta["tetos"]["pids"] == 5
+    assert C.regra_partes(163, 24, 20.0, 150)[0] == 1
+    assert C.regra_partes(163, 64, None, None)[0] == 10                # sem cgroup legível: cpu e duração
+    assert C.regra_partes(600, 96, 200.0, 5000)[0] == C.PARTES_MAX
+    assert C.regra_partes(163, 24, 20.0, 400, manual=12)[0] == 5       # manual não passa do teto de pids
+    assert C.regra_partes(10, 4, None, None, manual=4)[0] == 4         # manual troca os tetos de cpu e duração
+
+
+def test_compor_sem_partes_usa_a_regra(tmp_path, monkeypatch):
+    monkeypatch.delenv("EDITOR_COMP_PARTES", raising=False)
+    monkeypatch.setattr(C, "_recursos_agora", lambda: {"nucleos": 9, "mem_livre_gb": None, "pids_livres": None})
+    monkeypatch.setattr(C, "SEG_POR_PARTE", 1.0)                       # filme de 4 s vira 3 partes (cpu 9 / 3)
+    edl, res, mix = _material(tmp_path)
+    r = C.compor(edl, res, None, mix, tmp_path / "f.mp4", nice=0)
+    assert len(r["partes"]) == 3 and r["partes_regra"]["partes"] == 3 and r["partes_regra"]["tetos"]["cpu"] == 3
+
+
+# ---------------------------------------------------------------- 02/12: reuso de partes na reedição
+def _overlay_png(d, n, mudar=()):
+    import cv2
+    d.mkdir(parents=True, exist_ok=True)
+    for k in range(n):
+        o = np.zeros((H, W, 4), np.uint8)
+        y = int(0.62 * H) + (20 if k in mudar else 0)
+        o[y - 8:y + 8, 40:140] = (255, 255, 255, 230)
+        cv2.imwrite(str(d / f"quadro_{k:05d}.png"), o)
+
+
+def _quadros(arq):
+    b = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(arq), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                       capture_output=True, check=True).stdout
+    return np.frombuffer(b, np.uint8).reshape(-1, H, W)
+
+
+def test_reedicao_recodifica_so_a_parte_que_mudou(tmp_path):
+    from motor.etapas.qa import Conferencia
+    from motor.etapas.qa import sincronia as SINC
+    edl, res, mix = _material(tmp_path, n=6)
+    cache = tmp_path / "cache_partes"
+    ov1, ov2 = tmp_path / "ov1", tmp_path / "ov2"
+    _overlay_png(ov1, 6 * FPS)
+    _overlay_png(ov2, 6 * FPS, mudar=range(130, 140))                 # a reedição: a legenda muda só aos 4,3-4,7 s
+    kw = {"partes": 3, "nice": 0, "threads": 3, "cache_partes": cache}
+    r1 = C.compor(edl, res, str(ov1), mix, tmp_path / "v1.mp4", **kw)
+    assert [p["reaproveitada"] for p in r1["partes"]] == [False, False, False] and len(list(cache.glob("*.mp4"))) == 3
+    r1b = C.compor(edl, res, str(ov1), mix, tmp_path / "v1b.mp4", **kw)   # mesmo EDL: nada recodifica
+    assert r1b["partes_reaproveitadas"] == 3 and r1b["pessoa"] == r1["pessoa"] and r1b["quadros"] == r1["quadros"]
+    assert np.array_equal(_quadros(tmp_path / "v1.mp4"), _quadros(tmp_path / "v1b.mp4"))
+    r2 = C.compor(edl, res, str(ov2), mix, tmp_path / "v2.mp4", **kw)
+    mudou = [p for p in r2["partes"] if not p["reaproveitada"]]
+    assert len(mudou) == 1 and mudou[0]["de"] <= 130 / FPS and mudou[0]["ate"] >= 140 / FPS
+    # o filme com 2 partes guardadas é o MESMO filme composto do zero (quadro a quadro, mesmos PTS, mesmo formato)
+    r3 = C.compor(edl, res, str(ov2), mix, tmp_path / "v2_zero.mp4", partes=3, nice=0, threads=3)
+    assert r3["quadros"] == r2["quadros"]
+    _mesmo_filme(tmp_path / "v2.mp4", tmp_path / "v2_zero.mp4")
+    assert np.array_equal(_quadros(tmp_path / "v2.mp4"), _quadros(tmp_path / "v2_zero.mp4"))
+    # áudio contínuo na emenda: a sincronia do QA passa e o áudio é o mesmo do filme composto do zero
+    c = Conferencia(tmp_path / "v2.mp4", edl, None, mix=mix, evidencias=tmp_path / "qa")
+    s = SINC.checar(c)
+    assert s["ok"] and s["valor"]["desvio_ms"] == 0, s
+    c0 = Conferencia(tmp_path / "v2_zero.mp4", edl, None, mix=mix, evidencias=tmp_path / "qa0")
+    assert np.array_equal(c.audio_final(), c0.audio_final())
+
+
+def test_parte_guardada_que_destoa_e_recodificada(tmp_path):
+    edl, res, mix = _material(tmp_path, n=6)
+    cache = tmp_path / "cache_partes"
+    kw = {"partes": 3, "nice": 0, "threads": 3, "cache_partes": cache}
+    r1 = C.compor(edl, res, None, mix, tmp_path / "v1.mp4", **kw)
+    # troca o arquivo guardado da parte do meio por um com outro SPS (outro perfil), com o mesmo nº de quadros
+    chave = C.chaves_partes(edl, res, None, None, [(round(p["de"] * FPS), round(p["ate"] * FPS)) for p in r1["partes"]],
+                            crf=17, threads=r1["threads_parte"])[1]
+    q = r1["partes"][1]["quadros"]
+    arq = cache / f"{chave}.mp4"
+    arq.unlink()
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r={FPS}", "-frames:v", str(q),
+                    "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p", str(arq)], check=True)
+    r2 = C.compor(edl, res, None, mix, tmp_path / "v2.mp4", **kw)
+    assert [p["reaproveitada"] for p in r2["partes"]] == [True, False, True]
+    _mesmo_filme(tmp_path / "v1.mp4", tmp_path / "v2.mp4")
+
+
+def test_chave_da_parte_muda_com_o_que_muda_os_pixels(tmp_path):
+    edl, res, mix = _material(tmp_path, n=6)
+    tr = [(0, 60), (60, 120), (120, 180)]
+    base = C.chaves_partes(edl, res, None, None, tr, crf=17, threads=2)
+    assert base == C.chaves_partes(edl, res, None, None, tr, crf=17, threads=2) and len(set(base)) == 3
+    assert C.chaves_partes(edl, res, None, None, tr, crf=18, threads=2) != base                     # encode
+    e2 = json.loads(json.dumps(edl))
+    e2["planos"][5]["cor"] = "quente"           # plano do último trecho (e vizinho do trecho do meio, pelo salto na emenda)
+    k2 = C.chaves_partes(e2, res, None, None, tr, crf=17, threads=2)
+    assert k2[0] == base[0] and k2[2] != base[2]
+    e3 = json.loads(json.dumps(edl))
+    e3["fx"].append({"tipo": "flash", "t": 1.5})                                                  # FX no 1o trecho
+    assert C.chaves_partes(e3, res, None, None, tr, crf=17, threads=2)[1:] == base[1:]
+    assert C.chaves_partes(e3, res, None, None, tr, crf=17, threads=2)[0] != base[0]
+    # recortador sem assinatura: não guarda (não há como saber se a máscara mudou)
+    assert C.chaves_partes(edl, res, None, None, tr, crf=17, threads=2, recortador=RecortadorRetangulo()) == [None] * 3
+
+
+def test_limpar_cache_partes(tmp_path):
+    import time
+    cache = tmp_path / "c"
+    cache.mkdir()
+    for i in range(4):
+        (cache / f"k{i}.mp4").write_bytes(b"x" * 1_000_000)
+        (cache / f"k{i}.json").write_text("{}")
+        os.utime(cache / f"k{i}.mp4", (time.time() - 100 + i, time.time() - 100 + i))
+    assert C.limpar_cache_partes(cache, 2) == 2_000_000
+    assert sorted(p.name for p in cache.iterdir()) == ["k2.json", "k2.mp4", "k3.json", "k3.mp4"]
+
+
+def test_orcamento_de_pids_entre_planos_e_chromium():
+    from motor.etapas.montagem import PIDS_FOLGA_MONTAGEM, PIDS_NAVEGADOR, PIDS_PLANO, teto_pids
+    assert teto_pids(6, 6, 0, 850)[:2] == (6, 6)                       # reedição (planos no cache): o overlay fica com tudo
+    pl, ov, conta = teto_pids(6, 6, 30, 850)                           # a frio: 6 planos + 4 navegadores cabem
+    assert (pl, ov) == (6, 4) and 6 * PIDS_PLANO + 4 * PIDS_NAVEGADOR <= 850 - PIDS_FOLGA_MONTAGEM
+    pl, ov, _ = teto_pids(6, 6, 30, 500)                               # aperto: os planos cedem para o overlay ter 2
+    assert (pl, ov) == (2, 2) and pl * PIDS_PLANO + ov * PIDS_NAVEGADOR <= 500 - PIDS_FOLGA_MONTAGEM
+    assert teto_pids(6, 6, 2, 850)[:2] == (6, 6)                       # só 2 planos a fazer: contam 2, não 6
+    assert teto_pids(3, 3, None, None) == (3, 3, None)                 # sem cgroup: nada muda
+
+
+def test_grade_de_trechos_nao_depende_dos_processos(tmp_path):
+    assert C.n_trechos(163, 8) == C.n_trechos(163, 2) == C.n_trechos(163, 4) == 16      # produção: 16 trechos de ~10 s
+    assert C.n_trechos(120, 8) == 16 and C.n_trechos(60, 2) == 8 and C.n_trechos(300, 8) == 32
+    assert C.n_trechos(4, 3) == 3                                                         # filme curto: um trecho por processo
+    # mesmo filme com 2 e depois 3 processos (a memória livre mudou entre as versões): os cortes são os mesmos e tudo é reusado
+    edl, res, mix = _material(tmp_path, n=8, dur=3.0)
+    cache = tmp_path / "cache_partes"
+    r2 = C.compor(edl, res, None, mix, tmp_path / "a.mp4", partes=2, nice=0, threads=3, cache_partes=cache)
+    r3 = C.compor(edl, res, None, mix, tmp_path / "b.mp4", partes=3, nice=0, threads=3, cache_partes=cache)
+    assert len(r2["partes"]) == len(r3["partes"]) == 8 and r2["processos"] == 2 and r3["processos"] == 3
+    assert r3["partes_reaproveitadas"] == 8
+    assert np.array_equal(_quadros(tmp_path / "a.mp4"), _quadros(tmp_path / "b.mp4"))
+
+
+def test_memoria_livre_nao_conta_o_page_cache(monkeypatch):
+    from motor.etapas.montagem import comum as CM
+    # 20 GB "usados" segundo o mem_anon, mas 18 GB disso é vídeo no page cache (active_file): livre de verdade = 22 GB
+    monkeypatch.setattr(CM, "ler_cgroup", lambda *a, **k: {"mem_max": 24e9, "mem_anon": 20e9, "mem_sem_cache": 2e9, "pids": 300,
+                                                          "pids_max": 1000})
+    monkeypatch.setattr(CM, "nucleos", lambda *a, **k: 24)
+    r = C._recursos_agora()
+    assert r == {"nucleos": 24, "mem_livre_gb": 22.0, "pids_livres": 700}
+    assert C.regra_partes(163, r["nucleos"], r["mem_livre_gb"], r["pids_livres"])[0] == 8

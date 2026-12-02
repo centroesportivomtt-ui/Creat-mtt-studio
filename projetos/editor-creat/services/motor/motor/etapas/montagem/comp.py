@@ -5,6 +5,7 @@ Saída: H.264 high yuv420p bt709 (faixa tv), grão leve (evita banding), AAC 48 
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import subprocess
@@ -591,21 +592,40 @@ def escolher_posicao(cobertura: dict[float, list[float]], vazio: bool) -> tuple[
 
 
 def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
-           partes: int | None = None, **kw) -> dict:
+           partes: int | None = None, cache_partes: pathlib.Path | None = None, **kw) -> dict:
     """Ver `_compor`. 27/11: um pool de 2 threads, dividido pela camada da frente e pela de trás, lê os PNG do kit adiantado.
 
-    01/12: `partes` (padrão: EDITOR_COMP_PARTES, 1) > 1 divide a linha do tempo em trechos compostos em processos separados
-    (`_compor_partes`); sem corte seguro, ou com recortador que não vai para outro processo, cai no caminho de sempre."""
-    n = partes_comp() if partes is None else max(1, int(partes))
+    01/12: `partes` > 1 divide a linha do tempo em trechos compostos em processos separados (`_compor_partes`); sem corte
+    seguro, ou com recortador que não vai para outro processo, cai no caminho de sempre.
+    02/12: sem `partes`, o número sai de `decidir_partes` (cota de CPU, duração, memória e pids livres; ver a regra acima).
+    `cache_partes`: pasta onde cada parte fica guardada pela impressão das entradas dela (`chave_parte`); a reedição que só
+    mexe num trecho recodifica só a parte daquele trecho."""
+    regra = None
+    if partes is None:
+        if kw.get("quadros") is None:
+            fmt = edl.get("formato", {})
+            fps = float(fmt.get("fps", 30))
+            jan = kw.get("janela")
+            dur = (min(float(edl["duracao"]), jan[1]) - jan[0]) if jan else float(edl["duracao"])
+            n, regra = decidir_partes(max(0.0, dur) if fps else None)
+        else:
+            n = 1
+    else:
+        n = max(1, int(partes))
     if n > 1 and kw.get("quadros") is None:
-        r = _compor_partes(edl, planos_res, dir_overlay, mix_wav, pathlib.Path(saida), n, **kw)
+        r = _compor_partes(edl, planos_res, dir_overlay, mix_wav, pathlib.Path(saida), n, cache_partes=cache_partes, **kw)
         if r is not None:
+            if regra is not None:
+                r["partes_regra"] = regra
             return r
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="overlay")
     try:
-        return _compor(edl, planos_res, dir_overlay, mix_wav, saida, pool=pool, **kw)
+        r = _compor(edl, planos_res, dir_overlay, mix_wav, saida, pool=pool, **kw)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+    if regra is not None:
+        r["partes_regra"] = regra
+    return r
 
 
 def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
@@ -989,14 +1009,102 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
 PARTES_MAX = 16
 FOLGA_FX = 4                  # quadros livres de FX antes e depois do corte
 
+# ---------------------------------------------------------------- quantas partes (02/12): regra explícita
+# Medido em produção (v238, 163 s, 24 vCPU / 24 GB / pids_max 1000): 4 partes = composição de 112 s (~100 s cada parte). O
+# número de partes agora sai de quatro tetos, o menor vence (e nunca passa de PARTES_MAX):
+#   cpu      = núcleos da cota (cpu.max) / CPU_POR_PARTE. Cada parte ocupa ~3 núcleos: o laço Python por quadro (1), o x264
+#              com 2 threads (~1,3) e o leitor do plano + PNG do kit (~0,5). 24 vCPU -> 8; 8 vCPU -> 2.
+#   duracao  = segundos do trecho / SEG_POR_PARTE. Parte com menos de 15 s não paga o custo fixo (processo novo, imports,
+#              modelo de pessoa, abertura do x264). 163 s -> 10; 2 min -> 8; 30 s -> 2; < 30 s -> 1 (um processo, como antes).
+#   memoria  = memória LIVRE do cgroup (memory.max - anônima atual) * 0,75 / MEM_POR_PARTE_GB. Uma parte 1080x1920 fica em
+#              ~0,6 a 0,9 GB (Python + x264 veryfast + leitor); 1,5 GB deixa folga para o modelo de pessoa e o LRU do kit.
+#   pids     = (pids.max - pids atuais - PIDS_FOLGA) / PIDS_POR_PARTE. Uma parte abre ~30 tarefas (Python com 2 threads do
+#              OpenCV, 2 do PNG e o BLAS do iniciar.sh; leitor ffmpeg com -threads 2; x264 com -threads 2 e as threads do
+#              ffmpeg); 40 com folga. pids_max 1000 já bateu 1000 (planos + Chromium): a folga de 200 fica para API, site e
+#              os outros workers, e a conta é feita na hora da composição (o overlay e os planos já fecharam).
+# 24 vCPU, 24 GB, 163 s -> min(8, 10, ~12, ~18) = 8 partes. EDITOR_COMP_PARTES fixa o número à mão (1 desliga), mas os tetos
+# de memória e de pids continuam valendo (segurança, nunca velocidade).
+CPU_POR_PARTE = 3
+SEG_POR_PARTE = 15.0
+MEM_POR_PARTE_GB = 1.5
+PIDS_POR_PARTE = 40
+PIDS_FOLGA = 200
 
-def partes_comp() -> int:
-    """EDITOR_COMP_PARTES: em quantos processos a composição roda (padrão 1 = um processo, o comportamento de sempre)."""
+
+def _recursos_agora() -> dict:
+    """Núcleos da cota, memória livre (GB) e pids livres do contêiner agora (None no que não se lê). Separado para o teste."""
+    from motor.etapas.montagem.comum import ler_cgroup, nucleos
     try:
-        n = int(os.environ.get("EDITOR_COMP_PARTES") or 1)
+        cg = ler_cgroup() or {}
+    except Exception:  # noqa: BLE001 - leitura do cgroup nunca derruba a composição
+        cg = {}
+    mem_livre = None
+    usada = cg.get("mem_sem_cache") if cg.get("mem_sem_cache") is not None else cg.get("mem_anon")
+    if cg.get("mem_max") and usada is not None:
+        mem_livre = max(0.0, (cg["mem_max"] - usada) / 1e9)
+    pids_livres = None
+    if cg.get("pids_max") and cg.get("pids") is not None:
+        pids_livres = max(0, int(cg["pids_max"]) - int(cg["pids"]))
+    return {"nucleos": nucleos(), "mem_livre_gb": mem_livre, "pids_livres": pids_livres}
+
+
+def regra_partes(dur_s: float, nucleos: int, mem_livre_gb: float | None = None, pids_livres: int | None = None,
+                 manual: int | None = None) -> tuple[int, dict]:
+    """Função pura: (partes, conta). `manual` (EDITOR_COMP_PARTES) troca os tetos de cpu e de duração pelo número dado."""
+    tetos: dict = {}
+    if manual is not None:
+        tetos["manual"] = max(1, int(manual))
+    else:
+        tetos["cpu"] = max(1, int(nucleos) // CPU_POR_PARTE)
+        tetos["duracao"] = max(1, int(float(dur_s) // SEG_POR_PARTE))
+    if mem_livre_gb is not None:
+        tetos["memoria"] = max(1, int(float(mem_livre_gb) * 0.75 // MEM_POR_PARTE_GB))
+    if pids_livres is not None:
+        tetos["pids"] = max(1, int((int(pids_livres) - PIDS_FOLGA) // PIDS_POR_PARTE))
+    n = max(1, min(PARTES_MAX, *tetos.values()))
+    return n, {"tetos": tetos, "partes": n, "nucleos": int(nucleos),
+               "mem_livre_gb": round(mem_livre_gb, 1) if mem_livre_gb is not None else None, "pids_livres": pids_livres}
+
+
+def _manual() -> int | None:
+    v = os.environ.get("EDITOR_COMP_PARTES")
+    if v is None or not str(v).strip():
+        return None
+    try:
+        return max(1, int(v))
     except ValueError:
-        n = 1
-    return max(1, min(PARTES_MAX, n))
+        return None
+
+
+def decidir_partes(dur_s: float | None) -> tuple[int, dict]:
+    """Partes da composição deste trecho, com a conta (vai para o relatório da montagem)."""
+    manual = _manual()
+    if manual is None and dur_s is None:
+        return 1, {"tetos": {}, "partes": 1}
+    r = _recursos_agora()
+    return regra_partes(float(dur_s or 0.0), r["nucleos"], r["mem_livre_gb"], r["pids_livres"], manual=manual)
+
+
+# Trechos x processos (02/12, reuso entre versões): a linha do tempo é cortada numa GRADE de trechos que só depende da duração
+# (e do EDL, pelas regras de corte), nunca de quantos processos há agora; os processos (a regra acima) pegam os trechos de uma
+# fila. Assim a memória livre ou os pids de um momento não mudam os cortes, e a reedição acha as mesmas partes no cache. A grade
+# tem múltiplo de 8 trechos de ~10 s (163 s -> 16 trechos de ~10 s; 60 s -> 8): 8, 4, 2 ou 1 processo terminam juntos.
+TRECHO_ALVO_S = 10.0
+GRADE_TRECHOS = 8
+TRECHO_MIN_S = 3.0
+TRECHOS_MAX = 32
+
+
+def n_trechos(dur_s: float, processos: int) -> int:
+    """Função pura: em quantos trechos a linha do tempo é cortada (nunca menos que os processos)."""
+    g = GRADE_TRECHOS * max(1, round(float(dur_s) / (GRADE_TRECHOS * TRECHO_ALVO_S)))
+    g = min(g, TRECHOS_MAX, max(1, int(float(dur_s) // TRECHO_MIN_S)))
+    return max(int(processos), g)
+
+
+def partes_comp(dur_s: float | None = None) -> int:
+    """Em quantos processos a composição roda. Sem duração e sem EDITOR_COMP_PARTES: 1 (o comportamento de sempre)."""
+    return decidir_partes(dur_s)[0]
 
 
 def escolher_cortes(edl: dict, planos_res: dict, fa: int, fb: int, n: int, *, mascara: bool = False,
@@ -1118,11 +1226,220 @@ def _juntar_pessoa(rs: list[dict]) -> dict:
     return out
 
 
+
+# ---------------------------------------------------------------- reuso de partes (02/12)
+# Cada parte é um arquivo só de vídeo (o áudio entra inteiro na junção). A chave de uma parte é a impressão de TUDO que muda
+# os pixels dela: o código que compõe (bytes de comp/fx/gl/maos/pessoa/comum e dos shaders, versões do OpenCV, do numpy e do
+# ffmpeg), os parâmetros do encode (tamanho, fps, crf, threads do x264), o trecho [a, b), os planos que tocam [a-1, b] e um
+# vizinho de cada lado (o dicionário do EDL e a identidade do clipe no cache: nome, tamanho e inode), o conteúdo dos PNG do
+# kit (frente e trás) em cada quadro do trecho, os FX cuja janela encosta no trecho, o recortador de pessoa (assinatura do
+# modelo) e EDITOR_MAOS_NA_FRENTE. Igual = o arquivo guardado É a parte (mesmo código, mesmas entradas, mesmo encode). O corte
+# nunca cai dentro de FX, de janela do texto de trás ou de plano com máscara, então nada de fora do trecho entra nele.
+# Antes da junção, todas as partes (novas e guardadas) têm de ter o mesmo SPS/PPS (extradata), perfil, nível, tamanho,
+# fps e timebase, e o número de quadros certo; a guardada que destoa é recodificada.
+
+VERSAO_PARTE = "pt1"
+_IMPRESSAO: list = []
+
+
+def _impressao_codigo() -> str:
+    """Bytes do código que decide os pixels da composição + versões das bibliotecas (uma vez por processo)."""
+    if _IMPRESSAO:
+        return _IMPRESSAO[0]
+    import hashlib
+    h = hashlib.sha256()
+    aqui = pathlib.Path(__file__).resolve().parent
+    arqs = [aqui / n for n in ("comp.py", "fx.py", "gl.py", "maos.py", "comum.py")]
+    arqs.append(pathlib.Path(PESSOA.__file__).resolve())
+    sh = aqui / "shaders"
+    if sh.is_dir():
+        arqs += sorted(p for p in sh.rglob("*") if p.is_file())
+    for p in arqs:
+        try:
+            h.update(str(p.relative_to(aqui.parent)).encode())
+            h.update(p.read_bytes())
+        except (OSError, ValueError):
+            h.update(str(p).encode())
+    try:
+        ver = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20, check=False).stdout.splitlines()[:1]
+    except Exception:  # noqa: BLE001
+        ver = ["?"]
+    try:
+        import cv2
+        cvv = cv2.__version__
+    except Exception:  # noqa: BLE001
+        cvv = "?"
+    h.update(repr((ver, cvv, np.__version__)).encode())
+    _IMPRESSAO.append(h.hexdigest())
+    return _IMPRESSAO[0]
+
+
+def _id_arquivo(arq: str | None):
+    """Identidade de um clipe do cache de planos: nome (= hash dos parâmetros), tamanho e inode (o clipe refeito é um arquivo
+    novo, por os.replace). Não usa o mtime: o cache de planos toca o arquivo a cada uso."""
+    if not arq:
+        return None
+    try:
+        st = os.stat(arq)
+    except OSError:
+        return None
+    return [os.path.basename(arq), st.st_size, st.st_ino]
+
+
+def _digests_png(d: str | None, ks: range) -> list:
+    """Impressão do conteúdo do PNG do kit em cada quadro de `ks` ("" = sem arquivo). Cada inode é lido uma vez (os quadros
+    repetidos são links físicos), em 8 threads (a leitura e o blake2b soltam o GIL)."""
+    import hashlib
+    if not d:
+        return [""] * len(ks)
+    inos: dict = {}
+    por_k: list = []
+    for k in ks:
+        p = os.path.join(d, f"quadro_{k:05d}.png")
+        try:
+            ino = os.stat(p).st_ino
+        except FileNotFoundError:
+            por_k.append(None)
+            continue
+        inos.setdefault(ino, p)
+        por_k.append(ino)
+
+    def dig(p):
+        with open(p, "rb") as f:
+            return hashlib.blake2b(f.read(), digest_size=16).hexdigest()
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="png-hash") as ex:
+        res = dict(zip(inos.keys(), ex.map(dig, inos.values())))
+    return [res[i] if i is not None else "" for i in por_k]
+
+
+def chaves_partes(edl: dict, planos_res: dict, dir_overlay: str | None, dir_overlay_atras: str | None, trechos: list,
+                  *, crf: int, threads: int, recortador=None) -> list[str | None]:
+    """A chave de cada trecho (None = não guarda: recortador sem assinatura)."""
+    import hashlib
+    if recortador is not None and not callable(getattr(recortador, "assinatura", None)):
+        return [None] * len(trechos)
+    rec_id = recortador.assinatura() if recortador is not None else None
+    fmt = edl.get("formato", {})
+    W, H, FPS = int(fmt.get("w", 1080)), int(fmt.get("h", 1920)), float(fmt.get("fps", 30))
+    planos = sorted(edl["planos"], key=lambda p: p["t0"])
+    from motor.etapas.montagem.planos import id_cena
+    pq = [(quadro(p["t0"], FPS), quadro(p["t1"], FPS)) for p in planos]
+    efeitos = FX.preparar(list(edl.get("fx", []) or []), planos)
+    fa, fb = trechos[0][0], trechos[-1][1]
+    frente = _digests_png(dir_overlay, range(fa, fb))
+    atras = _digests_png(dir_overlay_atras, range(fa, fb))
+    base = [VERSAO_PARTE, _impressao_codigo(), [W, H, FPS], int(crf), int(threads), rec_id,
+            os.environ.get("EDITOR_MAOS_NA_FRENTE", "0")]
+    out = []
+    for a, b in trechos:
+        idx = [i for i, (p0, p1) in enumerate(pq) if p0 < b + 1 and p1 > a - 1]
+        if idx:
+            idx = list(range(max(0, min(idx) - 1), min(len(planos), max(idx) + 2)))
+        pl = [[i, planos[i], _id_arquivo(planos_res.get(planos[i]["id"], {}).get("arquivo")),
+               _id_arquivo(planos_res.get(id_cena(planos[i]["id"]), {}).get("arquivo"))] for i in idx]
+        t_a, t_b = (a - FOLGA_FX) / FPS, (b + FOLGA_FX) / FPS
+        fx = [e for e in efeitos if FX.janela(e)[1] >= t_a and FX.janela(e)[0] <= t_b]
+        h = hashlib.sha256(json.dumps([base, [a, b], pl, fx], sort_keys=True, ensure_ascii=False, default=str).encode())
+        h.update("".join(frente[a - fa:b - fa]).encode())
+        h.update(b"|")
+        h.update("".join(atras[a - fa:b - fa]).encode())
+        out.append(h.hexdigest()[:40])
+    return out
+
+
+def _assinatura_video(arq: str) -> dict | None:
+    """O que a junção sem recodificar exige igual em todas as partes (e o nº de quadros, que confere a parte guardada)."""
+    campos = ("stream=codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,color_space,color_primaries,"
+              "color_transfer,color_range,extradata_hash,nb_frames")
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", campos, "-show_data_hash", "sha256",
+                        "-of", "json", str(arq)], capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        return None
+    try:
+        s = (json.loads(r.stdout).get("streams") or [None])[0]
+    except ValueError:
+        return None
+    return s
+
+
+def _guardar_parte(cache: pathlib.Path, chave: str, arq: str, rel: dict) -> None:
+    """Link físico (mesmo volume; senão cópia) do arquivo da parte e o relatório dela ao lado, atômico."""
+    import shutil
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        destino = cache / f"{chave}.mp4"
+        tmp = cache / f".{chave}.{os.getpid()}.tmp"
+        tmp.unlink(missing_ok=True)
+        try:
+            os.link(arq, tmp)
+        except OSError:
+            shutil.copyfile(arq, tmp)
+        os.replace(tmp, destino)
+        info = {k: v for k, v in rel.items() if k not in ("final",)}
+        tj = cache / f".{chave}.{os.getpid()}.json.tmp"
+        tj.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        os.replace(tj, cache / f"{chave}.json")
+    except OSError:
+        pass                                             # cache é só atalho: falhar em guardar nunca derruba a composição
+
+
+def _parte_guardada(cache: pathlib.Path | None, chave: str | None, quadros: int, destino: str) -> dict | None:
+    """A parte guardada com esta chave, posta em `destino` (link físico), ou None."""
+    import shutil
+    if cache is None or chave is None:
+        return None
+    arq, info = cache / f"{chave}.mp4", cache / f"{chave}.json"
+    try:
+        rel = json.loads(info.read_text(encoding="utf-8"))
+        if int(rel.get("quadros") or -1) != int(quadros) or arq.stat().st_size <= 0:
+            return None
+        try:
+            os.link(arq, destino)
+        except OSError:
+            shutil.copyfile(arq, destino)
+        os.utime(arq)                                    # LRU por uso, como o cache de planos
+        os.utime(info)
+    except (OSError, ValueError):
+        return None
+    return {**rel, "final": destino, "s": 0.0, "reaproveitada": True}
+
+
+def limpar_cache_partes(cache: pathlib.Path, limite_mb: int) -> int:
+    """Apaga as partes mais antigas (por uso) até o cache caber no limite. Devolve bytes apagados."""
+    if not cache.exists():
+        return 0
+    arqs = []
+    for p in cache.glob("*.mp4"):
+        try:
+            arqs.append((p.stat().st_mtime, p.stat().st_size, p))
+        except OSError:
+            continue
+    arqs.sort()
+    total = sum(s for _, s, _ in arqs)
+    apagado = 0
+    for _, s, p in arqs:
+        if total <= limite_mb * 1e6:
+            break
+        p.unlink(missing_ok=True)
+        p.with_suffix(".json").unlink(missing_ok=True)
+        total -= s
+        apagado += s
+    for t in cache.glob(".*.tmp"):                       # sobra de um processo morto no meio da gravação
+        try:
+            if time.time() - t.stat().st_mtime > 3600:
+                t.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return apagado
+
+
 def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, n: int, *,
                    janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5,
-                   progresso=None, dir_overlay_atras: str | None = None, recortador=None) -> dict | None:
+                   progresso=None, dir_overlay_atras: str | None = None, recortador=None,
+                   cache_partes: pathlib.Path | None = None) -> dict | None:
     """Composição em `n` processos. Devolve o mesmo relatório de `_compor` (mais `partes`), ou None quando não dá para
-    dividir com segurança (o chamador compõe num processo só)."""
+    dividir com segurança (o chamador compõe num processo só). Com `cache_partes`, a parte cuja chave já está guardada não é
+    recodificada (ver `chaves_partes`)."""
     import concurrent.futures as cf
     import multiprocessing as mp
     import pickle
@@ -1140,14 +1457,15 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
         except Exception:  # noqa: BLE001 - recortador que não vai para outro processo: compõe num processo só
             return None
     ov_at = Overlay(dir_overlay_atras) if (rec is not None and dir_overlay_atras) else None
-    cortes = escolher_cortes(edl, planos_res, fa, fb, n, mascara=rec is not None,
+    cortes = escolher_cortes(edl, planos_res, fa, fb, n_trechos((fb - fa) / FPS, n), mascara=rec is not None,
                              atras_presentes=ov_at.presentes if ov_at is not None else None)
     if not cortes:
         return None
     limites = [fa, *cortes, fb]
     trechos = list(zip(limites, limites[1:]))
     m = len(trechos)
-    th = max(2, int(threads) // m + 1)
+    th = max(2, int(threads) // m + 1)                  # depende só dos trechos (entra na chave da parte)
+    crf_ef = int(crf if crf is not None else (edl.get("master") or {}).get("crf", 17))
     pasta = saida.with_name(saida.stem + ".partes")
     shutil.rmtree(pasta, ignore_errors=True)
     pasta.mkdir(parents=True, exist_ok=True)
@@ -1155,31 +1473,71 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
     kw = {"crf": crf, "threads": th, "nice": nice, "dir_overlay_atras": dir_overlay_atras}
     t0 = time.time()
     res: list = [None] * m
-    ctx = mp.get_context("spawn")
-    contador = ctx.Array("l", m, lock=False)
-    try:
+    chaves: list = [None] * m
+    s_chaves = 0.0
+    if cache_partes is not None:
         try:
-            with cf.ProcessPoolExecutor(max_workers=m, mp_context=ctx, initializer=_filho_de_comp, initargs=(contador,)) as ex:
-                fut = {ex.submit(_parte, k, edl, planos_res, dir_overlay, arqs[k], trechos[k], kw, rec_bytes): k for k in range(m)}
-                pendentes = set(fut)
-                while pendentes:
-                    feitos, pendentes = cf.wait(pendentes, timeout=0.5)
-                    for f in feitos:
-                        try:
-                            res[fut[f]] = f.result()
-                        except Exception:  # noqa: BLE001 - parte que caiu (OOM, teto de processos) refaz abaixo
-                            pass
-                    if progresso:
-                        q = sum(contador[k] for k in range(m))
-                        progresso(min(0.99, q / max(1, fb - fa)), f"Composição em {m} partes: {q}/{fb - fa} quadros")
-        except BrokenProcessPool:
-            pass
-        refeitas = [k for k in range(m) if res[k] is None]
-        for k in refeitas:                               # no processo principal, uma por vez (como os planos que caem)
-            if rec is not None and hasattr(rec, "novo_plano"):
-                rec.novo_plano()
-            res[k] = compor(edl, planos_res, dir_overlay, None, pathlib.Path(arqs[k]), partes=1, quadros=trechos[k],
-                            so_video=True, recortador=recortador, **kw)
+            chaves = chaves_partes(edl, planos_res, dir_overlay, dir_overlay_atras, trechos, crf=crf_ef, threads=th, recortador=rec)
+        except Exception:  # noqa: BLE001 - impressão que quebra: compõe tudo (só perde o atalho)
+            chaves = [None] * m
+        s_chaves = time.time() - t0
+        for k in range(m):
+            res[k] = _parte_guardada(pathlib.Path(cache_partes), chaves[k], trechos[k][1] - trechos[k][0], arqs[k])
+    a_fazer = [k for k in range(m) if res[k] is None]
+    refeitas: list[int] = []
+    try:
+        def compor_lote(ks: list[int]) -> None:
+            if not ks:
+                return
+            ctx = mp.get_context("spawn")
+            contador = ctx.Array("l", m, lock=False)
+            for k in range(m):
+                if k not in ks:
+                    contador[k] = trechos[k][1] - trechos[k][0]
+            try:
+                with cf.ProcessPoolExecutor(max_workers=max(1, min(n, len(ks))), mp_context=ctx, initializer=_filho_de_comp,
+                                            initargs=(contador,)) as ex:
+                    fut = {ex.submit(_parte, k, edl, planos_res, dir_overlay, arqs[k], trechos[k], kw, rec_bytes): k for k in ks}
+                    pendentes = set(fut)
+                    while pendentes:
+                        feitos, pendentes = cf.wait(pendentes, timeout=0.5)
+                        for f in feitos:
+                            try:
+                                res[fut[f]] = f.result()
+                            except Exception:  # noqa: BLE001 - parte que caiu (OOM, teto de processos) refaz abaixo
+                                pass
+                        if progresso:
+                            q = sum(contador[k] for k in range(m))
+                            progresso(min(0.99, q / max(1, fb - fa)), f"Composição em {m} partes: {q}/{fb - fa} quadros")
+            except BrokenProcessPool:
+                pass
+            for k in ks:                                 # no processo principal, uma por vez (como os planos que caem)
+                if res[k] is None:
+                    refeitas.append(k)
+                    if rec is not None and hasattr(rec, "novo_plano"):
+                        rec.novo_plano()
+                    res[k] = compor(edl, planos_res, dir_overlay, None, pathlib.Path(arqs[k]), partes=1, quadros=trechos[k],
+                                    so_video=True, recortador=recortador, **kw)
+        compor_lote(a_fazer)
+        # a junção copia o vídeo: SPS/PPS, perfil, nível, tamanho, fps e timebase iguais em todas as partes
+        assin = [_assinatura_video(a) for a in arqs]
+        def campos(x):
+            return {k: v for k, v in (x or {}).items() if k != "nb_frames"}
+        novas = [assin[k] for k in range(m) if not res[k].get("reaproveitada")]
+        ref = campos(novas[0]) if novas else campos(assin[0])
+        destoam = [k for k in range(m) if res[k].get("reaproveitada")
+                   and (assin[k] is None or campos(assin[k]) != ref
+                        or int((assin[k] or {}).get("nb_frames") or -1) != trechos[k][1] - trechos[k][0])]
+        if destoam:
+            for k in destoam:
+                pathlib.Path(arqs[k]).unlink(missing_ok=True)
+                res[k] = None
+            compor_lote(destoam)
+            a_fazer = sorted(set(a_fazer) | set(destoam))
+        if cache_partes is not None:
+            for k in a_fazer:
+                if chaves[k] is not None and res[k] is not None:
+                    _guardar_parte(pathlib.Path(cache_partes), chaves[k], arqs[k], res[k])
         t_comp = time.time() - t0
         lista = pasta / "lista.txt"
         lista.write_text("".join("file '" + a.replace("'", "'\\''") + "'\n" for a in arqs), encoding="utf-8")
@@ -1202,6 +1560,9 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
             "janela": [fa / FPS, fb / FPS],
             "partes": [{"de": round(a / FPS, 3), "ate": round(b / FPS, 3), "quadros": x["quadros"], "s": x["s"],
                         "ms_quadro": x["ms_quadro"], "rss_pico_mb": x.get("rss_pico_mb"),
-                        "rss_filho_pico_mb": x.get("rss_filho_pico_mb"), "refeita": k in refeitas}
+                        "rss_filho_pico_mb": x.get("rss_filho_pico_mb"), "refeita": k in refeitas,
+                        "reaproveitada": bool(x.get("reaproveitada"))}
                        for k, ((a, b), x) in enumerate(zip(trechos, res))],
-            "s_partes": round(t_comp, 1), "s_juncao": round(dt - t_comp, 1), "threads_parte": th}
+            "partes_reaproveitadas": sum(1 for x in res if x.get("reaproveitada")),
+            "s_partes": round(t_comp, 1), "s_juncao": round(dt - t_comp, 1), "s_chaves": round(s_chaves, 2), "threads_parte": th,
+            "processos": n}

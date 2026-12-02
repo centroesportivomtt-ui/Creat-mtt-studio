@@ -109,6 +109,42 @@ def paralelismo(cfg, seguro: bool = False) -> tuple[int, int]:
     return workers_pl, workers_ov
 
 
+# 02/12 (pids_max 1000 do contêiner, pico de 1000 no v238): o que cada mão abre de tarefas (processos + threads), medido
+# nesta máquina com o kit e o ffmpeg da imagem. Um navegador do overlay = node + Chromium headless (processo do browser ~27,
+# GPU com SwiftShader 17, renderer 12, utility 10, zygotes) = ~68; 90 com folga, porque o Chromium abre mais threads em máquina
+# com mais núcleos. Um plano = Python do pool + leitor 4K (-threads 2) + estabilização + encoder (~35); 45 com folga.
+PIDS_NAVEGADOR = 90
+PIDS_PLANO = 45
+PIDS_FOLGA_MONTAGEM = 200          # API, site, o outro worker e o Python da própria montagem
+
+
+def teto_pids(workers_pl: int, workers_ov: int, pendentes: int | None, pids_livres: int | None) -> tuple[int, int, dict | None]:
+    """Função pura: (planos, navegadores, conta) dentro do orçamento de pids livres. Só os planos que vão MESMO renderizar
+    contam (na reedição com tudo no cache, 0: o overlay fica com o orçamento inteiro). Se o overlay ficaria com menos de 2
+    navegadores, os planos cedem primeiro. Sem pids legíveis: nada muda."""
+    if pids_livres is None:
+        return workers_pl, workers_ov, None
+    orc = int(pids_livres) - PIDS_FOLGA_MONTAGEM
+    ativos = min(workers_pl, pendentes) if pendentes is not None else workers_pl
+    pl = workers_pl
+    ov = max(1, min(workers_ov, (orc - ativos * PIDS_PLANO) // PIDS_NAVEGADOR))
+    if ov < min(2, workers_ov) and ativos > 1:
+        pl = max(1, min(workers_pl, (orc - 2 * PIDS_NAVEGADOR) // PIDS_PLANO))
+        ov = max(1, min(workers_ov, (orc - min(pl, ativos) * PIDS_PLANO) // PIDS_NAVEGADOR))
+    return pl, ov, {"pids_livres": int(pids_livres), "planos_a_renderizar": pendentes, "planos": pl, "overlay": ov}
+
+
+def _pids_livres() -> int | None:
+    from motor.etapas.montagem.comum import ler_cgroup
+    try:
+        cg = ler_cgroup() or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if cg.get("pids_max") and cg.get("pids") is not None:
+        return max(0, int(cg["pids_max"]) - int(cg["pids"]))
+    return None
+
+
 def _recursos_inicio(trabalho: pathlib.Path, vigia: Vigia) -> dict:
     """Base do oom_kill gravada no começo; se a tentativa anterior morreu sem relatório, o arquivo dela ainda está lá e dá o
     delta desde então (o OOM que matou o worker aparece na tentativa seguinte, como fato)."""
@@ -131,23 +167,31 @@ def _recursos_inicio(trabalho: pathlib.Path, vigia: Vigia) -> dict:
 
 def montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela: tuple[float, float] | None = None,
            progresso=None, cache_planos: pathlib.Path | None = None, sons_reais: dict | None = None,
-           seguro: bool = False) -> dict:
+           seguro: bool = False, cache_partes: pathlib.Path | None = None) -> dict:
     """`sons_reais` = relatório de `motor.sons_reais.preparar` (a etapa chama antes; aqui não há rede).
-    `seguro` = modo seguro da nova tentativa (ver `paralelismo`)."""
+    `seguro` = modo seguro da nova tentativa (ver `paralelismo`). `cache_partes` (padrão: dados/cache/partes): onde as partes
+    da composição ficam guardadas para a reedição seguinte recodificar só o trecho que mudou."""
     validar_edl(edl)
     trabalho = pathlib.Path(trabalho)
     trabalho.mkdir(parents=True, exist_ok=True)
     with Vigia() as vigia:                                  # 27/11: pico de memória e de pids e oom_kill, gravados no relatório
         return _montar(edl, trabalho, fontes, cfg, janela=janela, progresso=progresso, cache_planos=cache_planos,
-                       sons_reais=sons_reais, seguro=seguro, vigia=vigia)
+                       sons_reais=sons_reais, seguro=seguro, vigia=vigia, cache_partes=cache_partes)
 
 
 def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, progresso, cache_planos, sons_reais,
-            seguro: bool, vigia: Vigia) -> dict:
+            seguro: bool, vigia: Vigia, cache_partes: pathlib.Path | None = None) -> dict:
     nice = int(getattr(cfg, "nice", 5) or 0)
     workers_pl, workers_ov = paralelismo(cfg, seguro)
     extra_rec = _recursos_inicio(trabalho, vigia)
     cache_planos = cache_planos or (pathlib.Path(cfg.dados) / "cache" / "planos")
+    try:
+        pend = PL.pendentes(edl, fontes, cache_planos, janela=janela)
+    except Exception:  # noqa: BLE001 - a conta é só para o orçamento de pids: na dúvida, todos os planos contam
+        pend = None
+    workers_pl, workers_ov, conta_pids = teto_pids(workers_pl, workers_ov, pend, _pids_livres())
+    if cache_partes is None and os.environ.get("EDITOR_CACHE_PARTES", "1") != "0":
+        cache_partes = pathlib.Path(cfg.dados) / "cache" / "partes"
     tempos: dict = {}
     est_pl: dict = {}
     prog = progresso or (lambda p, m=None: None)
@@ -226,6 +270,23 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         ps_mx = passos.inicio("montagem.mix", ferramenta="mixagem do editor (ducking da música sob a fala, -14 LUFS)")
         ps_mx.anotar(lufs=res_au.get("lufs"), margem_db=res_au.get("voz_sobre_cama_db")).achou(_achado_mix(edl, res_au))
         passos.fim(ps_mx, s=round(tempos.get("trilha", 0) + tempos.get("mix", 0), 2))
+    # 02/12 (item 4): o áudio já está pronto; as transcrições que a conferência vai pedir do mix e dos stems correm por baixo
+    # da composição (mesmo transcritor e parâmetros; a conferência só usa a que bate pelo sha256). Medido (4 vCPU, 120 s): a
+    # conferência cai de 72 para 59 s com o MESMO relatório, mas a composição divide a CPU com a escuta. Por isso só liga com
+    # 8+ núcleos na cota (24 vCPU: ~90 s de CPU da escuta espalhados em 24 núcleos). EDITOR_QA_ADIANTADO=0 desliga, =1 força.
+    escuta: dict = {}
+    th_escuta = None
+    from motor.etapas.montagem.comum import nucleos as _nucleos
+    adiantar = os.environ.get("EDITOR_QA_ADIANTADO", "")
+    if not janela and res_au.get("mix") and (adiantar == "1" or (adiantar != "0" and _nucleos() >= 8)):
+        import threading
+        from motor.etapas import qa as QA
+
+        def _escutar():
+            escuta.update(QA.adiantar_escuta(edl, cfg, mix=res_au["mix"], stems=res_au.get("stems"), pasta=trabalho / "qa_previo",
+                                             fontes=fontes))
+        th_escuta = threading.Thread(target=_escutar, name="escuta-adiantada", daemon=True)
+        th_escuta.start()
     prog(0.65, "Composição e encode (vídeo + áudio numa passada)")
     nome = "final.mp4" if not janela else f"trecho_{janela[0]:g}_{janela[1]:g}.mp4"
     Q = round(float(edl.get("duracao") or 0) * float((edl.get("formato") or {}).get("fps") or 30)) if isinstance(edl.get("formato"), dict) else None
@@ -233,19 +294,25 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         res_comp = cronometro("composicao", COMP.compor, edl, res_pl, res_ov.get("dir"), res_au["mix"], trabalho / nome, janela=janela,
                               threads=max(2, int(getattr(cfg, "threads", 2) or 2) + 1), nice=nice,
                               progresso=lambda p, m=None: prog(0.65 + 0.33 * p, m), dir_overlay_atras=res_at.get("dir"),
-                              recortador=PESSOA.recortador_para(edl, cfg))
+                              recortador=PESSOA.recortador_para(edl, cfg), cache_partes=cache_partes)
         ps_cp.anotar(Q=res_comp.get("quadros"))
-        if res_comp.get("partes"):                          # 01/12: composição em partes (EDITOR_COMP_PARTES)
+        if res_comp.get("partes"):                          # 01/12: composição em partes; 02/12: número pela regra e reuso
             tempos["partes"] = len(res_comp["partes"])
             tempos["composicao_partes"] = [x["s"] for x in res_comp["partes"]]
             tempos["composicao_juncao"] = res_comp.get("s_juncao")
-            ps_cp.anotar(partes=len(res_comp["partes"]))
+            tempos["partes_reaproveitadas"] = res_comp.get("partes_reaproveitadas", 0)
+            ps_cp.anotar(partes=len(res_comp["partes"]), reaproveitadas=res_comp.get("partes_reaproveitadas") or None)
         ps_cp.achou(f"{res_comp.get('quadros')} quadros compostos" + (f", {res_comp['quadros_sem_plano']} sem plano" if res_comp.get("quadros_sem_plano") else ""))
     if not janela and res_au.get("mix"):                   # 01/12: o pico real conferido no áudio DENTRO do filme, como a conferência
         try:
             res_au.update(cronometro("pico_final", MIX.conferir_final, res_comp["final"], res_au["mix"], edl, trabalho / "audio"))
         except Exception as e:  # noqa: BLE001 - a trava nunca derruba a montagem: a conferência mede de novo e segura
             res_au["pico_final_erro"] = f"{type(e).__name__}: {str(e)[:160]}"
+    if th_escuta is not None:
+        t_espera = time.time()
+        th_escuta.join()
+        tempos["escuta_adiantada"] = escuta.get("s")
+        tempos["escuta_adiantada_espera"] = round(time.time() - t_espera, 2)    # o que a montagem esperou depois da composição
     tempos["total"] = round(time.time() - t_ini, 2)
     cor = revisao_cor(edl, res_pl, trabalho / "cor")
     vigia.parar()
@@ -266,8 +333,10 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "avisos_trilha": list((res_au.get("trilha") or {}).get("avisos") or []),   # música que acabou antes do filme (M4)
         "composicao": res_comp, "tempos": tempos,
         # 27/11 (estabilidade): paralelismo usado, quedas do pool de planos e o que o cgroup viu (OOM, pids, memória)
-        "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro, **est_pl},
+        "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro, **est_pl,
+                        **({"pids": conta_pids} if conta_pids else {})},
         "recursos": recursos,
+        "qa_previo": escuta or None,                          # 02/12: transcrições adiantadas para a conferência (escuta.json)
     }
     if edl.get("sons_reais"):
         rel["sons_reais"] = _sons_no_relatorio(edl, sons_reais, res_au.get("reais"))
@@ -439,6 +508,17 @@ def limite_cache_planos_mb(dados) -> int:
     return max(200, min(teto, int(total_mb * 0.15)))
 
 
+def limite_cache_partes_mb(dados) -> int:
+    """02/12: teto do cache de partes da composição: EDITOR_CACHE_PARTES_MB (1500 MB, ~4 filmes de 2-3 min em crf 17) e no
+    máximo 10% do disco. O mais antigo por uso sai primeiro; o filme que está sendo reeditado é sempre o mais recente."""
+    teto = int(os.environ.get("EDITOR_CACHE_PARTES_MB", "1500"))
+    try:
+        total_mb = shutil.disk_usage(dados).total / 1e6
+    except OSError:
+        return teto
+    return max(200, min(teto, int(total_mb * 0.10)))
+
+
 @etapa("montagem")
 def etapa_montagem(ctx) -> dict:
     p, v = ctx.projeto, ctx.alvo or "v1"
@@ -451,6 +531,7 @@ def etapa_montagem(ctx) -> dict:
     except Exception:  # noqa: BLE001 - a limpeza nunca derruba a montagem (banco antigo, armazenamento sem listagem)
         pass
     PL.limpar_cache(pathlib.Path(ctx.cfg.dados) / "cache" / "planos", limite_cache_planos_mb(ctx.cfg.dados))
+    COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     chave_edl = f"saidas/{p}/{v}/edl.json"
     if not arm.existe(chave_edl):
         raise ErroDefinitivo(f"sem EDL em {chave_edl}")
@@ -518,6 +599,7 @@ def etapa_montagem(ctx) -> dict:
     arm.gravar(chave_rel, _bytes_json(rel))
     ctx.con.execute("UPDATE versoes SET estado='montada', video=? WHERE projeto=? AND id=?", (f"{base}/final.mp4", p, v))
     PL.limpar_cache(pathlib.Path(ctx.cfg.dados) / "cache" / "planos", limite_cache_planos_mb(ctx.cfg.dados))
+    COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     return {"versao": v, "final": f"{base}/final.mp4", "tempos": rel["tempos"], "overlay_ms_quadro": rel["overlay"]["ms_quadro_efetivo"]}
 
 

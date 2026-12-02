@@ -843,10 +843,25 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
     """Renderiza os planos que faltam no cache. Devolve {id: {'arquivo', 'info', 'cache'}}.
     `estatisticas` (opcional) recebe quedas do pool, planos refeitos e os pools usados, para o relatório da montagem."""
     cache.mkdir(parents=True, exist_ok=True)
-    fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
-    res, tarefas = {}, []
     est = estatisticas if estatisticas is not None else {}
     est.update(quedas_pool=0, refeitos=0, pools=[])
+    res, tarefas = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=True)
+    if tarefas:
+        _renderizar_tarefas(tarefas, res, workers, est, progresso)
+    return res
+
+
+def pendentes(edl: dict, fontes: Fontes, cache: pathlib.Path, *, janela: tuple[float, float] | None = None) -> int:
+    """02/12: quantos clipes `renderizar` ainda vai fazer (0 na reedição com tudo no cache). A montagem usa para dividir o
+    orçamento de pids entre os planos e o Chromium do overlay. Não toca no cache."""
+    return len(_a_fazer(edl, fontes, cache, janela=janela, tocar=False)[1])
+
+
+def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None = None, janela=None, nice: int = 5,
+             tocar: bool = True) -> tuple[dict, list]:
+    """(resultado com os clipes do cache, tarefas dos que faltam): a mesma conta de chave de sempre."""
+    fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
+    res, tarefas = {}, []
     lista = []
     for p in edl["planos"]:
         if ids and p["id"] not in ids:
@@ -868,9 +883,14 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
         pronto = _pronto(str(destino))
         res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None}
         if pronto:
-            os.utime(destino)
+            if tocar:
+                os.utime(destino)
             continue
         tarefas.append((p, arq, fontes.offset(p["fonte"]), str(destino), fmt, nice))
+    return res, tarefas
+
+
+def _renderizar_tarefas(tarefas: list, res: dict, workers: int, est: dict, progresso) -> None:
     if tarefas:
         import concurrent.futures.process as cfp
         erros, feitos = [], set()
@@ -929,7 +949,6 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
                     res[info["id"]]["info"] = info
         if erros:
             raise RuntimeError("planos com erro: " + "; ".join(f"{e['id']}: {e['erro']}" for e in erros[:5]))
-    return res
 
 
 def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:

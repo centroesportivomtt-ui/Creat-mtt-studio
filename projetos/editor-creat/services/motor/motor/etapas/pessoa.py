@@ -77,9 +77,11 @@ class Recortador:
         self.sessao = None
         self._estado = None
         self._dados = str(getattr(cfg, "dados", "") or "")
+        self._arq_modelo = None
         m = _modelo(cfg)
         if m is None:
             return
+        self._arq_modelo = str(m)
         try:
             import onnxruntime as ort
             op = ort.SessionOptions()
@@ -98,6 +100,17 @@ class Recortador:
         """01/12 (composição em partes): vai para outro processo como "carregue o mesmo modelo de novo", com a memória zerada
         (a sessão do onnxruntime não se copia). O processo filho herda EDITOR_PESSOA e lê o arquivo já baixado pelo pai."""
         return (_recortador_de, (self._dados,))
+
+    def assinatura(self) -> list | None:
+        """02/12 (reuso de partes da composição): o que muda a máscara sem estar no EDL. O nome e o tamanho do arquivo do
+        modelo e os parâmetros de entrada (LADO, REDUCAO). None sem modelo (a composição não usa máscara)."""
+        if self.sessao is None or not self._arq_modelo:
+            return None
+        try:
+            tam = os.stat(self._arq_modelo).st_size
+        except OSError:
+            tam = None
+        return [os.path.basename(self._arq_modelo), tam, LADO, REDUCAO]
 
     def novo_plano(self) -> None:
         z = np.zeros((1, 1, 1, 1), np.float32)

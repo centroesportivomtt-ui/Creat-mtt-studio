@@ -27,6 +27,7 @@ A decisão é pura (`cruzamentos`, `coberturas`, `decidir`, com `deltas` = {(fon
 from __future__ import annotations
 
 import math
+import os
 
 ID, BLOQUEIA = "cobertura_sintonia", True
 SINC_TOL_S = 0.25
@@ -201,6 +202,44 @@ def medir_rosto(c, det, ts: list[float]) -> dict:
             "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
 
 
+def _caixas_em(c, det, ts: list[float]) -> dict:
+    """{t: caixas do detector (ou None se o quadro não se lê)} para os instantes de `ts`, com os quadros de UMA leitura do
+    final (`Conferencia.quadros_em`, conferida byte a byte contra o seek). Mesma conta de `medir_rosto` (meia resolução)."""
+    import cv2
+    out = {}
+    for t, q in c.quadros_em(sorted(set(ts))):
+        out[t] = None if q is None else det.detectar(cv2.resize(q, (max(1, c.W // 2), max(1, c.H // 2))))
+    return out
+
+
+def medir_rosto_de(caixas_t: dict, ts: list[float]) -> dict:
+    """`medir_rosto` sobre as caixas já detectadas (`_caixas_em`): o mesmo laço, na ordem de `ts`, com as mesmas contas. O
+    quadro da evidência volta como (t, None): quem precisa lê esse quadro com o seek de sempre."""
+    com, lidos, melhor = 0, 0, (0.0, None, False)
+    tt, marcas, larguras = [], [], []
+    for t in ts:
+        caixas = caixas_t.get(t)
+        if caixas is None:
+            tt.append(t)
+            marcas.append(False)
+            continue
+        lidos += 1
+        h = max([r[3] for r in caixas] or [0.0])
+        w = max([r[2] for r in caixas] or [0.0])
+        larguras.append(round(float(w), 3))
+        if h >= ROSTO_ALTURA_MIN:
+            com += 1
+        tt.append(t)
+        marcas.append(h >= ROSTO_ALTURA_MIN)
+        if not melhor[2] or h > melhor[0]:
+            melhor = (h, t, True)
+    if not lidos:
+        return {"fracao": None, "quadro": None, "seguidas": 0, "larguras": [], "primeiro_plano": None}
+    grandes = [w for w in larguras if w >= ROSTO_MIN]
+    return {"fracao": com / lidos, "quadro": (melhor[1], None), "seguidas": sequencia_max(tt, marcas), "larguras": larguras,
+            "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
+
+
 def deltas_medidos(c, planos: list[dict], vozes: list[dict]) -> dict:
     """Diálogo (`varias`) com as fontes: o atraso de cada par (câmera da voz, outra câmera) que se cruza no filme, MEDIDO pela
     conferência no áudio. Fora do diálogo ou sem as fontes: {} (nada muda)."""
@@ -237,7 +276,19 @@ def checar(c, detector=None):
         if det is None:
             return {"ok": False, "bloqueia": True, "valor": {"coberturas": sorted(cob)},
                     "detalhe": f"NÃO VERIFICADO: detector de rosto indisponível; {len(cob)} plano(s) de cobertura sem conferir se a pessoa está na tela"}
-    med = {i: medir_rosto(c, det, tempos_amostra(cob[i])) for i in medir}
+    # 02/12 (QA mais rápido, mesma medida): os quadros de todos os planos saem de uma leitura só do final, em vez de um seek
+    # por amostra; se a leitura em lote divergir do seek (ou o objeto não a tiver), o caminho de antes, plano a plano.
+    amostras = {i: tempos_amostra(cob[i]) for i in medir}
+    med = None
+    if hasattr(c, "quadros_em") and os.environ.get("EDITOR_QA_ROSTO_LOTE", "1") != "0":
+        from motor.etapas.qa import LoteDivergiu
+        try:
+            caixas_t = _caixas_em(c, det, [t for ts in amostras.values() for t in ts])
+            med = {i: medir_rosto_de(caixas_t, amostras[i]) for i in medir}
+        except LoteDivergiu:
+            med = None
+    if med is None:
+        med = {i: medir_rosto(c, det, amostras[i]) for i in medir}
     fracao = {i: m["fracao"] for i, m in med.items()}
     seguidas = {i: m["seguidas"] for i, m in med.items()}
     primeiro = {i: m["primeiro_plano"] for i, m in med.items()}
@@ -245,6 +296,8 @@ def checar(c, detector=None):
     evid = []
     for r in reprov:
         t, q = (med.get(r["id"]) or {}).get("quadro") or (None, None)
+        if q is None and t is not None:                  # medida em lote: o quadro do maior rosto, lido com o seek de sempre
+            q = c.quadro(t)
         if q is None:
             t = round((r["trechos"][0][0] + r["trechos"][0][1]) / 2, 2)
             q = c.quadro(t)

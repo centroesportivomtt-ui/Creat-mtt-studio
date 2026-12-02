@@ -795,3 +795,12 @@ Por quê: uma reedição levou mais de 2 h (cada tentativa = montagem completa d
 - EDL de `POST .../edl` (`origem.conserto_externo`) reprovado pela conferência: o pipeline para na 1a vez (versão `reprovada_qa`, projeto `reprovado_qa` com o motivo); os outros casos seguem com o conserto local como antes.
 - `edl.post.legenda` (schema) vira a legenda do post na entrega; `PUT /v1/projetos/{pid}/versoes/{v}/legenda-post` troca a de uma versão entregue (entrega.json + legenda da pasta na página de entregas, sem passar por cima da do chat). O proxy do site passa PUT.
 - Testes: `tests/test_prevoo_e_post.py` (15). Push: com o dono.
+
+## 02/12/2026 · Reedição mais rápida (montagem e QA), sem perder qualidade
+- **Partes da composição por regra** (`comp.regra_partes`): menor entre cota/3, duração/15 s, memória livre (sem page cache)/1,5 GB e (pids livres − 200)/40. 24 vCPU + 163 s → 8 processos (era EDITOR_COMP_PARTES=4). **Tirar `EDITOR_COMP_PARTES` do Railway** para a regra valer (com a variável, ela manda; os tetos de memória e pids continuam).
+- **Grade de trechos**: a linha do tempo é cortada em 8/16/32 trechos de ~10 s que só dependem da duração e do EDL; os processos pegam trechos de uma fila.
+- **Reuso de partes** (`dados/cache/partes`, chave = código + encode + planos + PNG do kit + FX + recortador): na reedição só recodifica o trecho que mudou. Antes da junção, SPS/PPS, perfil, nível, tamanho, fps e nº de quadros conferidos; a parte guardada que destoa é recodificada. Áudio entra inteiro na junção (sem emenda).
+- **Orçamento de pids** entre planos e Chromium (`montagem.teto_pids`): na reedição (planos no cache) o overlay fica com tudo; a frio os planos e os navegadores dividem.
+- **QA**: legenda_sobre_rosto e cobertura_sintonia leem os quadros numa passada só (conferida byte a byte contra o seek; diverge = caminho antigo); zona_segura lê PNG em threads; rosto e zona rodam em paralelo com o resto; transcrição do mix/stems adiantada na montagem (8+ núcleos), usada só se o sha256 e o transcritor batem.
+- Medida (sandbox de 4 vCPU, filme sintético de 120 s 1080x1920, `python -m motor.ferramentas.medir_reedicao`): reedição de 1 palavra 182 → 79 s (composição 132 → 17 s, 15 de 16 trechos reusados); QA 366 → 59 s, relatório idêntico (21/21 checagens) ao do código antigo no mesmo filme.
+- Próximo: overlay ainda é refeito inteiro a cada versão (~50 s): cache do kit por camada/trecho; medir a regra de 8 partes no Railway (pids e memória por parte no montagem.json).

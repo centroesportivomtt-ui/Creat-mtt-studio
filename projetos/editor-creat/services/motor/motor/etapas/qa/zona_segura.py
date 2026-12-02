@@ -8,6 +8,7 @@ O véu atrás da legenda (alfa <= 0,26) e o fundo translúcido do chip (alfa 0,6
 de 255): só a letra conta.
 """
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -28,6 +29,29 @@ TOL = 16
 CHEIO = 0.95        # quadro com >= 95% do overlay opaco é tela cheia (preto inicial, cartão): não há texto "fora" a medir
 
 
+def threads_png() -> int:
+    """Threads da leitura dos PNG da conferência: EDITOR_QA_PNG_THREADS (padrão 6), nunca mais que os núcleos da cota."""
+    from motor.etapas.montagem.comum import nucleos
+    try:
+        n = int(os.environ.get("EDITOR_QA_PNG_THREADS") or 6)
+    except ValueError:
+        n = 6
+    return max(1, min(n, nucleos()))
+
+
+def caixa_png(p: str):
+    """Caixa (x0, y0, x1, y1) do alfa > 200 do PNG do kit; None sem alfa, sem texto ou tela cheia (>= CHEIO opaco)."""
+    import cv2
+    o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
+    if o is None or o.ndim < 3 or o.shape[2] < 4:
+        return None
+    a = o[:, :, 3] > 200
+    ys, xs = np.where(a.any(1))[0], np.where(a.any(0))[0]
+    if a.mean() >= CHEIO:          # caixa = quadro inteiro sempre reprovaria: é grafismo de tela cheia
+        ys = xs = []
+    return None if len(ys) == 0 else (int(xs[0]), int(ys[0]), int(xs[-1]), int(ys[-1]))
+
+
 def checar(c):
     import cv2
     d = c.overlay_dir
@@ -39,7 +63,10 @@ def checar(c):
     x0, x1 = ZONA["esquerda"] - TOL, W - ZONA["direita"] + TOL
     y0, y1 = ZONA["topo"] - TOL, H - ZONA["base"] + TOL
     piores, medidos = [], 0
-    cache = {}
+    # 02/12 (QA mais rápido, mesma medida): primeiro a lista dos quadros medidos (mesma amostra a cada 3, mesma regra de tela
+    # cheia), depois a caixa de cada PNG (um por inode) em várias threads (imread e numpy soltam o GIL), e por fim a mesma
+    # comparação, na mesma ordem. O resultado é o de antes, quadro a quadro (teste: test_qa_rapido.py).
+    amostra = []
     for n in range(0, int(round(c.edl["duracao"] * c.FPS)), 3):
         t = n / c.FPS
         ativos = [m for m in mot if m["de"] <= t < m["ate"]]
@@ -48,17 +75,13 @@ def checar(c):
         p = os.path.join(d, f"quadro_{n:05d}.png")
         if not os.path.exists(p):
             continue
-        ino = os.stat(p).st_ino
-        if ino not in cache:
-            o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
-            if o is None or o.ndim < 3 or o.shape[2] < 4:
-                cache[ino] = None
-            else:
-                a = o[:, :, 3] > 200
-                ys, xs = np.where(a.any(1))[0], np.where(a.any(0))[0]
-                if a.mean() >= CHEIO:          # caixa = quadro inteiro sempre reprovaria: é grafismo de tela cheia
-                    ys = xs = []
-                cache[ino] = None if len(ys) == 0 else (int(xs[0]), int(ys[0]), int(xs[-1]), int(ys[-1]))
+        amostra.append((n, os.stat(p).st_ino, p))
+    por_ino: dict = {}
+    for _n, ino, p in amostra:
+        por_ino.setdefault(ino, p)
+    with ThreadPoolExecutor(max_workers=threads_png(), thread_name_prefix="qa-zona") as ex:
+        cache = dict(zip(por_ino.keys(), ex.map(caixa_png, por_ino.values())))
+    for n, ino, _p in amostra:
         bb = cache[ino]
         if bb is None:
             continue
