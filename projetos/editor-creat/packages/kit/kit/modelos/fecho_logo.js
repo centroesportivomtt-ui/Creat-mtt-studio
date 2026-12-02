@@ -48,7 +48,7 @@ export default async function fecho_logo(ctx, c) {
   // ---------- 1. véu: fundo liso e opaco (nada do plano anterior por baixo), vermelho só da borda de baixo, grão 2% ----------
   const veu = el("div", "mk-fecho-veu", c.el, {
     position: "absolute", inset: "0",
-    background: "radial-gradient(130% 35% at 50% 100%, rgb(58,5,8) 0%, rgb(10,5,6) 100%)",
+    background: "radial-gradient(150% 50% at 50% 100%, rgb(120,14,20) 0%, rgb(10,5,6) 100%)",   // o chão vermelho segura o quadro: não vira "tela preta" (QA quadros_pretos) antes da 1ª letra
   });
   el("div", "", veu, {
     position: "absolute", inset: "0", opacity: "0.02", pointerEvents: "none",
