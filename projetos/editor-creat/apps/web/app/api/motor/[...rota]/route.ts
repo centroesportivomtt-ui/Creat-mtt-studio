@@ -46,7 +46,8 @@ async function lerAteOTeto(req: Request, teto: number): Promise<ArrayBuffer | nu
 
 async function repassar(req: Request, ctx: Ctx): Promise<Response> {
   if (!sessaoDaRequisicao(req)) return NextResponse.json({ detail: 'entre com a senha de novo' }, { status: 401 });
-  if (req.method === 'POST' && !mesmaOrigem(req)) return NextResponse.json({ detail: 'origem não permitida' }, { status: 403 });
+  const comCorpo = req.method === 'POST' || req.method === 'PUT';     // 02/12: PUT .../versoes/<v>/legenda-post (legenda do post do diretor)
+  if (comCorpo && !mesmaOrigem(req)) return NextResponse.json({ detail: 'origem não permitida' }, { status: 403 });
   const { rota } = await ctx.params;
   const caminho = rota.join('/');
   if (!rota.length || rota.some((p) => !p || p.startsWith('.') || /[\/\\%\s]/.test(p)) || !PERMITIDAS.test(caminho)) {
@@ -59,7 +60,7 @@ async function repassar(req: Request, ctx: Ctx): Promise<Response> {
     if (v) h.set(k, v);
   }
   let corpo: ArrayBuffer | undefined;
-  if (req.method === 'POST') {
+  if (comCorpo) {
     const imagem = ENVIO_IMAGEM.test(caminho);
     const teto = imagem ? LIMITE_IMAGEM : LIMITE;
     const grande = imagem ? 'imagem grande demais: mande com até 8 MB' : 'corpo grande demais';
@@ -92,4 +93,5 @@ async function repassar(req: Request, ctx: Ctx): Promise<Response> {
 export const GET = repassar;
 export const HEAD = repassar;
 export const POST = repassar;
+export const PUT = repassar;
 export const DELETE = repassar;

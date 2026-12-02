@@ -97,6 +97,9 @@ def depois(con, job: dict, saida: dict | None) -> None:
         else:
             if _superada(con, projeto, alvo):
                 return
+            if saida.get("edl_externo"):
+                _parar_externo(con, projeto, alvo, saida)
+                return
             d = _dados(con, projeto)
             n = int(d.get("correcoes_auto", 0))
             if _cerebro_fixo(d):
@@ -112,6 +115,19 @@ def depois(con, job: dict, saida: dict | None) -> None:
     elif etapa == "entrega":
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
+
+
+def _parar_externo(con, projeto: str, alvo, saida: dict) -> None:
+    """02/12: a versão reprovada veio de um EDL mandado de fora (POST .../edl). Sem laço de conserto local (em 02/12 ele queimou
+    10 montagens seguidas num EDL externo): para na 1a reprovação, a versão fica `reprovada_qa` (a conferência já gravou) e o
+    projeto fica `reprovado_qa` com o motivo. Quem mandou o EDL conserta com o pré-voo e manda de novo."""
+    falhas = [f"{c.get('id')}: {str(c.get('detalhe') or '')[:160]}" for c in saida.get("checagens") or []]
+    motivo = " | ".join(falhas) or str(saida.get("resumo") or "reprovado")
+    de = (saida.get("edl_externo") or {}).get("de")
+    msg = (f"A conferência reprovou a {str(alvo).upper()} (EDL mandado de fora" + (f", a partir da {str(de).upper()}" if de else "") +
+           f"): {motivo[:600]}. Sem conserto automático: confira com o pré-voo e mande o EDL de novo.")
+    banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo, mensagem=msg, dados=saida)
+    banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"versao": alvo, "motivo": motivo[:1000], "edl_externo": True})
 
 
 MOTIVOS_TROCA = ("a música escolhida saiu da biblioteca", "a música nova não encaixou no filme", "pedido de troca de música inválido")

@@ -239,6 +239,13 @@ def _limpar_legenda(edl: dict) -> None:
     leg["palavras"] = [w for w in pal if any(a <= (float(w[0]) + float(w[1])) / 2 <= b for a, b in faixas)]
 
 
+def veio_de_fora(edl: dict) -> dict | None:
+    """02/12: o EDL (ou um conserto local dele) nasceu de POST .../edl, mandado por quem conserta fora com o pré-voo.
+    `origem.conserto_externo` passa adiante na linhagem (o conserto local copia a origem). None = EDL do editor."""
+    ce = ((edl or {}).get("origem") or {}).get("conserto_externo")
+    return ce if isinstance(ce, dict) else None
+
+
 def checagens_que_barram(qa: dict) -> dict[str, dict]:
     return {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("bloqueia")}
 

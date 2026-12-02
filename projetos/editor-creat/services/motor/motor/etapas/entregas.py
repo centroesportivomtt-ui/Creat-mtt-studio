@@ -258,3 +258,42 @@ def etapa_entregas(ctx) -> dict:
         _gravar(con, p, v, estado="pendente", motivo=dono, motivo_tecnico=tecnico, proxima_ts=prox, proxima=_hhmm(prox),
                 acao="retirar" if retirando else acao, pendente_desde=atual.get("pendente_desde") or time.time())
         return {"estado": "retirando" if retirando else "pendente", "motivo": dono}
+
+
+def trocar_legenda_post(con, arm, p: str, v: str, texto: str) -> dict:
+    """02/12: o diretor troca a legenda do post de uma versão JÁ entregue. Grava no `entrega.json` da versão (o próximo envio
+    para a página leva esta) e, com a versão no ar na página de entregas, na legenda da pasta pelo mesmo caminho do envio
+    (`R.mexer_legenda` + `entregas_legenda`): legenda registrada pelo chat na pasta nunca é sobrescrita. `arm` é o Armazem da
+    API (ler_json/gravar_json). Devolve {"versao", "legenda_post", "gravou": [...], "pagina": {...}}."""
+    base = f"saidas/{p}/{v}"
+    ent = arm.ler_json(f"{base}/entrega.json")
+    anterior = ent.get("legenda_post")
+    ent.update(legenda_post=texto, legenda_post_de="diretor", legenda_post_anterior=anterior if anterior != texto else ent.get("legenda_post_anterior"))
+    arm.gravar_json(f"{base}/entrega.json", ent)
+    gravou = [f"{base}/entrega.json"]
+    e = (_dados(con, p).get("entregas") or {}).get(v) or {}
+    if not R.ligado():
+        pagina = {"estado": "desligada", "detalhe": "página de entregas desligada neste motor: só o editor guardou a legenda"}
+    elif not e.get("pasta") or e.get("estado") not in ESTADOS_NA_PAGINA:
+        pagina = {"estado": "fora_da_pagina", "detalhe": f"a {v} não está na página de entregas ({e.get('estado') or 'nunca subiu'})"}
+    elif e.get("estado") != "no_ar":
+        pagina = {"estado": "no_proximo_envio", "pasta": e["pasta"], "detalhe": f"a {v} está {e['estado']}: o envio leva a legenda nova"}
+    else:
+        pasta = e["pasta"]
+        chave_meta = pasta.rstrip("/")
+        leg_editor = (_dados(con, p).get("entregas_legenda") or {}).get(chave_meta)
+        try:
+            pos = R.mexer_legenda(_s3(), R.bucket(), pasta, texto, leg_editor)
+        except Exception as ex:  # noqa: BLE001 - rede/Cloudflare: o editor já guardou; o dono lê uma frase clara
+            print(f"[entregas] {p}/{v} legenda: {R.motivo_tecnico(ex)}", flush=True)
+            return {"versao": v, "legenda_post": texto, "gravou": gravou,
+                    "pagina": {"estado": "falhou", "pasta": pasta, "detalhe": R.motivo_dono(ex)}}
+        if pos:
+            banco.atualizar_dados(con, p, lambda dd: dd.setdefault("entregas_legenda", {}).__setitem__(chave_meta, pos))
+            gravou.append(f"entregas:{R.META}#{chave_meta}")
+            pagina = {"estado": "atualizada", "pasta": pasta}
+        else:
+            pagina = {"estado": "mantida", "pasta": pasta, "detalhe": "a pasta tem legenda registrada pelo chat: não sobrescrevo"}
+    banco.emitir(con, p, "estado", etapa="entrega", alvo=v, mensagem=f"Legenda do post da {v} trocada pelo diretor.",
+                 dados={"legenda_post": texto[:200], "pagina": pagina["estado"]})
+    return {"versao": v, "legenda_post": texto, "gravou": gravou, "pagina": pagina}

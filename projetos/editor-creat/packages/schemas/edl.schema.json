@@ -206,6 +206,13 @@
       "type": "object", "additionalProperties": false,
       "properties": { "lufs": { "type": "number", "default": -14 }, "tp": { "type": "number", "default": -1.0 }, "crf": { "type": "integer", "default": 17 } }
     },
+    "post": {
+      "type": "object", "additionalProperties": false,
+      "description": "O post da entrega escrito pelo diretor (02/12). Com `legenda`, a entrega usa este texto como legenda do post em vez de gerar gancho + CTA do fecho.",
+      "properties": {
+        "legenda": { "type": "string", "maxLength": 2200, "description": "Legenda do post pronta (limite do Instagram: 2.200 caracteres)." }
+      }
+    },
     "qa": {
       "type": "object", "additionalProperties": false,
       "properties": {

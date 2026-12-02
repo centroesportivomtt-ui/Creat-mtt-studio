@@ -22,6 +22,11 @@ from motor.etapas.montagem.comum import sha256_arquivo
 
 
 def legenda_post(edl: dict) -> str:
+    """02/12: `edl.post.legenda` (escrita pelo diretor) vale como está; sem ela, gancho + CTA do fecho + arroba."""
+    pronta = ((edl.get("post") or {}).get("legenda") or "").strip() if isinstance(edl.get("post"), dict) else ""
+    if pronta:
+        return pronta
+
     def txt(v):
         if isinstance(v, list):
             return " ".join(txt(x) for x in v)

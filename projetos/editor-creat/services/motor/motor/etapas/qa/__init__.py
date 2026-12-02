@@ -490,7 +490,7 @@ def etapa_qa(ctx) -> dict:
                             ("aprovada_qa" if ant["aprovado"] else "reprovada_qa", json.dumps(resumo_coluna(ant, f"{base}/qa.json"), ensure_ascii=False), p, v))
             _resumo_no_passo(ant)
             return {"aprovado": ant["aprovado"], "reaproveitado": True, "resumo": resumo(ant), "sha256": sha,
-                    "checagens": [x for x in ant["checagens"] if not x["ok"] and x["bloqueia"]]}
+                    "checagens": [x for x in ant["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl)}
     stems = {n: str(arm.caminho_local(k)) for n, k in (mont.get("chaves", {}).get("stems") or {}).items()}
     for n, local in (mont.get("stems_locais") or {}).items():        # stem privado (som do banco isolado): só no disco de trabalho
         if n not in stems and local and pathlib.Path(local).exists():
@@ -512,7 +512,14 @@ def etapa_qa(ctx) -> dict:
     # saída curta (vai para o job e, se reprovar, para a próxima direção corrigir)
     return {"aprovado": rel["aprovado"], "resumo": resumo(rel), "sha256": sha,
             "checagens": [{"id": x["id"], "ok": False, "detalhe": x.get("detalhe", ""), "valor": x.get("valor")}
-                          for x in rel["checagens"] if not x["ok"] and x["bloqueia"]]}
+                          for x in rel["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl)}
+
+
+def _externo(edl: dict) -> dict:
+    """02/12: EDL mandado de fora (POST .../edl) vai na saída: reprovado, o pipeline para na 1a vez (sem laço de conserto local)."""
+    from motor.etapas.conserto_local import veio_de_fora
+    ce = veio_de_fora(edl)
+    return {"edl_externo": ce} if ce else {}
 
 
 __all__ = ["conferir", "Conferencia", "normalizar", "resumo", "CHECAGENS", "hash_obj", "gravar_json"]

@@ -302,6 +302,28 @@ def reenquadrar_longos(planos: list[dict], maximo: float = None, alvo: float = N
     return out
 
 
+def _n(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def remapear_tempos_props(props: dict, f) -> None:
+    """02/12: os tempos ABSOLUTOS das props (do filme, não da camada) andam junto com a camada quando o filme se reacomoda:
+    `tempos` [t, ...] (cartao_tipo), `letras` [[t, letra], ...] e `toque`/`segue` (segue_perfil) e qualquer prop «t_*» (número
+    ou lista de números). Antes só `de`/`ate` andavam e as letras ficavam onde estavam (pegou no pré-voo: 18 s fora da camada)."""
+    if not isinstance(props, dict):
+        return
+    if isinstance(props.get("tempos"), list):
+        props["tempos"] = [f(x) if _n(x) else x for x in props["tempos"]]
+    if isinstance(props.get("letras"), list):
+        props["letras"] = [[f(x[0]), *x[1:]] if isinstance(x, (list, tuple)) and x and _n(x[0]) else x for x in props["letras"]]
+    for k in list(props):
+        if k in ("toque", "segue") or str(k).startswith("t_"):
+            if _n(props[k]):
+                props[k] = f(props[k])
+            elif str(k).startswith("t_") and isinstance(props[k], list):
+                props[k] = [f(x) if _n(x) else x for x in props[k]]
+
+
 def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = False) -> tuple[dict, list[dict], list[str]]:
     """EDL novo (cópia), relatório por peça e avisos. `duracao_musica(chave) -> s | None` deixa a emenda única acompanhar."""
     antigo_dur = edl["duracao"]
@@ -393,6 +415,7 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
         for it in (m.get("props") or {}).get("itens", []) or []:
             if isinstance(it, dict) and "t" in it:
                 it["t"] = f(it["t"])
+        remapear_tempos_props(m.get("props") or {}, f)
     for lista in ("fx", "sfx"):
         for x in novo.get(lista, []):
             x["t"] = f(x["t"])

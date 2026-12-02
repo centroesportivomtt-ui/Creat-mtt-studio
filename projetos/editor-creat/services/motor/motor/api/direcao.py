@@ -365,6 +365,79 @@ def versao_de_edl(pid: str, versao: str, corpo: dict):
         return {"versao": v, "de": versao}
 
 
+def _fontes_seguras(cfg, edl: dict) -> None:
+    """O pré-voo lê os arquivos que o EDL aponta: nada fora do armazenamento do editor (sem «..»; caminho absoluto só dentro
+    da pasta de dados do motor)."""
+    import pathlib
+    raiz = pathlib.Path(cfg.dados).resolve()
+    for fid, f in (edl.get("fontes") or {}).items():
+        for campo in ("chave", "audio"):
+            c = (f or {}).get(campo)
+            if not c:
+                continue
+            if ".." in pathlib.PurePosixPath(str(c)).parts:
+                raise HTTPException(422, f"fonte {fid}: {campo} com «..» não é aceita")
+            if str(c).startswith("/") and not pathlib.Path(c).resolve().is_relative_to(raiz):
+                raise HTTPException(422, f"fonte {fid}: {campo} fora do armazenamento do editor")
+
+
+@rotas.post("/projetos/{pid}/prevoo")
+def prevoo(pid: str, corpo: dict):
+    """02/12: pré-voo do EDL SEM render (segundos, não 10 a 15 min de montagem). Mesmo corpo do POST .../edl ({"edl": {...}}).
+    Devolve o que a montagem mexeria e o que a conferência reprovaria antes de montar: cortes de voz (com o ponto que a montagem
+    escolheria), linha do tempo (planos, voz, duração, motion e tempos das props) e legenda. Não cria versão nem job."""
+    import validar
+    from motor.etapas import prevoo as PV
+    from motor.etapas.montagem.comum import Fontes
+    edl = (corpo or {}).get("edl")
+    if not isinstance(edl, dict):
+        raise HTTPException(422, "mande {\"edl\": {...}}")
+    erros = validar.erros("edl", edl)
+    if erros:
+        raise HTTPException(422, f"EDL inválido: {erros[:3]}")
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+    _fontes_seguras(cfg, edl)
+    arm = _armazem(cfg)
+
+    class _ArmLocal:                                        # Fontes pede caminho_local; o Armazem da API tem caminho
+        caminho_local = staticmethod(lambda chave: arm.caminho(chave))
+    return PV.conferir(edl, Fontes(edl, _ArmLocal(), cfg.dados), cfg)
+
+
+class LegendaPost(BaseModel):
+    texto: str = Field(..., max_length=2200)
+
+    @field_validator("texto")
+    @classmethod
+    def _texto(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("a legenda do post não pode ficar vazia")
+        return v
+
+
+@rotas.put("/projetos/{pid}/versoes/{versao}/legenda-post")
+def trocar_legenda_post(pid: str, versao: str, corpo: LegendaPost):
+    """02/12: o diretor manda a legenda do post pronta para uma versão JÁ entregue (a entrega gerava sempre gancho + CTA).
+    Grava no entrega.json da versão e, com ela no ar na página de entregas, na legenda da pasta (mesmo caminho do envio)."""
+    import re
+    from motor.etapas import entregas as ENT
+    if not re.fullmatch(r"v[0-9]{1,3}", versao):
+        raise HTTPException(422, "versão inválida")
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        v = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone()
+        if v is None:
+            raise HTTPException(404, "versão não encontrada")
+        if v["estado"] != "entregue":
+            raise HTTPException(409, f"a {versao} não foi entregue (está {v['estado']}): para a próxima entrega, mande post.legenda no EDL")
+        arm = _armazem(cfg)
+        if not arm.existe(f"saidas/{pid}/{versao}/entrega.json"):
+            raise HTTPException(404, "a entrega desta versão não foi guardada")
+        return ENT.trocar_legenda_post(con, arm, pid, versao, corpo.texto)
+
+
 @rotas.post("/projetos/{pid}/versoes/{versao}/reprovar")
 def reprovar(pid: str, versao: str, corpo: Reprovacao):
     with _con() as (cfg, con):

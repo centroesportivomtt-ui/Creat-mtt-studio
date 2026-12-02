@@ -786,3 +786,12 @@ Falta (ordem): direção certa de primeira com pré-conferência dos cortes ante
 4. ElevenLabs: crédito mensal zerado, reseta em 1º/12 (a conta Creator não tem overage). Música licenciada de terceiros: só a trilha original `70 Abas` na biblioteca.
 
 **Falta construir (ordem):** pré-conferência dos cortes no roteiro antes de montar (cada rodada custa 17 min de CPU); prévia leve antes do render 4K; detectar fonte deitada/tremida sozinho; comparar Gemini 3.1 Pro x 3.8 Flash x Claude na mesma direção; biblioteca de trilhas licenciadas; ligar o Dropbox ao editor com token que renova.
+
+## 02/12/2026 · Pré-voo do EDL sem render, EDL de fora para na 1a reprovação, legenda do post do diretor
+
+Por quê: uma reedição levou mais de 2 h (cada tentativa = montagem completa de 10 a 15 min no Railway; a conferência reprovava o que dava para saber antes; o conserto local queimou 10 montagens seguidas num EDL externo).
+- `POST /v1/projetos/{pid}/prevoo` (`motor/etapas/prevoo.py`): corpo igual ao `POST .../edl`; responde em segundos, sem versão nem job. Cortes de voz pela mesma régua da montagem/QA (`cortes.reprovadas` + `novos_limites`, fontes pelo mesmo caminho do conserto local), com o ponto que a montagem escolheria e quanto o filme anda (`cortes.aplicar` simulado); linha do tempo (planos contíguos, voz sem sobreposição, duração, motion e tempos absolutos das props); legenda fora da voz e sob camada que cobre. Fonte ilegível vai em `nao_verificado` (e `ok` falso).
+- A montagem passa a mover junto os tempos absolutos das props (`tempos`, `letras`, `toque`, `segue`, `t_*`) quando reacomoda o filme (era a causa provável das letras 18 s fora da camada).
+- EDL de `POST .../edl` (`origem.conserto_externo`) reprovado pela conferência: o pipeline para na 1a vez (versão `reprovada_qa`, projeto `reprovado_qa` com o motivo); os outros casos seguem com o conserto local como antes.
+- `edl.post.legenda` (schema) vira a legenda do post na entrega; `PUT /v1/projetos/{pid}/versoes/{v}/legenda-post` troca a de uma versão entregue (entrega.json + legenda da pasta na página de entregas, sem passar por cima da do chat). O proxy do site passa PUT.
+- Testes: `tests/test_prevoo_e_post.py` (15). Push: com o dono.
