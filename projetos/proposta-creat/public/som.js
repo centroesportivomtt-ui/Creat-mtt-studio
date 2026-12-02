@@ -16,7 +16,7 @@
   }
 
   function tom(freq, dur, tipo = "sine", vol = 0.2, quando = 0, glide = null) {
-    if (!ligado || !abrir()) return;
+    if (!ligado || !abrir() || ctx.state !== "running") return; // contexto ainda travado: não acumula som para depois
     const t = ctx.currentTime + quando;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = tipo; o.frequency.setValueAtTime(freq, t);
@@ -29,7 +29,7 @@
   }
 
   function ruido(dur, vol = 0.12, de = 400, ate = 4000, quando = 0) {
-    if (!ligado || !abrir()) return;
+    if (!ligado || !abrir() || ctx.state !== "running") return; // contexto ainda travado: não acumula som para depois
     const t = ctx.currentTime + quando;
     const n = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, n, ctx.sampleRate);

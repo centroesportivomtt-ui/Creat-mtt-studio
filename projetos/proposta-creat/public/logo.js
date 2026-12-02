@@ -38,7 +38,11 @@
     const { svg, pfx, g } = montar(alvo);
     const reduzido = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduzido) return; // logo inteira, parada só para quem pediu menos movimento ao sistema
-    const som = opcoes.som && window.SOM ? window.SOM : null;
+    const vivo = typeof opcoes.vivo === "function" ? opcoes.vivo : () => true;
+    const somBase = opcoes.som && window.SOM ? window.SOM : null;
+    const som = somBase && new Proxy(somBase, { get: (o, k) => (vivo() ? o[k] : () => {}) });
+    const anims = [];
+    const anima = (el, k, o) => { const a = el.animate(k, o); anims.push(a); return a; };
     const k = opcoes.rapido ? 0.75 : 1;
 
     const creat = [...g("creat").querySelectorAll("path")];
@@ -75,20 +79,30 @@
     tracos.forEach((p, i) => { p.style.strokeDasharray = comp[i] + " " + comp[i]; p.style.strokeDashoffset = String(comp[i]); });
     mtt.setAttribute("mask", `url(#${pfx}caneta)`);
 
+    const cortar = () => {
+      anims.forEach((a) => { try { a.finish(); } catch (_) {} });
+      for (const p of [...creat, ponto, ...studio]) { p.style.opacity = "1"; p.style.transform = "none"; }
+      mtt.removeAttribute("mask");
+      return true;
+    };
+    const parou = () => !vivo() && cortar();
+
     // 1. creat sobe com peso
     const sombra = "drop-shadow(0 26px 22px rgba(0,0,0,.28))";
     g("creat").style.filter = sombra;
     if (som) som.subida();
-    creat.forEach((p, i) => p.animate(
+    creat.forEach((p, i) => anima(p, 
       [{ opacity: 0, transform: "translateY(38%) scaleY(1.08)" }, { opacity: 1, offset: 0.55, transform: "translateY(-5%) scaleY(.97)" }, { opacity: 1, transform: "none" }],
       { duration: 720 * k, delay: i * 85 * k, easing: "cubic-bezier(.2,.9,.25,1)", fill: "forwards" }));
     await espera((creat.length * 85 + 620) * k);
+    if (parou()) return;
 
     // 2. o ponto como batida
     if (som) som.batida();
-    ponto.animate([{ opacity: 0, transform: "scale(0)" }, { opacity: 1, offset: 0.55, transform: "scale(1.45)" }, { opacity: 1, transform: "scale(1)" }],
+    anima(ponto, [{ opacity: 0, transform: "scale(0)" }, { opacity: 1, offset: 0.55, transform: "scale(1.45)" }, { opacity: 1, transform: "scale(1)" }],
       { duration: 380 * k, easing: "cubic-bezier(.3,1.6,.5,1)", fill: "forwards" });
     await espera(260 * k);
+    if (parou()) return;
 
     // 3. MTT segue a caneta, da esquerda para a direita
     if (som) som.caneta();
@@ -96,15 +110,16 @@
     const tempoTotal = 1250 * k;
     for (let i = 0; i < tracos.length; i++) {
       const dur = Math.max(140, (comp[i] / total) * tempoTotal);
-      tracos[i].animate([{ strokeDashoffset: comp[i] }, { strokeDashoffset: 0 }], { duration: dur, easing: "cubic-bezier(.45,.05,.4,1)", fill: "forwards" });
+      anima(tracos[i], [{ strokeDashoffset: comp[i] }, { strokeDashoffset: 0 }], { duration: dur, easing: "cubic-bezier(.45,.05,.4,1)", fill: "forwards" });
       await espera(dur * 0.92);
+      if (parou()) return;
     }
     await espera(120);
     mtt.removeAttribute("mask"); // garante o MTT inteiro, exatamente como no vetor
 
     // 4. STUDIO fecha o espaçamento
     const meio = (studio.length - 1) / 2;
-    studio.forEach((p, i) => p.animate(
+    studio.forEach((p, i) => anima(p, 
       [{ opacity: 0, transform: `translateX(${(i - meio) * 60}%)` }, { opacity: 1, transform: "none" }],
       { duration: 700 * k, easing: "cubic-bezier(.16,1,.3,1)", fill: "forwards" }));
     await espera(720 * k);

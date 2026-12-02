@@ -128,36 +128,36 @@
       tipo: "campos", campos: [
         { k: "nome", rot: "Seu nome", ph: "Ex.: Ana", req: true, ac: "given-name" },
         { k: "empresa", rot: "Nome da empresa", ph: "Ex.: Biscoitos da Serra", req: true, ac: "organization" }],
-      reage: (r) => ["nimbus", `Prazer, ${r.nome}! Abri a pasta da ${r.empresa} aqui na sala. Equipe, chega mais.`] },
-    { id: "ramo", parte: 0, titulo: "Qual é o ramo da {empresa}?", tipo: "um", campo: "ramo", opcoes: RAMOS, grade: true,
+      reage: (r) => ["nimbus", `Prazer, ${r.nome}! Abri a pasta “${r.empresa}” aqui na sala. Equipe, chega mais.`] },
+    { id: "ramo", parte: 0, titulo: "Qual é o ramo do seu negócio?", tipo: "um", campo: "ramo", opcoes: RAMOS, grade: true,
       reage: (r) => ["faisca", REACAO_RAMO[r.ramo]] },
-    { id: "contato", parte: 0, titulo: "Onde a {empresa} fica e como falamos com você?", ajuda: "Atendemos de perto mesmo quando a empresa é de outra cidade.",
+    { id: "contato", parte: 0, titulo: "Onde fica a empresa e como falamos com você?", ajuda: "Atendemos de perto mesmo quando a empresa é de outra cidade.",
       tipo: "campos", campos: [
         { k: "cidade", rot: "Cidade e estado", ph: "Ex.: Feira de Santana, BA", req: true, ac: "address-level2" },
         { k: "instagram", rot: "Instagram da empresa", ph: "@suaempresa", nota: "Opcional. Se tiver, a equipe já dá uma olhada.", req: false },
         { k: "whatsapp", rot: "Seu WhatsApp", ph: "(75) 99999-9999", req: true, tel: true, ac: "tel" }],
       reage: (r) => r.instagram ? ["paleta", `Abrindo o ${r.instagram} para estudar as cores e a cara da marca.`] : ["paleta", "Sem Instagram por enquanto? Ótimo: começamos do jeito certo, sem nada para desfazer."] },
-    { id: "objetivo", parte: 1, titulo: "O que a {empresa} mais quer conquistar com vídeo?", tipo: "um", campo: "objetivo", opcoes: OBJETIVOS,
+    { id: "objetivo", parte: 1, titulo: "O que você mais quer conquistar com vídeo?", tipo: "um", campo: "objetivo", opcoes: OBJETIVOS,
       reage: (r) => REACAO_OBJ[r.objetivo] },
     { id: "dor", parte: 1, titulo: "O que mais pesa hoje?", ajuda: "Marque até 3.", tipo: "varios", campo: "dores", max: 3, opcoes: DORES, minimo: 1,
       reage: (r) => REACAO_DOR[r.dores[0]] },
-    { id: "momento", parte: 1, titulo: "Em que momento a {empresa} está?", tipo: "um", campo: "momento", opcoes: MOMENTOS,
+    { id: "momento", parte: 1, titulo: "Em que momento está o seu negócio?", tipo: "um", campo: "momento", opcoes: MOMENTOS,
       reage: (r) => ["nimbus", r.momento === "comecando" ? "Começar com vídeo premium coloca vocês na frente de quem já está no mercado há anos." :
         r.momento === "estabelecido" ? "Quem já é referência precisa de vídeo à altura. É aí que a gente brilha." :
         r.momento === "virada" ? "Mudança de marca pede estreia. Vamos fazer a nova fase parecer filme." : "Hora certa: vídeo bom acelera o que já funciona."] },
     { id: "modos", parte: 2, titulo: "Antes de escolher: como a creat.MTT trabalha", tipo: "info",
       reage: () => ["nimbus", "É assim que trabalhamos com a Elite Drako Gym e o Super Kal. Agora monte o seu pacote."] },
-    { id: "reels", parte: 2, titulo: "Quantos Reels por mês a {empresa} precisa?", ajuda: "Cada um com roteiro, direção, edição premium, legenda animada, cor e som.",
+    { id: "reels", parte: 2, titulo: "Quantos Reels por mês você quer?", ajuda: "Cada um com roteiro, direção, edição premium, legenda animada, cor e som.",
       tipo: "um", campo: "reels", opcoes: REELS,
-      reage: (r) => ["orbita", r.reels >= 12 ? `${r.reels} Reels: já reservei a ilha de edição da ${r.empresa}.` : `${r.reels} Reels no mês, todos no padrão cinema. Anotado.`] },
+      reage: (r) => ["orbita", r.reels >= 12 ? `${r.reels} Reels: já reservei a ilha de edição para ${r.empresa}.` : `${r.reels} Reels no mês, todos no padrão cinema. Anotado.`] },
     { id: "captacao", parte: 2, titulo: "Quem grava?", tipo: "um", campo: "captacao", opcoes: CAPTACOES,
       reage: (r) => r.captacao === "imersao" ? ["eco", "Imersão! Vou levar o microfone de lapela e captar o som real da produção."] :
         r.captacao === "misto" ? ["faisca", "Misto é esperto: na imersão a gente grava o que é difícil; no dia a dia vocês seguem o roteiro."] :
         ["verbo", "Vocês recebem o roteiro de cada vídeo com o enquadramento desenhado. Fica fácil gravar."] },
-    { id: "extras", parte: 2, titulo: "Mais alguma coisa para a {empresa}?", ajuda: "Opcional. Marque o que fizer sentido.", tipo: "varios", campo: "extras", opcoes: EXTRAS_OP, minimo: 0,
+    { id: "extras", parte: 2, titulo: "Mais alguma coisa para {empresa}?", ajuda: "Opcional. Marque o que fizer sentido.", tipo: "varios", campo: "extras", opcoes: EXTRAS_OP, minimo: 0,
       reage: (r) => r.extras.includes("trafego") ? ["nimbus", "Com tráfego pago, os vídeos chegam em quem ainda não te conhece, inclusive em outras cidades."] :
         r.extras.length ? ["paleta", "Anotado. Tudo com a mesma identidade, para a marca ser reconhecida de longe."] : ["nimbus", "Perfeito, foco total nos vídeos."] },
-    { id: "orcamento", parte: 3, titulo: "Quanto a {empresa} pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
+    { id: "orcamento", parte: 3, titulo: "Quanto você pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
       tipo: "um", campo: "orcamento", opcoes: ORCAMENTOS,
       reage: () => ["orbita", "Fechando a conta do seu pacote agora."] },
     { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd" },
@@ -166,19 +166,21 @@
   // ---------------- estado ----------------
   const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false };
   let i = 0;
+  let avanco = 0;
+  const ref = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+  let refeito = false;
   const origem = (() => { try { const u = new URL(location.href); return (u.searchParams.get("c") || u.searchParams.get("utm_source") || "link direto").slice(0, 60); } catch (_) { return "link direto"; } })();
 
   // ---------------- telas ----------------
   function mostrar(id) {
     document.querySelectorAll(".tela").forEach((t) => t.classList.toggle("ativa", t.id === id));
-    window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+    window.scrollTo(0, 0);
   }
 
   // ---------------- som ----------------
   const bSom = $("#som");
   function pintarSom() {
     bSom.setAttribute("aria-pressed", String(SOM.ligado));
-    bSom.setAttribute("aria-label", SOM.ligado ? "Desligar o som" : "Ligar o som");
   }
   bSom.addEventListener("click", () => { SOM.alternar(); pintarSom(); });
   pintarSom();
@@ -190,6 +192,7 @@
     LOGO.carregar().catch(() => {});
     if (reduzido) { await LOGO.animar($("#logoAbertura")).catch(() => {}); fimAbertura(); return; }
     await espera(300);
+    if (aberturaFeita) return;
     tela.classList.add("aberta");
     $(".c1").classList.add("vis");
     await espera(1700);
@@ -197,7 +200,7 @@
     $(".c2").classList.add("vis");
     await espera(2000);
     if (aberturaFeita) return;
-    await LOGO.animar($("#logoAbertura"), { som: true }).catch(() => {});
+    await LOGO.animar($("#logoAbertura"), { som: true, vivo: () => !aberturaFeita }).catch(() => {});
     fimAbertura();
   }
   function fimAbertura() {
@@ -229,7 +232,7 @@
     const a = ag(id); const meu = ++falaSeq;
     const el = $("#fala");
     document.querySelectorAll(".agente").forEach((x) => x.classList.toggle("trabalha", x.dataset.ag === id));
-    el.innerHTML = `<div class="msg" style="--cor:${a.cor}"><b>${a.nome}</b><span class="digita" aria-label="digitando"><span></span><span></span><span></span></span></div>`;
+    el.innerHTML = `<div class="msg" style="--cor:${a.cor}"><b>${a.nome}</b><span class="digita" aria-hidden="true"><span></span><span></span><span></span></span></div>`;
     await espera(reduzido ? 0 : 650);
     if (meu !== falaSeq) return;
     SOM.agente();
@@ -240,10 +243,11 @@
   // ---------------- render ----------------
   const preencher = (t) => t.replace(/\{(\w+)\}/g, (_, k) => r[k] || "sua empresa");
   function opcaoHTML(o, sel, multi) {
-    return `<button type="button" class="opcao" data-v="${esc(o.v)}" ${multi ? `role="checkbox" aria-checked="${sel}"` : `aria-pressed="${sel}"`}>
+    return `<button type="button" class="opcao" data-v="${esc(o.v)}" role="${multi ? "checkbox" : "radio"}" aria-checked="${sel}">
       ${o.ico ? `<span class="ico" aria-hidden="true">${o.ico}</span>` : ""}
       <span class="txt"><strong>${esc(o.t)}</strong>${o.s ? `<small>${esc(o.s)}</small>` : ""}</span><span class="marca-sel" aria-hidden="true"></span></button>`;
   }
+  let navegou = false;
   function render() {
     const p = PASSOS[i];
     const f = $("#pergunta");
@@ -256,8 +260,8 @@
     let h = `<h2>${esc(preencher(p.titulo))}</h2>${p.ajuda ? `<p class="ajuda">${esc(preencher(p.ajuda))}</p>` : ""}`;
     if (p.tipo === "campos") {
       h += p.campos.map((c) => `<label class="campo" data-k="${c.k}"><span>${esc(c.rot)}${c.req ? "" : " (opcional)"}</span>
-        <input type="${c.tel ? "tel" : "text"}" name="${c.k}" value="${esc(r[c.k])}" placeholder="${esc(c.ph)}" ${c.ac ? `autocomplete="${c.ac}"` : ""} ${c.tel ? 'inputmode="tel"' : ""} maxlength="${c.tel ? 16 : 80}" enterkeyhint="next">
-        ${c.nota ? `<small>${esc(c.nota)}</small>` : ""}<span class="msg-erro">${c.tel ? "Confira o número com DDD." : "Preencha para continuar."}</span></label>`).join("");
+        <input type="${c.tel ? "tel" : "text"}" name="${c.k}" value="${esc(r[c.k])}" placeholder="${esc(c.ph)}" ${c.ac ? `autocomplete="${c.ac}"` : ""} ${c.tel ? 'inputmode="tel"' : ""} maxlength="${c.tel ? 20 : 80}" enterkeyhint="next">
+        ${c.nota ? `<small>${esc(c.nota)}</small>` : ""}<span class="msg-erro" role="alert">${c.tel ? "Confira o número com DDD." : "Preencha para continuar."}</span></label>`).join("");
     } else if (p.tipo === "um" || p.tipo === "varios") {
       const multi = p.tipo === "varios";
       h += `<div class="opcoes ${p.grade ? "grade" : ""}" role="${multi ? "group" : "radiogroup"}">` +
@@ -277,8 +281,10 @@
     f.style.animation = "none"; void f.offsetWidth; f.style.animation = "";
     ligar(p);
     atualizarSeguir();
+    window.scrollTo(0, 0);
     const prim = f.querySelector("input");
     if (prim && p.tipo === "campos" && matchMedia("(min-width: 760px)").matches) prim.focus();
+    else if (navegou) { const t = f.querySelector("h2"); t.tabIndex = -1; t.focus({ preventScroll: true }); }
   }
 
   function mascaraTel(v) {
@@ -296,7 +302,7 @@
         inp.addEventListener("input", () => {
           if (inp.name === "whatsapp") inp.value = mascaraTel(inp.value);
           r[inp.name] = inp.value;
-          inp.closest(".campo").classList.remove("erro");
+          inp.closest(".campo").classList.remove("erro"); inp.removeAttribute("aria-invalid");
           atualizarSeguir();
         });
         inp.addEventListener("keydown", (e) => {
@@ -307,12 +313,12 @@
         });
       });
     } else if (p.tipo === "um") {
-      f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", () => {
+      f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", (ev) => {
         const v = p.campo === "reels" ? Number(b.dataset.v) : b.dataset.v;
         r[p.campo] = v; SOM.escolha();
-        f.querySelectorAll(".opcao").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        f.querySelectorAll(".opcao").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
         atualizarSeguir();
-        setTimeout(() => { if (PASSOS[i] === p) seguir(); }, reduzido ? 0 : 340);
+        if (ev.detail > 0) { const meu = ++avanco; setTimeout(() => { if (PASSOS[i] === p && meu === avanco) seguir(); }, reduzido ? 0 : 340); }
       }));
     } else if (p.tipo === "varios") {
       f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", () => {
@@ -329,14 +335,14 @@
     }
   }
 
-  function telOk(v) { const d = String(v).replace(/\D/g, ""); return d.length === 10 || d.length === 11; }
+  function telOk(v) { const d = String(v).replace(/\D/g, ""); if (!/^[1-9][1-9]/.test(d)) return false; return d.length === 10 || (d.length === 11 && d[2] === "9"); }
   function valido(p, marcar = false) {
     if (p.tipo === "campos") {
       let ok = true;
       for (const c of p.campos) {
         const v = String(r[c.k] || "").trim();
         const bom = c.tel ? telOk(v) : (!c.req || v.length >= 2);
-        if (!bom) { ok = false; if (marcar) $(`.campo[data-k="${c.k}"]`).classList.add("erro"); }
+        if (!bom) { ok = false; if (marcar) { const cp = $(`.campo[data-k="${c.k}"]`); cp.classList.add("erro"); cp.querySelector("input").setAttribute("aria-invalid", "true"); } }
       }
       return ok;
     }
@@ -355,7 +361,7 @@
     r.nome = r.nome.trim().replace(/\s+/g, " ");
     r.empresa = r.empresa.trim().replace(/\s+/g, " ");
     r.cidade = r.cidade.trim().replace(/\s+/g, " ");
-    const ig = r.instagram.trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/[/?#].*$/, "").replace(/^@+/, "").replace(/[^\w.]/g, "");
+    const ig = r.instagram.trim().replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, "").replace(/[/?#].*$/, "").replace(/^@+/, "").replace(/[^\w.]/g, "");
     r.instagram = ig ? "@" + ig.slice(0, 30) : "";
   }
 
@@ -365,16 +371,18 @@
     if (p.tipo === "campos") normalizar();
     if (p.reage) { const [quem, txt] = p.reage(r) || []; falar(quem, txt); }
     if (i === PASSOS.length - 1) return enviar();
-    i++; SOM.passar(); render();
+    i++; avanco++; SOM.passar(); history.pushState({ passo: i }, ""); navegou = true; render();
   }
   $("#seguir").addEventListener("click", seguir);
-  $("#voltar").addEventListener("click", () => { if (i > 0) { i--; SOM.toque(); render(); } });
+  function voltar() { if (i > 0) { i--; avanco++; SOM.toque(); navegou = true; render(); } }
+  $("#voltar").addEventListener("click", () => { if (i > 0) history.back(); });
+  window.addEventListener("popstate", () => { if ($("#quiz").classList.contains("ativa")) voltar(); });
 
   // ---------------- envio ----------------
   function textoExtras() { return r.extras.map((v) => nomeDe(EXTRAS_OP, v)).join(", ") || "nenhum por agora"; }
   function resumoZap(c) {
     return [
-      `Olá, Marcos! Aqui é ${r.nome}, da ${r.empresa}.`,
+      `Olá, Marcos! Aqui é ${r.nome}, da empresa ${r.empresa}.`,
       "Montei minha proposta no app da creat.MTT:",
       "",
       `• Ramo: ${nomeDe(RAMOS, r.ramo)}`,
@@ -394,19 +402,21 @@
     ].filter((l, k, a) => l !== "" || (a[k - 1] !== "" && k > 0)).join("\n");
   }
 
+  // devolve "ok", "recusado" (4xx que não adianta repetir) ou "falhou" (rede, tempo, 5xx, 408, 429)
   async function gravar(registro) {
-    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
+    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
     try {
       const resp = await fetch(CONFIG.base44Api, { method: "POST", headers: { "Content-Type": "application/json", "X-App-Id": CONFIG.base44App }, body: JSON.stringify(registro), signal: ctrl.signal });
-      return resp.ok;
-    } catch (_) { return false; } finally { clearTimeout(t); }
+      if (resp.ok) return "ok";
+      return resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429 ? "recusado" : "falhou";
+    } catch (_) { return "falhou"; } finally { clearTimeout(t); }
   }
   // o que não foi na primeira tentativa fica no aparelho por até 24 h e vai na próxima visita; depois disso é apagado
   const VALIDADE = 24 * 3600 * 1000;
   function pendentes(add) {
     try {
       const agora = Date.now();
-      const lista = JSON.parse(localStorage.getItem("creat_pendentes") || "[]").filter((p) => p && p.em && agora - p.em < VALIDADE);
+      const lista = JSON.parse(localStorage.getItem("creat_pendentes") || "[]").filter((p) => p && p.em && p.reg && agora - p.em < VALIDADE);
       if (add) lista.push({ em: agora, reg: add });
       localStorage.setItem("creat_pendentes", JSON.stringify(lista.slice(-3)));
       return lista;
@@ -414,9 +424,10 @@
   }
   (async function reenviar() {
     const lista = pendentes(); if (!lista.length) return;
-    const sobra = [];
-    for (const p of lista) if (!(await gravar(p.reg))) sobra.push(p);
-    try { localStorage.setItem("creat_pendentes", JSON.stringify(sobra)); } catch (_) {}
+    const feitos = new Set();
+    for (const p of lista) if ((await gravar(p.reg)) !== "falhou") feitos.add(p.reg.ref);
+    // relê no fim e tira só o que foi resolvido: não apaga o que entrou nesse meio-tempo
+    try { localStorage.setItem("creat_pendentes", JSON.stringify(pendentes().filter((p) => !feitos.has(p.reg.ref)))); } catch (_) {}
   })();
 
   async function enviar() {
@@ -428,20 +439,21 @@
       captacao: nomeDe(CAPTACOES, r.captacao), orcamento: nomeDe(ORCAMENTOS, r.orcamento),
       plano_sugerido: c.plano.nome, faixa_min: c.min, faixa_max: c.max, plano_que_cabe: c.cabe ? `${c.cabe.nome} (${reais(c.cabe.preco)})` : "",
       resumo: resumoZap(c), consentimento_lgpd: true,
-      consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()} · ${TEXTO_LGPD}`, origem, status: "novo",
+      consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()} · ${TEXTO_LGPD}`, origem: `${origem}${refeito ? " · refeito" : ""}`.slice(0, 60), ref, status: "novo",
     };
     mostrar("montagem");
     $("#mEmpresa").textContent = r.empresa;
     const envio = gravar(registro);
     await montagem();
-    const ok = await envio;
-    if (!ok) pendentes(registro);
+    const res = await envio;
+    const ok = res === "ok";
+    if (res === "falhou") pendentes(registro);
     resultado(c, ok);
   }
 
   async function montagem() {
     const tarefas = [
-      ["nimbus", `Lendo as respostas da ${r.empresa}`],
+      ["nimbus", `Lendo as respostas de ${r.empresa}`],
       ["faisca", "Escolhendo o gancho dos primeiros Reels"],
       ["verbo", "Escrevendo as 3 primeiras ideias de vídeo"],
       ["paleta", "Separando a cor e a tipografia da marca"],
@@ -481,10 +493,10 @@
       </section>
       ${c.cabe ? `<section class="cabe" aria-label="O que cabe hoje">
         <h3>Para começar hoje dentro de “${esc(orc)}”</h3>
-        <p>Plano <b>${esc(c.cabe.nome)}</b> por <b>${reais(c.cabe.preco)} por mês</b>. Já coloca a ${esc(r.empresa)} com vídeo de padrão cinema no ar, e dá para subir de plano quando o retorno aparecer.</p>
+        <p>Plano <b>${esc(c.cabe.nome)}</b> por <b>${reais(c.cabe.preco)} por mês</b>. Já coloca ${esc(r.empresa)} com vídeo de padrão cinema no ar, e dá para subir de plano quando o retorno aparecer.</p>
         <ul>${c.cabe.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : ""}
       <section class="bloco">
-        <h3>3 Reels que a equipe já imaginou para a ${esc(r.empresa)}</h3>
+        <h3>3 Reels que a equipe já imaginou para ${esc(r.empresa)}</h3>
         <p>Do Faísca e do Verbo, a partir das suas respostas.</p>
         <ol class="ideias">${ideias.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
       </section>
@@ -510,7 +522,7 @@
     mostrar("resultado");
     SOM.pronto();
     $("#zap").addEventListener("click", () => SOM.escolha());
-    $("#refazer").addEventListener("click", () => { i = 7; mostrar("quiz"); render(); });
+    $("#refazer").addEventListener("click", () => { io.disconnect(); refeito = true; i = PASSOS.findIndex((p) => p.id === "reels"); history.pushState({ passo: i }, ""); mostrar("quiz"); render(); });
     const fecho = $("#logoFecho");
     const io = new IntersectionObserver((ent) => {
       if (ent.some((e) => e.isIntersecting)) { io.disconnect(); LOGO.animar(fecho, { som: true }).catch(() => {}); }
