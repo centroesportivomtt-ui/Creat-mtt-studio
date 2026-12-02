@@ -122,7 +122,7 @@ def _esforco_conversa() -> str:
 class Config:
     dados: pathlib.Path = field(default_factory=lambda: pathlib.Path(_env("EDITOR_DADOS", str(RAIZ_REPO / "dados"))))
     armazenamento: str = field(default_factory=lambda: _env("EDITOR_ARMAZENAMENTO", "local"))       # local | r2
-    transcricao: str = field(default_factory=lambda: _env("EDITOR_TRANSCRICAO", "faster-whisper"))  # faster-whisper | parakeet | scribe
+    transcricao: str = field(default_factory=lambda: _env("EDITOR_TRANSCRICAO", "faster-whisper"))  # faster-whisper | parakeet | scribe | gpu
     whisper_modelo: str = field(default_factory=lambda: _env("EDITOR_WHISPER_MODELO", "small"))
     # ouvido fino (onda 4, D40): o Whisper grande ouve de novo as falas no começo do catálogo; "0" ou vazio desliga.
     # Padrão turbo pela medição 1.11 (26/11, 4 núcleos, 60 s de fala): large-v3 com pico de 4.322 MB e 81 s; turbo 2.131 MB e 25 s
@@ -170,6 +170,7 @@ class Config:
         chave = {
             ("armazenamento", "r2"): "R2_SECRET_ACCESS_KEY",
             ("transcricao", "scribe"): "ELEVENLABS_API_KEY",
+            ("transcricao", "gpu"): "OUVIDO_GPU_TOKEN",
             ("visao", "gemini"): "GEMINI_API_KEY",
             ("visao", "vertex"): "EDITOR_VERTEX_KEY",
             ("visao", "claude-leve"): "ANTHROPIC_API_KEY",
