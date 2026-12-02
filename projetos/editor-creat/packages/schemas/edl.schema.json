@@ -75,6 +75,7 @@
           "rampa": { "type": "array", "description": "[[u, s_fonte], ...] remapeamento de tempo (V1 ts).", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
           "enquadre": { "$ref": "#/$defs/kf" },
           "estab": { "enum": ["auto", "sim", "nao"], "default": "auto" },
+          "estab_zoom": { "type": "number", "minimum": 1.0, "maximum": 1.16, "description": "Zoom extra FIXO da estabilização (pelo LK). Planos do mesmo take contínuo levam o mesmo valor, para o quadro não saltar de escala no corte. Sem ele, o motor escolhe entre 1,00 e 1,16 (ou o vidstab)." },
           "cor": { "type": "string", "default": "neutro", "description": "Look da biblioteca de cor (loja, rua_dia, rua_noite, academia, palco, neutro) ou da tabela antiga (salao, mesa, corredor, claro, laranja, frio, sala...)." },
           "balanco": { "type": ["object", "null"], "additionalProperties": false, "required": ["ganho", "exp"], "description": "Primárias da cena medidas na análise (nó 1 do DaVinci): ganho de branco por canal e exposição.",
             "properties": { "ganho": { "type": "array", "items": { "type": "number", "minimum": 0.5, "maximum": 2 }, "minItems": 3, "maxItems": 3 }, "exp": { "type": "number", "minimum": 0.5, "maximum": 2 } } },
@@ -106,6 +107,7 @@
         "modelo": { "type": "string", "default": "legenda", "description": "Modelo do kit que desenha a legenda: legenda (padrão), legenda_cinetica (estilo cinetico) ou legenda_cinema (estilo cinema: linha fina em caixa alta e frase-chave dourada; ênfase 1 = palavra forte). O overlay gera uma camada por página." },
         "y": { "type": "number", "default": 0.62 },
         "corChave": { "enum": ["vermelho", "ambar"], "description": "legenda_cinetica: cor da palavra-chave. ambar quando o ambiente do filme é vermelho (camisa, parede): vermelho sobre vermelho não se lê." },
+        "y_trechos": { "type": "array", "description": "legenda_cinetica/legenda_cinema: [t0, t1, y] troca a altura (fração da tela) das páginas que passam mais da metade do tempo no trecho. Para a legenda sair da boca em selfie fechado ou de cima de uma estampa.", "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
         "letras": { "type": "boolean", "default": false, "description": "legenda_cinetica: a palavra-chave entra letra por letra (1 letra por quadro, escala 1,3 -> 1, sem borrão). O resto da página não muda. Vem do campo `letras` da direção." },
         "palavras": { "type": "array", "description": "[t0, t1, texto, ênfase 0/1] na linha do tempo do filme. Só palavra dita e confirmada.", "items": { "type": "array", "minItems": 3, "maxItems": 4 } }
       }

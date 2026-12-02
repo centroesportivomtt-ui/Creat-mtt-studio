@@ -117,6 +117,15 @@ def _texto_cinetico(txt: str) -> str:
     return "~" + txt if re.search(r"[A-ZÀ-Ý]", txt[1:]) else txt
 
 
+def _y_trecho(lg: dict, de: float, ate: float, padrao: float) -> float:
+    """02/12 (legenda desvia do rosto): `legendas.y_trechos` [[t0, t1, y]] troca a altura das páginas que passam mais da
+    metade do tempo dentro do trecho (selfie fechado em que a altura padrão cai sobre a boca, estampa de camisa...)."""
+    for t0, t1, y in lg.get("y_trechos") or []:
+        if min(ate, t1) - max(de, t0) >= 0.5 * max(1e-6, ate - de):
+            return y
+    return padrao
+
+
 def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     lg = edl.get("legendas") or {}
     dur = float(edl["duracao"])
@@ -150,7 +159,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         antes = ate
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
-        props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": CINETICA_POR_PAGINA}
+        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": CINETICA_POR_PAGINA}
         if lg.get("corChave"):                      # palavra-chave âmbar: filme em ambiente vermelho (camisa/parede), 02/12
             props["corChave"] = lg["corChave"]
         if lg.get("letras"):                                  # chave letra por letra (direção `letras`, kit legenda_cinetica.js)
@@ -237,7 +246,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
                     for w in g]
         # corte quando a seguinte emenda (ou o cartão/fecho entra por cima); fade curto quando vem silêncio
         emenda = (n + 1 < len(paginas) and prox - ate < CINEMA_CORTE) or any(abs(ate - a) < 1e-6 for a in corte_cartao) or ate >= dur - 1e-6
-        props = {"palavras": palavras, "y": lg.get("y", 0.72), "porPagina": CINEMA_POR_PAGINA, "saida": "corte" if emenda else "fade"}
+        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.72)), "porPagina": CINEMA_POR_PAGINA, "saida": "corte" if emenda else "fade"}
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
         bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
         if bases and junto(chips) + junto(series) >= junto(ganchos):

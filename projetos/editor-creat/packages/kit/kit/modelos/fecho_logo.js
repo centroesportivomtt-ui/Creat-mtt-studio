@@ -3,31 +3,36 @@
 // maior, com fundo transparente (nunca dentro de selo, caixa, pílula ou quadrado de cor; nunca PNG ampliado; nunca parada).
 // A marca é lida do SVG oficial (kit/marca.js): cada parte é o PRÓPRIO path em SVG em linha, nítido em qualquer escala.
 // Coreografia (segundos a partir do início do cartão; janela padrão 4,3 s; tudo é função pura de t):
-//   0,00–0,24  o plano escurece ATÉ O FIM (véu >= 0,95 em 0,24 s) com vinheta radial vermelho-escura nas bordas
-//   0,24–0,82  "creat" letra a letra, com peso: 46 px abaixo, escala 0,86, opacidade 0 -> back.out(1.15) em 0,22 s,
-//              intervalo 0,09 s. Sem máscara cortando a base (a letra sobe inteira).
-//   0,98       a BATIDA: o ponto vermelho nasce de 0 a 1,25 e assenta em 1,0 (5 quadros), clarão vermelho de 2 quadros
-//              (bloom 40 px), a marca pulsa 1,00 -> 1,035 -> 1,00 em 4 quadros e treme 6 px em 3 quadros
+//   0,00–0,24  o plano some de vez: fundo LISO #0A0506 com um vermelho #3A0508 só da borda de baixo e grão de 2% (sem
+//              degrau de compressão no preto); nada do plano anterior aparece por baixo (juiz de arte, 02/12)
+//   0,24–0,84  "creat" letra a letra, com peso: 3 quadros por letra; cada uma sobe de 40 px (cúbica forte), passa 4 px
+//              do ponto e volta em 2 quadros; opacidade 0 -> 1 em 2 quadros (sem fase cinza); um tique seco por letra
+//   0,98       a BATIDA (carimbo): o ponto vermelho 0 -> 1,35 (3 quadros) -> 1,0 (3 quadros, assenta elástico), um anel
+//              fino #E10600 abre de 1x a 3x o diâmetro e some em 8 quadros, a marca pulsa 1,00 -> 1,035 -> 1,00 e o
+//              "creat" afunda 6 px no golpe e volta em 2 quadros; o som do impacto cai no quadro do pico
 //   1,05–1,65  "MTT" ESCRITO: máscara que percorre as guias g-0..g-4 na ordem (traço data-largura x 1,25), tempo
 //              proporcional ao comprimento, microparada entre traços, brilho na ponta da caneta. Acabou o traço, a
 //              parte volta a ser o vetor puro (sem máscara): 100% igual ao arquivo.
 //   1,60–1,99  "STUDIO": cada letra chega de 40 px à direita, opacidade 0 -> 1, power2.out (cúbica) em 0,16 s,
 //              intervalo 0,045 s: o espaçamento "fecha" no lugar
-//   1,65       bloom vermelho menor (60%) quando a última barra do T termina; 1,72 feixe de luz pela marca inteira
-//   1,75       CTA linha 1 sobe 24 px com fade em 8 quadros (cúbica); linha 2 três quadros depois; apoio 0,2 s depois
-//              da linha 1 (5 quadros). Cartão completo em ~2,07 s: >= 2,2 s parado e legível numa janela de 4,3 s.
+//   1,65       bloom vermelho menor (60%) quando a última barra do T termina (o feixe de luz saiu em 02/12: branco
+//              sobre letra branca não aparecia)
+//   1,55       CTA linha 1 sobe 24 px com fade em 8 quadros (cúbica); linha 2 três quadros depois; apoio 0,15 s depois
+//              da linha 1. Cartão completo em ~1,85 s: numa janela de 4,8 s ficam ~2,9 s parados e legíveis.
 //   1,25–fim   a marca respira 1,00 <-> 1,02 (nunca parada); sombra suave do "creat" com as medidas da arte oficial
 // props:
-//   cta: ["TEM RECEIO DE *CÂMERA?*", "SIGA @creat.mtt"]   (até 2 linhas; *palavra* em âmbar; "." final vermelho;
+//   cta: ["TEM RECEIO DE *CÂMERA?*", "SIGA @creat.mtt"]   (até 2 linhas; *palavra* em branco sublinhada de vermelho
+//        #E10600 (a marca é branco + vermelho; o âmbar fica só nas legendas do corpo); destaque: "ambar" volta ao âmbar;
 //        palavra que começa com @ mantém a caixa original)
 //   apoio: "Com você na tela ou sem aparecer, a gente comunica."   (36 px, #EDE6DE a 92%, 2 linhas equilibradas)
 //   logo: "assets/marca/logo_creatMTT_studio_claro.svg"   larguraLogo: 800 (largura da TINTA em px)
 //   y_logo: 0.40 (centro da marca, fração da altura)   y: 0.57 (centro do CTA)   larguraCta: 720
 // Logo sem a estrutura oficial (outro SVG ou PNG): sobe inteira, dá a batida e respira (o QA do motor reprova PNG).
 // Janela menor que 4,3 s: a coreografia encolhe na mesma proporção.
-import { lerMarca, svgDaMarca, mascaraDaMarca, pontoNaGuia, MARCA_CLARA } from "../marca.js";
+import { lerMarca, svgDaMarca, pontoNaGuia, MARCA_CLARA } from "../marca.js";
 
 const VERM = "255,26,26";
+const ANEL = "#E10600";
 
 export default async function fecho_logo(ctx, c) {
   await document.fonts.ready;   // as métricas do CTA e do apoio dependem das fontes carregadas
@@ -40,10 +45,14 @@ export default async function fecho_logo(ctx, c) {
   const T = (s) => t0 + s * k;
   const ez = (n) => gsap.parseEase(n);
 
-  // ---------- 1. véu: escurece até o fim antes da 1ª letra; vinheta vermelho-escura nas bordas ----------
+  // ---------- 1. véu: fundo liso e opaco (nada do plano anterior por baixo), vermelho só da borda de baixo, grão 2% ----------
   const veu = el("div", "mk-fecho-veu", c.el, {
     position: "absolute", inset: "0",
-    background: "radial-gradient(90% 62% at 50% 41%, rgba(7,3,4,0.99) 0%, rgba(9,3,4,0.988) 46%, rgba(34,6,8,0.98) 78%, rgba(66,9,11,0.975) 100%)",
+    background: "radial-gradient(130% 35% at 50% 100%, rgb(58,5,8) 0%, rgb(10,5,6) 100%)",
+  });
+  el("div", "", veu, {
+    position: "absolute", inset: "0", opacity: "0.02", pointerEvents: "none",
+    backgroundImage: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='256' height='256' filter='url(%23g)'/></svg>")`,
   });
   tl.fromTo(veu, { opacity: 0 }, { opacity: 1, duration: T(0.24) - t0, ease: "power2.out" }, t0);
 
@@ -70,7 +79,7 @@ export default async function fecho_logo(ctx, c) {
       studio: svgDaMarca(mk, g.studio, larg),
     };
     const bbP = g.ponto[0]?.bb ?? { x: mk.caixa.x + mk.caixa.w * 0.6, y: mk.caixa.y + mk.caixa.h * 0.6, w: 1, h: 1 };
-    pontoPx = { x: (bbP.x + bbP.w / 2 - mk.caixa.x) * s, y: (bbP.y + bbP.h / 2 - mk.caixa.y) * s, vx: bbP.x + bbP.w / 2, vy: bbP.y + bbP.h / 2 };
+    pontoPx = { x: (bbP.x + bbP.w / 2 - mk.caixa.x) * s, y: (bbP.y + bbP.h / 2 - mk.caixa.y) * s, vx: bbP.x + bbP.w / 2, vy: bbP.y + bbP.h / 2, d: Math.max(bbP.w, bbP.h) * s };
   } else {
     imgGenerica = new Image(); imgGenerica.src = src; await imgGenerica.decode();
     alt = (larg * imgGenerica.naturalHeight) / imgGenerica.naturalWidth;
@@ -78,20 +87,17 @@ export default async function fecho_logo(ctx, c) {
   }
   Object.assign(caixa.style, { left: (W / 2 - larg / 2).toFixed(2) + "px", top: (cy - alt / 2).toFixed(2) + "px", width: larg + "px", height: alt + "px" });
 
-  // halo do feixe (atrás da tinta: a luz aparece em volta das letras brancas), clarão da batida e ponta da caneta
-  const halo = el("div", "", caixa, { position: "absolute", left: "0px", top: (-alt * 0.35) + "px", width: "220px", height: (alt * 1.7) + "px", marginLeft: "-110px",
-    background: "radial-gradient(closest-side, rgba(255,240,228,0.30), rgba(255,200,180,0.10) 55%, rgba(255,200,180,0) 100%)", opacity: "0", pointerEvents: "none" });
-  const clarao = el("div", "", caixa, { position: "absolute", left: (pontoPx?.x ?? larg * 0.6) + "px", top: (pontoPx?.y ?? alt * 0.6) + "px", width: "240px", height: "240px",
-    marginLeft: "-120px", marginTop: "-120px", background: `radial-gradient(circle, rgba(255,120,100,0.85) 0%, rgba(${VERM},0.45) 30%, rgba(${VERM},0) 70%)`, opacity: "0", pointerEvents: "none" });
+  // anel da batida: fino, vermelho da marca, abre de 1x a 3x o diâmetro do ponto e some (02/12: a mancha borrada lia barata)
+  const dPonto = Math.max(14, pontoPx?.d ?? 24);
+  const anel = el("div", "", caixa, { position: "absolute", left: (pontoPx?.x ?? larg * 0.6) + "px", top: (pontoPx?.y ?? alt * 0.6) + "px",
+    width: dPonto + "px", height: dPonto + "px", marginLeft: (-dPonto / 2) + "px", marginTop: (-dPonto / 2) + "px", boxSizing: "border-box",
+    border: `3px solid ${ANEL}`, borderRadius: "50%", opacity: "0", pointerEvents: "none" });
 
   const camadas = oficial ? [partes.creat.svg, partes.mtt.svg, partes.ponto.svg, partes.studio.svg] : [imgGenerica];
   for (const cv of camadas) caixa.appendChild(cv);
   const ponta = el("div", "", caixa, { position: "absolute", left: "0px", top: "0px", width: "34px", height: "34px", marginLeft: "-17px", marginTop: "-17px",
     background: `radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(255,226,214,0.9) 16%, rgba(255,80,60,0.55) 38%, rgba(${VERM},0.16) 60%, rgba(${VERM},0) 74%)`,
     opacity: "0", pointerEvents: "none" });
-  const mascara = oficial ? mascaraDaMarca(mk) : imgGenerica.src;
-  const feixe = el("div", "", caixa, { position: "absolute", left: "0px", top: "0px", width: larg + "px", height: alt + "px", opacity: "0", pointerEvents: "none",
-    maskImage: `url("${mascara}")`, WebkitMaskImage: `url("${mascara}")`, maskSize: "100% 100%", WebkitMaskSize: "100% 100%", maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat" });
 
   // ---------- 3. "MTT" escrito: máscara SVG que percorre as guias ----------
   const E0 = T(1.05), E1 = T(1.65);
@@ -152,6 +158,9 @@ export default async function fecho_logo(ctx, c) {
     palavras(l).forEach((w, j, arr) => {
       const sp = el("span", "mk-palavra" + (w.destaque ? " mk-destaque" : ""), ln);
       sp.textContent = w.t;
+      if (w.destaque && (p.destaque ?? "sublinhado") === "sublinhado") Object.assign(sp.style, {
+        color: "#FFFFFF", textDecorationLine: "underline", textDecorationColor: ANEL, textDecorationThickness: "6px", textUnderlineOffset: Math.round(tam * 0.1) + "px",
+      });
       if (/^@/.test(w.t)) sp.style.textTransform = "none";
       if (w.ponto) { const pt = el("span", "mk-ponto", sp); pt.textContent = "."; }
       if (j < arr.length - 1) ln.appendChild(document.createTextNode(" "));
@@ -177,7 +186,7 @@ export default async function fecho_logo(ctx, c) {
     background: "radial-gradient(60% 50% at 50% 50%, rgba(5,2,3,0.8) 0%, rgba(5,2,3,0.8) 55%, rgba(5,2,3,0) 100%)",
   });
   c.el.insertBefore(almofada, caixa);
-  const C1 = T(1.75), C2 = C1 + 3 * Q, CA = C1 + 0.15 * k;
+  const C1 = T(1.55), C2 = C1 + 3 * Q, CA = C1 + 0.15 * k;
   const DC = 8 * Q;
   tl.fromTo(almofada, { opacity: 0 }, { opacity: 1, duration: DC, ease: "power2.out" }, C1);
   linhaEls.forEach((ln, i) => {
@@ -186,29 +195,29 @@ export default async function fecho_logo(ctx, c) {
   if (apoio) tl.fromTo(apoio, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 5 * Q, ease: "power3.out" }, CA);
 
   // ---------- 5. tudo o que é função pura de t ----------
-  const L0 = T(0.24), PASSO = 0.09 * k, DL = 0.22 * k;
-  const chegaLetra = ez("back.out(1.15)"), suave = ez("power2.out");
+  const L0 = T(0.24), PASSO = 3 * Q * k, D1 = 4 * Q * k, D2 = 2 * Q * k, DL = D1 + D2;
+  const forte = ez("power3.out"), volta = ez("power2.inOut"), chegaLetra = ez("back.out(1.15)"), suave = ez("power2.out");
   const B = T(0.98);                                         // a batida (ponto)
   const S0 = T(1.60), SP = 0.045 * k, SD = 0.16 * k;         // STUDIO
-  const F0 = T(1.72), FD = 0.5 * k, feixeE = ez("power2.inOut");
   const R0 = T(1.25), RP = 2.0;                              // respiro: escala exatamente 1 em R0 + n·RP
   const pincel = ez("sine.inOut");
   const sombraCreat = oficial ? `drop-shadow(0 ${(37.3 * s).toFixed(2)}px ${(2 * 23.4 * s).toFixed(2)}px rgba(0,0,0,0.078))` : "none";
-  const tremor = [[5, -3], [-3, 2], [1.5, -1]];
+  const tremor = [[0, 6], [0, 3]];                          // o "creat" afunda no golpe e volta em 2 quadros
   // letras (creat e STUDIO): transform em unidades do viewBox, origem na base (creat) ou no centro (STUDIO)
   const letrasC = oficial ? mk.grupos.creat.map((f, i) => ({ el: partes.creat.paths[f.id], ox: f.bb.x + f.bb.w / 2, oy: f.bb.y + f.bb.h, em: L0 + i * PASSO })) : [];
   const letrasS = oficial ? mk.grupos.studio.map((f, i) => ({ el: partes.studio.paths[f.id], em: S0 + i * SP })) : [];
   const pontoEl = oficial ? Object.values(partes.ponto.paths) : [];
 
   ctx.aCada((t) => {
-    // "creat": sobe com peso (46 px, 0,86 -> 1, back.out 1.15), opacidade rápida
+    // "creat": cada letra sobe 40 px com cúbica forte, passa 4 px do ponto e volta em 2 quadros; opacidade em 2 quadros
     if (oficial) {
       for (const L of letrasC) {
-        const u = clamp((t - L.em) / DL);
-        const e = chegaLetra(u);
-        const dy = (46 * (1 - e)) / s, sc = 0.86 + 0.14 * e;
-        L.el.setAttribute("opacity", clamp((t - L.em) / (0.09 * k)).toFixed(3));
-        L.el.setAttribute("transform", u >= 1 ? "" : `translate(${L.ox.toFixed(2)} ${(L.oy + dy).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${(-L.ox).toFixed(2)} ${(-L.oy).toFixed(2)})`);
+        const a = t - L.em;
+        const u1 = clamp(a / D1), e1 = forte(u1);
+        const ypx = a < D1 ? 40 - 44 * e1 : -4 + 4 * volta(clamp((a - D1) / D2));
+        const sc = 0.9 + 0.1 * e1;
+        L.el.setAttribute("opacity", clamp(a / (2 * Q)).toFixed(3));
+        L.el.setAttribute("transform", a >= DL ? "" : `translate(${L.ox.toFixed(2)} ${(L.oy + ypx / s).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${(-L.ox).toFixed(2)} ${(-L.oy).toFixed(2)})`);
       }
       partes.creat.svg.style.filter = t >= L0 + 4 * PASSO + DL ? sombraCreat : "none";
     } else {
@@ -217,22 +226,23 @@ export default async function fecho_logo(ctx, c) {
       imgGenerica.style.transform = `translateY(${(46 * (1 - chegaLetra(u))).toFixed(2)}px)`;
     }
 
-    // a batida: ponto 0 -> 1,25 (2,5 quadros, saída rápida) -> 1,0 (2,5 quadros)
+    // a batida: ponto 0 -> 1,35 (3 quadros, saída rápida) -> 1,0 (3 quadros, assenta elástico curto)
     let escP = 0;
     if (t >= B) {
-      const a = (t - B) / (2.5 * Q);
-      escP = a < 1 ? 1.25 * suave(a) : 1.25 - 0.25 * ez("power2.inOut")(clamp((t - B - 2.5 * Q) / (2.5 * Q)));
+      const a = (t - B) / (3 * Q);
+      escP = a < 1 ? 1.35 * forte(a) : 1.35 - 0.35 * ez("back.out(2.2)")(clamp((t - B - 3 * Q) / (3 * Q)));
     }
     for (const q of pontoEl) {
       q.setAttribute("transform", escP === 1 ? "" : `translate(${pontoPx.vx} ${pontoPx.vy}) scale(${escP.toFixed(4)}) translate(${-pontoPx.vx} ${-pontoPx.vy})`);
       q.setAttribute("opacity", escP > 0 ? "1" : "0");
     }
-    // clarão: 2 quadros cheios a partir do pico do ponto, depois some em 0,2 s
-    const P = B + 2 * Q;
-    const cl = t < P - Q ? 0 : t < P + 2 * Q ? 1 : 1 - suave(clamp((t - P - 2 * Q) / 0.2));
-    clarao.style.opacity = (0.9 * cl).toFixed(3);
-    clarao.style.transform = `scale(${(0.7 + 0.5 * clamp((t - (P - Q)) / (4 * Q))).toFixed(3)})`;
-    if (oficial) partes.ponto.svg.style.filter = cl > 0.01 ? `drop-shadow(0 0 ${(40 * cl).toFixed(1)}px rgba(${VERM},${cl.toFixed(3)}))` : "none";
+    // anel: nasce no pico do ponto, abre 1x -> 3x e some em 8 quadros (0,8 -> 0)
+    const P = B + 3 * Q;
+    const ua = (t - P) / (8 * Q);
+    if (ua >= 0 && ua < 1) {
+      anel.style.opacity = (0.8 * (1 - ua)).toFixed(3);
+      anel.style.transform = `scale(${(1 + 2 * forte(ua)).toFixed(3)})`;
+    } else anel.style.opacity = "0";
 
     // "MTT" escrito
     let pontaOp = 0, px = 0, py = 0;
@@ -290,19 +300,11 @@ export default async function fecho_logo(ctx, c) {
     if (t >= R0) esc *= 1 + 0.01 * (1 - Math.cos(((t - R0) / RP) * Math.PI * 2));
     caixa.style.transform = `translate(${tx}px, ${ty}px) scale(${esc.toFixed(5)})`;
 
-    // feixe de luz: faixa clara pela máscara da própria marca + halo atrás (lê sobre o "creat" branco)
-    const fe = clamp((t - F0) / FD);
-    if (fe > 0 && fe < 1) {
-      const xf = -140 + (larg + 280) * feixeE(fe);
-      feixe.style.opacity = "1";
-      feixe.style.background = `linear-gradient(105deg, rgba(255,255,255,0) ${(xf - 120).toFixed(0)}px, rgba(255,236,226,0.5) ${(xf - 30).toFixed(0)}px, rgba(255,255,255,0.95) ${xf.toFixed(0)}px, rgba(255,236,226,0.5) ${(xf + 30).toFixed(0)}px, rgba(255,255,255,0) ${(xf + 120).toFixed(0)}px)`;
-      halo.style.opacity = "0";   // 02/12: o halo atrás do feixe lia como mancha de fumaça fora da tinta (juiz de arte): fica só o brilho mascarado pela marca
-      halo.style.transform = `translateX(${xf.toFixed(1)}px)`;
-    } else { feixe.style.opacity = "0"; halo.style.opacity = "0"; }
   });
 
   // ---------- 6. sons e QA ----------
-  ctx.cue(B, "impacto", -2);         // a batida do ponto
+  if (oficial) letrasC.forEach((L) => ctx.cue(L.em, "tique", -16));   // um tique seco por letra do "creat"
+  ctx.cue(B + 3 * Q, "impacto", -2); // a batida, no quadro do pico do ponto
   ctx.cue(E0, "risco", -6);          // a caneta começa a escrever o MTT
   ctx.cue(C1, "cta", -8);            // o CTA sobe
 
