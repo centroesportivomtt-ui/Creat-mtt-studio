@@ -67,7 +67,8 @@ Se o orçamento marcado é menor que a estimativa, aparece também o maior plano
 
 ## Publicação
 
-- **Prévia:** projeto Vercel `proposta-creatmtt`, com a raiz em `projetos/proposta-creat/public`.
+- **No ar (02/12):** https://proposta-creatmtt.vercel.app (projeto Vercel `proposta-creatmtt`). Conferido no endereço público: arquivos iguais ao repositório, cabeçalhos de segurança ativos, fluxo completo no celular e gravação real no Base44 (o registro de teste foi apagado).
+- **Como atualizar:** o deploy é feito por arquivos. O `vercel.json` do deploy tem um build que baixa `projetos/proposta-creat/public` do pacote do GitHub (codeload) num commit fixo. Isso contorna o limite da API do GitHub que travou o deploy por Git. Para publicar uma versão nova, gere um deploy igual com o SHA novo.
 - **Endereço final proposto:** `proposta.creatmtt.com.br`. Passo do Marcos no Registro.br:
   1. registro.br, Domínios, creatmtt.com.br, Editar zona.
   2. Nova entrada: tipo **CNAME**, nome **proposta**, dados **cname.vercel-dns.com.**
