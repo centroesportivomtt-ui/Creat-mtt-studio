@@ -301,3 +301,10 @@ Falta só disparar os 20 compradores (uma chamada de agente por briefing, Sonnet
 - Spotify Wrapped 2026 sem data oficial: https://www.mixvale.com.br/2026/11/09/spotify-has-not-announced-when-wrapped-2026-will-be-released-yet/ [busca]
 - Agendamento de mensagens no WhatsApp no Brasil: https://economicnewsbrasil.com.br/2026/11/20/agendamento-mensagens-whatsapp-limites-empresas/ [busca, fraco]
 - Material da casa: `sede/index.html` (bonecos, notas, sinos, `#marca=`), `projetos/editor-creat/packages/kit/` (modelos e tokens), `projetos/editor-creat/memoria/regras.json` (`r_aba71`), `projetos/creat-nuvem/index.html` e `dados/precos.json` (oferta), `docs/referencias/` (formatos estudados).
+
+## Decisões (02/12, o dono delegou: "decida o que for melhor")
+- Peça principal: **Versão Zero** com o fecho da Porta de Aço. A "versão 0" é o vídeo real e tremido do Super Kal (10:26); o dono não precisa gravar nada.
+- Texto: só **"70 abas"**, nunca "TDAH" na peça.
+- Série **Previsão da Nuvem**: estreia em **11/12** (sexta). A estreia em 04/12 só seria possível com os números da Retrospectiva conferidos, o que não dá tempo com segurança.
+- Voz do Nimbus: **IA (ElevenLabs, voz brasileira desenhada uma vez e salva)**, com o custo mostrado ao dono antes da primeira geração. Motivo: a série é semanal e não pode depender da agenda da equipe; a voz fica igual em todo episódio.
+- Ordem: animatic de 8 s, aprovação da pegada, peça inteira, banca, entrega no Dropbox em `/Marcos/creat.MTT/Versão Zero/`.
