@@ -9,6 +9,8 @@ Junta num lugar o que estava espalhado: as regras de vídeo do `CLAUDE.md`, a re
 
 Tudo é processado na nuvem, na sessão. **Nunca** vídeo ou arquivo pesado no computador do dono; a entrega é um link clicável do Dropbox dele, nunca anexo. Arquivo bruto, áudio e quadros ficam no scratchpad, nunca no repositório.
 
+Regras de correção e de movimento dos editores em alta (video-use, HyperFrames), adaptadas à casa: skill `producao-de-video-pro`. Ler junto antes de cortar, animar ou conferir.
+
 ## O padrão: o pulo do gato
 
 A reação esperada de quem assiste é "como eles conseguiram fazer isso?". Todo vídeo tem pelo menos um gesto que só a Creat faria, e sempre:

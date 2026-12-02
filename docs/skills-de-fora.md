@@ -41,3 +41,12 @@ Origem do pedido: dois Reels do perfil @erickcastilio.ia mandados pelo dono em 1
 | yt-dlp (baixar o vídeo de referência) | programa externo, já instalado no ambiente | yt-dlp/yt-dlp | 2026.10.26 (`yt-dlp --version` em 12/11/2026) | Unlicense (domínio público), lida na tag 2026.10.26 em 12/11/2026 | não verificadas | 12/11/2026 | Muralha (achado: rodava sem o "pode" e sem linha fixa); Forja (correção) | **Decisão permanente do dono para a rotina `estudar-referencia`** (pedido de 12/11/2026: "você pode fazer tudo [...] instale tudo aqui", para estudar os vídeos que ele manda). Vale só para a versão 2026.10.26 e só para a linha `yt-dlp --ignore-config --no-playlist --no-exec -o "<pasta>/video.%(ext)s" -- "<link>"`, no scratchpad. Sem `--exec`, sem `--cookies*`, sem conta, sem atualização. Versão diferente: não roda e o dono é avisado. |
 
 Revisão desta rodada: achados e correções de cada skill trazida na seção "Revisão de 12/11/2026" do `ORIGEM.md` dela (`.claude/skills/calculadora-de-oferta/ORIGEM.md`, `.claude/skills/painel-de-objecoes/ORIGEM.md`, `.claude/skills/oferta-empilhada/ORIGEM.md`). Estudos completos ficaram no scratchpad da sessão (não entram no repositório público).
+
+## Lote de 02/12/2026 · editores de vídeo em alta no GitHub
+
+| peça | fonte oficial | commit | licença | estrelas | como ficou na casa |
+|---|---|---|---|---|---|
+| video-use (regras duras, corte, som, autoavaliação) | browser-use/video-use | 43cfc56 | MIT, Browser Use (2026) | ~31,4 mil | texto adaptado em `.claude/skills/producao-de-video-pro/`; scripts não trazidos |
+| motion-doctrine | heygen-com/hyperframes | de1cff1 | Apache-2.0, HeyGen | ~79 mil | texto adaptado na mesma skill (Parte 3); scripts não trazidos |
+| remotion skills | remotion-dev/skills | 10b5cd0 | licença própria | ~6,4 mil | só indicação de uso |
+Detalhes e o que ficou de fora: `.claude/skills/producao-de-video-pro/ORIGEM.md`. Itens de código viraram V1 a V7 em `projetos/editor-creat/FILA.md`.

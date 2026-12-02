@@ -80,3 +80,15 @@ Palavras dele: "anexe no editor a plataforma nova que eu estou utilizando, o Clo
 
 ## Precisa do dono
 - Trilhas: as 3 do ElevenLabs (plano Creator) estão no Dropbox (`/Creat.MTT Studio/creat.MTT/Kit de edição/Trilhas/`), mas os termos de música (09/10/2026) dizem Creator = "For Individual Use Only" e proíbem montar biblioteca de músicas com o que se gera. Uso comercial online, inclusive anúncio pago, é permitido; agência para cliente não está definido. Por isso NÃO entraram na biblioteca da casa. Caminhos: (a) a creat passa a gerar no plano Scale (empresa com menos de 10 pessoas); (b) e-mail à ElevenLabs confirmando o Creator para cliente; (c) biblioteca paga com licença de agência. Fonte: elevenlabs.io/music-terms.
+
+## Auditoria contra os editores em alta no GitHub (02/12, pedido do dono: "melhore tudo, skills superiores")
+Fonte: skill `.claude/skills/producao-de-video-pro/` (video-use 31 mil estrelas + doutrina de movimento do HyperFrames 79 mil). O editor já cumpre: fade de 25 ms nas emendas, legenda por último, cache de transcrição, loudnorm/pico real, pré-voo antes de montar, crítico (olho de IA).
+| item | o quê | estado |
+|---|---|---|
+| V1 | fontes: conferido em 02/12 que arquivo de fonte faltando já derruba a montagem (o `document.fonts.load` do kit dá NetworkError). Falta só o caso calado: modelo que pede no CSS uma família que não está no `@font-face` do kit e cai em fonte de sistema; checar no `checar.cjs` a família computada de cada texto contra a lista do kit | livre |
+| V2 | medir o som por seção no QA (`ebur128` na fala, só-música e cartão final): cartão final 15 dB abaixo da fala ou efeito mais alto que a voz reprova | livre |
+| V3 | teto de 3 passadas do cérebro (conserto→montagem→conferência) por pedido, contando também as do diretor; passou disso, avisa o dono com a lista (v76→v78 de 01/12 repetiam os mesmos motivos) | livre |
+| V4 | efeitos sonoros "batendo no quadro": medir o ataque de cada efeito do banco e adiantar o início por esse tanto | livre |
+| V5 | lint de movimento no kit: proibir loop de respirar/flutuar como movimento contínuo, `bounce`/`elastic` e `linear`; entrada ≤ 800 ms; saída ≈ 75% da entrada | livre |
+| V6 | ouvido fino em `large-v3` (variável `EDITOR_WHISPER_MODELO_FINO=large-v3` no Railway desde 02/12 17:46): medir tempo e memória no 1º projeto real e anotar aqui; voltar para `turbo` se passar de 2x o tempo | em observação |
+| V7 | GPU: Google Cloud em teste grátis não libera GPU (cota L4 = 0, não ajustável); Modal sem cartão tem teto de US$ 1/mês; Higgsfield com 0,22 crédito. Render segue na CPU de 24 vCPU (x264 tem qualidade igual ou maior que NVENC; GPU só ganharia velocidade) | precisa do dono (forma de pagamento) |
