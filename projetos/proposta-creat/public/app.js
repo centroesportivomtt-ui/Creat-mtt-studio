@@ -5,8 +5,12 @@
     base44App: "6b108bad9b6befd9f2fb0f35",
     base44Api: "https://app.base44.com/api/apps/6b108bad9b6befd9f2fb0f35/entities/PedidoProposta",
     whatsappMarcos: "5575981151202",
-    versaoLgpd: "v1-2026-12-02",
+    versaoLgpd: "v2-2026-12-02",
   };
+  // Texto exato do consentimento (vai junto com cada resposta gravada). Mudou o texto, sobe a versão.
+  const TEXTO_LGPD = "Autorizo a creat.MTT a guardar estas respostas para preparar a minha proposta e falar comigo pelo WhatsApp que informei. " +
+    "Os dados ficam guardados por até 12 meses em serviços que a creat.MTT contrata para hospedar o app e as respostas (Vercel e Base44, com servidores fora do Brasil), " +
+    "não são vendidos nem usados para outra finalidade. Posso pedir para ver, corrigir ou apagar meus dados a qualquer momento pelo WhatsApp (75) 98115-1202.";
   const P = window.PRECOS;
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -267,7 +271,7 @@
       </div>`;
     } else if (p.tipo === "lgpd") {
       h += `<label class="lgpd"><input type="checkbox" id="lgpd" ${r.lgpd ? "checked" : ""}>
-        <span><b>Autorizo a creat.MTT a guardar estas respostas</b> para preparar a minha proposta e falar comigo pelo WhatsApp que informei. Os dados não são vendidos nem repassados, e posso pedir para apagar a qualquer momento pelo mesmo WhatsApp.</span></label>`;
+        <span>${TEXTO_LGPD.replace("Autorizo a creat.MTT a guardar estas respostas", "<b>Autorizo a creat.MTT a guardar estas respostas</b>")}</span></label>`;
     }
     f.innerHTML = h;
     f.style.animation = "none"; void f.offsetWidth; f.style.animation = "";
@@ -397,18 +401,21 @@
       return resp.ok;
     } catch (_) { return false; } finally { clearTimeout(t); }
   }
-  // o que não foi na primeira tentativa fica no aparelho e vai na próxima visita
+  // o que não foi na primeira tentativa fica no aparelho por até 24 h e vai na próxima visita; depois disso é apagado
+  const VALIDADE = 24 * 3600 * 1000;
   function pendentes(add) {
     try {
-      const lista = JSON.parse(localStorage.getItem("creat_pendentes") || "[]");
-      if (add) { lista.push(add); localStorage.setItem("creat_pendentes", JSON.stringify(lista.slice(-3))); }
+      const agora = Date.now();
+      const lista = JSON.parse(localStorage.getItem("creat_pendentes") || "[]").filter((p) => p && p.em && agora - p.em < VALIDADE);
+      if (add) lista.push({ em: agora, reg: add });
+      localStorage.setItem("creat_pendentes", JSON.stringify(lista.slice(-3)));
       return lista;
     } catch (_) { return []; }
   }
   (async function reenviar() {
     const lista = pendentes(); if (!lista.length) return;
     const sobra = [];
-    for (const reg of lista) if (!(await gravar(reg))) sobra.push(reg);
+    for (const p of lista) if (!(await gravar(p.reg))) sobra.push(p);
     try { localStorage.setItem("creat_pendentes", JSON.stringify(sobra)); } catch (_) {}
   })();
 
@@ -421,7 +428,7 @@
       captacao: nomeDe(CAPTACOES, r.captacao), orcamento: nomeDe(ORCAMENTOS, r.orcamento),
       plano_sugerido: c.plano.nome, faixa_min: c.min, faixa_max: c.max, plano_que_cabe: c.cabe ? `${c.cabe.nome} (${reais(c.cabe.preco)})` : "",
       resumo: resumoZap(c), consentimento_lgpd: true,
-      consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()}`, origem, status: "novo",
+      consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()} · ${TEXTO_LGPD}`, origem, status: "novo",
     };
     mostrar("montagem");
     $("#mEmpresa").textContent = r.empresa;
