@@ -114,6 +114,7 @@ O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perg
 - Gravações do celular: Dropbox `/Marcos/Envio da câmera` (nome do arquivo = data e hora da gravação). Pasta da equipe: `/Pasta da equipe Mttcreatt`.
 - Edição premium: zoom nos momentos cruciais, pele tratada, cor por ambiente, legendas no meio da tela com tipografia expressiva, acelerar a fala (1.1x a 1.2x) quando ajudar.
 - Antes de usar qualquer serviço pago, avisar o dono e pedir autorização.
+- **Logo em vídeo, de qualquer empresa (regra do dono, 02/12/2026):** a logo entra SEMPRE animada, a partir do arquivo vetorial (SVG/PDF) rasterizado no tamanho final ou maior, com fundo transparente: nunca dentro de selo, caixa, pílula ou quadrado de cor, nunca PNG pequeno ampliado, nunca parada. Conferir o quadro a 100% (1080x1920) antes de entregar ou agendar. Vídeo que já tem logo errada "queimada" não vai ao ar: refazer a partir da fonte sem logo ou reenquadrar para tirá-la.
 
 ## "Modo ultracode ativado" = Modo Marcos
 - Quando o Marcos disser "modo ultracode ativado", é o **modo ultra criatividade** dele (TDAH master, full criatividade, 70 abas abertas na cabeça). Não é só o botão Ultracode da plataforma.
