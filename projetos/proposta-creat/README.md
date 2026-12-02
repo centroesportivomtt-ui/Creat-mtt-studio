@@ -7,6 +7,14 @@ Link fixo que o Marcos manda a quem quer contratar a creat.MTT. O cliente abre n
 3. Montagem ao vivo da proposta.
 4. Resultado: faixa de investimento, plano que cabe no orçamento, 3 ideias de Reels para o ramo, os planos da casa, o botão "Falar com o Marcos no WhatsApp" com o resumo já escrito e o fecho com a logo animada.
 
+## Mesa da equipe (o cliente vê os agentes usando os dados dele)
+
+Dentro do quiz, logo abaixo da fala do agente:
+- **Tarefas ao vivo:** a cada resposta, 2 ou 3 agentes pegam o dado e trabalham com ele ("Paleta estudando o perfil @...", "Verbo lendo: ..."), cada um com um indicador girando que vira ✓.
+- **Ficha da proposta:** cada resposta vira um cartão que entra carimbado. A partir da escolha dos Reels, a estimativa aparece e se atualiza a cada escolha.
+
+O mapa de cada pergunta para cartão e tarefas está em `MESA`, em `public/app.js`.
+
 ## Onde está cada coisa
 
 | arquivo | o quê |

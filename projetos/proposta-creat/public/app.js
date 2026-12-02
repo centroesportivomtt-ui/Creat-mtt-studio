@@ -186,6 +186,58 @@
     { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd" },
   ];
 
+  // ---------------- mesa da equipe: os agentes usando os dados ao vivo ----------------
+  // Para cada resposta: o cartão que entra na ficha e as tarefas que os agentes pegam com aquele dado.
+  const curto = (t, n = 38) => { t = String(t || "").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+  const MESA = {
+    quem: (r) => ({ ficha: [["🏷️", r.empresa]], tarefas: [["nimbus", `Abrindo a pasta “${curto(r.empresa, 24)}”`], ["verbo", `Anotando: falar com ${curto(r.nome, 16)}`]] }),
+    ramo: (r) => ({ ficha: [["🧭", nomeDe(RAMOS, r.ramo)]], tarefas: [["faisca", `Buscando referências de ${nomeDe(RAMOS, r.ramo).toLowerCase()}`], ["paleta", "Separando paleta e luz para o ramo"], ...(r.negocio_txt.trim() ? [["verbo", `Lendo: “${curto(r.negocio_txt, 30)}”`]] : [])] }),
+    contato: (r) => ({ ficha: [["📍", r.cidade], ...(r.instagram ? [["📸", r.instagram]] : [])], tarefas: [r.instagram ? ["paleta", `Estudando o perfil ${r.instagram}`] : ["paleta", "Desenhando a identidade do zero"], ["nimbus", `Planejando o acompanhamento em ${curto(r.cidade, 22)}`]] }),
+    objetivo: (r) => ({ ficha: [["🎯", nomeDe(OBJETIVOS, r.objetivo)]], tarefas: [["verbo", "Escrevendo o fim de cada roteiro para esse objetivo"], ["faisca", "Escolhendo o gancho certo"]] }),
+    visao: (r) => ({ ficha: [["🚀", nomeDe(VISOES, r.visao)]], tarefas: [["nimbus", "Montando o plano de 12 meses"], ...(r.visao_txt.trim() ? [["verbo", `Meta anotada: “${curto(r.visao_txt, 28)}”`]] : [["eco", "Pensando a trilha da marca"]])] }),
+    dor: (r) => ({ ficha: r.dores.map((v) => ["🩹", nomeDe(DORES, v)]), tarefas: [["orbita", "Separando o que resolve cada dor"], ...(r.dor_txt.trim() ? [["verbo", `Lendo com atenção: “${curto(r.dor_txt, 28)}”`]] : [["faisca", "Transformando a dor em roteiro"]])] }),
+    momento: (r) => ({ ficha: [["📈", nomeDe(MOMENTOS, r.momento)]], tarefas: [["nimbus", "Ajustando o ritmo de entrega ao momento"]] }),
+    modos: () => ({ ficha: [], tarefas: [["nimbus", "Abrindo a tabela de pacotes"]] }),
+    reels: (r) => ({ ficha: [["🎬", `${r.reels}${r.reels === 16 ? "+" : ""} Reels/mês${r.reelsIndicado ? " (indicação)" : ""}`]], tarefas: [["orbita", `Reservando a ilha de edição: ${r.reels} vídeos`], ["eco", "Separando trilhas e efeitos"]] }),
+    captacao: (r) => ({ ficha: [["🎥", nomeDe(CAPTACOES, r.captacao)]], tarefas: [r.captacao === "cliente" ? ["verbo", "Preparando o roteiro com enquadramento"] : ["nimbus", `Encaixando a imersão na agenda`], ["eco", "Checando microfones para a gravação"]] }),
+    extras: (r) => ({ ficha: [...r.extras.map((v) => ["➕", nomeDe(EXTRAS_OP, v)]), ...(r.demanda_txt.trim() ? [["✍️", curto(r.demanda_txt, 30)]] : [])], tarefas: [["paleta", "Juntando tudo na mesma identidade"], ...(r.demanda_txt.trim() ? [["nimbus", "Avaliando o pedido extra"]] : [])] }),
+    orcamento: (r) => ({ ficha: [["💳", nomeDe(ORCAMENTOS, r.orcamento)]], tarefas: [["orbita", "Fechando a conta do pacote"], ["nimbus", "Conferindo o plano que cabe hoje"]] }),
+  };
+  const ficha = new Map(); // id do passo -> cartões
+  function pintarFicha(novo) {
+    const ul = $("#ficha"); if (!ul) return;
+    const itens = [];
+    for (const [id, cartoes] of ficha) for (const [ico, t] of cartoes) if (t) itens.push({ id, ico, t });
+    const est = estimativaAoVivo();
+    if (est) itens.push({ id: "preco", ico: "💰", t: `Estimativa: ${reais(est.min)} a ${reais(est.max)}` });
+    ul.innerHTML = itens.map((x) => `<li class="${x.id === novo || x.id === "preco" && novo ? "novo" : ""}${x.id === "preco" ? " preco" : ""}"><span aria-hidden="true">${x.ico}</span>${esc(curto(x.t, 44))}</li>`).join("");
+    $("#fichaNome").textContent = r.empresa || "sua empresa";
+    requestAnimationFrame(() => { ul.scrollLeft = ul.scrollWidth; });
+  }
+  function estimativaAoVivo() {
+    if (!r.reels) return null;
+    return P.calcular({ reels: r.reels, extras: r.extras, captacao: r.captacao, orcamento: "indica" });
+  }
+  let vivoSeq = 0;
+  async function trabalhar(tarefas) {
+    const ul = $("#vivo"); if (!ul || !tarefas.length) return;
+    const meu = ++vivoSeq;
+    ul.innerHTML = tarefas.slice(0, 3).map(([id, t]) => { const a = ag(id); return `<li style="--cor:${a.cor}"><span class="mini" style="background:${a.cor}">${a.ini}</span><span class="txt"><b>${a.nome}</b> ${esc(t)}</span><span class="st" aria-hidden="true"></span></li>`; }).join("");
+    const lis = [...ul.children];
+    for (const li of lis) {
+      await espera(reduzido ? 0 : 900 + Math.random() * 700);
+      if (meu !== vivoSeq) return;
+      li.classList.add("ok");
+    }
+  }
+  function registrarMesa(p) {
+    const m = MESA[p.id]; if (!m) return;
+    const { ficha: cartoes, tarefas } = m(r);
+    ficha.set(p.id, cartoes);
+    pintarFicha(p.id);
+    trabalhar(tarefas);
+  }
+
   // ---------------- estado ----------------
   const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false, negocio_txt: "", visao: "", visao_txt: "", dor_txt: "", demanda_txt: "", obs_txt: "" };
   let i = 0;
@@ -401,6 +453,7 @@
     if (!valido(p, true)) { SOM.toque(); const e = $(".campo.erro input"); if (e) e.focus(); return; }
     if (p.tipo === "campos") normalizar();
     if (p.reage) { const [quem, txt] = p.reage(r) || []; falar(quem, txt); }
+    registrarMesa(p);
     if (i === PASSOS.length - 1) return enviar();
     i++; avanco++; SOM.passar(); history.pushState({ passo: i }, ""); navegou = true; render();
   }
