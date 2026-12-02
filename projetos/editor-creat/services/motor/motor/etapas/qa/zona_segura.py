@@ -21,6 +21,8 @@ TELA_CHEIA = {"fecho", "fecho2", "vitrine", "fundo", "transicao", "hud", "abas",
 # formato "problema que é dom" (01/12/2026): cartão de número, cartão de relógio e contorno empilhado são placas opacas de
 # tela cheia (o texto deles tem "seguro" no kit). palavra_tela e palavra_cores ficam POR CIMA DA CENA: são texto, medidos aqui.
 TELA_CHEIA |= {"cartao_numero", "cartao_relogio", "palavra_contorno"}
+# fecho_logo (02/12/2026): véu de tela cheia com a logo animada; o CTA dele tem "seguro" próprio no kit (checar.cjs)
+TELA_CHEIA |= {"fecho_logo"}
 # minimapa da rota (01/12/2026) é TEXTO (nomes, hora): fica fora de TELA_CHEIA e é medido aqui; o fundo dele tem alfa 0,74 (< 200/255).
 TOL = 16
 CHEIO = 0.95        # quadro com >= 95% do overlay opaco é tela cheia (preto inicial, cartão): não há texto "fora" a medir

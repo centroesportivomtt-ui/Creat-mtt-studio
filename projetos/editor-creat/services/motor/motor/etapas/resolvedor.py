@@ -662,8 +662,8 @@ class Resolvedor:
             "planos": planos, "motion": motion, "legendas": legendas, "fx": fx,
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
-            "qa": {"logos": [{"t": round(L["fecho_t"] + 0.6, 3), "chave": self.m["fecho"]["logo"]}]
-                   + ([{"t": round(L["fecho_t"] + 0.6, 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
+            "qa": {"logos": [{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": self.m["fecho"]["logo"]}]
+                   + ([{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
                    "falas_confirmadas": sorted({fd["id"] for b in d["blocos"] for fd in b["falas"] if fd.get("corrigir")}),
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }

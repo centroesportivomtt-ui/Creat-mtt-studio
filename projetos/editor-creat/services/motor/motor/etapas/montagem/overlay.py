@@ -60,7 +60,7 @@ CINETICA_COLA = 0.45      # palavra curta cola na seguinte se ela começa até 0
 # as mesmas do kit (CURTAS em legenda_cinetica.js): artigo, preposição e conjunção que nunca ficam soltas na tela
 CURTAS = {"a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "um", "uma", "que", "pra",
           "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"}
-COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "vitrine")   # camadas opacas de tela cheia: a legenda cinética sai
+COBRE_LEGENDA = ("cartao_tipo", "fecho", "fecho2", "fecho_logo", "vitrine")   # camadas opacas de tela cheia: a legenda cinética sai
 # formato "problema que é dom" (01/12): os cartões de tela cheia cobrem a legenda; a palavra na tela e a palavra em cores
 # SÃO a legenda daquele instante (um recurso por frase): a cinética e a cinema dão lugar a elas do mesmo jeito
 COBRE_LEGENDA += ("cartao_numero", "cartao_relogio", "palavra_contorno", "palavra_tela", "palavra_cores")
@@ -151,6 +151,8 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
         props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": CINETICA_POR_PAGINA}
+        if lg.get("corChave"):                      # palavra-chave âmbar: filme em ambiente vermelho (camisa/parede), 02/12
+            props["corChave"] = lg["corChave"]
         if lg.get("letras"):                                  # chave letra por letra (direção `letras`, kit legenda_cinetica.js)
             props["letras"] = True
         # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos

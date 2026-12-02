@@ -103,7 +103,7 @@ def pontos_de_risco(edl: dict) -> list[dict]:
             continue
         txt = _texto_de(m.get("props") or {})
         logo = any(k in (m.get("props") or {}) for k in ("logo", "logo_cliente", "logo_parceiro"))
-        alvo = grupos[3] if (m.get("modelo") == "fecho" or logo) else grupos[1]
+        alvo = grupos[3] if (str(m.get("modelo", "")).startswith("fecho") or logo) else grupos[1]
         alvo.append({"t": de + min(max(0.9, (ate - de) * 0.6), ate - de - 0.1), "motivo": f"{'logo/fecho' if alvo is grupos[3] else 'texto de tela'} ({m.get('modelo')})",
                      "esperado": txt or None})
     for cb in coberturas(edl):

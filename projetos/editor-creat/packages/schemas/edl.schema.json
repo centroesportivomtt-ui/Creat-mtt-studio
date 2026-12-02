@@ -105,6 +105,7 @@
       "properties": {
         "modelo": { "type": "string", "default": "legenda", "description": "Modelo do kit que desenha a legenda: legenda (padrão), legenda_cinetica (estilo cinetico) ou legenda_cinema (estilo cinema: linha fina em caixa alta e frase-chave dourada; ênfase 1 = palavra forte). O overlay gera uma camada por página." },
         "y": { "type": "number", "default": 0.62 },
+        "corChave": { "enum": ["vermelho", "ambar"], "description": "legenda_cinetica: cor da palavra-chave. ambar quando o ambiente do filme é vermelho (camisa, parede): vermelho sobre vermelho não se lê." },
         "letras": { "type": "boolean", "default": false, "description": "legenda_cinetica: a palavra-chave entra letra por letra (1 letra por quadro, escala 1,3 -> 1, sem borrão). O resto da página não muda. Vem do campo `letras` da direção." },
         "palavras": { "type": "array", "description": "[t0, t1, texto, ênfase 0/1] na linha do tempo do filme. Só palavra dita e confirmada.", "items": { "type": "array", "minItems": 3, "maxItems": 4 } }
       }

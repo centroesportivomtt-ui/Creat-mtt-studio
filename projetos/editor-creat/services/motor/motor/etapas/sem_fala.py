@@ -31,6 +31,14 @@ import math
 
 from motor import movimento as MV
 
+# instante, depois do início do fecho, em que a logo está pousada (evidência do qa.logos). O fecho_logo (02/12) só termina
+# de escrever o ".MTT" e dá a batida em 1,4 s; os outros fechos pousam a logo em 0,6 s.
+POUSO_LOGO = {"fecho_logo": 1.8}
+
+
+def pouso_logo(m: dict) -> float:
+    return POUSO_LOGO.get(str((m.get("fecho") or {}).get("modelo", "")), 0.6)
+
 ENERGIA_BATIDAS = {1: (12, 8), 2: (8,), 3: (4,), 4: (2,), 5: (1, 1, 2)}   # batidas por plano, pela energia da parte
 PLANO_MIN_S = 0.4        # abaixo disto o olho não registra o plano (bpm muito rápido: junta batidas)
 PLANO_MAX_S = 6.0        # parte calma em bpm lento: 3 compassos a 60 bpm seriam 12 s, ar morto (retenção)
@@ -651,8 +659,8 @@ def resolver(R) -> dict:
         "legendas": {"modelo": R.m.get("legenda", {}).get("modelo", "legenda"), "y": R.m.get("legenda", {}).get("y", 0.62), "palavras": []},
         "fx": fx, "trilha": tr_edl, "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": None,
         "master": {"lufs": -14, "tp": -1.0, "crf": 17},
-        "qa": {"logos": [{"t": round(L["fecho_t"] + 0.6, 3), "chave": R.m["fecho"]["logo"]}]
-               + ([{"t": round(L["fecho_t"] + 0.6, 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
+        "qa": {"logos": [{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": R.m["fecho"]["logo"]}]
+               + ([{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
                "falas_confirmadas": [], "riscos": list(d.get("riscos", [])) + R.avisos},
     }
     return edl

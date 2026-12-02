@@ -11,7 +11,7 @@ from motor import config
 ID, BLOQUEIA = "logo_100", True
 LIMITE = 1.15
 PADRAO_LOGO = "assets/marca/logo_creatMTT_claro.png"
-LARGURA_PADRAO = {"fecho": 620, "fecho2": 800}
+LARGURA_PADRAO = {"fecho": 620, "fecho2": 800, "fecho_logo": 780}   # fecho_logo: larguraLogo padrão do kit (02/12)
 
 
 def _arquivo(v: str, c):

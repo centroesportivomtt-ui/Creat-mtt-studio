@@ -182,6 +182,8 @@ export default async function legenda_cinetica(ctx, c) {
         color: ehK ? corK : "#FFFFFF", transformOrigin: "50% 55%",
         // 01/12: chave vermelha sumia sobre parede vermelha (academia): contorno creme fino + sombra dura separam do fundo de qualquer cor
         ...(ehK && p.corChave !== "ambar" ? { WebkitTextStroke: "3px #F4EFE4", paintOrder: "stroke fill", textShadow: "0 3px 0 rgba(0,0,0,0.45)" } : {}),
+        // 02/12: chave âmbar (ambiente vermelho) leva contorno escuro: lê sobre camisa vermelha, piso laranja e céu claro
+        ...(ehK && p.corChave === "ambar" ? { WebkitTextStroke: "5px rgba(18,10,6,0.92)", paintOrder: "stroke fill" } : {}),
         // sombra curta e dura + contorno fino de 1 px e véu justo (8 px): sem o halo largo de antes, e ainda lê branco
         // sobre camiseta branca e janela estourada (conferido sobre gravação real, 01/12)
         textShadow: ehK ? "0 5px 0 rgba(0,0,0,0.28)"
