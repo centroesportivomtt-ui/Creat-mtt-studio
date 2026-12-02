@@ -24,6 +24,8 @@ Link fixo que o Marcos manda a quem quer contratar a creat.MTT. O cliente abre n
 - **Onde o Marcos vê:** Base44, app Proposta creat.MTT, Dashboard, Data, PedidoProposta. Cada linha tem as respostas, a faixa calculada, o resumo e o status (novo, em conversa, fechado, perdido).
 - Se o envio falhar, a resposta fica guardada no aparelho do cliente e é reenviada na próxima visita. O botão do WhatsApp leva tudo de qualquer jeito.
 - Dados de cliente **nunca** entram neste repositório (ele é público).
+- Limite conhecido (teste de 02/12): o Base44 aceita registro anônimo maior que o `maxLength` do esquema, ou seja, não valida tamanho. Quem usa a página fica limitado pelos campos dela; um robô não. Se aparecer spam, o próximo passo é uma função intermediária com limite por IP e Turnstile (grátis). Trate cada registro como não confiável: não clique em link dentro de nome, origem ou resumo.
+- Cada proposta tem um `ref` único. Se o envio falha, a resposta fica até 24 h no aparelho e é reenviada; o `ref` permite achar duplicata.
 
 ## Tabela de preços (estimativa; o Marcos confirma a proposta final)
 
