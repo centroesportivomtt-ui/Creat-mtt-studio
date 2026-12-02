@@ -492,7 +492,11 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     estab = p.get("estab", "auto")
     medir = estab != "nao" and nf >= 8
     info = {"id": p["id"], "quadros": nf, "jit_antes": None, "jit_depois": None, "zoom_x": 1.0, "estab": False}
-    MULTS = (1.0, 1.05, 1.10, 1.16) if medir else (1.0,)
+    # 02/12: `estab_zoom` FIXA o zoom extra da estabilização (vai pelo LK, sem a escolha automática nem o vidstab). Planos do
+    # mesmo take contínuo levam o mesmo valor: antes cada um escolhia o seu (1,00 a 1,19) e o quadro saltava de escala no
+    # corte; e em selfie fechado o +16% automático cortava o rosto na borda.
+    fixo = p.get("estab_zoom")
+    MULTS = ((float(fixo),) if fixo else (1.0, 1.05, 1.10, 1.16)) if medir else (1.0,)
     zs = [k[1] for k in kf]
     zmin, zmax = min(zs), max(zs)
 
@@ -572,7 +576,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             jit_lk = round(jitter((c + d)[sel], W / (bw / (zmin * mult))), 2) if d is not None else None
             if d is None:
                 mult = 1.0
-            metodo = p.get("estab_metodo") or metodo_estab()
+            metodo = "lk" if fixo else (p.get("estab_metodo") or metodo_estab())
             if metodo == "vidstab":
                 try:
                     r = _estabilizar_vidstab(cv2, buf, cru, jpg, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice)
