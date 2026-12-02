@@ -180,6 +180,8 @@ class Config:
             ("publicacao", "metricool"): "METRICOOL_TOKEN",
             ("publicacao", "meta"): "META_ACCESS_TOKEN",
         }.get((tipo, pedido))
+        if (tipo, pedido) == ("transcricao", "gpu") and _tem("RUNPOD_API_KEY") and _tem("RUNPOD_ENDPOINT_ID"):
+            return pedido
         if chave and not _tem(chave):
             return {"armazenamento": "local", "transcricao": "faster-whisper", "visao": "local",
                     "cerebro": "fixture", "render": "cpu", "publicacao": "nenhuma"}[tipo]

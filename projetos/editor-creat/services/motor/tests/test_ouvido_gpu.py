@@ -42,3 +42,27 @@ def test_sem_token_o_editor_usa_o_local(monkeypatch):
     assert Config().provedor_efetivo("transcricao") == "faster-whisper"
     monkeypatch.setenv("OUVIDO_GPU_TOKEN", "t")
     assert Config().provedor_efetivo("transcricao") == "gpu"
+
+
+def test_runpod(monkeypatch, tmp_path):
+    wav = tmp_path / "a.wav"
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-ar", "16000", str(wav)], check=True)
+    monkeypatch.setenv("RUNPOD_ENDPOINT_ID", "e1"); monkeypatch.setenv("RUNPOD_API_KEY", "k")
+    resp = {"status": "COMPLETED", "output": {"segments": [{"start": 0.0, "end": 1.0, "text": " oi tudo", "avg_logprob": -0.1}],
+                                             "word_timestamps": [{"word": " oi", "start": 0.0, "end": 0.4},
+                                                                 {"word": " tudo", "start": 0.5, "end": 0.9}]}}
+    visto = {}
+
+    def falso(req, timeout):
+        visto["url"], visto["auth"] = req.full_url, req.get_header("Authorization")
+        visto["corpo"] = json.loads(req.data)
+        return io.BytesIO(json.dumps(resp).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", falso)
+    r = G.OuvidoGPU(_cfg()).transcrever(wav)
+    assert visto["url"] == "https://api.runpod.ai/v2/e1/runsync" and visto["auth"] == "Bearer k"
+    assert visto["corpo"]["input"]["model"] == "large-v3" and visto["corpo"]["input"]["audio_base64"]
+    assert r["segmentos"][0]["palavras"] == [[0.0, 0.4, "oi", 0.9], [0.5, 0.9, "tudo", 0.9]]
+    from motor.config import Config
+    monkeypatch.setenv("EDITOR_TRANSCRICAO", "gpu"); monkeypatch.delenv("OUVIDO_GPU_TOKEN", raising=False)
+    assert Config().provedor_efetivo("transcricao") == "gpu"
