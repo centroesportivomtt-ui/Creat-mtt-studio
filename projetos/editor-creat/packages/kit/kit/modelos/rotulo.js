@@ -24,7 +24,7 @@ export default function rotulo(ctx, c) {
   if (h2) tl.fromTo(h2, { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.3, ease: EASE.chegada }, t0 + 0.22);
   tl.to(card, { clipPath: "inset(0% 0% 0% 100% round 8px)", duration: 0.22, ease: EASE.saida, immediateRender: false }, c.ate - 0.24);
   ctx.aCada((t) => {
-    const k = prog(t, t0 + 0.05, 0.42), n = Math.floor(k * p.titulo.length);
+    const k = prog(t, t0 + 0.05, 0.16), n = Math.floor(k * p.titulo.length);
     h1.textContent = k >= 1 ? p.titulo : p.titulo.slice(0, n) + lixo[Math.floor(k * 11)].slice(n);
     if (pt) pt.style.opacity = String(0.55 + 0.45 * Math.cos((t - t0) * Math.PI * 2 * 1.2));
   });
