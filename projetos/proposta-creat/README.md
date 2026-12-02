@@ -53,6 +53,8 @@ Planos de referência:
 | Crescimento | R$ 3.000 | 8 Reels e gestão do perfil |
 | Gestão Completa + Imersão | R$ 5.500 | 12 Reels, imersão, gestão e tráfego |
 
+Na pergunta dos Reels há "Não sei, me indiquem": a equipe indica 8 para quem quer vender ou chegar no revendedor (ou já é referência) e 4 para o resto.
+
 Se o orçamento marcado é menor que a estimativa, aparece também o maior plano que cabe nele. O mínimo é o Essencial, a R$ 1.500.
 
 ## Publicação
@@ -63,3 +65,17 @@ Se o orçamento marcado é menor que a estimativa, aparece também o maior plano
   2. Nova entrada: tipo **CNAME**, nome **proposta**, dados **cname.vercel-dns.com.**
   3. Salvar. A equipe adiciona o domínio no projeto do Vercel e confere o cadeado.
 - Nada é publicado no endereço final nem enviado a cliente sem o "pode" do Marcos.
+
+## Painel de objeções (02/12, hipótese simulada, 8 compradores)
+
+Perfil: dono de fábrica de alimentos ou pequena indústria no interior do Nordeste. Os 8 disseram não, 7 deles por confiança. Na ordem:
+1. Falta prova: nenhum caso de fábrica parecida com resultado em revendedor.
+2. Não sabem se precisam de 4 ou 8 vídeos.
+3. Medo de parar a produção para gravar.
+4. Preço "a partir de" e mensalidade sem teste.
+
+Gancho preferido, 8 de 8: "Revendedor compra prova de que o produto sai. Vídeo é essa prova."
+
+O que mudou no app: o argumento do revendedor nos ramos de alimentos e indústria, a opção "Não sei, me indiquem", "sem parar a produção" na imersão e o aviso de que o Marcos mostra vídeos já entregues no WhatsApp.
+
+Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade ou um vídeo avulso de teste, e um caso real de fábrica com número.

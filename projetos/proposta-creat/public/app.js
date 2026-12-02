@@ -41,11 +41,11 @@
     { v: "outro", ico: "✨", t: "Outro ramo", s: "A gente adapta ao seu negócio" },
   ];
   const REACAO_RAMO = {
-    alimentos: "Comida se vende pelo olho. Já estou vendo o close da massa, o forno abrindo e o pacote fechando em câmera lenta.",
-    industria: "Linha de produção é cinema: máquina, ritmo e gente de verdade. Quase ninguém mostra isso direito.",
+    alimentos: "Comida se vende pelo olho, e revendedor compra prova de que o produto sai. Já estou vendo o forno abrindo e o pacote fechando em câmera lenta.",
+    industria: "Linha de produção é cinema: máquina, ritmo e gente de verdade. E é a prova que o revendedor quer ver antes de comprar.",
     restaurante: "Fumaça subindo, queijo puxando e o som da chapa. Vamos dar fome em quem está rolando a tela.",
-    academia: "Fizemos isso com a Elite Drako Gym: luz dura, suor de verdade e legenda no meio da tela.",
-    loja: "Fizemos o “Casa cheia” do Super Kal. Loja cheia no vídeo dá vontade de entrar.",
+    academia: "Academia se vende por energia: luz dura, suor de verdade e legenda no meio da tela.",
+    loja: "Loja cheia no vídeo dá vontade de entrar. Vamos mostrar o movimento real da casa.",
     beleza: "Antes e depois tem que ter suspense até o último segundo. Deixa comigo.",
     servicos: "Serviço se vende por confiança: bastidor real e o rosto de quem faz.",
     outro: "Gosto de ramo diferente: dá para fazer o que ninguém no seu nicho fez ainda.",
@@ -106,9 +106,12 @@
     { v: 8, ico: "🎬🎬", t: "8 Reels por mês", s: "Dois por semana: o perfil sempre vivo" },
     { v: 12, ico: "🔥", t: "12 Reels por mês", s: "Três por semana: para crescer rápido" },
     { v: 16, ico: "🚀", t: "16 ou mais", s: "Para dominar o seu nicho na região" },
+    { v: "indica", ico: "🤝", t: "Não sei, me indiquem", s: "A equipe recomenda a partir do que você já respondeu" },
   ];
+  // indicação: quem quer vender ou chegar no revendedor precisa de frequência (2 por semana); o resto começa com 1 por semana
+  const recomendarReels = () => (["vender", "revenda"].includes(r.objetivo) || r.momento === "estabelecido" ? 8 : 4);
   const CAPTACOES = [
-    { v: "imersao", ico: "🎥", t: "Imersão creat", s: "A equipe vai até a empresa e grava o mês em um ou dois dias" },
+    { v: "imersao", ico: "🎥", t: "Imersão creat", s: "A equipe vai até a empresa e grava o mês em um ou dois dias, sem parar a produção" },
     { v: "misto", ico: "🔀", t: "Misto", s: "Uma imersão por trimestre e o resto vocês gravam com a nossa direção" },
     { v: "cliente", ico: "📲", t: "Vocês gravam, a creat edita", s: "Vocês recebem roteiro e direção de cada vídeo; a edição é nossa" },
   ];
@@ -146,10 +149,10 @@
         r.momento === "estabelecido" ? "Quem já é referência precisa de vídeo à altura. É aí que a gente brilha." :
         r.momento === "virada" ? "Mudança de marca pede estreia. Vamos fazer a nova fase parecer filme." : "Hora certa: vídeo bom acelera o que já funciona."] },
     { id: "modos", parte: 2, titulo: "Antes de escolher: como a creat.MTT trabalha", tipo: "info",
-      reage: () => ["nimbus", "É assim que trabalhamos com a Elite Drako Gym e o Super Kal. Agora monte o seu pacote."] },
+      reage: () => ["nimbus", "É assim que a creat.MTT trabalha com cada cliente. Agora monte o seu pacote."] },
     { id: "reels", parte: 2, titulo: "Quantos Reels por mês você quer?", ajuda: "Cada um com roteiro, direção, edição premium, legenda animada, cor e som.",
       tipo: "um", campo: "reels", opcoes: REELS,
-      reage: (r) => ["orbita", r.reels >= 12 ? `${r.reels} Reels: já reservei a ilha de edição para ${r.empresa}.` : `${r.reels} Reels no mês, todos no padrão cinema. Anotado.`] },
+      reage: (r) => r.reelsIndicado ? ["orbita", r.reels === 8 ? "Pelo que você contou, a equipe indica 8 Reels: dois por semana mostram ao comprador e ao revendedor que o produto sai." : "Pelo que você contou, a equipe indica começar com 4 Reels, um por semana, e subir quando o retorno aparecer."] : ["orbita", r.reels >= 12 ? `${r.reels} Reels: já reservei a ilha de edição para ${r.empresa}.` : `${r.reels} Reels no mês, todos no padrão cinema. Anotado.`] },
     { id: "captacao", parte: 2, titulo: "Quem grava?", tipo: "um", campo: "captacao", opcoes: CAPTACOES,
       reage: (r) => r.captacao === "imersao" ? ["eco", "Imersão! Vou levar o microfone de lapela e captar o som real da produção."] :
         r.captacao === "misto" ? ["faisca", "Misto é esperto: na imersão a gente grava o que é difícil; no dia a dia vocês seguem o roteiro."] :
@@ -314,7 +317,8 @@
       });
     } else if (p.tipo === "um") {
       f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", (ev) => {
-        const v = p.campo === "reels" ? Number(b.dataset.v) : b.dataset.v;
+        if (p.campo === "reels") r.reelsIndicado = b.dataset.v === "indica";
+        const v = p.campo === "reels" ? (b.dataset.v === "indica" ? recomendarReels() : Number(b.dataset.v)) : b.dataset.v;
         r[p.campo] = v; SOM.escolha();
         f.querySelectorAll(".opcao").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
         atualizarSeguir();
@@ -391,7 +395,7 @@
       `• Objetivo: ${nomeDe(OBJETIVOS, r.objetivo)}`,
       `• O que mais pesa hoje: ${r.dores.map((v) => nomeDe(DORES, v)).join("; ")}`,
       `• Momento: ${nomeDe(MOMENTOS, r.momento)}`,
-      `• Reels por mês: ${r.reels}${r.reels === 16 ? " ou mais" : ""}`,
+      `• Reels por mês: ${r.reels}${r.reels === 16 ? " ou mais" : ""}${r.reelsIndicado ? " (indicação da equipe)" : ""}`,
       `• Gravação: ${nomeDe(CAPTACOES, r.captacao)}`,
       `• Extras: ${textoExtras()}`,
       `• Quanto posso investir hoje: ${nomeDe(ORCAMENTOS, r.orcamento)}`,
@@ -497,7 +501,7 @@
         <ul>${c.cabe.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : ""}
       <section class="bloco">
         <h3>3 Reels que a equipe já imaginou para ${esc(r.empresa)}</h3>
-        <p>Do Faísca e do Verbo, a partir das suas respostas.</p>
+        <p>${["alimentos", "industria"].includes(r.ramo) ? "Revendedor e mercado compram prova de que o produto sai. Estes vídeos são essa prova." : "Do Faísca e do Verbo, a partir das suas respostas."}</p>
         <ol class="ideias">${ideias.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
       </section>
       <section class="bloco">
@@ -512,7 +516,7 @@
           <ul>${pl.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></article>`).join("")}</div>
       </section>
       <a class="zap" id="zap" href="${esc(zap)}" target="_blank" rel="noopener">${ICO_ZAP}Falar com o Marcos no WhatsApp</a>
-      <p class="zap-nota">O WhatsApp abre com o resumo da sua proposta já escrito. É só tocar em enviar.</p>
+      <p class="zap-nota">O WhatsApp abre com o resumo da sua proposta já escrito. É só tocar em enviar. Na conversa, o Marcos te mostra vídeos já entregues pela casa antes de você decidir.</p>
       <p class="aviso-envio">${gravou ? "✓ Suas respostas chegaram à equipe." : "Não consegui enviar daqui agora; o botão acima leva tudo ao Marcos."}</p>
       <div class="fecho">
         <div class="logo-fecho" id="logoFecho" role="img" aria-label="creat.MTT STUDIO"></div>
