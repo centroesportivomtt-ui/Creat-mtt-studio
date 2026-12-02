@@ -1,0 +1,63 @@
+# Proposta creat.MTT
+
+Link fixo que o Marcos manda a quem quer contratar a creat.MTT. O cliente abre no celular e passa por quatro momentos:
+
+1. Abertura de cinema com a logo oficial animada a partir do vetor.
+2. Quiz por toque em 12 passos, com a equipe (Nimbus, Faísca, Verbo, Paleta, Órbita, Eco) reagindo a cada resposta.
+3. Montagem ao vivo da proposta.
+4. Resultado: faixa de investimento, plano que cabe no orçamento, 3 ideias de Reels para o ramo, os planos da casa, o botão "Falar com o Marcos no WhatsApp" com o resumo já escrito e o fecho com a logo animada.
+
+## Onde está cada coisa
+
+| arquivo | o quê |
+|---|---|
+| `public/precos.js` | **a tabela de preços**: o único lugar para o Marcos ajustar valores. Piso de R$ 1.500 garantido em código |
+| `public/app.js` | perguntas, falas da equipe, envio ao banco, resultado e mensagem do WhatsApp |
+| `public/logo.js` | animação da assinatura a partir de `marca/logo_creatMTT_studio_claro.svg`: creat sobe, ponto bate, MTT segue a caneta pelas guias, STUDIO fecha |
+| `public/som.js` | microssons sintetizados (Web Audio), sem arquivo para baixar, com botão de silêncio |
+| `public/vercel.json` | cabeçalhos de segurança (CSP e outros) |
+
+## Banco e respostas
+
+- App Base44 **Proposta creat.MTT** (`6b108bad9b6befd9f2fb0f35`), entidade `PedidoProposta`.
+- RLS: qualquer visitante cria; só o admin (o Marcos) lê, edita e apaga. Conferido em 02/12: sem login, a leitura volta vazia.
+- **Onde o Marcos vê:** Base44, app Proposta creat.MTT, Dashboard, Data, PedidoProposta. Cada linha tem as respostas, a faixa calculada, o resumo e o status (novo, em conversa, fechado, perdido).
+- Se o envio falhar, a resposta fica guardada no aparelho do cliente e é reenviada na próxima visita. O botão do WhatsApp leva tudo de qualquer jeito.
+- Dados de cliente **nunca** entram neste repositório (ele é público).
+
+## Tabela de preços (estimativa; o Marcos confirma a proposta final)
+
+| item | valor por mês |
+|---|---|
+| 4 Reels | R$ 1.500 (piso) |
+| 8 Reels | R$ 2.400 |
+| 12 Reels | R$ 3.300 |
+| 16 ou mais | R$ 4.200 |
+| Imersão creat (a equipe grava na empresa) | + R$ 900 |
+| Misto (uma imersão por trimestre) | + R$ 450 |
+| Vocês gravam, a creat edita | + R$ 0 |
+| Gestão do perfil | + R$ 600 |
+| Tráfego pago (gestão; verba à parte) | + R$ 700 |
+| Fotos de produto | + R$ 400 |
+| Logo animada e vinheta | + R$ 300 |
+
+A faixa mostrada vai do total, arredondado e nunca abaixo de R$ 1.500, até esse valor mais 20%.
+
+Planos de referência:
+
+| plano | a partir de | o que inclui |
+|---|---|---|
+| Essencial | R$ 1.500 | 4 Reels |
+| Crescimento | R$ 3.000 | 8 Reels e gestão do perfil |
+| Gestão Completa + Imersão | R$ 5.500 | 12 Reels, imersão, gestão e tráfego |
+
+Se o orçamento marcado é menor que a estimativa, aparece também o maior plano que cabe nele. O mínimo é o Essencial, a R$ 1.500.
+
+## Publicação
+
+- **Prévia:** projeto Vercel `proposta-creatmtt`, com a raiz em `projetos/proposta-creat/public`.
+- **Endereço final proposto:** `proposta.creatmtt.com.br`. Passo do Marcos no Registro.br:
+  1. registro.br, Domínios, creatmtt.com.br, Editar zona.
+  2. Nova entrada: tipo **CNAME**, nome **proposta**, dados **cname.vercel-dns.com.**
+  3. Salvar. A equipe adiciona o domínio no projeto do Vercel e confere o cadeado.
+- Nada é publicado no endereço final nem enviado a cliente sem o "pode" do Marcos.
