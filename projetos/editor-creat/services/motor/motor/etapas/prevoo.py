@@ -174,7 +174,10 @@ def conferir_linha_do_tempo(edl: dict) -> list[dict]:
         if de < -TOL_MOTION or ate > dur + TOL_MOTION or ate <= de:
             probs.append({"tipo": "motion_fora", "id": m.get("id"), "modelo": m.get("modelo"), "de": de, "ate": ate,
                           "detalhe": f"camada {m.get('id')} ({m.get('modelo')}) em {de:.2f}-{ate:.2f} s, filme 0-{dur:.2f} s"})
-        fora = [(k, t) for k, t in _tempos_das_props(m.get("props") or {}) if t < de - FOLGA_PROPS or t > ate + FOLGA_PROPS]
+        # cartao_tipo puxa para o início da camada a parte cujo tempo (da fala) veio antes dela (kit cartao_tipo.js): só conta o depois
+        antes_ok = m.get("modelo") == "cartao_tipo"
+        fora = [(k, t) for k, t in _tempos_das_props(m.get("props") or {})
+                if (t < de - FOLGA_PROPS and not (antes_ok and k.startswith("tempos"))) or t > ate + FOLGA_PROPS]
         if fora:
             pior = max(fora, key=lambda x: max(de - x[1], x[1] - ate))
             dist = max(de - pior[1], pior[1] - ate)
