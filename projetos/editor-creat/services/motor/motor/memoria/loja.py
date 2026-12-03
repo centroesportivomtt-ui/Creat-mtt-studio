@@ -112,6 +112,11 @@ class Loja:
         fora = self.apagados()["vocabulario"]
         return [v for v in self._ler("regras.json", {}).get("vocabulario", []) if id_vocabulario(v.get("de", "")) not in fora]
 
+    def termos(self) -> list[dict]:
+        """Termos fixos da casa (bloco 1): [{grafia, variantes (fichas), prompt}] de `termos/casa.json`."""
+        from motor.etapas import termos as T
+        return T.carregar(self.raiz)
+
     def checagens(self) -> list[dict]:
         fora = self.apagados()["checagens"]
         return [c for c in self._ler("checagens.json", {"checagens": []})["checagens"] if c.get("id") not in fora]

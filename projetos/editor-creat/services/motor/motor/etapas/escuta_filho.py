@@ -7,6 +7,11 @@ o que já saiu fica fino. Não grava nada no armazenamento e não fala com ningu
 
 Tarefa: {"modelo", "threads", "beam", "pausa", "arquivos": [{"id", "wav", "energia", "dur", "limiar", "dicas"}]}.
 Códigos: 0 ok; 3 sem faster-whisper; 5 o modelo não carregou (não baixou, disco); 2 outro erro.
+
+Fase "alinhar" (bloco 1, 03/12): {"fase": "alinhar", "pasta", "threads", "arquivos": [{"id", "wav", "dur", "segmentos"}]}.
+Alinhamento forçado wav2vec2 (`etapas/alinhar.py`) sobre a transcrição que já existe; uma linha JSON por arquivo
+(`{"id", "segmentos", "numeros", "segundos"}`). Roda num processo SEPARADO do Whisper (o pai chama depois da escuta), então o
+Whisper já soltou a memória. Códigos: 3 sem onnxruntime; 5 o modelo não carregou.
 """
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as e:
         print(f"tarefa ilegível: {type(e).__name__}", file=sys.stderr)
         return 2
+    if tarefa.get("fase") == "alinhar":
+        return alinhar(tarefa)
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -53,6 +60,36 @@ def main(argv: list[str]) -> int:
             falhou = True
             continue
         print(json.dumps({"id": arq["id"], "segmentos": segs, "trechos": len(trechos), "segundos": round(time.monotonic() - t1, 2)},
+                         ensure_ascii=False), flush=True)
+    return 2 if falhou else 0
+
+
+def alinhar(tarefa: dict) -> int:
+    try:
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        print("sem onnxruntime", file=sys.stderr)
+        return 3
+    from motor.etapas import alinhar as AL
+    from motor.provedores.transcricao_fw import ler_16k
+    t0 = time.monotonic()
+    try:
+        al = AL.Alinhador.da_pasta(tarefa["pasta"], int(tarefa.get("threads") or 1))
+    except Exception as e:  # noqa: BLE001 - modelo ausente ou corrompido: o pai fica com os tempos do Whisper
+        print(f"alinhador não carregou: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+        return 5
+    print(json.dumps({"carregado": AL.MODELO_ID, "s": round(time.monotonic() - t0, 2)}), flush=True)
+    falhou = False
+    for arq in tarefa.get("arquivos") or []:
+        t1 = time.monotonic()
+        try:
+            audio = ler_16k(pathlib.Path(arq["wav"]))
+            segs, nums = AL.alinhar_segmentos(al, audio, arq.get("segmentos") or [], float(arq.get("dur") or 0.0) or None)
+        except Exception as e:  # noqa: BLE001 - um arquivo ruim não derruba os outros
+            print(f"{arq.get('id')}: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+            falhou = True
+            continue
+        print(json.dumps({"id": arq["id"], "segmentos": segs, "numeros": nums, "segundos": round(time.monotonic() - t1, 2)},
                          ensure_ascii=False), flush=True)
     return 2 if falhou else 0
 

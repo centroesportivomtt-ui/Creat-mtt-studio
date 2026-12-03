@@ -22,6 +22,7 @@
     { "chave": "analise.visao", "agente": "Radar", "rodando": "Olhando os quadros do vídeo {n}", "feito": "Viu {fortes} momentos fortes" },
     { "chave": "catalogo", "agente": "Radar", "rodando": "Organizando o material", "feito": "Catálogo: {falas} falas, {momentos} momentos" },
     { "chave": "catalogo.escuta", "agente": "Radar", "rodando": "Ouvindo de novo as falas de {videos} vídeos", "feito": "Ouviu de novo {videos} vídeos: {falas} falas" },
+    { "chave": "catalogo.alinhamento", "agente": "Radar", "rodando": "Acertando o tempo de cada palavra de {videos} vídeos", "feito": "Acertou {alinhadas} de {palavras} palavras" },
     { "chave": "direcao", "agente": "Faísca", "rodando": "Dirigindo o filme", "feito": "Direção da {versao} pronta" },
     { "chave": "direcao.diretor", "agente": "Faísca", "rodando": "Dirigindo o filme", "feito": "Dirigiu em {s} s · {blocos} blocos" },
     { "chave": "direcao.resolvedor", "agente": "Cirro", "rodando": "Encaixando os cortes", "feito": "Encaixou: {dur} s, {blocos} blocos" },

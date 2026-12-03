@@ -407,6 +407,26 @@ def _ouvido_fino(ctx, arm, p: str, analises: list[dict], pedido: dict | None) ->
     return rel
 
 
+def _alinhamento(ctx, arm, p: str, analises: list[dict]) -> dict | None:
+    """Passo `catalogo.alinhamento` (bloco 1): alinhamento forçado palavra por palavra (wav2vec2 em ONNX, como o WhisperX) e os
+    termos da casa corrigidos na transcrição, antes do catálogo (etapas/escuta.py, `alinhar`). Nunca derruba o catálogo."""
+    from motor.etapas import escuta, passos
+    from motor.etapas import alinhar as AL
+    with passos.passo("catalogo.alinhamento", ferramenta=f"alinhamento forçado {AL.MODELO_ID} (onnxruntime, local) + termos da casa",
+                      videos=len(analises)) as ps:
+        try:
+            rel = escuta.alinhar(arm, p, analises, ctx.cfg, progresso=lambda m, fr=0.0: ctx.progresso(0.15 + 0.05 * fr, m))
+        except Exception as e:  # noqa: BLE001 - o alinhamento nunca derruba o catálogo
+            rel = {"estado": "queda", "motivo": "erro", "videos": len(analises), "palavras": 0, "alinhadas": 0, "trocas": 0,
+                   "frase": escuta.QUEDAS_ALINHA["erro"]}
+            import logging
+            logging.getLogger("motor.catalogo").warning("alinhamento quebrou: %s: %s", type(e).__name__, e)
+        ps.anotar(videos=rel.get("videos"), palavras=rel.get("palavras"), alinhadas=rel.get("alinhadas"), trocas=rel.get("trocas"),
+                  pico_mb=rel.get("pico_mb"))
+        ps.achou(escuta.achado_alinha(rel))
+    return rel
+
+
 try:
     from motor.etapas import ErroDefinitivo, etapa
 except ImportError:  # pragma: no cover
@@ -425,6 +445,7 @@ if etapa is not None:
         pedido = arm.pedido(p)
         from motor.etapas import passos
         _ouvido_fino(ctx, arm, p, analises, pedido)
+        _alinhamento(ctx, arm, p, analises)
         falas = sum(len((a.get("transcricao") or {}).get("segmentos") or []) for a in analises)
         momentos = sum(len((a.get("visao") or {}).get("momentos") or []) for a in analises)
         passos.anotar(falas=falas, momentos=momentos, videos=len(analises))

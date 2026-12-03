@@ -31,9 +31,11 @@ def baixar() -> dict:
     cfg = config.carregar()
     from motor import qualidade_voz
     from motor.etapas.montagem import dfn3
+    from motor.etapas import alinhar
     return {"pessoa": pessoa._modelo(cfg) is not None, "voz": falante._modelo(cfg) is not None,
             "limpeza_voz": dfn3._pasta(cfg) is not None, "medidor_voz": qualidade_voz._modelo(cfg) is not None,
-            "navegador": navegador(cfg)["ok"]}
+            "navegador": navegador(cfg)["ok"],
+            "alinhador": alinhar.pasta(cfg) is not None}      # bloco 1: 241 MB, por último (os pequenos chegam antes)
 
 
 if __name__ == "__main__":

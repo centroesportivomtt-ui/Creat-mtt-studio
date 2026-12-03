@@ -241,6 +241,20 @@
           "type": "boolean",
           "description": "Deve ser false: VAD derruba fala gritada ou sobre música (pesquisa C)."
         },
+        "alinhamento": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["modelo", "algo", "termos"],
+          "description": "Bloco 1: as palavras passaram pelo alinhamento forçado (modelo = id do alinhador; null = ficaram os tempos do Whisper) e pela correção dos termos da casa (termos = versão da lista).",
+          "properties": {
+            "modelo": {"type": ["string", "null"]},
+            "algo": {"type": "string"},
+            "termos": {"type": "string"},
+            "palavras": {"type": "integer", "minimum": 0},
+            "alinhadas": {"type": "integer", "minimum": 0},
+            "trocas": {"type": "integer", "minimum": 0}
+          }
+        },
         "segmentos": {
           "type": "array",
           "items": {

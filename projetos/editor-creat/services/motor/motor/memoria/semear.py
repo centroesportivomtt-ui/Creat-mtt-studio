@@ -10,7 +10,7 @@ Regra da junção (pode rodar quantas vezes for, dá sempre o mesmo resultado):
 - `regras.json` (regras e vocabulário) e `checagens.json`: tudo o que está no git entra (o git manda no texto de um id que
   ele conhece) + tudo o que o servidor aprendeu e o git ainda não tem (ids novos). Nada aprendido se perde;
 - `casos/` e `referencias/`: o que falta no volume é copiado; o que já está lá fica;
-- `modos/`, `modelos/`, `cor/` e `README.md` são do código: copiados por cima.
+- `modos/`, `modelos/`, `cor/`, `termos/` e `README.md` são do código: copiados por cima.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import shutil
 import sys
 import time
 
-DO_CODIGO = ("modos", "modelos", "cor")
+DO_CODIGO = ("modos", "modelos", "cor", "termos")
 APRENDIDO = ("casos", "referencias")
 
 

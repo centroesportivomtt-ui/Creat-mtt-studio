@@ -196,6 +196,11 @@ def dicas_do_pedido(pedido: dict | None, dicas_projeto=None, vocabulario=None) -
             brutas.append(nome_cliente(s))
     brutas += [str(x) for x in (dicas_projeto or [])][:30]
     brutas += list(DICAS_CASA)
+    try:                                                 # bloco 1: os termos fixos da casa (memoria/termos/casa.json)
+        from motor.etapas import termos as _termos
+        brutas += _termos.prompt()
+    except Exception:  # noqa: BLE001 - lista ilegível: ficam as dicas de sempre
+        pass
     paras: list[str] = []
     for v in vocabulario or []:
         x = str(v.get("para") or "").strip() if isinstance(v, dict) else ""
@@ -543,3 +548,141 @@ def achado(rel: dict) -> str:
     elif rel.get("do_cache"):
         txt += f" ({rel['do_cache']} do cache)"
     return txt
+
+
+# ------------------------------------------------------------------ bloco 1: alinhamento palavra por palavra + termos da casa
+QUEDAS_ALINHA = {
+    "indisponivel": "Alinhamento palavra por palavra indisponível (modelo ausente); ficaram os tempos do Whisper.",
+    "desligado": "Alinhamento palavra por palavra desligado (EDITOR_ALINHAR=0); ficaram os tempos do Whisper.",
+    "memoria": "Não coube o alinhamento palavra por palavra agora (memória do servidor); ficaram os tempos do Whisper.",
+    "tempo": "Não coube o alinhamento palavra por palavra agora (passou do tempo); ficaram os tempos do Whisper.",
+    "trava": "Não coube o alinhamento palavra por palavra agora (o ouvido fino está ocupado); ficaram os tempos do Whisper.",
+    "modelo": "Alinhamento palavra por palavra indisponível (o modelo não carregou); ficaram os tempos do Whisper.",
+    "sem_whisper": "Alinhamento palavra por palavra indisponível (sem onnxruntime); ficaram os tempos do Whisper.",
+    "erro": "O alinhamento palavra por palavra falhou; ficaram os tempos do Whisper.",
+}
+
+
+def assinatura_alinha(tr: dict) -> str:
+    """Pela transcrição de ENTRADA (texto, tempos do segmento e texto das palavras): a mesma fala reaplica do cache."""
+    from motor.etapas import alinhar as AL
+    base = [[round(float(s["s"]), 2), round(float(s["e"]), 2), s.get("texto") or "", [str(w[2]) for w in s.get("palavras") or []]]
+            for s in tr.get("segmentos") or []]
+    return hashlib.sha256(json.dumps([AL.ALGO, AL.MODELO_ID, base], ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
+
+
+def _feito(tr: dict, modelo: str | None, versao_termos: str) -> bool:
+    m = tr.get("alinhamento") or {}
+    from motor.etapas import alinhar as AL
+    return m.get("modelo") == modelo and m.get("termos") == versao_termos and m.get("algo") == AL.ALGO
+
+
+def aplicar_alinhamento(arm, p: str, aid: str, an: dict, segmentos: list[dict], numeros: dict | None, modelo: str | None) -> dict:
+    """Grava em analise.json a transcrição com as palavras alinhadas (ou como estavam, se `modelo` é None) e os termos da casa
+    corrigidos, com a marca `transcricao.alinhamento` (não roda de novo enquanto modelo e lista forem os mesmos)."""
+    from motor.etapas import alinhar as AL, analise as A, termos as TM
+    segs, trocas = TM.corrigir_segmentos(segmentos)
+    nums = numeros or {}
+    marca = {"modelo": modelo, "algo": AL.ALGO, "termos": TM.versao(),
+             "palavras": int(nums.get("palavras") or sum(len(s.get("palavras") or []) for s in segs)),
+             "alinhadas": int(nums.get("alinhadas") or 0), "trocas": int(trocas)}
+    if modelo is None and not trocas:
+        return marca                                     # nada mudou: a transcrição fica exatamente como estava
+    tr = {**an["transcricao"], "segmentos": segs, "alinhamento": marca}
+    obj = {**an, "transcricao": tr}
+    A.validar_analise(obj)
+    arm.gravar_json(f"derivados/{p}/{aid}/analise.json", obj)
+    an.clear()
+    an.update(obj)
+    return marca
+
+
+def alinhar(arm, p: str, analises: list[dict], cfg, *, progresso=None) -> dict:
+    """`catalogo.alinhamento` (bloco 1). Para cada vídeo com palavras na transcrição: alinhamento forçado wav2vec2 (processo
+    filho, como o ouvido fino) e correção dos termos da casa. Cache por arquivo em `derivados/<p>/<a>/alinhamento.json`.
+    Nunca derruba nada: sem modelo, sem memória ou com erro, as palavras ficam com o tempo do Whisper (os termos da casa são
+    corrigidos do mesmo jeito) e o relatório diz por quê. Devolve {"estado", "videos", "palavras", "alinhadas", "trocas",
+    "do_cache", "ja", "motivo", "frase", ...}."""
+    from motor.etapas import alinhar as AL, termos as TM
+    vt = TM.versao()
+    alvos = [a for a in analises if any((s.get("palavras") for s in (a.get("transcricao") or {}).get("segmentos") or []))]
+    base = {"modelo": None, "videos": len(alvos), "palavras": 0, "alinhadas": 0, "trocas": 0, "do_cache": 0, "ja": 0,
+            "motivo": None, "frase": None}
+    if not alvos:
+        return {**base, "estado": "sem_fala"}
+    pasta_m = AL.pasta(cfg, baixar=False)
+    modelo = AL.MODELO_ID if pasta_m else None
+    motivo_sem = None if pasta_m else ("desligado" if AL.desligado() else "indisponivel")
+    rel = {**base, "modelo": modelo}
+
+    def somar(marca: dict) -> None:
+        rel["palavras"] += marca["palavras"]
+        rel["alinhadas"] += marca["alinhadas"]
+        rel["trocas"] += marca["trocas"]
+
+    pendentes, por_id, sigs = [], {}, {}
+    for an in alvos:
+        aid, tr = an["arquivo"]["id"], an["transcricao"]
+        if _feito(tr, modelo, vt):
+            rel["ja"] += 1
+            m = tr["alinhamento"]
+            rel["palavras"] += int(m.get("palavras") or 0)
+            rel["alinhadas"] += int(m.get("alinhadas") or 0)
+            rel["trocas"] += int(m.get("trocas") or 0)
+            continue
+        if not modelo:
+            somar(aplicar_alinhamento(arm, p, aid, an, tr["segmentos"], None, None))
+            continue
+        sig = assinatura_alinha(tr)
+        chave = f"derivados/{p}/{aid}/alinhamento.json"
+        c = arm.ler_json(chave, padrao={}) if arm.existe(chave) else {}
+        if c.get("assinatura") == sig and isinstance(c.get("segmentos"), list):
+            somar(aplicar_alinhamento(arm, p, aid, an, c["segmentos"], c.get("numeros"), modelo))
+            rel["do_cache"] += 1
+            continue
+        if not (an.get("derivados") or {}).get("audio_wav"):
+            somar(aplicar_alinhamento(arm, p, aid, an, tr["segmentos"], None, None))
+            continue
+        por_id[aid], sigs[aid] = an, sig
+        pendentes.append({"id": aid, "wav": str(arm.caminho(an["derivados"]["audio_wav"])),
+                          "dur": float((an.get("midia") or {}).get("duracao") or 0.0), "segmentos": tr["segmentos"]})
+    if motivo_sem:
+        return {**rel, "estado": "indisponivel", "motivo": motivo_sem, "frase": QUEDAS_ALINHA[motivo_sem]}
+    if not pendentes:
+        return {**rel, "estado": "pronto"}
+    feitos = set()
+
+    def ao_chegar(linha: dict):
+        aid = linha.get("id")
+        if aid not in por_id or not isinstance(linha.get("segmentos"), list):
+            return
+        arm.gravar_json(f"derivados/{p}/{aid}/alinhamento.json",
+                        {"assinatura": sigs[aid], "modelo": modelo, "numeros": linha.get("numeros"), "segmentos": linha["segmentos"]})
+        somar(aplicar_alinhamento(arm, p, aid, por_id[aid], linha["segmentos"], linha.get("numeros"), modelo))
+        feitos.add(aid)
+        if progresso:
+            progresso(f"Acertando o tempo de cada palavra: vídeo {len(feitos)} de {len(pendentes)}", len(feitos) / len(pendentes))
+    tarefa = {"fase": "alinhar", "pasta": str(pasta_m), "threads": threads(), "arquivos": pendentes}
+    seg_fala = sum(segundos_de_fala(por_id[x["id"]]) for x in pendentes)
+    r = rodar_filho(tarefa, pathlib.Path(cfg.dados), tempo_max(seg_fala), ao_chegar)
+    for x in pendentes:                                  # o que não chegou: termos da casa sim, tempos do Whisper
+        if x["id"] not in feitos:
+            somar(aplicar_alinhamento(arm, p, x["id"], por_id[x["id"]], x["segmentos"], None, None))
+    out = {**rel, "pico_mb": r["pico_mb"], "s": r["s"]}
+    if r["motivo"]:
+        frase = QUEDAS_ALINHA.get(r["motivo"], QUEDAS_ALINHA["erro"])
+        if feitos:
+            frase += f" {len(feitos)} de {len(pendentes)} vídeos ficaram alinhados."
+        return {**out, "estado": "queda", "motivo": r["motivo"], "frase": frase}
+    return {**out, "estado": "pronto"}
+
+
+def achado_alinha(rel: dict) -> str:
+    n = int(rel.get("trocas") or 0)
+    termos = f"{n} termo{'s' if n != 1 else ''} da casa corrigido{'s' if n != 1 else ''}" if n else ""
+    if rel.get("frase"):
+        return rel["frase"] + (f" {termos[:1].upper()}{termos[1:]}." if termos else "")
+    if rel.get("estado") == "sem_fala":
+        return "Nenhuma fala para alinhar"
+    txt = f"Alinhou {rel.get('alinhadas', 0)} de {rel.get('palavras', 0)} palavras com o {rel.get('modelo')}"
+    return txt + (f"; {termos}" if termos else "")

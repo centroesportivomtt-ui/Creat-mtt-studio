@@ -115,6 +115,14 @@ ORTOGRAFIA_DA_CASA = {"cimeria": "Cimerian", "cimerians": "Cimerian", "cimeriano
                       "sumerians": "Cimerian", "sumeria": "Cimerian", "cimerian": "Cimerian"}
 
 
+try:                                   # bloco 1: a lista versionada (memoria/termos/casa.json) soma às fixas acima
+    from motor.etapas import termos as _termos
+    NOMES_DA_CASA |= _termos.nomes()
+    ORTOGRAFIA_DA_CASA.update({k: v for k, v in _termos.ortografia().items() if k not in ORTOGRAFIA_DA_CASA})
+except Exception:  # noqa: BLE001 - lista ilegível: ficam as fixas
+    pass
+
+
 def ortografia_da_casa(txt: str) -> str:
     """Corrige só a palavra inteira (sem pontuação ao redor mudar): «Cimerian,» -> «Sumerian,»."""
     m = re.match(r"^(\W*)(.*?)(\W*)$", str(txt), re.S)

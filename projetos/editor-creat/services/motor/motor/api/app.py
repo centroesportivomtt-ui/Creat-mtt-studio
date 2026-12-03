@@ -86,6 +86,8 @@ def criar():
         out["modelos"] = {"pessoa": _tem("EDITOR_PESSOA", _pes.MODELO_NOME), "voz": _tem("EDITOR_FALANTE", _fal.MODELO_NOME),
                           "limpeza_voz": all((_pdfn / n).is_file() for n in _dfn.ARQUIVOS),
                           "medidor_voz": _tem("EDITOR_DNSMOS", _qv.MODELO_NOME)}
+        from motor.etapas import alinhar as _al                # bloco 1: o alinhador palavra por palavra (False = tempos do Whisper)
+        out["modelos"]["alinhador"] = (not _al.desligado()) and _al.presente(_al._pasta_padrao(cfg))
         try:                                                # o boot confere o navegador do kit (motor/modelos.py)
             import json as _json
             out["modelos"]["navegador"] = _json.loads((pasta / "navegador.json").read_text()).get("ok")
