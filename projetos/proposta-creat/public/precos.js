@@ -91,7 +91,7 @@
       edicao:   { nome: "Reels editado a partir do seu material", valor: 300 },
       gravado:  { nome: "Reels com gravação da equipe", valor: 650 },
       anuncio:  { nome: "Anúncio em vídeo com roteiro e versões", valor: 900 },
-      institucional: { nome: "Vídeo institucional de até 2 minutos", valor: 1800 },
+      institucional: { nome: "Vídeo institucional de até 2 minutos (roteiro, gravação, entrevistas e edição completa)", valor: 2800 },
       logo:     { nome: "Logo animada ou vinheta da marca", valor: 350 },
     },
     desconto: { 1: 1, 3: 0.9, 5: 0.82 },
@@ -99,11 +99,12 @@
   const IA = {
     duracao: { d15: { nome: "até 15 segundos", valor: 600 }, d30: { nome: "até 30 segundos", valor: 900 }, d60: { nome: "até 60 segundos", valor: 1500 } },
     desconto: { 1: 1, 3: 0.88, 5: 0.8 },
-    personagem: 500,
+    // mascote não é só desenho: criação do personagem, animação e o kit de entrega para a empresa usar
+    mascote: { nome: "Mascote da marca: criação, animação e kit de entrega (poses, expressões e arquivos)", valor: 1500 },
   };
   const EVENTO = {
-    duracao: { ate4: { nome: "até 4 horas", valor: 1200 }, dia: { nome: "um dia inteiro", valor: 2000 }, dias: { nome: "dois dias ou mais", valor: 3500 } },
-    entregas: { reels_dia: { nome: "Reels editados no mesmo dia", valor: 400 }, fotos: { nome: "Fotos tratadas do evento", valor: 350 }, stories: { nome: "Stories ao vivo durante o evento", valor: 300 } },
+    duracao: { ate4: { nome: "até 4 horas", valor: 1000 }, dia: { nome: "um dia inteiro", valor: 1800 }, dias: { nome: "dois dias ou mais", valor: 3200 } },
+    entregas: { reels_dia: { nome: "Reels editados no mesmo dia", valor: 450 }, fotos: { nome: "Fotos tratadas do evento", valor: 400 }, stories: { nome: "Stories ao vivo durante o evento", valor: 350 }, depoimentos: { nome: "Depoimentos e entrevistas editados", valor: 500 } },
   };
   const SITE = {
     tipo: { rapido: { nome: "Site rápido com a cara da marca (pronto em horas)", valor: 497 }, landing: { nome: "Página de vendas (landing page)", valor: 900 },
@@ -130,7 +131,7 @@
       const d = IA.duracao[r.ia_duracao] || IA.duracao.d15; const q = Number(r.ia_qtd) || 1;
       const sub = Math.round(d.valor * q * (IA.desconto[q] || 1));
       total += sub; linhas.push({ nome: `${q} ${q > 1 ? "vídeos" : "vídeo"} com IA, ${d.nome}${q > 1 ? " (preço de pacote)" : ""}`, valor: sub });
-      if (r.ia_tipo === "mascote") { total += IA.personagem; linhas.push({ nome: "Criação do personagem da marca (feita uma vez)", valor: IA.personagem }); }
+      if (r.ia_tipo === "mascote") { total += IA.mascote.valor; linhas.push(IA.mascote); }
     } else if (r.projeto === "evento") {
       const d = EVENTO.duracao[r.ev_duracao] || EVENTO.duracao.ate4;
       total += d.valor; linhas.push({ nome: `Cobertura de ${d.nome} com filme do evento (aftermovie)`, valor: d.valor });

@@ -26,6 +26,7 @@
     { id: "paleta", nome: "Paleta", cargo: "arte",    cor: "#b45cff", ini: "P" },
     { id: "orbita", nome: "Órbita", cargo: "edição",  cor: "#17b5a5", ini: "Ó" },
     { id: "eco",    nome: "Eco",    cargo: "som",     cor: "#3d9bff", ini: "E" },
+    { id: "balcao", nome: "Balcão", cargo: "atendimento", cor: "#ff4d6d", ini: "B" },
   ];
   const ag = (id) => EQUIPE.find((a) => a.id === id);
 
@@ -199,6 +200,7 @@
     { v: "reels_dia", ico: "⚡", t: "Reels editados no mesmo dia", s: "Para postar enquanto o evento acontece" },
     { v: "fotos", ico: "📸", t: "Fotos tratadas do evento", s: "Para redes, imprensa e site" },
     { v: "stories", ico: "📲", t: "Stories ao vivo", s: "A equipe posta durante o evento" },
+    { v: "depoimentos", ico: "🎙️", t: "Depoimentos e entrevistas", s: "Convidados e parceiros falando da marca" },
   ];
   const SITE_TIPOS = [
     { v: "landing", ico: "🎯", t: "Página de vendas (landing page)", s: "Uma página focada em fazer o cliente chamar" },
@@ -290,8 +292,11 @@
       reage: (r) => ["verbo", r.site_extras.includes("conteudo") ? "Deixa os textos comigo: escritos para vender." : "Anotado. Tudo pensado para o cliente chamar no WhatsApp."] },
     { id: "orcamento", parte: 3, titulo: (r) => avulso() ? "Quanto você pode investir neste projeto?" : "Quanto você pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
       tipo: "um", campo: "orcamento", opcoes: () => orcamentos(),
-      reage: () => ["orbita", "Fechando a conta do seu pacote agora."] },
-    { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd" },
+      reage: (r) => ["balcao", r.orcamento === "indica" ? "Combinado: a equipe indica o melhor caminho e você decide com calma." :
+        ["ate500", "ate1500"].includes(r.orcamento) ? "Fica tranquilo: a gente monta o melhor começo para esse valor e cresce junto com o resultado." :
+        "Ótimo. Com isso dá para fazer bem feito, sem cortar o que importa."] },
+    { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd",
+      reage: () => ["balcao", "Obrigado pela confiança. Já estou preparando o seu resumo para o Marcos."] },
   ];
 
   function passos() { const t = r.projeto || "mensal"; return PASSOS.filter((p) => !p.so || p.so.includes(t)); }
@@ -322,7 +327,7 @@
     ev_entregas: (r) => ({ ficha: r.ev_entregas.map((v) => ["➕", nomeDe(EV_ENTREGAS, v)]), tarefas: [["verbo", "Escrevendo o roteiro do aftermovie"]] }),
     site_tipo: (r) => ({ ficha: [["🌐", nomeDe(SITE_TIPOS, r.site_tipo)], ...(r.site_txt.trim() ? [["⭐", curto(r.site_txt, 30)]] : [])], tarefas: [["paleta", "Rascunhando a primeira tela"], ["verbo", "Escrevendo o título que vende"]] }),
     site_extras: (r) => ({ ficha: r.site_extras.map((v) => ["➕", nomeDe(SITE_EXTRAS, v)]), tarefas: [["nimbus", "Fechando o escopo do site"]] }),
-    orcamento: (r) => ({ ficha: [["💳", nomeDe(orcamentos(), r.orcamento)]], tarefas: [["orbita", "Fechando a faixa de referência"], ["nimbus", "Ajustando ao seu momento"]] }),
+    orcamento: (r) => ({ ficha: [["💳", nomeDe(orcamentos(), r.orcamento)]], tarefas: [["orbita", "Fechando a faixa de referência"], ["balcao", "Preparando a melhor forma de começar"]] }),
   };
   const ficha = new Map(); // id do passo -> cartões
   function pintarFicha(novo) {
@@ -700,6 +705,7 @@
       ["paleta", "Separando a cor e a tipografia da marca"],
       ["eco", "Afinando a trilha e os sons"],
       ["orbita", "Fechando a faixa de referência"],
+      ["balcao", `Escrevendo um recado para ${r.nome}`],
     ];
     const ul = $("#tarefas");
     ul.innerHTML = tarefas.map(([id, t]) => { const a = ag(id); return `<li class="tarefa" style="--cor:${a.cor}"><span class="rosto">${AVATAR(a.id, a.cor)}</span><p><b>${a.nome}</b> · ${esc(t)}</p><span class="ok" aria-hidden="true"></span></li>`; }).join("");
@@ -724,6 +730,17 @@
   // ---------------- resultado ----------------
   const ICO_ZAP = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3a13 13 0 0 0-11.2 19.6L3 29l6.6-1.7A13 13 0 1 0 16 3zm0 23.6c-2 0-4-.5-5.7-1.6l-.4-.2-3.9 1 1-3.8-.3-.4A10.6 10.6 0 1 1 16 26.6zm5.8-7.9c-.3-.2-1.9-.9-2.2-1s-.5-.2-.7.2-.8 1-1 1.2-.4.2-.7 0a8.7 8.7 0 0 1-4.3-3.8c-.3-.6.3-.5.9-1.7.1-.2 0-.4 0-.5l-1-2.4c-.3-.6-.5-.5-.7-.5h-.6a1.2 1.2 0 0 0-.9.4 3.6 3.6 0 0 0-1.1 2.7 6.3 6.3 0 0 0 1.3 3.3 14.4 14.4 0 0 0 5.5 4.9c2 .9 2.8.9 3.8.8a3.3 3.3 0 0 0 2.2-1.5 2.7 2.7 0 0 0 .2-1.5c-.1-.2-.3-.3-.5-.4z"/></svg>';
 
+  // o recado do atendimento: acolhe a dor, mostra o próximo passo e tira o medo do valor (sem pressão e sem promessa que a casa não faz)
+  function recadoBalcao(c) {
+    const dor = r.dores.length ? nomeDe(DORES, r.dores[0]).toLowerCase() : "";
+    const abre = dor ? `${r.nome}, “${dor}” é mais comum do que parece, e é exatamente o que a equipe resolve todo dia.` : `${r.nome}, obrigado por contar sobre ${r.empresa}.`;
+    const valor = c.cabe || (c.unico && c.cabeNoOrcamento === false)
+      ? "O valor acima é a proposta completa; se hoje ele aperta, a gente começa pela parte que dá resultado mais rápido e completa depois."
+      : "O valor acima é referência: na conversa ele se ajusta ao que fizer mais sentido para vocês agora.";
+    const passo = avulso() ? "Toque no botão do WhatsApp: o Marcos recebe tudo e a equipe já separa a agenda para o seu projeto." : "Toque no botão do WhatsApp: o Marcos recebe tudo e vocês desenham o primeiro mês juntos.";
+    return `${abre} ${valor} ${passo}`;
+  }
+
   function resultado(c, gravou) {
     const zap = `https://wa.me/${CONFIG.whatsappMarcos}?text=${encodeURIComponent(resumoZap(c))}`;
     const ehMensal = r.projeto === "mensal";
@@ -741,7 +758,7 @@
       <section class="preco" aria-label="Faixa de referência">
         <div class="rotulo">Faixa de referência</div>
         <div class="valor"><span style="white-space:nowrap">${reais(c.min)} a</span> <span style="white-space:nowrap">${reais(c.max)}</span> <small>${unidade}</small></div>
-        <p class="nota">Não é um orçamento fechado: é o ponto de partida da conversa. O Marcos ajusta com você o que entra, o prazo e a forma de pagamento.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}${r.projeto === "evento" ? " Se o evento for em outra cidade, o deslocamento é combinado à parte." : ""}${r.projeto === "site" ? " O domínio (o endereço do site) fica no seu nome." : ""}</p>
+        <p class="nota">${c.unico ? "Valores-base: o valor final acompanha o tamanho da entrega. " : ""}Não é um orçamento fechado: é o ponto de partida da conversa. O Marcos ajusta com você o que entra, o prazo e a forma de pagamento.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}${r.projeto === "evento" ? " Se o evento for em outra cidade, o deslocamento é combinado à parte." : ""}${r.projeto === "site" ? " O domínio (o endereço do site) fica no seu nome." : ""}</p>
         <ul>${c.linhas.map((l) => `<li>${esc(l.nome)}</li>`).join("")}${ehMensal ? "<li>Relatório do mês e aprovação de tudo pelo celular</li>" : ""}</ul>
       </section>
       ${c.cabe ? `<section class="cabe" aria-label="Versão que cabe no orçamento">
@@ -751,6 +768,10 @@
       ${c.unico && c.cabeNoOrcamento === false ? `<section class="cabe" aria-label="Começar menor">
         <h3>Cabe no seu momento</h3>
         <p>Dá para começar por uma versão menor do projeto e completar depois. Na conversa, a equipe mostra o melhor recorte para “${esc(orc)}”.</p></section>` : ""}
+      <section class="bloco recado" aria-label="Recado do atendimento" style="--cor:#ff4d6d">
+        <div class="recado-topo"><span class="rosto">${AVATAR("balcao", "#ff4d6d")}</span><div><b>Balcão</b><small>atendimento da creat.MTT</small></div></div>
+        <p>${esc(recadoBalcao(c))}</p>
+      </section>
       <section class="bloco passos3" aria-label="Como seguimos">
         <h3>Como seguimos, sem compromisso</h3>
         <ol class="ideias">

@@ -189,3 +189,21 @@ Valores-base dos avulsos em `precos.js`:
 | Extras de site | textos e fotos + R$ 400; WhatsApp e agendamento + R$ 200; vídeo + R$ 600 |
 
 Domínio **https://proposta.creatmtt.com.br**: no ar com HTTPS desde 03/12. O CNAME foi criado pelo Marcos e o Vercel confirmou a configuração. O link da bio do Instagram é `https://proposta.creatmtt.com.br/?c=instagram`.
+
+## Ajuste 03/12, noite: valores-base por entrega e o Balcão no quiz
+
+- Avulsos são **valores-base**: o valor final acompanha o tamanho da entrega. O app diz isso no resultado.
+- Mudanças nos valores:
+
+| item | antes | agora |
+|---|---|---|
+| Vídeo institucional (roteiro, gravação, entrevistas e edição) | R$ 1.800 | **R$ 2.800** |
+| Mascote da marca (criação, animação e kit de entrega com poses, expressões e arquivos) | + R$ 500 | **+ R$ 1.500**, mais a animação de cada vídeo; mínimo de R$ 2.100 |
+| Evento de até 4 h / dia inteiro / 2 dias ou mais | R$ 1.200 / 2.000 / 3.500 | **R$ 1.000** / 1.800 / 3.200 |
+| Reels no mesmo dia / fotos / stories ao vivo | + R$ 400 / 350 / 300 | + R$ 450 / 400 / 350 |
+| Depoimentos e entrevistas do evento | não havia | **+ R$ 500** (nova entrega) |
+
+- **Balcão (atendimento)** entrou na equipe do app:
+  - fala no orçamento, para acolher sem pressionar;
+  - fala no fim do quiz;
+  - escreve o recado no resultado: acolhe a dor do cliente, tira o medo do valor (com a versão menor como começo) e aponta o botão do WhatsApp.

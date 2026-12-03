@@ -285,3 +285,13 @@ svg.av .corpo { transform-origin: 32px 64px; animation: respirar 3.2s ease-in-ou
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .chips li { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; padding: 8px 12px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--linha); }
 .passos3 { border-color: var(--vermelho); }
+
+/* recado do atendimento (Balcão) */
+.recado { border-color: #ff4d6d; background: color-mix(in srgb, #ff4d6d 7%, var(--cartao)); }
+.recado-topo { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.recado-topo .rosto { width: 48px; height: 48px; }
+.recado-topo b { display: block; font-size: 16px; color: #ff4d6d; }
+.recado-topo small { color: var(--tinta2); font-size: 13px; }
+.recado p { margin: 0 !important; color: var(--tinta) !important; font-size: 15.5px !important; line-height: 1.55 !important; }
+@media (max-width: 420px) { .equipe { gap: 2px; } .equipe .rosto { width: 40px; height: 40px; } .agente .nome { font-size: 10px; } }
+@media (max-width: 420px) { .elenco { gap: 3px; } .elenco li { width: 47px; } .elenco .rosto { width: 42px; height: 42px; } .elenco b { font-size: 11px; } .elenco small { font-size: 9.5px; } }

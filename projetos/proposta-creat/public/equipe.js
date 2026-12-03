@@ -1,10 +1,14 @@
 // Os agentes da creat.MTT em vetor: cada um com o sinal do seu papel. Sem imagem externa, nítido em qualquer tela.
 (function () {
-  const PELE = { nimbus: "#f1c9a5", faisca: "#c98b62", verbo: "#8d5a3b", paleta: "#f3d2b3", orbita: "#a8714f", eco: "#e2b48c" };
-  const CABELO = { nimbus: "#2b2b33", faisca: "#ff8a3c", verbo: "#1d1410", paleta: "#5a2e1a", orbita: "#121212", eco: "#3a2a20" };
+  const PELE = { balcao: "#b07650", nimbus: "#f1c9a5", faisca: "#c98b62", verbo: "#8d5a3b", paleta: "#f3d2b3", orbita: "#a8714f", eco: "#e2b48c" };
+  const CABELO = { balcao: "#1f1612", nimbus: "#2b2b33", faisca: "#ff8a3c", verbo: "#1d1410", paleta: "#5a2e1a", orbita: "#121212", eco: "#3a2a20" };
 
   // camadas por agente (desenhadas sobre o busto padrão)
   const EXTRA = {
+    balcao: { // atendimento: cabelo arrumado, gravata vermelha e balão de conversa
+      cabelo: '<path d="M19 28c-1-9 5-15 13-15s14 6 13 15c-2-4-6-7-13-7s-11 3-13 7z" fill="C"/>',
+      acima: '<path d="M30 49h4l-1 3 2 8h-6l2-8z" fill="#ff2a2a"/><path d="M44 9h13a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-4 4v-4h-2a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3z" fill="#fff" stroke="#14141a" stroke-width="1"/><circle cx="47.5" cy="15.5" r="1.2" fill="#14141a"/><circle cx="51" cy="15.5" r="1.2" fill="#14141a"/><circle cx="54.5" cy="15.5" r="1.2" fill="#14141a"/>',
+    },
     nimbus: { // direção: penteado lateral, fone de diretor com microfone
       cabelo: '<path d="M19 27c0-9 6-14 13-14s13 5 13 13c-3-3-9-5-15-4-4 1-8 3-11 5z" fill="C"/>',
       acima: '<path d="M18 30c0-9 6-15 14-15s14 6 14 15" fill="none" stroke="#14141a" stroke-width="2.4"/><rect x="15" y="28" width="5" height="8" rx="2" fill="#14141a"/><path d="M17 36c0 5 4 8 9 8" fill="none" stroke="#14141a" stroke-width="1.8"/><circle cx="27" cy="44" r="1.8" fill="#ff2a2a"/>',
