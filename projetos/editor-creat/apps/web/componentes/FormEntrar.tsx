@@ -17,7 +17,7 @@ export default function FormEntrar({ volta = '/projetos' }: { volta?: string }) 
     const dados = new FormData(e.currentTarget);
     const usuario = String(dados.get('usuario') ?? '').trim();
     const senha = String(dados.get('senha') ?? '');
-    if (!usuario) { setErro('Digite o seu usuário (ex.: Marcos Create).'); return; }
+    if (!usuario) { setErro('Digite o seu usuário (ex.: Marcos Creat).'); return; }
     if (!senha) { setErro('Digite a senha.'); return; }
     setEnviando(true); setErro('');
     try {
@@ -36,7 +36,7 @@ export default function FormEntrar({ volta = '/projetos' }: { volta?: string }) 
       <div className="campo">
         <label className="campo__rotulo" htmlFor="campo-usuario">Usuário</label>
         <input className="entrada" id="campo-usuario" name="usuario" type="text" autoComplete="username" autoCapitalize="words"
-          placeholder="Marcos Create" required data-teste="campo-usuario" />
+          placeholder="Marcos Creat" required data-teste="campo-usuario" />
       </div>
       <div className="campo">
         <label className="campo__rotulo" htmlFor="campo-senha">Senha</label>

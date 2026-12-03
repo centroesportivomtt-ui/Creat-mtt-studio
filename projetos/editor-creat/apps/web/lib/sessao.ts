@@ -12,12 +12,12 @@ function scrypt(senha: string, sal: Buffer, tamanho: number, opcoes: ScryptOptio
   return new Promise((ok, falha) => scryptCb(senha, sal, tamanho, opcoes, (e, k) => (e ? falha(e) : ok(k))));
 }
 
-// 03/12: três logins (pedido do dono): Marcos, Ruan e Xande, cada um com os próprios projetos. EDITOR_USUARIOS_HASH =
+// 03/12: três logins (pedido do dono): Marcos Creat, Ruan Creat e Xande Creat (creat com T, sem E; "Create" também entra), cada um com os próprios projetos. EDITOR_USUARIOS_HASH =
 // JSON {"marcos": "scrypt:...", "ruan": "...", "xande": "..."} (gere cada hash com `pnpm senha`). Sem ele, vale a senha
 // única antiga (EDITOR_SENHA_HASH) e quem entra é o Marcos.
 export const USUARIOS: Record<string, string> = { marcos: 'Marcos', ruan: 'Ruan', xande: 'Xande' };
 
-/** "Marcos Create", "marcos creat", "MARCOS" -> "marcos"; "Juan Create" -> "ruan" (o dono fala Juan, escreve Ruan). */
+/** "Marcos Creat", "marcos create", "MARCOS" -> "marcos"; "Juan Creat" -> "ruan" (o dono fala Juan, escreve Ruan). */
 export function normalizarUsuario(bruto: unknown): string | null {
   if (typeof bruto !== 'string' || bruto.length > 80) return null;
   const t = bruto.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
