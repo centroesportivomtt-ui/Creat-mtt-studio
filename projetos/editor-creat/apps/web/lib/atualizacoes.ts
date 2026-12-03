@@ -12,7 +12,6 @@ export const ATUALIZACOES: Atualizacao[] = [
       'Efeitos sonoros variados: um som por transição, nunca o mesmo seguido (banco do kit de 17/11).',
       'Logo de cliente enviada em SVG ou PDF e vetorizada; hoje a conferência reprova logo PNG.',
       'Disco: queda segura quando o disco enche no meio da montagem e limpeza do cache antigo.',
-      'Correção de 1 quadro adiantado em toda busca no meio do plano (PR #17).',
       'Trocar a senha dos três logins por uma forte.',
     ],
   },
