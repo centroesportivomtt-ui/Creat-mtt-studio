@@ -58,11 +58,71 @@
     const plano = min < 2400 ? PLANOS[0] : min < 4500 ? PLANOS[1] : PLANOS[2];
     const teto = (ORCAMENTO[r.orcamento] || ORCAMENTO.indica).teto;
     // o que cabe hoje: o maior plano de referência dentro do teto; nunca abaixo do piso
+    // versão para caber no orçamento: a proposta do próprio cliente, enxugada (menos Reels, menos extras, gravação mais leve)
     let cabe = null;
-    if (teto < min) cabe = [...PLANOS].reverse().find((p) => p.preco <= teto) || PLANOS[0];
+    if (teto < min && !r._interno) cabe = versaoQueCabe(r, teto);
     return { min, max, plano, cabe, linhas, total };
   }
 
-  raiz.PRECOS = { PISO, REELS, EXTRAS, CAPTACAO, PLANOS, ORCAMENTO, calcular };
+  function subconjuntos(lista) {
+    const out = [[]];
+    for (const x of lista) for (const s of out.slice()) out.push([...s, x]);
+    return out;
+  }
+  // procura a combinação mais completa (maior valor) que ainda cabe no teto; nunca abaixo do piso
+  function versaoQueCabe(r, teto) {
+    let melhor = null;
+    const reels = [4, 8, 12, 16].filter((q) => q <= (r.reels || 4));
+    const caps = r.captacao ? [...new Set([r.captacao, "misto", "cliente"])] : ["cliente"];
+    for (const q of reels) for (const cap of caps) for (const ex of subconjuntos(r.extras || [])) {
+      const c = calcular({ reels: q, captacao: cap, extras: ex, orcamento: "indica", _interno: true });
+      if (c.min <= Math.max(teto, PISO) && (!melhor || c.min > melhor.min)) melhor = c;
+    }
+    return melhor;
+  }
+
+  // ---------------- projetos avulsos (valor único; mesmo piso de R$ 1.500) ----------------
+  // Vídeo com IA: preço por vídeo conforme a duração; pacote de 3 ou 5 tem desconto; personagem da marca é criado uma vez.
+  const IA = {
+    duracao: { d15: { nome: "até 15 segundos", valor: 1500 }, d30: { nome: "até 30 segundos", valor: 2200 }, d60: { nome: "até 60 segundos", valor: 3500 } },
+    desconto: { 1: 1, 3: 0.88, 5: 0.8 },
+    personagem: 800,
+  };
+  // Cobertura de evento: aftermovie (filme do evento) incluído; extras somam.
+  const EVENTO = {
+    duracao: { ate4: { nome: "até 4 horas", valor: 2000 }, dia: { nome: "um dia inteiro", valor: 3200 }, dias: { nome: "dois dias ou mais", valor: 5500 } },
+    entregas: { reels_dia: { nome: "Reels editados no mesmo dia", valor: 700 }, fotos: { nome: "Fotos tratadas do evento", valor: 600 }, stories: { nome: "Stories ao vivo durante o evento", valor: 500 } },
+  };
+  // Site: valor por tipo; extras somam. Domínio é pago à parte, no nome do cliente.
+  const SITE = {
+    tipo: { landing: { nome: "Página de vendas (landing page)", valor: 2500 }, institucional: { nome: "Site institucional", valor: 3500 },
+      catalogo: { nome: "Catálogo ou cardápio com pedido no WhatsApp", valor: 3000 }, loja: { nome: "Loja virtual", valor: 6000 } },
+    extras: { conteudo: { nome: "Textos e fotos produzidos pela creat", valor: 800 }, whatsapp: { nome: "Integração com WhatsApp e agendamento", valor: 400 }, video: { nome: "Vídeo de apresentação na página", valor: 1200 } },
+  };
+
+  // r.projeto: ia | evento | site. Devolve a mesma forma de calcular(), com unico: true.
+  function calcularProjeto(r) {
+    let total = 0; const linhas = [];
+    if (r.projeto === "ia") {
+      const d = IA.duracao[r.ia_duracao] || IA.duracao.d15; const q = Number(r.ia_qtd) || 1;
+      const sub = Math.round(d.valor * q * (IA.desconto[q] || 1));
+      total += sub; linhas.push({ nome: `${q} ${q > 1 ? "vídeos" : "vídeo"} com IA, ${d.nome}${q > 1 ? " (preço de pacote)" : ""}`, valor: sub });
+      if (r.ia_tipo === "mascote") { total += IA.personagem; linhas.push({ nome: "Criação do personagem da marca (feita uma vez)", valor: IA.personagem }); }
+    } else if (r.projeto === "evento") {
+      const d = EVENTO.duracao[r.ev_duracao] || EVENTO.duracao.ate4;
+      total += d.valor; linhas.push({ nome: `Cobertura de ${d.nome} com filme do evento (aftermovie)`, valor: d.valor });
+      for (const id of r.ev_entregas || []) { const e = EVENTO.entregas[id]; if (e) { total += e.valor; linhas.push(e); } }
+    } else if (r.projeto === "site") {
+      const t = SITE.tipo[r.site_tipo] || SITE.tipo.landing;
+      total += t.valor; linhas.push(t);
+      for (const id of r.site_extras || []) { const e = SITE.extras[id]; if (e) { total += e.valor; linhas.push(e); } }
+    }
+    const min = Math.max(PISO, cem(total));
+    const max = Math.max(min + 300, cem(min * 1.2));
+    const teto = (ORCAMENTO[r.orcamento] || ORCAMENTO.indica).teto;
+    return { min, max, linhas, total, unico: true, cabeNoOrcamento: teto >= min, plano: null, cabe: null };
+  }
+
+  raiz.PRECOS = { PISO, REELS, EXTRAS, CAPTACAO, PLANOS, ORCAMENTO, IA, EVENTO, SITE, calcular, calcularProjeto };
   if (typeof module !== "undefined") module.exports = raiz.PRECOS;
 })(typeof window !== "undefined" ? window : globalThis);

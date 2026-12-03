@@ -138,6 +138,71 @@
   const ORCAMENTOS = Object.entries(P.ORCAMENTO).map(([v, o]) => ({ v, t: o.nome, ico: v === "indica" ? "🤔" : "💳" }));
   const nomeDe = (lista, v) => (lista.find((o) => o.v === v) || {}).t || "";
 
+  const PROJETOS = [
+    { v: "mensal", ico: "🎬", t: "Conteúdo todo mês", s: "Reels premium, gestão do perfil e presença contínua" },
+    { v: "ia", ico: "🤖", t: "Vídeo com inteligência artificial", s: "Comercial, mascote da marca, produto em cenário impossível" },
+    { v: "evento", ico: "🎉", t: "Cobertura de evento", s: "Lançamento, inauguração, evento corporativo ou festa" },
+    { v: "site", ico: "🌐", t: "Site ou página de vendas", s: "Do cardápio com pedido no WhatsApp à loja virtual" },
+    { v: "nao_sei", ico: "💬", t: "Ainda não sei, quero orientação", s: "Conte o seu momento e a equipe indica o caminho" },
+  ];
+  const REACAO_PROJETO = {
+    mensal: ["nimbus", "Presença todo mês é o que faz a marca ser lembrada. Vamos montar o seu ritmo."],
+    ia: ["faisca", "Vídeo com IA é onde a gente faz o impossível parecer filmado. Já estou com ideias."],
+    evento: ["eco", "Evento bom merece filme. Vou separar microfones e a trilha do aftermovie."],
+    site: ["paleta", "Site com a cara da marca e o botão do WhatsApp no lugar certo. Bora desenhar."],
+    nao_sei: ["nimbus", "Perfeito: conta o seu momento que a equipe indica o melhor caminho."],
+  };
+  const IA_TIPOS = [
+    { v: "comercial", ico: "📺", t: "Comercial ou anúncio com IA", s: "Peça de impacto para Reels, anúncio ou TV" },
+    { v: "mascote", ico: "🧸", t: "Mascote ou personagem da marca", s: "Criamos o personagem e ele vira a cara dos seus vídeos" },
+    { v: "produto", ico: "🪐", t: "Produto em cenário impossível", s: "Seu produto num lugar que nenhuma câmera alcança" },
+    { v: "abertura", ico: "✨", t: "Abertura, vinheta ou clipe", s: "Logo animada, abertura de canal, clipe curto" },
+  ];
+  const IA_DURACOES = [
+    { v: "d15", ico: "⚡", t: "Até 15 segundos", s: "Direto ao ponto, ideal para anúncio" },
+    { v: "d30", ico: "🎞️", t: "Até 30 segundos", s: "Tempo para contar uma pequena história" },
+    { v: "d60", ico: "🎬", t: "Até 60 segundos", s: "Filme completo com começo, meio e fim" },
+  ];
+  const IA_QTDS = [
+    { v: 1, ico: "1️⃣", t: "1 vídeo", s: "Uma peça para testar e brilhar" },
+    { v: 3, ico: "3️⃣", t: "Pacote com 3", s: "Mais variedade e preço melhor por vídeo" },
+    { v: 5, ico: "5️⃣", t: "Pacote com 5", s: "Campanha completa com o melhor preço por vídeo" },
+  ];
+  const EV_TIPOS = [
+    { v: "lancamento", ico: "🚀", t: "Lançamento ou inauguração", s: "Produto novo, loja nova, unidade nova" },
+    { v: "corporativo", ico: "🏢", t: "Evento corporativo ou convenção", s: "Equipe, parceiros, premiação" },
+    { v: "feira", ico: "🎪", t: "Feira, congresso ou exposição", s: "Estande, palestras, bastidores" },
+    { v: "social", ico: "🎤", t: "Show, festa ou evento social", s: "Energia, público e momentos únicos" },
+  ];
+  const EV_DURACOES = [
+    { v: "ate4", ico: "⏱️", t: "Até 4 horas", s: "Cobertura de um turno" },
+    { v: "dia", ico: "☀️", t: "Um dia inteiro", s: "Do começo ao fim do evento" },
+    { v: "dias", ico: "📅", t: "Dois dias ou mais", s: "Evento com programação extensa" },
+  ];
+  const EV_ENTREGAS = [
+    { v: "reels_dia", ico: "⚡", t: "Reels editados no mesmo dia", s: "Para postar enquanto o evento acontece" },
+    { v: "fotos", ico: "📸", t: "Fotos tratadas do evento", s: "Para redes, imprensa e site" },
+    { v: "stories", ico: "📲", t: "Stories ao vivo", s: "A equipe posta durante o evento" },
+  ];
+  const SITE_TIPOS = [
+    { v: "landing", ico: "🎯", t: "Página de vendas (landing page)", s: "Uma página focada em fazer o cliente chamar" },
+    { v: "catalogo", ico: "📖", t: "Catálogo ou cardápio com pedido no WhatsApp", s: "O cliente escolhe e o pedido chega pronto" },
+    { v: "institucional", ico: "🏛️", t: "Site institucional", s: "Quem somos, serviços, prova e contato" },
+    { v: "loja", ico: "🛒", t: "Loja virtual", s: "Vender com pagamento online" },
+  ];
+  const SITE_EXTRAS = [
+    { v: "conteudo", ico: "✍️", t: "Textos e fotos feitos pela creat", s: "Você não precisa escrever nem fotografar" },
+    { v: "whatsapp", ico: "💬", t: "WhatsApp e agendamento integrados", s: "Botões e pedidos chegando no seu número" },
+    { v: "video", ico: "🎬", t: "Vídeo de apresentação na página", s: "O vídeo que vende antes da primeira linha" },
+  ];
+  const IDEIAS_PROJETO = {
+    ia: ["Seu produto atravessando um cenário de cinema, impossível de filmar, em 15 segundos.", "Um mascote da marca que apresenta as novidades toda semana.", "A abertura com a sua logo nascendo em 3D, para usar em todo vídeo."],
+    evento: ["Aftermovie de 60 segundos com os melhores momentos e a trilha da noite.", "Reels no mesmo dia, para o evento bombar enquanto acontece.", "Bastidores e depoimentos que viram conteúdo para o mês seguinte."],
+    site: ["Página que abre com o vídeo da marca e o botão do WhatsApp no primeiro toque.", "Catálogo com foto bonita e pedido montado direto no seu WhatsApp.", "Provas reais (antes e depois, números, clientes) no lugar certo para quem chega de anúncio."],
+  };
+  const avulso = () => ["ia", "evento", "site"].includes(r.projeto);
+  const mensalOuGuia = () => !avulso();
+
   // ---------------- passos ----------------
   const PARTES = ["Sobre você", "O seu negócio", "O serviço", "Investimento"];
   const PASSOS = [
@@ -146,6 +211,8 @@
         { k: "nome", rot: "Seu nome", ph: "Ex.: Ana", req: true, ac: "given-name" },
         { k: "empresa", rot: "Nome da empresa", ph: "Ex.: Biscoitos da Serra", req: true, ac: "organization" }],
       reage: (r) => ["nimbus", `Prazer, ${r.nome}! Abri a pasta “${r.empresa}” aqui na sala. Equipe, chega mais.`] },
+    { id: "projeto", parte: 0, titulo: "O que {empresa} quer construir com a gente?", ajuda: "Escolha o que está mais perto. Dá para combinar outras coisas na conversa.",
+      tipo: "um", campo: "projeto", opcoes: PROJETOS, reage: (r) => REACAO_PROJETO[r.projeto] },
     { id: "ramo", parte: 0, titulo: "Qual é o ramo do seu negócio?", tipo: "um", campo: "ramo", opcoes: RAMOS, grade: true,
       livre: { k: "negocio_txt", rot: "Conte em uma frase o que vocês fazem", ph: "Ex.: fábrica de biscoitos caseiros, vendemos para mercados da região" },
       reage: (r) => ["faisca", REACAO_RAMO[r.ramo]] },
@@ -155,36 +222,57 @@
         { k: "instagram", rot: "Instagram da empresa", ph: "@suaempresa", nota: "Opcional. Se tiver, a equipe já dá uma olhada.", req: false },
         { k: "whatsapp", rot: "Seu WhatsApp", ph: "(75) 99999-9999", req: true, tel: true, ac: "tel" }],
       reage: (r) => r.instagram ? ["paleta", `Abrindo o ${r.instagram} para estudar as cores e a cara da marca.`] : ["paleta", "Sem Instagram por enquanto? Ótimo: começamos do jeito certo, sem nada para desfazer."] },
-    { id: "objetivo", parte: 1, titulo: "O que você mais quer conquistar com vídeo?", tipo: "um", campo: "objetivo", opcoes: OBJETIVOS,
+    { id: "objetivo", parte: 1, so: ["mensal", "nao_sei"], titulo: "O que você mais quer conquistar com vídeo?", tipo: "um", campo: "objetivo", opcoes: OBJETIVOS,
       reage: (r) => REACAO_OBJ[r.objetivo] },
-    { id: "visao", parte: 1, titulo: "Como você enxerga o digital no crescimento da empresa?", tipo: "um", campo: "visao", opcoes: VISOES,
+    { id: "visao", parte: 1, so: ["mensal", "nao_sei", "site"], titulo: "Como você enxerga o digital no crescimento da empresa?", tipo: "um", campo: "visao", opcoes: VISOES,
       livre: { k: "visao_txt", rot: "Onde você quer que a empresa esteja daqui a 1 ano?", ph: "Ex.: vendendo em 3 cidades novas e com o perfil gerando pedidos" },
       reage: (r) => REACAO_VISAO[r.visao] },
     { id: "dor", parte: 1, titulo: "O que mais pesa hoje?", ajuda: "Marque até 3.", tipo: "varios", campo: "dores", max: 3, opcoes: DORES, minimo: 1,
       livre: { k: "dor_txt", rot: "Ou conte com suas palavras", ph: "Ex.: o pessoal vê o produto no mercado e não sabe quem somos" },
       reage: (r) => REACAO_DOR[r.dores[0]] },
-    { id: "momento", parte: 1, titulo: "Em que momento está o seu negócio?", tipo: "um", campo: "momento", opcoes: MOMENTOS,
+    { id: "momento", parte: 1, so: ["mensal", "nao_sei"], titulo: "Em que momento está o seu negócio?", tipo: "um", campo: "momento", opcoes: MOMENTOS,
       reage: (r) => ["nimbus", r.momento === "comecando" ? "Começar com vídeo premium coloca vocês na frente de quem já está no mercado há anos." :
         r.momento === "estabelecido" ? "Quem já é referência precisa de vídeo à altura. É aí que a gente brilha." :
         r.momento === "virada" ? "Mudança de marca pede estreia. Vamos fazer a nova fase parecer filme." : "Hora certa: vídeo bom acelera o que já funciona."] },
-    { id: "modos", parte: 2, titulo: "Antes de escolher: como a creat.MTT trabalha", tipo: "info",
+    { id: "modos", parte: 2, so: ["mensal"], titulo: "Antes de escolher: como a creat.MTT trabalha", tipo: "info",
       reage: () => ["nimbus", "É assim que a creat.MTT trabalha com cada cliente. Agora monte o seu pacote."] },
-    { id: "reels", parte: 2, titulo: "Quantos Reels por mês você quer?", ajuda: "Cada um com roteiro, direção, edição premium, legenda animada, cor e som.",
+    { id: "reels", parte: 2, so: ["mensal"], titulo: "Quantos Reels por mês você quer?", ajuda: "Cada um com roteiro, direção, edição premium, legenda animada, cor e som.",
       tipo: "um", campo: "reels", opcoes: REELS,
       reage: (r) => r.reelsIndicado ? ["orbita", r.reels === 8 ? "Pelo que você contou, a equipe indica 8 Reels: dois por semana mostram ao comprador e ao revendedor que o produto sai." : "Pelo que você contou, a equipe indica começar com 4 Reels, um por semana, e subir quando o retorno aparecer."] : ["orbita", r.reels >= 12 ? `${r.reels} Reels: já reservei a ilha de edição para ${r.empresa}.` : `${r.reels} Reels no mês, todos no padrão cinema. Anotado.`] },
-    { id: "captacao", parte: 2, titulo: "Quem grava?", tipo: "um", campo: "captacao", opcoes: CAPTACOES,
+    { id: "captacao", parte: 2, so: ["mensal"], titulo: "Quem grava?", tipo: "um", campo: "captacao", opcoes: CAPTACOES,
       reage: (r) => r.captacao === "imersao" ? ["eco", "Imersão! Vou levar o microfone de lapela e captar o som real da produção."] :
         r.captacao === "misto" ? ["faisca", "Misto é esperto: na imersão a gente grava o que é difícil; no dia a dia vocês seguem o roteiro."] :
         ["verbo", "Vocês recebem o roteiro de cada vídeo com o enquadramento desenhado. Fica fácil gravar."] },
-    { id: "extras", parte: 2, titulo: "Mais alguma coisa para {empresa}?", ajuda: "Opcional. Marque o que fizer sentido.", tipo: "varios", campo: "extras", opcoes: EXTRAS_OP, minimo: 0,
+    { id: "extras", parte: 2, so: ["mensal"], titulo: "Mais alguma coisa para {empresa}?", ajuda: "Opcional. Marque o que fizer sentido.", tipo: "varios", campo: "extras", opcoes: EXTRAS_OP, minimo: 0,
       livre: { k: "demanda_txt", rot: "Precisa de algo que não está aqui?", ph: "Ex.: vídeo para o lançamento de um sabor novo, catálogo para revendedor" },
       reage: (r) => r.extras.includes("trafego") ? ["nimbus", "Com tráfego pago, os vídeos chegam em quem ainda não te conhece, inclusive em outras cidades."] :
         r.extras.length ? ["paleta", "Anotado. Tudo com a mesma identidade, para a marca ser reconhecida de longe."] : ["nimbus", "Perfeito, foco total nos vídeos."] },
-    { id: "orcamento", parte: 3, titulo: "Quanto você pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
+    { id: "ia_tipo", parte: 2, so: ["ia"], titulo: "Que tipo de vídeo com IA?", tipo: "um", campo: "ia_tipo", opcoes: IA_TIPOS,
+      livre: { k: "ia_txt", rot: "Se já tiver uma ideia, conte aqui", ph: "Ex.: o biscoito caindo em câmera lenta num mar de chocolate" },
+      reage: (r) => ["faisca", r.ia_tipo === "mascote" ? "Mascote é investimento que se paga: ele aparece em todo vídeo depois." : "Isso vai parar a rolagem de qualquer um. Anotado."] },
+    { id: "ia_duracao", parte: 2, so: ["ia"], titulo: "Qual a duração de cada vídeo?", tipo: "um", campo: "ia_duracao", opcoes: IA_DURACOES,
+      reage: () => ["orbita", "Duração anotada. Já sei quantas cenas vou montar."] },
+    { id: "ia_qtd", parte: 2, so: ["ia"], titulo: "Quantos vídeos?", tipo: "um", campo: "ia_qtd", numero: true, opcoes: IA_QTDS,
+      reage: (r) => ["nimbus", r.ia_qtd > 1 ? "Pacote é mais inteligente: a mesma direção de arte em todas as peças, com preço melhor." : "Um vídeo para começar. Se gostar, a gente transforma em série."] },
+    { id: "ev_tipo", parte: 2, so: ["evento"], titulo: "Que evento é?", tipo: "um", campo: "ev_tipo", opcoes: EV_TIPOS,
+      livre: { k: "ev_txt", rot: "Data, cidade e público aproximado", ph: "Ex.: 15 de março, Feira de Santana, umas 200 pessoas" },
+      reage: () => ["eco", "Evento anotado. Vou planejar onde fica cada câmera e cada microfone."] },
+    { id: "ev_duracao", parte: 2, so: ["evento"], titulo: "Quanto tempo de cobertura?", ajuda: "O filme do evento (aftermovie) já vem incluído.", tipo: "um", campo: "ev_duracao", opcoes: EV_DURACOES,
+      reage: () => ["nimbus", "Escala da equipe montada para esse tempo."] },
+    { id: "ev_entregas", parte: 2, so: ["evento"], titulo: "Além do filme do evento, quer mais alguma entrega?", ajuda: "Opcional.", tipo: "varios", campo: "ev_entregas", opcoes: EV_ENTREGAS, minimo: 0,
+      reage: (r) => ["orbita", r.ev_entregas.includes("reels_dia") ? "Reels no mesmo dia: deixo a ilha de edição montada no evento." : "Perfeito, foco total no filme."] },
+    { id: "site_tipo", parte: 2, so: ["site"], titulo: "Que tipo de site?", tipo: "um", campo: "site_tipo", opcoes: SITE_TIPOS,
+      livre: { k: "site_txt", rot: "Algum site que você admira? Cole o endereço ou descreva", ph: "Ex.: gosto de site escuro, com vídeo no topo" },
+      reage: () => ["paleta", "Já estou rascunhando a primeira tela."] },
+    { id: "site_extras", parte: 2, so: ["site"], titulo: "O que mais o site precisa?", ajuda: "Opcional.", tipo: "varios", campo: "site_extras", opcoes: SITE_EXTRAS, minimo: 0,
+      reage: (r) => ["verbo", r.site_extras.includes("conteudo") ? "Deixa os textos comigo: escritos para vender." : "Anotado. Tudo pensado para o cliente chamar no WhatsApp."] },
+    { id: "orcamento", parte: 3, titulo: (r) => avulso() ? "Quanto você pode investir neste projeto?" : "Quanto você pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
       tipo: "um", campo: "orcamento", opcoes: ORCAMENTOS,
       reage: () => ["orbita", "Fechando a conta do seu pacote agora."] },
     { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd" },
   ];
+
+  function passos() { const t = r.projeto || "mensal"; return PASSOS.filter((p) => !p.so || p.so.includes(t)); }
 
   // ---------------- mesa da equipe: os agentes usando os dados ao vivo ----------------
   // Para cada resposta: o cartão que entra na ficha e as tarefas que os agentes pegam com aquele dado.
@@ -201,22 +289,39 @@
     reels: (r) => ({ ficha: [["🎬", `${r.reels}${r.reels === 16 ? "+" : ""} Reels/mês${r.reelsIndicado ? " (indicação)" : ""}`]], tarefas: [["orbita", `Reservando a ilha de edição: ${r.reels} vídeos`], ["eco", "Separando trilhas e efeitos"]] }),
     captacao: (r) => ({ ficha: [["🎥", nomeDe(CAPTACOES, r.captacao)]], tarefas: [r.captacao === "cliente" ? ["verbo", "Preparando o roteiro com enquadramento"] : ["nimbus", `Encaixando a imersão na agenda`], ["eco", "Checando microfones para a gravação"]] }),
     extras: (r) => ({ ficha: [...r.extras.map((v) => ["➕", nomeDe(EXTRAS_OP, v)]), ...(r.demanda_txt.trim() ? [["✍️", curto(r.demanda_txt, 30)]] : [])], tarefas: [["paleta", "Juntando tudo na mesma identidade"], ...(r.demanda_txt.trim() ? [["nimbus", "Avaliando o pedido extra"]] : [])] }),
+    projeto: (r) => ({ ficha: [["🧩", nomeDe(PROJETOS, r.projeto)]], tarefas: [["nimbus", `Separando a equipe certa para: ${nomeDe(PROJETOS, r.projeto).toLowerCase()}`]] }),
+    ia_tipo: (r) => ({ ficha: [["🤖", nomeDe(IA_TIPOS, r.ia_tipo)], ...(r.ia_txt.trim() ? [["💡", curto(r.ia_txt, 30)]] : [])], tarefas: [["faisca", "Desenhando o conceito visual"], ["paleta", "Montando o quadro de referências"]] }),
+    ia_duracao: (r) => ({ ficha: [["⏱️", nomeDe(IA_DURACOES, r.ia_duracao)]], tarefas: [["orbita", "Planejando as cenas"]] }),
+    ia_qtd: (r) => ({ ficha: [["🎞️", nomeDe(IA_QTDS, r.ia_qtd)]], tarefas: [["eco", "Escolhendo a trilha da série"]] }),
+    ev_tipo: (r) => ({ ficha: [["🎉", nomeDe(EV_TIPOS, r.ev_tipo)], ...(r.ev_txt.trim() ? [["📅", curto(r.ev_txt, 30)]] : [])], tarefas: [["nimbus", "Reservando a equipe para a data"], ["eco", "Planejando som ambiente e entrevistas"]] }),
+    ev_duracao: (r) => ({ ficha: [["⏱️", nomeDe(EV_DURACOES, r.ev_duracao)]], tarefas: [["orbita", "Montando a escala de câmeras"]] }),
+    ev_entregas: (r) => ({ ficha: r.ev_entregas.map((v) => ["➕", nomeDe(EV_ENTREGAS, v)]), tarefas: [["verbo", "Escrevendo o roteiro do aftermovie"]] }),
+    site_tipo: (r) => ({ ficha: [["🌐", nomeDe(SITE_TIPOS, r.site_tipo)], ...(r.site_txt.trim() ? [["⭐", curto(r.site_txt, 30)]] : [])], tarefas: [["paleta", "Rascunhando a primeira tela"], ["verbo", "Escrevendo o título que vende"]] }),
+    site_extras: (r) => ({ ficha: r.site_extras.map((v) => ["➕", nomeDe(SITE_EXTRAS, v)]), tarefas: [["nimbus", "Fechando o escopo do site"]] }),
     orcamento: (r) => ({ ficha: [["💳", nomeDe(ORCAMENTOS, r.orcamento)]], tarefas: [["orbita", "Fechando a conta do pacote"], ["nimbus", "Conferindo o plano que cabe hoje"]] }),
   };
   const ficha = new Map(); // id do passo -> cartões
   function pintarFicha(novo) {
     const ul = $("#ficha"); if (!ul) return;
     const itens = [];
-    for (const [id, cartoes] of ficha) for (const [ico, t] of cartoes) if (t) itens.push({ id, ico, t });
+    const ativos = new Set(passos().map((p) => p.id));
+    for (const [id, cartoes] of ficha) if (ativos.has(id)) for (const [ico, t] of cartoes) if (t) itens.push({ id, ico, t });
     const est = estimativaAoVivo();
-    if (est) itens.push({ id: "preco", ico: "💰", t: `Estimativa: ${reais(est.min)} a ${reais(est.max)}` });
+    if (est) itens.push({ id: "preco", ico: "💰", t: `Referência: ${reais(est.min)} a ${reais(est.max)}${est.unico ? "" : "/mês"}` });
     ul.innerHTML = itens.map((x) => `<li class="${x.id === novo || x.id === "preco" && novo ? "novo" : ""}${x.id === "preco" ? " preco" : ""}"><span aria-hidden="true">${x.ico}</span>${esc(curto(x.t, 44))}</li>`).join("");
     $("#fichaNome").textContent = r.empresa || "sua empresa";
     requestAnimationFrame(() => { ul.scrollLeft = ul.scrollWidth; });
   }
+  function calc(orcamento) {
+    if (avulso()) return P.calcularProjeto({ ...r, orcamento });
+    return P.calcular({ reels: r.reels || 4, extras: r.extras, captacao: r.captacao, orcamento });
+  }
   function estimativaAoVivo() {
-    if (!r.reels) return null;
-    return P.calcular({ reels: r.reels, extras: r.extras, captacao: r.captacao, orcamento: "indica" });
+    if (r.projeto === "ia" && !r.ia_duracao) return null;
+    if (r.projeto === "evento" && !r.ev_duracao) return null;
+    if (r.projeto === "site" && !r.site_tipo) return null;
+    if (!avulso() && !r.reels) return null;
+    return calc("indica");
   }
   let vivoSeq = 0;
   async function trabalhar(tarefas) {
@@ -239,7 +344,8 @@
   }
 
   // ---------------- estado ----------------
-  const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false, negocio_txt: "", visao: "", visao_txt: "", dor_txt: "", demanda_txt: "", obs_txt: "" };
+  const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false, negocio_txt: "", visao: "", visao_txt: "", dor_txt: "", demanda_txt: "", obs_txt: "", projeto: "", ia_tipo: "", ia_duracao: "", ia_qtd: 0, ia_txt: "", ev_tipo: "", ev_duracao: "", ev_entregas: [], ev_txt: "", site_tipo: "", site_extras: [], site_txt: "", hp: "" };
+  let inicio = 0;
   let i = 0;
   let avanco = 0;
   const ref = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
@@ -294,7 +400,7 @@
   $("#abertura").addEventListener("pointerdown", () => SOM.destravar(), { once: true });
   $("#comecar").addEventListener("click", () => {
     SOM.destravar(); SOM.passar();
-    mostrar("quiz"); montarEquipe(); render();
+    inicio = Date.now(); mostrar("quiz"); montarEquipe(); render();
     falar("nimbus", "Oi! Sou o Nimbus, da direção. A equipe vai montar a sua proposta enquanto você responde.");
   });
 
@@ -330,15 +436,16 @@
       <textarea name="${l.k}" rows="2" maxlength="300" placeholder="${esc(l.ph)}">${esc(r[l.k])}</textarea></label>`;
   }
   function render() {
-    const p = PASSOS[i];
+    const lista = passos();
+    const p = lista[i];
     const f = $("#pergunta");
-    const pct = Math.round((i / PASSOS.length) * 100);
+    const pct = Math.round((i / lista.length) * 100);
     $(".barra span").style.width = pct + "%";
     $(".barra").setAttribute("aria-valuenow", String(pct));
     $("#etapa").textContent = `Parte ${p.parte + 1} de 4 · ${PARTES[p.parte]}`;
     $("#voltar").style.visibility = i === 0 ? "hidden" : "visible";
     $("#seguir").textContent = p.tipo === "lgpd" ? "Ver minha proposta" : p.tipo === "varios" && p.minimo === 0 && !r[p.campo].length ? "Pular" : "Continuar";
-    let h = `<h2>${esc(preencher(p.titulo))}</h2>${p.ajuda ? `<p class="ajuda">${esc(preencher(p.ajuda))}</p>` : ""}`;
+    let h = `<h2>${esc(preencher(typeof p.titulo === "function" ? p.titulo(r) : p.titulo))}</h2>${p.ajuda ? `<p class="ajuda">${esc(preencher(p.ajuda))}</p>` : ""}`;
     if (p.tipo === "campos") {
       h += p.campos.map((c) => `<label class="campo" data-k="${c.k}"><span>${esc(c.rot)}${c.req ? "" : " (opcional)"}</span>
         <input type="${c.tel ? "tel" : "text"}" name="${c.k}" value="${esc(r[c.k])}" placeholder="${esc(c.ph)}" ${c.ac ? `autocomplete="${c.ac}"` : ""} ${c.tel ? 'inputmode="tel"' : ""} maxlength="${c.tel ? 20 : 80}" enterkeyhint="next">
@@ -356,6 +463,7 @@
         <div class="modo"><h3>📡 De perto, de qualquer cidade</h3><p>Reunião por vídeo toda semana, pasta compartilhada com tudo, aprovação pelo celular e relatório do mês. Se a empresa é longe, a imersão vai até vocês com o deslocamento combinado.</p></div>
       </div>`;
     } else if (p.tipo === "lgpd") {
+      h += `<label class="hp" aria-hidden="true">Não preencha<input name="hp" tabindex="-1" autocomplete="off"></label>`;
       h += livreHTML({ k: "obs_txt", rot: "Algo mais que a equipe precisa saber?", ph: "Prazo, datas importantes, produto que quer destacar, o que não gostou em trabalhos anteriores" });
       h += `<label class="lgpd"><input type="checkbox" id="lgpd" ${r.lgpd ? "checked" : ""}>
         <span>${TEXTO_LGPD.replace("Autorizo a creat.MTT a guardar estas respostas", "<b>Autorizo a creat.MTT a guardar estas respostas</b>")}</span></label>`;
@@ -381,6 +489,7 @@
   function ligar(p) {
     const f = $("#pergunta");
     f.querySelectorAll("textarea").forEach((t) => t.addEventListener("input", () => { r[t.name] = t.value; }));
+    const hp = f.querySelector('input[name="hp"]'); if (hp) hp.addEventListener("input", () => { r.hp = hp.value; });
     if (p.tipo === "campos") {
       f.querySelectorAll("input").forEach((inp) => {
         inp.addEventListener("input", () => {
@@ -399,11 +508,11 @@
     } else if (p.tipo === "um") {
       f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", (ev) => {
         if (p.campo === "reels") r.reelsIndicado = b.dataset.v === "indica";
-        const v = p.campo === "reels" ? (b.dataset.v === "indica" ? recomendarReels() : Number(b.dataset.v)) : b.dataset.v;
+        const v = p.campo === "reels" ? (b.dataset.v === "indica" ? recomendarReels() : Number(b.dataset.v)) : p.numero ? Number(b.dataset.v) : b.dataset.v;
         r[p.campo] = v; SOM.escolha();
         f.querySelectorAll(".opcao").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
         atualizarSeguir();
-        if (ev.detail > 0 && !p.livre) { const meu = ++avanco; setTimeout(() => { if (PASSOS[i] === p && meu === avanco) seguir(); }, reduzido ? 0 : 340); }
+        if (ev.detail > 0 && !p.livre) { const meu = ++avanco; setTimeout(() => { if (passos()[i] === p && meu === avanco) seguir(); }, reduzido ? 0 : 340); }
       }));
     } else if (p.tipo === "varios") {
       f.querySelectorAll(".opcao").forEach((b) => b.addEventListener("click", () => {
@@ -437,7 +546,7 @@
     return true;
   }
   function atualizarSeguir() {
-    const p = PASSOS[i];
+    const p = passos()[i];
     // campos: o botão fica ativo e aponta o que falta ao tocar; nos outros, só ativa quando válido
     $("#seguir").disabled = p.tipo === "campos" ? false : !valido(p);
   }
@@ -451,12 +560,12 @@
   }
 
   function seguir() {
-    const p = PASSOS[i];
+    const p = passos()[i];
     if (!valido(p, true)) { SOM.toque(); const e = $(".campo.erro input"); if (e) e.focus(); return; }
     if (p.tipo === "campos") normalizar();
     if (p.reage) { const [quem, txt] = p.reage(r) || []; falar(quem, txt); }
     registrarMesa(p);
-    if (i === PASSOS.length - 1) return enviar();
+    if (i === passos().length - 1) return enviar();
     i++; avanco++; SOM.passar(); history.pushState({ passo: i }, ""); navegou = true; render();
   }
   $("#seguir").addEventListener("click", seguir);
@@ -471,26 +580,36 @@
       `Olá, Marcos! Aqui é ${r.nome}, da empresa ${r.empresa}.`,
       "Montei minha proposta no app da creat.MTT:",
       "",
+      `• Projeto: ${nomeDe(PROJETOS, r.projeto)}`,
       `• Ramo: ${nomeDe(RAMOS, r.ramo)}`,
       `• Cidade: ${r.cidade}`,
       `• Instagram: ${r.instagram || "ainda não tenho"}`,
       r.negocio_txt.trim() ? `• O que fazemos: ${r.negocio_txt.trim()}` : null,
-      `• Objetivo: ${nomeDe(OBJETIVOS, r.objetivo)}`,
-      `• Visão do digital: ${nomeDe(VISOES, r.visao)}${r.visao_txt.trim() ? ` (${r.visao_txt.trim()})` : ""}`,
+      r.objetivo ? `• Objetivo: ${nomeDe(OBJETIVOS, r.objetivo)}` : null,
+      r.visao ? `• Visão do digital: ${nomeDe(VISOES, r.visao)}${r.visao_txt.trim() ? ` (${r.visao_txt.trim()})` : ""}` : null,
       `• O que mais pesa hoje: ${r.dores.map((v) => nomeDe(DORES, v)).join("; ")}${r.dor_txt.trim() ? ` (${r.dor_txt.trim()})` : ""}`,
-      `• Momento: ${nomeDe(MOMENTOS, r.momento)}`,
-      `• Reels por mês: ${r.reels}${r.reels === 16 ? " ou mais" : ""}${r.reelsIndicado ? " (indicação da equipe)" : ""}`,
-      `• Gravação: ${nomeDe(CAPTACOES, r.captacao)}`,
-      `• Extras: ${textoExtras()}`,
+      r.momento ? `• Momento: ${nomeDe(MOMENTOS, r.momento)}` : null,
+      ...linhasProjeto(),
       r.demanda_txt.trim() ? `• Preciso também: ${r.demanda_txt.trim()}` : null,
       `• Quanto posso investir hoje: ${nomeDe(ORCAMENTOS, r.orcamento)}`,
       r.obs_txt.trim() ? `• Observações: ${r.obs_txt.trim()}` : null,
       "",
-      `Estimativa do app: ${reais(c.min)} a ${reais(c.max)} por mês (base: plano ${c.plano.nome}).`,
-      c.cabe ? `Para começar dentro do meu orçamento: plano ${c.cabe.nome}, ${reais(c.cabe.preco)} por mês.` : null,
+      `Faixa de referência do app: ${reais(c.min)} a ${reais(c.max)}${c.unico ? " (valor do projeto)" : " por mês"}.`,
+      c.cabe ? `Versão que cabe no meu orçamento: ${reais(c.cabe.min)} a ${reais(c.cabe.max)} por mês (${c.cabe.linhas.map((l) => l.nome).join("; ")}).` : null,
       "Quero conversar para fechar.",
     ].filter((l) => l !== null).filter((l, k, a) => l !== "" || (a[k - 1] !== "" && k > 0)).join("\n");
   }
+
+  function linhasProjeto() {
+    if (r.projeto === "mensal") return [
+      `• Reels por mês: ${r.reels}${r.reels === 16 ? " ou mais" : ""}${r.reelsIndicado ? " (indicação da equipe)" : ""}`,
+      `• Gravação: ${nomeDe(CAPTACOES, r.captacao)}`, `• Extras: ${textoExtras()}`];
+    if (r.projeto === "ia") return [`• Vídeo com IA: ${nomeDe(IA_TIPOS, r.ia_tipo)} · ${nomeDe(IA_DURACOES, r.ia_duracao)} · ${nomeDe(IA_QTDS, r.ia_qtd)}`, r.ia_txt.trim() ? `• Ideia: ${r.ia_txt.trim()}` : null];
+    if (r.projeto === "evento") return [`• Evento: ${nomeDe(EV_TIPOS, r.ev_tipo)} · ${nomeDe(EV_DURACOES, r.ev_duracao)}`, `• Entregas extras: ${r.ev_entregas.map((v) => nomeDe(EV_ENTREGAS, v)).join(", ") || "só o filme do evento"}`, r.ev_txt.trim() ? `• Data e local: ${r.ev_txt.trim()}` : null];
+    if (r.projeto === "site") return [`• Site: ${nomeDe(SITE_TIPOS, r.site_tipo)}`, `• Extras do site: ${r.site_extras.map((v) => nomeDe(SITE_EXTRAS, v)).join(", ") || "nenhum"}`, r.site_txt.trim() ? `• Referência: ${r.site_txt.trim()}` : null];
+    return ["• Quero orientação da equipe sobre o melhor caminho"];
+  }
+  function detalhesProjeto() { return linhasProjeto().filter(Boolean).map((l) => l.replace(/^• /, "")).join(" | ").slice(0, 300); }
 
   // devolve "ok", "recusado" (4xx que não adianta repetir) ou "falhou" (rede, tempo, 5xx, 408, 429)
   async function gravar(registro) {
@@ -521,23 +640,25 @@
   })();
 
   async function enviar() {
-    const c = P.calcular({ reels: r.reels, extras: r.extras, captacao: r.captacao, orcamento: r.orcamento });
+    const c = calc(r.orcamento);
+    const robo = !!r.hp || Date.now() - inicio < 15000; // armadilha preenchida ou tudo respondido em menos de 15 s
     const registro = {
+      tipo_projeto: nomeDe(PROJETOS, r.projeto), detalhes_projeto: detalhesProjeto(),
       nome: r.nome, empresa: r.empresa, ramo: nomeDe(RAMOS, r.ramo), cidade: r.cidade, instagram: r.instagram,
       whatsapp: r.whatsapp.replace(/\D/g, ""), objetivo: nomeDe(OBJETIVOS, r.objetivo), dor: [r.dores.map((v) => nomeDe(DORES, v)).join("; "), r.dor_txt.trim()].filter(Boolean).join(" · ").slice(0, 300),
       negocio_descricao: r.negocio_txt.trim().slice(0, 300), visao_digital: [nomeDe(VISOES, r.visao), r.visao_txt.trim()].filter(Boolean).join(" · ").slice(0, 300),
       demanda_extra: r.demanda_txt.trim().slice(0, 300), observacoes: r.obs_txt.trim().slice(0, 300),
-      momento: nomeDe(MOMENTOS, r.momento), reels_mes: r.reels, extras: r.extras.map((v) => nomeDe(EXTRAS_OP, v)),
+      momento: nomeDe(MOMENTOS, r.momento), ...(r.projeto === "mensal" ? { reels_mes: r.reels } : {}), extras: r.extras.map((v) => nomeDe(EXTRAS_OP, v)),
       captacao: nomeDe(CAPTACOES, r.captacao), orcamento: nomeDe(ORCAMENTOS, r.orcamento),
-      plano_sugerido: c.plano.nome, faixa_min: c.min, faixa_max: c.max, plano_que_cabe: c.cabe ? `${c.cabe.nome} (${reais(c.cabe.preco)})` : "",
+      plano_sugerido: nomeDe(PROJETOS, r.projeto), faixa_min: c.min, faixa_max: c.max, plano_que_cabe: c.cabe ? `${reais(c.cabe.min)} a ${reais(c.cabe.max)}/mês: ${c.cabe.linhas.map((l) => l.nome).join("; ")}`.slice(0, 80) : "",
       resumo: resumoZap(c), consentimento_lgpd: true,
       consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()} · ${TEXTO_LGPD}`, origem: `${origem}${refeito ? " · refeito" : ""}`.slice(0, 60), ref, status: "novo",
     };
     mostrar("montagem");
     $("#mEmpresa").textContent = r.empresa;
-    const envio = gravar(registro);
+    const envio = robo ? Promise.resolve("ok") : gravar(registro);
     // aviso automático no WhatsApp do Marcos (função do servidor; se estiver desligada, nada muda para o cliente)
-    try { fetch("/api/aviso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref, resumo: registro.resumo, curto: `${r.nome} · ${r.empresa} · ${nomeDe(RAMOS, r.ramo)} · ${r.cidade} · ${reais(registro.faixa_min)} a ${reais(registro.faixa_max)}/mês` }), keepalive: true }).catch(() => {}); } catch (_) {}
+    if (!robo) try { fetch("/api/aviso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref, resumo: registro.resumo, curto: `${r.nome} · ${r.empresa} · ${nomeDe(RAMOS, r.ramo)} · ${r.cidade} · ${reais(registro.faixa_min)} a ${reais(registro.faixa_max)}${c.unico ? "" : "/mês"} · ${nomeDe(PROJETOS, r.projeto)}` }), keepalive: true }).catch(() => {}); } catch (_) {}
     await montagem();
     const res = await envio;
     const ok = res === "ok";
@@ -548,11 +669,11 @@
   async function montagem() {
     const tarefas = [
       ["nimbus", `Lendo as respostas de ${r.empresa}`],
-      ["faisca", "Escolhendo o gancho dos primeiros Reels"],
-      ["verbo", "Escrevendo as 3 primeiras ideias de vídeo"],
+      ["faisca", r.projeto === "site" ? "Desenhando a primeira tela do site" : r.projeto === "evento" ? "Planejando os momentos do filme" : r.projeto === "ia" ? "Fechando o conceito do vídeo com IA" : "Escolhendo o gancho dos primeiros Reels"],
+      ["verbo", "Escrevendo as 3 primeiras ideias para vocês"],
       ["paleta", "Separando a cor e a tipografia da marca"],
       ["eco", "Afinando a trilha e os sons"],
-      ["orbita", "Fechando a conta do seu pacote"],
+      ["orbita", "Fechando a faixa de referência"],
     ];
     const ul = $("#tarefas");
     ul.innerHTML = tarefas.map(([id, t]) => { const a = ag(id); return `<li class="tarefa" style="--cor:${a.cor}"><span class="rosto">${AVATAR(a.id, a.cor)}</span><p><b>${a.nome}</b> · ${esc(t)}</p><span class="ok" aria-hidden="true"></span></li>`; }).join("");
@@ -579,44 +700,59 @@
 
   function resultado(c, gravou) {
     const zap = `https://wa.me/${CONFIG.whatsappMarcos}?text=${encodeURIComponent(resumoZap(c))}`;
-    const ideias = IDEIAS[r.ramo] || IDEIAS.servicos;
+    const ehMensal = r.projeto === "mensal";
+    const ideias = avulso() ? IDEIAS_PROJETO[r.projeto] : (IDEIAS[r.ramo] || IDEIAS.servicos);
+    const tituloIdeias = r.projeto === "ia" ? "3 ideias de vídeo com IA para" : r.projeto === "evento" ? "3 ideias para o filme do evento de" : r.projeto === "site" ? "3 ideias para o site de" : "3 Reels que a equipe já imaginou para";
     const temTrafego = r.extras.includes("trafego");
     const orc = nomeDe(ORCAMENTOS, r.orcamento);
+    const unidade = c.unico ? "valor do projeto" : "por mês";
     const el = $("#resultado");
     el.innerHTML = `
       <div class="res-topo">
-        <p class="sobre">Proposta para ${esc(r.empresa)} · ${esc(r.cidade)}</p>
+        <p class="sobre">${esc(nomeDe(PROJETOS, r.projeto))} · ${esc(r.empresa)} · ${esc(r.cidade)}</p>
         <h1>${esc(r.nome)}, este é o caminho que a equipe montou para vocês.</h1>
       </div>
-      <section class="preco" aria-label="Investimento estimado">
-        <div class="rotulo">Investimento estimado</div>
-        <div class="valor"><span style="white-space:nowrap">${reais(c.min)} a</span> <span style="white-space:nowrap">${reais(c.max)}</span> <small>por mês</small></div>
-        <p class="nota">Base: plano ${esc(c.plano.nome)}, ajustado ao que você escolheu. É uma estimativa: o Marcos confirma a proposta final com você numa conversa rápida.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}</p>
-        <ul>${c.linhas.map((l) => `<li>${esc(l.nome)}</li>`).join("")}${r.extras.includes("gestao") ? "" : ""}<li>Relatório do mês e aprovação de tudo pelo celular</li></ul>
+      <section class="preco" aria-label="Faixa de referência">
+        <div class="rotulo">Faixa de referência</div>
+        <div class="valor"><span style="white-space:nowrap">${reais(c.min)} a</span> <span style="white-space:nowrap">${reais(c.max)}</span> <small>${unidade}</small></div>
+        <p class="nota">Não é um orçamento fechado: é o ponto de partida da conversa. O Marcos ajusta com você o que entra, o prazo e a forma de pagamento.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}${r.projeto === "evento" ? " Se o evento for em outra cidade, o deslocamento é combinado à parte." : ""}${r.projeto === "site" ? " O domínio (o endereço do site) fica no seu nome." : ""}</p>
+        <ul>${c.linhas.map((l) => `<li>${esc(l.nome)}</li>`).join("")}${ehMensal ? "<li>Relatório do mês e aprovação de tudo pelo celular</li>" : ""}</ul>
       </section>
-      ${c.cabe ? `<section class="cabe" aria-label="O que cabe hoje">
-        <h3>Para começar hoje dentro de “${esc(orc)}”</h3>
-        <p>Plano <b>${esc(c.cabe.nome)}</b> por <b>${reais(c.cabe.preco)} por mês</b>. Já coloca ${esc(r.empresa)} com vídeo de padrão cinema no ar, e dá para subir de plano quando o retorno aparecer.</p>
-        <ul>${c.cabe.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>` : ""}
-      <section class="bloco">
-        <h3>3 Reels que a equipe já imaginou para ${esc(r.empresa)}</h3>
-        <p>${["alimentos", "industria"].includes(r.ramo) ? "Revendedor e mercado compram prova de que o produto sai. Estes vídeos são essa prova." : "Do Faísca e do Verbo, a partir das suas respostas."}</p>
-        <ol class="ideias">${ideias.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
-      </section>
-      <section class="bloco">
-        <h3>Como a creat acompanha, de perto</h3>
-        <p>Calendário do mês para você aprovar, reunião por vídeo toda semana, pasta compartilhada com todos os arquivos e relatório no fim do mês. ${r.captacao === "cliente" ? "Vocês gravam com roteiro e enquadramento desenhados por nós." : "Na imersão, a equipe vai até vocês; se for outra cidade, o deslocamento é combinado antes."}</p>
-      </section>
-      <section aria-label="Planos">
-        <h3 style="margin:4px 0 10px;font-size:19px">Os planos da casa</h3>
-        <div class="planos">${P.PLANOS.map((pl) => `<article class="plano ${pl.id === c.plano.id ? "seu" : ""}">
-          ${pl.id === c.plano.id ? '<div class="selo-seu">Mais perto do seu caso</div>' : ""}
-          <header><strong>${esc(pl.nome)}</strong><span>a partir de <b>${reais(pl.preco)}</b>/mês</span></header>
-          <ul>${pl.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></article>`).join("")}</div>
+      ${c.cabe ? `<section class="cabe" aria-label="Versão que cabe no orçamento">
+        <h3>Uma versão que cabe em “${esc(orc)}”</h3>
+        <p>A mesma proposta, enxugada para começar agora: <b>${reais(c.cabe.min)} a ${reais(c.cabe.max)} por mês</b>. Quando o retorno aparecer, a gente completa o resto.</p>
+        <ul>${c.cabe.linhas.map((l) => `<li>${esc(l.nome)}</li>`).join("")}</ul></section>` : ""}
+      ${c.unico && c.cabeNoOrcamento === false ? `<section class="cabe" aria-label="Começar menor">
+        <h3>Cabe no seu momento</h3>
+        <p>Dá para começar por uma versão menor do projeto e completar depois. Na conversa, a equipe mostra o melhor recorte para “${esc(orc)}”.</p></section>` : ""}
+      <section class="bloco passos3" aria-label="Como seguimos">
+        <h3>Como seguimos, sem compromisso</h3>
+        <ol class="ideias">
+          <li>Você toca no botão abaixo e o resumo chega ao Marcos pelo WhatsApp.</li>
+          <li>Uma conversa rápida para ajustar o que entra, o prazo e o investimento.</li>
+          <li>Você recebe a proposta final por escrito e só começa quando aprovar.</li>
+        </ol>
       </section>
       <a class="zap" id="zap" href="${esc(zap)}" target="_blank" rel="noopener">${ICO_ZAP}Falar com o Marcos no WhatsApp</a>
-      <p class="zap-nota">O WhatsApp abre com o resumo da sua proposta já escrito. É só tocar em enviar. Na conversa, o Marcos te mostra vídeos já entregues pela casa antes de você decidir.</p>
-      <p class="aviso-envio">${gravou ? "✓ Suas respostas chegaram à equipe." : "Não consegui enviar daqui agora; o botão acima leva tudo ao Marcos."}</p>
+      <p class="zap-nota">O WhatsApp abre com o seu resumo já escrito. É só tocar em enviar. Na conversa, o Marcos mostra trabalhos já entregues pela casa.</p>
+      <section class="bloco">
+        <h3>${tituloIdeias} ${esc(r.empresa)}</h3>
+        <p>${["alimentos", "industria"].includes(r.ramo) && !avulso() ? "Revendedor e mercado compram prova de que o produto sai. Estes vídeos são essa prova." : "Do Faísca e do Verbo, a partir das suas respostas."}</p>
+        <ol class="ideias">${ideias.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
+      </section>
+      ${ehMensal ? `<section class="bloco">
+        <h3>Como a creat acompanha, de perto</h3>
+        <p>Calendário do mês para você aprovar, reunião por vídeo toda semana, pasta compartilhada com todos os arquivos e relatório no fim do mês. ${r.captacao === "cliente" ? "Vocês gravam com roteiro e enquadramento desenhados por nós." : "Na imersão, a equipe vai até vocês; se for outra cidade, o deslocamento é combinado antes."}</p>
+      </section>` : ""}
+      ${avulso() ? `<section class="bloco">
+        <h3>Depois do projeto, presença todo mês</h3>
+        <p>Quem começa com um projeto costuma seguir com conteúdo mensal: Reels premium, gestão do perfil e acompanhamento de perto. A equipe pode incluir isso na mesma conversa.</p>
+      </section>` : ""}
+      <section class="bloco tambem" aria-label="Também fazemos">
+        <h3>A creat.MTT também faz</h3>
+        <ul class="chips">${PROJETOS.filter((x) => x.v !== "nao_sei" && x.v !== r.projeto).map((x) => `<li><span aria-hidden="true">${x.ico}</span>${esc(x.t)}</li>`).join("")}</ul>
+      </section>
+      <p class="aviso-envio">${gravou ? "✓ Suas respostas chegaram à equipe." : "Não consegui enviar daqui agora; o botão do WhatsApp leva tudo ao Marcos."}</p>
       <div class="fecho">
         <div class="logo-fecho" id="logoFecho" role="img" aria-label="creat.MTT STUDIO"></div>
         <p>Vídeos com cara de cinema para negócios de verdade.</p>
@@ -625,12 +761,12 @@
     mostrar("resultado");
     SOM.pronto();
     $("#zap").addEventListener("click", () => SOM.escolha());
-    $("#refazer").addEventListener("click", () => { io.disconnect(); refeito = true; i = PASSOS.findIndex((p) => p.id === "reels"); history.pushState({ passo: i }, ""); mostrar("quiz"); render(); });
     const fecho = $("#logoFecho");
     const io = new IntersectionObserver((ent) => {
       if (ent.some((e) => e.isIntersecting)) { io.disconnect(); LOGO.animar(fecho, { som: true }).catch(() => {}); }
     }, { threshold: 0.6 });
     io.observe(fecho);
+    $("#refazer").addEventListener("click", () => { io.disconnect(); refeito = true; i = passos().findIndex((p) => p.id === "projeto"); history.pushState({ passo: i }, ""); mostrar("quiz"); render(); });
   }
 
   abertura();
