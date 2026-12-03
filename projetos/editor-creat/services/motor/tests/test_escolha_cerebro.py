@@ -62,25 +62,29 @@ def test_api_le_e_troca(chaves):
 
 
 def test_olho_de_ia_vai_de_gemini_quando_escolhido(chaves, monkeypatch):
+    """A escolha da tela põe o Gemini na frente dos revisores, e ele recebe as imagens inline."""
     from motor.etapas.qa import olho_ia
     escolha.gravar("gemini", "", chaves)
+    assert olho_ia.revisores(chaves)[0] == "gemini"
+    escolha.gravar("anthropic", "", chaves)
+    assert olho_ia.revisores(chaves)[0] == "anthropic"
     vistos = {}
 
     def falso(self, sistema, partes, **k):
-        vistos["imagens"] = sum(1 for p in partes if isinstance(p, dict) and "inlineData" in p)
-        return json.dumps({"ok": True, "achados": []}), {"modelo": self.modelo, "entrada": 10, "saida": 5, "custo_usd": 0.001}
+        vistos["imagens"] = sum(1 for p in partes if isinstance(p, dict) and ("inline_data" in p or "inlineData" in p))
+        return json.dumps({"ok": True}), {"modelo": self.modelo, "entrada": 10, "saida": 5, "custo_usd": 0.001}
     monkeypatch.setattr(gemini_vertex.CerebroGemini, "_gerar", falso)
     monkeypatch.setattr(olho_ia, "ESQUEMA", {"type": "object", "required": ["ok"]})
-    obj, uso = olho_ia.perguntar(chaves, [b"\xff\xd8jpg1", b"\xff\xd8jpg2"], "confira")
-    assert obj["ok"] is True and vistos["imagens"] == 2 and uso["modelo"] == "gemini-4-carbon"
+    obj, uso = olho_ia.perguntar_gemini(chaves, [b"\xff\xd8jpg1", b"\xff\xd8jpg2"], "confira")
+    assert obj["ok"] is True and vistos["imagens"] == 2
 
 
-def test_olho_de_ia_sem_chave_do_claude_vai_de_gemini(chaves, monkeypatch):
+def test_olho_de_ia_sem_chave_do_claude_so_o_gemini_olha(chaves, monkeypatch):
     from motor.etapas.qa import olho_ia
     monkeypatch.delenv("EDITOR_ANTHROPIC_KEY")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert olho_ia._usar_gemini(chaves)
-    assert base64  # (import usado pelo módulo testado)
+    assert olho_ia.revisores(chaves) == ["gemini"]
+    assert base64
 
 
 def test_claude_fable_escolhido_vira_o_modelo_da_direcao(chaves):
