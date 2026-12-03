@@ -3,6 +3,8 @@
 //   WHATSAPP_TOKEN (secreta, token permanente de usuário do sistema), WHATSAPP_PHONE_ID (id do número remetente),
 //   WHATSAPP_TO (opcional; padrão CALLMEBOT_PHONE), WHATSAPP_TEMPLATE (padrão nova_proposta), WHATSAPP_LANG (padrão pt_BR).
 // Caminho 2 (reserva, grátis): CallMeBot, com CALLMEBOT_APIKEY (secreta) e CALLMEBOT_PHONE.
+// Caminho 0 (instantâneo, grátis, sem conta): notificação no celular pelo app ntfy, com NTFY_TOPIC (nome secreto do canal).
+//   Vai só a linha curta (nome, empresa, ramo, cidade, faixa); o resto fica no Base44.
 // Nada disso fica no repositório. Sem nenhum dos dois configurado, responde 503 e o app segue normal.
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -32,6 +34,18 @@ async function viaMeta(resumo, ref) {
   return t.ok;
 }
 
+async function viaNtfy(curto, ref) {
+  const topico = process.env.NTFY_TOPIC;
+  if (!topico) return null;
+  const r = await fetch(`https://ntfy.sh/${encodeURIComponent(topico)}`, {
+    method: "POST",
+    headers: { Title: "Nova proposta pelo app creat.MTT", Priority: "high", Tags: "moneybag", Click: "https://app.base44.com/apps/6b108bad9b6befd9f2fb0f35" },
+    body: `${curto}\nVeja tudo no Base44 · ref ${ref.slice(0, 8)}`,
+    signal: AbortSignal.timeout(10000),
+  });
+  return r.ok;
+}
+
 async function viaCallMeBot(resumo, ref) {
   const chave = process.env.CALLMEBOT_APIKEY, fone = process.env.CALLMEBOT_PHONE;
   if (!chave || !fone) return null;
@@ -44,12 +58,14 @@ module.exports = async function handler(req, res) {
   if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).end(); }
   const meta = process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID;
   const cmb = process.env.CALLMEBOT_APIKEY && process.env.CALLMEBOT_PHONE;
-  if (!meta && !cmb) return res.status(503).json({ ok: false, motivo: "aviso desligado" });
+  const ntfy = process.env.NTFY_TOPIC;
+  if (!meta && !cmb && !ntfy) return res.status(503).json({ ok: false, motivo: "aviso desligado" });
 
   let corpo = req.body;
   if (typeof corpo === "string") { try { corpo = JSON.parse(corpo); } catch (_) { corpo = null; } }
   const ref = corpo && String(corpo.ref || "");
   const resumo = corpo && String(corpo.resumo || "");
+  const curto = corpo ? String(corpo.curto || "").replace(/\s+/g, " ").trim().slice(0, 200) : "";
   if (!REF.test(ref) || resumo.length < 40 || resumo.length > 4000 || !resumo.includes("creat.MTT")) {
     return res.status(400).json({ ok: false });
   }
@@ -63,12 +79,17 @@ module.exports = async function handler(req, res) {
   lista.push(agora); porIp.set(ip, lista);
 
   try {
-    let ok = meta ? await viaMeta(resumo, ref) : null;
-    let canal = "meta";
-    if (!ok && cmb) { ok = await viaCallMeBot(resumo, ref); canal = "callmebot"; }
-    if (!ok) return res.status(502).json({ ok: false });
+    // todos os canais configurados, ao mesmo tempo; basta um entregar
+    const tentativas = await Promise.allSettled([
+      ntfy ? viaNtfy(curto || resumo.split("\n")[0], ref) : null,
+      meta ? viaMeta(resumo, ref) : null,
+      cmb && !meta ? viaCallMeBot(resumo, ref) : null,
+    ]);
+    const nomes = ["ntfy", "meta", "callmebot"];
+    const canais = tentativas.map((t, k) => (t.status === "fulfilled" && t.value ? nomes[k] : null)).filter(Boolean);
+    if (!canais.length) return res.status(502).json({ ok: false });
     vistos.set(ref, agora);
-    return res.status(200).json({ ok: true, canal });
+    return res.status(200).json({ ok: true, canais });
   } catch (_) {
     return res.status(502).json({ ok: false });
   }

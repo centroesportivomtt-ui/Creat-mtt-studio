@@ -5,11 +5,11 @@
     base44App: "6b108bad9b6befd9f2fb0f35",
     base44Api: "https://app.base44.com/api/apps/6b108bad9b6befd9f2fb0f35/entities/PedidoProposta",
     whatsappMarcos: "5575981151202",
-    versaoLgpd: "v2-2026-12-02",
+    versaoLgpd: "v3-2026-12-03",
   };
   // Texto exato do consentimento (vai junto com cada resposta gravada). Mudou o texto, sobe a versão.
   const TEXTO_LGPD = "Autorizo a creat.MTT a guardar estas respostas para preparar a minha proposta e falar comigo pelo WhatsApp que informei. " +
-    "Os dados ficam guardados por até 12 meses em serviços que a creat.MTT contrata para hospedar o app e as respostas (Vercel e Base44, com servidores fora do Brasil), " +
+    "Os dados ficam guardados por até 12 meses em serviços que a creat.MTT contrata para hospedar o app e as respostas (Vercel, Base44 e o aviso interno ntfy, com servidores fora do Brasil), " +
     "não são vendidos nem usados para outra finalidade. Posso pedir para ver, corrigir ou apagar meus dados a qualquer momento pelo WhatsApp (75) 98115-1202.";
   const P = window.PRECOS;
   const $ = (s, el = document) => el.querySelector(s);
@@ -535,7 +535,7 @@
     $("#mEmpresa").textContent = r.empresa;
     const envio = gravar(registro);
     // aviso automático no WhatsApp do Marcos (função do servidor; se estiver desligada, nada muda para o cliente)
-    try { fetch("/api/aviso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref, resumo: registro.resumo }), keepalive: true }).catch(() => {}); } catch (_) {}
+    try { fetch("/api/aviso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref, resumo: registro.resumo, curto: `${r.nome} · ${r.empresa} · ${nomeDe(RAMOS, r.ramo)} · ${r.cidade} · ${reais(registro.faixa_min)} a ${reais(registro.faixa_max)}/mês` }), keepalive: true }).catch(() => {}); } catch (_) {}
     await montagem();
     const res = await envio;
     const ok = res === "ok";
