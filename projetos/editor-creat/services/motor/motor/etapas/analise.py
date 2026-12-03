@@ -224,6 +224,79 @@ def _fontes_video(caminho, ing: dict):
     return fontes_video(caminho, ing)
 
 
+TENTATIVAS_VISAO = 3     # bloco 3: leitura do Gemini que caiu na heurística (API fora, resposta ruim) é refeita em até 3 análises
+
+
+def _fala_por_modelo(nome: str) -> bool:
+    return nome not in ("local", "fixture")
+
+
+def _ver(ctx: Contexto, vis_prov, base: str, folha, der: dict, contexto: dict, sig: str, *, n_falas: int, rodar: bool = True) -> dict | None:
+    """Bloco 3 (03/12): o filtro de bastidor. A visão (Gemini pelo Vertex no caminho padrão, `EDITOR_VISAO=auto` com
+    `EDITOR_VERTEX_KEY`) dá nota de 1 a 5 a cada momento; o catálogo junta os de nota <= 2 e o diretor monta com os fortes.
+    Sem chave ou com a API fora, a heurística local entra no lugar e o passo `analise.visao` diz QUAL rodou e POR QUÊ.
+    Uma queda do modelo fica registrada em `visao_queda.json` (fora do analise.json, que tem schema fechado) para a próxima
+    análise tentar de novo só a visão (até TENTATIVAS_VISAO), sem refazer transcrição nem sinais."""
+    arm, cfg, p = ctx.armazenamento, ctx.cfg, ctx.projeto
+    pedido = getattr(cfg, "visao", "?")
+    nome = getattr(vis_prov, "nome", "?")
+    motivo_cfg = cfg.motivo_queda("visao") if hasattr(cfg, "motivo_queda") else None
+    if motivo_cfg is None and hasattr(cfg, "provedor_efetivo") and cfg.provedor_efetivo("visao") != nome:
+        motivo_cfg = f"{cfg.provedor_efetivo('visao')} não subiu: usando {nome}"      # _instancia caiu no local
+    with ctx.passo("analise.visao", ferramenta=f"visão {nome}") as ps_vi:
+        visao = vis_prov.descrever(folha, [q["t"] for q in der.get("quadros_chave") or []], contexto) if rodar else None
+        uso = getattr(vis_prov, "ultimo_uso", None)
+        if uso:
+            arm.gravar_json(f"{base}/uso_visao.json", uso)
+            from motor.cerebro import gastos
+            gastos.registrar(ctx.cfg, "visao_leve", uso, projeto=p, ref=f"{base}/uso_visao.json")
+        rodou = (visao or {}).get("provedor") or ("nenhum" if not rodar else nome)
+        queda = None
+        if _fala_por_modelo(nome) and rodar and rodou != nome:
+            queda = getattr(vis_prov, "queda", None) or f"{nome} não devolveu momentos"
+        _gravar_queda(arm, base, sig, queda)
+        sinais = contexto.get("sinais") or {}
+        momentos = (visao or {}).get("momentos", [])
+        fortes = [m for m in momentos if isinstance(m.get("nota"), (int, float)) and m["nota"] >= 4]
+        fracos = [m for m in momentos if isinstance(m.get("nota"), (int, float)) and m["nota"] <= 2]
+        ps_vi.anotar(momentos=len(momentos), fortes=len(fortes), fracos=len(fracos), rostos=len(sinais.get("rostos") or []),
+                     cenas=len(sinais.get("cenas") or []), visao_pedida=pedido, visao_rodou=rodou)
+        achado = (f"{n_falas} fala{'s' if n_falas != 1 else ''}, {len(fortes)} momento{'s' if len(fortes) != 1 else ''} "
+                  f"forte{'s' if len(fortes) != 1 else ''}" + (f" de {len(momentos)} marcados" if len(momentos) != len(fortes) else ""))
+        motivo = queda or motivo_cfg
+        if motivo and rodar:
+            achado += f" · filtro pela heurística local ({motivo})"
+            log.warning("AVISO: visão de %s pela heurística local: %s", base, motivo)
+        ps_vi.achou(achado)
+    return visao
+
+
+def _gravar_queda(arm, base: str, sig: str, queda: str | None) -> None:
+    k = f"{base}/visao_queda.json"
+    try:
+        if queda is None:
+            if arm.existe(k):
+                arm.gravar_json(k, {"assinatura": sig, "motivo": None, "tentativas": 0})
+            return
+        ant = arm.ler_json(k) if arm.existe(k) else {}
+        n = int(ant.get("tentativas") or 0) + 1 if ant.get("assinatura") == sig else 1
+        arm.gravar_json(k, {"assinatura": sig, "motivo": queda[:300], "tentativas": n})
+    except Exception as e:  # noqa: BLE001 - o registro da queda nunca derruba a análise
+        log.warning("AVISO: não gravei %s (%s)", k, e)
+
+
+def _visao_a_refazer(arm, base: str, sig: str, pronta: dict, vis_prov) -> bool:
+    """A análise pronta tem a assinatura certa, mas a visão do modelo caiu na heurística: tenta de novo (até o teto)."""
+    nome = getattr(vis_prov, "nome", "local")
+    if not _fala_por_modelo(nome) or ((pronta.get("visao") or {}).get("provedor") == nome):
+        return False
+    try:
+        q = arm.ler_json(f"{base}/visao_queda.json") if arm.existe(f"{base}/visao_queda.json") else None
+    except (ValueError, OSError):
+        q = None
+    return bool(q and q.get("assinatura") == sig and q.get("motivo") and int(q.get("tentativas") or 0) < TENTATIVAS_VISAO)
+
+
 def validar_analise(obj: dict) -> None:
     pasta = str(config.SCHEMAS / "py")
     if pasta not in sys.path:
@@ -252,6 +325,24 @@ def analise(ctx: Contexto) -> dict:
         try:
             if json.loads(arm.caminho_local(f"{base}/analise.ok").read_text())["assinatura"] == sig:
                 pronta = arm.ler_json(f"{base}/analise.json")
+                if _visao_a_refazer(arm, base, sig, pronta, vis_prov):     # bloco 3: o Gemini caiu da outra vez; só a visão
+                    ctx.progresso(0.9, "Marcando os momentos de novo (a visão com Gemini tinha caído)")
+                    pk = (pronta["sinais"].get("energia") or {}).get("picos", [])
+                    fp = (pronta["sinais"].get("energia") or {}).get("fala_pct", 0)
+                    contexto = {"midia": midia, "transcricao": pronta["transcricao"], "sinais": pronta["sinais"], "picos": pk, "fala_pct": fp,
+                                "quadros": [(q["t"], arm.caminho_local(q["chave"])) for q in der.get("quadros_chave") or []],
+                                "video": lambda: _fontes_video(arm.caminho_local, ing)}
+                    folha = arm.caminho_local(der["folha"]) if der.get("folha") else None
+                    t3 = time.time()
+                    v = _ver(ctx, vis_prov, base, folha, der, contexto, sig, n_falas=len(pronta["transcricao"]["segmentos"]),
+                             rodar=bool(midia["tem_video"] or pronta["transcricao"]["segmentos"]))
+                    if v and v.get("provedor") == vis_prov.nome:
+                        pronta["visao"] = v
+                        pronta.setdefault("tempos", {})["analise_visao"] = round(time.time() - t3, 2)
+                        validar_analise(pronta)
+                        arm.gravar_json(f"{base}/analise.json", pronta)
+                        if "movimento" in pronta["sinais"]:
+                            return {"pulado": True, "visao": True}
                 if "movimento" not in pronta["sinais"]:          # análise de antes do medidor: ganha só o movimento
                     try:
                         mov = movimento(arm, base, ing, lambda m: ctx.progresso(0.5, m))
@@ -337,18 +428,8 @@ def analise(ctx: Contexto) -> dict:
                 "quadros": [(q["t"], arm.caminho_local(q["chave"])) for q in der.get("quadros_chave") or []],   # 30/11: a visão com modelo olha os quadros
                 "video": lambda: _fontes_video(arm.caminho_local, ing)}   # 01/12: a visão vertex assiste o vídeo com áudio (só baixa se usar)
     folha = arm.caminho_local(der["folha"]) if der.get("folha") else None
-    with ctx.passo("analise.visao", ferramenta=f"visão {getattr(vis_prov, 'nome', '?')}") as ps_vi:
-        visao = vis_prov.descrever(folha, [q["t"] for q in der["quadros_chave"]], contexto) if midia["tem_video"] or tr["segmentos"] else None
-        uso = getattr(vis_prov, "ultimo_uso", None)
-        if uso:
-            arm.gravar_json(f"{base}/uso_visao.json", uso)
-            from motor.cerebro import gastos
-            gastos.registrar(ctx.cfg, "visao_leve", uso, projeto=p, ref=f"{base}/uso_visao.json")
-        momentos = (visao or {}).get("momentos", [])
-        fortes = [m for m in momentos if isinstance(m.get("nota"), (int, float)) and m["nota"] >= 4]
-        ps_vi.anotar(momentos=len(momentos), fortes=len(fortes), rostos=len(sinais.get("rostos") or []), cenas=len(sinais.get("cenas") or []))
-        ps_vi.achou(f"{len(falas)} fala{'s' if len(falas) != 1 else ''}, {len(fortes)} momento{'s' if len(fortes) != 1 else ''} forte{'s' if len(fortes) != 1 else ''}"
-                    + (f" de {len(momentos)} marcados" if len(momentos) != len(fortes) else ""))
+    visao = _ver(ctx, vis_prov, base, folha, der, contexto, sig, n_falas=len(falas),
+                 rodar=bool(midia["tem_video"] or tr["segmentos"]))
     tempos["analise_visao"] = round(time.time() - t3, 2)
     tempos["analise_total"] = round(time.time() - t0, 2)
 

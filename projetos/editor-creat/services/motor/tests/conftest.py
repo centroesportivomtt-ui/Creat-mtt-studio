@@ -22,6 +22,9 @@ def _sem_nuvem_real(monkeypatch):
         monkeypatch.delenv(n, raising=False)
     # o ouvido fino (onda 4) nunca carrega o Whisper grande na suíte: quem testa o passo liga no próprio teste, com filho falso
     monkeypatch.setenv("EDITOR_WHISPER_MODELO_FINO", "0")
+    # bloco 3 (03/12): o padrão da visão virou "auto" (Gemini quando há EDITOR_VERTEX_KEY). Uma chave real nesta máquina nunca
+    # faz a suíte gastar: todo teste começa na visão local, e quem testa o Gemini liga no próprio teste (com _gerar falso).
+    monkeypatch.setenv("EDITOR_VISAO", "local")
 
 
 @pytest.fixture()

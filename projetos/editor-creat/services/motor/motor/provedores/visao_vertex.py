@@ -216,12 +216,18 @@ class VisaoVertex:
         self.g = CerebroGemini(cfg)
         self.ultimo_uso: dict | None = None
         self.uso_total: dict = {}
+        self.queda: str | None = None         # bloco 3 (03/12): por que a última leitura caiu na heurística (vai para a mesa)
 
     # ---------- uso
     def _somar(self, uso: dict) -> None:
         for k in ("entrada", "saida", "custo_usd"):
             self.uso_total[k] = round(self.uso_total.get(k, 0) + (uso.get(k) or 0), 6)
         self.uso_total["modelo"] = uso.get("modelo")
+
+    def _uso_da_queda(self) -> None:
+        """Bloco 3: chamada que respondeu e depois caiu na heurística também custou; o gasto vai para o livro (antes sumia)."""
+        if self.uso_total.get("custo_usd"):
+            self.ultimo_uso = {**self.uso_total, "cerebro": "vertex", "modo": "queda"}
 
     # ---------- caminho antigo: quadros parados
     def _janelas(self, quadros: list, dur: float, inicio: float = 0.0, fim: float | None = None, janela: float = JANELA_S):
@@ -308,6 +314,7 @@ class VisaoVertex:
         dur = float(contexto["midia"]["duracao"])
         self.uso_total = {}
         self.ultimo_uso = None
+        self.queda = None
         modos: list[str] = []
         try:
             try:
@@ -335,8 +342,12 @@ class VisaoVertex:
                 modos = ["quadros"] * len(saidas)
         except Exception as e:  # noqa: BLE001 - a leitura nunca para por causa da visão
             log.warning("visão vertex falhou (%s); usando heurística local", e)
+            self.queda = f"Gemini falhou ({type(e).__name__}: {str(e)[:160]})"
+            self._uso_da_queda()
             return momentos_heuristicos(contexto)
         if not saidas:
+            self.queda = ("Gemini não devolveu momentos" if modos or self.uso_total else "nada para o Gemini ver (sem vídeo nem quadros)")
+            self._uso_da_queda()
             return momentos_heuristicos(contexto)
         self.ultimo_uso = {**self.uso_total, "cerebro": "vertex", "modo": "video" if modos and all(m == "video" for m in modos)
                            else ("misto" if "video" in modos else "quadros"), "blocos": modos}
@@ -344,7 +355,9 @@ class VisaoVertex:
                  "serve_para": saidas[0].get("serve_para", ""), "momentos": [m for x in saidas for m in x.get("momentos", []) if isinstance(m, dict)]}
         try:
             out = normalizar_saida(junto, dur, "vertex")
-        except (KeyError, ValueError, TypeError):
+        except (KeyError, ValueError, TypeError) as e:
+            self.queda = f"resposta do Gemini fora do formato ({type(e).__name__})"
+            self._uso_da_queda()
             return momentos_heuristicos(contexto)
         out["momentos"].sort(key=lambda m: (m["t0"], m["t1"]))
         return out

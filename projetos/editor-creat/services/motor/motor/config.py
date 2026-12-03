@@ -127,7 +127,9 @@ class Config:
     # ouvido fino (onda 4, D40): o Whisper grande ouve de novo as falas no começo do catálogo; "0" ou vazio desliga.
     # Padrão turbo pela medição 1.11 (26/11, 4 núcleos, 60 s de fala): large-v3 com pico de 4.322 MB e 81 s; turbo 2.131 MB e 25 s
     whisper_modelo_fino: str = field(default_factory=lambda: _env("EDITOR_WHISPER_MODELO_FINO", "turbo"))
-    visao: str = field(default_factory=lambda: _env("EDITOR_VISAO", "local"))                      # local | claude-leve | gemini
+    # bloco 3 (03/12): o filtro de bastidor (a visão com Gemini que dá nota 1-5 a cada momento) roda no caminho padrão.
+    # auto = vertex quando há EDITOR_VERTEX_KEY, senão local (heurística, custo zero). local | auto | vertex | gemini | claude-leve
+    visao: str = field(default_factory=lambda: (_env("EDITOR_VISAO", "auto") or "auto").strip().lower())
     cerebro: str = field(default_factory=lambda: _env("EDITOR_CEREBRO", "fixture"))                # fixture | anthropic | sessao
     modelo_direcao: str = field(default_factory=lambda: _env("EDITOR_MODELO_DIRECAO", "claude-opus-5-5"))
     modelo_leve: str = field(default_factory=lambda: _env("EDITOR_MODELO_LEVE", "claude-haiku-5-5"))
@@ -167,6 +169,8 @@ class Config:
     def provedor_efetivo(self, tipo: str) -> str:
         """Provedor que vai rodar de fato: o pedido, ou o local quando falta a chave do pago."""
         pedido = getattr(self, tipo)
+        if tipo == "visao" and pedido == "auto":
+            return "vertex" if _tem("EDITOR_VERTEX_KEY") else "local"
         chave = {
             ("armazenamento", "r2"): "R2_SECRET_ACCESS_KEY",
             ("transcricao", "scribe"): "ELEVENLABS_API_KEY",
@@ -183,6 +187,18 @@ class Config:
             return {"armazenamento": "local", "transcricao": "faster-whisper", "visao": "local",
                     "cerebro": "fixture", "render": "cpu", "publicacao": "nenhuma"}[tipo]
         return pedido
+
+
+    def motivo_queda(self, tipo: str) -> str | None:
+        """Por que o provedor efetivo não é o pedido (None quando roda o pedido). Vai para o passo da mesa e para a saúde."""
+        pedido, efetivo = getattr(self, tipo), self.provedor_efetivo(tipo)
+        if tipo == "visao" and pedido == "auto":
+            return None if efetivo != "local" else "auto sem EDITOR_VERTEX_KEY: visão local (heurística)"
+        if efetivo == pedido:
+            return None
+        chave = {("visao", "gemini"): "GEMINI_API_KEY", ("visao", "vertex"): "EDITOR_VERTEX_KEY",
+                 ("visao", "claude-leve"): "ANTHROPIC_API_KEY"}.get((tipo, pedido))
+        return f"{pedido} pedido sem {chave}: usando {efetivo}" if chave else f"{pedido} pedido: usando {efetivo}"
 
 
 def carregar() -> Config:

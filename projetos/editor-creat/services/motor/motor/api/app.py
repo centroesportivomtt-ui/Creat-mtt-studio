@@ -64,6 +64,8 @@ def criar():
     @app.get("/v1/saude")
     def saude(chave: bool = False, direcao: bool = False, olho: bool = False, entregas: bool = False):
         out = {"ok": True, "provedores": {t: cfg.provedor_efetivo(t) for t in ("armazenamento", "transcricao", "visao", "cerebro", "render", "publicacao")}}
+        if cfg.motivo_queda("visao"):                       # bloco 3: o filtro de bastidor sem Gemini aparece na saúde, com o porquê
+            out["quedas"] = {"visao": cfg.motivo_queda("visao")}
         if chave:
             from motor.cerebro.diagnostico import checar_chave
             out["chave_cerebro"] = checar_chave(cfg)
