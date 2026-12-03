@@ -122,3 +122,12 @@ Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade 
 - O canal é secreto e está na variável `NTFY_TOPIC` do Vercel, criptografada. Não vai para o repositório. Quem souber o nome do canal lê os avisos; se vazar, troque a variável e publique de novo.
 - Conferido em 03/12: aviso de teste enviado pelo endereço público e lido de volta no canal.
 - Meta e CallMeBot continuam no código e ligam sozinhos se as variáveis deles forem salvas.
+
+## Domínio proposta.creatmtt.com.br (03/12)
+
+- Já adicionado e verificado no projeto Vercel `proposta-creatmtt`.
+- Falta só o registro no DNS, que fica no Registro.br, na conta do Marcos:
+  - tipo **CNAME**
+  - nome **proposta**
+  - valor **9bcb87611f7c9682.vercel-dns-017.com.** (recomendação nº 1 do Vercel; `cname.vercel-dns.com.` também funciona)
+- Depois de salvo, o Vercel emite o cadeado sozinho, em minutos.
