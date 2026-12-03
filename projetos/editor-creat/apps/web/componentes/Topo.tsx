@@ -167,6 +167,7 @@ export default function Topo() {
             <Link className="nav__menu-item" href="/gastos" onClick={irDepois}>{Icone.gastos}Gastos do mês</Link>
             <Link className="nav__menu-item" href="/clientes" onClick={irDepois}>{Icone.clientes}Clientes e marcas</Link>
             <Link className="nav__menu-item" href="/biblioteca" onClick={irDepois}>{Icone.biblioteca}Trilhas e efeitos</Link>
+            <Link className="nav__menu-item" href="/atualizacoes" onClick={irDepois}>{Icone.sistema}Atualizações do editor</Link>
             <Link className="nav__menu-item" href="/sistema" onClick={irDepois}>{Icone.sistema}Sistema e backup</Link>
             <form action="/api/sair" method="post" onSubmit={(e) => {
               // antes de sair, o aparelho esquece o que a conversa guardou; depois o formulário segue normal

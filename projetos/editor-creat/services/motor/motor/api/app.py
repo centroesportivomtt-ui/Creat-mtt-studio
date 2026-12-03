@@ -115,6 +115,8 @@ def criar():
     if os.environ.get("EDITOR_BACKUP_AGENDAR") == "1":            # só no servidor (iniciar.sh); testes e aceites não agendam
         from motor import backup as _backup_ag
         _backup_ag.agendar(cfg)
+        from motor import novidades as _nov                    # 03/12: aba Atualizações, pesquisa semanal com o Gemini
+        _nov.agendar(cfg)
     for nome in ("projetos", "direcao", "versoes", "referencias", "backup", "gastos", "biblioteca", "cliente", "conversa",
                  "refazer", "apagar", "memoria", "marcas", "envio_r2"):
         try:

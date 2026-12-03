@@ -14,11 +14,14 @@ export default function FormEntrar({ volta = '/projetos' }: { volta?: string }) 
 
   async function entrar(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const senha = String(new FormData(e.currentTarget).get('senha') ?? '');
+    const dados = new FormData(e.currentTarget);
+    const usuario = String(dados.get('usuario') ?? '').trim();
+    const senha = String(dados.get('senha') ?? '');
+    if (!usuario) { setErro('Digite o seu usuário (ex.: Marcos Create).'); return; }
     if (!senha) { setErro('Digite a senha.'); return; }
     setEnviando(true); setErro('');
     try {
-      const r = await fetch('/api/entrar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha }) });
+      const r = await fetch('/api/entrar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ usuario, senha }) });
       if (r.ok) { await correrRelogio(); window.location.assign(voltaSegura(volta)); return; }
       const c = await r.json().catch(() => null);
       setErro(c?.erro ?? 'Não deu para entrar agora. Tente de novo.');
@@ -30,9 +33,13 @@ export default function FormEntrar({ volta = '/projetos' }: { volta?: string }) 
 
   return (
     <form className="entrar__form" method="post" onSubmit={entrar} noValidate data-pronto={pronto ? 'sim' : undefined}>
-      <input type="text" name="usuario" autoComplete="username" value="creat.MTT" readOnly hidden />
       <div className="campo">
-        <label className="campo__rotulo" htmlFor="campo-senha">Senha da casa</label>
+        <label className="campo__rotulo" htmlFor="campo-usuario">Usuário</label>
+        <input className="entrada" id="campo-usuario" name="usuario" type="text" autoComplete="username" autoCapitalize="words"
+          placeholder="Marcos Create" required data-teste="campo-usuario" />
+      </div>
+      <div className="campo">
+        <label className="campo__rotulo" htmlFor="campo-senha">Senha</label>
         <span className="senha">
           <input className="entrada" id="campo-senha" name="senha" type={mostrar ? 'text' : 'password'} autoComplete="current-password" required
             autoCapitalize="off" autoCorrect="off" spellCheck={false}

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
-  COOKIE, configuracaoPronta, conferirSenha, cookieSeguro, criarToken, ipDe,
+  COOKIE, configuracaoPronta, conferirLogin, cookieSeguro, criarToken, ipDe,
   limparTentativas, mesmaOrigem, podeTentar, registrarTentativa,
 } from '@/lib/sessao';
 
@@ -19,16 +19,17 @@ export async function POST(req: Request) {
   if (!podeTentar(ip) || !podeTentar(GLOBAL, 40)) {
     return NextResponse.json({ erro: 'Muitas tentativas. Espere 10 minutos e tente de novo.' }, { status: 429 });
   }
-  const corpo = (await req.json().catch(() => null)) as { senha?: unknown } | null;
+  const corpo = (await req.json().catch(() => null)) as { senha?: unknown; usuario?: unknown } | null;
   const senha = typeof corpo?.senha === 'string' ? corpo.senha : '';
-  if (!(await conferirSenha(senha))) {
+  const usuario = await conferirLogin(corpo?.usuario, senha);
+  if (!usuario) {
     registrarTentativa(ip);
     registrarTentativa(GLOBAL);
     await new Promise((r) => setTimeout(r, 400)); // freia força bruta sem travar o servidor
-    return NextResponse.json({ erro: 'Senha incorreta.' }, { status: 401 });
+    return NextResponse.json({ erro: 'Usuário ou senha incorretos.' }, { status: 401 });
   }
   limparTentativas(ip);
-  const t = criarToken();
+  const t = criarToken(Date.now(), usuario);
   const res = NextResponse.json({ ok: true });
   res.cookies.set(COOKIE, t.valor, {
     httpOnly: true, sameSite: 'lax', secure: await cookieSeguro(), path: '/', maxAge: t.maxAge,
