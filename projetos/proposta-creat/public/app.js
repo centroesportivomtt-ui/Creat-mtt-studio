@@ -136,10 +136,13 @@
     { v: "vinheta", ico: "✍️", t: "Logo animada e vinheta", s: "A assinatura da sua marca no fim de cada vídeo" },
   ];
   const ORCAMENTOS = Object.entries(P.ORCAMENTO).map(([v, o]) => ({ v, t: o.nome, ico: v === "indica" ? "🤔" : "💳" }));
+  const ORCAMENTOS_AVULSO = Object.entries(P.ORCAMENTO_AVULSO).map(([v, o]) => ({ v, t: o.nome, ico: v === "indica" ? "🤔" : "💳" }));
+  const orcamentos = () => (avulso() ? ORCAMENTOS_AVULSO : ORCAMENTOS);
   const nomeDe = (lista, v) => (lista.find((o) => o.v === v) || {}).t || "";
 
   const PROJETOS = [
-    { v: "mensal", ico: "🎬", t: "Conteúdo todo mês", s: "Reels premium, gestão do perfil e presença contínua" },
+    { v: "mensal", ico: "📅", t: "Gestão mensal da marca", s: "Cronograma do mês, Reels premium, criação, edição e Instagram" },
+    { v: "video", ico: "🎞️", t: "Vídeo avulso ou edição", s: "Um Reels, um anúncio, vídeo institucional ou logo animada" },
     { v: "ia", ico: "🤖", t: "Vídeo com inteligência artificial", s: "Comercial, mascote da marca, produto em cenário impossível" },
     { v: "evento", ico: "🎉", t: "Cobertura de evento", s: "Lançamento, inauguração, evento corporativo ou festa" },
     { v: "site", ico: "🌐", t: "Site ou página de vendas", s: "Do cardápio com pedido no WhatsApp à loja virtual" },
@@ -147,11 +150,24 @@
   ];
   const REACAO_PROJETO = {
     mensal: ["nimbus", "Presença todo mês é o que faz a marca ser lembrada. Vamos montar o seu ritmo."],
+    video: ["orbita", "Uma peça com padrão cinema: cor, legenda animada e som desenhado. Já estou na ilha de edição."],
     ia: ["faisca", "Vídeo com IA é onde a gente faz o impossível parecer filmado. Já estou com ideias."],
     evento: ["eco", "Evento bom merece filme. Vou separar microfones e a trilha do aftermovie."],
     site: ["paleta", "Site com a cara da marca e o botão do WhatsApp no lugar certo. Bora desenhar."],
     nao_sei: ["nimbus", "Perfeito: conta o seu momento que a equipe indica o melhor caminho."],
   };
+  const VID_TIPOS = [
+    { v: "edicao", ico: "✂️", t: "Reels editado a partir do seu material", s: "Você manda o que gravou; a gente transforma em cinema" },
+    { v: "gravado", ico: "🎥", t: "Reels com gravação da equipe", s: "Roteiro, gravação e edição premium" },
+    { v: "anuncio", ico: "📣", t: "Anúncio em vídeo", s: "Roteiro de venda e versões para testar no tráfego pago" },
+    { v: "institucional", ico: "🏛️", t: "Vídeo institucional", s: "A história da empresa em até 2 minutos" },
+    { v: "logo", ico: "✍️", t: "Logo animada ou vinheta", s: "A assinatura da marca para fechar todo vídeo" },
+  ];
+  const VID_QTDS = [
+    { v: 1, ico: "1️⃣", t: "1 vídeo", s: "Para uma necessidade pontual" },
+    { v: 3, ico: "3️⃣", t: "Pacote com 3", s: "Preço melhor por vídeo" },
+    { v: 5, ico: "5️⃣", t: "Pacote com 5", s: "O melhor preço por vídeo" },
+  ];
   const IA_TIPOS = [
     { v: "comercial", ico: "📺", t: "Comercial ou anúncio com IA", s: "Peça de impacto para Reels, anúncio ou TV" },
     { v: "mascote", ico: "🧸", t: "Mascote ou personagem da marca", s: "Criamos o personagem e ele vira a cara dos seus vídeos" },
@@ -196,11 +212,12 @@
     { v: "video", ico: "🎬", t: "Vídeo de apresentação na página", s: "O vídeo que vende antes da primeira linha" },
   ];
   const IDEIAS_PROJETO = {
+    video: ["Gancho nos 2 primeiros segundos, legenda no meio da tela e o produto como protagonista.", "Bastidor real com cor de cinema: o que ninguém mostra vira o seu diferencial.", "Fechamento com a logo animada e um pedido claro para chamar no WhatsApp."],
     ia: ["Seu produto atravessando um cenário de cinema, impossível de filmar, em 15 segundos.", "Um mascote da marca que apresenta as novidades toda semana.", "A abertura com a sua logo nascendo em 3D, para usar em todo vídeo."],
     evento: ["Aftermovie de 60 segundos com os melhores momentos e a trilha da noite.", "Reels no mesmo dia, para o evento bombar enquanto acontece.", "Bastidores e depoimentos que viram conteúdo para o mês seguinte."],
     site: ["Página que abre com o vídeo da marca e o botão do WhatsApp no primeiro toque.", "Catálogo com foto bonita e pedido montado direto no seu WhatsApp.", "Provas reais (antes e depois, números, clientes) no lugar certo para quem chega de anúncio."],
   };
-  const avulso = () => ["ia", "evento", "site"].includes(r.projeto);
+  const avulso = () => ["video", "ia", "evento", "site"].includes(r.projeto);
   const mensalOuGuia = () => !avulso();
 
   // ---------------- passos ----------------
@@ -247,6 +264,11 @@
       livre: { k: "demanda_txt", rot: "Precisa de algo que não está aqui?", ph: "Ex.: vídeo para o lançamento de um sabor novo, catálogo para revendedor" },
       reage: (r) => r.extras.includes("trafego") ? ["nimbus", "Com tráfego pago, os vídeos chegam em quem ainda não te conhece, inclusive em outras cidades."] :
         r.extras.length ? ["paleta", "Anotado. Tudo com a mesma identidade, para a marca ser reconhecida de longe."] : ["nimbus", "Perfeito, foco total nos vídeos."] },
+    { id: "vid_tipo", parte: 2, so: ["video"], titulo: "Que vídeo você precisa?", tipo: "um", campo: "vid_tipo", opcoes: VID_TIPOS,
+      livre: { k: "vid_txt", rot: "Conte o que o vídeo precisa mostrar", ph: "Ex.: o lançamento do biscoito de chocolate, para postar na sexta" },
+      reage: (r) => ["orbita", r.vid_tipo === "edicao" ? "Manda o material bruto que eu cuido do resto: corte, cor, legenda e som." : "Peça anotada. Já estou pensando no gancho dos primeiros segundos."] },
+    { id: "vid_qtd", parte: 2, so: ["video"], titulo: "Quantos vídeos?", tipo: "um", campo: "vid_qtd", numero: true, opcoes: VID_QTDS,
+      reage: (r) => ["nimbus", r.vid_qtd > 1 ? "Pacote sai melhor: mesma identidade em todas as peças, preço menor por vídeo." : "Um vídeo para começar. Se gostar, vira série."] },
     { id: "ia_tipo", parte: 2, so: ["ia"], titulo: "Que tipo de vídeo com IA?", tipo: "um", campo: "ia_tipo", opcoes: IA_TIPOS,
       livre: { k: "ia_txt", rot: "Se já tiver uma ideia, conte aqui", ph: "Ex.: o biscoito caindo em câmera lenta num mar de chocolate" },
       reage: (r) => ["faisca", r.ia_tipo === "mascote" ? "Mascote é investimento que se paga: ele aparece em todo vídeo depois." : "Isso vai parar a rolagem de qualquer um. Anotado."] },
@@ -267,7 +289,7 @@
     { id: "site_extras", parte: 2, so: ["site"], titulo: "O que mais o site precisa?", ajuda: "Opcional.", tipo: "varios", campo: "site_extras", opcoes: SITE_EXTRAS, minimo: 0,
       reage: (r) => ["verbo", r.site_extras.includes("conteudo") ? "Deixa os textos comigo: escritos para vender." : "Anotado. Tudo pensado para o cliente chamar no WhatsApp."] },
     { id: "orcamento", parte: 3, titulo: (r) => avulso() ? "Quanto você pode investir neste projeto?" : "Quanto você pode investir por mês hoje?", ajuda: "Seja sincero: se for menos do que o ideal, a gente mostra o melhor começo possível.",
-      tipo: "um", campo: "orcamento", opcoes: ORCAMENTOS,
+      tipo: "um", campo: "orcamento", opcoes: () => orcamentos(),
       reage: () => ["orbita", "Fechando a conta do seu pacote agora."] },
     { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd" },
   ];
@@ -290,6 +312,8 @@
     captacao: (r) => ({ ficha: [["🎥", nomeDe(CAPTACOES, r.captacao)]], tarefas: [r.captacao === "cliente" ? ["verbo", "Preparando o roteiro com enquadramento"] : ["nimbus", `Encaixando a imersão na agenda`], ["eco", "Checando microfones para a gravação"]] }),
     extras: (r) => ({ ficha: [...r.extras.map((v) => ["➕", nomeDe(EXTRAS_OP, v)]), ...(r.demanda_txt.trim() ? [["✍️", curto(r.demanda_txt, 30)]] : [])], tarefas: [["paleta", "Juntando tudo na mesma identidade"], ...(r.demanda_txt.trim() ? [["nimbus", "Avaliando o pedido extra"]] : [])] }),
     projeto: (r) => ({ ficha: [["🧩", nomeDe(PROJETOS, r.projeto)]], tarefas: [["nimbus", `Separando a equipe certa para: ${nomeDe(PROJETOS, r.projeto).toLowerCase()}`]] }),
+    vid_tipo: (r) => ({ ficha: [["🎞️", nomeDe(VID_TIPOS, r.vid_tipo)], ...(r.vid_txt.trim() ? [["💡", curto(r.vid_txt, 30)]] : [])], tarefas: [["orbita", "Reservando a ilha de edição"], ["verbo", "Rascunhando o roteiro"]] }),
+    vid_qtd: (r) => ({ ficha: [["🎬", nomeDe(VID_QTDS, r.vid_qtd)]], tarefas: [["eco", "Separando a trilha"]] }),
     ia_tipo: (r) => ({ ficha: [["🤖", nomeDe(IA_TIPOS, r.ia_tipo)], ...(r.ia_txt.trim() ? [["💡", curto(r.ia_txt, 30)]] : [])], tarefas: [["faisca", "Desenhando o conceito visual"], ["paleta", "Montando o quadro de referências"]] }),
     ia_duracao: (r) => ({ ficha: [["⏱️", nomeDe(IA_DURACOES, r.ia_duracao)]], tarefas: [["orbita", "Planejando as cenas"]] }),
     ia_qtd: (r) => ({ ficha: [["🎞️", nomeDe(IA_QTDS, r.ia_qtd)]], tarefas: [["eco", "Escolhendo a trilha da série"]] }),
@@ -298,7 +322,7 @@
     ev_entregas: (r) => ({ ficha: r.ev_entregas.map((v) => ["➕", nomeDe(EV_ENTREGAS, v)]), tarefas: [["verbo", "Escrevendo o roteiro do aftermovie"]] }),
     site_tipo: (r) => ({ ficha: [["🌐", nomeDe(SITE_TIPOS, r.site_tipo)], ...(r.site_txt.trim() ? [["⭐", curto(r.site_txt, 30)]] : [])], tarefas: [["paleta", "Rascunhando a primeira tela"], ["verbo", "Escrevendo o título que vende"]] }),
     site_extras: (r) => ({ ficha: r.site_extras.map((v) => ["➕", nomeDe(SITE_EXTRAS, v)]), tarefas: [["nimbus", "Fechando o escopo do site"]] }),
-    orcamento: (r) => ({ ficha: [["💳", nomeDe(ORCAMENTOS, r.orcamento)]], tarefas: [["orbita", "Fechando a conta do pacote"], ["nimbus", "Conferindo o plano que cabe hoje"]] }),
+    orcamento: (r) => ({ ficha: [["💳", nomeDe(orcamentos(), r.orcamento)]], tarefas: [["orbita", "Fechando a faixa de referência"], ["nimbus", "Ajustando ao seu momento"]] }),
   };
   const ficha = new Map(); // id do passo -> cartões
   function pintarFicha(novo) {
@@ -317,6 +341,7 @@
     return P.calcular({ reels: r.reels || 4, extras: r.extras, captacao: r.captacao, orcamento });
   }
   function estimativaAoVivo() {
+    if (r.projeto === "video" && !r.vid_tipo) return null;
     if (r.projeto === "ia" && !r.ia_duracao) return null;
     if (r.projeto === "evento" && !r.ev_duracao) return null;
     if (r.projeto === "site" && !r.site_tipo) return null;
@@ -344,7 +369,7 @@
   }
 
   // ---------------- estado ----------------
-  const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false, negocio_txt: "", visao: "", visao_txt: "", dor_txt: "", demanda_txt: "", obs_txt: "", projeto: "", ia_tipo: "", ia_duracao: "", ia_qtd: 0, ia_txt: "", ev_tipo: "", ev_duracao: "", ev_entregas: [], ev_txt: "", site_tipo: "", site_extras: [], site_txt: "", hp: "" };
+  const r = { nome: "", empresa: "", ramo: "", cidade: "", instagram: "", whatsapp: "", objetivo: "", dores: [], momento: "", reels: 0, captacao: "", extras: [], orcamento: "", lgpd: false, negocio_txt: "", visao: "", visao_txt: "", dor_txt: "", demanda_txt: "", obs_txt: "", projeto: "", vid_tipo: "", vid_qtd: 0, vid_txt: "", ia_tipo: "", ia_duracao: "", ia_qtd: 0, ia_txt: "", ev_tipo: "", ev_duracao: "", ev_entregas: [], ev_txt: "", site_tipo: "", site_extras: [], site_txt: "", hp: "" };
   let inicio = 0;
   let i = 0;
   let avanco = 0;
@@ -453,7 +478,7 @@
     } else if (p.tipo === "um" || p.tipo === "varios") {
       const multi = p.tipo === "varios";
       h += `<div class="opcoes ${p.grade ? "grade" : ""}" role="${multi ? "group" : "radiogroup"}">` +
-        p.opcoes.map((o) => opcaoHTML(o, multi ? r[p.campo].includes(o.v) : r[p.campo] === o.v, multi)).join("") + `</div>`;
+        (typeof p.opcoes === "function" ? p.opcoes() : p.opcoes).map((o) => opcaoHTML(o, multi ? r[p.campo].includes(o.v) : r[p.campo] === o.v, multi)).join("") + `</div>`;
       if (p.livre) h += livreHTML(p.livre);
     } else if (p.tipo === "info") {
       h += `<div class="modos">
@@ -591,7 +616,7 @@
       r.momento ? `• Momento: ${nomeDe(MOMENTOS, r.momento)}` : null,
       ...linhasProjeto(),
       r.demanda_txt.trim() ? `• Preciso também: ${r.demanda_txt.trim()}` : null,
-      `• Quanto posso investir hoje: ${nomeDe(ORCAMENTOS, r.orcamento)}`,
+      `• Quanto posso investir hoje: ${nomeDe(orcamentos(), r.orcamento)}`,
       r.obs_txt.trim() ? `• Observações: ${r.obs_txt.trim()}` : null,
       "",
       `Faixa de referência do app: ${reais(c.min)} a ${reais(c.max)}${c.unico ? " (valor do projeto)" : " por mês"}.`,
@@ -604,6 +629,7 @@
     if (r.projeto === "mensal") return [
       `• Reels por mês: ${r.reels}${r.reels === 16 ? " ou mais" : ""}${r.reelsIndicado ? " (indicação da equipe)" : ""}`,
       `• Gravação: ${nomeDe(CAPTACOES, r.captacao)}`, `• Extras: ${textoExtras()}`];
+    if (r.projeto === "video") return [`• Vídeo: ${nomeDe(VID_TIPOS, r.vid_tipo)} · ${nomeDe(VID_QTDS, r.vid_qtd)}`, r.vid_txt.trim() ? `• O que precisa mostrar: ${r.vid_txt.trim()}` : null];
     if (r.projeto === "ia") return [`• Vídeo com IA: ${nomeDe(IA_TIPOS, r.ia_tipo)} · ${nomeDe(IA_DURACOES, r.ia_duracao)} · ${nomeDe(IA_QTDS, r.ia_qtd)}`, r.ia_txt.trim() ? `• Ideia: ${r.ia_txt.trim()}` : null];
     if (r.projeto === "evento") return [`• Evento: ${nomeDe(EV_TIPOS, r.ev_tipo)} · ${nomeDe(EV_DURACOES, r.ev_duracao)}`, `• Entregas extras: ${r.ev_entregas.map((v) => nomeDe(EV_ENTREGAS, v)).join(", ") || "só o filme do evento"}`, r.ev_txt.trim() ? `• Data e local: ${r.ev_txt.trim()}` : null];
     if (r.projeto === "site") return [`• Site: ${nomeDe(SITE_TIPOS, r.site_tipo)}`, `• Extras do site: ${r.site_extras.map((v) => nomeDe(SITE_EXTRAS, v)).join(", ") || "nenhum"}`, r.site_txt.trim() ? `• Referência: ${r.site_txt.trim()}` : null];
@@ -649,7 +675,7 @@
       negocio_descricao: r.negocio_txt.trim().slice(0, 300), visao_digital: [nomeDe(VISOES, r.visao), r.visao_txt.trim()].filter(Boolean).join(" · ").slice(0, 300),
       demanda_extra: r.demanda_txt.trim().slice(0, 300), observacoes: r.obs_txt.trim().slice(0, 300),
       momento: nomeDe(MOMENTOS, r.momento), ...(r.projeto === "mensal" ? { reels_mes: r.reels } : {}), extras: r.extras.map((v) => nomeDe(EXTRAS_OP, v)),
-      captacao: nomeDe(CAPTACOES, r.captacao), orcamento: nomeDe(ORCAMENTOS, r.orcamento),
+      captacao: nomeDe(CAPTACOES, r.captacao), orcamento: nomeDe(orcamentos(), r.orcamento),
       plano_sugerido: nomeDe(PROJETOS, r.projeto), faixa_min: c.min, faixa_max: c.max, plano_que_cabe: c.cabe ? `${reais(c.cabe.min)} a ${reais(c.cabe.max)}/mês: ${c.cabe.linhas.map((l) => l.nome).join("; ")}`.slice(0, 80) : "",
       resumo: resumoZap(c), consentimento_lgpd: true,
       consentimento_texto: `${CONFIG.versaoLgpd} · ${new Date().toISOString()} · ${TEXTO_LGPD}`, origem: `${origem}${refeito ? " · refeito" : ""}`.slice(0, 60), ref, status: "novo",
@@ -669,7 +695,7 @@
   async function montagem() {
     const tarefas = [
       ["nimbus", `Lendo as respostas de ${r.empresa}`],
-      ["faisca", r.projeto === "site" ? "Desenhando a primeira tela do site" : r.projeto === "evento" ? "Planejando os momentos do filme" : r.projeto === "ia" ? "Fechando o conceito do vídeo com IA" : "Escolhendo o gancho dos primeiros Reels"],
+      ["faisca", r.projeto === "video" ? "Escolhendo o gancho do vídeo" : r.projeto === "site" ? "Desenhando a primeira tela do site" : r.projeto === "evento" ? "Planejando os momentos do filme" : r.projeto === "ia" ? "Fechando o conceito do vídeo com IA" : "Escolhendo o gancho dos primeiros Reels"],
       ["verbo", "Escrevendo as 3 primeiras ideias para vocês"],
       ["paleta", "Separando a cor e a tipografia da marca"],
       ["eco", "Afinando a trilha e os sons"],
@@ -702,9 +728,9 @@
     const zap = `https://wa.me/${CONFIG.whatsappMarcos}?text=${encodeURIComponent(resumoZap(c))}`;
     const ehMensal = r.projeto === "mensal";
     const ideias = avulso() ? IDEIAS_PROJETO[r.projeto] : (IDEIAS[r.ramo] || IDEIAS.servicos);
-    const tituloIdeias = r.projeto === "ia" ? "3 ideias de vídeo com IA para" : r.projeto === "evento" ? "3 ideias para o filme do evento de" : r.projeto === "site" ? "3 ideias para o site de" : "3 Reels que a equipe já imaginou para";
+    const tituloIdeias = r.projeto === "video" ? "3 ideias para o vídeo de" : r.projeto === "ia" ? "3 ideias de vídeo com IA para" : r.projeto === "evento" ? "3 ideias para o filme do evento de" : r.projeto === "site" ? "3 ideias para o site de" : "3 Reels que a equipe já imaginou para";
     const temTrafego = r.extras.includes("trafego");
-    const orc = nomeDe(ORCAMENTOS, r.orcamento);
+    const orc = nomeDe(orcamentos(), r.orcamento);
     const unidade = c.unico ? "valor do projeto" : "por mês";
     const el = $("#resultado");
     el.innerHTML = `
@@ -746,7 +772,7 @@
       </section>` : ""}
       ${avulso() ? `<section class="bloco">
         <h3>Depois do projeto, presença todo mês</h3>
-        <p>Quem começa com um projeto costuma seguir com conteúdo mensal: Reels premium, gestão do perfil e acompanhamento de perto. A equipe pode incluir isso na mesma conversa.</p>
+        <p>Quem começa com um projeto costuma seguir com a gestão mensal: cronograma do mês, Reels premium, criação, edição e o Instagram cuidado de perto. Dá para incluir isso na mesma conversa.</p>
       </section>` : ""}
       <section class="bloco tambem" aria-label="Também fazemos">
         <h3>A creat.MTT também faz</h3>

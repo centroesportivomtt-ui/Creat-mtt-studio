@@ -159,3 +159,33 @@ Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade 
   - link da bio: `https://proposta-creatmtt.vercel.app/?c=instagram`, para a origem ficar marcada no Base44;
   - prévia de compartilhamento: `og.png`.
 - Proteção anti-robô: campo-isca invisível e tempo mínimo de 15 s. O que cair nisso não é gravado nem avisado.
+
+## Versão 03/12, tarde: preço por tipo de contrato
+
+Regra do dono:
+- **R$ 1.500 é o piso só da gestão mensal**: contrato com cronograma, Instagram, criação e edição.
+- **Projeto avulso tem piso de R$ 300**, sem teto.
+
+Novo caminho: **Vídeo avulso ou edição**. Para projeto avulso, as faixas de orçamento são outras: até 500, 500 a 1.500, 1.500 a 3.000, acima de 3.000.
+
+Valores-base dos avulsos em `precos.js`:
+- **Site:** alinhado ao preço que a casa já pratica (Porta Aberta, R$ 497).
+- **Vídeo, IA e evento:** são **hipótese de partida** para o Marcos aprovar.
+
+| avulso | valor-base |
+|---|---|
+| Reels editado com o material do cliente | R$ 300 |
+| Reels com gravação da equipe | R$ 650 |
+| Logo animada ou vinheta | R$ 350 |
+| Anúncio em vídeo com versões | R$ 900 |
+| Vídeo institucional de até 2 min | R$ 1.800 |
+| Pacote de vídeos | 3 com 10% de desconto; 5 com 18% |
+| Vídeo com IA de 15 s / 30 s / 60 s | R$ 600 / 900 / 1.500 por vídeo |
+| Pacote de vídeos com IA | 3 com 12%; 5 com 20% |
+| Mascote da marca | + R$ 500, feito uma vez |
+| Evento de até 4 h / dia inteiro / 2 dias ou mais | R$ 1.200 / 2.000 / 3.500, com aftermovie |
+| Extras de evento | Reels no mesmo dia + R$ 400; fotos + R$ 350; stories ao vivo + R$ 300 |
+| Site rápido / landing / catálogo com WhatsApp / institucional / loja | R$ 497 / 900 / 1.200 / 1.800 / 3.500 |
+| Extras de site | textos e fotos + R$ 400; WhatsApp e agendamento + R$ 200; vídeo + R$ 600 |
+
+Domínio **https://proposta.creatmtt.com.br**: no ar com HTTPS desde 03/12. O CNAME foi criado pelo Marcos e o Vercel confirmou a configuração. O link da bio do Instagram é `https://proposta.creatmtt.com.br/?c=instagram`.

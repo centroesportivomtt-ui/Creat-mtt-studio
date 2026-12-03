@@ -1,5 +1,5 @@
 // Tabela de preços da Proposta creat.MTT (02/12/2026). O Marcos aprova ou ajusta AQUI e só aqui.
-// Regra do dono: nada abaixo de R$ 1.500 por mês, em nenhuma combinação.
+// Regra do dono: gestão mensal nunca abaixo de R$ 1.500 por mês; projeto avulso nunca abaixo de R$ 300.
 // É estimativa: o resultado mostra uma faixa e o Marcos confirma a proposta final.
 (function (raiz) {
   const PISO = 1500;
@@ -81,29 +81,52 @@
     return melhor;
   }
 
-  // ---------------- projetos avulsos (valor único; mesmo piso de R$ 1.500) ----------------
-  // Vídeo com IA: preço por vídeo conforme a duração; pacote de 3 ou 5 tem desconto; personagem da marca é criado uma vez.
+  // ---------------- projetos avulsos (valor único) ----------------
+  // Regra do dono (03/12): R$ 1.500 é piso só da GESTÃO mensal (contrato com cronograma). Avulso tem piso de R$ 300.
+  // Valores-base: site alinhado ao Porta Aberta (Abertura R$ 497, preço praticado pela casa); vídeo e evento são hipótese
+  // de partida para o Marcos aprovar. Sem teto: a faixa sobe conforme o que o cliente escolhe.
+  const PISO_AVULSO = 300;
+  const VIDEO = {
+    tipo: {
+      edicao:   { nome: "Reels editado a partir do seu material", valor: 300 },
+      gravado:  { nome: "Reels com gravação da equipe", valor: 650 },
+      anuncio:  { nome: "Anúncio em vídeo com roteiro e versões", valor: 900 },
+      institucional: { nome: "Vídeo institucional de até 2 minutos", valor: 1800 },
+      logo:     { nome: "Logo animada ou vinheta da marca", valor: 350 },
+    },
+    desconto: { 1: 1, 3: 0.9, 5: 0.82 },
+  };
   const IA = {
-    duracao: { d15: { nome: "até 15 segundos", valor: 1500 }, d30: { nome: "até 30 segundos", valor: 2200 }, d60: { nome: "até 60 segundos", valor: 3500 } },
+    duracao: { d15: { nome: "até 15 segundos", valor: 600 }, d30: { nome: "até 30 segundos", valor: 900 }, d60: { nome: "até 60 segundos", valor: 1500 } },
     desconto: { 1: 1, 3: 0.88, 5: 0.8 },
-    personagem: 800,
+    personagem: 500,
   };
-  // Cobertura de evento: aftermovie (filme do evento) incluído; extras somam.
   const EVENTO = {
-    duracao: { ate4: { nome: "até 4 horas", valor: 2000 }, dia: { nome: "um dia inteiro", valor: 3200 }, dias: { nome: "dois dias ou mais", valor: 5500 } },
-    entregas: { reels_dia: { nome: "Reels editados no mesmo dia", valor: 700 }, fotos: { nome: "Fotos tratadas do evento", valor: 600 }, stories: { nome: "Stories ao vivo durante o evento", valor: 500 } },
+    duracao: { ate4: { nome: "até 4 horas", valor: 1200 }, dia: { nome: "um dia inteiro", valor: 2000 }, dias: { nome: "dois dias ou mais", valor: 3500 } },
+    entregas: { reels_dia: { nome: "Reels editados no mesmo dia", valor: 400 }, fotos: { nome: "Fotos tratadas do evento", valor: 350 }, stories: { nome: "Stories ao vivo durante o evento", valor: 300 } },
   };
-  // Site: valor por tipo; extras somam. Domínio é pago à parte, no nome do cliente.
   const SITE = {
-    tipo: { landing: { nome: "Página de vendas (landing page)", valor: 2500 }, institucional: { nome: "Site institucional", valor: 3500 },
-      catalogo: { nome: "Catálogo ou cardápio com pedido no WhatsApp", valor: 3000 }, loja: { nome: "Loja virtual", valor: 6000 } },
-    extras: { conteudo: { nome: "Textos e fotos produzidos pela creat", valor: 800 }, whatsapp: { nome: "Integração com WhatsApp e agendamento", valor: 400 }, video: { nome: "Vídeo de apresentação na página", valor: 1200 } },
+    tipo: { rapido: { nome: "Site rápido com a cara da marca (pronto em horas)", valor: 497 }, landing: { nome: "Página de vendas (landing page)", valor: 900 },
+      catalogo: { nome: "Catálogo ou cardápio com pedido no WhatsApp", valor: 1200 }, institucional: { nome: "Site institucional completo", valor: 1800 }, loja: { nome: "Loja virtual", valor: 3500 } },
+    extras: { conteudo: { nome: "Textos e fotos produzidos pela creat", valor: 400 }, whatsapp: { nome: "Integração com WhatsApp e agendamento", valor: 200 }, video: { nome: "Vídeo de apresentação na página", valor: 600 } },
+  };
+  // faixas de investimento para projeto avulso (as da gestão mensal ficam em ORCAMENTO)
+  const ORCAMENTO_AVULSO = {
+    ate500:  { nome: "Até R$ 500", teto: 500 },
+    ate1500: { nome: "De R$ 500 a R$ 1.500", teto: 1500 },
+    ate3000: { nome: "De R$ 1.500 a R$ 3.000", teto: 3000 },
+    acima:   { nome: "Acima de R$ 3.000", teto: Infinity },
+    indica:  { nome: "Quero ver o que vocês indicam", teto: Infinity },
   };
 
-  // r.projeto: ia | evento | site. Devolve a mesma forma de calcular(), com unico: true.
+  // r.projeto: video | ia | evento | site. Devolve a mesma forma de calcular(), com unico: true.
   function calcularProjeto(r) {
     let total = 0; const linhas = [];
-    if (r.projeto === "ia") {
+    if (r.projeto === "video") {
+      const t = VIDEO.tipo[r.vid_tipo] || VIDEO.tipo.edicao; const q = Number(r.vid_qtd) || 1;
+      const sub = Math.round(t.valor * q * (VIDEO.desconto[q] || 1));
+      total += sub; linhas.push({ nome: `${q > 1 ? q + " × " : ""}${t.nome}${q > 1 ? " (preço de pacote)" : ""}`, valor: sub });
+    } else if (r.projeto === "ia") {
       const d = IA.duracao[r.ia_duracao] || IA.duracao.d15; const q = Number(r.ia_qtd) || 1;
       const sub = Math.round(d.valor * q * (IA.desconto[q] || 1));
       total += sub; linhas.push({ nome: `${q} ${q > 1 ? "vídeos" : "vídeo"} com IA, ${d.nome}${q > 1 ? " (preço de pacote)" : ""}`, valor: sub });
@@ -113,16 +136,16 @@
       total += d.valor; linhas.push({ nome: `Cobertura de ${d.nome} com filme do evento (aftermovie)`, valor: d.valor });
       for (const id of r.ev_entregas || []) { const e = EVENTO.entregas[id]; if (e) { total += e.valor; linhas.push(e); } }
     } else if (r.projeto === "site") {
-      const t = SITE.tipo[r.site_tipo] || SITE.tipo.landing;
+      const t = SITE.tipo[r.site_tipo] || SITE.tipo.rapido;
       total += t.valor; linhas.push(t);
       for (const id of r.site_extras || []) { const e = SITE.extras[id]; if (e) { total += e.valor; linhas.push(e); } }
     }
-    const min = Math.max(PISO, cem(total));
-    const max = Math.max(min + 300, cem(min * 1.2));
-    const teto = (ORCAMENTO[r.orcamento] || ORCAMENTO.indica).teto;
+    const min = Math.max(PISO_AVULSO, total < 1000 ? Math.round(total / 10) * 10 : cem(total));
+    const max = Math.max(min + 100, total < 1000 ? Math.round((min * 1.25) / 10) * 10 : cem(min * 1.2));
+    const teto = (ORCAMENTO_AVULSO[r.orcamento] || ORCAMENTO_AVULSO.indica).teto;
     return { min, max, linhas, total, unico: true, cabeNoOrcamento: teto >= min, plano: null, cabe: null };
   }
 
-  raiz.PRECOS = { PISO, REELS, EXTRAS, CAPTACAO, PLANOS, ORCAMENTO, IA, EVENTO, SITE, calcular, calcularProjeto };
+  raiz.PRECOS = { PISO, PISO_AVULSO, REELS, EXTRAS, CAPTACAO, PLANOS, ORCAMENTO, ORCAMENTO_AVULSO, VIDEO, IA, EVENTO, SITE, calcular, calcularProjeto };
   if (typeof module !== "undefined") module.exports = raiz.PRECOS;
 })(typeof window !== "undefined" ? window : globalThis);
