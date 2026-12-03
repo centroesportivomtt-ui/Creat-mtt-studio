@@ -1,4 +1,4 @@
-// Proposta creat.MTT: quiz por toque, equipe reagindo ao vivo, estimativa com piso de R$ 1.500 e envio ao Marcos.
+// Proposta creat.MTT: quiz por toque, equipe reagindo ao vivo, estimativa com piso de R$ 1.500 e envio à creat.MTT.
 (function () {
   "use strict";
   const CONFIG = {
@@ -296,7 +296,7 @@
         ["ate500", "ate1500"].includes(r.orcamento) ? "Fica tranquilo: a gente monta o melhor começo para esse valor e cresce junto com o resultado." :
         "Ótimo. Com isso dá para fazer bem feito, sem cortar o que importa."] },
     { id: "lgpd", parte: 3, titulo: "Última coisa, e a equipe entrega a proposta.", tipo: "lgpd",
-      reage: () => ["balcao", "Obrigado pela confiança. Já estou preparando o seu resumo para o Marcos."] },
+      reage: () => ["balcao", "Obrigado pela confiança. Já estou preparando o seu resumo para a equipe da creat.MTT."] },
   ];
 
   function passos() { const t = r.projeto || "mensal"; return PASSOS.filter((p) => !p.so || p.so.includes(t)); }
@@ -607,7 +607,7 @@
   function textoExtras() { return r.extras.map((v) => nomeDe(EXTRAS_OP, v)).join(", ") || "nenhum por agora"; }
   function resumoZap(c) {
     return [
-      `Olá, Marcos! Aqui é ${r.nome}, da empresa ${r.empresa}.`,
+      `Olá, creat.MTT! Aqui é ${r.nome}, da empresa ${r.empresa}.`,
       "Montei minha proposta no app da creat.MTT:",
       "",
       `• Projeto: ${nomeDe(PROJETOS, r.projeto)}`,
@@ -737,7 +737,7 @@
     const valor = c.cabe || (c.unico && c.cabeNoOrcamento === false)
       ? "O valor acima é a proposta completa; se hoje ele aperta, a gente começa pela parte que dá resultado mais rápido e completa depois."
       : "O valor acima é referência: na conversa ele se ajusta ao que fizer mais sentido para vocês agora.";
-    const passo = avulso() ? "Toque no botão do WhatsApp: o Marcos recebe tudo e a equipe já separa a agenda para o seu projeto." : "Toque no botão do WhatsApp: o Marcos recebe tudo e vocês desenham o primeiro mês juntos.";
+    const passo = avulso() ? "Toque no botão do WhatsApp: a creat.MTT recebe tudo e a equipe já separa a agenda para o seu projeto." : "Toque no botão do WhatsApp: a creat.MTT recebe tudo e vocês desenham o primeiro mês juntos.";
     return `${abre} ${valor} ${passo}`;
   }
 
@@ -758,7 +758,7 @@
       <section class="preco" aria-label="Faixa de referência">
         <div class="rotulo">Faixa de referência</div>
         <div class="valor"><span style="white-space:nowrap">${reais(c.min)} a</span> <span style="white-space:nowrap">${reais(c.max)}</span> <small>${unidade}</small></div>
-        <p class="nota">${c.unico ? "Valores-base: o valor final acompanha o tamanho da entrega. " : ""}Não é um orçamento fechado: é o ponto de partida da conversa. O Marcos ajusta com você o que entra, o prazo e a forma de pagamento.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}${r.projeto === "evento" ? " Se o evento for em outra cidade, o deslocamento é combinado à parte." : ""}${r.projeto === "site" ? " O domínio (o endereço do site) fica no seu nome." : ""}</p>
+        <p class="nota">${c.unico ? "Valores-base: o valor final acompanha o tamanho da entrega. " : ""}Não é um orçamento fechado: é o ponto de partida da conversa. A equipe ajusta com você o que entra, o prazo e a forma de pagamento.${temTrafego ? " A verba dos anúncios é paga direto à Meta, à parte." : ""}${r.projeto === "evento" ? " Se o evento for em outra cidade, o deslocamento é combinado à parte." : ""}${r.projeto === "site" ? " O domínio (o endereço do site) fica no seu nome." : ""}</p>
         <ul>${c.linhas.map((l) => `<li>${esc(l.nome)}</li>`).join("")}${ehMensal ? "<li>Relatório do mês e aprovação de tudo pelo celular</li>" : ""}</ul>
       </section>
       ${c.cabe ? `<section class="cabe" aria-label="Versão que cabe no orçamento">
@@ -775,13 +775,13 @@
       <section class="bloco passos3" aria-label="Como seguimos">
         <h3>Como seguimos, sem compromisso</h3>
         <ol class="ideias">
-          <li>Você toca no botão abaixo e o resumo chega ao Marcos pelo WhatsApp.</li>
+          <li>Você toca no botão abaixo e o resumo chega à creat.MTT pelo WhatsApp.</li>
           <li>Uma conversa rápida para ajustar o que entra, o prazo e o investimento.</li>
           <li>Você recebe a proposta final por escrito e só começa quando aprovar.</li>
         </ol>
       </section>
-      <a class="zap" id="zap" href="${esc(zap)}" target="_blank" rel="noopener">${ICO_ZAP}Falar com o Marcos no WhatsApp</a>
-      <p class="zap-nota">O WhatsApp abre com o seu resumo já escrito. É só tocar em enviar. Na conversa, o Marcos mostra trabalhos já entregues pela casa.</p>
+      <a class="zap" id="zap" href="${esc(zap)}" target="_blank" rel="noopener">${ICO_ZAP}Falar com a creat.MTT no WhatsApp</a>
+      <p class="zap-nota">O WhatsApp abre com o seu resumo já escrito. É só tocar em enviar. Na conversa, a equipe mostra trabalhos já entregues pela casa.</p>
       <section class="bloco">
         <h3>${tituloIdeias} ${esc(r.empresa)}</h3>
         <p>${["alimentos", "industria"].includes(r.ramo) && !avulso() ? "Revendedor e mercado compram prova de que o produto sai. Estes vídeos são essa prova." : "Do Faísca e do Verbo, a partir das suas respostas."}</p>
@@ -799,7 +799,7 @@
         <h3>A creat.MTT também faz</h3>
         <ul class="chips">${PROJETOS.filter((x) => x.v !== "nao_sei" && x.v !== r.projeto).map((x) => `<li><span aria-hidden="true">${x.ico}</span>${esc(x.t)}</li>`).join("")}</ul>
       </section>
-      <p class="aviso-envio">${gravou ? "✓ Suas respostas chegaram à equipe." : "Não consegui enviar daqui agora; o botão do WhatsApp leva tudo ao Marcos."}</p>
+      <p class="aviso-envio">${gravou ? "✓ Suas respostas chegaram à equipe." : "Não consegui enviar daqui agora; o botão do WhatsApp leva tudo à creat.MTT."}</p>
       <div class="fecho">
         <div class="logo-fecho" id="logoFecho" role="img" aria-label="creat.MTT STUDIO"></div>
         <p>Vídeos com cara de cinema para negócios de verdade.</p>
