@@ -41,7 +41,7 @@ _PY_SCHEMAS = str(config.SCHEMAS / "py")
 if _PY_SCHEMAS not in sys.path:
     sys.path.insert(0, _PY_SCHEMAS)
 
-VERSAO = "m2"   # m2 (01/12): AAC sem PNS + pico medido depois do codec; render antigo (m1) não é reaproveitado
+VERSAO = "m3"   # m3 (03/12): uma só codificação do vídeo (planos sem perda, GOP 2 s); filme m2 (2 codificações) não é reaproveitado
 STEMS_PRIVADOS = ("reais",)          # nunca vão para o armazenamento (licença dos sons do banco)
 
 
