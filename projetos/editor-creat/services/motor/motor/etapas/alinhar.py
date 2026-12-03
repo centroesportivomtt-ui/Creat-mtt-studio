@@ -10,8 +10,14 @@ já existe (faster-whisper com `word_timestamps`) é realinhado por um modelo ac
 - baixado uma vez para `<dados>/modelos/alinhador` (revisão fixa do Hugging Face + sha256 de cada arquivo), como o DFN3.
   `EDITOR_ALINHADOR=<pasta com modelo.onnx e vocab.json>` usa outra pasta; `EDITOR_ALINHAR=0` desliga;
 - por segmento: emissões (log-softmax, 20 ms por quadro) do áudio do segmento com folga de 0,3 s (sem invadir o vizinho),
-  Viterbi CTC em numpy (estados com branco, como o `forced_align` do torchaudio), palavra = da primeira à última letra;
-- letra fora do vocabulário do modelo é ignorada ("10", "R$"); palavra sem nenhuma letra alinhável fica com o tempo do Whisper,
+  Viterbi CTC em numpy (estados com branco, como o `forced_align` do torchaudio);
+- número e símbolo vão por extenso antes de alinhar (`por_extenso.py`: "100%" -> "cem por cento", "R$19,90" -> "dezenove
+  reais e noventa") e o tempo volta para a palavra escrita; "R$" sozinho antes do número fica com o tempo dele. Medido em 4
+  gravações reais (388 cortes): sem isso, "é 100% chocolate" jogava o "é" para dentro do "cento";
+- a borda NÃO é o pico: o pico do CTC fica no começo do som. Entre duas palavras, a fronteira é o vale de energia entre o
+  último pico de uma e o primeiro da outra (ajuste fino de 5 ms em ±30 ms); antes de pausa, onde a energia cai
+  (`bordas_por_energia`). Mediana do ponto de corte de -6,4 para -9,9 dB abaixo do pico da palavra;
+- letra fora do vocabulário do modelo é ignorada; palavra sem nenhuma letra alinhável fica com o tempo do Whisper,
   apertado entre as vizinhas alinhadas. Palavra com início OU fim a mais de 1,5 s do Whisper fica com o tempo do Whisper.
   Segmento com nota média das letras abaixo de `NOTA_MIN` (texto errado, outra língua, música) é recusado inteiro e conta em
   `segmentos_recusados`. Segmento que não cabe (mais letras que quadros) ou dá erro fica inteiro como estava.
@@ -35,9 +41,11 @@ import urllib.request
 
 import numpy as np
 
+from motor.etapas import por_extenso as PE
+
 log = logging.getLogger(__name__)
 
-ALGO = "alinha-2"                 # 2: recusa por nota do segmento e por QUALQUER borda longe (revisão 03/12)
+ALGO = "alinha-3"                 # 2: recusa por nota e por QUALQUER borda longe; 3: números por extenso e borda no vale (03/12)
 MODELO_ID = "wav2vec2-xlsr53-pt-q4"
 REPO = "onnx-community/wav2vec2-large-xlsr-53-portuguese-ONNX"
 REVISAO = "6f425223d83cd1ad134c007798c47f2e122744fd"            # conferida em 03/12/2026 (licença apache-2.0 no cartão)
@@ -226,16 +234,19 @@ class Alinhador:
         a, b = max(0, int(round(ini * SR))), min(len(audio16), int(round(fim * SR)))
         if b - a < 800 or not pal:
             return pal, 0, None
-        letras = [_letras(p[2], self.vocab) for p in pal]
+        # revisão 03/12: número e símbolo viram o que se fala ("100%" -> "cem por cento"); o tempo volta para a palavra escrita
+        falados, junto = PE.soletrar_frase([str(p[2]) for p in pal])
         tokens, dono = [], []                        # dono[k] = índice da palavra do token k (None = separador)
-        for i, ls in enumerate(letras):
-            if not ls:
-                continue
-            if tokens and self.sep is not None:
-                tokens.append(self.sep)
-                dono.append(None)
-            tokens += ls
-            dono += [i] * len(ls)
+        for i, falado in enumerate(falados):
+            for parte in falado.split():
+                ls = _letras(parte, self.vocab)
+                if not ls:
+                    continue
+                if tokens and self.sep is not None:
+                    tokens.append(self.sep)
+                    dono.append(None)
+                tokens += ls
+                dono += [i] * len(ls)
         if not tokens:
             return pal, 0, None
         lp = self.emissoes(audio16[a:b])
@@ -247,7 +258,7 @@ class Alinhador:
         nota = float(np.mean(notas)) if notas else None
         if nota is not None and nota < NOTA_MIN:
             return pal, 0, nota                          # o áudio não diz este texto: o segmento inteiro fica com o Whisper
-        novo: dict[int, list[float]] = {}
+        novo: dict[int, list[float]] = {}           # [início do 1º pico, fim do último pico] de cada palavra
         for k, (q0, q1) in enumerate(caminho):
             i = dono[k]
             if i is None:
@@ -257,16 +268,139 @@ class Alinhador:
                 novo[i][1] = e
             else:
                 novo[i] = [s, e]
+        # revisão 03/12: o pico do CTC fica no COMEÇO do som; a borda vai para o vale de energia (ou a queda antes da pausa)
+        novo = bordas_por_energia(audio16, ini, fim, novo, len(pal), junto)
         alinhadas = 0
-        for i, (s, e) in novo.items():
+        for i, (s, e) in sorted(novo.items()):
             ws, we = float(pal[i][0]), float(pal[i][1])
             if abs(s - ws) > DESVIO_MAX_S or abs(e - we) > DESVIO_MAX_S:
                 continue                                 # uma das bordas longe demais do Whisper: fica com o Whisper
             pal[i][0], pal[i][1] = round(s, 3), round(max(e, s + 0.02), 3)
             pal[i].append(True)                          # marca temporária: alinhada
             alinhadas += 1
+        for i in range(len(pal) - 1):                    # "R$" sozinho antes do número: sem som próprio, fica com o tempo dele
+            if junto[i] and len(pal[i + 1]) > 4 and len(pal[i]) == 4:
+                pal[i][0], pal[i][1] = pal[i + 1][0], pal[i + 1][1]
+                pal[i].append(True)
         _apertar(pal)
         return [p[:4] for p in pal], alinhadas, nota
+
+
+# ------------------------------------------------------------------ bordas pelo vale de energia (revisão 03/12)
+PASSO_FINO_S = 0.005          # ajuste fino de 5 ms...
+AJUSTE_FINO_S = 0.030         # ...em ±30 ms do vale achado na grade de 20 ms (o quadro do CTC)
+GROSSO_S = 0.020
+JANELA_GROSSA_S, JANELA_FINA_S = 0.020, 0.010
+FAIXA_MIN_DB = 10.0           # pico - chão menor que isto: sem sinal de energia útil (silêncio digital, tom puro); fica o CTC
+SILENCIO_DB = 6.0             # acima do chão (10º percentil do trecho): abaixo disto é pausa
+QUEDA_DB = 25.0               # o fim da palavra antes da pausa: onde a energia cai a 25 dB abaixo do pico dela (ou na pausa)
+CAUDA_MAX_S = 0.60            # a vogal final pode durar até isto depois do último pico
+ATAQUE_MAX_S = 0.12           # a consoante pode começar até isto antes do primeiro pico
+
+
+class _Energia:
+    """dB da média de x² numa janela centrada em t (soma acumulada: cada ponto em O(1))."""
+
+    def __init__(self, audio16: np.ndarray, ini: float, fim: float):
+        self.a = max(0, int(round(ini * SR)))
+        b = min(len(audio16), int(round(fim * SR)))
+        x = np.asarray(audio16[self.a:b], dtype=np.float64)
+        self.c = np.concatenate(([0.0], np.cumsum(x * x)))
+
+    def db(self, ts, janela: float) -> np.ndarray:
+        ts = np.atleast_1d(np.asarray(ts, dtype=np.float64))
+        meia = janela * SR / 2
+        i0 = np.clip(np.round(ts * SR - meia).astype(np.int64) - self.a, 0, len(self.c) - 1)
+        i1 = np.clip(np.round(ts * SR + meia).astype(np.int64) - self.a, 0, len(self.c) - 1)
+        n = np.maximum(i1 - i0, 1)
+        return 10 * np.log10((self.c[i1] - self.c[i0]) / n + 1e-12)
+
+
+def _grade(a: float, b: float, passo: float) -> np.ndarray:
+    if b <= a:
+        return np.array([a])
+    n = int(np.floor((b - a) / passo + 1e-9))
+    g = a + passo * np.arange(n + 1)
+    return g if g[-1] >= b - 1e-9 else np.append(g, b)
+
+
+def _vale(en: _Energia, ta: float, tb: float) -> float:
+    """O ponto de menor energia entre ta e tb: grade de 20 ms, depois passo de 5 ms em ±30 ms do achado."""
+    g = _grade(ta, tb, GROSSO_S)
+    tc = float(g[int(np.argmin(en.db(g, JANELA_GROSSA_S)))])
+    f = _grade(max(ta, tc - AJUSTE_FINO_S), min(tb, tc + AJUSTE_FINO_S), PASSO_FINO_S)
+    return float(f[int(np.argmin(en.db(f, JANELA_FINA_S)))])
+
+
+def _queda(en: _Energia, ta: float, tb: float, limiar: float) -> float | None:
+    """Primeiro ponto (passo de 5 ms) a partir de ta com energia abaixo do limiar; None se não cai até tb."""
+    g = _grade(ta, tb, PASSO_FINO_S)
+    abaixo = np.nonzero(en.db(g, JANELA_FINA_S) < limiar)[0]
+    return float(g[abaixo[0]]) if len(abaixo) else None
+
+
+def _ataque(en: _Energia, ta: float, tb: float, limiar: float) -> float | None:
+    """Último ponto (passo de 5 ms) antes de tb com energia abaixo do limiar: dali o som da palavra começa."""
+    g = _grade(ta, tb, PASSO_FINO_S)
+    abaixo = np.nonzero(en.db(g, JANELA_FINA_S) < limiar)[0]
+    return float(g[abaixo[-1]]) if len(abaixo) else None
+
+
+def bordas_por_energia(audio16: np.ndarray, ini: float, fim: float, picos: dict[int, list[float]], n: int,
+                       junto: list[bool] | None = None) -> dict[int, list[float]]:
+    """Bordas das palavras a partir dos picos do CTC (`picos[i]` = [início do 1º pico, fim do último pico], em s).
+
+    O pico do CTC marca o COMEÇO do som da letra: o fim do último pico como fim da palavra come a vogal final (medido em 4
+    gravações reais, 388 cortes: 68% dos cortes "em cima do som", mediana -6,4 dB abaixo do pico da palavra). Agora:
+    - entre duas palavras seguidas, a fronteira é o VALE de energia entre o último pico de uma e o primeiro da outra (grade de
+      20 ms e ajuste fino de 5 ms em ±30 ms); se o vale é pausa (abaixo do chão + 6 dB), a palavra termina onde a energia cai
+      e a seguinte começa onde ela sobe, e a pausa continua entre as duas (o aperto de pausa e o corte dependem dela);
+    - a última palavra antes de uma pausa (ou de palavra sem letra) termina onde a energia cai a 25 dB do pico dela, até
+      0,6 s depois do último pico; a primeira começa onde a energia sobe, até 0,12 s antes do primeiro pico;
+    - nunca encurta: o fim não fica antes do fim do último pico, o começo não fica depois do início do primeiro;
+    - trecho sem faixa de energia útil (pico - chão < 10 dB) fica com as bordas do CTC, como antes.
+    Resultado da outra sessão no mesmo material: mediana do ponto de corte de -6,4 para -9,9 dB; cortes em cima do som de 68% para 50%."""
+    if not picos:
+        return picos
+    en = _Energia(audio16, ini, fim)
+    g = _grade(ini, fim, 0.010)
+    dbs = en.db(g, JANELA_GROSSA_S)
+    chao, topo = float(np.percentile(dbs, 10)), float(np.max(dbs))
+    if topo - chao < FAIXA_MIN_DB:
+        return picos
+    silencio = chao + SILENCIO_DB
+    junto = junto or [False] * n
+    out = {i: list(v) for i, v in picos.items()}
+    ordem = sorted(out)
+    for k, i in enumerate(ordem):
+        s, e = picos[i]
+        j = ordem[k + 1] if k + 1 < len(ordem) else None
+        # vizinhas de verdade: nada com som entre as duas (palavra sem letra no meio fica com o tempo dela)
+        seguidas = j is not None and all(junto[x] for x in range(i + 1, j))
+        if seguidas:
+            sj = picos[j][0]
+            if sj - e >= PASSO_FINO_S:
+                tv = _vale(en, e, sj)
+                if float(en.db(tv, JANELA_FINA_S)[0]) < silencio:          # pausa: cada uma com a sua borda
+                    q, a = _queda(en, e, tv, silencio), _ataque(en, tv, sj, silencio)
+                    out[i][1] = max(e, tv if q is None else q)
+                    out[j][0] = min(sj, tv if a is None else a)
+                else:
+                    out[i][1], out[j][0] = max(e, tv), min(sj, tv)
+        else:
+            teto = min(fim, e + CAUDA_MAX_S, picos[j][0] if j is not None else fim)
+            if teto - e >= PASSO_FINO_S:
+                pico = float(np.max(en.db(_grade(s, e, PASSO_FINO_S), JANELA_GROSSA_S)))
+                q = _queda(en, e, teto, max(silencio, pico - QUEDA_DB))
+                out[i][1] = max(e, q if q is not None else _vale(en, e, teto))
+        ant = ordem[k - 1] if k > 0 else None
+        if ant is None or not all(junto[x] for x in range(ant + 1, i)):     # 1ª palavra ou depois de palavra sem letra
+            piso = max(ini, s - ATAQUE_MAX_S, out[ant][1] if ant is not None else ini)
+            if s - piso >= PASSO_FINO_S:
+                a = _ataque(en, piso, s, silencio)
+                if a is not None:
+                    out[i][0] = min(s, a)
+    return out
 
 
 def _apertar(pal: list[list]) -> None:

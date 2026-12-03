@@ -82,19 +82,19 @@ def _vocab() -> dict:
 
 
 def test_alinhamento_corrige_borda_e_segura_palavra_sem_letra():
-    # verdade: "oferta" em 1,20; "10" (sem letra no vocabulário) entre as duas; "reais" em 2,00
+    # verdade: "oferta" em 1,20; "♪" (sem letra nenhuma, nem por extenso) entre as duas; "reais" em 2,00
     al = _Falso([(1.20, "oferta"), (2.00, "reais")], _vocab())
     audio = np.zeros(4 * SR, dtype=np.float32)
-    whisper = [{"s": 0.9, "e": 2.6, "texto": "oferta 10 reais", "palavras": [[0.90, 1.60, "oferta", 0.9], [1.6, 1.9, "10", 0.8],
-                                                                             [1.95, 2.60, "reais", 0.9]]}]
+    whisper = [{"s": 0.9, "e": 2.6, "texto": "oferta ♪ reais", "palavras": [[0.90, 1.60, "oferta", 0.9], [1.6, 1.9, "♪", 0.8],
+                                                                            [1.95, 2.60, "reais", 0.9]]}]
     segs, nums = AL.alinhar_segmentos(al, audio, whisper, 4.0)
     p = segs[0]["palavras"]
     assert nums["alinhadas"] == 2 and nums["palavras"] == 3
     assert abs(p[0][0] - 1.20) <= 0.021 and abs(p[0][1] - (1.20 + 6 * 2 * 0.02)) <= 0.021     # oferta: 6 letras x 2 quadros
     assert abs(p[2][0] - 2.00) <= 0.021
-    assert p[0][1] <= p[1][0] <= p[1][1] <= p[2][0]                    # "10" ficou entre as vizinhas, sem sobrepor
+    assert p[0][1] <= p[1][0] <= p[1][1] <= p[2][0]                    # "♪" ficou entre as vizinhas, sem sobrepor
     assert segs[0]["s"] == p[0][0] and segs[0]["e"] == p[2][1]
-    assert [w[2] for w in p] == ["oferta", "10", "reais"] and all(len(w) == 4 for w in p)
+    assert [w[2] for w in p] == ["oferta", "♪", "reais"] and all(len(w) == 4 for w in p)
 
 
 def test_alinhamento_longe_demais_fica_com_o_whisper():
@@ -131,6 +131,97 @@ def test_segmento_com_nota_baixa_e_recusado_inteiro_e_contado():
     # o mesmo texto com som "forte": alinha e não conta recusa
     segs, nums = AL.alinhar_segmentos(_Falso([(1.20, "oferta"), (2.00, "reais")], _vocab()), audio, whisper, 4.0)
     assert nums["alinhadas"] == 2 and nums["segmentos_recusados"] == 0
+
+
+# ------------------------------------------------------------------ revisão 03/12: números por extenso e borda no vale
+def test_por_extenso_dos_numeros_e_simbolos():
+    from motor.etapas import por_extenso as PE
+    casos = {"100%": "cem por cento", "1.250": "mil duzentos e cinquenta", "R$19,90": "dezenove reais e noventa",
+             "R$1.250,00": "mil duzentos e cinquenta reais", "R$0,50": "cinquenta centavos", "R$1": "um real",
+             "1.200": "mil e duzentos", "1.050": "mil e cinquenta", "101": "cento e um", "2.000.000": "dois milhões",
+             "2,5%": "dois vírgula cinco por cento", "10h": "dez horas", "1h": "uma hora", "10h30": "dez e trinta",
+             "2x": "duas vezes", "500ml": "quinhentos mililitros", "1º": "primeiro", "2ª": "segunda", "5G": "cinco G",
+             "covid-19": "covid dezenove", "100%,": "cem por cento", "%": "por cento", "&": "e",
+             "chocolate": "chocolate", "guarda-chuva": "guarda-chuva", "Kal,": "Kal,"}
+    for escrito, falado in casos.items():
+        assert PE.soletrar(escrito) == falado, (escrito, PE.soletrar(escrito))
+    assert PE.inteiro(1999) == "mil novecentos e noventa e nove" and PE.inteiro(200, feminino=True) == "duzentas"
+    falados, junto = PE.soletrar_frase(["custa", "R$", "19,90", "hoje"])
+    assert falados == ["custa", "", "dezenove reais e noventa", "hoje"] and junto == [False, True, False, False]
+
+
+def test_numero_alinha_pelo_que_se_fala_e_o_tempo_volta_para_a_palavra_escrita():
+    """Medido em 388 cortes reais: "é 100% chocolate" sem letra no "100%" jogava o "é" para dentro do "cento"."""
+    fala = [(1.00, "é"), (1.20, "cem"), (1.34, "por"), (1.48, "cento"), (1.80, "chocolate")]
+    whisper = [{"s": 0.9, "e": 2.4, "texto": "é 100% chocolate", "palavras": [[0.90, 1.10, "é", 0.9], [1.10, 1.70, "100%", 0.7],
+                                                                             [1.70, 2.40, "chocolate", 0.9]]}]
+    segs, nums = AL.alinhar_segmentos(_Falso(fala, _vocab()), np.zeros(3 * SR, dtype=np.float32), whisper, 3.0)
+    p = segs[0]["palavras"]
+    assert nums["alinhadas"] == 3 and [w[2] for w in p] == ["é", "100%", "chocolate"]          # a legenda continua "100%"
+    assert abs(p[0][0] - 1.00) <= 0.021 and p[0][1] <= 1.07                                    # o "é" no lugar dele
+    assert abs(p[1][0] - 1.20) <= 0.021 and abs(p[1][1] - (1.48 + 5 * 2 * 0.02)) <= 0.021     # de "cem" ao fim de "cento"
+    assert abs(p[2][0] - 1.80) <= 0.021
+
+
+def test_reais_sozinho_fica_com_o_tempo_do_numero():
+    fala = [(1.00, "custa"), (1.30, "dezenove"), (1.68, "reais"), (1.82, "e"), (1.88, "noventa")]
+    whisper = [{"s": 0.9, "e": 2.4, "texto": "custa R$ 19,90", "palavras": [[0.9, 1.2, "custa", 0.9], [1.2, 1.3, "R$", 0.6],
+                                                                          [1.3, 2.4, "19,90", 0.7]]}]
+    segs, nums = AL.alinhar_segmentos(_Falso(fala, _vocab()), np.zeros(3 * SR, dtype=np.float32), whisper, 3.0)
+    p = segs[0]["palavras"]
+    assert nums["alinhadas"] == 2 and [w[2] for w in p] == ["custa", "R$", "19,90"]
+    assert abs(p[2][0] - 1.30) <= 0.021 and abs(p[2][1] - (1.88 + 7 * 2 * 0.02)) <= 0.021
+    assert p[1][:2] == p[2][:2]                                         # "R$" aparece junto com o número, não antes dele
+
+
+def _som(trechos: list[tuple[float, float]], dur: float, vales: tuple[float, ...] = (), semente: int = 7) -> np.ndarray:
+    """Ruído (fala de mentira) nos trechos, chão de -80 dB fora deles; cada `vale` é um mergulho de 30 dB em V (±40 ms)."""
+    rng = np.random.default_rng(semente)
+    t = np.arange(int(dur * SR)) / SR
+    amp = np.full(len(t), 1e-4)
+    for a, b in trechos:
+        amp[(t >= a) & (t < b)] = 0.3
+    for v in vales:
+        perto = np.abs(t - v) < 0.04
+        amp[perto] = np.minimum(amp[perto], 0.3 * np.maximum(0.03, np.abs(t[perto] - v) / 0.04))
+    return (rng.standard_normal(len(t)) * amp).astype(np.float32)
+
+
+def _db(audio, t, janela=0.010):
+    a, b = int((t - janela / 2) * SR), int((t + janela / 2) * SR)
+    return 10 * np.log10(float(np.mean(audio[a:b].astype(np.float64) ** 2)) + 1e-12)
+
+
+def test_fronteira_entre_palavras_seguidas_e_o_vale_de_energia_e_nao_o_fim_do_pico():
+    # "casa" soa de 1,00 a 1,50 e "bonita" de 1,50 a 1,95, sem pausa (vale em 1,50). Os picos do CTC ficam no começo do som
+    # de cada letra: "casa" 1,00-1,16 e "bonita" 1,50-1,74. Antes: "casa" acabava em 1,16 e comia a vogal final.
+    audio = _som([(1.00, 1.50), (1.50, 1.95)], 3.0, vales=(1.50,))
+    whisper = [{"s": 0.95, "e": 2.1, "texto": "casa bonita", "palavras": [[0.95, 1.6, "casa", 0.9], [1.45, 2.1, "bonita", 0.9]]}]
+    segs, nums = AL.alinhar_segmentos(_Falso([(1.00, "casa"), (1.50, "bonita")], _vocab()), audio, whisper, 3.0)
+    p = segs[0]["palavras"]
+    assert nums["alinhadas"] == 2
+    assert abs(p[0][1] - 1.50) <= 0.010 and abs(p[1][0] - 1.50) <= 0.010, p            # a fronteira no vale
+    assert abs(p[0][0] - 1.00) <= 0.010                                                # começo onde o som sobe
+    assert abs(p[1][1] - 1.95) <= 0.015, p                                             # fim onde o som cai, não em 1,74
+    pico = max(_db(audio, x) for x in np.arange(1.01, 1.49, 0.01))
+    assert _db(audio, p[0][1]) <= pico - 9.9                                            # o corte no fundo do vale
+
+
+def test_pausa_entre_palavras_continua_pausa_com_cada_borda_no_som():
+    audio = _som([(1.00, 1.40), (1.90, 2.35)], 3.0)
+    whisper = [{"s": 0.95, "e": 2.5, "texto": "casa bonita", "palavras": [[0.95, 1.7, "casa", 0.9], [1.7, 2.5, "bonita", 0.9]]}]
+    segs, _ = AL.alinhar_segmentos(_Falso([(1.00, "casa"), (1.92, "bonita")], _vocab()), audio, whisper, 3.0)
+    p = segs[0]["palavras"]
+    assert abs(p[0][1] - 1.40) <= 0.010 and 1.88 <= p[1][0] <= 1.92, p                 # a vogal inteira e o ataque
+    assert p[1][0] - p[0][1] >= 0.45                                                   # a pausa fica (o aperto usa)
+
+
+def test_fronteira_por_energia_nao_encurta_e_sem_faixa_fica_o_ctc():
+    picos = {0: [1.00, 1.16], 1: [1.50, 1.74]}
+    assert AL.bordas_por_energia(np.zeros(3 * SR, dtype=np.float32), 0.7, 2.4, picos, 2) == picos      # silêncio digital
+    audio = _som([(1.00, 1.10), (1.50, 1.60)], 3.0)                    # som que acaba ANTES do fim do pico do CTC
+    b = AL.bordas_por_energia(audio, 0.7, 2.4, picos, 2)
+    assert b[0][1] >= 1.16 and b[1][0] <= 1.50 and b[1][1] >= 1.74
 
 
 def test_achado_diz_quantos_trechos_foram_recusados():
