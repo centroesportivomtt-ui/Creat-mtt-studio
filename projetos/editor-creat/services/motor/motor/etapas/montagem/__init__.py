@@ -185,7 +185,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     nice = int(getattr(cfg, "nice", 5) or 0)
     workers_pl, workers_ov = paralelismo(cfg, seguro)
     extra_rec = _recursos_inicio(trabalho, vigia)
-    cache_planos = cache_planos or (pathlib.Path(cfg.dados) / "cache" / "planos")
+    cache_planos = cache_planos or PL.pasta_cache(cfg.dados)
     try:
         pend = PL.pendentes(edl, fontes, cache_planos, janela=janela)
     except Exception:  # noqa: BLE001 - a conta é só para o orçamento de pids: na dúvida, todos os planos contam
@@ -259,8 +259,11 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
                             progresso=lambda p, m=None: prog(0.05 + 0.55 * p, m), estatisticas=est_pl)
         if est_pl.get("quedas_pool"):
             ps_pl.anotar(quedas_pool=est_pl["quedas_pool"])
+        im = intermediario_planos(est_pl, res_pl)              # 03/12 (bloco 5): sem perda, ou o motivo da queda
+        ps_pl.anotar(intermediario=im["codec"], codificacoes_com_perda=im["codificacoes_com_perda"])
         do_cache = sum(1 for v in res_pl.values() if v.get("cache"))
-        ps_pl.achou(f"{len(res_pl)} planos com cor e enquadre" + (f" ({do_cache} já estavam prontos)" if do_cache else ""))
+        ps_pl.achou(f"{len(res_pl)} planos com cor e enquadre" + (f" ({do_cache} já estavam prontos)" if do_cache else "")
+                    + (f"; {im['aviso']}" if im.get("aviso") else ", sem perda até a codificação final"))
         passos.fim(ps_pl, s=tempos.get("planos"))
         res_ov = f_ov.result()
         res_at = f_at.result() if f_at else {}
@@ -299,7 +302,8 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     prog(0.65, "Composição e encode (vídeo + áudio numa passada)")
     nome = "final.mp4" if not janela else f"trecho_{janela[0]:g}_{janela[1]:g}.mp4"
     Q = round(float(edl.get("duracao") or 0) * float((edl.get("formato") or {}).get("fps") or 30)) if isinstance(edl.get("formato"), dict) else None
-    with passos.passo("montagem.comp", ferramenta="ffmpeg (libx264), vídeo e áudio numa passada", Q=Q) as ps_cp:
+    with passos.passo("montagem.comp", ferramenta="ffmpeg (libx264), a única codificação do vídeo; áudio na mesma passada",
+                      Q=Q) as ps_cp:
         res_comp = cronometro("composicao", COMP.compor, edl, res_pl, res_ov.get("dir"), res_au["mix"], trabalho / nome, janela=janela,
                               threads=max(2, int(getattr(cfg, "threads", 2) or 2) + 1), nice=nice,
                               progresso=lambda p, m=None: prog(0.65 + 0.33 * p, m), dir_overlay_atras=res_at.get("dir"),
@@ -333,17 +337,20 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
         "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr") if k2 in v["info"]} if v.get("info") else {}),
-                       **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer") if k2 in v["info"]} if v.get("info") else {})}
+                       **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer", "aviso_buffer", "intermediario") if k2 in v["info"]} if v.get("info") else {})}
                    for k, v in res_pl.items()},
         # 27/11: fonte que acabou antes do plano (quadro segurado) aparece aqui, não só no info do plano
         "avisos_planos": [f"{k}: {v['info']['aviso']}" for k, v in res_pl.items() if (v.get("info") or {}).get("aviso")],
+        # 03/12 (bloco 5): export master. Quantas codificações com perda o vídeo do filme passou (1 = só a final) e por quê
+        "intermediario": im,
         "audio": {k: v for k, v in res_au.items() if k not in ("stems",)},
         "cor": cor, "avisos_cor": [f"{c['plano']}: {c['saturacao']['aviso']}" for c in cor if (c.get("saturacao") or {}).get("aviso")],
         "avisos_trilha": list((res_au.get("trilha") or {}).get("avisos") or []),   # música que acabou antes do filme (M4)
         "avisos_voz": aviso_limpeza(res_au.get("limpeza_ia")),                # bloco 2: voz sem a limpeza por IA aparece aqui
         "composicao": res_comp, "tempos": tempos,
         # 27/11 (estabilidade): paralelismo usado, quedas do pool de planos e o que o cgroup viu (OOM, pids, memória)
-        "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro, **est_pl,
+        "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro,
+                        **{k: v for k, v in est_pl.items() if k != "intermediario"},
                         **({"pids": conta_pids} if conta_pids else {})},
         "recursos": recursos,
         "qa_previo": escuta or None,                          # 02/12: transcrições adiantadas para a conferência (escuta.json)
@@ -549,14 +556,52 @@ def limpar_saidas_substituidas(con, arm, p: str, v: str) -> int:
     return apagado
 
 
-def limite_cache_planos_mb(dados) -> int:
-    """Teto do cache de planos: o da variável (1200 MB) e no máximo 15% do disco (volume de 5 GB -> 750 MB)."""
-    teto = int(os.environ.get("EDITOR_CACHE_PLANOS_MB", "1200"))
+def limite_cache_planos_mb(dados, pasta=None) -> int:
+    """Teto do cache de planos. No volume de dados: o da variável (1200 MB) e no máximo 15% do disco (volume de 5 GB -> 750
+    MB). 03/12 (bloco 5): em outro disco (EDITOR_CACHE_PLANOS_DIR, o efêmero do contêiner): a variável ou 20000 MB, no
+    máximo 40% do disco (o intermediário sem perda tem ~2,3 GB por minuto de filme)."""
+    pasta = pathlib.Path(pasta) if pasta is not None else PL.pasta_cache(dados)
+    if _mesmo_disco(pasta, dados):
+        teto, fracao = int(os.environ.get("EDITOR_CACHE_PLANOS_MB") or "1200"), 0.15
+        alvo = dados
+    else:
+        teto, fracao = int(os.environ.get("EDITOR_CACHE_PLANOS_MB") or "20000"), 0.40
+        alvo = pasta if pasta.exists() else pasta.parent
     try:
-        total_mb = shutil.disk_usage(dados).total / 1e6
+        total_mb = shutil.disk_usage(alvo).total / 1e6
     except OSError:
         return teto
-    return max(200, min(teto, int(total_mb * 0.15)))
+    return max(200, min(teto, int(total_mb * fracao)))
+
+
+def _mesmo_disco(pasta: pathlib.Path, dados) -> bool:
+    """A pasta (ou o primeiro pai que existe) está no mesmo dispositivo que os dados? Sem como saber: sim (regra do volume)."""
+    p = pathlib.Path(pasta)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return os.stat(p).st_dev == os.stat(dados).st_dev
+    except OSError:
+        return True
+
+
+def intermediario_planos(est_pl: dict, res_pl: dict) -> dict:
+    """Bloco 5: o que os planos usados no filme são (pelo clipe de cada um, inclusive os que vieram do cache) e quantas
+    codificações com perda o vídeo passa até a entrega: 1 (só a final) com todos sem perda e buffer sem JPEG; 2 senão."""
+    esc = dict(est_pl.get("intermediario") or {})
+    modos = [PL.modo_intermediario(v.get("arquivo", "")) for v in res_pl.values()]
+    h264 = sorted(k for k, v in res_pl.items() if PL.modo_intermediario(v.get("arquivo", "")) == PL.H264)
+    jpeg = sorted(k for k, v in res_pl.items() if (v.get("info") or {}).get("buffer") == "jpeg")
+    r = {"codec": "utvideo" if not h264 else ("h264" if len(h264) == len(modos) else "misto"),
+         "codificacoes_com_perda": 1 if not h264 and not jpeg else 2, "escolha": esc}
+    avisos = []
+    if h264:
+        avisos.append(f"{len(h264)}/{len(modos)} planos em H.264 crf 14 (" + (esc.get("motivo") or "do cache antigo") + ")")
+    if jpeg:
+        avisos.append(f"{len(jpeg)} planos com buffer JPEG (sem disco para o buffer sem perda): {', '.join(jpeg[:5])}")
+    if avisos:
+        r["aviso"] = "export com 2 codificações: " + "; ".join(avisos)
+    return r
 
 
 def limite_cache_partes_mb(dados) -> int:
@@ -581,7 +626,7 @@ def etapa_montagem(ctx) -> dict:
         limpar_saidas_substituidas(ctx.con, arm, p, v)
     except Exception:  # noqa: BLE001 - a limpeza nunca derruba a montagem (banco antigo, armazenamento sem listagem)
         pass
-    PL.limpar_cache(pathlib.Path(ctx.cfg.dados) / "cache" / "planos", limite_cache_planos_mb(ctx.cfg.dados))
+    PL.limpar_cache(PL.pasta_cache(ctx.cfg.dados), limite_cache_planos_mb(ctx.cfg.dados))
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     chave_edl = f"saidas/{p}/{v}/edl.json"
     if not arm.existe(chave_edl):
@@ -649,7 +694,7 @@ def etapa_montagem(ctx) -> dict:
         rel["chaves"]["cor"] = f"{base}/cor.json"
     arm.gravar(chave_rel, _bytes_json(rel))
     ctx.con.execute("UPDATE versoes SET estado='montada', video=? WHERE projeto=? AND id=?", (f"{base}/final.mp4", p, v))
-    PL.limpar_cache(pathlib.Path(ctx.cfg.dados) / "cache" / "planos", limite_cache_planos_mb(ctx.cfg.dados))
+    PL.limpar_cache(PL.pasta_cache(ctx.cfg.dados), limite_cache_planos_mb(ctx.cfg.dados))
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     return {"versao": v, "final": f"{base}/final.mp4", "tempos": rel["tempos"], "overlay_ms_quadro": rel["overlay"]["ms_quadro_efetivo"]}
 

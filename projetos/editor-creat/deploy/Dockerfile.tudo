@@ -21,5 +21,8 @@ ENV PATH=/opt/venv/bin:$PATH EDITOR_DADOS=/dados MOTOR_URL=http://127.0.0.1:8787
 # 27/11: teto das threads do BLAS/OpenMP (sem ele cada Python com numpy abre um pool por núcleo visível, até 63 se o contêiner
 # mostra o host) = EDITOR_THREADS. Vale também para `railway run` e ferramentas; a escuta sobrescreve no filho dela.
 ENV OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+# 03/12 (bloco 5): o cache de planos é intermediário SEM PERDA (~2,3 GB por minuto de filme) e vai para o disco efêmero do
+# contêiner (100 GB no Hobby, zera a cada deploy), não para o volume /dados de 5 GB; o buffer de plano grande vai para o /tmp.
+ENV EDITOR_CACHE_PLANOS_DIR=/var/tmp/editor/planos
 EXPOSE 3000
 CMD ["/usr/local/bin/iniciar.sh"]

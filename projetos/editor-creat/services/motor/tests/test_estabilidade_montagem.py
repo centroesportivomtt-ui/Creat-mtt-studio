@@ -101,9 +101,9 @@ def test_plano_marcado_como_truncado_nao_vale_como_cache(tmp_path, monkeypatch):
     edl = _edl(2)
     fmt = edl["formato"]
     chave = lambda p: PL.chave_plano(PL.com_metodos(p, _Fontes().video(p["fonte"])), "A", fmt)   # noqa: E731 - como o renderizar (01/12: método de estab. e HDR na chave)
-    for p in edl["planos"]:
-        (tmp_path / f"{chave(p)}.mp4").write_bytes(b"x")
-    PL.marca_truncado(str(tmp_path / f"{chave(edl['planos'][1])}.mp4")).write_text("10/20")
+    for p in edl["planos"]:                              # 03/12 (bloco 5): o cache do caminho padrão é o .mkv sem perda
+        (tmp_path / f"{chave(p)}.mkv").write_bytes(b"x")
+    PL.marca_truncado(str(tmp_path / f"{chave(edl['planos'][1])}.mkv")).write_text("10/20")
     res = PL.renderizar(edl, _Fontes(), tmp_path, workers=1)
     assert res["P0"]["cache"] and not res["P1"]["cache"] and res["P1"]["info"]
     PL.limpar_cache(tmp_path, 0)

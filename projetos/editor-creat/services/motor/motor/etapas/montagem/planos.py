@@ -13,12 +13,18 @@ Reaproveita o pipeline aprovado de 17/11 (V2/py/planos.py + V1/py/shot.py), agor
 - faixa de cor lida do arquivo (iPhone = yuvj420p faixa cheia; o V2 forçava 'tv' e esmagava pretos — achado do turbo);
 - desfoque de telas (`desfocar`, caixas normalizadas da saída), `flash` e `tremor` de impacto ([u, dur, força]), `mblur`.
 Idempotente: o clipe fica no cache por hash (parâmetros + assinatura da fonte), então corrigir uma versão refaz só o que mudou.
+
+03/12 (bloco 5, export master sem recompressão): o clipe do cache é INTERMEDIÁRIO SEM PERDA (UT Video em RGB planar, .mkv,
+bit a bit igual ao quadro que o render entregou) e o buffer do plano grande vai cru para um arquivo temporário em disco (não
+mais JPEG). A única codificação com perda do vídeo é a do filme final (comp.py). Sem disco para o sem perda, cai no H.264
+crf 14 de antes (.mp4) e o motivo vai ao relatório (`intermediario`).
 """
 from __future__ import annotations
 
 import math
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import time
@@ -121,10 +127,166 @@ def jpeg_buffer(cv2) -> list:
     return [cv2.IMWRITE_JPEG_QUALITY, 95, fator, getattr(cv2, "IMWRITE_JPEG_SAMPLING_FACTOR_444", 0x111111)]
 
 
+def base_clipe(saida) -> str:
+    """Caminho do clipe sem a extensão (.mp4 do H.264 antigo ou .mkv do sem perda): base dos arquivos ao lado dele."""
+    s = str(saida)
+    return s[:-4] if s.endswith((".mp4", ".mkv")) else s
+
+
 def marca_truncado(saida: str) -> pathlib.Path:
     """Ao lado do clipe: a fonte acabou antes do fim do plano sem ser o fim real do arquivo. O clipe serve a ESTA montagem,
     mas não vale como cache (a próxima versão lê de novo)."""
-    return pathlib.Path((saida[:-4] if saida.endswith(".mp4") else saida) + ".truncado")
+    return pathlib.Path(base_clipe(saida) + ".truncado")
+
+
+# ---------------------------------------------------------------- intermediário (bloco 5)
+# Sem perda: UT Video em gbrp (RGB planar, intra). Medido em 03/12 com iPhone 4K HEVC -> 1080x1920, 150 quadros: bit a bit
+# igual ao bgr24 entregue (md5), 1,3 MB/quadro (~2,3 GB por minuto), 14 ms/quadro para gravar e 13 para ler (2 threads).
+# FFV1 RGB dava 0,83 MB/quadro, mas 50 ms para gravar e 30 a 85 para ler (a composição lê todo quadro de novo): perdeu.
+# H.264 crf 14 (o de antes, só como queda): 0,06 MB/quadro, com perda, e o filme passava por DUAS codificações.
+SEM_PERDA, H264 = "sem_perda", "h264"
+INTERMEDIARIOS = {
+    SEM_PERDA: {"ext": ".mkv", "codec": "utvideo", "args": ["-pix_fmt", "gbrp", "-c:v", "utvideo", "-pred", "median", "-threads", "2",
+                                                              "-f", "matroska"]},
+    H264: {"ext": ".mp4", "codec": "h264", "args": ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264",
+                                                     "-preset", "veryfast", "-crf", "14", "-g", None, "-threads", "2", "-colorspace",
+                                                     "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+                                                     "-f", "mp4"]},
+}
+# bytes por quadro do sem perda, sobre o bgr24 cru (medido 0,21; conta com folga para material com grão e nitidez)
+FATOR_SEM_PERDA = 0.5
+
+
+def args_intermediario(modo: str, fps: float) -> list:
+    return [str(int(fps)) if a is None else a for a in INTERMEDIARIOS[modo]["args"]]
+
+
+def modo_intermediario(clipe) -> str:
+    return SEM_PERDA if str(clipe).endswith(INTERMEDIARIOS[SEM_PERDA]["ext"]) else H264
+
+
+def reserva_disco_mb() -> float:
+    """O que fica livre no disco depois do intermediário e do buffer: o resto da montagem (partes, filme, mix) cabe aí."""
+    try:
+        return max(0.0, float(os.environ.get("EDITOR_RESERVA_DISCO_MB", "1024")))
+    except ValueError:
+        return 1024.0
+
+
+def livre_mb(pasta) -> float | None:
+    pasta = pathlib.Path(pasta)
+    while not pasta.exists() and pasta != pasta.parent:
+        pasta = pasta.parent
+    try:
+        return shutil.disk_usage(pasta).free / 1e6
+    except OSError:
+        return None
+
+
+def escolher_intermediario(quadros: int, fmt: dict, cache: pathlib.Path) -> dict:
+    """Sem perda por padrão. EDITOR_INTERMEDIARIO=h264 força o de antes. Cai no H.264 (e diz por quê) quando o disco do cache
+    não comporta os quadros que faltam renderizar + a reserva: nunca enche o volume no meio da montagem."""
+    pedido = (os.environ.get("EDITOR_INTERMEDIARIO") or SEM_PERDA).strip().lower()
+    if pedido in ("h264", "x264", "libx264"):
+        return {"modo": H264, "codec": "h264", "motivo": "EDITOR_INTERMEDIARIO=h264 (forçado)"}
+    W, H = int(fmt.get("w", W_PADRAO)), int(fmt.get("h", H_PADRAO))
+    precisa = quadros * W * H * 3 * FATOR_SEM_PERDA / 1e6
+    livre = livre_mb(cache)
+    r = {"modo": SEM_PERDA, "codec": INTERMEDIARIOS[SEM_PERDA]["codec"], "precisa_mb": round(precisa), "livre_mb": None if livre is None else round(livre)}
+    if livre is not None and livre - precisa < reserva_disco_mb():
+        return {**r, "modo": H264, "codec": "h264",
+                "motivo": f"disco do cache sem espaço para o intermediário sem perda ({round(precisa)} MB + reserva "
+                          f"{round(reserva_disco_mb())} MB; livre {round(livre)} MB): planos em H.264 crf 14, duas codificações"}
+    return r
+
+
+def pasta_cache(dados) -> pathlib.Path:
+    """Onde fica o cache de planos. EDITOR_CACHE_PLANOS_DIR (no Railway: disco efêmero do contêiner, 100 GB no Hobby, que
+    zera a cada deploy) ou, sem ela, <dados>/cache/planos (o volume de 5 GB). O intermediário sem perda ocupa ~2,3 GB por
+    minuto de filme: no volume, o teto de 15% expulsa quase tudo depois de cada montagem."""
+    d = os.environ.get("EDITOR_CACHE_PLANOS_DIR")
+    return pathlib.Path(d) if d else pathlib.Path(dados) / "cache" / "planos"
+
+
+# ---------------------------------------------------------------- buffer do plano (bloco 5)
+def pasta_buffer() -> str:
+    return os.environ.get("EDITOR_BUFFER_DIR") or tempfile.gettempdir()
+
+
+class Buffer:
+    """Quadros decodificados do plano até a correção ficar pronta. `cru`: na RAM. `disco`: crus num arquivo temporário já
+    apagado do diretório (some sozinho se o processo morrer), lidos por pread: sem perda e sem RAM. `jpeg` (só quando não há
+    disco): JPEG 4:4:4 q95, o buffer de antes (47 dB), registrado no relatório."""
+
+    def __init__(self, modo: str, forma: tuple | None = None, pasta: str | None = None):
+        self.modo, self.forma, self.pasta = modo, forma, pasta
+        self._d: dict = {}
+        self._f = None
+        self._fim = 0
+        self._jpg = None
+        if modo == "disco":
+            self._f = tempfile.TemporaryFile(prefix="plano_buf_", dir=pasta)
+        elif modo == "jpeg":
+            self._jpg = jpeg_buffer(_cv2())
+
+    @classmethod
+    def escolher(cls, quadros: int, w: int, h: int) -> "Buffer":
+        bytes_ = quadros * w * h * 3
+        if bytes_ <= float(os.environ.get("EDITOR_PLANO_RAM_MB", "1500")) * 1e6:
+            return cls("cru")
+        pasta = pasta_buffer()
+        livre = livre_mb(pasta)
+        # 2x: o vidstab escreve um buffer novo enquanto lê o antigo
+        if livre is None or livre - 2 * bytes_ / 1e6 >= reserva_disco_mb():
+            try:
+                return cls("disco", (h, w, 3), pasta)
+            except OSError:
+                pass
+        b = cls("jpeg")
+        b.motivo = f"sem disco para o buffer sem perda em {pasta} ({round(2 * bytes_ / 1e6)} MB; livre {livre and round(livre)} MB)"
+        return b
+
+    def novo(self) -> "Buffer":
+        b = Buffer(self.modo, self.forma, self.pasta)
+        if hasattr(self, "motivo"):
+            b.motivo = self.motivo
+        return b
+
+    def __setitem__(self, n, fr) -> None:
+        if self.modo == "cru":
+            self._d[n] = fr.copy()
+        elif self.modo == "jpeg":
+            self._d[n] = _cv2().imencode(".jpg", fr, self._jpg)[1]
+        else:
+            b = np.ascontiguousarray(fr, np.uint8).tobytes()
+            if n not in self._d:
+                self._d[n] = self._fim
+                self._fim += len(b)
+            os.pwrite(self._f.fileno(), b, self._d[n])
+
+    def __getitem__(self, n):
+        x = self._d[n]
+        if self.modo == "cru":
+            return x
+        if self.modo == "jpeg":
+            return _cv2().imdecode(x, _cv2().IMREAD_COLOR)
+        sz = int(np.prod(self.forma))
+        return np.frombuffer(os.pread(self._f.fileno(), sz, x), np.uint8).reshape(self.forma)
+
+    def __contains__(self, n) -> bool:
+        return n in self._d
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+    def __iter__(self):
+        return iter(sorted(self._d))
+
+    def fechar(self) -> None:
+        if self._f is not None:
+            self._f.close()
+            self._f = None
+        self._d = {}
 
 
 def entrada_vf(m) -> str:
@@ -322,17 +484,17 @@ def escala_entre(cv2, a, b) -> float | None:
     return None if M is None else float(math.hypot(M[0, 0], M[1, 0]))
 
 
-def _estabilizar_vidstab(cv2, buf: dict, cru: bool, jpg, idx: np.ndarray, fps: float, gwh: tuple, gs: tuple, corte: float,
+def _estabilizar_vidstab(cv2, buf: "Buffer", idx: np.ndarray, fps: float, gwh: tuple, gs: tuple, corte: float,
                          esc_saida: float, nice: int) -> dict:
     """Passa os quadros do buffer do plano (em ordem) pelo vidstab e MEDE o tremor que sobrou na imagem estabilizada, com a
     mesma métrica e escala do `jit_antes` (a janela do plano recorta a imagem já ampliada, então a escala é a mesma).
-    Em streaming: buffer JPEG (plano grande) nunca é aberto inteiro na RAM. Devolve {'buf', 'jit', 'zoom'}."""
+    Em streaming: buffer em disco (plano grande) nunca é aberto inteiro na RAM. Devolve {'buf', 'jit', 'zoom'}."""
     chaves = sorted(buf)
-    h, w = (buf[chaves[0]] if cru else cv2.imdecode(buf[chaves[0]], cv2.IMREAD_COLOR)).shape[:2]
-    pega = (lambda i: buf[chaves[i]]) if cru else (lambda i: cv2.imdecode(buf[chaves[i]], cv2.IMREAD_COLOR))
+    h, w = buf[chaves[0]].shape[:2]
+    pega = lambda i: buf[chaves[i]]                      # noqa: E731
     amostras = set(np.linspace(0, len(chaves) - 1, min(6, len(chaves))).astype(int).tolist())
     traj = Trajetoria(cv2, gwh[0], gwh[1], gs[0], gs[1], corte)
-    novo: dict = {}
+    novo = buf.novo()
     zs = [1.0]
 
     def recebe(i, q):
@@ -341,9 +503,13 @@ def _estabilizar_vidstab(cv2, buf: dict, cru: bool, jpg, idx: np.ndarray, fps: f
             z = escala_entre(cv2, pega(i), q)
             if z:
                 zs.append(z)
-        novo[chaves[i]] = q if cru else cv2.imencode(".jpg", q, jpg)[1]
+        novo[chaves[i]] = q
 
-    vidstab(len(chaves), w, h, fps, pega, recebe, nice=nice)
+    try:
+        vidstab(len(chaves), w, h, fps, pega, recebe, nice=nice)
+    except BaseException:
+        novo.fechar()
+        raise
     c = traj.caminho()
     pos = {n: i for i, n in enumerate(chaves)}
     sel = np.array([pos.get(int(n), 0) for n in idx])
@@ -519,11 +685,12 @@ def segmento_cor(pesos: list, k: int) -> tuple[int, float]:
 
 
 def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: int = 5) -> dict:
-    """Renderiza um plano em `saida` (mp4 H.264 intermediário). Roda em processo separado (spawn).
+    """Renderiza um plano em `saida` (.mkv sem perda; .mp4 H.264 crf 14 se o destino for .mp4: a queda sem disco). Roda em
+    processo separado (spawn).
 
     UMA decodificação do 4K (era o custo dominante: ~110 ms/quadro em HEVC 4K): os quadros saem já recortados na região
-    de trabalho, a trajetória é medida neles mesmos (cinza reduzido) e ficam num buffer em RAM (cru, ou JPEG q96 se o
-    plano for grande) até a correção ficar pronta. Turbo item 3.
+    de trabalho, a trajetória é medida neles mesmos (cinza reduzido) e ficam num buffer (`Buffer`: RAM, ou cru num arquivo
+    temporário se o plano for grande) até a correção ficar pronta. Turbo item 3.
     27/11: JPEG do buffer em 4:4:4 q95; o tmp leva pid e sorteio no nome (dois processos nunca escrevem o mesmo arquivo).
     """
     cv2 = _cv2()
@@ -590,9 +757,9 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     a0 = max(0, int(idx.min()) - pad)
     b0 = min(max(0, m.nb - 1), int(idx.max()) + pad + (1 if lento else 0))
     precisa = set(int(i) for i in idx) | (set(int(i) + 1 for i in idx) if lento else set())
-    cru = (b0 - a0 + 1) * ww * wh * 3 <= float(os.environ.get("EDITOR_PLANO_RAM_MB", "1500")) * 1e6
-    buf: dict = {}
-    jpg = None if cru else jpeg_buffer(cv2)
+    # 03/12 (bloco 5): RAM, disco cru ou (sem disco) JPEG. O arquivo do buffer em disco já nasce apagado do diretório: numa
+    # exceção ele some quando o objeto é coletado; no caminho normal, fecha no fim do plano
+    buf = Buffer.escolher(b0 - a0 + 1, ww, wh)
     gw = 360
     gh = max(2, int(round(gw * wh / ww)) // 2 * 2)
     gsx, gsy = (ww / gw) / fzx, (wh / gh) / fzy
@@ -609,7 +776,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                 tr.append((dx * gsx, dy * gsy, rot))
             prev = g
         if n in precisa:
-            buf[n] = fr.copy() if cru else cv2.imencode(".jpg", fr, jpg)[1]
+            buf[n] = fr
     if not buf:
         raise RuntimeError(f"plano {p['id']}: nenhum quadro decodificado de {arq}")
 
@@ -638,14 +805,16 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             metodo = "lk" if fixo else (p.get("estab_metodo") or metodo_estab())
             if metodo == "vidstab":
                 try:
-                    r = _estabilizar_vidstab(cv2, buf, cru, jpg, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice)
+                    r = _estabilizar_vidstab(cv2, buf, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice)
                     # vale se o tremor MEDIDO na saída caiu e não ficou visivelmente (> 1 px) pior que o previsto do LK
                     limite = min(info["jit_antes"], jit_lk + LK_FOLGA_PX if jit_lk is not None else info["jit_antes"])
                     info["jit_vidstab"] = r["jit"]
                     if r["jit"] < limite:
+                        buf.fechar()
                         buf, d, mult = r["buf"], None, 1.0
                         info.update(estab=True, estab_metodo="vidstab", jit_depois=r["jit"], zoom_x=r["zoom"], jit_lk_previsto=jit_lk)
                     else:
+                        r["buf"].fechar()
                         info["aviso_estab"] = (f"vidstab deixou {r['jit']} px de tremor (antes {info['jit_antes']}, LK previsto "
                                                f"{jit_lk}); foi pelo LK")
                 except Exception as e:  # noqa: BLE001 - qualquer falha do vidstab cai no método anterior
@@ -680,8 +849,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     def pega(n):
         if n not in buf:                                    # passou do fim do arquivo: o último que existe
             n = disp[-1] if n > disp[-1] else disp[0]
-        x = buf[n]
-        return x if cru else cv2.imdecode(x, cv2.IMREAD_COLOR)
+        return buf[n]
 
     if trocas:
         hist_cache: dict = {}
@@ -696,13 +864,13 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             return 0.0 if a == b else float(cv2.compareHist(hist_de(a), hist_de(b), cv2.HISTCMP_BHATTACHARYYA))
         pesos[:], info["cor_cenas"] = pesos_cor_cenas(trocas, ts, dist)
     cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
-    tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.mp4"
+    modo = modo_intermediario(saida)
+    ext = INTERMEDIARIOS[modo]["ext"]
+    tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp{ext}"
     enc = subprocess.Popen((["nice", "-n", str(nice)] if nice else []) + [
         "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", filter_threads(), "-y",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
-        "-g", str(int(FPS)), "-threads", "2", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-color_range", "tv", "-f", "mp4", tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        *args_intermediario(modo, FPS), tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
     try:
         ant = None
@@ -758,6 +926,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         enc.wait()
         pathlib.Path(tmp).unlink(missing_ok=True)
         raise
+    buf.fechar()
     os.replace(tmp, saida)
     # 27/11: fonte que acaba antes do plano sem ser o fim real do arquivo (ult_idx < nb-1) é suspeita de leitura cortada; o
     # clipe serve agora, mas fica marcado e não é reaproveitado pela próxima versão. Fim real do arquivo continua no cache.
@@ -773,7 +942,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             info["aviso_cor"] = f"{type(e).__name__}: {e}"
     info["ms_quadro"] = round((time.time() - t_ini) * 1000 / nf, 1)
     info["janela_trabalho"] = [ww, wh]
-    info["buffer"] = "cru" if cru else "jpeg"
+    info["buffer"] = buf.modo
+    if getattr(buf, "motivo", None):
+        info["aviso_buffer"] = f"buffer JPEG q95 (com perda): {buf.motivo}"
+    info["intermediario"] = INTERMEDIARIOS[modo]["codec"]
     if ult_idx < int(idx.max()):
         info["aviso"] = f"fonte acabou no quadro {ult_idx}; segurou o último"
         info["congelado_q"] = int(idx.max()) - ult_idx          # 27/11: vai ao relatório da montagem, não fica calado
@@ -839,7 +1011,7 @@ def _look_novo(p: dict) -> bool:
 def gravar_antes_depois(saida: str, p: dict, antes, depois) -> dict:
     """Quadro do meio do plano antes e depois da cor (540x960) + medição dos dois, ao lado do clipe no cache."""
     cv2 = _cv2()
-    base = saida[:-4] if saida.endswith(".mp4") else saida
+    base = base_clipe(saida)
     for nome, img in (("antes", antes), ("depois", depois)):
         peq = cv2.resize(img, (img.shape[1] // 2, img.shape[0] // 2), interpolation=cv2.INTER_AREA)
         tmp = f"{base}.{nome}.{os.getpid()}.tmp.jpg"
@@ -859,7 +1031,7 @@ def gravar_antes_depois(saida: str, p: dict, antes, depois) -> dict:
 def ler_antes_depois(arquivo: str) -> dict | None:
     """Sidecar de cor de um clipe do cache (existe para clipes renderizados desde a cor c1)."""
     import json
-    base = arquivo[:-4] if arquivo.endswith(".mp4") else arquivo
+    base = base_clipe(arquivo)
     j = pathlib.Path(f"{base}.cor.json")
     if not j.exists() or not pathlib.Path(f"{base}.antes.jpg").exists() or not pathlib.Path(f"{base}.depois.jpg").exists():
         return None
@@ -911,9 +1083,9 @@ def _pronto(destino: str) -> bool:
 
 
 def _limpa_tmp(destino: str) -> None:
-    """.tmp.mp4 que um filho morto deixou pela metade no cache."""
+    """.tmp.mp4/.tmp.mkv que um filho morto deixou pela metade no cache."""
     d = pathlib.Path(destino)
-    for t in d.parent.glob(d.name + ".*tmp.mp4"):
+    for t in d.parent.glob(d.name + ".*tmp.m[kp][v4]"):
         t.unlink(missing_ok=True)
 
 
@@ -921,11 +1093,18 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
                ids: set | None = None, janela: tuple[float, float] | None = None, progresso=None,
                estatisticas: dict | None = None) -> dict:
     """Renderiza os planos que faltam no cache. Devolve {id: {'arquivo', 'info', 'cache'}}.
-    `estatisticas` (opcional) recebe quedas do pool, planos refeitos e os pools usados, para o relatório da montagem."""
+    `estatisticas` (opcional) recebe quedas do pool, planos refeitos e os pools usados, para o relatório da montagem.
+    03/12 (bloco 5): e `intermediario` ({modo, codec, motivo?}): sem perda por padrão; H.264 só sem disco ou forçado."""
     cache.mkdir(parents=True, exist_ok=True)
     est = estatisticas if estatisticas is not None else {}
     est.update(quedas_pool=0, refeitos=0, pools=[])
-    res, tarefas = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=True)
+    fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
+    _, faltam = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=False)
+    fps = float(fmt.get("fps", FPS_PADRAO))
+    quadros = sum(max(0, quadro(t[0]["t1"], fps) - quadro(t[0]["t0"], fps)) for t in faltam)
+    esc = escolher_intermediario(quadros, fmt, cache)
+    est["intermediario"] = esc
+    res, tarefas = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=True, modo=esc["modo"])
     if tarefas:
         _renderizar_tarefas(tarefas, res, workers, est, progresso)
     return res
@@ -937,8 +1116,17 @@ def pendentes(edl: dict, fontes: Fontes, cache: pathlib.Path, *, janela: tuple[f
     return len(_a_fazer(edl, fontes, cache, janela=janela, tocar=False)[1])
 
 
+def _destino(cache: pathlib.Path, h: str, modo: str) -> pathlib.Path:
+    """Clipe do cache para a chave h. Sem perda (.mkv) sempre serve; o H.264 antigo (.mp4) só serve quando a montagem está na
+    queda H.264: no caminho padrão ele é refeito sem perda (senão o filme passaria por duas codificações)."""
+    sem = cache / f"{h}{INTERMEDIARIOS[SEM_PERDA]['ext']}"
+    if modo == SEM_PERDA or _pronto(str(sem)):
+        return sem
+    return cache / f"{h}{INTERMEDIARIOS[H264]['ext']}"
+
+
 def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None = None, janela=None, nice: int = 5,
-             tocar: bool = True) -> tuple[dict, list]:
+             tocar: bool = True, modo: str = SEM_PERDA) -> tuple[dict, list]:
     """(resultado com os clipes do cache, tarefas dos que faltam): a mesma conta de chave de sempre."""
     fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
     res, tarefas = {}, []
@@ -959,7 +1147,7 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
             p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
         p = com_metodos(p, arq)
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
-        destino = cache / f"{h}.mp4"
+        destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
         res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None}
         if pronto:
@@ -1035,15 +1223,17 @@ def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:
     """Apaga os clipes mais antigos (por uso) até o cache caber no limite. Devolve bytes apagados."""
     if not cache.exists():
         return 0
-    arqs = sorted(cache.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
+    # 03/12 (bloco 5): .mkv sem perda e .mp4 H.264 da queda (ou de antes do bloco 5); o H.264 antigo sai primeiro
+    arqs = sorted(list(cache.glob("*.mp4")) + list(cache.glob("*.mkv")), key=lambda p: (p.suffix == ".mkv", p.stat().st_mtime))
     total = sum(p.stat().st_size for p in arqs)
     apagado = 0
     while arqs and total > limite_mb * 1e6:
         p = arqs.pop(0)
         s = p.stat().st_size
         p.unlink(missing_ok=True)
-        for extra in (".antes.jpg", ".depois.jpg", ".cor.json", ".truncado"):
-            p.with_name(p.stem + extra).unlink(missing_ok=True)
+        if not any(p.with_suffix(x).exists() for x in (".mp4", ".mkv")):   # o outro formato da mesma chave usa os mesmos
+            for extra in (".antes.jpg", ".depois.jpg", ".cor.json", ".truncado"):
+                p.with_name(p.stem + extra).unlink(missing_ok=True)
         total -= s
         apagado += s
     return apagado

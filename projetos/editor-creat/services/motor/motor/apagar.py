@@ -297,8 +297,10 @@ def _limpar_caches(cfg, pid: str, rel: dict) -> None:
             m = refazer._json(arm, k) or {}
             for pl in ((m.get("planos") if isinstance(m, dict) else None) or {}).values():
                 a = pathlib.PurePath(str((pl or {}).get("arquivo") or "") if isinstance(pl, dict) else "")
-                if a.suffix == ".mp4" and RE_HEX.fullmatch(a.stem):
-                    alvos.update((cache / "planos").glob(a.stem + ".*"))
+                if a.suffix in (".mp4", ".mkv") and RE_HEX.fullmatch(a.stem):   # 03/12: .mkv = intermediário sem perda
+                    from motor.etapas.montagem.planos import pasta_cache
+                    for pasta in {cache / "planos", pasta_cache(cfg.dados)}:
+                        alvos.update(pasta.glob(a.stem + ".*"))
         elif nome == "qa.sha256":
             sha = refazer._texto(arm, k) or ""
             if RE_HEX.fullmatch(sha):

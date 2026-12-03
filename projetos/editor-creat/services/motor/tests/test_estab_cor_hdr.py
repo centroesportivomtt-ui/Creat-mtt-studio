@@ -131,13 +131,17 @@ def test_estab_vidstab_pior_que_o_lk_fica_com_o_lk(tmp_path, monkeypatch):
 
 
 @precisa_vidstab
-def test_estab_vidstab_em_buffer_jpeg(tmp_path, monkeypatch):
-    """Plano grande (buffer em JPEG): o vidstab roda em streaming e devolve o buffer no mesmo formato."""
+@pytest.mark.parametrize("buffer", ["disco", "jpeg"])
+def test_estab_vidstab_em_buffer_jpeg(tmp_path, monkeypatch, buffer):
+    """Plano grande: o vidstab roda em streaming e devolve o buffer no mesmo formato. 03/12 (bloco 5): o buffer do plano
+    grande é cru em disco (sem perda); o JPEG ficou só para quando não há disco."""
     src, out = tmp_path / "t.mp4", tmp_path / "p.mp4"
     _tremido(src, 6.0)
     monkeypatch.setenv("EDITOR_PLANO_RAM_MB", "1")
+    if buffer == "jpeg":
+        monkeypatch.setattr(PL, "livre_mb", lambda _p: 0.0)
     info = PL.render_plano(_plano(estab_metodo="vidstab"), str(src), 0.0, str(out), FMT, nice=0)
-    assert info["buffer"] == "jpeg" and info["estab_metodo"] == "vidstab" and info["jit_depois"] < info["jit_antes"] * 0.3
+    assert info["buffer"] == buffer and info["estab_metodo"] == "vidstab" and info["jit_depois"] < info["jit_antes"] * 0.3
 
 
 def test_estab_metodo_entra_na_chave_do_cache(tmp_path, monkeypatch):

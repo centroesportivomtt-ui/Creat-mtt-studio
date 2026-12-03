@@ -41,6 +41,11 @@ def filter_threads() -> str:
 TENTATIVAS_LEITOR = 4
 
 
+def gop(fps: float) -> int:
+    """Quadros entre quadros-chave no filme final: 2 s (o que o Instagram/Reels recomenda para o envio)."""
+    return max(1, int(round(2 * float(fps))))
+
+
 def leitor(arq: str, W: int, H: int, pular_s: float = 0.0):
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-filter_threads", filter_threads()]
     if pular_s > 0:
@@ -739,8 +744,11 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
            "-filter_threads", filter_threads(), "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     if mix_wav and not so_video:
         cmd += ["-ss", f"{fa / FPS:.4f}", "-i", mix_wav, "-map", "0:v", "-map", "1:a", *CODEC_AUDIO]
+    # 03/12 (bloco 5): a ÚNICA codificação com perda do vídeo (os planos chegam sem perda). Quadro-chave a cada 2 s (GOP do
+    # Instagram/Reels; o padrão do x264 era 250 quadros); a junção das partes e o pico do mix só copiam o fluxo (-c:v copy)
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=c0s=2:c0f=t+u", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-x264-params", "aq-mode=3", "-threads", str(threads),
+            "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-g", str(gop(FPS)), "-x264-params", "aq-mode=3",
+            "-threads", str(threads),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-t", f"{(fb - fa) / FPS:.4f}"] + ([] if so_video else ["-movflags", "+faststart"]) + [str(tmp)]
     ov = Overlay(dir_overlay, pool)
