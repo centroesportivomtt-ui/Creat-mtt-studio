@@ -129,6 +129,62 @@
     "bastidor",
     "empresa"
    ]
+  },
+  {
+   "id": "r_conflito",
+   "texto": "Storytelling, nunca relato: conflito -> contexto -> mensagem -> chamada. Abra pelo momento de maior tensão, pelo problema ou pelo resultado; a ordem em que o dia aconteceu só vale dentro do contexto.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_vibe",
+   "texto": "A vibe decide a edição: humor/alegria = cortes de 1,5-2,5 s, push-in rápido no riso, música na batida, cor quente, whip/flash; empolgação/anúncio = corte no compasso, zoom na frase-chave, letra grande saturada, impacto/match cut; tensão = 3-5 s, silêncio antes do impacto, push-in lento, cor fria, corte seco; seriedade/explicação = 3-5 s, plano estável, zoom suave de 3%, ducking forte, legenda sóbria; surpresa = smash cut para o rosto, pausa e golpe; calma = planos longos, ambiente, dissolve.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_auge",
+   "texto": "AUGE de cada bloco = zoom + efeito sonoro + música sobe + corte na batida. Estímulo novo (enquadre, zoom, ângulo, texto ou efeito) a cada 3-4 s; rosto falando sem momento forte vira cobertura.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_sem_repetir",
+   "texto": "Nunca o mesmo recurso, transição ou efeito sonoro duas vezes seguidas; um conceito visual só por vídeo.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_citou_mostra",
+   "texto": "Produto, marca ou lugar citado na fala aparece na tela no mesmo momento (cobertura com a imagem do catálogo).",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_autocorrecao",
+   "texto": "Fala que a pessoa corrige logo em seguida, erro de verbo ou fato errado sai do corte; fica só a versão certa.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_cinco_elementos",
+   "texto": "Antes de montar: narrativa em uma frase; música escolhida primeiro (o clima e a batida decidem o ritmo); corte só com motivo; som em 3 camadas em todo bloco (ambiente, ação, impacto); cor que atrai sem distrair (nada saturado demais nem escuro demais).",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_melhor_material",
+   "texto": "Use o MELHOR de todos os vídeos enviados, não só dos primeiros: olhe o catálogo inteiro antes de escolher.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "data": "2026-12-03",
+   "tipos": null
   }
  ],
  "vocabulario": [

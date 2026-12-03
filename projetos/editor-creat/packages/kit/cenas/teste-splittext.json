@@ -1,0 +1,26 @@
+{
+ "nome": "TESTE-splittext",
+ "formato": { "w": 1080, "h": 1920, "fps": 30 },
+ "duracao": 4,
+ "cor": "#0B0B0C",
+ "camadas": [
+  { "id": "fundo", "modelo": "fundo", "de": 0, "ate": 4, "props": { "tipo": "grafite", "brilho": "242,169,59", "forca": 0.14, "centro": [0.5, 0.55] } },
+  {
+   "id": "letra",
+   "modelo": "legenda_letra",
+   "de": 0,
+   "ate": 4,
+   "props": {
+    "y": 0.62,
+    "palavras": [
+     { "p": "cada", "i": 0.2, "f": 0.5 },
+     { "p": "letra", "i": 0.5, "f": 0.9 },
+     { "p": "no", "i": 0.9, "f": 1.05 },
+     { "p": "tempo", "i": 1.05, "f": 1.45 },
+     { "p": "da", "i": 1.45, "f": 1.6 },
+     { "p": "*fala.*", "i": 1.6, "f": 2.3 }
+    ]
+   }
+  }
+ ]
+}

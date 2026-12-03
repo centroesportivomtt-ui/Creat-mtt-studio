@@ -74,6 +74,7 @@ ffmpeg -i in.mp4 -vf "scale=1080:1920,ass=legendas.ass" -c:v libx264 -crf 18 -pi
 - Volume: confira com `ffmpeg -i out.mp4 -af ebur128=framelog=quiet -f null -` (alvo perto de -14 LUFS para Reels); o `loudnorm` de uma passada erra em clipe curto.
 - Zoom: `crop` e `scale` com expressão de tempo, ou `zoompan`, só nos momentos marcados no roteiro.
 - Montagem por código com legenda animada e transição (HyperFrames) está no estudo como "a testar": só depois do teste de 1 vídeo e da revisão da Muralha.
+- **Reedição no editor (regra de 02/12, depois de uma reedição de 2 h):** todo EDL mandado ao editor passa ANTES pelo pré-voo (`POST /api/motor/v1/projetos/{pid}/prevoo` com `{"edl": ...}`, ~5 s, sem render). Só manda (`POST .../versoes/{v}/edl`) com `ok: true`. Corte de voz que a régua reprovaria: escolha o ponto no vale medido e ponha o id em `qa.cortes_confirmados` (a montagem não mexe; se não, ela estica a fala e desalinha a imagem). EDL de fora reprovado para na 1a vez (sem laço de conserto). Junte TODOS os ajustes de um pedido numa rodada; banca revisa em paralelo à montagem. Legenda do post vai no EDL (`post.legenda`) ou, depois de entregue, em `PUT .../versoes/{v}/legenda-post`.
 
 ## 6. Revisão (portão de áudio e de imagem)
 

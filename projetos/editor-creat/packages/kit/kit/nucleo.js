@@ -4,6 +4,12 @@
 //   2. Toda animação vive numa timeline GSAP PAUSADA (ctx.tl) ou numa função pura de t registrada em ctx.aCada().
 //   3. O renderizador chama window.__mk.seek(t) e tira o print. Preview e render final são idênticos.
 import { gsap } from "gsap";
+// Plugins oficiais do GSAP 3.15.1, servidos do node_modules local pelo importmap do player.html (nada de CDN).
+// Gratuitos para uso comercial desde 30/04/2025 (licença padrão "no charge" da Webflow; ver README do kit).
+import { SplitText } from "gsap/SplitText";
+import { MorphSVGPlugin } from "gsap/MorphSVGPlugin";
+gsap.registerPlugin(SplitText, MorphSVGPlugin);
+export { SplitText, MorphSVGPlugin };
 
 export const EASE = {
   chegada: "expo.out",        // elemento chegando: cauda longa
@@ -56,11 +62,15 @@ export function ajustar(texto, fonte, largura, max = 260, min = 60) {
 }
 
 // "FOI *EDITADO*." -> [{t:"FOI"}, {t:"EDITADO", destaque:true, ponto:true}]
+// destaque de várias palavras: "*SUPER KAL*" -> as duas em âmbar (antes imprimia os asteriscos)
 export function palavras(linha) {
+  let aberto = false;
   return linha.trim().split(/\s+/).filter(Boolean).map((bruta) => {
-    let t = bruta, ponto = false, destaque = false;
+    let t = bruta, ponto = false, destaque = aberto;
     if (/\.\*?$/.test(t) && !/\.\.$/.test(t)) { ponto = true; t = t.replace(/\.(\*?)$/, "$1"); }
-    if (/^\*.*\*$/.test(t)) { destaque = true; t = t.slice(1, -1); }
+    if (/^\*.*\*$/.test(t) && t.length > 1) { destaque = true; t = t.slice(1, -1); }
+    else if (/^\*/.test(t)) { destaque = true; aberto = true; t = t.slice(1); }
+    else if (/\*$/.test(t) && aberto) { destaque = true; aberto = false; t = t.slice(0, -1); }
     return { t, destaque, ponto };
   });
 }
@@ -119,6 +129,14 @@ export function blurDirecional() {
   return { url: `url(#${id})`, no: g, aplicar(px, eixo = "x") { g.setAttribute("stdDeviation", eixo === "x" ? `${px} 0` : `0 ${px}`); } };
 }
 
+// SplitText com as regras da casa: espera as fontes (o split mede glifos; fonte trocada depois = letras fora do lugar),
+// sem autoSplit (re-split no meio do seek quebraria a timeline) e com aria só no pai. Devolve a instância do SplitText
+// (.chars, .words, .lines). Uso no modelo: const s = await ctx.dividir(no, { type: "chars" }).
+export async function dividir(alvo, opcoes = {}) {
+  await document.fonts.ready;
+  return SplitText.create(alvo, { type: "chars", aria: "auto", ...opcoes, autoSplit: false });
+}
+
 // Monta a composição e devolve o objeto que o renderizador usa.
 export async function criarPalco(comp, modelos, { alfa = false } = {}) {
   const W = comp.formato?.w ?? 1080, H = comp.formato?.h ?? 1920, fps = comp.formato?.fps ?? 30;
@@ -136,7 +154,7 @@ export async function criarPalco(comp, modelos, { alfa = false } = {}) {
 
   const ctx = {
     W, H, fps, alfa, tl, palco, camadas, gsap, EASE, DUR, ZONA,
-    semente, ease, clamp, prog, medir, ajustar, palavras, el, cantos, aba, blurDirecional,
+    semente, ease, clamp, prog, medir, ajustar, palavras, el, cantos, aba, blurDirecional, dividir, SplitText, MorphSVGPlugin,
     aCada(fn) { porQuadro.push(fn); },
     cue(t, som, ganho = 0) { cues.push({ t: +t.toFixed(4), som, ganho }); },
     exigir(regra) { qa.push(regra); },

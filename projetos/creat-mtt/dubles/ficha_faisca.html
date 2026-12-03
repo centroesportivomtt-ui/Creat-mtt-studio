@@ -1,0 +1,134 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#EFE7DA}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script></head>
+<body><canvas id="out" width="1080" height="1920"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+const W = 1080, H = 1920;
+const params = new URLSearchParams(location.search); const FUNDO = params.get('fundo') || '#EFE7DA';
+
+/* ───────── three.js: bonecos na forma da sede ───────── */
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-5.4, 5.4, 9.6, -9.6, -50, 50); camera.position.z = 20;
+scene.add(new THREE.HemisphereLight('#FFFFFF', '#C9B9A0', 1.05));
+const sol = new THREE.DirectionalLight('#FFF6E8', 1.7); sol.position.set(-3, 6, 8); scene.add(sol);
+
+const gradient = (() => { const t = new THREE.DataTexture(new Uint8Array([72, 165, 255]), 3, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; })();
+const matCache = new Map();
+function toon(color, opts = {}){ const key = color + JSON.stringify(opts); if (!matCache.has(key)) matCache.set(key, new THREE.MeshToonMaterial({ color, gradientMap: gradient, ...opts })); return matCache.get(key); }
+// contorno de nanquim (casca invertida) com "fervura": espessura muda por vértice a cada desenho, semente fixa
+const INK = { value: new THREE.Color('#1E1B2E') }, SEED = { value: 0 }, MULT = { value: .78 };
+const olCache = new Map();
+function outlineMat(w){
+  const k = w.toFixed(4);
+  if (!olCache.has(k)) olCache.set(k, new THREE.ShaderMaterial({
+    uniforms: { w: { value: w }, c: INK, seed: SEED, mult: MULT },
+    vertexShader: `uniform float w, seed, mult;
+      float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719)) + seed) * 43758.5453); }
+      void main(){ float n = h(floor(position * 6.0) + seed * .37); vec3 p = position + normal * w * mult * (0.72 + 0.62 * n);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.0); }',
+    side: THREE.BackSide,
+  }));
+  return olCache.get(k);
+}
+function mk(geo, mat, { ol = 0.022 } = {}){ const m = new THREE.Mesh(geo, typeof mat === 'string' ? toon(mat) : mat); if (ol){ m.add(new THREE.Mesh(geo, outlineMat(ol))); } return m; }
+const SPH = new THREE.SphereGeometry(1, 28, 18);
+function sph(r, mat, ol = 0.022){ const m = mk(SPH, mat, { ol: ol ? ol / r : 0 }); m.scale.setScalar(r); return m; }
+const basic = c => new THREE.MeshBasicMaterial({ color: c });
+const mix = (hex, to, k) => '#' + new THREE.Color(hex).lerp(new THREE.Color(to), k).getHexString();
+const CAPS = { body: new THREE.CapsuleGeometry(.34, .3, 6, 18), leg: new THREE.CapsuleGeometry(.1, .1, 4, 10), arm: new THREE.CapsuleGeometry(.085, .26, 4, 10) };
+function dome(r, color, ol = .022){ return mk(new THREE.SphereGeometry(r, 28, 12, 0, Math.PI*2, 0, Math.PI/2), color, { ol }); }
+
+// acessórios: cópia literal dos 5 usados aqui (sede/index.html, accessory())
+function accessory(kind, head, a){
+  const g = new THREE.Group(); head.add(g);
+  const add = (m, x, y, z) => { m.position.set(x, y, z); g.add(m); return m; };
+  switch (kind){
+    case 'beanie': {
+      const d = dome(.47, '#FFC93C'); d.scale.y = 1.12; add(d, 0, .04, 0);
+      const cuff = mk(new THREE.TorusGeometry(.455, .07, 10, 28), '#F29E1F', { ol: .015 }); cuff.rotation.x = Math.PI/2; add(cuff, 0, .07, 0);
+      add(sph(.12, '#FFFFFF', .02), 0, .62, 0); break; }
+    case 'beret': {
+      const b = sph(1, '#2B2D42', .02); b.scale.set(.45, .13, .45); add(b, .06, .42, 0); b.rotation.z = .28;
+      add(mk(new THREE.CylinderGeometry(.02, .02, .08, 6), '#2B2D42', { ol: 0 }), .02, .55, 0);
+      const brush = mk(new THREE.CylinderGeometry(.022, .022, .4, 6), '#8A5A3B', { ol: .01 }); brush.rotation.set(-.4, 0, -1.1); add(brush, -.4, .18, -.05);
+      const tip = sph(.04, '#FFC93C', .01); add(tip, -.58, .27, -.12); break; }
+    case 'magnifier': {
+      const hand = a.arms[0];
+      const mg = new THREE.Group(); mg.position.set(0, -.44, .05); hand.add(mg);
+      const h = mk(new THREE.CylinderGeometry(.03, .03, .26, 8), '#8A5A3B', { ol: .01 }); h.position.y = -.08; mg.add(h);
+      const ring = mk(new THREE.TorusGeometry(.14, .03, 8, 24), '#F5A623', { ol: .01 }); ring.position.y = -.33; mg.add(ring);
+      const glass = new THREE.Mesh(new THREE.CircleGeometry(.13, 24), new THREE.MeshBasicMaterial({ color:'#BFEFFF', transparent:true, opacity:.55, side: THREE.DoubleSide })); glass.position.y = -.33; mg.add(glass);
+      const goggles = mk(new THREE.TorusGeometry(.44, .05, 8, 30), '#00B8D9', { ol: .012 }); goggles.rotation.x = Math.PI/2 - .25; add(goggles, 0, .2, 0);
+      a._mg = mg; a._glass = glass; break; }
+    case 'headphones': {
+      const band = mk(new THREE.TorusGeometry(.47, .045, 8, 28, Math.PI), '#2B2D42', { ol: .012 }); add(band, 0, .02, 0);
+      [-1, 1].forEach(s => { const cup = mk(new THREE.CylinderGeometry(.13, .13, .12, 18), '#2B2D42', { ol: .015 }); cup.rotation.z = Math.PI/2; add(cup, s*.47, 0, 0);
+        const pad = new THREE.Mesh(new THREE.CircleGeometry(.09, 18), basic('#FF6B6B')); pad.rotation.y = s*Math.PI/2; add(pad, s*.535, 0, 0); });
+      break; }
+    case 'bulb': {
+      const b = new THREE.Group(); b.position.set(0, .82, 0); g.add(b);
+      const glass = sph(.17, new THREE.MeshBasicMaterial({ color:'#FFF3A6' }), .02); glass.scale.y *= 1.12; b.add(glass);
+      const screw = mk(new THREE.CylinderGeometry(.08, .07, .12, 12), '#9AA3B5', { ol: .012 }); screw.position.y = -.2; b.add(screw);
+      const fil = new THREE.Mesh(new THREE.TorusGeometry(.05, .012, 6, 16, Math.PI), basic('#FF9F1C')); fil.position.y = -.02; b.add(fil);
+      break; }
+    case 'hardhat': {
+      const d = dome(.48, '#FFC300'); d.scale.y = .85; add(d, 0, .05, 0);
+      add(mk(new THREE.CylinderGeometry(.58, .58, .04, 30), '#FFC300', { ol: .015 }), 0, .09, .05);
+      add(mk(new RoundedBoxGeometry(.09, .1, .78, 2, .03), '#F2A900', { ol: .012 }), 0, .45, 0);
+      const vest = mk(new THREE.TorusGeometry(.35, .05, 6, 24, Math.PI), '#FF7A1A', { ol: 0 }); vest.rotation.set(0, 0, Math.PI); a.rig.add(vest); vest.position.set(0, .9, .02); break; }
+  }
+  return g;
+}
+// corpo: cópia de buildCharacter() da sede; só guarda referências de braço, mão e olhos para as poses
+function buildCharacter(a){
+  const root = new THREE.Group(), rig = new THREE.Group(); root.add(rig); a.rig = rig; a.root = root;
+  const c = a.color, dark = mix(c, '#1E1B2E', .22), light = mix(c, '#FFFFFF', .45);
+  const body = mk(CAPS.body, c); body.position.y = .62; rig.add(body);
+  const belly = sph(1, light, 0); belly.scale.set(.23, .25, .1); belly.position.set(0, .58, .28); rig.add(belly);
+  [-1, 1].forEach(s => {
+    const leg = mk(CAPS.leg, dark); leg.position.set(s*.15, .16, 0); rig.add(leg);
+    const shoe = sph(1, '#2B2D42', 0); shoe.scale.set(.13, .08, .18); shoe.position.set(s*.15, .05, .05); rig.add(shoe);
+  });
+  a.armMesh = []; a.hand = [];
+  a.arms = [-1, 1].map(s => {
+    const p = new THREE.Group(); p.position.set(s*.37, .86, 0); rig.add(p);
+    const arm = mk(CAPS.arm, c); arm.position.y = -.2; p.add(arm); a.armMesh.push(arm);
+    const hand = sph(.1, light, .02); hand.position.y = -.4; p.add(hand); a.hand.push(hand);
+    p.userData.s = s; return p;
+  });
+  const head = new THREE.Group(); head.position.y = 1.42; rig.add(head); a.head = head;
+  head.add(sph(.44, c, .024));
+  const eyes = new THREE.Group(); eyes.position.y = .04; head.add(eyes); a._eyes = eyes; a.olho = {};
+  [-1, 1].forEach(s => {
+    const w = new THREE.Mesh(SPH, basic('#FFFFFF')); w.scale.set(.105, .135, .06); w.position.set(s*.15, 0, .4); eyes.add(w);
+    w.add(new THREE.Mesh(SPH, outlineMat(.18)));
+    const p = new THREE.Mesh(SPH, basic('#1E1B2E')); p.scale.set(.058, .066, .03); p.position.set(s*.15, -.01, .452); eyes.add(p);
+    const h = new THREE.Mesh(SPH, basic('#FFFFFF')); h.scale.setScalar(.02); h.position.set(s*.15 + .022, .025, .478); eyes.add(h);
+    a.olho[s] = { w, p, h };
+  });
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(.07, .02, 8, 18, Math.PI), basic('#1E1B2E')); mouth.position.set(0, -.13, .41); mouth.rotation.set(-.32, 0, Math.PI); head.add(mouth); a.mouth = mouth;
+  const cheekM = new THREE.MeshBasicMaterial({ color:'#FF7FA8', transparent:true, opacity:.6 });
+  [-1, 1].forEach(s => { const ch = new THREE.Mesh(SPH, cheekM); ch.scale.set(.07, .045, .02); ch.position.set(s*.27, -.08, .335); ch.rotation.y = s*.55; head.add(ch); });
+  accessory(a.acc, head, a);
+  scene.add(root); root.visible = false;
+  return a;
+}
+const lupa   = buildCharacter({ nick:'Lupa',   color:'#EEF2F7', acc:'magnifier' });
+const eco    = buildCharacter({ nick:'Eco',    color:'#FFB4A2', acc:'headphones' });
+const trilho = buildCharacter({ nick:'Trilho', color:'#8D6E63', acc:'hardhat' });
+const forja  = buildCharacter({ nick:'Forja',  color:'#4D7CFE', acc:'beanie' });
+const paleta = buildCharacter({ nick:'Paleta', color:'#FF8FD1', acc:'beret' });
+
+/* objetos na mão (a regra permite: braço, cabeça e objeto na mão) */
+renderer.setClearColor(new THREE.Color(FUNDO), 1);
+const a = buildCharacter({ nick:'Faísca', color:'#B8E04A', acc:'bulb' });
+a.root.visible = true; a.root.position.set(0, -8.4, 0); a.root.scale.setScalar(5.6);
+a.arms.forEach(p => p.rotation.set(0, 0, p.userData.s * .38));
+renderer.render(scene, camera);
+document.getElementById('out').getContext('2d').drawImage(renderer.domElement, 0, 0);
+window.pronto = true;
+</script></body></html>

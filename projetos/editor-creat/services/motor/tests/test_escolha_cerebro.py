@@ -1,0 +1,94 @@
+"""03/12: o dono troca o cérebro na tela Sistema (Gemini ou Claude, e o modelo do Gemini) e o editor não depende do Claude:
+a direção e o olho de IA seguem a escolha; sem a chave do Claude, o olho vai de Gemini."""
+from __future__ import annotations
+
+import base64
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from motor import config
+from motor.cerebro import escolha, gemini_vertex
+
+
+@pytest.fixture()
+def chaves(dados, monkeypatch):
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "falsa")
+    monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "falsa")
+    monkeypatch.delenv("EDITOR_VERTEX_MODELO", raising=False)
+    monkeypatch.setattr(gemini_vertex.CerebroGemini, "_melhor", None)
+    return config.carregar()
+
+
+def test_sem_escolha_vale_o_servidor(chaves, monkeypatch):
+    monkeypatch.setenv("EDITOR_CEREBRO", "gemini")
+    assert escolha.ler(chaves)["origem"] == "servidor" and escolha.cerebro_efetivo(chaves) is None
+
+
+def test_escolha_grava_e_vale_para_o_provedor(chaves):
+    from motor.provedores import provedor
+    escolha.gravar("gemini", "gemini-4-hydrogen", chaves)
+    assert escolha.ler(chaves) == {"cerebro": "gemini", "modelo": "gemini-4-hydrogen", "origem": "tela"}
+    c = provedor("cerebro", chaves)
+    assert c.nome == "gemini" and c.modelo == "gemini-4-hydrogen" and c.fixo
+    escolha.gravar("anthropic", "", chaves)
+    assert escolha.modelo_gemini(chaves) == ""
+
+
+def test_automatico_comeca_no_mais_forte_da_lista(chaves):
+    escolha.gravar("gemini", "", chaves)
+    g = gemini_vertex.CerebroGemini(chaves)
+    assert not g.fixo and g.modelo == gemini_vertex.MODELOS[0] == "gemini-4-carbon"
+
+
+def test_recusa_cerebro_sem_chave_e_modelo_desconhecido(chaves, monkeypatch):
+    with pytest.raises(ValueError):
+        escolha.gravar("gemini", "gemini-9-inventado", chaves)
+    monkeypatch.delenv("EDITOR_ANTHROPIC_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(ValueError):
+        escolha.gravar("anthropic", "", chaves)
+
+
+def test_api_le_e_troca(chaves):
+    from motor.api.app import criar
+    cli = TestClient(criar())
+    r = cli.get("/v1/cerebro/escolha").json()
+    assert {c["id"] for c in r["cerebros"]} == {"gemini", "anthropic"} and any(m["id"] == "gemini-4-argon" for m in r["modelos_gemini"])
+    r = cli.put("/v1/cerebro/escolha", json={"cerebro": "gemini", "modelo": "gemini-4-argon"})
+    assert r.status_code == 200 and r.json()["modelo"] == "gemini-4-argon"
+    assert cli.put("/v1/cerebro/escolha", json={"cerebro": "openai"}).status_code == 422
+
+
+def test_olho_de_ia_vai_de_gemini_quando_escolhido(chaves, monkeypatch):
+    """A escolha da tela põe o Gemini na frente dos revisores, e ele recebe as imagens inline."""
+    from motor.etapas.qa import olho_ia
+    escolha.gravar("gemini", "", chaves)
+    assert olho_ia.revisores(chaves)[0] == "gemini"
+    escolha.gravar("anthropic", "", chaves)
+    assert olho_ia.revisores(chaves)[0] == "anthropic"
+    vistos = {}
+
+    def falso(self, sistema, partes, **k):
+        vistos["imagens"] = sum(1 for p in partes if isinstance(p, dict) and ("inline_data" in p or "inlineData" in p))
+        return json.dumps({"ok": True}), {"modelo": self.modelo, "entrada": 10, "saida": 5, "custo_usd": 0.001}
+    monkeypatch.setattr(gemini_vertex.CerebroGemini, "_gerar", falso)
+    monkeypatch.setattr(olho_ia, "ESQUEMA", {"type": "object", "required": ["ok"]})
+    obj, uso = olho_ia.perguntar_gemini(chaves, [b"\xff\xd8jpg1", b"\xff\xd8jpg2"], "confira")
+    assert obj["ok"] is True and vistos["imagens"] == 2
+
+
+def test_olho_de_ia_sem_chave_do_claude_so_o_gemini_olha(chaves, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    monkeypatch.delenv("EDITOR_ANTHROPIC_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert olho_ia.revisores(chaves) == ["gemini"]
+    assert base64
+
+
+def test_claude_fable_escolhido_vira_o_modelo_da_direcao(chaves):
+    from motor.provedores import provedor
+    escolha.gravar("anthropic", "claude-fable-5-2", chaves)
+    c = provedor("cerebro", chaves)
+    assert c.nome == "anthropic" and c.cfg.modelo_direcao == "claude-fable-5-2"

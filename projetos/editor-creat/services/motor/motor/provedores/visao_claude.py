@@ -61,10 +61,10 @@ def normalizar_saida(d: dict, dur: float, provedor: str) -> dict:
         t0, t1 = max(0.0, float(x["t0"])), min(dur, float(x["t1"]))
         if t1 <= t0:
             continue
-        ms.append({"t0": round(t0, 2), "t1": round(t1, 2), "tipo": str(x["tipo"])[:30], "desc": " ".join(str(x["desc"]).split()[:14]),
+        ms.append({"t0": round(t0, 2), "t1": round(t1, 2), "tipo": str(x["tipo"])[:30], "desc": " ".join(str(x["desc"]).split()[:18]),
                    "nota": max(1, min(5, int(x["nota"]))), "emocao": (str(x.get("emocao") or "").strip() or None)})
     return {"provedor": provedor, "resumo": str(d.get("resumo", ""))[:400], "pessoas": str(d.get("pessoas", ""))[:200],
-            "camera": str(d.get("camera", ""))[:200], "serve_para": str(d.get("serve_para", ""))[:200], "momentos": ms[:40]}
+            "camera": str(d.get("camera", ""))[:200], "serve_para": str(d.get("serve_para", ""))[:200], "momentos": ms[:90]}
 
 
 class VisaoClaude:
@@ -77,10 +77,12 @@ class VisaoClaude:
             import anthropic
         except ModuleNotFoundError as e:
             raise RuntimeError("visão claude-leve precisa do pacote anthropic (pip install 'editor-motor[cerebro]')") from e
-        self.cli = anthropic.Anthropic(max_retries=2, timeout=120)
+        from motor import config as _cfg
+        self.cli = _cfg.cliente_anthropic().with_options(max_retries=2, timeout=120)
 
     def descrever(self, folha_jpg: pathlib.Path | None, tempos: list[float], contexto: dict) -> dict | None:
         dur = float(contexto["midia"]["duracao"])
+        self.ultimo_uso = None                     # sem isso, um arquivo que caiu no heurístico herdava o custo do anterior
         if folha_jpg is None or not pathlib.Path(folha_jpg).is_file():
             return momentos_heuristicos(contexto)
         try:

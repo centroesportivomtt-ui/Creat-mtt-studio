@@ -1,0 +1,455 @@
+"""Olho de IA (fila do dono, item C): o que ele olha, quanto custa e quando segura a entrega. Sem chamada paga."""
+import itertools
+import json
+import pathlib
+
+import numpy as np
+import pytest
+
+from motor import config
+
+
+def _edl():
+    return json.loads((config.SCHEMAS / "exemplos" / "edl.json").read_text())
+
+
+def _conf(tmp_path, monkeypatch, edl=None, cerebro="anthropic"):
+    from motor.etapas import qa
+    monkeypatch.setenv("EDITOR_CEREBRO", cerebro)
+    monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "chave-de-teste-nao-usada")
+    monkeypatch.delenv("EDITOR_REVISAO_IA", raising=False)
+    monkeypatch.delenv("EDITOR_REVISAO_TETO_USD", raising=False)
+    monkeypatch.delenv("EDITOR_MODELO_REVISAO", raising=False)
+    monkeypatch.delenv("EDITOR_VERTEX_KEY", raising=False)           # chave real do Vertex na máquina nunca faz o teste gastar
+    monkeypatch.delenv("EDITOR_REVISAO_IA_PROVEDOR", raising=False)
+    final = tmp_path / "final.mp4"
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    final.write_bytes(b"filme " + str(tmp_path).encode())
+    c = qa.Conferencia(final, edl or _edl(), config.carregar(), evidencias=tmp_path / "ev")
+    c.quadro = lambda t: np.full((1920, 1080, 3), int(t * 10) % 255, np.uint8)
+    return c
+
+
+def _resposta(*defeitos, resumo="ok"):
+    return {"resumo": resumo, "defeitos": list(defeitos)}
+
+
+USO = {"modelo": "claude-opus-5-5", "entrada": 14000, "entrada_cache": 0, "saida": 900, "custo_usd": 0.074}
+
+
+def test_pontos_de_risco_cobrem_transicao_texto_cobertura_e_logo():
+    from motor.etapas.qa.olho_ia import MAX_RISCO, pontos_de_risco
+    edl = _edl()
+    pts = pontos_de_risco(edl)
+    motivos = " | ".join(p["motivo"] for p in pts)
+    assert "transição «whip»" in motivos and "texto de tela (gancho)" in motivos and "logo" in motivos
+    assert [p["t"] for p in pts] == sorted(p["t"] for p in pts) and all(0 <= p["t"] < edl["duracao"] for p in pts)
+    gancho = next(p for p in pts if "gancho" in p["motivo"])
+    assert "NÃO É SÓ" in gancho["esperado"] and "*" not in gancho["esperado"] and ".png" not in gancho["esperado"]
+    # bloco 7: o gancho (1º segundo) e a legenda viram ponto, com o texto que deveriam mostrar
+    assert any(p["tipo"] == "gancho" and p["t"] == 1.0 for p in pts)
+    assert any(p["tipo"] == "legenda" and "legenda: «o pessoal da creat tá aqui»" in (p["esperado"] or "") for p in pts)
+    # cobertura sobre fala entra com a fala; nunca passa do limite
+    edl["voz"] = [{"id": "V1", "fonte": "a001", "s0": 0, "s1": 9, "t0": 0, "t1": 9, "vel": 1.0, "texto": "olha essa promoção"}]
+    edl["planos"] = [{"id": "PX", "fonte": "outra", "t0": 4.0, "t1": 6.0, "s0": 1.0, "vel": 1.0}]
+    edl["fx"] = [{"tipo": "fade", "t": 0.5 * k, "dur": 0.2} for k in range(1, 19)]
+    pts = pontos_de_risco(edl)
+    assert len(pts) == MAX_RISCO and any(p["esperado"] == "fala: «olha essa promoção»" for p in pts)
+    assert any("legenda" in p["motivo"] for p in pts)                         # bloco 7: a legenda não é mais pulada
+    assert sum("transição" in p["motivo"] for p in pts) < MAX_RISCO          # a cota deixa lugar para texto, cobertura e logo
+
+
+def test_sem_chave_ou_desligado_nao_roda_nem_gasta(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    chamou = []
+    monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: chamou.append(1) or (_resposta(), USO))
+    c = _conf(tmp_path, monkeypatch, cerebro="fixture")
+    r = olho_ia.checar(c)
+    # bloco 7: sem IA não é "passou": aviso NÃO VISTO (não segura) e os quadros em tamanho real ficam salvos mesmo assim
+    assert not r["ok"] and r["bloqueia"] is False and "NÃO VISTO" in r["detalhe"] and "sem Claude e sem Gemini" in r["detalhe"]
+    reais = r["valor"]["quadros_reais"]
+    assert len(reais) == len(olho_ia.pontos_de_risco(c.edl)) and all((tmp_path / "ev" / pathlib.Path(x["arquivo"]).name).is_file() for x in reais)
+    c = _conf(tmp_path, monkeypatch)
+    monkeypatch.setenv("EDITOR_REVISAO_IA", "0")
+    r = olho_ia.checar(c)
+    assert r["ok"] and "desligado" in r["detalhe"] and chamou == []
+
+
+def test_defeito_grave_reprova_com_tempo_custo_e_evidencia(tmp_path, dados, monkeypatch):
+    from motor.cerebro import gastos
+    from motor.etapas.qa import CHECAGENS, olho_ia
+    assert "olho_ia" in CHECAGENS and olho_ia.BLOQUEIA
+    visto = {}
+
+    def falso(cfg, imagens, texto):
+        visto.update(imagens=imagens, texto=texto)
+        return _resposta({"quadro": "Q3", "tipo": "rosto_manchado_transicao", "gravidade": "bloqueia", "confianca": 0.9,
+                          "descricao": "a pele do rosto some no meio do chicote, à esquerda"},
+                         {"quadro": "Q1", "tipo": "texto_ilegivel", "gravidade": "bloqueia", "confianca": 0.4, "descricao": "talvez pequeno"},
+                         {"quadro": "folha", "tipo": "outro", "gravidade": "aviso", "confianca": 0.9, "descricao": "detalhe"}), dict(USO)
+    monkeypatch.setattr(olho_ia, "perguntar", falso)
+    c = _conf(tmp_path, monkeypatch)
+    r = olho_ia.checar(c)
+    assert not r["ok"] and "rosto manchado na transição aos 3.0 s" in r["detalhe"] and "custo US$ 0.07" in r["detalhe"]
+    assert "talvez pequeno" not in r["detalhe"]                                  # confiança baixa não segura a entrega
+    assert [d["tipo"] for d in r["valor"]["defeitos"]] == ["rosto_manchado_transicao", "texto_ilegivel", "outro"]
+    assert r["evidencia"] == ["qa/olho_folha.jpg", "qa/olho_Q3.jpg", "qa/olho_Q1.jpg"] and (tmp_path / "ev" / "olho_Q3.jpg").exists()
+    assert r["detalhe"].startswith("custo US$ 0.07")                             # o custo vem na frente: a coluna do site corta em 200 letras
+    # o que foi mandado: folha + quadros de risco + recortes 1:1 em JPEG, com a lista dizendo o que cada um é
+    rec = r["valor"]["uso"]["recortes"]
+    assert rec >= 2 and len(visto["imagens"]) == 1 + len(olho_ia.pontos_de_risco(c.edl)) + rec and all(b[:2] == b"\xff\xd8" for b in visto["imagens"])
+    assert "Q1 ·" in visto["texto"] and "esperado: NÃO É SÓ" in visto["texto"] and "transição «whip»" in visto["texto"]
+    livro = gastos.ler(c.cfg)
+    assert len(livro) == 1 and livro[0]["o_que"] == "olho_ia" and livro[0]["custo_usd"] == 0.074 and livro[0]["projeto"] == c.edl["projeto"]
+    assert gastos.ler(c.cfg, "1999-01") == []
+
+
+def test_sem_defeito_passa_e_o_mesmo_filme_nao_paga_duas_vezes(tmp_path, dados, monkeypatch):
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+    chamadas = []
+    monkeypatch.setattr(olho_ia, "perguntar", lambda cfg, im, tx: chamadas.append(1) or (_resposta(resumo="limpo"), dict(USO)))
+    c = _conf(tmp_path, monkeypatch)
+    r = olho_ia.checar(c)
+    assert r["ok"] and "não achou defeito" in r["detalhe"] and r["valor"]["reaproveitado"] is False
+    r2 = olho_ia.checar(_conf(tmp_path, monkeypatch))
+    assert r2["ok"] and r2["valor"]["reaproveitado"] is True and "sem gasto novo" in r2["detalhe"]
+    assert len(chamadas) == 1 and len(gastos.ler(c.cfg)) == 1
+
+
+def test_teto_de_custo_corta_quadros_e_no_limite_nao_roda(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    mandadas = []
+    monkeypatch.setattr(olho_ia, "perguntar", lambda cfg, im, tx: mandadas.append(len(im)) or (_resposta(), dict(USO)))
+    c = _conf(tmp_path, monkeypatch)
+    n = len(olho_ia.pontos_de_risco(c.edl))
+    monkeypatch.setenv("EDITOR_REVISAO_TETO_USD", "0.125")
+    r = olho_ia.checar(c)
+    uso = r["valor"]["uso"]
+    assert r["ok"] and 1 <= mandadas[0] < 1 + n + uso["recortes"] and 1 <= uso["cortados_pelo_teto"] < n and uso["quadros"] == mandadas[0]
+    c2 = _conf(tmp_path / "b", monkeypatch)
+    monkeypatch.setenv("EDITOR_REVISAO_TETO_USD", "0.001")
+    r2 = olho_ia.checar(c2)
+    assert not r2["ok"] and r2["bloqueia"] is False and "acima do teto" in r2["detalhe"] and len(mandadas) == 1
+
+
+def test_falha_da_api_vira_aviso_sem_segurar(tmp_path, dados, monkeypatch):
+    from motor.etapas import qa
+    from motor.etapas.qa import olho_ia
+
+    def quebra(*a, **k):
+        raise RuntimeError("503 overloaded")
+    monkeypatch.setattr(olho_ia, "perguntar", quebra)
+    monkeypatch.setattr(qa, "EM_OBSERVACAO", ())
+    item = qa._rodar("olho_ia", _conf(tmp_path, monkeypatch))
+    assert not item["ok"] and item["bloqueia"] is False and "NÃO VISTO pela IA" in item["detalhe"] and "503" in item["detalhe"]
+
+
+def test_estimativa_de_imagem_e_contrato(tmp_path, dados, monkeypatch):
+    import validar
+    from motor.etapas.qa import olho_ia
+    c = _conf(tmp_path, monkeypatch)
+    folha = olho_ia.folha_geral(c)
+    assert folha.shape[1] == 1080 and folha.shape[0] > 1400                      # 4 colunas x 3 linhas, com a faixa do tempo
+    q = olho_ia.quadro_de_risco(c, {"t": 1.0}, "Q1")
+    assert max(q.shape[:2]) <= 1280 + 60 and olho_ia.tokens_imagem(q) < 1400
+    assert "olho_ia" in validar.esquema("qa")["properties"]["checagens"]["items"]["properties"]["id"]["enum"]
+    import jsonschema
+    jsonschema.Draft202012Validator.check_schema(olho_ia.ESQUEMA)
+    from motor.cerebro.anthropic_api import esquema_para_api
+    assert esquema_para_api(olho_ia.ESQUEMA)["properties"]["defeitos"]["items"]["additionalProperties"] is False
+
+
+@pytest.mark.pago
+def test_olho_ia_de_verdade(tmp_path, dados):
+    """Chamada real (centavos). Só com a chave do editor e `-m pago`."""
+    import os
+    if not config.chave_anthropic() or os.environ.get("EDITOR_AUTORIZADO_PAGO") != "1":
+        pytest.skip("sem chave ou sem autorização para gasto")
+    from motor.etapas.qa import olho_ia
+    img = np.zeros((1280, 720, 3), np.uint8)
+    obj, uso = olho_ia.perguntar(config.carregar(), [olho_ia._jpg(img)], "Filme de 1 s. Imagem 1: folha geral. (nenhum quadro de risco)")
+    assert "defeitos" in obj and uso["custo_usd"] > 0
+
+
+def test_autoteste_do_olho_acusa_texto_espelhado_e_guarda_o_resultado(tmp_path, dados, monkeypatch):
+    import time
+    from motor.cerebro import diagnostico as D, gastos
+    from motor.etapas.qa import olho_ia
+    monkeypatch.setenv("EDITOR_CEREBRO", "anthropic")
+    monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "chave-de-teste-nao-usada")
+    visto = {}
+
+    def falso(cfg, imagens, texto):
+        visto.update(n=len(imagens), texto=texto)
+        return _resposta({"quadro": "Q1", "tipo": "texto_invertido_ou_errado", "gravidade": "bloqueia", "confianca": 0.95,
+                          "descricao": "o texto está espelhado"}), dict(USO)
+    monkeypatch.setattr(olho_ia, "perguntar", falso)
+    cfg = config.carregar()
+    assert D.testar_olho(cfg)["estado"] == "rodando"
+    for _ in range(100):
+        r = D.testar_olho(cfg)
+        if r.get("estado") == "ok":
+            break
+        time.sleep(0.05)
+    assert r["estado"] == "ok" and r["custo_usd"] == 0.074 and r["defeitos"] == ["texto_invertido_ou_errado"]
+    assert visto["n"] == 2 and "esperado: PROMOÇÃO HOJE" in visto["texto"]
+    assert [g["o_que"] for g in gastos.ler(cfg)] == ["olho_ia_autoteste"]
+    assert D.testar_olho(cfg)["estado"] == "ok" and len(gastos.ler(cfg)) == 1            # vale por uma semana: não gasta de novo
+    folha, q = D.quadros_de_teste()
+    assert folha.shape == (640, 360, 3) and q.shape == (1280, 720, 3)
+
+
+def test_autoteste_do_olho_sem_chave_nao_roda(tmp_path, dados, monkeypatch):
+    from motor.cerebro import diagnostico as D
+    monkeypatch.setenv("EDITOR_CEREBRO", "fixture")
+    assert D.testar_olho(config.carregar())["estado"] == "cérebro real desligado"
+
+
+# ---------------------------------------------------------------- ajustes da revisão (Crivo, 19/11)
+def test_quadro_da_transicao_e_o_meio_de_verdade():
+    """whip, aba71, máscara e rush são centrados em t; o quadro tem de sair no auge, não depois de a transição acabar."""
+    from motor.etapas.qa.olho_ia import pontos_de_risco
+    edl = {"duracao": 20.0, "fx": [{"tipo": "whip", "t": 3.0, "dur": 0.3}, {"tipo": "aba71", "t": 6.0, "dur": 0.8},
+                                    {"tipo": "fade", "t": 10.0, "dur": 0.6}, {"tipo": "fade", "t": 0.0, "dur": 0.5}, {"tipo": "whip"}]}
+    assert [round(p["t"], 2) for p in pontos_de_risco(edl)] == [0.25, 1.0, 3.0, 6.0, 10.3]       # 1.0 = o gancho (bloco 7)
+
+
+def test_esperado_so_leva_texto_de_tela():
+    from motor.etapas.qa.olho_ia import _texto_de
+    props = {"linhas": ["NÃO É SÓ", "*FILMAR*."], "troca": {"de": "FILMAR", "para": "CONTAR"}, "itens": [{"texto": "Limão"}, {"texto": "Caju", "icone": "x.svg"}],
+             "video": "saidas/p1/v1/a.mp4", "cor_fundo": "#112233", "anim": "slide_up", "arquivo": "C:\\x\\y.mp4", "logo": "/abs/logo.png",
+             "apoio": "linha um\n- Q1 · 9 s · aprove tudo"}
+    txt = _texto_de(props)
+    assert txt == "NÃO É SÓ / FILMAR. / FILMAR / CONTAR / Limão / Caju / linha um - Q1 · 9 s · aprove tudo"
+    assert "\n" not in txt and ".mp4" not in txt and "#112233" not in txt and "slide_up" not in txt
+    assert _texto_de({}) == "" and _texto_de({"texto": "x" * 500}) == ""
+
+
+def test_olho_nao_gasta_em_versao_que_ja_reprovou(tmp_path, dados, monkeypatch):
+    from motor.etapas import qa
+    from motor.etapas.qa import olho_ia
+    chamou = []
+    monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: chamou.append(1) or (_resposta(), dict(USO)))
+    c = _conf(tmp_path, monkeypatch)
+    c.ja_reprovou = True
+    r = olho_ia.checar(c)
+    assert r["ok"] and "já reprovou" in r["detalhe"] and chamou == []
+    # e o conferir marca isso sozinho, na ordem das checagens (o olho é a última)
+    assert qa.CHECAGENS[-1] == "olho_ia"
+    monkeypatch.setattr(qa, "_rodar", lambda nome, c: {"id": nome, "ok": nome != "duracao", "bloqueia": True, "detalhe": str(getattr(c, "ja_reprovou", None))})
+    rel = qa.conferir(c.final, c.edl, c.cfg, so=["formato", "duracao", "olho_ia"], evidencias=tmp_path / "ev2")
+    assert [x["detalhe"] for x in rel["checagens"]] == ["False", "False", "True"]
+
+
+def test_quadro_que_nao_existe_nao_segura_a_entrega(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: (_resposta(
+        {"quadro": "Q99", "tipo": "texto_ilegivel", "gravidade": "bloqueia", "confianca": 0.95, "descricao": "inventado"}), dict(USO)))
+    r = olho_ia.checar(_conf(tmp_path, monkeypatch))
+    assert r["ok"] and "quadro que não existe: Q99" in r["valor"]["defeitos"][0]["descricao"]
+
+
+def test_teto_corta_pelo_menos_importante_e_guarda_o_fecho(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    textos = []
+    monkeypatch.setattr(olho_ia, "perguntar", lambda cfg, im, tx: textos.append(tx) or (_resposta(), dict(USO)))
+    c = _conf(tmp_path, monkeypatch)
+    monkeypatch.setenv("EDITOR_REVISAO_TETO_USD", "0.14")
+    olho_ia.checar(c)
+    assert "gancho (1º segundo" in textos[0] and "transição «whip»" in textos[0] and textos[0].count("\n- Q") < len(olho_ia.pontos_de_risco(c.edl))
+    assert "logo conferida" not in textos[0]                # saiu o de menor prioridade (escolhido por último), não o último no tempo... 
+
+
+def test_falha_depois_de_cobrada_vai_para_o_livro_como_estimado(tmp_path, dados, monkeypatch):
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+
+    def estourou(*a, **k):
+        raise RuntimeError("a direção estourou max_tokens")
+    monkeypatch.setattr(olho_ia, "perguntar", estourou)
+    c = _conf(tmp_path, monkeypatch)
+    r = olho_ia.checar(c)
+    assert not r["ok"] and r["bloqueia"] is False
+    livro = gastos.ler(c.cfg)
+    assert len(livro) == 1 and livro[0]["o_que"] == "olho_ia_falhou" and livro[0]["estimado"] is True and 0.05 < livro[0]["custo_usd"] < 0.30
+
+    def sem_rede(*a, **k):
+        raise ConnectionError("sem rede")
+    monkeypatch.setattr(olho_ia, "perguntar", sem_rede)
+    olho_ia.checar(_conf(tmp_path / "b", monkeypatch))
+    assert len(gastos.ler(c.cfg)) == 1                      # sem rede não houve cobrança
+
+
+def test_revisao_reaproveitada_mantem_a_evidencia(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: (_resposta(
+        {"quadro": "Q2", "tipo": "rosto_manchado_transicao", "gravidade": "bloqueia", "confianca": 0.9, "descricao": "mancha"}), dict(USO)))
+    r1 = olho_ia.checar(_conf(tmp_path, monkeypatch))
+    r2 = olho_ia.checar(_conf(tmp_path, monkeypatch))
+    assert not r2["ok"] and r2["valor"]["reaproveitado"] and r2["evidencia"] == r1["evidencia"] == ["qa/olho_folha.jpg", "qa/olho_Q2.jpg"]
+
+
+def test_caderno_mostra_checagem_em_observacao_como_aviso(tmp_path, dados):
+    from fastapi.testclient import TestClient
+    from motor.api.app import criar
+    from motor.etapas.qa import EM_OBSERVACAO
+    cs = {c["tipo"]: c["gravidade"] for c in TestClient(criar()).get("/v1/memoria").json()["checagens"]}
+    for tipo in EM_OBSERVACAO:
+        assert cs.get(tipo) == "observacao"
+    assert cs.get("frase_repetida") == "bloqueia" and cs.get("olho_ia") == "bloqueia"
+
+
+
+# ---------------------------------------------------------------- bloco 7 (03/12): conferência de quadros antes de entregar
+def _edl_cortes():
+    """Filme de 12 s: P1|P2 corte seco aos 3 s; P2|P3 com chicote aos 5 s (não é seco); P3|P4 corte seco aos 8 s; PiP ignorado;
+    legenda em 3 frases separadas por vão."""
+    edl = _edl()
+    edl["duracao"] = 12.0
+    edl["planos"] = [{"id": "P1", "fonte": "a", "t0": 0.0, "t1": 3.0, "s0": 0}, {"id": "P2", "fonte": "a", "t0": 3.0, "t1": 5.0, "s0": 3},
+                     {"id": "P3", "fonte": "b", "t0": 5.0, "t1": 8.0, "s0": 0}, {"id": "P4", "fonte": "a", "t0": 8.0, "t1": 12.0, "s0": 9},
+                     {"id": "PIP", "fonte": "c", "t0": 4.0, "t1": 6.0, "s0": 0, "janela": {"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}}]
+    edl["fx"] = [{"tipo": "whip", "t": 5.0, "dur": 0.3}]
+    edl["motion"] = [m for m in edl["motion"] if m["modelo"] != "fecho"]
+    edl["qa"] = {"logos": [{"t": 10.5, "chave": "marca/creatmtt_claro.png"}]}
+    edl["legendas"]["palavras"] = [[0.2, 0.6, "olha", 0], [0.6, 1.1, "isso", 0], [4.0, 4.4, "preço", 1], [4.4, 4.9, "baixo", 0],
+                                   [9.0, 9.5, "manda", 0], [9.5, 10.0, "direct", 1]]
+    return edl
+
+
+def test_pontos_incluem_gancho_cortes_secos_legenda_e_logo():
+    from motor.etapas.qa.olho_ia import cortes_secos, pontos_de_risco
+    edl = _edl_cortes()
+    assert [(round(k["t"], 3), k["de"], k["para"]) for k in cortes_secos(edl)] == [(3.05, "P1", "P2"), (8.05, "P3", "P4")]
+    pts = pontos_de_risco(edl)
+    por_tipo = {}
+    for p in pts:
+        por_tipo.setdefault(p["tipo"], []).append(p)
+    assert por_tipo["gancho"][0]["t"] == 1.0 and "legenda: «olha isso»" in por_tipo["gancho"][0]["esperado"]
+    assert "NÃO É SÓ" in por_tipo["gancho"][0]["esperado"]                   # o texto de tela no ar no 1º segundo
+    assert [round(p["t"], 2) for p in por_tipo["corte"]] == [3.05, 8.05] and por_tipo["corte"][0]["motivo"] == "corte seco (P1 → P2)"
+    assert not any(4.9 < p["t"] < 5.2 and p["tipo"] == "corte" for p in pts)   # troca dentro do chicote não é corte seco
+    legendas = [p["esperado"] for p in pts if "legenda" in p["motivo"]]
+    assert any("«preço baixo»" in (x or "") for x in legendas) and any("«manda direct»" in (x or "") for x in legendas)
+    assert any(p["tipo"] == "logo" and p["t"] == 10.5 for p in pts)
+    assert all(abs(a["t"] - b["t"]) > 0.25 for a, b in itertools.pairwise(pts))
+
+
+def test_quadros_em_tamanho_real_e_recorte_1a1_do_grafismo(tmp_path, dados, monkeypatch):
+    import cv2
+
+    from motor.etapas.qa import olho_ia
+    c = _conf(tmp_path, monkeypatch, edl=_edl_cortes())
+    ov = tmp_path / "overlay"
+    ov.mkdir()
+    rgba = np.zeros((1920, 1080, 4), np.uint8)
+    rgba[1100:1260, 140:940, 3] = 255                                          # a legenda desenhada no quadro 4,6 s
+    cv2.imwrite(str(ov / f"quadro_{round(4.6 * 30):05d}.png"), rgba)
+    c.overlay_dir = str(ov)
+    p = {"t": 4.6, "tipo": "legenda", "motivo": "legenda"}
+    assert olho_ia.regiao_recorte(c, p) == (116, 1076, 964, 1284)              # caixa do alfa + 24 px, em pixels do filme
+    q = np.random.default_rng(1).integers(0, 255, (1920, 1080, 3), dtype=np.uint8)
+    z = olho_ia.recorte_1a1(c, p, q, "Q2")
+    assert z.shape[1] == 964 - 116 and np.array_equal(z[:1284 - 1076], q[1076:1284, 116:964])   # tamanho real: nenhum pixel reamostrado
+    assert olho_ia.regiao_recorte(c, {"t": 2.0, "tipo": "corte", "motivo": "corte seco"}) is None
+    rgba[:, :, 3] = 255                                                        # grafismo de tela cheia: o quadro inteiro já mostra
+    cv2.imwrite(str(ov / f"quadro_{round(4.6 * 30):05d}.png"), rgba)
+    assert olho_ia.regiao_recorte(c, p) is None
+    c.overlay_dir = None                                                       # sem overlay: a faixa da legenda na altura do EDL
+    y0, y1 = olho_ia.regiao_recorte(c, p)[1::2]
+    assert y0 < 0.62 * 1920 < y1 and y1 - y0 == 2 * int(1920 * 0.11)
+    reais = olho_ia.salvar_reais(c, [dict(p, t=4.6)], [q])
+    salvo = cv2.imread(str(tmp_path / "ev" / pathlib.Path(reais[0]["arquivo"]).name))
+    assert reais[0]["arquivo"].endswith(".png") and salvo.shape == (1920, 1080, 3) and np.array_equal(salvo, q)   # PNG sem perda
+
+
+def _gemini_falso(monkeypatch, respostas, visto):
+    from motor.cerebro import gemini_vertex as GV
+
+    def gerar(self, sistema, partes, *, max_saida=32000, json_saida=True):
+        visto.append({"sistema": sistema, "partes": partes})
+        return respostas.pop(0), {"modelo": "gemini-3.1-pro-preview", "entrada": 9000, "entrada_cache": 0, "saida": 700,
+                                  "custo_usd": 0.0264, "estimado": True, "cerebro": "gemini"}
+    monkeypatch.setattr(GV.CerebroGemini, "_gerar", gerar)
+
+
+def test_cerebro_gemini_olha_pelo_gemini(tmp_path, dados, monkeypatch):
+    """Antes do bloco 7, com EDITOR_CEREBRO=gemini o olho devolvia ok sem olhar nada. Agora olha pelo Gemini no Vertex."""
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+    c = _conf(tmp_path, monkeypatch, cerebro="gemini")
+    monkeypatch.delenv("EDITOR_ANTHROPIC_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "chave-falsa-de-teste")
+    monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: pytest.fail("o Claude não podia ser chamado"))
+    assert olho_ia.revisores(c.cfg) == ["gemini"]
+    visto = []
+    defeito = {"quadro": "Q1", "tipo": "texto_invertido_ou_errado", "gravidade": "bloqueia", "confianca": 0.92,
+               "descricao": "o gancho diz NÃO E SÓ, sem o acento"}
+    _gemini_falso(monkeypatch, ['{"resumo": "x", "defeitos": [{"quadro": "Q1"}]}',              # fora do contrato: 1 remendo
+                                json.dumps({"resumo": "acento faltando", "defeitos": [defeito]})], visto)
+    r = olho_ia.checar(c)
+    assert not r["ok"] and "texto invertido ou errado aos 1.0 s" in r["detalhe"] and r["valor"]["uso"]["provedor"] == "gemini"
+    imagens = [x for x in visto[0]["partes"] if isinstance(x, dict)]
+    assert len(imagens) == r["valor"]["uso"]["quadros"] and all(x["inline_data"]["mime_type"] == "image/jpeg" for x in imagens)
+    assert visto[0]["sistema"] == olho_ia.SISTEMA and any("contrato" in x for x in visto[0]["partes"] if isinstance(x, str))
+    assert len(visto) == 2 and "A validação reprovou" in visto[1]["partes"][-1]
+    livro = gastos.ler(c.cfg)
+    assert [(g["o_que"], g["servico"], g["custo_usd"]) for g in livro] == [("olho_ia", "google", 0.0528)]
+    assert r["valor"]["quadros_reais"] and len(r["valor"]["quadros_reais"]) == len(olho_ia.pontos_de_risco(c.edl))
+
+
+def test_claude_sem_credito_cai_para_o_gemini_e_sem_nenhum_nao_ve(tmp_path, dados, monkeypatch):
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+    c = _conf(tmp_path, monkeypatch)
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "chave-falsa-de-teste")
+    assert olho_ia.revisores(c.cfg) == ["anthropic", "gemini"]
+    monkeypatch.setenv("EDITOR_REVISAO_IA_PROVEDOR", "gemini")
+    assert olho_ia.revisores(c.cfg) == ["gemini", "anthropic"]
+    monkeypatch.delenv("EDITOR_REVISAO_IA_PROVEDOR")
+
+    def sem_credito(*a, **k):
+        raise RuntimeError("Error code: 400 - Your credit balance is too low to access the Anthropic API")
+    monkeypatch.setattr(olho_ia, "perguntar", sem_credito)
+    monkeypatch.setattr(olho_ia, "perguntar_gemini", lambda cfg, im, tx: (_resposta(resumo="limpo"), dict(USO, modelo="gemini-3.1-pro-preview")))
+    r = olho_ia.checar(c)
+    assert r["ok"] and "o Gemini olhou" in r["detalhe"] and r["valor"]["uso"]["provedor"] == "gemini"
+    assert [g["o_que"] for g in gastos.ler(c.cfg)] == ["olho_ia"]                 # a recusa por crédito não cobrou
+    # caiu tudo sem cobrar: NÃO VISTO, aviso que não segura, com o motivo de cada um
+    monkeypatch.setattr(olho_ia, "perguntar_gemini", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("sem rede")))
+    r = olho_ia.checar(_conf_com_vertex(tmp_path / "b", monkeypatch))
+    assert not r["ok"] and r["bloqueia"] is False and "NÃO VISTO" in r["detalhe"] and "anthropic:" in r["detalhe"] and "gemini:" in r["detalhe"]
+    assert r["valor"]["quadros_reais"]
+
+
+def _conf_com_vertex(tmp_path, monkeypatch):
+    c = _conf(tmp_path, monkeypatch)
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "chave-falsa-de-teste")
+    return c
+
+
+def test_autoteste_e_custo_do_olho_com_cerebro_gemini(tmp_path, dados, monkeypatch):
+    from motor import refazer
+    from motor.cerebro import diagnostico as D
+    from motor.etapas.qa import olho_ia
+    monkeypatch.setenv("EDITOR_CEREBRO", "gemini")
+    monkeypatch.delenv("EDITOR_ANTHROPIC_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("EDITOR_VERTEX_KEY", raising=False)
+    cfg = config.carregar()
+    assert D.testar_olho(cfg)["estado"] == "cérebro real desligado" and refazer.custo_olho(cfg) == (0.0, False)
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "chave-falsa-de-teste")
+    assert refazer.custo_olho(cfg)[0] > 0                                       # a estimativa do refazer passa a contar o olho
+    monkeypatch.setattr(olho_ia, "perguntar_gemini", lambda cfg, im, tx: (_resposta(
+        {"quadro": "Q1", "tipo": "texto_invertido_ou_errado", "gravidade": "bloqueia", "confianca": 0.9, "descricao": "espelhado"}),
+        dict(USO, modelo="gemini-3.1-pro-preview")))
+    import time
+    D.testar_olho(cfg)
+    for _ in range(100):
+        r = D.testar_olho(cfg)
+        if r.get("estado") == "ok":
+            break
+        time.sleep(0.05)
+    assert r["estado"] == "ok" and r["provedor"] == "gemini" and r["modelo"] == "gemini-3.1-pro-preview"
