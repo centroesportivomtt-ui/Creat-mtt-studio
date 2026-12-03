@@ -285,10 +285,11 @@ def _media_gastos(cfg, o_que: str) -> float | None:
 
 
 def custo_olho(cfg) -> tuple[float, bool]:
-    """(US$, é teto?) do olho de IA da conferência: 0 sem chave do cérebro ou com EDITOR_REVISAO_IA=0; senão a média das 5
+    """(US$, é teto?) do olho de IA da conferência: 0 sem Claude nem Gemini ou com EDITOR_REVISAO_IA=0; senão a média das 5
     últimas; sem histórico, o teto por versão (EDITOR_REVISAO_TETO_USD, padrão 0,30) marcado como 'até'."""
-    if cfg.provedor_efetivo("cerebro") != "anthropic" or os.environ.get("EDITOR_REVISAO_IA", "1").strip() == "0":
-        return 0.0, False
+    from motor.etapas.qa import olho_ia
+    if not olho_ia.revisores(cfg) or os.environ.get("EDITOR_REVISAO_IA", "1").strip() == "0":
+        return 0.0, False                           # bloco 7: com o cérebro gemini o olho roda pelo Gemini (e custa)
     m = _media_gastos(cfg, "olho_ia")
     if m is not None:
         return m, False

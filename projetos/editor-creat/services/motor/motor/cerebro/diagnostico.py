@@ -127,7 +127,9 @@ def testar_olho(cfg=None, *, validade_s: int = 7 * 86400) -> dict:
     if (atual.get("estado") == "rodando" and idade < 600) or (atual.get("estado") == "ok" and idade < validade_s) \
             or (atual.get("estado") == "falha" and idade < 1800) or (atual.get("estado") == "não acusou" and idade < 86400):
         return atual                                  # a rota de saúde é pública: falha só repete em 30 min; "não acusou" (gastou) em 1 dia
-    if cfg.provedor_efetivo("cerebro") != "anthropic":
+    from motor.etapas.qa import olho_ia as _olho
+    revs = _olho.revisores(cfg)                     # bloco 7: o olho também roda pelo Gemini (cérebro gemini ou Claude sem chave)
+    if not revs:
         return {"estado": "cérebro real desligado", "provedor": cfg.provedor_efetivo("cerebro")}
     if not _TRAVA_OLHO.acquire(blocking=False):
         return atual
@@ -141,12 +143,12 @@ def testar_olho(cfg=None, *, validade_s: int = 7 * 86400) -> dict:
             folha, q = quadros_de_teste()
             texto = ("Filme de 5.0 s, 1080x1920. Imagem 1: folha geral. Depois, 1 quadro(s) de risco:\n"
                      "- Q1 · 2.0 s · texto de tela (rotulo) · esperado: PROMOÇÃO HOJE")
-            resp, uso = olho_ia.perguntar(cfg, [olho_ia._jpg(folha), olho_ia._jpg(olho_ia._etiqueta(q, "Q1  2.0s"), 86)], texto)
-            gastos.registrar(cfg, "olho_ia_autoteste", uso)
+            resp, uso = olho_ia.perguntador(revs[0])(cfg, [olho_ia._jpg(folha), olho_ia._jpg(olho_ia._etiqueta(q, "Q1  2.0s"), 86)], texto)
+            gastos.registrar(cfg, "olho_ia_autoteste", uso, servico=olho_ia.SERVICO[revs[0]])
             tipos = [d.get("tipo") for d in resp.get("defeitos") or []]
             acusou = any(t in ("texto_invertido_ou_errado", "texto_ilegivel") for t in tipos)
             res = {"estado": "ok" if acusou else "não acusou", "em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "em_ts": time.time(),
-                   "segundos": round(time.time() - t0, 1), "modelo": uso.get("modelo"), "custo_usd": uso.get("custo_usd"),
+                   "segundos": round(time.time() - t0, 1), "provedor": revs[0], "modelo": uso.get("modelo"), "custo_usd": uso.get("custo_usd"),
                    "tokens": {"entrada": uso.get("entrada"), "saida": uso.get("saida")}, "defeitos": tipos,
                    "disse": str((resp.get("defeitos") or [{}])[0].get("descricao") or resp.get("resumo") or "")[:200]}
         except Exception as e:  # noqa: BLE001
