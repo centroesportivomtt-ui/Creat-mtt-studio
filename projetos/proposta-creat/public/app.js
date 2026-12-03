@@ -222,7 +222,7 @@
   async function trabalhar(tarefas) {
     const ul = $("#vivo"); if (!ul || !tarefas.length) return;
     const meu = ++vivoSeq;
-    ul.innerHTML = tarefas.slice(0, 3).map(([id, t]) => { const a = ag(id); return `<li style="--cor:${a.cor}"><span class="mini" style="background:${a.cor}">${a.ini}</span><span class="txt"><b>${a.nome}</b> ${esc(t)}</span><span class="st" aria-hidden="true"></span></li>`; }).join("");
+    ul.innerHTML = tarefas.slice(0, 3).map(([id, t]) => { const a = ag(id); return `<li style="--cor:${a.cor}"><span class="mini">${AVATAR(a.id, a.cor)}</span><span class="txt"><b>${a.nome}</b> ${esc(t)}</span><span class="st" aria-hidden="true"></span></li>`; }).join("");
     const lis = [...ul.children];
     for (const li of lis) {
       await espera(reduzido ? 0 : 900 + Math.random() * 700);
@@ -284,6 +284,8 @@
     $("#abertura").classList.add("aberta");
     document.querySelectorAll(".cartela").forEach((c) => c.remove());
     if (!$("#logoAbertura svg")) LOGO.animar($("#logoAbertura"), { som: false, rapido: true }).catch(() => {});
+    const el = $("#elenco");
+    if (el && !el.children.length) el.innerHTML = EQUIPE.map((a, k) => `<li style="--cor:${a.cor};--k:${k}"><span class="rosto">${AVATAR(a.id, a.cor)}</span><b>${a.nome}</b><small>${a.cargo}</small></li>`).join("");
     $(".abertura-cta").classList.add("vis");
     $("#pular").hidden = true;
   }
@@ -299,7 +301,7 @@
   // ---------------- sala da equipe ----------------
   function montarEquipe() {
     $("#equipe").innerHTML = EQUIPE.map((a) =>
-      `<li class="agente" data-ag="${a.id}" style="--cor:${a.cor}"><span class="rosto" style="background:${a.cor}">${a.ini}</span><span class="nome">${a.nome}</span></li>`).join("");
+      `<li class="agente" data-ag="${a.id}" style="--cor:${a.cor}"><span class="rosto">${AVATAR(a.id, a.cor)}</span><span class="nome">${a.nome}</span></li>`).join("");
   }
   let falaSeq = 0;
   async function falar(id, texto) {
@@ -553,11 +555,20 @@
       ["orbita", "Fechando a conta do seu pacote"],
     ];
     const ul = $("#tarefas");
-    ul.innerHTML = tarefas.map(([id, t]) => { const a = ag(id); return `<li class="tarefa"><span class="rosto" style="background:${a.cor}">${a.ini}</span><p><b>${a.nome}</b> · ${esc(t)}</p><span class="ok" aria-hidden="true"></span></li>`; }).join("");
+    ul.innerHTML = tarefas.map(([id, t]) => { const a = ag(id); return `<li class="tarefa" style="--cor:${a.cor}"><span class="rosto">${AVATAR(a.id, a.cor)}</span><p><b>${a.nome}</b> · ${esc(t)}</p><span class="ok" aria-hidden="true"></span></li>`; }).join("");
     const lis = [...ul.children];
-    for (const li of lis) {
+    const pct = $("#mPct"), barra = $("#mBarra");
+    for (let k = 0; k < lis.length; k++) {
+      const li = lis[k];
       li.classList.add("fazendo"); SOM.agente();
-      await espera(reduzido ? 60 : 560);
+      const de = Math.round((k / lis.length) * 100), ate = Math.round(((k + 1) / lis.length) * 100);
+      const passos = reduzido ? 1 : 14;
+      for (let p = 1; p <= passos; p++) {
+        await espera(reduzido ? 60 : 40);
+        const v = Math.round(de + ((ate - de) * p) / passos);
+        if (pct) pct.textContent = v + "%";
+        if (barra) barra.style.width = v + "%";
+      }
       li.classList.remove("fazendo"); li.classList.add("feita");
     }
     await espera(reduzido ? 0 : 300);

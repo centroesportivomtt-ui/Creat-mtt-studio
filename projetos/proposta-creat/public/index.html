@@ -28,6 +28,8 @@
   <p class="cartela c2">que ainda não foi filmada.</p>
   <div class="logo-palco" id="logoAbertura" aria-hidden="true"></div>
   <div class="abertura-cta">
+    <p class="elenco-rot">A equipe que vai montar a sua proposta</p>
+    <ul class="elenco" id="elenco" aria-label="Equipe creat.MTT"></ul>
     <h1>Sua proposta, montada <em>ao vivo</em> pela nossa equipe.</h1>
     <p>Toque nas opções e, se quiser, escreva com as suas palavras. Em 3 minutos você vê o investimento estimado para o seu caso.</p>
     <button id="comecar" class="btn-prim" type="button">Começar minha proposta</button>
@@ -62,6 +64,7 @@
 <!-- MONTAGEM -->
 <section id="montagem" class="tela montagem" aria-label="Montando sua proposta">
   <h2>A equipe está montando a proposta de <span id="mEmpresa">sua empresa</span></h2>
+  <div class="m-progresso" aria-hidden="true"><div class="m-trilho"><span id="mBarra"></span></div><b id="mPct">0%</b></div>
   <ul id="tarefas" class="tarefas"></ul>
 </section>
 
@@ -73,6 +76,7 @@
 <script src="precos.js"></script>
 <script src="som.js"></script>
 <script src="logo.js"></script>
+<script src="equipe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
