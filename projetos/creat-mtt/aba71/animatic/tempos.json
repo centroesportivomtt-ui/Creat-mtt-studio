@@ -1,0 +1,16 @@
+{
+  "dur": 8.0,
+  "fps": 30,
+  "desenhos": 12,
+  "lupa":   { "entra": 0.62, "pano1": [0.90, 1.30], "pano2": [1.42, 1.82], "pano3": [1.98, 2.36], "olho": [2.42, 2.98], "sai": [2.98, 3.32] },
+  "eco":    { "entra": [2.52, 3.02], "aspira": [3.24, 3.92], "festa": [3.98, 4.28], "sai": [4.28, 4.62] },
+  "maos":   { "entra": [4.34, 4.66], "agarra": 5.0, "sai": [5.66, 6.04] },
+  "trilha": { "inicio": 5.0, "bpm": 96 },
+  "paleta": { "entra": [5.08, 5.46], "pincel1": [5.625, 6.0], "pincel2": [6.25, 6.62], "pincel3": [6.875, 7.25], "enche": [7.25, 7.55], "festa": [7.6, 7.95] },
+  "chips":  [
+    { "txt": "LUPA · LENTE LIMPA", "cor": "#00B8D9", "de": 1.0, "ate": 2.95 },
+    { "txt": "ECO · VOZ LIMPA", "cor": "#FFB4A2", "de": 3.28, "ate": 4.5 },
+    { "txt": "TRILHO + FORJA · ESTABILIZA", "cor": "#FFC300", "de": 4.85, "ate": 5.95 },
+    { "txt": "PALETA · COR", "cor": "#FF8FD1", "de": 6.0, "ate": 8.0 }
+  ]
+}

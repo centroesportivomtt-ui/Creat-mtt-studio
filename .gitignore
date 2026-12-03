@@ -19,3 +19,7 @@ projetos/creat-nuvem/marketing/trafego/saida/prints-ganchos/
 # memória dos agentes (lições): local, nunca no repositório público
 .claude/agent-memory-local/
 .claude/agent-memory/
+
+# peças animadas: bruto e renders fora do git (repositório público)
+projetos/creat-mtt/aba71/animatic/bruto/
+projetos/creat-mtt/aba71/animatic/saida/

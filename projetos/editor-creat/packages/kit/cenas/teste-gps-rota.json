@@ -1,0 +1,11 @@
+{
+  "nome": "TESTE-gps-rota",
+  "formato": { "w": 1080, "h": 1920, "fps": 30 },
+  "duracao": 3.0,
+  "cor": "#0B0B0C",
+  "camadas": [
+    { "id": "fundo", "modelo": "fundo", "de": 0, "ate": 3.0, "props": { "tipo": "grafite", "brilho": "245,184,77", "forca": 0.18, "centro": [0.5, 0.42] } },
+    { "id": "gps_saida", "modelo": "gps_rota", "de": 0, "ate": 1.5, "props": { "origem": "COITÉ", "destino": "VALENTE · ELITE DRAKO", "hora0": "13:12", "hora1": "13:25", "progresso0": 0, "progresso1": 0.5, "y": 0.30, "semente": 27, "saida": false } },
+    { "id": "gps_chegada", "modelo": "gps_rota", "de": 1.5, "ate": 3.0, "props": { "origem": "COITÉ", "destino": "VALENTE · ELITE DRAKO", "hora0": "13:25", "hora1": "13:39", "progresso0": 0.5, "progresso1": 1, "y": 0.30, "semente": 27, "entrada": false } }
+  ]
+}

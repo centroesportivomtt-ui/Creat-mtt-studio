@@ -1,0 +1,30 @@
+{
+  "nome": "TESTE-minimapa",
+  "formato": { "w": 1080, "h": 1920, "fps": 30 },
+  "duracao": 6.0,
+  "cor": "#0B0B0C",
+  "camadas": [
+    { "id": "fundo", "modelo": "fundo", "de": 0, "ate": 6.0, "props": { "tipo": "grafite", "brilho": "245,184,77", "forca": 0.18, "centro": [0.5, 0.42] } },
+    { "id": "texto", "modelo": "rotulo", "de": 0.4, "ate": 2.6, "props": { "titulo": "SUPER KAL", "sub": "MISSÃO 1", "x": 60, "y": 330, "cor": "vermelho" } },
+    { "id": "mapa1", "modelo": "minimapa", "de": 0.2, "ate": 3.0, "props": { "pontos": ["RIACHÃO", "COITÉ", "VALENTE"], "atual": 0, "progresso": 0.8, "hora": "09:12", "saida": false } },
+    { "id": "mapa2", "modelo": "minimapa", "de": 3.0, "ate": 6.0, "props": { "pontos": ["RIACHÃO", "COITÉ", "VALENTE"], "atual": 1, "progresso": 0.4, "hora": "11:41", "entrada": false, "anterior": { "atual": 0, "progresso": 0.8 } } },
+    {
+      "id": "cinetica", "modelo": "legenda_cinetica", "de": 0, "ate": 6.0,
+      "props": {
+        "y": 0.66, "letras": true,
+        "palavras": [
+          { "p": "a", "i": 0.20, "f": 0.30 },
+          { "p": "gente", "i": 0.30, "f": 0.60 },
+          { "p": "chegou", "i": 0.60, "f": 0.90 },
+          { "p": "em", "i": 0.90, "f": 1.02 },
+          { "p": "*coité*", "i": 1.02, "f": 1.60 },
+          { "p": "e", "i": 3.10, "f": 3.20 },
+          { "p": "agora", "i": 3.20, "f": 3.50 },
+          { "p": "é", "i": 3.50, "f": 3.62 },
+          { "p": "*valente*", "i": 3.62, "f": 4.40 }
+        ]
+      }
+    },
+    { "id": "hud", "modelo": "hud", "de": 0, "ate": 6.0, "props": { "cantos": false, "rec": true, "timecode": false, "quadro": false, "direita": "1080×1920 · 30P", "opacidade": 0.85 } }
+  ]
+}

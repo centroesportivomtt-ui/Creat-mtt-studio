@@ -1,0 +1,124 @@
+{
+ "nome": "TESTE-legenda-cinema-claro",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 6.5,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {
+   "id": "fundo",
+   "modelo": "fundo",
+   "de": 0,
+   "ate": 6.5,
+   "props": {
+    "cor": "#EFE9DC"
+   }
+  },
+  {
+   "id": "serie",
+   "modelo": "chip_serie",
+   "de": 0.1,
+   "ate": 6.5,
+   "props": {
+    "serie": "mesa de negócios #012",
+    "tese": "quem vende sem prova, vende no desconto"
+   }
+  },
+  {
+   "id": "cinema",
+   "modelo": "legenda_cinema",
+   "de": 0,
+   "ate": 6.5,
+   "props": {
+    "y": 0.72,
+    "base": 0.69,
+    "palavras": [
+     {
+      "p": "não",
+      "i": 0.2,
+      "f": 0.4
+     },
+     {
+      "p": "tem",
+      "i": 0.4,
+      "f": 0.58
+     },
+     {
+      "p": "jeito",
+      "i": 0.58,
+      "f": 0.86
+     },
+     {
+      "p": "de",
+      "i": 0.86,
+      "f": 0.96
+     },
+     {
+      "p": "você",
+      "i": 0.96,
+      "f": 1.22
+     },
+     {
+      "p": "conquistar",
+      "i": 1.22,
+      "f": 1.8
+     },
+     {
+      "p": "a",
+      "i": 2.4,
+      "f": 2.48
+     },
+     {
+      "p": "gente",
+      "i": 2.48,
+      "f": 2.78
+     },
+     {
+      "p": "só",
+      "i": 2.78,
+      "f": 3.02
+     },
+     {
+      "p": "conquista",
+      "i": 3.1,
+      "f": 3.7,
+      "chave": true
+     },
+     {
+      "p": "aquilo",
+      "i": 3.74,
+      "f": 4.1
+     },
+     {
+      "p": "que",
+      "i": 4.1,
+      "f": 4.24
+     },
+     {
+      "p": "serve.",
+      "i": 4.24,
+      "f": 4.7
+     },
+     {
+      "p": "isso",
+      "i": 5.1,
+      "f": 5.3
+     },
+     {
+      "p": "é",
+      "i": 5.3,
+      "f": 5.4
+     },
+     {
+      "p": "*solução*",
+      "i": 5.4,
+      "f": 5.9
+     }
+    ]
+   }
+  }
+ ]
+}
