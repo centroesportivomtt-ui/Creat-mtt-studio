@@ -36,12 +36,16 @@ _BORDA = "\"'“”‘’()[]{}«»¿¡!?;:…,."
 
 
 def inteiro(n: int, feminino: bool = False) -> str:
-    """0..10^15 por extenso: 1.250 -> 'mil duzentos e cinquenta', 1.200 -> 'mil e duzentos', 2.000.000 -> 'dois milhões'."""
+    """Por extenso: 1.250 -> 'mil duzentos e cinquenta', 1.200 -> 'mil e duzentos', 2.000.000 -> 'dois milhões'.
+    13 dígitos ou mais (cartão, protocolo, ID falado) vai dígito a dígito: ninguém fala "um quatrilhão..." e o grupo acima
+    de 999 trilhões estourava `_ate_999` (IndexError, revisão 2)."""
     n = int(n)
     if n < 0:
         return "menos " + inteiro(-n, feminino)
     if n == 0:
         return "zero"
+    if n >= 10 ** 12:
+        return " ".join(_UNID[int(d)] for d in str(n))
     partes: list[tuple[int, str]] = []          # (valor do grupo, texto), do maior para o menor
     resto = n
     for valor, sing, plur in _ESCALAS:

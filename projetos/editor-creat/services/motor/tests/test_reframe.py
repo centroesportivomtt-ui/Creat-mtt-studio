@@ -56,6 +56,31 @@ def test_rosto_andando_e_seguido_sem_salto():
     assert np.max(np.abs(np.diff(cx, 2))) / JW < 0.004
 
 
+@pytest.mark.parametrize("vel", [0.25, 0.40, 0.60])
+def test_rosto_andando_rapido_nao_sai_do_quadro(vel):
+    """Revisão 2 (03/12): pessoa atravessando 0,7 da fonte de lado, a 0,25/0,40/0,60 da largura por segundo (cruza o quadro
+    em 4 s, 2,5 s e 1,7 s). Antes do `prende`, o teto de velocidade deixava a janela a 0,69 e 1,05 janela do rosto (fora)."""
+    dur, t0 = 6.0, 1.0
+    t1 = t0 + 0.7 / vel
+    n = int(dur * RF.HZ) + 1
+
+    def fx(t):
+        return 0.15 + vel * min(max(t - t0, 0.0), t1 - t0)
+
+    traj, rel = RF.trajeto(_am(n, lambda i, t: _rosto(fx(t))), janela_w=JW, cx0=0.5)
+    assert [c["segue"] for c in rel["cenas"]] == ["rosto"] and rel["cortes"] == 0
+    ts, cx = _quadros(traj, dur)
+    off = np.abs(np.array([fx(t) for t in ts]) - cx) / JW
+    # o centro do rosto fica sempre dentro da janela, com folga (o limite do quadro é 0,5)
+    assert off.max() < 0.45, off.max()
+    # parado no começo e no fim: centrado nele (antes, a câmera ficava 0,2 janela adiantada mais de 1 s antes de ele andar)
+    assert off[ts < t0 - 0.5].max() < 0.12 and off[ts > t1 + 1.0].max() < 0.12
+    # sem salto: rosto rápido pede câmera rápida, mas nunca mais rápida que o próprio rosto (nem que o teto, se ele for maior)
+    assert RF.salto_max(cx, JW) <= max(RF.VEL_MAX, 1.1 * vel / JW) / FPS, RF.salto_max(cx, JW)
+    # e sem tremer
+    assert np.max(np.abs(np.diff(cx, 2))) / JW < 0.012
+
+
 def test_rosto_parado_com_ruido_nao_mexe_a_camera():
     rng = np.random.default_rng(3)
     am = _am(40, lambda i, t: _rosto(0.62 + rng.normal(0, 0.006)))
@@ -157,6 +182,25 @@ def test_refinar_acha_o_quadro_exato_do_corte():
     assert rel == [{"s": c["s"], "quadro": alvo, "dist": 0.9}]
     assert abs(cx[alvo - 1] - 0.25) < 0.02 and abs(cx[alvo] - 0.75) < 0.02
 
+
+
+def test_refinar_com_dica_da_analise_acha_corte_fraco():
+    """Revisão 2: corte que só a dica da análise viu (distância 0,25: abaixo de 0,28, acima de 0,21) também acha o quadro."""
+    am = _am(40, lambda i, t: _rosto(0.25 if i < 20 else 0.75), lambda i, t: 0.25 if i == 20 else 0.03)
+    dicas = [{"s": round(am[20]["t"] - 0.06, 3)}]
+    traj, rel_t = RF.trajeto(am, janela_w=JW, dicas=dicas)
+    assert rel_t["cortes"] == 1
+    ts = np.arange(150) / FPS
+    c = RF.cortes_do_trajeto(traj)[0]
+    alvo = int(np.nonzero(ts > c["ta"])[0][1])
+
+    def dist(k):
+        return 0.25 if k == alvo else 0.02
+    cx, cy = RF.posicoes(traj, ts)
+    assert RF.refinar(cx.copy(), cy.copy(), ts, traj, dist)[0]["quadro"] is None      # sem a dica: não acha
+    rel = RF.refinar(cx, cy, ts, traj, dist, dicas=dicas)
+    assert rel == [{"s": c["s"], "quadro": alvo, "dist": 0.25}]
+    assert abs(cx[alvo - 1] - 0.25) < 0.02 and abs(cx[alvo] - 0.75) < 0.02
 
 # ---------------------------------------------------------------- quando liga, chave do cache e relatório
 def _fonte(arq, w, h, dur=1.0):

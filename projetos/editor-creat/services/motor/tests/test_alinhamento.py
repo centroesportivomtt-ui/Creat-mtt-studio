@@ -146,6 +146,9 @@ def test_por_extenso_dos_numeros_e_simbolos():
     for escrito, falado in casos.items():
         assert PE.soletrar(escrito) == falado, (escrito, PE.soletrar(escrito))
     assert PE.inteiro(1999) == "mil novecentos e noventa e nove" and PE.inteiro(200, feminino=True) == "duzentas"
+    # revisão 2: 16 dígitos (cartão, ID) dava IndexError e o segmento inteiro voltava ao tempo do Whisper sem aviso
+    assert PE.soletrar("1234567890123456") == "um dois três quatro cinco seis sete oito nove zero um dois três quatro cinco seis"
+    assert PE.inteiro(999_999_999_999).startswith("novecentos e noventa e nove bilhões")
     falados, junto = PE.soletrar_frase(["custa", "R$", "19,90", "hoje"])
     assert falados == ["custa", "", "dezenove reais e noventa", "hoje"] and junto == [False, True, False, False]
 

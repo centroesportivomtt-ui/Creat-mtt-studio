@@ -16,7 +16,8 @@ já existe (faster-whisper com `word_timestamps`) é realinhado por um modelo ac
   gravações reais (388 cortes): sem isso, "é 100% chocolate" jogava o "é" para dentro do "cento";
 - a borda NÃO é o pico: o pico do CTC fica no começo do som. Entre duas palavras, a fronteira é o vale de energia entre o
   último pico de uma e o primeiro da outra (ajuste fino de 5 ms em ±30 ms); antes de pausa, onde a energia cai
-  (`bordas_por_energia`). Mediana do ponto de corte de -6,4 para -9,9 dB abaixo do pico da palavra;
+  (`bordas_por_energia`). Mediana do ponto de corte de -6,4 para -9,9 dB abaixo do pico da palavra (medido em outra
+  sessão, não reproduzido aqui; só fica provado quando o ouvido fino rodar de novo no Railway);
 - letra fora do vocabulário do modelo é ignorada; palavra sem nenhuma letra alinhável fica com o tempo do Whisper,
   apertado entre as vizinhas alinhadas. Palavra com início OU fim a mais de 1,5 s do Whisper fica com o tempo do Whisper.
   Segmento com nota média das letras abaixo de `NOTA_MIN` (texto errado, outra língua, música) é recusado inteiro e conta em
@@ -359,7 +360,8 @@ def bordas_por_energia(audio16: np.ndarray, ini: float, fim: float, picos: dict[
       0,6 s depois do último pico; a primeira começa onde a energia sobe, até 0,12 s antes do primeiro pico;
     - nunca encurta: o fim não fica antes do fim do último pico, o começo não fica depois do início do primeiro;
     - trecho sem faixa de energia útil (pico - chão < 10 dB) fica com as bordas do CTC, como antes.
-    Resultado da outra sessão no mesmo material: mediana do ponto de corte de -6,4 para -9,9 dB; cortes em cima do som de 68% para 50%."""
+    Resultado da outra sessão no mesmo material (NÃO reproduzido nesta; prova pendente: ouvido fino de novo no Railway):
+    mediana do ponto de corte de -6,4 para -9,9 dB; cortes em cima do som de 68% para 50%."""
     if not picos:
         return picos
     en = _Energia(audio16, ini, fim)

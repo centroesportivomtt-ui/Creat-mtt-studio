@@ -32,7 +32,9 @@ def baixar() -> dict:
     from motor import qualidade_voz
     from motor.etapas.montagem import dfn3
     from motor.etapas import alinhar
+    from motor.provedores import visao_local
     return {"pessoa": pessoa._modelo(cfg) is not None, "voz": falante._modelo(cfg) is not None,
+            "rostos": visao_local._modelo_yunet(cfg) is not None,   # reframe (bloco 6) só lê do disco: chega aqui no boot
             "limpeza_voz": dfn3._pasta(cfg) is not None, "medidor_voz": qualidade_voz._modelo(cfg) is not None,
             "navegador": navegador(cfg)["ok"],
             "alinhador": alinhar.pasta(cfg) is not None}      # bloco 1: 241 MB, por último (os pequenos chegam antes)

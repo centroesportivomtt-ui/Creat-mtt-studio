@@ -920,7 +920,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         pesos[:], info["cor_cenas"] = pesos_cor_cenas(trocas, ts, dist)
     if cxs is not None:                                     # 03/12 (bloco 6): o corte seco da janela no quadro exato
         rf = info.setdefault("reframe", {"algo": RF.ALGO, "do_edl": True})
-        rf["cortes_quadro"] = RF.refinar(cxs, cys, ts, traj, dist)
+        rf["cortes_quadro"] = RF.refinar(cxs, cys, ts, traj, dist, dicas=p.get("cor_cenas"))
         jw = RF.largura_janela(m.w, m.h, fmt, zmin)
         rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
         rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)

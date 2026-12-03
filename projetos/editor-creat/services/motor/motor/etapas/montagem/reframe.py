@@ -13,7 +13,8 @@ mais larga que a saída (9:16 x 1,05), o render do plano calcula uma TRAJETÓRIA
 3. trilha: rostos ligados entre amostras pela distância; vale a trilha maior e mais contínua (perto do rosto que o
    resolvedor escolheu, se houver empate); buraco curto segura a última posição;
 4. caminho: zona morta (a câmera só anda quando o rosto sai de ±12% da janela), teto de velocidade (meia janela por
-   segundo, nos dois sentidos, para não atrasar) e suavização gaussiana de fase zero: sem tremer, sem salto, sem anda-e-para;
+   segundo, nos dois sentidos, para não atrasar), preso no rosto (nunca a mais de 0,20 a 0,38 janela dele: quem anda rápido não
+   sai do quadro, revisão 2) e suavização gaussiana de fase zero: sem tremer, sem salto, sem anda-e-para;
 5. sem rosto na cena: segue o assunto (centro do que se mexe, mais suave), e sem isso fica no centro que o resolvedor deu
    (como era antes). Sem o modelo YuNet no disco: nada muda (enquadre fixo de antes) e o relatório da montagem diz.
 
@@ -30,7 +31,7 @@ import time
 
 import numpy as np
 
-ALGO = "rf1"                 # muda quando a trajetória muda: entra na chave do cache do plano
+ALGO = "rf2"                 # muda quando a trajetória muda: entra na chave do cache do plano
 HZ = 8.0                     # amostras por segundo de fonte
 LARGURA_MAX = 960            # px da amostra (rosto de pessoa em plano aberto 4K ainda passa de 20 px)
 FOLGA_S = 0.25               # amostra um pouco antes e depois do plano (borda da interpolação)
@@ -38,6 +39,8 @@ ROSTO_MIN = 0.018            # rosto menor que isto (fração da largura) é fun
 ZONA_MORTA = 0.12            # fração da LARGURA DA JANELA: rosto dentro dela não mexe a câmera
 ZONA_MORTA_ASSUNTO = 0.20
 VEL_MAX = 0.50               # larguras de janela por segundo
+PRENDE = 0.20                # a câmera nunca fica a mais disto (fração da janela) do rosto antes da suavização...
+PRENDE_MAX = 0.38            # ...nem depois dela (trava dura: só morde com quem cruza o quadro em menos de 2 s)
 SIGMA_S = 0.30               # suavização (s)
 SIGMA_ASSUNTO_S = 0.60
 BURACO_MAX_S = 1.0           # rosto some por até isto e volta na mesma trilha
@@ -101,16 +104,22 @@ def _gauss(x: np.ndarray, sigma_amostras: float) -> np.ndarray:
     return np.convolve(np.pad(x, r, mode="edge"), k, mode="valid")
 
 
-def _teto_vel(x: np.ndarray, passo: float) -> np.ndarray:
+def _teto_vel(x: np.ndarray, passo: float, lo: np.ndarray | None = None, hi: np.ndarray | None = None) -> np.ndarray:
     """Teto de velocidade nos dois sentidos (média do limite para frente e para trás): a câmera começa a andar um pouco antes
-    e termina um pouco depois, centrada no movimento, sem atraso. A média de duas curvas com o mesmo teto respeita o teto."""
+    e termina um pouco depois, centrada no movimento, sem atraso. A média de duas curvas com o mesmo teto respeita o teto.
+
+    `lo`/`hi` (revisão 2): faixa por amostra de que cada passada não sai (o rosto ± `prende`). Presa DENTRO de cada passada,
+    a de ida não fica para trás do rosto rápido e a de volta não sai segundos antes dele (sem a faixa, quem cruzava o quadro
+    deixava a câmera 0,2 janela adiantada por mais de 1 s antes de andar). Aí o teto cede ao rosto: rosto rápido, câmera rápida."""
     if len(x) < 2:
         return x.copy()
-    f, b = x.copy(), x.copy()
+    lo = np.full(len(x), -np.inf) if lo is None else lo
+    hi = np.full(len(x), np.inf) if hi is None else hi
+    f, b = np.clip(x, lo, hi), np.clip(x, lo, hi)
     for i in range(1, len(x)):
-        f[i] = f[i - 1] + np.clip(x[i] - f[i - 1], -passo, passo)
+        f[i] = min(max(f[i - 1] + np.clip(x[i] - f[i - 1], -passo, passo), lo[i]), hi[i])
     for i in range(len(x) - 2, -1, -1):
-        b[i] = b[i + 1] + np.clip(x[i] - b[i + 1], -passo, passo)
+        b[i] = min(max(b[i + 1] + np.clip(x[i] - b[i + 1], -passo, passo), lo[i]), hi[i])
     return (f + b) / 2
 
 
@@ -128,14 +137,37 @@ def _zona_morta(x: np.ndarray, zona: float) -> np.ndarray:
 
 
 def caminho(alvo: np.ndarray, janela_w: float, hz: float, zona: float = ZONA_MORTA, sigma_s: float = SIGMA_S,
-            vel_max: float = VEL_MAX) -> np.ndarray:
-    """Alvo bruto (cx por amostra, fração da fonte) -> caminho da câmera: preso na fonte, zona morta, teto de velocidade e
-    suavização. A suavização vem por último e sozinha não passa do teto (pesos positivos)."""
+            vel_max: float = VEL_MAX, prende: float | None = PRENDE) -> np.ndarray:
+    """Alvo bruto (cx por amostra, fração da fonte) -> caminho da câmera: preso na fonte, zona morta, teto de velocidade,
+    preso no assunto e suavização. A suavização vem por último e sozinha não passa do teto (pesos positivos).
+
+    `prende` (revisão 2, 03/12): o teto de velocidade ida e volta sai antes e chega atrasado; com a pessoa atravessando o
+    quadro a 0,25 da fonte por segundo a janela ficava a 0,69 janela do rosto (fora do quadro). Aqui o rosto manda: cada
+    passada do teto fica a no máximo `prende` janela dele (rosto rápido = câmera rápida) e, depois da suavização, uma trava
+    dura de PRENDE_MAX. Medido com rosto falso cruzando 0,7 da fonte: a 0,25/0,40/0,60 por segundo a maior distância ficou
+    em 0,17/0,21/0,30 janela (era 0,47/0,70/0,87). Assunto (ruidoso) não usa (None)."""
     lo, hi = janela_w / 2, 1 - janela_w / 2
-    x = np.clip(alvo, lo, hi) if hi >= lo else np.full_like(alvo, 0.5)
-    x = _zona_morta(x, zona * janela_w)
-    x = _teto_vel(x, vel_max * janela_w / hz)
-    return np.clip(_gauss(x, sigma_s * hz), lo, hi) if hi >= lo else x
+    if hi < lo:
+        return np.full_like(np.asarray(alvo, float), 0.5)
+    alvo = np.clip(alvo, lo, hi)
+    x = _zona_morta(alvo, zona * janela_w)
+    if prende is None:
+        x = _teto_vel(x, vel_max * janela_w / hz)
+    else:
+        x = _teto_vel(x, vel_max * janela_w / hz, alvo - prende * janela_w, alvo + prende * janela_w)
+    x = _gauss(x, sigma_s * hz)
+    if prende is not None:
+        x = np.clip(x, alvo - PRENDE_MAX * janela_w, alvo + PRENDE_MAX * janela_w)
+    return np.clip(x, lo, hi)
+
+
+def _tem_dica(t0: float, t1: float, dicas: list | None) -> bool:
+    """Alguma troca que a análise viu ({s, de}) cai entre t0 e t1?"""
+    for c in dicas or []:
+        s, de = float(c["s"]), float(c.get("de", c["s"]))
+        if t1 > de - 1e-3 and t0 < s + 1e-3:
+            return True
+    return False
 
 
 def _cortes(amostras: list, dicas: list) -> list[int]:
@@ -145,12 +177,7 @@ def _cortes(amostras: list, dicas: list) -> list[int]:
         d = amostras[i].get("dist")
         if d is None:
             continue
-        t0, t1 = amostras[i - 1]["t"], amostras[i]["t"]
-        lim = CORTE_HIST
-        for c in dicas or []:
-            s, de = float(c["s"]), float(c.get("de", c["s"]))
-            if t1 > de - 1e-3 and t0 < s + 1e-3:
-                lim = CORTE_HIST * CORTE_HIST_DICA
+        lim = CORTE_HIST * CORTE_HIST_DICA if _tem_dica(amostras[i - 1]["t"], amostras[i]["t"], dicas) else CORTE_HIST
         if d >= lim:
             out.append(i)
     # dois "cortes" colados (flash, quadro preto de 1 amostra) contam como um
@@ -223,7 +250,7 @@ def trajeto(amostras: list, *, janela_w: float, cx0: float = 0.5, cy0: float = 0
         elif segue == "rosto":
             cam = caminho(xs, janela_w, hz)
         else:
-            cam = caminho(xs, janela_w, hz, zona=ZONA_MORTA_ASSUNTO, sigma_s=SIGMA_ASSUNTO_S)
+            cam = caminho(xs, janela_w, hz, zona=ZONA_MORTA_ASSUNTO, sigma_s=SIGMA_ASSUNTO_S, prende=None)
         cy = round(float(np.clip(cy, 0.0, 1.0)), 4)
         for s, c in zip(seg, cam):
             pts.append([round(float(s["t"]), 4), round(float(c), 4), cy])
@@ -270,10 +297,15 @@ def cortes_do_trajeto(traj: list) -> list[dict]:
     return out
 
 
-def refinar(cxs: np.ndarray, cys: np.ndarray, ts, traj: list, dist, limiar: float = CORTE_HIST * 0.8) -> list[dict]:
+def refinar(cxs: np.ndarray, cys: np.ndarray, ts, traj: list, dist, limiar: float = CORTE_HIST * 0.8,
+            dicas: list | None = None) -> list[dict]:
     """O corte seco no quadro exato: entre as amostras vizinhas (ta, tb], o par de quadros do plano com maior `dist(k)`
     (histograma do quadro k-1 contra k). Passou do limiar: antes dele a janela da cena anterior, dele em diante a da nova.
-    Não achou: fica no meio entre as amostras (erro de no máximo meia amostra). Altera cxs/cys no lugar."""
+    Não achou: fica no meio entre as amostras (erro de no máximo meia amostra). Altera cxs/cys no lugar.
+
+    `dicas` (as mesmas trocas da análise que o `trajeto` usou): no corte que só foi visto pela dica (distância entre 0,21 e
+    0,28), o limiar cai na mesma proporção do `_cortes`; antes ele não achava o quadro e até 2 quadros da cena nova saíam com
+    a janela da anterior (revisão 2)."""
     ts = np.asarray(ts, float)
     rel = []
     for c in cortes_do_trajeto(traj):
@@ -283,7 +315,8 @@ def refinar(cxs: np.ndarray, cys: np.ndarray, ts, traj: list, dist, limiar: floa
         if not notas:
             continue
         kc = max(notas, key=notas.get)
-        if notas[kc] < limiar:
+        lim = limiar * CORTE_HIST_DICA if _tem_dica(c["ta"], c["tb"], dicas) else limiar
+        if notas[kc] < lim:
             rel.append({"s": c["s"], "quadro": None, "dist": round(float(notas[kc]), 3)})
             continue
         for k in ks:
