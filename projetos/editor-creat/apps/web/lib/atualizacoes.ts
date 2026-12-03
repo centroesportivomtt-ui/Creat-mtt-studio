@@ -4,6 +4,19 @@ export type Atualizacao = { data: string; titulo: string; itens: string[] };
 
 export const ATUALIZACOES: Atualizacao[] = [
   {
+    data: 'Próximas',
+    titulo: 'Na fila da engenharia (código a construir)',
+    itens: [
+      'Master vertical 4K gerado depois da aprovação, a partir das gravações originais.',
+      'Limpeza de imagem em gravação escura ou noturna (atadenoise + hqdn3d; Topaz no fal.ai só no trecho ruim).',
+      'Efeitos sonoros variados: um som por transição, nunca o mesmo seguido (banco do kit de 17/11).',
+      'Logo de cliente enviada em SVG ou PDF e vetorizada; hoje a conferência reprova logo PNG.',
+      'Disco: queda segura quando o disco enche no meio da montagem e limpeza do cache antigo.',
+      'Correção de 1 quadro adiantado em toda busca no meio do plano (PR #17).',
+      'Trocar a senha dos três logins por uma forte.',
+    ],
+  },
+  {
     data: '03/12/2026',
     titulo: 'Cérebro novo, três logins e as regras da casa',
     itens: [
