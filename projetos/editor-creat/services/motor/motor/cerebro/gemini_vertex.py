@@ -25,7 +25,13 @@ MODELO_PADRAO = "gemini-3.1-pro-preview"
 # data). gemini-4-argon segue no topo como estava (existe e é GA); o express mode (chave na URL) não alcança o Gemini 4 e
 # devolve 404, que a cascata pula numa chamada só por processo. Trocar a ordem (Neon/Hydrogen) é decisão à parte, não
 # desta correção. Para fixar um modelo: EDITOR_VERTEX_MODELO.
-MODELOS = ("gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")
+# 03/12/2026, plano pago do dono: a chave alcança gemini-4-argon, gemini-4-hydrogen, gemini-3.1-pro-preview e gemini-3.8-flash
+# (teste de 1 palavra em cada, HTTP 200); gemini-4-carbon e gemini-4-neon dão 404 nesta conta. Escolha fixa: tela Sistema
+# (motor/cerebro/escolha.py) ou EDITOR_VERTEX_MODELO.
+# Carbon e Neon (os topo do Gemini 4) ficam na frente: hoje dão 404 nesta conta (liberação só para "enterprise verificado",
+# pedido feito pelo dono ao Google); no dia em que liberarem, o editor passa a usar sozinho. O 404 custa uma chamada por processo.
+MODELOS = ("gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.1-pro-preview", "gemini-3.8-flash",
+           "gemini-3.5-flash")
 BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/"
 # US$ por milhão de tokens (entrada, saída com o pensamento), tabela paga padrão de https://aistudio.google.com/docs/pricing,
 # lida em 01/12/2026. O gemini-3.8-flash muda de preço na virada do ano: até 31/12/2026 0,75/3,75; de 01/01/2027 1,50/7,50
@@ -92,7 +98,8 @@ class CerebroGemini:
         self.chave = os.environ.get("EDITOR_VERTEX_KEY", "").strip()
         if not self.chave:
             raise RuntimeError("Gemini desligado: falta EDITOR_VERTEX_KEY")
-        fixo = os.environ.get("EDITOR_VERTEX_MODELO", "").strip()
+        from motor.cerebro import escolha
+        fixo = escolha.modelo_gemini(cfg)                    # variável do servidor ou a escolha da tela Sistema
         self.fixo = bool(fixo)
         self.modelo = fixo or type(self)._melhor or MODELOS[0]
 

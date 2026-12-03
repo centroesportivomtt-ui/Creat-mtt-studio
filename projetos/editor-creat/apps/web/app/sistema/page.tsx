@@ -1,4 +1,5 @@
 import Backup from '@/componentes/Backup';
+import EscolhaCerebro from '@/componentes/EscolhaCerebro';
 import SomClaquete from '@/componentes/SomClaquete';
 import ChaveConversa from '@/componentes/conversa/ChaveConversa';
 
@@ -15,6 +16,7 @@ export default function Sistema() {
           <h1 className="titulo">Sistema</h1>
         </div>
       </div>
+      <EscolhaCerebro />
       <ChaveConversa variante="cartao" />
       <section className="cartao" aria-labelledby="c-som" id="som">
         <h2 className="cartao__titulo" id="c-som">Som da claquete</h2>

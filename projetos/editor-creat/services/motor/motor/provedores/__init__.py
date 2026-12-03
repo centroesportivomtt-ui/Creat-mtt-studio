@@ -27,6 +27,15 @@ MAPA = {
 
 
 def provedor(tipo: str, cfg):
+    if tipo == "cerebro":                                # 03/12: o dono troca o cérebro na tela Sistema (cerebro/escolha.py)
+        from motor.cerebro import escolha
+        tela = escolha.cerebro_efetivo(cfg)
+        import dataclasses
+        if tela and tela != getattr(cfg, "cerebro", None):
+            cfg = dataclasses.replace(cfg, cerebro=tela)
+        mc = escolha.modelo_claude(cfg)
+        if tela == "anthropic" and mc:
+            cfg = dataclasses.replace(cfg, modelo_direcao=mc)
     nome = cfg.provedor_efetivo(tipo)
     mod, cls = MAPA[tipo][nome].split(":")
     return getattr(importlib.import_module(mod), cls)(cfg)

@@ -187,6 +187,29 @@ def consertar_versao(pid: str, versao: str):
         return {"consertando": True, "versao": versao}
 
 
+class EscolhaCerebro(BaseModel):
+    cerebro: Literal["gemini", "anthropic"]
+    modelo: str = ""
+
+
+@rotas.get("/cerebro/escolha")
+def cerebro_escolha():
+    """03/12: o cérebro que dirige o editor (tela Sistema) e as opções que o servidor tem chave para usar."""
+    from motor.cerebro import escolha
+    return {**escolha.ler(), **escolha.opcoes()}
+
+
+@rotas.put("/cerebro/escolha")
+def cerebro_escolher(corpo: EscolhaCerebro):
+    from motor.cerebro import escolha, gemini_vertex
+    try:
+        atual = escolha.gravar(corpo.cerebro, corpo.modelo)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    gemini_vertex.CerebroGemini._melhor = None            # a próxima chamada procura de novo o mais forte (ou usa o fixado)
+    return {**atual, **escolha.opcoes()}
+
+
 @rotas.get("/cerebro/teste")
 def cerebro_teste():
     """29/11: pergunta curta a cada cérebro, de dentro do editor, para ver qual responde (e o erro real de quem não responde)."""

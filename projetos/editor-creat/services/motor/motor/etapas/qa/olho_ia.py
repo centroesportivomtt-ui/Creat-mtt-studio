@@ -208,8 +208,55 @@ def _modelo(cfg) -> str:
     return os.environ.get("EDITOR_MODELO_REVISAO", "").strip() or cfg.modelo_direcao
 
 
+def _usar_gemini(cfg) -> bool:
+    """03/12: o olho segue o cérebro escolhido na tela Sistema; sem chave do Claude, vai de Gemini (o editor não depende do Claude)."""
+    from motor.cerebro import escolha, gemini_vertex
+    if not gemini_vertex.disponivel():
+        return False
+    c = escolha.cerebro_efetivo(cfg) or getattr(cfg, "cerebro", "")
+    return c == "gemini" or not escolha.tem_chave("anthropic")
+
+
+def perguntar_gemini(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
+    """O mesmo pedido ao Gemini (visão nativa): imagens inline + a lista, resposta JSON validada pelo ESQUEMA (1 remendo)."""
+    import jsonschema
+
+    from motor.cerebro.gemini_vertex import CerebroGemini
+    g = CerebroGemini(cfg)
+    partes = [{"inlineData": {"mimeType": "image/jpeg", "data": base64.standard_b64encode(b).decode()}} for b in imagens]
+    contrato = "\n\nResponda SÓ com JSON neste esquema (JSON Schema):\n" + json.dumps(ESQUEMA, ensure_ascii=False)
+    partes.append(texto + contrato)
+    bruto, uso = g._gerar(SISTEMA, partes, max_saida=16000)
+    for tentativa in range(2):
+        try:
+            obj = json.loads(bruto)
+            jsonschema.validate(obj, ESQUEMA)
+            return obj, uso
+        except (ValueError, jsonschema.ValidationError) as e:
+            if tentativa:
+                raise RuntimeError(f"o Gemini não devolveu o contrato do olho: {str(e)[:200]}") from None
+            bruto, uso2 = g._gerar(SISTEMA, partes + [f"Sua resposta não seguiu o esquema ({str(e)[:300]}). Responda de novo, só o JSON."],
+                                   max_saida=16000)
+            uso = {**uso2, "entrada": uso["entrada"] + uso2["entrada"], "saida": uso["saida"] + uso2["saida"],
+                   "custo_usd": round(uso["custo_usd"] + uso2["custo_usd"], 5)}
+    raise RuntimeError("olho de IA sem resposta")
+
+
 def perguntar(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
-    """Uma chamada ao Claude com as imagens e a lista. Devolve (resposta no contrato ESQUEMA, uso com custo)."""
+    """Uma chamada ao cérebro com as imagens e a lista. Devolve (resposta no contrato ESQUEMA, uso com custo). Gemini quando é o
+    escolhido (ou não há Claude); Claude que falha (crédito, chave) cai no Gemini."""
+    if _usar_gemini(cfg):
+        return perguntar_gemini(cfg, imagens, texto)
+    try:
+        return _perguntar_claude(cfg, imagens, texto)
+    except Exception:
+        from motor.cerebro import gemini_vertex
+        if not gemini_vertex.disponivel():
+            raise
+        return perguntar_gemini(cfg, imagens, texto)
+
+
+def _perguntar_claude(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
     from motor.cerebro.anthropic_api import CerebroAnthropic
     cer = CerebroAnthropic(cfg)
     cer.cli = cer.cli.with_options(timeout=180, max_retries=1)   # checagem que não segura a entrega não prende o worker
