@@ -93,27 +93,39 @@ class Importacao(BaseModel):
 
 
 # ---------------- projetos ----------------
+USUARIOS = ("marcos", "ruan", "xande")      # 03/12: três logins; o site manda quem é no cabeçalho x-editor-usuario
+
+
+def _usuario(valor: str | None) -> str:
+    v = (valor or "").strip().lower()
+    return v if v in USUARIOS else "marcos"
+
+
 @rotas.post("/projetos", status_code=201)
-def criar_projeto(corpo: NovoProjeto):
+def criar_projeto(corpo: NovoProjeto, x_editor_usuario: Optional[str] = Header(default=None)):
     pid = "p_" + uuid.uuid4().hex[:10]
     agora = banco.agora_iso()
     with _con() as con:
         con.execute("INSERT INTO projetos (id, nome, estado, tipo_video, criado, atualizado, dados) VALUES (?,?,?,?,?,?,?)",
-                    (pid, corpo.nome, "recebendo", corpo.tipo_video, agora, agora, "{}"))
+                    (pid, corpo.nome, "recebendo", corpo.tipo_video, agora, agora, json.dumps({"usuario": _usuario(x_editor_usuario)})))
         banco.emitir(con, pid, "projeto_criado", estado="recebendo", mensagem=f"Projeto criado: {corpo.nome}")
         return _projeto(con, pid)
 
 
 @rotas.get("/projetos")
-def listar_projetos(limite: int = 50):
+def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
+    """`usuario`: o Marcos (dono) vê todos; Ruan e Xande veem os próprios. Projeto antigo, sem dono, é do Marcos."""
     limite = max(1, min(200, limite))
+    u = _usuario(usuario) if usuario else None
+    filtro, args = ("", ()) if u in (None, "marcos") else ("WHERE COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') = ?", (u,))
     with _con() as con:
         linhas = con.execute(
-            """SELECT p.id, p.nome, p.estado, p.tipo_video, p.criado, p.atualizado,
+            f"""SELECT p.id, p.nome, p.estado, p.tipo_video, p.criado, p.atualizado,
                       (SELECT COUNT(*) FROM arquivos a WHERE a.projeto=p.id) AS arquivos,
-                      ce.tipo AS espera
+                      ce.tipo AS espera, COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') AS usuario
                FROM projetos p LEFT JOIN conversa_espera ce ON ce.projeto=p.id
-               ORDER BY p.atualizado DESC LIMIT ?""", (limite,)).fetchall()
+               {filtro}
+               ORDER BY p.atualizado DESC LIMIT ?""", (*args, limite)).fetchall()
         return [dict(r) for r in linhas]
 
 

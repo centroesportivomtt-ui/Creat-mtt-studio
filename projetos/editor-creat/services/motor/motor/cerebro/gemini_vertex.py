@@ -25,7 +25,13 @@ MODELO_PADRAO = "gemini-3.1-pro-preview"
 # data). gemini-4-argon segue no topo como estava (existe e é GA); o express mode (chave na URL) não alcança o Gemini 4 e
 # devolve 404, que a cascata pula numa chamada só por processo. Trocar a ordem (Neon/Hydrogen) é decisão à parte, não
 # desta correção. Para fixar um modelo: EDITOR_VERTEX_MODELO.
-MODELOS = ("gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash")
+# 03/12/2026, plano pago do dono: a chave alcança gemini-4-argon, gemini-4-hydrogen, gemini-3.1-pro-preview e gemini-3.8-flash
+# (teste de 1 palavra em cada, HTTP 200); gemini-4-carbon e gemini-4-neon dão 404 nesta conta. Escolha fixa: tela Sistema
+# (motor/cerebro/escolha.py) ou EDITOR_VERTEX_MODELO.
+# Carbon e Neon (os topo do Gemini 4) ficam na frente: hoje dão 404 nesta conta (liberação só para "enterprise verificado",
+# pedido feito pelo dono ao Google); no dia em que liberarem, o editor passa a usar sozinho. O 404 custa uma chamada por processo.
+MODELOS = ("gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.1-pro-preview", "gemini-3.8-flash",
+           "gemini-3.5-flash")
 BASE = "https://aiplatform.googleapis.com/v1/publishers/google/models/"
 # US$ por milhão de tokens (entrada, saída com o pensamento), tabela paga padrão de https://aistudio.google.com/docs/pricing,
 # lida em 01/12/2026. O gemini-3.8-flash muda de preço na virada do ano: até 31/12/2026 0,75/3,75; de 01/01/2027 1,50/7,50
@@ -72,6 +78,20 @@ LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela
            "ids exatamente como no catálogo, em maiúscula (B1, F03.2, M12.1).")
 
 
+def modelos(cfg=None) -> tuple:
+    """A fila do cérebro: os modelos novos que a aba Atualizações testou e instalou na frente, depois a lista fixa."""
+    try:
+        import pathlib
+        if cfg is None:
+            from motor import config
+            cfg = config.carregar()
+        extra = json.loads((pathlib.Path(cfg.dados) / "config" / "modelos_extra.json").read_text())
+        extra = [m for m in extra if isinstance(m, str) and m not in MODELOS]
+    except (OSError, ValueError, AttributeError):
+        extra = []
+    return tuple(extra) + MODELOS
+
+
 def disponivel() -> bool:
     return bool(os.environ.get("EDITOR_VERTEX_KEY", "").strip())
 
@@ -92,20 +112,25 @@ class CerebroGemini:
         self.chave = os.environ.get("EDITOR_VERTEX_KEY", "").strip()
         if not self.chave:
             raise RuntimeError("Gemini desligado: falta EDITOR_VERTEX_KEY")
-        fixo = os.environ.get("EDITOR_VERTEX_MODELO", "").strip()
+        from motor.cerebro import escolha
+        fixo = escolha.modelo_gemini(cfg)                    # variável do servidor ou a escolha da tela Sistema
         self.fixo = bool(fixo)
-        self.modelo = fixo or type(self)._melhor or MODELOS[0]
+        self._fila = modelos(cfg)
+        self.modelo = fixo or type(self)._melhor or self._fila[0]
 
     _melhor: str | None = None              # primeiro modelo da lista que a conta alcançou (vale para o processo todo)
 
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
-    def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True) -> tuple[str, dict]:
+    def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True,
+               ferramentas: list | None = None) -> tuple[str, dict]:
         corpo = {"contents": [{"role": "user", "parts": [({"text": t} if isinstance(t, str) else t) for t in partes]}],
                  "generationConfig": {"maxOutputTokens": max_saida, **({"responseMimeType": "application/json"} if json_saida else {})}}
+        if ferramentas:                                  # ex.: [{"googleSearch": {}}] (busca na web; não combina com JSON forçado)
+            corpo["tools"] = ferramentas
         if sistema:
             corpo["systemInstruction"] = {"parts": [{"text": sistema}]}
         ultimo: Exception | None = None
-        candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(MODELOS)
+        candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(getattr(self, "_fila", MODELOS))
         for tentativa in range(4 + len(candidatos)):
             if not candidatos:
                 raise RuntimeError(f"Gemini não respondeu: {ultimo}")

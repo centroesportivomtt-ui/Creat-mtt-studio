@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { motorJson } from '@/lib/motor';
-import { exigirSessao } from '@/lib/sessao';
+import { exigirSessao, usuarioAtual } from '@/lib/sessao';
 import { CircleAlert, CircleCheck, Clock, Hand } from 'lucide-react';
 import { monograma, quando, rotuloTipo, seloDoProjeto, type ResumoProjeto, type Selo } from '@/lib/estados';
 
@@ -17,9 +17,10 @@ export const metadata = { title: 'Projetos' };
 
 export default async function Projetos({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await exigirSessao('/projetos');
+  const usuario = (await usuarioAtual()) ?? 'marcos';
   const busca = await searchParams;
   const apagado = busca.apagado === '1';   // onda 3: volta do "Apagar para sempre"
-  const r = await motorJson<ResumoProjeto[]>('/v1/projetos?limite=100');
+  const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}`);
   // resumo útil no topo (no lugar do "Ilha de edição" que não informava nada)
   const lista = r.ok ? r.dados : [];
   const esperando = lista.filter((p) => ['espera', 'problema'].includes(seloDoProjeto(p).tipo)).length;

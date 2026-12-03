@@ -124,7 +124,8 @@ def test_gemini_precos_do_estudo_e_virada_de_2027():
 def test_gemini_lista_sem_ids_inexistentes():
     for fora in ("gemini-4-pro", "gemini-3.8-pro", "gemini-3.5-pro"):
         assert fora not in G.MODELOS and fora not in G.PRECOS_GEMINI
-    assert G.MODELOS[0] == "gemini-4-argon" and "gemini-3.1-pro-preview" in G.MODELOS
+    # 03/12: o mais forte primeiro (Carbon, liberação pedida ao Google; 404 hoje = passa para o Argon na mesma chamada)
+    assert G.MODELOS[:2] == ("gemini-4-carbon", "gemini-4-argon") and "gemini-3.1-pro-preview" in G.MODELOS
     assert all(m in G.PRECOS_GEMINI for m in G.MODELOS)                 # todo modelo da cascata tem preço na tabela
 
 

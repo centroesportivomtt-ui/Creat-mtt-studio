@@ -2,7 +2,7 @@
 // Repassa Range (player) e SSE (status ao vivo) em streaming, sem bufferizar.
 import { NextResponse } from 'next/server';
 import { MOTOR_URL, cabecalhosMotor } from '@/lib/motor';
-import { mesmaOrigem, sessaoDaRequisicao } from '@/lib/sessao';
+import { mesmaOrigem, usuarioDaRequisicao } from '@/lib/sessao';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,7 +18,7 @@ const ROTA_MARCAS = `marcas|marcas\\/${MARCA}\\/(logo|logo\\/apagar|mascote\\/${
 const ENVIO_IMAGEM = new RegExp(`^v1\\/marcas\\/${MARCA}\\/(logo|mascote\\/${POSE})$`);
 const LIMITE = 1_000_000;
 const LIMITE_IMAGEM = 8 * 1024 * 1024;
-const PERMITIDAS = new RegExp(String.raw`^v1\/(saude|conversa|${ROTA_MARCAS}|memoria|memoria\/(regras\/r_dono_|checagens\/c_dono_|vocabulario\/v_)[0-9a-f]{8}\/apagar|referencias|backup|backup\/config|backup\/rodar|gastos|entregas\/clientes|clientes|clientes\/lc_[a-f0-9]{12}\/(revogar|tratar)|biblioteca|biblioteca\/(trilha|sfx)\/[a-z0-9_-]{2,41}\/retirar|projetos|projetos\/p_[a-z0-9]{4,40}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|arquivos(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+)$`);
+const PERMITIDAS = new RegExp(String.raw`^v1\/(saude|cerebro\/escolha|atualizacoes|atualizacoes\/buscar|atualizacoes\/r_auto_[0-9]{8}_[0-9]{1,4}\/desfazer|conversa|${ROTA_MARCAS}|memoria|memoria\/(regras\/r_dono_|checagens\/c_dono_|vocabulario\/v_)[0-9a-f]{8}\/apagar|referencias|backup|backup\/config|backup\/rodar|gastos|entregas\/clientes|clientes|clientes\/lc_[a-f0-9]{12}\/(revogar|tratar)|biblioteca|biblioteca\/(trilha|sfx)\/[a-z0-9_-]{2,41}\/retirar|projetos|projetos\/p_[a-z0-9]{4,40}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|arquivos(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+)$`);
 const ENTRA = ['content-type', 'range', 'if-range', 'last-event-id', 'accept'];
 const SAI = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'last-modified', 'etag', 'content-disposition',
   'x-content-type-options', 'x-robots-tag', 'content-security-policy', 'referrer-policy'];
@@ -45,7 +45,8 @@ async function lerAteOTeto(req: Request, teto: number): Promise<ArrayBuffer | nu
 }
 
 async function repassar(req: Request, ctx: Ctx): Promise<Response> {
-  if (!sessaoDaRequisicao(req)) return NextResponse.json({ detail: 'entre com a senha de novo' }, { status: 401 });
+  const usuario = usuarioDaRequisicao(req);
+  if (!usuario) return NextResponse.json({ detail: 'entre com a senha de novo' }, { status: 401 });
   const comCorpo = req.method === 'POST' || req.method === 'PUT';     // 02/12: PUT .../versoes/<v>/legenda-post (legenda do post do diretor)
   if (comCorpo && !mesmaOrigem(req)) return NextResponse.json({ detail: 'origem não permitida' }, { status: 403 });
   const { rota } = await ctx.params;
@@ -59,6 +60,7 @@ async function repassar(req: Request, ctx: Ctx): Promise<Response> {
     const v = req.headers.get(k);
     if (v) h.set(k, v);
   }
+  h.set('x-editor-usuario', usuario);      // 03/12: o motor guarda quem criou o projeto e filtra a lista
   let corpo: ArrayBuffer | undefined;
   if (comCorpo) {
     const imagem = ENVIO_IMAGEM.test(caminho);

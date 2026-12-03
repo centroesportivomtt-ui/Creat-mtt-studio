@@ -1,0 +1,61 @@
+"""03/12: aba Atualizações (pesquisa semanal com o Gemini, instala regra e modelo novo) e três logins (projeto com dono)."""
+from __future__ import annotations
+
+import json
+
+from fastapi.testclient import TestClient
+
+from motor import config, novidades
+from motor.cerebro import gemini_vertex
+
+
+def _resposta(itens):
+    return "Aqui está:\n" + json.dumps({"novidades": itens}, ensure_ascii=False), {"modelo": "gemini-4-argon", "custo_usd": 0.05,
+                                                                                  "entrada": 10, "saida": 10, "estimado": True}
+
+
+def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch):
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "falsa")
+    monkeypatch.setattr(gemini_vertex.CerebroGemini, "_melhor", None)
+    chamadas = []
+
+    def falso(self, sistema, partes, **k):
+        chamadas.append((self.modelo, k.get("ferramentas")))
+        if k.get("ferramentas"):
+            return _resposta([
+                {"titulo": "Corte em J", "categoria": "edicao", "o_que_e": "o som entra antes da imagem", "ganho": "fluidez",
+                 "custo": "grátis", "fonte": "https://ex.com/a", "data": "2026-12-01", "aplicacao": "regra",
+                 "regra_texto": "Em troca de cena com fala, o som da próxima cena entra meio segundo antes da imagem."},
+                {"titulo": "Gemini 4.5 Argon", "categoria": "cerebro", "o_que_e": "modelo novo", "ganho": "direção melhor",
+                 "custo": "US$ 4/M", "fonte": "https://ex.com/b", "data": "2026-12-02", "aplicacao": "modelo",
+                 "modelo_id": "gemini-4.5-argon"},
+                {"titulo": "Upscale X", "categoria": "imagem", "o_que_e": "upscale", "ganho": "nitidez", "custo": "US$ 1",
+                 "fonte": "https://ex.com/c", "data": "2026-12-02", "aplicacao": "construir"}])
+        return "ok", {"modelo": self.modelo, "custo_usd": 0.0}
+    monkeypatch.setattr(gemini_vertex.CerebroGemini, "_gerar", falso)
+    cfg = config.carregar()
+    assert novidades.precisa_rodar(cfg)
+    rel = novidades.rodar(cfg)
+    assert chamadas[0][1] == [{"googleSearch": {}}]
+    regra, modelo, construir = rel["novidades"]
+    assert regra["instalado"].startswith("r_auto_") and modelo["instalado"] == "modelo" and construir["instalado"] is None
+    from motor.memoria.loja import Loja
+    assert any(r["id"] == regra["instalado"] for r in Loja().regras())
+    assert gemini_vertex.modelos(cfg)[0] == "gemini-4.5-argon"
+    assert not novidades.precisa_rodar(cfg)
+    assert novidades.desfazer_regra(regra["instalado"]) and not any(r["id"] == regra["instalado"] for r in Loja().regras())
+    assert not novidades.desfazer_regra("r_retencao")                 # regra da casa não se desfaz por aqui
+
+
+def test_projeto_tem_dono_e_lista_por_usuario(dados):
+    from motor import banco
+    from motor.api.app import criar
+    banco.conectar(config.carregar().banco).close()
+    cli = TestClient(criar())
+    a = cli.post("/v1/projetos", json={"nome": "do Ruan"}, headers={"x-editor-usuario": "ruan"}).json()["id"]
+    b = cli.post("/v1/projetos", json={"nome": "do Marcos"}, headers={"x-editor-usuario": "marcos"}).json()["id"]
+    c = cli.post("/v1/projetos", json={"nome": "sem cabeçalho"}).json()["id"]
+    ids = lambda u: {p["id"] for p in cli.get(f"/v1/projetos?usuario={u}").json()}    # noqa: E731
+    assert ids("ruan") == {a} and ids("xande") == set() and ids("marcos") >= {a, b, c}
+    dono = {p["id"]: p["usuario"] for p in cli.get("/v1/projetos?usuario=marcos").json()}
+    assert dono[a] == "ruan" and dono[c] == "marcos"
