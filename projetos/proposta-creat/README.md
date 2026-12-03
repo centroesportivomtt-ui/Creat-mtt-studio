@@ -114,3 +114,11 @@ Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade 
   - aprovação: até 24 h;
   - custo: **cobrado por mensagem entregue**, pela tabela da Meta (o valor para o Brasil não foi lido em 03/12). Só liga com o "pode" do Marcos.
 - Token: permanente, de usuário do sistema (Business Settings > System users), com `whatsapp_business_messaging` e `whatsapp_business_management`. Vai só no Vercel, como Sensitive.
+
+### Aviso no celular que está valendo (03/12): ntfy
+
+- O CallMeBot não respondeu às ativações do Marcos. O e-mail do Base44 exige o plano Builder.
+- Ficou o **ntfy**: app gratuito, sem conta e sem chave. Cada proposta nova faz o celular apitar com "nome · empresa · ramo · cidade · faixa". O resto fica no Base44.
+- O canal é secreto e está na variável `NTFY_TOPIC` do Vercel, criptografada. Não vai para o repositório. Quem souber o nome do canal lê os avisos; se vazar, troque a variável e publique de novo.
+- Conferido em 03/12: aviso de teste enviado pelo endereço público e lido de volta no canal.
+- Meta e CallMeBot continuam no código e ligam sozinhos se as variáveis deles forem salvas.
