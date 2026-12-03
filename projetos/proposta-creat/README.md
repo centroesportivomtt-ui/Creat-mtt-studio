@@ -104,3 +104,13 @@ Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade 
   - só aceita resumo do app com `ref` no formato certo;
   - no máximo 3 avisos por minuto por IP;
   - o mesmo `ref` não repete.
+
+### Caminho oficial (Meta WhatsApp Cloud API), já no código
+
+- `api/aviso.js` tenta primeiro a Meta, se `WHATSAPP_TOKEN` e `WHATSAPP_PHONE_ID` existirem, e cai no CallMeBot como reserva.
+- Fora de uma janela de 24 horas, a Meta só entrega modelo aprovado. Modelo da casa:
+  - nome: `nova_proposta`, categoria Utility, idioma Português (BR);
+  - corpo: "Nova proposta pelo app da creat.MTT: {{1}}. Abra o Base44 para ver tudo.";
+  - aprovação: até 24 h;
+  - custo: **cobrado por mensagem entregue**, pela tabela da Meta (o valor para o Brasil não foi lido em 03/12). Só liga com o "pode" do Marcos.
+- Token: permanente, de usuário do sistema (Business Settings > System users), com `whatsapp_business_messaging` e `whatsapp_business_management`. Vai só no Vercel, como Sensitive.
