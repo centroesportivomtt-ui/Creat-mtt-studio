@@ -41,3 +41,15 @@ Origem do pedido: dois Reels do perfil @erickcastilio.ia mandados pelo dono em 1
 | yt-dlp (baixar o vídeo de referência) | programa externo, já instalado no ambiente | yt-dlp/yt-dlp | 2026.10.26 (`yt-dlp --version` em 12/11/2026) | Unlicense (domínio público), lida na tag 2026.10.26 em 12/11/2026 | não verificadas | 12/11/2026 | Muralha (achado: rodava sem o "pode" e sem linha fixa); Forja (correção) | **Decisão permanente do dono para a rotina `estudar-referencia`** (pedido de 12/11/2026: "você pode fazer tudo [...] instale tudo aqui", para estudar os vídeos que ele manda). Vale só para a versão 2026.10.26 e só para a linha `yt-dlp --ignore-config --no-playlist --no-exec -o "<pasta>/video.%(ext)s" -- "<link>"`, no scratchpad. Sem `--exec`, sem `--cookies*`, sem conta, sem atualização. Versão diferente: não roda e o dono é avisado. |
 
 Revisão desta rodada: achados e correções de cada skill trazida na seção "Revisão de 12/11/2026" do `ORIGEM.md` dela (`.claude/skills/calculadora-de-oferta/ORIGEM.md`, `.claude/skills/painel-de-objecoes/ORIGEM.md`, `.claude/skills/oferta-empilhada/ORIGEM.md`). Estudos completos ficaram no scratchpad da sessão (não entram no repositório público).
+
+### Rodada de 02/12/2026: motion e animação para os sites da creat.MTT
+
+| skill | situação | origem | commit | licença | uso | onde ficou |
+|---|---|---|---|---|---|---|
+| gsap-core, gsap-scrolltrigger, gsap-timeline, gsap-performance, gsap-plugins | trazidas sem alteração | greensock/gsap-skills (oficial da GSAP) | aed9cfd | MIT, GreenSock (2026) | animação de página, scroll e linha do tempo | `.claude/skills/gsap-*/` |
+| logo-animation, animation-principles | trazidas sem alteração | iart-ai/motion-design-skills | b85e50c | MIT, iart.ai (2026) | logo animada, princípios de motion | `.claude/skills/` |
+| accessible-animation, svg-animation, page-transition-animation, micro-interaction, 60fps-animation | trazidas sem alteração | iart-ai/web-animation-skills | ed3a045 | MIT, iart.ai (2026) | animação acessível, SVG, transição de página, microinteração, desempenho | `.claude/skills/` |
+| motion-design | trazida sem alteração | LottieFiles/motion-design-skill | d77a9fc | MIT, LottieFiles (2025) | timing, easing e coreografia | `.claude/skills/motion-design/` |
+| awwwards-animations | descartada | devmartinese/awwwards-animations-skill | c92d00b | sem licença no repositório | não copiar sem licença | não entrou |
+
+Conferência: todas são só markdown (sem script). Varredura por curl, wget, eval, child_process, rm -rf, base64 e frase de injeção: sem achados. Uso: `motion-3d` (Órbita) e `frontend` (Pixel).
