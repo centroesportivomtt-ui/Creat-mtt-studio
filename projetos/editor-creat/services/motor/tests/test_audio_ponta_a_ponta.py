@@ -254,6 +254,17 @@ def test_render_sem_limpeza_e_refeito_quando_o_modelo_chega(tmp_path, monkeypatc
     assert montagem.pode_reaproveitar(com_ia, edl, cfg)
     assert montagem.pode_reaproveitar({**base}, edl, cfg)                  # filme sem fala (ou relatório antigo sem voz): igual
     assert not montagem.pode_reaproveitar({**com_ia, "versao": "m0"}, edl, cfg)   # as regras de antes continuam valendo
+    # revisão 03/12: ONNX no disco que não carrega (aqui, arquivos "x") deixa a marca, e o filme sem limpeza volta a ser
+    # reaproveitado (antes, refazia a cada pedido e saía sempre igual, sem limpeza)
+    assert not dfn3.Limpador(cfg).disponivel
+    assert (pasta / dfn3.MARCA_FALHA).is_file() and not dfn3.utilizavel(cfg) and dfn3.presente(cfg)
+    assert montagem.pode_reaproveitar(sem_ia, edl, cfg)
+    import time as _t
+    _t.sleep(0.01)
+    (pasta / "enc.onnx").write_bytes(b"xy")                                 # arquivo novo (outro download): tenta de novo
+    assert dfn3.utilizavel(cfg) and not montagem.pode_reaproveitar(sem_ia, edl, cfg)
+    dfn3._marcar_falha(pasta, False)                                        # carregou: a marca some
+    assert not (pasta / dfn3.MARCA_FALHA).exists()
 
 
 def _modelos_reais() -> pathlib.Path | None:

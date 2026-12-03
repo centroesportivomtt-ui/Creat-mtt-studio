@@ -85,7 +85,10 @@ def _edl_tempo() -> dict:
 def test_linha_do_tempo_limpa_nao_acusa_nada():
     e = _edl_tempo()
     assert PV.conferir_linha_do_tempo(e) == []
-    real = json.loads((pathlib.Path(__file__).parent / "dados" / "bastidor21_v12_edl.json").read_text(encoding="utf-8"))
+    f = pathlib.Path(__file__).parent / "dados" / "bastidor21_v12_edl.json"
+    if not f.is_file():                                  # dado real fora do git (dados/ no .gitignore): o sintético já passou
+        pytest.skip("sem tests/dados/bastidor21_v12_edl.json: dado real da V12 fora do git; roda onde o arquivo existe")
+    real = json.loads(f.read_text(encoding="utf-8"))
     assert PV.conferir_linha_do_tempo(real) == [] and PV.conferir_legenda(real)["n_fora_da_voz"] == 0   # filme real entregue
 
 

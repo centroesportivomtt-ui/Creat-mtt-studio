@@ -56,6 +56,41 @@ def presente(cfg=None) -> bool:
     return all((p / n).is_file() for n in ARQUIVOS)
 
 
+MARCA_FALHA = ".nao_carregou"
+
+
+def _assinatura(p: pathlib.Path) -> str:
+    """Tamanho e mtime dos 3 ONNX: arquivo trocado (download novo) muda a assinatura e apaga o efeito da marca de falha."""
+    out = []
+    for n in ARQUIVOS:
+        st = (p / n).stat()
+        out.append(f"{n}:{st.st_size}:{st.st_mtime_ns}")
+    return "|".join(out)
+
+
+def utilizavel(cfg=None) -> bool:
+    """Presente E sem marca de que NÃO carregou com estes mesmos arquivos (revisão 03/12). Sem isto, ONNX no disco que o
+    onnxruntime recusa (corrompido, versão) fazia `pode_reaproveitar` refazer o filme a cada pedido, sempre sem limpeza.
+    A marca some quando o Limpador carrega de novo ou quando os arquivos mudam."""
+    if not presente(cfg):
+        return False
+    p = _local(cfg)
+    try:
+        return (p / MARCA_FALHA).read_text(encoding="utf-8") != _assinatura(p)
+    except OSError:
+        return True
+
+
+def _marcar_falha(p: pathlib.Path, falhou: bool) -> None:
+    try:
+        if falhou:
+            (p / MARCA_FALHA).write_text(_assinatura(p), encoding="utf-8")
+        else:
+            (p / MARCA_FALHA).unlink(missing_ok=True)
+    except OSError:  # disco só de leitura: fica como antes (presente decide)
+        pass
+
+
 def _pasta(cfg) -> pathlib.Path | None:
     """Pasta com os 3 ONNX conferidos; baixa uma vez por processo se faltar."""
     global _TENTOU
@@ -140,7 +175,9 @@ class Limpador:
                                                       for n in ARQUIVOS)
         except Exception as e:  # noqa: BLE001
             log.warning("limpeza de voz por IA não carregou: %s", e)
+            _marcar_falha(p, True)
             return
+        _marcar_falha(p, False)
         self.alfa = round(math.exp(-(HOP / SR) / 1.0), 2)               # norm_tau = 1 s
         i = np.arange(FFT, dtype=np.float64)
         s = np.sin(0.5 * np.pi * (i + 0.5) / (FFT // 2))

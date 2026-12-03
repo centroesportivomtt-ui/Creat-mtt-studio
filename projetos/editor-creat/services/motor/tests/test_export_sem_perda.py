@@ -167,6 +167,59 @@ def test_buffer_vidstab_em_disco(tmp_path, monkeypatch):
     novo.fechar()
 
 
+def test_buffer_em_disco_divide_o_livre_pelos_planos_ao_mesmo_tempo(tmp_path, monkeypatch):
+    """Revisão 03/12: com 3 planos em pool, cada filho conta só com 1/3 do que sobra acima da reserva."""
+    monkeypatch.setenv("EDITOR_PLANO_RAM_MB", "0.001")
+    monkeypatch.setenv("EDITOR_BUFFER_DIR", str(tmp_path))
+    monkeypatch.setenv("EDITOR_RESERVA_DISCO_MB", "100")
+    bytes_mb = 2 * 100 * 1080 * 1920 * 3 / 1e6                  # 2x o buffer de 100 quadros 1080x1920: ~1244 MB
+    monkeypatch.setattr(PL, "livre_mb", lambda _p: 100 + bytes_mb * 2)   # cabe 2 buffers, não 3
+    monkeypatch.setattr(PL, "_PARALELOS", 1)
+    b = PL.Buffer.escolher(100, 1080, 1920)
+    assert b.modo == "disco"
+    b.fechar()
+    monkeypatch.setattr(PL, "_PARALELOS", 3)
+    b = PL.Buffer.escolher(100, 1080, 1920)
+    assert b.modo == "jpeg" and "3 planos ao mesmo tempo" in b.motivo
+
+
+def test_pool_de_planos_passa_o_paralelismo_ao_filho(monkeypatch):
+    monkeypatch.setattr(PL, "_PARALELOS", 1)
+    PL._filho_de_plano(4)
+    assert PL._PARALELOS == 4
+    PL._filho_de_plano()
+    assert PL._PARALELOS == 1
+    ex = PL._pool(2)
+    try:
+        assert ex._initargs == (2,)
+    finally:
+        ex.shutdown()
+
+
+def test_disco_que_enche_no_meio_do_plano_vira_jpeg_e_segue(tmp_path, monkeypatch):
+    """ENOSPC no pwrite: o que já estava no disco passa a JPEG, o arquivo fecha, o plano segue e o motivo vai ao relatório."""
+    monkeypatch.setenv("EDITOR_PLANO_RAM_MB", "0.001")
+    monkeypatch.setenv("EDITOR_BUFFER_DIR", str(tmp_path))
+    b = PL.Buffer.escolher(10, 64, 48)
+    assert b.modo == "disco"
+    base = (np.indices((48, 64)).sum(0) * 2 % 256).astype(np.uint8)
+    q = [np.stack([base, base[::-1], base[:, ::-1]], -1) for _ in range(3)]
+    b[0], b[1] = q[0], q[1]
+    real = os.pwrite
+
+    def cheio(fd, data, pos):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(PL.os, "pwrite", cheio)
+    b[2] = q[2]
+    monkeypatch.setattr(PL.os, "pwrite", real)
+    assert b.modo == "jpeg" and "encheu no meio do plano" in b.motivo and b._f is None
+    assert list(b) == [0, 1, 2]
+    for k in range(3):
+        assert np.abs(b[k].astype(int) - q[k].astype(int)).mean() < 3.0      # JPEG q95 4:4:4: quase igual
+    assert b.novo().modo == "jpeg" and "encheu" in b.novo().motivo
+    b.fechar()
+
+
 # ---------------------------------------------------------------- 3) escolha do intermediário e queda segura
 def test_escolha_sem_perda_por_padrao_e_queda_sem_disco(tmp_path, monkeypatch):
     monkeypatch.delenv("EDITOR_INTERMEDIARIO", raising=False)

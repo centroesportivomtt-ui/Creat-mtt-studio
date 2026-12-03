@@ -105,6 +105,40 @@ def test_alinhamento_longe_demais_fica_com_o_whisper():
     assert nums["alinhadas"] == 0 and segs[0]["palavras"] == [[0.5, 0.9, "casa", 0.9]]
 
 
+def test_uma_borda_so_longe_demais_ja_fica_com_o_whisper():
+    """Revisão 03/12: basta UMA borda a mais de 1,5 s (antes precisava das duas)."""
+    al = _Falso([(1.0, "casa")], _vocab())                                # início bate; o Whisper esticou o fim 2 s
+    audio = np.zeros(5 * SR, dtype=np.float32)
+    whisper = [{"s": 0.0, "e": 5.0, "texto": "casa", "palavras": [[1.0, 3.4, "casa", 0.9]]}]
+    segs, nums = AL.alinhar_segmentos(al, audio, whisper, 5.0)
+    assert nums["alinhadas"] == 0 and segs[0]["palavras"] == [[1.0, 3.4, "casa", 0.9]]
+
+
+class _Fraco(_Falso):
+    """As letras aparecem onde deviam, mas com log-prob baixa: o som não diz aquele texto (outra língua, música)."""
+
+    def emissoes(self, audio):
+        lp = super().emissoes(audio)
+        return np.where(lp > -1.0, AL.NOTA_MIN - 1.0, lp)
+
+
+def test_segmento_com_nota_baixa_e_recusado_inteiro_e_contado():
+    whisper = [{"s": 0.9, "e": 2.6, "texto": "oferta reais", "palavras": [[0.90, 1.60, "oferta", 0.9], [1.95, 2.60, "reais", 0.9]]}]
+    audio = np.zeros(4 * SR, dtype=np.float32)
+    segs, nums = AL.alinhar_segmentos(_Fraco([(1.20, "oferta"), (2.00, "reais")], _vocab()), audio, whisper, 4.0)
+    assert nums["alinhadas"] == 0 and nums["segmentos_recusados"] == 1 and nums["segmentos_alinhados"] == 0
+    assert segs[0]["palavras"] == whisper[0]["palavras"] and segs[0]["s"] == 0.9
+    # o mesmo texto com som "forte": alinha e não conta recusa
+    segs, nums = AL.alinhar_segmentos(_Falso([(1.20, "oferta"), (2.00, "reais")], _vocab()), audio, whisper, 4.0)
+    assert nums["alinhadas"] == 2 and nums["segmentos_recusados"] == 0
+
+
+def test_achado_diz_quantos_trechos_foram_recusados():
+    rel = {"estado": "pronto", "alinhadas": 10, "palavras": 14, "modelo": AL.MODELO_ID, "recusados": 2, "trocas": 0}
+    assert "2 trechos recusados" in ESC.achado_alinha(rel)
+    assert "recusad" not in ESC.achado_alinha({**rel, "recusados": 0})
+
+
 # ------------------------------------------------------------------ termos da casa
 PEDIDOS = ["creat.MTT", "Creat Nuvem", "Cimerian", "Super Kal", "Grupo Super Kal", "Kal Temperos", "CT MTT", "Elite Drako Gym",
            "Brabus Lounge", "Xande", "Ruan", "Marcos"]
@@ -119,6 +153,19 @@ def test_lista_da_casa_tem_os_12_termos_e_vai_para_o_prompt():
     for t in ("Elite Drako Gym", "Brabus Lounge", "Kal Temperos", "Cimerian"):
         assert t in dicas, dicas
     assert len(", ".join(dicas)) + 1 <= ESC.MAX_PROMPT
+
+
+def test_vocabulario_aprendido_nao_perde_o_teto_para_os_termos_fixos():
+    """Revisão 03/12: com muitas dicas de projeto, o que o dono corrigiu entra antes dos termos fixos da casa; o teto corta o
+    fim da lista fixa."""
+    projeto = [f"Produto Numero {k:02d}" for k in range(13)]           # 13 x 19 caracteres: sobra pouco do teto de 400
+    vocab = [{"para": "Açaí do Zé"}, {"para": "Vila Matuto"}]
+    dicas = ESC.dicas_do_pedido({"texto": "Reel"}, projeto, vocab)
+    assert len(", ".join(dicas)) + 1 <= ESC.MAX_PROMPT
+    assert {"Açaí do Zé", "Vila Matuto"} <= set(dicas), dicas
+    assert not {"Elite Drako Gym", "Brabus Lounge"} <= set(dicas), "o teto devia ter cortado parte dos termos fixos"
+    poucas = ESC.dicas_do_pedido({"texto": "Reel"}, ["Sisal"], vocab)
+    assert poucas.index("Vila Matuto") < poucas.index("Elite Drako Gym")
 
 
 def test_termo_de_varias_palavras_troca_uma_a_uma_e_guarda_os_tempos():

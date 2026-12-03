@@ -9,6 +9,16 @@ from motor.etapas.qa import cobertura_sintonia as CS
 DADOS = pathlib.Path(__file__).parent / "dados"
 
 
+def _dado(nome: str):
+    """Dado real da V12 (Bastidores, 21 vídeos). Fica fora do git (dados/ no .gitignore): num checkout limpo o teste pula,
+    com o motivo, em vez de quebrar com FileNotFoundError (revisão 03/12)."""
+    import pytest
+    f = DADOS / nome
+    if not f.is_file():
+        pytest.skip(f"sem tests/dados/{nome}: dado real da V12 fora do git (.gitignore dados/); roda onde o arquivo existe")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
 def _arm():
     from motor.api.direcao import _armazem
     return _armazem(config.carregar())
@@ -24,8 +34,8 @@ def _sql(q, *a):
 
 def _projeto_reprovado(c, so=("cobertura_sintonia",), seguidos=0):
     pid = novo_projeto(c, estado="dirigindo", versoes=[("v1", "reprovada_qa")])
-    edl = json.loads((DADOS / "bastidor21_v12_edl.json").read_text(encoding="utf-8"))
-    qa = json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8"))
+    edl = _dado("bastidor21_v12_edl.json")
+    qa = _dado("bastidor21_v12_qa.json")
     qa["checagens"] = [x for x in qa["checagens"] if x["id"] in so]
     edl["projeto"] = pid
     edl["origem"]["versao"] = "v1"
@@ -83,7 +93,7 @@ def test_rota_consertar_enfileira_a_direcao_com_o_relatorio_da_conferencia(app_c
         k = con()
         k.execute("DELETE FROM jobs WHERE projeto=?", (pid,))
         k.close()
-        qa = json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8"))
+        qa = _dado("bastidor21_v12_qa.json")
         _arm().gravar_json(f"saidas/{pid}/v1/qa.json", qa)
         assert c.post(f"/v1/projetos/{pid}/versoes/v9/consertar").status_code == 404          # versão que não existe
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")

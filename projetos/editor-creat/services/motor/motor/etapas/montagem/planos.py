@@ -213,6 +213,12 @@ def pasta_buffer() -> str:
     return os.environ.get("EDITOR_BUFFER_DIR") or tempfile.gettempdir()
 
 
+# Quantos planos rodam ao mesmo tempo neste pool (o initializer do pool grava no filho; na série fica 1). Revisão 03/12: com
+# EDITOR_PLANOS_WORKERS > 1 cada filho olhava o MESMO espaço livre e todos podiam escrever o buffer juntos: cada um agora
+# conta só com a sua parte do que sobra acima da reserva.
+_PARALELOS = 1
+
+
 class Buffer:
     """Quadros decodificados do plano até a correção ficar pronta. `cru`: na RAM. `disco`: crus num arquivo temporário já
     apagado do diretório (some sozinho se o processo morrer), lidos por pread: sem perda e sem RAM. `jpeg` (só quando não há
@@ -236,14 +242,15 @@ class Buffer:
             return cls("cru")
         pasta = pasta_buffer()
         livre = livre_mb(pasta)
-        # 2x: o vidstab escreve um buffer novo enquanto lê o antigo
-        if livre is None or livre - 2 * bytes_ / 1e6 >= reserva_disco_mb():
+        # 2x: o vidstab escreve um buffer novo enquanto lê o antigo; dividido pelos planos que rodam juntos (revisão 03/12)
+        if livre is None or (livre - reserva_disco_mb()) / max(1, _PARALELOS) >= 2 * bytes_ / 1e6:
             try:
                 return cls("disco", (h, w, 3), pasta)
             except OSError:
                 pass
         b = cls("jpeg")
-        b.motivo = f"sem disco para o buffer sem perda em {pasta} ({round(2 * bytes_ / 1e6)} MB; livre {livre and round(livre)} MB)"
+        b.motivo = (f"sem disco para o buffer sem perda em {pasta} ({round(2 * bytes_ / 1e6)} MB; livre {livre and round(livre)} MB"
+                    + (f" para {_PARALELOS} planos ao mesmo tempo" if _PARALELOS > 1 else "") + ")")
         return b
 
     def novo(self) -> "Buffer":
@@ -259,10 +266,31 @@ class Buffer:
             self._d[n] = _cv2().imencode(".jpg", fr, self._jpg)[1]
         else:
             b = np.ascontiguousarray(fr, np.uint8).tobytes()
-            if n not in self._d:
-                self._d[n] = self._fim
+            novo = n not in self._d
+            pos = self._fim if novo else self._d[n]
+            try:
+                os.pwrite(self._f.fileno(), b, pos)
+            except OSError as e:                         # disco acabou no meio do plano (ENOSPC): vira JPEG e segue
+                self._para_jpeg(f"o disco do buffer encheu no meio do plano ({e.strerror or e})")
+                self[n] = fr
+                return
+            if novo:
+                self._d[n] = pos
                 self._fim += len(b)
-            os.pwrite(self._f.fileno(), b, self._d[n])
+
+    def _para_jpeg(self, motivo: str) -> None:
+        """Revisão 03/12: queda no meio do plano. O que já estava no disco passa a JPEG q95 (o buffer de antes), o arquivo
+        fecha e libera o espaço, e o motivo vai ao relatório (`aviso_buffer`), como na escolha sem disco."""
+        cv2 = _cv2()
+        jpg = jpeg_buffer(cv2)
+        sz = int(np.prod(self.forma))
+        conv = {}
+        for k, pos in self._d.items():
+            fr = np.frombuffer(os.pread(self._f.fileno(), sz, pos), np.uint8).reshape(self.forma)
+            conv[k] = cv2.imencode(".jpg", fr, jpg)[1]
+        self._f.close()
+        self._f, self._d, self._fim = None, conv, 0
+        self.modo, self._jpg, self.motivo = "jpeg", jpg, motivo
 
     def __getitem__(self, n):
         x = self._d[n]
@@ -1054,10 +1082,13 @@ def _trabalho(args):
 OOM_FILHO = "800"
 
 
-def _filho_de_plano() -> None:
+def _filho_de_plano(paralelos: int = 1) -> None:
     """initializer do pool de planos. 27/11: o filho (e o ffmpeg que ele abre, que herda) fica em 800 no oom_score_adj; num
     aperto de memória o kernel mata um plano, que se refaz, e nunca o worker, a API ou o site (o `wait -n` do iniciar.sh
-    derrubaria o contêiner inteiro). Subir o próprio valor não exige privilégio; o ouvido fino fica em 1000 e morre antes."""
+    derrubaria o contêiner inteiro). Subir o próprio valor não exige privilégio; o ouvido fino fica em 1000 e morre antes.
+    `paralelos`: quantos planos o pool roda juntos (o buffer em disco de cada um conta só com a sua parte do espaço livre)."""
+    global _PARALELOS
+    _PARALELOS = max(1, int(paralelos or 1))
     try:
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write(OOM_FILHO)
@@ -1068,7 +1099,8 @@ def _filho_de_plano() -> None:
 def _pool(n: int):
     import concurrent.futures as cf
     import multiprocessing as mp
-    return cf.ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"), initializer=_filho_de_plano)
+    return cf.ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"), initializer=_filho_de_plano,
+                                  initargs=(n,))
 
 
 def _transitorio(erro: str) -> bool:

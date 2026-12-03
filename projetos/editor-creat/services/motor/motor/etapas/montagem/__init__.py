@@ -376,8 +376,9 @@ def pode_reaproveitar(ant: dict, edl: dict, cfg=None) -> bool:
 
 
 def _dfn3_no_disco(cfg) -> bool:
+    """No disco e sem marca de que não carregou (revisão 03/12: senão o filme seria refeito a cada pedido)."""
     try:
-        return DFN3.presente(cfg)
+        return DFN3.utilizavel(cfg)
     except Exception:  # noqa: BLE001 - sem como olhar o disco (cfg sem pasta de dados): como se não houvesse
         return False
 

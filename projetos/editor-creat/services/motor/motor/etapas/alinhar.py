@@ -12,8 +12,12 @@ já existe (faster-whisper com `word_timestamps`) é realinhado por um modelo ac
 - por segmento: emissões (log-softmax, 20 ms por quadro) do áudio do segmento com folga de 0,3 s (sem invadir o vizinho),
   Viterbi CTC em numpy (estados com branco, como o `forced_align` do torchaudio), palavra = da primeira à última letra;
 - letra fora do vocabulário do modelo é ignorada ("10", "R$"); palavra sem nenhuma letra alinhável fica com o tempo do Whisper,
-  apertado entre as vizinhas alinhadas. Palavra que o alinhamento joga a mais de 1,5 s do Whisper (texto errado, música) fica
-  com o tempo do Whisper. Segmento que não cabe (mais letras que quadros) ou dá erro fica inteiro como estava.
+  apertado entre as vizinhas alinhadas. Palavra com início OU fim a mais de 1,5 s do Whisper fica com o tempo do Whisper.
+  Segmento com nota média das letras abaixo de `NOTA_MIN` (texto errado, outra língua, música) é recusado inteiro e conta em
+  `segmentos_recusados`. Segmento que não cabe (mais letras que quadros) ou dá erro fica inteiro como estava.
+- por que 1,5 s e não menos (medido em 03/12, espeak-ng + Whisper small, 3 sorteios): o Whisper erra a borda em até 0,87 s
+  (engole a pausa antes da palavra) e o alinhado acerta em <= 0,12 s nessas mesmas palavras; com limite de 0,6 s essas
+  correções seriam jogadas fora. Quem separa texto certo de errado é a nota do segmento, não a distância da borda.
 
 Nada aqui grava ou fala com a rede, exceto `pasta()` (o download). Quem roda é o processo filho do ouvido fino
 (`escuta_filho.py`, fase "alinhar"), com vigia de memória e de tempo; a junção e o cache ficam em `escuta.alinhar`.
@@ -33,7 +37,7 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-ALGO = "alinha-1"
+ALGO = "alinha-2"                 # 2: recusa por nota do segmento e por QUALQUER borda longe (revisão 03/12)
 MODELO_ID = "wav2vec2-xlsr53-pt-q4"
 REPO = "onnx-community/wav2vec2-large-xlsr-53-portuguese-ONNX"
 REVISAO = "6f425223d83cd1ad134c007798c47f2e122744fd"            # conferida em 03/12/2026 (licença apache-2.0 no cartão)
@@ -45,6 +49,10 @@ SR = 16000
 FOLGA_S = 0.3
 MAX_JANELA_S = 30.0          # áudio mais longo que isto vai ao modelo em janelas (memória da atenção)
 DESVIO_MAX_S = 1.5
+# Nota média (log-prob da melhor emissão de cada letra no seu trecho) abaixo disto = o áudio não diz aquele texto. Medido em
+# 03/12 com o modelo real: texto certo -0,41 a -3,2 (o pior: segmento com parte em "inglês" do Whisper, alinhado com 44 ms de
+# erro); texto trocado -4,7 a -16,1; música no lugar da fala -7,9 a -18,8. -4,0 fica entre os dois grupos.
+NOTA_MIN = -4.0
 BRANCO, SEPARADOR = "<pad>", "|"
 _TENTOU = 0.0
 
@@ -212,7 +220,8 @@ class Alinhador:
 
     def alinhar_palavras(self, audio16: np.ndarray, palavras: list[list], ini: float, fim: float) -> tuple[list[list], int, float | None]:
         """Realinha `palavras` ([[s, e, texto, conf]]) dentro de [ini, fim] do áudio. Devolve (palavras, alinhadas, nota média
-        das letras em log-prob) ou as palavras como estavam (alinhadas 0) quando não cabe."""
+        das letras em log-prob) ou as palavras como estavam (alinhadas 0) quando não cabe ou a nota fica abaixo de NOTA_MIN
+        (aí a nota volta junto, para quem chamou contar o segmento recusado)."""
         pal = [list(p) for p in palavras]
         a, b = max(0, int(round(ini * SR))), min(len(audio16), int(round(fim * SR)))
         if b - a < 800 or not pal:
@@ -235,6 +244,9 @@ class Alinhador:
             return pal, 0, None
         razao = (b - a) / SR / lp.shape[0]
         notas = [lp[q0:q1, tokens[k]].max() for k, (q0, q1) in enumerate(caminho) if dono[k] is not None]
+        nota = float(np.mean(notas)) if notas else None
+        if nota is not None and nota < NOTA_MIN:
+            return pal, 0, nota                          # o áudio não diz este texto: o segmento inteiro fica com o Whisper
         novo: dict[int, list[float]] = {}
         for k, (q0, q1) in enumerate(caminho):
             i = dono[k]
@@ -248,13 +260,13 @@ class Alinhador:
         alinhadas = 0
         for i, (s, e) in novo.items():
             ws, we = float(pal[i][0]), float(pal[i][1])
-            if abs(s - ws) > DESVIO_MAX_S and abs(e - we) > DESVIO_MAX_S:
-                continue                                 # longe demais do Whisper: texto ou áudio não batem
+            if abs(s - ws) > DESVIO_MAX_S or abs(e - we) > DESVIO_MAX_S:
+                continue                                 # uma das bordas longe demais do Whisper: fica com o Whisper
             pal[i][0], pal[i][1] = round(s, 3), round(max(e, s + 0.02), 3)
             pal[i].append(True)                          # marca temporária: alinhada
             alinhadas += 1
         _apertar(pal)
-        return [p[:4] for p in pal], alinhadas, (float(np.mean(notas)) if notas else None)
+        return [p[:4] for p in pal], alinhadas, nota
 
 
 def _apertar(pal: list[list]) -> None:
@@ -285,7 +297,7 @@ def _apertar(pal: list[list]) -> None:
 def alinhar_segmentos(al: Alinhador, audio16: np.ndarray, segmentos: list[dict], dur: float | None = None) -> tuple[list[dict], dict]:
     """Cada segmento com `palavras` realinhadas (s/e do segmento = primeira e última palavra). Devolve (segmentos, números)."""
     dur = float(dur if dur is not None else len(audio16) / SR)
-    out, tot, ali, segs_ok, notas = [], 0, 0, 0, []
+    out, tot, ali, segs_ok, recusados, notas = [], 0, 0, 0, 0, []
     for i, sg in enumerate(segmentos or []):
         pal = sg.get("palavras") or []
         tot += len(pal)
@@ -304,6 +316,8 @@ def alinhar_segmentos(al: Alinhador, audio16: np.ndarray, segmentos: list[dict],
             log.warning("alinhamento: segmento %d ficou com o Whisper (%s: %s)", i, type(e).__name__, e)
             novas, k, nota = [list(p) for p in pal], 0, None
         ali += k
+        if not k and nota is not None and nota < NOTA_MIN:
+            recusados += 1
         if k:
             segs_ok += 1
             if nota is not None:
@@ -312,4 +326,4 @@ def alinhar_segmentos(al: Alinhador, audio16: np.ndarray, segmentos: list[dict],
         else:
             out.append({**sg, "palavras": novas})
     return out, {"palavras": tot, "alinhadas": ali, "segmentos": len(segmentos or []), "segmentos_alinhados": segs_ok,
-                 "nota": round(float(np.mean(notas)), 3) if notas else None}
+                 "segmentos_recusados": recusados, "nota": round(float(np.mean(notas)), 3) if notas else None}

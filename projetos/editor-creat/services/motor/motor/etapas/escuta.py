@@ -180,7 +180,8 @@ def nomes(texto: str) -> list[str]:
 
 
 def dicas_do_pedido(pedido: dict | None, dicas_projeto=None, vocabulario=None) -> list[str]:
-    """Dicas do ouvido fino: pedido primeiro (texto e obrigatório), cliente, dados.dicas do projeto, as da casa e o vocabulário."""
+    """Dicas do ouvido fino: pedido primeiro (texto e obrigatório), cliente, dados.dicas do projeto, as da casa, o vocabulário
+    aprendido e por fim os termos fixos da casa (o que o teto corta primeiro)."""
     from motor.etapas.analise import DICAS_CASA
     p = pedido or {}
     brutas: list[str] = []
@@ -196,17 +197,19 @@ def dicas_do_pedido(pedido: dict | None, dicas_projeto=None, vocabulario=None) -
             brutas.append(nome_cliente(s))
     brutas += [str(x) for x in (dicas_projeto or [])][:30]
     brutas += list(DICAS_CASA)
-    try:                                                 # bloco 1: os termos fixos da casa (memoria/termos/casa.json)
-        from motor.etapas import termos as _termos
-        brutas += _termos.prompt()
-    except Exception:  # noqa: BLE001 - lista ilegível: ficam as dicas de sempre
-        pass
+    # revisão 03/12: o vocabulário aprendido (correções do dono, até MAX_VOCAB) vem ANTES dos termos fixos da casa; com muitas
+    # dicas de projeto, quem fica de fora do teto (400 caracteres) é o fim da lista fixa, não o que o dono já corrigiu
     paras: list[str] = []
     for v in vocabulario or []:
         x = str(v.get("para") or "").strip() if isinstance(v, dict) else ""
         if x and _chave(x) not in {_chave(y) for y in paras}:
             paras.append(x)
     brutas += paras[:MAX_VOCAB]
+    try:                                                 # bloco 1: os termos fixos da casa (memoria/termos/casa.json)
+        from motor.etapas import termos as _termos
+        brutas += _termos.prompt()
+    except Exception:  # noqa: BLE001 - lista ilegível: ficam as dicas de sempre
+        pass
     out, vistos, tam = [], set(), 0
     for b in brutas:
         b = " ".join(str(b).split())[:60]
@@ -585,7 +588,8 @@ def aplicar_alinhamento(arm, p: str, aid: str, an: dict, segmentos: list[dict], 
     nums = numeros or {}
     marca = {"modelo": modelo, "algo": AL.ALGO, "termos": TM.versao(),
              "palavras": int(nums.get("palavras") or sum(len(s.get("palavras") or []) for s in segs)),
-             "alinhadas": int(nums.get("alinhadas") or 0), "trocas": int(trocas)}
+             "alinhadas": int(nums.get("alinhadas") or 0), "trocas": int(trocas),
+             "recusados": int(nums.get("segmentos_recusados") or 0)}
     if modelo is None and not trocas:
         return marca                                     # nada mudou: a transcrição fica exatamente como estava
     tr = {**an["transcricao"], "segmentos": segs, "alinhamento": marca}
@@ -606,8 +610,8 @@ def alinhar(arm, p: str, analises: list[dict], cfg, *, progresso=None) -> dict:
     from motor.etapas import alinhar as AL, termos as TM
     vt = TM.versao()
     alvos = [a for a in analises if any((s.get("palavras") for s in (a.get("transcricao") or {}).get("segmentos") or []))]
-    base = {"modelo": None, "videos": len(alvos), "palavras": 0, "alinhadas": 0, "trocas": 0, "do_cache": 0, "ja": 0,
-            "motivo": None, "frase": None}
+    base = {"modelo": None, "videos": len(alvos), "palavras": 0, "alinhadas": 0, "trocas": 0, "recusados": 0, "do_cache": 0,
+            "ja": 0, "motivo": None, "frase": None}
     if not alvos:
         return {**base, "estado": "sem_fala"}
     pasta_m = AL.pasta(cfg, baixar=False)
@@ -619,6 +623,7 @@ def alinhar(arm, p: str, analises: list[dict], cfg, *, progresso=None) -> dict:
         rel["palavras"] += marca["palavras"]
         rel["alinhadas"] += marca["alinhadas"]
         rel["trocas"] += marca["trocas"]
+        rel["recusados"] += int(marca.get("recusados") or 0)
 
     pendentes, por_id, sigs = [], {}, {}
     for an in alvos:
@@ -629,6 +634,7 @@ def alinhar(arm, p: str, analises: list[dict], cfg, *, progresso=None) -> dict:
             rel["palavras"] += int(m.get("palavras") or 0)
             rel["alinhadas"] += int(m.get("alinhadas") or 0)
             rel["trocas"] += int(m.get("trocas") or 0)
+            rel["recusados"] += int(m.get("recusados") or 0)
             continue
         if not modelo:
             somar(aplicar_alinhamento(arm, p, aid, an, tr["segmentos"], None, None))
@@ -685,4 +691,8 @@ def achado_alinha(rel: dict) -> str:
     if rel.get("estado") == "sem_fala":
         return "Nenhuma fala para alinhar"
     txt = f"Alinhou {rel.get('alinhadas', 0)} de {rel.get('palavras', 0)} palavras com o {rel.get('modelo')}"
+    r = int(rel.get("recusados") or 0)
+    if r:                                                # revisão 03/12: o relatório diz quantos trechos ficaram com o Whisper
+        txt += (f"; {r} trecho{'s' if r != 1 else ''} recusado{'s' if r != 1 else ''} (o som não bate com o texto, "
+                "ficou o tempo do Whisper)")
     return txt + (f"; {termos}" if termos else "")

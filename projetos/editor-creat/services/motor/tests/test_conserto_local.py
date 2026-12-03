@@ -9,9 +9,18 @@ from motor.etapas.qa import cobertura_sintonia as CS
 DADOS = pathlib.Path(__file__).parent / "dados"
 
 
+def _dado(nome: str):
+    """Dado real da V12 (Bastidores, 21 vídeos). Fica fora do git (dados/ no .gitignore): num checkout limpo o teste pula,
+    com o motivo, em vez de quebrar com FileNotFoundError (revisão 03/12)."""
+    import pytest
+    f = DADOS / nome
+    if not f.is_file():
+        pytest.skip(f"sem tests/dados/{nome}: dado real da V12 fora do git (.gitignore dados/); roda onde o arquivo existe")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
 def _real():
-    return (json.loads((DADOS / "bastidor21_v12_edl.json").read_text(encoding="utf-8")),
-            json.loads((DADOS / "bastidor21_v12_qa.json").read_text(encoding="utf-8")))
+    return _dado("bastidor21_v12_edl.json"), _dado("bastidor21_v12_qa.json")
 
 
 def test_cobertura_real_da_v12_e_consertada_so_no_trecho_que_falhou():
