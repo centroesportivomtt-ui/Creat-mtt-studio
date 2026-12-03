@@ -835,7 +835,10 @@ class Resolvedor:
         s1 = s0 + (t1 - t0) * vel
         p = {"id": pid, "bloco": bloco, "t0": round(t0, 4), "t1": round(t1, 4), "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": round(vel, 4),
              "enquadre": self._enquadre(cid, s0, zoom, push), "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0),
-             "som_direto_db": None, "desfocar": self._desfocar(cid, s0, s1), "janela": None, "mblur": False}
+             "som_direto_db": None, "desfocar": self._desfocar(cid, s0, s1), "janela": None, "mblur": False,
+             # 03/12 (bloco 6): enquadre automático. Na fonte horizontal o render segue o rosto ao longo do plano (reframe.py);
+             # o centro de `enquadre` vira a queda sem rosto nem assunto. Fonte vertical: nada muda
+             "seguir": "rosto"}
         bal = self._balanco(cid, s0)
         if bal:
             p["balanco"] = bal

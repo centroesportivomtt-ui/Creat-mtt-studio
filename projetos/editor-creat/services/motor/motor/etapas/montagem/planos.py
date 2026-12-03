@@ -18,6 +18,11 @@ Idempotente: o clipe fica no cache por hash (parâmetros + assinatura da fonte),
 bit a bit igual ao quadro que o render entregou) e o buffer do plano grande vai cru para um arquivo temporário em disco (não
 mais JPEG). A única codificação com perda do vídeo é a do filme final (comp.py). Sem disco para o sem perda, cai no H.264
 crf 14 de antes (.mp4) e o motivo vai ao relatório (`intermediario`).
+
+03/12 (bloco 6, reframe 9:16 seguindo o rosto): plano `seguir: "rosto"` com fonte horizontal ganha uma trajetória da janela
+(reframe.py: YuNet a 8 amostras/s, cortes de cena, zona morta, teto de velocidade, suavização). Com `trajeto` (calculado aqui ou
+vindo do EDL), cx/cy de cada quadro vêm dele, por interpolação LINEAR; o zoom continua o do `enquadre`. A região de trabalho
+cobre TODAS as posições da trajetória. Sem o YuNet: o enquadre fixo de antes, e a montagem avisa.
 """
 from __future__ import annotations
 
@@ -33,6 +38,7 @@ import uuid
 import numpy as np
 
 from motor.etapas import cor as CR
+from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, _sem_recurso, filter_threads, hash_obj,
                                          interp_kf, meta, quadro)
 
@@ -753,15 +759,36 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     MULTS = ((float(fixo),) if fixo else (1.0, 1.05, 1.10, 1.16)) if medir else (1.0,)
     zs = [k[1] for k in kf]
     zmin, zmax = min(zs), max(zs)
+    # 03/12 (bloco 6): trajetória da janela (fonte horizontal seguindo o rosto). Qualquer falha: enquadre fixo de antes + aviso
+    traj = p.get("trajeto") or None
+    if not traj and p.get("reframe") and p.get("_rostos"):
+        try:
+            traj, info["reframe"] = RF.para_plano(p, arq, m, ts, offset, fmt, kf, nice,
+                                                  pasta_cache=pathlib.Path(saida).parent / "reframe")
+        except Exception as e:  # noqa: BLE001 - o reframe nunca derruba o plano
+            traj, info["reframe"] = None, {"erro": f"{type(e).__name__}: {str(e)[:200]}", "algo": RF.ALGO}
+    cxs = cys = None
+    if traj:
+        cxs, cys = RF.posicoes(traj, ts)
 
-    def janela(u, mult):
+    def janela(u, mult, k=None):
         z, cx, cy = interp_kf(kf, u)
+        if cxs is not None:
+            k = int(round(u * (nf - 1))) if k is None else k
+            cx, cy = cxs[k], cys[k]
         z *= mult
         ww, wh = bw / z, bh / z
         return min(max(cx * m.w, ww / 2), m.w - ww / 2), min(max(cy * m.h, wh / 2), m.h - wh / 2), ww, wh
 
     # região de trabalho: cobre as janelas com zoom 1 + a margem máxima que a estabilização pode usar
     js = [janela(u, 1.0) for u in np.linspace(0, 1, 9)]
+    if cxs is not None:                                     # com trajetória: todas as posições, e os dois lados de cada corte
+        js += [janela(k / max(1, nf - 1), 1.0, k) for k in range(nf)]
+        for c in RF.cortes_do_trajeto(traj):
+            if np.any((ts > c["ta"]) & (ts <= c["tb"] + 1e-6)):
+                for cx_, cy_ in (c["antes"], c["depois"]):
+                    ww_, wh_ = bw / zmin, bh / zmin
+                    js.append((min(max(cx_ * m.w, ww_ / 2), m.w - ww_ / 2), min(max(cy_ * m.h, wh_ / 2), m.h - wh_ / 2), ww_, wh_))
     mg = 0.12 * bw if medir else 0.0
     rx0 = int(max(0, min(j[0] - j[2] / 2 for j in js) - mg)) // 2 * 2
     ry0 = int(max(0, min(j[1] - j[3] / 2 for j in js) - mg)) // 2 * 2
@@ -879,18 +906,24 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             n = disp[-1] if n > disp[-1] else disp[0]
         return buf[n]
 
+    hist_cache: dict = {}
+
+    def hist_de(n):
+        if n not in hist_cache:
+            hist_cache[n] = histograma_cena(cv2, pega(n))
+        return hist_cache[n]
+
+    def dist(k):
+        a, b = int(idx[k - 1]), int(idx[k])
+        return 0.0 if a == b else float(cv2.compareHist(hist_de(a), hist_de(b), cv2.HISTCMP_BHATTACHARYYA))
     if trocas:
-        hist_cache: dict = {}
-
-        def hist_de(n):
-            if n not in hist_cache:
-                hist_cache[n] = histograma_cena(cv2, pega(n))
-            return hist_cache[n]
-
-        def dist(k):
-            a, b = int(idx[k - 1]), int(idx[k])
-            return 0.0 if a == b else float(cv2.compareHist(hist_de(a), hist_de(b), cv2.HISTCMP_BHATTACHARYYA))
         pesos[:], info["cor_cenas"] = pesos_cor_cenas(trocas, ts, dist)
+    if cxs is not None:                                     # 03/12 (bloco 6): o corte seco da janela no quadro exato
+        rf = info.setdefault("reframe", {"algo": RF.ALGO, "do_edl": True})
+        rf["cortes_quadro"] = RF.refinar(cxs, cys, ts, traj, dist)
+        jw = RF.largura_janela(m.w, m.h, fmt, zmin)
+        rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
+        rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)
     cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
     modo = modo_intermediario(saida)
     ext = INTERMEDIARIOS[modo]["ext"]
@@ -959,8 +992,11 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     # 27/11: fonte que acaba antes do plano sem ser o fim real do arquivo (ult_idx < nb-1) é suspeita de leitura cortada; o
     # clipe serve agora, mas fica marcado e não é reaproveitado pela próxima versão. Fim real do arquivo continua no cache.
     truncado = ult_idx < int(idx.max()) and ult_idx < m.nb - 1
-    if truncado:
-        marca_truncado(saida).write_text(f"{ult_idx}/{int(idx.max())}")
+    # 03/12 (bloco 6): reframe que falhou (leitura, memória) deixa o clipe de enquadre fixo para ESTA montagem, sem virar cache:
+    # a próxima tenta seguir o rosto de novo, em vez de reaproveitar o fixo para sempre
+    rf_erro = (info.get("reframe") or {}).get("erro")
+    if truncado or rf_erro:
+        marca_truncado(saida).write_text(f"{ult_idx}/{int(idx.max())}" if truncado else f"reframe: {rf_erro}")
     else:
         marca_truncado(saida).unlink(missing_ok=True)
     if antes_depois is not None:
@@ -1003,7 +1039,9 @@ def plano_de_fundo(p: dict) -> dict | None:
 
 def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     # "cena" não muda a imagem do plano da fala (o fundo é outro clipe, com chave própria): fora da chave
-    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena")}
+    # 03/12 (bloco 6): "seguir" sozinho não muda a imagem (o que muda é "reframe", posto por com_reframe só na fonte horizontal
+    # com detector, ou o "trajeto" do EDL); "_rostos" é o caminho do modelo, só para o processo do plano
+    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena", "seguir", "_rostos")}
     q["t1"] = round(p["t1"] - p["t0"], 4)
     q.pop("t0", None)
     cor = p.get("cor", "neutro")
@@ -1027,6 +1065,27 @@ def com_metodos(p: dict, arq: str) -> dict:
     if hdr:
         extra["hdr"] = hdr
     return {**p, **extra} if extra else p
+
+
+def com_reframe(p: dict, arq: str, fmt: dict, rostos: str | None) -> tuple[dict, str | None]:
+    """03/12 (bloco 6): (plano, estado). Plano `seguir: "rosto"` sem `trajeto` no EDL, com fonte mais larga que a saída:
+    - com o YuNet no disco, ganha `reframe` (algoritmo + detector: entra na chave do cache) e `_rostos` (fora da chave);
+    - sem o modelo, fica como antes (enquadre fixo), estado "sem_detector" (a montagem avisa);
+    - EDITOR_REFRAME=0, estado "desligado". Plano vertical, sem `seguir` ou com trajeto pronto: estado None, nada muda."""
+    if p.get("seguir") != "rosto" or p.get("trajeto"):
+        return p, None
+    try:
+        m = meta(arq)
+    except Exception:  # noqa: BLE001 - sem meta não há como decidir: segue como antes
+        return p, None
+    w, h = (m.h, m.w) if int(p.get("giro") or 0) in (90, 270) else (m.w, m.h)
+    if not m.tem_video or not RF.larga(w, h, fmt):
+        return p, None
+    if not RF.ativo():
+        return p, "desligado"
+    if not rostos:
+        return p, "sem_detector"
+    return {**p, "reframe": f"{RF.ALGO}:yunet", "_rostos": rostos}, "seguindo"
 
 
 def _look_novo(p: dict) -> bool:
@@ -1123,7 +1182,7 @@ def _limpa_tmp(destino: str) -> None:
 
 def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int = 2, nice: int = 5,
                ids: set | None = None, janela: tuple[float, float] | None = None, progresso=None,
-               estatisticas: dict | None = None) -> dict:
+               estatisticas: dict | None = None, rostos: str | None = None) -> dict:
     """Renderiza os planos que faltam no cache. Devolve {id: {'arquivo', 'info', 'cache'}}.
     `estatisticas` (opcional) recebe quedas do pool, planos refeitos e os pools usados, para o relatório da montagem.
     03/12 (bloco 5): e `intermediario` ({modo, codec, motivo?}): sem perda por padrão; H.264 só sem disco ou forçado."""
@@ -1131,21 +1190,24 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
     est = estatisticas if estatisticas is not None else {}
     est.update(quedas_pool=0, refeitos=0, pools=[])
     fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
-    _, faltam = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=False)
+    _, faltam = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=False, rostos=rostos)
     fps = float(fmt.get("fps", FPS_PADRAO))
     quadros = sum(max(0, quadro(t[0]["t1"], fps) - quadro(t[0]["t0"], fps)) for t in faltam)
     esc = escolher_intermediario(quadros, fmt, cache)
     est["intermediario"] = esc
-    res, tarefas = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=True, modo=esc["modo"])
+    res, tarefas = _a_fazer(edl, fontes, cache, ids=ids, janela=janela, nice=nice, tocar=True, modo=esc["modo"], rostos=rostos)
+    if any(v.get("reframe") for v in res.values()):
+        RF.limpar(cache / "reframe")
     if tarefas:
         _renderizar_tarefas(tarefas, res, workers, est, progresso)
     return res
 
 
-def pendentes(edl: dict, fontes: Fontes, cache: pathlib.Path, *, janela: tuple[float, float] | None = None) -> int:
+def pendentes(edl: dict, fontes: Fontes, cache: pathlib.Path, *, janela: tuple[float, float] | None = None,
+              rostos: str | None = None) -> int:
     """02/12: quantos clipes `renderizar` ainda vai fazer (0 na reedição com tudo no cache). A montagem usa para dividir o
     orçamento de pids entre os planos e o Chromium do overlay. Não toca no cache."""
-    return len(_a_fazer(edl, fontes, cache, janela=janela, tocar=False)[1])
+    return len(_a_fazer(edl, fontes, cache, janela=janela, tocar=False, rostos=rostos)[1])
 
 
 def _destino(cache: pathlib.Path, h: str, modo: str) -> pathlib.Path:
@@ -1158,7 +1220,7 @@ def _destino(cache: pathlib.Path, h: str, modo: str) -> pathlib.Path:
 
 
 def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None = None, janela=None, nice: int = 5,
-             tocar: bool = True, modo: str = SEM_PERDA) -> tuple[dict, list]:
+             tocar: bool = True, modo: str = SEM_PERDA, rostos: str | None = None) -> tuple[dict, list]:
     """(resultado com os clipes do cache, tarefas dos que faltam): a mesma conta de chave de sempre."""
     fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
     res, tarefas = {}, []
@@ -1178,10 +1240,11 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
         if giro:
             p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
         p = com_metodos(p, arq)
+        p, estado_rf = com_reframe(p, arq, fmt, rostos)
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
-        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None}
+        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None, **({"reframe": estado_rf} if estado_rf else {})}
         if pronto:
             if tocar:
                 os.utime(destino)

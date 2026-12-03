@@ -52,9 +52,10 @@ def _modelo_yunet(cfg) -> pathlib.Path | None:
 
 
 class DetectorRostos:
-    def __init__(self, cfg):
+    def __init__(self, cfg, modelo: str | None = None):
+        """`modelo` (03/12, bloco 6): caminho do ONNX já conferido, para o processo do plano (sem cfg e sem baixar nada)."""
         self.yunet, self.haar, self.nome = None, None, "nenhum"
-        m = _modelo_yunet(cfg)
+        m = pathlib.Path(modelo) if modelo else _modelo_yunet(cfg)
         if m is not None:
             try:
                 self.yunet = cv2.FaceDetectorYN.create(str(m), "", (320, 320), 0.75, 0.3, 50)

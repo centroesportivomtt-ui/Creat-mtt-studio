@@ -32,6 +32,7 @@ from motor.etapas.montagem import mix as MIX
 from motor.etapas.montagem import overlay as OV
 from motor.etapas.montagem import planos as PL
 from motor.etapas.montagem import reais as REAIS
+from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem import trilha as TR
 from motor.etapas.montagem import voz as VZ
 from motor.etapas.montagem.comum import SR, Fontes, Vigia, gravar_json, hash_obj, nucleos
@@ -186,8 +187,9 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     workers_pl, workers_ov = paralelismo(cfg, seguro)
     extra_rec = _recursos_inicio(trabalho, vigia)
     cache_planos = cache_planos or PL.pasta_cache(cfg.dados)
+    rostos = RF.modelo_rostos(cfg)                          # 03/12 (bloco 6): reframe 9:16 seguindo o rosto (None = fixo)
     try:
-        pend = PL.pendentes(edl, fontes, cache_planos, janela=janela)
+        pend = PL.pendentes(edl, fontes, cache_planos, janela=janela, rostos=rostos)
     except Exception:  # noqa: BLE001 - a conta é só para o orçamento de pids: na dúvida, todos os planos contam
         pend = None
     workers_pl, workers_ov, conta_pids = teto_pids(workers_pl, workers_ov, pend, _pids_livres())
@@ -256,11 +258,14 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         if seguro:
             ps_pl.anotar(modo="seguro", workers=workers_pl)
         res_pl = cronometro("planos", PL.renderizar, edl, fontes, cache_planos, workers=workers_pl, nice=nice, janela=janela,
-                            progresso=lambda p, m=None: prog(0.05 + 0.55 * p, m), estatisticas=est_pl)
+                            progresso=lambda p, m=None: prog(0.05 + 0.55 * p, m), estatisticas=est_pl, rostos=rostos)
         if est_pl.get("quedas_pool"):
             ps_pl.anotar(quedas_pool=est_pl["quedas_pool"])
         im = intermediario_planos(est_pl, res_pl)              # 03/12 (bloco 5): sem perda, ou o motivo da queda
         ps_pl.anotar(intermediario=im["codec"], codificacoes_com_perda=im["codificacoes_com_perda"])
+        rfm = resumo_reframe(res_pl)                       # 03/12 (bloco 6): quantos planos horizontais seguem o rosto
+        if rfm["horizontais"]:
+            ps_pl.anotar(reframe=rfm["seguindo"], reframe_fixo=(rfm["horizontais"] - rfm["seguindo"]) or None)
         do_cache = sum(1 for v in res_pl.values() if v.get("cache"))
         ps_pl.achou(f"{len(res_pl)} planos com cor e enquadre" + (f" ({do_cache} já estavam prontos)" if do_cache else "")
                     + (f"; {im['aviso']}" if im.get("aviso") else ", sem perda até a codificação final"))
@@ -337,7 +342,8 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
         "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr") if k2 in v["info"]} if v.get("info") else {}),
-                       **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer", "aviso_buffer", "intermediario") if k2 in v["info"]} if v.get("info") else {})}
+                       **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer", "aviso_buffer", "intermediario", "reframe") if k2 in v["info"]} if v.get("info") else {}),
+                       **({"reframe_estado": v["reframe"]} if v.get("reframe") else {})}
                    for k, v in res_pl.items()},
         # 27/11: fonte que acabou antes do plano (quadro segurado) aparece aqui, não só no info do plano
         "avisos_planos": [f"{k}: {v['info']['aviso']}" for k, v in res_pl.items() if (v.get("info") or {}).get("aviso")],
@@ -347,6 +353,8 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "cor": cor, "avisos_cor": [f"{c['plano']}: {c['saturacao']['aviso']}" for c in cor if (c.get("saturacao") or {}).get("aviso")],
         "avisos_trilha": list((res_au.get("trilha") or {}).get("avisos") or []),   # música que acabou antes do filme (M4)
         "avisos_voz": aviso_limpeza(res_au.get("limpeza_ia")),                # bloco 2: voz sem a limpeza por IA aparece aqui
+        "reframe": rfm,                                       # bloco 6: planos horizontais seguindo o rosto, ou por que não
+        "avisos_reframe": rfm["avisos"],
         "composicao": res_comp, "tempos": tempos,
         # 27/11 (estabilidade): paralelismo usado, quedas do pool de planos e o que o cgroup viu (OOM, pids, memória)
         "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro,
@@ -371,8 +379,30 @@ def pode_reaproveitar(ant: dict, edl: dict, cfg=None) -> bool:
     if not (ant.get("edl_hash") == hash_obj(edl) and ant.get("versao") == VERSAO and ant.get("kit") == OV._versao_kit()
             and int((ant.get("sons_reais") or {}).get("pendentes") or 0) == 0):
         return False
+    # bloco 6 (03/12): filme com plano horizontal que ficou de enquadre fixo por falta do YuNet é refeito quando o modelo chega
+    if int((ant.get("reframe") or {}).get("sem_detector") or 0) and RF.ativo() and RF.modelo_rostos(cfg):
+        return False
     lz = resumo_limpeza((ant.get("audio") or {}).get("voz"))
     return lz["limpas"] == lz["total"] or not _dfn3_no_disco(cfg)
+
+
+def resumo_reframe(res_pl: dict) -> dict:
+    """Bloco 6: {algo, horizontais, seguindo, sem_detector, desligado, falhas, avisos} a partir do resultado dos planos.
+    `seguindo` conta os planos com a trajetória (do cache ou recém-feita); falha do reframe no render vira aviso."""
+    est = [v.get("reframe") for v in res_pl.values() if v.get("reframe")]
+    falhas = [f"{k}: {(v['info']['reframe'] or {}).get('erro')}" for k, v in res_pl.items()
+              if ((v.get("info") or {}).get("reframe") or {}).get("erro")]
+    out = {"algo": RF.ALGO, "horizontais": len(est), "seguindo": sum(1 for e in est if e == "seguindo") - len(falhas),
+           "sem_detector": sum(1 for e in est if e == "sem_detector"), "desligado": sum(1 for e in est if e == "desligado"),
+           "falhas": len(falhas), "avisos": []}
+    if out["sem_detector"]:
+        out["avisos"].append(f"reframe 9:16 sem detector de rosto (YuNet indisponível): {out['sem_detector']} plano(s) de fonte "
+                             "horizontal ficaram com o enquadre fixo de antes")
+    if out["desligado"]:
+        out["avisos"].append(f"reframe 9:16 desligado (EDITOR_REFRAME=0): {out['desligado']} plano(s) de fonte horizontal com "
+                             "o enquadre fixo de antes")
+    out["avisos"] += [f"reframe falhou, ficou o enquadre fixo: {f}" for f in falhas[:5]]
+    return out
 
 
 def _dfn3_no_disco(cfg) -> bool:

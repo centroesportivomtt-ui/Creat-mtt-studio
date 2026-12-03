@@ -56,6 +56,16 @@ def _sem_aviso_de_cor(edl: dict) -> dict:
     return edl
 
 
+def _sem_seguir_rosto(edl: dict) -> dict:
+    """03/12 (bloco 6): o resolvedor marca TODO plano com `seguir: "rosto"` (o render segue o rosto na fonte horizontal).
+    Só esse campo, com esse valor, sai da comparação; e ele tem de estar em todos os planos."""
+    edl = json.loads(json.dumps(edl))
+    assert edl.get("planos") and all(p.get("seguir") == "rosto" for p in edl["planos"]), "bloco 6: plano sem seguir=rosto"
+    for p in edl["planos"]:
+        p.pop("seguir")
+    return edl
+
+
 def _cinetica():
     d = direcao()
     d["estilo"] = "cinetico"
@@ -85,7 +95,7 @@ def test_sem_estilo_o_edl_e_identico_ao_de_antes(base, modo):
         ref = _resolver(base, modo=modo, mod=antigo)
     except Exception as e:                                   # módulo vizinho mudou de contrato: a prova antiga não vale mais
         pytest.skip(f"resolvedor antigo não roda com os módulos de hoje: {type(e).__name__}: {e}")
-    assert _js(_sem_aviso_de_cor(_resolver(base, modo=modo))) == _js(ref)
+    assert _js(_sem_seguir_rosto(_sem_aviso_de_cor(_resolver(base, modo=modo)))) == _js(ref)
 
 
 def test_sem_estilo_os_caminhos_novos_ficam_inertes(base, monkeypatch):

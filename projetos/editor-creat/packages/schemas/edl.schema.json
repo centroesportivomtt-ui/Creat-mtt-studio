@@ -75,6 +75,8 @@
           "vel": { "type": "number", "default": 1.0 },
           "rampa": { "type": "array", "description": "[[u, s_fonte], ...] remapeamento de tempo (V1 ts).", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
           "enquadre": { "$ref": "#/$defs/kf" },
+          "seguir": { "enum": ["rosto", "nao"], "default": "nao", "description": "Bloco 6 (03/12): 'rosto' = enquadre automático do resolvedor. Fonte mais larga que a saída (9:16 x 1,05): a janela segue o rosto ao longo do plano (YuNet em CPU, cortes de cena, zona morta, teto de velocidade, suavização); sem rosto, o assunto que se mexe; sem nenhum, o centro de `enquadre`. Sem o modelo, fica o enquadre fixo e a montagem avisa." },
+          "trajeto": { "type": "array", "description": "Bloco 6: trajetória pronta da janela [[s, cx, cy], ...] (s no tempo do clipe, como s0; cx/cy fração da fonte). Dois pontos com o mesmo s = corte seco. Linear entre pontos; o zoom continua o de `enquadre`.", "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
           "estab": { "enum": ["auto", "sim", "nao"], "default": "auto" },
           "estab_zoom": { "type": "number", "minimum": 1.0, "maximum": 1.16, "description": "Zoom extra FIXO da estabilização (pelo LK). Planos do mesmo take contínuo levam o mesmo valor, para o quadro não saltar de escala no corte. Sem ele, o motor escolhe entre 1,00 e 1,16 (ou o vidstab)." },
           "cor": { "type": "string", "default": "neutro", "description": "Look da biblioteca de cor (loja, rua_dia, rua_noite, academia, palco, neutro) ou da tabela antiga (salao, mesa, corredor, claro, laranja, frio, sala...)." },
