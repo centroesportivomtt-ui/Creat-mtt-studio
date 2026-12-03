@@ -50,12 +50,15 @@ import minimapa from "./modelos/minimapa.js";
 import fecho_logo from "./modelos/fecho_logo.js";
 import gps_rota from "./modelos/gps_rota.js";
 import segue_perfil from "./modelos/segue_perfil.js";
+// GPS da cidade com mapa real (OpenStreetMap) e câmera em perspectiva (03/12)
+import gps_cidade from "./modelos/gps_cidade.js";
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
 Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
 Object.assign(modelos, { minimapa });
 Object.assign(modelos, { fecho_logo });
 Object.assign(modelos, { gps_rota, segue_perfil });
+Object.assign(modelos, { gps_cidade });
 
 async function fontes() {
   await Promise.all([
