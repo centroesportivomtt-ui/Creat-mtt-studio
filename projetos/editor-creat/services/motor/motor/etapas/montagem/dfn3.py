@@ -41,14 +41,26 @@ _TENTOU = 0.0
 BLOCO_S, CONTEXTO_BLOCO_S = 30.0, 2.0   # peça longa é limpa em blocos (memória), cada um com contexto antes
 
 
-def _pasta(cfg) -> pathlib.Path | None:
-    """Pasta com os 3 ONNX conferidos; baixa uma vez por processo se faltar."""
-    global _TENTOU
+def _local(cfg) -> pathlib.Path:
     env = os.environ.get("EDITOR_DFN3", "").strip()
     if not env and cfg is None:
         from motor import config
         cfg = config.carregar()
-    p = pathlib.Path(env) if env else pathlib.Path(cfg.dados) / "modelos" / "dfn3"
+    return pathlib.Path(env) if env else pathlib.Path(cfg.dados) / "modelos" / "dfn3"
+
+
+def presente(cfg=None) -> bool:
+    """Os 3 ONNX já estão no disco. Não baixa nem carrega nada: serve ao rótulo do passo e à regra de reaproveitar a montagem
+    (bloco 2, 03/12: filme montado antes de o download do boot terminar é refeito quando o modelo chega)."""
+    p = _local(cfg)
+    return all((p / n).is_file() for n in ARQUIVOS)
+
+
+def _pasta(cfg) -> pathlib.Path | None:
+    """Pasta com os 3 ONNX conferidos; baixa uma vez por processo se faltar."""
+    global _TENTOU
+    env = os.environ.get("EDITOR_DFN3", "").strip()
+    p = _local(cfg)
     if all((p / n).is_file() for n in ARQUIVOS):
         return p
     import time

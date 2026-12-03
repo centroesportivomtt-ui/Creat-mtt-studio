@@ -26,6 +26,7 @@ from motor.etapas import fatos
 from motor.etapas import pessoa as PESSOA
 from motor.etapas.montagem import comp as COMP
 from motor.etapas.montagem import cortes as CORTES
+from motor.etapas.montagem import dfn3 as DFN3
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import mix as MIX
 from motor.etapas.montagem import overlay as OV
@@ -247,7 +248,9 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
                          janela=janela, nice=nice, atras=False if tem_atras else None)
         f_at = ex.submit(cronometro, "overlay_atras", OV.renderizar, edl, fontes, trabalho / "overlay", workers=w_at,
                          janela=janela, nice=nice, atras=True) if tem_atras else None
-        ps_au = passos.inicio("montagem.voz", ferramenta="DeepFilterNet3 (limpeza com IA, local) + nivelamento", n=n_voz)
+        # bloco 2 (03/12): o rótulo diz o que vai rodar de verdade (o modelo pode não ter baixado); o fim corrige pelo resultado
+        ps_au = passos.inicio("montagem.voz", ferramenta=FERRAMENTA_VOZ if (not n_voz or _dfn3_no_disco(cfg)) else FERRAMENTA_VOZ_SEM_IA,
+                              n=n_voz)
         f_au = ex.submit(audio)
         ps_pl = passos.inicio("montagem.planos", ferramenta="ffmpeg: cor por ambiente, estabilização e enquadre", n=n_pl)
         if seguro:
@@ -265,7 +268,13 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         ps_ov.anotar(quadros=st_ov.get("quadros")).achou(f"{n_mo} camadas de legenda e motion" + (f" em {st_ov['quadros']} quadros" if st_ov.get("quadros") else ""))
         passos.fim(ps_ov, s=round(tempos.get("overlay", 0) + tempos.get("overlay_atras", 0), 2) or None)
         res_au = f_au.result()
-        ps_au.achou(f"{n_voz} trecho{'s' if n_voz != 1 else ''} de fala limpo{'s' if n_voz != 1 else ''} e nivelado{'s' if n_voz != 1 else ''}" if n_voz else "Filme sem fala: só a trilha")
+        lz = resumo_limpeza(res_au.get("voz"))
+        res_au["limpeza_ia"] = lz
+        if lz["total"]:
+            ps_au.anotar(limpeza_ia=lz["limpas"], sem_limpeza=(lz["total"] - lz["limpas"]) or None)
+            ps_au.ferramenta = (FERRAMENTA_VOZ if lz["limpas"] == lz["total"] else FERRAMENTA_VOZ_SEM_IA if not lz["limpas"]
+                                else f"DeepFilterNet3 em {lz['limpas']}/{lz['total']} trechos + nivelamento")
+        ps_au.achou(_achado_voz(n_voz, lz))
         passos.fim(ps_au, s=tempos.get("voz"))
         ps_mx = passos.inicio("montagem.mix", ferramenta="mixagem do editor (ducking da música sob a fala, -14 LUFS)")
         ps_mx.anotar(lufs=res_au.get("lufs"), margem_db=res_au.get("voz_sobre_cama_db")).achou(_achado_mix(edl, res_au))
@@ -331,6 +340,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "audio": {k: v for k, v in res_au.items() if k not in ("stems",)},
         "cor": cor, "avisos_cor": [f"{c['plano']}: {c['saturacao']['aviso']}" for c in cor if (c.get("saturacao") or {}).get("aviso")],
         "avisos_trilha": list((res_au.get("trilha") or {}).get("avisos") or []),   # música que acabou antes do filme (M4)
+        "avisos_voz": aviso_limpeza(res_au.get("limpeza_ia")),                # bloco 2: voz sem a limpeza por IA aparece aqui
         "composicao": res_comp, "tempos": tempos,
         # 27/11 (estabilidade): paralelismo usado, quedas do pool de planos e o que o cgroup viu (OOM, pids, memória)
         "paralelismo": {"planos": workers_pl, "overlay": workers_ov, "seguro": seguro, **est_pl,
@@ -346,11 +356,52 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     return rel
 
 
-def pode_reaproveitar(ant: dict, edl: dict) -> bool:
+def pode_reaproveitar(ant: dict, edl: dict, cfg=None) -> bool:
     """montagem.json antigo vale se o EDL, a versão e o kit são os mesmos E nenhum som real ficou pendente por rede (com
-    pendência, a próxima montagem tenta baixar de novo; senão o filme sem som seria reaproveitado para sempre)."""
-    return (ant.get("edl_hash") == hash_obj(edl) and ant.get("versao") == VERSAO and ant.get("kit") == OV._versao_kit()
-            and int((ant.get("sons_reais") or {}).get("pendentes") or 0) == 0)
+    pendência, a próxima montagem tenta baixar de novo; senão o filme sem som seria reaproveitado para sempre).
+    Bloco 2 (03/12): o mesmo para a limpeza de voz. Filme montado com voz SEM a IA (o DFN3 ainda não tinha baixado no boot) não
+    é reaproveitado quando o modelo já está no disco; sem o modelo, reaproveita (refazer daria o mesmo filme)."""
+    if not (ant.get("edl_hash") == hash_obj(edl) and ant.get("versao") == VERSAO and ant.get("kit") == OV._versao_kit()
+            and int((ant.get("sons_reais") or {}).get("pendentes") or 0) == 0):
+        return False
+    lz = resumo_limpeza((ant.get("audio") or {}).get("voz"))
+    return lz["limpas"] == lz["total"] or not _dfn3_no_disco(cfg)
+
+
+def _dfn3_no_disco(cfg) -> bool:
+    try:
+        return DFN3.presente(cfg)
+    except Exception:  # noqa: BLE001 - sem como olhar o disco (cfg sem pasta de dados): como se não houvesse
+        return False
+
+
+FERRAMENTA_VOZ = "DeepFilterNet3 (limpeza com IA, local) + nivelamento"
+FERRAMENTA_VOZ_SEM_IA = "nivelamento (sem limpeza por IA: modelo DFN3 indisponível)"
+
+
+def resumo_limpeza(rel_voz) -> dict:
+    """{"limpas", "total"}: quantas peças de voz passaram pela limpeza por IA (rel de montar_voz, campo `limpeza_ia`)."""
+    pecas = [r for r in (rel_voz or []) if isinstance(r, dict)]
+    return {"limpas": sum(1 for r in pecas if r.get("limpeza_ia")), "total": len(pecas)}
+
+
+def aviso_limpeza(lz: dict | None) -> list[str]:
+    lz = lz or {}
+    falta = int(lz.get("total") or 0) - int(lz.get("limpas") or 0)
+    if falta <= 0:
+        return []
+    return [f"sem limpeza por IA (modelo indisponível): {falta} de {lz['total']} trecho(s) de fala só com a cadeia de nível"]
+
+
+def _achado_voz(n_voz: int, lz: dict) -> str:
+    if not n_voz:
+        return "Filme sem fala: só a trilha"
+    s = "s" if n_voz != 1 else ""
+    if lz["total"] and lz["limpas"] == lz["total"]:
+        return f"{n_voz} trecho{s} de fala limpo{s} e nivelado{s}"
+    if not lz["limpas"]:
+        return f"{n_voz} trecho{s} de fala nivelado{s}, sem limpeza por IA (modelo indisponível)"
+    return f"{n_voz} trecho{s} de fala nivelado{s}; limpeza por IA em {lz['limpas']} de {lz['total']} (modelo indisponível no resto)"
 
 
 def _sons_no_relatorio(edl: dict, preparo: dict | None, mixados: dict | None) -> dict:
@@ -559,7 +610,7 @@ def etapa_montagem(ctx) -> dict:
     chave_rel = f"saidas/{p}/{v}/montagem.json"
     if arm.existe(chave_rel) and arm.existe(f"saidas/{p}/{v}/final.mp4"):
         ant = json.loads(pathlib.Path(arm.caminho_local(chave_rel)).read_text(encoding="utf-8"))
-        if pode_reaproveitar(ant, edl):
+        if pode_reaproveitar(ant, edl, ctx.cfg):
             return {"versao": v, "reaproveitada": True, "final": f"saidas/{p}/{v}/final.mp4"}
     sons = None
     if edl.get("sons_reais"):                               # a rede só é usada AQUI, antes do render (M6); falha = aviso
