@@ -741,11 +741,17 @@ class Resolvedor:
             return "sim"
         return "sim" if (tr.get("media_px") or 0) > lim else "auto"
 
+    def _cenas(self, cid: str) -> list:
+        return self.an[self.clipe[cid]["arquivo"]]["sinais"].get("cenas") or []
+
     def _cena(self, cid: str, s: float) -> dict | None:
-        for c in self.an[self.clipe[cid]["arquivo"]]["sinais"].get("cenas") or []:
+        cenas = self._cenas(cid)
+        for c in cenas:
             if c["t0"] <= s <= c["t1"]:
                 return c
-        return None
+        # 03/12 (bloco 4): a última cena acaba no último quadro-chave, que pode estar um GOP antes do fim do arquivo. Plano
+        # nesse rabo ficava sem cena: look "neutro" e sem balanço, com a cor pulando no corte. Agora vale a cena mais próxima.
+        return min(cenas, key=lambda c: max(c["t0"] - s, s - c["t1"], 0.0)) if cenas else None
 
     def _ambiente(self, cid: str, s: float) -> str:
         """Rótulo de ambiente da análise (o catálogo agrupa clipes por ele; usado no tom de sala)."""
@@ -754,17 +760,57 @@ class Resolvedor:
 
     def _cor(self, cid: str, s: float) -> str:
         """Look da biblioteca de cor: o do pedido, senão o medido na cena; análise antiga cai no rótulo de ambiente."""
+        return self._cor_da_cena(self._cena(cid, s))
+
+    def _cor_da_cena(self, c: dict | None) -> str:
         if self.ambiente:
             return self.ambiente
-        c = self._cena(cid, s)
         if c and c.get("look") in COR.LOOKS:
             return c["look"]
         return c["ambiente"] if c and c.get("ambiente") else "neutro"
 
     def _balanco(self, cid: str, s: float) -> dict | None:
         """Primárias da cena (mesma correção para todos os planos da cena: sem cor pulando entre cortes)."""
-        c = self._cena(cid, s)
-        return COR.balanco(c.get("medicao"), self._cor(cid, s)) if c and c.get("medicao") else None
+        return self._balanco_da_cena(cid, self._cena(cid, s))
+
+    def _balanco_da_cena(self, cid: str, c: dict | None) -> dict | None:
+        if c and c.get("medicao"):
+            return COR.balanco(c["medicao"], self._cor_da_cena(c))
+        if c:                                                # 03/12 (bloco 4): análise antiga, sem medição: dito, nunca calado
+            avisados = self.__dict__.setdefault("_sem_medicao_avisada", set())
+            if cid not in avisados:
+                avisados.add(cid)
+                self.__dict__.setdefault("avisos", []).append(
+                    f"{cid}: a análise não tem a medição de cor da cena (análise antiga); vai só com o look, sem o balanço de "
+                    "branco e exposição da cena (reanalisar o clipe para ter a correção por cena)")
+        return None
+
+    def _cor_cenas(self, cid: str, s0: float, s1: float) -> list:
+        """03/12 (bloco 4): plano que atravessa uma troca de cena na fonte. Antes o plano inteiro levava a correção da cena de
+        `s0`; agora cada cena seguinte dentro do plano entra aqui com o look e o balanço dela. `s` é o quadro-chave onde a
+        análise viu a cena nova e `de` o quadro-chave anterior: o corte real está entre os dois, e o render acha o quadro."""
+        if s1 - s0 <= 0.05:
+            return []
+        cenas = sorted(self._cenas(cid), key=lambda c: c["t0"])
+        kfs = sorted(q["t"] for q in (self.an[self.clipe[cid]["arquivo"]].get("derivados") or {}).get("quadros_chave") or [])
+        passo = float(((self.an[self.clipe[cid]["arquivo"]]["sinais"].get("tremor") or {}).get("passo")) or 1.0)
+        atual = (self._cor(cid, s0), self._balanco(cid, s0))
+        out = []
+        for c in cenas:
+            b = float(c["t0"])
+            if not (s0 + 0.02 < b < s1 - 0.02):
+                continue
+            prox = (self._cor_da_cena(c), self._balanco_da_cena(cid, c))
+            if prox == atual:
+                continue
+            antes = [t for t in kfs if t < b - 1e-3]
+            de = antes[-1] if antes else b - passo
+            item = {"s": round(b, 4), "de": round(max(0.0, min(de, b)), 4), "cor": prox[0]}
+            if prox[1]:
+                item["balanco"] = prox[1]
+            out.append(item)
+            atual = prox
+        return out
 
     def _desfocar(self, cid: str, s0: float, s1: float) -> list:
         return [t["caixa"] for t in self.an[self.clipe[cid]["arquivo"]]["sinais"].get("telas") or [] if t["t0"] < s1 and t["t1"] > s0]
@@ -793,6 +839,10 @@ class Resolvedor:
         bal = self._balanco(cid, s0)
         if bal:
             p["balanco"] = bal
+        rampa = [r[1] for r in extra.get("rampa") or []]       # a rampa lê a fonte num trecho próprio
+        trocas = self._cor_cenas(cid, min([s0] + rampa), max([s1] + rampa))
+        if trocas:
+            p["cor_cenas"] = trocas
         p.update(extra)
         p["_clipe"] = cid
         return p
@@ -956,6 +1006,9 @@ class Resolvedor:
         bal = self._balanco(cid, s0)
         if bal:
             fundo["balanco"] = bal
+        trocas = self._cor_cenas(cid, s0, s1)
+        if trocas:
+            fundo["cor_cenas"] = trocas
         return {"momento": ref["momento"], "pos": ref["pos"], "fundo": fundo}
 
     # --- movimento, tremor e ampliação (M2)

@@ -42,6 +42,20 @@ def _js(x) -> str:
     return json.dumps(x, sort_keys=True, ensure_ascii=False)
 
 
+AVISO_SEM_MEDICAO = "não tem a medição de cor da cena"     # 03/12 (bloco 4): aviso novo da cor por cena, de propósito
+
+
+def _sem_aviso_de_cor(edl: dict) -> dict:
+    """A análise sintética destes testes não tem a medição de cor (é 'antiga'): desde o bloco 4 o resolvedor diz isso em
+    origem.avisos e qa.riscos. Só ESSA linha sai da comparação; todo o resto do EDL continua byte a byte."""
+    edl = json.loads(json.dumps(edl))
+    for chave in (("origem", "avisos"), ("qa", "riscos")):
+        lista = (edl.get(chave[0]) or {}).get(chave[1])
+        if isinstance(lista, list):
+            lista[:] = [a for a in lista if AVISO_SEM_MEDICAO not in str(a)]
+    return edl
+
+
 def _cinetica():
     d = direcao()
     d["estilo"] = "cinetico"
@@ -71,7 +85,7 @@ def test_sem_estilo_o_edl_e_identico_ao_de_antes(base, modo):
         ref = _resolver(base, modo=modo, mod=antigo)
     except Exception as e:                                   # módulo vizinho mudou de contrato: a prova antiga não vale mais
         pytest.skip(f"resolvedor antigo não roda com os módulos de hoje: {type(e).__name__}: {e}")
-    assert _js(_resolver(base, modo=modo)) == _js(ref)
+    assert _js(_sem_aviso_de_cor(_resolver(base, modo=modo))) == _js(ref)
 
 
 def test_sem_estilo_os_caminhos_novos_ficam_inertes(base, monkeypatch):

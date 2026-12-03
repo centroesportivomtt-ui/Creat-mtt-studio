@@ -459,6 +459,65 @@ def indices_de_quadro(ts: np.ndarray, inicio: float, fps_fonte: float, nb: int, 
     return idx, frac
 
 
+CORTE_HIST = 0.35   # distância de Bhattacharyya (HSV 16x8) entre quadros vizinhos do plano: acima disso é corte seco da fonte
+
+
+def colorizador(cor: str, bal: dict | None):
+    """A correção de uma cena: look + balanço (biblioteca nova), balanço + look da tabela antiga, ou só o look antigo."""
+    if _look_novo({"cor": cor, "balanco": bal}):           # biblioteca nova: balanço da cena + look + pele protegida
+        return lambda img: CR.aplicar(img, cor, bal)
+    if bal:                                                 # look da tabela antiga com primárias medidas
+        return lambda img: grade(CR.aplicar_balanco(img, bal), cor)
+    return lambda img: grade(img, cor)
+
+
+def histograma_cena(cv2, img):
+    """O mesmo histograma HSV da detecção de cena da análise (visao_local), num quadro reduzido."""
+    h, w = img.shape[:2]
+    peq = cv2.resize(img, (160, max(2, int(h * 160 / max(1, w)))), interpolation=cv2.INTER_AREA)
+    hist = cv2.calcHist([cv2.cvtColor(peq, cv2.COLOR_BGR2HSV)], [0, 1], None, [16, 8], [0, 180, 0, 256])
+    cv2.normalize(hist, hist)
+    return hist
+
+
+def pesos_cor_cenas(trocas: list, ts, dist, limiar: float = CORTE_HIST) -> tuple[list, list]:
+    """Função pura (03/12, bloco 4). Para cada troca de cena dentro do plano ({s, de}: a análise viu a cena nova no quadro-chave
+    `s`; o corte real está depois de `de`, o quadro-chave anterior), o peso 0..1 da correção da cena nova em cada quadro.
+
+    Procura o corte seco entre os quadros do plano com tempo da fonte em (de, s]: o par vizinho de maior `dist(k)` (quadro k-1
+    contra k). Passou do `limiar`: a correção troca seca nesse quadro, junto com a imagem. Não achou (a câmera andou de um
+    ambiente ao outro, ou o corte ficou antes do início do plano): a correção passa de uma cena à outra ao longo da janela,
+    sem pulo de cor no meio do take."""
+    ts = np.asarray(ts, float)
+    pesos, rel = [], []
+    for t in trocas:
+        s = float(t["s"])
+        de = min(float(t.get("de", s)), s)
+        cands = [k for k in range(1, len(ts)) if de < ts[k] <= s + 1e-3 and ts[k - 1] < ts[k]]
+        notas = {k: dist(k) for k in cands}
+        k_c = max(notas, key=notas.get) if notas else None
+        if k_c is not None and notas[k_c] >= limiar:
+            w = (ts >= ts[k_c] - 1e-9).astype(float)
+            rel.append({"s": s, "corte": "seco", "quadro": int(k_c), "dist": round(float(notas[k_c]), 3)})
+        else:
+            w = np.clip((ts - de) / (s - de), 0.0, 1.0) if s - de > 1e-3 else (ts >= s).astype(float)
+            rel.append({"s": s, "corte": "gradual", "dist": round(float(max(notas.values())), 3) if notas else None})
+        pesos.append(w)
+    return pesos, rel
+
+
+def segmento_cor(pesos: list, k: int) -> tuple[int, float]:
+    """(cena de base, quanto da cena seguinte misturar) no quadro k. As janelas das trocas não se sobrepõem (cena >= 1 s)."""
+    j, mix = 0, 0.0
+    for i, w in enumerate(pesos):
+        if w[k] >= 1.0 - 1e-6:
+            j = i + 1
+        else:
+            mix = float(w[k]) if w[k] > 1e-6 else 0.0
+            break
+    return j, mix
+
+
 def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: int = 5) -> dict:
     """Renderiza um plano em `saida` (mp4 H.264 intermediário). Roda em processo separado (spawn).
 
@@ -601,24 +660,21 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     flashes = [(u * dur_p, du, f) for u, du, f in p.get("flash", []) or []]
     tremores = [(u * dur_p, du, f) for u, du, f in p.get("tremor", []) or []]
     caixas = p.get("desfocar") or []
-    cor = p.get("cor", "neutro")
-    bal = p.get("balanco")
-    if _look_novo(p):                                        # biblioteca nova: balanço da cena + look + pele protegida
-        colorir = lambda img: CR.aplicar(img, cor, bal)      # noqa: E731
-    elif bal:                                                # look da tabela antiga com primárias medidas
-        colorir = lambda img: grade(CR.aplicar_balanco(img, bal), cor)  # noqa: E731
-    else:
-        colorir = lambda img: grade(img, cor)                # noqa: E731
+    # 03/12 (bloco 4): cada cena da fonte dentro do plano leva a correção dela (`cor_cenas`), trocada no corte de verdade
+    trocas = sorted(p.get("cor_cenas") or [], key=lambda t: float(t["s"]))
+    segs = [(p.get("cor", "neutro"), p.get("balanco"))] + [(t.get("cor", "neutro"), t.get("balanco")) for t in trocas]
+    cores_seg = [colorizador(c, b) for c, b in segs]
+    pesos: list = []                                        # preenchido depois do buffer (o corte é achado nos quadros)
+
+    def colorir(img, k):
+        j, mix = segmento_cor(pesos, k)
+        o = cores_seg[j](img)
+        if mix > 0 and j + 1 < len(cores_seg):              # troca sem corte seco (a câmera andou de um ambiente ao outro)
+            o = cv2.addWeighted(o, 1.0 - mix, cores_seg[j + 1](img), mix, 0)
+        return o
     k_meio = nf // 2
     antes_depois = None
     mblur = bool(p.get("mblur"))
-    tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.mp4"
-    enc = subprocess.Popen((["nice", "-n", str(nice)] if nice else []) + [
-        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", filter_threads(), "-y",
-        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
-        "-g", str(int(FPS)), "-threads", "2", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-color_range", "tv", "-f", "mp4", tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     disp = sorted(buf)
 
     def pega(n):
@@ -626,6 +682,27 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             n = disp[-1] if n > disp[-1] else disp[0]
         x = buf[n]
         return x if cru else cv2.imdecode(x, cv2.IMREAD_COLOR)
+
+    if trocas:
+        hist_cache: dict = {}
+
+        def hist_de(n):
+            if n not in hist_cache:
+                hist_cache[n] = histograma_cena(cv2, pega(n))
+            return hist_cache[n]
+
+        def dist(k):
+            a, b = int(idx[k - 1]), int(idx[k])
+            return 0.0 if a == b else float(cv2.compareHist(hist_de(a), hist_de(b), cv2.HISTCMP_BHATTACHARYYA))
+        pesos[:], info["cor_cenas"] = pesos_cor_cenas(trocas, ts, dist)
+    cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
+    tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.mp4"
+    enc = subprocess.Popen((["nice", "-n", str(nice)] if nice else []) + [
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", filter_threads(), "-y",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
+        "-g", str(int(FPS)), "-threads", "2", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-color_range", "tv", "-f", "mp4", tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
     try:
         ant = None
@@ -660,7 +737,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             if caixas:
                 o = desfoca(o, caixas)
             antes = o if k == k_meio else None
-            o = colorir(o)
+            o = colorir(o, k)
             bl = cv2.GaussianBlur(o, (0, 0), 1.0)
             o = vinheta(cv2.addWeighted(o, 1.18, bl, -0.18, 0))
             if antes is not None:
@@ -691,7 +768,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         marca_truncado(saida).unlink(missing_ok=True)
     if antes_depois is not None:
         try:                                                # é só revisão: falha aqui nunca derruba o plano pronto
-            info["cor"] = gravar_antes_depois(saida, p, *antes_depois)
+            info["cor"] = gravar_antes_depois(saida, {**p, "cor": cor_meio, "balanco": bal_meio}, *antes_depois)
         except Exception as e:  # noqa: BLE001
             info["aviso_cor"] = f"{type(e).__name__}: {e}"
     info["ms_quadro"] = round((time.time() - t_ini) * 1000 / nf, 1)
@@ -705,7 +782,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
 
 
 SUFIXO_CENA = "~cena"
-CHAVES_FUNDO = ("fonte", "s0", "vel", "rampa", "enquadre", "estab", "cor", "balanco", "desfocar")
+CHAVES_FUNDO = ("fonte", "s0", "vel", "rampa", "enquadre", "estab", "cor", "balanco", "cor_cenas", "desfocar")
 
 
 def id_cena(pid: str) -> str:
@@ -730,9 +807,12 @@ def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     q["t1"] = round(p["t1"] - p["t0"], 4)
     q.pop("t0", None)
     cor = p.get("cor", "neutro")
+    # 03/12: as cenas seguintes do plano (cor_cenas) já entram pelo `q`; a definição dos looks delas também. Sem cor_cenas, a
+    # chave fica a mesma de antes (o cache dos planos que não atravessam cena não é refeito)
+    mais = [[CR.LOOKS.get(t.get("cor")) or COR.get(t.get("cor"), COR["neutro"]) for t in p["cor_cenas"]], CR.VERSAO] if p.get("cor_cenas") else []
     if _look_novo(p) or p.get("balanco"):
-        return hash_obj(q, assinatura, fmt, CR.LOOKS[cor] if _look_novo(p) else COR.get(cor, COR["neutro"]), CR.VERSAO, VERSAO)
-    return hash_obj(q, assinatura, fmt, COR.get(cor, COR["neutro"]), VERSAO)
+        return hash_obj(q, assinatura, fmt, CR.LOOKS[cor] if _look_novo(p) else COR.get(cor, COR["neutro"]), CR.VERSAO, VERSAO, *mais)
+    return hash_obj(q, assinatura, fmt, COR.get(cor, COR["neutro"]), VERSAO, *mais)
 
 
 def com_metodos(p: dict, arq: str) -> dict:
