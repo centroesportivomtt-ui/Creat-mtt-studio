@@ -131,3 +131,31 @@ Fica para o Marcos decidir, porque mexe na oferta: primeiro mês sem fidelidade 
   - nome **proposta**
   - valor **9bcb87611f7c9682.vercel-dns-017.com.** (recomendação nº 1 do Vercel; `cname.vercel-dns.com.` também funciona)
 - Depois de salvo, o Vercel emite o cadeado sozinho, em minutos.
+
+## Versão 03/12: 5 caminhos e comunicação que não assusta
+
+- Logo depois do nome, o cliente escolhe o projeto:
+  - **Conteúdo todo mês**: fluxo completo de Reels;
+  - **Vídeo com IA**: tipo, duração e quantidade;
+  - **Cobertura de evento**: tipo, duração e entregas extras;
+  - **Site**: tipo e extras;
+  - **Ainda não sei**: objetivo, visão, dor e momento.
+- Cada caminho calcula a **faixa de referência do caso do cliente**. Não é tabela de planos da casa: a tabela de 3 planos saiu do resultado.
+- Se o orçamento marcado for menor, aparece **"Uma versão que cabe"**: a proposta do próprio cliente, enxugada. Nunca abaixo de R$ 1.500.
+- Projetos avulsos, valor único, em `precos.js` (`IA`, `EVENTO`, `SITE`), para o Marcos aprovar:
+
+| projeto | valor |
+|---|---|
+| Vídeo com IA, até 15 s / 30 s / 60 s | R$ 1.500 / 2.200 / 3.500 por vídeo |
+| Pacote de vídeos com IA | 3 vídeos com 12% de desconto, 5 com 20% |
+| Mascote ou personagem da marca | + R$ 800, feito uma vez |
+| Evento, até 4 h / dia inteiro / 2 dias ou mais | R$ 2.000 / 3.200 / 5.500, com aftermovie |
+| Extras de evento | Reels no mesmo dia + R$ 700; fotos + R$ 600; stories ao vivo + R$ 500 |
+| Site: landing / catálogo com WhatsApp / institucional / loja | R$ 2.500 / 3.000 / 3.500 / 6.000 |
+| Extras de site | textos e fotos + R$ 800; WhatsApp e agendamento + R$ 400; vídeo de apresentação + R$ 1.200 |
+
+- O resultado fala de "faixa de referência, ponto de partida da conversa" e mostra "Como seguimos, sem compromisso, em 3 passos".
+- Instagram:
+  - link da bio: `https://proposta-creatmtt.vercel.app/?c=instagram`, para a origem ficar marcada no Base44;
+  - prévia de compartilhamento: `og.png`.
+- Proteção anti-robô: campo-isca invisível e tempo mínimo de 15 s. O que cair nisso não é gravado nem avisado.
