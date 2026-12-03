@@ -5,6 +5,7 @@
 // Caminho 2 (reserva, grátis): CallMeBot, com CALLMEBOT_APIKEY (secreta) e CALLMEBOT_PHONE.
 // Caminho 0 (instantâneo, grátis, sem conta): notificação no celular pelo app ntfy, com NTFY_TOPIC (nome secreto do canal).
 //   Vai só a linha curta (nome, empresa, ramo, cidade, faixa); o resto fica no Base44.
+// Caminho E (e-mail, grátis, sem instalar nada): FormSubmit envia ao Gmail do Marcos; o endereço fica só em AVISO_EMAIL no Vercel.
 // Nada disso fica no repositório. Sem nenhum dos dois configurado, responde 503 e o app segue normal.
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -46,6 +47,20 @@ async function viaNtfy(curto, ref) {
   return r.ok;
 }
 
+async function viaEmail(curto, resumo, ref) {
+  const para = process.env.AVISO_EMAIL;
+  if (!para) return null;
+  const r = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(para)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", Origin: "https://proposta-creatmtt.vercel.app", Referer: "https://proposta-creatmtt.vercel.app/" },
+    body: JSON.stringify({ _subject: `Nova proposta: ${curto}`.slice(0, 150), _template: "box", _captcha: "false", Proposta: resumo, Ref: ref }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) return false;
+  const j = await r.json().catch(() => ({}));
+  return String(j.success) === "true";
+}
+
 async function viaCallMeBot(resumo, ref) {
   const chave = process.env.CALLMEBOT_APIKEY, fone = process.env.CALLMEBOT_PHONE;
   if (!chave || !fone) return null;
@@ -59,7 +74,8 @@ module.exports = async function handler(req, res) {
   const meta = process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID;
   const cmb = process.env.CALLMEBOT_APIKEY && process.env.CALLMEBOT_PHONE;
   const ntfy = process.env.NTFY_TOPIC;
-  if (!meta && !cmb && !ntfy) return res.status(503).json({ ok: false, motivo: "aviso desligado" });
+  const email = process.env.AVISO_EMAIL;
+  if (!meta && !cmb && !ntfy && !email) return res.status(503).json({ ok: false, motivo: "aviso desligado" });
 
   let corpo = req.body;
   if (typeof corpo === "string") { try { corpo = JSON.parse(corpo); } catch (_) { corpo = null; } }
@@ -84,8 +100,9 @@ module.exports = async function handler(req, res) {
       ntfy ? viaNtfy(curto || resumo.split("\n")[0], ref) : null,
       meta ? viaMeta(resumo, ref) : null,
       cmb && !meta ? viaCallMeBot(resumo, ref) : null,
+      email ? viaEmail(curto || "proposta pelo app", resumo, ref) : null,
     ]);
-    const nomes = ["ntfy", "meta", "callmebot"];
+    const nomes = ["ntfy", "meta", "callmebot", "email"];
     const canais = tentativas.map((t, k) => (t.status === "fulfilled" && t.value ? nomes[k] : null)).filter(Boolean);
     if (!canais.length) return res.status(502).json({ ok: false });
     vistos.set(ref, agora);
