@@ -63,7 +63,9 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
             linhas.append("neste modo NÃO use as saídas: " + ", ".join(receita["sem_transicoes"]) + " (use corte_batida, match, fade ou as que restarem)")
     if correcao:
         if correcao.get("reprovacao"):
-            linhas.append(f"O DONO REPROVOU a versão {correcao.get('versao_anterior')}: «{correcao['reprovacao']}». Corrija isso na nova direção.")
+            linhas.append(f"O DONO PEDIU UM AJUSTE na versão {correcao.get('versao_anterior')}: «{correcao['reprovacao']}». Faça EXATAMENTE "
+                          "esse ajuste e mantenha IGUAL todo o resto que o pedido não toca: mesmas falas na mesma ordem, mesmos planos, "
+                          "mesma música, mesmo estilo, mesmas letras e mesmo fecho. O dono compara as duas versões lado a lado.")
         if correcao.get("corrigir_qa"):
             qa = correcao["corrigir_qa"]
             falhas = [c for c in qa.get("checagens", []) if not c.get("ok", True)] if isinstance(qa, dict) else []
@@ -192,6 +194,32 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
         return r
 
 
+# 09/12 (dono: o ajuste não pode refazer o filme inteiro): no ajuste pedido pelo dono, o que o pedido não cita volta a ser o da
+# direção anterior, campo a campo, depois do diretor e do crítico. Assim "tira a parte do corredor" nunca troca a música.
+_TEMAS_PRESERVADOS = {
+    "trilha": r"m[uú]sic|trilha|batida|\bbpm\b|ritmo|animad|calm|agitad|som de fundo",
+    "estilo": r"estilo|\bcor\b|cores|look|filtro|tom\b|clim|escur|clar|contraste",
+    "letras": r"legend|letra|texto|escrit|fonte|tipograf|palavra",
+    "fecho": r"final|fecho|\bfim\b|encerr|logo|cta|chamada|convite",
+    "vel_fala": r"r[aá]pid|devagar|lent|velocidade|aceler",
+    "gancho": r"gancho|come[cç]o|in[ií]cio|abertura|primeir",
+}
+
+
+def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None):
+    """Devolve a direção nova com os campos que o pedido do dono NÃO cita copiados da anterior (função pura)."""
+    import copy
+    import re
+    if not (isinstance(nova, dict) and isinstance(anterior, dict) and pedido_ajuste):
+        return nova
+    txt = str(pedido_ajuste).lower()
+    out = copy.deepcopy(nova)
+    for campo, tema in _TEMAS_PRESERVADOS.items():
+        if campo in anterior and not re.search(tema, txt):
+            out[campo] = copy.deepcopy(anterior[campo])
+    return out
+
+
 def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str, pedido: dict, analises: dict, trilhas: list[dict],
                        energias: dict | None = None, correcao: dict | None = None, criticar: bool = True, cfg=None,
                        movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None) -> dict:
@@ -207,6 +235,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt, esquema=esquema,
                                      maximo_saida=getattr(cfg, "orcamento_saida", 4000))
         usos.append(dict(u, chamada="diretor"))
+        if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
+            direcao = preservar_no_ajuste(direcao, correcao["direcao_anterior"], correcao["reprovacao"])
         ps.modelo = ps.modelo or _modelo_do_uso(u)
         if ao_usar:
             ao_usar(usos[-1], len(usos) - 1)
@@ -232,6 +262,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         avisos = problemas or (edl["origem"]["avisos"] if edl else [])
         with passos.passo("direcao.critico", ferramenta=_ferramenta_cerebro(cerebro), avisos=len(avisos)) as pc:
             revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
+            if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
+                revisada = preservar_no_ajuste(revisada, correcao["direcao_anterior"], correcao["reprovacao"])
             usos.append(dict(u2, chamada="critico"))
             pc.modelo = pc.modelo or _modelo_do_uso(u2)
             if ao_usar:

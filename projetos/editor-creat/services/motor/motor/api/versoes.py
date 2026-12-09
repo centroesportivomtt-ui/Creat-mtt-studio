@@ -95,7 +95,7 @@ def listar(pid: str):
                                    if d["estado"] in COMPARAVEIS and getattr(arm, "nome", "") == "local" and arm.existe(f"{base}/final.mp4")
                                    else None)
             out.append(d)
-        _origens(arm, pid, out)
+        _origens(arm, pid, out, _linhagem(con, pid, out))
         return {"projeto": pid, "versoes": out}
 
 
@@ -170,7 +170,31 @@ def selo(cerebro: str | None, modelo: str | None) -> str | None:
     return f"{nome} dirigiu" if nome else None
 
 
-def _origens(arm, pid: str, versoes: list[dict]) -> None:
+def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
+    """09/12: de onde veio cada versão antiga (sem origem.de no EDL), pela ordem exata dos fatos do banco: a primeira versão
+    criada depois de um ajuste do dono (evento "Versão vN reprovada") ou de uma reprovação da conferência (qa_reprovado de vN)
+    responde a ele. Devolve {versao: {"de": vN, "pedido": texto do dono ou None}}."""
+    try:
+        marcos = []
+        for r in con.execute("SELECT ts, tipo, alvo, mensagem FROM eventos WHERE projeto=? AND (tipo='qa_reprovado' OR "
+                             "(tipo='estado' AND mensagem LIKE 'Versão v%reprovada%')) ORDER BY id", (pid,)):
+            m = re.match(r"Versão (v\d+) reprovada", r["mensagem"] or "") if r["tipo"] == "estado" else None
+            v = m.group(1) if m else (r["alvo"] if r["tipo"] == "qa_reprovado" else None)
+            if v:
+                marcos.append((str(r["ts"]), v, r["tipo"] == "estado"))
+        motivo = {d["id"]: d.get("reprovacao") for d in versoes}
+        out: dict = {}
+        criadas = sorted(((str(d.get("criado") or ""), d["id"]) for d in versoes))
+        for ts, v, dono in marcos:
+            seguinte = next((vid for c, vid in criadas if c > ts and vid not in out and vid != v), None)
+            if seguinte:
+                out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None}
+        return out
+    except Exception:  # noqa: BLE001 - a linhagem é conforto: sem ela vale o EDL
+        return {}
+
+
+def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -> None:
     """Põe em cada versão `origem` {de, pedido, cerebro, modelo, quem, mudancas}. Nunca derruba a lista: sem EDL, origem=None."""
     from motor.etapas import diferenca
     info = {}
@@ -187,17 +211,14 @@ def _origens(arm, pid: str, versoes: list[dict]) -> None:
             continue
         o = e["origem"]
         ant = versoes[i - 1] if i > 0 else None
-        de = o["de"] if o["de"] in ids and o["de"] != d["id"] else (ant["id"] if ant else None)
-        pedido = o["pedido"]
+        lin = (linhagem or {}).get(d["id"]) if not o["tem_de"] else None
+        de = o["de"] if o["de"] in ids and o["de"] != d["id"] else (lin["de"] if lin and lin["de"] in ids else (ant["id"] if ant else None))
+        pedido = o["pedido"] or (lin or {}).get("pedido")
         cerebro = o["cerebro"]
         m = re.fullmatch(r"v([0-9]{1,4})", d["id"])
         uso = _leve(arm, f"projetos/{pid}/uso_{m.group(1)}.json", _do_uso) if m else None
         cerebro = cerebro or (uso or {}).get("cerebro")
         modelo = o["modelo"] or (uso or {}).get("modelo")
-        # versão de antes de 09/12 (sem origem.de no EDL): o ajuste é o da versão anterior, se o dono a reprovou com texto
-        if not pedido and not o["tem_de"] and ant and ant.get("estado") == "reprovada" and ant.get("reprovacao") \
-                and cerebro not in SELO_SEM_MODELO:
-            pedido = ant["reprovacao"]
         if o["feitos"]:
             mud = o["feitos"][:diferenca.LIMITE]
         else:

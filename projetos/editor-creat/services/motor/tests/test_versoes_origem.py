@@ -36,6 +36,11 @@ def test_versoes_trazem_origem_mudancas_e_quem_dirigiu(app_conversa):
         try:
             k.execute("UPDATE versoes SET reprovacao=? WHERE projeto=? AND id='v1'", ("começa mais rápido", pid))
             k.execute("UPDATE versoes SET reprovacao=? WHERE projeto=? AND id='v2'", ("tira a parte do corredor", pid))
+            for v, quando in (("v1", "2026-12-01T10:00:00Z"), ("v2", "2026-12-01T10:10:00Z"), ("v3", "2026-12-01T10:20:00Z"), ("v4", "2026-12-01T10:30:00Z")):
+                k.execute("UPDATE versoes SET criado=? WHERE projeto=? AND id=?", (quando, pid, v))
+            # o fato do banco: o dono reprovou a v1 com texto antes de a v2 nascer (é dele que sai a linhagem das versões antigas)
+            k.execute("INSERT INTO eventos (projeto, ts, tipo, estado, mensagem) VALUES (?,?,?,?,?)",
+                      (pid, "2026-12-01T10:05:00Z", "estado", "dirigindo", "Versão v1 reprovada (só neste projeto). Refazendo a direção."))
         finally:
             k.close()
         arm = _arm()
@@ -58,7 +63,7 @@ def test_versoes_trazem_origem_mudancas_e_quem_dirigiu(app_conversa):
         vs = {v["id"]: v for v in c.get(f"/v1/projetos/{pid}/versoes").json()["versoes"]}
         assert vs["v1"]["origem"] == {"de": None, "pedido": None, "cerebro": "gemini", "modelo": None, "quem": "Gemini dirigiu", "mudancas": []}
         o2 = vs["v2"]["origem"]
-        assert o2["de"] == "v1" and o2["pedido"] == "começa mais rápido"            # deduzido da v1 reprovada com texto
+        assert o2["de"] == "v1" and o2["pedido"] == "começa mais rápido"            # pela ordem dos fatos: o ajuste da v1 veio antes de a v2 nascer
         assert o2["modelo"] == "claude-opus-5-5" and o2["quem"] == "Claude Opus 5.5 dirigiu"
         assert o2["mudancas"] == ["Ficou 3 s mais curto (45 → 42 s)"]
         o3 = vs["v3"]["origem"]
