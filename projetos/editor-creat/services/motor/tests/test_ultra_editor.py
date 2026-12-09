@@ -63,3 +63,40 @@ def test_critico_que_falha_nao_derruba_a_direcao_que_ja_resolveu(dados):
                            analises={an["arquivo"]["id"]: an}, trilhas=TRILHAS)
     assert r["edl"] is not None and r["critica"].startswith("não rodou")
     assert [u["chamada"] for u in r["usos"]] == ["diretor"]
+
+
+def test_custo_pago_antes_da_falha_do_critico_entra_no_livro(dados):
+    """Revisão de 09/12: a 1a chamada do crítico é cobrada; se o remendo falha, o custo viajava com a exceção e sumia."""
+    from b_sintetico import TRILHAS, analise
+    from motor.etapas import catalogo
+    from motor.etapas.direcao import dirigir_e_resolver
+    from motor.memoria.loja import Loja
+
+    class _CriticoPagoQueFalha(_Cerebro):
+        def criticar(self, **_):
+            e = RuntimeError("Gemini não respondeu")
+            e.uso_pago = {"modelo": "gemini-4-carbon", "custo_usd": 0.11, "entrada": 9000, "saida": 800, "cerebro": "gemini", "falhou": True}
+            raise e
+    an = analise()
+    cat, txt = catalogo.montar([an], {"texto": "reel"}, "p_t")
+    vistos = []
+    r = dirigir_e_resolver(cerebro=_CriticoPagoQueFalha(), loja=Loja(), catalogo=cat, catalogo_txt=txt, pedido={"texto": "reel"},
+                           analises={an["arquivo"]["id"]: an}, trilhas=TRILHAS, ao_usar=lambda u, i: vistos.append(u))
+    assert r["critica"].startswith("não rodou")
+    assert [u["chamada"] for u in r["usos"]] == ["diretor", "critico"] and r["usos"][1]["custo_usd"] == 0.11
+    assert len(vistos) == 2
+
+
+def test_cerebro_sessao_nao_roda_diretores_rivais(dados):
+    class _Sessao(_Cerebro):
+        nome = "sessao"
+    from b_sintetico import TRILHAS, analise
+    from motor.etapas import catalogo
+    from motor.etapas.direcao import dirigir_e_resolver
+    from motor.memoria.loja import Loja
+    an = analise()
+    cat, txt = catalogo.montar([an], {"texto": "reel", "modo": "ultra"}, "p_t")
+    c = _Sessao()
+    dirigir_e_resolver(cerebro=c, loja=Loja(), catalogo=cat, catalogo_txt=txt, pedido={"texto": "reel", "modo": "ultra"},
+                       analises={an["arquivo"]["id"]: an}, trilhas=TRILHAS)
+    assert len(c.pedidos) == 1

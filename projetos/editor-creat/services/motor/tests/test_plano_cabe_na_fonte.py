@@ -52,3 +52,16 @@ def test_plano_de_fala_nao_muda_de_lugar(r):
     p = {"_clipe": r.cid, "t0": 0.0, "t1": 6.0, "s0": 26.0, "vel": 1.0, "som_direto_db": None}
     r._cabe_na_fonte([p])
     assert p["s0"] == 26.0 and p["vel"] == 1.0            # a imagem acompanha a voz: não sai do lugar
+
+
+def test_fonte_partida_em_trechos_nao_recua_para_antes_do_trecho(r):
+    """Revisão de 09/12: em fonte com trechos, o recuo não pode passar do início do trecho (o render leria antes do arquivo)."""
+    an = r.an[r.clipe[r.cid]["arquivo"]]
+    an.setdefault("derivados", {})["trechos"] = [{"ini": 0.0, "fim": 10.0}, {"ini": 10.0, "fim": 14.0}]
+    p = _cob(r, 12.5, 3.0, 10.3)
+    p["fonte"] = r.fonte_de(r.cid, 12.5)
+    p["enquadre"] = [[0, 1.0, 0.5, 0.45], [1, 1.02, 0.5, 0.45]]
+    r._cabe_na_fonte([p])
+    assert p["s0"] >= 10.0 - 1e-6                         # dentro do segundo trecho
+    assert p["fonte"] == r.fonte_de(r.cid, p["s0"]) and p["fonte"].endswith("_1")
+    assert len(p["enquadre"]) == 2 and p["enquadre"][1][1] == 1.02   # zoom e push preservados; só o centro é refeito

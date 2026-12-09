@@ -349,3 +349,17 @@ def test_um_bloco_so(material):
     d["trilha"]["drop_em"] = "B2"
     edl = _resolver(material, d)
     assert validar.erros("edl", edl) == [] and all(_na_grade(p["t0"]) for p in edl["planos"])
+
+
+def test_filme_sem_fala_com_whip_passa_no_contrato_e_varia_o_som(material):
+    """09/12 (revisão): o _motion marcava o som da transição com `_transicao` e o filme sem fala nunca chamava a variação: a
+    marca vazava e o contrato do EDL reprovava todo filme sem fala com whip, flash ou glitch."""
+    import validar
+    d = copy.deepcopy(DIRECAO)
+    d["blocos"][0]["saida"] = "whip"
+    d["blocos"][1]["saida"] = "whip"
+    edl = _resolver(material, d)
+    assert validar.erros("edl", edl) == []
+    assert not any("_transicao" in c for c in edl["sfx"])
+    trans = [c for c in edl["sfx"] if c.get("transicao")]
+    assert len(trans) >= 2 and trans[0]["som"] != trans[1]["som"]          # um som por transição, nunca o mesmo seguido

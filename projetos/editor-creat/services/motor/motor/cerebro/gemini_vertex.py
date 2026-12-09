@@ -92,7 +92,8 @@ def serve_de_cerebro(mid: str) -> bool:
 # falha no máximo 2 vezes e a espera entre tentativas nunca passa de 30 s. O que era "até 15 min por tentativa, 11 tentativas,
 # espera dobrando sem teto" deixava o projeto parado sem ninguém saber.
 TEMPO_CHAMADA_S = 360
-MAX_FALHAS_REDE = 2
+MAX_FALHAS_REDE = 2          # chamadas penduradas (estourou o tempo): na 1a o próximo modelo assume; na 2a desiste
+MAX_QUEDAS_REDE = 4          # quedas rápidas de rede (DNS, conexão): 4 tentativas com espera de 2, 4 e 8 s
 ESPERA_MAX_S = 30
 
 
@@ -150,7 +151,7 @@ class CerebroGemini:
         ultimo: Exception | None = None
         candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(getattr(self, "_fila", MODELOS))
         tentados: set = set()
-        falhas_rede = sobrecarga = 0
+        falhas_rede = sobrecarga = quedas = 0
         for tentativa in range(4 + len(getattr(self, "_fila", MODELOS))):
             if not candidatos:
                 raise RuntimeError(f"Gemini não respondeu: {ultimo}")
@@ -192,9 +193,23 @@ class CerebroGemini:
                         continue
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 ultimo = e
-                falhas_rede += 1
-                if falhas_rede >= MAX_FALHAS_REDE:              # 09/12: a chamada pendurada não segura o projeto por horas
-                    raise RuntimeError(f"Gemini não respondeu ({self.modelo}, {falhas_rede} tentativas): {e}") from None
+                pendurou = isinstance(getattr(e, "reason", e), TimeoutError) or time.monotonic() - t0 > ESPERA_MAX_S
+                if pendurou:                                    # 09/12: a chamada pendurada não segura o projeto por horas
+                    falhas_rede += 1
+                    if falhas_rede >= MAX_FALHAS_REDE:
+                        raise RuntimeError(f"Gemini não respondeu ({self.modelo}, {falhas_rede} tentativas): {e}") from None
+                    outros = [m for m in getattr(self, "_fila", MODELOS) if m != self.modelo and m not in tentados]
+                    if outros and not self.fixo:                # modelo lento: o próximo da fila assume, como na sobrecarga
+                        type(self)._melhor = None
+                        tentados.add(self.modelo)
+                        candidatos = outros
+                        continue
+                else:                                           # queda rápida (DNS, conexão recusada): mais fôlego, espera curta
+                    quedas += 1
+                    if quedas >= MAX_QUEDAS_REDE:
+                        raise RuntimeError(f"Gemini fora de alcance ({self.modelo}, {quedas} tentativas): {e}") from None
+                    time.sleep(min(ESPERA_MAX_S, 2 * (2 ** (quedas - 1))))
+                    continue
             time.sleep(min(ESPERA_MAX_S, 2 * (2 ** tentativa)))
         else:
             raise RuntimeError(f"Gemini não respondeu: {ultimo}")
@@ -217,6 +232,10 @@ class CerebroGemini:
         usos = []
         texto, u = self._gerar(sistema, partes)
         usos.append(u)
+
+        def total(**extra) -> dict:
+            tot = orcamento.somar(usos)
+            return dict(usos[0], custo_usd=tot["custo_usd"], entrada=tot["entrada"], saida=tot["saida"], correcoes=len(usos) - 1, **extra)
         for volta in range(REMENDOS + 1):
             try:
                 obj = json.loads(_json(texto))
@@ -224,14 +243,17 @@ class CerebroGemini:
             except json.JSONDecodeError as e:
                 obj, erros = None, [f"JSON inválido: {e}"]
             if not erros:
-                tot = orcamento.somar(usos)
-                return obj, dict(usos[0], custo_usd=tot["custo_usd"], entrada=tot["entrada"], saida=tot["saida"], correcoes=len(usos) - 1)
+                return obj, total()
             if volta == REMENDOS:
                 break
-            texto, u = self._gerar(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
-                                             "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."])
+            try:
+                texto, u = self._gerar(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
+                                                 "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."])
+            except Exception as e:  # noqa: BLE001 - 09/12 (revisão): as chamadas anteriores já foram cobradas; o custo viaja na exceção
+                e.uso_pago = total(falhou=True)
+                raise
             usos.append(u)
-        return obj if isinstance(obj, dict) else {}, dict(usos[0], correcoes=len(usos) - 1, erros_finais=erros)
+        return obj if isinstance(obj, dict) else {}, total(erros_finais=erros)
 
     # --- interface do cérebro
     def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000) -> tuple[dict, dict]:

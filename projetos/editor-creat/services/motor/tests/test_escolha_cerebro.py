@@ -202,3 +202,48 @@ def test_modelo_sobrecarregado_tres_vezes_passa_para_o_proximo(monkeypatch):
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     _, u = g._gerar(None, ["oi"])
     assert u["modelo"] == "gemini-4-argon" and vistos == ["carbon", "carbon", "carbon", "argon"]
+
+
+def test_chamada_pendurada_passa_para_o_proximo_modelo(monkeypatch):
+    """Revisão de 09/12: o modelo que estoura o tempo sai da vez; o próximo da fila responde (antes repetia no mesmo e desistia)."""
+    import io
+    import json
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-4-carbon", "gemini-4-argon"), "gemini-4-carbon"
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append("carbon" if "carbon" in rq.full_url else "argon")
+        if "carbon" in rq.full_url:
+            raise TimeoutError("timed out")
+        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    _, u = g._gerar(None, ["oi"])
+    assert u["modelo"] == "gemini-4-argon" and vistos == ["carbon", "argon"]
+
+
+def test_queda_rapida_de_rede_tem_quatro_tentativas(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    esperas = []
+    monkeypatch.setattr(G.time, "sleep", lambda s: esperas.append(s))
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-4-carbon",), "gemini-4-carbon"
+    n = {"k": 0}
+
+    def abrir(rq, timeout=0):
+        n["k"] += 1
+        if n["k"] < 3:
+            raise urllib.error.URLError(ConnectionResetError("reset"))
+        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    _, u = g._gerar(None, ["oi"])
+    assert n["k"] == 3 and esperas == [2, 4]

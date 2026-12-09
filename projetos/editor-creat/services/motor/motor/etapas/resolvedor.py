@@ -866,18 +866,20 @@ class Resolvedor:
                                f"(câmera lenta de verdade precisa de {float(self.formato['fps']) * LENTO_FOLGA / vel:.0f} fps)")
         return vmin
 
-    def _fim_da_fonte(self, cid: str, s: float) -> float | None:
-        """Último segundo que a fonte tem para o plano que começa em `s` (o trecho, em fonte partida; senão o arquivo)."""
+    def _limites_da_fonte(self, cid: str, s: float) -> tuple[float, float | None]:
+        """(início, fim) do que a fonte tem para o plano que começa em `s`: o trecho, em fonte partida; senão o arquivo inteiro."""
         a = self.an[self.clipe[cid]["arquivo"]]
         trechos = (a.get("derivados") or {}).get("trechos") or []
+        d = (a.get("midia") or {}).get("duracao")
         if len(trechos) > 1:
             for t in trechos:
                 if t["ini"] - 0.05 <= s and (t.get("fim") is None or s <= t["fim"]):
-                    if t.get("fim") is not None:
-                        return float(t["fim"])
-                    break
-        d = (a.get("midia") or {}).get("duracao")
-        return float(d) if d else None
+                    fim = t.get("fim") if t.get("fim") is not None else d
+                    return float(t["ini"]), (float(fim) if fim else None)
+        return 0.0, (float(d) if d else None)
+
+    def _fim_da_fonte(self, cid: str, s: float) -> float | None:
+        return self._limites_da_fonte(cid, s)[1]
 
     def _cabe_na_fonte(self, planos: list) -> None:
         """09/12 (teste do modo ULTRA no ar): o "sem buraco" estendia o plano além do fim da gravação (C03 tem 6,7 s e o plano
@@ -891,7 +893,7 @@ class Resolvedor:
             cid = p.get("_clipe")
             if not cid or p.get("rampa") or p.get("_cena_ref") is not None:
                 continue
-            fim = self._fim_da_fonte(cid, p["s0"])
+            ini, fim = self._limites_da_fonte(cid, p["s0"])
             if not fim:
                 continue
             fim -= MARGEM_FIM_FONTE
@@ -905,9 +907,9 @@ class Resolvedor:
                     p["som_direto_db"] = None
                 continue
             s_antes, v_antes = p["s0"], vel
-            piso = max(0.0, float(p.get("_m0", p["s0"])))
+            piso = max(ini, float(p.get("_m0", p["s0"])))             # nunca antes do início do trecho da fonte
             recuo = min(excesso, max(0.0, p["s0"] - piso))            # 1. mais cedo, dentro do momento escolhido
-            recuo += min(excesso - recuo, 1.0, p["s0"] - recuo)       #    e até 1 s antes dele
+            recuo += max(0.0, min(excesso - recuo, 1.0, p["s0"] - recuo - ini))   # e até 1 s antes dele
             p["s0"] = round(p["s0"] - recuo, 4)
             excesso -= recuo
             if excesso > 1e-3:                                        # 2. fonte curta: câmera lenta até caber
@@ -928,6 +930,17 @@ class Resolvedor:
                 p["cor_cenas"] = trocas
             else:
                 p.pop("cor_cenas", None)
+            if abs(p["s0"] - s_antes) > 1e-3:
+                # o plano mudou de lugar na fonte: tudo o que dependia do s0 antigo é refeito (revisão de 09/12)
+                p["fonte"] = self.fonte_de(cid, p["s0"])
+                cx, cy = self._enquadre(cid, p["s0"], 1.0, 1.0)[0][2:4]
+                p["enquadre"] = [[k[0], k[1], cx, cy] + list(k[4:]) for k in p.get("enquadre") or []] or p.get("enquadre")
+                p["cor"] = self._cor(cid, p["s0"])
+                bal = self._balanco(cid, p["s0"])
+                if bal:
+                    p["balanco"] = bal
+                else:
+                    p.pop("balanco", None)
             if abs(p["s0"] - s_antes) > 1e-3 or abs(vel - v_antes) > 1e-3:
                 self.__dict__.setdefault("_ajustes_fonte", []).append(
                     {"clipe": cid, "t0": round(p["t0"], 2), "s0": [round(s_antes, 2), p["s0"]], "vel": [round(v_antes, 3), round(vel, 3)]})
@@ -1963,4 +1976,7 @@ def resolver(direcao: dict, catalogo: dict, analises, modelo_video: dict, trilha
     """analises: dict arquivo_id -> análise (ou lista)."""
     if isinstance(analises, list):
         analises = {a["arquivo"]["id"]: a for a in analises}
-    return Resolvedor(direcao, catalogo, analises, modelo_video, trilhas, **kw).resolver()
+    edl = Resolvedor(direcao, catalogo, analises, modelo_video, trilhas, **kw).resolver()
+    for c in (edl.get("sfx") or []) if isinstance(edl, dict) else []:      # 09/12: marca de trabalho nunca sai no EDL, por
+        c.pop("_transicao", None)                                           # qualquer caminho (o contrato reprovaria o filme)
+    return edl

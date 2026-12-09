@@ -209,12 +209,14 @@ ANGULOS_ULTRA = (
 )
 
 _TEMAS_PRESERVADOS = {
-    "trilha": r"m[uú]sic|trilha|batida|\bbpm\b|ritmo|animad|calm|agitad|som de fundo",
-    "estilo": r"estilo|\bcor\b|cores|look|filtro|tom\b|clim|escur|clar|contraste",
-    "letras": r"legend|letra|texto|escrit|fonte|tipograf|palavra",
-    "fecho": r"final|fecho|\bfim\b|encerr|logo|cta|chamada|convite",
-    "vel_fala": r"r[aá]pid|devagar|lent|velocidade|aceler",
-    "gancho": r"gancho|come[cç]o|in[ií]cio|abertura|primeir",
+    # fronteira de palavra nos temas curtos (revisão de 09/12: "excelente" casava "lent" e soltava a velocidade da fala;
+    # "custom" casava "tom"). O texto chega em minúsculas.
+    "trilha": r"m[uú]sic|trilha|batida|\bbpm\b|\britmo|animad|\bcalm|agitad|som de fundo",
+    "estilo": r"\bestilo|\bcor\b|\bcores\b|\blook\b|filtro|\btom\b|\bclima\b|escur|\bclar[oa]|contraste",
+    "letras": r"legend|\bletras?\b|\btextos?\b|escrit|\bfontes?\b|tipograf|\bpalavras?\b",
+    "fecho": r"\bfinal|fecho|\bfim\b|encerr|\blogo\b|\bcta\b|chamada|convite",
+    "vel_fala": r"r[aá]pid|\bdevagar\b|\blent[oa]s?\b|velocidade|aceler",
+    "gancho": r"gancho|\bcome[cç]o\b|\bin[ií]cio\b|abertura|\bprimeir",
 }
 
 
@@ -275,7 +277,9 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         # 09/12 (barra ULTRA no editor): mais 2 diretores com outros ângulos; fica a direção que resolve com menos problemas e
         # menos avisos, e as outras vão ao crítico como ideias para enxertar
         cands = [(direcao, edl, problemas)]
-        for i, ang in enumerate(ANGULOS_ULTRA[1:], start=2):
+        # cérebro "sessao" (direção escrita por uma pessoa ou por outra conversa): um pedido só; rival deixaria pedido órfão
+        angulos_rivais = ANGULOS_ULTRA[1:] if getattr(cerebro, "nome", "") != "sessao" else ()
+        for i, ang in enumerate(angulos_rivais, start=2):
             try:
                 with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as px:
                     d2, u3 = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
@@ -292,7 +296,12 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     e2, p2 = tentar(d2)
                     px.achou(f"Diretor {i}: {'resolveu' if e2 else 'não resolveu'}" + (f", conceito {d2.get('conceito')}" if d2.get("conceito") else ""))
                     cands.append((d2, e2, p2))
-            except Exception:  # noqa: BLE001 - um rival que falha nunca derruba a direção principal
+            except Exception as e:  # noqa: BLE001 - um rival que falha nunca derruba a direção principal
+                pago = getattr(e, "uso_pago", None)
+                if isinstance(pago, dict):                      # o que o rival gastou antes de falhar entra no livro
+                    usos.append(dict(pago, chamada="diretor"))
+                    if ao_usar:
+                        ao_usar(usos[-1], len(usos) - 1)
                 continue
         def pontos(c):
             d_, e_, p_ = c
@@ -311,6 +320,12 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                 revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
             except Exception as e:  # noqa: BLE001
                 from motor.cerebro.sessao import AguardandoDiretor
+                pago = getattr(e, "uso_pago", None)             # revisão de 09/12: chamada cobrada antes da falha entra no livro
+                if isinstance(pago, dict):
+                    usos.append(dict(pago, chamada="critico"))
+                    pc.modelo = pc.modelo or _modelo_do_uso(pago)
+                    if ao_usar:
+                        ao_usar(usos[-1], len(usos) - 1)
                 if isinstance(e, AguardandoDiretor) or edl is None:
                     raise                                      # sem direção que resolva, o crítico era a única saída
                 # 09/12: o crítico é a segunda olhada, não o filme. Se ele não responde, a direção que já resolveu segue

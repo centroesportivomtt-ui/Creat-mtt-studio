@@ -21,3 +21,11 @@ def test_pedido_de_musica_deixa_a_musica_nova():
 
 def test_sem_pedido_nada_muda():
     assert preservar_no_ajuste(NOVA, ANT, None) is NOVA
+
+
+def test_palavra_comum_nao_solta_campo_que_o_dono_nao_citou():
+    """Revisão de 09/12: "excelente" casava "lent" (velocidade da fala) e "customizado" casava "tom" (estilo)."""
+    d = preservar_no_ajuste(NOVA, ANT, "ficou excelente e customizado, só tira a parte do corredor")
+    assert d["vel_fala"] == ANT["vel_fala"] and d["estilo"] == ANT["estilo"]
+    assert preservar_no_ajuste(NOVA, ANT, "deixa a fala mais lenta")["vel_fala"] == NOVA["vel_fala"]
+    assert preservar_no_ajuste(NOVA, ANT, "muda o tom da cor")["estilo"] == NOVA["estilo"]
