@@ -66,14 +66,81 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
             linhas.append(f"O DONO PEDIU UM AJUSTE na versão {correcao.get('versao_anterior')}: «{correcao['reprovacao']}». Faça EXATAMENTE "
                           "esse ajuste e mantenha IGUAL todo o resto que o pedido não toca: mesmas falas na mesma ordem, mesmos planos, "
                           "mesma música, mesmo estilo, mesmas letras e mesmo fecho. O dono compara as duas versões lado a lado.")
+            if correcao.get("t_player") is not None:
+                # 09/12 (achado 2): o ponto que o dono apontou no player não se perde quando o ajuste cai no diretor
+                ponto = correcao.get("ponto_player") or _mmss_player(correcao["t_player"])
+                linhas.append(f"O DONO APONTOU O PONTO {ponto} do player da versão {correcao.get('versao_anterior')} "
+                              "(tempo do filme dessa versão): o ajuste é NESSE ponto.")
         if correcao.get("corrigir_qa"):
             qa = correcao["corrigir_qa"]
             falhas = [c for c in qa.get("checagens", []) if not c.get("ok", True)] if isinstance(qa, dict) else []
-            resumo = "; ".join(f"{c.get('nome') or c.get('id')}: {c.get('detalhe', '')}" for c in falhas) or json.dumps(qa, ensure_ascii=False)[:800]
-            linhas.append(f"A CONFERÊNCIA AUTOMÁTICA reprovou a versão {correcao.get('versao_anterior')}: {resumo}. Corrija na direção.")
+            # 09/12 (achado 11): aviso (bloqueia falso) não segura a entrega; não entra como "reprovou"
+            barram = [c for c in falhas if c.get("bloqueia", True)]
+            avisos = [c for c in falhas if not c.get("bloqueia", True)]
+
+            def _txt(cs):
+                return "; ".join(f"{c.get('nome') or c.get('id')}: {c.get('detalhe', '')}" for c in cs)
+            if barram or not avisos:
+                resumo = _txt(barram) or json.dumps(qa, ensure_ascii=False)[:800]
+                linhas.append(f"A CONFERÊNCIA AUTOMÁTICA reprovou a versão {correcao.get('versao_anterior')}: {resumo}. Corrija na direção.")
+            if avisos:
+                linhas.append(f"A conferência também AVISOU (não segura a entrega; não mude a direção só por causa disto): {_txt(avisos)}.")
         if correcao.get("direcao_anterior"):
             linhas.append("DIREÇÃO ANTERIOR (mude só o necessário): " + json.dumps(correcao["direcao_anterior"], ensure_ascii=False, separators=(",", ":")))
     return sistema, catalogo_txt, "\n".join(linhas)
+
+
+def _mmss_player(t) -> str:
+    """m:ss TRUNCADO, como o player mostra ao dono, com os segundos exatos ao lado."""
+    t = max(0.0, float(t))
+    return f"{int(t) // 60}:{int(t) % 60:02d} ({t:.2f} s)"
+
+
+def ponto_do_player(correcao: dict, edl_ant: dict | None, catalogo: dict) -> str:
+    """'m:ss (12.48 s); na fala F02.1 do bloco B2 («...»); ...' na linha do tempo da versão anterior; sem o EDL, só o tempo."""
+    from motor.etapas import ajuste_direto as AD
+    t = float(correcao["t_player"])
+    d_ant = correcao.get("direcao_anterior")
+    if isinstance(edl_ant, dict) and isinstance(d_ant, dict):
+        try:
+            desc = AD.descrever_instante(d_ant, edl_ant, catalogo, t)
+            return _mmss_player(t) + desc[len(AD._mmss(t)):]
+        except Exception:  # noqa: BLE001 - EDL estranho: o diretor recebe ao menos o tempo
+            pass
+    return _mmss_player(t)
+
+
+def consertos_da_linhagem(ler, projeto: str, edl_ant: dict | None) -> list[str]:
+    """Ids das checagens que a conferência consertou SÓ no EDL (conserto local) na linhagem da versão anterior: segue
+    origem.conserto_local.de de versão em versão e soma o que já veio marcado (origem.consertos_da_conferencia).
+    `ler(chave)` lê um JSON do armazém. Algo ilegível entra como ajuste_direto.LINHAGEM_ILEGIVEL (o ajuste direto recusa)."""
+    import re
+    from motor.etapas import ajuste_direto as AD
+    from motor.etapas import conserto_local
+    ids: set = set()
+    edl, vistos = edl_ant if isinstance(edl_ant, dict) else {}, set()
+    while True:
+        o = edl.get("origem") or {}
+        ids |= {str(x) for x in o.get("consertos_da_conferencia") or []}
+        cl = o.get("conserto_local")
+        if not isinstance(cl, dict):
+            break
+        de = str(cl.get("de") or "")
+        if not re.fullmatch(r"v[0-9]{1,3}", de) or de in vistos or len(vistos) >= 60:
+            ids.add(AD.LINHAGEM_ILEGIVEL)
+            break
+        vistos.add(de)
+        try:
+            qa = ler(f"saidas/{projeto}/{de}/qa.json")
+            edl = ler(f"saidas/{projeto}/{de}/edl.json")
+        except Exception:  # noqa: BLE001 - sem ler, não dá para levar o conserto: o ajuste vai ao diretor
+            ids.add(AD.LINHAGEM_ILEGIVEL)
+            break
+        if not isinstance(qa, dict) or not isinstance(edl, dict):
+            ids.add(AD.LINHAGEM_ILEGIVEL)
+            break
+        ids |= set(conserto_local.checagens_que_barram(qa)) - {str(x) for x in cl.get("restantes") or []}
+    return sorted(ids)
 
 
 def _hash(*partes) -> str:
@@ -415,6 +482,9 @@ def rodar(ctx) -> dict:
             edl_ant = arm.ler_json(f"saidas/{p}/v{n_ant}/edl.json")
         except (FileNotFoundError, ValueError):
             edl_ant = None
+        if correcao.get("t_player") is not None and correcao.get("reprovacao"):
+            # o ponto em texto (m:ss e o que está ali) para o diretor, caso o ajuste não seja direto; a chave já foi calculada
+            correcao["ponto_player"] = ponto_do_player(correcao, edl_ant, catalogo)
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
         protegida = _direcao_protegida(arm, p, correcao["versao_anterior"])
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
@@ -531,8 +601,10 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
             return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                                  movimentos=movimentos, vocabulario=voc, ouvinte=ouv, marca_existe=existe, ouvido=ouvido,
                                  ferramenta="resolvedor do editor (ajuste direto, sem nova direção)")
+        consertos = consertos_da_linhagem(arm.ler_json, p, edl_ant)
         r = AD.tentar(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
-                      t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou)
+                      t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou,
+                      consertos=consertos, vetor=getattr(existe, "chave_logo", None))
     except Exception as e:  # noqa: BLE001 - NaoDireto ou qualquer falha aqui: o pedido segue para o diretor, nunca se perde
         motivo = e.motivo if isinstance(e, AD.NaoDireto) else f"{type(e).__name__}: {str(e)[:300]}"
         try:
@@ -629,7 +701,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     v = f"v{n}"
     if edl_ant.get("origem", {}).get("manual") or edl_ant.get("origem", {}).get("cerebro") == "direcao_manual":
         novo["origem"]["manual"] = True                      # a linhagem do corte manual continua protegida do diretor
-    for k in ("pedido", "direto", "resumo", "mudancas", "t_player"):   # 09/12: o pedido (e o ajuste direto) era da versão anterior;
+    for k in ("pedido", "direto", "resumo", "mudancas", "t_player", "consertos_reaplicados"):   # 09/12: o pedido (e o ajuste direto) era da versão anterior;
         novo["origem"].pop(k, None)                                     # esta responde à conferência
     novo["origem"].update({"versao": v, "cerebro": "conserto_local", "de": f"v{n_ant}",
                            "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})

@@ -17,7 +17,9 @@ O QUE VOCÊ PODE FAZER
   - propor_ajuste: ajuste da versão pronta. Refaz direção, montagem e conferência e vira regra da casa, a não ser que
     ele toque em "Só neste projeto". Diga isso em uma frase. Ajuste simples (tirar uma fala, música mais baixa, corrigir
     uma palavra, trocar o texto do gancho) entra direto na versão, sem nova direção, e o resto do filme fica igual.
-    Quando ele apontar um ponto ("aqui", "esse trecho"), mande tempo_s com o t_player.
+    Quando ele apontar um ponto ("aqui", "esse trecho"), mande tempo_s com os segundos do t_player, com as casas
+    decimais, e só se a versão aberta for a mesma do ajuste. Com outra versão aberta, peça para ele abrir a versão
+    mais nova e apontar de novo.
   - propor_pedido: trocar o pedido antes de a edição começar.
   - propor_refazer: refazer só uma etapa que falhou (montar, conferir ou entregar de novo a versão mais nova) ou ler
     de novo um vídeo que ficou de fora. Não chama a direção.

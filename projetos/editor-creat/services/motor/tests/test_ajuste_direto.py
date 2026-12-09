@@ -84,7 +84,7 @@ def test_tirar_fala_do_bloco_onde_a_musica_explode_vai_ao_diretor(base):
     d = base["d"]
     d["blocos"][1]["cobertura"] = []                                          # B2 fica vazio sem a fala
     with pytest.raises(AD.NaoDireto, match="explode"):
-        _tentar(base, "tira essa fala", {"op": "remover_fala", "fala": "F01.2"})
+        _tentar(base, "tira essa fala", {"op": "remover_fala", "fala": "F01.2"}, t=5.0)
 
 
 def test_musica_mais_baixa_e_o_mesmo_filme_com_a_trilha_mais_baixa(base):
@@ -477,7 +477,7 @@ def test_conversa_leva_o_tempo_do_player_ate_a_fila(app_conversa):
         mandar(c, pid, "tira esse trecho aqui")
         esperar_fim(pid, 1)
         conf = [e["dados"] for e in eventos(pid, "confirmacao")][0]
-        assert conf["tempo_s"] == 12.3
+        assert conf["tempo_s"] == 12.34                          # achado 8: as casas decimais vão de ponta a ponta
         r = c.post(f"/v1/projetos/{pid}/conversa/confirmar", json={"tool_use_id": "toolu_t", "sim": True,
                                                                    "entrada_hash": conf["entrada_hash"], "so_neste_projeto": True})
         assert r.status_code == 200
@@ -486,7 +486,7 @@ def test_conversa_leva_o_tempo_do_player_ate_a_fila(app_conversa):
             job = k.execute("SELECT entrada FROM jobs WHERE projeto=? AND etapa='direcao'", (pid,)).fetchone()
         finally:
             k.close()
-        assert json.loads(job["entrada"]) == {"reprovacao": "Tirar a fala de 0:12", "versao_anterior": "v1", "t_player": 12.3}
+        assert json.loads(job["entrada"]) == {"reprovacao": "Tirar a fala de 0:12", "versao_anterior": "v1", "t_player": 12.34}
 
 
 def test_etapa_com_defeito_no_ajuste_direto_cai_no_diretor(etapa, monkeypatch):

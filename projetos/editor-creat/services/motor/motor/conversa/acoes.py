@@ -133,7 +133,8 @@ TEXTO_NOTA_FEITO = "Nota guardada."
 
 
 def _mmss(t: float) -> str:
-    t = max(0, int(round(float(t))))
+    """m:ss TRUNCADO, como o player mostra ao dono (12,6 s é 0:12)."""
+    t = max(0, int(float(t)))
     return f"{t // 60}:{t % 60:02d}"
 
 
@@ -268,6 +269,35 @@ def _exec_nota(cfg, pid, e, esp, so_neste_projeto):
     return anotar(cfg, pid, e), TEXTO_NOTA_FEITO
 
 
+def _contexto_do_dono(con, pid: str) -> dict | None:
+    """O contexto da tela (versão aberta, t_player) da última fala do dono que trouxe o ponto do player."""
+    for r in con.execute("SELECT dados FROM eventos WHERE projeto=? AND tipo='fala_dono' ORDER BY id DESC LIMIT 20", (pid,)):
+        try:
+            ctx = (json.loads(r["dados"] or "{}") or {}).get("contexto")
+        except ValueError:
+            continue
+        if isinstance(ctx, dict) and ctx.get("t_player") is not None:
+            return ctx
+    return None
+
+
+def normalizar_ajuste(con, pid: str, e: dict) -> dict:
+    """09/12 (achado 6): o tempo_s só vale no filme da versão em que o dono pausou. A guarda obriga o ajuste a ser da versão
+    mais nova; se a versão aberta no player era outra, o mesmo segundo cai em outra fala: o ponto sai e o cartão avisa."""
+    out = {"versao": e["versao"], "o_que_mudar": " ".join(e["o_que_mudar"].split()),
+           **({"vozes": e["vozes"]} if e.get("vozes") in ("auto", "uma", "varias") else {})}
+    if e.get("tempo_s") is None:
+        return out
+    t = round(float(e["tempo_s"]), 2)
+    ctx = _contexto_do_dono(con, pid)
+    aberta = str((ctx or {}).get("versao") or "")
+    if aberta and aberta != e["versao"]:
+        out["ponto_descartado"] = {"versao": aberta, "tempo_s": t}
+    else:
+        out["tempo_s"] = t
+    return out
+
+
 class Cartao:
     """Uma ação da conversa com toque: normalizar (vira a entrada do entrada_hash), guarda (ao criar e no toque), montar o
     cartão (texto do código) e executar (as funções das rotas; as novas abrem a própria transação e levantam Recusa)."""
@@ -320,9 +350,7 @@ def _cartao_trilha(cfg, con, pid, e):
 
 CARTOES = {
     "propor_ajuste": Cartao(
-        lambda cfg, con, pid, e: {"versao": e["versao"], "o_que_mudar": " ".join(e["o_que_mudar"].split()),
-                                  **({"vozes": e["vozes"]} if e.get("vozes") in ("auto", "uma", "varias") else {}),
-                                  **({"tempo_s": round(float(e["tempo_s"]), 1)} if e.get("tempo_s") is not None else {})},
+        lambda cfg, con, pid, e: normalizar_ajuste(con, pid, e),
         lambda cfg, con, pid, e, tool_use_id=None: guarda_ajuste(con, pid, e["versao"], tool_use_id=tool_use_id),
         _cartao_ajuste, _exec_ajuste),
     "propor_pedido": Cartao(
@@ -475,18 +503,27 @@ def cartao_ajuste(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
     trecho = repete_de_fora(entrada["o_que_mudar"], textos_de_fora(con, pid, ja_lidos))
     vozes_antes = _pedido_atual(cfg, pid).get("vozes") or "auto"
     muda_vozes = entrada.get("vozes") and entrada["vozes"] != vozes_antes
+    # ajuste apontado num ponto é deste filme (não vira regra da casa), mesmo quando o ponto era de outra versão e saiu
+    pontual = entrada.get("tempo_s") is not None or bool(entrada.get("ponto_descartado"))
     c = {"turno": turno, "tool_use_id": tool_use_id, "acao": "ajuste", "versao": v, "titulo": f"Pedir ajuste da {v}",
          **({"mudancas": [{"campo": NOME_CAMPO["vozes"], "antes": ROTULO_VOZES.get(vozes_antes, vozes_antes),
                                 "depois": ROTULO_VOZES[entrada["vozes"]]}]} if muda_vozes else {}),
          **({"tempo_s": entrada["tempo_s"]} if entrada.get("tempo_s") is not None else {}),
          "texto_exato": entrada["o_que_mudar"], "refaz": ["direcao", "montagem", "qa"], "comeca_agora": True,
-         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": trecho is None and entrada.get("tempo_s") is None,
+         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": trecho is None and not pontual,
          "volta": (f"A {v} continua guardada. Vira regra da casa e vale para TODOS os projetos, como no botão Pedir ajuste."
-                   if trecho is None and entrada.get("tempo_s") is None
+                   if trecho is None and not pontual
                    else f"A {v} continua guardada. Vale só para este projeto: não vira regra da casa.")}
+    avisos = []
     if trecho is not None:
-        c["atencao"] = (f"Este texto repete algo que veio de fora (fala de vídeo ou texto de cliente): “{trecho}”. "
-                        "Confira antes de tocar. Por segurança, ele não vira regra da casa.")
+        avisos.append(f"Este texto repete algo que veio de fora (fala de vídeo ou texto de cliente): “{trecho}”. "
+                      "Confira antes de tocar. Por segurança, ele não vira regra da casa.")
+    pd = entrada.get("ponto_descartado")
+    if isinstance(pd, dict):
+        avisos.append(f"O ponto apontado ({_mmss(pd.get('tempo_s') or 0)}) era da {pd.get('versao')}, não da {v}: o ajuste vai "
+                      f"sem o ponto. Para apontar, abra a {v} no player e aponte de novo.")
+    if avisos:
+        c["atencao"] = " ".join(avisos)
     return c
 
 

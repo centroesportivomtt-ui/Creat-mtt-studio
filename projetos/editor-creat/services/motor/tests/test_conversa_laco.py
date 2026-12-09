@@ -325,7 +325,7 @@ def test_contexto_da_tela_vai_numa_linha_do_sistema(app_conversa):
         esperar_fim(pid)
         assert eventos(pid, "fala_dono")[0]["dados"] == {"turno": r.json()["turno"], "texto": "corta aqui", "via": "audio",
                                                          "contexto": {"versao": "v1", "t_player": 12.4, "tela": "player"}}
-    assert f.pedidos[0]["messages"][0]["content"][0]["text"] == "[tela: player · versão aberta: v1 · t_player: 0:12]\ncorta aqui"
+    assert f.pedidos[0]["messages"][0]["content"][0]["text"] == "[tela: player · versão aberta: v1 · t_player: 0:12 = 12.4 s]\ncorta aqui"
 
 
 def test_capitulo_novo_quando_o_contexto_passa_de_60_mil(app_conversa):

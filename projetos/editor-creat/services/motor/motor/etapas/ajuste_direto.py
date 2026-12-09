@@ -81,7 +81,7 @@ OPERAÇÕES (lista fechada; qualquer outra coisa = "direto": false):
 - {"op":"tirar_trilha"}: só quando ele pedir com todas as letras para tirar a música.
 - {"op":"vel_fala","passos":1}: fala mais rápida (positivo) ou mais devagar (negativo); cada passo é 0,05x.
 - {"op":"corrigir_palavra","fala":"F01.1","de":"creit","para":"creat"}: palavra errada na legenda. "de" exatamente como está
-  na transcrição daquela fala; "para" como ele disse.
+  na transcrição daquela fala; "para" com as palavras que ele disse (se ele não disse a palavra certa, "direto": false).
 - {"op":"gancho_texto","linhas":["NÃO É SÓ","GRAVAR"]}: trocar o texto do gancho pelo texto que ele DITOU (copie as palavras
   dele; até 4 linhas de até 40 caracteres).
 - {"op":"fecho_cta","cta":"..."}: trocar o convite do fim pelo texto que ele ditou (até 40 caracteres).
@@ -255,23 +255,29 @@ def resumir(direcao: dict, edl: dict, catalogo: dict, t: float | None = None, ve
         for s in b.get("sons") or []:
             linhas.append(f"  som real: «{s.get('desc')}» ({s.get('papel')})")
     if t is not None:
-        i = instante(d, edl, catalogo, t)
-        partes = [f"INSTANTE DO PLAYER: {_mmss(i['t'])}"]
-        if i.get("fala"):
-            e = falas_edl.get((i.get("bloco"), i["fala"])) or {}
-            partes.append(f"{'perto da' if i.get('perto') else 'na'} fala {i['fala']} do bloco {i.get('bloco')} («{(e.get('texto') or '')[:120]}»)")
-        else:
-            partes.append("sem fala nesse ponto")
-        if i.get("cobertura"):
-            partes.append(f"imagem de cobertura {i['cobertura']['m']} (efeito {i['cobertura']['efeito']})")
-        elif i.get("bloco_imagem"):
-            partes.append(f"imagem do bloco {i['bloco_imagem']}")
-        if i.get("transicao_do_bloco"):
-            partes.append(f"transição que fecha o {i['transicao_do_bloco']} logo ali")
-        if i.get("palavras"):
-            partes.append(f"palavras na tela em volta desse ponto: «{i['palavras']}»")
-        linhas.append("; ".join(partes))
+        linhas.append("INSTANTE DO PLAYER: " + descrever_instante(d, edl, catalogo, t))
     return "\n".join(linhas)
+
+
+def descrever_instante(direcao: dict, edl: dict, catalogo: dict, t: float) -> str:
+    """O ponto do player em texto: m:ss TRUNCADO (o que o player mostra ao dono) e o que está ali (fala, imagem, transição,
+    palavras na tela). Vai ao leitor do ajuste direto e, quando o ajuste cai no diretor, ao prompt da direção."""
+    i = instante(direcao, edl, catalogo, t)
+    partes = [_mmss(t)]
+    if i.get("fala"):
+        e = _falas_do_edl(edl).get((i.get("bloco"), i["fala"])) or {}
+        partes.append(f"{'perto da' if i.get('perto') else 'na'} fala {i['fala']} do bloco {i.get('bloco')} («{(e.get('texto') or '')[:120]}»)")
+    else:
+        partes.append("sem fala nesse ponto")
+    if i.get("cobertura"):
+        partes.append(f"imagem de cobertura {i['cobertura']['m']} (efeito {i['cobertura']['efeito']})")
+    elif i.get("bloco_imagem"):
+        partes.append(f"imagem do bloco {i['bloco_imagem']}")
+    if i.get("transicao_do_bloco"):
+        partes.append(f"transição que fecha o {i['transicao_do_bloco']} logo ali")
+    if i.get("palavras"):
+        partes.append(f"palavras na tela em volta desse ponto: «{i['palavras']}»")
+    return "; ".join(partes)
 
 
 # ---------------- o leitor (Gemini barato, chamada curta) ----------------
@@ -386,7 +392,65 @@ def _bloco(d: dict, bid: str) -> dict:
     return b
 
 
-def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict, pedido: str) -> Aplicado:
+ORDINAL_PRIMEIRA = {"primeira", "primeiro", "comeco", "inicio"}
+ORDINAL_ULTIMA = {"ultima", "ultimo", "final", "fim"}
+
+
+def _citacao(texto_fala: list[str], pedido: str) -> bool:
+    """O pedido cita a fala: um trecho entre aspas, ou 3 palavras seguidas do pedido (2 delas com 3+ letras), dentro dela."""
+    if not texto_fala:
+        return False
+    for q in _ASPAS.findall(str(pedido or "")):
+        tq = _tokens(q)
+        if tq and _contem(texto_fala, tq):
+            return True
+    ped = _tokens(_ASPAS.sub(" ", str(pedido or "")))
+    n = min(3, len(texto_fala))
+    for i in range(len(ped) - n + 1):
+        trecho = ped[i:i + n]
+        if sum(len(w) >= 3 for w in trecho) >= min(2, n) and _contem(texto_fala, trecho):
+            return True
+    return False
+
+
+def alvo_apontado(fala: str, bloco: str, *, direcao_ant: dict, edl_ant: dict, catalogo: dict, pedido: str,
+                  t_player: float | None) -> bool:
+    """A fala a tirar foi apontada pelo DONO, não só pelo leitor (achado 5, 09/12): pelo instante do player, por uma citação
+    do que ela diz, por primeira/última fala (do filme ou da pessoa citada) ou pelo nome da pessoa que só tem essa fala.
+    Sem nenhum desses, o diretor decide (o leitor pode ter lido instrução da transcrição ou errado com confiança alta)."""
+    falas_edl, falas_cat = _falas_do_edl(edl_ant), _falas_cat(catalogo)
+    fc = falas_cat.get(fala) or {}
+    e = falas_edl.get((bloco, fala))
+    texto_f = _tokens(" ".join(x for x in (str(fc.get("texto") or ""), str((e or {}).get("texto") or "")) if x))
+    if t_player is not None:
+        t = float(t_player)
+        i = instante(direcao_ant, edl_ant, catalogo, t)
+        if i.get("fala") == fala and i.get("bloco") in (None, bloco):
+            return True
+        if e and float(e["t0"]) - 1.0 <= t <= float(e["t1"]) + 1.0:
+            return True
+        if e is None and i.get("bloco") == bloco and i.get("palavras"):     # fala colada na peça da anterior (montagem)
+            comum = set(texto_f) & set(_tokens(i["palavras"]))
+            if texto_f and len(comum) >= min(3, len(set(texto_f))):
+                return True
+    if _citacao(texto_f, pedido):
+        return True
+    toks = set(_tokens(_ASPAS.sub(" ", str(pedido or ""))))
+    ordem = [(b.get("id"), f.get("id")) for b in direcao_ant.get("blocos") or [] for f in b.get("falas") or []]
+    falante = str(fc.get("falante") or "").strip()
+    if falante and set(_tokens(falante)) and set(_tokens(falante)) <= toks:
+        ordem = [(b, f) for b, f in ordem if str((falas_cat.get(f) or {}).get("falante") or "").strip() == falante]
+        if ordem == [(bloco, fala)]:
+            return True
+    if ordem and toks & ORDINAL_PRIMEIRA and ordem[0] == (bloco, fala):
+        return True
+    if ordem and toks & ORDINAL_ULTIMA and ordem[-1] == (bloco, fala):
+        return True
+    return False
+
+
+def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict, pedido: str,
+            t_player: float | None = None) -> Aplicado:
     """Cópia da direção anterior com as operações aplicadas. Operação inválida ou alvo que não existe: NaoDireto."""
     from motor.etapas.catalogo import norm
     d = copy.deepcopy(direcao_ant)
@@ -406,11 +470,12 @@ def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict
             if len(onde) != 1:
                 raise NaoDireto(f"a fala {op['fala']} " + ("não está na direção" if not onde else "aparece em mais de um bloco"))
             b = onde[0]
+            if not alvo_apontado(op["fala"], b["id"], direcao_ant=direcao_ant, edl_ant=edl_ant, catalogo=catalogo, pedido=pedido,
+                                 t_player=t_player):
+                raise NaoDireto(f"a fala {op['fala']} não foi apontada pelo dono (nem pelo ponto do player, nem por citação)")
             b["falas"] = [f for f in b["falas"] if f.get("id") != op["fala"]]
             b["cobertura"] = [c for c in b.get("cobertura") or [] if c.get("sobre") != op["fala"]]
-            for ch in b.get("chips") or []:
-                if ch.get("sobre") == op["fala"]:
-                    ch["sobre"] = None
+            _chips_sem_a_fala(b, op["fala"], falas_cat)
             ap.removidas.add((b["id"], op["fala"]))
             ap.mexeu_falas = True
             e = falas_edl.get((b["id"], op["fala"]))
@@ -451,6 +516,8 @@ def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict
             bruto = [norm(w).replace(" ", "") for w in str((falas_cat.get(op["fala"]) or {}).get("texto") or "").split()]
             if not _contem(bruto, _tokens(op["de"])):
                 raise NaoDireto(f"«{op['de'][:40]}» não está na transcrição da fala {op['fala']}")
+            if not _ditado(op["para"], pedido):          # texto que vai para a tela: só com as palavras que o dono disse
+                raise NaoDireto("a palavra nova da legenda não foi ditada pelo dono")
             for b, f in onde:
                 cor = [c for c in (f.get("corrigir") or []) if _tokens(c.get("de", "")) != _tokens(op["de"])]
                 if len(cor) >= 6:
@@ -521,9 +588,31 @@ def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict
     return ap
 
 
+def _chips_sem_a_fala(b: dict, fala: str, falas_cat: dict) -> None:
+    """O chip de nome preso à fala tirada não pode ficar flutuando no começo do bloco (nome de pessoa errado na tela, achado 4):
+    se a mesma pessoa ainda fala no bloco, o chip vai para a primeira fala dela; senão, sai."""
+    quem = str((falas_cat.get(fala) or {}).get("falante") or "").strip()
+    outra = next((f.get("id") for f in b.get("falas") or []
+                  if quem and str((falas_cat.get(f.get("id")) or {}).get("falante") or "").strip() == quem), None)
+    chips = []
+    for ch in b.get("chips") or []:
+        if ch.get("sobre") != fala:
+            chips.append(ch)
+        elif outra:
+            chips.append({**ch, "sobre": outra})
+    if chips:
+        b["chips"] = chips
+    elif "chips" in b:
+        b["chips"] = []
+
+
+# o que o bloco mostra por conta própria (cartões e textos): sumir com o bloco vazio levaria isso junto sem o dono pedir
+PROPRIOS_DO_BLOCO = ("tese", "tese_serie", "numero", "relogio", "palavra_tela", "contorno", "texto_tela", "rota", "serie")
+
+
 def _limpar_blocos_vazios(d: dict) -> None:
     """Bloco que ficou sem fala e sem imagem sai; a curva da música perde a posição dele. Se a música explodia ou trocava
-    nele, a mudança deixa de ser simples."""
+    nele, ou se ele tinha cartão ou texto próprio (tese, número, relógio...), a mudança deixa de ser simples."""
     blocos = d.get("blocos") or []
     vazios = [i for i, b in enumerate(blocos) if not b.get("falas") and not b.get("cobertura")]
     if not vazios:
@@ -532,6 +621,9 @@ def _limpar_blocos_vazios(d: dict) -> None:
     tr = d.get("trilha") or {}
     if tr.get("drop_em") in ids or ids & set(tr.get("troca_em") or []):
         raise NaoDireto("a fala tirada leva junto o bloco onde a música explode")
+    perdidos = sorted({k for i in vazios for k in PROPRIOS_DO_BLOCO if blocos[i].get(k)})
+    if perdidos:
+        raise NaoDireto(f"a fala tirada leva junto o que o bloco mostra ({', '.join(perdidos)})")
     if len(vazios) == len(blocos):
         raise NaoDireto("nenhum bloco sobraria")
     curva = tr.get("curva")
@@ -634,10 +726,46 @@ def faixa_duracao(dur_nova: float, dur_ant: float, alvo: float | None) -> str | 
 
 
 # ---------------- o caminho inteiro (sem banco: testável) ----------------
+# ---------------- consertos da conferência que moram só no EDL (achado 3, 09/12) ----------------
+# O conserto local (direcao._conserto_local) mexe só no EDL e copia a direção. Resolver a direção de novo perderia esses
+# consertos. Os que valem para o filme inteiro voltam no EDL novo; os presos a um trecho (plano, peça de voz, corte) não têm
+# como ser levados com segurança para uma linha do tempo que mudou: aí o ajuste não é direto.
+CONSERTOS_DO_FILME = ("zona_segura", "true_peak", "logo_100", "tom_sala_sem_voz")
+LINHAGEM_ILEGIVEL = "?"
+
+
+def reaplicar_consertos(edl: dict, edl_ant: dict, consertos, vetor=None) -> list[str]:
+    """Leva para o EDL recém-resolvido o que a conferência consertou na linhagem da versão anterior. Devolve o que voltou.
+    NaoDireto quando algum conserto é preso a trecho ou a linhagem não pôde ser lida."""
+    ids = set(consertos or [])
+    if not ids:
+        return []
+    presos = sorted(ids - set(CONSERTOS_DO_FILME) - {LINHAGEM_ILEGIVEL})
+    if LINHAGEM_ILEGIVEL in ids:
+        raise NaoDireto("não consegui ler os consertos que a conferência fez nas versões anteriores")
+    if presos:
+        raise NaoDireto(f"a versão anterior tem conserto da conferência preso a trecho ({', '.join(presos)}); "
+                        "refazer a direção sem ele mudaria o que não foi pedido")
+    feitos = []
+    leg_ant, leg = edl_ant.get("legendas") or {}, edl.get("legendas")
+    if isinstance(leg, dict) and leg_ant.get("y") is not None and leg.get("y") != leg_ant.get("y"):
+        leg["y"] = leg_ant["y"]                    # zona segura / legenda fora do rosto: o y é um só para o filme todo
+        feitos.append(f"legendas na altura da versão anterior ({float(leg_ant['y']):.2f})")
+    if "tom_sala_sem_voz" in ids and isinstance(edl_ant.get("tom_sala"), dict) and edl.get("tom_sala") != edl_ant["tom_sala"]:
+        edl["tom_sala"] = copy.deepcopy(edl_ant["tom_sala"])    # trecho da FONTE (não do filme): vale igual na versão nova
+        feitos.append("tom de sala da versão anterior")
+    if "logo_100" in ids:
+        from motor.etapas import conserto_local
+        feitos += conserto_local.consertar_logo(edl, vetor)
+    return feitos
+
+
 def tentar(*, pedido: str, direcao_ant: dict, edl_ant: dict, catalogo: dict, resolver, t_player: float | None = None,
-           versao_ant: str | None = None, ler=None, ao_usar=None, limiar: float = LIMIAR) -> dict:
+           versao_ant: str | None = None, ler=None, ao_usar=None, limiar: float = LIMIAR, consertos=None, vetor=None) -> dict:
     """Devolve {direcao, edl, itens, resumo, usos, leitura}. Levanta NaoDireto (com os usos pagos) quando o diretor assume.
-    `resolver(direcao) -> (edl | None, problemas)`; `ler(pedido, resumo) -> (leitura, uso)`; `ao_usar(uso)` grava o gasto."""
+    `resolver(direcao) -> (edl | None, problemas)`; `ler(pedido, resumo) -> (leitura, uso)`; `ao_usar(uso)` grava o gasto.
+    `consertos` = ids das checagens que a conferência consertou só no EDL na linhagem da versão anterior
+    (direcao.consertos_da_linhagem); `vetor(slug)` = a logo da marca em vetor (para refazer o conserto da logo)."""
     import validar
     usos: list = []
 
@@ -667,7 +795,7 @@ def tentar(*, pedido: str, direcao_ant: dict, edl_ant: dict, catalogo: dict, res
     if motivo:
         raise NaoDireto(motivo, usos)
     try:
-        ap = aplicar(direcao_ant, leitura["ops"], edl_ant=edl_ant, catalogo=catalogo, pedido=pedido)
+        ap = aplicar(direcao_ant, leitura["ops"], edl_ant=edl_ant, catalogo=catalogo, pedido=pedido, t_player=t_player)
     except NaoDireto as e:
         raise NaoDireto(e.motivo, usos) from None
     erros = validar.erros("direcao", ap.direcao)
@@ -693,6 +821,14 @@ def tentar(*, pedido: str, direcao_ant: dict, edl_ant: dict, catalogo: dict, res
                   faixa_duracao(edl["duracao"], edl_ant.get("duracao"), ap.direcao.get("duracao_alvo"))):
             if m:
                 raise NaoDireto(m, usos)
+        try:
+            reaplicados = reaplicar_consertos(edl, edl_ant, consertos, vetor)
+        except NaoDireto as e:
+            raise NaoDireto(e.motivo, usos) from None
+        if reaplicados:
+            edl.setdefault("origem", {})["consertos_reaplicados"] = reaplicados[:12]
+    if consertos:          # a linhagem continua sabendo o que a conferência consertou (o próximo ajuste direto também leva)
+        edl.setdefault("origem", {})["consertos_da_conferencia"] = sorted(set(consertos))
     erros = validar.erros("edl", edl)
     if erros:
         raise NaoDireto("o EDL ajustado saiu do contrato: " + "; ".join(erros[:3]), usos)
@@ -703,7 +839,7 @@ def tentar(*, pedido: str, direcao_ant: dict, edl_ant: dict, catalogo: dict, res
 
 # o que é da versão (quem fez, de onde veio, o que pediu): sai da cópia do EDL anterior e a versão nova escreve o seu
 ORIGEM_DA_VERSAO = ("versao", "cerebro", "critica", "de", "pedido", "t_player", "direto", "resumo", "mudancas", "conserto_local",
-                    "trocou_trilha_de", "fontes_do_envio")
+                    "trocou_trilha_de", "fontes_do_envio", "consertos_reaplicados")
 
 
 def _resolver(resolver, direcao: dict):

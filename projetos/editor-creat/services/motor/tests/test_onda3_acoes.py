@@ -502,7 +502,7 @@ def test_aqui_pelo_tempo_do_player(app_conversa):
         esperar_fim(pid)
     ult = f.pedidos[0]["messages"][-1]["content"]
     txt = ult[-1]["text"] if isinstance(ult, list) else ult
-    assert txt.startswith("[tela: fio · versão aberta: v1 · t_player: 0:12]\ncorta aqui")
+    assert txt.startswith("[tela: fio · versão aberta: v1 · t_player: 0:12 = 12.3 s]\ncorta aqui")
 
 
 def test_nenhuma_ferramenta_apaga_nada():

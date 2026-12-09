@@ -19,7 +19,7 @@ from motor import banco
 from motor.cerebro.anthropic_api import esquema_para_api
 from motor.conversa import acoes
 
-FERRAMENTAS_VERSAO = "4"   # 09/12: propor_ajuste ganhou "tempo_s" (o ponto do player vai estruturado até o ajuste direto)
+FERRAMENTAS_VERSAO = "5"   # 09/12: propor_ajuste ganhou "tempo_s" (o ponto do player vai estruturado até o ajuste direto); 5: tempo_s com as casas decimais e só da versão aberta
 LIMITE_DE_FORA = 600
 POR_PAGINA = 12
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
@@ -64,8 +64,10 @@ ESQUEMAS = {
                        "como ele diria a um montador: o que muda, onde (mm:ss) e o que não pode mudar. Vale também para a versão que a "
                        "conferência segurou. vozes (opcional) troca o campo Vozes do pedido junto: 'varias' quando mais de uma pessoa fala "
                        "de propósito (bastidor, entrevista, conversa), senão a conferência reprova a outra voz. tempo_s (opcional): "
-                       "quando ele apontar um ponto ('aqui', 'esse trecho', 'isso'), o t_player da linha [tela: ...] em segundos, no "
-                       "filme dessa versão; o editor acha a fala e o plano desse ponto. Confira antes ver_projeto.pode.",
+                       "quando ele apontar um ponto ('aqui', 'esse trecho', 'isso'), copie os segundos do t_player da linha [tela: ...] "
+                       "COM as casas decimais (t_player: 0:12 = 12.48 s -> 12.48), e só se a versão aberta na linha for a mesma "
+                       "versao do ajuste (o ponto de outra versão cai em outra fala); o editor acha a fala e o plano desse ponto. "
+                       "Confira antes ver_projeto.pode.",
         "input_schema": _obj({"versao": VERSAO, "o_que_mudar": {"type": "string", "minLength": 3, "maxLength": 1000},
                               "vozes": {"enum": ["auto", "uma", "varias"]},
                               "tempo_s": {"type": "number", "minimum": 0, "maximum": 3600}},

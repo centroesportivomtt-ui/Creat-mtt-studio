@@ -162,6 +162,11 @@ def _ficha(cfg, con, pid: str, n: int) -> str:
     return "\n".join(linhas)
 
 
+def _seg(t: float) -> str:
+    """Segundos com até 2 casas, sem zeros sobrando (12.4, 12.48, 12)."""
+    return f"{t:.2f}".rstrip("0").rstrip(".")
+
+
 def _renderizar(texto: str, contexto: dict | None) -> str:
     if not contexto:
         return texto
@@ -171,8 +176,10 @@ def _renderizar(texto: str, contexto: dict | None) -> str:
     if contexto.get("versao"):
         partes.append(f"versão aberta: {contexto['versao']}")
     if contexto.get("t_player") is not None:
-        t = int(round(float(contexto["t_player"])))
-        partes.append(f"t_player: {t // 60}:{t % 60:02d}")
+        # 09/12 (achado 8): m:ss TRUNCADO (o que o player mostra ao dono) e os segundos com as casas decimais (o que vai em
+        # tempo_s); arredondar para o segundo inteiro trocava a fala apontada perto da borda entre duas falas
+        t = max(0.0, float(contexto["t_player"]))
+        partes.append(f"t_player: {int(t) // 60}:{int(t) % 60:02d} = {_seg(t)} s")
     return (f"[{' · '.join(partes)}]\n" if partes else "") + texto
 
 
