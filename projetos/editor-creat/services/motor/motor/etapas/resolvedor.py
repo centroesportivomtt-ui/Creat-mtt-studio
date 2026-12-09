@@ -134,6 +134,29 @@ def ortografia_da_casa(txt: str) -> str:
     return f"{pre}{certo}{pos}" if certo else txt
 
 
+def desmentidas(palavras: list[str]) -> set[int]:
+    """09/12: índices das palavras em que a vizinha desmente a troca da casa ("Juan Carlos", "civilização suméria"). Nelas a
+    legenda e o texto da peça não aplicam o vocabulário do dono nem a ortografia fixa (a transcrição já tinha a grafia certa)."""
+    try:
+        from motor.etapas import termos as T
+        exc = T.excecoes()
+        if not exc:
+            return set()
+        fs = [T.fichas(w) for w in palavras]
+    except Exception:  # noqa: BLE001 - sem a lista, vale a troca de sempre
+        return set()
+    fora = set()
+    for i, f in enumerate(fs):
+        if len(f) != 1 or f[0] not in exc:
+            continue
+        antes, depois = exc[f[0]]
+        ant = fs[i - 1][-1] if i > 0 and fs[i - 1] else None
+        prox = fs[i + 1][0] if i + 1 < len(fs) and fs[i + 1] else None
+        if (ant is not None and ant in antes) or (prox is not None and prox in depois):
+            fora.add(i)
+    return fora
+
+
 def palavras_do_arquivo(analise: dict) -> list[list]:
     out = []
     for s in analise["transcricao"]["segmentos"]:
@@ -683,7 +706,9 @@ class Resolvedor:
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
         for v, vl in zip(edl["voz"], L["voz"]):
-            v["texto"] = " ".join(_limpa(aplicar_vocabulario(p[2], self.voc)) for p in _palavras_da_peca(vl, resolvidas)) or None
+            pal_v = _palavras_da_peca(vl, resolvidas)
+            fora = desmentidas([p[2] for p in pal_v])
+            v["texto"] = " ".join(_limpa(p[2] if k in fora else aplicar_vocabulario(p[2], self.voc)) for k, p in enumerate(pal_v)) or None
         self._sem_voz_sobreposta(edl)
         return edl
 
@@ -799,8 +824,12 @@ class Resolvedor:
         if s1 - s0 <= 0.05:
             return []
         cenas = sorted(self._cenas(cid), key=lambda c: c["t0"])
-        kfs = sorted(q["t"] for q in (self.an[self.clipe[cid]["arquivo"]].get("derivados") or {}).get("quadros_chave") or [])
-        passo = float(((self.an[self.clipe[cid]["arquivo"]]["sinais"].get("tremor") or {}).get("passo")) or 1.0)
+        kfs = sorted(float(q["t"]) for q in (self.an[self.clipe[cid]["arquivo"]].get("derivados") or {}).get("quadros_chave") or [])
+        # revisão 03/12 (item 9): sem quadro-chave antes da cena, o chute do intervalo é o intervalo REAL entre os quadros-chave
+        # desta análise (mediana); o passo do tremor (outra medida, outra grade) fica só como queda, sem quadros-chave.
+        vaos = [y - x for x, y in zip(kfs, kfs[1:]) if y - x > 1e-3]
+        passo = float(__import__("statistics").median(vaos)) if vaos else \
+            float(((self.an[self.clipe[cid]["arquivo"]]["sinais"].get("tremor") or {}).get("passo")) or 1.0)
         atual = (self._cor(cid, s0), self._balanco(cid, s0))
         out = []
         for c in cenas:
@@ -1616,9 +1645,10 @@ class Resolvedor:
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
-            for p in _palavras_da_peca(v, resolvidas):
-                corrigida = aplicar_vocabulario(p[2], self.voc)
-                corrigida = ortografia_da_casa(corrigida)
+            pal_v = _palavras_da_peca(v, resolvidas)
+            fora = desmentidas([p[2] for p in pal_v])          # "Juan Carlos" não vira "Ruan Carlos"
+            for k, p in enumerate(pal_v):
+                corrigida = p[2] if k in fora else ortografia_da_casa(aplicar_vocabulario(p[2], self.voc))
                 if p[3] < conf_min and corrigida == p[2] and norm(corrigida) not in NOMES_DA_CASA:   # incerta e não confirmada: fica fora
                     continue
                 txt = _limpa(corrigida)

@@ -25,6 +25,36 @@ def _host_de_escuta() -> str:
     return h or "127.0.0.1"
 
 
+def _trabalho_agora(cfg) -> dict | None:
+    """Linha "trabalho" da /saude (09/12): {"rodando": [{projeto, nome, etapa, alvo, ha_s}], "na_fila": N}, lida da tabela jobs.
+    Só leitura (conexão read-only, espera de no máximo 1 s pelo banco): nunca escreve, nunca trava a saúde; banco ausente ou
+    com erro devolve None e a saúde segue."""
+    import sqlite3
+    import time
+    import pathlib as _pl
+    caminho = _pl.Path(cfg.banco)
+    if not caminho.is_file():
+        return None
+    con = None
+    try:
+        con = sqlite3.connect(f"{caminho.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0, isolation_level=None)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=1000")
+        agora = time.time()
+        rodando = [{"projeto": r["projeto"], "nome": r["nome"], "etapa": r["etapa"], "alvo": r["alvo"],
+                    "ha_s": max(0, int(agora - float(r["atualizado"] or agora)))}
+                   for r in con.execute(
+                       "SELECT j.projeto, p.nome, j.etapa, j.alvo, j.atualizado FROM jobs j LEFT JOIN projetos p ON p.id = j.projeto "
+                       "WHERE j.estado = 'rodando' ORDER BY j.atualizado LIMIT 20")]
+        na_fila = int(con.execute("SELECT COUNT(*) FROM jobs WHERE estado = 'pendente'").fetchone()[0])
+        return {"rodando": rodando, "na_fila": na_fila}
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return None
+    finally:
+        if con is not None:
+            con.close()
+
+
 def criar():
     from fastapi import Depends, FastAPI, Header, HTTPException
 
@@ -106,6 +136,7 @@ def criar():
             out["disco"] = _disco.estado(cfg)
         except OSError:
             out["disco"] = None
+        out["trabalho"] = _trabalho_agora(cfg)                # 09/12: o que o worker está fazendo agora e quantos na fila
         from motor import entregas_r2 as _ent
         out["entregas"] = _ent.estado_saude(cfg, provar=entregas)    # ?entregas=1 prova a permissão do token (list MaxKeys=1)
         from motor.etapas import espelho as _esp

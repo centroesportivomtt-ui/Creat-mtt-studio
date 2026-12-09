@@ -133,6 +133,29 @@ def test_segmento_com_nota_baixa_e_recusado_inteiro_e_contado():
     assert nums["alinhadas"] == 2 and nums["segmentos_recusados"] == 0
 
 
+def test_hifen_e_apostrofo_do_vocabulario_real_entram_no_alinhamento():
+    """Revisão 03/12, item 7: o vocabulário do wav2vec2 pt tem "-" e "'" (as emissões falsas acima não tinham). Palavra
+    hifenizada e com apóstrofo alinham inteiras: o "-" e o "'" viram letras da palavra (não separador), e cada palavra fica com
+    o seu trecho; a legenda continua com a grafia escrita."""
+    base = _vocab()
+    hifen, apos = len(base), len(base) + 1
+    vocab = {**base, "-": hifen, "'": apos}
+    assert AL._letras("guarda-chuva", vocab).count(hifen) == 1 and AL._letras("d'água", vocab).count(apos) == 1
+    assert len(AL._letras("guarda-chuva", vocab)) == 12 and len(AL._letras("d'água", vocab)) == 6
+    assert len(AL._letras("guarda-chuva", _vocab())) == 11                   # sem o "-" no vocabulário: some, não quebra
+    fala = [(1.00, "guarda-chuva"), (1.60, "d'água"), (2.00, "novo")]
+    whisper = [{"s": 0.9, "e": 2.4, "texto": "guarda-chuva d'água novo",
+                "palavras": [[0.90, 1.55, "guarda-chuva", 0.9], [1.55, 1.95, "d'água", 0.8], [1.95, 2.40, "novo", 0.9]]}]
+    segs, nums = AL.alinhar_segmentos(_Falso(fala, vocab), np.zeros(3 * SR, dtype=np.float32), whisper, 3.0)
+    p = segs[0]["palavras"]
+    assert nums["alinhadas"] == 3 and nums["segmentos_recusados"] == 0
+    assert [w[2] for w in p] == ["guarda-chuva", "d'água", "novo"]
+    assert abs(p[0][0] - 1.00) <= 0.021 and abs(p[0][1] - (1.00 + 12 * 2 * 0.02)) <= 0.021    # 12 letras com o "-"
+    assert abs(p[1][0] - 1.60) <= 0.021 and abs(p[1][1] - (1.60 + 6 * 2 * 0.02)) <= 0.021     # 6 letras com o "'"
+    assert abs(p[2][0] - 2.00) <= 0.021
+    assert p[0][1] <= p[1][0] <= p[1][1] <= p[2][0]
+
+
 # ------------------------------------------------------------------ revisão 03/12: números por extenso e borda no vale
 def test_por_extenso_dos_numeros_e_simbolos():
     from motor.etapas import por_extenso as PE
@@ -290,6 +313,33 @@ def test_variante_mais_longa_primeiro_e_palavra_comum_sozinha_fica():
     assert n == 1 and [w[2] for w in out] == ["Elite", "Drako", "Gym"]
 
 
+def _txt(frase: str, conf: float = 0.95) -> list[list]:
+    return [[k * 0.3, k * 0.3 + 0.25, w, conf] for k, w in enumerate(frase.split())]
+
+
+def test_termo_da_casa_nao_reescreve_nome_ou_palavra_legitima_pela_vizinha():
+    """Revisão 03/12, item 9: "juan", "sumeria" e "cimeria" eram trocados em qualquer lugar. Agora a palavra vizinha da lista
+    de exceções do termo desmente a troca, e só palavra inteira casa."""
+    legitimos = ["o Juan Carlos chegou", "festa de San Juan hoje", "Don Juan", "a Suméria antiga", "a civilização suméria",
+                 "Sumeria antiga", "a cultura sumeria", "a antiga Ciméria", "Juanito chegou", "a Sumerianita"]
+    for frase in legitimos:
+        out, n = TM.corrigir_palavras(_txt(frase))
+        assert n == 0 and [w[2] for w in out] == frase.split(), (frase, out)
+    da_casa = {"o Juan chegou": "o Ruan chegou", "fala Juan!": "fala Ruan!", "Juan, Xande e Marcos": "Ruan, Xande e Marcos",
+               "a sumeria chegou": "a Cimerian chegou", "equipamento Cimeria novo": "equipamento Cimerian novo",
+               "na Sumerian": "na Cimerian", "o JUAN gravou": "o Ruan gravou"}
+    for frase, certo in da_casa.items():
+        out, n = TM.corrigir_palavras(_txt(frase))
+        assert n == 1 and " ".join(w[2] for w in out) == certo, (frase, out)
+    # pontuação não engana a vizinha: "Juan, Carlos" ainda é "Juan Carlos" (a vírgula não separa nome de sobrenome na fala)
+    assert TM.corrigir_palavras(_txt("Juan, Carlos"))[1] == 0
+    # o contexto entra na versão da lista: mudou a exceção, a transcrição é corrigida de novo
+    termos = TM.carregar()
+    sem_ctx = [{**t, "contexto": {}} for t in termos]
+    assert TM.corrigir_palavras(_txt("o Juan Carlos chegou"), sem_ctx)[1] == 1     # sem a exceção, trocaria (o defeito)
+    assert any(t.get("contexto") for t in termos)
+
+
 def test_segmento_refaz_o_texto_so_quando_troca():
     segs = [{"s": 0, "e": 1, "texto": "Na Brabos Lounge!", "palavras": [[0, .3, "Na", .9], [.3, .6, "Brabos", .5], [.6, 1, "Lounge!", .9]]},
             {"s": 2, "e": 3, "texto": "Tudo certo.", "palavras": [[2, 2.5, "Tudo", .9], [2.5, 3, "certo.", .9]]}]
@@ -299,7 +349,9 @@ def test_segmento_refaz_o_texto_so_quando_troca():
 
 def test_resolvedor_e_semear_usam_a_lista():
     from motor.etapas import resolvedor as R
-    assert R.ortografia_da_casa("Juan,") == "Ruan," and R.ortografia_da_casa("Sumerian") == "Cimerian"
+    assert R.ortografia_da_casa("Ruam,") == "Ruan," and R.ortografia_da_casa("Sumerian") == "Cimerian"
+    # revisão 03/12: "juan" depende da vizinha ("Juan Carlos"): a troca é só na transcrição (termos), não na legenda solta
+    assert "juan" not in TM.ortografia() and R.ortografia_da_casa("Juan") == "Juan"
     assert {"creat mtt", "drako", "brabus", "lounge", "temperos"} <= R.NOMES_DA_CASA
     from motor.memoria import semear
     assert "termos" in semear.DO_CODIGO

@@ -612,6 +612,32 @@ def limite_cache_planos_mb(dados, pasta=None) -> int:
     return max(200, min(teto, int(total_mb * fracao)))
 
 
+def limpar_cache_planos(cfg, edl: dict | None = None, fontes: Fontes | None = None) -> dict:
+    """09/12 (revisão 03/12, item 6). Nesta ordem: (1) o <dados>/cache/planos órfão sai inteiro, uma vez, quando
+    EDITOR_CACHE_PLANOS_DIR aponta para outro lugar; (2) com o EDL, os clipes deste filme ganham mtime de agora (os.utime ANTES
+    da expulsão: nunca saem primeiro); (3) a expulsão por uso até o teto. Nunca derruba a montagem."""
+    import logging
+    log = logging.getLogger("motor.montagem")
+    out = {"orfao": 0, "tocados": 0, "apagado": 0}
+    try:
+        out["orfao"] = PL.limpar_cache_orfao(cfg.dados)
+        if out["orfao"]:
+            log.info("cache de planos antigo no volume apagado: %.1f MB", out["orfao"] / 1e6)
+    except Exception:  # noqa: BLE001
+        log.exception("limpeza do cache de planos antigo falhou")
+    pasta = PL.pasta_cache(cfg.dados)
+    if edl is not None and fontes is not None:
+        try:
+            out["tocados"] = PL.tocar_cache(edl, fontes, pasta, rostos=RF.modelo_rostos(cfg))
+        except Exception:  # noqa: BLE001 - sem o toque, a expulsão segue (no pior caso, refaz planos deste filme)
+            log.exception("toque dos planos do filme no cache falhou")
+    try:
+        out["apagado"] = PL.limpar_cache(pasta, limite_cache_planos_mb(cfg.dados))
+    except Exception:  # noqa: BLE001
+        log.exception("limpeza do cache de planos falhou")
+    return out
+
+
 def _mesmo_disco(pasta: pathlib.Path, dados) -> bool:
     """A pasta (ou o primeiro pai que existe) está no mesmo dispositivo que os dados? Sem como saber: sim (regra do volume)."""
     p = pathlib.Path(pasta)
@@ -664,7 +690,8 @@ def etapa_montagem(ctx) -> dict:
         limpar_saidas_substituidas(ctx.con, arm, p, v)
     except Exception:  # noqa: BLE001 - a limpeza nunca derruba a montagem (banco antigo, armazenamento sem listagem)
         pass
-    PL.limpar_cache(PL.pasta_cache(ctx.cfg.dados), limite_cache_planos_mb(ctx.cfg.dados))
+    # 09/12 (revisão 03/12, item 6): o cache de planos é limpo depois de o EDL ficar pronto, com os planos DESTE filme tocados
+    # antes da expulsão por uso (antes a limpeza rodava aqui, antes dos acertos, e levava os planos do próprio filme)
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     chave_edl = f"saidas/{p}/{v}/edl.json"
     if not arm.existe(chave_edl):
@@ -697,6 +724,7 @@ def etapa_montagem(ctx) -> dict:
         pass
     if hash_obj(edl) != antes:
         arm.gravar(chave_edl, _bytes_json(edl))
+    limpar_cache_planos(ctx.cfg, edl, fontes_edl)
     chave_rel = f"saidas/{p}/{v}/montagem.json"
     if arm.existe(chave_rel) and arm.existe(f"saidas/{p}/{v}/final.mp4"):
         ant = json.loads(pathlib.Path(arm.caminho_local(chave_rel)).read_text(encoding="utf-8"))
@@ -739,7 +767,7 @@ def etapa_montagem(ctx) -> dict:
         rel["chaves"]["cor"] = f"{base}/cor.json"
     arm.gravar(chave_rel, _bytes_json(rel))
     ctx.con.execute("UPDATE versoes SET estado='montada', video=? WHERE projeto=? AND id=?", (f"{base}/final.mp4", p, v))
-    PL.limpar_cache(PL.pasta_cache(ctx.cfg.dados), limite_cache_planos_mb(ctx.cfg.dados))
+    limpar_cache_planos(ctx.cfg)                            # os deste filme acabaram de ser tocados pelo render
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     return {"versao": v, "final": f"{base}/final.mp4", "tempos": rel["tempos"], "overlay_ms_quadro": rel["overlay"]["ms_quadro_efetivo"]}
 

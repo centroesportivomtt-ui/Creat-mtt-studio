@@ -90,6 +90,19 @@ def test_rabo_do_clipe_depois_do_ultimo_quadro_chave_tem_cena():
     assert _resolvedor([], KFS)._cor("c1", 5.0) == "neutro"       # sem cena nenhuma: como antes
 
 
+def test_sem_quadro_chave_antes_da_cena_o_intervalo_vem_dos_quadros_chave_e_nao_do_tremor():
+    """Revisão 03/12, item 9: a cena nova no PRIMEIRO quadro-chave (nenhum antes dela). O começo da janela onde o render procura
+    o corte era `b - passo do tremor` (1,0 s, outra grade); agora é o intervalo real entre os quadros-chave (0,5 s aqui).
+    Sem quadro-chave nenhum, o passo do tremor continua como queda."""
+    kfs = [10.0, 10.5, 11.0, 11.5, 12.0, 12.5]
+    p = _resolvedor(CENAS, kfs)._plano("P", "b", 0.0, 4.0, "c1", 8.0)
+    assert p["cor_cenas"][0]["s"] == 10.0 and p["cor_cenas"][0]["de"] == 9.5, p["cor_cenas"]
+    p = _resolvedor(CENAS, [])._plano("P", "b", 0.0, 4.0, "c1", 8.0)
+    assert p["cor_cenas"][0]["de"] == 9.0                                # sem quadros-chave: o passo do tremor (1,0 s)
+    p = _resolvedor(CENAS, KFS)._plano("P", "b", 0.0, 4.0, "c1", 8.0)
+    assert p["cor_cenas"][0]["de"] == 9.6                                # com quadro-chave antes: ele, como antes
+
+
 def test_analise_antiga_sem_medicao_avisa_uma_vez():
     antigas = [{"t0": 0.0, "t1": 10.0, "ambiente": "salao"}, {"t0": 10.0, "t1": 18.0, "ambiente": "mesa"}]
     r = _resolvedor(antigas, KFS)

@@ -254,7 +254,7 @@ def transcricao(segmentos: list[dict], modelo: str) -> dict:
     return {"provedor": "faster-whisper", "modelo": f"{modelo}+trechos", "idioma": "pt", "vad": False, "segmentos": segmentos}
 
 
-def aplicar(arm, p: str, aid: str, an: dict, tr: dict) -> tuple[bool, int]:
+def aplicar(arm, p: str, aid: str, an: dict, tr: dict, modelo_alinha: str | None | bool = False) -> tuple[bool, int]:
     """Põe a transcrição fina em analise.json (pelo filtro da análise). Devolve (mudou, falas). Fina vazia sobre uma rápida com
     fala: fica a rápida (queda segura; o trecho de energia pode ter perdido fala baixa)."""
     from motor.etapas import analise as A
@@ -267,6 +267,17 @@ def aplicar(arm, p: str, aid: str, an: dict, tr: dict) -> tuple[bool, int]:
         return False, len(an["transcricao"]["segmentos"])
     if an.get("transcricao") == nova:
         return False, len(nova["segmentos"])
+    # revisão 03/12 (item 8): a análise já tem o alinhamento DESTA mesma transcrição crua (o passo `alinhar` guarda o hash da
+    # entrada em `alinhamento.cru`), feito com o modelo, o algoritmo e a lista de termos de agora: reaplicar a crua desfaria o
+    # alinhamento, gravaria analise.json duas vezes por catálogo e contaria "mudou" em todo ciclo. Fica como está. Marca velha
+    # (lista de termos ou alinhador mudou): a crua volta, para o alinhamento e os termos partirem dela e não da já corrigida.
+    atual = an.get("transcricao") or {}
+    cru = (atual.get("alinhamento") or {}).get("cru")
+    if cru and cru == hash_cru(nova):
+        from motor.etapas import termos as TM
+        modelo = (atual.get("alinhamento") or {}).get("modelo") if modelo_alinha is False else modelo_alinha
+        if _feito(atual, modelo, TM.versao()):
+            return False, len(atual.get("segmentos") or [])
     obj = {**an, "transcricao": nova}
     A.validar_analise(obj)
     arm.gravar_json(f"derivados/{p}/{aid}/analise.json", obj)
@@ -476,6 +487,8 @@ def ouvir(arm, p: str, analises: list[dict], pedido: dict | None, cfg, *, dicas_
         return {**base, "estado": "sem_fala"}
     dicas = dicas_do_pedido(pedido, dicas_projeto, vocabulario)
     prompt_txt = prompt(dicas)
+    from motor.etapas import alinhar as AL
+    modelo_alinha = AL.MODELO_ID if AL.pasta(cfg, baixar=False) else None      # o que o passo `alinhar` usaria agora
     pendentes, por_id, sigs = [], {}, {}
     finos, do_cache, falas, mudou = 0, 0, 0, 0
     for an in alvos:
@@ -491,7 +504,7 @@ def ouvir(arm, p: str, analises: list[dict], pedido: dict | None, cfg, *, dicas_
         sigs[aid] = sig
         c = arm.ler_json(f"{pref}/transcricao_fina.json", padrao={}) if arm.existe(f"{pref}/transcricao_fina.json") else {}
         if c.get("assinatura") == sig and isinstance(c.get("transcricao"), dict):
-            m, n = aplicar(arm, p, aid, an, c["transcricao"])
+            m, n = aplicar(arm, p, aid, an, c["transcricao"], modelo_alinha)
             finos, do_cache, falas, mudou = finos + 1, do_cache + 1, falas + n, mudou + int(m)
             continue
         if db is None:
@@ -520,7 +533,7 @@ def ouvir(arm, p: str, analises: list[dict], pedido: dict | None, cfg, *, dicas_
         arm.gravar_json(f"derivados/{p}/{aid}/transcricao_fina.json",
                         {"assinatura": sigs[aid], "modelo": modelo, "dicas": dicas, "trechos": int(linha.get("trechos") or 0),
                          "segundos": float(linha.get("segundos") or 0.0), "transcricao": tr})
-        m, n = aplicar(arm, p, aid, por_id[aid], tr)
+        m, n = aplicar(arm, p, aid, por_id[aid], tr, modelo_alinha)
         finos, falas, mudou = finos + 1, falas + n, mudou + int(m)
         feitos["n"] += 1
         ultima["m"], ultima["f"] = f"Ouvindo de novo o vídeo {feitos['n']} de {n_total}", feitos["n"] / n_total
@@ -574,6 +587,13 @@ def assinatura_alinha(tr: dict) -> str:
     return hashlib.sha256(json.dumps([AL.ALGO, AL.MODELO_ID, base], ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 
 
+def hash_cru(tr: dict) -> str:
+    """Hash da transcrição inteira como o ouvido fino a entregou (sem a marca do alinhamento): diz de qual transcrição crua a
+    versão alinhada saiu."""
+    base = {k: v for k, v in (tr or {}).items() if k != "alinhamento"}
+    return hashlib.sha256(json.dumps(base, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+
+
 def _feito(tr: dict, modelo: str | None, versao_termos: str) -> bool:
     m = tr.get("alinhamento") or {}
     from motor.etapas import alinhar as AL
@@ -586,7 +606,10 @@ def aplicar_alinhamento(arm, p: str, aid: str, an: dict, segmentos: list[dict], 
     from motor.etapas import alinhar as AL, analise as A, termos as TM
     segs, trocas = TM.corrigir_segmentos(segmentos)
     nums = numeros or {}
-    marca = {"modelo": modelo, "algo": AL.ALGO, "termos": TM.versao(),
+    tr0 = an.get("transcricao") or {}
+    # de qual transcrição crua isto saiu: a de agora, ou a que a marca anterior já guardava (realinhamento sobre alinhada)
+    cru = (tr0.get("alinhamento") or {}).get("cru") or hash_cru(tr0)
+    marca = {"modelo": modelo, "algo": AL.ALGO, "termos": TM.versao(), "cru": cru,
              "palavras": int(nums.get("palavras") or sum(len(s.get("palavras") or []) for s in segs)),
              "alinhadas": int(nums.get("alinhadas") or 0), "trocas": int(trocas),
              "recusados": int(nums.get("segmentos_recusados") or 0)}

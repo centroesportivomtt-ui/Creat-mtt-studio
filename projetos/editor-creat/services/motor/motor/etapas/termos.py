@@ -10,6 +10,11 @@ Três usos, todos a partir do mesmo arquivo:
 A comparação é por fichas normalizadas (minúsculas, sem acento, pontuação vira espaço: "creat.MTT" = "creat mtt") e só casa em
 palavra inteira, a variante mais longa primeiro ("grupo super cal" antes de "super cal"). Idempotente: a grafia casa com ela
 mesma e não conta como troca. Nunca levanta: arquivo ausente ou ilegível = lista vazia (a transcrição fica como está).
+
+Revisão 03/12 (item 9): variante que também é palavra ou nome legítimo ("juan", "sumeria", "cimeria") tem `contexto` no
+arquivo: a palavra logo antes (`antes`) ou logo depois (`depois`) desmente a troca e ela não acontece ("Juan Carlos", "San
+Juan", "a Suméria antiga", "civilização suméria"). Essas variantes ficam FORA de `ortografia()` (a legenda troca palavra a
+palavra, sem ver a vizinha); a troca delas acontece só aqui, na transcrição, onde a vizinha é vista.
 """
 from __future__ import annotations
 
@@ -62,14 +67,27 @@ def carregar(raiz=None) -> list[dict]:
             if f and f not in vistos:
                 vistos.add(f)
                 vs.append(list(f))
-        out.append({"grafia": g, "variantes": vs, "prompt": bool(t.get("prompt", True))})
+        ctx = {}
+        for c in t.get("contexto") or []:
+            if not isinstance(c, dict):
+                continue
+            antes = {" ".join(fichas(x)) for x in c.get("antes") or [] if fichas(x)}
+            depois = {" ".join(fichas(x)) for x in c.get("depois") or [] if fichas(x)}
+            for v in c.get("variantes") or []:
+                f = tuple(fichas(v))
+                if f:
+                    a, d = ctx.get(f, (set(), set()))
+                    ctx[f] = (a | antes, d | depois)
+        out.append({"grafia": g, "variantes": vs, "prompt": bool(t.get("prompt", True)),
+                    "contexto": {k: (sorted(a), sorted(d)) for k, (a, d) in ctx.items()}})
     _CACHE[str(p)] = (mt, out)
     return out
 
 
 def versao(raiz=None) -> str:
     """Assinatura curta do conteúdo (entra na marca `alinhamento.termos` da transcrição: lista mudou, corrige de novo)."""
-    base = json.dumps([[t["grafia"], t["variantes"]] for t in carregar(raiz)], ensure_ascii=False)
+    base = json.dumps([[t["grafia"], t["variantes"]] + ([sorted([list(k), list(v)] for k, v in t["contexto"].items())]
+                                                       if t.get("contexto") else []) for t in carregar(raiz)], ensure_ascii=False)
     return hashlib.sha256(base.encode("utf-8")).hexdigest()[:12]
 
 
@@ -77,14 +95,28 @@ def prompt(raiz=None) -> list[str]:
     return [t["grafia"] for t in carregar(raiz) if t["prompt"]]
 
 
+def excecoes(raiz=None) -> dict:
+    """Ficha de UMA variante -> (antes, depois): as vizinhas que desmentem a troca ("juan" antes de "carlos"). A legenda troca
+    palavra por palavra (vocabulário do dono e ortografia fixa) e consulta isto para não escrever "Ruan Carlos"."""
+    out: dict = {}
+    for t in carregar(raiz):
+        for k, (a, d) in (t.get("contexto") or {}).items():
+            if len(k) == 1:
+                x = out.setdefault(k[0], (set(), set()))
+                x[0].update(a)
+                x[1].update(d)
+    return out
+
+
 def ortografia(raiz=None) -> dict:
-    """Variante de UMA ficha -> grafia de uma palavra (para a legenda, palavra a palavra)."""
+    """Variante de UMA ficha -> grafia de uma palavra (para a legenda, palavra a palavra). Variante com `contexto` fica de
+    fora: sem a vizinha, a legenda não sabe se é o nome da casa ou outro ("Juan Carlos")."""
     out = {}
     for t in carregar(raiz):
         if len(t["grafia"].split()) != 1:
             continue
         for v in t["variantes"]:
-            if len(v) == 1:
+            if len(v) == 1 and tuple(v) not in (t.get("contexto") or {}):
                 out[v[0]] = t["grafia"]
     return out
 
@@ -100,10 +132,20 @@ def nomes(raiz=None) -> set:
     return out
 
 
-def _regras(termos: list[dict]) -> list[tuple[list[str], str]]:
-    regras = [(v, t["grafia"]) for t in termos for v in t["variantes"]]
+def _regras(termos: list[dict]) -> list[tuple[list[str], str, tuple]]:
+    """(variante, grafia, (antes, depois)): `antes`/`depois` = fichas vizinhas que desmentem a troca (vazio = sempre troca)."""
+    regras = [(v, t["grafia"], tuple(set(x) for x in (t.get("contexto") or {}).get(tuple(v), ((), ()))))
+              for t in termos for v in t["variantes"]]
     regras.sort(key=lambda r: (-len(r[0]), -sum(len(x) for x in r[0])))
     return regras
+
+
+def _desmentida(ctx: tuple, fw: list[list[str]], i: int, j: int) -> bool:
+    """A palavra logo antes de pal[i] ou logo depois de pal[j-1] está na lista de exceções da variante."""
+    antes, depois = ctx
+    ant = fw[i - 1][-1] if i > 0 and fw[i - 1] else None
+    prox = fw[j][0] if j < len(fw) and fw[j] else None
+    return (ant is not None and ant in antes) or (prox is not None and prox in depois)
 
 
 def _dividir(s: float, e: float, partes: list[str]) -> list[tuple[float, float]]:
@@ -129,14 +171,14 @@ def corrigir_palavras(pal: list[list], termos: list[dict] | None = None) -> tupl
     while i < n:
         achou = None
         if fw[i]:
-            for var, graf in regras:
+            for var, graf, ctx in regras:
                 acc, j = [], i
                 while j < n and len(acc) < len(var):
                     acc += fw[j]
                     j += 1
                     if acc != var[:len(acc)]:
                         break
-                if acc == var:
+                if acc == var and not _desmentida(ctx, fw, i, j):
                     achou = (j, graf)
                     break
         if not achou:

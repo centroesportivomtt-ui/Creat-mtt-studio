@@ -253,7 +253,8 @@
             "palavras": {"type": "integer", "minimum": 0},
             "alinhadas": {"type": "integer", "minimum": 0},
             "trocas": {"type": "integer", "minimum": 0},
-            "recusados": {"type": "integer", "minimum": 0, "description": "Segmentos recusados pela nota do alinhador (o som não diz aquele texto): ficaram com o tempo do Whisper."}
+            "recusados": {"type": "integer", "minimum": 0, "description": "Segmentos recusados pela nota do alinhador (o som não diz aquele texto): ficaram com o tempo do Whisper."},
+            "cru": {"type": "string", "description": "Hash da transcrição crua (do ouvido fino) de que esta versão alinhada saiu: a escuta não a reaplica de novo por cima."}
           }
         },
         "segmentos": {

@@ -57,6 +57,15 @@ def presente(cfg=None) -> bool:
 
 
 MARCA_FALHA = ".nao_carregou"
+# Revisão 03/12 (item 9): só falha DETERMINÍSTICA marca o modelo como inutilizável, e só depois de FALHAS_MAX seguidas com os
+# mesmos arquivos (ou de uma vez, se o sha256 não confere: modelo corrompido). Falha transitória (memória, E/S, tempo, sinal)
+# não conta: a próxima montagem tenta de novo e o filme montado sem limpeza por ela não é reaproveitado (`utilizavel` segue
+# True e `pode_reaproveitar` refaz).
+FALHAS_MAX = 3
+_ERRNO_TRANSITORIO = {getattr(__import__("errno"), n) for n in ("EIO", "ENOMEM", "EAGAIN", "EINTR", "EBUSY", "ENOSPC", "ETIMEDOUT")
+                      if hasattr(__import__("errno"), n)}
+_TEXTO_TRANSITORIO = ("bad_alloc", "bad allocation", "failed to allocate", "out of memory", "cannot allocate", "timed out",
+                      "timeout", "temporarily unavailable", "interrupted", "input/output error", "killed", "signal")
 
 
 def _assinatura(p: pathlib.Path) -> str:
@@ -68,25 +77,65 @@ def _assinatura(p: pathlib.Path) -> str:
     return "|".join(out)
 
 
+def _ler_marca(p: pathlib.Path) -> tuple[str | None, int]:
+    """(assinatura, falhas seguidas). Marca antiga (só a assinatura, de antes desta revisão) conta como definitiva."""
+    try:
+        txt = (p / MARCA_FALHA).read_text(encoding="utf-8")
+    except OSError:
+        return None, 0
+    sig, _, n = txt.partition("\n")
+    try:
+        return sig, int(n.strip()) if n.strip() else FALHAS_MAX
+    except ValueError:
+        return sig, FALHAS_MAX
+
+
 def utilizavel(cfg=None) -> bool:
-    """Presente E sem marca de que NÃO carregou com estes mesmos arquivos (revisão 03/12). Sem isto, ONNX no disco que o
-    onnxruntime recusa (corrompido, versão) fazia `pode_reaproveitar` refazer o filme a cada pedido, sempre sem limpeza.
-    A marca some quando o Limpador carrega de novo ou quando os arquivos mudam."""
+    """Presente E sem marca DEFINITIVA de que não carregou com estes mesmos arquivos (revisão 03/12). Sem isto, ONNX no disco
+    que o onnxruntime recusa (corrompido, versão) fazia `pode_reaproveitar` refazer o filme a cada pedido, sempre sem limpeza.
+    A marca vale só com FALHAS_MAX falhas determinísticas seguidas (ou sha256 errado); some quando o Limpador carrega de novo
+    ou quando os arquivos mudam."""
     if not presente(cfg):
         return False
     p = _local(cfg)
+    sig, k = _ler_marca(p)
     try:
-        return (p / MARCA_FALHA).read_text(encoding="utf-8") != _assinatura(p)
-    except OSError:
+        return not (sig == _assinatura(p) and k >= FALHAS_MAX)
+    except OSError:                                       # arquivo sumiu entre presente() e aqui
+        return False
+
+
+def transitoria(e: BaseException) -> bool:
+    """Falha que pode não se repetir: memória, E/S, tempo esgotado, interrupção/sinal. Não marca o modelo."""
+    if isinstance(e, (MemoryError, TimeoutError, InterruptedError, ConnectionError)):
         return True
+    if isinstance(e, OSError) and not isinstance(e, FileNotFoundError) and e.errno in _ERRNO_TRANSITORIO:
+        return True
+    txt = str(e).lower()
+    return any(t in txt for t in _TEXTO_TRANSITORIO)
 
 
-def _marcar_falha(p: pathlib.Path, falhou: bool) -> None:
+def confere(p: pathlib.Path) -> bool:
+    """Os 3 ONNX com o sha256 do export oficial (False = corrompido ou ausente)."""
     try:
-        if falhou:
-            (p / MARCA_FALHA).write_text(_assinatura(p), encoding="utf-8")
-        else:
+        return all(hashlib.sha256((p / n).read_bytes()).hexdigest() == sha for n, sha in ARQUIVOS.items())
+    except OSError:
+        return False
+
+
+def _marcar_falha(p: pathlib.Path, falhou: bool, definitiva: bool = False) -> None:
+    """falhou=False: carregou, a marca some. falhou=True: soma uma falha determinística seguida com estes arquivos
+    (`definitiva`: já conta como FALHAS_MAX)."""
+    try:
+        if not falhou:
             (p / MARCA_FALHA).unlink(missing_ok=True)
+            return
+        sig = _assinatura(p)
+        ant, k = _ler_marca(p)
+        k = (k if ant == sig else 0) + 1
+        if definitiva:
+            k = max(k, FALHAS_MAX)
+        (p / MARCA_FALHA).write_text(f"{sig}\n{k}", encoding="utf-8")
     except OSError:  # disco só de leitura: fica como antes (presente decide)
         pass
 
@@ -174,8 +223,14 @@ class Limpador:
             self._enc, self._erb_dec, self._df_dec = (ort.InferenceSession(str(p / n), sess_options=op, providers=["CPUExecutionProvider"])
                                                       for n in ARQUIVOS)
         except Exception as e:  # noqa: BLE001
-            log.warning("limpeza de voz por IA não carregou: %s", e)
-            _marcar_falha(p, True)
+            if transitoria(e):
+                log.warning("limpeza de voz por IA não carregou agora (falha transitória, tenta de novo): %s: %s",
+                            type(e).__name__, e)
+                return
+            corrompido = not confere(p)
+            log.warning("limpeza de voz por IA não carregou%s: %s: %s", " (sha256 não confere)" if corrompido else "",
+                        type(e).__name__, e)
+            _marcar_falha(p, True, definitiva=corrompido)
             return
         _marcar_falha(p, False)
         self.alfa = round(math.exp(-(HOP / SR) / 1.0), 2)               # norm_tau = 1 s

@@ -372,3 +372,59 @@ def test_filho_nasce_com_oom_1000_e_a_tarefa_so_do_dono(projeto):
     assert ch["oom"] in ("1000", "0"), ch["oom"]                    # 0 só onde o /proc não deixa escrever (fora de Linux)
     import inspect
     assert "preexec_fn" not in inspect.getsource(ESC.rodar_filho)  # fork de processo com threads não roda código Python
+
+
+# ------------------------------------------------------------------ revisão 03/12, item 8: a crua não volta por cima da alinhada
+def test_segunda_passada_nao_reaplica_a_crua_sobre_a_alinhada(projeto, monkeypatch, tmp_path):
+    """Antes, a cada catálogo a escuta reaplicava do cache a transcrição crua por cima da já alinhada (analise.json gravado
+    duas vezes, "mudou" contando todo ciclo) e o alinhamento refazia em seguida. Agora a marca guarda o hash da crua de origem."""
+    from motor.etapas import alinhar as AL, armazem_b
+    cfg = projeto["cfg"]
+    arm = armazem_b.Armazem(dados=cfg.dados, provedor=projeto["arm"])
+    pedido = arm.ler_json("projetos/p/pedido.json")
+    ans = [arm.ler_json(f"derivados/p/{a}/analise.json") for a in ("a001", "a002")]
+    r1 = ESC.ouvir(arm, "p", ans, pedido, cfg)
+    assert r1["estado"] == "pronto" and r1["mudou"] == 2
+
+    pasta = tmp_path / "alinhador"
+    pasta.mkdir()
+    monkeypatch.setattr(AL, "pasta", lambda cfg=None, baixar=True: pasta)
+
+    def filho_alinhar(tarefa, dados, tempo_s, ao_chegar, renovar=None):
+        assert tarefa.get("fase") == "alinhar", "a segunda passada não pode chamar o ouvido fino"
+        for x in tarefa["arquivos"]:
+            segs = json.loads(json.dumps(x["segmentos"]))
+            for s in segs:
+                for w in s["palavras"]:
+                    w[0] = round(w[0] + 0.05, 3)                   # o "alinhador" mexeu nas bordas
+            ao_chegar({"id": x["id"], "segmentos": segs, "numeros": {"palavras": 4, "alinhadas": 4}})
+        return {"motivo": None, "pico_mb": 1, "s": 0.1}
+    monkeypatch.setattr(ESC, "rodar_filho", filho_alinhar)
+    ra = ESC.alinhar(arm, "p", ans, cfg)
+    assert ra["estado"] == "pronto" and ra["alinhadas"] == 8
+    alinhada = arm.ler_json("derivados/p/a001/analise.json")["transcricao"]
+    assert alinhada["alinhamento"]["cru"] and alinhada["segmentos"][0]["palavras"][0][0] == 1.05
+
+    gravados = []
+    original = arm.gravar_json
+    monkeypatch.setattr(arm, "gravar_json", lambda k, o: (gravados.append(k), original(k, o))[1])
+    ans2 = [arm.ler_json(f"derivados/p/{a}/analise.json") for a in ("a001", "a002")]
+    r2 = ESC.ouvir(arm, "p", ans2, pedido, cfg)
+    assert r2["do_cache"] == 2 and r2["mudou"] == 0, r2
+    ra2 = ESC.alinhar(arm, "p", ans2, cfg)
+    assert ra2["ja"] == 2 and ra2["alinhadas"] == 8
+    assert [k for k in gravados if k.endswith("analise.json")] == [], gravados
+    assert arm.ler_json("derivados/p/a001/analise.json")["transcricao"] == alinhada
+
+    # uma transcrição crua NOVA (outra fala) continua entrando por cima
+    outra = ESC.transcricao([{"s": 1.0, "e": 2.0, "texto": "outra fala", "falante": None, "conf": 0.9,
+                              "palavras": [[1.0, 1.4, "outra", 0.9], [1.4, 2.0, "fala", 0.9]]}], "large-v3")
+    assert ESC.aplicar(arm, "p", "a001", ans2[0], outra)[0] is True
+    assert "alinhamento" not in ans2[0]["transcricao"]
+
+    # lista de termos mudou (marca velha): a crua volta, para os termos novos partirem dela e não da já corrigida
+    from motor.etapas import termos as TM
+    monkeypatch.setattr(TM, "versao", lambda raiz=None: "lista-nova")
+    ans3 = [arm.ler_json(f"derivados/p/{a}/analise.json") for a in ("a001", "a002")]
+    r3 = ESC.ouvir(arm, "p", ans3, pedido, cfg)
+    assert r3["mudou"] == 2 and "alinhamento" not in arm.ler_json("derivados/p/a002/analise.json")["transcricao"]

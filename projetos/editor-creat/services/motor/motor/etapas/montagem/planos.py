@@ -159,12 +159,38 @@ INTERMEDIARIOS = {
                                                      "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                                                      "-f", "mp4"]},
 }
-# bytes por quadro do sem perda, sobre o bgr24 cru (medido 0,21; conta com folga para material com grão e nitidez)
-FATOR_SEM_PERDA = 0.5
+# bytes por quadro do sem perda, sobre o bgr24 cru. Revisão 03/12 (fechada em 09/12): o 0,5 era otimista; medido 0,21 no
+# testsrc e 0,57 a 0,69 em material granulado depois da nitidez. 0,7 cobre o pior medido.
+FATOR_SEM_PERDA = 0.7
+# o mesmo para a queda H.264 crf 14 (0,06 MB por quadro 1080x1920 medidos = 0,01 do cru; o dobro de folga)
+FATOR_H264 = 0.02
+SEM_ESPACO = "No space left on device"
 
 
 def args_intermediario(modo: str, fps: float) -> list:
     return [str(int(fps)) if a is None else a for a in INTERMEDIARIOS[modo]["args"]]
+
+
+def mb_intermediario(quadros: int, fmt: dict, modo: str = SEM_PERDA) -> float:
+    """MB que o intermediário de `quadros` quadros ocupa no disco do cache (estimativa alta de propósito)."""
+    W, H = int(fmt.get("w", W_PADRAO)), int(fmt.get("h", H_PADRAO))
+    return quadros * W * H * 3 * (FATOR_SEM_PERDA if modo == SEM_PERDA else FATOR_H264) / 1e6
+
+
+def sem_espaco(e: BaseException | None = None, err: str | bytes = "") -> bool:
+    """ENOSPC: OSError errno 28, ou o ffmpeg dizendo "No space left on device" (no stderr ou na mensagem do erro)."""
+    import errno as _errno
+    if isinstance(e, OSError) and e.errno == _errno.ENOSPC:
+        return True
+    if isinstance(err, bytes):
+        err = err.decode(errors="replace")
+    t = f"{err} {e if e is not None else ''}".lower()
+    return SEM_ESPACO.lower() in t or "errno 28" in t or "enospc" in t
+
+
+def destino_h264(saida) -> str:
+    """O clipe da queda H.264 ao lado do sem perda (mesma chave, .mp4): é o que `_destino` acha no modo H.264."""
+    return base_clipe(saida) + INTERMEDIARIOS[H264]["ext"]
 
 
 def modo_intermediario(clipe) -> str:
@@ -195,8 +221,7 @@ def escolher_intermediario(quadros: int, fmt: dict, cache: pathlib.Path) -> dict
     pedido = (os.environ.get("EDITOR_INTERMEDIARIO") or SEM_PERDA).strip().lower()
     if pedido in ("h264", "x264", "libx264"):
         return {"modo": H264, "codec": "h264", "motivo": "EDITOR_INTERMEDIARIO=h264 (forçado)"}
-    W, H = int(fmt.get("w", W_PADRAO)), int(fmt.get("h", H_PADRAO))
-    precisa = quadros * W * H * 3 * FATOR_SEM_PERDA / 1e6
+    precisa = mb_intermediario(quadros, fmt, SEM_PERDA)
     livre = livre_mb(cache)
     r = {"modo": SEM_PERDA, "codec": INTERMEDIARIOS[SEM_PERDA]["codec"], "precisa_mb": round(precisa), "livre_mb": None if livre is None else round(livre)}
     if livre is not None and livre - precisa < reserva_disco_mb():
@@ -223,6 +248,42 @@ def pasta_buffer() -> str:
 # EDITOR_PLANOS_WORKERS > 1 cada filho olhava o MESMO espaço livre e todos podiam escrever o buffer juntos: cada um agora
 # conta só com a sua parte do que sobra acima da reserva.
 _PARALELOS = 1
+# Revisão 03/12 (item 4, fechado em 09/12): buffer e intermediário dividem o disco com orçamentos separados. Cada tarefa leva
+# o que os intermediários desta montagem ainda vão gravar a partir dela (ela incluída); `_trabalho` grava aqui, no processo
+# do plano. O buffer em disco desconta isso quando cai no mesmo disco do cache, e o plano sem perda que já não cabe vai
+# direto para o H.264.
+_RESTO: dict = {"mb": 0.0, "cache": None}
+
+
+def _dispositivo(pasta) -> int | None:
+    p = pathlib.Path(pasta)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return os.stat(p).st_dev
+    except OSError:
+        return None
+
+
+def resto_no_disco(pasta) -> float:
+    """MB que os intermediários ainda vão gravar no disco de `pasta` (0 se o cache está em outro disco)."""
+    mb, cache = float(_RESTO.get("mb") or 0.0), _RESTO.get("cache")
+    if mb <= 0 or not cache:
+        return 0.0
+    a, b = _dispositivo(pasta), _dispositivo(cache)
+    return mb if a is None or b is None or a == b else 0.0
+
+
+def nao_cabe_sem_perda(saida, resto_mb: float) -> str | None:
+    """Antes de começar o plano: o livre do disco do cache ainda comporta o que falta gravar (este plano e os seguintes) mais
+    a reserva? Não: o motivo da queda para o H.264 (só deste plano em diante; o que já foi gravado fica sem perda)."""
+    if not resto_mb:
+        return None
+    livre = livre_mb(pathlib.Path(saida).parent)
+    if livre is None or livre - resto_mb >= reserva_disco_mb():
+        return None
+    return (f"disco do cache sem espaço para o resto dos planos sem perda ({round(resto_mb)} MB ainda por gravar + reserva "
+            f"{round(reserva_disco_mb())} MB; livre {round(livre)} MB): plano em H.264 crf 14")
 
 
 class Buffer:
@@ -248,14 +309,16 @@ class Buffer:
             return cls("cru")
         pasta = pasta_buffer()
         livre = livre_mb(pasta)
+        resto = resto_no_disco(pasta)                    # 09/12: o que os intermediários ainda vão gravar no mesmo disco
         # 2x: o vidstab escreve um buffer novo enquanto lê o antigo; dividido pelos planos que rodam juntos (revisão 03/12)
-        if livre is None or (livre - reserva_disco_mb()) / max(1, _PARALELOS) >= 2 * bytes_ / 1e6:
+        if livre is None or (livre - reserva_disco_mb() - resto) / max(1, _PARALELOS) >= 2 * bytes_ / 1e6:
             try:
                 return cls("disco", (h, w, 3), pasta)
             except OSError:
                 pass
         b = cls("jpeg")
         b.motivo = (f"sem disco para o buffer sem perda em {pasta} ({round(2 * bytes_ / 1e6)} MB; livre {livre and round(livre)} MB"
+                    + (f", {round(resto)} MB ainda por gravar nos planos" if resto else "")
                     + (f" para {_PARALELOS} planos ao mesmo tempo" if _PARALELOS > 1 else "") + ")")
         return b
 
@@ -1156,12 +1219,23 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         err = enc.stderr.read().decode(errors="replace")
         if enc.wait() != 0:
             raise RuntimeError(f"plano {p['id']}: encode falhou: {err[-500:]}")
-    except BaseException:
+    except BaseException as e:
         # 27/11: plano que quebra no meio não deixa o .tmp no cache (volume de 5 GB)
         if enc.poll() is None:
             enc.kill()
         enc.wait()
         pathlib.Path(tmp).unlink(missing_ok=True)
+        # 09/12: o disco do cache acabou no meio do encode. O stdin quebrado (BrokenPipe) esconde a causa, que está no stderr
+        # do ffmpeg: sobe como ENOSPC para `_trabalho` refazer o plano em H.264 em vez de derrubar a montagem
+        if isinstance(e, Exception) and not sem_espaco(e):
+            try:
+                cauda = enc.stderr.read()[-2000:] if enc.stderr and not enc.stderr.closed else b""
+            except (OSError, ValueError):
+                cauda = b""
+            if sem_espaco(None, cauda):
+                buf.fechar()
+                raise OSError(28, f"{SEM_ESPACO} (plano {p['id']}, encode do intermediário)") from None
+        buf.fechar()
         raise
     buf.fechar()
     os.replace(tmp, saida)
@@ -1309,11 +1383,41 @@ def ler_antes_depois(arquivo: str) -> dict | None:
 
 
 def _trabalho(args):
+    """Um plano, no processo do pool (ou em série). `args` = (p, arq, offset, saida, fmt, nice); `p["_resto_mb"]` (fora da
+    chave do cache, posto por `com_resto`) = o que os intermediários ainda vão gravar a partir deste plano.
+    09/12 (revisão 03/12, item 4): plano sem perda que não cabe mais no orçamento (o que ainda falta gravar + reserva) vai
+    direto para o H.264; ENOSPC no meio do intermediário sem perda não derruba a montagem: o parcial já saiu (render_plano
+    apaga o .tmp), o plano é refeito em H.264 crf 14 e o motivo volta em `queda_disco` (e no `aviso` do plano)."""
     p, arq, off, saida, fmt, nice = args
+    resto = float(p.get("_resto_mb") or 0.0)
+    p = {k: v for k, v in p.items() if k != "_resto_mb"}
+    _RESTO.update(mb=resto, cache=str(pathlib.Path(saida).parent))
+    queda = None
     try:
-        return render_plano(p, arq, off, saida, fmt, nice)
+        if modo_intermediario(saida) == SEM_PERDA:
+            queda = nao_cabe_sem_perda(saida, resto)
+        if queda is None:
+            try:
+                return render_plano(p, arq, off, saida, fmt, nice)
+            except Exception as e:  # noqa: BLE001
+                if modo_intermediario(saida) != SEM_PERDA or not sem_espaco(e):
+                    raise
+                queda = f"o disco do cache encheu no meio do intermediário sem perda ({str(e)[:160]}): plano refeito em H.264 crf 14"
+        # fora do except: o traceback (e o buffer em disco preso nele) já foi solto antes de refazer
+        import gc
+        gc.collect()
+        alt = destino_h264(saida)
+        fps = float(fmt.get("fps", FPS_PADRAO))
+        _RESTO["mb"] = max(0.0, resto - mb_intermediario(quadro(p["t1"], fps) - quadro(p["t0"], fps), fmt, SEM_PERDA))
+        info = render_plano(p, arq, off, alt, fmt, nice)
+        info["arquivo"], info["queda_disco"] = alt, queda
+        info["aviso"] = "; ".join(x for x in (info.get("aviso"), queda) if x)
+        return info
     except Exception as e:  # noqa: BLE001 - devolve o erro ao processo pai
-        return {"id": p["id"], "erro": f"{type(e).__name__}: {e}"}
+        out = {"id": p["id"], "erro": f"{type(e).__name__}: {e}"}
+        if sem_espaco(e):
+            out["sem_espaco"] = True
+        return out
 
 
 OOM_FILHO = "800"
@@ -1377,8 +1481,24 @@ def renderizar(edl: dict, fontes: Fontes, cache: pathlib.Path, *, workers: int =
     if any(v.get("reframe") for v in res.values()):
         RF.limpar(cache / "reframe")
     if tarefas:
-        _renderizar_tarefas(tarefas, res, workers, est, progresso)
+        _renderizar_tarefas(com_resto(tarefas), res, workers, est, progresso)
+        quedas = [{"id": k, "motivo": v["info"]["queda_disco"]} for k, v in res.items() if (v.get("info") or {}).get("queda_disco")]
+        if quedas:                                          # 09/12: vai ao relatório da montagem (intermediario.escolha)
+            esc = est["intermediario"] = {**esc, "quedas_disco": quedas}
+            esc.setdefault("motivo", f"o disco do cache encheu no meio da montagem: {len(quedas)} plano(s) refeito(s) em H.264 crf 14")
     return res
+
+
+def com_resto(tarefas: list) -> list:
+    """09/12: o plano de cada tarefa ganha `_resto_mb`, o que os intermediários ainda vão gravar a partir dela (ela incluída), em MB, para o
+    orçamento do buffer e do próprio intermediário (`_trabalho`). Em série é exato; no pool, o que os planos anteriores ainda
+    em curso gravam cabe na reserva e na folga do fator 0,7."""
+    mbs = []
+    for t in tarefas:
+        p, fmt = t[0], t[4]
+        fps = float(fmt.get("fps", FPS_PADRAO))
+        mbs.append(mb_intermediario(max(0, quadro(p["t1"], fps) - quadro(p["t0"], fps)), fmt, modo_intermediario(t[3])))
+    return [({**t[0], "_resto_mb": round(sum(mbs[i:]), 1)}, *t[1:]) for i, t in enumerate(tarefas)]
 
 
 def pendentes(edl: dict, fontes: Fontes, cache: pathlib.Path, *, janela: tuple[float, float] | None = None,
@@ -1452,7 +1572,7 @@ def _renderizar_tarefas(tarefas: list, res: dict, workers: int, est: dict, progr
             if "erro" in info:
                 erros.append(info)
             else:
-                res[info["id"]]["info"] = info
+                _aceitar(res, info)
             if progresso:
                 progresso(len(feitos) / len(tarefas), f"Planos: {len(feitos)}/{len(tarefas)} renderizados")
 
@@ -1478,8 +1598,11 @@ def _renderizar_tarefas(tarefas: list, res: dict, workers: int, est: dict, progr
                     if t[0]["id"] in feitos:
                         continue
                     _limpa_tmp(t[3])
+                    _limpa_tmp(destino_h264(t[3]))
                     if _pronto(t[3]):                       # terminou no filho, mas o resultado não voltou: já está no cache
                         res[t[0]["id"]]["cache"] = True
+                    elif modo_intermediario(t[3]) == SEM_PERDA and _pronto(destino_h264(t[3])):   # 09/12: idem, na queda
+                        res[t[0]["id"]].update(cache=True, arquivo=destino_h264(t[3]))
                     else:
                         sobra.append(t)
                 pendentes = sobra
@@ -1498,9 +1621,38 @@ def _renderizar_tarefas(tarefas: list, res: dict, workers: int, est: dict, progr
                 if "erro" in info:
                     erros.append(info)
                 else:
-                    res[info["id"]]["info"] = info
+                    _aceitar(res, info)
+        cheios = [e for e in erros if e.get("sem_espaco")]
+        if cheios:                                          # 09/12: nem o H.264 coube: para com a frase do disco
+            raise _disco_cheio(tarefas, cheios)
         if erros:
             raise RuntimeError("planos com erro: " + "; ".join(f"{e['id']}: {e['erro']}" for e in erros[:5]))
+
+
+def _aceitar(res: dict, info: dict) -> None:
+    """Resultado de um plano: o info e, na queda H.264 por falta de disco, o clipe .mp4 no lugar do .mkv."""
+    r = res[info["id"]]
+    r["info"] = info
+    if info.get("arquivo"):
+        r["arquivo"] = info["arquivo"]
+
+
+def _disco_cheio(tarefas: list, cheios: list):
+    """disco.DiscoCheio ("disco cheio: liberei 0,0 GB, faltam X GB"): o que os planos que não couberam pedem em H.264 mais a
+    reserva, menos o livre do disco do cache agora."""
+    from motor import disco as DISCO
+    por_id = {t[0]["id"]: t for t in tarefas}
+    precisa = reserva_disco_mb()
+    for e in cheios:
+        t = por_id.get(e["id"])
+        if t is not None:
+            fps = float(t[4].get("fps", FPS_PADRAO))
+            precisa += mb_intermediario(max(0, quadro(t[0]["t1"], fps) - quadro(t[0]["t0"], fps)), t[4], H264)
+    livre = livre_mb(pathlib.Path(tarefas[0][3]).parent) if tarefas else None
+    falta = max(0.1 * DISCO.GB, (precisa - (livre or 0.0)) * 1e6)
+    erro = DISCO.DiscoCheio("montagem", 0, int(falta))
+    erro.planos = [e["id"] for e in cheios]
+    return erro
 
 
 def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:
@@ -1521,3 +1673,50 @@ def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:
         total -= s
         apagado += s
     return apagado
+
+
+def tocar_cache(edl: dict, fontes: Fontes, cache: pathlib.Path, *, rostos: str | None = None) -> int:
+    """09/12 (revisão 03/12, item 6): marca como "usados agora" os clipes do cache que ESTE filme vai usar, antes da expulsão
+    por mtime. Antes o os.utime dos acertos só rodava dentro de `renderizar`, depois da limpeza: na reedição, os planos mais
+    antigos do próprio filme saíam primeiro e eram refeitos. Os dois formatos da chave (.mkv e .mp4 da queda) contam."""
+    res, _ = _a_fazer(edl, fontes, cache, tocar=False, rostos=rostos)
+    n = 0
+    for v in res.values():
+        base = base_clipe(v["arquivo"])
+        for ext in (INTERMEDIARIOS[SEM_PERDA]["ext"], INTERMEDIARIOS[H264]["ext"]):
+            try:
+                os.utime(base + ext)
+                n += 1
+            except OSError:
+                pass
+    return n
+
+
+def pasta_cache_antiga(dados) -> pathlib.Path:
+    return pathlib.Path(dados) / "cache" / "planos"
+
+
+def limpar_cache_orfao(dados) -> int:
+    """09/12 (revisão 03/12, item 6): com EDITOR_CACHE_PLANOS_DIR apontando para outro lugar (o disco efêmero no Railway), o
+    <dados>/cache/planos de antes (até 1,2 GB no volume) não é mais usado nem limpo por ninguém: sai inteiro, uma vez (a
+    pasta deixa de existir). Nunca mexe quando a pasta atual é a antiga ou fica dentro dela. Devolve os bytes apagados."""
+    if not os.environ.get("EDITOR_CACHE_PLANOS_DIR"):
+        return 0
+    antiga, atual = pasta_cache_antiga(dados), pasta_cache(dados)
+    if not antiga.is_dir() or antiga.is_symlink():
+        return 0
+    try:
+        a, b = antiga.resolve(), atual.resolve()
+    except OSError:
+        return 0
+    if a == b or a in b.parents:
+        return 0
+    n = 0
+    for f in antiga.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                n += f.stat().st_size
+        except OSError:
+            pass
+    shutil.rmtree(antiga, ignore_errors=True)
+    return 0 if antiga.exists() else n

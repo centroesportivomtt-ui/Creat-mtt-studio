@@ -18,6 +18,8 @@ Os segredos internos são gerados sozinhos no primeiro boot. O dono informa só 
 
 A primeira subida demora alguns minutos (instala o motor, o kit e o site). O Railway cobra pelo uso; o valor aparece no painel antes de confirmar o plano.
 
+**Depois de cada deploy, a 1a reedição é mais lenta.** O cache de planos (os clipes de cada plano já com cor e enquadre) fica no disco efêmero do contêiner (`EDITOR_CACHE_PLANOS_DIR=/var/tmp/editor/planos`, posto pelo `Dockerfile.tudo`), que zera a cada deploy. Na primeira montagem de cada filme depois do deploy, todos os planos são refeitos; a partir da segunda, só os que mudaram. Projetos, vídeos e filmes entregues ficam no volume `/dados` e não se perdem. O cache antigo que ainda estiver em `/dados/cache/planos` é apagado sozinho na primeira montagem.
+
 ## Alternativa: servidor próprio com domínio
 `deploy/docker-compose.yml` (motor, 2 workers, site e Caddy com HTTPS automático). Ver `deploy/.env.example`.
 ```bash

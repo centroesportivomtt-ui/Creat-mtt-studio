@@ -207,7 +207,7 @@ def test_ponta_a_ponta_limpa_toda_fala_abaixa_a_musica_e_sai_em_menos_14(filme, 
     assert abs(au["lufs"] - (-14.0)) <= 0.5 and au["true_peak_db"] <= -1.0
     lf, tp = _lufs_do_filme(rel["final"])
     print(f"filme: {lf:.2f} LUFS, pico real {tp:.2f} dBTP")
-    assert abs(lf - (-14.0)) <= 0.5 and tp <= -0.9
+    assert abs(lf - (-14.0)) <= 0.5 and tp <= -1.0                       # o contrato (master.tp), não -0,9 (revisão 03/12)
     # 5) a mesa ao vivo conta a verdade: DeepFilterNet3 nas n peças
     ps = vistos["montagem.voz"]
     assert "DeepFilterNet3" in ps.ferramenta and ps.numeros.get("limpeza_ia") == n and "sem_limpeza" not in ps.numeros
@@ -267,6 +267,105 @@ def test_render_sem_limpeza_e_refeito_quando_o_modelo_chega(tmp_path, monkeypatc
     assert not (pasta / dfn3.MARCA_FALHA).exists()
 
 
+def _pasta_dfn3_falsa(tmp_path, monkeypatch, sha_bate: bool):
+    """Os 3 ONNX com bytes "x" (o onnxruntime recusa). `sha_bate`: a lista de sha256 aponta para esses bytes (arquivo íntegro
+    que não carrega, ex.: versão do onnxruntime) em vez do export oficial (arquivo corrompido)."""
+    import hashlib
+    from motor.etapas.montagem import dfn3
+    monkeypatch.delenv("EDITOR_DFN3", raising=False)
+    if sha_bate:
+        monkeypatch.setattr(dfn3, "ARQUIVOS", {n: hashlib.sha256(b"x").hexdigest() for n in dfn3.ARQUIVOS})
+    pasta = tmp_path / "dados" / "modelos" / "dfn3"
+    pasta.mkdir(parents=True)
+    for nome in dfn3.ARQUIVOS:
+        (pasta / nome).write_bytes(b"x")
+    return types.SimpleNamespace(dados=str(tmp_path / "dados")), pasta
+
+
+@pytest.mark.parametrize("erro", [MemoryError("std::bad_alloc"), OSError(5, "Input/output error"), TimeoutError("timed out"),
+                                  RuntimeError("onnxruntime: Failed to allocate memory for requested buffer")])
+def test_falha_transitoria_nao_marca_o_modelo_e_o_filme_sem_limpeza_e_refeito(tmp_path, monkeypatch, erro):
+    """Revisão 03/12, item 9: memória, E/S ou tempo esgotado ao carregar o DFN3 NÃO marcam o modelo como inutilizável (antes,
+    uma falha só marcava, e o filme sem limpeza ficava reaproveitado até o EDL mudar). Tenta de novo na próxima montagem."""
+    import onnxruntime as ort
+    from motor.etapas import montagem
+    from motor.etapas.montagem import comum, dfn3
+    cfg, pasta = _pasta_dfn3_falsa(tmp_path, monkeypatch, sha_bate=False)      # nem o sha decide: transitória vem antes
+
+    def explode(*a, **k):
+        raise erro
+    monkeypatch.setattr(ort, "InferenceSession", explode)
+    for _ in range(dfn3.FALHAS_MAX + 2):
+        assert not dfn3.Limpador(cfg).disponivel
+    assert not (pasta / dfn3.MARCA_FALHA).exists() and dfn3.utilizavel(cfg)
+    edl = {"duracao": 1.0, "voz": [{"id": "V1"}]}
+    sem_ia = {"edl_hash": comum.hash_obj(edl), "versao": montagem.VERSAO, "kit": montagem.OV._versao_kit(),
+              "audio": {"voz": [{"id": "V1", "limpeza_ia": False}]}}
+    assert not montagem.pode_reaproveitar(sem_ia, edl, cfg)                  # montado sem limpeza por acaso: monta de novo
+
+
+def test_falha_deterministica_so_marca_depois_de_n_seguidas_e_corrompido_marca_de_uma_vez(tmp_path, monkeypatch):
+    from motor.etapas import montagem
+    from motor.etapas.montagem import comum, dfn3
+    edl = {"duracao": 1.0, "voz": [{"id": "V1"}]}
+    sem_ia = {"edl_hash": comum.hash_obj(edl), "versao": montagem.VERSAO, "kit": montagem.OV._versao_kit(),
+              "audio": {"voz": [{"id": "V1", "limpeza_ia": False}]}}
+    # arquivo íntegro (sha confere) que o onnxruntime recusa: N-1 falhas ainda tentam de novo, a N-ésima marca
+    cfg, pasta = _pasta_dfn3_falsa(tmp_path / "a", monkeypatch, sha_bate=True)
+    for k in range(1, dfn3.FALHAS_MAX):
+        assert not dfn3.Limpador(cfg).disponivel
+        assert dfn3._ler_marca(pasta)[1] == k and dfn3.utilizavel(cfg), k
+        assert not montagem.pode_reaproveitar(sem_ia, edl, cfg)
+    # uma falha transitória no meio não soma na contagem
+    import onnxruntime as ort
+    real = ort.InferenceSession
+    monkeypatch.setattr(ort, "InferenceSession", lambda *a, **k: (_ for _ in ()).throw(MemoryError("bad_alloc")))
+    assert not dfn3.Limpador(cfg).disponivel and dfn3._ler_marca(pasta)[1] == dfn3.FALHAS_MAX - 1
+    monkeypatch.setattr(ort, "InferenceSession", real)
+    assert not dfn3.Limpador(cfg).disponivel
+    assert not dfn3.utilizavel(cfg) and montagem.pode_reaproveitar(sem_ia, edl, cfg)   # refazer daria o mesmo filme
+    # um carregamento bom apaga a marca
+    dfn3._marcar_falha(pasta, False)
+    assert dfn3.utilizavel(cfg) and not (pasta / dfn3.MARCA_FALHA).exists()
+    # sha256 errado (corrompido): marca de uma vez
+    monkeypatch.undo()
+    cfg, pasta = _pasta_dfn3_falsa(tmp_path / "b", monkeypatch, sha_bate=False)
+    assert not dfn3.Limpador(cfg).disponivel and not dfn3.utilizavel(cfg)
+    # marca no formato antigo (só a assinatura): continua definitiva
+    (pasta / dfn3.MARCA_FALHA).write_text(dfn3._assinatura(pasta), encoding="utf-8")
+    assert not dfn3.utilizavel(cfg)
+    assert dfn3.transitoria(OSError(5, "E/S")) and not dfn3.transitoria(FileNotFoundError(2, "x"))
+    assert not dfn3.transitoria(RuntimeError("[ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model failed"))
+
+
+def test_musica_volta_nas_pausas_e_desce_de_novo_quando_a_fala_volta(tmp_path):
+    """Revisão 03/12, item 7: fala, pausa longa (6 s) e fala de novo. No stem da trilha, a música na pausa sobe pelo menos
+    6 dB em relação ao trecho sob a fala e desce de novo (>= 6 dB) quando a fala volta."""
+    from motor.etapas.montagem import mix as MIX
+    from motor.etapas.montagem.comum import Fontes
+    import soundfile as sf
+    dur = 15.0
+    N = int(dur * SR)
+    t = np.arange(N) / SR
+    silabas = (np.sin(2 * np.pi * 4 * t) > -0.3)                            # 4 sílabas/s com respiro curto entre elas
+    fala = ((t >= 1.0) & (t < 4.0)) | ((t >= 10.0) & (t < 13.0))
+    voz = (0.25 * np.sin(2 * np.pi * 160 * t) * silabas * fala).astype(np.float32)
+    nota = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) / 3
+    mus = np.stack([0.2 * nota] * 2, 1).astype(np.float32)                   # volume constante: toda variação é ducking
+    edl = {"duracao": dur, "trilha": {"ganho_db": -16, "ducking": {"db": 10.0, "desce": 0.4, "sobe": 0.55}},
+           "master": {"lufs": -14, "tp": -1.0}, "sfx": [], "planos": [], "fontes": {}, "tom_sala": None}
+    r = MIX.mixar(edl, voz, mus, np.zeros((N, 2), np.float32), Fontes(edl), tmp_path, codec=lambda z: z)
+    tr, _ = sf.read(r["stems"]["trilha"], dtype="float32")
+    m = tr.mean(1)
+
+    def nivel(a, b):
+        return _db(m[int(a * SR):int(b * SR)])
+    sob1, pausa, sob2 = nivel(1.8, 3.8), nivel(5.5, 9.3), nivel(10.8, 12.8)
+    print(f"\nmúsica: sob a fala {sob1:.1f} dB, na pausa {pausa:.1f} dB, sob a fala de novo {sob2:.1f} dB")
+    assert pausa - sob1 >= 6.0, (sob1, pausa)
+    assert pausa - sob2 >= 6.0, (pausa, sob2)
+
+
 def _modelos_reais() -> pathlib.Path | None:
     env = os.environ.get("EDITOR_DFN3", "").strip()
     if env and all((pathlib.Path(env) / n).is_file() for n in ("enc.onnx", "erb_dec.onnx", "df_dec.onnx")):
@@ -297,4 +396,4 @@ def test_ponta_a_ponta_com_o_dfn3_de_verdade(filme, monkeypatch, tmp_path):
     lf, tp = _lufs_do_filme(rel["final"])
     print(f"\nDFN3 real: faixa sílaba/chiado {antes:.1f} -> {depois:.1f} dB, filme {lf:.2f} LUFS, {tp:.2f} dBTP")
     assert depois >= antes + 3.0
-    assert abs(lf - (-14.0)) <= 0.5 and tp <= -0.9
+    assert abs(lf - (-14.0)) <= 0.5 and tp <= -1.0

@@ -88,7 +88,7 @@ def test_disco_real_1080_para_4k_de_um_minuto():
     edl["planos"][1]["t1"] = 60.0
     est = MS.estimar_disco(edl)
     assert (est["w"], est["h"]) == (2160, 3840)
-    assert 20_000 < est["planos_mb"] < 25_000 and est["final_mb"] == 1800
+    assert 28_000 < est["planos_mb"] < 35_000 and est["final_mb"] == 1800   # fator 0,7 (medido 0,57 a 0,69 em material granulado)
 
 
 # ---------------------------------------------------------------- overlay em escala 2
