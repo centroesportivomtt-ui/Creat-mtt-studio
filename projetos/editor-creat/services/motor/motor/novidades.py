@@ -53,9 +53,15 @@ def _pasta(cfg) -> pathlib.Path:
 
 def ultima(cfg) -> dict:
     try:
-        return json.loads((_pasta(cfg) / "ultima.json").read_text(encoding="utf-8"))
+        rel = json.loads((_pasta(cfg) / "ultima.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    from motor.cerebro import gemini_vertex
+    for x in rel.get("novidades") or []:      # 09/12: a aba dizia "instalado" para o gemini-3.5-transcribe, que a fila já recusa
+        if x.get("aplicacao") == "modelo" and x.get("instalado") and not gemini_vertex.serve_de_cerebro(str(x.get("modelo_id") or "")):
+            x["instalado"], x["aplicacao"] = None, "construir"
+            x["ganho"] = "Modelo especializado: não dirige o filme. " + str(x.get("ganho") or "")
+    return rel
 
 
 def precisa_rodar(cfg, agora: float | None = None) -> bool:

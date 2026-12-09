@@ -1396,3 +1396,9 @@ html:has(.barra-comando) { --avisos-baixo: calc(var(--altura-nav) + var(--altura
   .mesa:is([data-fase='entregue'], [data-fase='editando']) .mesa__projecao { position: sticky; top: calc(var(--altura-topo) + var(--r4)); }
   .palco .player { height: max(320px, calc(100dvh - var(--altura-topo) - var(--altura-comando) - 220px)); max-height: none; }
 }
+
+/* 09/12 (auditoria no celular): opção longa de <select> esticava a página Sistema para 507 px numa tela de 390 */
+.campo, .cartao, main { min-width: 0; }
+select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.versoes-antigas { margin-top: 12px; }
+.versoes-antigas > summary { cursor: pointer; font-size: 14px; color: var(--cor-tinta-2); padding: 8px 0; }

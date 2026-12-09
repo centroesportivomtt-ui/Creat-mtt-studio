@@ -212,7 +212,9 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
     if (!p.dados?.envio_fechado) return null;
     return marcas.lendo ?? marcas.dirigindo ?? null;
   }, [p.dados, marcas]);
-  const fimRelogio = p.estado === 'entregue' ? (marcas.entregue ?? Date.parse(p.atualizado)) : null;
+  // 09/12 (auditoria: "122:47:54 de 30:00" num projeto parado há dias): parado, o relógio congela na última notícia
+  const relogioParado = ['erro', 'reprovado_qa'].includes(p.estado);
+  const fimRelogio = p.estado === 'entregue' ? (marcas.entregue ?? Date.parse(p.atualizado)) : relogioParado ? Date.parse(p.atualizado) : null;
   const correndo = inicioRelogio !== null && fimRelogio === null && !['erro', 'reprovado_qa'].includes(p.estado);
   useEffect(() => {
     setAgora(Date.now());
@@ -711,12 +713,13 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
       <h2 className="cartao__titulo" id="t-relogio">
         Ilha ao vivo
         {/* entregue: nada está acontecendo, então o ponto "gravando" sai */}
-        {fase !== 'entregue' && <span className="ao-vivo" data-conectado={conectado} style={{ marginLeft: 'auto' }}>{conectado ? 'ao vivo' : fio.semSinal ? 'sem sinal · reconectando' : 'reconectando'}</span>}
+        {fase !== 'entregue' && !relogioParado && <span className="ao-vivo" data-conectado={conectado} style={{ marginLeft: 'auto' }}>{conectado ? 'ao vivo' : fio.semSinal ? 'sem sinal · reconectando' : 'reconectando'}</span>}
       </h2>
       <div className="relogio__linha">
         <p className="relogio__tc" data-correndo={correndo} aria-label={`Tempo de edição: ${tc(decorrido)}`}>{tc(decorrido)}</p>
         <p className="relogio__meta">
           {inicioRelogio === null ? <>começa quando<br />você fechar o envio</>
+            : relogioParado ? <>parou aqui<br />retome pela conversa</>
             : fimRelogio !== null ? <>entregue<br />{decorrido <= TETO_MS ? `sobraram ${tc(TETO_MS - decorrido)}` : `passou ${tc(decorrido - TETO_MS)}`}</>
             : <>de 30:00<br />{decorrido <= TETO_MS ? `faltam ${tc(TETO_MS - decorrido)}` : `passou ${tc(decorrido - TETO_MS)}`}</>}
         </p>
@@ -755,16 +758,26 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
             : emProducao ? `A ${emProducao.id.toUpperCase()} está sendo feita. Ela aparece aqui quando passar na conferência.`
             : 'O filme aparece aqui quando passar na conferência.'}</p></div>
       )}
-      {versoes.length > 0 && (
-        <ul className="versoes">
-          {versoes.map((v) => <LinhaVersao key={v.id} pid={p.id} v={v} aprovada={Boolean(p.dados?.aprovadas?.[v.id])}
+      {versoes.length > 0 && (() => {
+        // 09/12 (auditoria: 25 versões empilhadas no Kal): à vista as 3 mais novas e a aprovada; o resto numa gaveta
+        const vistas = versoes.filter((v, i) => i < 3 || Boolean(p.dados?.aprovadas?.[v.id]) || v.id === assistir?.id);
+        const antigas = versoes.filter((v) => !vistas.includes(v));
+        const linha = (v: (typeof versoes)[number]) => <LinhaVersao key={v.id} pid={p.id} v={v} aprovada={Boolean(p.dados?.aprovadas?.[v.id])}
             naBarra={v.id === assistir?.id} aoAbrirAjuste={() => setAjusteDe(v.id)} aoAbrirMais={() => setMaisDe(v.id)}
             aoAprovar={() => aprovar(v.id)} batendo={batendo}
             seguradaNaTela={seguradaAberta && seguradaNaTela === v.id} aoAssistirSegurada={() => assistirSegurada(v.id)}
             clientes={clientesEnt} cliente={clienteEnt} aoTrocarCliente={setClienteEnt} mandar={mandarEnt} aoMandar={setMandarEnt}
-            aoMudarEntregas={(e) => { setEntregas((m) => ({ ...m, [v.id]: e })); recarregar(); }} />)}
-        </ul>
-      )}
+            aoMudarEntregas={(e) => { setEntregas((m) => ({ ...m, [v.id]: e })); recarregar(); }} />;
+        return (<>
+          <ul className="versoes">{vistas.map(linha)}</ul>
+          {antigas.length > 0 && (
+            <details className="versoes-antigas" data-teste="versoes-antigas">
+              <summary>{antigas.length} {antigas.length === 1 ? 'versão antiga' : 'versões antigas'}</summary>
+              <ul className="versoes">{antigas.map(linha)}</ul>
+            </details>
+          )}
+        </>);
+      })()}
     </section>
   ) : null;
   // com a conversa aberta, o fio já mostra a mesa (a mesma linha do tempo): o cartão não fica escondido duplicando as linhas

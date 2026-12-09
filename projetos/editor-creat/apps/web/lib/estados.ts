@@ -4,7 +4,7 @@ export type Estado = (typeof ESTADOS)[number] | 'reprovado_qa' | 'erro';
 
 export const ROTULO_ESTADO: Record<string, string> = {
   recebendo: 'Aguardando material', lendo: 'Lendo', dirigindo: 'Dirigindo', montando: 'Montando',
-  conferindo: 'Conferindo', entregue: 'Entregue', reprovado_qa: 'Reprovado no QA', erro: 'Erro',
+  conferindo: 'Conferindo', entregue: 'Pronto para aprovar', reprovado_qa: 'Conferência segurou', erro: 'Parou',
 };
 export const EXPLICA_ESTADO: Record<string, string> = {
   recebendo: 'Projeto aberto: mande os vídeos (botão ou link do Dropbox) e faça o pedido. Se a rede cair no meio do envio, ele continua de onde parou.',
@@ -151,6 +151,7 @@ const TRADUCOES: [RegExp, string | ((...m: string[]) => string)][] = [
 export function traduzirMensagem(msg: string | null | undefined, ctx: { temPedido?: boolean } = {}): string {
   if (!msg) return '';
   let t = msg;
+  if (/^Projeto criado/.test(t)) return t.trim();   // 09/12: o nome do projeto nunca é traduzido ("TESTE QA" virava "TESTE conferência")
   for (const [re, por] of TRADUCOES) t = t.replace(re, por as never);
   // o pedido já chegou: "Falta o pedido." some (o motor escreveu antes do pedido)
   if (ctx.temPedido) t = t.replace(/Falta terminar a leitura e o pedido\.?/g, 'Falta terminar a leitura.').replace(/\s*Falta o pedido\.?/g, '');
