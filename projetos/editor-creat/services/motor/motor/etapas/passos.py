@@ -26,7 +26,24 @@ from motor import banco
 
 log = logging.getLogger("motor.passos")
 
-LIMITE_ACHADO = 280
+LIMITE_ACHADO = 110      # 09/12 (dono: "textos enormes"): a linha da mesa é uma frase; o resto fica em achado_detalhe
+LIMITE_DETALHE = 600
+
+
+def resumo(t: str, limite: int = LIMITE_ACHADO) -> str:
+    """Frase da mesa: o pedaço antes de ' | ' ou de um JSON de erro, em até `limite` caracteres, cortada em palavra."""
+    t = " ".join(str(t or "").split())
+    for sep in (" | ", ": {", " || "):
+        i = t.find(sep)
+        if 25 <= i <= limite:
+            t = t[:i].rstrip(" .;:") + "…"
+            break
+    if len(t) <= limite:
+        return t
+    corte = t[:limite - 1].rsplit(" ", 1)[0]
+    return corte.rstrip(" ,.;:") + "…"
+
+
 _trava = threading.RLock()
 _job: dict | None = None          # {"con", "projeto", "etapa", "alvo", "thread", "heranca", "raiz"}
 _pilha: list["Passo"] = []
@@ -48,6 +65,7 @@ class Passo:
         self.numeros: dict = {}
         self.anotar(**(numeros or {}))
         self.achado: str | None = None
+        self.detalhe: str | None = None
         self.custo = 0.0
         self.custo_filhos = 0.0
         self.estimado = False
@@ -68,7 +86,7 @@ class Passo:
     def achou(self, texto: str | None) -> "Passo":
         if texto:
             t = " ".join(str(texto).split())
-            self.achado = t if len(t) <= LIMITE_ACHADO else t[:LIMITE_ACHADO - 1] + "…"
+            self.achado, self.detalhe = resumo(t), (t if len(t) <= LIMITE_DETALHE else t[:LIMITE_DETALHE - 1] + "…")
         return self
 
     def somar(self, uso: dict) -> None:
@@ -115,6 +133,8 @@ class Passo:
             d["numeros"] = dict(self.numeros)
         if self.achado:
             d["achado"] = self.achado
+            if self.detalhe and self.detalhe != self.achado:
+                d["achado_detalhe"] = self.detalhe
         return d
 
 

@@ -331,9 +331,11 @@ def rodar(ctx) -> dict:
             outro = _outro_cerebro(cerebro, ctx.cfg)
             if outro is None:
                 raise
-            msg = f"O cérebro {cerebro.nome} falhou ({passos.causa(e) or type(e).__name__}: {str(e)[:240]}): a direção segue com o {outro.nome}."
-            passos.achou(msg)
-            banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg)
+            nomes = {"gemini": "Gemini", "anthropic": "Claude"}
+            msg = f"O {nomes.get(cerebro.nome, cerebro.nome)} não respondeu; o {nomes.get(outro.nome, outro.nome)} assume a direção."
+            tecnico = f"{passos.causa(e) or type(e).__name__}: {str(e)[:400]}"
+            passos.achou(msg + " | " + tecnico)
+            banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg, dados={"detalhe": tecnico})
             cerebro = outro
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
     except AguardandoDiretor as e:
@@ -346,7 +348,7 @@ def rodar(ctx) -> dict:
                                                     "direcao_tokens_estimados": r["direcao_tokens"], "checagens_edl": loja.avaliar_edl(r["edl"])})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", r["edl"])
     passos.anotar(versao=v, dur=round(float(r["edl"]["duracao"])), falas=len(r["edl"]["voz"]))
-    passos.achou(f"{v.upper()}: {r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala; crítica {r['critica']}")
+    passos.achou(f"{v.upper()} dirigida: {r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala | crítica {r['critica']}")
     indice["por_entrada"][chave] = v
     indice["ultima"] = n
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
@@ -404,12 +406,12 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
             caminho_local = staticmethod(lambda chave: arm.caminho(chave))
         novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg)
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
-        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"Conserto local falhou ({type(e).__name__}: {str(e)[:160]}); "
-                     "a direção normal assume.")
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
+                     dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
         return None
     if not feitos:
-        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="Conserto local não achou o que consertar na "
-                     f"V{n_ant} (restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}).")
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve a V{n_ant}; o diretor assume.",
+                     dados={"detalhe": f"restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}"})
         return None
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
@@ -428,11 +430,12 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     indice["ultima"] = n
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
     ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
-    resumo = f"Conserto só do que falhou na V{n_ant}: {len(feitos)} ajuste(s)" + (f"; sem conserto local: {', '.join(restantes)}" if restantes else "")
+    resumo = f"V{n}: conserto rápido do que falhou na V{n_ant} ({len(feitos)} ajuste(s))"
+    detalhe = resumo + (f"; sem conserto local: {', '.join(restantes)}" if restantes else "")
     if conserto_local.DIAGNOSTICO:
-        resumo += " (" + "; ".join(f"{k}: {v}" for k, v in conserto_local.DIAGNOSTICO.items()) + ")"
+        detalhe += " (" + "; ".join(f"{k}: {v}" for k, v in conserto_local.DIAGNOSTICO.items()) + ")"
     try:
-        passos.achou(resumo)
+        passos.achou(detalhe)
     except Exception:  # noqa: BLE001 - o relato nunca derruba o conserto
         pass
     try:                                                    # conserto local não gasta crédito: não conta nas 2 correções automáticas do pipeline
@@ -442,8 +445,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         ctx.con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), p))
     except Exception:  # noqa: BLE001 - contador é conforto, nunca derruba o conserto
         pass
-    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Custo da direção: US$ 0,00.",
-                 dados={"conserto_local": feitos[:30], "restantes": restantes})
+    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Sem custo.",
+                 dados={"conserto_local": feitos[:30], "restantes": restantes, "detalhe": detalhe})
     return {"versao": v, "duracao": novo["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "conserto_local"}
 
 

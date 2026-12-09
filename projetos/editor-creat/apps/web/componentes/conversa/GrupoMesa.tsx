@@ -38,6 +38,11 @@ function LinhaEtapa({ l, progresso, arquivos, bastidores, agora }: { l: Etapa; p
   const { custo, estimado } = custoDaEtapa(l);
   const ct = custoTexto(custo, estimado);
   const fimTempo = l.fase === 'rodando' ? agora : (l.fim ?? l.inicio);
+  // 09/12 (dono: "textos enormes"): fora dos Bastidores, a mesa mostra quem está trabalhando e o que deu problema; os passos
+  // que passaram viram uma linha "+ N passos sem problema" (a conferência tinha 21 linhas iguais)
+  const temProblema = (x: (typeof l.passos)[number]) => x.fase !== 'fim' || ['reprovou', 'aviso', 'erro'].includes(String(x.numeros?.resultado ?? ''));
+  const visiveis = bastidores || l.passos.length <= 4 ? l.passos : l.passos.filter(temProblema);
+  const escondidos = l.passos.length - visiveis.length;
   return (
     <li className="mesa-linha" data-fase={l.fase} data-teste="mesa-linha" data-etapa={l.etapa} data-id={l.id}>
       <IconeEstado fase={l.fase === 'interrompido' ? 'esperando' : l.fase} />
@@ -72,9 +77,10 @@ function LinhaEtapa({ l, progresso, arquivos, bastidores, agora }: { l: Etapa; p
         {ct && <span className="mesa-linha__custo" data-teste="mesa-etapa-custo">{ct}</span>}
       </span>
       {/* os passos ocupam a largura toda da linha (no celular, aninhar dentro do texto deixava 90 px para ler) */}
-      {l.passos.length > 0 && (
+      {visiveis.length > 0 && (
         <ul className="mesa-passos" aria-label={`Passos de ${agentes.map((a) => a.agente).join(', ')}`}>
-          {l.passos.map((x) => <LinhaPasso key={x.passo} p={x} bastidores={bastidores} />)}
+          {visiveis.map((x) => <LinhaPasso key={x.passo} p={x} bastidores={bastidores} />)}
+          {escondidos > 0 && <li className="passo-mesa passo-mesa--ok" data-teste="mesa-passos-ok">+ {escondidos} {escondidos === 1 ? 'passo sem problema' : 'passos sem problema'} (ver em Bastidores)</li>}
         </ul>
       )}
     </li>

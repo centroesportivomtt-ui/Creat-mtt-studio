@@ -146,7 +146,7 @@ def test_vertex_pedido_sem_chave_tambem_avisa(ambiente, monkeypatch):
     monkeypatch.setenv("EDITOR_VISAO", "vertex")
     _analisar(con)
     assert arm.ler_json("derivados/p1/a001/analise.json")["visao"]["provedor"] == "local"
-    assert "vertex pedido sem EDITOR_VERTEX_KEY" in _passo_visao(con)["achado"]
+    assert "vertex pedido sem EDITOR_VERTEX_KEY" in (_passo_visao(con).get("achado_detalhe") or _passo_visao(con)["achado"])
 
 
 def test_gemini_fora_do_ar_cai_e_a_proxima_analise_refaz_so_a_visao(ambiente, monkeypatch):
@@ -204,7 +204,7 @@ def test_resposta_ruim_cai_na_heuristica_e_o_gasto_vai_para_o_livro(ambiente, mo
     assert g.chamadas == 2                                   # o bloco em vídeo e, na queda, os quadros parados
     assert uso["modo"] == "queda" and abs(uso["custo_usd"] - 0.02 * g.chamadas) < 1e-9
     assert any(d.get("projeto") == "p1" and abs(d.get("custo_usd", 0) - 0.04) < 1e-9 for d in gastos.ler(cfg))
-    assert "Gemini não devolveu momentos" in _passo_visao(con)["achado"]
+    assert "Gemini não devolveu momentos" in (_passo_visao(con).get("achado_detalhe") or _passo_visao(con)["achado"])
 
 
 def test_saude_mostra_o_filtro_e_a_queda(dados, monkeypatch):

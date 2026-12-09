@@ -868,7 +868,7 @@ details > summary.ferr__linha { display: grid; }
 .mesa-linha > .icone-estado, .mesa-linha > .mesa-linha__tempo { margin-top: 5px; }
 .mesa-linha__corpo .avatares { vertical-align: -6px; margin-right: 6px; }
 .mesa-linha__corpo { min-width: 0; overflow-wrap: anywhere; }
-.mesa-linha__msg { font-size: 14px; color: var(--cor-tinta-2); margin-top: 2px; }
+.mesa-linha__msg { font-size: 14px; color: var(--cor-tinta-2); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .mesa-linha--nota { grid-template-columns: 16px minmax(0, 1fr); }
 .mesa-linha--nota[data-tom='alerta'] .mesa-linha__quem { color: var(--cor-alerta); }
 .mesa-fio__resumo { display: flex; align-items: center; gap: 8px; min-height: 46px; font-size: 15px; }
@@ -1001,7 +1001,8 @@ details > summary.ferr__linha { display: grid; }
 .passo-mesa .avatar { width: 20px; height: 20px; font-size: 11px; }
 .passo-mesa__texto { display: block; min-width: 0; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
 .passo-mesa__quem { font-weight: 700; margin-right: 4px; }
-.passo-mesa__achado { display: block; margin-top: 2px; font-size: 14px; color: var(--cor-tinta-2); }
+.passo-mesa__achado { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 14px; color: var(--cor-tinta-2); }
+.passo-mesa--ok { font-size: 13px; color: var(--cor-tinta-2); padding: 4px 0 4px 34px; list-style: none; }
 .passo-mesa__dado { display: grid; justify-items: end; gap: 4px; font: 700 13px/1 var(--fonte-dado); color: var(--cor-tinta-2); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .passo-mesa[data-fase='erro'] .passo-mesa__texto > span:nth-child(3) { color: var(--cor-alerta); }
 .passo-mesa[data-fase='interrompido'] .passo-mesa__texto { color: var(--cor-tinta-2); }
@@ -1269,7 +1270,7 @@ html:has(.barra-comando) { --avisos-baixo: calc(var(--altura-nav) + var(--altura
 .passo-atual { display: grid; gap: 4px; margin-top: var(--r3); }
 .passo-atual__nome { font: 650 20px/1.2 var(--fonte-texto); }
 .passo-atual[data-situacao='parou'] .passo-atual__nome { color: var(--cor-alerta); }
-.passo-atual__msg { font-size: 15px; color: var(--cor-tinta-2); overflow-wrap: anywhere; }
+.passo-atual__msg { font-size: 15px; color: var(--cor-tinta-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .passo-atual .barra { margin-top: 8px; height: 4px; }
 .relogio__etapas { margin-top: var(--r2); }
 .relogio__etapas > summary { gap: 6px; }

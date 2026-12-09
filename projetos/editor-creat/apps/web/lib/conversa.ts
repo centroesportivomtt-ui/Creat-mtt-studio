@@ -39,7 +39,7 @@ export type FasePasso = 'inicio' | 'fim' | 'erro' | 'interrompido';
 export type DadosPasso = {
   passo: string; pai?: string; chave: string; fase: FasePasso; ferramenta?: string; modelo?: string; esforco?: 'low' | 'medium' | 'high';
   s?: number; custo_usd?: number; custo_total_usd?: number; estimado?: boolean; tokens?: Tokens; conta?: string;
-  numeros?: Record<string, number | string>; achado?: string;
+  numeros?: Record<string, number | string>; achado?: string; achado_detalhe?: string;
 };
 export type DadosDecisao = {
   conceito: string; gancho: string; alem_do_pedido: string; riscos: string[]; critica: string;

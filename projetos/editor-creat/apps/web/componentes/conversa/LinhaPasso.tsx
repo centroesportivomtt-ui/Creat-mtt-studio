@@ -46,6 +46,7 @@ export default function LinhaPasso({ p, bastidores }: { p: PassoMesa; bastidores
           <dt>quem</dt><dd>{r.agente} · {r.cargo}</dd>
           {p.ferramenta && <><dt>ferramenta</dt><dd>{p.ferramenta}</dd></>}
           {p.modelo && <><dt>modelo</dt><dd>{p.modelo}{p.esforco ? ` · esforço ${ESFORCO[p.esforco] ?? p.esforco}` : ''}</dd></>}
+          {p.achado_detalhe && <><dt>o que viu</dt><dd>{p.achado_detalhe}</dd></>}
           <dt>tempo</dt><dd>{rodando ? `trabalhando há ${tempo}` : tempo}</dd>
           {tk && <><dt>tokens</dt><dd>{n(tk.entrada)} novos · {n(tk.cache_lida)} do cache · {n(tk.cache_escrita)} no cache · {n(tk.saida)} de saída</dd></>}
           {custo && <><dt>custo</dt><dd>{custo}{p.estimado ? ' (estimado)' : ''}</dd></>}

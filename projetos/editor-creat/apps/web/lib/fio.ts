@@ -15,7 +15,7 @@ import { TIPOS_CONVERSA } from './conversa';
 
 // os tipos que a tela do projeto ouvia antes (Projeto.tsx): continuam indo para ela, e só eles
 const TIPOS_DO_PROJETO = ['projeto_criado', 'arquivo_recebido', 'etapa_inicio', 'etapa_progresso', 'etapa_fim', 'etapa_erro', 'estado', 'versao_pronta', 'qa_reprovado', 'entregue', 'cliente', 'message'];
-const TIPOS_MESA = ['etapa_inicio', 'etapa_fim', 'etapa_erro', 'aviso', 'cliente'];
+const TIPOS_MESA = ['etapa_inicio', 'etapa_fim', 'etapa_erro', 'aviso', 'cliente', 'qa_reprovado'];
 const TODOS = [...new Set([...TIPOS_DO_PROJETO, ...TIPOS_CONVERSA, ...TIPOS_MESA, 'passo', 'decisao'])];
 const VIGIA_MS = 40_000;
 // o motor manda ping a cada 15 s: 20 s sem nenhum sinal = a conexão travou (rede ruim do celular). A tela diz na hora,
@@ -307,6 +307,10 @@ export function montarFio(eventos: Evento[], progresso: Record<string, Progresso
         break;
       case 'cliente':
         if (e.mensagem) mesa({ k: 'nota', id: e.id, tom: 'info', texto: e.mensagem, ts: e.ts });
+        break;
+      case 'qa_reprovado':
+        // 09/12 (dono: "não sei se está sendo corrigido"): a reprovação da conferência aparece na mesa, com o motivo recolhido
+        if (e.mensagem) mesa({ k: 'nota', id: e.id, tom: 'alerta', texto: e.mensagem, ts: e.ts, ...(typeof d.resumo === 'string' ? { detalhe: d.resumo } : {}) });
         break;
       case 'etapa_inicio': {
         if (!e.etapa) break;

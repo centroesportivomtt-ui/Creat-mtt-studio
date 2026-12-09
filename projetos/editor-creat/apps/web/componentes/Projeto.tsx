@@ -407,10 +407,13 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
       {ESTADOS.map((est, i) => <span key={est} className="faixa__seg" data-situacao={situacaoDe(i)} />)}
     </div>
   );
+  // 09/12 (dono: "não sei se está sendo corrigido"): o motor muda o estado para dirigindo com "Corrigindo sozinho a V2…"
+  const eventoEstado = [...eventos].reverse().find((e) => e.tipo === 'estado');
+  const corrigindo = p.estado === 'dirigindo' && /^Corrigindo/.test(eventoEstado?.mensagem ?? '');
   const passoAtual = p.estado === 'entregue' ? null : (
     <div className="passo-atual" data-teste="passo-atual" data-situacao={situacaoDe(indiceFaixa)}>
-      <p className="passo-atual__nome">{parado ? (p.estado === 'erro' ? `Parou em ${ROTULO_ESTADO[estAtual].toLowerCase()}` : 'A conferência segurou') : ROTULO_ESTADO[estAtual]}</p>
-      <p className="passo-atual__msg">{msgDe(estAtual) || EXPLICA_ESTADO[estAtual]}</p>
+      <p className="passo-atual__nome">{parado ? (p.estado === 'erro' ? `Parou em ${ROTULO_ESTADO[estAtual].toLowerCase()}` : 'A conferência segurou') : corrigindo ? 'Corrigindo sozinho' : ROTULO_ESTADO[estAtual]}</p>
+      <p className="passo-atual__msg">{(corrigindo ? eventoEstado?.mensagem : msgDe(estAtual)) || EXPLICA_ESTADO[estAtual]}</p>
       {progressoAtual !== null && <div className="barra"><i style={{ transform: `scaleX(${progressoAtual})` }} /></div>}
     </div>
   );

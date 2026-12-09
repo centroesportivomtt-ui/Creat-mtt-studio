@@ -108,7 +108,12 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 d["correcoes_auto"] = n + 1
                 con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
                 banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
-                banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo, mensagem="A conferência achou problema; corrigindo sozinho.", dados=saida)
+                falhou = ", ".join(c.get("id", "?") for c in (saida.get("checagens") or []) if not c.get("ok"))[:80] or "conferência"
+                banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
+                             mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
+                # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
+                banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
+                                   f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
             else:
                 banco.mudar_estado(con, projeto, "reprovado_qa", "A conferência reprovou e o ajuste automático não resolveu. Precisa de olho humano."
                                    if not _cerebro_fixo(d) else "A conferência reprovou (cérebro fixture não corrige sozinho). Precisa de olho humano.")
