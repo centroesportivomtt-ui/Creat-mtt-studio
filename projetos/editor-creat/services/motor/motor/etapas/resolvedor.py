@@ -266,8 +266,10 @@ class Resolvedor:
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
                  ambiente: str | None = None, vozes: str | None = None, movimentos: dict | None = None,
-                 ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None):
+                 ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
+        # 09/12 (teste no ar): nome da equipe que o dono citou no pedido (quem chama passa); vale como confirmação para o chip
+        self.nomes_confirmados = {str(n).upper() for n in (nomes_confirmados or ())}
         # corte no vale (01/12): ouvido(chave do áudio da fonte) -> envelope da conferência (audio_vales.ouvido). Sem ele, o corte
         # é o de sempre (palavra do Whisper + série de energia da análise) e a montagem.cortes conserta depois.
         self.ouvido = ouvido
@@ -628,6 +630,22 @@ class Resolvedor:
         return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "fecho_t": fecho_t, "duracao": dur}
 
     # --- principal
+    def _equipe_confirmada(self) -> set:
+        """Quem da equipe está de fato no material: voz identificada no catálogo, nome dito numa fala, momento que cita a
+        pessoa, ou nome citado pelo dono no pedido. O diretor não inventa quem aparece."""
+        apelidos = {"MARCOS": {"marcos"}, "RUAN": {"ruan", "juan"}, "XANDE": {"xande", "alexandre"}}
+        ok = set(self.nomes_confirmados)
+        for c in self.cat.get("clipes") or []:
+            for f in c.get("falas") or []:
+                if str(f.get("falante") or "").upper() in EQUIPE:
+                    ok.add(str(f["falante"]).upper())
+                ditas = set(tokens(str(f.get("texto") or "")))
+                ok |= {n for n, ap in apelidos.items() if ap & ditas}
+            for mo in c.get("momentos") or []:
+                txt = set(tokens(" ".join(str(mo.get(k) or "") for k in ("tipo", "desc", "descricao", "quem"))))
+                ok |= {n for n, ap in apelidos.items() if ap & txt}
+        return ok & set(EQUIPE)
+
     def resolver(self) -> dict:
         if SF.ativo(self.d):                                # filme sem fala (M3): a trilha é a espinha, não a voz
             return self._emendar_musicas(SF.resolver(self))
@@ -1328,11 +1346,18 @@ class Resolvedor:
             if orig in primeira:
                 primeira.setdefault(rep, primeira[orig])
         vistos = set()
+        confirmada = self._equipe_confirmada()
         for b, bl in zip(d["blocos"], L["blocos"]):
             for k, ch in enumerate(b.get("chips") or []):
                 if ch["nome"].upper() in vistos:
                     continue
                 vistos.add(ch["nome"].upper())
+                if ch["nome"].upper() in EQUIPE and ch["nome"].upper() not in confirmada:
+                    # 09/12 (teste no ar): o diretor pôs "Ruan · creat.MTT" no representante do cliente. Nome de pessoa na tela
+                    # é fato: só entra com a pessoa confirmada (voz identificada, citada na fala ou no pedido do dono).
+                    self.avisos.append(f"chip «{ch['nome']}» saiu: ninguém no material foi confirmado como {ch['nome'].upper()} "
+                                       "(nome da equipe só com a pessoa identificada na voz, citada na fala ou no pedido)")
+                    continue
                 de = primeira.get(ch.get("sobre"), bl["t0"]) + 0.3
                 if g.get("texto_tela") and de < m["gancho"]["dur"] + 0.1:       # chip não briga com o gancho
                     de = m["gancho"]["dur"] + 0.1

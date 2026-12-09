@@ -367,7 +367,7 @@ def test_quadros_em_tamanho_real_e_recorte_1a1_do_grafismo(tmp_path, dados, monk
 def _gemini_falso(monkeypatch, respostas, visto):
     from motor.cerebro import gemini_vertex as GV
 
-    def gerar(self, sistema, partes, *, max_saida=32000, json_saida=True):
+    def gerar(self, sistema, partes, *, max_saida=32000, json_saida=True, **_):
         visto.append({"sistema": sistema, "partes": partes})
         return respostas.pop(0), {"modelo": "gemini-3.1-pro-preview", "entrada": 9000, "entrada_cache": 0, "saida": 700,
                                   "custo_usd": 0.0264, "estimado": True, "cerebro": "gemini"}
@@ -420,7 +420,8 @@ def test_claude_sem_credito_cai_para_o_gemini_e_sem_nenhum_nao_ve(tmp_path, dado
     # caiu tudo sem cobrar: NÃO VISTO, aviso que não segura, com o motivo de cada um
     monkeypatch.setattr(olho_ia, "perguntar_gemini", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("sem rede")))
     r = olho_ia.checar(_conf_com_vertex(tmp_path / "b", monkeypatch))
-    assert not r["ok"] and r["bloqueia"] is False and "NÃO VISTO" in r["detalhe"] and "anthropic:" in r["detalhe"] and "gemini:" in r["detalhe"]
+    assert not r["ok"] and r["bloqueia"] is False and "NÃO VISTO" in r["detalhe"] and "o Claude está sem crédito" in r["detalhe"] and "o Gemini não respondeu" in r["detalhe"]
+    assert "RuntimeError" not in r["detalhe"] and any("anthropic:" in f for f in r["valor"]["falhas"])   # o erro cru fica para a engenharia
     assert r["valor"]["quadros_reais"]
 
 

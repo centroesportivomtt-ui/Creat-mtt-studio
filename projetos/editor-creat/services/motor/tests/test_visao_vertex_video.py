@@ -191,7 +191,7 @@ def test_visao_vertex_sem_video_usa_quadros_e_tudo_falhando_vira_heuristica(monk
 def test_visao_vertex_saida_entra_no_schema_e_no_catalogo(monkeypatch, video_curto):
     """A análise com provedor 'vertex' passa no analise.schema.json e o catálogo mostra o momento no tempo da FONTE com a vibe."""
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
-    monkeypatch.setattr(G.CerebroGemini, "_gerar", lambda self, s, p, max_saida=0, json_saida=True: (_resposta(
+    monkeypatch.setattr(G.CerebroGemini, "_gerar", lambda self, s, p, max_saida=0, json_saida=True, **_: (_resposta(
         [{"t0": 12.0, "t1": 16.0, "tipo": "produto", "desc": "Marcos ergue o shake Super Coffee para a câmera", "nota": 5,
           "emocao": "AUGE: orgulho·energia 4·sorri e aponta"}]), _uso()))
     a = analise(dur=300.0)

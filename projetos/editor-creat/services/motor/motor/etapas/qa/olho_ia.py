@@ -384,6 +384,33 @@ def tokens_imagem(img) -> int:
 
 
 # ---------------------------------------------------------------- quem olha
+def _motivo_curto(falhas: list[str]) -> str:
+    """Frase do dono para "quem ia olhar não respondeu": sem nome de exceção, sem corpo de erro da API."""
+    nomes = {"gemini": "o Gemini", "anthropic": "o Claude"}
+    partes = []
+    for f in falhas:
+        prov, _, resto = str(f).partition(":")
+        quem, r = nomes.get(prov.strip(), prov.strip() or "a IA"), resto.lower()
+        if "acima do teto" in r:
+            partes.append(f"com {quem}, o custo previsto fica acima do teto por versão")
+        elif "429" in r or "sem cota" in r or "resource exha" in r or "quota" in r:
+            partes.append(f"{quem} estava sem cota agora")
+        elif "credit" in r or "billing" in r or "401" in r or "403" in r or "x-api-key" in r:
+            partes.append(f"{quem} está sem crédito ou sem chave válida")
+        elif any(k in r for k in ("500", "502", "503", "504", "overloaded")):
+            cod = next((k for k in ("500", "502", "503", "504") if k in r), "")
+            partes.append(f"{quem} estava sobrecarregado" + (f" ({cod})" if cod else ""))
+        elif any(k in r for k in ("não respondeu", "timed out", "timeout", "alcance", "sem rede", "connection")):
+            partes.append(f"{quem} não respondeu")
+        elif "fora do contrato" in r:
+            partes.append(f"{quem} devolveu a revisão fora do formato")
+        elif "custo previsto era" in r:
+            partes.append(f"{quem} falhou depois de começar (o gasto foi registrado)")
+        else:
+            partes.append(f"{quem} falhou")
+    return "; ".join(dict.fromkeys(partes)) or "ninguém respondeu"
+
+
 PROVEDORES = ("anthropic", "gemini")
 SERVICO = {"anthropic": "anthropic", "gemini": "google"}
 
@@ -452,7 +479,8 @@ def perguntar_gemini(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]
     partes = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.standard_b64encode(b).decode()}} for b in imagens]
     partes += [texto, "Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(ESQUEMA)]
     usos = []
-    bruto, u = g._gerar(SISTEMA, partes, max_saida=16000)
+    from motor.cerebro import gemini_vertex as _G
+    bruto, u = g._gerar(SISTEMA, partes, max_saida=16000, prazo_s=_G.PRAZO_OPCIONAL_S)   # opcional: não segura a entrega
     usos.append(u)
     for volta in range(2):
         try:
@@ -466,7 +494,8 @@ def perguntar_gemini(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]
         if volta == 1:
             raise RuntimeError("o Gemini devolveu a revisão fora do contrato: " + "; ".join(erros[:3]))
         bruto, u = g._gerar(SISTEMA, [*partes, "SUA RESPOSTA ANTERIOR:\n" + bruto[:6000],
-                                      "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."], max_saida=16000)
+                                      "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."], max_saida=16000,
+                            prazo_s=_G.PRAZO_OPCIONAL_S)
         usos.append(u)
     tot = orcamento.somar(usos)
     return obj, dict(usos[-1], entrada=tot["entrada"], saida=tot["saida"], custo_usd=tot["custo_usd"], correcoes=len(usos) - 1)
@@ -588,8 +617,10 @@ def checar(c):
             gastos.registrar(c.cfg, "olho_ia", uso, projeto=c.edl.get("projeto"), servico=SERVICO[prov])
             break
         if resp is None:
+            # 09/12 (teste no ar): o dono lia o erro cru da API ("RuntimeError: Gemini HTTP 429 ... invalid x-api-key"). O texto
+            # dele é curto; o erro inteiro fica em valor.falhas para a engenharia.
             return {"ok": False, "bloqueia": False, "evidencia": evid, "valor": valor_sem_ia({"falhas": falhas}),
-                    "detalhe": "NÃO VISTO pela IA: " + " | ".join(falhas)}
+                    "detalhe": "NÃO VISTO pela IA: " + _motivo_curto(falhas) + ". As outras conferências valem."}
         pontos = [dict(p, quadro=et) for et, p, _, _ in riscos]
         mapa = {et: q for et, _, q, _ in riscos}
         for d in resp.get("defeitos") or []:                    # evidência de tudo o que foi acusado (vai junto no cache)

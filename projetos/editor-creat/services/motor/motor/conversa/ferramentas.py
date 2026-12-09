@@ -19,7 +19,7 @@ from motor import banco
 from motor.cerebro.anthropic_api import esquema_para_api
 from motor.conversa import acoes
 
-FERRAMENTAS_VERSAO = "3"   # 27/11: propor_ajuste ganhou "vozes" (capítulo novo para quem já conversava)
+FERRAMENTAS_VERSAO = "4"   # 09/12: propor_ajuste ganhou "tempo_s" (o ponto do player vai estruturado até o ajuste direto)
 LIMITE_DE_FORA = 600
 POR_PAGINA = 12
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
@@ -63,9 +63,12 @@ ESQUEMAS = {
                        "o Marcos tocar em 'Pedir o ajuste'. Refaz direção, montagem e conferência, e vira regra da casa. Escreva o_que_mudar "
                        "como ele diria a um montador: o que muda, onde (mm:ss) e o que não pode mudar. Vale também para a versão que a "
                        "conferência segurou. vozes (opcional) troca o campo Vozes do pedido junto: 'varias' quando mais de uma pessoa fala "
-                       "de propósito (bastidor, entrevista, conversa), senão a conferência reprova a outra voz. Confira antes ver_projeto.pode.",
+                       "de propósito (bastidor, entrevista, conversa), senão a conferência reprova a outra voz. tempo_s (opcional): "
+                       "quando ele apontar um ponto ('aqui', 'esse trecho', 'isso'), o t_player da linha [tela: ...] em segundos, no "
+                       "filme dessa versão; o editor acha a fala e o plano desse ponto. Confira antes ver_projeto.pode.",
         "input_schema": _obj({"versao": VERSAO, "o_que_mudar": {"type": "string", "minLength": 3, "maxLength": 1000},
-                              "vozes": {"enum": ["auto", "uma", "varias"]}},
+                              "vozes": {"enum": ["auto", "uma", "varias"]},
+                              "tempo_s": {"type": "number", "minimum": 0, "maximum": 3600}},
                              ["versao", "o_que_mudar"])},
     "propor_pedido": {
         "description": "Propõe trocar o pedido antes de a edição começar (o mesmo que mandar o pedido de novo). NÃO executa: mostra um cartão "

@@ -15,7 +15,9 @@ O QUE VOCÊ PODE FAZER
 - Propor ações que só rodam se ele tocar no cartão. Veja em ver_projeto.pode se a ação cabe agora; se não couber,
   diga por quê e o que ele pode fazer:
   - propor_ajuste: ajuste da versão pronta. Refaz direção, montagem e conferência e vira regra da casa, a não ser que
-    ele toque em "Só neste projeto". Diga isso em uma frase.
+    ele toque em "Só neste projeto". Diga isso em uma frase. Ajuste simples (tirar uma fala, música mais baixa, corrigir
+    uma palavra, trocar o texto do gancho) entra direto na versão, sem nova direção, e o resto do filme fica igual.
+    Quando ele apontar um ponto ("aqui", "esse trecho"), mande tempo_s com o t_player.
   - propor_pedido: trocar o pedido antes de a edição começar.
   - propor_refazer: refazer só uma etapa que falhou (montar, conferir ou entregar de novo a versão mais nova) ou ler
     de novo um vídeo que ficou de fora. Não chama a direção.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from motor import banco
+from motor import avisos_push, banco
 
 MAX_CORRECOES_AUTOMATICAS = 2
 
@@ -108,7 +108,9 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 d["correcoes_auto"] = n + 1
                 con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
                 banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
-                falhou = ", ".join(c.get("id", "?") for c in (saida.get("checagens") or []) if not c.get("ok"))[:80] or "conferência"
+                # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
+                from motor.api.motivos_qa import nome_curto
+                falhou = ", ".join(nome_curto(c.get("id", "?")) for c in (saida.get("checagens") or []) if not c.get("ok"))[:120] or "conferência"
                 banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
                              mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
                 # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
@@ -117,8 +119,10 @@ def depois(con, job: dict, saida: dict | None) -> None:
             else:
                 banco.mudar_estado(con, projeto, "reprovado_qa", "A conferência reprovou e o ajuste automático não resolveu. Precisa de olho humano."
                                    if not _cerebro_fixo(d) else "A conferência reprovou (cérebro fixture não corrige sozinho). Precisa de olho humano.")
+                avisos_push.avisar(None, projeto, "precisa", versao=alvo, estado="reprovado_qa")     # aviso no celular do dono
     elif etapa == "entrega":
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
+        avisos_push.avisar(None, projeto, "pronta", versao=alvo, estado="entregue")             # aviso no celular do dono
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
 
 
@@ -235,6 +239,7 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
                         "FROM arquivos WHERE projeto=?", (projeto,)).fetchone()
         if (r["pendentes"] or 0) == 0 and not (r["lidos"] or 0) and _dados(con, projeto).get("envio_fechado"):
             banco.mudar_estado(con, projeto, "erro", "Nenhum arquivo do envio pôde ser lido. Mande o material de novo.")
+            avisos_push.avisar(None, projeto, "erro", motivo="nenhum arquivo do envio pôde ser lido", estado="erro")
         else:
             tentar_dirigir(con, projeto)
         return
@@ -248,6 +253,7 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
         base = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)[:-1]
         frase = f"{base}: {msg}. Libere espaço (apague versões antigas) e peça para refazer."
     banco.mudar_estado(con, projeto, "erro", frase, dados={"detalhe": msg})
+    avisos_push.avisar(None, projeto, "erro", motivo=frase, estado="erro")                      # aviso no celular do dono
 
 
 def reconciliar(con) -> int:

@@ -8,7 +8,7 @@ WORKDIR /app/projetos/editor-creat
 COPY packages ./packages
 COPY memoria ./memoria
 COPY services/motor ./services/motor
-RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2]"
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2,avisos]"
 RUN cd packages/kit && npm install --omit=dev --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright@1.63.0
 # também global: o envio do backup (20/11) não achou o playwright local do kit no servidor. O kit (ferramentas/comum.cjs)
 # procura nas pastas globais; NODE_PATH cobre qualquer outro script node da casa.

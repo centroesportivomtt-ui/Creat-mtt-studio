@@ -93,6 +93,8 @@ class PedidoEntrada(BaseModel):
 class Reprovacao(BaseModel):
     motivo: str = Field(..., min_length=3, max_length=1000)
     vira_regra: bool = True        # False: refaz só este projeto, sem gravar regra, checagem nem vocabulário da casa
+    # 09/12 (ajuste direto): o ponto do player quando o dono diz "aqui"/"esse trecho", em segundos no filme DESTA versão
+    t_player: Optional[float] = Field(None, ge=0, le=6 * 3600)
 
 
 def _transcrever_pedido(cfg, arm, chave: str) -> str:
@@ -265,7 +267,7 @@ def cerebro_teste():
     if gemini_vertex.disponivel():
         t0 = _t.monotonic()
         try:
-            texto, uso = gemini_vertex.CerebroGemini()._gerar(None, ["Responda só: ok"], max_saida=40, json_saida=False)
+            texto, uso = gemini_vertex.CerebroGemini()._gerar(None, ["Responda só: ok"], max_saida=40, json_saida=False, prazo_s=45)
             out["gemini"] = {"ok": True, "resposta": texto.strip()[:40], "s": round(_t.monotonic() - t0, 1)}
         except Exception as e:  # noqa: BLE001 - o erro é o que interessa
             out["gemini"] = {"ok": False, "erro": f"{type(e).__name__}: {str(e)[:400]}"}
@@ -528,7 +530,10 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
             cerebro = provedor("cerebro", cfg)
         except Exception:  # noqa: BLE001 - sem cérebro, a heurística da loja resolve
             cerebro = None
-        if corpo.vira_regra:
+        # 09/12: pedido preso a um ponto do vídeo ("tira esse trecho", com o instante do player) é deste filme; nunca vira
+        # regra da casa (e não gasta a chamada que escreve a regra).
+        vira_regra = bool(corpo.vira_regra) and corpo.t_player is None
+        if vira_regra:
             r = Loja().registrar_reprovacao(pid, versao, corpo.motivo, cerebro=cerebro)
         else:
             r = {"regra": None, "checagem": None, "vocabulario": []}
@@ -542,8 +547,11 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0            # nova rodada pedida pelo dono: o auto-ajuste do QA volta a ter as 2 tentativas
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
-        banco.enfileirar(con, "direcao", pid, entrada={"reprovacao": corpo.motivo, "versao_anterior": versao}, prioridade=1)
-        banco.mudar_estado(con, pid, "dirigindo", f"Versão {versao} reprovada: virou regra da casa. Refazendo a direção." if corpo.vira_regra
+        entrada = {"reprovacao": corpo.motivo, "versao_anterior": versao}
+        if corpo.t_player is not None:
+            entrada["t_player"] = round(float(corpo.t_player), 2)
+        banco.enfileirar(con, "direcao", pid, entrada=entrada, prioridade=1)
+        banco.mudar_estado(con, pid, "dirigindo", f"Versão {versao} reprovada: virou regra da casa. Refazendo a direção." if vira_regra
                            else f"Versão {versao} reprovada (só neste projeto). Refazendo a direção.")
         return {"regra": r["regra"], "checagem": r["checagem"], "vocabulario": r["vocabulario"], "nova_direcao": True}
 

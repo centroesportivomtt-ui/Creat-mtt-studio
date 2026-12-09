@@ -175,6 +175,10 @@ class Config:
     andamento_conversa: bool = field(default_factory=lambda: _env("EDITOR_CONVERSA_ANDAMENTO", "1") != "0")
     sse_novo: bool = field(default_factory=lambda: _env("EDITOR_SSE_NOVO", "1") != "0")
     retencao_conversa_dias: int = field(default_factory=_retencao_conversa)                               # 0 = para sempre
+    # 09/12 (dono: "corrigir demora e não sei se mexe só no que pedi"): ajuste simples do dono (tirar uma fala, música mais
+    # baixa, corrigir uma palavra) vai direto na direção da versão anterior, sem chamar o diretor (motor/etapas/ajuste_direto.py).
+    # Padrão ligado; "0" desliga e todo ajuste volta a passar pelo diretor.
+    ajuste_direto: bool = field(default_factory=lambda: _env("EDITOR_AJUSTE_DIRETO", "1") != "0")
 
     def __post_init__(self):
         if self.conversa_cerebro == "falso":

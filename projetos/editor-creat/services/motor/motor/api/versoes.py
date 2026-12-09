@@ -150,7 +150,7 @@ _CACHE: dict[tuple, dict] = {}         # (chave, mtime, tamanho) -> o pedaço le
 _CACHE_MAX = 4000
 NOMES_CEREBRO = {"gemini": "Gemini", "anthropic": "Claude", "sessao": "Claude", "fixture": "Cérebro de teste", "fixture-edl": "EDL de teste"}
 SELO_SEM_MODELO = {"conserto_local": "Conserto rápido, sem custo", "direcao_manual": "Direção escrita à mão, sem custo",
-                   "sem_cerebro": "Troca de música, sem custo"}
+                   "sem_cerebro": "Troca de música, sem custo", "ajuste_direto": "Ajuste direto, sem nova direção"}
 
 
 def _leve(arm, chave: str, fazer):
@@ -181,7 +181,8 @@ def _do_edl(edl: dict) -> dict:
             "origem": {"de": (cl.get("de") if local else None) or o.get("de") or cl.get("de") or o.get("trocou_trilha_de"),
                        "tem_de": "de" in o or bool(cl.get("de")),
                        "pedido": None if local else o.get("pedido"), "cerebro": o.get("cerebro"), "modelo": o.get("modelo"),
-                       "feitos": [str(x) for x in (cl.get("feitos") or [])][:30]}}
+                       "feitos": [str(x) for x in (cl.get("feitos") or (o.get("mudancas") if o.get("direto") else None) or [])][:30],
+                       "direto": bool(o.get("direto")), "resumo_direto": str(o.get("resumo") or "")[:500] if o.get("direto") else ""}}
 
 
 def _do_uso(uso: dict) -> dict:
@@ -220,7 +221,17 @@ NOME_CHECAGEM = {"frase_repetida": "frase repetida no áudio", "lufs": "volume",
                  "legenda_x_fala": "legenda fora da fala", "fala_cortada": "fala cortada", "quadros_pretos": "quadro preto",
                  "sincronia": "som fora de sincronia", "logo_100": "logo", "olho_ia": "olho de IA", "voz_externa": "voz de fora",
                  "sons_reais": "efeito sonoro com voz", "cobertura_sintonia": "imagem fora da fala", "duracao": "duração",
-                 "legenda_sobre_rosto": "legenda sobre o rosto", "cor_medida": "cor", "tom_sala_sem_voz": "tom de sala"}
+                 "legenda_sobre_rosto": "legenda sobre o rosto", "cor_medida": "cor", "tom_sala_sem_voz": "tom de sala",
+                 "estab_borda": "borda ou ondulação na estabilização", "voz_natural": "fundo da voz irregular",
+                 "legenda_contraste": "legenda com pouco contraste", "logo_animada": "logo parada"}
+
+
+def _num(v) -> int:
+    m = re.fullmatch(r"v([0-9]{1,4})", str(v or ""))
+    return int(m.group(1)) if m else -1
+
+
+RE_MODELO_CEREBRO = re.compile(r"^(gemini|claude|gpt|o[0-9])", re.I)
 
 
 def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
@@ -245,7 +256,9 @@ def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
         out: dict = {}
         criadas = sorted(((str(d.get("criado") or ""), d["id"]) for d in versoes))
         for ts, v, dono, falhas in marcos:
-            seguinte = next((vid for c, vid in criadas if c > ts and vid not in out and vid != v), None)
+            # 09/12 (teste no ar): o conserto rápido cria a versão seguinte no MESMO segundo da reprovação; com ">" a V2 ficava
+            # sem origem e cada versão depois dela herdava a reprovação da avó. Vale ">=" e só versão de número maior.
+            seguinte = next((vid for c, vid in criadas if c >= ts and vid not in out and _num(vid) > _num(v)), None)
             if seguinte:
                 out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None, "conferencia": falhas}
         return out
@@ -277,7 +290,9 @@ def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -
         m = re.fullmatch(r"v([0-9]{1,4})", d["id"])
         uso = _leve(arm, f"projetos/{pid}/uso_{m.group(1)}.json", _do_uso) if m else None
         cerebro = cerebro or (uso or {}).get("cerebro")
-        modelo = o["modelo"] or (uso or {}).get("modelo")
+        # 09/12 (teste no ar): `origem.modelo` do EDL pode ser o FORMATO do filme ("anuncio-produto"), e a tela dizia
+        # "Anuncio Produto dirigiu". Quem dirigiu é o modelo realmente chamado (uso); o do EDL só vale se for nome de cérebro.
+        modelo = (uso or {}).get("modelo") or (o["modelo"] if RE_MODELO_CEREBRO.match(str(o["modelo"] or "")) else None)
         if o["feitos"]:
             mud = o["feitos"][:diferenca.LIMITE]
         else:
@@ -292,7 +307,9 @@ def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -
                     else f"Mesmo corte da {str(de).upper()}, montado de novo"] if de else [])
         d["origem"] = {"de": de, "pedido": (pedido or None) and str(pedido)[:500], "cerebro": cerebro,
                        "modelo": modelo if cerebro not in SELO_SEM_MODELO else None,
-                       "quem": selo(cerebro, modelo), "mudancas": mud}
+                       "quem": selo(cerebro, modelo), "mudancas": mud,
+                       # 09/12: ajuste direto (sem diretor): a tela mostra o selo e a frase do que mudou
+                       **({"direto": True, "resumo": o["resumo_direto"] or None} if o.get("direto") else {})}
 
 
 COMPARAVEIS = ("entregue", "reprovada", "reprovada_qa")

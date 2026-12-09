@@ -26,10 +26,20 @@ TABELA: dict[str, tuple[str, str]] = {
     "telas_desfocadas": ("Tela sem desfoque", "Uma tela que devia estar desfocada aparece legível"),
     "regra_memoria": ("Regra da casa", "Uma regra que você ensinou ao editor não foi seguida"),
     "cor_medida": ("Cor", "A cor de algum plano saiu do padrão (pele ou luz)"),
-    "fatos": ("Número na tela", "Um preço ou número na tela não foi conferido"),
+    "fatos": ("Número na tela", "Um preço ou número na tela não foi conferido ou não bate com a fala"),
+    "estab_borda": ("Estabilização", "Um plano estabilizado ficou com borda preta ou ondulando"),
+    "voz_natural": ("Fundo da voz", "O ruído de fundo da fala liga e desliga entre os trechos ou bombeia nas pausas"),
+    "legenda_contraste": ("Legenda apagada", "A letra da legenda tem pouco contraste com o fundo e fica difícil de ler"),
+    "logo_animada": ("Logo parada", "A logo surge inteira de uma vez e fica parada, sem animação de entrada"),
     "sons_reais": ("Efeito sonoro", "Um efeito sonoro do banco tem voz ou não entrou como pedido"),
     "olho_ia": ("Olho de IA", "A revisão por IA achou um defeito que segura a entrega"),
 }
+
+def nome_curto(cid: str) -> str:
+    """O nome da conferência como o dono lê na faixa do projeto ("voz de fora", "logo"), nunca o código ("voz_externa")."""
+    t = TABELA.get(str(cid))
+    return (t[0][0].lower() + t[0][1:]) if t else str(cid).replace("_", " ")
+
 
 MAX_QUANDO = 6
 

@@ -239,7 +239,7 @@ def anotar(cfg, pid: str, e: dict) -> dict:
 
 def _exec_ajuste(cfg, pid, e, esp, so_neste_projeto):
     vira = bool((esp["cartao"].get("evento") or {}).get("vira_regra", True)) and not so_neste_projeto
-    res = executar_ajuste(pid, e["versao"], e["o_que_mudar"], vira_regra=vira, vozes=e.get("vozes"), cfg=cfg)
+    res = executar_ajuste(pid, e["versao"], e["o_que_mudar"], vira_regra=vira, vozes=e.get("vozes"), cfg=cfg, t_player=e.get("tempo_s"))
     return res, (TEXTO_AJUSTE_FEITO if vira else TEXTO_AJUSTE_SO_AQUI)
 
 
@@ -321,7 +321,8 @@ def _cartao_trilha(cfg, con, pid, e):
 CARTOES = {
     "propor_ajuste": Cartao(
         lambda cfg, con, pid, e: {"versao": e["versao"], "o_que_mudar": " ".join(e["o_que_mudar"].split()),
-                                  **({"vozes": e["vozes"]} if e.get("vozes") in ("auto", "uma", "varias") else {})},
+                                  **({"vozes": e["vozes"]} if e.get("vozes") in ("auto", "uma", "varias") else {}),
+                                  **({"tempo_s": round(float(e["tempo_s"]), 1)} if e.get("tempo_s") is not None else {})},
         lambda cfg, con, pid, e, tool_use_id=None: guarda_ajuste(con, pid, e["versao"], tool_use_id=tool_use_id),
         _cartao_ajuste, _exec_ajuste),
     "propor_pedido": Cartao(
@@ -477,10 +478,12 @@ def cartao_ajuste(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
     c = {"turno": turno, "tool_use_id": tool_use_id, "acao": "ajuste", "versao": v, "titulo": f"Pedir ajuste da {v}",
          **({"mudancas": [{"campo": NOME_CAMPO["vozes"], "antes": ROTULO_VOZES.get(vozes_antes, vozes_antes),
                                 "depois": ROTULO_VOZES[entrada["vozes"]]}]} if muda_vozes else {}),
+         **({"tempo_s": entrada["tempo_s"]} if entrada.get("tempo_s") is not None else {}),
          "texto_exato": entrada["o_que_mudar"], "refaz": ["direcao", "montagem", "qa"], "comeca_agora": True,
-         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": trecho is None,
+         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": trecho is None and entrada.get("tempo_s") is None,
          "volta": (f"A {v} continua guardada. Vira regra da casa e vale para TODOS os projetos, como no botão Pedir ajuste."
-                   if trecho is None else f"A {v} continua guardada. Vale só para este projeto: não vira regra da casa.")}
+                   if trecho is None and entrada.get("tempo_s") is None
+                   else f"A {v} continua guardada. Vale só para este projeto: não vira regra da casa.")}
     if trecho is not None:
         c["atencao"] = (f"Este texto repete algo que veio de fora (fala de vídeo ou texto de cliente): “{trecho}”. "
                         "Confira antes de tocar. Por segurança, ele não vira regra da casa.")
@@ -506,7 +509,8 @@ def cartao_pedido(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
 
 
 # ---------------- execução (as mesmas funções das rotas antigas) ----------------
-def executar_ajuste(pid: str, versao: str, texto: str, vira_regra: bool = True, *, vozes: str | None = None, cfg=None) -> dict:
+def executar_ajuste(pid: str, versao: str, texto: str, vira_regra: bool = True, *, vozes: str | None = None, cfg=None,
+                    t_player: float | None = None) -> dict:
     from motor.api import direcao
     if vozes and vozes != _pedido_atual(cfg, pid).get("vozes"):
         # a direção nova lê o pedido.json: grava o campo antes de pedir o ajuste (o resto do pedido fica igual)
@@ -514,7 +518,8 @@ def executar_ajuste(pid: str, versao: str, texto: str, vira_regra: bool = True, 
         ped = arm.ler_json(f"projetos/{pid}/pedido.json", padrao={}) or {}
         if ped:
             arm.gravar_json(f"projetos/{pid}/pedido.json", {**ped, "vozes": vozes})
-    r = direcao.reprovar(pid, versao, direcao.Reprovacao(motivo=texto, vira_regra=vira_regra))
+    # 09/12: o ponto do player ("aqui") vai estruturado até a direção (ajuste direto acha a fala pelo EDL desta versão)
+    r = direcao.reprovar(pid, versao, direcao.Reprovacao(motivo=texto, vira_regra=vira_regra, t_player=t_player))
     out = {"feito": True, "nova_direcao": bool(r.get("nova_direcao"))}
     if not vira_regra:
         out["so_neste_projeto"] = True

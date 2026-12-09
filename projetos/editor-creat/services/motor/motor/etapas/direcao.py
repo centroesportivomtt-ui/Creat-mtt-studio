@@ -193,7 +193,8 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
             r = resolver(d, catalogo, analises, modelo, trilhas, vocabulario=voc, energias=energias, movimentos=movimentos,
                          projeto=catalogo["projeto"],
                          ambiente=(pedido or {}).get("ambiente"), vozes=(pedido or {}).get("vozes"), ouvinte=ouvinte,
-                         marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido), []
+                         marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido,
+                         nomes_confirmados=nomes_no_pedido(pedido)), []
         except ErroResolucao as e:
             r = None, e.problemas
         _encaixe(pr, r[0], r[1], d)
@@ -232,6 +233,13 @@ def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None):
         if campo in anterior and not re.search(tema, txt):
             out[campo] = copy.deepcopy(anterior[campo])
     return out
+
+
+def nomes_no_pedido(pedido: dict | None) -> set:
+    """Quem da equipe o dono citou no pedido (texto ou áudio transcrito): vale como confirmação para o chip com o nome."""
+    from motor.etapas.catalogo import tokens
+    ditas = set(tokens(" ".join(str((pedido or {}).get(k) or "") for k in ("texto", "transcricao", "pedido"))))
+    return {n for n, ap in {"MARCOS": {"marcos"}, "RUAN": {"ruan", "juan"}, "XANDE": {"xande", "alexandre"}}.items() if ap & ditas}
 
 
 def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str, pedido: dict, analises: dict, trilhas: list[dict],
@@ -385,7 +393,7 @@ def rodar(ctx) -> dict:
         raise ErroDefinitivo("catálogo ainda não foi montado") from e
     pedido = arm.pedido(p) or {"versao": "1", "projeto": p, "texto": ""}
     entrada = ctx.job.get("entrada") or {}
-    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha") if k in entrada} or None
+    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -396,12 +404,17 @@ def rodar(ctx) -> dict:
         return {"versao": feito, "reaproveitada": True, "cerebro": "sem_cerebro" if (correcao or {}).get("trocar_trilha") else ctx.cfg.cerebro}
     if correcao and correcao.get("trocar_trilha"):          # onda 3 (D25): troca só a música, sem chamar o cérebro
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido)
+    edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
         try:
             correcao["direcao_anterior"] = arm.ler_json(f"projetos/{p}/direcao_{n_ant}.json")
         except FileNotFoundError:
             pass
+        try:                                     # 09/12: o EDL montado da versão anterior (linha do tempo do player, ajustes de música)
+            edl_ant = arm.ler_json(f"saidas/{p}/v{n_ant}/edl.json")
+        except (FileNotFoundError, ValueError):
+            edl_ant = None
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
         protegida = _direcao_protegida(arm, p, correcao["versao_anterior"])
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
@@ -428,8 +441,17 @@ def rodar(ctx) -> dict:
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
 
+    usos_leitor: list = []      # 09/12: a leitura do ajuste direto que caiu no diretor vem antes no uso_<n>.json (refs #0..)
+
     def ao_usar(u, i):   # cada chamada vai ao livro logo depois de feita (mesma linha e mesma ref de antes): o custo aparece no passo
+        i += len(usos_leitor)                          # a leitura do ajuste direto ocupa as primeiras posições do uso_<n>.json
         gastos.registrar(ctx.cfg, "critico" if u.get("chamada") == "critico" else "direcao", u, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#{i}")
+    if correcao and correcao.get("reprovacao") and not correcao.get("corrigir_qa"):
+        # 09/12: ajuste simples do dono vai direto na direção anterior, sem o diretor (motor/etapas/ajuste_direto.py)
+        feito, usos_leitor = _ajuste_direto(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido, analises=analises,
+                                            loja=loja, cerebro=cerebro, n=n, v=v, edl_ant=edl_ant)
+        if feito is not None:
+            return feito
     try:
         try:
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
@@ -450,6 +472,11 @@ def rodar(ctx) -> dict:
         raise ErroDefinitivo(str(e)) from e
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
     marcar_pedido(r["edl"]["origem"], correcao)
+    if edl_ant is not None:     # 09/12: volume (ou ausência) da música pedido antes continua, a não ser que o pedido novo fale de música
+        from motor.etapas import ajuste_direto
+        ajuste_direto.herdar(r["edl"], edl_ant, (correcao or {}).get("reprovacao"))
+    if usos_leitor:
+        r["usos"] = usos_leitor + r["usos"]
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
@@ -476,6 +503,70 @@ def marcar_pedido(origem: dict, correcao: dict | None) -> None:
         origem["de"] = str(c["versao_anterior"])
     if isinstance(c.get("reprovacao"), str) and c["reprovacao"].strip():
         origem["pedido"] = c["reprovacao"].strip()[:500]
+
+
+def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict, analises: dict, loja: Loja,
+                   cerebro, n: int, v: str, edl_ant: dict | None) -> tuple[dict | None, list]:
+    """09/12 (dono: "corrigir demora e não sei se mexe só no que pedi"): o pedido simples vira operações na direção da versão
+    anterior, sem diretor nem crítico (motor/etapas/ajuste_direto.py). Devolve (saída da etapa, []) quando fez; (None, usos
+    pagos da leitura) quando o diretor assume, em silêncio para o dono: só a linha "Esse ajuste precisa do diretor"."""
+    from motor.cerebro import gastos
+    from motor.etapas import ajuste_direto as AD
+    vale, _ = AD.aplicavel(ctx.cfg, getattr(cerebro, "nome", None))
+    d_ant = correcao.get("direcao_anterior")
+    if not vale or not isinstance(d_ant, dict) or not isinstance(edl_ant, dict):
+        return None, []
+    p = ctx.projeto
+    usos: list = []
+
+    def gastou(u):              # a leitura vai ao livro na hora (mesma ref que o uso_<n>.json vai ter: as primeiras chamadas)
+        usos.append(u)
+        gastos.registrar(ctx.cfg, "direcao", u, projeto=p, versao=v, servico="google", ref=f"projetos/{p}/uso_{n}.json#{len(usos) - 1}")
+    ctx.progresso(0.15, "Lendo o pedido de ajuste.")
+    try:
+        ouv, ouvido, existe = ouvinte(arm, analises), audio_vales.ouvido(arm, ctx.cfg), marca_existe(arm)
+        energias, movimentos, trilhas, voc = _energias(arm, analises), _movimentos(arm, analises), armazem_b.trilhas(ctx.cfg), loja.vocabulario()
+
+        def resolver(d):
+            return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
+                                 movimentos=movimentos, vocabulario=voc, ouvinte=ouv, marca_existe=existe, ouvido=ouvido,
+                                 ferramenta="resolvedor do editor (ajuste direto, sem nova direção)")
+        r = AD.tentar(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
+                      t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou)
+    except Exception as e:  # noqa: BLE001 - NaoDireto ou qualquer falha aqui: o pedido segue para o diretor, nunca se perde
+        motivo = e.motivo if isinstance(e, AD.NaoDireto) else f"{type(e).__name__}: {str(e)[:300]}"
+        try:
+            passos.achou(f"{AD.TEXTO_DIRETOR} | {motivo}")
+        except Exception:  # noqa: BLE001 - o relato nunca derruba a queda para o diretor
+            pass
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=AD.TEXTO_DIRETOR, dados={"detalhe": motivo[:400]})
+        return None, usos
+    edl, origem_ant = r["edl"], (edl_ant.get("origem") or {})
+    edl.setdefault("origem", {}).update({"versao": v, "cerebro": "ajuste_direto", "critica": AD.CRITICA, "direto": True,
+                                         "resumo": r["resumo"][:500], "mudancas": r["itens"][:12]})
+    if origem_ant.get("manual") or origem_ant.get("cerebro") == "direcao_manual":
+        edl["origem"]["manual"] = True             # a linhagem do corte escrito à mão continua protegida do diretor
+    if correcao.get("t_player") is not None:
+        edl["origem"]["t_player"] = round(float(correcao["t_player"]), 2)
+    marcar_pedido(edl["origem"], correcao)
+    total = orcamento.somar(usos) if usos else {"entrada": 0, "saida": 0, "custo_usd": 0.0}
+    arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
+    arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": usos, "total": total, "cerebro": "ajuste_direto",
+                                                    "ajuste_direto": {"ops": r["leitura"].get("ops"), "confianca": r["leitura"].get("confianca"),
+                                                                      "porque": r["leitura"].get("porque")}})
+    arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    passos.emitir_decisao(v, r["direcao"], AD.CRITICA)
+    linha = AD.linha_do_fio(r["resumo"])
+    passos.anotar(versao=v, dur=round(float(edl["duracao"])), falas=len(edl["voz"]))
+    passos.achou(linha)
+    indice["por_entrada"][chave] = v
+    indice["ultima"] = n
+    arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
+    ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
+    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=linha,
+                 dados={"ajuste_direto": r["itens"][:12], "tokens": total})
+    return {"versao": v, "duracao": edl["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"],
+            "cerebro": "ajuste_direto"}, []
 
 
 MAX_CONSERTOS_SEGUIDOS = 8     # custo zero: o editor conserta sozinho até 8 vezes seguidas (30/11); depois o diretor assume
@@ -523,7 +614,9 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     try:
         class _ArmLocal:                                    # Fontes pede caminho_local; o Armazem da direção tem caminho
             caminho_local = staticmethod(lambda chave: arm.caminho(chave))
-        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg)
+        # 09/12 (teste no ar): logo só em PNG numa versão antiga troca pelo vetor aqui, sem chamar o diretor
+        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
+                                                           vetor=getattr(marca_existe(arm), "chave_logo", None))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
@@ -536,7 +629,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     v = f"v{n}"
     if edl_ant.get("origem", {}).get("manual") or edl_ant.get("origem", {}).get("cerebro") == "direcao_manual":
         novo["origem"]["manual"] = True                      # a linhagem do corte manual continua protegida do diretor
-    novo["origem"].pop("pedido", None)                       # 09/12: o pedido do dono era da versão anterior; esta responde à conferência
+    for k in ("pedido", "direto", "resumo", "mudancas", "t_player"):   # 09/12: o pedido (e o ajuste direto) era da versão anterior;
+        novo["origem"].pop(k, None)                                     # esta responde à conferência
     novo["origem"].update({"versao": v, "cerebro": "conserto_local", "de": f"v{n_ant}",
                            "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})
     erros = validar.erros("edl", novo)
@@ -701,6 +795,11 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
                                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg))
     if edl is None:
         raise ErroDefinitivo("a música nova não encaixou no filme: " + "; ".join(str(x) for x in problemas[:3]))
+    try:                        # 09/12: o volume que o dono pediu antes vale também para a música nova
+        from motor.etapas import ajuste_direto
+        ajuste_direto.herdar(edl, arm.ler_json(f"saidas/{p}/{de}/edl.json"), None, so_volume=True)
+    except (FileNotFoundError, ValueError):
+        pass
     validar.validar("edl", edl)
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"

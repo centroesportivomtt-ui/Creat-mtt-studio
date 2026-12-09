@@ -13,11 +13,13 @@ como antes. Sem nada consertado, nada muda."""
 from __future__ import annotations
 
 import copy
+import re
 
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak")
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100")
+RE_LOGO_PNG_MARCA = re.compile(r"^(?:/@abs)?/?(?:[^\s]*/)?marcas/([a-z0-9][a-z0-9-]{0,39})/logo\.png$")
 Y_LEGENDA_MAX = 0.66       # a zona segura (QA) barra texto abaixo de ~0,70 da altura com legenda de 2 linhas (V38, 29/11)
 
 
@@ -190,6 +192,49 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
 DIAGNOSTICO: dict = {}     # por que a fala cortada não teve conserto local (vai na mensagem do editor)
 
 
+def consertar_logo(edl: dict, vetor=None) -> list[str]:
+    """09/12 (teste no ar): versão dirigida antes da logo em vetor guarda `marcas/<cliente>/logo.png` no fecho e a conferência
+    reprova ("não é vetor"). Não é caso de diretor: a chave troca para o SVG da mesma marca (`vetor(slug)` vetoriza na hora, uma
+    vez) e, sem vetor possível, a logo do cliente sai do fecho. O filme nunca fica preso por causa da logo."""
+    chaves: dict[str, str | None] = {}
+
+    def troca(ch):
+        m = RE_LOGO_PNG_MARCA.match(str(ch or ""))
+        if not m:
+            return ch, False
+        slug = m.group(1)
+        if slug not in chaves:
+            try:
+                chaves[slug] = (vetor(slug) if vetor else None) or None
+            except Exception:  # noqa: BLE001 - sem vetorizar, a logo sai; o filme segue
+                chaves[slug] = None
+        return chaves[slug], True
+
+    for mo in edl.get("motion") or []:
+        pr = mo.get("props") if isinstance(mo, dict) else None
+        if not isinstance(pr, dict):
+            continue
+        for k in ("logo_cliente", "logo_parceiro"):
+            if pr.get(k):
+                nova, eh_marca = troca(pr[k])
+                if eh_marca and nova:
+                    pr[k] = nova
+                elif eh_marca:
+                    pr.pop(k, None)
+    qa = edl.get("qa") if isinstance(edl.get("qa"), dict) else None
+    if qa and qa.get("logos"):
+        logos = []
+        for q in qa["logos"]:
+            nova, eh_marca = troca((q or {}).get("chave"))
+            if not eh_marca:
+                logos.append(q)
+            elif nova:
+                logos.append({**q, "chave": nova})
+        qa["logos"] = logos
+    return [f"logo de {s}: o fecho passa a usar o vetor" if ch else f"logo de {s} saiu do fecho (só existe em PNG e não deu para vetorizar)"
+            for s, ch in sorted(chaves.items())]
+
+
 def _novo_tom_sala(edl: dict, fontes) -> dict | None:
     """O tom de sala (cama de ambiente sob as pausas) foi tirado de um trecho que tem fala (29/11, Bastidor: C08 102-105 s caía em
     cima de «Qualidade mensurável»). Procura, na mesma fonte (e depois nas outras), a pausa mais longa sem nenhuma palavra da
@@ -250,7 +295,7 @@ def checagens_que_barram(qa: dict) -> dict[str, dict]:
     return {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("bloqueia")}
 
 
-def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list[str], list[str]]:
+def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tuple[dict, list[str], list[str]]:
     """(edl novo, o que foi consertado, o que NÃO tem conserto local). O EDL de entrada não é alterado."""
     novo = copy.deepcopy(edl)
     DIAGNOSTICO.clear()
@@ -291,6 +336,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             feitos.append(f"som direto retirado em {', '.join(curtos)} (a gravação acaba antes do fim do plano)")
         if outros or nv_outros or not (mudos or curtos):
             restantes.append("voz_externa")
+    lg = barram.get("logo_100")
+    if lg:
+        ruins = [i for i in (lg.get("valor") or []) if isinstance(i, dict) and i.get("erro")] if isinstance(lg.get("valor"), list) else []
+        # só o caso "logo.png de marca cadastrada que não é vetor"; logo pequena, serrilhada ou imagem solta volta para a direção
+        notas = consertar_logo(novo, vetor) if ruins and all(i.get("erro") == "não é vetor" and i.get("logo") == "logo.png" for i in ruins) else []
+        if notas:
+            feitos += notas
+        else:
+            restantes.append("logo_100")
     ts_ = barram.get("tom_sala_sem_voz")
     if ts_:
         nts = _novo_tom_sala(novo, fontes) if fontes is not None else None

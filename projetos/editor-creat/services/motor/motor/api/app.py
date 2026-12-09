@@ -139,6 +139,11 @@ def criar():
         out["trabalho"] = _trabalho_agora(cfg)                # 09/12: o que o worker está fazendo agora e quantos na fila
         from motor import entregas_r2 as _ent
         out["entregas"] = _ent.estado_saude(cfg, provar=entregas)    # ?entregas=1 prova a permissão do token (list MaxKeys=1)
+        try:                                                # 09/12: aviso no celular (Web Push); só lê o disco, nunca gera chave
+            from motor import avisos_push as _av
+            out["avisos"] = {"ligado": _av.disponivel(), "assinaturas": _av.contar(cfg)}
+        except Exception:  # noqa: BLE001
+            out["avisos"] = {"ligado": False, "assinaturas": 0}
         from motor.etapas import espelho as _esp
         if _esp.ligado():
             out["espelho"] = {"ligado": True, "teto_gb": round(_esp.teto_bytes() / (1 << 30), 1)}
@@ -150,7 +155,7 @@ def criar():
         from motor import novidades as _nov                    # 03/12: aba Atualizações, pesquisa semanal com o Gemini
         _nov.agendar(cfg)
     for nome in ("projetos", "direcao", "versoes", "referencias", "backup", "gastos", "biblioteca", "cliente", "conversa",
-                 "refazer", "apagar", "memoria", "marcas", "envio_r2"):
+                 "refazer", "apagar", "memoria", "marcas", "envio_r2", "avisos"):
         try:
             mod = importlib.import_module(f"motor.api.{nome}")
         except ModuleNotFoundError as e:

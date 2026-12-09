@@ -44,7 +44,7 @@ class _Gemini:
         self.lixo = False                     # responde (e cobra), mas sem JSON
         eu = self
 
-        def gerar(self, sistema, partes, max_saida=0, json_saida=True):
+        def gerar(self, sistema, partes, max_saida=0, json_saida=True, **_):
             eu.chamadas += 1
             if eu.quebrado:
                 raise RuntimeError("Vertex HTTP 503: serviço indisponível")

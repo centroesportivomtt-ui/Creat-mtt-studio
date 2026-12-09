@@ -182,26 +182,119 @@ def test_gemini_pendurado_desiste_depois_de_duas_falhas_de_rede(monkeypatch):
     assert len(chamadas) == G.MAX_FALHAS_REDE and chamadas[0] == G.TEMPO_CHAMADA_S
 
 
-def test_modelo_sobrecarregado_tres_vezes_passa_para_o_proximo(monkeypatch):
-    import io
-    import json
-    import urllib.error
+def _g_falso(monkeypatch, fila=("gemini-4-carbon", "gemini-4-argon")):
     from motor.cerebro import gemini_vertex as G
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
     monkeypatch.setattr(G.time, "sleep", lambda s: None)
     monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
     g = G.CerebroGemini.__new__(G.CerebroGemini)
-    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-4-carbon", "gemini-4-argon"), "gemini-4-carbon"
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, tuple(fila), fila[0]
+    return G, g
+
+
+def _erro_http(rq, codigo, corpo=b'{"error":{"message":"quota"}}'):
+    import io
+    import urllib.error
+    return urllib.error.HTTPError(rq.full_url, codigo, "x", {}, io.BytesIO(corpo))
+
+
+def _ok_http():
+    import io
+    import json
+    return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+
+
+def _nome(rq):
+    return rq.full_url.split("/models/")[-1].split(":")[0] if "/models/" in rq.full_url else rq.full_url.rsplit("/", 1)[-1].split(":")[0]
+
+
+def test_modelo_sem_cota_passa_para_o_proximo_na_hora_e_descansa(monkeypatch):
+    """09/12 (teste no ar): 429 é cota. Insistir 3 vezes em cada modelo gastava 3 min e a fila nunca chegava em quem tinha cota."""
+    G, g = _g_falso(monkeypatch)
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append(_nome(rq))
+        if "carbon" in rq.full_url:
+            raise _erro_http(rq, 429)
+        return _ok_http()
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    _, u = g._gerar(None, ["oi"])
+    assert u["modelo"] == "gemini-4-argon" and vistos == ["gemini-4-carbon", "gemini-4-argon"]
+    assert G.CerebroGemini._melhor == "gemini-4-argon" and "gemini-4-carbon" in G.CerebroGemini._descanso
+    vistos.clear()                                         # a chamada seguinte (crítico, olho de IA) nem tenta o que descansa
+    _, u = g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-argon"]
+
+
+def test_fila_inteira_sem_cota_da_voltas_e_desiste_com_frase_clara(monkeypatch):
+    import pytest
+    G, g = _g_falso(monkeypatch, ("gemini-4-carbon", "gemini-4-argon", "gemini-3.5-flash"))
+    vistos, esperas = [], []
+    monkeypatch.setattr(G.time, "sleep", esperas.append)
+
+    def abrir(rq, timeout=0):
+        vistos.append(_nome(rq))
+        raise _erro_http(rq, 429)
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    with pytest.raises(RuntimeError, match="sem cota"):
+        g._gerar(None, ["oi"])
+    assert len(vistos) == 3 * G.RODADAS_429 and set(vistos) == {"gemini-4-carbon", "gemini-4-argon", "gemini-3.5-flash"}
+    assert sum(esperas) < 120                              # antes: ~210 s de espera e só 4 modelos tentados
+
+
+def test_modelo_que_volta_da_cota_e_usado_de_novo(monkeypatch):
+    G, g = _g_falso(monkeypatch)
+    relogio = [1000.0]
+    monkeypatch.setattr(G.time, "monotonic", lambda: relogio[0])
+    G.CerebroGemini._descanso["gemini-4-carbon"] = relogio[0] + G.COOLDOWN_429_S
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append(_nome(rq))
+        return _ok_http()
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-argon"]                    # carbon descansando: começa no seguinte
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    relogio[0] += G.COOLDOWN_429_S + 1
+    vistos.clear()
+    g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-carbon"]                   # descanso acabou: o mais forte volta para a frente
+
+
+def test_erro_5xx_tres_vezes_passa_para_o_proximo(monkeypatch):
+    G, g = _g_falso(monkeypatch)
     vistos = []
 
     def abrir(rq, timeout=0):
         vistos.append("carbon" if "carbon" in rq.full_url else "argon")
         if "carbon" in rq.full_url:
-            raise urllib.error.HTTPError(rq.full_url, 429, "x", {}, io.BytesIO(b'{"error":{"message":"quota"}}'))
-        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+            raise _erro_http(rq, 503, b"{}")
+        return _ok_http()
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     _, u = g._gerar(None, ["oi"])
     assert u["modelo"] == "gemini-4-argon" and vistos == ["carbon", "carbon", "carbon", "argon"]
+
+
+def test_teto_da_chamada_inteira_vale_para_quem_e_opcional(monkeypatch):
+    """Crítico e olho de IA passam um teto curto: a soma de tentativas e esperas não passa dele."""
+    import pytest
+    G, g = _g_falso(monkeypatch)
+    relogio = [0.0]
+    monkeypatch.setattr(G.time, "monotonic", lambda: relogio[0])
+    monkeypatch.setattr(G.time, "sleep", lambda s: relogio.__setitem__(0, relogio[0] + s))
+    tetos = []
+
+    def abrir(rq, timeout=0):
+        tetos.append(timeout)
+        relogio[0] += 20
+        raise _erro_http(rq, 503, b"{}")
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    with pytest.raises(RuntimeError, match="não respondeu"):
+        g._gerar(None, ["oi"], prazo_s=60)
+    assert relogio[0] <= 60 + 20 + G.ESPERA_MAX_S and max(tetos) <= 60
 
 
 def test_chamada_pendurada_passa_para_o_proximo_modelo(monkeypatch):

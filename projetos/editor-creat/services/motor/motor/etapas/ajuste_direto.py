@@ -1,0 +1,719 @@
+"""Ajuste direto (09/12, dono: "corrigir demora e não sei se mexe só no que pedi").
+
+Pedido simples de ajuste ("tira essa fala", "música mais baixa", "corrige a palavra X") é aplicado direto na direção da
+versão anterior, sem chamar o diretor, e segue para resolvedor -> montagem -> conferência como sempre. Duas partes:
+
+1. Leitor do pedido: um Gemini barato (uma chamada curta, teto de 40 s, uma só troca de modelo) recebe SÓ texto (o pedido,
+   a direção anterior resumida com as falas nos tempos da versão e, se houver, o instante do player) e devolve JSON estrito
+   {"direto", "confianca", "ops", "porque"} com operações de uma lista fechada (OPERACOES).
+2. Aplicador determinístico: aplica cada operação numa cópia da direção anterior (as de música vão no EDL, em
+   `origem.ajustes`, e são herdadas pelas versões seguintes), valida no schema, resolve e confere o resultado: o que não foi
+   pedido continua igual (mesmas falas, mesma ordem) e a duração fica na faixa do projeto.
+
+Regra de ouro: na dúvida, vai para o diretor (NaoDireto). O pedido nunca se perde: quem chama segue o caminho de antes.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+LIMIAR = 0.8                 # confiança mínima do leitor (ver docstring de decidir)
+TEMPO_MAX_S = 40             # a leitura inteira (as duas tentativas somadas)
+TEMPO_1A_S = 25              # a 1a tentativa não come o tempo da troca de modelo
+MODELOS = ("gemini-3.8-flash", "gemini-4-hydrogen")   # os mais baratos que a conta alcança (gemini_vertex, 03/12); 1 troca só
+MAX_SAIDA = 4000
+MAX_OPS = 4
+MAX_REMOCOES = 3
+PASSO_VEL = 0.05
+VEL_MIN, VEL_MAX = 1.0, 1.25           # direcao.schema.json (vel_fala)
+VEL_PADRAO = 1.1                       # o resolvedor usa 1,1 quando a direção não diz
+DB_PASSO = 3                           # "mais baixa" sem número
+DB_MAX_OP = 6                          # um pedido mexe no máximo 6 dB
+TRILHA_DB_MIN, TRILHA_DB_MAX = -12.0, 6.0   # acumulado em relação ao nível do modelo de vídeo
+DUR_MUDA_MAX_S, DUR_MUDA_MAX_FRAC = 6.0, 0.25
+FAIXA_ALVO = (0.6, 1.15)
+TEXTO_DIRETOR = "Esse ajuste precisa do diretor."
+CRITICA = "ajuste direto, sem nova direção nem crítica"
+
+FALA_ID = {"type": "string", "pattern": r"^F[0-9]{2,3}\.[0-9]+$"}
+BLOCO_ID = {"type": "string", "pattern": r"^B[0-9]{1,2}$"}
+MOM_ID = {"type": "string", "pattern": r"^M[0-9]{2,3}\.[0-9]+$"}
+
+
+def _op(nome: str, props: dict, req: list) -> dict:
+    return {"type": "object", "additionalProperties": False, "required": ["op", *req],
+            "properties": {"op": {"const": nome}, **props}}
+
+
+OPERACOES = {
+    "remover_fala": _op("remover_fala", {"fala": FALA_ID, "bloco": BLOCO_ID}, ["fala"]),
+    "trilha_volume": _op("trilha_volume", {"db": {"type": "integer", "minimum": -DB_MAX_OP, "maximum": DB_MAX_OP, "not": {"const": 0}}}, ["db"]),
+    "tirar_trilha": _op("tirar_trilha", {}, []),
+    "vel_fala": _op("vel_fala", {"passos": {"type": "integer", "minimum": -3, "maximum": 3, "not": {"const": 0}}}, ["passos"]),
+    "corrigir_palavra": _op("corrigir_palavra", {"fala": FALA_ID, "de": {"type": "string", "minLength": 1, "maxLength": 60},
+                                                 "para": {"type": "string", "minLength": 1, "maxLength": 60}}, ["fala", "de", "para"]),
+    "gancho_texto": _op("gancho_texto", {"linhas": {"type": "array", "minItems": 1, "maxItems": 4,
+                                                    "items": {"type": "string", "minLength": 1, "maxLength": 40}}}, ["linhas"]),
+    "fecho_cta": _op("fecho_cta", {"cta": {"type": "string", "minLength": 1, "maxLength": 40}}, ["cta"]),
+    "tirar_transicao": _op("tirar_transicao", {"bloco": BLOCO_ID}, ["bloco"]),
+    "tirar_som": _op("tirar_som", {"bloco": BLOCO_ID, "som": {"type": "string", "minLength": 2, "maxLength": 60}}, ["bloco", "som"]),
+    "tirar_zoom": _op("tirar_zoom", {"bloco": BLOCO_ID, "m": MOM_ID}, ["bloco"]),
+}
+LEITURA = {"type": "object", "required": ["direto", "confianca", "ops", "porque"],
+           "properties": {"direto": {"type": "boolean"}, "confianca": {"type": "number", "minimum": 0, "maximum": 1},
+                          "ops": {"type": "array", "maxItems": 8, "items": {"oneOf": list(OPERACOES.values())}},
+                          "porque": {"type": "string", "maxLength": 400}}}
+
+INSTRUCOES = """Você lê um pedido de ajuste que o dono de um estúdio de vídeo fez numa versão pronta e decide se ele é SIMPLES:
+uma mudança pontual que se aplica na direção do filme sem refazer nada. Responda APENAS um objeto JSON:
+{"direto": true|false, "confianca": 0.0 a 1.0, "ops": [...], "porque": "uma frase curta"}
+
+OPERAÇÕES (lista fechada; qualquer outra coisa = "direto": false):
+- {"op":"remover_fala","fala":"F03.2","bloco":"B2"}: tirar uma fala inteira da lista. Ache a fala pelo INSTANTE DO PLAYER quando
+  ele disser "aqui", "esse trecho", "isso", "essa parte"; pela citação do que é dito; ou por "a última fala", "a primeira fala",
+  "o começo" quando não houver dúvida. No máximo 3 por pedido.
+- {"op":"trilha_volume","db":-3}: música mais baixa (negativo) ou mais alta (positivo). Sem número dito, 3; "bem mais", 6.
+- {"op":"tirar_trilha"}: só quando ele pedir com todas as letras para tirar a música.
+- {"op":"vel_fala","passos":1}: fala mais rápida (positivo) ou mais devagar (negativo); cada passo é 0,05x.
+- {"op":"corrigir_palavra","fala":"F01.1","de":"creit","para":"creat"}: palavra errada na legenda. "de" exatamente como está
+  na transcrição daquela fala; "para" como ele disse.
+- {"op":"gancho_texto","linhas":["NÃO É SÓ","GRAVAR"]}: trocar o texto do gancho pelo texto que ele DITOU (copie as palavras
+  dele; até 4 linhas de até 40 caracteres).
+- {"op":"fecho_cta","cta":"..."}: trocar o convite do fim pelo texto que ele ditou (até 40 caracteres).
+- {"op":"tirar_transicao","bloco":"B2"}: tirar a transição que fecha esse bloco (vira corte seco).
+- {"op":"tirar_som","bloco":"B2","som":"<descrição exata da lista>"}: tirar um som real listado nesse bloco.
+- {"op":"tirar_zoom","bloco":"B2","m":"M01.1"}: tirar o zoom de uma imagem de cobertura com efeito punch ou atras; sem "m",
+  tira o push-in lento das falas do bloco (só quando o bloco tem push).
+
+REGRAS
+- "direto": false quando o pedido pede gosto ou criação ("mais dinâmico", "mais emoção", "muda o começo", "melhora", "corta
+  pela metade"), troca de música, mais de uma intenção criativa, algo fora da lista, um alvo que você não acha na direção, ou
+  qualquer dúvida. Na dúvida, false: o diretor resolve.
+- Use só ids que aparecem na DIREÇÃO ATUAL. Nunca invente texto: gancho e convite só com as palavras que ele ditou.
+- "confianca": quanto você tem certeza de que as ops fazem EXATAMENTE o que ele pediu e nada além disso."""
+
+
+class NaoDireto(Exception):
+    """O ajuste vai para o diretor. `usos` = chamadas pagas feitas antes de desistir (entram no livro e no uso da versão)."""
+
+    def __init__(self, motivo: str, usos: list | None = None):
+        super().__init__(motivo)
+        self.motivo = motivo
+        self.usos = list(usos or [])
+
+
+class FalhaLeitor(RuntimeError):
+    def __init__(self, msg: str, uso_pago: dict | None = None):
+        super().__init__(msg)
+        self.uso_pago = uso_pago
+
+
+# ---------------- quando vale ----------------
+def aplicavel(cfg, cerebro_nome: str | None) -> tuple[bool, str]:
+    """(vale, porquê). Desligado pela chave, sem credencial do Gemini ou com cérebro sessão/Claude: o caminho de hoje."""
+    if not getattr(cfg, "ajuste_direto", True):
+        return False, "ajuste direto desligado (EDITOR_AJUSTE_DIRETO=0)"
+    if not os.environ.get("EDITOR_VERTEX_KEY", "").strip():
+        return False, "sem EDITOR_VERTEX_KEY"
+    if cerebro_nome in ("sessao", "anthropic"):
+        return False, f"cérebro {cerebro_nome}: o ajuste passa pelo diretor"
+    return True, ""
+
+
+_ASPAS = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”|'[^']*'")
+VAGO = re.compile(r"din[aâ]mic|criativ|emo[cç][aãõ]|emocion|\brefa[zç]|recome[cç]|\bmud\w*\s+tudo|"
+                  r"\bmud\w*\s+(?:o|a)\s+(?:come[cç]o|in[ií]cio|final|fim|hist[oó]ria|filme|v[ií]deo|ordem)\b|"
+                  r"mais\s+(?:viv|fort|bonit|intens|impact|engra[cç]|alegr|profission|chamativ|interessant|curt|long|enxut)|"
+                  r"\bmelhor[ae]|\britmo|\benergia|\bvibe|\bestilo|\bclima\b|outra\s+m[uú]sica|troc\w*\s+(?:a|de)\s+m[uú]sica|"
+                  r"m[uú]sica\s+(?:nova|diferente)|\bcinema\b|\bultra\b|pela\s+metade")
+TIRAR_TRILHA = re.compile(r"\b(?:tir[ae]\w*|remov\w*|cort[ae]\w*|sem|n[aã]o\s+quero|deslig\w*)\b[^.;!?]{0,25}?\b(?:m[uú]sica|trilha)\b")
+
+
+def vago(pedido: str) -> bool:
+    """Pedido de gosto ou de criação (o diretor resolve). O texto entre aspas não conta (é o que o dono ditou)."""
+    return bool(VAGO.search(_ASPAS.sub(" ", str(pedido or "").lower())))
+
+
+# ---------------- o que o leitor recebe ----------------
+def _mmss(t) -> str:
+    """m:ss como o player mostra (segundo inteiro, para baixo)."""
+    t = max(0, int(float(t or 0)))
+    return f"{t // 60}:{t % 60:02d}"
+
+
+def _falas_do_edl(edl: dict) -> dict:
+    """(bloco, fala) -> {t0, t1, texto} na linha do tempo da versão (a fala pode ter várias peças)."""
+    out: dict = {}
+    for v in (edl or {}).get("voz") or []:
+        k = (v.get("bloco"), v.get("fala"))
+        if not k[1]:
+            continue
+        e = out.setdefault(k, {"t0": float(v["t0"]), "t1": float(v["t1"]), "textos": []})
+        e["t0"], e["t1"] = min(e["t0"], float(v["t0"])), max(e["t1"], float(v["t1"]))
+        if v.get("texto"):
+            e["textos"].append(str(v["texto"]))
+    for e in out.values():
+        e["texto"] = " ".join(e.pop("textos"))
+    return out
+
+
+def _momentos(catalogo: dict) -> dict:
+    return {m["id"]: (c, m) for c in (catalogo or {}).get("clipes") or [] for m in c.get("momentos") or []}
+
+
+def _falas_cat(catalogo: dict) -> dict:
+    return {f["id"]: f for c in (catalogo or {}).get("clipes") or [] for f in c.get("falas") or []}
+
+
+def _ajustes(edl: dict | None) -> dict:
+    a = ((edl or {}).get("origem") or {}).get("ajustes")
+    return dict(a) if isinstance(a, dict) else {}
+
+
+def instante(direcao: dict, edl: dict, catalogo: dict, t: float) -> dict:
+    """O que está no instante `t` (segundos no filme DESTA versão, pelo EDL dela): fala, bloco, imagem e transição perto."""
+    t = float(t)
+    voz = [v for v in edl.get("voz") or [] if v.get("fala")]
+    sob = [v for v in voz if float(v["t0"]) - 0.05 <= t <= float(v["t1"]) + 0.05]
+    perto = False
+    if not sob and voz:
+        v = min(voz, key=lambda v: min(abs(t - float(v["t0"])), abs(t - float(v["t1"]))))
+        if min(abs(t - float(v["t0"])), abs(t - float(v["t1"]))) <= 1.0:
+            sob, perto = [v], True
+    out: dict = {"t": round(t, 2)}
+    if sob:
+        out.update(fala=sob[0]["fala"], bloco=sob[0].get("bloco"), perto=perto)
+    pl = next((p for p in edl.get("planos") or [] if float(p["t0"]) <= t < float(p["t1"])), None)
+    if pl is not None:
+        out["bloco_imagem"] = pl.get("bloco")
+        bl = next((b for b in direcao.get("blocos") or [] if b.get("id") == pl.get("bloco")), None)
+        moms = _momentos(catalogo)
+        for cb in (bl or {}).get("cobertura") or []:
+            c_m = moms.get(cb.get("m"))
+            if c_m and c_m[0]["id"] == pl.get("fonte") and float(c_m[1]["t0"]) - 0.3 <= float(pl["s0"]) <= float(c_m[1]["t1"]):
+                out["cobertura"] = {"m": cb["m"], "efeito": cb.get("efeito", "nenhum")}
+                break
+    saidas = {b["id"]: b for b in direcao.get("blocos") or []}
+    trans = [(abs(float(b["t1"]) - t), b["id"]) for b in edl.get("blocos") or []
+             if b.get("id") in saidas and (saidas[b["id"]].get("saida") not in (None, "corte_batida") or saidas[b["id"]].get("pixelado"))]
+    if trans and min(trans)[0] <= 1.5:
+        out["transicao_do_bloco"] = min(trans)[1]
+    # as palavras da legenda em volta do ponto: a montagem junta falas vizinhas numa peça só (a peça leva o id da primeira),
+    # e são as palavras que dizem ao leitor qual das falas o dono apontou
+    pal = [str(w[2]) for w in (edl.get("legendas") or {}).get("palavras") or [] if t - 1.5 <= float(w[0]) <= t + 1.5]
+    if pal:
+        out["palavras"] = " ".join(pal)[:160]
+    return out
+
+
+def resumir(direcao: dict, edl: dict, catalogo: dict, t: float | None = None, versao: str | None = None) -> str:
+    """A direção anterior em texto curto para o leitor: só texto, tempos na linha do tempo da versão."""
+    d, edl = direcao or {}, edl or {}
+    falas_edl, falas_cat = _falas_do_edl(edl), _falas_cat(catalogo)
+    tempos_bloco = {b.get("id"): b for b in edl.get("blocos") or []}
+    aj = _ajustes(edl)
+    tr = edl.get("trilha") or {}
+    est = d.get("estilo") or "padrao"
+    linhas = [f"DIREÇÃO ATUAL{' (' + versao + ')' if versao else ''}: {float(edl.get('duracao') or 0):.0f} s; "
+              f"velocidade da fala {float(d.get('vel_fala') or VEL_PADRAO):.2f}x (aplicada {float(edl.get('vel_fala') or 0):.2f}x); legenda {est}"]
+    g = (d.get("gancho") or {}).get("texto_tela") or []
+    linhas.append("GANCHO (texto na tela): " + (" / ".join(f"«{x}»" for x in g) if g else "sem texto"))
+    fe = d.get("fecho") or {}
+    linhas.append(f"FECHO (convite do fim): «{fe.get('cta', '')}»" + (f"; arroba {fe['arroba']}" if fe.get("arroba") else ""))
+    dt = d.get("trilha") or {}
+    if aj.get("sem_trilha") or not tr.get("chave"):
+        linhas.append("TRILHA: sem música")
+    else:
+        linhas.append(f"TRILHA: {dt.get('id') or 'escolhida pelo editor'} (clima {dt.get('clima', '')}); volume "
+                      f"{float(aj.get('trilha_db') or 0):+.0f} dB em relação ao padrão")
+    linhas.append("BLOCOS (na ordem do filme; tempos na linha do tempo desta versão):")
+    for b in d.get("blocos") or []:
+        tb = tempos_bloco.get(b.get("id")) or {}
+        faixa = f" {_mmss(tb['t0'])}-{_mmss(tb['t1'])}" if tb else ""
+        saida = "pixelado" if b.get("pixelado") else b.get("saida")
+        trans = "corte seco" if saida in (None, "corte_batida") else f"transição {saida}" + (f" em {_mmss(tb['t1'])}" if tb else "")
+        extra = f"; push {b['push']}" if b.get("push") else ""
+        linhas.append(f"{b.get('id')} {b.get('funcao')}{faixa}; sai com {trans}{extra}")
+        anterior = None
+        for fd in b.get("falas") or []:
+            e = falas_edl.get((b.get("id"), fd.get("id")))
+            bruto = (falas_cat.get(fd.get("id")) or {}).get("texto") or ""
+            onde = (f" {_mmss(e['t0'])}-{_mmss(e['t1'])}" if e else
+                    f" (no filme, colada na fala {anterior})" if anterior else " (sem tempo no filme)")
+            anterior = fd.get("id") if e or anterior else None
+            mostra = (e or {}).get("texto") or bruto
+            linhas.append(f"  fala {fd.get('id')}{onde}: «{mostra[:220]}»" + (f" (transcrição: «{bruto[:220]}»)" if bruto and mostra != bruto else ""))
+        for cb in b.get("cobertura") or []:
+            ef = cb.get("efeito") or "nenhum"
+            linhas.append(f"  cobertura {cb.get('m')}" + (f" sobre {cb['sobre']}" if cb.get("sobre") else "") +
+                          (f", efeito {ef}" + (" (zoom)" if ef in ("punch", "atras") else "") if ef != "nenhum" else ""))
+        for s in b.get("sons") or []:
+            linhas.append(f"  som real: «{s.get('desc')}» ({s.get('papel')})")
+    if t is not None:
+        i = instante(d, edl, catalogo, t)
+        partes = [f"INSTANTE DO PLAYER: {_mmss(i['t'])}"]
+        if i.get("fala"):
+            e = falas_edl.get((i.get("bloco"), i["fala"])) or {}
+            partes.append(f"{'perto da' if i.get('perto') else 'na'} fala {i['fala']} do bloco {i.get('bloco')} («{(e.get('texto') or '')[:120]}»)")
+        else:
+            partes.append("sem fala nesse ponto")
+        if i.get("cobertura"):
+            partes.append(f"imagem de cobertura {i['cobertura']['m']} (efeito {i['cobertura']['efeito']})")
+        elif i.get("bloco_imagem"):
+            partes.append(f"imagem do bloco {i['bloco_imagem']}")
+        if i.get("transicao_do_bloco"):
+            partes.append(f"transição que fecha o {i['transicao_do_bloco']} logo ali")
+        if i.get("palavras"):
+            partes.append(f"palavras na tela em volta desse ponto: «{i['palavras']}»")
+        linhas.append("; ".join(partes))
+    return "\n".join(linhas)
+
+
+# ---------------- o leitor (Gemini barato, chamada curta) ----------------
+def _chamar(texto: str, *, modelos=MODELOS, tempo_max: float = TEMPO_MAX_S) -> tuple[str, dict]:
+    """Uma chamada ao Vertex com JSON forçado. Tenta o 1o modelo e troca UMA vez (fora do ar, sobrecarga, demora)."""
+    from motor.cerebro import gemini_vertex as GV
+    chave = os.environ.get("EDITOR_VERTEX_KEY", "").strip()
+    if not chave:
+        raise FalhaLeitor("sem EDITOR_VERTEX_KEY")
+    corpo = {"contents": [{"role": "user", "parts": [{"text": texto}]}], "systemInstruction": {"parts": [{"text": INSTRUCOES}]},
+             "generationConfig": {"maxOutputTokens": MAX_SAIDA, "responseMimeType": "application/json"}}
+    fim = time.monotonic() + tempo_max
+    ultimo = "sem tentativa"
+    fila = list(modelos)[:2]
+    for i, modelo in enumerate(fila):
+        resta = fim - time.monotonic()
+        if resta < 3:
+            break
+        espera = resta if i == len(fila) - 1 else min(resta, TEMPO_1A_S)
+        t0 = time.monotonic()
+        try:
+            rq = urllib.request.Request(f"{GV.BASE}{modelo}:generateContent?key={chave}", data=json.dumps(corpo).encode(),
+                                        headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(rq, timeout=espera) as f:
+                d = json.loads(f.read())
+        except urllib.error.HTTPError as e:
+            ultimo = f"HTTP {e.code} ({modelo})"
+            if e.code in (404, 429, 500, 502, 503, 504):
+                continue
+            raise FalhaLeitor(f"Gemini recusou a leitura: {ultimo}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            ultimo = f"{type(e).__name__} ({modelo})"
+            continue
+        c = (d.get("candidates") or [{}])[0]
+        texto_r = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
+        m = d.get("usageMetadata") or {}
+        entrada = int(m.get("promptTokenCount", 0) or 0)
+        saida = int((m.get("candidatesTokenCount", 0) or 0) + (m.get("thoughtsTokenCount", 0) or 0))
+        pe, ps = GV.precos(modelo)
+        uso = {"modelo": modelo, "entrada": entrada, "entrada_cache": 0, "cache_escrito": 0, "saida": saida,
+               "custo_usd": round((entrada * pe + saida * ps) / 1e6, 5), "estimado": True, "cerebro": "gemini",
+               "s": round(time.monotonic() - t0, 1), "chamada": "ajuste_direto"}
+        if c.get("finishReason") == "MAX_TOKENS":
+            raise FalhaLeitor("o leitor estourou o limite de saída", uso)
+        return texto_r, uso
+    raise FalhaLeitor(f"o leitor não respondeu a tempo: {ultimo}")
+
+
+def ler_pedido(pedido: str, resumo: str) -> tuple[dict, dict]:
+    """(leitura, uso). Levanta FalhaLeitor (com uso_pago quando a chamada foi cobrada)."""
+    from motor.cerebro.gemini_vertex import _json
+    texto, uso = _chamar(f"PEDIDO DO DONO: «{' '.join(str(pedido).split())[:1000]}»\n\n{resumo}")
+    try:
+        obj = json.loads(_json(texto))
+    except ValueError:
+        raise FalhaLeitor("o leitor devolveu algo que não é JSON", uso) from None
+    if not isinstance(obj, dict):
+        raise FalhaLeitor("o leitor devolveu algo que não é objeto", uso)
+    return obj, uso
+
+
+def decidir(leitura: dict, limiar: float = LIMIAR) -> str | None:
+    """None = segue direto; senão o motivo de ir ao diretor. O limiar de 0,8: abaixo disso o próprio leitor admite dúvida
+    relevante (e o diretor custa minutos, não um filme errado)."""
+    import jsonschema
+    erros = [e.message[:120] for e in jsonschema.Draft202012Validator(LEITURA).iter_errors(leitura)][:3]
+    if erros:
+        return "resposta do leitor fora do formato: " + "; ".join(erros)
+    if not leitura["direto"]:
+        return "o leitor achou que não é ajuste simples" + (f" ({leitura['porque'][:120]})" if leitura.get("porque") else "")
+    if float(leitura["confianca"]) < limiar:
+        return f"confiança {float(leitura['confianca']):.2f} abaixo de {limiar:.2f}"
+    if not leitura["ops"]:
+        return "nenhuma operação"
+    if len(leitura["ops"]) > MAX_OPS:
+        return f"{len(leitura['ops'])} operações (o ajuste direto faz até {MAX_OPS})"
+    return None
+
+
+# ---------------- o aplicador (determinístico) ----------------
+class Aplicado:
+    def __init__(self, direcao: dict, ajustes: dict):
+        self.direcao, self.ajustes = direcao, ajustes
+        self.itens: list[str] = []
+        self.removidas: set = set()          # (bloco, fala)
+        self.vel: float | None = None
+        self.corrigidas: list[tuple[str, str, str]] = []   # (bloco, fala, para)
+        self.mexeu_falas = False
+
+
+def _tokens(s: str) -> list[str]:
+    from motor.etapas.catalogo import tokens
+    return tokens(s)
+
+
+def _ditado(texto: str, pedido: str) -> bool:
+    """Toda palavra do texto novo está no pedido do dono (o leitor não inventa gancho nem convite)."""
+    ped = set(_tokens(pedido))
+    tk = _tokens(texto)
+    return bool(tk) and all(w in ped for w in tk)
+
+
+def _contem(palavras: list[str], alvo: list[str]) -> bool:
+    n = len(alvo)
+    return n > 0 and any(palavras[i:i + n] == alvo for i in range(len(palavras) - n + 1))
+
+
+def _bloco(d: dict, bid: str) -> dict:
+    b = next((x for x in d.get("blocos") or [] if x.get("id") == bid), None)
+    if b is None:
+        raise NaoDireto(f"o bloco {bid} não existe na direção")
+    return b
+
+
+def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict, pedido: str) -> Aplicado:
+    """Cópia da direção anterior com as operações aplicadas. Operação inválida ou alvo que não existe: NaoDireto."""
+    from motor.etapas.catalogo import norm
+    d = copy.deepcopy(direcao_ant)
+    ap = Aplicado(d, _ajustes(edl_ant))
+    falas_edl, falas_cat = _falas_do_edl(edl_ant), _falas_cat(catalogo)
+    tem_musica = bool((edl_ant.get("trilha") or {}).get("chave")) and not ap.ajustes.get("sem_trilha")
+    vistos = set()
+    for op in ops:
+        nome = op.get("op")
+        chave_op = json.dumps(op, sort_keys=True, ensure_ascii=False)
+        if chave_op in vistos:
+            continue
+        vistos.add(chave_op)
+        if nome == "remover_fala":
+            onde = [b for b in d.get("blocos") or [] if (not op.get("bloco") or b.get("id") == op["bloco"])
+                    and any(f.get("id") == op["fala"] for f in b.get("falas") or [])]
+            if len(onde) != 1:
+                raise NaoDireto(f"a fala {op['fala']} " + ("não está na direção" if not onde else "aparece em mais de um bloco"))
+            b = onde[0]
+            b["falas"] = [f for f in b["falas"] if f.get("id") != op["fala"]]
+            b["cobertura"] = [c for c in b.get("cobertura") or [] if c.get("sobre") != op["fala"]]
+            for ch in b.get("chips") or []:
+                if ch.get("sobre") == op["fala"]:
+                    ch["sobre"] = None
+            ap.removidas.add((b["id"], op["fala"]))
+            ap.mexeu_falas = True
+            e = falas_edl.get((b["id"], op["fala"]))
+            if e:
+                ap.itens.append(f"Tirei a fala de {_mmss(e['t0'])} a {_mmss(e['t1'])}")
+            else:
+                inicio = " ".join(str((falas_cat.get(op["fala"]) or {}).get("texto") or "").split()[:5])
+                ap.itens.append(f"Tirei a fala «{inicio}…»" if inicio else f"Tirei a fala {op['fala']}")
+        elif nome == "trilha_volume":
+            if not tem_musica:
+                raise NaoDireto("o filme não tem música para mexer no volume")
+            atual = float(ap.ajustes.get("trilha_db") or 0)
+            novo = atual + int(op["db"])
+            if not TRILHA_DB_MIN <= novo <= TRILHA_DB_MAX:
+                raise NaoDireto(f"a música já está no limite ({atual:+.0f} dB)")
+            ap.ajustes["trilha_db"] = novo
+            ap.itens.append(f"Música {abs(int(op['db']))} dB mais {'baixa' if op['db'] < 0 else 'alta'}")
+        elif nome == "tirar_trilha":
+            if not tem_musica:
+                raise NaoDireto("o filme já está sem música")
+            if not TIRAR_TRILHA.search(str(pedido).lower()):
+                raise NaoDireto("tirar a música só com pedido explícito")
+            ap.ajustes["sem_trilha"] = True
+            ap.ajustes.pop("trilha_db", None)
+            ap.itens.append("Tirei a música")
+        elif nome == "vel_fala":
+            atual = float(d.get("vel_fala") or VEL_PADRAO)
+            novo = round(atual + int(op["passos"]) * PASSO_VEL, 2)
+            if not VEL_MIN <= novo <= VEL_MAX:
+                raise NaoDireto(f"a velocidade da fala já está no limite ({atual:.2f}x)")
+            d["vel_fala"] = novo
+            ap.vel = novo
+            ap.itens.append(f"Fala mais {'rápida' if novo > atual else 'devagar'} ({atual:.2f}x para {novo:.2f}x)".replace(".", ","))
+        elif nome == "corrigir_palavra":
+            onde = [(b, f) for b in d.get("blocos") or [] for f in b.get("falas") or [] if f.get("id") == op["fala"]]
+            if not onde:
+                raise NaoDireto(f"a fala {op['fala']} não está na direção")
+            bruto = [norm(w).replace(" ", "") for w in str((falas_cat.get(op["fala"]) or {}).get("texto") or "").split()]
+            if not _contem(bruto, _tokens(op["de"])):
+                raise NaoDireto(f"«{op['de'][:40]}» não está na transcrição da fala {op['fala']}")
+            for b, f in onde:
+                cor = [c for c in (f.get("corrigir") or []) if _tokens(c.get("de", "")) != _tokens(op["de"])]
+                if len(cor) >= 6:
+                    raise NaoDireto(f"a fala {op['fala']} já tem 6 correções")
+                f["corrigir"] = cor + [{"de": op["de"].strip(), "para": op["para"].strip()}]
+                ap.corrigidas.append((b["id"], op["fala"], op["para"]))
+            ap.itens.append(f"Legenda: «{op['de'].strip()[:20]}» virou «{op['para'].strip()[:20]}»")
+        elif nome == "gancho_texto":
+            linhas = [" ".join(x.split()) for x in op["linhas"] if x.strip()]
+            if not linhas or not _ditado(" ".join(linhas), pedido):
+                raise NaoDireto("o texto novo do gancho não foi ditado pelo dono")
+            g = d.setdefault("gancho", {"texto_tela": []})
+            g["texto_tela"] = linhas
+            tr = g.get("troca") or {}
+            if tr.get("risca") and norm(tr["risca"]) not in norm(" ".join(linhas)):
+                g["troca"] = None                     # a palavra riscada saiu do texto: o risco não tem onde cair
+            ap.itens.append("Gancho novo: «" + " ".join(linhas)[:50] + "»")
+        elif nome == "fecho_cta":
+            cta = " ".join(op["cta"].split())
+            if not _ditado(cta, pedido):
+                raise NaoDireto("o convite novo não foi ditado pelo dono")
+            d.setdefault("fecho", {})["cta"] = cta
+            ap.itens.append(f"Convite do fim: «{cta}»")
+        elif nome == "tirar_transicao":
+            b = _bloco(d, op["bloco"])
+            if b.get("saida") in (None, "corte_batida") and not b.get("pixelado"):
+                raise NaoDireto(f"o bloco {op['bloco']} já sai em corte seco")
+            b["saida"] = "corte_batida"
+            b.pop("pixelado", None)
+            tb = next((x for x in edl_ant.get("blocos") or [] if x.get("id") == op["bloco"]), None)
+            ap.itens.append("Tirei a transição" + (f" de {_mmss(tb['t1'])}" if tb else f" do bloco {op['bloco']}") + " (corte seco)")
+        elif nome == "tirar_som":
+            b = _bloco(d, op["bloco"])
+            alvo = norm(op["som"])
+            sons = b.get("sons") or []
+            fica = [s for s in sons if norm(str(s.get("desc") or "")) != alvo]
+            if len(fica) != len(sons) - 1:
+                raise NaoDireto(f"o som «{op['som'][:30]}» não está no bloco {op['bloco']}")
+            if fica:
+                b["sons"] = fica
+            else:
+                b.pop("sons", None)
+            ap.itens.append(f"Tirei o som «{op['som'][:30]}»")
+        elif nome == "tirar_zoom":
+            b = _bloco(d, op["bloco"])
+            if op.get("m"):
+                alvos = [c for c in b.get("cobertura") or [] if c.get("m") == op["m"] and c.get("efeito") in ("punch", "atras")]
+                if not alvos:
+                    raise NaoDireto(f"a imagem {op['m']} não tem zoom no bloco {op['bloco']}")
+                for c in alvos:
+                    c["efeito"] = "nenhum"
+            else:
+                if d.get("estilo") == "cinema" or not b.get("push") or float(b["push"]) <= 1.0:
+                    raise NaoDireto(f"o bloco {op['bloco']} não tem push que dê para tirar")
+                b["push"] = 1.0
+            tb = next((x for x in edl_ant.get("blocos") or [] if x.get("id") == op["bloco"]), None)
+            ap.itens.append("Tirei o zoom" + (f" de {_mmss(tb['t0'])}" if tb else f" do bloco {op['bloco']}"))
+        else:
+            raise NaoDireto(f"operação fora da lista: {nome}")
+    if len(ap.removidas) > MAX_REMOCOES:
+        raise NaoDireto(f"{len(ap.removidas)} falas para tirar (o ajuste direto tira até {MAX_REMOCOES})")
+    if ap.removidas:
+        _limpar_blocos_vazios(d)
+        if not any(b.get("falas") for b in d.get("blocos") or []) and any(b.get("falas") for b in direcao_ant.get("blocos") or []):
+            raise NaoDireto("sem fala nenhuma o filme muda de natureza")
+    if d == direcao_ant and ap.ajustes == _ajustes(edl_ant):
+        raise NaoDireto("as operações não mudam nada")
+    return ap
+
+
+def _limpar_blocos_vazios(d: dict) -> None:
+    """Bloco que ficou sem fala e sem imagem sai; a curva da música perde a posição dele. Se a música explodia ou trocava
+    nele, a mudança deixa de ser simples."""
+    blocos = d.get("blocos") or []
+    vazios = [i for i, b in enumerate(blocos) if not b.get("falas") and not b.get("cobertura")]
+    if not vazios:
+        return
+    ids = {blocos[i]["id"] for i in vazios}
+    tr = d.get("trilha") or {}
+    if tr.get("drop_em") in ids or ids & set(tr.get("troca_em") or []):
+        raise NaoDireto("a fala tirada leva junto o bloco onde a música explode")
+    if len(vazios) == len(blocos):
+        raise NaoDireto("nenhum bloco sobraria")
+    curva = tr.get("curva")
+    if isinstance(curva, list) and len(curva) == len(blocos):
+        tr["curva"] = [x for i, x in enumerate(curva) if i not in vazios]
+    d["blocos"] = [b for i, b in enumerate(blocos) if i not in vazios]
+
+
+def aplicar_no_edl(edl: dict, ajustes: dict, base: dict | None = None) -> dict:
+    """Ajustes que a direção não tem campo para guardar (volume e presença da música): vão no EDL e ficam em origem.ajustes
+    para as versões seguintes herdarem. `base` = os ajustes que o EDL já carrega (cópia do EDL anterior); EDL recém-resolvido
+    está no nível do modelo (base vazia)."""
+    aj = {k: v for k, v in (ajustes or {}).items() if v not in (None, 0, 0.0, False)}
+    ja = {k: v for k, v in (base or {}).items() if v not in (None, 0, 0.0, False)}
+    tr = edl.setdefault("trilha", {"chave": None})
+    if aj.get("sem_trilha"):
+        tr["chave"] = None
+        tr["emendas"] = []
+        tr.pop("faixas", None)
+    else:
+        delta = float(aj.get("trilha_db") or 0) - float(ja.get("trilha_db") or 0)
+        if delta and tr.get("chave"):
+            tr["ganho_db"] = round(float(tr.get("ganho_db", -14)) + delta, 2)
+    o = edl.setdefault("origem", {})
+    if aj:
+        o["ajustes"] = aj
+    else:
+        o.pop("ajustes", None)
+    return edl
+
+
+_FALA_MUSICA = re.compile(r"m[uú]sic|trilha|som de fundo")
+
+
+def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, so_volume: bool = False) -> dict:
+    """Versão nova de qualquer caminho (diretor, conserto pela conferência, troca de música) herda o volume e a ausência de
+    música que o dono pediu antes. Se o pedido novo fala de música, quem decide é a direção nova (nada é herdado)."""
+    aj = _ajustes(edl_ant)
+    if not aj or (pedido and _FALA_MUSICA.search(str(pedido).lower())):
+        return edl_novo
+    if so_volume:
+        aj.pop("sem_trilha", None)
+    return aplicar_no_edl(edl_novo, aj)
+
+
+# ---------------- conferência do resultado ----------------
+def _pares(edl: dict) -> set:
+    return {(v.get("bloco"), v.get("fala")) for v in edl.get("voz") or [] if v.get("fala")}
+
+
+def conferir(edl: dict, base: dict, direcao_nova: dict, ap: Aplicado) -> str | None:
+    """None = o filme novo é o anterior com o pedido aplicado. Senão, o que fugiu (o diretor assume).
+    `base` = a direção ANTERIOR resolvida agora pelo mesmo resolvedor: a montagem junta peças vizinhas no EDL gravado, então a
+    comparação de falas é com a mesma régua, não com o EDL já montado."""
+    from motor.etapas.catalogo import norm
+    antes, depois = _pares(base), _pares(edl)
+    blocos_vivos = {b["id"] for b in direcao_nova.get("blocos") or []}
+    esperado = {(b, f) for b, f in antes - ap.removidas if b in blocos_vivos}
+    if depois != esperado:
+        faltou, sobrou = sorted(esperado - depois), sorted(depois - esperado)
+        return ("o filme novo não tem as mesmas falas: " + (f"faltou {', '.join(f for _, f in faltou[:3])}" if faltou else "")
+                + (f" sobrou {', '.join(f for _, f in sobrou[:3])}" if sobrou else "")).strip()
+    ordem_antes = [p for p in _ordem(base) if p in esperado]
+    if ordem_antes != [p for p in _ordem(edl) if p in esperado]:
+        return "as falas mudaram de ordem"
+    if ap.vel is not None and abs(float(edl.get("vel_fala") or 0) - ap.vel) > 0.006:
+        return f"o resolvedor mudou a velocidade para {float(edl.get('vel_fala') or 0):.2f}x (o filme passaria do alvo)"
+    for bloco, fala, para in ap.corrigidas:
+        ts = [(float(v["t0"]), float(v["t1"])) for v in edl.get("voz") or [] if v.get("fala") == fala and v.get("bloco") == bloco]
+        pal = [norm(str(w[2])).replace(" ", "") for w in (edl.get("legendas") or {}).get("palavras") or []
+               if any(a - 0.05 <= float(w[0]) <= b + 0.05 for a, b in ts)]
+        if not _contem(pal, [norm(x).replace(" ", "") for x in para.split()]):
+            return f"a correção «{para[:30]}» não apareceu na legenda"
+    return None
+
+
+def _ordem(edl: dict) -> list:
+    vistos, out = set(), []
+    for v in sorted(edl.get("voz") or [], key=lambda v: float(v["t0"])):
+        k = (v.get("bloco"), v.get("fala"))
+        if v.get("fala") and k not in vistos:
+            vistos.add(k)
+            out.append(k)
+    return out
+
+
+def faixa_duracao(dur_nova: float, dur_ant: float, alvo: float | None) -> str | None:
+    """None = cabe. Um ajuste simples muda o filme no máximo 6 s ou 25% e fica perto do alvo do projeto (ou não piora)."""
+    dur_nova, dur_ant = float(dur_nova), float(dur_ant or dur_nova)
+    if dur_nova < 5:
+        return f"o filme ficaria com {dur_nova:.0f} s"
+    if abs(dur_nova - dur_ant) > max(DUR_MUDA_MAX_S, DUR_MUDA_MAX_FRAC * dur_ant):
+        return f"a duração mudaria de {dur_ant:.0f} s para {dur_nova:.0f} s"
+    if alvo:
+        a = float(alvo)
+        dentro = FAIXA_ALVO[0] * a <= dur_nova <= FAIXA_ALVO[1] * a
+        if not dentro and abs(dur_nova - a) > abs(dur_ant - a) + 0.5:
+            return f"{dur_nova:.0f} s fica longe do alvo de {a:.0f} s"
+    return None
+
+
+# ---------------- o caminho inteiro (sem banco: testável) ----------------
+def tentar(*, pedido: str, direcao_ant: dict, edl_ant: dict, catalogo: dict, resolver, t_player: float | None = None,
+           versao_ant: str | None = None, ler=None, ao_usar=None, limiar: float = LIMIAR) -> dict:
+    """Devolve {direcao, edl, itens, resumo, usos, leitura}. Levanta NaoDireto (com os usos pagos) quando o diretor assume.
+    `resolver(direcao) -> (edl | None, problemas)`; `ler(pedido, resumo) -> (leitura, uso)`; `ao_usar(uso)` grava o gasto."""
+    import validar
+    usos: list = []
+
+    def gastou(u):
+        if isinstance(u, dict):
+            usos.append(u)
+            if ao_usar:
+                ao_usar(u)
+    if not isinstance(direcao_ant, dict) or not isinstance(edl_ant, dict):
+        raise NaoDireto("sem a direção ou o EDL da versão anterior")
+    if vago(pedido):
+        raise NaoDireto("pedido de gosto ou de criação")
+    try:
+        texto = resumir(direcao_ant, edl_ant, catalogo, t_player, versao_ant)
+    except (KeyError, TypeError, ValueError) as e:
+        raise NaoDireto(f"não consegui resumir a versão anterior ({type(e).__name__})") from None
+    try:
+        leitura, uso = (ler or ler_pedido)(pedido, texto)
+    except FalhaLeitor as e:
+        gastou(e.uso_pago)
+        raise NaoDireto(f"o leitor falhou: {str(e)[:200]}", usos) from None
+    except Exception as e:  # noqa: BLE001 - qualquer falha do leitor: o diretor assume, o pedido segue
+        gastou(getattr(e, "uso_pago", None))
+        raise NaoDireto(f"o leitor falhou: {type(e).__name__}: {str(e)[:200]}", usos) from None
+    gastou(uso)
+    motivo = decidir(leitura, limiar)
+    if motivo:
+        raise NaoDireto(motivo, usos)
+    try:
+        ap = aplicar(direcao_ant, leitura["ops"], edl_ant=edl_ant, catalogo=catalogo, pedido=pedido)
+    except NaoDireto as e:
+        raise NaoDireto(e.motivo, usos) from None
+    erros = validar.erros("direcao", ap.direcao)
+    if erros:
+        raise NaoDireto("a direção ajustada saiu do contrato: " + "; ".join(erros[:3]), usos)
+    if ap.direcao == direcao_ant:
+        # só a música mudou: o filme é o EDL da versão anterior (com tudo o que a montagem e a conferência já acertaram), só
+        # com o volume ou sem a música. Nem o resolvedor roda: nada além do pedido tem como mudar
+        edl = copy.deepcopy(edl_ant)
+        o = edl.setdefault("origem", {})
+        for k in ORIGEM_DA_VERSAO:
+            o.pop(k, None)
+        aplicar_no_edl(edl, ap.ajustes, base=_ajustes(edl_ant))
+    else:
+        edl, problemas = _resolver(resolver, ap.direcao)
+        if edl is None:
+            raise NaoDireto("a direção ajustada não encaixou: " + "; ".join(str(p) for p in (problemas or [])[:3]), usos)
+        base, problemas = _resolver(resolver, direcao_ant)
+        if base is None:
+            raise NaoDireto("a versão anterior não encaixa mais do mesmo jeito: " + "; ".join(str(p) for p in (problemas or [])[:2]), usos)
+        aplicar_no_edl(edl, ap.ajustes)
+        for m in (conferir(edl, base, ap.direcao, ap),
+                  faixa_duracao(edl["duracao"], edl_ant.get("duracao"), ap.direcao.get("duracao_alvo"))):
+            if m:
+                raise NaoDireto(m, usos)
+    erros = validar.erros("edl", edl)
+    if erros:
+        raise NaoDireto("o EDL ajustado saiu do contrato: " + "; ".join(erros[:3]), usos)
+    resumo = "; ".join(ap.itens)
+    return {"direcao": ap.direcao, "edl": edl, "itens": ap.itens, "resumo": resumo, "usos": usos, "leitura": leitura,
+            "ajustes": ap.ajustes}
+
+
+# o que é da versão (quem fez, de onde veio, o que pediu): sai da cópia do EDL anterior e a versão nova escreve o seu
+ORIGEM_DA_VERSAO = ("versao", "cerebro", "critica", "de", "pedido", "t_player", "direto", "resumo", "mudancas", "conserto_local",
+                    "trocou_trilha_de", "fontes_do_envio")
+
+
+def _resolver(resolver, direcao: dict):
+    try:
+        return resolver(direcao)
+    except Exception as e:  # noqa: BLE001 - o resolvedor que quebra no ajuste direto só manda o pedido ao diretor
+        return None, [f"{type(e).__name__}: {str(e)[:200]}"]
+
+
+def linha_do_fio(resumo: str) -> str:
+    """'Ajuste direto: <o que mudou>' em até 110 caracteres (passos.LIMITE_ACHADO)."""
+    from motor.etapas import passos
+    return passos.resumo(f"Ajuste direto: {resumo}")
