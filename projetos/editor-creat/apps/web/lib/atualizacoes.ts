@@ -7,10 +7,23 @@ export const ATUALIZACOES: Atualizacao[] = [
     data: 'Próximas',
     titulo: 'Na fila da engenharia (código a construir)',
     itens: [
-      'Ajuste pontual sem passar pelo diretor: pedido simples ("tira esse trecho") consertado direto na versão, em segundos.',
-      'Comentário marcado no tempo do vídeo, direto no player.',
-      'Aviso no celular quando a versão ficar pronta.',
       'Trocar a senha dos três logins por uma forte.',
+      'Calibrar as conferências novas (estabilização, fundo da voz, contraste, logo parada) em filmes reais antes de deixá-las segurar a entrega.',
+    ],
+  },
+  {
+    data: '09/12/2026 (noite)',
+    titulo: 'Ajuste sem diretor, comentário no ponto do vídeo e aviso no celular',
+    itens: [
+      'Ajuste direto: "abaixa a música", "tira essa fala", "troca essa palavra da legenda" são feitos na versão sem chamar o diretor. Mais rápido e quase sem custo; na dúvida, o diretor assume como antes.',
+      'Comentar aqui: no player, o botão marca o segundo e a versão; o editor sabe exatamente de que ponto você está falando.',
+      'Aviso no celular quando a versão fica pronta ou quando o editor precisa de você (no iPhone, com o site adicionado à Tela de Início).',
+      'Texto fora do rosto: título e legenda saem de cima do rosto de quem fala antes do filme ser montado.',
+      'Fecho limpo: o vídeo por baixo da logo e do convite fica desfocado, para eles lerem sozinhos.',
+      'Chip com nome da equipe só aparece com a pessoa confirmada (na voz, na fala ou no seu pedido).',
+      'Gemini sem cota: o próximo modelo assume na hora, e o mais forte volta sozinho depois.',
+      'Conferências novas (só avisam): borda ou ondulação na estabilização, fundo da voz irregular, legenda com pouco contraste, logo parada e preço da tela diferente do falado.',
+      'Sete regras suas que estavam só nas skills entraram na memória do diretor (causa antes do efeito, emoção verdadeira, nome a confirmar, direito de imagem, logo queimada, cena gerada só ilustra, nada autoral de terceiro); fala acelerada no seu padrão, 1,1x a 1,2x.',
     ],
   },
   {
