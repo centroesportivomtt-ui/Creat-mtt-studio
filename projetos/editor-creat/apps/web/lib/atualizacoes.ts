@@ -17,12 +17,17 @@ export const ATUALIZACOES: Atualizacao[] = [
   },
   {
     data: '09/12/2026',
-    titulo: 'Cérebro Gemini sem travar e conferência mais justa',
+    titulo: 'Envio que funciona, conversa no Gemini e tela que mostra o que está acontecendo',
     itens: [
       'Conserto do travamento: a direção caía no Claude sem crédito porque um modelo só de transcrição tinha entrado na fila do Gemini. Agora só modelo de uso geral entra, testado no formato da direção.',
       'Se um modelo do Gemini sai do ar ou recusa o pedido, o editor passa sozinho para o próximo Gemini (Carbon primeiro) antes de pensar no Claude.',
       'A conferência não reprova mais o vídeo por frase inventada pela transcrição no som ambiente ("que é isso" no tom de sala).',
       'Legendas e letreiros: se o gerador cair por falta de memória, o editor refaz sozinho com menos carga, e o erro diz a causa.',
+      'Envio de vídeo consertado: o envio direto travava em 0% (armazenamento sem permissão para o site). Agora sobe direto, retoma sozinho quando a rede volta, e no celular vai em partes menores.',
+      'A conversa funciona com o Gemini 4 Carbon: não depende mais do crédito do Claude.',
+      'Mesa dos agentes enxuta: uma frase por passo, o técnico recolhido nos Bastidores, os passos sem problema numa linha só.',
+      'A faixa do projeto diz "Corrigindo sozinho" quando a conferência reprova e o editor conserta; a reprovação aparece na mesa com o motivo.',
+      'Relógio parado congela em projeto parado, "Pronto para aprovar" no lugar de "Entregue", versões antigas numa gaveta.',
     ],
   },
   {
