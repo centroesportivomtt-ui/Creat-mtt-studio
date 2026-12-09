@@ -17,7 +17,8 @@ Também liga e desliga pelo comando `/ultra` (`/ultra on`, `/ultra off`).
 No terminal do Claude Code:
 
 ```
-/plugin install creat-ultra --marketplace centroesportivomtt-ui/creat-mtt-studio
+/plugin marketplace add centroesportivomtt-ui/creat-mtt-studio
+/plugin install creat-ultra@creat-mtt-studio
 ```
 
 Responda `y` para adicionar o marketplace e escolha o escopo (usuário, para valer em todas as conversas).

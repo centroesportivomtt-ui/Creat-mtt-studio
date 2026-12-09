@@ -64,8 +64,7 @@
     "creat-mtt-studio": {
       "source": {
         "source": "github",
-        "repo": "centroesportivomtt-ui/creat-mtt-studio",
-        "ref": "claude/editor-creat"
+        "repo": "centroesportivomtt-ui/creat-mtt-studio"
       }
     }
   },
