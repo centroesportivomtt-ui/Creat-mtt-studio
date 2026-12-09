@@ -30,7 +30,10 @@ type EstadoImportar = { indo: boolean; pendente: boolean };
 // 09/12 ("não sei se o vídeo foi mesmo corrigido"): o motor diz em GET /versoes de qual versão cada uma veio, o ajuste que
 // ela responde, quem dirigiu e o que mudou; e dá o filme da reprovada para comparar no mesmo segundo, sem sair da tela.
 type OrigemVersao = { de: string | null; pedido: string | null; cerebro: string | null; modelo: string | null; quem: string | null; mudancas: string[] };
-type ExtraVersao = { origem?: OrigemVersao | null; comparar_video?: string | null };
+// 09/12: master 4K da versão aprovada (2160x3840, remontado das gravações originais), feito em segundo plano depois do "Aprovar"
+type Master4k = { estado: 'na_fila' | 'renderizando' | 'pronto' | 'recusado' | 'erro' | 'nao_pedido' | string; link: string | null;
+  frase: string | null; motivo?: string | null; tamanho_mb?: number; tentando_de_novo?: boolean };
+type ExtraVersao = { origem?: OrigemVersao | null; comparar_video?: string | null; master_4k?: Master4k | null };
 type VersaoTela = Versao & ExtraVersao;
 type Comparacao = { depois: string; antes: string; naTela: string };
 const MUDANCAS_A_VISTA = 5;
@@ -132,7 +135,8 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
     for (const v of lista) {
       if (!v?.id) continue;
       if (v.entregas && typeof v.entregas.estado === 'string') m[v.id] = v.entregas;
-      x[v.id] = { origem: v.origem && Array.isArray(v.origem.mudancas) ? v.origem : null, comparar_video: v.comparar_video ?? null };
+      x[v.id] = { origem: v.origem && Array.isArray(v.origem.mudancas) ? v.origem : null, comparar_video: v.comparar_video ?? null,
+        master_4k: v.master_4k && typeof v.master_4k.estado === 'string' ? v.master_4k : null };
     }
     setExtras(x);
     if (entregasLigadas.current) setEntregas(m);
@@ -1342,6 +1346,15 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
       {v.origem && <OrigemDaVersao v={v} origem={v.origem} />}
       {v.reprovacao && <p className="aviso">Ajuste pedido: “{v.reprovacao}”{respondidaEm ? ` Virou a ${respondidaEm.toUpperCase()}.` : ''}</p>}
       {aprovada && <p className="aprovada" data-teste="aprovada"><span className="claquete claquete--bateu" aria-hidden="true" />Corta! Aprovada por você. Bora postar.</p>}
+      {v.master_4k && v.master_4k.estado !== 'nao_pedido' && (
+        <p className="versao__master" data-teste="master-4k" data-estado={v.master_4k.estado}>
+          <strong>Master 4K</strong>
+          {v.master_4k.estado === 'pronto' && v.master_4k.link
+            ? <> · <a className="link" href={`/api/motor/v1/arquivos/saidas/${pid}/${v.id}/master_4k.mp4`} download data-teste="master-4k-baixar">
+                Baixar{v.master_4k.tamanho_mb ? ` (${Math.round(v.master_4k.tamanho_mb)} MB)` : ''}</a> · 2160×3840, das gravações originais</>
+            : <> · {v.master_4k.frase ?? (v.master_4k.estado === 'na_fila' ? 'Na fila.' : 'Não saiu.')}</>}
+        </p>
+      )}
       {(v.entregas || (aprovada && entregue && clientes)) && (
         <NasEntregas pid={pid} v={v} cliente={cliente} aoMudar={aoMudarEntregas} />
       )}

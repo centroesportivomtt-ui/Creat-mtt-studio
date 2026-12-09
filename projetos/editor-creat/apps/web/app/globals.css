@@ -1470,3 +1470,7 @@ select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .cerebro-teste li[data-ok='sim'] b { color: var(--cor-ok); }
 .cerebro-teste li[data-ok='nao'] b { color: var(--cor-alerta); }
 .cerebro-teste li span { min-width: 0; }
+
+.versao__master { font-size: 14px; color: var(--cor-tinta-2); margin-top: 6px; }
+.versao__master[data-estado='renderizando'] strong::after, .versao__master[data-estado='na_fila'] strong::after { content: ' ⏳'; }
+.versao__master[data-estado='recusado'], .versao__master[data-estado='erro'] { color: var(--cor-alerta); }
