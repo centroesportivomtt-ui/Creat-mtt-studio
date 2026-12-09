@@ -72,6 +72,7 @@ def gravar(cerebro: str, modelo: str = "", cfg=None) -> dict:
     tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"cerebro": cerebro, "modelo": modelo}), encoding="utf-8")
     os.replace(tmp, p)
+    limpar_claude_sem_credito()        # o dono escolheu de novo: a conversa volta a seguir a tela
     return ler(cfg)
 
 
@@ -106,6 +107,49 @@ def modelo_claude(cfg=None) -> str:
         return m if d.get("cerebro") == "anthropic" and m in MODELOS_CLAUDE else ""
     except (OSError, ValueError):
         return ""
+
+
+# ---------------- a conversa (09/12/2026: o crédito do Claude acabou e a conversa parava em todo turno) ----------------
+SEM_CREDITO_VALE_S = 6 * 3600       # depois de um "sem crédito" do Claude, a conversa fica no Gemini por 6 h (neste processo)
+_claude_sem_credito_em = 0.0
+
+
+def marcar_claude_sem_credito() -> None:
+    global _claude_sem_credito_em
+    import time
+    _claude_sem_credito_em = time.time()
+
+
+def limpar_claude_sem_credito() -> None:
+    global _claude_sem_credito_em
+    _claude_sem_credito_em = 0.0
+
+
+def claude_sem_credito() -> bool:
+    import time
+    return bool(_claude_sem_credito_em) and time.time() - _claude_sem_credito_em < SEM_CREDITO_VALE_S
+
+
+def cerebro_conversa(cfg) -> str:
+    """Quem responde na conversa: "falso" (testes), "gemini" ou "anthropic".
+    Gemini quando: EDITOR_CONVERSA_CEREBRO=gemini, EDITOR_MODELO_CONVERSA=gemini-..., a tela Sistema escolheu o Gemini, falta a
+    chave do Claude ou o Claude respondeu "sem crédito" há menos de 6 h. Sempre exige EDITOR_VERTEX_KEY."""
+    pedido = str(getattr(cfg, "conversa_cerebro", "anthropic") or "anthropic")
+    if pedido == "falso":
+        return "falso"
+    if not tem_chave("gemini"):
+        return "anthropic"
+    if pedido == "gemini" or (os.environ.get("EDITOR_MODELO_CONVERSA") or "").strip().startswith("gemini-"):
+        return "gemini"
+    if cerebro_efetivo(cfg) == "gemini" or not tem_chave("anthropic") or claude_sem_credito():
+        return "gemini"
+    return "anthropic"
+
+
+def modelo_conversa_gemini(cfg=None) -> str:
+    """Modelo Gemini fixado para a conversa ("" = automático, o primeiro da fila que a conta alcança)."""
+    env = (os.environ.get("EDITOR_MODELO_CONVERSA") or "").strip()
+    return env if env.startswith("gemini-") else modelo_gemini(cfg)
 
 
 def opcoes() -> dict:

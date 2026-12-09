@@ -1,7 +1,7 @@
 """Chave liga/desliga da conversa (decisão do dono, 25/11): ligada por padrão quando há chave do cérebro.
 
 <dados>/conversa.json = {"ligada": bool, "por": "dono", "em": ISO}. Sem o arquivo, vale ligada.
-EDITOR_CONVERSA=0 desliga no servidor e a tela não religa. Sem chave do cérebro (e sem o cérebro falso) fica
+EDITOR_CONVERSA=0 desliga no servidor e a tela não religa. Sem chave de cérebro nenhum (nem a do Claude nem a do Gemini, e sem o cérebro falso) fica
 desligada com o motivo 'sem_chave'. A chave da API nunca é lida aqui além de "existe ou não".
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import pathlib
 import tempfile
 
 from motor import banco, config
+from motor.cerebro import escolha
 
 
 def _arq(cfg) -> pathlib.Path:
@@ -51,8 +52,8 @@ def no_servidor(cfg) -> tuple[bool, str | None]:
     """O servidor deixa ligar? (False, motivo) quando EDITOR_CONVERSA=0 ou falta a chave do cérebro."""
     if cfg.conversa in ("0", "off", "desligada", "false", "nao", "não"):
         return False, "desligada_no_servidor"
-    if cfg.conversa_cerebro != "falso" and not config.chave_anthropic():
-        return False, "sem_chave"
+    if cfg.conversa_cerebro != "falso" and not config.chave_anthropic() and not escolha.tem_chave("gemini"):
+        return False, "sem_chave"                      # 09/12: sem o Claude, a conversa roda no Gemini (EDITOR_VERTEX_KEY)
     return True, None
 
 

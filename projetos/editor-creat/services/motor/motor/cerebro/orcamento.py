@@ -36,11 +36,38 @@ def tokens_json(obj) -> int:
     return estimar_tokens(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
 
 
+def _linha_gemini(modelo: str) -> tuple:
+    """Gemini (conversa e direção pelo Vertex, 09/12): o preço vem de gemini_vertex.precos (tabela paga, com a troca datada do
+    3.8 Flash). O Vertex não cobra escrita de cache; a leitura de cache implícito vai pelo preço CHEIO da entrada (o desconto
+    não foi conferido: o livro erra para cima, nunca para baixo)."""
+    from motor.cerebro import gemini_vertex
+    pe, ps = gemini_vertex.precos(modelo)
+    return (pe, ps, pe, pe, pe)
+
+
+def registrar_gemini() -> None:
+    """Põe as linhas do Gemini em PRECOS (o teto da conversa e a conta escrita dos passos leem a tabela direto)."""
+    try:
+        from motor.cerebro import gemini_vertex
+        for m in gemini_vertex.PRECOS_GEMINI:
+            PRECOS.setdefault(m, _linha_gemini(m))
+    except (ImportError, AttributeError):        # gemini_vertex ainda carregando (import circular): fica para a próxima chamada
+        pass
+
+
+def precos_modelo(modelo: str) -> tuple:
+    """(entrada, saída, leitura de cache, escrita 5 min, escrita 1 h) em US$ por milhão. Fora da tabela: o preço do Opus 5.5."""
+    if str(modelo or "").startswith("gemini-"):
+        registrar_gemini()
+        return _linha_gemini(modelo)
+    return PRECOS.get(modelo, PRECOS["claude-opus-5-5"])
+
+
 def custo_usd(modelo: str, entrada: int, saida: int, cache_lido: int = 0, cache_escrito: int = 0, cache_escrito_1h: int = 0,
               speed: str | None = None) -> float:
     """cache_escrito: tokens gravados no cache de 5 min; cache_escrito_1h: gravados no de 1 h (cobrados à parte).
     speed="fast": modo rápido, FATOR_RAPIDO vezes a tabela."""
-    pe, ps, pc, pw, pw1 = PRECOS.get(modelo, PRECOS["claude-opus-5-5"])
+    pe, ps, pc, pw, pw1 = precos_modelo(modelo)
     fator = FATOR_RAPIDO if speed == "fast" else 1.0
     return round(fator * (entrada * pe + saida * ps + cache_lido * pc + cache_escrito * pw + cache_escrito_1h * pw1) / 1e6, 5)
 
@@ -64,3 +91,6 @@ def somar(usos: list[dict]) -> dict:
             tot[k] += int(u.get(k, 0) or 0)
         tot["custo_usd"] = round(tot["custo_usd"] + float(u.get("custo_usd", 0) or 0), 5)
     return tot
+
+
+registrar_gemini()

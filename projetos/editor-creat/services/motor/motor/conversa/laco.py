@@ -1027,17 +1027,27 @@ class Mesa:
 
 
 def _erro_simples(e: Exception) -> str:
-    """Mensagem curta para o dono, sem detalhe técnico nem segredo."""
+    """Mensagem curta para o dono, sem detalhe técnico nem segredo. Diz qual cérebro falhou (Claude ou Gemini, 09/12)."""
     try:
         import anthropic
+        quem = "o cérebro da conversa"
+        resp = getattr(e, "response", None)
+        if resp is not None:
+            quem = "o Gemini" if resp.headers.get("x-cerebro") == "gemini" else "o Claude"
+        elif isinstance(e, anthropic.APIConnectionError):
+            req = getattr(e, "request", None)
+            quem = "o Gemini" if req is not None and req.url.host == "gemini.local" else quem
         if isinstance(e, anthropic.RateLimitError):
-            return "o Claude está com muita procura agora; tente de novo em um minuto"
+            return f"{quem} está com muita procura agora; tente de novo em um minuto"
         if isinstance(e, anthropic.APIStatusError):
-            if int(getattr(e, "status_code", 0) or 0) == 400:
-                return "o Claude recusou esta conversa; a equipe precisa olhar"
-            return "o Claude não respondeu agora; tente de novo"
+            st = int(getattr(e, "status_code", 0) or 0)
+            if st == 402:
+                return f"{quem} está sem crédito; troque o cérebro na tela Sistema"
+            if st == 400:
+                return f"{quem} recusou esta conversa; a equipe precisa olhar"
+            return f"{quem} não respondeu agora; tente de novo"
         if isinstance(e, anthropic.APIConnectionError):
-            return "sem conexão com o Claude agora; tente de novo"
+            return f"sem conexão com {quem} agora; tente de novo"
     except ImportError:
         pass
     return "algo deu errado na resposta; tente de novo"

@@ -47,14 +47,26 @@ def cliente_anthropic():
 
 
 def cliente_anthropic_async(cfg=None):
-    """Cliente assíncrono da conversa com o editor. Igual ao cliente_anthropic(), com AsyncAnthropic.
-    Com EDITOR_CONVERSA_CEREBRO=falso devolve o cérebro roteirizado (motor/conversa/falso.py): sem rede e sem chave."""
+    """Cliente assíncrono da conversa com o editor (sempre o SDK oficial AsyncAnthropic; o laço não muda).
+    - EDITOR_CONVERSA_CEREBRO=falso: o cérebro roteirizado (motor/conversa/falso.py), sem rede e sem chave;
+    - cérebro da conversa "gemini" (motor/cerebro/escolha.cerebro_conversa): o tradutor para o Vertex (motor/conversa/gemini.py);
+    - Claude: api.anthropic.com com a chave do editor; com EDITOR_VERTEX_KEY, um "sem crédito" do Claude passa a chamada
+      para o Gemini sozinho (09/12/2026: o crédito acabou e a conversa parava em todo turno)."""
     cfg = cfg or carregar()
-    if cfg.conversa_cerebro == "falso":
+    from motor.cerebro import escolha
+    modo = escolha.cerebro_conversa(cfg)
+    if modo == "falso":
         from motor.conversa import falso
         return falso.cliente()
+    if modo == "gemini":
+        from motor.conversa import gemini
+        return gemini.cliente(cfg)
     import anthropic
-    return anthropic.AsyncAnthropic(api_key=chave_anthropic(), base_url=os.environ.get("EDITOR_ANTHROPIC_URL") or "https://api.anthropic.com")
+    url = os.environ.get("EDITOR_ANTHROPIC_URL") or "https://api.anthropic.com"
+    if escolha.tem_chave("gemini"):
+        from motor.conversa import gemini
+        return anthropic.AsyncAnthropic(api_key=chave_anthropic(), base_url=url, http_client=gemini.ClienteClaudeComReserva(cfg))
+    return anthropic.AsyncAnthropic(api_key=chave_anthropic(), base_url=url)
 
 
 TETO_CONVERSA_MAX_USD = 3.00     # decisão do dono (25/11): teto travado no código; o ambiente só baixa
@@ -71,7 +83,7 @@ def _teto_conversa() -> float:
 
 
 def _conversa_cerebro() -> str:
-    """anthropic | falso. Em produção (EDITOR_AMBIENTE=producao, definido em deploy/iniciar.sh) o cérebro falso é
+    """anthropic | gemini | falso. Em produção (EDITOR_AMBIENTE=producao, definido em deploy/iniciar.sh) o cérebro falso é
     ignorado: o dono nunca conversa com respostas roteirizadas por engano de configuração."""
     v = _env("EDITOR_CONVERSA_CEREBRO", "anthropic").lower()
     if v == "falso" and _env("EDITOR_AMBIENTE").lower() == "producao":
@@ -154,13 +166,28 @@ class Config:
     cache_sons_mb: float = field(default_factory=lambda: _num_env("EDITOR_CACHE_SONS_MB", 2000.0))   # teto do cache
     # conversa com o editor (docs/plano-conversa-25-11.md, seção 13.6)
     conversa: str = field(default_factory=lambda: _env("EDITOR_CONVERSA", "auto").lower())               # auto | 0
-    conversa_cerebro: str = field(default_factory=_conversa_cerebro)                                      # anthropic | falso (nunca em produção)
+    conversa_cerebro: str = field(default_factory=_conversa_cerebro)                                      # anthropic | gemini | falso (nunca em produção)
+    # com a conversa no Gemini (__post_init__), vira o modelo Gemini fixado ou o primeiro da fila (rótulo do capítulo e do pré-voo;
+    # o modelo que respondeu de fato vem na resposta e vai para o livro)
     modelo_conversa: str = field(default_factory=lambda: _env("EDITOR_MODELO_CONVERSA", "claude-opus-5-5"))
     esforco_conversa: str = field(default_factory=_esforco_conversa)
     teto_conversa_usd_dia: float = field(default_factory=_teto_conversa)
     andamento_conversa: bool = field(default_factory=lambda: _env("EDITOR_CONVERSA_ANDAMENTO", "1") != "0")
     sse_novo: bool = field(default_factory=lambda: _env("EDITOR_SSE_NOVO", "1") != "0")
     retencao_conversa_dias: int = field(default_factory=_retencao_conversa)                               # 0 = para sempre
+
+    def __post_init__(self):
+        if self.conversa_cerebro == "falso":
+            return
+        try:
+            from motor.cerebro import escolha
+            if escolha.cerebro_conversa(self) == "gemini" and not self.modelo_conversa.startswith("gemini-"):
+                from motor.cerebro import gemini_vertex
+                m = escolha.modelo_conversa_gemini(self) or gemini_vertex.modelos(self)[0]
+                object.__setattr__(self, "modelo_conversa", m)
+        except Exception:  # noqa: BLE001 - a escolha do cérebro nunca derruba a leitura da configuração
+            import logging
+            logging.getLogger("motor.config").exception("não consegui decidir o cérebro da conversa; vale %s", self.modelo_conversa)
 
     @property
     def banco(self) -> pathlib.Path:
