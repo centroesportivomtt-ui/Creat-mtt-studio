@@ -72,3 +72,59 @@ def test_provedor_pago_sem_chave_cai_no_local(dados, monkeypatch):
     cfg = config.carregar()
     assert cfg.provedor_efetivo("cerebro") == "fixture"
     assert cfg.provedor_efetivo("render") == "cpu"
+
+
+def test_job_cancelado_enquanto_rodava_nao_ressuscita(dados, monkeypatch):
+    """01/12 (Bastidor, v81 a v93): /parar marcava 'cancelado', mas o worker terminava a montagem, marcava 'feito' e encadeava a
+    conferência: nascia uma linhagem fantasma. Cancelado no meio fica cancelado e não enfileira nada."""
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    _projeto(con, envio_fechado=True, pedido={"texto": "reel"})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", ("v1", "p1", "montando", banco.agora_iso()))
+    jid = banco.enfileirar(con, "montagem", "p1", "v1")
+
+    def montagem_parada_no_meio(ctx):
+        ctx.con.execute("UPDATE jobs SET estado='cancelado', erro='parado pelo dono' WHERE id=?", (jid,))   # o dono mandou parar
+        return {"versao": "v1"}
+    falsas = {n: (lambda ctx: {}) for n in etapas.ORDEM}
+    falsas["montagem"] = montagem_parada_no_meio
+    monkeypatch.setattr(etapas, "_REGISTRO", falsas)
+    monkeypatch.setattr(worker, "carregar_todas", lambda: falsas)
+    assert worker.rodar_um(con, cfg, None, "w") is True
+    jobs = banco.jobs_do_projeto(con, "p1")
+    assert [(j["etapa"], j["estado"]) for j in jobs] == [("montagem", "cancelado")], jobs     # nada de qa enfileirado
+    assert worker.rodar_um(con, cfg, None, "w") is False
+
+
+def test_versao_superada_nao_segue_na_esteira_e_montagens_do_projeto_nao_rodam_juntas(dados):
+    """01/12: com a v2 na esteira, a v1 que termina de montar não vai para a conferência; e dois workers não pegam
+    montagem/conferência do mesmo projeto ao mesmo tempo."""
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    _projeto(con, envio_fechado=True)
+    for v in ("v1", "v2"):
+        con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, "p1", "montando", banco.agora_iso()))
+    j1 = banco.enfileirar(con, "montagem", "p1", "v1")
+    banco.enfileirar(con, "montagem", "p1", "v2")
+    a = banco.pegar(con, "w1")
+    assert a["id"] == j1
+    assert banco.pegar(con, "w2") is None                      # a v2 espera a v1 sair: nunca duas juntas no mesmo projeto
+    assert pipeline._superada(con, "p1", "v1") is True         # v2 está na esteira: a v1 não segue
+    assert pipeline._superada(con, "p1", "v2") is False
+    banco.concluir(con, j1, {})
+    pipeline.depois(con, a, {})
+    assert [(j["etapa"], j["alvo"]) for j in banco.jobs_do_projeto(con, "p1") if j["estado"] == "pendente"] == [("montagem", "v2")]
+
+
+def test_job_cancelado_que_quebra_nao_volta_para_a_fila(tmp_path, monkeypatch):
+    """01/12: /parar marcou 'cancelado'; a exceção da etapa chamava falhar(), que devolvia o job à fila como 'pendente'."""
+    monkeypatch.setenv("EDITOR_DADOS", str(tmp_path))
+    from motor import banco, config
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    con.execute("INSERT INTO projetos (id,nome,estado,criado,atualizado,dados) VALUES ('p_zz01','x','montando','a','a','{}')")
+    jid = banco.enfileirar(con, "montagem", "p_zz01", "v9")
+    con.execute("UPDATE jobs SET estado='cancelado' WHERE id=?", (jid,))
+    con.commit()
+    assert banco.falhar(con, jid, "quebrou") == "cancelado"
+    assert con.execute("SELECT estado FROM jobs WHERE id=?", (jid,)).fetchone()["estado"] == "cancelado"

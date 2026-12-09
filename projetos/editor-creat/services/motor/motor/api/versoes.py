@@ -1,7 +1,24 @@
 """Rotas da frente C: versões do projeto (link, QA resumido, capa, entrega) e publicação pelo provedor.
 
-GET  /v1/projetos/{pid}/versoes                 -> versões com estado, link, capa, QA (aprovado + falhas) e tempos da montagem
+GET  /v1/projetos/{pid}/versoes                 -> versões com estado, link, capa, QA (aprovado + falhas) e tempos da montagem;
+                                                09/12: cada versão traz `origem` {de, pedido, cerebro, modelo, quem, mudancas}
+                                                e `comparar_video` (o filme dela para o "Comparar com a V5" na tela)
+GET|HEAD /v1/projetos/{pid}/versoes/{v}/comparar/video -> o filme de uma versão entregue ou reprovada (pelo dono ou pela
+                                                conferência), só para assistir na tela do projeto, como a segurada
 POST /v1/projetos/{pid}/versoes/{v}/publicar    {rede, quando?} -> só versão entregue e aprovada pelo QA
+POST /v1/projetos/{pid}/versoes/{v}/aprovar     {nota?, cliente?} -> o dono aprova a versão entregue; vira caso de referência da
+                                                casa e (com as entregas no Cloudflare ligadas) vai para a página de entregas;
+                                                09/12: o master 4K (2160x3840) entra na fila; aprovar de novo = tentar de novo.
+                                                A lista das versões traz `master_4k` {estado, link, motivo, frase} na aprovada
+POST /v1/projetos/{pid}/versoes/{v}/entregas    {cliente?} -> "Tentar agora" (só versão aprovada)
+GET  /v1/entregas/clientes?projeto=<pid>        -> clientes para escolher antes de aprovar + o sugerido para o projeto
+GET  /v1/projetos/{pid}/versoes/{v}/segurada    -> versão segurada pela conferência: motivos em frase do dono + endereço do vídeo
+GET|HEAD /v1/projetos/{pid}/versoes/{v}/segurada/video -> o filme segurado, só para assistir na tela (onda 4, D50)
+
+Regra do dono: versão não entregue nunca sai do editor: não baixa, não tem link e não vai para o cliente. A segurada pela
+conferência pode ser assistida só aqui, na tela do projeto, marcada como não entregue. Por isso a rota da segurada responde só
+com a sessão do site (o proxy exige), só para `reprovada_qa`, com `no-store` e `inline`, e nunca redireciona para o R2
+(`/v1/arquivos/...final.mp4` continua 403 para ela).
 """
 from __future__ import annotations
 
@@ -11,10 +28,11 @@ import re
 from contextlib import contextmanager
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from motor import banco, config
+from motor import banco, config, entregas_r2
 
 rotas = APIRouter(tags=["versoes"])
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -52,6 +70,8 @@ def listar(pid: str):
         if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
             raise HTTPException(404, "projeto não encontrado")
         out = []
+        dados_p = json.loads(con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()["dados"] or "{}")
+        ent_r2 = (dados_p.get("entregas") or {}) if entregas_r2.ligado() else {}
         for r in con.execute("SELECT * FROM versoes WHERE projeto=? ORDER BY criado", (pid,)):
             d = dict(r)
             base = f"saidas/{pid}/{d['id']}"
@@ -63,14 +83,256 @@ def listar(pid: str):
                 "falhas": [{"id": c["id"], "detalhe": c.get("detalhe", "")} for c in qa["checagens"] if not c["ok"] and c["bloqueia"]],
                 "avisos": [{"id": c["id"], "detalhe": c.get("detalhe", "")} for c in qa["checagens"] if not c["ok"] and not c["bloqueia"]]}
             entregue = d["estado"] == "entregue"
-            if not entregue:         # versão não entregue não tem link nem vídeo para o site (regra: nunca a versão com erro)
+            # segurada pela conferência: dá para ASSISTIR na tela do projeto (rota própria), nunca baixar nem ter link
+            d["segurada"] = d["estado"] == "reprovada_qa" and arm is not None and arm.existe(f"{base}/final.mp4")
+            if not entregue:         # versão não entregue não tem link nem vídeo para o site: não baixa, não vai para o cliente
                 d["video"] = None
             d["link"] = (d.get("link") or (arm.url(f"{base}/final.mp4") if arm is not None and arm.existe(f"{base}/final.mp4") else None)) if entregue else None
             d["capa"] = arm.url(f"{base}/capa.jpg") if arm is not None and arm.existe(f"{base}/capa.jpg") else None
             d["legenda_post"] = ent.get("legenda_post") if ent else None
             d["tempos_montagem"] = mont.get("tempos") if mont else None
+            if d["id"] in ent_r2:          # só com as entregas no Cloudflare ligadas (sem as variáveis, o campo não existe)
+                d["entregas"] = _entregas_publico(ent_r2[d["id"]])
+            d["master_4k"] = _master_4k(con, arm, pid, d, dados_p)      # 09/12: master 4K da versão aprovada (None nas outras)
+            d["comparar_video"] = (f"/v1/projetos/{pid}/versoes/{d['id']}/comparar/video"
+                                   if d["estado"] in COMPARAVEIS and getattr(arm, "nome", "") == "local" and arm.existe(f"{base}/final.mp4")
+                                   else None)
             out.append(d)
+        _origens(arm, pid, out, _linhagem(con, pid, out))
         return {"projeto": pid, "versoes": out}
+
+
+# ---------------- 09/12: master 4K (motor/etapas/montagem/master.py)
+FRASE_MASTER = {"na_fila": "Na fila: sai depois do que está montando agora.", "renderizando": "Renderizando em 2160x3840.",
+                "pronto": "Pronto para baixar.", "recusado": None, "erro": None, "nao_pedido": "Aprove a versão de novo para pedir."}
+
+
+def _master_4k(con, arm, pid: str, d: dict, dados_p: dict) -> dict | None:
+    """{estado, link, motivo, frase, w, h, tamanho_mb, subidas}. O estado vem do job da fila (na_fila, renderizando) e, no
+    fim, do que a etapa gravou em projetos.dados.master_4k (pronto, recusado, erro). Link só com o arquivo no armazenamento e
+    a versão entregue e aprovada. Versão que nunca foi aprovada nem teve master: None."""
+    v = d["id"]
+    reg = (dados_p.get("master_4k") or {}).get(v) or {}
+    aprovada = v in (dados_p.get("aprovadas") or {})
+    job = con.execute("SELECT estado, tentativas, max_tentativas FROM jobs WHERE etapa='master' AND projeto=? AND alvo=?",
+                      (pid, v)).fetchone()
+    if not aprovada and not reg and job is None:
+        return None
+    chave = f"saidas/{pid}/{v}/master_4k.mp4"
+    tem = arm is not None and arm.existe(chave)
+    je = job["estado"] if job is not None else None
+    if je == "pendente":
+        estado = "na_fila"
+    elif je == "rodando":
+        estado = "renderizando"
+    elif tem and reg.get("estado") in (None, "pronto"):
+        estado = "pronto"
+    elif je == "falhou":
+        estado = "recusado" if reg.get("estado") == "recusado" else "erro"
+    elif reg.get("estado") in ("recusado", "erro") and not tem:
+        estado = reg["estado"]
+    elif tem:
+        estado = "pronto"
+    else:
+        estado = "nao_pedido"
+    pode_baixar = estado == "pronto" and d.get("estado") == "entregue" and aprovada
+    motivo = reg.get("motivo") if estado in ("recusado", "erro", "na_fila") else None
+    out = {"estado": estado, "link": arm.url(chave) if pode_baixar else None, "motivo": motivo,
+           "frase": motivo if estado in ("recusado", "erro") else FRASE_MASTER.get(estado),
+           "tentando_de_novo": bool(estado == "na_fila" and job is not None and int(job["tentativas"] or 0) > 0)}
+    if estado == "pronto":
+        out.update({k: reg.get(k) for k in ("w", "h", "tamanho_mb", "subidas") if reg.get(k) is not None})
+    return out
+
+
+# ---------------- 09/12: de onde veio cada versão e o que mudou ("não sei se o vídeo foi mesmo corrigido") ----------------
+_CACHE: dict[tuple, dict] = {}         # (chave, mtime, tamanho) -> o pedaço leve do EDL/uso: o EDL de uma versão não muda depois de gravado
+_CACHE_MAX = 4000
+NOMES_CEREBRO = {"gemini": "Gemini", "anthropic": "Claude", "sessao": "Claude", "fixture": "Cérebro de teste", "fixture-edl": "EDL de teste"}
+SELO_SEM_MODELO = {"conserto_local": "Conserto rápido, sem custo", "direcao_manual": "Direção escrita à mão, sem custo",
+                   "sem_cerebro": "Troca de música, sem custo"}
+
+
+def _leve(arm, chave: str, fazer):
+    """Lê o JSON uma vez por processo (enquanto o arquivo não muda) e guarda só o que `fazer(json)` devolve."""
+    if arm is None:
+        return None
+    try:
+        if not arm.existe(chave):
+            return None
+        caminho = pathlib.Path(arm.caminho_local(chave))
+        st = caminho.stat()
+        k = (chave, st.st_mtime_ns, st.st_size)
+        if k not in _CACHE:
+            if len(_CACHE) >= _CACHE_MAX:
+                _CACHE.clear()
+            _CACHE[k] = fazer(json.loads(caminho.read_text(encoding="utf-8")))
+        return _CACHE[k]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _do_edl(edl: dict) -> dict:
+    from motor.etapas import diferenca
+    o = edl.get("origem") if isinstance(edl.get("origem"), dict) else {}
+    cl = o.get("conserto_local") if isinstance(o.get("conserto_local"), dict) else {}
+    local = o.get("cerebro") == "conserto_local"            # o conserto copia o EDL anterior: o "de" e o pedido dele não valem aqui
+    return {"resumo": diferenca.resumir(edl),
+            "origem": {"de": (cl.get("de") if local else None) or o.get("de") or cl.get("de") or o.get("trocou_trilha_de"),
+                       "tem_de": "de" in o or bool(cl.get("de")),
+                       "pedido": None if local else o.get("pedido"), "cerebro": o.get("cerebro"), "modelo": o.get("modelo"),
+                       "feitos": [str(x) for x in (cl.get("feitos") or [])][:30]}}
+
+
+def _do_uso(uso: dict) -> dict:
+    chamadas = [c for c in (uso.get("chamadas") or []) if isinstance(c, dict)]
+    diretor = next((c for c in chamadas if c.get("chamada") != "critico" and c.get("modelo")), None) \
+        or next((c for c in chamadas if c.get("modelo")), None)
+    return {"cerebro": uso.get("cerebro"), "modelo": (diretor or {}).get("modelo")}
+
+
+def nome_modelo(modelo: str | None) -> str | None:
+    """"gemini-4-carbon" -> "Gemini 4 Carbon"; "claude-opus-5-5" -> "Claude Opus 5.5" (o nome da tela Sistema quando existe)."""
+    if not modelo or not isinstance(modelo, str):
+        return None
+    from motor.cerebro import escolha
+    conhecido = escolha.MODELOS_GEMINI.get(modelo) or escolha.MODELOS_CLAUDE.get(modelo)
+    if modelo and conhecido:
+        return conhecido.split(" (")[0].strip()
+    partes, out = [p for p in re.split(r"[-_]", modelo) if p], []
+    for p in partes:
+        if out and re.fullmatch(r"[0-9]+", p) and re.fullmatch(r"[0-9.]+", out[-1]):
+            out[-1] += "." + p
+        else:
+            out.append(p if re.fullmatch(r"[0-9.]+", p) else p.capitalize())
+    return " ".join(out)[:40] or None
+
+
+def selo(cerebro: str | None, modelo: str | None) -> str | None:
+    if cerebro in SELO_SEM_MODELO:
+        return SELO_SEM_MODELO[cerebro]
+    nome = nome_modelo(modelo) if cerebro not in ("fixture", "fixture-edl") else None
+    nome = nome or NOMES_CEREBRO.get(cerebro or "") or (cerebro or None)
+    return f"{nome} dirigiu" if nome else None
+
+
+NOME_CHECAGEM = {"frase_repetida": "frase repetida no áudio", "lufs": "volume", "true_peak": "pico de áudio", "zona_segura": "texto fora da zona segura",
+                 "legenda_x_fala": "legenda fora da fala", "fala_cortada": "fala cortada", "quadros_pretos": "quadro preto",
+                 "sincronia": "som fora de sincronia", "logo_100": "logo", "olho_ia": "olho de IA", "voz_externa": "voz de fora",
+                 "sons_reais": "efeito sonoro com voz", "cobertura_sintonia": "imagem fora da fala", "duracao": "duração",
+                 "legenda_sobre_rosto": "legenda sobre o rosto", "cor_medida": "cor", "tom_sala_sem_voz": "tom de sala"}
+
+
+def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
+    """09/12: de onde veio cada versão antiga (sem origem.de no EDL), pela ordem exata dos fatos do banco: a primeira versão
+    criada depois de um ajuste do dono (evento "Versão vN reprovada") ou de uma reprovação da conferência (qa_reprovado de vN)
+    responde a ele. Devolve {versao: {"de": vN, "pedido": texto do dono ou None}}."""
+    try:
+        marcos = []
+        for r in con.execute("SELECT ts, tipo, alvo, mensagem, dados FROM eventos WHERE projeto=? AND (tipo='qa_reprovado' OR "
+                             "(tipo='estado' AND mensagem LIKE 'Versão v%reprovada%')) ORDER BY id", (pid,)):
+            m = re.match(r"Versão (v\d+) reprovada", r["mensagem"] or "") if r["tipo"] == "estado" else None
+            v = m.group(1) if m else (r["alvo"] if r["tipo"] == "qa_reprovado" else None)
+            if v:
+                falhas = []
+                if r["tipo"] == "qa_reprovado":
+                    try:
+                        falhas = [str(c.get("id")) for c in (json.loads(r["dados"] or "{}").get("checagens") or []) if not c.get("ok", True)]
+                    except (ValueError, AttributeError):
+                        falhas = []
+                marcos.append((str(r["ts"]), v, r["tipo"] == "estado", falhas))
+        motivo = {d["id"]: d.get("reprovacao") for d in versoes}
+        out: dict = {}
+        criadas = sorted(((str(d.get("criado") or ""), d["id"]) for d in versoes))
+        for ts, v, dono, falhas in marcos:
+            seguinte = next((vid for c, vid in criadas if c > ts and vid not in out and vid != v), None)
+            if seguinte:
+                out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None, "conferencia": falhas}
+        return out
+    except Exception:  # noqa: BLE001 - a linhagem é conforto: sem ela vale o EDL
+        return {}
+
+
+def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -> None:
+    """Põe em cada versão `origem` {de, pedido, cerebro, modelo, quem, mudancas}. Nunca derruba a lista: sem EDL, origem=None."""
+    from motor.etapas import diferenca
+    info = {}
+    for d in versoes:
+        try:
+            info[d["id"]] = _leve(arm, f"saidas/{pid}/{d['id']}/edl.json", _do_edl)
+        except Exception:  # noqa: BLE001 - versão com EDL estranho fica sem origem, a lista continua
+            info[d["id"]] = None
+    ids = [d["id"] for d in versoes]
+    for i, d in enumerate(versoes):
+        e = info.get(d["id"])
+        if e is None:
+            d["origem"] = None
+            continue
+        o = e["origem"]
+        ant = versoes[i - 1] if i > 0 else None
+        lin = (linhagem or {}).get(d["id"]) if not o["tem_de"] else None
+        de = o["de"] if o["de"] in ids and o["de"] != d["id"] else (lin["de"] if lin and lin["de"] in ids else (ant["id"] if ant else None))
+        pedido = o["pedido"] or (lin or {}).get("pedido")
+        cerebro = o["cerebro"]
+        m = re.fullmatch(r"v([0-9]{1,4})", d["id"])
+        uso = _leve(arm, f"projetos/{pid}/uso_{m.group(1)}.json", _do_uso) if m else None
+        cerebro = cerebro or (uso or {}).get("cerebro")
+        modelo = o["modelo"] or (uso or {}).get("modelo")
+        if o["feitos"]:
+            mud = o["feitos"][:diferenca.LIMITE]
+        else:
+            e_ant = info.get(de) if de else None
+            mud = diferenca.comparar(e["resumo"], e_ant["resumo"]) if e_ant else []
+        fato = (linhagem or {}).get(d["id"]) or {}
+        if not mud and fato.get("conferencia"):          # conserto de ajuste fino (som, legenda): diz o que a conferência pediu
+            mud = ["Corrigiu o que a conferência apontou na " + str(de).upper() + ": " + ", ".join(NOME_CHECAGEM.get(x, x) for x in fato["conferencia"][:4])]
+        elif not mud:
+            est_de = next((x.get("estado") for x in versoes if x["id"] == de), None)
+            mud = ([f"Refez a montagem da {str(de).upper()}, que tinha parado com erro" if est_de == "erro"
+                    else f"Mesmo corte da {str(de).upper()}, montado de novo"] if de else [])
+        d["origem"] = {"de": de, "pedido": (pedido or None) and str(pedido)[:500], "cerebro": cerebro,
+                       "modelo": modelo if cerebro not in SELO_SEM_MODELO else None,
+                       "quem": selo(cerebro, modelo), "mudancas": mud}
+
+
+COMPARAVEIS = ("entregue", "reprovada", "reprovada_qa")
+
+
+def _comparar(con, arm, pid: str, v: str) -> str:
+    """Filme de uma versão para comparar na tela: entregue, reprovada pelo dono ou segurada pela conferência. Mesmo cuidado da
+    segurada: só com a sessão do site (o proxy exige), inline, no-store, nunca 307 para o R2 (não vira link copiável)."""
+    if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+        raise HTTPException(404, "projeto não encontrado")
+    r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+    if r is None:
+        raise HTTPException(404, "versão não encontrada")
+    if r["estado"] not in COMPARAVEIS:
+        raise HTTPException(409, "esta versão ainda não tem filme para comparar")
+    chave = f"saidas/{pid}/{v}/final.mp4"
+    if arm is None or not arm.existe(chave):
+        raise HTTPException(410, "o vídeo desta versão não existe mais")
+    if getattr(arm, "nome", "") != "local":
+        raise HTTPException(409, "comparar versões só funciona com o armazenamento local")
+    return chave
+
+
+@rotas.get("/projetos/{pid}/versoes/{v}/comparar/video")
+def video_comparar(pid: str, v: str, range: Optional[str] = Header(default=None)):
+    _valida(pid, v)
+    from motor.api.projetos import com_range
+    with _ctx() as (cfg, con, arm):
+        chave = _comparar(con, arm, pid, v)
+        caminho = arm.caminho_local(chave)
+    return com_range(caminho, range, "video/mp4", dict(CAB_SEGURADA))
+
+
+@rotas.head("/projetos/{pid}/versoes/{v}/comparar/video")
+def cabecalho_comparar(pid: str, v: str):
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        chave = _comparar(con, arm, pid, v)
+        tam = arm.tamanho(chave)
+    return Response(headers={"Accept-Ranges": "bytes", "Content-Length": str(tam), "Content-Type": "video/mp4", **CAB_SEGURADA})
 
 
 class Publicar(BaseModel):
@@ -98,3 +360,171 @@ def publicar(pid: str, v: str, corpo: Publicar):
             raise HTTPException(501, str(e)) from e
         banco.emitir(con, pid, "estado", etapa="entrega", alvo=v, mensagem="Publicado." if res.get("publicado") else "Link pronto para postar.", dados=res)
         return res
+
+
+class Aprovar(BaseModel):
+    nota: Optional[str] = Field(default=None, max_length=500)
+    cliente: Optional[str] = Field(default=None, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")   # pasta da página de entregas (?c=<cliente>)
+    entregas: Optional[bool] = None      # False: aprova SEM mandar para a página de entregas (que é pública para quem tem o link)
+
+
+CAMPOS_ENTREGAS = ("estado", "cliente", "nome_cliente", "painel", "video_url", "capa_url", "motivo", "proxima", "substituida_por", "em")
+
+
+def _entregas_publico(e: dict) -> dict:
+    out = {k: e.get(k) for k in CAMPOS_ENTREGAS if k != "nome_cliente"}
+    out["nome_cliente"] = entregas_r2.nome_cliente(e.get("cliente") or entregas_r2.CLIENTE_PADRAO)
+    return out
+
+
+def _mandar_para_entregas(con, pid: str, v: str, cliente: str) -> dict:
+    """Marca a versão como 'enviando' e põe a etapa de fundo na fila. A data da pasta é a da 1ª aprovação (fuso da Bahia):
+    re-aprovar no dia seguinte cai na mesma pasta da página."""
+    def mexer(d):
+        d.setdefault("entregas_data", entregas_r2.hoje_bahia())
+        e = d.setdefault("entregas", {}).setdefault(v, {})
+        e.update(estado="enviando", cliente=cliente, motivo=None, proxima=None, proxima_ts=None, pendente_desde=None, acao="enviar")
+    d = banco.atualizar_dados(con, pid, mexer)
+    banco.enfileirar(con, "entregas", pid, v, entrada={"acao": "enviar"}, prioridade=6)
+    return _entregas_publico(d["entregas"][v])
+
+
+@rotas.post("/projetos/{pid}/versoes/{v}/aprovar")
+def aprovar(pid: str, v: str, corpo: Aprovar):
+    """A claquete: só versão entregue (QA aprovado). Marca em projetos.dados.aprovadas e grava o caso na memória da casa."""
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        r = con.execute("SELECT * FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+        if r is None:
+            raise HTTPException(404, "versão não encontrada")
+        if r["estado"] != "entregue":
+            raise HTTPException(409, "só dá para aprovar versão entregue (conferida pelo QA)")
+        pedido = _ler(arm, f"projetos/{pid}/pedido.json")
+        n = v.lstrip("v")
+        direcao = _ler(arm, f"projetos/{pid}/direcao_{n}.json") if n.isdigit() else None
+        from motor.memoria.loja import Loja
+        caso = Loja().registrar_aprovacao(pid, v, pedido=pedido, direcao=direcao, nota=corpo.nota)
+        banco.atualizar_dados(con, pid, lambda d: d.setdefault("aprovadas", {}).__setitem__(v, {"em": banco.agora_iso(), "nota": corpo.nota}))
+        con.execute("UPDATE projetos SET atualizado=? WHERE id=?", (banco.agora_iso(), pid))
+        banco.emitir(con, pid, "estado", etapa="entrega", alvo=v, mensagem=f"Corta! Versão {v} aprovada. Virou caso de referência da casa.")
+        out = {"aprovada": v, "caso": caso["id"]}
+        from motor import pipeline                  # 09/12: o master 4K da versão aprovada entra na fila (o último a sair)
+        m4 = pipeline.enfileirar_master(con, arm, pid, v)
+        if m4 is not None:                          # sem EDL/filme guardados ou EDITOR_MASTER_4K=0: a resposta fica igual
+            out["master_4k"] = m4
+        if entregas_r2.ligado() and corpo.entregas is not False:   # sem as variáveis, a resposta e a fila ficam iguais às de antes
+            nome = con.execute("SELECT nome FROM projetos WHERE id=?", (pid,)).fetchone()["nome"]
+            out["entregas"] = _mandar_para_entregas(con, pid, v, entregas_r2.escolher_cliente(corpo.cliente, pedido, nome))
+        return out
+
+
+class TentarEntregas(BaseModel):
+    cliente: Optional[str] = Field(default=None, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
+
+
+@rotas.post("/projetos/{pid}/versoes/{v}/entregas", status_code=202)
+def tentar_entregas(pid: str, v: str, corpo: Optional[TentarEntregas] = None):
+    """Botão "Tentar agora" / "Tentar de novo" (e troca de cliente): só para versão aprovada pelo dono."""
+    _valida(pid, v)
+    if not entregas_r2.ligado():
+        raise HTTPException(409, "as entregas no Cloudflare estão desligadas neste editor")
+    with _ctx() as (cfg, con, arm):
+        p = con.execute("SELECT nome, dados FROM projetos WHERE id=?", (pid,)).fetchone()
+        if p is None:
+            raise HTTPException(404, "projeto não encontrado")
+        r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+        if r is None:
+            raise HTTPException(404, "versão não encontrada")
+        d = json.loads(p["dados"] or "{}")
+        if r["estado"] != "entregue" or v not in (d.get("aprovadas") or {}):
+            raise HTTPException(409, "só vai para a página de entregas a versão que você aprovou")
+        atual = ((d.get("entregas") or {}).get(v) or {})
+        # mesmo caminho do aprovar (normaliza e nunca deixa slug vazio virar pasta "/...")
+        cliente = entregas_r2.escolher_cliente((corpo.cliente if corpo and corpo.cliente else None) or atual.get("cliente"),
+                                               _ler(arm, f"projetos/{pid}/pedido.json"), p["nome"])
+        return {"entregas": _mandar_para_entregas(con, pid, v, cliente)}
+
+
+@rotas.get("/entregas/clientes")
+def clientes_entregas(projeto: Optional[str] = None):
+    """Lista para o "Vai para as entregas de: [ ▾ ]": fixos + os que já têm entrega na página (sem rede: só os fixos)."""
+    if projeto is not None:
+        _valida(projeto)
+    slugs = list(entregas_r2.CLIENTES_FIXOS)
+    if entregas_r2.ligado():
+        slugs += [c for c in entregas_r2.clientes_do_indice() if c not in slugs and entregas_r2.RE_CLIENTE.match(c)]
+    out = {"ligado": entregas_r2.ligado(), "clientes": [{"slug": c, "nome": entregas_r2.nome_cliente(c)} for c in slugs],
+           "padrao": entregas_r2.CLIENTE_PADRAO}
+    if projeto:
+        with _ctx() as (cfg, con, arm):
+            p = con.execute("SELECT nome, dados FROM projetos WHERE id=?", (projeto,)).fetchone()
+            if p is None:
+                raise HTTPException(404, "projeto não encontrado")
+            d = json.loads(p["dados"] or "{}")
+            ultimo = next((e.get("cliente") for e in reversed(list((d.get("entregas") or {}).values())) if e.get("cliente")), None)
+            out["sugerido"] = ultimo or entregas_r2.escolher_cliente(None, _ler(arm, f"projetos/{projeto}/pedido.json"), p["nome"])
+            if out["sugerido"] not in slugs:
+                out["clientes"].append({"slug": out["sugerido"], "nome": entregas_r2.nome_cliente(out["sugerido"])})
+    return out
+
+
+# ---------------------------------------------------------------- versão segurada pela conferência (onda 4, D50/D51)
+REGRA_SEGURADA = "Só para assistir aqui. Não foi entregue: não baixa, não compartilha e não vai para o cliente."
+CAB_SEGURADA = {"Content-Disposition": "inline", "Cache-Control": "no-store, private", "X-Robots-Tag": "noindex, nofollow",
+                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+
+
+def _segurada(con, arm, pid: str, v: str) -> str:
+    """Confere tudo e devolve a chave do final.mp4 da versão segurada (404, 409 ou 410 com a frase do dono)."""
+    if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+        raise HTTPException(404, "projeto não encontrado")
+    r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+    if r is None:
+        raise HTTPException(404, "versão não encontrada")
+    if r["estado"] != "reprovada_qa":
+        raise HTTPException(409, "esta versão não está segurada pela conferência")
+    chave = f"saidas/{pid}/{v}/final.mp4"
+    if arm is None or not arm.existe(chave):
+        raise HTTPException(410, "o vídeo desta versão não existe mais")
+    if getattr(arm, "nome", "") != "local":       # nunca 307 para o R2: o endereço assinado viraria um link copiável
+        raise HTTPException(409, "assistir a versão segurada só funciona com o armazenamento local")
+    return chave
+
+
+def _duracao(qa: dict | None) -> float | None:
+    for c in (qa or {}).get("checagens") or []:
+        val = c.get("valor") if isinstance(c, dict) else None
+        if c.get("id") == "duracao" and isinstance(val, dict) and isinstance(val.get("video_s"), (int, float)):
+            return round(float(val["video_s"]), 2)
+    return None
+
+
+@rotas.get("/projetos/{pid}/versoes/{v}/segurada")
+def ver_segurada(pid: str, v: str):
+    _valida(pid, v)
+    from motor.api import motivos_qa
+    with _ctx() as (cfg, con, arm):
+        _segurada(con, arm, pid, v)
+        qa = _ler(arm, f"saidas/{pid}/{v}/qa.json")
+        dur = _duracao(qa)
+        return {"versao": v, "estado": "reprovada_qa", "nao_entregue": True, "video": f"/v1/projetos/{pid}/versoes/{v}/segurada/video",
+                "duracao": dur, "motivos": motivos_qa.motivos(qa, dur), "regra": REGRA_SEGURADA}
+
+
+@rotas.get("/projetos/{pid}/versoes/{v}/segurada/video")
+def video_segurada(pid: str, v: str, range: Optional[str] = Header(default=None)):
+    _valida(pid, v)
+    from motor.api.projetos import com_range
+    with _ctx() as (cfg, con, arm):
+        chave = _segurada(con, arm, pid, v)
+        caminho = arm.caminho_local(chave)
+    return com_range(caminho, range, "video/mp4", dict(CAB_SEGURADA))
+
+
+@rotas.head("/projetos/{pid}/versoes/{v}/segurada/video")
+def cabecalho_segurada(pid: str, v: str):
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        chave = _segurada(con, arm, pid, v)
+        tam = arm.tamanho(chave)
+    return Response(headers={"Accept-Ranges": "bytes", "Content-Length": str(tam), "Content-Type": "video/mp4", **CAB_SEGURADA})

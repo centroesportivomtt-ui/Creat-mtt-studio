@@ -17,16 +17,61 @@ import camadas from "./modelos/camadas.js";
 import stats from "./modelos/stats.js";
 import pilha from "./modelos/pilha.js";
 import fecho2 from "./modelos/fecho2.js";
+// linguagem "Em Revelação" (laboratório fotográfico)
+import revelacao from "./modelos/revelacao.js";
+import legenda_revelada from "./modelos/legenda_revelada.js";
+import laboratorio from "./modelos/laboratorio.js";
+import papel from "./modelos/papel.js";
+// agenda da semana (reunião de alinhamento, 24/11)
+import semana from "./modelos/semana.js";
+// Maryna Biscoitos (25/11): legenda adesivo, carimbo do júri, ficha de receita e vitrine de produto
+import legenda_adesivo from "./modelos/legenda_adesivo.js";
+import carimbo from "./modelos/carimbo.js";
+import receita from "./modelos/receita.js";
+import vitrine from "./modelos/vitrine.js";
+// formato tipografia cinética (referência estudada em 01/12): legenda cinética, cartão tipográfico e moldura de cartão
+import legenda_cinetica from "./modelos/legenda_cinetica.js";
+import cartao_tipo from "./modelos/cartao_tipo.js";
+import moldura_cartao from "./modelos/moldura_cartao.js";
+// formato "podcast dentro do cinema" (referência estudada em 01/12): legenda de duas vozes e chip de série
+import legenda_cinema from "./modelos/legenda_cinema.js";
+import chip_serie from "./modelos/chip_serie.js";
+// formato "problema que é dom" (referência estudada em 01/12): cartões de número e relógio, palavra na tela, contorno e cores
+import cartao_numero from "./modelos/cartao_numero.js";
+import cartao_relogio from "./modelos/cartao_relogio.js";
+import palavra_tela from "./modelos/palavra_tela.js";
+import palavra_contorno from "./modelos/palavra_contorno.js";
+import palavra_cores from "./modelos/palavra_cores.js";
+// GSAP 3.15.1 (01/12): exemplo mínimo de SplitText por caractere
+import legenda_letra from "./modelos/legenda_letra.js";
+// formato "vida em jogo" (referência estudada em 01/12): minimapa da rota, interface de jogo da casa
+import minimapa from "./modelos/minimapa.js";
+// vinheta de assinatura (02/12): logo da creat.MTT animado (letras sobem, .MTT escrito, batida) + CTA
+import fecho_logo from "./modelos/fecho_logo.js";
+import gps_rota from "./modelos/gps_rota.js";
+import segue_perfil from "./modelos/segue_perfil.js";
 
-const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2 };
+const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
+Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
+Object.assign(modelos, { minimapa });
+Object.assign(modelos, { fecho_logo });
+Object.assign(modelos, { gps_rota, segue_perfil });
 
 async function fontes() {
   await Promise.all([
     document.fonts.load('100px "Anton"'),
     document.fonts.load('500 40px "Inter"'),
     document.fonts.load('900 40px "Inter"'),
+    document.fonts.load('300 40px "Inter Fino"', "ÇÃÉ"),
+    document.fonts.load('400 40px "Inter Fino"', "ÇÃÉ"),
     document.fonts.load('700 40px "JetBrains Mono"'),
     document.fonts.load('900 40px "Montserrat"'),
+    document.fonts.load('400 68px "Instrument Serif"', "çãé"),
+    document.fonts.load('italic 400 68px "Instrument Serif"', "çãé"),
+    document.fonts.load('400 38px "Special Elite"', "çãé"),
+    document.fonts.load('400 60px "Caveat Brush"', "çãé"),
+    document.fonts.load('400 60px "Lilita One"', "çãéÚ"),
+    document.fonts.load('400 60px "Kaushan Script"', "çãé"),
   ]);
   await document.fonts.ready;
 }

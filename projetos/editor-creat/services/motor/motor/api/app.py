@@ -25,6 +25,36 @@ def _host_de_escuta() -> str:
     return h or "127.0.0.1"
 
 
+def _trabalho_agora(cfg) -> dict | None:
+    """Linha "trabalho" da /saude (09/12): {"rodando": [{projeto, nome, etapa, alvo, ha_s}], "na_fila": N}, lida da tabela jobs.
+    Só leitura (conexão read-only, espera de no máximo 1 s pelo banco): nunca escreve, nunca trava a saúde; banco ausente ou
+    com erro devolve None e a saúde segue."""
+    import sqlite3
+    import time
+    import pathlib as _pl
+    caminho = _pl.Path(cfg.banco)
+    if not caminho.is_file():
+        return None
+    con = None
+    try:
+        con = sqlite3.connect(f"{caminho.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0, isolation_level=None)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=1000")
+        agora = time.time()
+        rodando = [{"projeto": r["projeto"], "nome": r["nome"], "etapa": r["etapa"], "alvo": r["alvo"],
+                    "ha_s": max(0, int(agora - float(r["atualizado"] or agora)))}
+                   for r in con.execute(
+                       "SELECT j.projeto, p.nome, j.etapa, j.alvo, j.atualizado FROM jobs j LEFT JOIN projetos p ON p.id = j.projeto "
+                       "WHERE j.estado = 'rodando' ORDER BY j.atualizado LIMIT 20")]
+        na_fila = int(con.execute("SELECT COUNT(*) FROM jobs WHERE estado = 'pendente'").fetchone()[0])
+        return {"rodando": rodando, "na_fila": na_fila}
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return None
+    finally:
+        if con is not None:
+            con.close()
+
+
 def criar():
     from fastapi import Depends, FastAPI, Header, HTTPException
 
@@ -43,13 +73,84 @@ def criar():
         elif (request.client.host if request.client else "") not in LOOPBACK:
             raise HTTPException(401, "motor sem MOTOR_TOKEN só atende a própria máquina")
 
-    app = FastAPI(title="Motor do Editor creat.MTT", version="0.1.0", dependencies=[Depends(autorizado)])
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def vida(_app):
+        """Startup: trava de processo único da conversa e reconciliação das conversas interrompidas (nunca derruba o boot)."""
+        try:
+            from motor.conversa import laco as _laco
+            await _laco.ao_subir()
+        except Exception:  # noqa: BLE001
+            import logging
+            logging.getLogger("motor.conversa").exception("startup da conversa falhou")
+            _laco = None
+        yield
+        if _laco is not None:
+            await _laco.ao_descer()
+
+    app = FastAPI(title="Motor do Editor creat.MTT", version="0.1.0", dependencies=[Depends(autorizado)], lifespan=vida)
 
     @app.get("/v1/saude")
-    def saude():
-        return {"ok": True, "provedores": {t: cfg.provedor_efetivo(t) for t in ("armazenamento", "transcricao", "visao", "cerebro", "render", "publicacao")}}
+    def saude(chave: bool = False, direcao: bool = False, olho: bool = False, entregas: bool = False):
+        out = {"ok": True, "provedores": {t: cfg.provedor_efetivo(t) for t in ("armazenamento", "transcricao", "visao", "cerebro", "render", "publicacao")}}
+        if cfg.motivo_queda("visao"):                       # bloco 3: o filtro de bastidor sem Gemini aparece na saúde, com o porquê
+            out["quedas"] = {"visao": cfg.motivo_queda("visao")}
+        if chave:
+            from motor.cerebro.diagnostico import checar_chave
+            out["chave_cerebro"] = checar_chave(cfg)
+        if direcao:
+            from motor.cerebro.diagnostico import testar_direcao
+            out["direcao_real"] = testar_direcao(cfg)
+        if olho:
+            from motor.cerebro.diagnostico import testar_olho
+            out["olho_ia"] = testar_olho(cfg)
+        import pathlib as _pl
+        from motor.etapas import falante as _fal, pessoa as _pes
+        pasta = _pl.Path(cfg.dados) / "modelos"             # só olha o disco: a saúde nunca baixa nada
 
-    for nome in ("projetos", "direcao", "versoes"):
+        def _tem(var, nome):
+            v = os.environ.get(var, "").strip()
+            return _pl.Path(v).is_file() if v else (pasta / nome).is_file()
+        from motor import qualidade_voz as _qv
+        from motor.etapas.montagem import dfn3 as _dfn
+        _pdfn = _pl.Path(os.environ.get("EDITOR_DFN3", "").strip() or (pasta / "dfn3"))
+        out["modelos"] = {"pessoa": _tem("EDITOR_PESSOA", _pes.MODELO_NOME), "voz": _tem("EDITOR_FALANTE", _fal.MODELO_NOME),
+                          "limpeza_voz": all((_pdfn / n).is_file() for n in _dfn.ARQUIVOS),
+                          "medidor_voz": _tem("EDITOR_DNSMOS", _qv.MODELO_NOME)}
+        from motor.etapas import alinhar as _al                # bloco 1: o alinhador palavra por palavra (False = tempos do Whisper)
+        out["modelos"]["alinhador"] = (not _al.desligado()) and _al.presente(_al._pasta_padrao(cfg))
+        try:                                                # o boot confere o navegador do kit (motor/modelos.py)
+            import json as _json
+            out["modelos"]["navegador"] = _json.loads((pasta / "navegador.json").read_text()).get("ok")
+        except (OSError, ValueError):
+            out["modelos"]["navegador"] = None
+        from motor import backup as _backup
+        import re as _re
+        _bk = _backup.estado(cfg)
+        out["backup"] = {k: v for k, v in _bk.items() if k in ("destino", "estado", "ultimo_ok", "horas_desde_o_ultimo", "r2", "copias")}
+        if _bk.get("estado") == "falha" and _bk.get("erro"):   # causa da falha, sem caminhos internos (a saúde é pública)
+            out["backup"]["erro"] = _re.sub(r"(/[\w.@-]+)+/?", "<caminho>", str(_bk["erro"]))[:160]
+        try:                                                # espaço no disco dos dados: o material entra e é montado aqui
+            from motor import disco as _disco               # 09/12: + o mínimo da montagem e se ela cabe agora (motor/disco.py)
+            out["disco"] = _disco.estado(cfg)
+        except OSError:
+            out["disco"] = None
+        out["trabalho"] = _trabalho_agora(cfg)                # 09/12: o que o worker está fazendo agora e quantos na fila
+        from motor import entregas_r2 as _ent
+        out["entregas"] = _ent.estado_saude(cfg, provar=entregas)    # ?entregas=1 prova a permissão do token (list MaxKeys=1)
+        from motor.etapas import espelho as _esp
+        if _esp.ligado():
+            out["espelho"] = {"ligado": True, "teto_gb": round(_esp.teto_bytes() / (1 << 30), 1)}
+        return out
+
+    if os.environ.get("EDITOR_BACKUP_AGENDAR") == "1":            # só no servidor (iniciar.sh); testes e aceites não agendam
+        from motor import backup as _backup_ag
+        _backup_ag.agendar(cfg)
+        from motor import novidades as _nov                    # 03/12: aba Atualizações, pesquisa semanal com o Gemini
+        _nov.agendar(cfg)
+    for nome in ("projetos", "direcao", "versoes", "referencias", "backup", "gastos", "biblioteca", "cliente", "conversa",
+                 "refazer", "apagar", "memoria", "marcas", "envio_r2"):
         try:
             mod = importlib.import_module(f"motor.api.{nome}")
         except ModuleNotFoundError as e:

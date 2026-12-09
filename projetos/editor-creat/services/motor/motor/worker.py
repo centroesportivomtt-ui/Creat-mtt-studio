@@ -3,6 +3,7 @@
 uso:  python -m motor.worker                 (todas as etapas, roda para sempre)
       python -m motor.worker --ate-ocioso    (sai quando a fila esvazia: testes de aceitação)
       python -m motor.worker --etapas ingest,analise
+      python -m motor.worker --sem espelho         (todas menos o espelho: o worker da edição quando há um só para o espelho)
 Rode com nice -n 5 (a máquina é dividida). Vários workers podem rodar ao mesmo tempo (a fila é atômica).
 """
 from __future__ import annotations
@@ -14,8 +15,8 @@ import threading
 import time
 import traceback
 
-from motor import banco, config, pipeline
-from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter
+from motor import banco, config, disco, pipeline
+from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
 from motor.provedores import armazenamento_de
 
 
@@ -69,47 +70,175 @@ def recolher_mortos(con) -> int:
     def fazer():
         mortos = banco.recolher_mortos(con)
         for j in mortos:
-            banco.emitir(con, j["projeto"], "etapa_erro", etapa=j["etapa"], alvo=None if j.get("alvo") == "-" else j.get("alvo"),
-                         mensagem=j["erro"] + " (desistiu)")
+            if j["etapa"] in FUNDO:      # etapa de fundo não tem etapa_* na mesa: falha_definitiva só avisa, numa frase clara
+                pipeline.falha_definitiva(con, j, j["erro"])
+                continue
+            alvo = None if j.get("alvo") == "-" else j.get("alvo")
+            nums = passos.numeros_do_job(con, j)
+            banco.emitir(con, j["projeto"], "etapa_erro", etapa=j["etapa"], alvo=alvo,
+                         mensagem=passos.frase_erro(j["etapa"], n=nums.get("n"), versao=nums.get("versao"), e=j["erro"] or "", vai_tentar=False),
+                         dados={"detalhe": (j["erro"] or "")[:300] + " (desistiu)", "vai_tentar": False})
+            passos.fechar_abertos(con, j["projeto"], etapa=j["etapa"], alvo=alvo, so_sem_job_rodando=False)
             pipeline.falha_definitiva(con, j, j["erro"])
         return len(mortos)
     return _transacao(con, fazer)
 
 
-def rodar_um(con, cfg, arm, dono: str, etapas=None) -> bool:
+FUNDO = ("entregas", "espelho")     # etapas de fundo: sem eventos etapa_* (o site não mostra na linha do tempo do filme)
+PERIODO_S = 15 * 60
+_ULTIMA_VOLTA = {"t": 0.0}
+
+
+def periodicas(con, agora: float | None = None) -> dict:
+    """A cada 15 min: entregas pendentes voltam para a fila na hora marcada; o espelho rearma e recupera arquivos antigos.
+    Nunca derruba o worker."""
+    out = {}
+    for nome, fn in (("entregas", "motor.entregas_r2:reenfileirar_pendentes"), ("espelho", "motor.etapas.espelho:volta")):
+        try:
+            import importlib
+            mod, f = fn.split(":")
+            out[nome] = getattr(importlib.import_module(mod), f)(con, agora)     # cada escrita é atômica por conta própria
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            _sair_de_transacao(con)
+    return out
+
+
+def limpezas(con, agora: float | None = None) -> dict:
+    """Onda 3, a cada 15 min junto das periódicas: o prazo de guarda das conversas (conversa/retencao.py) e a varredura
+    dos projetos apagados (apagar.py). Cada uma no seu try: nunca derruba o worker e a conexão sai sem transação."""
+    out = {}
+    for nome, fn in (("retencao", "motor.conversa.retencao:volta"), ("apagar", "motor.apagar:varrer")):
+        try:
+            import importlib
+            mod, f = fn.split(":")
+            out[nome] = getattr(importlib.import_module(mod), f)(con, agora)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            _sair_de_transacao(con)
+            out[nome] = {"erro": True}
+    return out
+
+
+def _talvez_periodicas(con) -> None:
+    if time.time() - _ULTIMA_VOLTA["t"] >= PERIODO_S:
+        _ULTIMA_VOLTA["t"] = time.time()
+        periodicas(con)
+        limpezas(con)
+
+
+def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     recolher_mortos(con)
-    job = banco.pegar(con, dono, etapas)
+    job = banco.pegar(con, dono, etapas, sem=sem)
     if not job:
         return False
     proj, et, alvo = job["projeto"], job["etapa"], job.get("alvo")
     alvo_ev = None if alvo == "-" else alvo
-    banco.emitir(con, proj, "etapa_inicio", etapa=et, alvo=alvo_ev)
+    if et in FUNDO:
+        return _rodar_fundo(con, cfg, arm, job)
+    # mesa ao vivo (onda 2): o início diz quem começou (vídeo pelo número do envio, nunca pelo nome do arquivo), e um passo
+    # raiz por job leva o tempo e o custo somado; os erros saem numa frase em pt-BR com o detalhe técnico em dados.detalhe
+    nums = passos.numeros_do_job(con, job)
+    banco.emitir(con, proj, "etapa_inicio", etapa=et, alvo=alvo_ev, mensagem=passos.mensagem_inicio(et, nums.get("n"), nums.get("versao")))
     t0 = time.time()
     try:
+        passos.abrir_raiz(con, job, nums)
+        if et in disco.ETAPAS_DO_WORKER:      # 09/12: sem o mínimo livre (nem depois da limpeza), para ANTES de escrever
+            disco.garantir(cfg, et, con, atual=(proj, alvo_ev) if alvo_ev else None)
         with _Batimento(cfg, job["id"]):
             saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
 
         def fechar():   # concluir + evento + próxima etapa: tudo ou nada (reinício no meio não perde o encadeamento)
+            # 01/12: job cancelado enquanto rodava (/parar, reprovação do dono) NÃO volta à vida. Antes o worker terminava a montagem
+            # "cancelada", marcava feito e encadeava conferência e conserto: nascia uma linhagem fantasma que disputava a fila e a
+            # pasta com a versão seguinte (v81 a v93 do Bastidor: conferência com arquivo faltando).
+            r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
+            if r is not None and r["estado"] == "cancelado":
+                passos.fechar_raiz("fim")
+                banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
+                             dados={"s": round(time.time() - t0, 2), "cancelado": True})
+                return
             banco.concluir(con, job["id"], saida)
+            passos.fechar_raiz("fim")
             banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, dados={"s": round(time.time() - t0, 2)})
             pipeline.depois(con, job, saida)
         _transacao(con, fechar)
     except ErroDefinitivo as e:
         def desistir():
+            if isinstance(e, disco.DiscoCheio) and _esperar_espaco(con, job, e, nums):
+                return                      # o espaço que falta é de outro job rodando agora: volta à fila com atraso
             con.execute("UPDATE jobs SET max_tentativas=tentativas WHERE id=?", (job["id"],))
             banco.falhar(con, job["id"], str(e))
-            banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev, mensagem=str(e)[:300])
+            frase = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)
+            if isinstance(e, disco.DiscoCheio):
+                frase = f"{frase[:-1]}: {e}."
+            passos.fechar_raiz("erro", frase)
+            banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev, mensagem=frase,
+                         dados={"detalhe": str(e)[:300], "vai_tentar": False})
             pipeline.falha_definitiva(con, job, str(e))
         _sair_de_transacao(con)
         _transacao(con, desistir)
     except Exception as e:  # noqa: BLE001 - qualquer falha volta para a fila
         def registrar():
             estado = banco.falhar(con, job["id"], traceback.format_exc())
-            banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev,
-                         mensagem=f"{type(e).__name__}: {str(e)[:200]} ({'vai tentar de novo' if estado == 'pendente' else 'desistiu'})")
+            frase = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), e=e, vai_tentar=estado == "pendente")
+            passos.fechar_raiz("erro", frase)
+            banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev, mensagem=frase,
+                         dados={"detalhe": f"{type(e).__name__}: {str(e)[:200]}", "vai_tentar": estado == "pendente"})
             if estado == "falhou":
                 pipeline.falha_definitiva(con, job, f"{type(e).__name__}: {str(e)[:200]}")
         _sair_de_transacao(con)
+        _transacao(con, registrar)
+    finally:
+        passos.soltar()
+    return True
+
+
+PESADAS = ("montagem", "master", "qa")      # etapas que enchem o disco de trabalho
+ESPERA_DISCO_S = float(os.environ.get("EDITOR_DISCO_ESPERA_S") or 90)
+DONO_ESPERANDO = "esperando-espaco"         # marca do job adiado: não conta como "outro rodando" para quem também espera
+
+
+def _esperar_espaco(con, job: dict, e, nums: dict) -> bool:
+    """DiscoCheio com outro job pesado rodando agora (outro projeto ou versão): o espaço que falta pode ser dele e volta
+    quando ele terminar. O job volta à fila como erro comum, com atraso: fica 'rodando' com o aluguel no futuro (como o
+    job de um worker morto, que `banco.pegar` só retoma quando o aluguel vence) e a tentativa é devolvida, senão o
+    `banco.falhar` esgotaria as 3 tentativas em segundos. Sem nada rodando, devolve False e o erro é definitivo.
+    Roda dentro da transação de quem chama."""
+    t = time.time()
+    outro = con.execute(
+        f"SELECT 1 FROM jobs WHERE etapa IN ({','.join('?' * len(PESADAS))}) AND id<>? AND estado='rodando' "
+        "AND aluguel_ate>=? AND COALESCE(dono,'')<>? LIMIT 1", (*PESADAS, job["id"], t, DONO_ESPERANDO)).fetchone()
+    if outro is None:
+        return False
+    cur = con.execute("UPDATE jobs SET dono=?, aluguel_ate=?, tentativas=MAX(0, tentativas-1), erro=?, atualizado=? "
+                      "WHERE id=? AND estado='rodando'", (DONO_ESPERANDO, t + ESPERA_DISCO_S, str(e)[-4000:], t, job["id"]))
+    if cur.rowcount == 0:
+        return False                        # cancelado no meio: segue o caminho de sempre (falhar respeita o cancelado)
+    et, alvo = job["etapa"], (None if job.get("alvo") == "-" else job.get("alvo"))
+    base = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)
+    frase = f"{base[:-1]}: esperando espaço: outro filme está montando. Tento de novo sozinho em {max(1, round(ESPERA_DISCO_S / 60))} min."
+    passos.fechar_raiz("erro", frase)
+    banco.emitir(con, job["projeto"], "etapa_erro", etapa=et, alvo=alvo, mensagem=frase,
+                 dados={"detalhe": str(e)[:300], "vai_tentar": True, "esperando_espaco": True})
+    return True
+
+
+def _rodar_fundo(con, cfg, arm, job) -> bool:
+    """Etapa de fundo: roda, conclui e pronto. Exceção (não deveria: a etapa trata a rede) volta à fila como as outras; na
+    última tentativa pipeline.falha_definitiva só avisa (o projeto não vai a "erro")."""
+    try:
+        with _Batimento(cfg, job["id"]):
+            saida = obter(job["etapa"])(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
+        _sair_de_transacao(con)
+        _transacao(con, lambda: banco.concluir(con, job["id"], saida))
+    except Exception as e:  # noqa: BLE001
+        _sair_de_transacao(con)
+
+        def registrar():
+            from motor.backup import sem_segredo
+            if banco.falhar(con, job["id"], sem_segredo(traceback.format_exc())) == "falhou":
+                pipeline.falha_definitiva(con, job, f"{type(e).__name__}: {str(e)[:200]}")
         _transacao(con, registrar)
     return True
 
@@ -127,6 +256,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ate-ocioso", action="store_true")
     ap.add_argument("--etapas", default="")
+    ap.add_argument("--sem", default="")
     ap.add_argument("--espera", type=float, default=1.0)
     a = ap.parse_args(argv)
     cfg = config.carregar()
@@ -144,10 +274,19 @@ def main(argv=None) -> int:
             print(f"[worker] reconciliou {n} projeto(s) parado(s) depois de reinício", flush=True)
     except Exception:  # noqa: BLE001 - reconciliar é ajuda, nunca impede o worker de subir
         traceback.print_exc()
+    try:
+        n = passos.fechar_abertos(con)           # passo que ficou aberto num worker morto não pulsa para sempre (A2.6)
+        if n:
+            print(f"[worker] fechou {n} passo(s) da mesa interrompido(s) pelo reinício", flush=True)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
     dono = f"{socket.gethostname()}:{os.getpid()}"
     etapas = [e for e in a.etapas.split(",") if e] or None
+    sem = [e for e in a.sem.split(",") if e] or None
     while True:
-        if not rodar_um(con, cfg, arm, dono, etapas):
+        if not a.ate_ocioso:
+            _talvez_periodicas(con)
+        if not rodar_um(con, cfg, arm, dono, etapas, sem):
             if a.ate_ocioso:
                 return 0
             time.sleep(a.espera)

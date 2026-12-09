@@ -12,9 +12,12 @@ MAPA = {
                     "scribe": "motor.provedores.transcricao_scribe:Scribe"},
     "visao": {"local": "motor.provedores.visao_local:VisaoLocal",
               "claude-leve": "motor.provedores.visao_claude:VisaoClaude",
-              "gemini": "motor.provedores.visao_gemini:VisaoGemini"},
+              "gemini": "motor.provedores.visao_gemini:VisaoGemini",
+              "vertex": "motor.provedores.visao_vertex:VisaoVertex"},
     "cerebro": {"fixture": "motor.cerebro.fixture:CerebroFixture",
-                "anthropic": "motor.cerebro.anthropic_api:CerebroAnthropic"},
+                "anthropic": "motor.cerebro.anthropic_api:CerebroAnthropic",
+                "gemini": "motor.cerebro.gemini_vertex:CerebroGemini",
+                "sessao": "motor.cerebro.sessao:CerebroSessao"},
     "render": {"cpu": "motor.provedores.render_cpu:RenderCPU",
                "modal": "motor.provedores.render_modal:RenderModal"},
     "publicacao": {"nenhuma": "motor.provedores.publicacao:Nenhuma",
@@ -24,6 +27,15 @@ MAPA = {
 
 
 def provedor(tipo: str, cfg):
+    if tipo == "cerebro":                                # 03/12: o dono troca o cérebro na tela Sistema (cerebro/escolha.py)
+        from motor.cerebro import escolha
+        tela = escolha.cerebro_efetivo(cfg)
+        import dataclasses
+        if tela and tela != getattr(cfg, "cerebro", None):
+            cfg = dataclasses.replace(cfg, cerebro=tela)
+        mc = escolha.modelo_claude(cfg)
+        if tela == "anthropic" and mc:
+            cfg = dataclasses.replace(cfg, modelo_direcao=mc)
     nome = cfg.provedor_efetivo(tipo)
     mod, cls = MAPA[tipo][nome].split(":")
     return getattr(importlib.import_module(mod), cls)(cfg)

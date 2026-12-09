@@ -1,0 +1,26 @@
+{
+ "nome": "teste-fecho-logo",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 4.3,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {
+   "id": "fecho",
+   "modelo": "fecho_logo",
+   "de": 0,
+   "ate": 4.3,
+   "props": {
+    "cta": [
+     "TEM RECEIO DE *CÂMERA?*",
+     "SIGA @creat.mtt"
+    ],
+    "apoio": "Com você na tela ou sem aparecer,\na gente comunica.",
+    "logo": "assets/marca/logo_creatMTT_studio_claro.svg"
+   }
+  }
+ ]
+}

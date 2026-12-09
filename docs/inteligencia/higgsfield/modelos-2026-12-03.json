@@ -1,0 +1,747 @@
+[
+{
+"slug": "alibaba/happy-horse/image-to-video",
+"titulo": "Happy Horse 1.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/happy-horse/reference-to-video",
+"titulo": "Happy Horse 1.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/happy-horse/text-to-video",
+"titulo": "Happy Horse 1.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/happy-horse/v1.1/image-to-video",
+"titulo": "HappyHorse 1.1",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/happy-horse/v1.1/reference-to-video",
+"titulo": "HappyHorse 1.1",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/happy-horse/v1.1/text-to-video",
+"titulo": "HappyHorse 1.1",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/qwen-image-3/edit",
+"titulo": "Qwen Image 3",
+"tipo": [
+"image_edit"
+]
+},
+{
+"slug": "alibaba/qwen-image-3/text-to-image",
+"titulo": "Qwen Image 3",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "alibaba/wan-3.0-prime/image-to-video",
+"titulo": "Wan 3.0 Prime",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/wan-3.0-prime/reference-to-video",
+"titulo": "Wan 3.0 Prime",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/wan-3.0-prime/text-to-video",
+"titulo": "Wan 3.0 Prime",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "alibaba/wan-3.0/image-to-video",
+"titulo": "Wan 3.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/wan-3.0/reference-to-video",
+"titulo": "Wan 3.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "alibaba/wan-3.0/text-to-video",
+"titulo": "Wan 3.0",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.0/image-to-video",
+"titulo": "Seedance 2.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.0/reference-to-video",
+"titulo": "Seedance 2.0",
+"tipo": [
+"image2video",
+"video2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.0/text-to-video",
+"titulo": "Seedance 2.0",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/finalize-draft",
+"titulo": "Seedance 2.5",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/image-to-video",
+"titulo": "Seedance 2.5",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/reference-to-video",
+"titulo": "Seedance 2.5",
+"tipo": [
+"image2video",
+"video2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/text-to-video",
+"titulo": "Seedance 2.5",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/video-edit",
+"titulo": "Seedance 2.5",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "bytedance/seedance-2.5/video-extend",
+"titulo": "Seedance 2.5",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "bytedance/seedream/v5.0/pro/edit",
+"titulo": "Seedream 5.0 Pro",
+"tipo": [
+"image_edit"
+]
+},
+{
+"slug": "bytedance/seedream/v5.0/pro/text-to-image",
+"titulo": "Seedream 5.0 Pro",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "higgsfield-ai/soul/standard",
+"titulo": "Soul Standard",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "higgsfield-ai/soul/v2/image-to-image",
+"titulo": "Soul 2",
+"tipo": [
+"image_edit"
+]
+},
+{
+"slug": "higgsfield-ai/soul/v2/standard",
+"titulo": "Soul 2",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "higgsfield/ads-studio/v1.0",
+"titulo": "Ads Studio",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "higgsfield/ai-influencer",
+"titulo": "AI Influencer",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "higgsfield/cinema-studio/4.0",
+"titulo": "Cinema Studio 4.0",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "higgsfield/genjutsu-light/motion-transfer/v1.0",
+"titulo": "Genjutsu Light",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "higgsfield/genjutsu-light/object-swap/v1.0",
+"titulo": "Genjutsu Light",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "higgsfield/genjutsu/motion-transfer/v1.0",
+"titulo": "Genjutsu",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "higgsfield/genjutsu/object-swap/v1.0",
+"titulo": "Genjutsu",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "higgsfield/genjutsu/restyle/v1.0",
+"titulo": "Genjutsu",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "ideogram/v4.0",
+"titulo": "Ideogram 4.0",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "kling-image/v4.0/edit",
+"titulo": "Kling Image 4.0",
+"tipo": [
+"image_edit"
+]
+},
+{
+"slug": "kling-image/v4.0/edit/series",
+"titulo": "Kling Image 4.0",
+"tipo": [
+"image_edit"
+]
+},
+{
+"slug": "kling-image/v4.0/text-to-image",
+"titulo": "Kling Image 4.0",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "kling-image/v4.0/text-to-image/series",
+"titulo": "Kling Image 4.0",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "kling-video/motion-control/pro",
+"titulo": "Kling 2.6",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/motion-control/std",
+"titulo": "Kling 2.6",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/o3/first-last-frame",
+"titulo": "Kling O3",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/o3/image-reference",
+"titulo": "Kling O3",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/o3/video-edit",
+"titulo": "Kling O3",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/o3/video-reference",
+"titulo": "Kling O3",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/omni/first-last-frame",
+"titulo": "Kling Omni",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/omni/image-reference",
+"titulo": "Kling Omni",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/omni/video-edit",
+"titulo": "Kling Omni",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/omni/video-reference",
+"titulo": "Kling Omni",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v2.5-turbo/pro/image-to-video",
+"titulo": "Kling 2.5 Turbo Pro",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v2.5-turbo/pro/text-to-video",
+"titulo": "Kling 2.5 Turbo Pro",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v2.5-turbo/standard/image-to-video",
+"titulo": "Kling 2.5 Turbo Standard",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v2.6/pro/image-to-video",
+"titulo": "Kling 2.6 Pro",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v2.6/pro/text-to-video",
+"titulo": "Kling 2.6 Pro",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v3.0-turbo/image-to-video",
+"titulo": "Kling 3.0 Turbo",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v3.0-turbo/text-to-video",
+"titulo": "Kling 3.0 Turbo",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v3.0/4k/image-to-video",
+"titulo": "Kling 3.0 4k",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v3.0/4k/text-to-video",
+"titulo": "Kling 3.0",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v3.0/pro/image-to-video",
+"titulo": "Kling 3.0 Pro",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v3.0/pro/text-to-video",
+"titulo": "Kling 3.0 Pro",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v3.0/std/image-to-video",
+"titulo": "Kling 3.0 Standard",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v3.0/std/text-to-video",
+"titulo": "Kling 3.0 Standard",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v3/motion-control/pro",
+"titulo": "Kling 3.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v3/motion-control/std",
+"titulo": "Kling 3.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v4.0-flash/image-to-video",
+"titulo": "Kling 4.0 Flash",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v4.0-flash/reference-to-video",
+"titulo": "Kling 4.0 Flash",
+"tipo": [
+"image2video",
+"video2video"
+]
+},
+{
+"slug": "kling-video/v4.0-flash/text-to-video",
+"titulo": "Kling 4.0 Flash",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "kling-video/v4.0-flash/video-edit",
+"titulo": "Kling 4.0 Flash",
+"tipo": [
+"video2video"
+]
+},
+{
+"slug": "kling-video/v4.0/image-to-video",
+"titulo": "Kling 4.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v4.0/reference-to-video",
+"titulo": "Kling 4.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v4.0/text-to-video",
+"titulo": "Kling 4.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "kling-video/v4.0/video-edit",
+"titulo": "Kling 4.0",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "lightricks/ltx-2.5/image-to-video/fast",
+"titulo": "LTX-2.5 Fast",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "lightricks/ltx-2.5/image-to-video/pro",
+"titulo": "LTX-2.5 Pro",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "lightricks/ltx-2.5/text-to-video/fast",
+"titulo": "LTX-2.5 Fast",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "lightricks/ltx-2.5/text-to-video/pro",
+"titulo": "LTX-2.5 Pro",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "marketing-studio/image",
+"titulo": "Marketing Studio Image",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "marketing-studio/image/flare",
+"titulo": "Marketing Studio Image",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "marketing-studio/image/sunburst",
+"titulo": "Marketing Studio Image",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "minimax/h3-highspeed/image-to-video",
+"titulo": "MiniMax H3 Highspeed",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "minimax/h3-highspeed/reference-to-video",
+"titulo": "MiniMax H3 Highspeed",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "minimax/h3-highspeed/text-to-video",
+"titulo": "MiniMax H3 Highspeed",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "minimax/h3-lite/image-to-video",
+"titulo": "MiniMax H3 Lite",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "minimax/h3-lite/reference-to-video",
+"titulo": "MiniMax H3 Lite",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "minimax/h3-lite/text-to-video",
+"titulo": "MiniMax H3 Lite",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "minimax/hailuo-2.3/standard/image-to-video",
+"titulo": "MiniMax Hailuo 2.3 Standard",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "minimax/hailuo-2.3/standard/text-to-video",
+"titulo": "MiniMax Hailuo 2.3 Standard",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "pixverse/v6/image-to-video",
+"titulo": "PixVerse V6",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "pixverse/v6/text-to-video",
+"titulo": "PixVerse V6",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "recraft/v4.1/pro/text-to-image",
+"titulo": "Recraft V4.1 Pro",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "recraft/v4.1/text-to-image",
+"titulo": "Recraft V4.1",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "recraft/v4.1/utility/pro/text-to-image",
+"titulo": "Recraft V4.1 Utility Pro",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "recraft/v4.1/utility/text-to-image",
+"titulo": "Recraft V4.1 Utility",
+"tipo": [
+"text2image"
+]
+},
+{
+"slug": "soul-id",
+"titulo": "Soul ID",
+"tipo": [
+"character"
+]
+},
+{
+"slug": "wan/v2.6/image-to-video",
+"titulo": "Wan 2.6",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "wan/v2.6/reference-to-video",
+"titulo": "Wan 2.6",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "wan/v2.6/text-to-video",
+"titulo": "Wan 2.6",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "wan/v2.7/image-to-video",
+"titulo": "Wan 2.7",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "wan/v2.7/reference-to-video",
+"titulo": "Wan 2.7",
+"tipo": [
+"image2video"
+]
+},
+{
+"slug": "wan/v2.7/text-to-video",
+"titulo": "Wan 2.7",
+"tipo": [
+"text2video"
+]
+},
+{
+"slug": "xai/grok-imagine-image-2.0",
+"titulo": "Grok Imagine 2.0",
+"tipo": [
+"image_edit",
+"text2image"
+]
+},
+{
+"slug": "xai/grok-imagine-video/v1.5/reference-to-video",
+"titulo": "Grok Imagine Video 1.5",
+"tipo": [
+"image2video",
+"text2video"
+]
+},
+{
+"slug": "z-image/turbo",
+"titulo": "Z-Image Turbo",
+"tipo": [
+"text2image"
+]
+}
+]
