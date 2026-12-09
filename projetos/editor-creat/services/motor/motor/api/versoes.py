@@ -241,7 +241,9 @@ def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -
         if not mud and fato.get("conferencia"):          # conserto de ajuste fino (som, legenda): diz o que a conferência pediu
             mud = ["Corrigiu o que a conferência apontou na " + str(de).upper() + ": " + ", ".join(NOME_CHECAGEM.get(x, x) for x in fato["conferencia"][:4])]
         elif not mud:
-            mud = ["Mesmo corte da " + str(de).upper() + ", montado de novo"] if de else []
+            est_de = next((x.get("estado") for x in versoes if x["id"] == de), None)
+            mud = ([f"Refez a montagem da {str(de).upper()}, que tinha parado com erro" if est_de == "erro"
+                    else f"Mesmo corte da {str(de).upper()}, montado de novo"] if de else [])
         d["origem"] = {"de": de, "pedido": (pedido or None) and str(pedido)[:500], "cerebro": cerebro,
                        "modelo": modelo if cerebro not in SELO_SEM_MODELO else None,
                        "quem": selo(cerebro, modelo), "mudancas": mud}
