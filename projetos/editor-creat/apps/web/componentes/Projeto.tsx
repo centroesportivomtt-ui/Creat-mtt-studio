@@ -6,6 +6,8 @@ import Cor from '@/componentes/Cor';
 import { Check, ChevronDown } from 'lucide-react';
 import LinkCliente from '@/componentes/LinkCliente';
 import { type CSSProperties, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import AvisosNoCelular from './AvisosNoCelular';
 import ApagarProjeto from './ApagarProjeto';
 import { avisar } from './Avisos';
 import Gaveta from './Gaveta';
@@ -29,7 +31,9 @@ import {
 type EstadoImportar = { indo: boolean; pendente: boolean };
 // 09/12 ("não sei se o vídeo foi mesmo corrigido"): o motor diz em GET /versoes de qual versão cada uma veio, o ajuste que
 // ela responde, quem dirigiu e o que mudou; e dá o filme da reprovada para comparar no mesmo segundo, sem sair da tela.
-type OrigemVersao = { de: string | null; pedido: string | null; cerebro: string | null; modelo: string | null; quem: string | null; mudancas: string[] };
+// 09/12: versão feita por ajuste direto (sem o diretor): origem.direto = true e origem.resumo = o que mudou, numa linha
+type OrigemVersao = { de: string | null; pedido: string | null; cerebro: string | null; modelo: string | null; quem: string | null; mudancas: string[];
+  direto?: boolean; resumo?: string | null };
 // 09/12: master 4K da versão aprovada (2160x3840, remontado das gravações originais), feito em segundo plano depois do "Aprovar"
 type Master4k = { estado: 'na_fila' | 'renderizando' | 'pronto' | 'recusado' | 'erro' | 'nao_pedido' | string; link: string | null;
   frase: string | null; motivo?: string | null; tamanho_mb?: number; tentando_de_novo?: boolean };
@@ -42,6 +46,12 @@ const ESTILO_SELO: CSSProperties = {
   border: '1px solid var(--cor-linha)', font: '700 14px/1.3 var(--fonte-dado)', color: 'var(--cor-tinta-2)',
 };
 const ESTILO_LISTA: CSSProperties = { margin: '4px 0 0', paddingLeft: 18, display: 'grid', gap: 2, fontSize: 14, lineHeight: 1.45, color: 'var(--cor-tinta)' };
+/** a origem vinda do motor: sem a lista de mudanças não vale; direto e resumo só entram com o tipo certo */
+function lerOrigem(o: unknown): OrigemVersao | null {
+  if (!o || typeof o !== 'object' || !Array.isArray((o as OrigemVersao).mudancas)) return null;
+  const x = o as OrigemVersao;
+  return { ...x, direto: x.direto === true, resumo: typeof x.resumo === 'string' && x.resumo.trim() ? x.resumo.trim().slice(0, 300) : null };
+}
 /** endereço do filme de uma versão no player: a entregue pelo caminho de sempre; a reprovada pela rota de comparar (só na tela) */
 function urlDoFilme(v: VersaoTela | undefined): string | null {
   if (!v) return null;
@@ -80,10 +90,10 @@ function classeVersao(estado: string): string {
 const NOME_CHECAGEM: Record<string, string> = {
   frase_repetida: 'frase repetida', tom_sala_sem_voz: 'tom de sala', logo_100: 'logo a 100%', lufs: 'LUFS', true_peak: 'pico',
   quadros_pretos: 'quadro preto', legenda_x_fala: 'legenda x fala', zona_segura: 'zona segura', legenda_sobre_rosto: 'legenda x rosto',
-  formato: 'formato', duracao: 'duração', sincronia: 'sincronia', telas_desfocadas: 'telas', regra_memoria: 'regras da casa', cor_medida: 'cor', fala_cortada: 'fim das falas', voz_externa: 'voz de fora', cobertura_sintonia: 'cobertura em sintonia', fatos: 'fatos conferidos', olho_ia: 'olho de IA',
+  formato: 'formato', duracao: 'duração', sincronia: 'sincronia', telas_desfocadas: 'telas', regra_memoria: 'regras da casa', cor_medida: 'cor', fala_cortada: 'fim das falas', voz_externa: 'voz de fora', cobertura_sintonia: 'cobertura em sintonia', fatos: 'fatos conferidos', estab_borda: 'estabilização sem borda', voz_natural: 'fundo da voz', legenda_contraste: 'contraste da legenda', logo_animada: 'logo animada', olho_ia: 'olho de IA',
 };
 
-export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parteMB: number }) {
+export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProjeto; parteMB: number; usuario?: string }) {
   const [p, setP] = useState(inicial);
   const [eventos, setEventos] = useState<Evento[]>([]);
   const [agora, setAgora] = useState<number | null>(null); // só no navegador: evita diferença servidor x cliente
@@ -135,7 +145,7 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
     for (const v of lista) {
       if (!v?.id) continue;
       if (v.entregas && typeof v.entregas.estado === 'string') m[v.id] = v.entregas;
-      x[v.id] = { origem: v.origem && Array.isArray(v.origem.mudancas) ? v.origem : null, comparar_video: v.comparar_video ?? null,
+      x[v.id] = { origem: lerOrigem(v.origem), comparar_video: v.comparar_video ?? null,
         master_4k: v.master_4k && typeof v.master_4k.estado === 'string' ? v.master_4k : null };
     }
     setExtras(x);
@@ -447,6 +457,20 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
     const fim = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.05 : pos.t;
     el.currentTime = Math.max(0, Math.min(pos.t, fim));
     if (pos.tocar) void el.play().catch(() => {});      // sem o toque (política do navegador), fica parado no mesmo segundo
+  };
+  // 09/12 "Comentar aqui": pausa o filme e prende o instante (o segundo que o player mostra) e a versão na caixa da conversa.
+  // A mensagem sai com esse instante, não com o ponto em que o player estiver no toque de enviar.
+  const comentarAqui = () => {
+    const el = playerRef.current;
+    const versao = naTela?.id ?? assistir?.id;
+    if (!el || !versao) return;
+    el.pause();
+    if (!conversa.ligada) { avisar.info('A conversa está desligada. Ligue para comentar.'); return; }
+    const t = Number.isFinite(el.currentTime) ? Math.max(0, Math.floor(el.currentTime)) : 0;
+    // síncrono: a caixa aparece e recebe o foco ainda dentro do toque (no iPhone, só assim o teclado sobe)
+    flushSync(() => { conversa.setRespondendo(null); conversa.setMarca({ versao, t }); });
+    conversa.campoRef.current?.focus({ preventScroll: true });
+    navigator.vibrate?.(8);
   };
   // a versão anterior mostra qual versão respondeu ao ajuste dela
   const respondidaEm: Record<string, string> = {};
@@ -795,6 +819,8 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
       {faixa}
       {passoAtual}
       {fase !== 'entregue' && <AgoraNaMesa agora={conversa.montado.agora} compacto />}
+      {/* 09/12: enquanto o editor trabalha, o dono pode fechar o site: o celular avisa quando a versão sair */}
+      {correndo && <AvisosNoCelular variante="projeto" usuario={usuario} />}
       <details className="relogio__etapas">
         <summary>Ver todas as etapas<ChevronDown size={18} aria-hidden="true" /></summary>
         {trilha}
@@ -818,6 +844,11 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
           )}
           <video ref={playerRef} className="player" controls playsInline preload="metadata" data-teste="player" data-versao={naTela?.id ?? assistir.id}
             src={srcPlayer ?? undefined} aria-label={`Versão ${naTela?.id ?? assistir.id}`} onLoadedMetadata={aoCarregarFilme} />
+          <button type="button" className="botao botao--secundario comentar-aqui" onClick={comentarAqui} data-teste="comentar-aqui"
+            aria-label={`Comentar aqui: pausa a ${(naTela?.id ?? assistir.id).toUpperCase()} e prende este instante na mensagem`}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20"><path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" /><path d="M9 10.5h6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>
+            Comentar aqui
+          </button>
           {comparacao && (
             <div role="group" aria-label="Comparar versões no mesmo segundo" data-teste="comparar-controle"
               style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--r2)', marginTop: 'var(--r2)' }}>
@@ -1392,8 +1423,10 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
 function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) {
   const nome = v.id.toUpperCase();
   const de = origem.de ? origem.de.toUpperCase() : null;
-  const aVista = origem.mudancas.slice(0, MUDANCAS_A_VISTA);
-  const resto = origem.mudancas.slice(MUDANCAS_A_VISTA);
+  const resumo = origem.resumo?.trim() || '';
+  // com o resumo do ajuste direto, ele é a linha do que mudou; a lista inteira fica em "Mais N mudanças"
+  const aVista = resumo ? [] : origem.mudancas.slice(0, MUDANCAS_A_VISTA);
+  const resto = resumo ? origem.mudancas : origem.mudancas.slice(MUDANCAS_A_VISTA);
   return (
     <div className="versao__origem" data-teste="origem-versao" style={{ display: 'grid', gap: 'var(--r2)' }}>
       {origem.pedido && (
@@ -1401,10 +1434,12 @@ function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) 
           <strong>{nome} responde a:</strong> «{origem.pedido}»
         </p>
       )}
-      {de && (
+      {(de || resumo) && (
         <div data-teste="o-que-mudou">
-          <p className="campo__rotulo" style={{ margin: 0 }}>O que mudou desde a {de}</p>
-          {aVista.length > 0 ? (
+          <p className="campo__rotulo" style={{ margin: 0 }}>{de ? `O que mudou desde a ${de}` : 'O que mudou'}</p>
+          {resumo ? (
+            <p style={{ margin: '4px 0 0', fontSize: 14, lineHeight: 1.45, overflowWrap: 'anywhere' }} data-teste="resumo-direto">{resumo}</p>
+          ) : aVista.length > 0 ? (
             <ul style={ESTILO_LISTA}>{aVista.map((m, i) => <li key={i}>{m}</li>)}</ul>
           ) : (
             <p className="aviso" style={{ margin: '4px 0 0' }}>Duração, falas, planos, música e legendas ficaram iguais; a mudança é de acabamento.</p>
@@ -1417,7 +1452,12 @@ function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) 
           )}
         </div>
       )}
-      {origem.quem && <span style={ESTILO_SELO} data-teste="quem-dirigiu" data-cerebro={origem.cerebro ?? undefined}>{origem.quem}</span>}
+      {(origem.quem || origem.direto) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--r2)' }}>
+          {origem.direto && <span style={ESTILO_SELO} data-teste="selo-direto" title="Feito direto, sem passar pelo diretor">ajuste direto</span>}
+          {origem.quem && <span style={ESTILO_SELO} data-teste="quem-dirigiu" data-cerebro={origem.cerebro ?? undefined}>{origem.quem}</span>}
+        </div>
+      )}
     </div>
   );
 }

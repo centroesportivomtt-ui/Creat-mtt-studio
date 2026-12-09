@@ -2,12 +2,15 @@ import Backup from '@/componentes/Backup';
 import EscolhaCerebro from '@/componentes/EscolhaCerebro';
 import SomClaquete from '@/componentes/SomClaquete';
 import ChaveConversa from '@/componentes/conversa/ChaveConversa';
+import AvisosNoCelular from '@/componentes/AvisosNoCelular';
+import { USUARIOS, usuarioAtual } from '@/lib/sessao';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Sistema' };
 
 // Onda 4: backup, saúde, a chave da conversa e o som da claquete numa tela só (o ponto de saúde do topo leva para cá).
-export default function Sistema() {
+export default async function Sistema() {
+  const u = await usuarioAtual();
   return (
     <main className="pagina caderno">
       <div className="cabeca-pagina">
@@ -18,6 +21,7 @@ export default function Sistema() {
       </div>
       <EscolhaCerebro />
       <ChaveConversa variante="cartao" />
+      <AvisosNoCelular variante="sistema" usuario={u ? USUARIOS[u] : undefined} />
       <section className="cartao" aria-labelledby="c-som" id="som">
         <h2 className="cartao__titulo" id="c-som">Som da claquete</h2>
         <SomClaquete />

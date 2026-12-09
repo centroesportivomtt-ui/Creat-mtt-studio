@@ -9,6 +9,15 @@ import { montarFio, type FioAoVivo } from '@/lib/fio';
 import { gravarFila, guardarCampo, irEntrar, lerCampo, lerFila, type Saindo } from '@/lib/pendentes';
 
 export type Nota = { tom: 'info' | 'alerta'; texto: string; fixa?: boolean };
+/** 09/12: "Comentar aqui": o instante do player preso na mensagem (a versão e o segundo, como o player mostra) */
+export type Marca = { versao: string; t: number };
+const chaveMarca = (pid: string) => `ec-conversa-marca-${pid}`;
+function lerMarca(pid: string): Marca | null {
+  try {
+    const m = JSON.parse(sessionStorage.getItem(chaveMarca(pid)) ?? 'null') as Marca | null;
+    return m && typeof m.versao === 'string' && /^v[0-9]{1,3}$/.test(m.versao) && Number.isFinite(m.t) && m.t >= 0 ? m : null;
+  } catch { return null; }
+}
 export const LIMITE = 4000;          // letras por mensagem (o motor recusa acima disso)
 type Chave = { ligada: boolean; motivo?: MotivoDesligada; gasto: number; teto: number };
 
@@ -33,12 +42,19 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
   const [feitos, setFeitos] = useState<Set<string>>(() => new Set());
   const marcarFeito = useCallback((id: string) => setFeitos((s) => (s.has(id) ? s : new Set(s).add(id))), []);
   const campoRef = useRef<HTMLTextAreaElement | null>(null);
+  // a marca do player: guardada na sessão da aba como o campo (recarregar não solta o instante escolhido)
+  const [marca, setMarcaBruta] = useState<Marca | null>(null);
+  const setMarca = useCallback((m: Marca | null) => {
+    setMarcaBruta(m);
+    try { if (m) sessionStorage.setItem(chaveMarca(pid), JSON.stringify(m)); else sessionStorage.removeItem(chaveMarca(pid)); } catch { /* sem armazenamento */ }
+  }, [pid]);
 
   // ---------- estado guardado da aba: campo, fila, conversa aberta ----------
   useEffect(() => {
     const c = lerCampo(pid);
     if (c) { setTextoBruto(c.texto); setVia(c.via); }
     setSaindo(lerFila(pid));
+    setMarcaBruta(lerMarca(pid));
     try { if (sessionStorage.getItem(`ec-conversa-aberta-${pid}`) === '1') setAberta(true); } catch { /* sem armazenamento */ }
   }, [pid]);
   const viaRef = useRef<'texto' | 'audio'>('texto');
@@ -192,14 +208,17 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
         return;
       }
       let contexto: Contexto | undefined;
-      try { contexto = opcoesRef.current.contexto(); } catch { contexto = undefined; }
+      // com o instante preso, vale o instante marcado (não o ponto em que o player está no toque de enviar)
+      if (marca) contexto = { tela: 'player', versao: marca.versao, t_player: marca.t };
+      else { try { contexto = opcoesRef.current.contexto(); } catch { contexto = undefined; } }
       const m: Saindo = { cmid: api.novoCmid(), texto: t, via, contexto, criado: Date.now() };
       setSaindo((l) => [...l, m]);
       setTexto('', 'texto');
+      if (marca) setMarca(null);
       abrir();
       await mandar(m);
     } finally { travaEnvio.current = false; }
-  }, [texto, via, respondendo, responderTexto, setTexto, abrir, mandar]);
+  }, [texto, via, respondendo, responderTexto, setTexto, abrir, mandar, marca, setMarca]);
 
   const tentarSaindo = useCallback((cmid: string) => {
     const m = saindo.find((x) => x.cmid === cmid);
@@ -299,6 +318,7 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
     respondendo, setRespondendo, responderDoMeuJeito, escolher, decidir, ocupado, feitos, erroCartao, nota, setNota, limite: LIMITE,
     chave, ligada, motivo: chave?.motivo ?? fio.inst?.motivo, noTeto, mudarChave, mudandoChave, lerChave,
     pararTurno, parando, retomarTurno, retomando, tentarTurno, mandarTexto, mostrar, campoRef, estadoChave: chave as EstadoChaveTela | null,
+    marca, setMarca,
   };
 }
 type EstadoChaveTela = Chave;

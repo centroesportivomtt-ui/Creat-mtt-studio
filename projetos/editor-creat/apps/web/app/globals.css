@@ -1474,3 +1474,35 @@ select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .versao__master { font-size: 14px; color: var(--cor-tinta-2); margin-top: 6px; }
 .versao__master[data-estado='renderizando'] strong::after, .versao__master[data-estado='na_fila'] strong::after { content: ' ⏳'; }
 .versao__master[data-estado='recusado'], .versao__master[data-estado='erro'] { color: var(--cor-alerta); }
+
+/* ---------- 09/12: comentar no ponto do vídeo e avisos no celular. Nenhuma cor nova: a etiqueta do instante usa a "escolha
+   feita" da casa (tinta invertida), as sugestões são os chips de alternar, e o interruptor é a mesma chave da conversa. ---------- */
+.comentar-aqui { justify-self: start; margin-top: var(--r2); }
+.comentar-aqui svg { flex: 0 0 auto; }
+.conversa-barra__marca { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.marca-tempo {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 0 0 14px; border-radius: 999px;
+  background: var(--cor-tinta); color: var(--cor-fundo); border: 1px solid var(--cor-tinta);
+  font: 700 14px/1 var(--fonte-dado); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.marca-tempo__soltar { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.marca-tempo__soltar svg { width: 18px; height: 18px; }
+.marca-tempo__soltar:focus-visible { outline-color: var(--cor-fundo); outline-offset: -5px; }
+.sugestoes-ponto {
+  display: flex; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  padding: 3px 2px; margin: -3px 0; /* o contorno do foco não é cortado pela rolagem */
+}
+.sugestoes-ponto::-webkit-scrollbar { display: none; }
+.sugestoes-ponto .chip-alternar { flex: 0 0 auto; white-space: nowrap; background: var(--cor-superficie-2); color: var(--cor-tinta); }
+.sugestoes-ponto .chip-alternar[aria-pressed='true'] { background: var(--cor-tinta); color: var(--cor-fundo); }
+.marca-tempo--fio { padding: 0 14px; gap: 6px; cursor: pointer; }
+.marca-tempo--fio svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.avisos { display: grid; gap: var(--r2); margin-top: var(--r3); min-width: 0; }
+.avisos--projeto { gap: 2px; padding-top: var(--r2); border-top: 1px solid var(--cor-linha); }
+.avisos__frase { font-size: 14px; color: var(--cor-tinta-2); }
+.avisos__chave { padding-inline: 0; }
+.avisos__passos { margin: 0; padding-left: 20px; display: grid; gap: 2px; font-size: 14px; color: var(--cor-tinta-2); }
+.avisos__passos b { color: var(--cor-tinta); font-weight: 650; }
+.avisos__teste { justify-self: start; }
+.avisos__aparelhos { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; overflow-wrap: anywhere; }
+.avisos__falha { color: var(--cor-alerta); }

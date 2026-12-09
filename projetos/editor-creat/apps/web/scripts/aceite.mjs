@@ -16,6 +16,8 @@
 //    apagar projeto (com a recusa da página de entregas), regras do Caderno com "Apagar" e o prazo da conversa, com prints.
 // 9. onda 4 (scripts/aceite-onda4.mjs): logo do cliente no Caderno (enviar, trocar, recusar, apagar), "Para qual cliente" no
 //    pedido e a versão segurada pela conferência à vista (faixa NÃO ENTREGUE, motivos com o tempo, sem baixar), com prints.
+// 10. 09/12 (scripts/aceite-ponto-avisos.mjs): "Comentar aqui" no player (instante preso, sugestões, etiqueta no fio), avisos
+//    no celular (sem suporte, iPhone fora do app, negado, motor sem avisos, ligado, teste, desligar) e o selo "ajuste direto".
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, scryptSync } from 'node:crypto';
 import fs from 'node:fs';
@@ -26,6 +28,7 @@ import { aceiteConversa } from './aceite-conversa.mjs';
 import { aceiteMesa } from './aceite-mesa.mjs';
 import { aceiteOnda3 } from './aceite-onda3.mjs';
 import { aceiteOnda4 } from './aceite-onda4.mjs';
+import { aceitePontoAvisos } from './aceite-ponto-avisos.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(AQUI, '..');
@@ -1029,6 +1032,9 @@ async function principal() {
 
   // ---------- 8. onda 4: marca do cliente (logo no Caderno e cliente no pedido) e versão segurada à vista, com os motivos ----------
   await medir('onda4_s', () => aceiteOnda4({ BASE, MOTOR: `http://127.0.0.1:${PORTA_MOTOR}`, TOKEN: env.MOTOR_TOKEN, SENHA, DADOS, ok }));
+
+  // ---------- 9. 09/12: comentar no ponto do vídeo, avisos no celular (Web Push) e o selo "ajuste direto" ----------
+  await medir('ponto_avisos_s', () => aceitePontoAvisos({ BASE, MOTOR: `http://127.0.0.1:${PORTA_MOTOR}`, TOKEN: env.MOTOR_TOKEN, SENHA, DADOS, ok }));
 
   const olhar = acharOlhar();
   if (olhar) {

@@ -4,7 +4,7 @@
 // resposta → pergunta ou cartão → rodapé com custo e tempo. O andamento e a resposta nunca ficam escondidos na dobra.
 // role="log": o leitor de tela lê o que entra no fim; a resposta escrevendo fica aria-busy até chegar inteira.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { mmss, segundos, usd, type DadosTurnoFim } from '@/lib/conversa';
+import { mmss, segundos, usd, type Contexto, type DadosTurnoFim } from '@/lib/conversa';
 import { agenteDoPasso, quem } from '@/lib/equipe';
 import { blocosDaMesa, type Item, type LinhaMesa } from '@/lib/fio';
 import CartaoConfirma from './CartaoConfirma';
@@ -165,6 +165,17 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
     return { blocos: bl, segmentos: segs };
   }, [montado]);
 
+  // 09/12: a mensagem presa a um instante do player mostra a etiqueta "0:12 · V2"; o toque leva o player até lá
+  const instante = (ctx?: Contexto) => {
+    if (ctx?.tela !== 'player' || typeof ctx.t_player !== 'number' || !ctx.versao) return null;
+    const rotulo = `${mmss(ctx.t_player)} · ${ctx.versao.toUpperCase()}`;
+    return (
+      <button type="button" className="marca-tempo marca-tempo--fio" data-teste="fala-instante" aria-label={`Ver a ${ctx.versao.toUpperCase()} em ${mmss(ctx.t_player)}`}
+        onClick={() => c.mostrar({ versao: ctx.versao, tempo_s: ctx.t_player })}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg>{rotulo}
+      </button>
+    );
+  };
   const item = (it: Item): ReactNode => {
           const cabecaNimbus = it.k === 'editor' && turnoAnterior !== `${it.d.turno}:nimbus`;
           if (it.k === 'editor') turnoAnterior = `${it.d.turno}:nimbus`;
@@ -179,6 +190,7 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
               return (
                 <li key={it.id} className="fala-dono" data-teste="fala-dono" data-via={it.d.via} data-id={it.id}>
                   {mostraHora && <time className="fala-dono__hora" dateTime={it.ts}>{hhmm(it.ts)}</time>}
+                  {instante(it.d.contexto)}
                   <p className="fala-dono__balao">
                     {it.d.via === 'audio' && <IconeMic />}
                     <span className="so-leitor">Você{it.d.via === 'audio' ? ', por áudio' : ''}: </span>
@@ -290,6 +302,7 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
 
         {c.saindo.map((m) => (
           <li key={m.cmid} className="fala-dono" data-teste="fala-saindo" data-estado={m.falhou ? 'falhou' : 'indo'}>
+            {instante(m.contexto)}
             <p className="fala-dono__balao">{m.via === 'audio' && <IconeMic />}{m.texto}</p>
             {m.falhou ? (
               <span className="fala-dono__falhou">

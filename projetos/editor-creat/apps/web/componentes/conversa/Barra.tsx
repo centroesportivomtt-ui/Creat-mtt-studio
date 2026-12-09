@@ -5,7 +5,7 @@
 // Gravando: ponto vermelho (o único status em vermelho Aba 71), tempo e uma onda simples. Depois, o texto cai no campo,
 // editável: nada é enviado sem o toque.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { usd } from '@/lib/conversa';
+import { mmss, usd } from '@/lib/conversa';
 import { irEntrar } from '@/lib/pendentes';
 import { useGravador } from './Microfone';
 import type { Conversa } from './useConversa';
@@ -14,6 +14,8 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).p
 // Enviar vira Parar no mesmo lugar assim que a mensagem sai: o segundo toque (dedo que pesa, toque duplo) não pode parar
 // a resposta nem abrir o microfone. Por 1,2 s depois de enviar, esse botão não aceita toque.
 const SEGURA_MS = 1200;
+// 09/12: com o instante preso, um toque preenche a caixa (nunca envia)
+export const SUGESTOES_PONTO = ['Tira esse trecho', 'Corta antes daqui', 'Zoom aqui', 'Troca a legenda daqui'];
 
 export default function BarraConversa({ c, comando }: { c: Conversa; comando: ReactNode }) {
   const { pid, texto, setTexto, nota, setNota } = c;
@@ -65,7 +67,9 @@ export default function BarraConversa({ c, comando }: { c: Conversa; comando: Re
   const ligada = !carregando && c.ligada;
   const peloDono = c.motivo === 'desligada_pelo_dono' || !c.motivo;
   // a caixa da conversa abre com o fio aberto, ou quando há algo nela que não pode sumir (texto, gravação, áudio indo)
-  const expandida = ligada && (c.aberta || temTexto || gravando || g.ouvindo > 0 || Boolean(c.respondendo));
+  const expandida = ligada && (c.aberta || temTexto || gravando || g.ouvindo > 0 || Boolean(c.respondendo) || Boolean(c.marca));
+  const instante = c.marca ? `${mmss(c.marca.t)} · ${c.marca.versao.toUpperCase()}` : '';
+  const mostraSugestoes = Boolean(c.marca) && !gravando && (!temTexto || SUGESTOES_PONTO.includes(texto.trim()));
   const estado = carregando ? 'carregando' : !c.ligada ? 'desligada' : gravando ? 'gravando' : g.ouvindo ? 'transcrevendo' : rodando ? 'rodando' : 'pronta';
   const notaMostrada = nota ?? (expandida ? notaVisivel : null);
 
@@ -104,6 +108,28 @@ export default function BarraConversa({ c, comando }: { c: Conversa; comando: Re
             : `${texto.length.toLocaleString('pt-BR')} de ${c.limite.toLocaleString('pt-BR')} letras.`}
         </p>
       )}
+      {expandida && c.marca && (
+        <div className="conversa-barra__marca" data-teste="marca-presa">
+          <span className="marca-tempo" id="conversa-marca">
+            <span className="so-leitor">Comentário preso no instante </span>
+            <span data-teste="marca-rotulo">{instante}</span>
+            <button type="button" className="marca-tempo__soltar" data-teste="marca-soltar"
+              // a etiqueta sai do DOM: o foco vai para o botão da conversa (nunca para o vazio)
+              onClick={() => { c.setMarca(null); window.requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-teste=conversa-abrir]')?.focus()); }}
+              aria-label={`Soltar o instante ${mmss(c.marca.t)} da ${c.marca.versao.toUpperCase()}`}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>
+            </button>
+          </span>
+          {mostraSugestoes && (
+            <div className="sugestoes-ponto" role="group" aria-label="Sugestões: o toque só preenche a mensagem" data-teste="marca-sugestoes">
+              {SUGESTOES_PONTO.map((s) => (
+                <button key={s} type="button" className="chip-alternar" aria-pressed={texto.trim() === s} data-teste="marca-sugestao"
+                  onClick={() => { setTexto(s, 'texto'); c.campoRef.current?.focus({ preventScroll: true }); }}>{s}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {expandida && (
         <div className="conversa-barra__linha" data-gravando={gravando ? 'sim' : undefined}>
           {gravando ? (
@@ -124,10 +150,11 @@ export default function BarraConversa({ c, comando }: { c: Conversa; comando: Re
             <>
               <label htmlFor="conversa-campo" className="so-leitor">Mensagem para a mesa</label>
               <textarea id="conversa-campo" ref={c.campoRef} className="conversa-barra__campo" rows={1} lang="pt-BR"
-                aria-describedby={perto ? 'conversa-contador' : undefined} aria-invalid={passou > 0 || undefined}
-                placeholder={placeholder} value={texto} data-teste="conversa-campo"
+                aria-describedby={[c.marca ? 'conversa-marca' : '', perto ? 'conversa-contador' : ''].filter(Boolean).join(' ') || undefined} aria-invalid={passou > 0 || undefined}
+                placeholder={c.marca && !c.respondendo ? `O que mudar em ${mmss(c.marca.t)}?` : placeholder} value={texto} data-teste="conversa-campo"
                 disabled={c.noTeto && !c.respondendo}
-                onFocus={() => { if (!c.aberta) c.abrir(); }}
+                // com o instante preso, o player continua na tela (o fio abre quando a mensagem sai)
+                onFocus={() => { if (!c.aberta && !c.marca) c.abrir(); }}
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={(e) => {
                   // no computador, Enter manda e Shift+Enter quebra a linha; no celular, Enter sempre quebra a linha

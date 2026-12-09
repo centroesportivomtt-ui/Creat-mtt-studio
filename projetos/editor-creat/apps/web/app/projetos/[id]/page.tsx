@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import Projeto from '@/componentes/Projeto';
 import { motorJson } from '@/lib/motor';
-import { exigirSessao, temSessao } from '@/lib/sessao';
+import { USUARIOS, exigirSessao, temSessao, usuarioAtual } from '@/lib/sessao';
 import type { Projeto as TProjeto } from '@/lib/estados';
 
 export const dynamic = 'force-dynamic';
@@ -27,5 +27,6 @@ export default async function PaginaProjeto({ params }: { params: Promise<{ id: 
     );
   }
   const parteMB = Math.min(512, Math.max(5, Number(process.env.EDITOR_ENVIO_PARTE_MB) || 64));
-  return <Projeto inicial={r.dados} parteMB={parteMB} />;
+  const u = await usuarioAtual();
+  return <Projeto inicial={r.dados} parteMB={parteMB} usuario={u ? USUARIOS[u] : undefined} />;
 }

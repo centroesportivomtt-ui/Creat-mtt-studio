@@ -39,6 +39,9 @@ export default {
       { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
     ];
     // o último bloco que casa vence a mesma chave: a página do cliente e a rota dela não vazam o token pelo Referer
-    return [{ source: '/:caminho*', headers: seguranca }, { source: '/c/:token', headers: doCliente }, { source: '/api/cliente/:caminho*', headers: doCliente }];
+    // 09/12: o service worker dos avisos nunca fica em cache (o navegador sempre confere a versão nova)
+    const sw = [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }, { key: 'Content-Type', value: 'application/javascript; charset=utf-8' }];
+    return [{ source: '/:caminho*', headers: seguranca }, { source: '/c/:token', headers: doCliente }, { source: '/api/cliente/:caminho*', headers: doCliente },
+      { source: '/sw.js', headers: sw }];
   },
 };

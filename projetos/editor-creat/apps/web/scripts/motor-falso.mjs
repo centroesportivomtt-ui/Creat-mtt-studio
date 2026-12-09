@@ -6,7 +6,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createECDH, createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const PORTA = Number(process.env.MOTOR_FALSO_PORTA || 8788);
@@ -164,7 +164,10 @@ function tentarDirigir(p) {
   return true;
 }
 
+// 09/12: o aceite segura a edição numa etapa (POST /v1/_falso/segurar {ligado}) para olhar a tela "editando" com calma
+const SEGURAR = { ligado: false };
 async function etapa(p, nome, alvo, mensagens) {
+  while (SEGURAR.ligado) await dormir(150);
   emitir(p.id, 'etapa_inicio', { etapa: nome, alvo, mensagem: mensagens[0] });
   const m = mesaInicio(p, nome, alvo);                 // mesa ao vivo: os passos de dentro correm no mesmo tempo de antes
   for (let i = 1; i < mensagens.length; i++) {
@@ -359,6 +362,19 @@ async function rotear(req, res) {
       return json(res, 200, cenarioF(p, c));
     }
     if (pid === 'memoria') return json(res, 200, semearMemoriaF(c));
+    if (pid === 'avisos') {                   // 09/12: liga e desliga os avisos no celular (sem a chave VAPID no motor real = ligado false)
+      if (typeof c.ligado === 'boolean') AVISOS.ligado = c.ligado;
+      return json(res, 200, { ligado: AVISOS.ligado, assinaturas: AVISOS.lista.length, testes: AVISOS.testes });
+    }
+    if (pid === 'segurar') { SEGURAR.ligado = c.ligado === true; return json(res, 200, { ligado: SEGURAR.ligado }); }
+    if (pid === 'versao') {                   // 09/12: põe a origem de uma versão (ajuste direto: origem.direto e origem.resumo)
+      const p = projetos.get(c.projeto);
+      const v = p?.versoes.find((x) => x.id === c.versao);
+      if (!v) return falha(res, 404, 'versão não encontrada');
+      v.origem = c.origem ?? null;
+      emitir(p.id, 'estado', { etapa: 'entrega', mensagem: `origem da ${v.id} atualizada` });
+      return json(res, 200, { versao: v.id, origem: v.origem });
+    }
     if (pid === 'espelho') {
       if (typeof c.ligado === 'boolean') ESP.ligado = c.ligado;
       const p = projetos.get(c.projeto);
@@ -367,6 +383,7 @@ async function rotear(req, res) {
     }
     return falha(res, 404, 'rota não encontrada');
   }
+  if (r1 === 'avisos') return rotaAvisos(req, res, pid, M);
   if (r1 === 'entregas' && pid === 'clientes' && M === 'GET') {
     const slugs = [...CLIENTES_FIXOS];
     const out = { ligado: ENT.ligado, clientes: slugs.map((c) => ({ slug: c, nome: nomeCliente(c) })), padrao: 'creat-mtt' };
@@ -645,6 +662,43 @@ http.createServer((req, res) => {
 });
 
 const REFS = [];
+
+// ---------- 09/12: avisos no celular (Web Push), mesmo contrato do motor real ----------
+// GET chave · POST/DELETE assinatura · GET assinaturas · POST teste. O falso não manda push de verdade: conta e responde.
+const AVISOS = { ligado: process.env.MOTOR_FALSO_AVISOS !== '0', chave: createECDH('prime256v1').generateKeys().toString('base64url'), lista: [], testes: 0 };
+const RE_B64URL = /^[A-Za-z0-9_-]+={0,2}$/;
+async function rotaAvisos(req, res, alvo, M) {
+  if (alvo === 'chave' && M === 'GET') return json(res, 200, { ligado: AVISOS.ligado, chave_publica: AVISOS.ligado ? AVISOS.chave : null });
+  if (alvo === 'assinaturas' && M === 'GET') {
+    return json(res, 200, { assinaturas: AVISOS.lista.map(({ id, aparelho, usuario, criada_em, ultimo_ok, falhas }) => ({ id, aparelho, usuario, criada_em, ultimo_ok, falhas })) });
+  }
+  if (alvo === 'assinatura' && (M === 'POST' || M === 'DELETE')) {
+    const c = await lerCorpo(req);
+    const endpoint = typeof c?.endpoint === 'string' ? c.endpoint : '';
+    if (!/^https:\/\/[^\s]{8,2000}$/.test(endpoint)) return falha(res, 422, 'endpoint inválido');
+    if (M === 'DELETE') {
+      AVISOS.lista = AVISOS.lista.filter((a) => a.endpoint !== endpoint);
+      res.writeHead(204); return res.end();
+    }
+    if (!AVISOS.ligado) return falha(res, 409, 'avisos desligados no servidor');
+    const k = c.chaves ?? {};
+    if (!RE_B64URL.test(String(k.p256dh ?? '')) || !RE_B64URL.test(String(k.auth ?? ''))) return falha(res, 422, 'chaves inválidas');
+    const ja = AVISOS.lista.find((a) => a.endpoint === endpoint);
+    const aparelho = typeof c.aparelho === 'string' ? c.aparelho.slice(0, 40) : null;
+    const usuario = typeof c.usuario === 'string' ? c.usuario.slice(0, 40) : null;
+    if (ja) { Object.assign(ja, { chaves: k, aparelho: aparelho ?? ja.aparelho, usuario: usuario ?? ja.usuario }); return json(res, 201, { id: ja.id }); }
+    const nova = { id: 'av_' + randomBytes(5).toString('hex'), endpoint, chaves: k, aparelho, usuario, criada_em: agora(), ultimo_ok: null, falhas: 0 };
+    AVISOS.lista.push(nova);
+    return json(res, 201, { id: nova.id });
+  }
+  if (alvo === 'teste' && M === 'POST') {
+    if (!AVISOS.ligado) return falha(res, 409, 'avisos desligados no servidor');
+    AVISOS.testes += 1;
+    for (const a of AVISOS.lista) a.ultimo_ok = agora();
+    return json(res, 200, { enviados: AVISOS.lista.length, falhas: 0 });
+  }
+  return falha(res, alvo && ['chave', 'assinatura', 'assinaturas', 'teste'].includes(alvo) ? 405 : 404, alvo ? 'método não permitido' : 'rota não encontrada');
+}
 const BACKUP = { destino: 'falta configurar', estado: 'nunca rodou' };
 const BIB = { trilhas: [], sfx: [] };
 
