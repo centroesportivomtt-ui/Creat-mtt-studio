@@ -19,6 +19,7 @@ Quatro peças, todas usadas por `motor/marcas.py`:
 from __future__ import annotations
 
 import io
+import math
 import pathlib
 import re
 import shutil
@@ -29,13 +30,25 @@ import xml.etree.ElementTree as ET
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 LIMITE_ELEMENTOS = 50_000
+LIMITE_PROFUNDIDADE = 100                  # <g> dentro de <g> 5 mil vezes estourava a pilha do Python (HTTP 500)
+LIMITE_SVG_ENTRADA = 2 * 1024 * 1024       # SVG enviado pelo dono; logo de verdade tem dezenas de KB
+LIMITE_SVG_PDF = 8 * 1024 * 1024           # SVG que o pdftocairo/mutool gerou; acima disso o PDF vai pelo raster
+LIMITE_ATRIBUTO = 64 * 1024                # atributo ou <style> acima disso sai inteiro, ANTES de qualquer varredura
+LADO_MAX_VETOR = 1_000_000.0               # viewBox/width acima disso (ou inf/nan) é arquivo quebrado
+PROPORCAO_MAX = 1000.0
+FRASE_SVG_GRANDE = "a logo em SVG passa de 2 MB: exporte só a logo, sem imagem embutida"
 LADO_PDF = 4096
 _PROIBIDOS = {"script", "foreignobject", "iframe", "embed", "object", "audio", "video", "canvas", "handler", "listener",
               "frame", "frameset", "applet", "base", "link", "meta"}
 _SMIL = {"set", "animate", "animatetransform", "animatemotion", "animatecolor"}
-_RE_URL_EXTERNO = re.compile(r"url\(\s*(?!['\"]?\s*#)[^)]*\)", re.I)
-_RE_IMPORT = re.compile(r"@import[^;]*;?", re.I)
-_RE_NUM = re.compile(r"^\s*([0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?)\s*(px)?\s*$", re.I)
+_GEOMETRIA = {"d", "points"}               # traçado pode passar de 64 KB (o vetorizado junta a camada num path só)
+# Nada de regex com retrocesso sobre texto de fora (09/12, revisão de segurança: `url\(\s*(?!...)[^)]*\)` era quadrática,
+# 40 KB = 3,6 s segurando o GIL). Só literais (lineares) e uma regex de número aplicada a no máximo 64 caracteres.
+_RE_URL_ABRE = re.compile(r"url\(", re.I)
+_JANELA_URL = 512
+_RE_IMPORT = re.compile(r"@import[^;]*;?", re.I)     # um literal e uma classe sem alternativa: linear
+_RE_NUM = re.compile(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?(?:\s*px)?", re.I)
+_ESPACO = " \t\r\n\f"
 
 ET.register_namespace("", SVG_NS)
 ET.register_namespace("xlink", XLINK_NS)
@@ -60,9 +73,13 @@ def _href_ok(v: str) -> bool:
 
 
 # ---------------------------------------------------------------- limpeza
-def sanitizar_svg(dados: bytes) -> tuple[bytes, float, float, dict]:
+def sanitizar_svg(dados: bytes, limite_bytes: int | None = LIMITE_SVG_ENTRADA) -> tuple[bytes, float, float, dict]:
     """bytes de fora -> (svg limpo, largura, altura, relatório {removidos: n}). Imagem raster embutida: ErroVetor codigo
-    "raster_embutido" (o PDF usa isso para cair no caminho do raster)."""
+    "raster_embutido" (o PDF usa isso para cair no caminho do raster). `limite_bytes`: 2 MB para o SVG do dono, 8 MB para o
+    que o conversor de PDF gerou, None para o SVG que o próprio motor traçou."""
+    if limite_bytes is not None and len(dados) > limite_bytes:
+        frase = FRASE_SVG_GRANDE if limite_bytes == LIMITE_SVG_ENTRADA else "SVG grande demais: mande a logo com menos detalhe"
+        raise ErroVetor(413, frase, codigo="grande")
     if dados.startswith(b"\xef\xbb\xbf"):
         dados = dados[3:]
     cabeca = dados[:4096].lower()
@@ -72,24 +89,79 @@ def sanitizar_svg(dados: bytes) -> tuple[bytes, float, float, dict]:
         texto = dados.decode("utf-8")
     except UnicodeDecodeError as e:
         raise ErroVetor(422, "não é um SVG válido") from e
-    try:
-        raiz = ET.fromstring(texto, parser=ET.XMLParser())
-    except ET.ParseError as e:
-        raise ErroVetor(422, "não é um SVG válido") from e
+    raiz = _ler_limitado(texto)
     if _local(raiz.tag) != "svg":
         raise ErroVetor(422, "não é um SVG válido")
     rel = {"removidos": 0}
-    n = 0
-    for el in raiz.iter():
-        n += 1
-        if n > LIMITE_ELEMENTOS:
-            raise ErroVetor(422, "SVG complexo demais: mande a logo com menos elementos")
     _limpar(raiz, rel)
     w, h = _tamanho(raiz)
     if not any(_local(e.tag) not in ("svg", "defs", "title", "desc", "metadata", "style") for e in raiz.iter() if e is not raiz):
         raise ErroVetor(422, "o SVG não tem desenho nenhum depois da limpeza")
     limpo = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
     return limpo, w, h, rel
+
+
+def _ler_limitado(texto: str):
+    """Parse em blocos de 64 KB contando elementos e profundidade DURANTE a leitura: 2 milhões de <g/> param no elemento
+    50.001 (antes a árvore inteira subia, 216 MB, e só então a recusa); profundidade acima de 100 para antes da recursão."""
+    p = ET.XMLPullParser(events=("start", "end"))
+    raiz, n, prof = None, 0, 0
+
+    def contar():
+        nonlocal raiz, n, prof
+        for ev, el in p.read_events():
+            if ev == "end":
+                prof -= 1
+                continue
+            n += 1
+            prof += 1
+            if raiz is None:
+                raiz = el
+            if n > LIMITE_ELEMENTOS:
+                raise ErroVetor(422, "SVG complexo demais: mande a logo com menos elementos", codigo="complexo")
+            if prof > LIMITE_PROFUNDIDADE:
+                raise ErroVetor(422, "SVG com grupos dentro de grupos demais: exporte a logo de novo (Illustrator, Inkscape "
+                                     "ou Figma) sem aninhar camadas", codigo="complexo")
+
+    try:
+        for i in range(0, len(texto), 65536):
+            p.feed(texto[i:i + 65536])
+            contar()
+        p.close()
+        contar()
+    except ET.ParseError as e:
+        raise ErroVetor(422, "não é um SVG válido") from e
+    if raiz is None:
+        raise ErroVetor(422, "não é um SVG válido")
+    return raiz
+
+
+def _trocar_urls_externos(v: str) -> tuple[str, bool]:
+    """url(...) que não aponta para #id vira `none`. Linear: acha `url(` como literal e olha só os 512 caracteres seguintes;
+    `url(` sem `)` nessa janela leva o resto do texto junto (não fica CSS quebrado para o navegador interpretar)."""
+    partes, i, mudou = [], 0, False
+    while True:
+        m = _RE_URL_ABRE.search(v, i)
+        if m is None:
+            partes.append(v[i:])
+            break
+        ini, k = m.start(), m.end()
+        janela = v[k:k + _JANELA_URL]
+        fim = janela.find(")")
+        miolo = janela.lstrip(_ESPACO)
+        if miolo[:1] in ("'", '"'):
+            miolo = miolo[1:].lstrip(_ESPACO)
+        if fim >= 0 and miolo.startswith("#") and len(janela) - len(miolo) <= fim:
+            partes.append(v[i:k + fim + 1])              # interno (#id): fica
+            i = k + fim + 1
+            continue
+        mudou = True
+        partes.append(v[i:ini])
+        partes.append("none")
+        if fim < 0:
+            break
+        i = k + fim + 1
+    return "".join(partes), mudou
 
 
 def _limpar(el, rel: dict) -> None:
@@ -119,7 +191,11 @@ def _limpar(el, rel: dict) -> None:
                 continue
         if nome == "style":
             t = filho.text or ""
-            novo = _RE_URL_EXTERNO.sub("none", _RE_IMPORT.sub("", t))
+            if len(t) > LIMITE_ATRIBUTO or len(filho):    # bloco enorme (ou com filho escondendo texto): sai inteiro
+                el.remove(filho)
+                rel["removidos"] += 1
+                continue
+            novo, _ = _trocar_urls_externos(_RE_IMPORT.sub("", t))
             if novo != t:
                 rel["removidos"] += 1
             filho.text = novo
@@ -132,10 +208,14 @@ def _limpar(el, rel: dict) -> None:
 def _limpar_atributos(el, rel: dict) -> None:
     for k in list(el.attrib):
         nome, v = _local(k), el.attrib[k]
+        if len(v) > LIMITE_ATRIBUTO and nome not in _GEOMETRIA:   # antes de qualquer varredura
+            del el.attrib[k]
+            rel["removidos"] += 1
+            continue
         ruim = (nome.startswith("on") or (nome == "href" and not _href_ok(v))
-                or "javascript:" in v.lower().replace(" ", "") or (_RE_URL_EXTERNO.search(v) is not None))
+                or "javascript:" in v.lower().replace(" ", "") or _trocar_urls_externos(v)[1])
         if nome == "style" and not ruim:
-            novo = _RE_URL_EXTERNO.sub("none", _RE_IMPORT.sub("", v))
+            novo = _RE_IMPORT.sub("", v)
             if novo != v:
                 el.attrib[k] = novo
                 rel["removidos"] += 1
@@ -145,22 +225,42 @@ def _limpar_atributos(el, rel: dict) -> None:
             rel["removidos"] += 1
 
 
+def _medida_ok(w: float, h: float) -> bool:
+    if not (math.isfinite(w) and math.isfinite(h)) or w <= 0 or h <= 0:
+        return False
+    if max(w, h) > LADO_MAX_VETOR or max(w, h) / min(w, h) > PROPORCAO_MAX:
+        raise ErroVetor(422, "SVG com tamanho fora do normal (viewBox gigante ou achatado): exporte a logo de novo com viewBox "
+                             "do tamanho do desenho")
+    return True
+
+
+def _num(v: str | None) -> float | None:
+    """'120', '120.5px', '1e2' -> float; o resto None. A regex só vê 64 caracteres (sem retrocesso caro)."""
+    t = (v or "").strip()
+    if not t or len(t) > 64:
+        return None
+    m = _RE_NUM.fullmatch(t)
+    return float(t[:-2].rstrip() if t.lower().endswith("px") else t) if m else None
+
+
 def _tamanho(raiz) -> tuple[float, float]:
-    vb = (raiz.get("viewBox") or "").replace(",", " ").split()
+    vb = (raiz.get("viewBox") or "")[:256].replace(",", " ").split()
     if len(vb) == 4:
         try:
             w, h = float(vb[2]), float(vb[3])
-            if w > 0 and h > 0:
-                return w, h
         except ValueError:
-            pass
-    mw, mh = _RE_NUM.match(raiz.get("width") or ""), _RE_NUM.match(raiz.get("height") or "")
-    if mw and mh and float(mw.group(1)) > 0 and float(mh.group(1)) > 0:
-        return float(mw.group(1)), float(mh.group(1))
+            w = h = 0.0
+        if _medida_ok(w, h):
+            return w, h
+    w, h = _num(raiz.get("width")), _num(raiz.get("height"))
+    if w is not None and h is not None and _medida_ok(w, h):
+        return w, h
     raise ErroVetor(422, "SVG sem tamanho: exporte com viewBox (ou largura e altura em px)")
 
 
 def tamanho_saida(w: float, h: float, lado: int) -> tuple[int, int]:
+    if not (math.isfinite(w) and math.isfinite(h)) or w <= 0 or h <= 0:     # round(nan) era ValueError (HTTP 500)
+        raise ErroVetor(422, "SVG sem tamanho: exporte com viewBox (ou largura e altura em px)")
     r = lado / max(w, h)
     return max(1, round(w * r)), max(1, round(h * r))
 
@@ -179,17 +279,22 @@ def pdf_para_svg(dados: bytes) -> tuple[bytes | None, bytes | None, str]:
     with tempfile.TemporaryDirectory(prefix="logo_pdf_") as d:
         pasta = pathlib.Path(d)
         (pasta / "in.pdf").write_bytes(dados)
+        # SVG gerado acima de 8 MB nem é lido: a página vai pelo raster (pdf_para_png)
         if shutil.which("pdftocairo") and _rodar(["pdftocairo", "-svg", "-f", "1", "-l", "1", "in.pdf", "out.svg"], pasta):
-            if (pasta / "out.svg").is_file():
+            if _svg_cabe(pasta / "out.svg"):
                 return (pasta / "out.svg").read_bytes(), None, "pdftocairo"
         if shutil.which("mutool") and _rodar(["mutool", "convert", "-F", "svg", "-o", "out%d.svg", "in.pdf", "1"], pasta):
             for nome in ("out1.svg", "out.svg"):
-                if (pasta / nome).is_file():
+                if _svg_cabe(pasta / nome):
                     return (pasta / nome).read_bytes(), None, "mutool"
         png = pdf_para_png(pasta)
         if png is not None:
             return None, png[0], png[1]
     raise ErroVetor(415, "este servidor não tem conversor de PDF (pdftocairo ou mutool): mande a logo em SVG")
+
+
+def _svg_cabe(arq: pathlib.Path) -> bool:
+    return arq.is_file() and arq.stat().st_size <= LIMITE_SVG_PDF
 
 
 def pdf_para_png(pasta: pathlib.Path) -> tuple[bytes, str] | None:
@@ -396,7 +501,7 @@ def vetorizar(rgba, *, rasterizador=None) -> dict:
             bruto = fazer()
             if not bruto:
                 continue
-            svg, sw, sh, _ = sanitizar_svg(bruto)
+            svg, sw, sh, _ = sanitizar_svg(bruto, limite_bytes=None)
             png = (rasterizador or rasterizar_svg)(svg, sw, sh, 2048)
             out = {"svg": _marcar(svg, nome), "png": png, "metodo": nome}
             break
@@ -404,7 +509,7 @@ def vetorizar(rgba, *, rasterizador=None) -> dict:
             out = None
     if out is None:
         camadas = _poligonos_opencv(rot, cores)
-        svg, _, _, _ = sanitizar_svg(_svg_de_poligonos(camadas, w, h, "opencv"))
+        svg, _, _, _ = sanitizar_svg(_svg_de_poligonos(camadas, w, h, "opencv"), limite_bytes=None)
         im = desenhar_poligonos(camadas, w, h, 2048)
         b = io.BytesIO()
         im.save(b, "PNG", optimize=True)

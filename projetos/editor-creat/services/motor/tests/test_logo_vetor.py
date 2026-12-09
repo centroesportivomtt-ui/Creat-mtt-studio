@@ -265,3 +265,97 @@ def test_sem_vetor_possivel_o_fecho_sai_sem_a_logo_e_a_conferencia_so_avisa(tmp_
     c.edl = {"motion": [m for m in edl["motion"] if m["modelo"] == "fecho"], "qa": edl["qa"], "origem": edl["origem"]}
     r = logo_100.checar(c)
     assert r["ok"] and r["aviso"].startswith(marcas.AVISO_SO_PNG) and "mande o SVG" in r["detalhe"]
+
+
+# ---------------------------------------------------------------- revisão de segurança 09/12: ReDoS, memória, 500 em vez de 422
+def _rapido(fn, teto=1.0):
+    import time
+    t = time.perf_counter()
+    out = fn()
+    dt = time.perf_counter() - t
+    assert dt < teto, f"{dt:.2f}s"
+    return out
+
+
+def test_url_sem_fecho_com_muitos_espacos_e_style_de_1mb_nao_travam():
+    """Antes: `url(` + espaços sem `)` era quadrático na regex (40 KB = 3,6 s segurando o GIL)."""
+    atributo = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9" style="x:url(' + \
+        b" " * 200_000 + b'"/></svg>'
+    limpo, *_ = _rapido(lambda: V.sanitizar_svg(atributo))
+    assert b"url(" not in limpo and b"<rect" in limpo                     # atributo acima de 64 KB sai inteiro
+    bloco = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><style>.a{fill:url(' + b" " * 1_000_000 + \
+        b'</style><rect width="9" height="9"/></svg>'
+    limpo, *_ = _rapido(lambda: V.sanitizar_svg(bloco))
+    assert b"<style" not in limpo and b"<rect" in limpo
+    # abaixo do teto de 64 KB a varredura em si também é linear (o teto é defesa extra, não o conserto)
+    for v in ("x:url(" + " " * 60_000, "url(" * 15_000, "x:url(#" + "a" * 60_000):
+        novo, mudou = _rapido(lambda v=v: V._trocar_urls_externos(v), 0.2)
+        assert mudou and "url(" not in novo
+    assert V._trocar_urls_externos("fill:url( '#g' ) ; stroke:URL(https://mal/x)") == ("fill:url( '#g' ) ; stroke:none", True)
+
+
+def test_svg_de_muitos_elementos_e_recusado_durante_a_leitura_sem_subir_a_arvore():
+    import tracemalloc
+    corpo = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">' + b"<g/>" * 500_000 + b"</svg>"   # 2 MB
+    corpo = corpo[: V.LIMITE_SVG_ENTRADA - 6] + b"</svg>"
+    tracemalloc.start()
+    try:
+        with pytest.raises(V.ErroVetor) as e:
+            _rapido(lambda: V.sanitizar_svg(corpo))
+        pico = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert e.value.status == 422 and "complexo demais" in e.value.frase
+    assert pico < 60 * 1024 * 1024, pico
+    with pytest.raises(marcas.ErroImagem) as e:                         # 8 MB de <g/>: nem chega ao parser
+        _rapido(lambda: marcas.preparar_logo(b'<svg xmlns="http://www.w3.org/2000/svg">' + b"<g/>" * 2_000_000, "image/svg+xml"))
+    assert e.value.status == 413 and e.value.frase == V.FRASE_SVG_GRANDE
+
+
+def test_pdf_que_gera_svg_acima_de_8mb_cai_no_raster(tmp_path, monkeypatch):
+    def rodar(cmd, cwd, timeout=90):
+        (cwd / "out.svg").write_bytes(b"<svg/>" + b" " * (V.LIMITE_SVG_PDF + 1))
+        return True
+    monkeypatch.setattr(V, "_rodar", rodar)
+    monkeypatch.setattr(V.shutil, "which", lambda n: "/bin/" + n if n == "pdftocairo" else None)
+    monkeypatch.setattr(V, "pdf_para_png", lambda pasta: (b"PNG", "pdftocairo-png"))
+    assert V.pdf_para_svg(_pdf_vetor()) == (None, b"PNG", "pdftocairo-png")
+
+
+@pytest.mark.parametrize("corpo,frase", [
+    (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">' + b"<g>" * 5000 + b'<rect width="1" height="1"/>' +
+     b"</g>" * 5000 + b"</svg>", "SVG com grupos dentro de grupos"),
+    (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 inf inf"><rect width="1" height="1"/></svg>', "SVG sem tamanho"),
+    (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 nan 1"><rect width="1" height="1"/></svg>', "SVG sem tamanho"),
+    (b'<svg xmlns="http://www.w3.org/2000/svg" width="1e999" height="1e999"><rect width="1" height="1"/></svg>',
+     "SVG sem tamanho"),
+    (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e300 1e300"><rect width="1" height="1"/></svg>',
+     "SVG com tamanho fora do normal"),
+])
+def test_svg_hostil_vira_422_com_frase_nunca_500(corpo, frase):
+    with pytest.raises(marcas.ErroImagem) as e:
+        marcas.preparar_logo(corpo, "image/svg+xml")
+    assert e.value.status == 422 and e.value.frase.startswith(frase), e.value.frase
+    with pytest.raises(V.ErroVetor):
+        V.tamanho_saida(float("inf"), float("inf"), 2048)
+
+
+def test_erro_inesperado_do_svg_vira_422(monkeypatch):
+    def estoura(*_a, **_k):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(V, "sanitizar_svg", estoura)
+    with pytest.raises(marcas.ErroImagem) as e:
+        marcas.preparar_logo(SVG_MAU, "image/svg+xml")
+    assert e.value.status == 422 and "exporte de novo" in e.value.frase
+
+
+def test_api_svg_hostil_e_422_e_svg_servido_sem_executar(cli, dados):
+    r = cli.post("/v1/marcas/super-kal/logo", content=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 inf inf">'
+                 b'<rect width="1" height="1"/></svg>', headers={"content-type": "image/svg+xml"})
+    assert r.status_code == 422 and "SVG sem tamanho" in r.json()["detail"]
+    _arm().gravar_bytes(marcas.chave_logo_svg("super-kal"), V.sanitizar_svg(SVG_MAU)[0])
+    g = cli.get("/v1/marcas/super-kal/logo/svg")
+    assert g.status_code == 200 and g.headers["content-type"].startswith("image/svg+xml")
+    assert g.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    assert g.headers["x-content-type-options"] == "nosniff" and g.headers["content-disposition"].startswith("inline")
+    assert b"script" not in g.content

@@ -207,11 +207,11 @@ def preparar_logo(dados: bytes, tipo: str | None) -> dict:
         raise ErroImagem(415, FRASE_TIPO_LOGO)
     if len(dados) > LIMITE_BYTES:
         raise ErroImagem(413, "imagem grande demais: mande com até 8 MB")
-    if tipo in TIPOS:
-        png, _, _, _ = validar_imagem(dados, tipo)
-        with _DECODIFICANDO:
-            return _do_raster(png)
     try:
+        if tipo in TIPOS:
+            png, _, _, _ = validar_imagem(dados, tipo)
+            with _DECODIFICANDO:
+                return _do_raster(png)
         with _DECODIFICANDO:
             if tipo == "image/svg+xml":
                 if not _parece_svg(dados):
@@ -224,11 +224,11 @@ def preparar_logo(dados: bytes, tipo: str | None) -> dict:
             bruto, pag, ferramenta = V.pdf_para_svg(dados)
             if bruto is not None:
                 try:
-                    svg, vw, vh, rel = V.sanitizar_svg(bruto)
+                    svg, vw, vh, rel = V.sanitizar_svg(bruto, limite_bytes=V.LIMITE_SVG_PDF)
                     return {"svg": svg, "png": V.rasterizar_svg(svg, vw, vh, LADO_MAX), "original": None,
                             "vetor": {"origem": "pdf", "metodo": ferramenta, "limpeza_removeu": rel["removidos"]}}
                 except V.ErroVetor as e:
-                    if e.codigo != "raster_embutido":
+                    if e.codigo not in ("raster_embutido", "complexo", "grande"):   # PDF de foto ou pesado: vai pelo raster
                         raise
                     import pathlib as _pl
                     import tempfile
@@ -243,6 +243,11 @@ def preparar_logo(dados: bytes, tipo: str | None) -> dict:
             return out
     except V.ErroVetor as e:
         raise ErroImagem(e.status, e.frase) from e
+    except ErroImagem:
+        raise
+    except (RecursionError, MemoryError, ValueError) as e:     # arquivo hostil ou quebrado vira 422 com frase, nunca 500
+        raise ErroImagem(422, "não consegui ler esta logo (arquivo fora do padrão): exporte de novo do Illustrator, Inkscape "
+                              "ou Figma, ou mande em PNG") from e
 
 
 def _normalizar_pagina(png: bytes) -> bytes:

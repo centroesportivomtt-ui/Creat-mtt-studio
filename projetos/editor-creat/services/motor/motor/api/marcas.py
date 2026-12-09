@@ -74,8 +74,12 @@ def _png(arm, chave: str, tipo: str = "image/png") -> Response:
     if not arm.existe(chave):
         raise HTTPException(404, "imagem não cadastrada")
     dados = pathlib.Path(arm.caminho_local(chave)).read_bytes()
-    return Response(dados, media_type=tipo, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache",
-                                                             "Content-Security-Policy": "default-src 'none'; sandbox"})
+    cab = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache",
+           "Content-Security-Policy": "default-src 'none'; sandbox"}
+    if tipo == "image/svg+xml":   # aberto direto na aba: nada executa (sandbox sem allow-scripts), só o estilo inline desenha
+        cab["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        cab["Content-Disposition"] = 'inline; filename="logo.svg"'
+    return Response(dados, media_type=tipo, headers=cab)
 
 
 @rotas.get("/marcas")
