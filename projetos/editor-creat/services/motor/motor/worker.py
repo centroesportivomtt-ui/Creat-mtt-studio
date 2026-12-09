@@ -144,7 +144,7 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     try:
         passos.abrir_raiz(con, job, nums)
         if et in disco.ETAPAS_DO_WORKER:      # 09/12: sem o mínimo livre (nem depois da limpeza), para ANTES de escrever
-            disco.garantir(cfg, et, con)
+            disco.garantir(cfg, et, con, atual=(proj, alvo_ev) if alvo_ev else None)
         with _Batimento(cfg, job["id"]):
             saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
 
@@ -165,6 +165,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         _transacao(con, fechar)
     except ErroDefinitivo as e:
         def desistir():
+            if isinstance(e, disco.DiscoCheio) and _esperar_espaco(con, job, e, nums):
+                return                      # o espaço que falta é de outro job rodando agora: volta à fila com atraso
             con.execute("UPDATE jobs SET max_tentativas=tentativas WHERE id=?", (job["id"],))
             banco.falhar(con, job["id"], str(e))
             frase = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)
@@ -189,6 +191,36 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         _transacao(con, registrar)
     finally:
         passos.soltar()
+    return True
+
+
+PESADAS = ("montagem", "master", "qa")      # etapas que enchem o disco de trabalho
+ESPERA_DISCO_S = float(os.environ.get("EDITOR_DISCO_ESPERA_S") or 90)
+DONO_ESPERANDO = "esperando-espaco"         # marca do job adiado: não conta como "outro rodando" para quem também espera
+
+
+def _esperar_espaco(con, job: dict, e, nums: dict) -> bool:
+    """DiscoCheio com outro job pesado rodando agora (outro projeto ou versão): o espaço que falta pode ser dele e volta
+    quando ele terminar. O job volta à fila como erro comum, com atraso: fica 'rodando' com o aluguel no futuro (como o
+    job de um worker morto, que `banco.pegar` só retoma quando o aluguel vence) e a tentativa é devolvida, senão o
+    `banco.falhar` esgotaria as 3 tentativas em segundos. Sem nada rodando, devolve False e o erro é definitivo.
+    Roda dentro da transação de quem chama."""
+    t = time.time()
+    outro = con.execute(
+        f"SELECT 1 FROM jobs WHERE etapa IN ({','.join('?' * len(PESADAS))}) AND id<>? AND estado='rodando' "
+        "AND aluguel_ate>=? AND COALESCE(dono,'')<>? LIMIT 1", (*PESADAS, job["id"], t, DONO_ESPERANDO)).fetchone()
+    if outro is None:
+        return False
+    cur = con.execute("UPDATE jobs SET dono=?, aluguel_ate=?, tentativas=MAX(0, tentativas-1), erro=?, atualizado=? "
+                      "WHERE id=? AND estado='rodando'", (DONO_ESPERANDO, t + ESPERA_DISCO_S, str(e)[-4000:], t, job["id"]))
+    if cur.rowcount == 0:
+        return False                        # cancelado no meio: segue o caminho de sempre (falhar respeita o cancelado)
+    et, alvo = job["etapa"], (None if job.get("alvo") == "-" else job.get("alvo"))
+    base = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)
+    frase = f"{base[:-1]}: esperando espaço: outro filme está montando. Tento de novo sozinho em {max(1, round(ESPERA_DISCO_S / 60))} min."
+    passos.fechar_raiz("erro", frase)
+    banco.emitir(con, job["projeto"], "etapa_erro", etapa=et, alvo=alvo, mensagem=frase,
+                 dados={"detalhe": str(e)[:300], "vai_tentar": True, "esperando_espaco": True})
     return True
 
 
