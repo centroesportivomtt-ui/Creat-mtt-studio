@@ -6,8 +6,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usd } from '@/lib/conversa';
 import { agenteDoPasso, quem, rotuloEtapa, rotuloPasso } from '@/lib/equipe';
-import type { Fio, LinhaMesa, PassoMesa, Progresso } from '@/lib/fio';
+import { blocosDaMesa, type Fio, type LinhaMesa, type PassoMesa, type Progresso } from '@/lib/fio';
 import GrupoMesa from './GrupoMesa';
+import { BlocoLeitura, gruposPorEtapa, LinhaRecolhida } from './Rodada';
 import { Avatar, Avatares, decorrido, useAgora } from './Pecas';
 
 const CHAVE_BASTIDORES = 'editor:bastidores';
@@ -101,15 +102,13 @@ export default function MesaAoVivo({ montado, progresso, arquivos, conectado, ao
   montado: Fio; progresso: Record<string, Progresso>; arquivos: string[]; conectado: boolean; aoAbrirConversa: () => void;
 }) {
   const [bastidores, setBastidores] = useBastidores();
-  // no cartão do projeto, um grupo por etapa (a decisão e os avisos vão junto da etapa em que chegaram): cada etapa
-  // recolhe numa linha com o que fez quando termina, e a que está rodando fica aberta
+  // onda 5: a mesa em blocos. A leitura dos vídeos é uma linha só; cada rodada antiga recolhe numa linha; a rodada atual
+  // fica aberta, com um grupo por etapa (a decisão e os avisos vão junto da etapa em que chegaram)
   const linhas = montado.itens.flatMap((it) => (it.k === 'mesa' ? it.linhas : []));
-  const grupos: { id: number; linhas: LinhaMesa[] }[] = [];
-  for (const l of linhas) {
-    if (l.k === 'etapa' || !grupos.length) grupos.push({ id: l.id, linhas: [l] });
-    else grupos[grupos.length - 1].linhas.push(l);
-  }
-  if (!grupos.length && !montado.temConversa) return null;
+  const { blocos } = blocosDaMesa(linhas);
+  const ultimaRodada = blocos.length && blocos[blocos.length - 1].k === 'rodada' ? blocos.length - 1 : -1;
+  const temLinhas = linhas.length > 0;
+  if (!temLinhas && !montado.temConversa) return null;
   return (
     <section className="cartao bloco-mesa" id="mesa" aria-labelledby="t-mesa" data-teste="mesa-ao-vivo">
       <h2 className="cartao__titulo" id="t-mesa">
@@ -117,16 +116,25 @@ export default function MesaAoVivo({ montado, progresso, arquivos, conectado, ao
         <span className="ao-vivo" data-conectado={conectado} style={{ marginLeft: 'auto' }}>{conectado ? 'ao vivo' : 'sem sinal · reconectando…'}</span>
       </h2>
       <AgoraNaMesa agora={montado.agora} />
-      {!montado.agora.length && grupos.length > 0 && <p className="agora agora--parado">Ninguém trabalhando agora. {montado.mesaRodando ? '' : 'A mesa espera o próximo passo.'}</p>}
+      {!montado.agora.length && temLinhas && <p className="agora agora--parado">Ninguém trabalhando agora. {montado.mesaRodando ? '' : 'A mesa espera o próximo passo.'}</p>}
       <div className="bloco-mesa__ferramentas">
         <Taximetro montado={montado} />
         <button type="button" className="chip-alternar" aria-pressed={bastidores} onClick={() => setBastidores(!bastidores)} data-teste="bastidores">
           Bastidores {bastidores ? 'abertos' : ''}
         </button>
       </div>
-      {grupos.length > 0 && (
+      {temLinhas && (
         <ol className="bloco-mesa__lista" aria-label="O que a mesa fez neste filme" data-teste="mesa-lista">
-          {grupos.map((g) => <GrupoMesa key={`m${g.id}`} linhas={g.linhas} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />)}
+          {blocos.map((b) => {
+            if (b.k === 'leitura') return <BlocoLeitura key={`b${b.i}`} b={b} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />;
+            const grupo = (g: { id: number; linhas: LinhaMesa[] }) => <GrupoMesa key={`m${g.id}`} linhas={g.linhas} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />;
+            if (b.i === ultimaRodada || b.rodando) return gruposPorEtapa(b.linhas).map(grupo);
+            return (
+              <LinhaRecolhida key={`b${b.i}`} b={b} teste="mesa-rodada">
+                {() => <ol className="mesa-rodada__lista">{gruposPorEtapa(b.linhas).map(grupo)}</ol>}
+              </LinhaRecolhida>
+            );
+          })}
         </ol>
       )}
       {montado.temConversa && (

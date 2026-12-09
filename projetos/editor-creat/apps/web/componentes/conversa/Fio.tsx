@@ -3,15 +3,16 @@
 // Cada turno segue a mesma ordem: a fala do dono → "Entendi: …" → ferramentas (quem faz, o quê, quanto tempo) →
 // resposta → pergunta ou cartão → rodapé com custo e tempo. O andamento e a resposta nunca ficam escondidos na dobra.
 // role="log": o leitor de tela lê o que entra no fim; a resposta escrevendo fica aria-busy até chegar inteira.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { mmss, segundos, usd, type DadosTurnoFim } from '@/lib/conversa';
 import { agenteDoPasso, quem } from '@/lib/equipe';
-import type { Item } from '@/lib/fio';
+import { blocosDaMesa, type Item, type LinhaMesa } from '@/lib/fio';
 import CartaoConfirma from './CartaoConfirma';
 import CartaoPergunta from './CartaoPergunta';
 import GrupoMesa from './GrupoMesa';
 import LinhaFerramenta from './LinhaFerramenta';
 import { useBastidores } from './MesaAoVivo';
+import { BlocoLeitura, LinhaRecolhida } from './Rodada';
 import { Avatar, Avatares, TextoSimples, useAgora } from './Pecas';
 import type { Conversa } from './useConversa';
 
@@ -106,51 +107,65 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
   let turnoAnterior: string | null = null;
   let donoAnterior: string | null = null;
 
-  return (
-    <section className="fio" id="fio" aria-labelledby="fio-titulo" data-teste="fio">
-      <header className="fio__faixa">
-        <button type="button" className="fio__voltar" onClick={c.fechar} data-teste="fio-fechar" aria-label="Voltar ao projeto">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          Projeto
-        </button>
-        <div className="fio__faixa-meio">
-          <h2 className="fio__titulo" id="fio-titulo">{palco.nome}</h2>
-          <p className="fio__faixa-dado">
-            <span className={palco.classeEstado}>{palco.rotuloEstado}</span>
-            {palco.correndo && <span className="fio__tc" aria-label={`Tempo de edição ${palco.tc}`}>{palco.tc}</span>}
-          </p>
-        </div>
-        {naMesa.length > 0 && (
-          <span className="fio__mesa" data-teste="fio-mesa-agora" aria-label={`Trabalhando agora: ${naMesa.map((q) => q.agente).join(', ')}`}>
-            <Avatares lista={naMesa} trabalhando />
-          </span>
-        )}
-        <span className="ao-vivo fio__vivo" data-conectado={fio.conectado && !fio.semSinal} data-teste="fio-sinal" role="status">
-          {fio.semSinal ? 'sem sinal · reconectando…' : fio.conectado ? 'ao vivo' : 'reconectando…'}
-        </span>
-      </header>
-      {gasto && (
-        <p className="fio__gasto" data-teste="fio-gasto" data-perto={perto80}>
-          Conversa hoje: <b>{usd(gasto.gasto)}</b> de {usd(gasto.teto)}{perto80 && gasto.gasto < gasto.teto ? ' · perto do teto do dia' : ''}
-        </p>
-      )}
+  // onda 5: o fio em rodadas. Cada item cai no bloco da mesa em que aconteceu (a conversa, no bloco mais recente antes
+  // dela). A leitura dos vídeos vira uma linha só; as rodadas antigas recolhem numa linha ("V3 · 4 min · conferência
+  // reprovou · 2 falas"); a rodada atual, uma pergunta esperando e o que está rodando ficam abertos.
+  const { blocos, segmentos } = useMemo(() => {
+    const linhas = montado.itens.flatMap((it) => (it.k === 'mesa' ? it.linhas : []));
+    const { blocos: bl, blocoDe } = blocosDaMesa(linhas);
+    const segs: { b: number; itens: Item[]; falas: number; aberto: boolean }[] = [];
+    let atual = 0;
+    const por = (b: number) => {
+      const ult = segs[segs.length - 1];
+      if (ult && ult.b === b) return ult;
+      const n = { b, itens: [] as Item[], falas: 0, aberto: false };
+      segs.push(n);
+      return n;
+    };
+    const leituraVista = new Set<number>();
+    for (const it of montado.itens) {
+      if (it.k !== 'mesa') {
+        const sg = por(atual);
+        sg.itens.push(it);
+        if (it.k === 'dono' || it.k === 'editor') sg.falas += 1;
+        continue;
+      }
+      let pedaco: LinhaMesa[] = [];
+      let bAtual = -1;
+      const fechar = () => {
+        if (!pedaco.length) return;
+        const bloco = bl[bAtual];
+        if (bloco?.k === 'leitura') {
+          // a leitura inteira vira UMA linha, no ponto em que começou
+          if (!leituraVista.has(bAtual)) { leituraVista.add(bAtual); por(bAtual).itens.push({ k: 'mesa', id: -1 - bAtual, linhas: [] }); }
+        } else por(bAtual).itens.push({ k: 'mesa', id: pedaco[0].id, linhas: pedaco });
+        pedaco = [];
+      };
+      for (const l of it.linhas) {
+        const b = blocoDe.get(l.id) ?? atual;
+        if (b !== bAtual) { fechar(); bAtual = b; }
+        pedaco.push(l);
+      }
+      fechar();
+      if (bAtual >= 0) atual = bAtual;
+    }
+    const ultimo = bl.length - 1;
+    for (const sg of segs) {
+      const temEspera = montado.espera && sg.itens.some((x) => x.id === montado.espera?.id);
+      const temRodando = montado.rodando && sg.itens.some((x) => 'd' in x && (x.d as { turno?: string }).turno === montado.rodando);
+      sg.aberto = !bl[sg.b] || sg.b >= ultimo || bl[sg.b].rodando || Boolean(temEspera) || Boolean(temRodando)
+        || (bl[sg.b].k === 'leitura' && sg.falas === 0);
+    }
+    return { blocos: bl, segmentos: segs };
+  }, [montado]);
 
-      <ol ref={listaRef} className="fio__lista" role="log" aria-label="Conversa com a mesa" aria-live="polite" data-teste="fio-lista">
-        {!montado.temConversa && c.saindo.length === 0 && (
-          <li className="fio__vazio" data-teste="fio-vazio">
-            <Avatar q={NIMBUS} />
-            <div>
-              <p><strong>Nimbus, da mesa.</strong> Pergunte, peça um ajuste da versão pronta ou mude o pedido.</p>
-              <p className="aviso">Nada roda sem o seu toque. Pode escrever ou gravar um áudio aqui embaixo.</p>
-            </div>
-          </li>
-        )}
-        {montado.itens.map((it) => {
+  const item = (it: Item): ReactNode => {
           const cabecaNimbus = it.k === 'editor' && turnoAnterior !== `${it.d.turno}:nimbus`;
           if (it.k === 'editor') turnoAnterior = `${it.d.turno}:nimbus`;
           else if (it.k === 'dono') turnoAnterior = null;
           switch (it.k) {
             case 'mesa':
+              if (it.id < 0) { const bl = blocos[-1 - it.id]; return bl ? <BlocoLeitura key={`l${it.id}`} b={bl} progresso={fio.progresso} arquivos={arquivos} bastidores={bastidores} /> : null; }
               return <GrupoMesa key={`m${it.id}`} linhas={it.linhas} progresso={fio.progresso} arquivos={arquivos} bastidores={bastidores} />;
             case 'dono': {
               const mostraHora = !donoAnterior || Date.parse(it.ts) - Date.parse(donoAnterior) > 5 * 60_000;
@@ -209,7 +224,51 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
             default:
               return null;
           }
-        })}
+        };
+  return (
+    <section className="fio" id="fio" aria-labelledby="fio-titulo" data-teste="fio">
+      <header className="fio__faixa">
+        <button type="button" className="fio__voltar" onClick={c.fechar} data-teste="fio-fechar" aria-label="Voltar ao projeto">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          Projeto
+        </button>
+        <div className="fio__faixa-meio">
+          <h2 className="fio__titulo" id="fio-titulo">{palco.nome}</h2>
+          <p className="fio__faixa-dado">
+            <span className={palco.classeEstado}>{palco.rotuloEstado}</span>
+            {palco.correndo && <span className="fio__tc" aria-label={`Tempo de edição ${palco.tc}`}>{palco.tc}</span>}
+          </p>
+        </div>
+        {naMesa.length > 0 && (
+          <span className="fio__mesa" data-teste="fio-mesa-agora" aria-label={`Trabalhando agora: ${naMesa.map((q) => q.agente).join(', ')}`}>
+            <Avatares lista={naMesa} trabalhando />
+          </span>
+        )}
+        <span className="ao-vivo fio__vivo" data-conectado={fio.conectado && !fio.semSinal} data-teste="fio-sinal" role="status">
+          <span className="fio__vivo-texto">{fio.semSinal ? 'sem sinal · reconectando…' : fio.conectado ? 'ao vivo' : 'reconectando…'}</span>
+        </span>
+      </header>
+      {gasto && (
+        <p className="fio__gasto" data-teste="fio-gasto" data-perto={perto80}>
+          Conversa hoje: <b>{usd(gasto.gasto)}</b> de {usd(gasto.teto)}{perto80 && gasto.gasto < gasto.teto ? ' · perto do teto do dia' : ''}
+        </p>
+      )}
+
+      <ol ref={listaRef} className="fio__lista" role="log" aria-label="Conversa com a mesa" aria-live="polite" data-teste="fio-lista">
+        {!montado.temConversa && c.saindo.length === 0 && (
+          <li className="fio__vazio" data-teste="fio-vazio">
+            <Avatar q={NIMBUS} />
+            <div>
+              <p><strong>Nimbus, da mesa.</strong> Pergunte, peça um ajuste da versão pronta ou mude o pedido.</p>
+              <p className="aviso">Nada roda sem o seu toque. Pode escrever ou gravar um áudio aqui embaixo.</p>
+            </div>
+          </li>
+        )}
+        {segmentos.map((sg) => sg.aberto ? sg.itens.map(item) : (
+          <LinhaRecolhida key={`r${sg.b}`} b={blocos[sg.b]} teste="fio-rodada" extra={sg.falas ? `${sg.falas} fala${sg.falas === 1 ? '' : 's'}` : undefined}>
+            {() => <ol className="fio__lista mesa-rodada__lista">{sg.itens.map(item)}</ol>}
+          </LinhaRecolhida>
+        ))}
 
         {c.saindo.map((m) => (
           <li key={m.cmid} className="fala-dono" data-teste="fala-saindo" data-estado={m.falhou ? 'falhou' : 'indo'}>

@@ -411,3 +411,93 @@ export function montarFio(eventos: Evento[], progresso: Record<string, Progresso
 export function progressoDe(progresso: Record<string, Progresso>, etapa: string, alvo: string | null): number | null {
   return progresso[`${etapa}|${alvo ?? ''}`]?.progresso ?? null;
 }
+
+// ---------------- rodadas (onda 5: a página do Kal tinha 116 mil px no celular) ----------------
+// A mesa vira blocos na ordem do tempo: a LEITURA dos vídeos (uma etapa por arquivo: ingest e análise) é um bloco só, e
+// cada RODADA (catálogo/direção → montagem → conferência → entrega de uma versão) é outro. Na tela, a leitura vira uma
+// linha ("Leu 56 vídeos · 3 min") e as rodadas antigas ficam recolhidas ("V3 · 4 min · conferência reprovou"); só a
+// rodada atual fica aberta.
+const ETAPAS_LEITURA = new Set(['ingest', 'analise']);
+export type ResultadoRodada = 'rodando' | 'entregue' | 'reprovou' | 'erro' | 'parou' | 'feito';
+export type Bloco =
+  | { k: 'leitura'; i: number; linhas: LinhaMesa[]; arquivos: number; lidos: number; inicio: string | null; fim: string | null; rodando: boolean; problemas: number }
+  | { k: 'rodada'; i: number; linhas: LinhaMesa[]; versao: string | null; inicio: string | null; fim: string | null; rodando: boolean; resultado: ResultadoRodada };
+
+export function blocosDaMesa(linhas: LinhaMesa[]): { blocos: Bloco[]; blocoDe: Map<number, number> } {
+  const blocos: Bloco[] = [];
+  const blocoDe = new Map<number, number>();
+  const novo = (k: 'leitura' | 'rodada'): Bloco => {
+    const b: Bloco = k === 'leitura'
+      ? { k, i: blocos.length, linhas: [], arquivos: 0, lidos: 0, inicio: null, fim: null, rodando: false, problemas: 0 }
+      : { k, i: blocos.length, linhas: [], versao: null, inicio: null, fim: null, rodando: false, resultado: 'feito' };
+    blocos.push(b);
+    return b;
+  };
+  let atual: Bloco | null = null;
+  for (const l of linhas) {
+    if (l.k === 'etapa') {
+      const versao = l.alvo && /^v\d+$/.test(l.alvo) ? l.alvo : null;
+      const rd = atual?.k === 'rodada' ? atual : null;
+      if (ETAPAS_LEITURA.has(l.etapa)) {
+        if (atual?.k !== 'leitura') atual = novo('leitura');
+      } else if (l.etapa === 'catalogo' || l.etapa === 'direcao') {
+        const jaDirigiu = rd?.linhas.some((x) => x.k === 'etapa' && x.etapa !== 'catalogo');
+        if (!rd || jaDirigiu) atual = novo('rodada');
+      } else if (!rd || (versao && rd.versao && rd.versao !== versao)) {
+        atual = novo('rodada');
+      }
+      const b = atual as Bloco | null;
+      if (b?.k === 'rodada' && versao && !b.versao) b.versao = versao;
+    } else if (!atual) {
+      atual = novo(l.k === 'nota' ? 'leitura' : 'rodada');
+    }
+    const alvo = (atual ?? novo('rodada')) as Bloco;
+    atual = alvo;
+    alvo.linhas.push(l);
+    blocoDe.set(l.id, alvo.i);
+  }
+  for (const b of blocos) {
+    const etapas = b.linhas.filter((l): l is LinhaMesa & { k: 'etapa' } => l.k === 'etapa');
+    b.inicio = etapas[0]?.inicio ?? null;
+    b.fim = etapas.reduce<string | null>((m, l) => { const f = l.fim ?? l.inicio; return !m || f > m ? f : m; }, null);
+    b.rodando = etapas.some((l) => l.fase === 'rodando');
+    if (b.k === 'leitura') {
+      const alvos = new Set(etapas.map((l) => l.alvo ?? ''));
+      b.arquivos = alvos.size;
+      // lido = a análise do arquivo terminou (com ou sem aviso)
+      b.lidos = new Set(etapas.filter((l) => l.etapa === 'analise' && l.fase !== 'rodando').map((l) => l.alvo ?? '')).size;
+      b.problemas = etapas.filter((l) => l.fase === 'erro' || l.fase === 'interrompido').length + b.linhas.filter((l) => l.k === 'nota' && l.tom === 'alerta').length;
+    } else {
+      const reprovou = b.linhas.some((l) => l.k === 'nota' && l.tom === 'alerta' && /não passou|reprov|segurou/i.test(l.texto));
+      b.resultado = b.rodando ? 'rodando'
+        : etapas.some((l) => l.fase === 'erro') ? 'erro'
+        : reprovou ? 'reprovou'
+        : etapas.some((l) => l.etapa === 'entrega' && l.fase === 'feito') ? 'entregue'
+        : etapas.some((l) => l.fase === 'interrompido') ? 'parou' : 'feito';
+    }
+  }
+  return { blocos, blocoDe };
+}
+
+/** "40 s", "4 min", "1 h 12 min": a duração do bloco numa palavra. */
+export function duracaoCurta(inicio: string | null, fim: string | number | null): string {
+  if (!inicio || fim === null) return '';
+  const s = Math.max(0, Math.round(((typeof fim === 'number' ? fim : Date.parse(fim)) - Date.parse(inicio)) / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+const RESULTADO: Record<ResultadoRodada, string> = {
+  rodando: 'em andamento', entregue: 'entregue', reprovou: 'conferência reprovou', erro: 'parou com erro', parou: 'interrompida', feito: 'feita',
+};
+/** O resumo de uma linha: "V3 · 4 min · conferência reprovou" ou "Leu 56 vídeos · 3 min". */
+export function resumoBloco(b: Bloco, agora: number): string {
+  const dur = duracaoCurta(b.inicio, b.rodando ? agora : b.fim);
+  if (b.k === 'leitura') {
+    const n = b.arquivos;
+    const cabeca = b.rodando ? `Lendo os vídeos · ${b.lidos} de ${n}` : `Leu ${n} vídeo${n === 1 ? '' : 's'}`;
+    return [cabeca, dur, b.problemas ? `${b.problemas} com aviso` : ''].filter(Boolean).join(' · ');
+  }
+  return [b.versao ? b.versao.toUpperCase() : 'Rodada', dur, RESULTADO[b.resultado]].filter(Boolean).join(' · ');
+}

@@ -196,7 +196,25 @@ class EscolhaCerebro(BaseModel):
 def cerebro_escolha():
     """03/12: o cérebro que dirige o editor (tela Sistema) e as opções que o servidor tem chave para usar."""
     from motor.cerebro import escolha
-    return {**escolha.ler(), **escolha.opcoes()}
+    return {**escolha.ler(), **escolha.opcoes(), **_efetivo()}
+
+
+def _efetivo() -> dict:
+    """09/12 (tela Sistema): quem dirige AGORA de verdade. No automático do Gemini, o modelo que respondeu por último
+    (o mais forte que a conta alcançou) ou, antes da primeira chamada, o primeiro da fila; e o cérebro da conversa."""
+    from motor.cerebro import escolha, gemini_vertex
+    cfg = config.carregar()
+    cer = escolha.cerebro_efetivo(cfg) or cfg.provedor_efetivo("cerebro")
+    if cer == "gemini":
+        mod = escolha.modelo_gemini(cfg) or gemini_vertex.CerebroGemini._melhor or gemini_vertex.modelos(cfg)[0]
+    else:
+        mod = escolha.modelo_claude(cfg) or cfg.modelo_direcao
+    try:
+        conv = escolha.cerebro_conversa(cfg)
+    except Exception:  # noqa: BLE001
+        conv = None
+    return {"efetivo": {"cerebro": cer, "modelo": mod, "nome": escolha.nome_modelo(mod), "conversa": conv,
+                        "modelo_conversa": cfg.modelo_conversa, "nome_conversa": escolha.nome_modelo(cfg.modelo_conversa)}}
 
 
 @rotas.put("/cerebro/escolha")
@@ -207,7 +225,7 @@ def cerebro_escolher(corpo: EscolhaCerebro):
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     gemini_vertex.CerebroGemini._melhor = None            # a próxima chamada procura de novo o mais forte (ou usa o fixado)
-    return {**atual, **escolha.opcoes()}
+    return {**atual, **escolha.opcoes(), **_efetivo()}
 
 
 @rotas.get("/atualizacoes")

@@ -16,9 +16,9 @@ import pathlib
 CEREBROS = {"gemini": "Gemini (Google)", "anthropic": "Claude (Anthropic)"}
 MODELOS_GEMINI = {
     "": "Automático: o mais forte que a conta alcança",
-    "gemini-4-carbon": "Gemini 4 Carbon (topo; aguardando liberação do Google)",
-    "gemini-4-argon": "Gemini 4 Argon (o mais forte liberado hoje)",
-    "gemini-4-neon": "Gemini 4 Neon (aguardando liberação do Google)",
+    "gemini-4-carbon": "Gemini 4 Carbon (o mais forte; liberado na conta)",
+    "gemini-4-argon": "Gemini 4 Argon (reserva do Carbon)",
+    "gemini-4-neon": "Gemini 4 Neon (o Google ainda limita a conta)",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen (rápido e barato)",
     "gemini-3.1-pro-preview": "Gemini 3.1 Pro",
     "gemini-3.8-flash": "Gemini 3.8 Flash (o mais barato)",
@@ -156,3 +156,17 @@ def opcoes() -> dict:
     return {"cerebros": [{"id": k, "nome": v, "disponivel": tem_chave(k)} for k, v in CEREBROS.items()],
             "modelos_gemini": [{"id": k, "nome": v} for k, v in MODELOS_GEMINI.items()],
             "modelos_claude": [{"id": k, "nome": v} for k, v in MODELOS_CLAUDE.items()]}
+
+
+def nome_modelo(mid: str | None) -> str:
+    """'gemini-4-carbon' -> 'Gemini 4 Carbon'; 'claude-opus-5-5' -> 'Claude Opus 5.5' (para a tela)."""
+    m = str(mid or "")
+    rot = MODELOS_GEMINI.get(m) or MODELOS_CLAUDE.get(m)
+    if rot and m:
+        return rot.split(" (")[0]
+    if m.startswith("gemini-"):
+        return "Gemini " + " ".join(x.capitalize() for x in m[7:].replace("-preview", "").split("-"))
+    if m.startswith("claude-"):
+        partes = m[7:].split("-")
+        return "Claude " + partes[0].capitalize() + (" " + ".".join(partes[1:]) if len(partes) > 1 else "")
+    return m

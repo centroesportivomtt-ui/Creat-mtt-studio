@@ -36,7 +36,7 @@ type Comparacao = { depois: string; antes: string; naTela: string };
 const MUDANCAS_A_VISTA = 5;
 const ESTILO_SELO: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', width: 'fit-content', padding: '3px 9px', borderRadius: 999,
-  border: '1px solid var(--cor-linha)', font: '700 13px/1.3 var(--fonte-dado)', color: 'var(--cor-tinta-2)',
+  border: '1px solid var(--cor-linha)', font: '700 14px/1.3 var(--fonte-dado)', color: 'var(--cor-tinta-2)',
 };
 const ESTILO_LISTA: CSSProperties = { margin: '4px 0 0', paddingLeft: 18, display: 'grid', gap: 2, fontSize: 14, lineHeight: 1.45, color: 'var(--cor-tinta)' };
 /** endereço do filme de uma versão no player: a entregue pelo caminho de sempre; a reprovada pela rota de comparar (só na tela) */
@@ -922,17 +922,20 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
         onMouseDown={(e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); }}
         onClickCapture={(e) => {
           const alvo = e.target as HTMLElement;
-          // a linha da conversa cuida do próprio foco (o teclado fica aberto entre uma mensagem e outra)
-          if (alvo.closest('.conversa-barra')) return;
-          if (conversa.aberta && alvo.closest('.barra-comando__dentro')) conversa.fechar();
+          // a caixa da conversa cuida do próprio foco (o teclado fica aberto entre uma mensagem e outra); o próximo passo
+          // mora na mesma linha do botão da conversa, dentro da barra dela
+          const noComando = alvo.closest('.barra-comando__dentro');
+          if (!noComando && alvo.closest('.conversa-barra')) return;
+          if (conversa.aberta && noComando) conversa.fechar();
           const foco = document.activeElement as HTMLElement | null;
           if (alvo.closest('button') && foco && /^(TEXTAREA|INPUT|SELECT)$/.test(foco.tagName)) foco.blur();
         }}>
-        <BarraConversa c={conversa} />
-        <div className="barra-comando__dentro" key={`${fase}-${temMaterial}-${temPedido}-${aprovadaAssistir}-${corta}`}>
-          {comando}
-          {erro && <p className="erro" role="alert">{erro}</p>}
-        </div>
+        <BarraConversa c={conversa} comando={
+          <div className="barra-comando__dentro" key={`${fase}-${temMaterial}-${temPedido}-${aprovadaAssistir}-${corta}`}>
+            {comando}
+            {erro && <p className="erro" role="alert">{erro}</p>}
+          </div>
+        } />
       </div>
     </main>
   );
