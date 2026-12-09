@@ -1,0 +1,47 @@
+{
+  "nome": "TESTE-legenda-cinetica",
+  "formato": { "w": 1080, "h": 1920, "fps": 30 },
+  "duracao": 6,
+  "cor": "#0B0B0C",
+  "camadas": [
+    {
+      "id": "fundo",
+      "modelo": "fundo",
+      "de": 0,
+      "ate": 6,
+      "props": { "tipo": "grafite", "brilho": "245,184,77", "forca": 0.18, "centro": [0.5, 0.42] }
+    },
+    {
+      "id": "assinatura",
+      "modelo": "hud",
+      "de": 0,
+      "ate": 6,
+      "props": { "cantos": false, "rec": false, "timecode": false, "quadro": false, "rotulo": "creat.MTT · ABA 71", "direita": "®", "opacidade": 0.9 }
+    },
+    {
+      "id": "cinetica",
+      "modelo": "legenda_cinetica",
+      "de": 0,
+      "ate": 6,
+      "props": {
+        "y": 0.62,
+        "palavras": [
+          { "p": "a", "i": 0.20, "f": 0.30 },
+          { "p": "gente", "i": 0.30, "f": 0.60 },
+          { "p": "não", "i": 0.60, "f": 0.84 },
+          { "p": "edita", "i": 0.84, "f": 1.16 },
+          { "p": "vídeo,", "i": 1.16, "f": 1.52 },
+          { "p": "a", "i": 2.08, "f": 2.18 },
+          { "p": "gente", "i": 2.18, "f": 2.46 },
+          { "p": "*escreve*", "i": 2.46, "f": 3.02 },
+          { "p": "cada", "i": 3.10, "f": 3.36 },
+          { "p": "quadro", "i": 3.36, "f": 3.80 },
+          { "p": "e", "i": 4.02, "f": 4.14 },
+          { "p": "entrega", "i": 4.14, "f": 4.52 },
+          { "p": "em", "i": 4.52, "f": 4.70 },
+          { "p": "horas", "i": 4.70, "f": 5.40, "chave": true }
+        ]
+      }
+    }
+  ]
+}

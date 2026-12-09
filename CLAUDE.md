@@ -19,6 +19,7 @@ Agentes em `.claude/agents/`, skills da casa em `.claude/skills/`, fluxo que coo
 | `som` | Eco | Designer de Som | microssons, trilha ambiente, Web Audio |
 | `copywriter` | Verbo | Redator & Conteúdo | textos, tom de voz, SEO |
 | `pesquisador` | Radar | Pesquisador | concorrentes, referências, docs |
+| `cacador-de-creditos` | Garimpo | Caçador de Créditos e Ferramentas | crédito de API grátis, desconto, promoção, programa de startup, modelo novo mais barato; só pesquisa e recomenda (`docs/creditos-e-descontos.md`) |
 | `revisor` | Crivo | Revisor de Código | depois de toda implementação |
 | `qa` | Lupa | Qualidade & Testes | testar no navegador, achar bugs |
 | `seguranca` | Muralha | Segurança | auditoria antes de publicar |
@@ -45,13 +46,14 @@ Nota: `.claude/agents/leitor-pedido.md`, `.claude/agents/redator-pedido.md` e `.
 - `agent-browser`: o navegador da casa com o método do agent-browser (sessão por tarefa, espera por condição).
 - `estudar-referencia`: o processo fixo quando o dono manda um vídeo ou post de referência de qualquer nicho (ler, transcrever, olhar quadros, classificar, separar diferencial de modismo, trazer pelo caminho seguro, responder curto, registrar em `docs/referencias/README.md`).
 - `edicao-de-video`: o processo de edição do bruto à entrega no Dropbox, com o pulo do gato, o portão de áudio e a ferramenta de inventário `edicao-de-video/ingerir.py`.
+- `direcao-ultra-criativa`: o padrão de direção da creat.MTT: o Claude é o cérebro, lê a emoção de cada cena e da fala (♥estado·energia·AUGE), dirige corte, zoom, música, cor, letra e transição pela vibe, e só diz "pronto" depois de olhar quadros em tamanho real. **Ler antes de dirigir qualquer vídeo.**
 - `painel-de-objecoes`: compradores simulados para achar objeção, frase e gancho antes de anunciar ou editar (hipótese, nunca previsão). Vem do founder-skill (MIT).
 - `calculadora-de-oferta`: a conta da oferta em reais, com CAC, mensalidade, LTV, teto de CAC e veredito calculado. Vem do founder-skill (MIT).
 - `oferta-empilhada`: montar a oferta (obstáculos, bônus que matam objeção, garantia com custo, equação de valor). Vem do founder-skill (MIT).
 
 ## Automações recorrentes
 
-- **Segunda, 05:47 (Bahia):** revisão do stack de ferramentas → `docs/stack-ferramentas-2026.md`.
+- **Segunda, 05:47 (Bahia):** revisão do stack de ferramentas → `docs/stack-ferramentas-2026.md`; na mesma rodada o `cacador-de-creditos` (Garimpo) atualiza `docs/creditos-e-descontos.md` (créditos grátis, descontos e promoções por função), sem agenda nova.
 - **Quinta, 05:53 (Bahia):** inteligência de mercado e redes sociais → `docs/inteligencia/semana-<data>.md`, com 10 "pulos do gato" para adotar.
 
 ## Modo de trabalho (governança automática dos modos)
@@ -59,7 +61,7 @@ Nota: `.claude/agents/leitor-pedido.md`, `.claude/agents/redator-pedido.md` e `.
 O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perguntar:
 - **Dentro da agência (automático de verdade):** modelo e esforço de cada agente são escolhidos por tarefa. Criar, desenhar, construir e escrever para vender → Opus, esforço alto ou máximo. Ler, revisar, auditar, pesquisar e sintetizar → Sonnet, esforço médio/alto. Verificação adversarial → esforço alto. Isso está nos arquivos de `.claude/agents/` e nos workflows e não depende do dono.
 - **Orquestração:** qualquer trabalho com mais de uma etapa roda pela agência (workflow), por autorização permanente do dono ("execute tudo da forma que verificar ser melhor"). Conversa, decisão e ajustes pequenos rodam direto, sem agentes, para poupar cota.
-- **Tabela de esforço (no frontmatter de cada agente, campo `effort`, desde 12/11):** `criativo` e `copywriter` máximo; construtores (`designer`, `frontend`, `backend`, `motion-3d`, `shader`, `som`), `arquiteto`, `diretor`, `trafego`, `conversao`, `vendas`, `revisor` e `seguranca` alto; `qa`, `pesquisador`, `devops`, `leitor-pedido` e `publicador-pedido` médio; `redator-pedido` alto. Sem o campo, o subagente herda o esforço da sessão, e a regra não fica garantida.
+- **Tabela de esforço (no frontmatter de cada agente, campo `effort`, desde 12/11):** `criativo` e `copywriter` máximo; construtores (`designer`, `frontend`, `backend`, `motion-3d`, `shader`, `som`), `arquiteto`, `diretor`, `trafego`, `conversao`, `vendas`, `revisor` e `seguranca` alto; `qa`, `pesquisador`, `cacador-de-creditos`, `devops`, `leitor-pedido` e `publicador-pedido` médio; `redator-pedido` alto. Sem o campo, o subagente herda o esforço da sessão, e a regra não fica garantida.
 - **Nível zero:** o que é mecânico (renomear no padrão do Dropbox, montar pastas, contar, conferir nomes, extrair metadado de vídeo) vira script e não gasta modelo. Haiku só para triagem mecânica que não cria nem decide; nunca para texto de venda, roteiro, edição ou revisão.
 - **Um escritor por arquivo:** toda tarefa declara os arquivos que escreve; duas tarefas da mesma onda com arquivo em comum rodam em série (`agencia.js`, sublotes). `package.json` e lockfile só com o `devops`.
 - **Lições com prova:** `criativo`, `copywriter`, `motion-3d`, `som`, `trafego` e `qa` têm `memory: local` (grava em `.claude/agent-memory-local/`, fora do git). Só entra lição com prova; nunca dado de cliente, gasto ou segredo. Nunca `memory: project`, que gravaria no repositório público.
@@ -84,6 +86,7 @@ O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perg
 - Sempre a melhor ferramenta comprovada para cada função, custo por último; registrar o porquê.
 - **Comando oficial do dono (11/11, permanente): buscar sempre o que é superior.** Em criativo, foto, vídeo, texto, tráfego pago e direcionamento, procure a ferramenta que faz melhor aquela função naquele nicho e use. Se tiver custo, não descarte: leve ao dono a recomendação pronta ("esta ferramenta faz melhor isto, custa tanto, aconselho usar por tal motivo") e ele decide investir. Nunca deixe de recomendar por causa do preço; nunca gaste sem o "pode" dele.
 - **Rota da economia (regra do dono, 11/11):** antes de gastar em qualquer API ou ferramenta, procure geração gratuita, crédito de boas-vindas, desconto ou modelo mais barato com a mesma qualidade, e vá por aí. Não achou: pode gastar, e registre quanto. Vale sempre.
+- **Saldos antes de gerar (regra do dono, 03/12):** "lembre sempre de verificar as plataformas que eu tenho saldo". Antes de toda geração paga, checar o saldo de todas e usar onde há crédito: fal.ai (`GET https://api.fal.ai/v1/account/billing?expand=credits`; preço por modelo em `/v1/models/pricing?endpoint_id=...`), Higgsfield API (o job recusado por saldo não cobra), Higgsfield app (conector), Picsart (`picsart_balance`), ElevenLabs (`account_get_usage`). **fal.ai tem autorização permanente do dono (03/12), igual ao Higgsfield**: "claro que pode gastar lá"; mesma estratégia (o modelo mais novo com melhor custo-benefício, preço conferido antes, gasto registrado e informado). Outros serviços pagos ainda pedem o "pode", com a conta mostrada.
 - **Higgsfield pela API (ligado em 11/11):** a chave do dono está salva no ambiente e entra sozinha nas chamadas a `api.higgsfield.ai` (nunca escreva o cabeçalho de autorização nem peça a chave no chat). Documentação: `https://docs.higgsfield.ai/docs/llms.txt`. Antes de cada geração chame `POST /estimate/<modelo>` com os mesmos parâmetros: é grátis e devolve o custo e o desconto da conta. Medido em 11/11: imagem Soul v2 US$ 0,004; vídeo Kling 2.5 Turbo Pro de 5 s US$ 0,35; Hailuo 2.3 de 6 s US$ 0,28. Os arquivos somem do Higgsfield em 7 dias: baixe e mande ao Dropbox na mesma rodada. O conector Higgsfield do chat só lê catálogo e saldo; não gera.
 - **Dropbox organizado: comando oficial do dono (11/11, permanente, vale para toda conversa).** Tudo o que a agência produz vai para o Dropbox dele neste padrão, sem exceção:
   - Estrutura: `/Marcos/<EMPRESA>/<NOME DO VÍDEO OU DO PROJETO>/` com `LEIA PRIMEIRO.md` e as pastas `0 - Para aprovar`, `1 - Vídeos`, `2 - Capas`, `3 - Imagens`, `4 - Textos`, `5 - Relatórios`, `7 - Projeto editável` (arquivos de trabalho da equipe). EMPRESA é para quem o material foi feito (creat.MTT, Creat Nuvem, o nome do cliente). Só existe a pasta que tem conteúdo.
@@ -112,6 +115,7 @@ O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perg
 - Gravações do celular: Dropbox `/Marcos/Envio da câmera` (nome do arquivo = data e hora da gravação). Pasta da equipe: `/Pasta da equipe Mttcreatt`.
 - Edição premium: zoom nos momentos cruciais, pele tratada, cor por ambiente, legendas no meio da tela com tipografia expressiva, acelerar a fala (1.1x a 1.2x) quando ajudar.
 - Antes de usar qualquer serviço pago, avisar o dono e pedir autorização.
+- **Logo em vídeo, de qualquer empresa (regra do dono, 02/12/2026):** a logo entra SEMPRE animada, a partir do arquivo vetorial (SVG/PDF) rasterizado no tamanho final ou maior, com fundo transparente: nunca dentro de selo, caixa, pílula ou quadrado de cor, nunca PNG pequeno ampliado, nunca parada. Conferir o quadro a 100% (1080x1920) antes de entregar ou agendar. Vídeo que já tem logo errada "queimada" não vai ao ar: refazer a partir da fonte sem logo ou reenquadrar para tirá-la.
 
 ## "Modo ultracode ativado" = Modo Marcos
 - Quando o Marcos disser "modo ultracode ativado", é o **modo ultra criatividade** dele (TDAH master, full criatividade, 70 abas abertas na cabeça). Não é só o botão Ultracode da plataforma.

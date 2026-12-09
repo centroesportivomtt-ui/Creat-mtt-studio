@@ -20,6 +20,7 @@ def _dados(con, projeto: str) -> dict:
 
 
 ETAPAS_DE_ARQUIVO = ("ingest", "analise")
+FUNDO = ("entregas", "espelho")         # etapas de fundo (motor/etapas/__init__.FUNDO): fora do encadeamento do filme
 ESTADOS_FINAIS = ("entregue", "erro", "reprovado_qa")
 
 
@@ -42,9 +43,26 @@ def pronto_para_dirigir(con, projeto: str) -> bool:
 def tentar_dirigir(con, projeto: str) -> bool:
     if pronto_para_dirigir(con, projeto):
         banco.enfileirar(con, "catalogo", projeto, prioridade=3)
-        banco.mudar_estado(con, projeto, "dirigindo", "Material lido. Montando o catálogo para a direção.")
+        banco.mudar_estado(con, projeto, "dirigindo", "Material lido. Ouvindo as falas de novo e montando o catálogo.")
         return True
     return False
+
+
+def _superada(con, projeto: str, versao) -> bool:
+    """01/12: versão que já tem outra MAIS NOVA no projeto não segue na esteira (nem conferência, nem conserto). Sem isto, uma
+    versão antiga que terminava de montar depois abria uma segunda linha de conserto e disputava a fila com a atual."""
+    import re
+    if not versao or not re.match(r"^v[0-9]{1,4}\Z", str(versao)):
+        return False
+    n = int(str(versao)[1:])
+    # só conta versão mais nova que está NA ESTEIRA agora (montando ou conferindo): remontar uma versão antiga a pedido do dono segue valendo
+    ativas = [r["alvo"] for r in con.execute(
+        "SELECT alvo FROM jobs WHERE projeto=? AND etapa IN ('montagem','qa') AND estado IN ('pendente','rodando')", (projeto,))]
+    if not any(re.match(r"^v[0-9]{1,4}\Z", str(a or "")) and int(str(a)[1:]) > n for a in ativas):
+        return False
+    banco.emitir(con, projeto, "etapa_progresso", etapa="montagem", alvo=versao,
+                 mensagem=f"A {versao} foi deixada de lado: já existe uma versão mais nova.")
+    return True
 
 
 def depois(con, job: dict, saida: dict | None) -> None:
@@ -55,6 +73,8 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.enfileirar(con, "analise", projeto, alvo, prioridade=4)
     elif etapa == "analise":
         con.execute("UPDATE arquivos SET estado='analisado' WHERE projeto=? AND id=?", (projeto, alvo))
+        from motor.etapas import espelho
+        espelho.enfileirar(con, projeto, alvo)          # cópia no Cloudflare (desligada sem o "pode" do dono); não atrasa a edição
         tentar_dirigir(con, projeto)
     elif etapa == "catalogo":
         banco.enfileirar(con, "direcao", projeto, entrada=saida, prioridade=2)
@@ -67,12 +87,19 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.enfileirar(con, "montagem", projeto, versao, prioridade=2)
         banco.mudar_estado(con, projeto, "montando", f"Direção pronta. Montando a versão {versao}.")
     elif etapa == "montagem":
+        if _superada(con, projeto, alvo):
+            return
         banco.enfileirar(con, "qa", projeto, alvo, prioridade=1)
         banco.mudar_estado(con, projeto, "conferindo", "Conferência automática (áudio, logo, legendas, zona segura).")
     elif etapa == "qa":
         if saida.get("aprovado"):
             banco.enfileirar(con, "entrega", projeto, alvo, prioridade=1)
         else:
+            if _superada(con, projeto, alvo):
+                return
+            if saida.get("edl_externo"):
+                _parar_externo(con, projeto, alvo, saida)
+                return
             d = _dados(con, projeto)
             n = int(d.get("correcoes_auto", 0))
             if _cerebro_fixo(d):
@@ -90,16 +117,82 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
 
 
+def _parar_externo(con, projeto: str, alvo, saida: dict) -> None:
+    """02/12: a versão reprovada veio de um EDL mandado de fora (POST .../edl). Sem laço de conserto local (em 02/12 ele queimou
+    10 montagens seguidas num EDL externo): para na 1a reprovação, a versão fica `reprovada_qa` (a conferência já gravou) e o
+    projeto fica `reprovado_qa` com o motivo. Quem mandou o EDL conserta com o pré-voo e manda de novo."""
+    falhas = [f"{c.get('id')}: {str(c.get('detalhe') or '')[:160]}" for c in saida.get("checagens") or []]
+    motivo = " | ".join(falhas) or str(saida.get("resumo") or "reprovado")
+    de = (saida.get("edl_externo") or {}).get("de")
+    msg = (f"A conferência reprovou a {str(alvo).upper()} (EDL mandado de fora" + (f", a partir da {str(de).upper()}" if de else "") +
+           f"): {motivo[:600]}. Sem conserto automático: confira com o pré-voo e mande o EDL de novo.")
+    banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo, mensagem=msg, dados=saida)
+    banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"versao": alvo, "motivo": motivo[:1000], "edl_externo": True})
+
+
+MOTIVOS_TROCA = ("a música escolhida saiu da biblioteca", "a música nova não encaixou no filme", "pedido de troca de música inválido")
+
+
+def _volta_da_troca(con, job: dict, msg: str) -> bool:
+    """Troca de música que falhou de vez (onda 3): a versão de origem continua entregue e intacta, então o projeto volta para
+    'entregue' com a frase do motivo, em vez de ir a 'erro' (o dono não perde a tela do filme pronto por uma troca opcional).
+    Só quando a versão de origem ainda existe e está entregue; senão segue o caminho de sempre ('erro')."""
+    import re
+    ent = job.get("entrada")
+    if isinstance(ent, str):
+        try:
+            ent = json.loads(ent or "{}")
+        except ValueError:
+            ent = {}
+    tt = (ent or {}).get("trocar_trilha") if isinstance(ent, dict) else None
+    if not isinstance(tt, dict):
+        return False
+    de = str(tt.get("de") or "")
+    if not re.match(r"^v[0-9]{1,3}\Z", de):
+        return False
+    r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (job["projeto"], de)).fetchone()
+    if r is None or r["estado"] != "entregue":
+        return False
+    base = (msg or "").split(":", 1)[0].strip()
+    if base in MOTIVOS_TROCA or re.match(r"^a v[0-9]{1,3} não tem direção guardada\Z", base):
+        motivo = base.replace(f"a {de} ", f"a {de.upper()} ")
+    elif base.startswith("a direção da versão de origem ficou fora do schema"):
+        motivo = f"a direção guardada da {de.upper()} não pôde ser reaproveitada"
+    else:
+        from motor.etapas import passos
+        motivo = passos.causa(msg or "")
+    frase = ("A troca de música não deu certo" + (f" ({motivo})" if motivo else "") +
+             f". A {de.upper()} continua pronta e guardada; se quiser, peça outra música na conversa.")
+    banco.mudar_estado(con, job["projeto"], "entregue", frase, dados={"detalhe": (msg or "")[:300]})
+    return True
+
+
 def falha_definitiva(con, job: dict, mensagem: str) -> None:
     """Job que não vai mais ser tentado. Arquivo: fica de fora (com aviso) e o projeto segue com o resto.
     Qualquer outra etapa: o projeto vai para 'erro' com a mensagem (o relógio do site para e o dono vê o motivo)."""
+    from motor.etapas import passos
     etapa, projeto, alvo = job["etapa"], job["projeto"], job.get("alvo")
     msg = (mensagem or "").strip().splitlines()[-1][:300] if mensagem else "falhou"
+    if etapa in FUNDO:                  # entregas/espelho: o filme e o original estão seguros no editor; o projeto não vai a "erro"
+        from motor.backup import sem_segredo     # o detalhe técnico fica no log do servidor; o dono lê uma frase clara
+        print(f"[{etapa}] {projeto}/{alvo}: {sem_segredo(msg)}", flush=True)
+        o_que = "O envio para a página de entregas" if etapa == "entregas" else "A cópia do material no Cloudflare"
+        banco.emitir(con, projeto, "aviso", alvo=None if alvo in (None, "-") else alvo,
+                     mensagem=f"{o_que} não deu certo agora. O material está seguro no editor.")
+        return
+    nums = passos.numeros_do_job(con, job)
     if etapa in ETAPAS_DE_ARQUIVO and alvo not in (None, "-"):
         con.execute("UPDATE arquivos SET estado='falhou' WHERE projeto=? AND id=?", (projeto, alvo))
         nome = con.execute("SELECT nome FROM arquivos WHERE projeto=? AND id=?", (projeto, alvo)).fetchone()
-        banco.emitir(con, projeto, "aviso", etapa=etapa, alvo=alvo,
-                     mensagem=f"O arquivo {nome['nome'] if nome else alvo} não pôde ser lido e ficou de fora: {msg}")
+        # frase para o dono (o nome do arquivo pode aparecer para ele; ao Nimbus só chega como de_fora) e o técnico recolhido
+        quem = f"O vídeo {nums['n']} ({nome['nome'] if nome else alvo})" if nums.get("n") else f"O arquivo {nome['nome'] if nome else alvo}"
+        from motor import importar                            # aqui dentro: importar já puxa o banco, e a mesa não precisa dele no boot
+        if str(msg).startswith(importar.MSG_SEM_ESPACO):      # o disco encheu: o vídeo não tem defeito, e o dono precisa saber
+            resto = str(msg)[len(importar.MSG_SEM_ESPACO) + 2:]
+            frase = f"Nada foi importado: faltou espaço no disco do editor. {resto[:1].upper()}{resto[1:]}"
+        else:
+            frase = f"{quem} não pôde ser lido e ficou de fora. O resto do material segue."
+        banco.emitir(con, projeto, "aviso", etapa=etapa, alvo=alvo, mensagem=frase, dados={"detalhe": msg})
         r = con.execute("SELECT SUM(estado='analisado') lidos, SUM(estado NOT IN ('analisado','falhou')) pendentes "
                         "FROM arquivos WHERE projeto=?", (projeto,)).fetchone()
         if (r["pendentes"] or 0) == 0 and not (r["lidos"] or 0) and _dados(con, projeto).get("envio_fechado"):
@@ -107,9 +200,12 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
         else:
             tentar_dirigir(con, projeto)
         return
+    if etapa == "direcao" and _volta_da_troca(con, job, msg):
+        return
     if etapa in ("montagem", "qa", "entrega") and alvo not in (None, "-"):
         con.execute("UPDATE versoes SET estado='erro' WHERE projeto=? AND id=? AND estado!='entregue'", (projeto, alvo))
-    banco.mudar_estado(con, projeto, "erro", f"A etapa {etapa} falhou de vez: {msg}")
+    banco.mudar_estado(con, projeto, "erro", passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), e=msg, vai_tentar=False),
+                       dados={"detalhe": msg})
 
 
 def reconciliar(con) -> int:
@@ -120,10 +216,12 @@ def reconciliar(con) -> int:
     abertos = con.execute(f"SELECT id FROM projetos WHERE estado NOT IN ({','.join('?' * len(ESTADOS_FINAIS))})", ESTADOS_FINAIS).fetchall()
     for p in abertos:
         pid = p["id"]
-        ativo = con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone()
+        ativo = con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN (?,?) LIMIT 1",
+                            (pid, *FUNDO)).fetchone()
         if ativo:
             continue
-        j = con.execute("SELECT * FROM jobs WHERE projeto=? AND estado='feito' ORDER BY atualizado DESC LIMIT 1", (pid,)).fetchone()
+        j = con.execute("SELECT * FROM jobs WHERE projeto=? AND estado='feito' AND etapa NOT IN (?,?) ORDER BY atualizado DESC LIMIT 1",
+                        (pid, *FUNDO)).fetchone()
         if j is None:
             continue
         job = dict(j)
