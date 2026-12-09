@@ -196,6 +196,12 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
 
 # 09/12 (dono: o ajuste não pode refazer o filme inteiro): no ajuste pedido pelo dono, o que o pedido não cita volta a ser o da
 # direção anterior, campo a campo, depois do diretor e do crítico. Assim "tira a parte do corredor" nunca troca a música.
+ANGULOS_ULTRA = (
+    "\nÂNGULO DESTE DIRETOR: retenção. Gancho nos 2 primeiros segundos, nada de ar morto, cada trecho puxa o seguinte, final com convite claro.",
+    "\nÂNGULO DESTE DIRETOR: cinema. O pulo do gato visual (transição motivada, tipografia cinética, cor por cena, zoom no AUGE) que faz perguntar \"como fizeram isso?\".",
+    "\nÂNGULO DESTE DIRETOR: verdade e emoção. A história pelo conflito e pela fala mais forte, emoção real, nada inventado.",
+)
+
 _TEMAS_PRESERVADOS = {
     "trilha": r"m[uú]sic|trilha|batida|\bbpm\b|ritmo|animad|calm|agitad|som de fundo",
     "estilo": r"estilo|\bcor\b|cores|look|filtro|tom\b|clim|escur|clar|contraste",
@@ -231,9 +237,10 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
     sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao)
     prompt_tokens = orcamento.estimar_tokens(sistema + cat_txt + pedido_txt)
     usos = []
+    ultra = (pedido or {}).get("modo") == "ultra" and not correcao
     with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as ps:
-        direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt, esquema=esquema,
-                                     maximo_saida=getattr(cfg, "orcamento_saida", 4000))
+        direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + (ANGULOS_ULTRA[0] if ultra else ""),
+                                     esquema=esquema, maximo_saida=getattr(cfg, "orcamento_saida", 4000))
         usos.append(dict(u, chamada="diretor"))
         if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
             direcao = preservar_no_ajuste(direcao, correcao["direcao_anterior"], correcao["reprovacao"])
@@ -257,9 +264,42 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                              movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido)
 
     edl, problemas = tentar(direcao)
+    rivais: list = []
+    if ultra:
+        # 09/12 (barra ULTRA no editor): mais 2 diretores com outros ângulos; fica a direção que resolve com menos problemas e
+        # menos avisos, e as outras vão ao crítico como ideias para enxertar
+        cands = [(direcao, edl, problemas)]
+        for i, ang in enumerate(ANGULOS_ULTRA[1:], start=2):
+            try:
+                with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as px:
+                    d2, u3 = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
+                                             maximo_saida=getattr(cfg, "orcamento_saida", 4000))
+                    usos.append(dict(u3, chamada="diretor"))
+                    if ao_usar:
+                        ao_usar(usos[-1], len(usos) - 1)
+                    px.modelo = px.modelo or _modelo_do_uso(u3)
+                    if isinstance(d2, dict) and isinstance(d2.get("riscos"), list):
+                        d2["riscos"] = [str(r)[:200] for r in d2["riscos"]][:6]
+                    if validar.erros("direcao", d2):
+                        px.achou(f"Diretor {i}: direção fora do contrato, descartada")
+                        continue
+                    e2, p2 = tentar(d2)
+                    px.achou(f"Diretor {i}: {'resolveu' if e2 else 'não resolveu'}" + (f", conceito {d2.get('conceito')}" if d2.get("conceito") else ""))
+                    cands.append((d2, e2, p2))
+            except Exception:  # noqa: BLE001 - um rival que falha nunca derruba a direção principal
+                continue
+        def pontos(c):
+            d_, e_, p_ = c
+            return (e_ is not None, -len(p_ or []), -len((e_ or {}).get("origem", {}).get("avisos") or []))
+        cands.sort(key=pontos, reverse=True)
+        direcao, edl, problemas = cands[0]
+        rivais = [c[0] for c in cands[1:]]
     critica = "não rodou"
     if criticar:
-        avisos = problemas or (edl["origem"]["avisos"] if edl else [])
+        avisos = list(problemas or (edl["origem"]["avisos"] if edl else []))
+        for k, r in enumerate(rivais[:2], start=1):   # modo ultra: as ideias dos outros diretores entram como pontos a considerar
+            avisos.append(f"ideia do diretor rival {k} (enxerte se melhorar o filme): conceito «{r.get('conceito')}», gancho "
+                          f"{json.dumps(r.get('gancho'), ensure_ascii=False)[:300]}")
         with passos.passo("direcao.critico", ferramenta=_ferramenta_cerebro(cerebro), avisos=len(avisos)) as pc:
             revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
             if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
