@@ -82,6 +82,12 @@ def precos_pior(modelo: str) -> tuple:
     """Preço por componente no pior caso: o maior entre o modelo configurado e os de fallback. Modelo fora da tabela
     vale o maior preço da tabela (nunca o mais barato)."""
     tabela = orcamento.PRECOS
+    if modelo.startswith("gemini-"):
+        # 09/12: a conversa no Gemini não passa pelo fallback do servidor da Anthropic; o pior caso é o maior preço da fila
+        # do Gemini (o tradutor pode pular para o próximo modelo), nunca o do Opus
+        gem = [v for k, v in tabela.items() if k.startswith("gemini-")]
+        if gem:
+            return tuple(max(c[i] for c in gem) for i in range(5))
     if modelo in tabela:
         cands = [tabela[modelo]] + [tabela[m] for m in MODELOS_FALLBACK if m in tabela]
     else:
