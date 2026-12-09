@@ -341,6 +341,7 @@ def rodar(ctx) -> dict:
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
+    marcar_pedido(r["edl"]["origem"], correcao)
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
@@ -357,6 +358,16 @@ def rodar(ctx) -> dict:
                  mensagem=f"Direção pronta ({r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala). Custo: US$ {total['custo_usd']:.2f}.",
                  dados={"tokens": total, "avisos": r["avisos"][:5]})
     return {"versao": v, "duracao": r["edl"]["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"], "cerebro": cerebro.nome}
+
+
+def marcar_pedido(origem: dict, correcao: dict | None) -> None:
+    """09/12 ("não sei se o vídeo foi mesmo corrigido"): a versão nova guarda de qual veio e, quando nasce do ajuste pedido
+    pelo dono, o texto dele. A tela mostra "V6 responde a: «...»" e compara com a anterior."""
+    c = correcao or {}
+    if c.get("versao_anterior"):
+        origem["de"] = str(c["versao_anterior"])
+    if isinstance(c.get("reprovacao"), str) and c["reprovacao"].strip():
+        origem["pedido"] = c["reprovacao"].strip()[:500]
 
 
 MAX_CONSERTOS_SEGUIDOS = 8     # custo zero: o editor conserta sozinho até 8 vezes seguidas (30/11); depois o diretor assume
@@ -417,7 +428,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     v = f"v{n}"
     if edl_ant.get("origem", {}).get("manual") or edl_ant.get("origem", {}).get("cerebro") == "direcao_manual":
         novo["origem"]["manual"] = True                      # a linhagem do corte manual continua protegida do diretor
-    novo["origem"].update({"versao": v, "cerebro": "conserto_local",
+    novo["origem"].pop("pedido", None)                       # 09/12: o pedido do dono era da versão anterior; esta responde à conferência
+    novo["origem"].update({"versao": v, "cerebro": "conserto_local", "de": f"v{n_ant}",
                            "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})
     erros = validar.erros("edl", novo)
     if erros:
@@ -623,6 +635,7 @@ def _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao) -> dict:
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
     edl["origem"].update({"versao": v, "cerebro": "fixture-edl", "fontes_do_envio": trocadas})
+    marcar_pedido(edl["origem"], correcao)
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "fixture-edl"})

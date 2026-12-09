@@ -5,7 +5,7 @@
 import Cor from '@/componentes/Cor';
 import { Check, ChevronDown } from 'lucide-react';
 import LinkCliente from '@/componentes/LinkCliente';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ApagarProjeto from './ApagarProjeto';
 import { avisar } from './Avisos';
 import Gaveta from './Gaveta';
@@ -27,6 +27,24 @@ import {
   type ClientesEntregas, type Entregas, type ResumoNuvem, nomeCliente } from '@/lib/estados';
 
 type EstadoImportar = { indo: boolean; pendente: boolean };
+// 09/12 ("não sei se o vídeo foi mesmo corrigido"): o motor diz em GET /versoes de qual versão cada uma veio, o ajuste que
+// ela responde, quem dirigiu e o que mudou; e dá o filme da reprovada para comparar no mesmo segundo, sem sair da tela.
+type OrigemVersao = { de: string | null; pedido: string | null; cerebro: string | null; modelo: string | null; quem: string | null; mudancas: string[] };
+type ExtraVersao = { origem?: OrigemVersao | null; comparar_video?: string | null };
+type VersaoTela = Versao & ExtraVersao;
+type Comparacao = { depois: string; antes: string; naTela: string };
+const MUDANCAS_A_VISTA = 5;
+const ESTILO_SELO: CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', width: 'fit-content', padding: '3px 9px', borderRadius: 999,
+  border: '1px solid var(--cor-linha)', font: '700 13px/1.3 var(--fonte-dado)', color: 'var(--cor-tinta-2)',
+};
+const ESTILO_LISTA: CSSProperties = { margin: '4px 0 0', paddingLeft: 18, display: 'grid', gap: 2, fontSize: 14, lineHeight: 1.45, color: 'var(--cor-tinta)' };
+/** endereço do filme de uma versão no player: a entregue pelo caminho de sempre; a reprovada pela rota de comparar (só na tela) */
+function urlDoFilme(v: VersaoTela | undefined): string | null {
+  if (!v) return null;
+  if (v.estado === 'entregue' && v.video) return `/api/motor/v1/arquivos/${v.video}`;
+  return v.comparar_video ? `/api/motor${v.comparar_video}` : null;
+}
 const SEM_IMPORTACAO: EstadoImportar = { indo: false, pendente: false };
 const TETO_MS = 30 * 60 * 1000;
 const ESTADOS_ABERTOS = ['recebendo', 'lendo'];
@@ -86,6 +104,10 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
   const [mandarEnt, setMandarEnt] = useState(true);      // o dono pode aprovar SEM mandar (a página é pública para quem tem o link)
   const [entregas, setEntregas] = useState<Record<string, Entregas>>({});
   const entregasLigadas = useRef(false);
+  const [extras, setExtras] = useState<Record<string, ExtraVersao>>({});   // origem e filme para comparar (GET /versoes)
+  const [comparando, setComparando] = useState<Comparacao | null>(null);
+  const playerRef = useRef<HTMLVideoElement>(null);
+  const posicao = useRef<{ t: number; tocar: boolean } | null>(null);      // o segundo a manter quando a fonte do player troca
   const formPedido = useRef<HTMLFormElement>(null);
   const barraRef = useRef<HTMLDivElement>(null);
   // trava síncrona: o toque duplo chega antes de o React redesenhar o botão apagado, então `disabled` sozinho não basta
@@ -98,17 +120,24 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
   const leituraR11 = useRef(0);
   const [sinalR11, setSinalR11] = useState(0);                         // cada evento estado/etapa_erro relê a R11
 
-  // O estado das entregas mora em GET /versoes (o mesmo contrato do motor); só é pedido com as entregas ligadas.
+  // GET /versoes (o mesmo contrato do motor): o estado das entregas (só com as entregas ligadas) e, desde 09/12, a origem de
+  // cada versão e o filme para comparar. Lido sempre, a cada recarga.
   const carregarEntregas = useCallback(async () => {
-    if (!entregasLigadas.current) return;
     const r = await fetch(`/api/motor/v1/projetos/${inicial.id}/versoes`, { cache: 'no-store' }).catch(() => null);
     if (!r?.ok) return;                       // rede caiu: fica o último estado conhecido, nada some da tela
     const c = await r.json().catch(() => null);
-    const lista: Versao[] = Array.isArray(c) ? c : Array.isArray(c?.versoes) ? c.versoes : [];
+    const lista: VersaoTela[] = Array.isArray(c) ? c : Array.isArray(c?.versoes) ? c.versoes : [];
     const m: Record<string, Entregas> = {};
-    for (const v of lista) if (v?.entregas && typeof v.entregas.estado === 'string') m[v.id] = v.entregas;
-    setEntregas(m);
+    const x: Record<string, ExtraVersao> = {};
+    for (const v of lista) {
+      if (!v?.id) continue;
+      if (v.entregas && typeof v.entregas.estado === 'string') m[v.id] = v.entregas;
+      x[v.id] = { origem: v.origem && Array.isArray(v.origem.mudancas) ? v.origem : null, comparar_video: v.comparar_video ?? null };
+    }
+    setExtras(x);
+    if (entregasLigadas.current) setEntregas(m);
   }, [inicial.id]);
+  useEffect(() => { void carregarEntregas(); }, [carregarEntregas]);
 
   const recarregar = useCallback(() => {
     if (recarga.current) clearTimeout(recarga.current);
@@ -375,7 +404,8 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
     ir();
   };
 
-  const versoes = [...(p.versoes ?? [])].reverse().map((v) => (entregas[v.id] ? { ...v, entregas: entregas[v.id] } : v));
+  const versoes: VersaoTela[] = [...(p.versoes ?? [])].reverse()
+    .map((v) => ({ ...v, ...extras[v.id], ...(entregas[v.id] ? { entregas: entregas[v.id] } : {}) }));
   // Regra do dono: nunca mostrar versão com erro conhecido. Só a versão ENTREGUE (QA aprovado) toca e baixa.
   const assistir = versoes.find((v) => v.estado === 'entregue' && v.video) ?? null;
   const emProducao = versoes.find((v) => v.estado !== 'entregue' && v.estado !== 'reprovada') ?? null;
@@ -383,6 +413,40 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
   const seguradas = versoes.filter((v) => v.estado === 'reprovada_qa' && v.video);
   const seguradaPadrao = emProducao?.estado === 'reprovada_qa' && emProducao.video ? emProducao.id : null;
   const seguradaNaTela = seguradaSel && seguradas.some((v) => v.id === seguradaSel) ? seguradaSel : seguradaPadrao;
+  // Comparar com a anterior: o MESMO player troca de fonte e volta ao mesmo segundo (nada de página nova; no celular também)
+  const porId = (vid: string) => versoes.find((v) => v.id === vid);
+  const comparacao = comparando && assistir && urlDoFilme(porId(comparando.antes)) && urlDoFilme(porId(comparando.depois)) ? comparando : null;
+  const naTela = comparacao ? porId(comparacao.naTela) ?? assistir : assistir;
+  const srcPlayer = comparacao ? urlDoFilme(naTela ?? undefined) : assistir?.video ? `/api/motor/v1/arquivos/${assistir.video}#t=0.1` : null;
+  const guardarPosicao = () => {
+    const el = playerRef.current;
+    if (el) posicao.current = { t: el.currentTime || 0, tocar: !el.paused && !el.ended };
+  };
+  const mostrarNoPlayer = (vid: string) => {
+    if (!comparacao || vid === comparacao.naTela) return;
+    guardarPosicao();
+    setComparando({ ...comparacao, naTela: vid });
+  };
+  const alternarComparacao = (depois: string, antes: string) => {
+    guardarPosicao();
+    if (comparacao && comparacao.depois === depois && comparacao.antes === antes) { setComparando(null); return; }
+    const agoraNaTela = comparacao?.naTela ?? assistir?.id;
+    setComparando({ depois, antes, naTela: agoraNaTela === depois ? antes : depois });
+    const el = playerRef.current;
+    el?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+  };
+  const aoCarregarFilme = (e: SyntheticEvent<HTMLVideoElement>) => {
+    const pos = posicao.current;
+    if (!pos) return;
+    posicao.current = null;
+    const el = e.currentTarget;
+    const fim = Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.05 : pos.t;
+    el.currentTime = Math.max(0, Math.min(pos.t, fim));
+    if (pos.tocar) void el.play().catch(() => {});      // sem o toque (política do navegador), fica parado no mesmo segundo
+  };
+  // a versão anterior mostra qual versão respondeu ao ajuste dela
+  const respondidaEm: Record<string, string> = {};
+  for (const v of versoes) if (v.origem?.de && v.origem.pedido && !respondidaEm[v.origem.de]) respondidaEm[v.origem.de] = v.id;
   const assistirSegurada = (vid: string) => {
     setSeguradaSel(vid);
     setSeguradaAberta(true);
@@ -743,8 +807,26 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
       )}
       {assistir ? (
         <div className="filme" key={assistir.id} data-revelar={revelar ? 'sim' : undefined} data-teste="filme">
-          <video className="player" controls playsInline preload="metadata" data-teste="player" data-versao={assistir.id}
-            src={`/api/motor/v1/arquivos/${assistir.video}#t=0.1`} aria-label={`Versão ${assistir.id}`} />
+          {comparacao && naTela && (
+            <p className="campo__rotulo" aria-live="polite" data-teste="comparando-na-tela" style={{ margin: '0 0 var(--r2)' }}>
+              Na tela: {naTela.id.toUpperCase()} ({naTela.id === comparacao.antes ? 'antes' : 'depois'}, {ROTULO_VERSAO[naTela.estado] ?? naTela.estado})
+            </p>
+          )}
+          <video ref={playerRef} className="player" controls playsInline preload="metadata" data-teste="player" data-versao={naTela?.id ?? assistir.id}
+            src={srcPlayer ?? undefined} aria-label={`Versão ${naTela?.id ?? assistir.id}`} onLoadedMetadata={aoCarregarFilme} />
+          {comparacao && (
+            <div role="group" aria-label="Comparar versões no mesmo segundo" data-teste="comparar-controle"
+              style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--r2)', marginTop: 'var(--r2)' }}>
+              {[comparacao.antes, comparacao.depois].map((vid) => (
+                <button key={vid} type="button" className="chip-alternar" aria-pressed={comparacao.naTela === vid} data-teste={`comparar-${vid}`}
+                  onClick={() => mostrarNoPlayer(vid)}>
+                  {vid.toUpperCase()} · {vid === comparacao.antes ? 'antes' : 'depois'}
+                </button>
+              ))}
+              <button type="button" className="botao botao--secundario botao--pequeno" data-teste="comparar-sair"
+                onClick={() => { guardarPosicao(); setComparando(null); }}>Sair da comparação</button>
+            </div>
+          )}
           {/* o relógio vira a etiqueta: assinatura Aba 71 + quanto tempo a edição levou */}
           {inicioRelogio !== null && fimRelogio !== null && (
             <p className="filme__etiqueta" data-teste="feito-em"><span className="etiqueta-aba" aria-hidden="true">Aba 71</span>feito em {tc(decorrido)}</p>
@@ -766,6 +848,10 @@ export default function Projeto({ inicial, parteMB }: { inicial: TProjeto; parte
             naBarra={v.id === assistir?.id} aoAbrirAjuste={() => setAjusteDe(v.id)} aoAbrirMais={() => setMaisDe(v.id)}
             aoAprovar={() => aprovar(v.id)} batendo={batendo}
             seguradaNaTela={seguradaAberta && seguradaNaTela === v.id} aoAssistirSegurada={() => assistirSegurada(v.id)}
+            respondidaEm={respondidaEm[v.id] ?? null}
+            comparar={assistir && v.origem?.de && urlDoFilme(v) && urlDoFilme(porId(v.origem.de))
+              ? { com: v.origem.de, ativo: comparacao?.depois === v.id && comparacao.antes === v.origem.de,
+                  aoTocar: () => alternarComparacao(v.id, v.origem!.de!) } : null}
             clientes={clientesEnt} cliente={clienteEnt} aoTrocarCliente={setClienteEnt} mandar={mandarEnt} aoMandar={setMandarEnt}
             aoMudarEntregas={(e) => { setEntregas((m) => ({ ...m, [v.id]: e })); recarregar(); }} />;
         return (<>
@@ -1210,10 +1296,14 @@ export function resumoConferencia(qa: { aprovado?: boolean; checagens: Checagem[
 // naBarra: é a versão no player; o Aprovar e o "Pedir ajuste" dela moram na barra de comando (data-teste num lugar só).
 // Onda 2: a linha fica curta (nome, estado, conferência numa frase); Baixar, conferência em detalhes, cor e link do cliente
 // moram na gaveta "Mais da versão", e o ajuste abre a gaveta "Pedir ajuste".
-function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, batendo, aoAprovar, clientes, cliente, aoTrocarCliente, aoMudarEntregas, mandar, aoMandar, seguradaNaTela, aoAssistirSegurada }: {
-  pid: string; v: Versao; aprovada: boolean; naBarra: boolean; aoAbrirAjuste: () => void; aoAbrirMais: () => void;
+function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, batendo, aoAprovar, clientes, cliente, aoTrocarCliente, aoMudarEntregas, mandar, aoMandar, seguradaNaTela, aoAssistirSegurada, respondidaEm, comparar }: {
+  pid: string; v: VersaoTela; aprovada: boolean; naBarra: boolean; aoAbrirAjuste: () => void; aoAbrirMais: () => void;
   /** a segurada desta linha já está aberta no lugar do player; o toque abre a versão segurada lá em cima */
   seguradaNaTela: boolean; aoAssistirSegurada: () => void;
+  /** a versão que nasceu do ajuste pedido nesta (09/12) */
+  respondidaEm: string | null;
+  /** "Comparar com a V5": o player alterna entre esta e a anterior no mesmo segundo; null = sem filme das duas */
+  comparar: { com: string; ativo: boolean; aoTocar: () => void } | null;
   batendo: boolean; aoAprovar: () => Promise<unknown>;
   clientes: ClientesEntregas | null; cliente: string; aoTrocarCliente: (c: string) => void; aoMudarEntregas: (e: Entregas) => void;
   mandar: boolean; aoMandar: (sim: boolean) => void;
@@ -1246,7 +1336,8 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
         </div>
       )}
       {qa && <p className="versao__conferencia" data-teste="qa-resumo" data-ok={qa.aprovado ? 'true' : 'false'}>{resumoConferencia(qa)}</p>}
-      {v.reprovacao && <p className="aviso">Ajuste pedido: “{v.reprovacao}”</p>}
+      {v.origem && <OrigemDaVersao v={v} origem={v.origem} />}
+      {v.reprovacao && <p className="aviso">Ajuste pedido: “{v.reprovacao}”{respondidaEm ? ` Virou a ${respondidaEm.toUpperCase()}.` : ''}</p>}
       {aprovada && <p className="aprovada" data-teste="aprovada"><span className="claquete claquete--bateu" aria-hidden="true" />Corta! Aprovada por você. Bora postar.</p>}
       {(v.entregas || (aprovada && entregue && clientes)) && (
         <NasEntregas pid={pid} v={v} cliente={cliente} aoMudar={aoMudarEntregas} />
@@ -1255,6 +1346,12 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
         {temMais && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="mais-versao" aria-haspopup="dialog" onClick={aoAbrirMais}>
             Mais da {v.id.toUpperCase()}
+          </button>
+        )}
+        {comparar && (
+          <button className="botao botao--secundario botao--pequeno" type="button" data-teste="comparar-versao" aria-pressed={comparar.ativo}
+            onClick={comparar.aoTocar}>
+            {comparar.ativo ? 'Sair da comparação' : `Comparar com a ${comparar.com.toUpperCase()}`}
           </button>
         )}
         {v.estado === 'reprovada_qa' && v.video && !seguradaNaTela && (
@@ -1272,6 +1369,40 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
         )}
       </div>
     </li>
+  );
+}
+
+// 09/12: o cartão que responde "foi corrigido? o que mudou? quem fez?" em cada versão.
+function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) {
+  const nome = v.id.toUpperCase();
+  const de = origem.de ? origem.de.toUpperCase() : null;
+  const aVista = origem.mudancas.slice(0, MUDANCAS_A_VISTA);
+  const resto = origem.mudancas.slice(MUDANCAS_A_VISTA);
+  return (
+    <div className="versao__origem" data-teste="origem-versao" style={{ display: 'grid', gap: 'var(--r2)' }}>
+      {origem.pedido && (
+        <p className="nuvem-resumo" data-teste="responde-a" style={{ margin: 0, color: 'var(--cor-tinta)', overflowWrap: 'anywhere' }}>
+          <strong>{nome} responde a:</strong> «{origem.pedido}»
+        </p>
+      )}
+      {de && (
+        <div data-teste="o-que-mudou">
+          <p className="campo__rotulo" style={{ margin: 0 }}>O que mudou desde a {de}</p>
+          {aVista.length > 0 ? (
+            <ul style={ESTILO_LISTA}>{aVista.map((m, i) => <li key={i}>{m}</li>)}</ul>
+          ) : (
+            <p className="aviso" style={{ margin: '4px 0 0' }}>Duração, falas, planos, música e legendas ficaram iguais; a mudança é de acabamento.</p>
+          )}
+          {resto.length > 0 && (
+            <details>
+              <summary className="aviso" style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}>Mais {resto.length} {resto.length === 1 ? 'mudança' : 'mudanças'}</summary>
+              <ul style={{ ...ESTILO_LISTA, marginTop: 0 }}>{resto.map((m, i) => <li key={i}>{m}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
+      {origem.quem && <span style={ESTILO_SELO} data-teste="quem-dirigiu" data-cerebro={origem.cerebro ?? undefined}>{origem.quem}</span>}
+    </div>
   );
 }
 

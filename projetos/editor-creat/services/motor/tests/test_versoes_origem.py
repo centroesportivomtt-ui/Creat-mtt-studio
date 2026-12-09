@@ -1,0 +1,91 @@
+"""GET /versoes diz de onde veio cada versão e o que mudou; o filme de uma versão reprovada dá para comparar na tela (09/12)."""
+import json
+
+from conversa_util import app_conversa, con, novo_projeto  # noqa: F401
+from motor import config
+
+
+def _arm():
+    from motor.provedores import armazenamento_de
+    return armazenamento_de(config.carregar())
+
+
+def _gravar(arm, chave, dado):
+    p = arm.caminho_local(chave)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(dado, bytes):
+        p.write_bytes(dado)
+    else:
+        p.write_text(json.dumps(dado), encoding="utf-8")
+
+
+def _edl(dur, voz, origem, trilha="biblioteca/trilhas/energia_01.mp3"):
+    return {"versao": "1", "projeto": "x", "origem": origem, "duracao": dur, "planos": [{"id": "P1"}, {"id": "P2"}],
+            "voz": [{"id": f"V{i}", "fonte": f, "s0": a, "s1": b, "t0": float(i), "t1": float(i) + 1, "texto": t}
+                    for i, (f, a, b, t) in enumerate(voz)],
+            "trilha": {"chave": trilha}, "legendas": {"palavras": [[0, 1, "oi", 0]]}, "motion": [], "fx": []}
+
+
+FALAS = [("C01", 1.0, 4.0, "a gente chegou cedo"), ("C02", 10.0, 14.0, "aqui é o corredor do fundo")]
+
+
+def test_versoes_trazem_origem_mudancas_e_quem_dirigiu(app_conversa):
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado="entregue", versoes=[("v1", "reprovada"), ("v2", "reprovada"), ("v3", "entregue"), ("v4", "montando")])
+        k = con()
+        try:
+            k.execute("UPDATE versoes SET reprovacao=? WHERE projeto=? AND id='v1'", ("começa mais rápido", pid))
+            k.execute("UPDATE versoes SET reprovacao=? WHERE projeto=? AND id='v2'", ("tira a parte do corredor", pid))
+        finally:
+            k.close()
+        arm = _arm()
+        # v1: primeira versão; v2: antiga (antes de 09/12, sem origem.de), nasceu do ajuste da v1 com o Claude
+        _gravar(arm, f"saidas/{pid}/v1/edl.json", _edl(45.0, FALAS, {"cerebro": "gemini"}))
+        _gravar(arm, f"saidas/{pid}/v2/edl.json", _edl(42.0, FALAS, {"cerebro": "anthropic"}))
+        _gravar(arm, f"projetos/{pid}/uso_2.json", {"chamadas": [{"chamada": "critico", "modelo": "claude-sonnet-5-5"},
+                                                                  {"modelo": "claude-opus-5-5"}]})
+        # v3: responde ao ajuste da v2 (origem.pedido gravado pela direção)
+        _gravar(arm, f"saidas/{pid}/v3/edl.json", _edl(38.8, FALAS[:1], {"cerebro": "gemini", "de": "v2", "pedido": "tira a parte do corredor"},
+                                                        trilha="biblioteca/trilhas/calma_03.mp3"))
+        _gravar(arm, f"projetos/{pid}/uso_3.json", {"chamadas": [{"modelo": "gemini-4-carbon"}]})
+        # v4: conserto local copiou o EDL da v3 (com o pedido dela): o pedido não vale aqui, as mudanças são as do conserto
+        _gravar(arm, f"saidas/{pid}/v4/edl.json", _edl(38.8, FALAS[:1], {
+            "cerebro": "conserto_local", "de": "v2", "pedido": "tira a parte do corredor",
+            "conserto_local": {"de": "v3", "feitos": ["legendas: sobem de 0,62 para 0,55 (texto fora da zona segura)"]}}))
+        for v in ("v1", "v2", "v3", "v4"):
+            _gravar(arm, f"saidas/{pid}/{v}/final.mp4", b"\x00" * 64)
+
+        vs = {v["id"]: v for v in c.get(f"/v1/projetos/{pid}/versoes").json()["versoes"]}
+        assert vs["v1"]["origem"] == {"de": None, "pedido": None, "cerebro": "gemini", "modelo": None, "quem": "Gemini dirigiu", "mudancas": []}
+        o2 = vs["v2"]["origem"]
+        assert o2["de"] == "v1" and o2["pedido"] == "começa mais rápido"            # deduzido da v1 reprovada com texto
+        assert o2["modelo"] == "claude-opus-5-5" and o2["quem"] == "Claude Opus 5.5 dirigiu"
+        assert o2["mudancas"] == ["Ficou 3 s mais curto (45 → 42 s)"]
+        o3 = vs["v3"]["origem"]
+        assert o3["de"] == "v2" and o3["pedido"] == "tira a parte do corredor" and o3["quem"] == "Gemini 4 Carbon dirigiu"
+        assert o3["mudancas"] == ["Ficou 3,2 s mais curto (42 → 38,8 s)", "Saiu a fala «aqui é o corredor do fundo»",
+                                  "Música trocada: «energia 01» → «calma 03»"]
+        o4 = vs["v4"]["origem"]
+        assert o4 == {"de": "v3", "pedido": None, "cerebro": "conserto_local", "modelo": None, "quem": "Conserto rápido, sem custo",
+                      "mudancas": ["legendas: sobem de 0,62 para 0,55 (texto fora da zona segura)"]}
+        # comparar: reprovada e entregue têm filme na tela; a que está montando, não
+        assert vs["v2"]["comparar_video"] == f"/v1/projetos/{pid}/versoes/v2/comparar/video"
+        assert vs["v3"]["comparar_video"] and vs["v4"]["comparar_video"] is None
+        assert vs["v2"]["video"] is None and vs["v2"]["link"] is None                # a regra de não baixar continua
+
+
+def test_video_para_comparar_so_na_tela(app_conversa):
+    with app_conversa() as c:
+        pid = novo_projeto(c, versoes=[("v1", "reprovada"), ("v2", "montando"), ("v3", "entregue")])
+        arm = _arm()
+        _gravar(arm, f"saidas/{pid}/v1/final.mp4", b"abcdefghij" * 10)
+        _gravar(arm, f"saidas/{pid}/v2/final.mp4", b"x" * 10)
+        r = c.get(f"/v1/projetos/{pid}/versoes/v1/comparar/video", headers={"range": "bytes=0-9"})
+        assert r.status_code == 206 and r.content == b"abcdefghij"
+        assert r.headers["cache-control"] == "no-store, private" and r.headers["content-disposition"] == "inline"
+        assert c.head(f"/v1/projetos/{pid}/versoes/v1/comparar/video").headers["content-length"] == "100"
+        assert c.get(f"/v1/projetos/{pid}/versoes/v2/comparar/video").status_code == 409     # sem filme para comparar ainda
+        assert c.get(f"/v1/projetos/{pid}/versoes/v3/comparar/video").status_code == 410     # o arquivo não existe
+        assert c.get(f"/v1/projetos/{pid}/versoes/v9/comparar/video").status_code == 404
+        assert c.get(f"/v1/projetos/{pid}/versoes/v1.x/comparar/video").status_code in (404, 422)
+        assert c.get(f"/v1/arquivos/saidas/{pid}/v1/final.mp4").status_code == 403           # o caminho do download segue fechado

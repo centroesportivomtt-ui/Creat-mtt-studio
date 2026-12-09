@@ -1,6 +1,10 @@
 """Rotas da frente C: versões do projeto (link, QA resumido, capa, entrega) e publicação pelo provedor.
 
-GET  /v1/projetos/{pid}/versoes                 -> versões com estado, link, capa, QA (aprovado + falhas) e tempos da montagem
+GET  /v1/projetos/{pid}/versoes                 -> versões com estado, link, capa, QA (aprovado + falhas) e tempos da montagem;
+                                                09/12: cada versão traz `origem` {de, pedido, cerebro, modelo, quem, mudancas}
+                                                e `comparar_video` (o filme dela para o "Comparar com a V5" na tela)
+GET|HEAD /v1/projetos/{pid}/versoes/{v}/comparar/video -> o filme de uma versão entregue ou reprovada (pelo dono ou pela
+                                                conferência), só para assistir na tela do projeto, como a segurada
 POST /v1/projetos/{pid}/versoes/{v}/publicar    {rede, quando?} -> só versão entregue e aprovada pelo QA
 POST /v1/projetos/{pid}/versoes/{v}/aprovar     {nota?, cliente?} -> o dono aprova a versão entregue; vira caso de referência da
                                                 casa e (com as entregas no Cloudflare ligadas) vai para a página de entregas
@@ -87,8 +91,161 @@ def listar(pid: str):
             d["tempos_montagem"] = mont.get("tempos") if mont else None
             if d["id"] in ent_r2:          # só com as entregas no Cloudflare ligadas (sem as variáveis, o campo não existe)
                 d["entregas"] = _entregas_publico(ent_r2[d["id"]])
+            d["comparar_video"] = (f"/v1/projetos/{pid}/versoes/{d['id']}/comparar/video"
+                                   if d["estado"] in COMPARAVEIS and getattr(arm, "nome", "") == "local" and arm.existe(f"{base}/final.mp4")
+                                   else None)
             out.append(d)
+        _origens(arm, pid, out)
         return {"projeto": pid, "versoes": out}
+
+
+# ---------------- 09/12: de onde veio cada versão e o que mudou ("não sei se o vídeo foi mesmo corrigido") ----------------
+_CACHE: dict[tuple, dict] = {}         # (chave, mtime, tamanho) -> o pedaço leve do EDL/uso: o EDL de uma versão não muda depois de gravado
+_CACHE_MAX = 4000
+NOMES_CEREBRO = {"gemini": "Gemini", "anthropic": "Claude", "sessao": "Claude", "fixture": "Cérebro de teste", "fixture-edl": "EDL de teste"}
+SELO_SEM_MODELO = {"conserto_local": "Conserto rápido, sem custo", "direcao_manual": "Direção escrita à mão, sem custo",
+                   "sem_cerebro": "Troca de música, sem custo"}
+
+
+def _leve(arm, chave: str, fazer):
+    """Lê o JSON uma vez por processo (enquanto o arquivo não muda) e guarda só o que `fazer(json)` devolve."""
+    if arm is None:
+        return None
+    try:
+        if not arm.existe(chave):
+            return None
+        caminho = pathlib.Path(arm.caminho_local(chave))
+        st = caminho.stat()
+        k = (chave, st.st_mtime_ns, st.st_size)
+        if k not in _CACHE:
+            if len(_CACHE) >= _CACHE_MAX:
+                _CACHE.clear()
+            _CACHE[k] = fazer(json.loads(caminho.read_text(encoding="utf-8")))
+        return _CACHE[k]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _do_edl(edl: dict) -> dict:
+    from motor.etapas import diferenca
+    o = edl.get("origem") if isinstance(edl.get("origem"), dict) else {}
+    cl = o.get("conserto_local") if isinstance(o.get("conserto_local"), dict) else {}
+    local = o.get("cerebro") == "conserto_local"            # o conserto copia o EDL anterior: o "de" e o pedido dele não valem aqui
+    return {"resumo": diferenca.resumir(edl),
+            "origem": {"de": (cl.get("de") if local else None) or o.get("de") or cl.get("de") or o.get("trocou_trilha_de"),
+                       "tem_de": "de" in o or bool(cl.get("de")),
+                       "pedido": None if local else o.get("pedido"), "cerebro": o.get("cerebro"), "modelo": o.get("modelo"),
+                       "feitos": [str(x) for x in (cl.get("feitos") or [])][:30]}}
+
+
+def _do_uso(uso: dict) -> dict:
+    chamadas = [c for c in (uso.get("chamadas") or []) if isinstance(c, dict)]
+    diretor = next((c for c in chamadas if c.get("chamada") != "critico" and c.get("modelo")), None) \
+        or next((c for c in chamadas if c.get("modelo")), None)
+    return {"cerebro": uso.get("cerebro"), "modelo": (diretor or {}).get("modelo")}
+
+
+def nome_modelo(modelo: str | None) -> str | None:
+    """"gemini-4-carbon" -> "Gemini 4 Carbon"; "claude-opus-5-5" -> "Claude Opus 5.5" (o nome da tela Sistema quando existe)."""
+    if not modelo or not isinstance(modelo, str):
+        return None
+    from motor.cerebro import escolha
+    conhecido = escolha.MODELOS_GEMINI.get(modelo) or escolha.MODELOS_CLAUDE.get(modelo)
+    if modelo and conhecido:
+        return conhecido.split(" (")[0].strip()
+    partes, out = [p for p in re.split(r"[-_]", modelo) if p], []
+    for p in partes:
+        if out and re.fullmatch(r"[0-9]+", p) and re.fullmatch(r"[0-9.]+", out[-1]):
+            out[-1] += "." + p
+        else:
+            out.append(p if re.fullmatch(r"[0-9.]+", p) else p.capitalize())
+    return " ".join(out)[:40] or None
+
+
+def selo(cerebro: str | None, modelo: str | None) -> str | None:
+    if cerebro in SELO_SEM_MODELO:
+        return SELO_SEM_MODELO[cerebro]
+    nome = nome_modelo(modelo) if cerebro not in ("fixture", "fixture-edl") else None
+    nome = nome or NOMES_CEREBRO.get(cerebro or "") or (cerebro or None)
+    return f"{nome} dirigiu" if nome else None
+
+
+def _origens(arm, pid: str, versoes: list[dict]) -> None:
+    """Põe em cada versão `origem` {de, pedido, cerebro, modelo, quem, mudancas}. Nunca derruba a lista: sem EDL, origem=None."""
+    from motor.etapas import diferenca
+    info = {}
+    for d in versoes:
+        try:
+            info[d["id"]] = _leve(arm, f"saidas/{pid}/{d['id']}/edl.json", _do_edl)
+        except Exception:  # noqa: BLE001 - versão com EDL estranho fica sem origem, a lista continua
+            info[d["id"]] = None
+    ids = [d["id"] for d in versoes]
+    for i, d in enumerate(versoes):
+        e = info.get(d["id"])
+        if e is None:
+            d["origem"] = None
+            continue
+        o = e["origem"]
+        ant = versoes[i - 1] if i > 0 else None
+        de = o["de"] if o["de"] in ids and o["de"] != d["id"] else (ant["id"] if ant else None)
+        pedido = o["pedido"]
+        cerebro = o["cerebro"]
+        m = re.fullmatch(r"v([0-9]{1,4})", d["id"])
+        uso = _leve(arm, f"projetos/{pid}/uso_{m.group(1)}.json", _do_uso) if m else None
+        cerebro = cerebro or (uso or {}).get("cerebro")
+        modelo = o["modelo"] or (uso or {}).get("modelo")
+        # versão de antes de 09/12 (sem origem.de no EDL): o ajuste é o da versão anterior, se o dono a reprovou com texto
+        if not pedido and not o["tem_de"] and ant and ant.get("estado") == "reprovada" and ant.get("reprovacao") \
+                and cerebro not in SELO_SEM_MODELO:
+            pedido = ant["reprovacao"]
+        if o["feitos"]:
+            mud = o["feitos"][:diferenca.LIMITE]
+        else:
+            e_ant = info.get(de) if de else None
+            mud = diferenca.comparar(e["resumo"], e_ant["resumo"]) if e_ant else []
+        d["origem"] = {"de": de, "pedido": (pedido or None) and str(pedido)[:500], "cerebro": cerebro,
+                       "modelo": modelo if cerebro not in SELO_SEM_MODELO else None,
+                       "quem": selo(cerebro, modelo), "mudancas": mud}
+
+
+COMPARAVEIS = ("entregue", "reprovada", "reprovada_qa")
+
+
+def _comparar(con, arm, pid: str, v: str) -> str:
+    """Filme de uma versão para comparar na tela: entregue, reprovada pelo dono ou segurada pela conferência. Mesmo cuidado da
+    segurada: só com a sessão do site (o proxy exige), inline, no-store, nunca 307 para o R2 (não vira link copiável)."""
+    if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+        raise HTTPException(404, "projeto não encontrado")
+    r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+    if r is None:
+        raise HTTPException(404, "versão não encontrada")
+    if r["estado"] not in COMPARAVEIS:
+        raise HTTPException(409, "esta versão ainda não tem filme para comparar")
+    chave = f"saidas/{pid}/{v}/final.mp4"
+    if arm is None or not arm.existe(chave):
+        raise HTTPException(410, "o vídeo desta versão não existe mais")
+    if getattr(arm, "nome", "") != "local":
+        raise HTTPException(409, "comparar versões só funciona com o armazenamento local")
+    return chave
+
+
+@rotas.get("/projetos/{pid}/versoes/{v}/comparar/video")
+def video_comparar(pid: str, v: str, range: Optional[str] = Header(default=None)):
+    _valida(pid, v)
+    from motor.api.projetos import com_range
+    with _ctx() as (cfg, con, arm):
+        chave = _comparar(con, arm, pid, v)
+        caminho = arm.caminho_local(chave)
+    return com_range(caminho, range, "video/mp4", dict(CAB_SEGURADA))
+
+
+@rotas.head("/projetos/{pid}/versoes/{v}/comparar/video")
+def cabecalho_comparar(pid: str, v: str):
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        chave = _comparar(con, arm, pid, v)
+        tam = arm.tamanho(chave)
+    return Response(headers={"Accept-Ranges": "bytes", "Content-Length": str(tam), "Content-Type": "video/mp4", **CAB_SEGURADA})
 
 
 class Publicar(BaseModel):
