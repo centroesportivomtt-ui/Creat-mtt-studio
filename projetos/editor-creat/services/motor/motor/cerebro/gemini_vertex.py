@@ -131,7 +131,8 @@ class CerebroGemini:
             corpo["systemInstruction"] = {"parts": [{"text": sistema}]}
         ultimo: Exception | None = None
         candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(getattr(self, "_fila", MODELOS))
-        for tentativa in range(4 + len(candidatos)):
+        tentados: set = set()
+        for tentativa in range(4 + len(getattr(self, "_fila", MODELOS))):
             if not candidatos:
                 raise RuntimeError(f"Gemini não respondeu: {ultimo}")
             self.modelo = candidatos[0]
@@ -146,9 +147,14 @@ class CerebroGemini:
                 break
             except urllib.error.HTTPError as e:
                 ultimo = RuntimeError(f"Gemini HTTP {e.code} ({self.modelo}): {e.read().decode()[:300]}")
-                if e.code == 404 and len(candidatos) > 1:       # a conta ainda não libera este modelo: o próximo da lista
-                    candidatos.pop(0)
-                    continue
+                if e.code == 404:                               # modelo fora do ar ou não liberado: o próximo da fila
+                    type(self)._melhor = None                   # 04/12: o guardado saiu do ar e o editor travava nele
+                    feito = candidatos.pop(0)
+                    if not candidatos:
+                        candidatos = [m for m in getattr(self, "_fila", MODELOS) if m != feito and m not in tentados]
+                    tentados.add(feito)
+                    if candidatos:
+                        continue
                 if e.code not in (429, 500, 502, 503, 504):
                     raise ultimo from None
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:

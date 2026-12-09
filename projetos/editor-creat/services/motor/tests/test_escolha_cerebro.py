@@ -92,3 +92,32 @@ def test_claude_fable_escolhido_vira_o_modelo_da_direcao(chaves):
     escolha.gravar("anthropic", "claude-fable-5-2", chaves)
     c = provedor("cerebro", chaves)
     assert c.nome == "anthropic" and c.cfg.modelo_direcao == "claude-fable-5-2"
+
+
+def test_modelo_que_sai_do_ar_passa_para_o_proximo_da_fila(chaves, monkeypatch):
+    """04/12: o Argon guardado como 'o que funciona' deu 404 e a direção travou. Agora vai para o próximo da fila."""
+    import io
+    import urllib.error
+    escolha.gravar("gemini", "", chaves)
+    gemini_vertex.CerebroGemini._melhor = "gemini-4-argon"
+    pedidos = []
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def abrir(rq, timeout=None):
+        m = rq.full_url.split("/models/")[1].split(":")[0]
+        pedidos.append(m)
+        if m in ("gemini-4-argon", "gemini-4-carbon"):
+            raise urllib.error.HTTPError(rq.full_url, 404, "nao achou", {}, io.BytesIO(b"{}"))
+        return _Resp(json.dumps({"candidates": [{"content": {"parts": [{"text": "ok"}]}}], "usageMetadata": {}}).encode())
+    monkeypatch.setattr(gemini_vertex.urllib.request, "urlopen", abrir)
+    monkeypatch.setattr(gemini_vertex.time, "sleep", lambda s: None)
+    g = gemini_vertex.CerebroGemini(chaves)
+    texto, uso = g._gerar(None, ["oi"], json_saida=False)
+    assert texto == "ok" and pedidos[0] == "gemini-4-argon" and uso["modelo"] not in ("gemini-4-argon", "gemini-4-carbon")
+    assert gemini_vertex.CerebroGemini._melhor == uso["modelo"]
