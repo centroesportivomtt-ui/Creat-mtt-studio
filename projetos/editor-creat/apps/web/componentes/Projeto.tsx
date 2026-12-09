@@ -66,8 +66,8 @@ function lerQa(qa: unknown): { aprovado?: boolean; checagens: Checagem[] } | nul
 }
 // Estados da VERSÃO (diferentes dos do projeto).
 const ROTULO_VERSAO: Record<string, string> = {
-  montando: 'montando', montada: 'conferindo', aprovada_qa: 'aprovada no QA', reprovada_qa: 'reprovada no QA',
-  entregue: 'entregue', reprovada: 'reprovada por você', erro: 'erro',
+  montando: 'montando', montada: 'conferindo', aprovada_qa: 'passou na conferência', reprovada_qa: 'segurada na conferência',
+  entregue: 'pronta para aprovar', reprovada: 'virou ajuste', erro: 'parou com erro',
 };
 function classeVersao(estado: string): string {
   if (estado === 'entregue' || estado === 'aprovada_qa') return 'chip chip--ok';
@@ -1320,7 +1320,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
     <li className="versao" data-versao={v.id}>
       <div className="versao__linha">
         <span className="versao__nome">{v.id.toUpperCase()}</span>
-        <span className={estado} data-estado-versao={v.estado}>{ROTULO_VERSAO[v.estado] ?? v.estado}</span>
+        <span className={estado} data-estado-versao={v.estado}>{entregue && aprovada ? 'aprovada' : ROTULO_VERSAO[v.estado] ?? v.estado}</span>
       </div>
       {entregue && v.video && !aprovada && clientes && (
         <div className="campo entregas-cliente">
