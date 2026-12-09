@@ -28,7 +28,7 @@
   },
   {
    "id": "r_so_dito",
-   "texto": "Legenda só do que foi dito de fato. Palavra incerta fica fora. Correção de legenda só quando confirmada (campo corrigir), nunca para mudar o sentido.",
+   "texto": "Legenda só do que foi dito de fato. Palavra incerta fica fora; nome próprio incerto não some em silêncio, vai em riscos para confirmar. Correção de legenda só quando confirmada (campo corrigir), nunca para mudar o sentido.",
    "origem": "GUIA 17/11",
    "data": "2026-11-17",
    "tipos": null
@@ -87,7 +87,7 @@
   },
   {
    "id": "r_vel",
-   "texto": "Acelerar a fala 1,08x a 1,15x quando ajudar (vel_fala), sem mudar o tom.",
+   "texto": "Acelerar a fala 1,08x a 1,2x quando ajudar (vel_fala), sem mudar o tom; o padrão do dono é 1,1x a 1,2x, e abaixo de 1,1x só quando a pessoa já fala rápido.",
    "origem": "dono",
    "data": "2026-11-17",
    "tipos": null
@@ -184,6 +184,55 @@
    "texto": "Use o MELHOR de todos os vídeos enviados, não só dos primeiros: olhe o catálogo inteiro antes de escolher.",
    "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
    "data": "2026-12-03",
+   "tipos": null
+  },
+  {
+   "id": "r_causa_efeito",
+   "texto": "Causa antes do efeito: pergunta antes da resposta, preparação antes da piada, o que explica antes do que mostra; a cronologia do dia fica coerente.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_emocao_real",
+   "texto": "Não inventar emoção: riso ou reação que não aconteceu de verdade naquele momento não entra, principalmente em anúncio.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_nome_confirmar",
+   "texto": "Nome de marca, lugar ou pessoa fora dos termos da casa vai em riscos para o dono confirmar a grafia; nunca corrigir pelo ouvido nem descartar por confiança baixa da transcrição.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_sem_terceiro_autoral",
+   "texto": "Nunca trecho de filme, música ou marca de jogo de terceiro; cena e trilha são da casa, do cliente ou geradas.",
+   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_direito_imagem",
+   "texto": "Rosto de criança, cliente ou terceiro em destaque só entra com aviso em riscos: direito de uso a confirmar com o dono.",
+   "origem": "skill edicao-de-video (dono), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_logo_queimada",
+   "texto": "Plano com logo errada já queimada na imagem não entra: use a fonte sem logo ou reenquadre para tirá-la.",
+   "origem": "dono 02/12/2026, levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
+   "tipos": null
+  },
+  {
+   "id": "r_cena_gerada",
+   "texto": "Cena gerada por IA só ilustra o que a fala afirma; nunca mostra como fato o que não aconteceu.",
+   "origem": "estudo de referência (dono 01/12/2026), levada ao editor em 09/12/2026",
+   "data": "2026-12-09",
    "tipos": null
   }
  ],

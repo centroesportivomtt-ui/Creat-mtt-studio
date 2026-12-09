@@ -47,7 +47,7 @@
    "minimum": 1.0,
    "maximum": 1.25,
    "default": 1.1,
-   "description": "Aceleração da fala (1,08 a 1,15 normalmente)."
+   "description": "Aceleração da fala (1,1 a 1,2 normalmente; 1,08 quando a pessoa já fala rápido)."
   },
   "estilo": {
    "enum": [
