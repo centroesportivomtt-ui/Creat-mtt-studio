@@ -7,7 +7,9 @@ GET|HEAD /v1/projetos/{pid}/versoes/{v}/comparar/video -> o filme de uma versão
                                                 conferência), só para assistir na tela do projeto, como a segurada
 POST /v1/projetos/{pid}/versoes/{v}/publicar    {rede, quando?} -> só versão entregue e aprovada pelo QA
 POST /v1/projetos/{pid}/versoes/{v}/aprovar     {nota?, cliente?} -> o dono aprova a versão entregue; vira caso de referência da
-                                                casa e (com as entregas no Cloudflare ligadas) vai para a página de entregas
+                                                casa e (com as entregas no Cloudflare ligadas) vai para a página de entregas;
+                                                09/12: o master 4K (2160x3840) entra na fila; aprovar de novo = tentar de novo.
+                                                A lista das versões traz `master_4k` {estado, link, motivo, frase} na aprovada
 POST /v1/projetos/{pid}/versoes/{v}/entregas    {cliente?} -> "Tentar agora" (só versão aprovada)
 GET  /v1/entregas/clientes?projeto=<pid>        -> clientes para escolher antes de aprovar + o sugerido para o projeto
 GET  /v1/projetos/{pid}/versoes/{v}/segurada    -> versão segurada pela conferência: motivos em frase do dono + endereço do vídeo
@@ -91,12 +93,56 @@ def listar(pid: str):
             d["tempos_montagem"] = mont.get("tempos") if mont else None
             if d["id"] in ent_r2:          # só com as entregas no Cloudflare ligadas (sem as variáveis, o campo não existe)
                 d["entregas"] = _entregas_publico(ent_r2[d["id"]])
+            d["master_4k"] = _master_4k(con, arm, pid, d, dados_p)      # 09/12: master 4K da versão aprovada (None nas outras)
             d["comparar_video"] = (f"/v1/projetos/{pid}/versoes/{d['id']}/comparar/video"
                                    if d["estado"] in COMPARAVEIS and getattr(arm, "nome", "") == "local" and arm.existe(f"{base}/final.mp4")
                                    else None)
             out.append(d)
         _origens(arm, pid, out, _linhagem(con, pid, out))
         return {"projeto": pid, "versoes": out}
+
+
+# ---------------- 09/12: master 4K (motor/etapas/montagem/master.py)
+FRASE_MASTER = {"na_fila": "Na fila: sai depois do que está montando agora.", "renderizando": "Renderizando em 2160x3840.",
+                "pronto": "Pronto para baixar.", "recusado": None, "erro": None, "nao_pedido": "Aprove a versão de novo para pedir."}
+
+
+def _master_4k(con, arm, pid: str, d: dict, dados_p: dict) -> dict | None:
+    """{estado, link, motivo, frase, w, h, tamanho_mb, subidas}. O estado vem do job da fila (na_fila, renderizando) e, no
+    fim, do que a etapa gravou em projetos.dados.master_4k (pronto, recusado, erro). Link só com o arquivo no armazenamento e
+    a versão entregue e aprovada. Versão que nunca foi aprovada nem teve master: None."""
+    v = d["id"]
+    reg = (dados_p.get("master_4k") or {}).get(v) or {}
+    aprovada = v in (dados_p.get("aprovadas") or {})
+    job = con.execute("SELECT estado, tentativas, max_tentativas FROM jobs WHERE etapa='master' AND projeto=? AND alvo=?",
+                      (pid, v)).fetchone()
+    if not aprovada and not reg and job is None:
+        return None
+    chave = f"saidas/{pid}/{v}/master_4k.mp4"
+    tem = arm is not None and arm.existe(chave)
+    je = job["estado"] if job is not None else None
+    if je == "pendente":
+        estado = "na_fila"
+    elif je == "rodando":
+        estado = "renderizando"
+    elif tem and reg.get("estado") in (None, "pronto"):
+        estado = "pronto"
+    elif je == "falhou":
+        estado = "recusado" if reg.get("estado") == "recusado" else "erro"
+    elif reg.get("estado") in ("recusado", "erro") and not tem:
+        estado = reg["estado"]
+    elif tem:
+        estado = "pronto"
+    else:
+        estado = "nao_pedido"
+    pode_baixar = estado == "pronto" and d.get("estado") == "entregue" and aprovada
+    motivo = reg.get("motivo") if estado in ("recusado", "erro", "na_fila") else None
+    out = {"estado": estado, "link": arm.url(chave) if pode_baixar else None, "motivo": motivo,
+           "frase": motivo if estado in ("recusado", "erro") else FRASE_MASTER.get(estado),
+           "tentando_de_novo": bool(estado == "na_fila" and job is not None and int(job["tentativas"] or 0) > 0)}
+    if estado == "pronto":
+        out.update({k: reg.get(k) for k in ("w", "h", "tamanho_mb", "subidas") if reg.get(k) is not None})
+    return out
 
 
 # ---------------- 09/12: de onde veio cada versão e o que mudou ("não sei se o vídeo foi mesmo corrigido") ----------------
@@ -362,6 +408,10 @@ def aprovar(pid: str, v: str, corpo: Aprovar):
         con.execute("UPDATE projetos SET atualizado=? WHERE id=?", (banco.agora_iso(), pid))
         banco.emitir(con, pid, "estado", etapa="entrega", alvo=v, mensagem=f"Corta! Versão {v} aprovada. Virou caso de referência da casa.")
         out = {"aprovada": v, "caso": caso["id"]}
+        from motor import pipeline                  # 09/12: o master 4K da versão aprovada entra na fila (o último a sair)
+        m4 = pipeline.enfileirar_master(con, arm, pid, v)
+        if m4 is not None:                          # sem EDL/filme guardados ou EDITOR_MASTER_4K=0: a resposta fica igual
+            out["master_4k"] = m4
         if entregas_r2.ligado() and corpo.entregas is not False:   # sem as variáveis, a resposta e a fila ficam iguais às de antes
             nome = con.execute("SELECT nome FROM projetos WHERE id=?", (pid,)).fetchone()["nome"]
             out["entregas"] = _mandar_para_entregas(con, pid, v, entregas_r2.escolher_cliente(corpo.cliente, pedido, nome))

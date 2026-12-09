@@ -9,7 +9,15 @@ Para cada logo em cena (camadas com `logo`/`logo_cliente`/`logo_parceiro`, `src`
 padrão e `edl.qa.logos`): logo que não é .svg REPROVA (bloqueia), mesmo sem ampliação; a ampliação do raster continua
 medida e relatada. Imagem de marca que não é logo (`src` de mascote, placa) só reprova se ampliada além de 1,15x.
 O quadro 1080x1920 a 100% do instante em que a logo está pousada é salvo como evidência (vetor e raster).
+
+09/12: a logo de cliente cadastrada (`marcas/<slug>/logo.png`) passa quando a ficha da marca diz que o PNG foi desenhado do
+`logo.svg` ao lado (SVG enviado, PDF convertido ou raster VETORIZADO pelo editor) e o PNG em disco é o mesmo da ficha
+(sha256). O relatório diz a origem ("svg", "pdf", "vetorizado"); o fecho novo já aponta para o `logo.svg` (resolvedor), e a
+logo só em PNG cadastrada antes é vetorizada na direção (`marcas.garantir_vetor`). Sem vetor possível, o fecho sai sem a
+logo do cliente e esta checagem AVISA sem bloquear ("logo do cliente só em PNG: mande o SVG").
 """
+import hashlib
+import json
 import pathlib
 import re
 
@@ -39,6 +47,31 @@ def _arquivo(v: str, c):
         except Exception:  # noqa: BLE001
             return None
     return None
+
+
+def _vetor_de_marca(v: str, c) -> str | None:
+    """`marcas/<slug>/logo.png` desenhado do logo.svg da marca (ou o próprio logo.svg)? -> origem do vetor ou None."""
+    limpo = re.sub(r"^/@abs", "", str(v))
+    m = re.search(r"(?:^|/)marcas/[a-z0-9-]+/logo\.(png|svg)$", limpo)
+    if not m:
+        return None
+    base = str(v)[: str(v).rfind("/") + 1]
+    try:
+        from motor import marcas
+        j, sv, png = _arquivo(base + "marca.json", c), _arquivo(base + "logo.svg", c), _arquivo(base + "logo.png", c)
+        if not all(x is not None and x.exists() for x in (j, sv)):
+            return None
+        ficha = json.loads(j.read_text(encoding="utf-8")).get("logo")
+        if not isinstance(ficha, dict):
+            return None
+        vet = ficha.get("vetor") if isinstance(ficha.get("vetor"), dict) else {}
+        if m.group(1) == "svg":                     # o SVG em si: origem pela ficha (só informa; SVG já é vetor)
+            return vet.get("origem") if vet.get("sha256") == hashlib.sha256(sv.read_bytes()).hexdigest() else None
+        if png is None or not png.exists() or ficha.get("sha256") != hashlib.sha256(png.read_bytes()).hexdigest():
+            return None
+        return marcas.vetor_da_ficha(ficha)
+    except Exception:  # noqa: BLE001 - ficha ilegível: vale a regra antiga (raster reprova)
+        return None
 
 
 def _largura_px(p: pathlib.Path):
@@ -90,7 +123,24 @@ def _motivo_raster(p: pathlib.Path) -> str:
     return f"{p.name} é {tipo}: reprovado pela {REGRA}. Conserto: {CONSERTO}{dica}"
 
 
+def _aviso_so_png(c) -> str | None:
+    from motor.marcas import AVISO_SO_PNG
+    for r in ((c.edl.get("qa") or {}).get("riscos") or []) + ((c.edl.get("origem") or {}).get("avisos") or []):
+        if isinstance(r, str) and r.startswith(AVISO_SO_PNG):
+            return r
+    return None
+
+
 def checar(c):
+    r = _checar(c)
+    aviso = _aviso_so_png(c)
+    if aviso:                                       # não bloqueia: o filme saiu sem a logo do cliente, o dono precisa saber
+        r["aviso"] = aviso
+        r["detalhe"] = f"{r['detalhe']}. Aviso: {aviso}"
+    return r
+
+
+def _checar(c):
     usos = _usos(c)
     if not usos:
         return {"ok": True, "detalhe": "nenhuma logo em cena"}
@@ -101,12 +151,15 @@ def checar(c):
             ruins.append(f"{u['logo']}: arquivo não encontrado. Conserto: {CONSERTO}")
             val.append({**u, "erro": "arquivo não encontrado"})
             continue
-        vetor = p.suffix.lower() == ".svg"
+        origem = _vetor_de_marca(u["logo"], c)
+        vetor = p.suffix.lower() == ".svg" or origem is not None
         item = {"camada": u["camada"], "logo": p.name, "vetor": vetor, "t": round(u["t"], 2)}
+        if origem:
+            item["origem"] = origem
         if not vetor and u["vetor_obrigatorio"]:
             item["erro"] = "não é vetor"
             ruins.append(_motivo_raster(p))
-        if not vetor and p.suffix.lower() != ".pdf":
+        if p.suffix.lower() not in (".svg", ".pdf"):        # o PNG desenhado do vetor também tem a ampliação medida
             dim = _largura_px(p)
             tela = u["tela"] or (u["altura"] * dim[0] / dim[1] if u["altura"] else None)
             item["px"] = dim[0]
@@ -122,4 +175,9 @@ def checar(c):
         if q is not None:
             evid.append(c.salvar_quadro(q, f"logo_{i}_{p.stem[:24]}.jpg"))
     return {"ok": not ruins, "valor": val, "evidencia": evid,
-            "detalhe": "; ".join(ruins) if ruins else f"{len(val)} logo(s) de vetor (SVG); quadro a 100% salvo"}
+            "detalhe": "; ".join(ruins) if ruins else f"{len(val)} logo(s) de vetor (SVG){_nota_origem(val)}; quadro a 100% salvo"}
+
+
+def _nota_origem(val) -> str:
+    n = sum(1 for x in val if x.get("origem") == "vetorizado")
+    return f" ({n} da marca do cliente: vetorizado a partir do PNG)" if n else ""

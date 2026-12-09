@@ -327,6 +327,174 @@ def entrada_vf(m) -> str:
     return f"in_color_matrix=bt709:in_range={m.faixa}"
 
 
+# ---------------------------------------------------------------- limpeza de imagem no escuro (09/12)
+# Gravação escura ou noturna do celular (ISO alto) chega com ruído de sensor: chuvisco na luma e manchas coloridas no croma,
+# que a nitidez e o contraste da cor por ambiente ainda realçam. O plano cuja luz média (a mesma régua da análise:
+# cinza médio 0..1, `sinais.cenas[].luz`; abaixo de 0,28 a análise já chama de "escuro") fica abaixo do limiar ganha
+# atadenoise (média temporal que respeita borda) + hqdn3d, com força proporcional ao escuro. A luma espacial fica baixa
+# (no máximo 3, abaixo do 4 padrão do hqdn3d) para não lavar a textura da pele; quem trabalha mais é o croma e o temporal.
+# O filtro entra logo depois do crop, ANTES da escala que converte a cor (bt709, faixa certa): no formato da fonte.
+ALGO_LIMPEZA = "lz1"
+LIMIAR_ESCURO = 0.28
+LUZ_FORCA_MAXIMA = 0.06              # daqui para baixo, força 1
+FORCA_MINIMA = 0.2                   # logo abaixo do limiar a limpeza já é perceptível, nunca um filtro que não faz nada
+_LUZ_MEDIDA: dict = {}               # (arquivo, tamanho, mtime, a, b) -> luz: o signalstats roda uma vez por processo
+
+
+def intervalo_fonte(p: dict) -> tuple[float, float]:
+    """Trecho da fonte (s, tempo do EDL, sem offset) que o plano usa."""
+    if p.get("rampa"):
+        vals = [float(k[1]) for k in p["rampa"]]
+        return min(vals), max(vals)
+    s0 = float(p.get("s0", 0.0))
+    return s0, s0 + max(0.0, float(p["t1"]) - float(p["t0"])) * float(p.get("vel", 1.0) or 1.0)
+
+
+def luz_da_analise(analise: dict | None, a: float, b: float) -> float | None:
+    """Média da `luz` das cenas da análise que cruzam [a, b], pesada pela sobreposição. None sem cena medida no trecho."""
+    cenas = ((analise or {}).get("sinais") or {}).get("cenas") or []
+    soma = peso = 0.0
+    for c in cenas:
+        if not isinstance(c, dict) or not isinstance(c.get("luz"), (int, float)):
+            continue
+        ov = min(b, float(c.get("t1", 0))) - max(a, float(c.get("t0", 0)))
+        if b - a < 1e-6 and float(c.get("t0", 0)) <= a <= float(c.get("t1", 0)):
+            ov = 1.0
+        if ov > 0:
+            soma += float(c["luz"]) * ov
+            peso += ov
+    return round(soma / peso, 4) if peso > 0 else None
+
+
+def _analise_da_fonte(fontes: Fontes, fid: str) -> dict | None:
+    """analise.json ao lado do áudio derivado (o mesmo lugar que cortes.palavras usa) ou ao lado do vídeo."""
+    import json
+    vistos = []
+    for f in (lambda: fontes.audio(fid), lambda: fontes.video(fid)):
+        try:
+            arq = pathlib.Path(f()).parent / "analise.json"
+        except Exception:  # noqa: BLE001 - fonte sem áudio derivado ou sem vídeo: tenta o outro lado
+            continue
+        if arq in vistos or not arq.exists():
+            continue
+        vistos.append(arq)
+        try:
+            return json.loads(arq.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def luz_medida(arq: str, a: float, b: float, *, amostras: int = 6, nice: int = 5) -> float | None:
+    """Plano sem análise (clipe pronto, fixture): mede a luma média com o signalstats do ffmpeg em até `amostras` quadros do
+    trecho, em 320 px, e normaliza para a régua da análise (faixa tv: (Y-16)/219; cheia: Y/255). None se não deu."""
+    try:
+        st = os.stat(arq)
+    except OSError:
+        return None
+    k = (str(arq), st.st_size, int(st.st_mtime), round(a, 3), round(b, 3))
+    if k in _LUZ_MEDIDA:
+        return _LUZ_MEDIDA[k]
+    try:
+        m = meta(arq)
+    except Exception:  # noqa: BLE001
+        return None
+    dur = max(0.04, b - a)
+    taxa = max(0.5, amostras / dur)
+    cmd = (["nice", "-n", str(nice)] if nice else []) + [
+        "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(0.0, m.start + a):.3f}", "-t", f"{dur:.3f}", "-i", str(arq),
+        "-vf", f"fps={taxa:.4f},scale=320:-2,format=yuv420p,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+        "-frames:v", str(amostras), "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ys = [float(x.split("=", 1)[1]) for x in r.stdout.splitlines() if "signalstats.YAVG=" in x]
+    if not ys:
+        return None
+    y = sum(ys) / len(ys)
+    luz = (y - 16.0) / 219.0 if m.faixa == "tv" else y / 255.0
+    _LUZ_MEDIDA[k] = round(min(1.0, max(0.0, luz)), 4)
+    return _LUZ_MEDIDA[k]
+
+
+def forca_limpeza(luz: float | None) -> float:
+    """0 (nada) na luz >= limiar ou sem medida; abaixo, cresce linear até 1 em LUZ_FORCA_MAXIMA."""
+    if luz is None or luz >= LIMIAR_ESCURO:
+        return 0.0
+    f = (LIMIAR_ESCURO - float(luz)) / (LIMIAR_ESCURO - LUZ_FORCA_MAXIMA)
+    return round(min(1.0, max(FORCA_MINIMA, f)), 2)
+
+
+def filtro_limpeza(forca: float) -> str:
+    """atadenoise (temporal, só mistura o que é parecido: borda e pele ficam) + hqdn3d moderado. Limiares do atadenoise
+    são relativos (servem a 8 e 10 bits)."""
+    f = min(1.0, max(0.0, float(forca)))
+    la, lb = 0.015 + 0.025 * f, 0.030 + 0.050 * f         # luma (ruído de ISO alto passa de 0,02: o padrão nem tocaria nele)
+    ca, cb = 0.020 + 0.030 * f, 0.040 + 0.060 * f         # croma (o ruído colorido do escuro)
+    ls, cs = 1.0 + 2.0 * f, 2.0 + 3.0 * f                 # hqdn3d espacial: luma 1..3 (pele com textura), croma 2..5
+    lt, ct = 4.0 + 4.0 * f, 6.0 + 6.0 * f                 # hqdn3d temporal (adaptativo: recua onde a imagem anda)
+    return (f"atadenoise=0a={la:.3f}:0b={lb:.3f}:1a={ca:.3f}:1b={cb:.3f}:2a={ca:.3f}:2b={cb:.3f}:s=7,"
+            f"hqdn3d={ls:.2f}:{cs:.2f}:{lt:.2f}:{ct:.2f}")
+
+
+def limpeza_do_plano(p: dict, fontes: Fontes, *, nice: int = 5) -> dict | None:
+    """{algo, luz, forca, fonte: analise|signalstats} para o plano escuro; None para o claro ou sem medida."""
+    a, b = intervalo_fonte(p)
+    off = fontes.offset(p["fonte"]) if hasattr(fontes, "offset") else 0.0
+    luz, de = luz_da_analise(_analise_da_fonte(fontes, p["fonte"]), a + off, b + off), "analise"
+    if luz is None:
+        try:
+            luz, de = luz_medida(str(fontes.video(p["fonte"])), a + off, b + off, nice=nice), "signalstats"
+        except Exception:  # noqa: BLE001 - sem medida não há limpeza (nunca derruba o plano)
+            luz = None
+    f = forca_limpeza(luz)
+    if f <= 0:
+        return None
+    return {"algo": ALGO_LIMPEZA, "luz": luz, "forca": f, "fonte": de}
+
+
+def registrar_limpeza(edl: dict, fontes: Fontes, *, nice: int = 5) -> dict:
+    """Decide UMA vez por EDL quais planos recebem limpeza e grava em `edl.origem.limpeza_imagem` (o EDL guardado diz o que
+    foi limpo; o master 4K e uma remontagem leem a mesma decisão). Idempotente: com o registro do mesmo algoritmo, nada muda."""
+    o = edl.setdefault("origem", {})
+    ant = o.get("limpeza_imagem")
+    ids = sorted(p["id"] for p in edl.get("planos") or [])
+    if isinstance(ant, dict) and ant.get("algo") == ALGO_LIMPEZA and ant.get("ids") == ids:
+        return ant
+    planos: dict = {}
+    for p in edl.get("planos") or []:
+        for q in (p, plano_de_fundo(p)):
+            if q is None:
+                continue
+            try:
+                lz = limpeza_do_plano(q, fontes, nice=nice)
+            except Exception:  # noqa: BLE001
+                lz = None
+            if lz:
+                planos[q["id"]] = {k: lz[k] for k in ("luz", "forca", "fonte")}
+    o["limpeza_imagem"] = {"algo": ALGO_LIMPEZA, "limiar": LIMIAR_ESCURO, "ids": ids, "planos": planos}
+    return o["limpeza_imagem"]
+
+
+def _limpeza_registrada(edl: dict, pid: str):
+    """(registrado?, limpeza do plano ou None) a partir de edl.origem.limpeza_imagem."""
+    r = (edl.get("origem") or {}).get("limpeza_imagem")
+    if not isinstance(r, dict) or r.get("algo") != ALGO_LIMPEZA:
+        return False, None
+    lz = (r.get("planos") or {}).get(pid)
+    return True, ({"algo": ALGO_LIMPEZA, **lz} if isinstance(lz, dict) and lz.get("forca") else None)
+
+
+# ---------------------------------------------------------------- master 4K (09/12): fonte menor que a saída sobe em lanczos
+def fator_decodificacao(W: int, bw: float, zmax: float, mult_max: float, subir: bool) -> float:
+    """Escala da região de trabalho na decodificação. Sem `subir` (o filme 1080 de sempre): nunca amplia (<= 1); o warp
+    final amplia o que faltar. Com `subir` (master 4K): a fonte menor que a janela de saída sobe já na decodificação, pelo
+    lanczos do ffmpeg (até 4x), e o warp trabalha em ~1:1."""
+    f = W / (bw / (zmax * mult_max))
+    return min(4.0, f) if subir else min(1.0, f)
+
+
 # ---------------------------------------------------------------- estabilização
 def _sm(x: np.ndarray, sig: float) -> np.ndarray:
     n = len(x)
@@ -794,16 +962,24 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     ry0 = int(max(0, min(j[1] - j[3] / 2 for j in js) - mg)) // 2 * 2
     rx1 = min(m.w, int(max(j[0] + j[2] / 2 for j in js) + mg + 2)) // 2 * 2
     ry1 = min(m.h, int(max(j[1] + j[3] / 2 for j in js) + mg + 2)) // 2 * 2
-    fz = min(1.0, W / (bw / (zmax * MULTS[-1])))
+    subir = bool(fmt.get("subir"))                          # master 4K: fonte menor que a saída sobe em lanczos (09/12)
+    fz = fator_decodificacao(W, bw, zmax, MULTS[-1], subir)
+    if fz > 1.0 + 1e-6:
+        info["subida"] = {"fator": round(fz, 3), "metodo": "lanczos", "fonte": [int(m.w), int(m.h)]}
     ww = max(2, int((rx1 - rx0) * fz) // 2 * 2)
     wh = max(2, int((ry1 - ry0) * fz) // 2 * 2)
     fzx, fzy = ww / (rx1 - rx0), wh / (ry1 - ry0)
+    # 09/12: plano escuro (p["limpeza"], posto por _a_fazer) ganha a limpeza no formato da fonte, antes da escala/cor
+    lz = p.get("limpeza") if isinstance(p.get("limpeza"), dict) else None
+    limpa = (filtro_limpeza(lz["forca"]) + ",") if lz and lz.get("forca") else ""
+    if limpa:
+        info["limpeza"] = {"luz": lz.get("luz"), "forca": lz["forca"], "fonte": lz.get("fonte")}
     f709 = CR.filtro_para_709(CR.cor_da_fonte(arq), m.faixa)   # 01/12: HLG/DV/PQ/BT.2020 -> Rec.709 antes da cor
     if f709:
         info["hdr"] = CR.tipo_hdr(CR.cor_da_fonte(arq))
-        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos,{f709},scale=in_color_matrix=bt709:in_range=tv"
+        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},{limpa}scale={ww}:{wh}:flags=lanczos,{f709},scale=in_color_matrix=bt709:in_range=tv"
     else:
-        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},scale={ww}:{wh}:flags=lanczos:{entrada_vf(m)}"
+        vf = f"crop={rx1 - rx0}:{ry1 - ry0}:{rx0}:{ry0},{limpa}scale={ww}:{wh}:flags=lanczos:{entrada_vf(m)}"
     if giro:
         vf = {90: "transpose=1", 270: "transpose=2", 180: "hflip,vflip"}[giro] + "," + vf
 
@@ -1044,6 +1220,8 @@ def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena", "seguir", "_rostos")}
     q["t1"] = round(p["t1"] - p["t0"], 4)
     q.pop("t0", None)
+    if isinstance(q.get("limpeza"), dict):                  # 09/12: só o que muda a imagem (de onde veio a luz, não)
+        q["limpeza"] = [q["limpeza"].get("algo"), q["limpeza"].get("forca")]
     cor = p.get("cor", "neutro")
     # 03/12: as cenas seguintes do plano (cor_cenas) já entram pelo `q`; a definição dos looks delas também. Sem cor_cenas, a
     # chave fica a mesma de antes (o cache dos planos que não atravessam cena não é refeito)
@@ -1241,10 +1419,21 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
             p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
         p = com_metodos(p, arq)
         p, estado_rf = com_reframe(p, arq, fmt, rostos)
+        # 09/12: limpeza de imagem no escuro. A decisão gravada no EDL (montagem.registrar_limpeza) vale; sem ela (montar
+        # chamado direto), decide aqui pela mesma régua. Entra no plano e, portanto, na chave do cache
+        registrado, lz = _limpeza_registrada(edl, p["id"])
+        if not registrado:
+            try:
+                lz = limpeza_do_plano(p, fontes, nice=nice)
+            except Exception:  # noqa: BLE001 - medida que falha: plano sem limpeza, como antes
+                lz = None
+        if lz:
+            p = {**p, "limpeza": lz}
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
-        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None, **({"reframe": estado_rf} if estado_rf else {})}
+        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None, **({"reframe": estado_rf} if estado_rf else {}),
+                        **({"limpeza": {k: lz[k] for k in ("luz", "forca", "fonte") if k in lz}} if lz else {})}
         if pronto:
             if tocar:
                 os.utime(destino)

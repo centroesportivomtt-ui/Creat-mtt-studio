@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 
-from motor import banco, config, pipeline
+from motor import banco, config, disco, pipeline
 from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
 from motor.provedores import armazenamento_de
 
@@ -143,6 +143,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     t0 = time.time()
     try:
         passos.abrir_raiz(con, job, nums)
+        if et in disco.ETAPAS_DO_WORKER:      # 09/12: sem o mínimo livre (nem depois da limpeza), para ANTES de escrever
+            disco.garantir(cfg, et, con)
         with _Batimento(cfg, job["id"]):
             saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
 
@@ -166,6 +168,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
             con.execute("UPDATE jobs SET max_tentativas=tentativas WHERE id=?", (job["id"],))
             banco.falhar(con, job["id"], str(e))
             frase = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)
+            if isinstance(e, disco.DiscoCheio):
+                frase = f"{frase[:-1]}: {e}."
             passos.fechar_raiz("erro", frase)
             banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev, mensagem=frase,
                          dados={"detalhe": str(e)[:300], "vai_tentar": False})

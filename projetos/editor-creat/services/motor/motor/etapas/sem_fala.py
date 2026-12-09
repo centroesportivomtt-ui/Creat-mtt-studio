@@ -661,7 +661,7 @@ def resolver(R) -> dict:
         "fx": fx, "trilha": tr_edl, "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": None,
         "master": {"lufs": -14, "tp": -1.0, "crf": 17},
         "qa": {"logos": [{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": R.m["fecho"]["logo"]}]
-               + ([{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
+               + ([{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": R.chave_logo_cliente(d['fecho']['logo_cliente'])}] if d["fecho"].get("logo_cliente") else []),
                "falas_confirmadas": [], "riscos": list(d.get("riscos", [])) + R.avisos},
     }
     return edl

@@ -145,6 +145,12 @@ def marca_existe(arm: armazem_b.Armazem):
             return bool(slug) and arm.existe(f"marcas/{slug}/logo.png")
         except Exception:  # noqa: BLE001 - armazenamento que não responde: sem logo, nunca uma chave quebrada
             return False
+
+    def chave_logo(slug: str) -> str | None:
+        """09/12: o fecho usa o VETOR (logo.svg); logo só em PNG é vetorizada aqui, uma vez. None: sem como vetorizar."""
+        from motor import marcas
+        return marcas.garantir_vetor(arm.provedor, slug) if arm.provedor is not None else None
+    existe.chave_logo = chave_logo
     return existe
 
 
@@ -301,21 +307,36 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             avisos.append(f"ideia do diretor rival {k} (enxerte se melhorar o filme): conceito «{r.get('conceito')}», gancho "
                           f"{json.dumps(r.get('gancho'), ensure_ascii=False)[:300]}")
         with passos.passo("direcao.critico", ferramenta=_ferramenta_cerebro(cerebro), avisos=len(avisos)) as pc:
-            revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
+            try:
+                revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
+            except Exception as e:  # noqa: BLE001
+                from motor.cerebro.sessao import AguardandoDiretor
+                if isinstance(e, AguardandoDiretor) or edl is None:
+                    raise                                      # sem direção que resolva, o crítico era a única saída
+                # 09/12: o crítico é a segunda olhada, não o filme. Se ele não responde, a direção que já resolveu segue
+                # (antes a falha dele derrubava a direção inteira, já paga, e o projeto parava)
+                pc.anotar(resultado="não rodou")
+                pc.achou(f"O crítico não respondeu; segue a direção do diretor | {type(e).__name__}: {str(e)[:300]}")
+                revisada, u2 = direcao, None
             if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
                 revisada = preservar_no_ajuste(revisada, correcao["direcao_anterior"], correcao["reprovacao"])
-            usos.append(dict(u2, chamada="critico"))
-            pc.modelo = pc.modelo or _modelo_do_uso(u2)
-            if ao_usar:
-                ao_usar(usos[-1], len(usos) - 1)
-            if revisada != direcao and not validar.erros("direcao", revisada):
+            if u2 is not None:
+                usos.append(dict(u2, chamada="critico"))
+                pc.modelo = pc.modelo or _modelo_do_uso(u2)
+                if ao_usar:
+                    ao_usar(usos[-1], len(usos) - 1)
+            if u2 is None:
+                pass
+            elif revisada != direcao and not validar.erros("direcao", revisada):
                 pc.anotar(resultado="mudou a direção")
                 pc.achou(f"Mexeu na direção ({len(avisos)} ponto{'s' if len(avisos) != 1 else ''} para olhar)")
             else:
                 pc.anotar(resultado="sem mudança")
                 pc.achou(f"Manteve a direção ({len(avisos)} ponto{'s' if len(avisos) != 1 else ''} conferido{'s' if len(avisos) != 1 else ''})"
                          if avisos else "Manteve a direção")
-        if revisada != direcao and not validar.erros("direcao", revisada):
+        if u2 is None:
+            critica = "não rodou (o crítico não respondeu)"
+        elif revisada != direcao and not validar.erros("direcao", revisada):
             edl2, prob2 = tentar(revisada)
             if edl2 is not None:
                 direcao, edl, problemas, critica = revisada, edl2, [], "aplicada"

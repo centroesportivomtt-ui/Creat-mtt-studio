@@ -102,9 +102,8 @@ def criar():
         if _bk.get("estado") == "falha" and _bk.get("erro"):   # causa da falha, sem caminhos internos (a saúde é pública)
             out["backup"]["erro"] = _re.sub(r"(/[\w.@-]+)+/?", "<caminho>", str(_bk["erro"]))[:160]
         try:                                                # espaço no disco dos dados: o material entra e é montado aqui
-            import shutil as _sh
-            _du = _sh.disk_usage(cfg.dados)
-            out["disco"] = {"livre_gb": round(_du.free / 2**30, 1), "total_gb": round(_du.total / 2**30, 1)}
+            from motor import disco as _disco               # 09/12: + o mínimo da montagem e se ela cabe agora (motor/disco.py)
+            out["disco"] = _disco.estado(cfg)
         except OSError:
             out["disco"] = None
         from motor import entregas_r2 as _ent

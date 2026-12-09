@@ -638,7 +638,7 @@ def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | 
 def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
             janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5, progresso=None,
             dir_overlay_atras: str | None = None, recortador=None, pool: ThreadPoolExecutor | None = None,
-            quadros: tuple[int, int] | None = None, so_video: bool = False) -> dict:
+            quadros: tuple[int, int] | None = None, so_video: bool = False, preset: str = "veryfast") -> dict:
     """`dir_overlay_atras`: camadas que vão ATRÁS da pessoa; `recortador` (motor.etapas.pessoa) dá a máscara de pessoa por
     quadro. Sem recortador (ou sem modelo), as camadas de trás entram por cima como as outras e o fundo não é desfocado:
     o filme sai igual ao de antes, nunca com texto sumido.
@@ -758,7 +758,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     # 03/12 (bloco 5): a ÚNICA codificação com perda do vídeo (os planos chegam sem perda). Quadro-chave a cada 2 s (GOP do
     # Instagram/Reels; o padrão do x264 era 250 quadros); a junção das partes e o pico do mix só copiam o fluxo (-c:v copy)
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=c0s=2:c0f=t+u", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", str(crf), "-profile:v", "high", "-g", str(gop(FPS)), "-x264-params", "aq-mode=3",
+            "-preset", str(preset or "veryfast"), "-crf", str(crf), "-profile:v", "high", "-g", str(gop(FPS)), "-x264-params", "aq-mode=3",
             "-threads", str(threads),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-t", f"{(fb - fa) / FPS:.4f}"] + ([] if so_video else ["-movflags", "+faststart"]) + [str(tmp)]
@@ -1447,7 +1447,7 @@ def limpar_cache_partes(cache: pathlib.Path, limite_mb: int) -> int:
 def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, n: int, *,
                    janela: tuple[float, float] | None = None, crf: int | None = None, threads: int = 3, nice: int = 5,
                    progresso=None, dir_overlay_atras: str | None = None, recortador=None,
-                   cache_partes: pathlib.Path | None = None) -> dict | None:
+                   cache_partes: pathlib.Path | None = None, preset: str | None = None) -> dict | None:
     """Composição em `n` processos. Devolve o mesmo relatório de `_compor` (mais `partes`), ou None quando não dá para
     dividir com segurança (o chamador compõe num processo só). Com `cache_partes`, a parte cuja chave já está guardada não é
     recodificada (ver `chaves_partes`)."""
@@ -1482,6 +1482,9 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
     pasta.mkdir(parents=True, exist_ok=True)
     arqs = [str(pasta / f"parte_{k}.mp4") for k in range(m)]
     kw = {"crf": crf, "threads": th, "nice": nice, "dir_overlay_atras": dir_overlay_atras}
+    if preset and preset != "veryfast":                 # 09/12 (master 4K): outro preset não entra na chave da parte: sem cache
+        kw["preset"] = preset
+        cache_partes = None
     t0 = time.time()
     res: list = [None] * m
     chaves: list = [None] * m

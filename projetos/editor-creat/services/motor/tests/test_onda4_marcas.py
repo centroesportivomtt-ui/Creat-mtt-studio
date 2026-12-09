@@ -78,11 +78,12 @@ def _post(cli, rota, corpo, tipo="image/png"):
 def test_5_1_png_2048_com_alfa_grava_logo_e_marca_json(cli, dados):
     r = _post(cli, "super-kal/logo", _png())
     assert r.status_code == 200, r.text
-    assert r.json() == {"slug": "super-kal", "logo": True, "w": 2048, "h": 2048, "alfa": True}
+    j = r.json()                              # 09/12: o PNG gravado é desenhado do vetor (traçado do PNG enviado)
+    assert {k: j[k] for k in ("slug", "logo", "w", "h", "vetor")} == {"slug": "super-kal", "logo": True, "w": 2048, "h": 2048, "vetor": "vetorizado"}
     base = dados / "armazenamento" / "marcas" / "super-kal"
     assert (base / "logo.png").is_file()
     m = json.loads((base / "marca.json").read_text())
-    assert m["slug"] == "super-kal" and m["nome"] == "Super Kal" and len(m["logo"]["sha256"]) == 64 and m["logo"]["alfa"] is True
+    assert m["slug"] == "super-kal" and m["nome"] == "Super Kal" and len(m["logo"]["sha256"]) == 64 and m["logo"]["png_do_vetor"] is True
     lista = cli.get("/v1/marcas").json()
     assert lista["fixos"] == ["super-kal", "creat-mtt", "marcos"]
     assert [(x["slug"], x["logo"]) for x in lista["marcas"]] == [("super-kal", True)] and lista["marcas"][0]["atualizado"]
@@ -112,7 +113,7 @@ def test_5_1b_regravada_sem_metadados_reduzida_a_2048_e_jpeg_sem_alfa(cli, dados
     (_apng(), "image/png", 422, "imagem animada não serve como logo"),
     (_gif(), "image/gif", 415, "tipo de arquivo não aceito"),
     (_gif(), "image/png", 422, "não é uma imagem válida"),
-    (b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "image/svg+xml", 415, "tipo de arquivo não aceito"),
+    (b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "image/svg+xml", 422, "SVG sem tamanho"),   # 09/12: SVG aceito e limpo
     (b"<html><body><script>alert(1)</script></body></html>", "image/png", 422, "não é uma imagem válida"),
     (b"\x89PNG\r\n\x1a\n" + b"\x00" * 200, "image/png", 422, "não é uma imagem válida"),
     (_bomba(), "image/png", 422, "imagem grande demais"),
@@ -158,9 +159,9 @@ def test_5_3_nomes_viram_super_kal(cli, dados, nome):
 
 
 def test_trocar_e_apagar_logo(cli, dados):
-    assert _post(cli, "super-kal/logo", _png(600, 600)).json()["w"] == 600
+    assert _post(cli, "super-kal/logo", _png(600, 600)).json()["w"] == 2048      # 09/12: desenhado do vetor em 2048 px
     sha1 = json.loads((dados / "armazenamento/marcas/super-kal/marca.json").read_text())["logo"]["sha256"]
-    assert _post(cli, "super-kal/logo", _png(800, 800, cor=(1, 2, 3))).json()["w"] == 800
+    assert _post(cli, "super-kal/logo", _png(800, 800, cor=(1, 2, 3))).json()["w"] == 2048
     sha2 = json.loads((dados / "armazenamento/marcas/super-kal/marca.json").read_text())["logo"]["sha256"]
     assert sha1 != sha2
     r = cli.post("/v1/marcas/super-kal/logo/apagar")

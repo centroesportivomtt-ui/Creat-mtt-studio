@@ -160,3 +160,45 @@ def test_modelo_que_recusa_o_pedido_passa_para_o_proximo(monkeypatch):
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     t, u = g._gerar(None, ["oi"])
     assert u["modelo"] == "gemini-4-carbon" and len(vistos) == 2
+
+
+def test_gemini_pendurado_desiste_depois_de_duas_falhas_de_rede(monkeypatch):
+    """09/12: chamada que não responde não segura o projeto: 2 falhas de rede e o erro sobe (antes eram 11 tentativas de 15 min)."""
+    import pytest
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-4-carbon", "gemini-4-argon"), "gemini-4-carbon"
+    chamadas = []
+
+    def abrir(rq, timeout=0):
+        chamadas.append(timeout)
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    with pytest.raises(RuntimeError, match="não respondeu"):
+        g._gerar(None, ["oi"])
+    assert len(chamadas) == G.MAX_FALHAS_REDE and chamadas[0] == G.TEMPO_CHAMADA_S
+
+
+def test_modelo_sobrecarregado_tres_vezes_passa_para_o_proximo(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-4-carbon", "gemini-4-argon"), "gemini-4-carbon"
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append("carbon" if "carbon" in rq.full_url else "argon")
+        if "carbon" in rq.full_url:
+            raise urllib.error.HTTPError(rq.full_url, 429, "x", {}, io.BytesIO(b'{"error":{"message":"quota"}}'))
+        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    _, u = g._gerar(None, ["oi"])
+    assert u["modelo"] == "gemini-4-argon" and vistos == ["carbon", "carbon", "carbon", "argon"]

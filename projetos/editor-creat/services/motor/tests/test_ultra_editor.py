@@ -45,3 +45,21 @@ def test_modo_ultra_chama_tres_diretores_com_angulos_e_o_critico_ve_os_rivais(da
 def test_modo_normal_continua_com_um_diretor(dados):
     c, _ = _rodar({"texto": "reel"})
     assert len(c.pedidos) == 1 and not any("diretor rival" in a for a in c.avisos_critico)
+
+
+def test_critico_que_falha_nao_derruba_a_direcao_que_ja_resolveu(dados):
+    """09/12 (teste no ar): o crítico ficou pendurado e, se falhasse, levava junto a direção já paga. Agora a direção segue."""
+    from b_sintetico import TRILHAS, analise
+    from motor.etapas import catalogo
+    from motor.etapas.direcao import dirigir_e_resolver
+    from motor.memoria.loja import Loja
+
+    class _SemCritico(_Cerebro):
+        def criticar(self, **_):
+            raise RuntimeError("Gemini não respondeu (gemini-4-carbon, 2 tentativas): timed out")
+    an = analise()
+    cat, txt = catalogo.montar([an], {"texto": "reel"}, "p_t")
+    r = dirigir_e_resolver(cerebro=_SemCritico(), loja=Loja(), catalogo=cat, catalogo_txt=txt, pedido={"texto": "reel"},
+                           analises={an["arquivo"]["id"]: an}, trilhas=TRILHAS)
+    assert r["edl"] is not None and r["critica"].startswith("não rodou")
+    assert [u["chamada"] for u in r["usos"]] == ["diretor"]

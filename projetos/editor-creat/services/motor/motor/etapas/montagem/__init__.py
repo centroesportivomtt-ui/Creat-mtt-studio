@@ -267,7 +267,11 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         if rfm["horizontais"]:
             ps_pl.anotar(reframe=rfm["seguindo"], reframe_fixo=(rfm["horizontais"] - rfm["seguindo"]) or None)
         do_cache = sum(1 for v in res_pl.values() if v.get("cache"))
+        n_lz = sum(1 for v in res_pl.values() if v.get("limpeza"))      # 09/12: planos escuros com limpeza de imagem
+        if n_lz:
+            ps_pl.anotar(limpeza=n_lz)
         ps_pl.achou(f"{len(res_pl)} planos com cor e enquadre" + (f" ({do_cache} já estavam prontos)" if do_cache else "")
+                    + (f"; {n_lz} escuro(s) com limpeza de imagem" if n_lz else "")
                     + (f"; {im['aviso']}" if im.get("aviso") else ", sem perda até a codificação final"))
         passos.fim(ps_pl, s=tempos.get("planos"))
         res_ov = f_ov.result()
@@ -343,8 +347,11 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
         "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr") if k2 in v["info"]} if v.get("info") else {}),
                        **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer", "aviso_buffer", "intermediario", "reframe") if k2 in v["info"]} if v.get("info") else {}),
-                       **({"reframe_estado": v["reframe"]} if v.get("reframe") else {})}
+                       **({"reframe_estado": v["reframe"]} if v.get("reframe") else {}),
+                       **({"limpeza": v["limpeza"]} if v.get("limpeza") else {}),          # 09/12: limpeza no escuro
+                       **({"subida": v["info"]["subida"]} if (v.get("info") or {}).get("subida") else {})}
                    for k, v in res_pl.items()},
+        "limpeza_imagem": sorted(k for k, v in res_pl.items() if v.get("limpeza")),
         # 27/11: fonte que acabou antes do plano (quadro segurado) aparece aqui, não só no info do plano
         "avisos_planos": [f"{k}: {v['info']['aviso']}" for k, v in res_pl.items() if (v.get("info") or {}).get("aviso")],
         # 03/12 (bloco 5): export master. Quantas codificações com perda o vídeo do filme passou (1 = só a final) e por quê
@@ -681,6 +688,13 @@ def etapa_montagem(ctx) -> dict:
                      sobrepostas=len(rel_sb["sobrepostas"]) or None).achou(CORTES.achado(rel_ct) + (
                          f"; {len(rel_sb['sobrepostas'])} peça(s) de voz sobreposta(s) separada(s)" if rel_sb["sobrepostas"] else ""))
     _sincronizar(edl, fontes_edl, ctx.cfg)
+    # 09/12: plano de gravação escura ou noturna ganha limpeza de imagem; a decisão (luz, força, de onde veio a medida) fica
+    # em edl.origem.limpeza_imagem, gravada junto com o EDL (o master 4K remonta com a mesma decisão)
+    # (o número de planos limpos aparece no passo montagem.planos; sem passo novo, que pediria linha nova no equipe.json)
+    try:
+        PL.registrar_limpeza(edl, fontes_edl, nice=int(getattr(ctx.cfg, "nice", 5) or 0))
+    except Exception:  # noqa: BLE001 - a limpeza é melhoria: falha aqui nunca derruba a montagem
+        pass
     if hash_obj(edl) != antes:
         arm.gravar(chave_edl, _bytes_json(edl))
     chave_rel = f"saidas/{p}/{v}/montagem.json"
@@ -806,3 +820,7 @@ def _contexto(ctx, arm, p: str) -> str:
 def _bytes_json(obj):
     import io
     return io.BytesIO(json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"))
+
+
+# 09/12: master 4K vertical depois da aprovação (registra a etapa "master" na fila; ver master.py)
+from motor.etapas.montagem import master as _master  # noqa: E402,F401

@@ -1,8 +1,10 @@
 """Rotas da marca do cliente (onda 4, item 5): logo e poses do mascote, enviadas pela tela do Caderno.
 
 GET  /v1/marcas                                -> {"marcas": [{slug, nome, logo, atualizado, mascote}], "fixos": [...]}
-POST /v1/marcas/{cliente}/logo                 corpo cru image/png|jpeg|webp, até 8 MB -> {slug, logo: true, w, h, alfa}
-GET  /v1/marcas/{cliente}/logo                 -> image/png (nosniff, private, no-cache); 404 sem logo
+POST /v1/marcas/{cliente}/logo                 corpo cru image/svg+xml|application/pdf|image/png|jpeg|webp, até 8 MB
+                                               -> {slug, logo: true, w, h, alfa, vetor: svg|pdf|vetorizado, metodo, aviso?}
+GET  /v1/marcas/{cliente}/logo                 -> image/png desenhado do vetor (nosniff, private, no-cache); 404 sem logo
+GET  /v1/marcas/{cliente}/logo/svg             -> image/svg+xml limpo (CSP sandbox, sem script); 404 sem vetor
 POST /v1/marcas/{cliente}/logo/apagar          -> {slug, logo: false}
 POST /v1/marcas/{cliente}/mascote/{pose}       igual à logo, mais 422 sem fundo transparente
 GET  /v1/marcas/{cliente}/mascote/{pose}       -> image/png
@@ -68,11 +70,11 @@ async def _corpo(request: Request) -> bytes:
     return b"".join(partes)
 
 
-def _png(arm, chave: str) -> Response:
+def _png(arm, chave: str, tipo: str = "image/png") -> Response:
     if not arm.existe(chave):
         raise HTTPException(404, "imagem não cadastrada")
     dados = pathlib.Path(arm.caminho_local(chave)).read_bytes()
-    return Response(dados, media_type="image/png", headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache",
+    return Response(dados, media_type=tipo, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache",
                                                              "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
@@ -85,8 +87,8 @@ def listar():
 async def enviar_logo(cliente: str, request: Request):
     s = _slug(cliente)
     tipo = request.headers.get("content-type")
-    if (tipo or "").split(";")[0].strip().lower() not in marcas.TIPOS:      # antes de ler o corpo: tipo errado nem sobe
-        raise HTTPException(415, "tipo de arquivo não aceito: mande a imagem em PNG, JPEG ou WEBP")
+    if (tipo or "").split(";")[0].strip().lower() not in marcas.TIPOS_LOGO:  # antes de ler o corpo: tipo errado nem sobe
+        raise HTTPException(415, marcas.FRASE_TIPO_LOGO)
     dados = await _corpo(request)
     try:
         return await run_in_threadpool(marcas.gravar_logo, _arm(), s, dados, tipo)
@@ -97,6 +99,11 @@ async def enviar_logo(cliente: str, request: Request):
 @rotas.get("/marcas/{cliente}/logo")
 def ver_logo(cliente: str):
     return _png(_arm(), marcas.chave_logo(_slug(cliente)))
+
+
+@rotas.get("/marcas/{cliente}/logo/svg")
+def ver_logo_svg(cliente: str):
+    return _png(_arm(), marcas.chave_logo_svg(_slug(cliente)), "image/svg+xml")
 
 
 @rotas.post("/marcas/{cliente}/logo/apagar")

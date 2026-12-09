@@ -327,12 +327,79 @@ def _abaixo_do_worker(pid: int) -> None:
         pass
 
 
+def comandos_escala(arq_cena: pathlib.Path, d: pathlib.Path, cena: dict, escala: float, workers: int, nice: int,
+                    janela: tuple[float, float] | None = None) -> list[list[str]]:
+    """09/12 (master 4K): um comando do kit por fatia da linha do tempo, cada um com 1 worker e `--escala`. O modo paralelo do
+    render.cjs (`--workers N`) não repassa o --escala aos filhos, então a divisão é feita daqui, com a mesma conta de quadros
+    (a fatia k cobre [a + k*passo, a + (k+1)*passo) e os PNG saem com o número absoluto do quadro)."""
+    import math
+    fps = float((cena.get("formato") or {}).get("fps") or 30)
+    de = float(janela[0]) if janela else 0.0
+    ate = min(float(janela[1]) if janela else float(cena["duracao"]), float(cena["duracao"]))
+    a, b = int(round(de * fps)), int(round(ate * fps))
+    n = max(1, int(workers))
+    passo = max(1, math.ceil((b - a) / n))
+    cmds = []
+    for k in range(n):
+        x, y = a + k * passo, min(b, a + (k + 1) * passo)
+        if y <= x:
+            continue
+        cmds.append((["nice", "-n", str(nice)] if nice else []) + [
+            "node", str(KIT / "ferramentas" / "render.cjs"), str(arq_cena), "--alfa", "png", "--out", str(d) + "/",
+            "--de", f"{x / fps:.6f}", "--ate", f"{y / fps:.6f}", "--fps", f"{fps:g}", "--escala", f"{escala:g}",
+            "--workers", "1", "--json", "--filho"])
+    return cmds
+
+
+def _renderizar_escala(cmds: list[list[str]]) -> dict:
+    """Roda as fatias ao mesmo tempo, com MK_BF=0: a captura por beginFrame devolve o quadro no tamanho CSS e ignora o
+    deviceScaleFactor (medido em 09/12: --escala 2 com beginFrame saiu 1080x1920; pelo screenshot, 2160x3840 nativo)."""
+    import concurrent.futures as cf
+    env = {**os.environ, "MK_BF": "0"}
+
+    def um(cmd):
+        return _rodar_kit(cmd, env=env)[1]
+    t0 = time.time()
+    with cf.ThreadPoolExecutor(max_workers=max(1, len(cmds))) as ex:
+        st = [json.loads(m.group(1)) for m in ex.map(um, cmds)]
+    n = sum(int(x.get("quadros") or 0) for x in st) or 1
+    rel = time.time() - t0
+    return {"quadros": n, "ms_quadro": round(sum(float(x.get("ms_quadro") or 0) * int(x.get("quadros") or 0) for x in st) / n, 1),
+            "ms_efetivo": round(rel * 1000 / n, 1), "workers": len(st), "repetidos": sum(int(x.get("repetidos") or 0) for x in st),
+            "captura": (st[0].get("captura") if st else None), "erros": sum(int(x.get("erros") or 0) for x in st)}
+
+
 def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers: int = 3, janela: tuple[float, float] | None = None,
-               nice: int = 5, progresso=None, atras: bool | None = None) -> dict:
-    """Devolve {'dir', 'stats', 'cena', 'cache'}. Idempotente por hash da cena + janela. `atras` como em cena_do_edl."""
+               nice: int = 5, progresso=None, atras: bool | None = None, escala: float = 1.0) -> dict:
+    """Devolve {'dir', 'stats', 'cena', 'cache'}. Idempotente por hash da cena + janela. `atras` como em cena_do_edl.
+    `escala` (09/12, master 4K): a cena continua no formato do EDL (1080x1920, a régua de todos os modelos do kit) e o
+    Chromium desenha com deviceScaleFactor = escala: texto e vetores nítidos em 2160x3840, nunca um PNG ampliado."""
     cena = cena_do_edl(edl, fontes, atras)
     if not cena["camadas"]:
         return {"dir": None, "stats": {"quadros": 0}, "cena": cena, "cache": False}
+    escala = float(escala or 1.0)
+    if abs(escala - 1.0) > 1e-9:
+        h = hash_obj(cena, janela, "ov2", _versao_kit(), ["escala", escala])
+        d = base / h
+        feito = d / "_feito.json"
+        if feito.exists():
+            return {**json.loads(feito.read_text()), "cache": True}
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+        arq_cena = base / f"{h}.cena.json"
+        gravar_json(arq_cena, cena)
+        if progresso:
+            progresso(0.0, f"Motion em escala {escala:g}: {len(cena['camadas'])} camadas, {workers} fatias")
+        t0 = time.time()
+        stats = _renderizar_escala(comandos_escala(arq_cena, d, cena, escala, workers, nice, janela))
+        stats["relogio_s"] = round(time.time() - t0, 1)
+        stats["escala"] = escala
+        if stats.get("erros"):
+            stats["aviso"] = "o navegador registrou erros (ver log do kit)"
+        res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
+        gravar_json(feito, res)
+        return {**res, "cache": False}
     h = hash_obj(cena, janela, "ov2", _versao_kit())
     d = base / h
     feito = d / "_feito.json"
@@ -380,10 +447,10 @@ def _causa_kit(err: str) -> str:
     return " | ".join(dict.fromkeys(boas))[:600]
 
 
-def _rodar_kit(cmd: list):
+def _rodar_kit(cmd: list, env: dict | None = None):
     # 27/11: Popen para marcar o node logo ao abrir (o Chromium que ele lança herda): num aperto de memória o kernel mata o
     # overlay, que se refaz, e não o worker, a API ou o site (ver planos._filho_de_plano)
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(KIT))
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(KIT), env=env)
     _abaixo_do_worker(proc.pid)
     out, err = proc.communicate()
     r = subprocess.CompletedProcess(cmd, proc.returncode, out, err)

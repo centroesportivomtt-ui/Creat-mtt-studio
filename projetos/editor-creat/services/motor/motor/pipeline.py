@@ -20,7 +20,7 @@ def _dados(con, projeto: str) -> dict:
 
 
 ETAPAS_DE_ARQUIVO = ("ingest", "analise")
-FUNDO = ("entregas", "espelho")         # etapas de fundo (motor/etapas/__init__.FUNDO): fora do encadeamento do filme
+FUNDO = ("entregas", "espelho", "master")   # etapas de fundo: fora do encadeamento do filme (falha nunca põe o projeto em erro)
 ESTADOS_FINAIS = ("entregue", "erro", "reprovado_qa")
 
 
@@ -138,6 +138,34 @@ def _parar_externo(con, projeto: str, alvo, saida: dict) -> None:
 MOTIVOS_TROCA = ("a música escolhida saiu da biblioteca", "a música nova não encaixou no filme", "pedido de troca de música inválido")
 
 
+PRIORIDADE_MASTER = 9          # a última da fila: montagem (2), conferência (1), entrega (1) e entregas (6) passam na frente
+
+
+def master_ligado() -> bool:
+    """09/12: master 4K automático depois da aprovação. EDITOR_MASTER_4K=0 desliga."""
+    import os
+    return (os.environ.get("EDITOR_MASTER_4K") or "1").strip() != "0"
+
+
+def enfileirar_master(con, arm, projeto: str, versao: str) -> dict | None:
+    """09/12: o dono aprovou `versao`: o master 4K (a mesma EDL remontada das gravações originais em 2160x3840, etapa "master"
+    em motor/etapas/montagem/master.py) entra na fila. Só com o EDL e o filme da versão guardados (sem eles não há o que
+    remontar nem o áudio aprovado para copiar). Idempotente: aprovar de novo devolve o job a 'pendente' (é o "tentar de novo")."""
+    if not master_ligado() or arm is None:
+        return None
+    base = f"saidas/{projeto}/{versao}"
+    if not (arm.existe(f"{base}/edl.json") and arm.existe(f"{base}/final.mp4")):
+        return None
+
+    def mexer(d):
+        m = d.setdefault("master_4k", {}).setdefault(versao, {})
+        m.pop("motivo", None)
+        m.update(estado="na_fila", em=banco.agora_iso())
+    banco.atualizar_dados(con, projeto, mexer)
+    banco.enfileirar(con, "master", projeto, versao, prioridade=PRIORIDADE_MASTER)
+    return {"estado": "na_fila"}
+
+
 def _volta_da_troca(con, job: dict, msg: str) -> bool:
     """Troca de música que falhou de vez (onda 3): a versão de origem continua entregue e intacta, então o projeto volta para
     'entregue' com a frase do motivo, em vez de ir a 'erro' (o dono não perde a tela do filme pronto por uma troca opcional).
@@ -181,6 +209,11 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
     if etapa in FUNDO:                  # entregas/espelho: o filme e o original estão seguros no editor; o projeto não vai a "erro"
         from motor.backup import sem_segredo     # o detalhe técnico fica no log do servidor; o dono lê uma frase clara
         print(f"[{etapa}] {projeto}/{alvo}: {sem_segredo(msg)}", flush=True)
+        if etapa == "master":           # 09/12: o filme aprovado continua pronto; a frase do motivo (disco, fonte) vai junto
+            claro = msg if str(msg).startswith("Master 4K") else None
+            banco.emitir(con, projeto, "aviso", alvo=None if alvo in (None, "-") else alvo,
+                         mensagem=claro or f"O master 4K da {str(alvo).upper()} não saiu. O filme aprovado continua pronto.")
+            return
         o_que = "O envio para a página de entregas" if etapa == "entregas" else "A cópia do material no Cloudflare"
         banco.emitir(con, projeto, "aviso", alvo=None if alvo in (None, "-") else alvo,
                      mensagem=f"{o_que} não deu certo agora. O material está seguro no editor.")
@@ -209,8 +242,12 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
         return
     if etapa in ("montagem", "qa", "entrega") and alvo not in (None, "-"):
         con.execute("UPDATE versoes SET estado='erro' WHERE projeto=? AND id=? AND estado!='entregue'", (projeto, alvo))
-    banco.mudar_estado(con, projeto, "erro", passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), e=msg, vai_tentar=False),
-                       dados={"detalhe": msg})
+    frase = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), e=msg, vai_tentar=False)
+    from motor import disco                                   # 09/12: a causa (disco) e o conserto vão na frase do dono
+    if str(msg).startswith(disco.MSG):
+        base = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)[:-1]
+        frase = f"{base}: {msg}. Libere espaço (apague versões antigas) e peça para refazer."
+    banco.mudar_estado(con, projeto, "erro", frase, dados={"detalhe": msg})
 
 
 def reconciliar(con) -> int:
@@ -219,13 +256,14 @@ def reconciliar(con) -> int:
     'depois' do job feito mais recente (idempotente: enfileirar não duplica; etapas pulam o que já têm)."""
     n = 0
     abertos = con.execute(f"SELECT id FROM projetos WHERE estado NOT IN ({','.join('?' * len(ESTADOS_FINAIS))})", ESTADOS_FINAIS).fetchall()
+    _ph = ",".join("?" * len(FUNDO))
     for p in abertos:
         pid = p["id"]
-        ativo = con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN (?,?) LIMIT 1",
+        ativo = con.execute(f"SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN ({_ph}) LIMIT 1",
                             (pid, *FUNDO)).fetchone()
         if ativo:
             continue
-        j = con.execute("SELECT * FROM jobs WHERE projeto=? AND estado='feito' AND etapa NOT IN (?,?) ORDER BY atualizado DESC LIMIT 1",
+        j = con.execute(f"SELECT * FROM jobs WHERE projeto=? AND estado='feito' AND etapa NOT IN ({_ph}) ORDER BY atualizado DESC LIMIT 1",
                         (pid, *FUNDO)).fetchone()
         if j is None:
             continue

@@ -2,7 +2,7 @@
 # O site escuta em $PORT (a hospedagem define); o motor fica só em 127.0.0.1. Dados em /dados (monte um volume aí).
 FROM mcr.microsoft.com/playwright:v1.63.0-noble
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip ffmpeg fonts-dejavu-core \
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip ffmpeg fonts-dejavu-core poppler-utils potrace \
     && rm -rf /var/lib/apt/lists/* && corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /app/projetos/editor-creat
 COPY packages ./packages

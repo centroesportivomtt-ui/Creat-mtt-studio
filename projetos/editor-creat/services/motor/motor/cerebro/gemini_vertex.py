@@ -88,6 +88,14 @@ def serve_de_cerebro(mid: str) -> bool:
     return bool(re.fullmatch(r"gemini-[a-z0-9.\-]{2,40}", mid or "")) and not _NAO_CEREBRO.search(mid)
 
 
+# 09/12 (teste do modo ULTRA no ar: o crítico ficou mais de 7 min numa chamada só): cada chamada espera no máximo 6 min, a rede
+# falha no máximo 2 vezes e a espera entre tentativas nunca passa de 30 s. O que era "até 15 min por tentativa, 11 tentativas,
+# espera dobrando sem teto" deixava o projeto parado sem ninguém saber.
+TEMPO_CHAMADA_S = 360
+MAX_FALHAS_REDE = 2
+ESPERA_MAX_S = 30
+
+
 def modelos(cfg=None) -> tuple:
     """A fila do cérebro: os modelos novos que a aba Atualizações testou e instalou na frente, depois a lista fixa."""
     try:
@@ -142,6 +150,7 @@ class CerebroGemini:
         ultimo: Exception | None = None
         candidatos = [self.modelo] if self.fixo or type(self)._melhor else list(getattr(self, "_fila", MODELOS))
         tentados: set = set()
+        falhas_rede = sobrecarga = 0
         for tentativa in range(4 + len(getattr(self, "_fila", MODELOS))):
             if not candidatos:
                 raise RuntimeError(f"Gemini não respondeu: {ultimo}")
@@ -150,7 +159,7 @@ class CerebroGemini:
             t0 = time.monotonic()
             try:
                 rq = urllib.request.Request(url, data=json.dumps(corpo).encode(), headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(rq, timeout=900) as f:
+                with urllib.request.urlopen(rq, timeout=TEMPO_CHAMADA_S) as f:
                     d = json.loads(f.read())
                 if not self.fixo:
                     type(self)._melhor = self.modelo              # o mais forte que a conta alcança: vale para as próximas chamadas
@@ -169,9 +178,24 @@ class CerebroGemini:
                         continue
                 if e.code not in (429, 500, 502, 503, 504):
                     raise ultimo from None
+                # 09/12: o modelo mais forte sobrecarregado (429/5xx) três vezes seguidas: o próximo da fila assume em vez de
+                # o projeto ficar minutos parado no mesmo modelo
+                sobrecarga += 1
+                if sobrecarga >= 3 and not self.fixo:
+                    sobrecarga = 0
+                    type(self)._melhor = None
+                    feito = candidatos.pop(0)
+                    tentados.add(feito)
+                    if not candidatos:
+                        candidatos = [m for m in getattr(self, "_fila", MODELOS) if m not in tentados]
+                    if candidatos:
+                        continue
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 ultimo = e
-            time.sleep(2 * (2 ** tentativa))
+                falhas_rede += 1
+                if falhas_rede >= MAX_FALHAS_REDE:              # 09/12: a chamada pendurada não segura o projeto por horas
+                    raise RuntimeError(f"Gemini não respondeu ({self.modelo}, {falhas_rede} tentativas): {e}") from None
+            time.sleep(min(ESPERA_MAX_S, 2 * (2 ** tentativa)))
         else:
             raise RuntimeError(f"Gemini não respondeu: {ultimo}")
         c = (d.get("candidates") or [{}])[0]
