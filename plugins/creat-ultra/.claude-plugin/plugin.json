@@ -1,0 +1,9 @@
+{
+ "name": "creat-ultra",
+ "version": "0.1.0",
+ "description": "Barra ULTRA da creat.MTT: um toque liga a edição completa (direção, ferramentas, memória e mutirão de agentes) em qualquer conversa.",
+ "types": "./types/index.d.ts",
+ "author": {
+  "name": "creat.MTT"
+ }
+}

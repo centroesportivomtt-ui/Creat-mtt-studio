@@ -59,5 +59,16 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "creat-mtt-studio": {
+      "source": {
+        "source": "github",
+        "repo": "centroesportivomtt-ui/creat-mtt-studio"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "creat-ultra@creat-mtt-studio": true
   }
 }

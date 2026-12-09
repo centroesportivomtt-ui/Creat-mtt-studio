@@ -1,0 +1,14 @@
+{
+  "name": "creat-mtt-studio",
+  "owner": {
+    "name": "creat.MTT"
+  },
+  "plugins": [
+    {
+      "name": "creat-ultra",
+      "source": "./plugins/creat-ultra",
+      "description": "Barra ULTRA da creat.MTT: um toque liga a edição completa com o mutirão de agentes."
+    }
+  ],
+  "description": "Ferramentas da creat.MTT para o Claude Code: a barra ULTRA de edição completa."
+}
