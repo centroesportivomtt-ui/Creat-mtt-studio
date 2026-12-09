@@ -13,6 +13,8 @@ Trilha (V1/py/trilha2.py + corte por meios-compassos do V2/py/mix.py, como bibli
 
 SFX: procura `<som>.wav` em MK_SOM/sfx/ (biblioteca licenciada, fora do git). Sem a biblioteca, sintetiza uma versão
 determinística do som pelo nome (whoosh, hit/boom, pop, tick, riser, glitch, swish, stamp…) para o motor nunca parar.
+Transições (09/12): o resolvedor já escolheu um som diferente para cada uma (motor/sfx_variado.py, registrado em
+`sfx[].transicao`); aqui só se honra `ancora: "fim"` (riser que termina no corte) e o relatório lista o som de cada transição.
 """
 from __future__ import annotations
 
@@ -251,6 +253,11 @@ def _ruido(n: int, seed: int) -> np.ndarray:
 def sintetizar(nome: str) -> np.ndarray:
     """Som de reserva determinístico pelo nome (só quando a biblioteca MK_SOM não está nesta máquina)."""
     from scipy.signal import butter, sosfilt
+
+    from motor import sfx_variado as SV
+    v = SV.sintetizar_variante(nome)                    # banco de variações das transições (um som por transição, 09/12)
+    if v is not None:
+        return v
     n0 = nome.lower()
     seed = sum(map(ord, n0))
     if any(k in n0 for k in ("hit", "boom", "impacto", "stamp", "clang", "grave")):
@@ -334,6 +341,7 @@ def montar_sfx(edl: dict, biblioteca: str | None) -> tuple[np.ndarray, dict]:
     N = int(round(edl["duracao"] * SR))
     fx = np.zeros((N, 2), np.float32)
     origens = {}
+    transicoes = []
     fps = float(edl.get("formato", {}).get("fps", 30))
     for c in edl.get("sfx", []) or []:
         x, origem = som(c["som"], biblioteca)
@@ -342,7 +350,12 @@ def montar_sfx(edl: dict, biblioteca: str | None) -> tuple[np.ndarray, dict]:
         g = 10 ** ((float(c.get("g", -8)) - 1.0) / 20)
         x = x * g * np.array([np.sqrt(0.5 - pan / 2) * 1.414, np.sqrt(0.5 + pan / 2) * 1.414], np.float32)
         i = int(round(max(0.0, c["t"] + 1 / fps) * SR))   # 1 quadro depois: o som casa com o quadro do corte
+        if c.get("ancora") == "fim":                        # riser (sfx_variado): o som TERMINA no corte
+            ini = int(round((c["t"] + 1 / fps) * SR)) - len(x)
+            x, i = (x[-ini:], 0) if ini < 0 else (x, ini)
         n = min(len(x), N - i)
         if n > 0:
             fx[i:i + n] += x[:n]
-    return fx, {"sfx": len(edl.get("sfx", []) or []), "origens": origens}
+        if c.get("transicao"):
+            transicoes.append({"t": c["t"], "som": c["som"], "tipo": c["transicao"].get("tipo"), "origem": origem})
+    return fx, {"sfx": len(edl.get("sfx", []) or []), "origens": origens, **({"transicoes": transicoes} if transicoes else {})}

@@ -167,7 +167,7 @@
     },
     "sfx": {
       "type": "array",
-      "items": { "type": "object", "additionalProperties": false, "required": ["t", "som"], "properties": { "t": { "type": "number" }, "som": { "type": "string" }, "g": { "type": "number", "default": -8 }, "pan": { "type": "number", "default": 0 } } }
+      "items": { "type": "object", "additionalProperties": false, "required": ["t", "som"], "properties": { "t": { "type": "number" }, "som": { "type": "string" }, "g": { "type": "number", "default": -8 }, "pan": { "type": "number", "default": 0 }, "ancora": { "enum": ["inicio", "fim"], "default": "inicio", "description": "fim = o som TERMINA em t (riser que entra no auge)." }, "transicao": { "type": "object", "additionalProperties": false, "required": ["tipo", "fx", "de"], "description": "Som de transição escolhido pela variação (09/12: um som por transição, nunca o mesmo seguido).", "properties": { "tipo": { "enum": ["corte_seco", "whoosh", "impacto", "riser", "ambiencia"] }, "fx": { "type": "string" }, "de": { "type": "string", "description": "Som que o modelo tinha pedido." } } } } }
     },
     "sons_reais": {
       "type": "array", "maxItems": 8,

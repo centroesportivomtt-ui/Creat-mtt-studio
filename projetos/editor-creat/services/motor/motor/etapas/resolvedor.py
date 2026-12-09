@@ -39,6 +39,7 @@ MOLDURA_DUR = 2.4       # "moldura" do bloco: o primeiro plano de fala entra em 
 # janela da moldura alta o bastante para a legenda cinética (y 0,62, palavras de depois da chave abaixo dela) ficar
 # inteira sobre o vídeo: no padrão do kit (y 0,20 a 0,70) a última palavra caía no creme, branco sobre creme (print de 01/12)
 # 01/12 (revisão visual): a janela chega perto das bordas, como a referência (86% da largura), e segue alta até y 0,80
+MARGEM_FIM_FONTE = 0.05       # 09/12: o plano termina um quadro e meio antes do fim da gravação (a conferência tolera 0,05 s)
 PLANO_MAX_CINETICO = 3.8      # 01/12: no estilo cinético nenhum plano de fala passa disto sem corte de reenquadre
 PLANO_ALVO_CINETICO = 2.8
 MOLDURA_JANELA = {"x": 0.07, "y": 0.14, "w": 0.86, "h": 0.66}
@@ -270,8 +271,13 @@ class Resolvedor:
         self.avisos: list[str] = []
         self._usadas_por: dict[str, str] = {}             # repetição -> id do ditado que o diretor escolheu
         self.r = modelo["ritmo"]
+        self._chaves_logo: dict[str, str] = {}               # 09/12: slug -> logo.svg (o fecho usa o vetor)
         if marca_existe is not None:                         # logo do cliente pelo código (onda 4, D48)
-            self.d = _com_logo_cliente(direcao, cliente, marca_existe, self.avisos)
+            self.d = _com_logo_cliente(direcao, cliente, marca_existe, self.avisos, self._chaves_logo)
+
+    def chave_logo_cliente(self, slug: str) -> str:
+        """Chave que o fecho e a conferência usam: o SVG da marca quando existe (ou foi gerado), senão o PNG (antes de 09/12)."""
+        return self._chaves_logo.get(slug) or f"marcas/{slug}/logo.png"
 
     def pal(self, cid: str) -> list[list]:
         if cid not in self._pal:
@@ -640,6 +646,7 @@ class Resolvedor:
         sons = SONS.resolver_seguro(self, L, planos)              # som real pedido pela direção (M6); sem pedido: None, EDL igual
         motion, fx, sfx = self._motion(L)
         self._casar_transicoes(planos, fx, sfx)
+        self._variar_sfx(L, sfx)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
         if d.get("letras") and legendas.get("modelo") == "legenda_cinetica":   # chave letra por letra (só no cinético)
@@ -671,7 +678,7 @@ class Resolvedor:
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
             "qa": {"logos": [{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": self.m["fecho"]["logo"]}]
-                   + ([{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": f"marcas/{d['fecho']['logo_cliente']}/logo.png"}] if d["fecho"].get("logo_cliente") else []),
+                   + ([{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": self.chave_logo_cliente(d['fecho']['logo_cliente'])}] if d["fecho"].get("logo_cliente") else []),
                    "falas_confirmadas": sorted({fd["id"] for b in d["blocos"] for fd in b["falas"] if fd.get("corrigir")}),
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
@@ -830,6 +837,72 @@ class Resolvedor:
                                f"(câmera lenta de verdade precisa de {float(self.formato['fps']) * LENTO_FOLGA / vel:.0f} fps)")
         return vmin
 
+    def _fim_da_fonte(self, cid: str, s: float) -> float | None:
+        """Último segundo que a fonte tem para o plano que começa em `s` (o trecho, em fonte partida; senão o arquivo)."""
+        a = self.an[self.clipe[cid]["arquivo"]]
+        trechos = (a.get("derivados") or {}).get("trechos") or []
+        if len(trechos) > 1:
+            for t in trechos:
+                if t["ini"] - 0.05 <= s and (t.get("fim") is None or s <= t["fim"]):
+                    if t.get("fim") is not None:
+                        return float(t["fim"])
+                    break
+        d = (a.get("midia") or {}).get("duracao")
+        return float(d) if d else None
+
+    def _cabe_na_fonte(self, planos: list) -> None:
+        """09/12 (teste do modo ULTRA no ar): o "sem buraco" estendia o plano além do fim da gravação (C03 tem 6,7 s e o plano
+        ia até 10,2 s): imagem congelada e som direto num trecho que não existe, que a conferência não consegue ouvir
+        (voz_externa NÃO VERIFICADO em toda versão). Plano de cobertura que não cabe na fonte:
+          1. começa mais cedo, dentro do momento escolhido (e até 1 s antes dele);
+          2. fonte curta: câmera lenta até caber (o mínimo que a fonte permite);
+          3. nem assim: fica como está, sem som direto, com aviso (a imagem segura o último quadro).
+        Plano de fala (a imagem acompanha a voz) não muda de lugar: a cauda além da fonte segura o último quadro, como antes."""
+        for p in planos:
+            cid = p.get("_clipe")
+            if not cid or p.get("rampa") or p.get("_cena_ref") is not None:
+                continue
+            fim = self._fim_da_fonte(cid, p["s0"])
+            if not fim:
+                continue
+            fim -= MARGEM_FIM_FONTE
+            dur = p["t1"] - p["t0"]
+            vel = float(p.get("vel") or 1.0)
+            excesso = p["s0"] + dur * vel - fim
+            if excesso <= 1e-3 or dur <= 0:
+                continue
+            if not p.get("_cob"):
+                if p.get("som_direto_db") is not None:
+                    p["som_direto_db"] = None
+                continue
+            s_antes, v_antes = p["s0"], vel
+            piso = max(0.0, float(p.get("_m0", p["s0"])))
+            recuo = min(excesso, max(0.0, p["s0"] - piso))            # 1. mais cedo, dentro do momento escolhido
+            recuo += min(excesso - recuo, 1.0, p["s0"] - recuo)       #    e até 1 s antes dele
+            p["s0"] = round(p["s0"] - recuo, 4)
+            excesso -= recuo
+            if excesso > 1e-3:                                        # 2. fonte curta: câmera lenta até caber
+                lenta = self._vel_real(cid, max(0.5, (fim - p["s0"]) / dur))
+                if lenta < vel - 1e-3:
+                    vel = lenta
+                    p["vel"] = round(vel, 4)
+                excesso = p["s0"] + dur * vel - fim
+            if excesso > 1e-3:                                        # 3. não coube: sem som direto, com aviso
+                p["som_direto_db"] = None
+                self.avisos.append(f"{cid}: a gravação acaba {_br(round(excesso / max(vel, 1e-6), 1))} s antes do fim do plano em "
+                                   f"{_br(round(p['t0'], 1))} s; a imagem segura o último quadro")
+            s1 = p["s0"] + dur * vel
+            p["estab"] = self._estab(cid, p["s0"], s1)
+            p["desfocar"] = self._desfocar(cid, p["s0"], s1)
+            trocas = self._cor_cenas(cid, p["s0"], s1)
+            if trocas:
+                p["cor_cenas"] = trocas
+            else:
+                p.pop("cor_cenas", None)
+            if abs(p["s0"] - s_antes) > 1e-3 or abs(vel - v_antes) > 1e-3:
+                self.__dict__.setdefault("_ajustes_fonte", []).append(
+                    {"clipe": cid, "t0": round(p["t0"], 2), "s0": [round(s_antes, 2), p["s0"]], "vel": [round(v_antes, 3), round(vel, 3)]})
+
     def _plano(self, pid, bloco, t0, t1, cid, s0, vel=1.0, zoom=1.0, push=1.02, **extra) -> dict:
         vel = self._vel_real(cid, vel)
         s1 = s0 + (t1 - t0) * vel
@@ -952,11 +1025,13 @@ class Resolvedor:
                 p["s0"] = round(max(0.0, p["s0"] - p["t0"] * p["vel"]), 4)
                 p["t0"] = 0.0
             out[-1]["t1"] = L["duracao"]
+        self._cabe_na_fonte(out)
         self._qualidade_planos(out)
         self._ampliados = {}
         for k, p in enumerate(out):
             p["id"] = f"P{k:02d}"
             p.pop("_cob", None)
+            p.pop("_m0", None)
             p.pop("_clipe", None)
             ref = p.pop("_cena_ref", None)
             if ref is not None:
@@ -1124,6 +1199,19 @@ class Resolvedor:
                 if fe is e:
                     x["pan"] = 0.4 if mvto["direcao"] == "direita" else -0.4
 
+    def _variar_sfx(self, L, sfx: list) -> None:
+        """Um som por transição, nunca o mesmo seguido (regra do dono, 09/12; motor/sfx_variado.py). O AUGE (bloco do drop ou
+        de intensidade 5, só quando o modo deixa o pico ligado) ganha riser. Som que o modo de edição desligou não volta pela
+        variação (modo sério: nada de abre, chip, embaralha… nas transições)."""
+        from motor import sfx_variado as SFXV
+        m, d = self.m, self.d
+        pico = bool(((m.get("intensidade") or {}).get("5") or {}).get("fx"))
+        drop = (d.get("trilha") or {}).get("drop_em") if (m.get("sfx") or {}).get("drop") else None
+        auges = [bl["t0"] for b, bl in zip(d["blocos"], L["blocos"]) if (pico and b.get("intensidade", 0) >= 5) or b["id"] == drop]
+        ativos = {v for v in (m.get("sfx") or {}).values() if v} | {t["sfx"] for t in (m.get("transicoes") or {}).values() if t and t.get("sfx")}
+        evitar = {"abre", "chip", "cta", "embaralha", "impacto", "risco"} - ativos
+        SFXV.variar(sfx, auges=auges, semente=str(self.cat.get("projeto") or ""), evitar=evitar)
+
     def _cob(self, cb, b, t0, t1, som, lento) -> dict:
         c, m = self.mom[cb["m"]]
         dur = t1 - t0
@@ -1151,7 +1239,7 @@ class Resolvedor:
             # primeiros quadros do plano anterior vazariam (melhor_trecho desempata para o começo da janela)
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
             s0 = MV.melhor_trecho(serie, consome, lo, m["t1"], escala=self._escala_tremor(c["id"], 1.0))[0]
-        extra = {"_cob": True}
+        extra = {"_cob": True, "_m0": float(m["t0"])}
         zoom = 1.0
         if ef == "punch" or ef == "atras":
             zoom = 1.12
@@ -1226,7 +1314,8 @@ class Resolvedor:
                     motion.append({"id": f"trans_{b['id']}", "modelo": "transicao", "de": round(corte - tr["dur"] / 2, 3), "ate": round(corte + tr["dur"] / 2, 3),
                                    "props": {"tipo": tr["fx"], "corte": round(corte, 3)}})
                 if tr.get("sfx"):
-                    sfx.append({"t": round(corte - (0.12 if tr["fx"] == "whip" else 0), 3), "som": tr["sfx"], "g": -5, "pan": 0})
+                    sfx.append({"t": round(corte - (0.12 if tr["fx"] == "whip" else 0), 3), "som": tr["sfx"], "g": -5, "pan": 0,
+                                "_transicao": {"fx": tr.get("nome") or tr["fx"], "corte": round(corte, 3)}})   # SFXV.variar escolhe o som
                     if tr["fx"] == "whip":
                         self._whips.append((fx[-1], sfx[-1]))   # o som deste whip (casar_transicoes ajusta o pan)
             if b["intensidade"] >= 5 and m["intensidade"]["5"].get("fx", "bloom"):      # modo sóbrio desliga o efeito de pico (fx None)
@@ -1242,7 +1331,7 @@ class Resolvedor:
         apoio = " · ".join(x for x in (fe.get("apoio"), arroba) if x)
         props = {"cta": linhas, "apoio": apoio or None, "arroba": arroba, "logo": m["fecho"]["logo"]}
         if fe.get("logo_cliente"):
-            props["logo_cliente"] = f"marcas/{fe['logo_cliente']}/logo.png"
+            props["logo_cliente"] = self.chave_logo_cliente(fe["logo_cliente"])     # 09/12: o SVG da marca
         motion.append({"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props})
         sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
         self._formato_cinetico(L, motion, fx, sfx)
@@ -1801,7 +1890,7 @@ def _bpm_real(t: dict) -> float | None:
     return float(t["bpm"]) if t.get("bpm") and t.get("bpm_medido", True) else None
 
 
-def _com_logo_cliente(direcao: dict, cliente: str | None, existe, avisos: list) -> dict:
+def _com_logo_cliente(direcao: dict, cliente: str | None, existe, avisos: list, chaves: dict | None = None) -> dict:
     """Cópia da direção com `fecho.logo_cliente` decidido pelo código (onda 4, D48): a logo que o diretor pôs só fica se está
     cadastrada (`marcas/<slug>/logo.png`); sem ela, a do cliente do pedido entra sozinha quando existe. Nunca chega ao overlay
     uma logo que não existe."""
@@ -1821,6 +1910,17 @@ def _com_logo_cliente(direcao: dict, cliente: str | None, existe, avisos: list) 
         s = slug(str(cliente))
         if RE_CLIENTE.match(s) and existe(s):
             lc = s
+    # 09/12 (regra do dono: logo só do vetor): `existe.chave_logo` devolve o SVG (gerado do PNG se preciso). Sem vetor possível,
+    # o fecho sai SEM a logo do cliente e a conferência avisa (não bloqueia): travar toda entrega é pior que sair sem ela.
+    if lc is not None and callable(getattr(existe, "chave_logo", None)):
+        k = existe.chave_logo(lc)
+        if k:
+            if chaves is not None:
+                chaves[lc] = k
+        else:
+            from motor.marcas import AVISO_SO_PNG
+            avisos.append(f"{AVISO_SO_PNG} (não deu para vetorizar «{lc}»); o fecho saiu sem ela")
+            lc = None
     if lc == pedida:
         return direcao
     fe["logo_cliente"] = lc

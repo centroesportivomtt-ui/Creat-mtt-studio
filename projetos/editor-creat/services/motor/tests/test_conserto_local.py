@@ -100,6 +100,23 @@ def test_voz_externa_no_som_direto_silencia_so_o_plano_de_apoio():
     assert [x["som_direto_db"] for x in novo["planos"] if x["id"] != "P03"] == [x["som_direto_db"] for x in edl["planos"] if x["id"] != "P03"]
 
 
+def test_som_direto_alem_do_fim_da_gravacao_sai_no_conserto_local():
+    """09/12 (teste do modo ULTRA no ar): "o áudio da fonte tem 6,68 s e o som direto vai até 10,21 s" ficava sem conserto e a
+    versão reprovava em toda tentativa. O som direto do plano que passa do fim da gravação sai; voz de fora sem conserto continua."""
+    edl, _ = _real()
+    p = next(x for x in edl["planos"] if x["id"] == "P03")
+    p["som_direto_db"] = -20
+    nv = {"id": "P03", "tipo": "som_direto", "motivo": "o áudio da fonte tem 6.68 s e o som direto vai até 10.21 s"}
+    qa2 = {"checagens": [{"id": "voz_externa", "ok": False, "bloqueia": True, "valor": {"achados": [], "nao_verificados": [nv]}}]}
+    novo, feitos, restantes = CL.consertar(edl, qa2)
+    assert restantes == [] and next(x for x in novo["planos"] if x["id"] == "P03")["som_direto_db"] is None
+    assert any("a gravação acaba antes" in f for f in feitos)
+    # peça de voz que não se ouve na fonte continua sem conserto local (o diretor assume)
+    qa3 = {"checagens": [{"id": "voz_externa", "ok": False, "bloqueia": True,
+                          "valor": {"achados": [], "nao_verificados": [nv, {"id": "V9", "tipo": "voz", "motivo": "sem fala que se ouça"}]}}]}
+    assert CL.consertar(edl, qa3)[2] == ["voz_externa"]
+
+
 def test_varrer_fim_estende_ate_a_pausa_quando_a_fala_segue_sem_palavra_transcrita(monkeypatch):
     """29/11 (V28 do Bastidor): «Tamo junto demais» e mais fala sem transcrição até 42,03 s; o corte vai para depois dela."""
     from motor import audio_fala as AF

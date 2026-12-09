@@ -265,18 +265,31 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None) -> tuple[dict, list
             restantes.append("cobertura_sintonia")
     ve = barram.get("voz_externa")
     if ve:
-        achados = ((ve.get("valor") or {}).get("achados")) or []
+        valor = ve.get("valor") or {}
+        achados = valor.get("achados") or []
+        # 09/12 (teste do modo ULTRA no ar): plano com som direto além do fim da gravação ficava "NÃO VERIFICADO" para sempre
+        # (não é achado, não tinha conserto). O que não existe na fonte não toca: o som direto desse plano sai.
+        nv = valor.get("nao_verificados") or []
+        alem = {a["id"] for a in nv if a.get("tipo") == "som_direto" and "o áudio da fonte tem" in str(a.get("motivo") or "")}
+        nv_outros = [a for a in nv if a.get("id") not in alem]
         diretos = {a["id"] for a in achados if a.get("tipo") == "som_direto"}
         outros = [a for a in achados if a.get("tipo") != "som_direto"]
-        mudos = []
+        mudos, curtos = [], []
         for p in novo.get("planos") or []:
             base = p["id"].split("p")[0] if "p" in p["id"][1:] else p["id"]
-            if (p["id"] in diretos or base in diretos) and p.get("som_direto_db") is not None:
+            if p.get("som_direto_db") is None:
+                continue
+            if p["id"] in diretos or base in diretos:
                 p["som_direto_db"] = None
                 mudos.append(p["id"])
+            elif p["id"] in alem or base in alem:
+                p["som_direto_db"] = None
+                curtos.append(p["id"])
         if mudos:
             feitos.append(f"som direto silenciado em {', '.join(mudos)} (tinha conversa de fundo)")
-        if outros or not mudos:
+        if curtos:
+            feitos.append(f"som direto retirado em {', '.join(curtos)} (a gravação acaba antes do fim do plano)")
+        if outros or nv_outros or not (mudos or curtos):
             restantes.append("voz_externa")
     ts_ = barram.get("tom_sala_sem_voz")
     if ts_:
