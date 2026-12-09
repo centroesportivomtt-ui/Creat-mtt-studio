@@ -408,14 +408,5 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             _limpar_legenda(novo)
             feitos += [f"voz {x['depois']} separada de {x['antes']} ({x['s']:.2f} s por cima; sairia em dobro)".replace(".", ",")
                        for x in sb["sobrepostas"]]
-    rosto = [c for c in (qa or {}).get("checagens") or [] if c.get("id") == "legenda_sobre_rosto" and not c.get("ok")]
-    if rosto and feitos:
-        # a legenda tem um y só para o filme todo (0,62): com cruzamento no rosto, ela desce um passo (teto 0,70, dentro da
-        # zona segura). Só junto de outro conserto: a checagem sozinha é aviso e não gera versão nova.
-        leg = novo.get("legendas") or {}
-        y = float(leg.get("y", 0.62))
-        if y < Y_LEGENDA_MAX - 1e-6 and "zona_segura" not in barram:
-            leg["y"] = round(min(Y_LEGENDA_MAX, y + 0.03), 3)
-            novo["legendas"] = leg
-            feitos.append(f"legendas: descem de {y:.2f} para {leg['y']:.2f} (estavam sobre o rosto)")
+    # 09/12: o texto sai de cima do rosto por medida, a cada montagem (montagem/rostos.py); descer a legenda às cegas aqui brigava com ele
     return novo, feitos, sorted(set(restantes))

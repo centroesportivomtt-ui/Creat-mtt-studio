@@ -1,0 +1,231 @@
+"""09/12: o texto sai de cima do rosto ANTES do render (passo `rostos` da montagem) e o fundo do fecho fica desfocado.
+
+Sintéticos, sem rede e sem navegador: o detector de rosto e a leitura de quadro são falsos (rosto numa posição conhecida
+na fonte), a caixa do texto vem da conta de layout do kit (`texto_caixas`, que só lê as fontes do kit).
+"""
+import copy
+import types
+
+import numpy as np
+import pytest
+
+from motor.etapas import montagem as MONT
+from motor.etapas.montagem import fx as FX
+from motor.etapas.montagem import overlay as OV
+from motor.etapas.montagem import rostos as RO
+from motor.etapas.montagem import texto_caixas as TC
+
+W, H = 1080, 1920
+
+
+class Detector:
+    """Devolve sempre o mesmo rosto (x, y, w, h normalizados no quadro da fonte)."""
+    nome = "falso"
+
+    def __init__(self, caixas):
+        self.caixas = caixas
+
+    def detectar(self, bgr):
+        return [list(c) + [0.9] for c in self.caixas]
+
+
+class Quebrado:
+    nome = "quebrado"
+
+    def detectar(self, bgr):
+        raise RuntimeError("modelo corrompido")
+
+
+def ler_vertical(fid, s):
+    return np.zeros((960, 540, 3), np.uint8)          # fonte vertical 9:16: a janela do plano é o quadro inteiro
+
+
+def edl_base(y_leg=0.74):
+    pal = [[0.25, 0.41, "vamos", 0], [0.41, 0.62, "fazer", 0], [0.62, 0.68, "a", 0], [0.66, 0.98, "magia", 0],
+           [0.98, 1.48, "acontecer", 1], [3.0, 3.3, "lá", 0], [3.3, 3.5, "do", 0], [3.5, 4.0, "centro", 1]]
+    return {
+        "versao": "1", "projeto": "p_teste", "formato": {"w": W, "h": H, "fps": 30}, "duracao": 6.0,
+        "fontes": {"C01": {"chave": "/nao/existe.mov", "offset": 0.0}},
+        "planos": [{"id": "P00", "t0": 0.0, "t1": 6.0, "fonte": "C01", "s0": 0.0, "vel": 1.0,
+                    "enquadre": [[0, 1.0, 0.5, 0.5], [1, 1.0, 0.5, 0.5]]}],
+        "motion": [{"id": "gancho", "modelo": "gancho", "de": 0.0, "ate": 2.3,
+                    "props": {"sobrelinha": "// creat.MTT", "linhas": ["A MAGIA VAI ACONTECER"], "y": 0.42}},
+                   {"id": "rot", "modelo": "rotulo", "de": 0.4, "ate": 2.6, "props": {"titulo": "SUPER KAL", "x": 60, "y": 330}}],
+        "legendas": {"modelo": "legenda_cinetica", "y": y_leg, "palavras": pal},
+    }
+
+
+ROSTO_MEIO = (0.32, 0.28, 0.36, 0.20)       # no filme: x 346..734, y 538..922 (o título em y 0,42 passa na boca)
+
+
+def _prot(rosto_norm):
+    x, y, w, h = rosto_norm
+    return RO.protegido((x * W, y * H, (x + w) * W, (y + h) * H), H)
+
+
+def test_rosto_no_meio_o_titulo_sai_de_cima_e_fica_na_zona():
+    edl = edl_base()
+    antes = TC.caixa_gancho(edl["motion"][0]["props"])
+    assert RO.cobertura([antes], _prot(ROSTO_MEIO)) > 0.1            # o defeito do Super Kal v5, reproduzido
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    g = edl["motion"][0]
+    cx = TC.caixa_gancho(g["props"])
+    assert RO.cobertura([cx], _prot(ROSTO_MEIO)) == 0.0
+    assert cx[1] >= TC.ZONA["topo"] - RO.TOL_ZONA and cx[3] <= H - TC.ZONA["base"] + RO.TOL_ZONA
+    assert any(m["texto"] == "gancho" for m in rel["mudou"])
+    assert rel["cruzamentos_previstos"]["depois"] < rel["cruzamentos_previstos"]["antes"]
+    assert rel["cruzamentos_previstos"]["depois"] == 0
+    assert edl["origem"]["texto_rosto"]["algo"] == RO.ALGO and rel["resumo"].startswith("Texto encaixado fora do rosto")
+    # o rótulo no topo não é atropelado pelo título
+    rot = TC.caixa_rotulo(edl["motion"][1]["props"])
+    assert RO.sobrepoe(cx, rot) == 0.0
+
+
+def test_legenda_tambem_sai_do_rosto_e_fica_na_zona():
+    edl = edl_base()
+    RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    prot = _prot(ROSTO_MEIO)
+    for cam in OV.camadas_legenda(edl):
+        for pg in TC.layout_legenda(cam):
+            rects = TC.posicionar(pg, cam["props"]["y"])
+            assert RO.cobertura(rects, prot) <= RO.EPS, (cam["id"], cam["props"])
+            assert min(r[1] for r in rects) >= TC.ZONA["topo"] - RO.TOL_ZONA
+            assert max(r[3] for r in rects) <= H - TC.ZONA["base"] + RO.TOL_ZONA
+            # e a legenda não bate no título que divide a tela com ela
+            g = next(m for m in edl["motion"] if m["modelo"] == "gancho")
+            if pg["de"] < g["ate"]:
+                assert all(RO.sobrepoe(r, TC.caixa_gancho(g["props"])) == 0.0 for r in rects)
+
+
+def test_sem_rosto_nada_muda():
+    edl = edl_base()
+    ref = copy.deepcopy(edl)
+    rel = RO.encaixar(edl, None, None, detector=Detector([]), ler=ler_vertical, atras_possivel=False)
+    assert rel["mudou"] == [] and rel["rostos"] == 0
+    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+
+
+def test_rosto_fora_do_caminho_do_texto_nada_muda():
+    edl = edl_base(y_leg=0.74)
+    ref = copy.deepcopy(edl)
+    rosto_alto = (0.36, 0.155, 0.28, 0.075)       # rosto pequeno lá em cima (entre o rótulo e o título)
+    RO.encaixar(edl, None, None, detector=Detector([rosto_alto]), ler=ler_vertical, atras_possivel=False)
+    assert edl["motion"] == ref["motion"]
+    assert edl["legendas"]["y"] == ref["legendas"]["y"] and not edl["legendas"].get("y_trechos")
+
+
+def test_detector_quebrado_nao_muda_nada():
+    edl = edl_base()
+    ref = copy.deepcopy(edl)
+    rel = RO.encaixar(edl, None, None, detector=Quebrado(), ler=ler_vertical, atras_possivel=False)
+    assert rel["mudou"] == []
+    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+
+
+def test_erro_no_passo_nao_derruba_a_montagem(monkeypatch):
+    edl = edl_base()
+    ref = copy.deepcopy(edl)
+
+    def explode(*a, **k):
+        raise MemoryError("sem memória")
+    monkeypatch.setattr(MONT.ROSTOS, "encaixar", explode)
+    rel = MONT.encaixar_texto(edl, None, types.SimpleNamespace(dados="/nao/existe"))
+    assert "MemoryError" in rel["erro"]
+    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+
+
+def test_sem_detector_no_disco_nada_muda(monkeypatch, tmp_path):
+    monkeypatch.delenv("EDITOR_YUNET", raising=False)
+    edl = edl_base()
+    ref = copy.deepcopy(edl)
+    rel = RO.encaixar(edl, None, types.SimpleNamespace(dados=str(tmp_path)), ler=ler_vertical)
+    assert rel.get("pulado") and "detector" in rel["motivo"]
+    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+
+
+def test_segunda_rodada_no_mesmo_edl_nao_mexe():
+    edl = edl_base()
+    RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    depois = copy.deepcopy(edl)
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert rel.get("pulado")
+    assert edl == depois
+
+
+def test_sem_lugar_livre_vai_para_tras_da_pessoa_com_a_mascara():
+    """Rosto enorme (selfie colado): nem embaixo nem em cima cabe; com o modelo de máscara o título vai para trás dela."""
+    edl = edl_base()
+    edl.pop("legendas")
+    enorme = (0.05, 0.12, 0.9, 0.62)
+    RO.encaixar(edl, None, None, detector=Detector([enorme]), ler=ler_vertical, atras_possivel=True)
+    g = edl["motion"][0]
+    assert g.get("atras") is True and g["props"]["y"] == RO.Y_ATRAS
+
+
+def test_janela_do_plano_fonte_vertical_e_zoom():
+    p = {"t0": 0.0, "t1": 2.0, "enquadre": [[0, 1.0, 0.5, 0.5], [1, 2.0, 0.5, 0.5]]}
+    assert RO.janela_plano(p, 0.0, 540, 960, W, H) == pytest.approx((0, 0, 540, 960))
+    x0, y0, ww, wh = RO.janela_plano(p, 2.0, 540, 960, W, H)
+    assert (ww, wh) == pytest.approx((270, 480)) and (x0, y0) == pytest.approx((135, 240))
+    # rosto no meio da fonte com zoom 2: no filme ele fica duas vezes maior, ainda centrado
+    rs = RO.rostos_no_quadro(p, 2.0, np.zeros((960, 540, 3), np.uint8), Detector([(0.45, 0.45, 0.1, 0.1)]), W, H)
+    assert rs and rs[0][2] - rs[0][0] == pytest.approx(0.1 * 2 * W, rel=1e-3)
+
+
+def test_caixa_do_gancho_bate_com_o_quadro_real():
+    """Conferido no filme do Super Kal v5 (q_0.4.jpg): cantoneiras de y 715 a 905, texto de x 85 a 925."""
+    x0, y0, x1, y1 = TC.caixa_gancho({"sobrelinha": "// creat.MTT", "linhas": ["A MAGIA VAI ACONTECER"], "y": 0.42})
+    assert abs(y0 - 715) <= 12 and abs(y1 - 905) <= 12
+    assert abs((x1 - TC.GANCHO_FOLGA) - 925) <= 30
+
+
+def test_limite_do_gancho_na_legenda_igual_ao_de_antes_na_altura_padrao():
+    padrao = {"modelo": "gancho", "de": 0, "ate": 2, "props": {"linhas": ["X"], "y": 0.42}}
+    assert OV.limite_gancho(padrao) == ("topo", OV.CINETICA_TOPO_GANCHO)
+    assert OV.limite_gancho(None) == ("topo", OV.CINETICA_TOPO_GANCHO)
+    baixo = {"modelo": "gancho", "de": 0, "ate": 2, "props": {"linhas": ["A MAGIA VAI ACONTECER"], "y": 0.728}}
+    lado, v = OV.limite_gancho(baixo)
+    assert lado == "base" and v * H < TC.caixa_gancho(baixo["props"])[1]
+    alto = {"modelo": "gancho", "de": 0, "ate": 2, "props": {"linhas": ["A MAGIA VAI ACONTECER"], "y": 0.25}}
+    lado, v = OV.limite_gancho(alto)
+    assert lado == "topo" and v * H > TC.caixa_gancho(alto["props"])[3]
+
+
+# ---------------------------------------------------------------- fundo do fecho
+def _textura():
+    rng = np.random.default_rng(7)
+    return rng.integers(0, 255, (1920, 1080, 3), dtype=np.uint8)
+
+
+def test_fecho_desfoca_so_na_janela_do_fecho_e_entra_aos_poucos():
+    edl = {"duracao": 14.0, "motion": [{"id": "fecho", "modelo": "fecho", "de": 10.0, "ate": 14.0, "props": {}}]}
+    ef = FX.efeitos_fecho(edl)
+    assert ef == [{"tipo": "fundo_fecho", "t": 10.0, "dur": 4.0, "entrada": FX.FECHO_ENTRADA, "forca": 1.0}]
+    img = _textura()
+    assert np.array_equal(FX.aplicar(img.copy(), 9.9, ef, []), img)          # antes do fecho: intacto
+    assert np.array_equal(FX.aplicar(img.copy(), 10.0, ef, []), img)         # no primeiro quadro: ainda nítido
+    meio = FX.aplicar(img.copy(), 10.2, ef, [])
+    cheio = FX.aplicar(img.copy(), 11.0, ef, [])
+    s0, s1, s2 = img.astype(float).std(), meio.astype(float).std(), cheio.astype(float).std()
+    assert s0 > s1 > s2 and s2 < 0.1 * s0                                     # progressivo e forte
+    assert np.array_equal(FX.aplicar(img.copy(), 14.0, ef, []), img)         # depois do fecho: intacto
+
+
+def test_fecho_de_fundo_opaco_nao_ganha_desfoque():
+    mot = [{"id": "f2", "modelo": "fecho2", "de": 5.0, "ate": 8.0, "props": {}},
+           {"id": "f2b", "modelo": "fecho2", "de": 9.0, "ate": 10.0, "props": {"fundo": False}},
+           {"id": "fl", "modelo": "fecho_logo", "de": 11.0, "ate": 15.0, "props": {}},
+           {"id": "v", "modelo": "vitrine", "de": 16.0, "ate": 18.0, "props": {}}]
+    ef = FX.efeitos_fecho({"duracao": 20.0, "motion": mot})
+    assert [(e["t"], e["dur"]) for e in ef] == [(9.0, 1.0), (11.0, FX.FECHO_LOGO_ENTRADA)]
+
+
+def test_fecho_entra_na_chave_das_partes_da_composicao():
+    """A parte que contém o fecho muda de chave (o cache de partes não devolve o filme antigo sem desfoque)."""
+    from motor.etapas.montagem import comp as COMP
+    edl = {"formato": {"w": 1080, "h": 1920, "fps": 30}, "duracao": 4.0,
+           "planos": [{"id": "P0", "t0": 0.0, "t1": 4.0, "fonte": "C01"}], "fx": [], "motion": []}
+    sem = COMP.chaves_partes(edl, {}, None, None, [(0, 120)], crf=17, threads=2)
+    edl["motion"] = [{"id": "fecho", "modelo": "fecho", "de": 2.0, "ate": 4.0, "props": {}}]
+    com = COMP.chaves_partes(edl, {}, None, None, [(0, 120)], crf=17, threads=2)
+    assert sem != com

@@ -67,6 +67,28 @@ COBRE_LEGENDA += ("cartao_numero", "cartao_relogio", "palavra_contorno", "palavr
 CINETICA_BASE_CHIP = 0.66  # com chip no ar (placa encostada em y 1480, topo ~1300) o bloco cinético termina acima de y 1267
 CINETICA_TOPO_GANCHO = 0.6   # com o título do gancho no ar (centro y 0,42, pé ~0,57) o bloco começa abaixo de y 1152...
 CINETICA_CHAVE_GANCHO = 170  # ... com a chave menor (170 px), para caber entre o título e o fim da zona
+LEGENDA_SOB_TITULO_MIN = 300  # 09/12: título fora da altura padrão: abaixo dele precisa sobrar isto (px) para a legenda ir embaixo
+
+
+def limite_gancho(g: dict | None, W: int = 1080, H: int = 1920) -> tuple[str, float]:
+    """09/12 (texto fora do rosto): o limite que o título do gancho impõe à legenda que divide a tela com ele.
+    Título na altura padrão (y 0,42, corpo automático): ("topo", 0,6), exatamente como antes. Título que o passo `rostos`
+    moveu (ou encolheu): a caixa real dele (`texto_caixas.caixa_gancho`); a legenda vai para baixo do título se sobram
+    300 px até o fim da zona segura, senão para cima dele (`base`)."""
+    p = (g or {}).get("props") or {}
+    if g is None or (abs(float(p.get("y", 0.42)) - 0.42) < 1e-6 and not p.get("tamanho")):
+        return "topo", CINETICA_TOPO_GANCHO
+    from motor.etapas.montagem import texto_caixas as TC
+    x0, y0, x1, y1 = TC.caixa_gancho(p, W, H)
+    if (H - TC.ZONA["base"] - 30) - (y1 + 14) >= LEGENDA_SOB_TITULO_MIN:
+        return "topo", round((y1 + 14) / H, 4)
+    return "base", round((y0 - 14) / H, 4)
+
+
+def _gancho_mais_junto(ms: list[dict], de: float, ate: float) -> dict | None:
+    junto = [(max(0.0, min(ate, float(m["ate"])) - max(de, float(m["de"]))), m) for m in ms]
+    junto = [x for x in junto if x[0] > 0]
+    return max(junto, key=lambda x: x[0])[1] if junto else None
 
 
 def _chave(w) -> bool:
@@ -134,8 +156,10 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
     chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") == "chip"]
-    ganchos = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", [])
-               if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    ganchos_m = [m for m in edl.get("motion", []) if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     # a página vira quando um cartão entra e quando o título do gancho sai (a de depois volta à altura normal)
     viradas = [a for a, _ in cartoes] + [b for _, b in ganchos]
     paginas, atual = [], []
@@ -171,7 +195,8 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         if com_chip > 0 and com_chip >= com_gancho:
             props["base"] = CINETICA_BASE_CHIP
         elif com_gancho > 0:
-            props["topo"] = CINETICA_TOPO_GANCHO
+            lado, lim = limite_gancho(_gancho_mais_junto(ganchos_m, de, ate), W, H)
+            props[lado] = lim
             props["tamanhoChave"] = CINETICA_CHAVE_GANCHO
         camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinetica", "de": round(de, 3), "ate": round(ate, 3), "props": props})
     return camadas
@@ -219,7 +244,10 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
     chips = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip"]
     series = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip_serie"]
-    ganchos = [(float(m["de"]), float(m["ate"])) for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    ganchos_m = [m for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
+    ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     # a página vira quando um cartão entra. Quando o título do gancho sai, NÃO (diferente da cinética): a linha aparece inteira,
     # e virar ali deixava uma página de uma palavra por 0,3 s ("Ruan", sonda de 01/12); a página fica toda abaixo do título
     viradas = [a for a, _ in cartoes]
@@ -252,7 +280,8 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         if bases and junto(chips) + junto(series) >= junto(ganchos):
             props["base"] = min(bases)
         elif junto(ganchos) > 0:
-            props["topo"] = CINETICA_TOPO_GANCHO
+            lado, lim = limite_gancho(_gancho_mais_junto(ganchos_m, de, ate), W, H)
+            props[lado] = lim
         camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinema", "de": round(de, 3), "ate": round(ate, 3), "props": props})
     return camadas
 

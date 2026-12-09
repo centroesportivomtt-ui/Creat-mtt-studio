@@ -653,7 +653,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         fa, fb = int(quadros[0]), int(quadros[1])
     crf = int(crf if crf is not None else (edl.get("master") or {}).get("crf", 17))
     planos = sorted(edl["planos"], key=lambda p: p["t0"])
-    efeitos = FX.preparar(list(edl.get("fx", []) or []), planos)
+    # 09/12: o fundo do fecho desfocado vem ANTES dos outros efeitos (a íris da aba71 abre já sobre o fundo borrado)
+    efeitos = FX.efeitos_fecho(edl) + FX.preparar(list(edl.get("fx", []) or []), planos)
     saltos = [e for e in efeitos if e["tipo"] in ("salto", "gl")]
     um_cache: dict = {}
 
@@ -1335,7 +1336,7 @@ def chaves_partes(edl: dict, planos_res: dict, dir_overlay: str | None, dir_over
     planos = sorted(edl["planos"], key=lambda p: p["t0"])
     from motor.etapas.montagem.planos import id_cena
     pq = [(quadro(p["t0"], FPS), quadro(p["t1"], FPS)) for p in planos]
-    efeitos = FX.preparar(list(edl.get("fx", []) or []), planos)
+    efeitos = FX.efeitos_fecho(edl) + FX.preparar(list(edl.get("fx", []) or []), planos)
     fa, fb = trechos[0][0], trechos[-1][1]
     frente = _digests_png(dir_overlay, range(fa, fb))
     atras = _digests_png(dir_overlay_atras, range(fa, fb))

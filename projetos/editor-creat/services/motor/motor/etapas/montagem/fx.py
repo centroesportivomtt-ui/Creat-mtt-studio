@@ -21,6 +21,11 @@ só tocam os quadros dentro da sua janela; fora dela o quadro passa intacto (cus
 - gl: transição por shader (gl-transitions 3.5.0 vendorizado + os da casa; gl.py). `nome` = apelido da casa (chicote,
   zoom_blur, luma, pixelize, glitch, pessoa) ou qualquer nome do gl-transitions; `params` = uniforms do shader. Janela
   centrada no corte; mistura o quadro ao vivo com o do plano vizinho (`vizinhos`, o mesmo contrato do salto).
+- fundo_fecho (09/12/2026, não vem do EDL: `efeitos_fecho` deriva da camada de fecho): o vídeo por baixo do fecho perde o
+  detalhe (desfoque forte e progressivo, entra em 0,4 s junto com o fecho e soma com o véu do kit), para a logo do cliente e
+  o convite lerem sozinhos sobre letreiro e gente (Super Kal v5: logo "super kal" em cima do letreiro "SUPERMERCADO").
+  Vale para fecho (sempre sobre o vídeo), fecho2 com `fundo: false` e fecho_logo só durante a entrada do véu opaco (0,3 s).
+  Fecho de fundo opaco não ganha efeito (nada a desfocar). Função pura do quadro: não usa histórico nem vizinho.
 """
 from __future__ import annotations
 
@@ -39,6 +44,10 @@ PADRAO_DUR["pixelado"] = 0.5
 CENTRADOS += ("pixelado",)
 PADRAO_DUR["gl"] = GL.DUR_PADRAO       # sem `dur`, vale a do apelido (gl.CATALOGO)
 CENTRADOS += ("gl",)
+FECHO_ENTRADA = 0.4        # o desfoque do fundo do fecho chega ao máximo em 0,4 s (o véu do kit entra em 0,45 s)
+FECHO_SIGMA = 0.034        # desfoque máximo: sigma de 3,4% da largura (37 px em 1080): letreiro e rosto viram mancha
+FECHO_LOGO_ENTRADA = 0.3   # fecho_logo: o véu é opaco depois de ~0,24 s; o desfoque só existe enquanto o vídeo aparece
+PADRAO_DUR["fundo_fecho"] = 3.0
 
 # revela: base laranja do negativo (#C8742F em BGR / 255) e o breu do quarto escuro (#120D0A em BGR)
 _BASE_NEG = np.array([0x2F, 0x74, 0xC8], np.float32) / 255.0
@@ -105,6 +114,38 @@ def preparar(efeitos: list[dict], planos: list[dict]) -> list[dict]:
                 e.setdefault("desde", float(dono["t0"]))
         out.append(e)
     return out
+
+
+def efeitos_fecho(edl: dict) -> list[dict]:
+    """O desfoque do vídeo por baixo de cada fecho que deixa o vídeo aparecer (ver `fundo_fecho` no topo)."""
+    out = []
+    dur_filme = float(edl.get("duracao") or 0) or None
+    for m in edl.get("motion") or []:
+        mod, p = m.get("modelo"), m.get("props") or {}
+        a, b = float(m.get("de", 0)), float(m.get("ate", 0))
+        if dur_filme:
+            b = min(b, dur_filme)
+        if mod == "fecho_logo":
+            b = min(b, a + FECHO_LOGO_ENTRADA)
+        elif not (mod == "fecho" or (mod == "fecho2" and p.get("fundo") is False)):
+            continue
+        if b - a > 1e-3:
+            out.append({"tipo": "fundo_fecho", "t": round(a, 4), "dur": round(b - a, 4), "entrada": FECHO_ENTRADA, "forca": 1.0})
+    return out
+
+
+def desfocar_fundo_fecho(img, k: float):
+    """Desfoque gaussiano com raio e mistura crescendo com k (0..1): reduz 6x, borra e volta (poucos ms por quadro)."""
+    cv2 = _cv2()
+    if k <= 0.01:
+        return img
+    h, w = img.shape[:2]
+    red = 6
+    peq = cv2.resize(img, (max(2, w // red), max(2, h // red)), interpolation=cv2.INTER_AREA)
+    sig = max(0.6, FECHO_SIGMA * w / red * (0.35 + 0.65 * k))
+    peq = cv2.GaussianBlur(peq, (0, 0), sig, borderType=cv2.BORDER_REFLECT)
+    borrado = cv2.resize(peq, (w, h), interpolation=cv2.INTER_LINEAR)
+    return borrado if k >= 0.999 else cv2.addWeighted(img, 1.0 - k, borrado, k, 0)
 
 
 def rmax_minimo(origem, amp: float = 70.0, soft: float = 40.0) -> float:
@@ -438,6 +479,9 @@ def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict
             img = GL.aplicar_fx(img, tt, e, a, b, vizinhos)
         elif tipo == "pb":
             img = _pb(img, tt, e)
+        elif tipo == "fundo_fecho":
+            x = min(1.0, max(0.0, (tt - t) / max(1e-3, float(e.get("entrada") or FECHO_ENTRADA))))
+            img = desfocar_fundo_fecho(img, f * x * x * (3 - 2 * x))
         elif tipo in ("aba71", "mascara"):
             k = 1 - abs(tt - t) / (d / 2)
             if tt < t:                                     # mergulho de câmera até o corte

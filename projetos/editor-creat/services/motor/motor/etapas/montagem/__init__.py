@@ -33,6 +33,7 @@ from motor.etapas.montagem import overlay as OV
 from motor.etapas.montagem import planos as PL
 from motor.etapas.montagem import reais as REAIS
 from motor.etapas.montagem import reframe as RF
+from motor.etapas.montagem import rostos as ROSTOS
 from motor.etapas.montagem import trilha as TR
 from motor.etapas.montagem import voz as VZ
 from motor.etapas.montagem.comum import SR, Fontes, Vigia, gravar_json, hash_obj, nucleos
@@ -277,7 +278,10 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         res_ov = f_ov.result()
         res_at = f_at.result() if f_at else {}
         st_ov = res_ov.get("stats") or {}
-        ps_ov.anotar(quadros=st_ov.get("quadros")).achou(f"{n_mo} camadas de legenda e motion" + (f" em {st_ov['quadros']} quadros" if st_ov.get("quadros") else ""))
+        enc = ((edl.get("origem") or {}).get("texto_rosto") or {})          # 09/12: o que o passo `rostos` mudou
+        ps_ov.anotar(quadros=st_ov.get("quadros"), texto_fora_do_rosto=len(enc.get("mudou") or []) or None).achou(
+            f"{n_mo} camadas de legenda e motion" + (f" em {st_ov['quadros']} quadros" if st_ov.get("quadros") else "")
+            + (f". {enc['resumo']}" if enc.get("mudou") and enc.get("resumo") else ""))
         passos.fim(ps_ov, s=round(tempos.get("overlay", 0) + tempos.get("overlay_atras", 0), 2) or None)
         res_au = f_au.result()
         lz = resumo_limpeza(res_au.get("voz"))
@@ -722,6 +726,9 @@ def etapa_montagem(ctx) -> dict:
         PL.registrar_limpeza(edl, fontes_edl, nice=int(getattr(ctx.cfg, "nice", 5) or 0))
     except Exception:  # noqa: BLE001 - a limpeza é melhoria: falha aqui nunca derruba a montagem
         pass
+    # 09/12: texto fora do rosto ANTES do render (título do gancho e legenda); a decisão fica em edl.origem.texto_rosto e o
+    # resumo aparece no passo do overlay (montagem.overlay). Sem rosto, sem detector ou com erro: nada muda.
+    encaixar_texto(edl, fontes_edl, ctx.cfg)
     if hash_obj(edl) != antes:
         arm.gravar(chave_edl, _bytes_json(edl))
     limpar_cache_planos(ctx.cfg, edl, fontes_edl)
@@ -770,6 +777,16 @@ def etapa_montagem(ctx) -> dict:
     limpar_cache_planos(ctx.cfg)                            # os deste filme acabaram de ser tocados pelo render
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
     return {"versao": v, "final": f"{base}/final.mp4", "tempos": rel["tempos"], "overlay_ms_quadro": rel["overlay"]["ms_quadro_efetivo"]}
+
+
+def encaixar_texto(edl: dict, fontes: Fontes, cfg) -> dict:
+    """09/12: passo `rostos` (texto fora do rosto). Nunca derruba a montagem: erro vira aviso em origem.texto_rosto."""
+    try:
+        return ROSTOS.encaixar(edl, fontes, cfg)
+    except Exception as e:  # noqa: BLE001 - o encaixe é melhoria: o filme sai com o texto onde a direção pôs
+        rel = {"algo": ROSTOS.ALGO, "erro": f"{type(e).__name__}: {str(e)[:160]}", "mudou": []}
+        edl.setdefault("origem", {})["texto_rosto"] = rel
+        return rel
 
 
 def _sincronizar(edl: dict, fontes: Fontes, cfg) -> dict | None:
