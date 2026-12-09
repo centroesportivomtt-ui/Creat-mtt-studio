@@ -94,3 +94,22 @@ def test_video_para_comparar_so_na_tela(app_conversa):
         assert c.get(f"/v1/projetos/{pid}/versoes/v9/comparar/video").status_code == 404
         assert c.get(f"/v1/projetos/{pid}/versoes/v1.x/comparar/video").status_code in (404, 422)
         assert c.get(f"/v1/arquivos/saidas/{pid}/v1/final.mp4").status_code == 403           # o caminho do download segue fechado
+
+
+def test_conserto_sem_mudanca_no_corte_diz_o_que_a_conferencia_pediu(app_conversa):
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado="entregue", versoes=[("v1", "reprovada_qa"), ("v2", "entregue")])
+        k = con()
+        try:
+            for v, quando in (("v1", "2026-12-01T10:00:00Z"), ("v2", "2026-12-01T10:10:00Z")):
+                k.execute("UPDATE versoes SET criado=? WHERE projeto=? AND id=?", (quando, pid, v))
+            k.execute("INSERT INTO eventos (projeto, ts, tipo, alvo, mensagem, dados) VALUES (?,?,?,?,?,?)",
+                      (pid, "2026-12-01T10:05:00Z", "qa_reprovado", "v1", "V1 não passou",
+                       json.dumps({"checagens": [{"id": "lufs", "ok": False}, {"id": "formato", "ok": True}]})))
+        finally:
+            k.close()
+        arm = _arm()
+        _gravar(arm, f"saidas/{pid}/v1/edl.json", _edl(45.0, FALAS, {"cerebro": "gemini"}))
+        _gravar(arm, f"saidas/{pid}/v2/edl.json", _edl(45.0, FALAS, {"cerebro": "conserto_local", "conserto_local": {"de": "v1", "feitos": []}}))
+        vs = {v["id"]: v for v in c.get(f"/v1/projetos/{pid}/versoes").json()["versoes"]}
+        assert vs["v2"]["origem"]["mudancas"] == ["Corrigiu o que a conferência apontou na V1: volume"]

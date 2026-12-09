@@ -170,25 +170,38 @@ def selo(cerebro: str | None, modelo: str | None) -> str | None:
     return f"{nome} dirigiu" if nome else None
 
 
+NOME_CHECAGEM = {"frase_repetida": "frase repetida no áudio", "lufs": "volume", "true_peak": "pico de áudio", "zona_segura": "texto fora da zona segura",
+                 "legenda_x_fala": "legenda fora da fala", "fala_cortada": "fala cortada", "quadros_pretos": "quadro preto",
+                 "sincronia": "som fora de sincronia", "logo_100": "logo", "olho_ia": "olho de IA", "voz_externa": "voz de fora",
+                 "sons_reais": "efeito sonoro com voz", "cobertura_sintonia": "imagem fora da fala", "duracao": "duração",
+                 "legenda_sobre_rosto": "legenda sobre o rosto", "cor_medida": "cor", "tom_sala_sem_voz": "tom de sala"}
+
+
 def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
     """09/12: de onde veio cada versão antiga (sem origem.de no EDL), pela ordem exata dos fatos do banco: a primeira versão
     criada depois de um ajuste do dono (evento "Versão vN reprovada") ou de uma reprovação da conferência (qa_reprovado de vN)
     responde a ele. Devolve {versao: {"de": vN, "pedido": texto do dono ou None}}."""
     try:
         marcos = []
-        for r in con.execute("SELECT ts, tipo, alvo, mensagem FROM eventos WHERE projeto=? AND (tipo='qa_reprovado' OR "
+        for r in con.execute("SELECT ts, tipo, alvo, mensagem, dados FROM eventos WHERE projeto=? AND (tipo='qa_reprovado' OR "
                              "(tipo='estado' AND mensagem LIKE 'Versão v%reprovada%')) ORDER BY id", (pid,)):
             m = re.match(r"Versão (v\d+) reprovada", r["mensagem"] or "") if r["tipo"] == "estado" else None
             v = m.group(1) if m else (r["alvo"] if r["tipo"] == "qa_reprovado" else None)
             if v:
-                marcos.append((str(r["ts"]), v, r["tipo"] == "estado"))
+                falhas = []
+                if r["tipo"] == "qa_reprovado":
+                    try:
+                        falhas = [str(c.get("id")) for c in (json.loads(r["dados"] or "{}").get("checagens") or []) if not c.get("ok", True)]
+                    except (ValueError, AttributeError):
+                        falhas = []
+                marcos.append((str(r["ts"]), v, r["tipo"] == "estado", falhas))
         motivo = {d["id"]: d.get("reprovacao") for d in versoes}
         out: dict = {}
         criadas = sorted(((str(d.get("criado") or ""), d["id"]) for d in versoes))
-        for ts, v, dono in marcos:
+        for ts, v, dono, falhas in marcos:
             seguinte = next((vid for c, vid in criadas if c > ts and vid not in out and vid != v), None)
             if seguinte:
-                out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None}
+                out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None, "conferencia": falhas}
         return out
     except Exception:  # noqa: BLE001 - a linhagem é conforto: sem ela vale o EDL
         return {}
@@ -224,6 +237,11 @@ def _origens(arm, pid: str, versoes: list[dict], linhagem: dict | None = None) -
         else:
             e_ant = info.get(de) if de else None
             mud = diferenca.comparar(e["resumo"], e_ant["resumo"]) if e_ant else []
+        fato = (linhagem or {}).get(d["id"]) or {}
+        if not mud and fato.get("conferencia"):          # conserto de ajuste fino (som, legenda): diz o que a conferência pediu
+            mud = ["Corrigiu o que a conferência apontou na " + str(de).upper() + ": " + ", ".join(NOME_CHECAGEM.get(x, x) for x in fato["conferencia"][:4])]
+        elif not mud:
+            mud = ["Mesmo corte da " + str(de).upper() + ", montado de novo"] if de else []
         d["origem"] = {"de": de, "pedido": (pedido or None) and str(pedido)[:500], "cerebro": cerebro,
                        "modelo": modelo if cerebro not in SELO_SEM_MODELO else None,
                        "quem": selo(cerebro, modelo), "mudancas": mud}
