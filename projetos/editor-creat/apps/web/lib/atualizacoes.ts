@@ -28,6 +28,11 @@ export const ATUALIZACOES: Atualizacao[] = [
       'Mesa dos agentes enxuta: uma frase por passo, o técnico recolhido nos Bastidores, os passos sem problema numa linha só.',
       'A faixa do projeto diz "Corrigindo sozinho" quando a conferência reprova e o editor conserta; a reprovação aparece na mesa com o motivo.',
       'Relógio parado congela em projeto parado, "Pronto para aprovar" no lugar de "Entregue", versões antigas numa gaveta.',
+      'Cada versão diz a que pedido responde, o que mudou e quem dirigiu; "Comparar com a anterior" troca o vídeo no mesmo segundo.',
+      'Ajuste pedido mexe só no que foi pedido: música, cor, legendas, final, abertura e ritmo ficam iguais quando o pedido não fala deles.',
+      'Modo ⚡ ULTRA: três diretores disputam a mesma peça (retenção, cinema, verdade) e o crítico junta o melhor das três.',
+      'Celular: barra de baixo numa linha só, mesa e conversa agrupadas por rodada, campos com altura de toque; a página Sistema mostra o modelo que dirige agora.',
+      'Barra ULTRA para o Claude Code: instalável pela equipe (/plugin install creat-ultra@creat-mtt-studio).',
     ],
   },
   {
