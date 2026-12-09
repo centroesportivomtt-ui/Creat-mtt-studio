@@ -34,6 +34,28 @@ class S3Falso:
     def head_object(self, **k):
         return {"ContentLength": self.tam}
 
+    cors = None
+    cors_gravacoes = 0
+
+    def get_bucket_cors(self, **k):
+        if self.cors is None:
+            raise _erro_boto("NoSuchCORSConfiguration")
+        return {"CORSRules": self.cors}
+
+    def put_bucket_cors(self, **k):
+        self.cors_gravacoes += 1
+        self.cors = k["CORSConfiguration"]["CORSRules"]
+
+
+def _erro_boto(codigo):
+    from botocore.exceptions import ClientError
+    return ClientError({"Error": {"Code": codigo, "Message": codigo}}, "op")
+
+
+@pytest.fixture(autouse=True)
+def _cors_zerado(monkeypatch):
+    monkeypatch.setattr(R2, "_CORS", {"feito": False, "negado": False})
+
 
 @pytest.fixture()
 def s3(monkeypatch):
@@ -92,7 +114,16 @@ def test_fluxo_completo_iniciar_retomar_reassinar_concluir(app_conversa, s3):
         j = k.execute("SELECT entrada FROM jobs WHERE projeto=? AND etapa='ingest'", (pid,)).fetchone()
         assert json.loads(j["entrada"]) == {"r2": {"chave": d["chave"]}}
         k.close()
-        assert c.get(f"/v1/projetos/{pid}/envio/{sessao}").status_code == 404                           # sessão encerrada
+        est = c.get(f"/v1/projetos/{pid}/envio/{sessao}").json()                                         # sessão marcada como concluída
+        assert est["estado"] == "concluido" and est["arquivo_id"] == "a001"
+        de_novo = c.post(f"/v1/projetos/{pid}/envio/{sessao}/concluir", json=todas)                     # resposta perdida: repete sem duplicar
+        assert de_novo.status_code == 202 and de_novo.json()["arquivo_id"] == "a001"
+        k = con()
+        assert k.execute("SELECT COUNT(*) n FROM arquivos WHERE projeto=?", (pid,)).fetchone()["n"] == 1
+        k.close()
+        assert c.post(f"/v1/projetos/{pid}/envio/{sessao}/partes", json={"de": 1, "ate": 1}).status_code == 409
+        assert c.delete(f"/v1/projetos/{pid}/envio/{sessao}").json()["abortado"] is False                 # não aborta o que já é arquivo
+        assert c.get(f"/v1/projetos/{pid}/envio/{sessao}").status_code == 404
 
 
 def test_abortar_limpa_a_sessao(app_conversa, s3):
@@ -101,6 +132,110 @@ def test_abortar_limpa_a_sessao(app_conversa, s3):
         sessao = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mp4", "tamanho": 10}).json()["arquivo_id"]
         assert c.delete(f"/v1/projetos/{pid}/envio/{sessao}").json() == {"abortado": True} and s3.abortado
         assert c.delete(f"/v1/projetos/{pid}/envio/{sessao}").status_code == 404
+
+
+def test_celular_pede_parte_menor_e_menos_paralelas(app_conversa, s3):
+    mib = 1 << 20
+    assert R2.tamanho_da_parte(10 * (1 << 30), 16) == 16 * mib
+    assert R2.tamanho_da_parte(100 * mib, 1) == R2.PARTE_PEDIDO_MIN >= 5 * mib        # nunca abaixo do mínimo do S3/R2
+    assert R2.tamanho_da_parte(100 * mib, 500) == R2.PARTE_MAX
+    assert R2.tamanho_da_parte(59 * (1 << 30), 8) * R2.MAX_PARTES >= 59 * (1 << 30)    # o teto de 9000 partes continua valendo
+    with app_conversa() as c:
+        pid = novo_projeto(c)
+        d = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mov", "tamanho": 40 * mib, "parte_mb": 16, "paralelas": 2}).json()
+        assert d["parte_bytes"] == 16 * mib and d["paralelas"] == 2 and [p["n"] for p in d["partes"]] == [1, 2, 3]
+        assert c.get(f"/v1/projetos/{pid}/envio/{d['arquivo_id']}").json()["parte_bytes"] == 16 * mib   # a retomada usa a mesma parte
+        d = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "b.mov", "tamanho": 10, "paralelas": 50})
+        assert d.status_code == 422                                                                    # paralelas fora do limite
+        d = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "b.mov", "tamanho": 10}).json()
+        assert d["paralelas"] == R2.PARALELAS and d["parte_bytes"] == R2.PARTE_MIN
+
+
+@pytest.mark.parametrize("estado", ["dirigindo", "montando", "pronto"])
+def test_projeto_que_nao_recebe_material_recusa_com_a_regra_do_tus(app_conversa, s3, estado):
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado=estado)
+        r = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mov", "tamanho": 100})
+        assert r.status_code == 409 and "nova versão" in r.json()["detail"]
+        assert c.post("/v1/projetos/p_naoexiste1/envio/iniciar", json={"nome": "a.mov", "tamanho": 100}).status_code == 404
+
+
+def test_edicao_comecou_no_meio_do_envio_o_concluir_recusa_e_aborta(app_conversa, s3):
+    with app_conversa() as c:
+        pid = novo_projeto(c, estado="lendo")
+        d = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mov", "tamanho": 10}).json()
+        k = con()
+        k.execute("UPDATE projetos SET estado='dirigindo' WHERE id=?", (pid,))
+        k.close()
+        r = c.post(f"/v1/projetos/{pid}/envio/{d['arquivo_id']}/concluir", json={"partes": [{"n": 1, "etag": '"x"'}]})
+        assert r.status_code == 409 and "nova versão" in r.json()["detail"] and s3.abortado and s3.fechado is None
+        assert c.get(f"/v1/projetos/{pid}/envio/{d['arquivo_id']}").status_code == 404
+
+
+def test_imagem_pdf_e_svg_nao_entram_pelo_r2_porque_o_ingest_nao_le(app_conversa, s3):
+    with app_conversa() as c:
+        pid = novo_projeto(c)
+        for nome in ("logo.svg", "logo.pdf", "foto.jpg", "foto.png", "foto.heic", "foto.webp"):
+            assert c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": nome, "tamanho": 10}).status_code == 422
+
+
+# ---------------- CORS do bucket (09/12: sem ele o PUT do navegador era bloqueado e a tela ficava em 0%) ----------------
+def test_garantir_cors_grava_uma_vez_e_mantem_as_outras_regras(monkeypatch):
+    monkeypatch.delenv("EDITOR_ORIGEM_SITE", raising=False)
+    f = S3Falso()
+    f.cors = [{"ID": "backup", "AllowedOrigins": ["https://outro"], "AllowedMethods": ["GET"]}]
+    assert R2.garantir_cors(f, "b") is True and R2.garantir_cors(f, "b") is True
+    assert f.cors_gravacoes == 1                                                            # uma vez por processo
+    regra = next(r for r in f.cors if r["ID"] == "editor-envio-direto")
+    assert regra["AllowedOrigins"] == [R2.ORIGEM_PADRAO, "http://localhost:3000"]
+    assert sorted(regra["AllowedMethods"]) == ["GET", "HEAD", "PUT"] and regra["AllowedHeaders"] == ["*"]
+    assert regra["ExposeHeaders"] == ["ETag"] and regra["MaxAgeSeconds"] == 3600
+    assert any(r["ID"] == "backup" for r in f.cors)                                         # não apaga regra de outro uso
+    monkeypatch.setattr(R2, "_CORS", {"feito": False, "negado": False})                     # processo novo: regra já está lá
+    assert R2.garantir_cors(f, "b") is True and f.cors_gravacoes == 1
+
+
+def test_garantir_cors_usa_a_origem_do_site_e_bucket_sem_regra(monkeypatch):
+    monkeypatch.setenv("EDITOR_ORIGEM_SITE", "https://editor.creatmtt.com.br/, https://outra.app")
+    f = S3Falso()
+    assert R2.garantir_cors(f, "b") is True
+    assert f.cors[0]["AllowedOrigins"] == ["https://editor.creatmtt.com.br", "https://outra.app", "http://localhost:3000"]
+
+
+def test_garantir_cors_sem_permissao_avisa_e_nao_quebra_o_envio(app_conversa, s3, monkeypatch, caplog):
+    def negado(**k):
+        raise _erro_boto("AccessDenied")
+    monkeypatch.setattr(s3, "get_bucket_cors", negado, raising=False)
+    monkeypatch.setattr(s3, "put_bucket_cors", negado, raising=False)
+    with app_conversa() as c:
+        pid = novo_projeto(c)
+        with caplog.at_level("WARNING", logger="motor.envio_r2"):
+            r = c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mov", "tamanho": 10})
+            assert r.status_code == 201 and r.json()["partes"]                              # o envio segue
+        assert R2._CORS["negado"] is True and "sem permissão" in caplog.text
+        chamadas = []
+        monkeypatch.setattr(s3, "put_bucket_cors", lambda **k: chamadas.append(k), raising=False)
+        assert c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "b.mov", "tamanho": 10}).status_code == 201
+        assert chamadas == []                                                               # guardou a recusa: não insiste
+
+
+def test_iniciar_garante_o_cors_antes_de_devolver_as_urls(app_conversa, s3):
+    with app_conversa() as c:
+        pid = novo_projeto(c)
+        assert c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "a.mov", "tamanho": 10}).status_code == 201
+        assert s3.cors_gravacoes == 1 and s3.cors[0]["ExposeHeaders"] == ["ETag"]
+        assert c.post(f"/v1/projetos/{pid}/envio/iniciar", json={"nome": "b.mov", "tamanho": 10}).status_code == 201
+        assert s3.cors_gravacoes == 1
+
+
+def test_erro_passageiro_no_cors_tenta_de_novo_no_proximo_envio():
+    f = S3Falso()
+    def caiu(**k):
+        raise _erro_boto("InternalError")
+    f.put_bucket_cors = caiu
+    assert R2.garantir_cors(f, "b") is False and not R2._CORS["negado"]
+    del f.put_bucket_cors
+    assert R2.garantir_cors(f, "b") is True
 
 
 # ---------------- download paralelo ----------------
