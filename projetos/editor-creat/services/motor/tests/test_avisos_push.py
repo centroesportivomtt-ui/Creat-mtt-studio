@@ -403,7 +403,8 @@ def test_sem_cryptography_ligado_false(cli, cfg, monkeypatch):
     r = cli.get("/v1/avisos/chave")
     assert r.status_code == 200 and r.json() == {"ligado": False, "chave_publica": None}
     assert _assinar(cli).status_code == 503                 # sem cripto a rota recusa antes de gravar
-    assert cli.get("/v1/saude").json()["avisos"] == {"ligado": False, "assinaturas": 0}
+    av = cli.get("/v1/saude").json()["avisos"]
+    assert av["ligado"] is False and av["assinaturas"] == 0 and "criptografia" in av["motivo"]
 
 
 def test_editor_avisos_0_desliga(cli, cfg, monkeypatch):
@@ -425,3 +426,20 @@ def test_dono_da_casa_recebe_aviso_de_todo_projeto():
     from motor import avisos_push as A
     assert A.DONO_DA_CASA == "marcos" and "DONO_DA_CASA" in inspect.getsource(A._todas)
     assert "casa=True" in inspect.getsource(A._processar) and "casa=True" not in inspect.getsource(A.enviar_teste)
+
+
+def test_saude_diz_por_que_os_avisos_estao_desligados(monkeypatch):
+    """09/12 (no ar): /saude dizia só ligado=false; a causa agora aparece, e falha do binário não derruba o motor."""
+    import builtins
+    from motor import avisos_push as A
+    orig = builtins.__import__
+
+    def quebra(nome, *a, **k):
+        if nome.startswith("cryptography"):
+            raise OSError("libssl ausente")
+        return orig(nome, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", quebra)
+    assert A._cripto() is None and "OSError: libssl ausente" in A.motivo_desligado()
+    monkeypatch.setattr(builtins, "__import__", orig)
+    monkeypatch.setenv("EDITOR_AVISOS", "0")
+    assert "EDITOR_AVISOS=0" in A.motivo_desligado()

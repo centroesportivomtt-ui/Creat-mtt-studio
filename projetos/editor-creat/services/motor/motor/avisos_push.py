@@ -98,6 +98,18 @@ def desligado_por_variavel() -> bool:
     return (os.environ.get("EDITOR_AVISOS") or "1").strip() == "0"
 
 
+_MOTIVO_SEM_CRIPTO: str | None = None    # 09/12 (no ar): por que a criptografia não carregou (vai na /saude)
+
+
+def motivo_desligado() -> str | None:
+    """Frase curta do porquê de os avisos estarem desligados (None quando estão ligados)."""
+    if desligado_por_variavel():
+        return "desligado pela variável EDITOR_AVISOS=0"
+    if _cripto() is None:
+        return "biblioteca de criptografia indisponível (" + (_MOTIVO_SEM_CRIPTO or "?") + ")"
+    return None
+
+
 def _cripto():
     """Import tardio: sem `cryptography` (ou sem `httpx`) o motor sobe igual e os avisos ficam desligados."""
     try:
@@ -108,7 +120,9 @@ def _cripto():
         from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    except ImportError:
+    except Exception as e:  # noqa: BLE001 - ImportError ou falha do binário (OpenSSL/Rust): avisos desligados, motor segue
+        global _MOTIVO_SEM_CRIPTO
+        _MOTIVO_SEM_CRIPTO = f"{type(e).__name__}: {str(e)[:160]}"
         return None
     return {"hashes": hashes, "serialization": serialization, "ec": ec, "dss": decode_dss_signature, "AESGCM": AESGCM, "HKDF": HKDF}
 

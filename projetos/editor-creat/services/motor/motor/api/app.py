@@ -141,7 +141,8 @@ def criar():
         out["entregas"] = _ent.estado_saude(cfg, provar=entregas)    # ?entregas=1 prova a permissão do token (list MaxKeys=1)
         try:                                                # 09/12: aviso no celular (Web Push); só lê o disco, nunca gera chave
             from motor import avisos_push as _av
-            out["avisos"] = {"ligado": _av.disponivel(), "assinaturas": _av.contar(cfg)}
+            out["avisos"] = {"ligado": _av.disponivel(), "assinaturas": _av.contar(cfg),
+                             **({"motivo": m} if (m := _av.motivo_desligado()) else {})}
         except Exception:  # noqa: BLE001
             out["avisos"] = {"ligado": False, "assinaturas": 0}
         from motor.etapas import espelho as _esp
