@@ -248,6 +248,7 @@ legend { padding: 0; }
 }
 .entrada:hover { border-color: var(--cor-tinta-2); }
 .entrada:focus-visible { outline: none; border-color: var(--cor-tinta); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cor-tinta) 22%, transparent); }
+select { min-height: 44px; } /* onda 5: toda lista de escolha é alvo de toque de 44 px (no Sistema mediam 24) */
 textarea.entrada { min-height: 120px; resize: vertical; line-height: 1.45; }
 .aviso { font-size: 14px; color: var(--cor-tinta-2); }
 .erro { color: var(--cor-erro); font-size: 14px; font-weight: 600; }
@@ -434,8 +435,6 @@ textarea.entrada { min-height: 120px; resize: vertical; line-height: 1.45; }
   .barra-comando .motivo, .barra-comando .erro { grid-area: auto; grid-column: 1 / -1; }
   .barra-comando__status strong, .barra-comando__contexto strong { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .barra-comando__status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* teclado aberto no campo da conversa: só a caixa da conversa fica (o próximo passo volta quando o teclado fecha) */
-  body:has(.conversa-barra__campo:focus) .barra-comando__linha { display: none; }
   /* apagar o projeto: o teclado e a confirmação ganham a tela inteira, sem a barra por cima do botão */
   body:has(.apagar :focus) .barra-comando { display: none; }
 }
@@ -1049,6 +1048,10 @@ details > summary.ferr__linha { display: grid; }
 .passo-mesa__quem { font-weight: 700; margin-right: 4px; }
 .passo-mesa__achado { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 14px; color: var(--cor-tinta-2); }
 .passo-mesa--ok { font-size: 14px; color: var(--cor-tinta-2); padding: 4px 0 4px 34px; list-style: none; }
+.passo-mesa__ok > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--cor-tinta-2); text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+.passo-mesa__ok > summary::-webkit-details-marker { display: none; }
+.passo-mesa__ok[open] > summary { text-decoration: none; }
+.passo-mesa__ok > .mesa-passos { margin: 4px 0 0 -34px; border-left: 0; }
 .passo-mesa__dado { display: grid; justify-items: end; gap: 4px; font: 700 14px/1 var(--fonte-dado); color: var(--cor-tinta-2); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .passo-mesa[data-fase='erro'] .passo-mesa__texto > span:nth-child(3) { color: var(--cor-alerta); }
 .passo-mesa[data-fase='interrompido'] .passo-mesa__texto { color: var(--cor-tinta-2); }

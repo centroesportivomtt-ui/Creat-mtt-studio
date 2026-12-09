@@ -126,7 +126,7 @@ export default function MesaAoVivo({ montado, progresso, arquivos, conectado, ao
       {temLinhas && (
         <ol className="bloco-mesa__lista" aria-label="O que a mesa fez neste filme" data-teste="mesa-lista">
           {blocos.map((b) => {
-            if (b.k === 'leitura') return <BlocoLeitura key={`b${b.i}`} b={b} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />;
+            if (b.k === 'leitura') return <BlocoLeitura key={`b${b.i}`} b={b} progresso={progresso} arquivos={arquivos} bastidores={bastidores} atual={b.i === blocos.length - 1} />;
             const grupo = (g: { id: number; linhas: LinhaMesa[] }) => <GrupoMesa key={`m${g.id}`} linhas={g.linhas} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />;
             if (b.i === ultimaRodada || b.rodando) return gruposPorEtapa(b.linhas).map(grupo);
             return (

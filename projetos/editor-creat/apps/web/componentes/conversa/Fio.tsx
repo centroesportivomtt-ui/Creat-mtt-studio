@@ -108,8 +108,9 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
   let donoAnterior: string | null = null;
 
   // onda 5: o fio em rodadas. Cada item cai no bloco da mesa em que aconteceu (a conversa, no bloco mais recente antes
-  // dela). A leitura dos vídeos vira uma linha só; as rodadas antigas recolhem numa linha ("V3 · 4 min · conferência
-  // reprovou · 2 falas"); a rodada atual, uma pergunta esperando e o que está rodando ficam abertos.
+  // dela). A leitura dos vídeos vira uma linha só; nas rodadas antigas, a mesa recolhe numa linha ("V3 · 4 min ·
+  // conferência reprovou") e a conversa continua à vista; a rodada atual, uma pergunta esperando e o que está rodando
+  // ficam abertos inteiros.
   const { blocos, segmentos } = useMemo(() => {
     const linhas = montado.itens.flatMap((it) => (it.k === 'mesa' ? it.linhas : []));
     const { blocos: bl, blocoDe } = blocosDaMesa(linhas);
@@ -150,7 +151,12 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
       if (bAtual >= 0) atual = bAtual;
     }
     const ultimo = bl.length - 1;
-    for (const sg of segs) {
+    // a última conversa (pergunta, confirmação, resposta) fica aberta mesmo que a mesa já tenha começado outra rodada:
+    // o dono acabou de tocar ali e precisa ver o resultado
+    let ultConversa = -1;
+    segs.forEach((sg, i) => { if (sg.itens.some((x) => x.k !== 'mesa')) ultConversa = i; });
+    for (const [i, sg] of segs.entries()) {
+      if (i === ultConversa) { sg.aberto = true; continue; }
       const temEspera = montado.espera && sg.itens.some((x) => x.id === montado.espera?.id);
       const temRodando = montado.rodando && sg.itens.some((x) => 'd' in x && (x.d as { turno?: string }).turno === montado.rodando);
       sg.aberto = !bl[sg.b] || sg.b >= ultimo || bl[sg.b].rodando || Boolean(temEspera) || Boolean(temRodando)
@@ -165,7 +171,7 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
           else if (it.k === 'dono') turnoAnterior = null;
           switch (it.k) {
             case 'mesa':
-              if (it.id < 0) { const bl = blocos[-1 - it.id]; return bl ? <BlocoLeitura key={`l${it.id}`} b={bl} progresso={fio.progresso} arquivos={arquivos} bastidores={bastidores} /> : null; }
+              if (it.id < 0) { const bl = blocos[-1 - it.id]; return bl ? <BlocoLeitura key={`l${it.id}`} b={bl} progresso={fio.progresso} arquivos={arquivos} bastidores={bastidores} atual={bl.i === blocos.length - 1} /> : null; }
               return <GrupoMesa key={`m${it.id}`} linhas={it.linhas} progresso={fio.progresso} arquivos={arquivos} bastidores={bastidores} />;
             case 'dono': {
               const mostraHora = !donoAnterior || Date.parse(it.ts) - Date.parse(donoAnterior) > 5 * 60_000;
@@ -264,11 +270,23 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
             </div>
           </li>
         )}
-        {segmentos.map((sg) => sg.aberto ? sg.itens.map(item) : (
-          <LinhaRecolhida key={`r${sg.b}`} b={blocos[sg.b]} teste="fio-rodada" extra={sg.falas ? `${sg.falas} fala${sg.falas === 1 ? '' : 's'}` : undefined}>
-            {() => <ol className="fio__lista mesa-rodada__lista">{sg.itens.map(item)}</ol>}
-          </LinhaRecolhida>
-        ))}
+        {segmentos.map((sg) => {
+          if (sg.aberto) return sg.itens.map(item);
+          // rodada antiga: a conversa fica à vista (é o que o dono disse e ouviu); o trabalho da mesa daquela rodada vira UMA
+          // linha, no ponto em que começou
+          const mesa = sg.itens.filter((x) => x.k === 'mesa' && x.id >= 0);
+          let pos = false;
+          return sg.itens.map((it) => {
+            if (it.k !== 'mesa' || it.id < 0) return item(it);
+            if (pos) return null;
+            pos = true;
+            return (
+              <LinhaRecolhida key={`r${sg.b}`} b={blocos[sg.b]} teste="fio-rodada">
+                {() => <ol className="fio__lista mesa-rodada__lista">{mesa.map(item)}</ol>}
+              </LinhaRecolhida>
+            );
+          });
+        })}
 
         {c.saindo.map((m) => (
           <li key={m.cmid} className="fala-dono" data-teste="fala-saindo" data-estado={m.falhou ? 'falhou' : 'indo'}>

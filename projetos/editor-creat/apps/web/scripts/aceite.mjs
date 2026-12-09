@@ -199,12 +199,13 @@ async function principal() {
 
   await medir('login_s', async () => {
     await page.goto(`${BASE}/entrar`);
+    await page.fill('input[name=usuario]', 'Marcos Creat');
     await page.fill('input[name=senha]', 'senha-errada-123');
     await page.click('main button[type=submit]');
     await page.waitForSelector('main .erro[role=alert]', { timeout: 10000 });
     const msg = await page.textContent('main .erro[role=alert]');
     const cookies = await ctx.cookies();
-    ok('senha errada recusada', /incorreta/i.test(msg ?? '') && page.url().endsWith('/entrar') && !cookies.some((c) => c.name === 'ec_sessao'), `mensagem: "${msg}"`);
+    ok('senha errada recusada', /incorret/i.test(msg ?? '') && page.url().endsWith('/entrar') && !cookies.some((c) => c.name === 'ec_sessao'), `mensagem: "${msg}"`);
     // onda 5: "mostrar senha" troca o campo para texto e volta (o botão não envia o formulário)
     await page.click('[data-teste=mostrar-senha]');
     const tipo1 = await page.getAttribute('input[name=senha]', 'type');

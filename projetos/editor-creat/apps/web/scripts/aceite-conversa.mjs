@@ -82,6 +82,7 @@ export async function aceiteConversa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   async function entrar(ctx) {
     const pg = await ctx.newPage();
     await pg.goto(`${BASE}/entrar`);
+    await pg.fill('input[name=usuario]', 'Marcos Creat');
     await pg.fill('input[name=senha]', SENHA);
     await pg.click('main button[type=submit]');
     await pg.waitForURL(`${BASE}/projetos`, { timeout: 20000 });
@@ -420,6 +421,7 @@ export async function aceiteConversa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       await chegar('na senha', (u) => /\/entrar\?volta=%2Fprojetos%2Fp_/.test(u), 15000);
       const urlEntrar = S.url();
       await S.waitForSelector('main button[type=submit]:not([disabled])', { timeout: 15000 });
+      await S.fill('input[name=usuario]', 'Marcos Creat');
       await S.fill('input[name=senha]', SENHA);
       await S.click('main button[type=submit]', { noWaitAfter: true });
       await chegar('de volta no projeto', (u) => u.split('#')[0] === `${BASE}/projetos/${pidAudio}`, 15000);   // a conversa aberta põe #conversa no endereço

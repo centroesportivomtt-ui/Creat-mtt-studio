@@ -63,6 +63,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   async function entrar(ctx) {
     const pg = await ctx.newPage();
     await pg.goto(`${BASE}/entrar`);
+    await pg.fill('input[name=usuario]', 'Marcos Creat');
     await pg.fill('input[name=senha]', SENHA);
     await pg.click('main button[type=submit]');
     await pg.waitForURL(`${BASE}/projetos`, { timeout: 20000 });
@@ -424,6 +425,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       await S.goto(`${BASE}/projetos/${pidA}`);
       await S.waitForURL(/\/entrar\?volta=/, { timeout: 15000 });
       const foiPara = new URL(S.url());
+      await S.fill('input[name=usuario]', 'Marcos Creat');
       await S.fill('input[name=senha]', SENHA);
       await S.click('main button[type=submit]');
       await S.waitForURL(`${BASE}/projetos/${pidA}`, { timeout: 20000 }).catch(() => {});

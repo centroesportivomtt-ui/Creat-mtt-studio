@@ -77,10 +77,19 @@ function LinhaEtapa({ l, progresso, arquivos, bastidores, agora }: { l: Etapa; p
         {ct && <span className="mesa-linha__custo" data-teste="mesa-etapa-custo">{ct}</span>}
       </span>
       {/* os passos ocupam a largura toda da linha (no celular, aninhar dentro do texto deixava 90 px para ler) */}
-      {visiveis.length > 0 && (
+      {l.passos.length > 0 && (
         <ul className="mesa-passos" aria-label={`Passos de ${agentes.map((a) => a.agente).join(', ')}`}>
           {visiveis.map((x) => <LinhaPasso key={x.passo} p={x} bastidores={bastidores} />)}
-          {escondidos > 0 && <li className="passo-mesa passo-mesa--ok" data-teste="mesa-passos-ok">+ {escondidos} {escondidos === 1 ? 'passo sem problema' : 'passos sem problema'} (ver em Bastidores)</li>}
+          {/* onda 5: os passos sem problema ficam numa gaveta que abre no toque (antes era só um texto "ver em Bastidores");
+              continuam na página, então nada some quando a mesa recolhe */}
+          {escondidos > 0 && (
+            <li className="passo-mesa passo-mesa--ok" data-teste="mesa-passos-ok">
+              <details className="passo-mesa__ok">
+                <summary>+ {escondidos} {escondidos === 1 ? 'passo sem problema' : 'passos sem problema'}</summary>
+                <ul className="mesa-passos">{l.passos.filter((x) => !visiveis.includes(x)).map((x) => <LinhaPasso key={x.passo} p={x} bastidores={bastidores} />)}</ul>
+              </details>
+            </li>
+          )}
         </ul>
       )}
     </li>

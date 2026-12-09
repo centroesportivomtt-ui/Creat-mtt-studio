@@ -33,7 +33,14 @@ export default function BarraConversa({ c, comando }: { c: Conversa; comando: Re
     el.style.height = `${Math.min(132, Math.max(48, el.scrollHeight + 2))}px`;
   }, [texto, c.campoRef, c.aberta]);
   // a pergunta pendente abre a conversa no toque da pílula; responder do meu jeito leva o foco ao campo
-  useEffect(() => { if (c.respondendo) c.abrir(); }, [c.respondendo, c.abrir]);
+  // "Responder do meu jeito" (e toda ação que pede texto): abre a conversa, abre a caixa e põe o foco no campo, depois de
+  // a caixa existir na tela (recolhida, o campo ainda não está no DOM)
+  useEffect(() => {
+    if (!c.respondendo) return;
+    c.abrir();
+    const t = window.setTimeout(() => c.campoRef.current?.focus(), 40);
+    return () => window.clearTimeout(t);
+  }, [c.respondendo, c.abrir, c.campoRef]);
 
   const [segura, setSegura] = useState(false);
   const soltar = useRef<ReturnType<typeof setTimeout> | null>(null);

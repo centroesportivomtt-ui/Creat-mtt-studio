@@ -340,6 +340,8 @@ async function rotear(req, res) {
     return rotearConversa(req, res, url, partes);
   }
 
+  if (r1 === 'cerebro' && pid === 'escolha' && M === 'GET') return json(res, 200, { cerebro: 'gemini', modelo: '', origem: 'servidor', cerebros: [{ id: 'gemini', nome: 'Gemini', disponivel: true }, { id: 'anthropic', nome: 'Claude', disponivel: false }], modelos_gemini: [{ id: '', nome: 'Automático' }], modelos_claude: [{ id: '', nome: 'Padrão do servidor' }], efetivo: { cerebro: 'gemini', modelo: 'gemini-4-carbon', nome: 'Gemini 4 Carbon', conversa: 'gemini', modelo_conversa: 'gemini-4-carbon', nome_conversa: 'Gemini 4 Carbon' } });
+  if (r1 === 'cerebro' && pid === 'teste' && M === 'GET') return json(res, 200, { cerebro_configurado: 'gemini', gemini: { ok: true, resposta: 'ok', s: 0.4 }, claude: null });
   if (r1 === 'saude' && M === 'GET') return json(res, 200, { ok: true, falso: true, provedores: { armazenamento: 'local', transcricao: 'falso', visao: 'falso', cerebro: 'fixture', render: 'falso', publicacao: 'nenhuma' },
     entregas: { ligado: ENT.ligado }, ...(ESP.ligado ? { espelho: { ligado: true, teto_gb: ESP.teto_gb } } : {}) });
   if (r1 === '_falso' && M === 'POST') {      // controle do aceite (o proxy do site não deixa passar: só quem tem o token do motor)

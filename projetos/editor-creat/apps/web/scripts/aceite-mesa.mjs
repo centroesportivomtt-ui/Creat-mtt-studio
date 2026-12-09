@@ -61,6 +61,7 @@ export async function aceiteMesa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   async function entrar(ctx) {
     const pg = await ctx.newPage();
     await pg.goto(`${BASE}/entrar`);
+    await pg.fill('input[name=usuario]', 'Marcos Creat');
     await pg.fill('input[name=senha]', SENHA);
     await pg.click('main button[type=submit]');
     await pg.waitForURL(`${BASE}/projetos`, { timeout: 20000 });
@@ -100,6 +101,12 @@ export async function aceiteMesa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await B.goto(`${BASE}/projetos/${pid}`);
 
     // ---------- 1. o material chega: Trilho recebe, Radar ouve e olha (o Diário virou a mesa ao vivo) ----------
+    // onda 5: a leitura terminada vira uma linha ("Leu N vídeos"); o dono toca nela para ver os passos
+    for (const P of [A, B]) {
+      await P.waitForSelector('[data-teste=mesa-ao-vivo] [data-teste=mesa-leitura-resumo]', { timeout: 20000 });
+      await P.waitForFunction(() => !document.querySelector('[data-teste=mesa-ao-vivo] [data-teste=mesa-leitura]')?.closest('li')?.textContent?.includes('Lendo'), null, { timeout: 20000 }).catch(() => {});
+      await P.click('[data-teste=mesa-ao-vivo] [data-teste=mesa-leitura-resumo]');
+    }
     await A.waitForSelector('[data-teste=mesa-ao-vivo] [data-teste=mesa-passo][data-chave="analise.visao"][data-fase=fim]', { state: 'attached', timeout: 20000 });
     await B.waitForSelector('[data-teste=mesa-ao-vivo] [data-teste=mesa-passo][data-chave="analise.visao"][data-fase=fim]', { state: 'attached', timeout: 10000 });
     const achadoVisao = await A.textContent('[data-teste=mesa-passo][data-chave="analise.visao"] [data-teste=mesa-achado]');
@@ -201,6 +208,9 @@ export async function aceiteMesa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     // uma gaveta só, pelo toque (sem o modo)
     await A.locator('[data-teste=mesa-passo][data-chave="qa.olho_ia"] summary').first().scrollIntoViewIfNeeded();
     await A.locator('[data-teste=mesa-grupo][data-aberto=false] summary').filter({ hasText: 'Lupa' }).first().click().catch(() => {});
+    // onda 5: passo sem problema mora na gaveta "+ N passos sem problema" da etapa; o dono toca nela antes
+    const gavetaOk = A.locator('[data-teste=mesa-passos-ok]', { has: A.locator('[data-teste=mesa-passo][data-chave="qa.olho_ia"]') }).first();
+    if (await gavetaOk.count()) await gavetaOk.locator('summary').first().click();
     await A.locator('[data-teste=mesa-passo][data-chave="qa.olho_ia"] summary').first().click();
     const gaveta = await A.textContent('[data-teste=mesa-passo][data-chave="qa.olho_ia"] [data-teste=mesa-bastidores]');
     await print(A, '08-gaveta-do-passo', 'escuro', { alvo: '[data-teste=mesa-passo][data-chave="qa.olho_ia"]' });

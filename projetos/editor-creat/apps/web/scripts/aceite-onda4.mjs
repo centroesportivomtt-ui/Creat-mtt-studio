@@ -103,6 +103,7 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   async function entrar(ctx) {
     const pg = await ctx.newPage();
     await pg.goto(`${BASE}/entrar`);
+    await pg.fill('input[name=usuario]', 'Marcos Creat');
     await pg.fill('input[name=senha]', SENHA);
     await pg.click('main button[type=submit]');
     await pg.waitForURL(`${BASE}/projetos`, { timeout: 20000 });
