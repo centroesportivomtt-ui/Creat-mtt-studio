@@ -113,6 +113,11 @@ A entrega de 01/12 foi reprovada pelo dono: fala interpretada errado, respiro se
 6. **Cor por ato.** Look testado lado a lado em quadro real antes de aplicar (vermelho de camisa sem estourar, pele protegida, céu recuperado); um look por ato da história.
 7. **Som de verdade.** Efeitos reais de biblioteca licenciada (Epidemic Sound pelo conector do Higgsfield, uma licença de download por vídeo) e música com licença comercial. Nunca som sintetizado em código.
 8. **Portão final.** Folha de quadros a cada 2 s, volume -14 LUFS com pico abaixo de -1 dB, transcrição do vídeo final comparada com a legenda e cartelas conferidas (nada sobreposto, nada cortado na largura).
+9. **Portão da marca (lição de 09/12/2026: logo de cliente vetorizada a partir de estampa borrada no vídeo, reprovada pelo dono como "horrível"; regra dele: "jamais me entregue um material nesse nível").**
+   - A logo do cliente só entra de duas formas: pelo arquivo oficial (vetor, PDF ou PNG grande de quem criou a marca) ou por um redesenho à mão em vetor, com curvas limpas e proporções medidas, feito sobre a melhor fonte que o dono mandar.
+   - Nunca vetorizar automaticamente (potrace ou traçado de contorno) uma estampa de vídeo, uma foto torta ou uma impressão borrada. O vetor herda cada defeito da imagem.
+   - Antes de usar, sobrepor o vetor à referência a 100% e conferir forma, espessura e cor. Olhar a logo sozinha, grande, sobre fundo neutro, e perguntar: "o designer da marca assinaria isto?". Se a resposta não for um sim sem esforço, a logo não entra. O dono recebe a pergunta ("tem o arquivo original?"), nunca o material.
+   - A revisão adversarial julga também o desenho da marca, não só a animação em volta dela.
 
 O motor de montagem que cumpre os portões 4 a 8 lê o JSON do Diretor Criativo (ver `docs` da rodada); arquivos de trabalho ficam no scratchpad, nunca no repositório.
 
@@ -123,5 +128,6 @@ O motor de montagem que cumpre os portões 4 a 8 lê o JSON do Diretor Criativo 
 - Subir criativo com fala sem o portão de áudio.
 - Usar fala do painel de objeções como depoimento, ou número do painel como promessa.
 - Pôr gravação, transcrição, nome de cliente ou gasto no repositório.
-- Entregar vídeo sem passar pelos 8 portões acima, mesmo com pressa.
+- Entregar vídeo sem passar pelos 9 portões acima, mesmo com pressa.
+- Entregar qualquer material abaixo do nível premium. Um elemento fraco (logo, capa, legenda, cartela) reprova a entrega inteira, mesmo com todo o resto certo (regra do dono, 09/12).
 - Gerar música ou efeito sonoro por código.
