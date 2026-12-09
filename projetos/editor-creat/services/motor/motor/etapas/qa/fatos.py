@@ -3,11 +3,249 @@ Lê o relatório que a montagem gravou em edl.qa.fatos (motor/etapas/fatos.py). 
 vira AVISO bem visível (não trava): o dono usa o editor sozinho e não tem como liberar uma trava sem o Claude (23/11). A
 correção do número errado na tela continua automática.
 O dono libera um número à mão em edl.qa.numeros_confirmados.
+
+09/12 (portão de áudio, regra 6 do dono: "preço e moeda conferidos no áudio"): todo PREÇO escrito na tela (R$ 9,99, "10 reais")
+é comparado com o que a fala diz perto dele, na transcrição do mix que a conferência já faz (a mesma da legenda_x_fala: nada
+pago, nada novo). A fala diz outro valor = aviso "a tela diz R$ 9,99 e a fala diz R$ 10,00". Na legenda (que É a fala), preço
+que ninguém disse também avisa; em cartão, preço que a fala não cita não é erro. Sem transcrição: "preço x fala não conferido",
+sem mudar o resultado. O mesmo aviso aparece quando a verificação de fatos CORRIGIU o preço na tela: a fala continua errada.
 """
+import re
+import unicodedata
+
 ID, BLOQUEIA = "fatos", False
+JANELA_LEGENDA = 3.0          # s em volta da frase da legenda onde a fala do preço é procurada
+JANELA_CARTAO = 4.0           # s em volta do cartão
 
 
 def checar(c):
+    r = _checar_fontes(c)
+    try:
+        p = precos_x_fala(c)
+    except Exception as e:  # noqa: BLE001 - a régua nova nunca derruba a de fontes
+        p = {"nota": f"preço x fala não conferido ({type(e).__name__})"}
+    if not p:
+        return r
+    if p.get("divergentes"):
+        r["ok"] = False
+        r["bloqueia"] = False
+    r["valor"] = {**(r.get("valor") or {}), "precos_x_fala": p}
+    if p.get("nota"):
+        r["detalhe"] = f"{r.get('detalhe', '')}; {p['nota']}".lstrip("; ")
+    return r
+
+
+# ---------------- preço na tela x preço na fala ----------------
+_UNIDADES = {"zero": 0, "um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8,
+             "nove": 9, "dez": 10, "onze": 11, "doze": 12, "treze": 13, "catorze": 14, "quatorze": 14, "quinze": 15, "dezesseis": 16,
+             "dezasseis": 16, "dezessete": 17, "dezoito": 18, "dezenove": 19}
+_DEZENAS = {"vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90}
+_CENTENAS = {"cem": 100, "cento": 100, "duzentos": 200, "duzentas": 200, "trezentos": 300, "trezentas": 300, "quatrocentos": 400,
+             "quatrocentas": 400, "quinhentos": 500, "quinhentas": 500, "seiscentos": 600, "seiscentas": 600, "setecentos": 700,
+             "setecentas": 700, "oitocentos": 800, "oitocentas": 800, "novecentos": 900, "novecentas": 900}
+_TOKEN = re.compile(r"r\$|\d+(?:[.,]\d+)*|[a-z]+")
+
+
+def _sem_acento(t: str) -> str:
+    t = unicodedata.normalize("NFKD", str(t).lower())
+    return "".join(ch for ch in t if not unicodedata.combining(ch))
+
+
+def _valor_digitos(tok: str) -> tuple[float, bool]:
+    """'9,99' -> (9.99, True); '1.299,90' -> (1299.9, True); '1.299' -> (1299, False); '10' -> (10, False)."""
+    if "," in tok:
+        inteiro, dec = tok.rsplit(",", 1)
+        return float(inteiro.replace(".", "") + "." + dec), True
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", tok):
+        return float(tok.replace(".", "")), False
+    if "." in tok:
+        inteiro, dec = tok.rsplit(".", 1)
+        if len(dec) == 2:                                   # "9.99" (transcritor em formato inglês)
+            return float(tok), True
+        return float(tok.replace(".", "")), False
+    return float(tok), False
+
+
+def _ordem(v: int) -> int:
+    return 1000 if v >= 1000 else 100 if v >= 100 else 10 if v >= 20 else 1
+
+
+def _numeros(toks: list[tuple[str, float]]) -> list[tuple[str, float, float, bool]]:
+    """Junta palavras de número ("noventa e nove" -> 99, "mil e duzentos" -> 1200). Devolve (tipo, valor, t, decimal):
+    tipo 'num' ou a palavra original. "nove e noventa" vira DOIS números (9 e 90): o "e" só soma ordem menor."""
+    out: list = []
+    i = 0
+    while i < len(toks):
+        w, t = toks[i]
+        if w[0].isdigit():
+            v, dec = _valor_digitos(w)
+            out.append(("num", v, t, dec))
+            i += 1
+            continue
+        if w in _UNIDADES or w in _DEZENAS or w in _CENTENAS or w == "mil":
+            total, atual, menor, j = 0, 0, 10 ** 9, i
+            while j < len(toks):
+                x = toks[j][0]
+                v = _UNIDADES.get(x, _DEZENAS.get(x, _CENTENAS.get(x)))
+                if x == "mil":
+                    total += max(1, atual) * 1000
+                    atual, menor = 0, 1000
+                    j += 1
+                elif v is not None and _ordem(v) < menor:
+                    atual += v
+                    menor = _ordem(v)
+                    j += 1
+                else:
+                    break
+                if j < len(toks) and toks[j][0] == "e" and j + 1 < len(toks):
+                    prox = toks[j + 1][0]
+                    pv = _UNIDADES.get(prox, _DEZENAS.get(prox, _CENTENAS.get(prox)))
+                    if pv is not None and _ordem(pv) < menor:
+                        j += 1
+                        continue
+                    break
+            out.append(("num", float(total + atual), t, False))
+            i = j
+            continue
+        out.append((w, 0.0, t, False))
+        i += 1
+    return out
+
+
+def precos_falados(toks: list[tuple[str, float]]) -> list[tuple[float, float]]:
+    """(valor em reais, tempo) de cada preço na fala: "R$ 9,99", "9,99", "dez reais", "9 reais e 99 (centavos)",
+    "nove e noventa e nove", "um real"."""
+    nums = _numeros([(tok, t) for w, t in toks for tok in _TOKEN.findall(_sem_acento(w))])
+    out = []
+    i = 0
+    while i < len(nums):
+        tp, v, t, dec = nums[i]
+        prox = nums[i + 1] if i + 1 < len(nums) else None
+        if tp == "r$" and prox and prox[0] == "num":
+            v2, dec2 = prox[1], prox[3]
+            if not dec2 and i + 3 < len(nums) and nums[i + 2][0] == "e" and nums[i + 3][0] == "num" and nums[i + 3][1] < 100:
+                out.append((v2 + nums[i + 3][1] / 100, t))      # "R$ 9 e 99"
+                i += 4
+                continue
+            out.append((v2, t))
+            i += 2
+            continue
+        if tp == "num":
+            if prox and prox[0] in ("reais", "real"):
+                cent = 0.0
+                k = i + 2
+                if k + 1 < len(nums) and nums[k][0] == "e" and nums[k + 1][0] == "num" and nums[k + 1][1] < 100:
+                    cent = nums[k + 1][1] / 100
+                    k += 2
+                    if k < len(nums) and nums[k][0] in ("centavos", "centavo"):
+                        k += 1
+                out.append((v + cent, t))
+                i = k
+                continue
+            if dec:                                          # "9,99" solto
+                out.append((v, t))
+                i += 1
+                continue
+            if prox and prox[0] in ("centavos", "centavo") and v < 100:
+                out.append((v / 100, t))
+                i += 2
+                continue
+            if prox and prox[0] == "num" and 10 <= prox[1] < 100 and not prox[3] and v < 1000:   # "nove noventa e nove"
+                out.append((v + prox[1] / 100, t))
+                i += 2
+                continue
+            if (prox and prox[0] == "e" and i + 2 < len(nums) and nums[i + 2][0] == "num" and 10 <= nums[i + 2][1] < 100
+                    and not nums[i + 2][3] and v < 10000):       # "nove e noventa e nove", "9 e 99"
+                depois = nums[i + 3][0] if i + 3 < len(nums) else ""
+                if depois not in ("mil", "por", "cento", "porcento"):
+                    out.append((v + nums[i + 2][1] / 100, t))
+                    i += 3
+                    continue
+        i += 1
+    return out
+
+
+def preco_da_tela(trecho: str) -> float | None:
+    s = _sem_acento(trecho).replace(" ", "")
+    m = re.search(r"r\$(\d+(?:[.,]\d+)*)", s) or re.search(r"(\d+(?:[.,]\d+)*)reais", s)
+    if not m:
+        return None
+    return _valor_digitos(m.group(1))[0]
+
+
+def _palavras_brutas(tr: dict | None) -> list[tuple[str, float]]:
+    """(palavra crua, início) da transcrição, sem as frases-fantasma; a vírgula do "9,99" fica (normalizar a apagaria)."""
+    if not tr:
+        return []
+    try:
+        from motor.provedores.transcricao_fw import eh_fantasma
+    except Exception:  # noqa: BLE001
+        eh_fantasma = lambda _t: False
+    out = []
+    for s in tr.get("segmentos") or []:
+        if eh_fantasma(s.get("texto", "")):
+            continue
+        for w in s.get("palavras") or []:
+            out.append((str(w[2]), float(w[0])))
+    return out
+
+
+def _seg(t: float) -> str:
+    return f"{t:.1f} s".replace(".", ",")
+
+
+def _real(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def precos_x_fala(c) -> dict | None:
+    """Confere cada preço da tela com a fala por perto. None = nenhum preço na tela."""
+    from motor.etapas import fatos as F
+    precos = []
+    for a in F.alegacoes(c.edl):
+        v = preco_da_tela(a["trecho"])
+        if v is not None:
+            precos.append({**a, "valor": v})
+    if not precos:
+        return None
+    if not hasattr(c, "transcrever"):
+        return {"nota": f"preço x fala não conferido ({len(precos)} preço(s) na tela, sem transcrição)", "precos": len(precos)}
+    tr = c.transcrever("mix", c.mix if getattr(c, "mix", None) is not None else c.final)
+    if not tr or tr.get("erro"):
+        return {"nota": f"preço x fala não conferido ({len(precos)} preço(s) na tela, transcrição indisponível)", "precos": len(precos)}
+    falados = precos_falados(_palavras_brutas(tr))
+    trocas = {str(t.get("para") or t.get("correto") or "") for t in ((c.edl.get("qa") or {}).get("fatos") or {}).get("trocas") or []}
+    itens, divergentes, nao_ouvidos = [], [], []
+    for p in precos:
+        jan = JANELA_LEGENDA if p["onde"] == "legenda" else JANELA_CARTAO
+        perto = [(v, t) for v, t in falados if p["de"] - jan <= t <= p["ate"] + jan]
+        igual = [x for x in perto if abs(x[0] - p["valor"]) < 0.005]
+        it = {"tela": p["trecho"], "onde": p["onde"], "t": round(p["de"], 2), "fala": [_real(v) for v, _ in perto][:4]}
+        if igual:
+            it["status"] = "igual"
+        elif perto:
+            it["status"] = "diferente"
+            divergentes.append(it)
+        else:
+            it["status"] = "nao_ouvido"
+            if p["onde"] == "legenda":
+                nao_ouvidos.append(it)
+        if any(p["trecho"] in x for x in trocas if x):
+            it["corrigido_na_tela"] = True
+        itens.append(it)
+    partes = []
+    if divergentes:
+        partes.append("PREÇO DIFERENTE NA FALA: " + "; ".join(
+            f"a tela diz {d['tela']} e a fala diz {d['fala'][0]} ({_seg(d['t'])})" + (" (a tela foi corrigida; a fala continua com o outro valor)" if d.get("corrigido_na_tela") else "")
+            for d in divergentes[:3]))
+    if nao_ouvidos:
+        partes.append("preço da legenda que não ouvi na fala: " + ", ".join(f"{n['tela']} ({_seg(n['t'])})" for n in nao_ouvidos[:3]))
+    if not partes:
+        partes.append(f"{len(precos)} preço(s) da tela conferido(s) com a fala")
+    return {"itens": itens, "divergentes": len(divergentes) + len(nao_ouvidos), "nota": "; ".join(partes)}
+
+
+def _checar_fontes(c):
     from motor.etapas import fatos as F
     qa = c.edl.get("qa") or {}
     rel = qa.get("fatos")

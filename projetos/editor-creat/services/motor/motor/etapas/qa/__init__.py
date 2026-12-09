@@ -33,6 +33,9 @@ if _PY_SCHEMAS not in sys.path:
 CHECAGENS = ("formato", "duracao", "sincronia", "lufs", "true_peak", "quadros_pretos", "zona_segura", "legenda_x_fala",
              "fala_cortada", "voz_externa", "cobertura_sintonia",
              "frase_repetida", "tom_sala_sem_voz", "logo_100", "legenda_sobre_rosto", "telas_desfocadas", "regra_memoria", "cor_medida", "fatos",
+             # 09/12: quatro regras do dono que só existiam como texto. AVISAM e não seguram a entrega (BLOQUEIA = False) até
+             # serem calibradas em filme real (detector novo sem calibragem já prendeu filme em laço: frase_repetida, voz_externa)
+             "estab_borda", "voz_natural", "legenda_contraste", "logo_animada",
              "sons_reais",                    # M6: o que entrou do banco de sons reais e voz escondida no stem 'reais'
              "olho_ia")                       # olho_ia por último: não gasta em versão que já reprovou (ja_reprovou)
 

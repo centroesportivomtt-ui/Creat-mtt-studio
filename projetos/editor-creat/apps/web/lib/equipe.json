@@ -76,6 +76,10 @@
     "voz_externa": "voz de fora",
     "cobertura_sintonia": "cobertura em sintonia",
     "fatos": "fatos conferidos",
+    "estab_borda": "estabilização sem borda",
+    "voz_natural": "fundo da voz",
+    "legenda_contraste": "contraste da legenda",
+    "logo_animada": "logo animada",
     "olho_ia": "olho de IA"
   }
 }
