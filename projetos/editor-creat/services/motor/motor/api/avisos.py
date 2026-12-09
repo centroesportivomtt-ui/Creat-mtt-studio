@@ -6,11 +6,16 @@ DELETE /v1/avisos/assinatura   {"endpoint"} -> 204 (idempotente)
 GET    /v1/avisos/assinaturas  -> {"assinaturas": [{id, aparelho, usuario, criada_em, ultimo_ok, falhas}]} (sem endpoint nem chaves)
 POST   /v1/avisos/teste        -> {"enviados": n, "falhas": n}
 
+09/12 (revisão): o usuário da assinatura vem do cabeçalho x-editor-usuario que o site põe a partir da sessão (o "usuario" do
+corpo só vale sem o cabeçalho, e só se for um dos logins). O teste vai só aos aparelhos de quem apertou.
+
 Todas atrás do MOTOR_TOKEN (dependência global em motor/api/app.py): só o site, com o dono logado, chega aqui.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -43,6 +48,16 @@ def _cfg():
     return config.carregar()
 
 
+def _usuario(cabecalho: str | None, corpo: str | None = None) -> str | None:
+    """Login de quem chama: o cabeçalho do site (sessão) vence; sem ele, o do corpo, se for um dos logins. None = sem usuário."""
+    from motor.api.projetos import USUARIOS
+    for v in (cabecalho, corpo):
+        v = (v or "").strip().lower()
+        if v in USUARIOS:
+            return v
+    return None
+
+
 def _exigir_ligado(cfg) -> None:
     if A.chave_publica(cfg) is None:
         raise HTTPException(503, "avisos desligados neste motor")
@@ -55,11 +70,12 @@ def chave():
 
 
 @rotas.post("/avisos/assinatura", status_code=201)
-def assinar(corpo: NovaAssinatura):
+def assinar(corpo: NovaAssinatura, x_editor_usuario: Optional[str] = Header(default=None)):
     cfg = _cfg()
     _exigir_ligado(cfg)
     try:
-        aid = A.salvar(cfg, corpo.endpoint, corpo.chaves.p256dh, corpo.chaves.auth, corpo.aparelho, corpo.usuario)
+        aid = A.salvar(cfg, corpo.endpoint, corpo.chaves.p256dh, corpo.chaves.auth, corpo.aparelho,
+                       _usuario(x_editor_usuario, corpo.usuario))
     except A.ErroAssinatura as e:
         raise HTTPException(422, str(e)) from e
     return {"id": aid}
@@ -77,7 +93,7 @@ def assinaturas():
 
 
 @rotas.post("/avisos/teste")
-def teste():
+def teste(x_editor_usuario: Optional[str] = Header(default=None)):
     cfg = _cfg()
     _exigir_ligado(cfg)
-    return A.enviar_teste(cfg)
+    return A.enviar_teste(cfg, _usuario(x_editor_usuario))

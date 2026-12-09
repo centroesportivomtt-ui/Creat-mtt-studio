@@ -17,6 +17,11 @@ Como mede, por plano: UMA leitura do ffmpeg do trecho do filme final, em cinza a
     `jit_depois`); respiração de escala = log da escala acumulada contra a média móvel de 1 s, em px na borda do quadro.
 
 Limiares (CHUTE inicial, calibrar em filme real): ONDA_PX 2,0 (a montagem estabiliza a partir de 1,5 px) e ESCALA_PX 3,0.
+
+09/12 (revisão): o movimento PLANEJADO do plano não é ondulação. O zoom do `enquadre` (push 1,02, punch 1,0 -> 1,15, com o
+smoothstep da montagem) é descontado quadro a quadro da escala medida antes da régua; e a média móvel usa reflexão ímpar nas
+pontas, que mantém rampa (pan ou zoom constante) como rampa: antes o "edge" deixava resíduo nas pontas de janela curta e um
+plano punch de 1 a 2 s sem tremor nenhum dava "ondulando".
 """
 from __future__ import annotations
 
@@ -208,7 +213,21 @@ def passos_afim(quadros: np.ndarray, livre: np.ndarray | None = None) -> np.ndar
 def _residuo(x: np.ndarray, k: int) -> np.ndarray:
     k = max(3, min(k, len(x) // 2 * 2 - 1))
     ker = np.ones(k) / k
-    return x - np.convolve(np.pad(x, (k // 2, k // 2), mode="edge"), ker, "valid")
+    if len(x) <= k // 2:                                  # curto demais para refletir: sem medida de resíduo
+        return np.zeros_like(x)
+    # reflexão ímpar: uma rampa (pan ou zoom planejado e constante) continua rampa nas pontas e o resíduo dela fica ~0
+    return x - np.convolve(np.pad(x, (k // 2, k // 2), mode="reflect", reflect_type="odd"), ker, "valid")
+
+
+def zoom_planejado(p: dict, a: float, n: int, fps: float) -> np.ndarray:
+    """(n-1,): log da escala PLANEJADA de cada quadro para o seguinte, pelo `enquadre` do plano (a mesma interpolação da
+    montagem). Quadro i do trecho lido = tempo a + i/fps do filme. Sem enquadre: o padrão da montagem (push 1,03)."""
+    from motor.etapas.montagem.comum import interp_kf
+    kf = p.get("enquadre") or [[0, 1.0, 0.5, 0.5], [1, 1.03, 0.5, 0.5]]
+    t0, t1 = float(p["t0"]), float(p["t1"])
+    dur = max(1e-6, t1 - t0)
+    z = np.array([max(1e-6, float(interp_kf(kf, min(1.0, max(0.0, (a + i / fps - t0) / dur)))[0])) for i in range(max(0, n))])
+    return np.diff(np.log(z)) if n >= 2 else np.zeros(0)
 
 
 def ondulacao(passos: np.ndarray, fps: float, escala_px: float, meia_altura_px: float) -> dict | None:
@@ -293,7 +312,10 @@ def checar(c):
         g4 = qs[:, ::2, ::2]
         livre = _mascara_overlay(c, a, b, g4.shape[2], g4.shape[1])
         # px medidos em 1/4 -> px de uma saída de 1080 de largura (a régua de jit_depois)
-        on = ondulacao(passos_afim(g4, livre), c.FPS, escala_px=1080.0 / g4.shape[2], meia_altura_px=c.H / 2 * 1080.0 / c.W)
+        passos = passos_afim(g4, livre)
+        if len(passos):
+            passos[:, 2] -= zoom_planejado(p, a, len(g4), c.FPS)   # o zoom do enquadre (push/punch) é planejado, não ondulação
+        on = ondulacao(passos, c.FPS, escala_px=1080.0 / g4.shape[2], meia_altura_px=c.H / 2 * 1080.0 / c.W)
         if on is not None:
             item["ondulacao"] = on
             if on["tremor_px"] > ONDA_PX or on["escala_px"] > ESCALA_PX:

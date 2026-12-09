@@ -458,15 +458,16 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     el.currentTime = Math.max(0, Math.min(pos.t, fim));
     if (pos.tocar) void el.play().catch(() => {});      // sem o toque (política do navegador), fica parado no mesmo segundo
   };
-  // 09/12 "Comentar aqui": pausa o filme e prende o instante (o segundo que o player mostra) e a versão na caixa da conversa.
-  // A mensagem sai com esse instante, não com o ponto em que o player estiver no toque de enviar.
+  // 09/12 "Comentar aqui": pausa o filme e prende o instante e a versão na caixa da conversa. A mensagem sai com esse instante,
+  // não com o ponto em que o player estiver no toque de enviar. O instante vai com 2 casas (pausa em 12,9 s logo depois de um
+  // corte não pode virar 12 s e cair na fala de antes); a etiqueta mostra o m:ss truncado, o mesmo do player (mmss).
   const comentarAqui = () => {
     const el = playerRef.current;
     const versao = naTela?.id ?? assistir?.id;
     if (!el || !versao) return;
     el.pause();
     if (!conversa.ligada) { avisar.info('A conversa está desligada. Ligue para comentar.'); return; }
-    const t = Number.isFinite(el.currentTime) ? Math.max(0, Math.floor(el.currentTime)) : 0;
+    const t = Number.isFinite(el.currentTime) ? Math.max(0, Math.round(el.currentTime * 100) / 100) : 0;
     // síncrono: a caixa aparece e recebe o foco ainda dentro do toque (no iPhone, só assim o teclado sobe)
     flushSync(() => { conversa.setRespondendo(null); conversa.setMarca({ versao, t }); });
     conversa.campoRef.current?.focus({ preventScroll: true });

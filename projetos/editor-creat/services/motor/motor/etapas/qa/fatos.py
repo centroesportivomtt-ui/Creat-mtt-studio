@@ -44,6 +44,16 @@ _CENTENAS = {"cem": 100, "cento": 100, "duzentos": 200, "duzentas": 200, "trezen
              "quatrocentas": 400, "quinhentos": 500, "quinhentas": 500, "seiscentos": 600, "seiscentas": 600, "setecentos": 700,
              "setecentas": 700, "oitocentos": 800, "oitocentas": 800, "novecentos": 900, "novecentas": 900}
 _TOKEN = re.compile(r"r\$|\d+(?:[.,]\d+)*|[a-z]+")
+# 09/12 (revisão): preço falado só conta com marca de dinheiro perto. Hora ("18:30", "8 e 30"), data ("10/12"), medida
+# ("2,5 litros") e quantidade ("15 20 pessoas") davam "PREÇO DIFERENTE NA FALA" falso.
+_DINHEIRO = ("reais", "real", "conto", "contos")
+_CENTAVOS = ("centavos", "centavo")
+_PISTA_PRECO = {"r$", "por", "custa", "custam", "custando", "apenas", "so", "sai", "saem", "saindo", "preco", "precinho", "valor",
+                "paga", "pague", "pagar", "promocao", "oferta"}
+_UNIDADE = {"l", "litro", "litros", "ml", "mililitros", "kg", "quilo", "quilos", "g", "gramas", "grama", "mg", "m", "metro", "metros",
+            "cm", "km", "graus", "grau", "porcento", "h", "hora", "horas", "min", "minuto", "minutos", "segundos", "x", "vezes"}
+_HORA_DATA = re.compile(r"\d{1,2}(?::|/|h)\d{1,2}(?:[:/]\d{2,4})?")
+_FORMATO_VIRGULA = re.compile(r"\d{1,3}(?:\.\d{3})*,\d+|\d+,\d+")
 
 
 def _sem_acento(t: str) -> str:
@@ -52,10 +62,14 @@ def _sem_acento(t: str) -> str:
 
 
 def _valor_digitos(tok: str) -> tuple[float, bool]:
-    """'9,99' -> (9.99, True); '1.299,90' -> (1299.9, True); '1.299' -> (1299, False); '10' -> (10, False)."""
+    """'9,99' -> (9.99, True); '1.299,90' -> (1299.9, True); '1.299' -> (1299, False); '10' -> (10, False).
+    O segundo campo diz "decimal de preço" (exatamente 2 casas): '2,5' -> (2.5, False). Formato inválido ('1,2,3') levanta
+    ValueError, que quem chama trata como palavra comum (09/12: antes derrubava a conferência do filme inteiro)."""
     if "," in tok:
+        if not _FORMATO_VIRGULA.fullmatch(tok):
+            raise ValueError(f"número inválido: {tok!r}")
         inteiro, dec = tok.rsplit(",", 1)
-        return float(inteiro.replace(".", "") + "." + dec), True
+        return float(inteiro.replace(".", "") + "." + dec), len(dec) == 2
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", tok):
         return float(tok.replace(".", "")), False
     if "." in tok:
@@ -78,7 +92,12 @@ def _numeros(toks: list[tuple[str, float]]) -> list[tuple[str, float, float, boo
     while i < len(toks):
         w, t = toks[i]
         if w[0].isdigit():
-            v, dec = _valor_digitos(w)
+            try:
+                v, dec = _valor_digitos(w)
+            except ValueError:                              # "1,2,3" (transcritor juntou): palavra comum, o resto segue conferido
+                out.append((w, 0.0, t, False))
+                i += 1
+                continue
             out.append(("num", v, t, dec))
             i += 1
             continue
@@ -112,15 +131,37 @@ def _numeros(toks: list[tuple[str, float]]) -> list[tuple[str, float, float, boo
     return out
 
 
+def _tokens(toks: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """Palavras da fala em tokens; hora e data ("18:30", "10/12", "8h30") viram a palavra "hora" (nunca número de preço)."""
+    out = []
+    for w, t in toks:
+        s = _sem_acento(w)
+        if _HORA_DATA.search(s):
+            out.append(("hora", t))
+            continue
+        for tok in _TOKEN.findall(s):
+            if tok == "cento" and out and out[-1][0] == "por":     # "por cento" é uma palavra só (senão "cento" vira 100)
+                out[-1] = ("porcento", out[-1][1])
+            else:
+                out.append((tok, t))
+        if "%" in s:
+            out.append(("porcento", t))
+    return out
+
+
 def precos_falados(toks: list[tuple[str, float]]) -> list[tuple[float, float]]:
     """(valor em reais, tempo) de cada preço na fala: "R$ 9,99", "9,99", "dez reais", "9 reais e 99 (centavos)",
-    "nove e noventa e nove", "um real"."""
-    nums = _numeros([(tok, t) for w, t in toks for tok in _TOKEN.findall(_sem_acento(w))])
+    "por nove e noventa e nove", "um real", "dez conto". Dois números seguidos ("nove noventa e nove", "9 e 99") só contam com
+    pista de preço logo antes (por, custa, só, apenas...) ou com "reais"/"centavos" logo depois: "às 8 e 30", "3 e 15",
+    "15 20 pessoas" não são preço."""
+    nums = _numeros(_tokens(toks))
     out = []
     i = 0
     while i < len(nums):
         tp, v, t, dec = nums[i]
         prox = nums[i + 1] if i + 1 < len(nums) else None
+        antes = nums[i - 1][0] if i > 0 else ""
+        pista = antes in _PISTA_PRECO
         if tp == "r$" and prox and prox[0] == "num":
             v2, dec2 = prox[1], prox[3]
             if not dec2 and i + 3 < len(nums) and nums[i + 2][0] == "e" and nums[i + 3][0] == "num" and nums[i + 3][1] < 100:
@@ -131,33 +172,35 @@ def precos_falados(toks: list[tuple[str, float]]) -> list[tuple[float, float]]:
             i += 2
             continue
         if tp == "num":
-            if prox and prox[0] in ("reais", "real"):
+            if prox and prox[0] in _DINHEIRO:
                 cent = 0.0
                 k = i + 2
                 if k + 1 < len(nums) and nums[k][0] == "e" and nums[k + 1][0] == "num" and nums[k + 1][1] < 100:
                     cent = nums[k + 1][1] / 100
                     k += 2
-                    if k < len(nums) and nums[k][0] in ("centavos", "centavo"):
+                    if k < len(nums) and nums[k][0] in _CENTAVOS:
                         k += 1
                 out.append((v + cent, t))
                 i = k
                 continue
-            if dec:                                          # "9,99" solto
+            if dec and not (prox and prox[0] in _UNIDADE):                          # "9,99" solto (2 casas, sem unidade depois: "2,50 litros" não)
                 out.append((v, t))
                 i += 1
                 continue
-            if prox and prox[0] in ("centavos", "centavo") and v < 100:
+            if prox and prox[0] in _CENTAVOS and v < 100:
                 out.append((v / 100, t))
                 i += 2
                 continue
-            if prox and prox[0] == "num" and 10 <= prox[1] < 100 and not prox[3] and v < 1000:   # "nove noventa e nove"
-                out.append((v + prox[1] / 100, t))
-                i += 2
-                continue
+            if prox and prox[0] == "num" and 10 <= prox[1] < 100 and not prox[3] and v < 1000:   # "por nove noventa e nove"
+                depois = nums[i + 2][0] if i + 2 < len(nums) else ""
+                if pista or depois in _DINHEIRO + _CENTAVOS:
+                    out.append((v + prox[1] / 100, t))
+                    i += 2
+                    continue
             if (prox and prox[0] == "e" and i + 2 < len(nums) and nums[i + 2][0] == "num" and 10 <= nums[i + 2][1] < 100
-                    and not nums[i + 2][3] and v < 10000):       # "nove e noventa e nove", "9 e 99"
+                    and not nums[i + 2][3] and v < 10000):       # "por nove e noventa e nove", "9 e 99 reais"
                 depois = nums[i + 3][0] if i + 3 < len(nums) else ""
-                if depois not in ("mil", "por", "cento", "porcento"):
+                if depois not in ("mil", "por", "cento", "porcento") and (pista or depois in _DINHEIRO + _CENTAVOS):
                     out.append((v + nums[i + 2][1] / 100, t))
                     i += 3
                     continue
@@ -170,7 +213,10 @@ def preco_da_tela(trecho: str) -> float | None:
     m = re.search(r"r\$(\d+(?:[.,]\d+)*)", s) or re.search(r"(\d+(?:[.,]\d+)*)reais", s)
     if not m:
         return None
-    return _valor_digitos(m.group(1))[0]
+    try:
+        return _valor_digitos(m.group(1))[0]
+    except ValueError:                                      # "R$ 1,2,3": não é preço legível; não derruba a conferência
+        return None
 
 
 def _palavras_brutas(tr: dict | None) -> list[tuple[str, float]]:

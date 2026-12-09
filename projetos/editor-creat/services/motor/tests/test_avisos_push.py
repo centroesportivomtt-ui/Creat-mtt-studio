@@ -89,9 +89,10 @@ def cli(cfg):
     return TestClient(criar())
 
 
-def _assinar(cli, endpoint=FCM, **extra):
+def _assinar(cli, endpoint=FCM, headers=None, **extra):
     _, pub, auth = _navegador()
-    return cli.post("/v1/avisos/assinatura", json={"endpoint": endpoint, "chaves": {"p256dh": _b64(pub), "auth": _b64(auth)}, **extra})
+    return cli.post("/v1/avisos/assinatura", headers=headers,
+                    json={"endpoint": endpoint, "chaves": {"p256dh": _b64(pub), "auth": _b64(auth)}, **extra})
 
 
 # ---------------- cifra e VAPID ----------------
@@ -264,11 +265,50 @@ def test_chave_privada_nunca_em_resposta_nem_em_log(cli, cfg, rede, caplog):
 
 
 # ---------------- avisar (pipeline) ----------------
-def _projeto(cfg, pid="p1", estado="entregue", nome="Super Kal Natal"):
+def _projeto(cfg, pid="p1", estado="entregue", nome="Super Kal Natal", dono=None):
     con = banco.conectar(cfg.banco)
-    con.execute("INSERT INTO projetos (id, nome, estado, criado, atualizado) VALUES (?,?,?,?,?)",
-                (pid, nome, estado, banco.agora_iso(), banco.agora_iso()))
+    con.execute("INSERT INTO projetos (id, nome, estado, criado, atualizado, dados) VALUES (?,?,?,?,?,?)",
+                (pid, nome, estado, banco.agora_iso(), banco.agora_iso(), json.dumps({"usuario": dono} if dono else {})))
     return con
+
+
+def _aparelhos(cfg):
+    """Três aparelhos: do Ruan, do Marcos (rótulo antigo com maiúscula) e um sem usuário (assinou antes do login)."""
+    for i, u in enumerate(("ruan", "Marcos", None)):
+        _, pub, auth = _navegador()
+        A.salvar(cfg, f"https://fcm.googleapis.com/fcm/send/aparelho{i}", _b64(pub), _b64(auth), usuario=u)
+
+
+def test_aviso_do_projeto_vai_so_para_o_dono_e_os_sem_usuario(cfg, rede):
+    """09/12 (revisão): o aviso ia para todos os aparelhos; o Ruan recebia na tela bloqueada o projeto do Marcos."""
+    _projeto(cfg, "p_ruan", dono="ruan")
+    _projeto(cfg, "p_marcos", nome="Filme do Marcos", dono="marcos")
+    _aparelhos(cfg)
+    A._processar({"cfg": cfg, "pid": "p_marcos", "tipo": "pronta", "versao": "v1"})
+    assert sorted(str(r.url)[-9:] for r in rede.pedidos) == ["aparelho1", "aparelho2"]     # Marcos + sem usuário; Ruan não
+    rede.pedidos.clear()
+    A._processar({"cfg": cfg, "pid": "p_ruan", "tipo": "pronta", "versao": "v1"})
+    assert sorted(str(r.url)[-9:] for r in rede.pedidos) == ["aparelho0", "aparelho1", "aparelho2"]   # Ruan + Marcos (dono da casa)
+
+
+def test_projeto_sem_dono_continua_avisando_todos(cfg, rede):
+    _projeto(cfg, "p_antigo")
+    _aparelhos(cfg)
+    A._processar({"cfg": cfg, "pid": "p_antigo", "tipo": "pronta", "versao": "v1"})
+    assert len(rede.pedidos) == 3
+
+
+def test_assinatura_guarda_o_usuario_da_sessao_e_teste_so_no_proprio(cli, cfg, rede):
+    """O usuário vem do cabeçalho do site (sessão), não do corpo; o teste não toca no celular dos outros."""
+    assert _assinar(cli, usuario="Marcos", headers=None).status_code == 201
+    _, pub, auth = _navegador()
+    r = cli.post("/v1/avisos/assinatura", headers={"x-editor-usuario": "ruan"},
+                 json={"endpoint": APPLE, "chaves": {"p256dh": _b64(pub), "auth": _b64(auth)}, "usuario": "Marcos"})
+    assert r.status_code == 201
+    us = {i["usuario"] for i in cli.get("/v1/avisos/assinaturas").json()["assinaturas"]}
+    assert us == {"marcos", "ruan"}, us
+    assert cli.post("/v1/avisos/teste", headers={"x-editor-usuario": "ruan"}).json() == {"enviados": 1, "falhas": 0}
+    assert [str(r.url) for r in rede.pedidos] == [APPLE]
 
 
 def _esperar(cond, seg=5.0):
@@ -286,7 +326,7 @@ def test_avisar_nao_bloqueia_e_manda_o_texto_certo(cfg, monkeypatch):
     A.salvar(cfg, FCM, _b64(pub), _b64(auth))
     enviados = []
 
-    def devagar(c, conteudo, topico):
+    def devagar(c, conteudo, topico, **k):
         time.sleep(1.5)
         enviados.append((conteudo, topico))
         return {"enviados": 1, "falhas": 0}
@@ -306,7 +346,7 @@ def test_avisar_so_sai_com_o_estado_gravado(cfg, monkeypatch):
     _, pub, auth = _navegador()
     A.salvar(cfg, FCM, _b64(pub), _b64(auth))
     enviados = []
-    monkeypatch.setattr(A, "enviar_todos", lambda c, conteudo, t: enviados.append(conteudo) or {"enviados": 1, "falhas": 0})
+    monkeypatch.setattr(A, "enviar_todos", lambda c, conteudo, t, **k: enviados.append(conteudo) or {"enviados": 1, "falhas": 0})
     monkeypatch.setattr(A, "ESPERA_ESTADO_S", 1.0)
     A.avisar(cfg, "p1", "erro", motivo="A montagem da V1 parou.", estado="erro")
     time.sleep(1.8)
@@ -377,3 +417,11 @@ def test_saude_mostra_avisos(cli, cfg):
     assert cli.get("/v1/saude").json()["avisos"] == {"ligado": True, "assinaturas": 0}
     _assinar(cli)
     assert cli.get("/v1/saude").json()["avisos"] == {"ligado": True, "assinaturas": 1}
+
+
+def test_dono_da_casa_recebe_aviso_de_todo_projeto():
+    """09/12: o Marcos (dono da creat.MTT) recebe o aviso dos projetos do Ruan e do Xande; o Ruan não recebe o do Xande."""
+    import inspect
+    from motor import avisos_push as A
+    assert A.DONO_DA_CASA == "marcos" and "DONO_DA_CASA" in inspect.getsource(A._todas)
+    assert "casa=True" in inspect.getsource(A._processar) and "casa=True" not in inspect.getsource(A.enviar_teste)

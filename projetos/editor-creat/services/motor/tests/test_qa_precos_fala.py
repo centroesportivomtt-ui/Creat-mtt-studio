@@ -37,9 +37,36 @@ def test_numero_que_nao_e_preco_nao_vira_preco(fala):
     assert Q.precos_falados(_toks(fala)) == []
 
 
-def test_limite_conhecido_hora_vira_preco():
-    """"8 e 30" (hora) lê como R$ 8,30: só pesa porque a fala só é procurada perto (3-4 s) de um preço escrito na tela."""
-    assert [round(v, 2) for v, _ in Q.precos_falados(_toks("abre às 8 e 30"))] == [8.3]
+@pytest.mark.parametrize("fala", [
+    "abre às 8 e 30", "abrimos às 18:30", "dia 10/12", "garrafa de 2,5 litros", "garrafa de 2,50 litros", "são 3 e 15",
+    "das oito e trinta", "tem 15 20 pessoas", "abre 18h30", "50% de desconto", "2,50 por cento",
+])
+def test_hora_data_medida_e_quantidade_nao_viram_preco(fala):
+    """09/12 (revisão): antes "18:30" virava R$ 18,30, "2,5 litros" R$ 2,50 e "3 e 15" R$ 3,15: aviso falso de preço diferente."""
+    assert Q.precos_falados(_toks(fala)) == [], fala
+
+
+@pytest.mark.parametrize("fala,valor", [
+    ("custa 9,99 por quilo", 9.99), ("dez conto", 10.0), ("nove e noventa e nove reais", 9.99), ("custa nove noventa e nove", 9.99),
+])
+def test_preco_com_marca_de_dinheiro_continua_valendo(fala, valor):
+    vs = [v for v, _ in Q.precos_falados(_toks(fala))]
+    assert vs and abs(vs[0] - valor) < 0.005, (fala, vs)
+
+
+def test_token_com_varias_virgulas_nao_derruba_a_conferencia():
+    """09/12 (revisão): "1,2,3" (o transcritor juntou) levantava ValueError e a conferência de preço x fala do filme inteiro caía."""
+    assert Q.precos_falados(_toks("vai 1,2,3 já e custa R$ 9,99")) == [(9.99, 11.5)]
+    assert Q.precos_falados(_toks("1.2.34 1,234,56")) == []
+    assert Q.preco_da_tela("R$ 1,2,3") is None
+
+
+def test_hora_perto_do_cartao_nao_acusa_preco_diferente(tmp_path, dados, monkeypatch):
+    cartao = [{"id": "m1", "modelo": "cartao", "de": 9.0, "ate": 12.0, "props": {"linhas": ["R$ 7,99"]}}]
+    edl = _edl([[10.0, 10.3, "leva"]], cartao)
+    for fala in ("abrimos às 18:30", "garrafa de 2,5 litros", "vai 1,2,3 já"):
+        c = _conf(tmp_path, monkeypatch, edl, fala)
+        assert c["ok"] and "PREÇO DIFERENTE" not in c["detalhe"] and "não conferido" not in c["detalhe"], (fala, c)
 
 
 @pytest.mark.parametrize("tela,valor", [("R$ 9,99", 9.99), ("R$9,99", 9.99), ("10 reais", 10.0), ("R$ 1.299,90", 1299.9), ("275 ml", None)])

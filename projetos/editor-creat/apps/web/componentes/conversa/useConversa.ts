@@ -209,7 +209,8 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
       }
       let contexto: Contexto | undefined;
       // com o instante preso, vale o instante marcado (não o ponto em que o player está no toque de enviar)
-      if (marca) contexto = { tela: 'player', versao: marca.versao, t_player: marca.t };
+      // 2 casas (a marca guardada numa aba antiga pode ter mais ou ser inteira: vale como está, arredondada)
+      if (marca) contexto = { tela: 'player', versao: marca.versao, t_player: Math.round(marca.t * 100) / 100 };
       else { try { contexto = opcoesRef.current.contexto(); } catch { contexto = undefined; } }
       const m: Saindo = { cmid: api.novoCmid(), texto: t, via, contexto, criado: Date.now() };
       setSaindo((l) => [...l, m]);

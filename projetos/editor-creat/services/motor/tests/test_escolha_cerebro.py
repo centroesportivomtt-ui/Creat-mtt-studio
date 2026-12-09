@@ -119,8 +119,13 @@ def test_modelo_que_sai_do_ar_passa_para_o_proximo_da_fila(chaves, monkeypatch):
     monkeypatch.setattr(gemini_vertex.time, "sleep", lambda s: None)
     g = gemini_vertex.CerebroGemini(chaves)
     texto, uso = g._gerar(None, ["oi"], json_saida=False)
-    assert texto == "ok" and pedidos[0] == "gemini-4-argon" and uso["modelo"] not in ("gemini-4-argon", "gemini-4-carbon")
+    # 09/12 (revisão): o _melhor guardado não fura mais a fila; a fila manda e quem deu 404 sai dela por tempo
+    assert texto == "ok" and pedidos[:2] == ["gemini-4-carbon", "gemini-4-argon"]
+    assert uso["modelo"] not in ("gemini-4-argon", "gemini-4-carbon")
     assert gemini_vertex.CerebroGemini._melhor == uso["modelo"]
+    pedidos.clear()
+    gemini_vertex.CerebroGemini(chaves)._gerar(None, ["oi"], json_saida=False)
+    assert pedidos == [uso["modelo"]]                     # os que deram 404 não custam chamada de novo enquanto durar o prazo
 
 
 def test_modelo_especializado_nao_entra_na_fila_do_cerebro(tmp_path, monkeypatch):
@@ -188,6 +193,7 @@ def _g_falso(monkeypatch, fila=("gemini-4-carbon", "gemini-4-argon")):
     monkeypatch.setattr(G.time, "sleep", lambda s: None)
     monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
     monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
+    monkeypatch.setattr(G.CerebroGemini, "_fora_do_ar", {}, raising=False)
     g = G.CerebroGemini.__new__(G.CerebroGemini)
     g.chave, g.fixo, g._fila, g.modelo = "x", False, tuple(fila), fila[0]
     return G, g
@@ -257,11 +263,55 @@ def test_modelo_que_volta_da_cota_e_usado_de_novo(monkeypatch):
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     g._gerar(None, ["oi"])
     assert vistos == ["gemini-4-argon"]                    # carbon descansando: começa no seguinte
-    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    assert G.CerebroGemini._melhor == "gemini-4-argon"
+    # 09/12 (revisão): o _melhor NÃO é zerado na mão (era isso que escondia o defeito: o argon ficava na frente para sempre)
     relogio[0] += G.COOLDOWN_429_S + 1
     vistos.clear()
     g._gerar(None, ["oi"])
     assert vistos == ["gemini-4-carbon"]                   # descanso acabou: o mais forte volta para a frente
+    assert G.CerebroGemini._melhor == "gemini-4-carbon"
+
+
+def test_modelo_fora_do_ar_sai_da_fila_por_tempo_e_volta(monkeypatch):
+    """09/12 (revisão): 404 tira o modelo da frente por COOLDOWN_FORA_S; acabou o prazo, ele é tentado de novo (liberou?)."""
+    G, g = _g_falso(monkeypatch)
+    relogio = [1000.0]
+    monkeypatch.setattr(G.time, "monotonic", lambda: relogio[0])
+    vistos, libera = [], [False]
+
+    def abrir(rq, timeout=0):
+        vistos.append(_nome(rq))
+        if "carbon" in rq.full_url and not libera[0]:
+            raise _erro_http(rq, 404, b"{}")
+        return _ok_http()
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-carbon", "gemini-4-argon"]
+    vistos.clear()
+    g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-argon"]                    # dentro do prazo: o 404 não custa chamada de novo
+    relogio[0] += G.COOLDOWN_FORA_S + 1
+    libera[0] = True
+    vistos.clear()
+    g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-carbon"]                   # o Google liberou o carbon: o editor volta a usar sozinho
+
+
+def test_modelo_fixo_sem_cota_desiste_rapido_com_frase_clara(monkeypatch):
+    """09/12 (revisão): com o modelo escolhido na tela Sistema, o 429 esperava o prazo inteiro (~10 min). Agora: poucas voltas."""
+    import pytest
+    G, g = _g_falso(monkeypatch, ("gemini-4-hydrogen",))
+    g.fixo = True
+    vistos, esperas = [], []
+    monkeypatch.setattr(G.time, "sleep", esperas.append)
+
+    def abrir(rq, timeout=0):
+        vistos.append(_nome(rq))
+        raise _erro_http(rq, 429)
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    with pytest.raises(RuntimeError, match="sem cota agora no modelo escolhido"):
+        g._gerar(None, ["oi"])
+    assert vistos == ["gemini-4-hydrogen"] * G.RODADAS_429 and sum(esperas) <= 60
 
 
 def test_erro_5xx_tres_vezes_passa_para_o_proximo(monkeypatch):

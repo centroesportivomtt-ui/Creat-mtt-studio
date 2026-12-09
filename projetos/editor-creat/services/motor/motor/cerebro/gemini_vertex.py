@@ -96,6 +96,7 @@ MAX_FALHAS_REDE = 2          # chamadas penduradas (estourou o tempo): na 1a o p
 MAX_QUEDAS_REDE = 4          # quedas rápidas de rede (DNS, conexão): 4 tentativas com espera de 2, 4 e 8 s
 ESPERA_MAX_S = 30
 COOLDOWN_429_S = 90          # modelo que respondeu 429 (sem cota) descansa isto: as próximas chamadas já começam no seguinte
+COOLDOWN_FORA_S = 3600       # modelo fora do ar (404) ou que recusa o pedido (400 unsupported) sai da fila por 1 h e depois é tentado de novo
 RODADAS_429 = 3              # voltas na fila inteira com todo mundo em 429 antes de desistir
 PRAZO_PADRAO_S = 600         # teto de uma chamada inteira (tentativas + esperas); precisa ser >= TEMPO_CHAMADA_S
 PRAZO_OPCIONAL_S = 150       # crítico e olho de IA: se não vier nisso, o filme segue sem eles
@@ -141,8 +142,12 @@ class CerebroGemini:
         self._fila = modelos(cfg)
         self.modelo = fixo or type(self)._melhor or self._fila[0]
 
-    _melhor: str | None = None              # primeiro modelo da lista que a conta alcançou (vale para o processo todo)
+    # 09/12 (revisão): `_melhor` é só informativo (o último que respondeu, mostrado na tela Sistema). A ORDEM é sempre a da fila,
+    # do mais forte ao mais fraco; quem deu 429 ou está fora do ar sai da frente por tempo e volta sozinho quando o prazo acaba.
+    # Antes o `_melhor` ia na frente da fila e, depois de um único 429 no mais forte, o mais fraco ficava em primeiro para sempre.
+    _melhor: str | None = None              # último modelo que respondeu (vale para o processo todo)
     _descanso: dict = {}                    # modelo -> instante (monotonic) até quando descansa por 429 (vale para o processo todo)
+    _fora_do_ar: dict = {}                  # modelo -> instante (monotonic) até quando fica fora da fila por 404/400 unsupported
 
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
     def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True,
@@ -162,12 +167,13 @@ class CerebroGemini:
         fim = time.monotonic() + prazo
 
         def ordem(fora=()) -> list:
-            """Quem tentar agora: o guardado na frente, depois a fila; modelo em descanso por cota (429) vai para o fim."""
+            """Quem tentar agora: a fila manda (do mais forte ao mais fraco). Modelo fora do ar (404/400) fica de fora enquanto
+            durar o prazo (a não ser que não sobre ninguém); modelo em descanso por cota (429) vai para o fim."""
             if self.fixo:
                 return [self.modelo]
-            base = ([cls._melhor] if cls._melhor else []) + [m for m in fila if m != cls._melhor]
-            base = [m for m in base if m not in fora] or [self.modelo]
             agora = time.monotonic()
+            base = [m for m in fila if m not in fora] or [self.modelo]
+            base = [m for m in base if cls._fora_do_ar.get(m, 0.0) <= agora] or base
             vivos = [m for m in base if cls._descanso.get(m, 0.0) <= agora]
             return vivos + sorted((m for m in base if m not in vivos), key=lambda m: cls._descanso.get(m, 0.0))
         candidatos = ordem()
@@ -187,8 +193,9 @@ class CerebroGemini:
                 with urllib.request.urlopen(rq, timeout=max(5, min(TEMPO_CHAMADA_S, resta))) as f:
                     d = json.loads(f.read())
                 if not self.fixo:
-                    cls._melhor = self.modelo                     # o mais forte que respondeu: vale para as próximas chamadas
+                    cls._melhor = self.modelo                     # informativo (tela Sistema); a ordem continua sendo a da fila
                     cls._descanso.pop(self.modelo, None)
+                    cls._fora_do_ar.pop(self.modelo, None)
                 break
             except urllib.error.HTTPError as e:
                 ultimo = RuntimeError(f"Gemini HTTP {e.code} ({self.modelo}): {e.read().decode()[:300]}")
@@ -196,6 +203,8 @@ class CerebroGemini:
                 recusou = e.code == 400 and ("unsupported" in corpo_erro or "not supported" in corpo_erro) and not self.fixo
                 if e.code == 404 or recusou:                    # fora do ar, não liberado ou não faz este tipo de pedido: o próximo
                     cls._melhor = None                          # 04/12: o guardado saiu do ar e o editor travava nele
+                    if not self.fixo:                           # 09/12: sai da fila por tempo (antes só saía se o _melhor fosse zerado)
+                        cls._fora_do_ar[self.modelo] = time.monotonic() + COOLDOWN_FORA_S
                     feito = candidatos.pop(0)
                     if not candidatos:
                         candidatos = [m for m in fila if m != feito and m not in tentados]
@@ -223,8 +232,16 @@ class CerebroGemini:
                     time.sleep(espera)
                     candidatos = ordem()
                     continue
-                # 09/12: 5xx (ou 429 com modelo fixo) três vezes seguidas: o próximo da fila assume em vez de o projeto ficar
-                # minutos parado no mesmo modelo
+                if e.code == 429:
+                    # 09/12 (revisão): modelo FIXO (tela Sistema) sem cota não espera o prazo inteiro (eram ~10 min parados):
+                    # RODADAS_429 tentativas com espera curta e depois erro claro, para o outro cérebro assumir.
+                    voltas_cota += 1
+                    espera = min(ESPERA_MAX_S, 10 * voltas_cota)
+                    if voltas_cota >= RODADAS_429 or time.monotonic() + espera >= fim:
+                        raise RuntimeError(f"Gemini sem cota agora no modelo escolhido ({self.modelo}): {ultimo}") from None
+                    time.sleep(espera)
+                    continue
+                # 09/12: 5xx três vezes seguidas: o próximo da fila assume em vez de o projeto ficar minutos parado no mesmo modelo
                 sobrecarga += 1
                 if sobrecarga >= 3 and not self.fixo:
                     sobrecarga = 0

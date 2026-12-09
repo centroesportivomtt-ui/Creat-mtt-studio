@@ -208,18 +208,20 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
     }, null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
     const ctx = posts[0]?.contexto ?? null;
     const sumiu = (await A.locator('[data-teste=marca-presa]').count()) === 0;
-    ok('09/12 · comentar 1c: a mensagem sai com contexto {tela: player, versao: v1, t_player: 2} (o instante marcado, não o do envio) e a etiqueta solta',
-      posts.length === 1 && ctx?.tela === 'player' && ctx?.versao === 'v1' && ctx?.t_player === 2 && sumiu,
+    // revisão de 09/12: o instante vai com 2 casas (2,6 s, não 2 truncado); a etiqueta continua "0:02", o m:ss do player
+    ok('09/12 · comentar 1c: a mensagem sai com contexto {tela: player, versao: v1, t_player: 2.6} (o instante marcado com 2 casas, não o do envio) e a etiqueta solta',
+      posts.length === 1 && ctx?.tela === 'player' && ctx?.versao === 'v1' && typeof ctx?.t_player === 'number'
+        && Math.abs(ctx.t_player - 2.6) < 0.05 && Math.round(ctx.t_player * 100) === ctx.t_player * 100 && sumiu,
       `${JSON.stringify(ctx)} | ${posts.length} envio(s) | etiqueta solta ${sumiu}`);
     await A.waitForSelector('[data-teste=fio-rodando]', { state: 'detached', timeout: 20000 }).catch(() => {});
     await print(A, '02-fio-com-instante-celular', '[data-teste=fala-instante]');
-    // tocar na etiqueta do fio leva o player da V1 até 0:02
+    // tocar na etiqueta do fio leva o player da V1 ao instante marcado (2,6 s; a etiqueta mostra 0:02)
     await A.evaluate(() => { const b = [...document.querySelectorAll('[data-teste=fala-dono] [data-teste=fala-instante]')].pop(); b.click(); });
     const foi = await A.waitForFunction(() => {
       const v = document.querySelector('[data-teste=player]');
-      return document.querySelector('main')?.dataset.conversa === 'fechada' && v && Math.abs(v.currentTime - 2) < 0.3 ? v.currentTime : null;
+      return document.querySelector('main')?.dataset.conversa === 'fechada' && v && Math.abs(v.currentTime - 2.6) < 0.3 ? v.currentTime : null;
     }, null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => null);
-    ok('09/12 · comentar 1d: no fio, a fala mostra "0:02 · V1" e o toque fecha o fio e leva o player da V1 a 0:02',
+    ok('09/12 · comentar 1d: no fio, a fala mostra "0:02 · V1" e o toque fecha o fio e leva o player da V1 ao instante marcado (2,6 s)',
       instanteFio?.endsWith('0:02 · V1') && foi !== null, `etiqueta "${instanteFio}" | player em ${foi}`);
     // o X solta a etiqueta; sem ela, a mensagem volta a sair com tela "fio"
     await A.click('[data-teste=comentar-aqui]');

@@ -113,3 +113,26 @@ def test_conserto_sem_mudanca_no_corte_diz_o_que_a_conferencia_pediu(app_convers
         _gravar(arm, f"saidas/{pid}/v2/edl.json", _edl(45.0, FALAS, {"cerebro": "conserto_local", "conserto_local": {"de": "v1", "feitos": []}}))
         vs = {v["id"]: v for v in c.get(f"/v1/projetos/{pid}/versoes").json()["versoes"]}
         assert vs["v2"]["origem"]["mudancas"] == ["Corrigiu o que a conferência apontou na V1: volume"]
+
+
+def test_dois_marcos_da_mesma_versao_cada_versao_responde_ao_seu():
+    """09/12 (revisão): a conferência reprova a V3 às 10:00 e o dono reprova a V3 às 10:05; nasce a V4 (resposta ao dono), a
+    conferência reprova a V4 e nasce a V5. Antes: V4 'de V3' sem o pedido do dono e V5 'de V3' com o pedido (errado)."""
+    import sqlite3
+    from motor.api.versoes import _linhagem
+    k = sqlite3.connect(":memory:")
+    k.row_factory = sqlite3.Row
+    k.execute("CREATE TABLE eventos (id INTEGER PRIMARY KEY, projeto TEXT, ts TEXT, tipo TEXT, alvo TEXT, mensagem TEXT, dados TEXT)")
+    falha = json.dumps({"checagens": [{"id": "logo_100", "ok": False}]})
+    for ts, tipo, alvo, msg, dados in (("2026-12-09T10:00:00Z", "qa_reprovado", "v3", "V3 não passou", falha),
+                                       ("2026-12-09T10:05:00Z", "estado", None, "Versão v3 reprovada pelo dono", None),
+                                       ("2026-12-09T10:10:00Z", "qa_reprovado", "v4", "V4 não passou", falha)):
+        k.execute("INSERT INTO eventos (projeto, ts, tipo, alvo, mensagem, dados) VALUES ('p',?,?,?,?,?)", (ts, tipo, alvo, msg, dados))
+    versoes = [{"id": "v3", "criado": "2026-12-09T09:59:00Z", "reprovacao": "tira a parte do corredor"},
+               {"id": "v4", "criado": "2026-12-09T10:05:30Z"}, {"id": "v5", "criado": "2026-12-09T10:10:00Z"}]
+    lin = _linhagem(k, "p", versoes)
+    assert lin["v4"] == {"de": "v3", "pedido": "tira a parte do corredor", "conferencia": []}, lin
+    assert lin["v5"] == {"de": "v4", "pedido": None, "conferencia": ["logo_100"]}, lin
+    # empate de segundo: o pedido do dono vence a conferência
+    k.execute("UPDATE eventos SET ts='2026-12-09T10:05:00Z' WHERE tipo='qa_reprovado' AND alvo='v3'")
+    assert _linhagem(k, "p", versoes)["v4"]["pedido"] == "tira a parte do corredor"

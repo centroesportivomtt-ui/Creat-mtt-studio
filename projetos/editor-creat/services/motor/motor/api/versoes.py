@@ -255,12 +255,20 @@ def _linhagem(con, pid: str, versoes: list[dict]) -> dict:
         motivo = {d["id"]: d.get("reprovacao") for d in versoes}
         out: dict = {}
         criadas = sorted(((str(d.get("criado") or ""), d["id"]) for d in versoes))
-        for ts, v, dono, falhas in marcos:
-            # 09/12 (teste no ar): o conserto rápido cria a versão seguinte no MESMO segundo da reprovação; com ">" a V2 ficava
-            # sem origem e cada versão depois dela herdava a reprovação da avó. Vale ">=" e só versão de número maior.
-            seguinte = next((vid for c, vid in criadas if c >= ts and vid not in out and _num(vid) > _num(v)), None)
-            if seguinte:
-                out[seguinte] = {"de": v, "pedido": motivo.get(v) if dono else None, "conferencia": falhas}
+        usados: set = set()
+        for c, vid in criadas:
+            # 09/12 (revisão): cada VERSÃO escolhe o seu marco (antes cada marco pegava a próxima versão livre e, com dois marcos
+            # da mesma versão, conferência às 10:00 e dono às 10:05, o pedido do dono caía na versão seguinte à certa).
+            # O marco é o mais recente com ts <= criação (">=": o conserto rápido cria a versão no MESMO segundo da reprovação)
+            # e de versão de número menor; no empate de segundo, o do dono vence o da conferência.
+            cand = [(ts, dono, i) for i, (ts, v, dono, _f) in enumerate(marcos)
+                    if i not in usados and ts <= c and _num(v) < _num(vid)]
+            if not cand:
+                continue
+            _ts, dono, i = max(cand)
+            usados.add(i)
+            v, falhas = marcos[i][1], marcos[i][3]
+            out[vid] = {"de": v, "pedido": motivo.get(v) if dono else None, "conferencia": falhas}
         return out
     except Exception:  # noqa: BLE001 - a linhagem é conforto: sem ela vale o EDL
         return {}

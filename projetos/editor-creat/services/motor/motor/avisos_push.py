@@ -409,11 +409,20 @@ def contar(cfg) -> int:
             con.close()
 
 
-def _todas(cfg) -> list[dict]:
+DONO_DA_CASA = "marcos"           # o dono da creat.MTT recebe o aviso de todo projeto da equipe
+
+
+def _todas(cfg, dono: str | None = None, *, casa: bool = False) -> list[dict]:
+    """Assinaturas que recebem. `dono` (09/12, revisão): só as desse usuário e as sem usuário (quem assinou antes de o
+    aparelho guardar o login continua recebendo tudo). Sem `dono`: todas."""
     if not _arq_banco(cfg).exists():
         return []
     con = _con(cfg)
     try:
+        if dono:
+            return [dict(r) for r in con.execute(
+                "SELECT id, endpoint, p256dh, auth FROM assinaturas WHERE COALESCE(TRIM(usuario), '') = '' "
+                "OR LOWER(TRIM(usuario)) IN (?, ?)", (str(dono).strip().lower(), DONO_DA_CASA if casa else str(dono).strip().lower()))]
         return [dict(r) for r in con.execute("SELECT id, endpoint, p256dh, auth FROM assinaturas")]
     finally:
         con.close()
@@ -503,9 +512,10 @@ def enviar_um(cfg, ass: dict, corpo: bytes, topico: str, cliente) -> str:
     return "falha"
 
 
-def enviar_todos(cfg, conteudo: dict, topico: str) -> dict:
-    """Manda `conteudo` (titulo, corpo, url, tag) a todas as assinaturas. Devolve {"enviados", "falhas"}."""
-    lista = _todas(cfg)
+def enviar_todos(cfg, conteudo: dict, topico: str, dono: str | None = None, casa: bool = False) -> dict:
+    """Manda `conteudo` (titulo, corpo, url, tag) às assinaturas (só as do `dono` e as sem usuário, quando ele vem).
+    Devolve {"enviados", "falhas"}."""
+    lista = _todas(cfg, dono, casa=casa)
     if not lista or _cripto() is None or chaves(cfg) is None:
         return {"enviados": 0, "falhas": len(lista)}
     corpo = json.dumps(conteudo, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -516,9 +526,10 @@ def enviar_todos(cfg, conteudo: dict, topico: str) -> dict:
     return {"enviados": ok, "falhas": len(res) - ok}
 
 
-def enviar_teste(cfg) -> dict:
+def enviar_teste(cfg, usuario: str | None = None) -> dict:
+    """`usuario`: quem apertou o teste; o aviso vai só aos aparelhos dele (e aos sem usuário), nunca ao celular dos outros."""
     return enviar_todos(cfg, {"titulo": "Avisos ligados", "corpo": "É assim que o editor vai te chamar quando a versão ficar pronta.",
-                              "url": "/", "tag": "teste"}, _topico("teste"))
+                              "url": "/", "tag": "teste"}, _topico("teste"), dono=usuario)
 
 
 # ---------------- aviso do pipeline (em segundo plano) ----------------
@@ -558,6 +569,19 @@ def _estado_gravado(cfg, pid: str) -> tuple[str | None, str | None]:
         con.close()
 
 
+def _dono(cfg, pid: str) -> str | None:
+    """Quem criou o projeto (projetos.dados.usuario, gravado pelo cabeçalho x-editor-usuario do site). None = sem dono."""
+    caminho = pathlib.Path(cfg.banco)
+    if not caminho.is_file():
+        return None
+    con = sqlite3.connect(f"{caminho.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+    try:
+        r = con.execute("SELECT json_extract(dados, '$.usuario') FROM projetos WHERE id=?", (pid,)).fetchone()
+        return (str(r[0]).strip().lower() or None) if r and r[0] else None
+    finally:
+        con.close()
+
+
 def _processar(item: dict) -> None:
     cfg, pid = item["cfg"], item["pid"]
     nome = item.get("nome")
@@ -581,7 +605,14 @@ def _processar(item: dict) -> None:
             nome = _estado_gravado(cfg, pid)[1]
         except sqlite3.Error:
             nome = None
-    r = enviar_todos(cfg, montar(item["tipo"], pid, nome, item.get("versao"), item.get("motivo")), _topico(f"projeto:{pid}"))
+    # 09/12 (revisão): o aviso do projeto vai só aos aparelhos do dono dele (a lista do site já separa projetos por usuário);
+    # projeto sem dono registrado continua indo para todos
+    try:
+        dono = _dono(cfg, pid)
+    except sqlite3.Error:
+        dono = None
+    r = enviar_todos(cfg, montar(item["tipo"], pid, nome, item.get("versao"), item.get("motivo")), _topico(f"projeto:{pid}"),
+                     dono=dono, casa=True)         # o dono da creat.MTT também recebe o aviso dos projetos da equipe
     log.info("avisos: %s enviado(s), %s falha(s) (%s)", r["enviados"], r["falhas"], item["tipo"])
 
 

@@ -31,7 +31,9 @@ self.addEventListener('push', (e) => {
     lang: 'pt-BR',
   };
   const tag = texto(d.tag, 80);
-  if (tag) opcoes.tag = tag;
+  // 09/12 (revisão): com tag, o aviso novo troca o anterior do mesmo projeto; sem renotify ele chegaria calado (sem som nem
+  // vibração) quando o anterior ainda está na bandeja. renotify só vale junto com tag (sem tag dá TypeError).
+  if (tag) { opcoes.tag = tag; opcoes.renotify = true; }
   // o iPhone exige um aviso visível a cada push; sem isso ele corta a assinatura
   e.waitUntil(self.registration.showNotification(titulo, opcoes));
 });

@@ -9,6 +9,7 @@ import pytest
 from motor import config
 
 W, H, FPS, DUR = 540, 960, 30, 4.0
+PUNCH_DUR = 1.4
 
 
 def _textura(seed=3):
@@ -39,6 +40,12 @@ def _video(tmp_path, defeito=None, nome="f.mp4"):
             z = 1 + 0.015 * math.sin(2 * math.pi * 2 * t)
             cw, ch = W / z, H / z
             q = cv2.getRectSubPix(base, (int(cw), int(ch)), (ox + W / 2, oy + H / 2))
+            q = cv2.resize(q, (W, H), interpolation=cv2.INTER_LINEAR)
+        if defeito == "punch" and 2.0 <= t < 2.0 + PUNCH_DUR:       # zoom PLANEJADO do enquadre (punch 1,0 -> 1,15, smoothstep)
+            import cv2
+            u = (t - 2.0) / PUNCH_DUR
+            z = 1 + 0.15 * u * u * (3 - 2 * u)
+            q = cv2.getRectSubPix(base, (int(W / z), int(H / z)), (ox + W / 2, oy + H / 2))
             q = cv2.resize(q, (W, H), interpolation=cv2.INTER_LINEAR)
         if defeito in ("preta", "tarja") and (t >= 2.0 or defeito == "tarja"):
             q[:, :16] = 0                                         # faixa preta de 16 px na esquerda
@@ -129,3 +136,23 @@ def test_cena_escura_nao_vira_borda():
     assert bordas(g, 2) == {"esquerda": {"tipo": "preta", "cobre": 1.0}}
     g[:, :6] = 120
     assert bordas(g, 2) == {}
+
+
+def test_zoom_planejado_do_enquadre_nao_e_ondulacao(tmp_path, dados):
+    """09/12 (revisão): plano curto estabilizado com punch (enquadre 1,0 -> 1,15) dava "ondulando" sem tremor nenhum."""
+    edl = _edl()
+    edl["planos"][1].update(t1=2.0 + PUNCH_DUR, enquadre=[[0, 1.0, 0.5, 0.5], [1, 1.15, 0.5, 0.5]])
+    edl["planos"].append({"id": "P3", "fonte": "a", "s0": 3.4, "t0": 2.0 + PUNCH_DUR, "t1": 4.0, "estab": "nao"})
+    mont = {"planos": {**MONT["planos"], "P3": {"estab": False}}}
+    c = _rodar(_video(tmp_path, "punch"), edl, montagem=mont)
+    on = c["valor"]["planos"][0]["ondulacao"]
+    assert c["ok"] and "ondulando" not in c["detalhe"] and on["escala_px"] < 1.5, (on, c["detalhe"])
+
+
+def test_zoom_planejado_conta_o_enquadre_e_residuo_preserva_rampa():
+    from motor.etapas.qa.estab_borda import _residuo, zoom_planejado
+    p = {"t0": 2.0, "t1": 3.0, "enquadre": [[0, 1.0, 0.5, 0.5], [1, 1.15, 0.5, 0.5]]}
+    passos = zoom_planejado(p, 2.0, 31, 30.0)
+    assert len(passos) == 30 and abs(float(passos.sum()) - np.log(1.15)) < 1e-6
+    rampa = np.linspace(0, 10, 40)
+    assert np.abs(_residuo(rampa, 15)).max() < 1e-9          # antes ("edge"): sobrava resíduo nas pontas

@@ -29,6 +29,7 @@ def _sem_nuvem_real(monkeypatch):
     try:
         from motor.cerebro import gemini_vertex
         monkeypatch.setattr(gemini_vertex.CerebroGemini, "_descanso", {})
+        monkeypatch.setattr(gemini_vertex.CerebroGemini, "_fora_do_ar", {})
     except Exception:  # noqa: BLE001 - sem o módulo, nada a isolar
         pass
 
