@@ -15,6 +15,7 @@ não é diálogo). O stem `direto` só afrouxa com as janelas dos planos que a `
 from collections import Counter
 
 ID, BLOQUEIA = "frase_repetida", True
+CONF_STEM = 0.6      # = sons_reais.CONF_QA
 
 
 def janelas_direto(edl: dict, folga: float = 0.3) -> list[tuple[float, float]]:
@@ -131,7 +132,9 @@ def checar(c):
         falta = c.nao_verificado(tr, nome if nome == "mix" else f"stem {nome}")
         if falta:
             return falta
-        pal = c.palavras(tr)
+        # 09/12 ("Edit" V6): stem subido a -20 LUFS inventa "que e isso" no tom de sala; nos stems só conta palavra com a
+        # mesma certeza que a sons_reais exige (CONF_QA). O mix segue sem filtro.
+        pal = c.palavras(tr, conf_min=0.0 if nome == "mix" else CONF_STEM)
         if nome == "direto":
             # 27/11 (V9 dos Bastidores): o stem direto só tem som nos planos com som_direto_db; o resto é silêncio, que a
             # normalização de nível sobe até o Whisper inventar ("e o que" 74x num stem com 2,2 s de som). Palavra fora das

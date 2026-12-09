@@ -121,3 +121,42 @@ def test_modelo_que_sai_do_ar_passa_para_o_proximo_da_fila(chaves, monkeypatch):
     texto, uso = g._gerar(None, ["oi"], json_saida=False)
     assert texto == "ok" and pedidos[0] == "gemini-4-argon" and uso["modelo"] not in ("gemini-4-argon", "gemini-4-carbon")
     assert gemini_vertex.CerebroGemini._melhor == uso["modelo"]
+
+
+def test_modelo_especializado_nao_entra_na_fila_do_cerebro(tmp_path, monkeypatch):
+    """09/12: 'gemini-3.5-transcribe' instalado pela aba Atualizações travava a direção (400 para JSON)."""
+    from motor.cerebro import gemini_vertex as G
+    assert not G.serve_de_cerebro("gemini-3.5-transcribe")
+    assert not G.serve_de_cerebro("gemini-4-flash-lite")
+    assert not G.serve_de_cerebro("gemini-3.5-flash-tts")
+    assert G.serve_de_cerebro("gemini-4-carbon")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "modelos_extra.json").write_text('["gemini-3.5-transcribe", "gemini-5-pro"]')
+
+    class Cfg:
+        dados = str(tmp_path)
+    fila = G.modelos(Cfg())
+    assert fila[0] == "gemini-5-pro" and "gemini-3.5-transcribe" not in fila
+
+
+def test_modelo_que_recusa_o_pedido_passa_para_o_proximo(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", False, ("gemini-ruim", "gemini-4-carbon"), "gemini-ruim"
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append(rq.full_url)
+        if "gemini-ruim" in rq.full_url:
+            raise urllib.error.HTTPError(rq.full_url, 400, "x", {}, io.BytesIO(
+                b'{"error":{"message":"Found unsupported response mime type"}}'))
+        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    t, u = g._gerar(None, ["oi"])
+    assert u["modelo"] == "gemini-4-carbon" and len(vistos) == 2

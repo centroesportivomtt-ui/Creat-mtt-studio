@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import os
 import time
 import urllib.error
@@ -78,6 +79,15 @@ LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela
            "ids exatamente como no catálogo, em maiúscula (B1, F03.2, M12.1).")
 
 
+# 09/12: a aba Atualizações pôs "gemini-3.5-transcribe" na frente da fila; ele recusa JSON e a direção caía no Claude sem crédito.
+_NAO_CEREBRO = re.compile(r"(transcri|tts|speech|audio|image|imagen|veo|embed|live|lite|nano|robotics|computer-use|aqa)")
+
+
+def serve_de_cerebro(mid: str) -> bool:
+    """Só modelo de uso geral entra na fila do diretor (nunca os especializados: transcrição, voz, imagem, embedding, lite)."""
+    return bool(re.fullmatch(r"gemini-[a-z0-9.\-]{2,40}", mid or "")) and not _NAO_CEREBRO.search(mid)
+
+
 def modelos(cfg=None) -> tuple:
     """A fila do cérebro: os modelos novos que a aba Atualizações testou e instalou na frente, depois a lista fixa."""
     try:
@@ -86,7 +96,7 @@ def modelos(cfg=None) -> tuple:
             from motor import config
             cfg = config.carregar()
         extra = json.loads((pathlib.Path(cfg.dados) / "config" / "modelos_extra.json").read_text())
-        extra = [m for m in extra if isinstance(m, str) and m not in MODELOS]
+        extra = [m for m in extra if isinstance(m, str) and m not in MODELOS and serve_de_cerebro(m)]
     except (OSError, ValueError, AttributeError):
         extra = []
     return tuple(extra) + MODELOS
@@ -147,7 +157,9 @@ class CerebroGemini:
                 break
             except urllib.error.HTTPError as e:
                 ultimo = RuntimeError(f"Gemini HTTP {e.code} ({self.modelo}): {e.read().decode()[:300]}")
-                if e.code == 404:                               # modelo fora do ar ou não liberado: o próximo da fila
+                corpo_erro = str(ultimo).lower()
+                recusou = e.code == 400 and ("unsupported" in corpo_erro or "not supported" in corpo_erro) and not self.fixo
+                if e.code == 404 or recusou:                    # fora do ar, não liberado ou não faz este tipo de pedido: o próximo
                     type(self)._melhor = None                   # 04/12: o guardado saiu do ar e o editor travava nele
                     feito = candidatos.pop(0)
                     if not candidatos:

@@ -350,6 +350,37 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     if progresso:
         progresso(0.0, f"Motion: {len(cena['camadas'])} camadas, {workers} workers")
     t0 = time.time()
+    try:
+        r, m = _rodar_kit(cmd)
+    except RuntimeError:
+        if workers <= 1:
+            raise
+        # 09/12 ("Edit" V5, 04/12): um worker do kit saiu com 1 e a versão parou. Quase sempre é aperto de memória com 3
+        # Chromium abertos: refaz uma vez com 1 worker (mais lento, metade da memória) antes de desistir.
+        if progresso:
+            progresso(0.0, "Motion: o kit caiu; refazendo com 1 worker")
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        cmd = [("1" if i > 0 and cmd[i - 1] == "--workers" else x) for i, x in enumerate(cmd)]
+        r, m = _rodar_kit(cmd)
+    stats = json.loads(m.group(1))
+    stats["relogio_s"] = round(time.time() - t0, 1)
+    if stats.get("erros"):
+        stats["aviso"] = "o navegador registrou erros (ver log do kit)"
+    res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
+    gravar_json(feito, res)
+    return {**res, "cache": False}
+
+
+def _causa_kit(err: str) -> str:
+    """A linha que explica a queda (o fim do stderr é só a pilha do pai: 'worker 1 saiu com 1')."""
+    chaves = ("Error:", "error:", "ENOSPC", "ENOMEM", "Killed", "Target closed", "crash", "ffmpeg", "out of memory", "Timeout")
+    ls = [x.strip() for x in (err or "").splitlines() if x.strip() and not x.strip().startswith("at ")]
+    boas = [x for x in ls if any(k in x for k in chaves) and "saiu com" not in x]
+    return " | ".join(dict.fromkeys(boas))[:600]
+
+
+def _rodar_kit(cmd: list):
     # 27/11: Popen para marcar o node logo ao abrir (o Chromium que ele lança herda): num aperto de memória o kernel mata o
     # overlay, que se refaz, e não o worker, a API ou o site (ver planos._filho_de_plano)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(KIT))
@@ -358,14 +389,10 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     r = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     m = re.search(r"MKSTATS (\{.*\})", r.stdout)
     if r.returncode != 0 or not m:
-        raise RuntimeError(f"overlay do kit falhou ({r.returncode}): {r.stderr[-1200:]} {r.stdout[-400:]}")
-    stats = json.loads(m.group(1))
-    stats["relogio_s"] = round(time.time() - t0, 1)
-    if stats.get("erros"):
-        stats["aviso"] = "o navegador registrou erros (ver log do kit)"
-    res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
-    gravar_json(feito, res)
-    return {**res, "cache": False}
+        causa = _causa_kit(r.stderr)
+        raise RuntimeError(f"overlay do kit falhou ({r.returncode})" + (f": {causa}" if causa else "") +
+                           f" || fim do log: {r.stderr[-700:]} {r.stdout[-300:]}")
+    return r, m
 
 
 def limpar(base: pathlib.Path, manter: str | None = None) -> None:

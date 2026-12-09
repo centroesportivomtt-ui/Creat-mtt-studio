@@ -16,6 +16,16 @@ export const ATUALIZACOES: Atualizacao[] = [
     ],
   },
   {
+    data: '09/12/2026',
+    titulo: 'Cérebro Gemini sem travar e conferência mais justa',
+    itens: [
+      'Conserto do travamento: a direção caía no Claude sem crédito porque um modelo só de transcrição tinha entrado na fila do Gemini. Agora só modelo de uso geral entra, testado no formato da direção.',
+      'Se um modelo do Gemini sai do ar ou recusa o pedido, o editor passa sozinho para o próximo Gemini (Carbon primeiro) antes de pensar no Claude.',
+      'A conferência não reprova mais o vídeo por frase inventada pela transcrição no som ambiente ("que é isso" no tom de sala).',
+      'Legendas e letreiros: se o gerador cair por falta de memória, o editor refaz sozinho com menos carga, e o erro diz a causa.',
+    ],
+  },
+  {
     data: '03/12/2026',
     titulo: 'Cérebro novo, três logins e as regras da casa',
     itens: [

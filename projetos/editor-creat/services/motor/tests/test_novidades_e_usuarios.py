@@ -14,7 +14,11 @@ def _resposta(itens):
                                                                                   "entrada": 10, "saida": 10, "estimado": True}
 
 
-def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch):
+def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch, tmp_path):
+    import shutil
+    mem = tmp_path / "memoria"                                # 09/12: nunca escreve na memória versionada do editor
+    shutil.copytree(config.MEMORIA, mem)
+    monkeypatch.setenv("EDITOR_MEMORIA", str(mem))
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "falsa")
     monkeypatch.setattr(gemini_vertex.CerebroGemini, "_melhor", None)
     chamadas = []
@@ -31,7 +35,7 @@ def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch):
                  "modelo_id": "gemini-4.5-argon"},
                 {"titulo": "Upscale X", "categoria": "imagem", "o_que_e": "upscale", "ganho": "nitidez", "custo": "US$ 1",
                  "fonte": "https://ex.com/c", "data": "2026-12-02", "aplicacao": "construir"}])
-        return "ok", {"modelo": self.modelo, "custo_usd": 0.0}
+        return ('{"ok": true}' if k.get("json_saida") else "ok"), {"modelo": self.modelo, "custo_usd": 0.0}
     monkeypatch.setattr(gemini_vertex.CerebroGemini, "_gerar", falso)
     cfg = config.carregar()
     assert novidades.precisa_rodar(cfg)

@@ -121,15 +121,17 @@ def desfazer_regra(ident: str) -> bool:
 def _aplicar_modelo(cfg, item: dict) -> bool:
     """Testa o modelo Gemini novo (uma palavra); se responde, entra na frente da fila do cérebro."""
     mid = str(item.get("modelo_id") or "").strip()
-    if not re.fullmatch(r"gemini-[a-z0-9.\-]{2,40}", mid):
-        return False
     from motor.cerebro import gemini_vertex
+    if not gemini_vertex.serve_de_cerebro(mid):
+        return False
     if mid in gemini_vertex.modelos():
         return False
     try:
         g = gemini_vertex.CerebroGemini(cfg)
         g.fixo, g.modelo = True, mid
-        g._gerar(None, ["Responda só: ok"], max_saida=40, json_saida=False)
+        t, _ = g._gerar(None, ['Responda em JSON: {"ok": true}'], max_saida=200, json_saida=True)   # a direção pede JSON
+        if json.loads(gemini_vertex._json(t)).get("ok") is not True:
+            return False
     except Exception:  # noqa: BLE001 - a conta não alcança: fica listado, não instala
         return False
     p = pathlib.Path(cfg.dados) / "config" / "modelos_extra.json"
