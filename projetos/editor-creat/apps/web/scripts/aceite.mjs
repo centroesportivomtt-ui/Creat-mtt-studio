@@ -425,7 +425,8 @@ async function principal() {
   ok('Cloudflare desligado: sem escolha de cliente, sem cartão de entregas, sem selo, e o aprovar vai sem cliente', novosAntes === 0 && novosDepois === 0 && corpoAprov === '{}',
     JSON.stringify({ novosAntes, novosDepois, corpoAprov }));
 
-  // onda 5: no desktop o filme fica parado à direita enquanto a página rola, e a navegação mora no trilho da esquerda
+  // onda 5: no desktop o filme fica parado à direita enquanto a página rola. Redesenho (10/12): dentro do projeto não há
+  // navegação (nem trilho nem barra): o topo de 56 px traz o "‹ Projetos" e o "…" do menu Mais
   {
     const antes = await page.evaluate(() => Math.round(document.querySelector('[data-teste=player]').getBoundingClientRect().top));
     // rola a coluna da esquerda até o meio (no fim da página o palco sai junto com a mesa, como deve)
@@ -433,13 +434,14 @@ async function principal() {
     await dormir(300);
     const d = await page.evaluate(() => {
       const v = document.querySelector('[data-teste=player]').getBoundingClientRect();
-      const n = document.querySelector('.nav').getBoundingClientRect();
-      return { topo: Math.round(v.top), fundo: Math.round(v.bottom), alto: innerHeight, rolou: Math.round(scrollY), trilho: Math.round(n.width), navEsq: Math.round(n.left), navAlto: Math.round(n.height),
+      const t = document.querySelector('.topo').getBoundingClientRect();
+      return { topo: Math.round(v.top), fundo: Math.round(v.bottom), alto: innerHeight, rolou: Math.round(scrollY), semNav: !document.querySelector('.nav'),
+        topoAlto: Math.round(t.height), voltar: Boolean(document.querySelector('.topo__voltar[href="/projetos"]')), mais: Boolean(document.querySelector('.topo [data-teste=nav-mais]')),
         lateral: document.documentElement.scrollWidth > innerWidth + 1 };
     });
     await page.screenshot({ path: path.join(PRINTS, 'onda5-desktop-palco-parado.png') });
     await page.evaluate(() => window.scrollTo(0, 0));
-    ok('onda 5: desktop com o filme parado na tela ao rolar e a navegação no trilho lateral de 72 px', d.rolou > 200 && d.topo >= 56 && d.fundo <= d.alto && d.trilho === 72 && d.navEsq === 0 && d.navAlto >= d.alto - 60 && !d.lateral,
+    ok('onda 5: desktop com o filme parado na tela ao rolar; no projeto, sem navegação, e o topo de 56 px com voltar e Mais', d.rolou > 200 && d.topo >= 56 && d.fundo <= d.alto && d.semNav && d.topoAlto === 56 && d.voltar && d.mais && !d.lateral,
       JSON.stringify({ antes, ...d }));
   }
   // ---------- link de aprovação do cliente (página pública, sem sessão) ----------
@@ -543,6 +545,8 @@ async function principal() {
   ok('caderno mostra a biblioteca de cor por ambiente', nLooks >= 5, `${nLooks} looks`);
   await page.goto(`${BASE}/biblioteca`);
   {
+    // redesenho (Parte C): o formulário mora na gaveta "Registrar som"
+    await page.click('[data-teste=bib-abrir]');
     const f = '[data-teste=form-biblioteca]';
     await page.fill(`${f} input[name=url]`, 'https://www.dropbox.com/scl/fi/abc123/trilha.wav?rlkey=x');
     await page.fill(`${f} input[name=titulo]`, 'Mercado em festa');
@@ -555,7 +559,7 @@ async function principal() {
     const pode = await page.locator('[data-teste=biblioteca-lista] >> text=pode tocar').count();
     ok('biblioteca: sem confirmar a licença não entra; com licença a trilha aparece e pode tocar', pediuLicenca && entrou && pode >= 1, `pediu licença ${pediuLicenca} · entrou ${entrou} · pode tocar ${pode}`);
   }
-  await page.goto(`${BASE}/sistema`);
+  await page.goto(`${BASE}/sistema#backup`); // redesenho (Parte C): o backup mora na gaveta; o #backup já a abre
   await page.waitForFunction(() => { const t = document.querySelector('[data-teste=backup-estado]')?.textContent ?? ''; return t && !/carregando/.test(t); }, null, { timeout: 10000 }).catch(() => {});
   {
     const antes = (await page.locator('[data-teste=backup-estado]').textContent({ timeout: 10000 }).catch(() => '')) ?? '';
@@ -571,7 +575,7 @@ async function principal() {
     ok('backup: endereço errado recusado, destino salvo, backup feito e o link não fica na tela', /ainda não rodou/.test(antes) && recusou && emDia && !html.includes('AbCdEfGh1234567890'),
       `antes "${antes.trim().slice(0, 40)}" · recusou ${recusou} · em dia ${emDia}`);
   }
-  await page.goto(`${BASE}/caderno`);
+  await page.goto(`${BASE}/caderno#estudos`); // redesenho (Parte C): os chips filtram; #estudos abre o painel dos estudos
   await page.fill('[data-teste=form-referencia] input[name=url]', 'https://www.instagram.com/reel/TESTE123/');
   await page.click('[data-teste=ler-referencia]');
   const leu = await page.waitForSelector('[data-teste=referencias] li >> text=planos', { timeout: 10000 }).then(() => true).catch(() => false);
@@ -673,7 +677,7 @@ async function principal() {
     const teclado = await mp.evaluate(() => {
       const nav = document.querySelector('.nav'); const b = document.querySelector('.barra-comando').getBoundingClientRect();
       const t = document.querySelector('#pedido-texto').getBoundingClientRect();
-      return { navSome: getComputedStyle(nav).display === 'none', barraNoFundo: Math.abs(b.bottom - innerHeight) < 2, campoAcima: t.bottom <= b.top + 1 && t.top >= 0 };
+      return { navSome: !nav || getComputedStyle(nav).display === 'none', barraNoFundo: Math.abs(b.bottom - innerHeight) < 2, campoAcima: t.bottom <= b.top + 1 && t.top >= 0 };
     });
     const cobertos = [];
     for (let i = 0; i < 16; i++) {

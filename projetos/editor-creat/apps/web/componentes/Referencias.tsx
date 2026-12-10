@@ -1,4 +1,5 @@
 'use client';
+import { CircleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 type Ref = { id: string; url: string; autor?: string | null; titulo?: string | null; licao?: string; duracao_s?: number; planos?: number; plano_medio_s?: number };
@@ -19,8 +20,8 @@ export default function Referencias() {
   }, []);
   useEffect(() => { carregar(); const t = setInterval(carregar, 5000); return () => clearInterval(t); }, [carregar]);
   return (
-    <div className="form" style={{ maxWidth: 'none', gap: 12 }}>
-      <form className="form" style={{ maxWidth: 'none', gap: 8 }} data-teste="form-referencia" onSubmit={async (e) => {
+    <div className="pg-gaveta">
+      <form className="pg-form-curto" data-teste="form-referencia" onSubmit={async (e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
         const url = String(f.get('url') ?? '').trim();
@@ -35,29 +36,38 @@ export default function Referencias() {
         } catch { setErro('Sem conexão. Tente de novo.'); }
         setIndo(false); carregar();
       }}>
+        <p className="pg-nota">Cole o link de um Reel que você admira. A equipe mede o ritmo e o gancho e usa como referência nos próximos filmes.</p>
         <label className="campo">
           <span className="campo__rotulo">Link do vídeo de referência</span>
-          <input className="entrada" name="url" type="url" required maxLength={500} placeholder="https://www.instagram.com/reel/..." autoComplete="off" />
+          <input className="campo" name="url" type="url" required maxLength={500} placeholder="https://www.instagram.com/reel/..." autoComplete="off" />
         </label>
         <label className="campo">
-          <span className="campo__rotulo">O que você quer aprender dele? (opcional)</span>
-          <input className="entrada" name="nota" maxLength={300} placeholder="Ex.: o gancho nos 2 primeiros segundos e as transições" autoComplete="off" />
+          <span className="campo__rotulo">O que aprender dele? (opcional)</span>
+          <input className="campo" name="nota" maxLength={300} placeholder="Ex.: o gancho nos 2 primeiros segundos" autoComplete="off" />
         </label>
-        {erro && <p className="erro" role="alert">{erro}</p>}
-        <button className="botao botao--principal" type="submit" disabled={indo} data-teste="ler-referencia">{indo ? 'Mandando…' : 'Ler e aprender'}</button>
-        <p className="aviso">Funciona com link público. Se a rede pedir login, baixe o vídeo pelo celular e suba como material.</p>
+        {erro && <p className="cartela cartela--pequena" role="alert"><CircleAlert aria-hidden="true" />{erro}</p>}
+        <div className="pg-acoes">
+          <button className="botao botao--vez" type="submit" disabled={indo} data-teste="ler-referencia">{indo ? 'Mandando…' : 'Ler e aprender'}</button>
+        </div>
+        <p className="pg-nota">Funciona com link público. Se a rede pedir login, baixe o vídeo e mande como material.</p>
       </form>
       {andamento.length > 0 && (
-        <ul className="caderno__lista" data-teste="referencias-andamento">
-          {andamento.map((a) => <li key={a.id}><p>{a.estado === 'lendo' ? 'Lendo… ' : 'Não deu: '}{a.erro ?? a.url}</p></li>)}
+        <ul className="lista" data-teste="referencias-andamento">
+          {andamento.map((a, i) => (
+            <li key={`${a.id}-${i}`} className="linha">
+              <span className="linha__texto"><span className="linha__titulo">{a.estado === 'lendo' ? 'Lendo…' : 'Não deu'}</span><span className="linha__apoio">{a.erro ?? a.url}</span></span>
+            </li>
+          ))}
         </ul>
       )}
-      <ul className="caderno__lista" data-teste="referencias">
-        {lista.length === 0 && <li><p className="aviso">Nenhum estudo de caso ainda.</p></li>}
-        {lista.map((r) => (
-          <li key={r.id}>
-            <p>{r.licao}</p>
-            <small><a className="ref-link" href={r.url} target="_blank" rel="noreferrer noopener">{r.autor ?? 'ver vídeo'}</a>{r.titulo ? ` · ${r.titulo.slice(0, 60)}` : ''}</small>
+      <ul className="lista" data-teste="referencias">
+        {lista.length === 0 && <li><p className="pg-nota">Nenhum estudo de caso ainda.</p></li>}
+        {lista.map((r, i) => (
+          <li key={`${r.id}-${i}`} className="linha">
+            <span className="linha__texto">
+              <span className="linha__titulo">{r.licao}</span>
+              <span className="linha__apoio"><a className="pg-pedido__link" href={r.url} target="_blank" rel="noreferrer noopener">{r.autor ?? 'ver o vídeo'}</a>{r.titulo ? ` · ${r.titulo.slice(0, 60)}` : ''}</span>
+            </span>
           </li>
         ))}
       </ul>

@@ -1,0 +1,230 @@
+/* PARTE B · página do projeto (redesenho Lápis Vermelho, 10/12/2026).
+   Prefixo .pj-. Classes antigas que o componente ainda usa (o aceite procura algumas) só são tocadas dentro de .pj-pagina.
+   Ordem do olho no celular (390 x 664): cabeça (nome, dado, régua viva) → palco (filme + lata, ou a faixa viva) →
+   versões (só a atual à vista; "N versões antes" recolhido) → como foi feito (rodadas antigas numa linha) → ficha.
+   Um nível de caixa só: listas sem cartão, divisória de 1 px; película sempre escura (também no tema claro). */
+
+/* ---------- página ---------- */
+.pj-pagina { padding-top: var(--e3); }
+.pj-pagina .mesa { display: flex; flex-direction: column; gap: var(--e5); }
+.pj-pagina .mesa__mesa, .pj-pagina .mesa__projecao { display: contents; }
+.pj-pagina .cartao {
+  background: none; border: 0; box-shadow: none; border-radius: 0; padding: var(--e4) 0 0; margin: 0;
+  border-top: 1px solid var(--cor-linha);
+}
+.pj-pagina .cartao__titulo { font: 700 var(--t-titulo)/var(--a-titulo) var(--fonte-texto); }
+.pj-pagina .cartao--resumo { padding-top: 0; }
+
+/* ---------- cabeça ---------- */
+.pj-cabeca { display: grid; gap: var(--e2); margin-bottom: var(--e4); min-width: 0; }
+.pj-nome {
+  margin: 0; min-width: 0; padding-top: 2px;
+  font: 400 var(--t-nome)/var(--a-nome) var(--fonte-display); text-transform: uppercase; letter-spacing: 0.01em;
+  overflow-wrap: anywhere; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.pj-meta {
+  margin: 0; display: flex; flex-wrap: wrap; gap: 0 var(--e2);
+  font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cor-tinta-2);
+}
+.pj-meta span + span::before { content: '·'; margin-right: var(--e2); }
+.pj-sinal { margin: 0; font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); text-transform: uppercase; letter-spacing: 0.06em; color: var(--cor-tinta-2); }
+
+/* régua viva: 6 segmentos de 4 px; o atual enche pela fração real (sem fração, cheio e parado: nada finge andar) */
+.pj-regua { display: grid; gap: var(--e2); margin-top: var(--e1); }
+.pj-pagina .pj-regua__faixa { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; margin: 0; }
+.pj-pagina .pj-regua__seg { position: relative; height: 4px; border-radius: 2px; background: var(--cor-linha); overflow: hidden; }
+.pj-pagina .pj-regua__seg[data-situacao='feito'] { background: var(--cor-tinta); }
+.pj-pagina .pj-regua__seg[data-situacao='agora'] { background: color-mix(in srgb, var(--cor-lapis) 26%, var(--cor-linha)); }
+.pj-pagina .pj-regua__seg[data-situacao='agora']::after {
+  content: ''; position: absolute; inset: 0; background: var(--cor-lapis); animation: none;
+  transform-origin: left center; transform: scaleX(var(--fracao, 1)); transition: transform var(--d-troca) var(--curva-entrada);
+}
+.pj-pagina .pj-regua__seg[data-situacao='parou'] {
+  height: 4px; background: repeating-linear-gradient(135deg, var(--cor-tinta) 0 2px, transparent 2px 4px);
+}
+.pj-regua[data-oculta] .pj-regua__faixa { display: none; }
+.pj-regua__rotulo {
+  margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: var(--e3);
+  font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--cor-tinta-2); font-variant-numeric: tabular-nums;
+}
+.pj-regua__tempo { white-space: nowrap; }
+.pj-regua__estado { min-width: 0; color: var(--cor-tinta); }
+.pj-regua__estado[data-chave='pronta'], .pj-regua__estado[data-chave='aprovado'] { color: var(--cor-ok); }
+.pj-regua__estado[data-chave='precisa'] { color: var(--cor-vez-texto); }
+.pj-regua__estado[data-chave='parou'] { background: var(--cor-tinta); color: var(--cor-fundo); padding: 2px 6px; border-radius: var(--raio-1); }
+.pj-pagina .relogio__tc { font: inherit; letter-spacing: 0.04em; color: var(--cor-tinta); margin: 0; }
+.pj-pagina .relogio__tc[data-correndo='true'] { color: var(--cor-lapis-texto); }
+
+/* ---------- faixa viva (editando, recebendo, parou) ---------- */
+.pj-vivo { display: grid; gap: var(--e3); min-width: 0; }
+.pj-pagina .pj-vivo .passo-atual { margin: 0; display: grid; gap: var(--e1); }
+.pj-pagina .pj-vivo .passo-atual__nome { margin: 0; font: 700 var(--t-titulo)/var(--a-titulo) var(--fonte-texto); color: var(--cor-tinta); text-wrap: balance; }
+.pj-pagina .pj-vivo .passo-atual__msg {
+  margin: 0; font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-tinta-2); max-width: 34em;
+  -webkit-line-clamp: 2; line-clamp: 2; text-wrap: pretty;
+}
+.pj-pagina .pj-vivo .passo-atual .barra { height: 4px; margin-top: var(--e2); border-radius: 2px; background: var(--cor-linha); }
+.pj-pagina .pj-vivo .passo-atual .barra > i { background: var(--cor-lapis); }
+/* parou: cartela invertida, nunca vermelho */
+.pj-pagina .pj-vivo[data-situacao='parou'] .passo-atual {
+  padding: var(--e4); border-radius: var(--raio-2); background: var(--cor-tinta); color: var(--cor-fundo);
+}
+.pj-pagina .pj-vivo[data-situacao='parou'] .passo-atual__nome { color: var(--cor-fundo); font-size: var(--t-corpo); font-weight: 600; }
+.pj-pagina .pj-vivo[data-situacao='parou'] .passo-atual__msg { color: var(--cor-fundo); opacity: 0.85; }
+/* a equipe na mesa: uma linha, disco + nome + verbo + tempo */
+.pj-pagina .pj-vivo .agora--compacto {
+  margin: 0; min-height: var(--alvo); padding: var(--e2) 0; border-block: 1px solid var(--cor-linha);
+  font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto);
+}
+.pj-pagina .pj-vivo .agora--compacto b { font-weight: 600; }
+.pj-pagina .pj-vivo .agora__tempo { font: 700 var(--t-dado)/1 var(--fonte-dado); color: var(--cor-tinta-2); font-variant-numeric: tabular-nums; }
+.pj-etapas > summary {
+  display: inline-flex; align-items: center; gap: var(--e1); min-height: var(--alvo); cursor: pointer; list-style: none;
+  font: 600 var(--t-apoio)/1 var(--fonte-texto); color: var(--cor-tinta-2); text-decoration: none; margin: 0;
+}
+.pj-etapas > summary::-webkit-details-marker { display: none; }
+.pj-etapas[open] > summary svg { transform: rotate(180deg); }
+
+/* ---------- palco: filme + lata (pronta e aprovado) ---------- */
+.pj-filme { display: grid; gap: var(--e3); min-width: 0; }
+.pj-pagina .pj-dobra {
+  display: grid; width: 100%; justify-self: stretch; align-items: start;
+  grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'tela lata' 'acoes acoes'; gap: var(--e3) var(--e4);
+}
+.pj-dobra__tela { grid-area: tela; position: relative; min-width: 0; }
+/* o filme manda na dobra: a largura sai da altura que sobra (topo, cabeça, ações e barra medida) e nunca passa da coluna */
+.pj-pagina .pj-player {
+  display: block; height: auto; max-height: none; aspect-ratio: 9 / 16; object-fit: contain;
+  width: max(150px, min(calc(100vw - 2 * var(--margem) - 132px),
+    calc((100svh - var(--altura-topo) - var(--altura-comando, 72px) - 200px) * 9 / 16), 480px));
+  background: var(--cor-pelicula); border-radius: var(--raio-1);
+}
+.pj-comparando { margin: 0 0 var(--e2); font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); text-transform: uppercase; letter-spacing: 0.06em; color: var(--cor-tinta-2); }
+.pj-pagina .pj-dobra .filme__tc { color: var(--cor-lapis-texto); font-size: var(--t-display); }
+
+.pj-lata { grid-area: lata; display: grid; gap: var(--e2); align-content: start; min-width: 0; }
+.pj-lata__v { margin: 0; font: 400 var(--t-display)/var(--a-display) var(--fonte-display); color: var(--cor-tinta); }
+.pj-lata__dados {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: 2px;
+  font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cor-tinta-2);
+}
+.pj-lata__selo {
+  display: grid; grid-template-columns: repeat(7, 10px); gap: 3px; justify-content: start; align-content: center;
+  min-height: var(--alvo); padding: var(--e1) 0; margin: 0; background: none; border: 0; cursor: pointer; color: inherit;
+}
+.pj-lata__selo i { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--cor-ok); }
+.pj-lata__selo i[data-aviso] { background: var(--cor-vez); }
+.pj-lata__selo i[data-ok='false']:not([data-aviso]) {
+  background:
+    linear-gradient(45deg, transparent 42%, var(--cor-lapis) 42% 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, var(--cor-lapis) 42% 58%, transparent 58%);
+}
+.pj-lata__frase { margin: 0; font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); }
+.pj-lata__olho {
+  justify-self: start; min-height: var(--alvo); padding: 0; margin: 0; background: none; border: 0; cursor: pointer; text-align: left;
+  font: 600 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-vez-texto);
+}
+.pj-lata__aprovada { margin: 0; display: flex; align-items: center; gap: var(--e1); font: 600 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-ok); }
+.pj-lata__cliente { margin: 0; font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-tinta-2); overflow-wrap: anywhere; }
+.pj-lata__cliente b { color: var(--cor-tinta); font-weight: 600; }
+.pj-pagina .pj-lata__aba {
+  position: static; display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); padding: 0; margin: var(--e1) 0 0;
+  background: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: auto;
+  color: var(--cor-tinta-2); font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); text-transform: uppercase; letter-spacing: 0.06em;
+}
+.pj-pagina .pj-lata__aba .etiqueta-aba { font: 900 11px/1 var(--fonte-marca); letter-spacing: 0.02em; padding: 3px 6px; transform: rotate(-2deg); text-transform: none; }
+
+.pj-dobra__acoes { grid-area: acoes; display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); min-width: 0; }
+.pj-pagina .pj-marcar { margin: 0; min-height: var(--alvo); }
+.pj-comparar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); }
+
+/* sem filme entregue: um quadro de película com a frase */
+.pj-pagina .pj-sem-filme {
+  margin: 0; padding: var(--e4); border-radius: var(--raio-1); background: var(--cor-pelicula); border: 0; min-height: 0;
+  color: var(--cor-borda-pelicula); font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto);
+  background-image: radial-gradient(circle at 6px 50%, var(--cor-furo) 2px, transparent 2.5px);
+  background-size: 100% 12px; background-repeat: repeat-y; padding-left: var(--e5);
+}
+.pj-pagina .pj-sem-filme p { margin: 0; color: inherit; font: inherit; }
+
+/* ---------- seções do histórico: versões e como foi feito ---------- */
+.pj-pagina .pj-versoes { border-top: 1px solid var(--cor-linha); padding-top: var(--e4); min-width: 0; }
+.pj-secao__titulo, .pj-pagina .pj-mesa__titulo {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--e3); margin: 0 0 var(--e2);
+  font: 700 var(--t-titulo)/var(--a-titulo) var(--fonte-texto);
+}
+.pj-secao__dado { font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cor-tinta-2); }
+.pj-pagina .pj-mesa__titulo .ao-vivo { margin-left: auto; }
+.pj-pagina .pj-versoes__lista { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.pj-pagina .pj-versoes__lista > .versao {
+  background: none; border-radius: 0; padding: var(--e3) 0; border-bottom: 1px solid var(--cor-linha);
+}
+.pj-pagina .pj-versoes__lista > .versao:last-child { border-bottom: 0; }
+.pj-pagina .versao__nome { font: 400 var(--t-titulo)/1 var(--fonte-display); }
+
+/* "24 versões antes" e "30 rodadas antes desta": uma linha com o número em mono e a causa agrupada */
+.pj-antes > summary, .pj-pagina .pj-tentativas__resumo {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--e3);
+  min-height: 56px; padding: var(--e2) 0; cursor: pointer; list-style: none;
+}
+.pj-antes > summary::-webkit-details-marker, .pj-tentativas__resumo::-webkit-details-marker { display: none; }
+.pj-antes { border-top: 1px solid var(--cor-linha); }
+.pj-antes__n, .pj-tentativas__n {
+  min-width: 2ch; font: 700 var(--t-titulo)/1 var(--fonte-dado); font-variant-numeric: tabular-nums; color: var(--cor-tinta);
+}
+.pj-antes__texto, .pj-tentativas__texto { display: grid; gap: 2px; min-width: 0; }
+.pj-antes__texto b, .pj-tentativas__texto b { font: 600 var(--t-corpo)/var(--a-corpo) var(--fonte-texto); }
+.pj-antes__texto span, .pj-tentativas__texto span { font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-tinta-2); overflow-wrap: anywhere; }
+.pj-antes__ver { font: 600 var(--t-apoio)/1 var(--fonte-texto); color: var(--cor-tinta-2); text-decoration: underline; text-underline-offset: 3px; }
+.pj-antes[open] .pj-antes__ver { visibility: hidden; }
+.pj-pagina .pj-tentativas { border: 0; border-block: 1px solid var(--cor-linha); border-radius: 0; background: none; }
+.pj-pagina .pj-tentativas > details[open] > .pj-tentativas__resumo .mesa-rodada__ver { visibility: hidden; }
+
+/* a mesa (como foi feito) sem caixa: linhas com divisória */
+.pj-pagina .bloco-mesa { gap: var(--e3); }
+.pj-pagina .bloco-mesa .mesa-rodada:not(.pj-tentativas) { border-radius: var(--raio-2); }
+
+/* frase viva na barra: quem da equipe + o verbo, e a etapa em mono */
+.pj-pagina .pj-frase-viva strong { font: 400 var(--t-apoio)/var(--a-apoio) var(--fonte-texto); color: var(--cor-tinta-2); }
+.pj-pagina .pj-frase-viva strong b { font-weight: 600; color: var(--cor-tinta); }
+.pj-pagina .pj-frase-viva span { font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* ---------- barra de ação: o âmbar é a única ação; aprovado volta a ser só estado ---------- */
+.pj-pagina .barra-comando__principal.botao--vez { display: inline-flex; align-items: center; justify-content: center; gap: var(--e2); }
+
+/* ---------- celular deitado: o filme pega a altura útil, a lata fica ao lado ---------- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .pj-pagina .pj-player { width: calc((100svh - var(--altura-comando, 72px) - 24px) * 9 / 16); }
+}
+
+/* ---------- tablet ---------- */
+@media (min-width: 600px) {
+  .pj-pagina .pj-player { width: max(150px, min(calc(100vw - 2 * var(--margem) - 260px),
+    calc((100svh - var(--altura-topo) - var(--altura-comando, 72px) - 200px) * 9 / 16), 480px)); }
+}
+
+/* ---------- computador: o palco ocupa a linha inteira; versões e como foi feito lado a lado ---------- */
+@media (min-width: 1024px) {
+  .pj-nome { -webkit-line-clamp: 1; line-clamp: 1; }
+  .pj-cabeca { margin-bottom: var(--e5); }
+  /* palco à direita, fixo enquanto a coluna da esquerda rola (o histórico fica à esquerda). Sem espaço entre linhas:
+     o palco atravessa várias linhas e um gap vazio somaria altura; o respiro vem da margem de cada item. */
+  .pj-pagina .mesa {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(480px, 0.95fr); align-items: start; gap: 0 var(--e6);
+  }
+  .pj-pagina .mesa__mesa, .pj-pagina .mesa__projecao { display: contents; }
+  .pj-pagina .mesa > * > * { grid-column: 1; margin-bottom: var(--e5); }
+  .pj-pagina .mesa > * > .pj-vivo, .pj-pagina .mesa > * > .pj-filme {
+    grid-column: 2; grid-row: 1 / span 12; position: sticky; top: calc(var(--altura-topo) + var(--e4)); align-self: start; max-width: none;
+  }
+  .pj-pagina .pj-dobra { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'tela lata' 'acoes lata'; column-gap: var(--e6); }
+  .pj-pagina .pj-player { width: clamp(320px, calc((100svh - var(--altura-topo) - var(--altura-comando, 72px) - 240px) * 9 / 16), 480px); }
+  .pj-lata { padding-top: var(--e2); gap: var(--e3); }
+  .pj-vivo, .pj-pagina .pj-sem-filme { max-width: 720px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pj-pagina .pj-regua__seg[data-situacao='agora']::after { transition: none; }
+}

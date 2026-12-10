@@ -1,10 +1,12 @@
 // Rótulos em pt-BR dos estados do projeto e das etapas do motor (ARQUITETURA §3).
+import { estadoDoProjeto, NOME_DA_CHAVE, type EstadoUnico } from './estadoUnico';
 export const ESTADOS = ['recebendo', 'lendo', 'dirigindo', 'montando', 'conferindo', 'entregue'] as const;
 export type Estado = (typeof ESTADOS)[number] | 'reprovado_qa' | 'erro';
 
+// Vocabulário fixo do dono (especificação do redesenho, seção 2): editando · precisa de você · pronta · aprovado · parou.
 export const ROTULO_ESTADO: Record<string, string> = {
-  recebendo: 'Aguardando material', lendo: 'Lendo', dirigindo: 'Dirigindo', montando: 'Montando',
-  conferindo: 'Conferindo', entregue: 'Pronto para aprovar', reprovado_qa: 'Conferência segurou', erro: 'Parou',
+  recebendo: 'Recebendo', lendo: 'Lendo', dirigindo: 'Dirigindo', montando: 'Montando',
+  conferindo: 'Conferindo', entregue: 'Pronta para aprovar', reprovado_qa: 'Precisa de você', erro: 'Parou',
 };
 export const EXPLICA_ESTADO: Record<string, string> = {
   recebendo: 'Projeto aberto: mande os vídeos (botão ou link do Dropbox) e faça o pedido. Se a rede cair no meio do envio, ele continua de onde parou.',
@@ -82,7 +84,7 @@ export function classeEstado(estado: string): string {
   if (estado === 'entregue') return 'chip chip--ok';
   if (estado === 'erro' || estado === 'reprovado_qa') return 'chip chip--erro';
   if (['lendo', 'dirigindo', 'montando', 'conferindo'].includes(estado)) return 'chip chip--vivo';
-  return 'chip';
+  return 'chip chip--neutro';
 }
 
 export function bytesLegiveis(n: number): string {
@@ -148,25 +150,35 @@ const TRADUCOES: [RegExp, string | ((...m: string[]) => string)][] = [
   [/(\d+) fonte\(s\)/g, (_t, n) => plural(Number(n), 'vídeo', 'vídeos')],
   [/\bQA\b/g, 'conferência'],
 ];
+// paradas que o dono entende sem o detalhe técnico: falta de crédito da IA e passo sem notícia
+const SEM_CREDITO = /cr[ée]dito (insuficiente|acabou)|saldo insuficiente|insufficient[_ ]?(credit|balance|funds|quota)|quota[_ ]?exceeded|payment required/i;
+const SEM_NOTICIA = /sem[_ ]not[ií]cia(?:\s+h[áa])?\s+(\d+)\s*min/i;
 export function traduzirMensagem(msg: string | null | undefined, ctx: { temPedido?: boolean } = {}): string {
   if (!msg) return '';
   let t = msg;
   if (/^Projeto criado/.test(t)) return t.trim();   // 09/12: o nome do projeto nunca é traduzido ("TESTE QA" virava "TESTE conferência")
+  if (SEM_CREDITO.test(t)) return /voz|elevenlabs|tts/i.test(t) ? 'Acabou o crédito da IA de voz.' : 'Acabou o crédito da IA.';
+  const semNoticia = SEM_NOTICIA.exec(t);
+  if (semNoticia) return `Sem notícia há ${semNoticia[1]} min.`;
   for (const [re, por] of TRADUCOES) t = t.replace(re, por as never);
   // o pedido já chegou: "Falta o pedido." some (o motor escreveu antes do pedido)
   if (ctx.temPedido) t = t.replace(/Falta terminar a leitura e o pedido\.?/g, 'Falta terminar a leitura.').replace(/\s*Falta o pedido\.?/g, '');
   return t.trim();
 }
 
-// ---------- onda 3: selo da lista de projetos (cor + ícone + texto, nunca só cor) ----------
-export type Selo = { tipo: 'espera' | 'editando' | 'pronto' | 'problema' | 'aberto'; texto: string };
-export function seloDoProjeto(p: Pick<ResumoProjeto, 'estado' | 'espera'> & { arquivos?: number }): Selo {
-  if (p.espera) return { tipo: 'espera', texto: p.espera === 'confirmacao' ? 'Esperando você · um toque' : 'Esperando você · uma pergunta' };
-  if (p.estado === 'erro' || p.estado === 'reprovado_qa') return { tipo: 'problema', texto: p.estado === 'erro' ? 'Precisa de você · parou' : 'Precisa de você · conferência' };
-  if (p.estado === 'entregue') return { tipo: 'pronto', texto: 'Pronto para ver' };
-  if (['lendo', 'dirigindo', 'montando', 'conferindo'].includes(p.estado)) return { tipo: 'editando', texto: `Editando · ${ROTULO_ESTADO[p.estado].toLowerCase()}` };
-  return { tipo: 'aberto', texto: p.arquivos ? 'Material chegou · falta o pedido' : 'Aguardando material' };
+// ---------- selo da lista de projetos (cor + ícone + texto, nunca só cor) ----------
+// Desde o redesenho (10/12) o selo sai do estado único (`estadoDoProjeto`): mesmo nome no início, no projeto e no topo.
+// O `tipo` antigo continua para quem já o lê (data-teste selo-espera no início); o `estado` traz a chave nova.
+export type Selo = { tipo: 'espera' | 'editando' | 'pronto' | 'problema' | 'aberto'; texto: string; estado: EstadoUnico };
+export function seloDoProjeto(p: Pick<ResumoProjeto, 'estado' | 'espera'> & Partial<Pick<ResumoProjeto, 'atualizado' | 'id' | 'nome'>> & { arquivos?: number }): Selo {
+  const estado = estadoDoProjeto(p);
+  const tipo: Selo['tipo'] = estado.chave === 'editando' ? 'editando' : estado.chave === 'parou' ? 'problema'
+    : estado.chave === 'pronta' || estado.chave === 'aprovado' ? 'pronto'
+    : p.espera || p.estado === 'reprovado_qa' ? 'espera' : 'aberto';
+  const texto = estado.chave === 'pronta' || estado.chave === 'aprovado' ? NOME_DA_CHAVE[estado.chave] : `${NOME_DA_CHAVE[estado.chave]} · ${estado.frase}`;
+  return { tipo, texto, estado };
 }
+/** @deprecated o início do redesenho mostra a miniatura real; nunca a letra do monograma (sai com a Parte C) */
 /** "AN" de "Aniversário do mercado": a capa do cartão quando o motor ainda não manda o quadro do filme */
 export function monograma(nome: string): string {
   // só letras e números contam (emoji e pontuação ficam de fora; Array.from não parte caractere fora do BMP)

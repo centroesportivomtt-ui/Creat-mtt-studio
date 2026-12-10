@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import Projeto from '@/componentes/Projeto';
+import '@/componentes/projeto/projeto.css';
 import { motorJson } from '@/lib/motor';
 import { USUARIOS, exigirSessao, temSessao, usuarioAtual } from '@/lib/sessao';
 import type { Projeto as TProjeto } from '@/lib/estados';

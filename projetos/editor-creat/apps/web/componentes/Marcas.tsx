@@ -1,9 +1,11 @@
 'use client';
-// Clientes e marcas (onda 4, item 5): a logo de cada cliente e as poses do mascote. Com a logo cadastrada, o fecho do filme
-// daquele cliente assina com ela sozinho (o diretor não precisa lembrar). A imagem é conferida e regravada pelo motor;
-// a logo nunca vai para o git. Cada ficha mostra a logo num fundo xadrez, como no arquivo de design: dá para ver se o fundo
-// é transparente de verdade antes de ela entrar no filme.
+// Clientes e marcas (redesenho, seção 5.8): uma linha por cliente (logo de 40 num quadro neutro, nome, estado da logo) que
+// abre a gaveta do cliente. Com a logo cadastrada, o fecho do filme daquele cliente assina com ela sozinho. A imagem é
+// conferida e regravada pelo motor; a logo nunca vai para o git. Só dentro da gaveta a logo aparece no fundo xadrez, que
+// serve para conferir se o fundo é transparente de verdade antes de ela entrar no filme.
+import { ChevronRight, CircleAlert, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Gaveta from '@/componentes/Gaveta';
 import { nomeCliente } from '@/lib/estados';
 
 export type Marca = { slug: string; nome: string; logo: boolean; atualizado: string | null; mascote: string[];
@@ -30,6 +32,7 @@ export async function lerMarcas(): Promise<ListaMarcas | null> {
 }
 
 type Recado = { tipo: 'ok' | 'erro'; texto: string } | null;
+const iniciais = (nome: string) => nome.split(/[\s.-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '·';
 
 export default function Marcas() {
   const [l, setL] = useState<ListaMarcas | null>(null);
@@ -37,6 +40,8 @@ export default function Marcas() {
   const [extras, setExtras] = useState<string[]>([]);
   const [novo, setNovo] = useState('');
   const [erroNovo, setErroNovo] = useState('');
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [novoAberto, setNovoAberto] = useState(false);
   const carregar = useCallback(async () => {
     const c = await lerMarcas();
     if (c) { setL(c); setFalhou(false); } else setFalhou(true);
@@ -46,31 +51,66 @@ export default function Marcas() {
   const cadastradas = new Map((l?.marcas ?? []).map((m) => [m.slug, m]));
   const slugs = [...new Set([...(l?.marcas ?? []).map((m) => m.slug), ...(l?.fixos ?? []), ...extras])];
   return (
-    <div className="marcas" data-teste="marcas">
-      {falhou && !l && <p className="erro" role="alert">Não deu para ler as marcas agora. Recarregue a página.</p>}
-      {!l && !falhou && <p className="aviso" aria-busy="true">Lendo as marcas…</p>}
+    <div data-teste="marcas">
+      {falhou && !l && <p className="cartela cartela--pequena" role="alert"><CircleAlert aria-hidden="true" />Não deu para ler as marcas agora. Recarregue a página.</p>}
+      {!l && !falhou && <p className="pg-nota" aria-busy="true">Lendo as marcas…</p>}
       {l && (
-        <ul className="marcas__lista">
-          {slugs.map((s) => <FichaMarca key={s} slug={s} m={cadastradas.get(s) ?? null} aoMudar={carregar} />)}
+        <ul className="lista">
+          {slugs.map((s) => {
+            const m = cadastradas.get(s) ?? null;
+            const nome = nomeCliente(s, m?.nome);
+            const versao = encodeURIComponent(m?.atualizado ?? '0');
+            return (
+              <li key={s}>
+                <Gaveta titulo={nome} aberta={aberta === s} aoMudar={(a) => setAberta(a ? s : null)} teste={`gaveta-marca-${s}`}
+                  gatilho={
+                    <button type="button" className="linha" data-teste={`marca-linha-${s}`}>
+                      <span className="pg-logo linha__icone" aria-hidden="true">
+                        {m?.logo ? <img src={`/api/motor/v1/marcas/${s}/logo?v=${versao}`} alt="" width={40} height={40} loading="lazy" decoding="async" /> : <span>{iniciais(nome)}</span>}
+                      </span>
+                      <span className="linha__texto">
+                        <span className="linha__titulo">{nome}</span>
+                        <span className="linha__apoio">{m?.logo ? 'Logo cadastrada' : s === 'creat-mtt' ? 'A marca da casa' : <span className="pg-etiqueta">sem logo</span>}{m?.mascote.length ? ` · ${m.mascote.length} poses do mascote` : ''}</span>
+                      </span>
+                      <span />
+                      <ChevronRight className="linha__seta" aria-hidden="true" />
+                    </button>
+                  }>
+                  <FichaMarca slug={s} m={m} aoMudar={carregar} />
+                </Gaveta>
+              </li>
+            );
+          })}
+          <li>
+            <Gaveta titulo="Outro cliente" aberta={novoAberto} aoMudar={setNovoAberto} teste="gaveta-marca-nova"
+              gatilho={
+                <button type="button" className="linha" data-teste="marca-outro">
+                  <span className="linha__icone" aria-hidden="true"><Plus /></span>
+                  <span className="linha__texto"><span className="linha__titulo">Outro cliente</span></span>
+                </button>
+              }>
+              <form className="pg-form-curto" onSubmit={(e) => {
+                e.preventDefault();
+                const s = slugCliente(novo);
+                if (!s) { setErroNovo('Escreva o nome do cliente com letras ou números.'); return; }
+                setErroNovo('');
+                setExtras((x) => (x.includes(s) || slugs.includes(s) ? x : [...x, s]));
+                setNovo('');
+                setNovoAberto(false);
+                window.setTimeout(() => setAberta(s), 420);
+              }}>
+                <label className="campo">
+                  <span className="campo__rotulo">Nome do cliente</span>
+                  <input className="campo" value={novo} onChange={(e) => setNovo(e.currentTarget.value)} maxLength={60} placeholder="Ex.: Padaria Pão Quente"
+                    autoComplete="off" data-teste="marca-novo" />
+                </label>
+                {erroNovo && <p className="cartela cartela--pequena" role="alert"><CircleAlert aria-hidden="true" />{erroNovo}</p>}
+                <div className="pg-acoes"><button className="botao botao--vez" type="submit" data-teste="marca-novo-ok">Abrir a ficha</button></div>
+              </form>
+            </Gaveta>
+          </li>
         </ul>
       )}
-      <form className="marcas__novo" onSubmit={(e) => {
-        e.preventDefault();
-        const s = slugCliente(novo);
-        if (!s) { setErroNovo('Escreva o nome do cliente com letras ou números.'); return; }
-        setErroNovo('');
-        setExtras((x) => (x.includes(s) || slugs.includes(s) ? x : [...x, s]));
-        setNovo('');
-        window.setTimeout(() => document.querySelector<HTMLElement>(`[data-teste=marca-${s}] [data-teste=marca-enviar] input`)?.focus(), 40);
-      }}>
-        <label className="campo">
-          <span className="campo__rotulo">Outro cliente</span>
-          <input className="entrada" value={novo} onChange={(e) => setNovo(e.currentTarget.value)} maxLength={60} placeholder="Ex.: Padaria Pão Quente"
-            autoComplete="off" data-teste="marca-novo" />
-        </label>
-        <button className="botao botao--secundario" type="submit" data-teste="marca-novo-ok">Abrir a ficha</button>
-        {erroNovo && <p className="erro" role="alert">{erroNovo}</p>}
-      </form>
     </div>
   );
 }
@@ -113,65 +153,70 @@ function FichaMarca({ slug, m, aoMudar }: { slug: string; m: Marca | null; aoMud
   }
   const med = m?.medidas;
   return (
-    <li className="marca" data-teste={`marca-${slug}`} data-logo={m?.logo ? 'sim' : 'nao'}>
-      <div className="marca__xadrez">
-        {m?.logo
-          ? <img src={`/api/motor/v1/marcas/${slug}/logo?v=${versao}`} alt={`Logo de ${nome}`} width={96} height={96} data-teste="marca-previa" />
-          : <span aria-hidden="true">{nome.slice(0, 2).toUpperCase()}</span>}
-      </div>
-      <div className="marca__corpo">
-        <p className="marca__nome">{nome}</p>
-        <p className="marca__estado">
+    <div className="pg-marca" data-teste={`marca-${slug}`} data-logo={m?.logo ? 'sim' : 'nao'}>
+      <div className="pg-marca__topo">
+        <div className="pg-xadrez">
+          {m?.logo
+            ? <img src={`/api/motor/v1/marcas/${slug}/logo?v=${versao}`} alt={`Logo de ${nome}`} width={128} height={128} data-teste="marca-previa" />
+            : <span aria-hidden="true">{nome.slice(0, 2).toUpperCase()}</span>}
+        </div>
+        <p className="pg-nota">
           {m?.logo
             ? <>Logo cadastrada{med?.w ? ` · ${med.w} × ${med.h} px` : ''}{med?.alfa === true ? ' · fundo transparente' : med?.alfa === false ? ' · fundo cheio' : ''}. O fecho dos filmes de {nome} assina com ela.</>
             : slug === 'creat-mtt' ? <>A marca da casa: sem cliente no pedido, o fecho já assina com a creat.MTT.</>
-              : <>Sem logo: o fecho dos filmes de {nome} sai com a marca da creat.MTT.</>}
+              : <>Sem logo: o fecho dos filmes de {nome} sai com a marca da creat.MTT. Mande PNG com fundo transparente, de 512 a 2048 px.</>}
         </p>
-        <div className="marca__acoes">
-          <label className="botao botao--secundario botao--pequeno marca__arquivo" data-teste="marca-enviar" aria-busy={indo === 'logo'}>
-            {indo === 'logo' ? 'Conferindo a imagem…' : m?.logo ? 'Trocar a logo' : 'Enviar a logo'}
-            <input className="so-leitor" type="file" accept="image/png,image/jpeg,image/webp" disabled={Boolean(indo)}
-              onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void enviar('logo', f, 'Logo'); }} />
-          </label>
-          {m?.logo && !confirmar && (
-            <button ref={voltaFoco} type="button" className="botao botao--perigo botao--pequeno" disabled={Boolean(indo)} data-teste="marca-apagar"
-              onClick={() => setConfirmar(true)}>Apagar a logo</button>
-          )}
-          {m?.logo && confirmar && (
-            <span className="marca__confirmar" role="group" aria-label="Confirmar apagar a logo">
-              <button type="button" className="botao botao--perigo-cheio botao--pequeno" disabled={Boolean(indo)} data-teste="marca-apagar-sim"
-                onClick={() => void apagar('logo', 'Logo')}>Apagar mesmo</button>
-              <button type="button" className="botao botao--fantasma botao--pequeno" onClick={() => setConfirmar(false)}>Manter</button>
-            </span>
-          )}
-        </div>
-        {recado && <p className={recado.tipo === 'erro' ? 'erro' : 'marca__ok'} role={recado.tipo === 'erro' ? 'alert' : 'status'} data-teste="marca-recado">{recado.texto}</p>}
-        <details className="marca__mascote">
-          <summary>Mascote · {m?.mascote.length ?? 0} de {POSES.length} poses</summary>
-          <p className="aviso">PNG com fundo transparente, a arte aprovada de cada pose. O editor nunca redesenha o mascote.</p>
-          <p className="aviso" data-teste="mascote-ainda-nao">Por enquanto as poses só ficam guardadas aqui: o filme ainda não usa o mascote (só a logo entra no fecho).</p>
-          <ul className="marca__poses">
-            {POSES.map((p) => {
-              const tem = Boolean(m?.mascote.includes(p.id));
-              return (
-                <li key={p.id} className="marca__pose" data-pose={p.id}>
-                  <div className="marca__xadrez marca__xadrez--pequeno">
-                    {tem ? <img src={`/api/motor/v1/marcas/${slug}/mascote/${p.id}?v=${versao}`} alt={`Mascote de ${nome}: ${p.rotulo.toLowerCase()}`} width={64} height={64} loading="lazy" />
-                      : <span aria-hidden="true">—</span>}
-                  </div>
-                  <span>{p.rotulo}</span>
-                  <label className="botao botao--fantasma botao--pequeno marca__arquivo" aria-busy={indo === `mascote/${p.id}`}>
-                    {indo === `mascote/${p.id}` ? 'Conferindo…' : tem ? 'Trocar' : 'Enviar'}
-                    <span className="so-leitor"> a pose {p.rotulo.toLowerCase()}</span>
-                    <input className="so-leitor" type="file" accept="image/png,image/webp" disabled={Boolean(indo)}
-                      onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void enviar(`mascote/${p.id}`, f, `Pose “${p.rotulo}”`); }} />
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-        </details>
       </div>
-    </li>
+      <div className="pg-acoes">
+        <label className={`botao ${m?.logo ? 'botao--sec' : 'botao--vez'} pg-arquivo`} data-teste="marca-enviar" aria-busy={indo === 'logo'}>
+          {indo === 'logo' ? 'Conferindo a imagem…' : m?.logo ? 'Trocar logo' : 'Enviar a logo'}
+          <input className="so-leitor" type="file" accept="image/png,image/jpeg,image/webp" disabled={Boolean(indo)}
+            onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void enviar('logo', f, 'Logo'); }} />
+        </label>
+        {m?.logo && !confirmar && (
+          <button ref={voltaFoco} type="button" className="botao botao--fantasma" disabled={Boolean(indo)} data-teste="marca-apagar"
+            onClick={() => setConfirmar(true)}>Apagar a logo…</button>
+        )}
+      </div>
+      {m?.logo && confirmar && (
+        <div className="cartela" role="group" aria-label="Confirmar apagar a logo">
+          <CircleAlert aria-hidden="true" />
+          <p className="cartela__frase">Apagar a logo de {nome}?</p>
+          <p className="cartela__apoio">Os próximos filmes saem com a marca da creat.MTT no fecho.</p>
+          <span className="pg-acoes">
+            <button type="button" className="botao" disabled={Boolean(indo)} data-teste="marca-apagar-sim" onClick={() => void apagar('logo', 'Logo')}>Apagar</button>
+            <button type="button" className="botao botao--fantasma" onClick={() => setConfirmar(false)}>Manter</button>
+          </span>
+        </div>
+      )}
+      {recado && (recado.tipo === 'erro'
+        ? <p className="cartela cartela--pequena" role="alert" data-teste="marca-recado"><CircleAlert aria-hidden="true" />{recado.texto}</p>
+        : <p className="pg-ok" role="status" data-teste="marca-recado">{recado.texto}</p>)}
+      <details className="pg-recolhido">
+        <summary>Mascote · {m?.mascote.length ?? 0} de {POSES.length} poses</summary>
+        <p className="pg-nota">PNG com fundo transparente, a arte aprovada de cada pose. A equipe nunca redesenha o mascote.</p>
+        <p className="pg-nota" data-teste="mascote-ainda-nao">Por enquanto as poses só ficam guardadas aqui: o filme ainda não usa o mascote (só a logo entra no fecho).</p>
+        <ul className="pg-poses">
+          {POSES.map((p) => {
+            const tem = Boolean(m?.mascote.includes(p.id));
+            return (
+              <li key={p.id} data-pose={p.id}>
+                <div className="pg-xadrez pg-xadrez--pequeno">
+                  {tem ? <img src={`/api/motor/v1/marcas/${slug}/mascote/${p.id}?v=${versao}`} alt={`Mascote de ${nome}: ${p.rotulo.toLowerCase()}`} width={56} height={56} loading="lazy" />
+                    : <span aria-hidden="true">—</span>}
+                </div>
+                <span>{p.rotulo}</span>
+                <label className="botao botao--sec botao--pequeno pg-arquivo" aria-busy={indo === `mascote/${p.id}`}>
+                  {indo === `mascote/${p.id}` ? 'Conferindo…' : tem ? 'Trocar' : 'Enviar'}
+                  <span className="so-leitor"> a pose {p.rotulo.toLowerCase()}</span>
+                  <input className="so-leitor" type="file" accept="image/png,image/webp" disabled={Boolean(indo)}
+                    onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void enviar(`mascote/${p.id}`, f, `Pose “${p.rotulo}”`); }} />
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+    </div>
   );
 }

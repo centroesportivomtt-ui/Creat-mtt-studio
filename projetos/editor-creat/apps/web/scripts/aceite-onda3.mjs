@@ -333,41 +333,50 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     const C1 = await escuro.newPage();
     vigiar(C1, 'caderno-escuro');
     await C1.goto(`${BASE}/caderno`);
+    // redesenho 10/12: "Apagar" mora no menu "…" da linha (portal); a confirmação é uma cartela dentro do menu
+    const abrirApagar = async (pg, item) => {
+      await pg.click(`${item} [data-teste=memoria-menu]`);
+      await pg.click('[data-teste=memoria-apagar]');
+      await pg.waitForSelector('.menu-mais__pergunta', { timeout: 5000 });
+    };
+    const perguntaMenu = (pg) => pg.locator('.menu-mais__pergunta').first().textContent().then((t) => (t ?? '').replace(/\s+/g, ' ').trim());
+    const confirmarMenu = (pg) => pg.click('[data-teste=memoria-apagar-confirmar]');
     const regraDono = '[data-teste=caderno-regras] [data-id=r_dono_1a2b3c4d]';
     await C1.waitForSelector(regraDono, { timeout: 10000 });
     const origem = await texto(C1, `${regraDono} small`);
     const apagada = await texto(C1, '[data-teste=caderno-regras] [data-id=r_dono_5e6f7a8b] small');
     const casa = await texto(C1, '[data-teste=caderno-regras] [data-id=r_retencao]');
-    const casaBotao = await C1.locator('[data-teste=caderno-regras] [data-id=r_retencao] button').count();
+    const casaBotao = await C1.locator('[data-teste=caderno-regras] [data-id=r_retencao] [data-teste=memoria-menu]').count();
     const hoje = new Date();
-    const dataBr = `${String(hoje.getUTCDate()).padStart(2, '0')}/${String(hoje.getUTCMonth() + 1).padStart(2, '0')}/${hoje.getUTCFullYear()}`;
-    await C1.click(`${regraDono} [data-teste=memoria-apagar]`);
-    await C1.waitForSelector(`${regraDono} [data-teste=memoria-confirma]`, { timeout: 5000 });
-    const confirma = await texto(C1, `${regraDono} [data-teste=memoria-confirma]`);
+    const dataBr = `${String(hoje.getUTCDate()).padStart(2, '0')}/${String(hoje.getUTCMonth() + 1).padStart(2, '0')}`; // redesenho: origem sem o ano
+    await abrirApagar(C1, regraDono);
+    const confirma = await perguntaMenu(C1);
     await print(C1, '11-caderno-regras', 'escuro', regraDono);
     const C2 = await claro.newPage();
     vigiar(C2, 'caderno-claro');
     await C2.goto(`${BASE}/caderno`);
     await C2.waitForSelector(regraDono, { timeout: 10000 });
-    await C2.click(`${regraDono} [data-teste=memoria-apagar]`);
+    await abrirApagar(C2, regraDono);
     await print(C2, '11-caderno-regras', 'claro', regraDono);
-    await C1.click(`${regraDono} [data-teste=memoria-confirmar]`);
+    await confirmarMenu(C1);
     await C1.waitForSelector(regraDono, { state: 'detached', timeout: 8000 });
     const feitoRegra = await texto(C1, '[data-teste=caderno-regras] [data-teste=memoria-feito]');
     ok('onda 3 · S3.7a: regra do dono com "De: {nome} · V2 · data" e "Apagar"; projeto apagado diz "projeto apagado"; a da casa diz "Fixa da casa" sem botão; confirmação com o que acontece; some e diz "Regra apagada."',
-      origem === `De: Aceite onda3 · Super Kal · V2 · ${dataBr}` && apagada === 'De: projeto apagado · V1 · 12/11/2026' && /Fixa da casa/.test(casa) && casaBotao === 0
+      origem === `do Aceite onda3 · Super Kal · V2 · ${dataBr}` && apagada === 'de um projeto antigo · V1 · 12/11' && /da casa/.test(casa) && casaBotao === 0
         && /Deixa de valer nos próximos filmes\. Nenhum filme é refeito\./.test(confirma) && /A conferência que nasceu junto continua/.test(confirma) && feitoRegra === 'Regra apagada.',
       `${origem} | ${apagada} | ${confirma.slice(0, 80)} | ${feitoRegra}`);
     const checaDono = '[data-teste=caderno-checagens] [data-id=c_dono_1a2b3c4d]';
-    await C1.click(`${checaDono} [data-teste=memoria-apagar]`);
-    const confChe = await texto(C1, `${checaDono} [data-teste=memoria-confirma]`);
-    await C1.click(`${checaDono} [data-teste=memoria-confirmar]`);
+    await C1.click('[data-teste=filtro-conferencias]');
+    await abrirApagar(C1, checaDono);
+    const confChe = await perguntaMenu(C1);
+    await confirmarMenu(C1);
     await C1.waitForSelector(checaDono, { state: 'detached', timeout: 8000 });
     const feitoChe = await texto(C1, '[data-teste=caderno-checagens] [data-teste=memoria-feito]');
     const vocDono = `[data-teste=caderno-vocabulario] [data-id=${sem?.vocabulario_id}]`;
-    await C1.click(`${vocDono} [data-teste=memoria-apagar]`);
-    const confVoc = await texto(C1, `${vocDono} [data-teste=memoria-confirma]`);
-    await C1.click(`${vocDono} [data-teste=memoria-confirmar]`);
+    await C1.click('[data-teste=filtro-palavras]');
+    await abrirApagar(C1, vocDono);
+    const confVoc = await perguntaMenu(C1);
+    await confirmarMenu(C1);
     await C1.waitForSelector(vocDono, { state: 'detached', timeout: 8000 });
     const feitoVoc = await texto(C1, '[data-teste=caderno-vocabulario] [data-teste=memoria-feito]');
     const depois = await motor('memoria');
@@ -377,12 +386,14 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       `${feitoChe} | ${feitoVoc}`);
     // onda 4 do redesenho: o prazo da conversa mora em Sistema (o Caderno virou telas)
     await C1.goto(`${BASE}/sistema`);
+    await C1.click('[data-teste=sistema-conversa]');
     await C1.waitForSelector('[data-teste=caderno-retencao]', { timeout: 10000 });
     const ret90 = await texto(C1, '[data-teste=caderno-retencao]');
     await C1.locator('[data-teste=caderno-conversa]').scrollIntoViewIfNeeded();
     await print(C1, '12-caderno-prazo', 'escuro', '[data-teste=caderno-conversa]');
     await motor('_teste/conversa', { retencao: 0 });
     await C2.goto(`${BASE}/sistema`);
+    await C2.click('[data-teste=sistema-conversa]');
     await C2.waitForSelector('[data-teste=caderno-retencao]', { timeout: 10000 });
     const ret0 = await texto(C2, '[data-teste=caderno-retencao]');
     await print(C2, '12-caderno-prazo', 'claro', '[data-teste=caderno-conversa]');

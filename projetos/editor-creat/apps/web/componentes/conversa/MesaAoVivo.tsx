@@ -9,6 +9,46 @@ import { agenteDoPasso, quem, rotuloEtapa, rotuloPasso } from '@/lib/equipe';
 import { blocosDaMesa, type Fio, type LinhaMesa, type PassoMesa, type Progresso } from '@/lib/fio';
 import GrupoMesa from './GrupoMesa';
 import { BlocoLeitura, gruposPorEtapa, LinhaRecolhida } from './Rodada';
+import type { Bloco } from '@/lib/fio';
+import type { ReactNode } from 'react';
+
+type Rodada = Extract<Bloco, { k: 'rodada' }>;
+const CAUSA: Record<string, [string, string]> = {
+  reprovou: ['segurada pela conferência', 'seguradas pela conferência'],
+  erro: ['parou com erro', 'pararam com erro'],
+  parou: ['interrompida', 'interrompidas'],
+  entregue: ['entregue antes', 'entregues antes'],
+  feito: ['feita antes', 'feitas antes'],
+};
+/** As rodadas antigas numa linha só: "30 tentativas antes · 16 pararam com erro, 14 seguradas". Cada causa é um número;
+ *  o detalhe de cada rodada continua dentro, recolhido. */
+function Tentativas({ antigas, grupo }: { antigas: Rodada[]; grupo: (g: { id: number; linhas: LinhaMesa[] }) => ReactNode }) {
+  const porCausa = new Map<string, number>();
+  for (const b of antigas) porCausa.set(b.resultado, (porCausa.get(b.resultado) ?? 0) + 1);
+  const partes = [...porCausa.entries()].sort((a, b) => b[1] - a[1])
+    .map(([c, n]) => `${n} ${(CAUSA[c] ?? [c, c])[n === 1 ? 0 : 1]}`);
+  return (
+    <li className="mesa-rodada pj-tentativas" data-teste="mesa-tentativas">
+      <details>
+        <summary className="mesa-rodada__resumo pj-tentativas__resumo">
+          <span className="pj-tentativas__n">{antigas.length}</span>
+          <span className="pj-tentativas__texto">
+            <b>{antigas.length === 1 ? 'rodada antes desta' : 'rodadas antes desta'}</b>
+            <span>{partes.join(' · ')}</span>
+          </span>
+          <span className="mesa-rodada__ver" aria-hidden="true">ver</span>
+        </summary>
+        <ol className="mesa-rodada__lista">
+          {antigas.map((b) => (
+            <LinhaRecolhida key={`b${b.i}`} b={b} teste="mesa-rodada">
+              {() => <ol className="mesa-rodada__lista">{gruposPorEtapa(b.linhas).map(grupo)}</ol>}
+            </LinhaRecolhida>
+          ))}
+        </ol>
+      </details>
+    </li>
+  );
+}
 import { Avatar, Avatares, decorrido, useAgora } from './Pecas';
 
 const CHAVE_BASTIDORES = 'editor:bastidores';
@@ -108,15 +148,19 @@ export default function MesaAoVivo({ montado, progresso, arquivos, conectado, ao
   const { blocos } = blocosDaMesa(linhas);
   const ultimaRodada = blocos.length && blocos[blocos.length - 1].k === 'rodada' ? blocos.length - 1 : -1;
   const temLinhas = linhas.length > 0;
+  // redesenho 10/12 (dono: "dezenas de linhas Rodada · parou com erro"): as rodadas antigas viram UMA linha de tentativas,
+  // agrupada por causa. O conteúdo continua montado dentro do <details> (a busca e o leitor de tela acham tudo).
+  const antigas = blocos.filter((b): b is Extract<typeof b, { k: 'rodada' }> => b.k === 'rodada' && b.i !== ultimaRodada && !b.rodando);
+  const primeiraAntiga = antigas[0]?.i ?? -1;
   if (!temLinhas && !montado.temConversa) return null;
   return (
     <section className="cartao bloco-mesa" id="mesa" aria-labelledby="t-mesa" data-teste="mesa-ao-vivo">
-      <h2 className="cartao__titulo" id="t-mesa">
-        Mesa ao vivo
-        <span className="ao-vivo" data-conectado={conectado} style={{ marginLeft: 'auto' }}>{conectado ? 'ao vivo' : 'sem sinal · reconectando…'}</span>
+      <h2 className="cartao__titulo pj-mesa__titulo" id="t-mesa">
+        Como foi feito
+        {montado.mesaRodando && <span className="ao-vivo" data-conectado={conectado}>{conectado ? 'ao vivo' : 'sem sinal · reconectando…'}</span>}
       </h2>
       <AgoraNaMesa agora={montado.agora} />
-      {!montado.agora.length && temLinhas && <p className="agora agora--parado">Ninguém trabalhando agora. {montado.mesaRodando ? '' : 'A mesa espera o próximo passo.'}</p>}
+      {!montado.agora.length && temLinhas && <p className="agora agora--parado">{montado.mesaRodando ? 'A equipe passa para o próximo passo.' : 'A equipe espera o próximo passo.'}</p>}
       <div className="bloco-mesa__ferramentas">
         <Taximetro montado={montado} />
         <button type="button" className="chip-alternar" aria-pressed={bastidores} onClick={() => setBastidores(!bastidores)} data-teste="bastidores">
@@ -129,17 +173,14 @@ export default function MesaAoVivo({ montado, progresso, arquivos, conectado, ao
             if (b.k === 'leitura') return <BlocoLeitura key={`b${b.i}`} b={b} progresso={progresso} arquivos={arquivos} bastidores={bastidores} atual={b.i === blocos.length - 1} />;
             const grupo = (g: { id: number; linhas: LinhaMesa[] }) => <GrupoMesa key={`m${g.id}`} linhas={g.linhas} progresso={progresso} arquivos={arquivos} bastidores={bastidores} />;
             if (b.i === ultimaRodada || b.rodando) return gruposPorEtapa(b.linhas).map(grupo);
-            return (
-              <LinhaRecolhida key={`b${b.i}`} b={b} teste="mesa-rodada">
-                {() => <ol className="mesa-rodada__lista">{gruposPorEtapa(b.linhas).map(grupo)}</ol>}
-              </LinhaRecolhida>
-            );
+            if (b.i !== primeiraAntiga) return null;
+            return <Tentativas key="tentativas" antigas={antigas} grupo={grupo} />;
           })}
         </ol>
       )}
       {montado.temConversa && (
         <button type="button" className="botao botao--fantasma bloco-mesa__conversa" onClick={aoAbrirConversa} data-teste="mesa-abrir-conversa">
-          Ver a mesa junto da conversa ({montado.falas} fala{montado.falas === 1 ? '' : 's'})
+          Ver junto da conversa ({montado.falas} fala{montado.falas === 1 ? '' : 's'})
         </button>
       )}
     </section>

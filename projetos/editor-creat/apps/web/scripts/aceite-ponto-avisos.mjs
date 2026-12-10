@@ -275,7 +275,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
       await ctx.addCookies(await ctxA.cookies());
       const pg = await ctx.newPage();
       vigiar(pg, nome);
-      await pg.goto(`${BASE}/sistema`);
+      await pg.goto(`${BASE}/sistema#avisos`);
       const est = await estadoAvisos(pg, '[data-teste=avisos-sistema]');
       return { pg, est };
     };
@@ -290,7 +290,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
     await print(neg.pg, '12-avisos-negado-celular', '[data-teste=avisos-sistema]');
     await motor('_falso/avisos', { ligado: false });
     const off = await telaSistema(await celular('dark'), 'motor-sem-avisos', PUSH_FALSO);
-    const offTexto = await texto(off.pg, '[data-teste=avisos-sistema] .chave__estado');
+    const offTexto = await texto(off.pg, '[data-teste=avisos-sistema] .linha__apoio');
     await print(off.pg, '13-avisos-indisponiveis-celular', '[data-teste=avisos-sistema]');
     await motor('_falso/avisos', { ligado: true });
     ok('09/12 · avisos 2a: sem suporte, iPhone fora do app (2 passos), negado (como reativar) e motor sem avisos: cada um em uma linha, interruptor travado',
@@ -316,7 +316,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
     const post1 = avisosReq.find((x) => x.m === 'POST' && /assinatura$/.test(x.url));
     await L.waitForSelector('[data-teste=avisos-aparelhos] li', { timeout: 8000 }).catch(() => {});
     const lista = await texto(L, '[data-teste=avisos-aparelhos]');
-    const linhaEstado = await texto(L, '[data-teste=avisos-sistema] .chave__estado');
+    const linhaEstado = await texto(L, '[data-teste=avisos-sistema] .linha__apoio');
     ok('09/12 · avisos 2b: a permissão só é pedida no toque; liga com a chave pública do motor, o /sw.js ativo e a assinatura (Android, Marcos) vai ao editor',
       pedidosAntes === null && estL === 'ligado' && linhaEstado === 'Avisos ligados neste aparelho' && Buffer.from(usada ?? '', 'base64').toString('base64url') === chaveMotor
         && swAtivo.endsWith('/sw.js') && post1?.corpo?.endpoint === 'https://push.exemplo.test/aceite/assinatura-1' && post1?.corpo?.chaves?.auth === 'aceiteAuth_456'
@@ -364,7 +364,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
       `${estProj}: ${fraseProj} | iPhone ${iosP} | sem suporte ${semSupProj}`);
 
     // desligar: unsubscribe + DELETE com o endpoint
-    await L.goto(`${BASE}/sistema`);
+    await L.goto(`${BASE}/sistema#avisos`);
     await estadoAvisos(L, '[data-teste=avisos-sistema]');
     await L.click('[data-teste=avisos-chave]');
     const estOff = await L.waitForFunction(() => document.querySelector('[data-teste=avisos-sistema]')?.dataset.estado === 'desligado', null, { timeout: 10000 }).then(() => 'desligado', () => null);

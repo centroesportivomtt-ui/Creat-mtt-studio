@@ -1,17 +1,30 @@
 {
   "name": "Editor creat.MTT",
   "short_name": "Editor",
-  "description": "Sobe o material, escolhe o modo de edição, faz o pedido e recebe o filme pronto em até 30 minutos.",
+  "description": "Editor de vídeo da creat.MTT: você envia, a equipe edita e você aprova.",
   "lang": "pt-BR",
   "start_url": "/projetos",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#131315",
-  "theme_color": "#131315",
+  "background_color": "#0E0D0C",
+  "theme_color": "#0E0D0C",
   "icons": [
-    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "/icone-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icone-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icone.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ]
 }

@@ -134,6 +134,9 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   }
   const texto = (pg, sel) => pg.locator(sel).first().textContent({ timeout: 8000 }).then((t) => (t ?? '').replace(/\s+/g, ' ').trim(), () => '');
   const ficha = (s) => `[data-teste=marca-${s}]`;
+  // redesenho 10/12: cada cliente é uma linha; a ficha abre numa gaveta (uma por vez)
+  const abrirFicha = async (pg, slug) => { await pg.click(`[data-teste=marca-linha-${slug}]`); await pg.waitForSelector(ficha(slug), { timeout: 10000 }); };
+  const fecharFicha = async (pg) => { await pg.keyboard.press('Escape'); await pg.waitForSelector('[data-teste^=marca-][data-logo]', { state: 'detached', timeout: 5000 }).catch(() => {}); await dormir(450); };
 
   try {
     await motor('_falso/entregas', { ligado: false });
@@ -147,8 +150,11 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
 
     // ---------- 5.6: no Caderno, enviar a logo, ver a prévia, trocar, recusar a pequena e apagar ----------
     await A.goto(`${BASE}/clientes#marcas`);
+    await A.waitForSelector('[data-teste=marca-linha-super-kal]', { timeout: 15000 });
+    const fichasAntes = await A.locator('[data-teste^=marca-linha-]').count();
+    await print(A, '01-marcas-lista', 'escuro', '[data-teste=marcas]');
+    await abrirFicha(A, 'super-kal');
     await A.waitForSelector(`${ficha('super-kal')}[data-logo=nao]`, { timeout: 15000 });
-    const fichasAntes = await A.locator('[data-teste^=marca-][data-logo]').count();
     await print(A, '01-marcas-sem-logo', 'escuro', '#marcas');
     await A.setInputFiles(`${ficha('super-kal')} [data-teste=marca-enviar] input`, LOGO);
     await A.waitForSelector(`${ficha('super-kal')}[data-logo=sim]`, { timeout: 15000 });
@@ -157,12 +163,13 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       return img && img.complete && img.naturalWidth > 0 ? { w: img.naturalWidth, alt: img.alt } : null;
     }, `${ficha('super-kal')} img[data-teste=marca-previa]`, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
     const recado1 = await texto(A, `${ficha('super-kal')} [data-teste=marca-recado]`);
-    const estado1 = await texto(A, `${ficha('super-kal')} .marca__estado`);
+    const estado1 = await texto(A, `${ficha('super-kal')} .pg-nota`);
     const noDisco = fs.existsSync(path.join(DADOS, 'armazenamento', 'marcas', 'super-kal', 'logo.png'));
     ok('onda 4 · 5.6a: no Caderno, enviar a logo do Super Kal grava em marcas/super-kal e mostra a prévia com o tamanho',
       fichasAntes >= 3 && Boolean(previa?.w) && previa.alt === 'Logo de Super Kal' && noDisco && /1024 × 1024 px/.test(recado1) && /fundo transparente/.test(estado1),
       `${fichasAntes} fichas | prévia ${JSON.stringify(previa)} | ${recado1} | ${estado1}`);
     await B.goto(`${BASE}/clientes#marcas`);
+    await abrirFicha(B, 'super-kal');
     await B.waitForSelector(`${ficha('super-kal')}[data-logo=sim] img[data-teste=marca-previa]`, { timeout: 15000 });
     await print(A, '02-marcas-com-logo', 'escuro', ficha('super-kal'));
     await print(B, '02-marcas-com-logo', 'claro', ficha('super-kal'));
@@ -170,13 +177,13 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     // o recado só aparece depois que a ficha releu a lista: lido o recado, o estado da ficha já tem de dizer 800 × 800 (sem corrida)
     await A.setInputFiles(`${ficha('super-kal')} [data-teste=marca-enviar] input`, LOGO2);
     await A.waitForFunction((sel) => /800 × 800 px/.test(document.querySelector(sel)?.textContent ?? ''), `${ficha('super-kal')} [data-teste=marca-recado]`, { timeout: 10000 }).catch(() => {});
-    const estadoTroca = await A.evaluate((sel) => document.querySelector(sel)?.textContent ?? '', `${ficha('super-kal')} .marca__estado`);
+    const estadoTroca = await A.evaluate((sel) => document.querySelector(sel)?.textContent ?? '', `${ficha('super-kal')} .pg-nota`);
     const trocou = /800 × 800 px/.test(estadoTroca);
     await A.setInputFiles(`${ficha('super-kal')} [data-teste=marca-enviar] input`, PEQUENA);
     await A.waitForFunction((sel) => /pequena demais/.test(document.querySelector(sel)?.textContent ?? ''), `${ficha('super-kal')} [data-teste=marca-recado]`, { timeout: 10000 }).catch(() => {});
     const recusa = await texto(A, `${ficha('super-kal')} [data-teste=marca-recado]`);
     await print(A, '03-marcas-recusa', 'escuro', ficha('super-kal'));
-    const ficouAMesma = /800 × 800 px/.test(await texto(A, `${ficha('super-kal')} .marca__estado`));
+    const ficouAMesma = /800 × 800 px/.test(await texto(A, `${ficha('super-kal')} .pg-nota`));
     ok('onda 4 · 5.6b: trocar a logo vale na hora; a imagem pequena é recusada com a frase do dono e a logo anterior fica',
       trocou && /imagem pequena demais: mande com pelo menos 512 px no lado maior/.test(recusa) && ficouAMesma, `trocou ${trocou} (${estadoTroca.slice(0, 60)}) | ficou ${ficouAMesma} | ${recusa}`);
 
@@ -191,12 +198,16 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       apagou && /apagada/.test(recadoApagar) && /marca da creat\.MTT/.test(recadoApagar), recadoApagar);
 
     // outro cliente: a ficha abre pelo nome e o envio grava no slug certo
+    await fecharFicha(A);
+    await A.click('[data-teste=marca-outro]');
     await A.fill('[data-teste=marca-novo]', 'Padaria Pão Quente');
     await A.click('[data-teste=marca-novo-ok]');
     await A.waitForSelector(ficha('padaria-pao-quente'), { timeout: 5000 });
     await A.setInputFiles(`${ficha('padaria-pao-quente')} [data-teste=marca-enviar] input`, LOGO2);
     await A.waitForSelector(`${ficha('padaria-pao-quente')}[data-logo=sim]`, { timeout: 10000 });
     // a logo do Super Kal volta para o pedido mostrar "com logo"
+    await fecharFicha(A);
+    await abrirFicha(A, 'super-kal');
     await A.setInputFiles(`${ficha('super-kal')} [data-teste=marca-enviar] input`, LOGO);
     await A.waitForSelector(`${ficha('super-kal')}[data-logo=sim]`, { timeout: 10000 });
     const lista = await api(A, 'marcas');
@@ -205,6 +216,8 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
         && JSON.stringify(lista.corpo?.fixos) === JSON.stringify(['super-kal', 'creat-mtt', 'marcos']), JSON.stringify(lista.corpo).slice(0, 200));
 
     // nome de cliente comprido sem espaço (60 letras, o máximo do campo) não cria rolagem lateral no celular
+    await fecharFicha(A);
+    await A.click('[data-teste=marca-outro]');
     await A.fill('[data-teste=marca-novo]', 'A'.repeat(60));
     await A.click('[data-teste=marca-novo-ok]');
     const fichaLonga = await A.waitForSelector(ficha('a'.repeat(40)), { timeout: 5000 }).then(() => true, () => false);

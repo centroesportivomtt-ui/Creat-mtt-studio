@@ -1,5 +1,7 @@
 'use client';
-// Interruptor do som da claquete (onda 4). Fica neste aparelho (o editor é usado em evento e na rua: desligado por padrão).
+// Som da ilha (tela Sistema): interruptor na própria linha. Fica neste aparelho (o editor é usado em evento e na rua:
+// desligado por padrão). Ligado, toca a claquete ao aprovar e os sons do lápis; ao ligar, a claquete bate uma vez.
+import { Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { baterClaquete, ligarSom, somLigado } from '@/lib/som';
 
@@ -7,16 +9,14 @@ export default function SomClaquete() {
   const [ligado, setLigado] = useState<boolean | null>(null);
   useEffect(() => { setLigado(somLigado()); }, []);
   return (
-    <>
-      <button type="button" role="switch" aria-checked={Boolean(ligado)} className="chave chave--cartao" disabled={ligado === null} data-teste="som-claquete"
-        onClick={() => { const novo = !ligado; ligarSom(novo); setLigado(novo); if (novo) baterClaquete(true); }}>
-        <span className="chave__texto">
-          <span className="chave__nome">Batida da claquete ao aprovar</span>
-          <span className="chave__estado">{ligado ? 'Ligada neste aparelho' : 'Desligada'}</span>
-        </span>
-        <span className="chave__trilho" aria-hidden="true"><span className="chave__bola" /></span>
-      </button>
-      <p className="aviso" style={{ marginTop: 12, maxWidth: '62ch' }}>Um som curto e baixo quando você aprova uma versão. Nada toca na ilha ao vivo.</p>
-    </>
+    <button type="button" role="switch" aria-checked={Boolean(ligado)} className="linha" disabled={ligado === null} data-teste="som-claquete" id="som"
+      onClick={() => { const novo = !ligado; ligarSom(novo); setLigado(novo); if (novo) baterClaquete(true); }}>
+      <span className="linha__icone" aria-hidden="true"><Volume2 /></span>
+      <span className="linha__texto">
+        <span className="linha__titulo">Som da ilha</span>
+        <span className="linha__apoio">Claquete e lápis · {ligado ? 'ligado aqui' : 'desligado'}</span>
+      </span>
+      <span className="pg-trilho" aria-hidden="true" />
+    </button>
   );
 }

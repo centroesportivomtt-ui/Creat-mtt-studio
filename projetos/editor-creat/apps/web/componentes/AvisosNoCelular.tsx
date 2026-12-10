@@ -182,31 +182,43 @@ export default function AvisosNoCelular({ variante, usuario }: { variante: Varia
     desligando: 'Desligando…',
   };
   const idEstado = `avisos-estado-${variante}`;
-  const interruptor = (
+  const interruptor = variante === 'projeto' ? (
     <button type="button" role="switch" aria-checked={ligado} aria-describedby={idEstado} disabled={travado}
-      className={`chave ${variante === 'projeto' ? 'chave--menu avisos__chave' : 'chave--cartao'}`} data-teste="avisos-chave"
+      className="chave chave--menu avisos__chave" data-teste="avisos-chave"
       onClick={() => void (ligado ? desligar() : ligar())}>
       <span className="chave__texto">
         {/* no projeto a frase de cima já diz "quando ficar pronto": o nome fica curto */}
-        <span className="chave__nome">{variante === 'projeto' ? 'Avisar neste celular' : 'Avisar no celular quando ficar pronto'}</span>
+        <span className="chave__nome">Avisar neste celular</span>
         <span className="chave__estado" id={idEstado}>{textoEstado[estado]}</span>
       </span>
       <span className="chave__trilho" aria-hidden="true"><span className="chave__bola" /></span>
     </button>
+  ) : (
+    // tela Sistema (redesenho): interruptor na linha, como os outros ajustes
+    <button type="button" role="switch" aria-checked={ligado} aria-describedby={idEstado} disabled={travado}
+      className="linha" data-teste="avisos-chave" onClick={() => void (ligado ? desligar() : ligar())}>
+      <span className="linha__texto">
+        <span className="linha__titulo">Avisar quando ficar pronto</span>
+        <span className="linha__apoio" id={idEstado}>{textoEstado[estado]}</span>
+      </span>
+      <span className="pg-trilho" aria-hidden="true" />
+    </button>
   );
   const explica = estado === 'instalar' ? (
-    <ol className="avisos__passos" data-teste="avisos-instalar">
+    <ol className={variante === 'projeto' ? 'avisos__passos' : 'pg-avisos-passos'} data-teste="avisos-instalar">
       <li>Toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>.</li>
       <li>Abra por lá e ative aqui.</li>
     </ol>
   ) : estado === 'negado' ? (
-    <p className="aviso" data-teste="avisos-negado">{ios.current
+    <p className={variante === 'projeto' ? 'aviso' : 'pg-nota'} data-teste="avisos-negado">{ios.current
       ? 'Para reativar: Ajustes do iPhone → Notificações → Editor → Permitir.'
       : 'Para reativar: toque no cadeado ao lado do endereço → Notificações → Permitir.'}</p>
   ) : estado === 'sem-suporte' && variante === 'sistema' ? (
-    <p className="aviso">Use o Chrome no Android ou o app instalado no iPhone.</p>
+    <p className="pg-nota">Use o Chrome no Android ou o app instalado no iPhone.</p>
   ) : null;
-  const linhaRecado = recado && <p className={recado.tom === 'ok' ? 'aviso' : 'erro'} role="status" data-teste="avisos-recado">{recado.texto}</p>;
+  const linhaRecado = recado && (variante === 'projeto'
+    ? <p className={recado.tom === 'ok' ? 'aviso' : 'erro'} role="status" data-teste="avisos-recado">{recado.texto}</p>
+    : <p className={recado.tom === 'ok' ? 'pg-ok' : 'cartela cartela--pequena erro'} role="status" data-teste="avisos-recado">{recado.texto}</p>);
 
   if (variante === 'projeto') {
     // no projeto: só aparece quando ajuda (sem suporte, motor sem avisos ou ainda conferindo, a linha some)
@@ -220,32 +232,33 @@ export default function AvisosNoCelular({ variante, usuario }: { variante: Varia
       </div>
     );
   }
+  // tela Sistema: o conteúdo da gaveta "Avisos no celular" (o título é o da gaveta)
   return (
-    <section className="cartao" aria-labelledby="c-avisos" id="avisos" data-teste="avisos-sistema" data-estado={estado}>
-      <h2 className="cartao__titulo" id="c-avisos">Avisos no celular</h2>
-      {interruptor}
-      <div className="avisos">
-        {explica}
-        {ligado && (
-          <button type="button" className="botao botao--secundario botao--pequeno avisos__teste" onClick={() => void testar()} disabled={testando || indo} data-teste="avisos-teste">
+    <div className="pg-gaveta" id="avisos" data-teste="avisos-sistema" data-estado={estado}>
+      <p className="pg-nota">Feche o site e o celular avisa quando a versão fica pronta ou quando a equipe precisa de você.</p>
+      <ul className="lista"><li>{interruptor}</li></ul>
+      {explica}
+      {ligado && (
+        <div className="pg-acoes">
+          <button type="button" className="botao botao--sec" onClick={() => void testar()} disabled={testando || indo} data-teste="avisos-teste">
             {testando ? 'Mandando…' : 'Mandar um teste'}
           </button>
-        )}
-        {linhaRecado}
-        {aparelhos && aparelhos.length > 0 && (
-          <div>
-            <p className="campo__rotulo">Aparelhos com aviso ligado</p>
-            <ul className="avisos__aparelhos" data-teste="avisos-aparelhos">
-              {aparelhos.map((a) => (
-                <li key={a.id}>
-                  <b>{a.aparelho || 'Aparelho'}</b>{a.usuario ? ` · ${a.usuario}` : ''}{a.criada_em ? ` · desde ${dia(a.criada_em)}` : ''}
-                  {a.falhas > 0 ? <span className="avisos__falha"> · {a.falhas} falha{a.falhas === 1 ? '' : 's'}</span> : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    </section>
+        </div>
+      )}
+      {linhaRecado}
+      {aparelhos && aparelhos.length > 0 && (
+        <div className="campo">
+          <p className="campo__rotulo">Aparelhos com aviso ligado</p>
+          <ul className="pg-aparelhos" data-teste="avisos-aparelhos">
+            {aparelhos.map((a) => (
+              <li key={a.id}>
+                <b>{a.aparelho || 'Aparelho'}</b>{a.usuario ? ` · ${a.usuario}` : ''}{a.criada_em ? ` · desde ${dia(a.criada_em)}` : ''}
+                {a.falhas > 0 ? <span> · {a.falhas} falha{a.falhas === 1 ? '' : 's'}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,80 +1,71 @@
+import '../paginas.css';
 import Link from 'next/link';
-import { motorJson } from '@/lib/motor';
+import { OctagonPause } from 'lucide-react';
+import ListaProjetos, { type CartaoDados } from '@/componentes/ListaProjetos';
+import { motor, motorJson } from '@/lib/motor';
 import { exigirSessao, usuarioAtual } from '@/lib/sessao';
-import { CircleAlert, CircleCheck, Clock, Hand } from 'lucide-react';
-import { monograma, quando, rotuloTipo, seloDoProjeto, type ResumoProjeto, type Selo } from '@/lib/estados';
-
-const ICONE_SELO: Record<Selo['tipo'], React.ReactNode> = {
-  espera: <Hand size={16} strokeWidth={2} aria-hidden="true" />,
-  editando: <span className="ponto-vivo" aria-hidden="true" />,
-  pronto: <CircleCheck size={16} strokeWidth={2} aria-hidden="true" />,
-  problema: <CircleAlert size={16} strokeWidth={2} aria-hidden="true" />,
-  aberto: <Clock size={16} strokeWidth={2} aria-hidden="true" />,
-};
+import type { Projeto, ResumoProjeto } from '@/lib/estados';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Projetos' };
+
+// O resumo da lista não traz versões nem aprovação: para quem tem versão (entregue ou segurado), o início busca o projeto
+// inteiro e confere a capa no motor, para o cartão dizer a verdade (pronta x aprovada) e mostrar o quadro real.
+const COM_VERSAO = new Set(['entregue', 'reprovado_qa']);
+const MAX_DETALHE = 24;
+
+async function capaDe(pid: string, projeto: Projeto): Promise<string | null> {
+  const v = [...(projeto.versoes ?? [])].reverse().find((x) => x.estado === 'entregue');
+  if (!v) return null;
+  const chave = `saidas/${pid}/${v.id}/capa.jpg`;
+  try {
+    // HEAD: só confere que a capa existe (o motor responde HEAD nos arquivos); sem corpo, sem esperar download
+    const r = await motor(`/v1/arquivos/${chave}`, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
+    return r.ok ? `/api/motor/v1/arquivos/${chave}` : null;
+  } catch { return null; }
+}
+
+async function detalhar(lista: ResumoProjeto[]): Promise<CartaoDados[]> {
+  const alvo = new Set(lista.filter((p) => COM_VERSAO.has(p.estado)).slice(0, MAX_DETALHE).map((p) => p.id));
+  return Promise.all(lista.map(async (resumo): Promise<CartaoDados> => {
+    if (!alvo.has(resumo.id)) return { resumo };
+    const r = await motorJson<Projeto>(`/v1/projetos/${resumo.id}`);
+    if (!r.ok) return { resumo };
+    return { resumo, projeto: r.dados, capa: await capaDe(resumo.id, r.dados) };
+  }));
+}
 
 export default async function Projetos({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await exigirSessao('/projetos');
   const usuario = (await usuarioAtual()) ?? 'marcos';
   const busca = await searchParams;
-  const apagado = busca.apagado === '1';   // onda 3: volta do "Apagar para sempre"
+  const apagado = busca.apagado === '1';   // volta do "Apagar projeto"
   const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}`);
-  // resumo útil no topo (no lugar do "Ilha de edição" que não informava nada)
   const lista = r.ok ? r.dados : [];
-  const esperando = lista.filter((p) => ['espera', 'problema'].includes(seloDoProjeto(p).tipo)).length;
-  const editando = lista.filter((p) => seloDoProjeto(p).tipo === 'editando').length;
-  const prontos = lista.filter((p) => seloDoProjeto(p).tipo === 'pronto').length;
-  const resumo = [esperando && `${esperando} esperando você`, editando && `${editando} editando`, prontos && `${prontos} pronto${prontos > 1 ? 's' : ''} para ver`]
-    .filter(Boolean).join(' · ') || (lista.length ? 'Tudo em dia' : 'Mesa vazia');
+  const cartoes = r.ok ? await detalhar(lista) : [];
   return (
     <main className="pagina">
-      <div className="cabeca-pagina">
-        <div>
-          <p className="sobretitulo" data-teste="projetos-resumo">{resumo}</p>
-          <h1 className="titulo">Projetos</h1>
-        </div>
-        <Link className="botao botao--principal" href="/projetos/novo">Novo projeto</Link>
+      <div className="pg-cabeca">
+        <h1 className="pg-titulo">Projetos</h1>
+        {lista.length > 0 && <span className="pg-contador" data-teste="projetos-resumo">{lista.length} {lista.length === 1 ? 'projeto' : 'projetos'}</span>}
       </div>
       {apagado && (
-        <p className="aviso-apagado" role="status" data-teste="projeto-apagado">Projeto apagado. Os arquivos somem do servidor em alguns minutos.</p>
+        <p className="pg-nota" role="status" data-teste="projeto-apagado">Projeto apagado. Os arquivos somem do servidor em alguns minutos.</p>
       )}
       {!r.ok ? (
-        <p className="erro" role="alert">Não deu para falar com o motor: {r.erro}.</p>
-      ) : r.dados.length === 0 ? (
-        <div className="vazio" data-teste="lista-vazia">
-          <svg className="vazio__claquete" viewBox="0 0 96 80" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" aria-hidden="true">
-            <rect x="10" y="32" width="76" height="40" rx="4" />
-            <path d="M10 32 82 14l3 12-75 6Z" /><path d="m26 28 8-13M46 23l8-13M66 18l8-13" />
-            <path d="M10 46h76" />
-          </svg>
-          <p className="vazio__titulo">Nenhum filme na mesa ainda.</p>
-          <Link className="botao botao--principal" href="/projetos/novo">Começar o primeiro</Link>
-          <ol className="vazio__passos">
-            <li><b>1</b> sobe o bruto</li><li><b>2</b> diz o que quer</li><li><b>3</b> recebe em ~30 min</li>
-          </ol>
+        <div className="cartela" role="alert">
+          <OctagonPause aria-hidden="true" />
+          <p className="cartela__frase">A equipe não respondeu agora.</p>
+          <p className="cartela__apoio">{r.erro}. A página tenta de novo quando você voltar.</p>
+        </div>
+      ) : lista.length === 0 ? (
+        <div className="pg-vazio" data-teste="lista-vazia">
+          <span className="pg-vazio__pelicula" aria-hidden="true"><span /><span /><span /></span>
+          <p className="pg-vazio__frase">Nenhum projeto ainda.</p>
+          <Link className="botao botao--vez" href="/projetos/novo">Criar o primeiro</Link>
         </div>
       ) : (
-        <ul className="lista">
-          {r.dados.map((p) => {
-            const selo = seloDoProjeto(p);
-            return (
-            <li key={p.id}>
-              <Link className="item-projeto" href={`/projetos/${p.id}`} data-selo={selo.tipo}>
-                <span className="item-projeto__capa" aria-hidden="true">{monograma(p.nome)}</span>
-                <span className="item-projeto__nome">{p.nome}</span>
-                <span className="item-projeto__meta">
-                  {rotuloTipo(p.tipo_video)} · {p.arquivos} vídeo{p.arquivos === 1 ? '' : 's'} · {quando(p.atualizado)}
-                </span>
-                <span className="selo-projeto" data-tipo={selo.tipo} data-teste={selo.tipo === 'espera' ? 'selo-espera' : 'selo-projeto'}>
-                  {ICONE_SELO[selo.tipo]}{selo.texto}
-                </span>
-              </Link>
-            </li>
-            );
-          })}
-        </ul>
+        <ListaProjetos cartoes={cartoes} todosAprovados={busca.aprovados === 'todos'} />
       )}
     </main>
   );
