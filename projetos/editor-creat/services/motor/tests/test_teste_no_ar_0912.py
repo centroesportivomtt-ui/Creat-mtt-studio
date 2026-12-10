@@ -156,3 +156,37 @@ def test_versao_de_ajuste_direto_leva_selo_e_resumo(monkeypatch):
     o = vs[1]["origem"]
     assert o["direto"] is True and o["resumo"] == "Música 3 dB mais baixa" and o["quem"] == "Ajuste direto, sem nova direção"
     assert o["mudancas"] == ["Música 3 dB mais baixa"] and "direto" not in vs[0]["origem"]
+
+
+def _env_fala(trechos, dur=20.0, lim=-40.0):
+    import numpy as np
+    from motor import audio_fala as AF
+    n = int(round(dur / AF.PASSO))
+    db = np.full(n, -80.0)
+    for a, b in trechos:
+        db[int(round(a / AF.PASSO)):int(round(b / AF.PASSO))] = -20.0
+    return {"db": db, "limiar": lim}
+
+
+def test_comeco_em_fala_corrida_recua_ate_a_palavra_com_pausa_antes():
+    """10/12 (ULTRA no ar): "...porque todo momento": corte em "todo", fala corrida, sem pausa perto. Antes: "nenhuma pausa
+    achada" e o projeto caía no diretor. Agora o começo recua até "porque", que tem pausa antes."""
+    from motor import audio_fala as AF
+    from motor.etapas import conserto_local as CL
+    env = _env_fala([(8.0, 11.0), (11.3, 14.5)])              # pausa de 300 ms antes de "porque"
+    pal = [(11.3, 11.6), (11.6, 11.9), (11.9, 12.4), (12.4, 13.0)]   # porque / todo / momento / a empresa
+    assert not AF.corte_inicial_ok(env, 11.6)[0]
+    c = CL._varrer_inicio(env, 11.6, pal, None, 14.5)
+    assert c is not None and 11.0 < c <= 11.3 and AF.corte_inicial_ok(env, c)[0]
+    # a peça anterior da mesma câmera termina depois da pausa: não pode recuar para dentro dela
+    assert CL._varrer_inicio(env, 11.6, pal, 11.4, 14.5) in (None,) or CL._varrer_inicio(env, 11.6, pal, 11.4, 14.5) > 11.4
+
+
+def test_comeco_sem_nenhuma_pausa_por_perto_nao_inventa_corte():
+    from motor.etapas import conserto_local as CL
+    env = _env_fala([(0.0, 19.9)])                           # fala corrida do começo ao fim do arquivo, sem respiro
+    pal = [(x / 2, x / 2 + 0.5) for x in range(0, 38)]
+    assert CL._varrer_inicio(env, 9.0, pal, None, 18.0) is None
+    env = _env_fala([(2.0, 18.0)])                           # o começo da frase (2,0 s) está a 7 s: recua até ele
+    pal = [(x / 2, x / 2 + 0.5) for x in range(4, 36)]
+    assert 1.8 <= CL._varrer_inicio(env, 9.0, pal, None, 18.0) <= 2.0

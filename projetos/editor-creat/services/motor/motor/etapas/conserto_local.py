@@ -150,6 +150,31 @@ def _avancar_inicio(env: dict, s0: float, pal: list, teto: float) -> float | Non
     return None
 
 
+def _varrer_inicio(env: dict, s0: float, pal: list, piso: float | None, teto: float) -> float | None:
+    """10/12 (projeto ULTRA no ar, "porque todo momento"): fala corrida, sem pausa logo antes nem logo depois do corte. Com a
+    MESMA régua da conferência (audio_fala.corte_inicial_ok), nesta ordem: recuar até o começo de uma palavra anterior que
+    tenha pausa antes (até 3 s: a frase ganha a palavra de ligação, a legenda acompanha), avançar algumas palavras (até 1,5 s)
+    e, por último, recuar até o começo da frase (até 8 s). Nunca entra na peça anterior da mesma câmera (`piso`) e a peça
+    fica com pelo menos 1 s."""
+    from motor import audio_fala as AF
+    inicios = sorted({round(w[0], 3) for w in pal if len(w) > 1})
+    lim = (piso if piso is not None else -1e9)
+
+    def tenta(cands):
+        for x in cands:
+            for d in (0.03, 0.06, 0.1, 0.15, 0.0):
+                c = x - d
+                if c <= lim or c < 0 or c > teto - 1.0 or _dentro_de_palavra(pal, c):
+                    continue
+                if AF.corte_inicial_ok(env, c)[0]:
+                    return round(c, 3)
+        return None
+    atras_perto = [x for x in reversed(inicios) if s0 - 3.0 <= x < s0 - 0.02]
+    frente = [x for x in inicios if s0 + 0.02 < x <= s0 + 1.5]
+    atras_longe = [x for x in reversed(inicios) if s0 - 8.0 <= x < s0 - 3.0]
+    return tenta(atras_perto) or tenta(frente) or tenta(atras_longe)
+
+
 def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals: dict | None = None) -> dict:
     """{id da peça: {"s1"|"s0": novo ponto}} para as pontas que a conferência reprovou: o fim vai até a primeira pausa de verdade
     depois da palavra, o começo volta até a pausa antes. Ponta que bateria em outra peça da mesma câmera fica de fora."""
@@ -184,6 +209,8 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
             if ext is None:
                 pal = [(w[0] - off, w[1] - off) for w in (pals or {}).get(v["fonte"], []) if len(w) > 1]
                 ext = _avancar_inicio(env, v["s0"] - off, pal, v["s1"] - off)
+                if ext is None:
+                    ext = _varrer_inicio(env, v["s0"] - off, pal, (max(antes) + 0.05) if antes else None, v["s1"] - off)
             if ext is not None:
                 out.setdefault(v["id"], {})["s0"] = round(ext + off, 3)
     return out
