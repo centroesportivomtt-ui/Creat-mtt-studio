@@ -793,10 +793,9 @@ def antes_de_gravar(ctx, arm, p: str, n: int) -> tuple[int, str]:
     A direção parada continuava e, no fim, gravava direcao_8/edl.json POR CIMA da v8 que o dono tinha mandado (o vídeo era de um
     EDL e a conferência lia outro). Antes de gravar qualquer arquivo de versão: job cancelado não grava nada; número de versão
     que outro caminho já usou (tabela de versões ou pasta da versão) passa para o próximo livre."""
-    jid = (getattr(ctx, "job", None) or {}).get("id")
-    if jid:
-        r = ctx.con.execute("SELECT estado FROM jobs WHERE id=?", (jid,)).fetchone()
-        if r is not None and r["estado"] == "cancelado":
+    job = getattr(ctx, "job", None) or {}
+    if job.get("id"):
+        if not banco.ainda_meu(ctx.con, job):      # 10/12: cancelada, ou a mesma linha já é outro pedido do dono
             raise ErroDefinitivo("parado a pedido: esta direção foi descartada sem gravar versão")
     while (ctx.con.execute("SELECT 1 FROM versoes WHERE projeto=? AND id=?", (p, f"v{n}")).fetchone() is not None
            or arm.existe(f"saidas/{p}/v{n}/edl.json")):

@@ -17,7 +17,7 @@ import re
 import shutil
 import subprocess
 
-from motor.etapas import ErroDefinitivo, etapa
+from motor.etapas import ErroDefinitivo, ainda_e_minha, etapa
 from motor.etapas.montagem.comum import sha256_arquivo
 
 
@@ -124,6 +124,8 @@ def etapa_entrega(ctx) -> dict:
     p, v = ctx.projeto, ctx.alvo or "v1"
     if ctx.armazenamento is None:
         raise ErroDefinitivo("armazenamento indisponível")
+    ainda_e_minha(ctx)                  # 10/12: entrega parada não gera link nem promove versão que o dono reprovou
     rel = entregar(ctx.armazenamento, ctx.cfg, p, v, publicar_em=(ctx.job.get("entrada") or {}).get("publicar_em") if isinstance(ctx.job.get("entrada"), dict) else None)
+    ainda_e_minha(ctx)
     ctx.con.execute("UPDATE versoes SET estado='entregue', link=? WHERE projeto=? AND id=?", (rel["link"], p, v))
     return {"versao": v, "link": rel["link"], "capa": rel["capa"], "legenda_post": rel["legenda_post"]}

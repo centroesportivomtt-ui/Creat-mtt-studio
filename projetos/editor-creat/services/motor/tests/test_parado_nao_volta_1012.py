@@ -101,3 +101,87 @@ def test_job_parado_que_quebra_nao_vira_erro(con, dados, monkeypatch, erro):
     assert "etapa_erro" not in tipos
     msg = con.execute("SELECT mensagem FROM eventos WHERE projeto='p1' AND tipo='etapa_fim'").fetchone()["mensagem"]
     assert msg.startswith("Parado a pedido")
+
+
+# ---------- a posse é da EXECUÇÃO, não da linha (achado crítico da caça de 10/12) ----------
+def test_pedido_novo_na_mesma_linha_nao_e_concluido_pela_execucao_velha(con, dados, monkeypatch):
+    """/parar com a direção A pensando; o dono pede a direção B (mesma linha direcao/p1/-, volta a 'pendente'). A execução A
+    termina: não pode concluir o pedido B com o resultado de A nem encadear a montagem de A."""
+    import motor.worker as W
+    _projeto(con, estado="dirigindo")
+    banco.enfileirar(con, "direcao", "p1", entrada={"pedido": "A"})
+
+    def etapa(ctx):
+        _parar(con)
+        banco.enfileirar(con, "direcao", "p1", entrada={"pedido": "B"})     # o dono pede de novo
+        return {"versao": "v3"}
+    monkeypatch.setattr(W, "obter", lambda nome: etapa)
+    W.rodar_um(con, config.carregar(), None, "t")
+    j = con.execute("SELECT estado, entrada, aluguel_ate FROM jobs WHERE projeto='p1' AND etapa='direcao'").fetchone()
+    assert j["estado"] == "pendente" and json.loads(j["entrada"]) == {"pedido": "B"}
+    assert j["aluguel_ate"] is None                  # a execução velha soltou a presença: o pedido B já pode rodar
+    assert _jobs(con, "montagem") == []              # nada da direção A foi montado
+    assert banco.pegar(con, "t2")["entrada"] == {"pedido": "B"}
+
+
+def test_antes_de_gravar_recusa_quem_perdeu_a_linha(con, dados):
+    from motor.etapas import direcao as D
+
+    class Arm:
+        def existe(self, k):
+            return False
+
+    class Ctx:
+        pass
+    _projeto(con, estado="dirigindo")
+    banco.enfileirar(con, "direcao", "p1", entrada={"pedido": "A"})
+    ctx = Ctx()
+    ctx.con, ctx.job = con, banco.pegar(con, "t")
+    assert D.antes_de_gravar(ctx, Arm(), "p1", 3) == (3, "v3")
+    _parar(con)
+    banco.enfileirar(con, "direcao", "p1", entrada={"pedido": "B"})        # linha volta a 'pendente': não é mais 'cancelado'
+    with pytest.raises(ErroDefinitivo):
+        D.antes_de_gravar(ctx, Arm(), "p1", 3)
+
+
+def test_linha_devolvida_a_fila_espera_o_processo_velho_terminar(con, dados):
+    """Enquanto a execução velha segue viva (batimento renovando), pegar não entrega a mesma linha nem outra montagem do
+    projeto: nada de duas montagens 4K juntas nem rmtree da pasta em uso."""
+    _projeto(con)
+    banco.enfileirar(con, "montagem", "p1", "v1")
+    velho = banco.pegar(con, "t")
+    _parar(con)
+    banco.enfileirar(con, "montagem", "p1", "v1")                          # o dono manda remontar a mesma versão
+    banco.enfileirar(con, "montagem", "p1", "v2")
+    banco.renovar(con, velho["id"], dono=velho["dono"])                    # batimento da execução velha
+    assert banco.pegar(con, "t2") is None
+    banco.soltar(con, velho)                                               # a execução velha terminou
+    assert banco.pegar(con, "t2") is not None
+
+
+def test_dono_e_unico_por_execucao(con, dados):
+    _projeto(con)
+    banco.enfileirar(con, "ingest", "p1", "a1")
+    a = banco.pegar(con, "w")
+    banco.falhar(con, a["id"], "x")                                        # volta à fila; o MESMO worker pega de novo
+    b = banco.pegar(con, "w")
+    assert a["dono"] != b["dono"] and banco.ainda_meu(con, b) and not banco.ainda_meu(con, a)
+
+
+def test_entrega_parada_nao_promove_versao_reprovada(con, dados):
+    """Entrega da v6 rodando; o dono para e reprova a v6. A execução velha não gera link nem põe a v6 'entregue'."""
+    from motor.etapas import Contexto, obter
+    import motor.etapas.entrega  # noqa: F401  (registra a etapa)
+    _projeto(con)
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v6','p1','aprovada_qa',?)", (banco.agora_iso(),))
+    banco.enfileirar(con, "entrega", "p1", "v6")
+    job = banco.pegar(con, "t")
+    _parar(con)
+    con.execute("UPDATE versoes SET estado='reprovada' WHERE projeto='p1' AND id='v6'")
+
+    class Arm:
+        def __getattr__(self, n):
+            raise AssertionError(f"a entrega parada não devia tocar o armazenamento ({n})")
+    with pytest.raises(ErroDefinitivo):
+        obter("entrega")(Contexto(con=con, cfg=config.carregar(), job=job, armazenamento=Arm()))
+    assert con.execute("SELECT estado, link FROM versoes WHERE id='v6'").fetchone()["estado"] == "reprovada"

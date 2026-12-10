@@ -24,8 +24,8 @@ class _Batimento:
     """Renova o aluguel do job numa thread (conexão própria) enquanto a etapa roda. Assim o aluguel pode ser curto
     (banco.ALUGUEL_S) e um job de worker morto (kill -9, reinício) volta à fila em ~2 min, não em 10."""
 
-    def __init__(self, cfg, job_id: str, intervalo: float | None = None):
-        self.cfg, self.job_id = cfg, job_id
+    def __init__(self, cfg, job_id: str, intervalo: float | None = None, dono: str | None = None):
+        self.cfg, self.job_id, self.dono = cfg, job_id, dono
         self.intervalo = intervalo or max(5.0, banco.ALUGUEL_S / 4)
         self._parar = threading.Event()
         self._t = threading.Thread(target=self._rodar, daemon=True)
@@ -36,7 +36,7 @@ class _Batimento:
             con = banco.conectar(self.cfg.banco)
             while not self._parar.wait(self.intervalo):
                 try:
-                    banco.renovar(con, self.job_id)
+                    banco.renovar(con, self.job_id, dono=self.dono)
                 except Exception:  # noqa: BLE001 - banco ocupado: tenta no próximo batimento
                     pass
         except Exception:  # noqa: BLE001
@@ -145,18 +145,16 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         passos.abrir_raiz(con, job, nums)
         if et in disco.ETAPAS_DO_WORKER:      # 09/12: sem o mínimo livre (nem depois da limpeza), para ANTES de escrever
             disco.garantir(cfg, et, con, atual=(proj, alvo_ev) if alvo_ev else None)
-        with _Batimento(cfg, job["id"]):
+        with _Batimento(cfg, job["id"], dono=job.get("dono")):
             saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
 
         def fechar():   # concluir + evento + próxima etapa: tudo ou nada (reinício no meio não perde o encadeamento)
             # 01/12: job cancelado enquanto rodava (/parar, reprovação do dono) NÃO volta à vida. Antes o worker terminava a montagem
             # "cancelada", marcava feito e encadeava conferência e conserto: nascia uma linhagem fantasma que disputava a fila e a
             # pasta com a versão seguinte (v81 a v93 do Bastidor: conferência com arquivo faltando).
-            r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
-            if r is not None and r["estado"] == "cancelado":
-                passos.fechar_raiz("fim")
-                banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
-                             dados={"s": round(time.time() - t0, 2), "cancelado": True})
+            # 10/12: e a posse é da EXECUÇÃO: depois do /parar o dono pode pedir de novo (reprovar, consertar, direção manual) e a
+            # mesma linha volta a 'pendente' com o pedido novo. Quem perdeu a posse descarta, sem concluir o pedido novo.
+            if _foi_cancelado(con, job, et, alvo_ev, t0):
                 return
             banco.concluir(con, job["id"], saida)
             passos.fechar_raiz("fim")
@@ -199,14 +197,19 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
 
 
 def _foi_cancelado(con, job: dict, et: str, alvo_ev, t0: float) -> bool:
-    """10/12 (p_03f1398673): job cancelado (/parar, reprovação do dono) que termina em exceção. Antes saía como erro ("a
-    montagem da V10 parou (faltou um arquivo de trabalho)") e, no erro definitivo, falha_definitiva punha o projeto em
-    'erro' e avisava o celular. Cancelado fecha como parado a pedido, sem mexer no estado do projeto. Dentro da transação."""
-    r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    if r is None or r["estado"] != "cancelado":
+    """10/12 (p_03f1398673): esta execução perdeu a posse do job (/parar, reprovação do dono, pedido novo na mesma linha,
+    outro worker). Antes: terminava em erro ("a montagem da V10 parou (faltou um arquivo de trabalho)"), o erro definitivo
+    punha o projeto em 'erro' e avisava o celular, e a execução velha concluía o pedido novo com o resultado velho. Agora
+    fecha como descartada, sem concluir, sem falhar, sem encadear e sem mexer no estado do projeto. Dentro da transação."""
+    if banco.ainda_meu(con, job):
         return False
+    r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    cancelado = r is not None and r["estado"] == "cancelado"
+    banco.soltar(con, job)
     passos.fechar_raiz("fim")
-    banco.emitir(con, job["projeto"], "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
+    msg = ("Parado a pedido: o resultado desta etapa foi descartado." if cancelado
+           else "Um pedido mais novo tomou o lugar desta etapa: o resultado antigo foi descartado.")
+    banco.emitir(con, job["projeto"], "etapa_fim", etapa=et, alvo=alvo_ev, mensagem=msg,
                  dados={"s": round(time.time() - t0, 2), "cancelado": True})
     return True
 
@@ -229,7 +232,8 @@ def _esperar_espaco(con, job: dict, e, nums: dict) -> bool:
     if outro is None:
         return False
     cur = con.execute("UPDATE jobs SET dono=?, aluguel_ate=?, tentativas=MAX(0, tentativas-1), erro=?, atualizado=? "
-                      "WHERE id=? AND estado='rodando'", (DONO_ESPERANDO, t + ESPERA_DISCO_S, str(e)[-4000:], t, job["id"]))
+                      "WHERE id=? AND estado='rodando' AND (? IS NULL OR dono=?)",
+                      (DONO_ESPERANDO, t + ESPERA_DISCO_S, str(e)[-4000:], t, job["id"], job.get("dono"), job.get("dono")))
     if cur.rowcount == 0:
         return False                        # cancelado no meio: segue o caminho de sempre (falhar respeita o cancelado)
     et, alvo = job["etapa"], (None if job.get("alvo") == "-" else job.get("alvo"))
@@ -245,7 +249,7 @@ def _rodar_fundo(con, cfg, arm, job) -> bool:
     """Etapa de fundo: roda, conclui e pronto. Exceção (não deveria: a etapa trata a rede) volta à fila como as outras; na
     última tentativa pipeline.falha_definitiva só avisa (o projeto não vai a "erro")."""
     try:
-        with _Batimento(cfg, job["id"]):
+        with _Batimento(cfg, job["id"], dono=job.get("dono")):
             saida = obter(job["etapa"])(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
         _sair_de_transacao(con)
         _transacao(con, lambda: banco.concluir(con, job["id"], saida))

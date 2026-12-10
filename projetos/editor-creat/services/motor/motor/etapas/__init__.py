@@ -27,6 +27,18 @@ class ErroDefinitivo(Exception):
     """Erro que não melhora com nova tentativa."""
 
 
+def ainda_e_minha(ctx) -> None:
+    """10/12: antes de mudar o estado de uma versão (montada, conferida, entregue), confere se esta execução ainda é a dona do
+    job. Depois do /parar o processo segue vivo; sem isto, a montagem, conferência ou entrega zumbi punha de volta como
+    'montada'/'entregue' a versão que o dono tinha acabado de reprovar (e gerava link novo depois da revogação)."""
+    job = getattr(ctx, "job", None) or {}
+    if not job.get("id"):
+        return
+    from motor import banco
+    if not banco.ainda_meu(ctx.con, job):
+        raise ErroDefinitivo("parado a pedido: o resultado desta etapa foi descartado")
+
+
 @dataclass
 class Contexto:
     con: object            # sqlite3.Connection

@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 from motor import config
-from motor.etapas import ErroDefinitivo, etapa
+from motor.etapas import ErroDefinitivo, ainda_e_minha, etapa
 from motor.etapas.montagem.comum import SR, gravar_json, hash_obj, sha256_arquivo
 
 _PY_SCHEMAS = str(config.SCHEMAS / "py")
@@ -659,6 +659,7 @@ def etapa_qa(ctx) -> dict:
         ant = json.loads(pathlib.Path(arm.caminho_local(f"{base}/qa.json")).read_text(encoding="utf-8"))
         chave_ant = pathlib.Path(arm.caminho_local(f"{base}/qa.chave")).read_text().strip()
         if pathlib.Path(arm.caminho_local(f"{base}/qa.sha256")).read_text().strip() == sha and pode_reaproveitar(ant, chave_ant, chave):
+            ainda_e_minha(ctx)                              # 10/12: conferência parada não muda o estado da versão
             ctx.con.execute("UPDATE versoes SET estado=?, qa=? WHERE projeto=? AND id=? AND estado!='entregue'",
                             ("aprovada_qa" if ant["aprovado"] else "reprovada_qa", json.dumps(resumo_coluna(ant, f"{base}/qa.json"), ensure_ascii=False), p, v))
             _resumo_no_passo(ant)
@@ -679,6 +680,7 @@ def etapa_qa(ctx) -> dict:
     arm.gravar(f"{base}/qa.json", io.BytesIO(json.dumps(rel, ensure_ascii=False, indent=1).encode()))
     arm.gravar(f"{base}/qa.sha256", io.BytesIO(sha.encode()))
     arm.gravar(f"{base}/qa.chave", io.BytesIO(chave.encode()))
+    ainda_e_minha(ctx)                                      # 10/12: conferência parada não muda o estado da versão
     ctx.con.execute("UPDATE versoes SET estado=?, qa=? WHERE projeto=? AND id=?",
                     ("aprovada_qa" if rel["aprovado"] else "reprovada_qa", json.dumps(resumo_coluna(rel, f"{base}/qa.json"), ensure_ascii=False), p, v))
     _resumo_no_passo(rel)

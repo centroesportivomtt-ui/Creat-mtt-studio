@@ -212,19 +212,22 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
         # etapas de fundo que sobem para o Cloudflare rodam UMA de cada vez (cada uma com a sua): duas entregas juntas
         # disputavam o índice e a versão mais nova da página; dois espelhos de GB prenderiam os dois workers
         r = con.execute(
-            f"""SELECT * FROM jobs WHERE (estado='pendente' OR (estado='rodando' AND aluguel_ate < ?))
+            f"""SELECT * FROM jobs WHERE ((estado='pendente' AND (aluguel_ate IS NULL OR aluguel_ate < ?)) OR (estado='rodando' AND aluguel_ate < ?))
                 AND tentativas < max_tentativas {filtro}
                 AND NOT (etapa IN ({','.join('?' * len(UMA_POR_VEZ))}) AND EXISTS (
-                    SELECT 1 FROM jobs j2 WHERE j2.etapa=jobs.etapa AND j2.id<>jobs.id AND j2.estado='rodando' AND j2.aluguel_ate >= ?))
+                    SELECT 1 FROM jobs j2 WHERE j2.etapa=jobs.etapa AND j2.id<>jobs.id AND j2.estado NOT IN ('feito','falhou') AND j2.aluguel_ate >= ?))
                 AND NOT (etapa IN ('montagem','qa') AND EXISTS (
                     SELECT 1 FROM jobs j3 WHERE j3.projeto=jobs.projeto AND j3.id<>jobs.id AND j3.etapa IN ('montagem','qa')
-                    AND j3.estado='rodando' AND j3.aluguel_ate >= ?))
+                    AND j3.estado NOT IN ('feito','falhou') AND j3.aluguel_ate >= ?))
                 ORDER BY prioridade, criado LIMIT 1""",
-            [t, *args, *UMA_POR_VEZ, t, t],
+            [t, t, *args, *UMA_POR_VEZ, t, t],
         ).fetchone()
         if r is None:
             con.execute("COMMIT")
             return None
+        # 10/12: o dono gravado é o desta EXECUÇÃO (worker + marca única), não só o do worker: o /parar deixa o processo vivo, e o
+        # enfileirar reaproveita a mesma linha (UNIQUE etapa/projeto/alvo). Só quem ainda é o dono da linha grava e encadeia.
+        dono = f"{dono}|{uuid.uuid4().hex[:8]}"
         con.execute(
             "UPDATE jobs SET estado='rodando', dono=?, aluguel_ate=?, tentativas=tentativas+1, atualizado=? WHERE id=?",
             (dono, t + aluguel_s, t, r["id"]),
@@ -236,12 +239,38 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
     d = dict(r)
     d["entrada"] = json.loads(d["entrada"] or "{}")
     d["tentativas"] += 1
+    d["dono"] = dono
     return d
 
 
-def renovar(con, job_id: str, aluguel_s: float = ALUGUEL_S) -> None:
-    """Renova só o aluguel de quem ainda está rodando (não ressuscita job já concluído/falho)."""
-    con.execute("UPDATE jobs SET aluguel_ate=? WHERE id=? AND estado='rodando'", (time.time() + aluguel_s, job_id))
+def renovar(con, job_id: str, aluguel_s: float = ALUGUEL_S, dono: str | None = None) -> None:
+    """Renova só o aluguel de quem ainda está rodando (não ressuscita job já concluído/falho).
+
+    Com `dono` (a execução): renova enquanto a linha ainda for desta execução, MESMO cancelada ou devolvida à fila pelo
+    enfileirar. É a presença do processo que segue vivo: `pegar` não entrega a mesma linha (nem outra montagem/conferência
+    do projeto) enquanto ele não terminar, e quem termina solta a presença (`soltar`)."""
+    if dono is None:
+        con.execute("UPDATE jobs SET aluguel_ate=? WHERE id=? AND estado='rodando'", (time.time() + aluguel_s, job_id))
+        return
+    con.execute("UPDATE jobs SET aluguel_ate=? WHERE id=? AND dono=? AND estado NOT IN ('feito','falhou')",
+                (time.time() + aluguel_s, job_id, dono))
+
+
+def ainda_meu(con, job: dict) -> bool:
+    """10/12: esta execução ainda é a dona do job? Falso se o /parar cancelou (o processo seguiu vivo), se o dono pediu de novo
+    (enfileirar devolveu a linha a 'pendente' com outra entrada) ou se outro worker já a pegou. Job sem `dono` (montado à mão
+    em teste ou ferramenta) cai na regra antiga: só o 'cancelado' tira a posse."""
+    if not job.get("dono"):
+        r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        return r is not None and r["estado"] != "cancelado"
+    r = con.execute("SELECT estado, dono FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    return r is not None and r["estado"] == "rodando" and r["dono"] == job["dono"]
+
+
+def soltar(con, job: dict) -> None:
+    """A execução que perdeu a posse terminou: tira a presença dela (aluguel) para a fila seguir sem esperar o aluguel vencer."""
+    if job.get("dono"):
+        con.execute("UPDATE jobs SET aluguel_ate=NULL WHERE id=? AND dono=? AND estado<>'rodando'", (job["id"], job["dono"]))
 
 
 def concluir(con, job_id: str, saida: Any = None) -> None:

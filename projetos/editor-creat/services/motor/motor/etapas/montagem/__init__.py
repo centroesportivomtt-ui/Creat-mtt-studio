@@ -20,7 +20,7 @@ import sys
 import time
 
 from motor import config
-from motor.etapas import ErroDefinitivo, etapa, passos
+from motor.etapas import ErroDefinitivo, ainda_e_minha, etapa, passos
 from motor.etapas import cor as CR
 from motor.etapas import fatos
 from motor.etapas import pessoa as PESSOA
@@ -773,6 +773,7 @@ def etapa_montagem(ctx) -> dict:
         arm.gravar(f"{base}/cor.json", _bytes_json(rel["cor"]))
         rel["chaves"]["cor"] = f"{base}/cor.json"
     arm.gravar(chave_rel, _bytes_json(rel))
+    ainda_e_minha(ctx)                                      # 10/12: montagem parada não reabre versão reprovada
     ctx.con.execute("UPDATE versoes SET estado='montada', video=? WHERE projeto=? AND id=?", (f"{base}/final.mp4", p, v))
     limpar_cache_planos(ctx.cfg)                            # os deste filme acabaram de ser tocados pelo render
     COMP.limpar_cache_partes(pathlib.Path(ctx.cfg.dados) / "cache" / "partes", limite_cache_partes_mb(ctx.cfg.dados))
