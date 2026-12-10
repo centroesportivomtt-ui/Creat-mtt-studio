@@ -190,3 +190,25 @@ def test_comeco_sem_nenhuma_pausa_por_perto_nao_inventa_corte():
     env = _env_fala([(2.0, 18.0)])                           # o começo da frase (2,0 s) está a 7 s: recua até ele
     pal = [(x / 2, x / 2 + 0.5) for x in range(4, 36)]
     assert 1.8 <= CL._varrer_inicio(env, 9.0, pal, None, 18.0) <= 2.0
+
+
+def test_direcao_parada_nao_grava_e_numero_tomado_passa_para_o_proximo():
+    """10/12 (ULTRA no ar, v8): a direção cancelada pelo /parar gravou por cima do EDL que o dono tinha mandado na mesma v8."""
+    import sqlite3
+    from motor.etapas import direcao as D
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE jobs (id TEXT, estado TEXT)")
+    con.execute("CREATE TABLE versoes (id TEXT, projeto TEXT)")
+    con.execute("INSERT INTO jobs VALUES ('j1', 'rodando')")
+    con.execute("INSERT INTO versoes VALUES ('v7', 'p'), ('v8', 'p')")       # a v8 chegou à mão enquanto a direção pensava
+
+    class Arm:
+        def existe(self, chave):
+            return chave == "saidas/p/v9/edl.json"                          # e a pasta da v9 também já existe
+    ctx = type("Ctx", (), {"con": con, "job": {"id": "j1"}})()
+    assert D.antes_de_gravar(ctx, Arm(), "p", 8) == (10, "v10")
+    assert D.antes_de_gravar(ctx, Arm(), "p", 11) == (11, "v11")
+    con.execute("UPDATE jobs SET estado='cancelado' WHERE id='j1'")
+    with pytest.raises(D.ErroDefinitivo, match="parado a pedido"):
+        D.antes_de_gravar(ctx, Arm(), "p", 11)

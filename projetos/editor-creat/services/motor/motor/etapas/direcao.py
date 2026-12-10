@@ -558,6 +558,7 @@ def rodar(ctx) -> dict:
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
+    n, v = antes_de_gravar(ctx, arm, p, n)          # 10/12: parada a pedido não grava; número tomado por outro caminho troca
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
     marcar_pedido(r["edl"]["origem"], correcao)
     if edl_ant is not None:     # 09/12: volume (ou ausência) da música pedido antes continua, a não ser que o pedido novo fale de música
@@ -632,6 +633,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=AD.TEXTO_DIRETOR, dados={"detalhe": motivo[:400]})
         return None, usos
     edl, origem_ant = r["edl"], (edl_ant.get("origem") or {})
+    n, v = antes_de_gravar(ctx, arm, p, n)          # 10/12: parada a pedido não grava; número tomado troca
     edl.setdefault("origem", {}).update({"versao": v, "cerebro": "ajuste_direto", "critica": AD.CRITICA, "direto": True,
                                          "resumo": r["resumo"][:500], "mudancas": r["itens"][:12]})
     if origem_ant.get("manual") or origem_ant.get("cerebro") == "direcao_manual":
@@ -784,6 +786,22 @@ def _outro_cerebro(atual, cfg):
     except Exception:  # noqa: BLE001 - sem o outro, o erro do primeiro é o que vale
         return None
     return None
+
+
+def antes_de_gravar(ctx, arm, p: str, n: int) -> tuple[int, str]:
+    """10/12 (projeto ULTRA no ar, v8): a direção leva minutos, e nesse tempo o dono pode parar o projeto ou mandar um EDL à mão.
+    A direção parada continuava e, no fim, gravava direcao_8/edl.json POR CIMA da v8 que o dono tinha mandado (o vídeo era de um
+    EDL e a conferência lia outro). Antes de gravar qualquer arquivo de versão: job cancelado não grava nada; número de versão
+    que outro caminho já usou (tabela de versões ou pasta da versão) passa para o próximo livre."""
+    jid = (getattr(ctx, "job", None) or {}).get("id")
+    if jid:
+        r = ctx.con.execute("SELECT estado FROM jobs WHERE id=?", (jid,)).fetchone()
+        if r is not None and r["estado"] == "cancelado":
+            raise ErroDefinitivo("parado a pedido: esta direção foi descartada sem gravar versão")
+    while (ctx.con.execute("SELECT 1 FROM versoes WHERE projeto=? AND id=?", (p, f"v{n}")).fetchone() is not None
+           or arm.existe(f"saidas/{p}/v{n}/edl.json")):
+        n = max(n, maior_versao(ctx.con, p)) + 1
+    return n, f"v{n}"
 
 
 def maior_versao(con, projeto: str) -> int:
