@@ -267,7 +267,7 @@ def cerebro_teste():
     if gemini_vertex.disponivel():
         t0 = _t.monotonic()
         try:
-            texto, uso = gemini_vertex.CerebroGemini()._gerar(None, ["Responda só: ok"], max_saida=40, json_saida=False, prazo_s=45)
+            texto, uso = gemini_vertex.CerebroGemini()._gerar(None, ["Responda só: ok"], max_saida=1024, json_saida=False, prazo_s=45)   # 10/12: com 40 o modelo que pensa estourava o limite e o teste dava falha falsa
             out["gemini"] = {"ok": True, "resposta": texto.strip()[:40], "s": round(_t.monotonic() - t0, 1)}
         except Exception as e:  # noqa: BLE001 - o erro é o que interessa
             out["gemini"] = {"ok": False, "erro": f"{type(e).__name__}: {str(e)[:400]}"}
