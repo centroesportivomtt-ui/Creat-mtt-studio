@@ -275,9 +275,24 @@ def cerebro_teste():
         out["gemini"] = {"ok": False, "erro": "sem EDITOR_VERTEX_KEY"}
     if os.environ.get("EDITOR_ANTHROPIC_KEY") or os.environ.get("ANTHROPIC_API_KEY"):
         try:
+            # 10/12: testa os modelos que de fato trabalham (o que dirige e o da conversa), não o leve; um centavo cada
+            from motor.cerebro import escolha as _esc
+            cfg_ = config.carregar()
             cli = config.cliente_anthropic()
-            m = cli.messages.create(model=config.carregar().modelo_leve, max_tokens=10, messages=[{"role": "user", "content": "Responda só: ok"}])
-            out["claude"] = {"ok": True, "resposta": m.content[0].text[:40]}
+            alvo = {"direcao": _esc.modelo_claude(cfg_) or cfg_.modelo_direcao}
+            if not str(cfg_.modelo_conversa).startswith("gemini-"):
+                alvo["conversa"] = cfg_.modelo_conversa
+            modelos = {}
+            for papel, mod in alvo.items():
+                t0 = _t.monotonic()
+                try:
+                    m = cli.messages.create(model=mod, max_tokens=16, messages=[{"role": "user", "content": "Responda só: ok"}])
+                    modelos[papel] = {"modelo": mod, "ok": True, "s": round(_t.monotonic() - t0, 1)}
+                except Exception as e:  # noqa: BLE001 - o erro é o que interessa
+                    modelos[papel] = {"modelo": mod, "ok": False, "erro": f"{type(e).__name__}: {str(e)[:200]}"}
+            ok = all(x["ok"] for x in modelos.values())
+            out["claude"] = {"ok": ok, "resposta": "ok" if ok else None, "modelos": modelos,
+                             **({} if ok else {"erro": "; ".join(f"{p}: {x['erro']}" for p, x in modelos.items() if not x["ok"])})}
         except Exception as e:  # noqa: BLE001
             out["claude"] = {"ok": False, "erro": f"{type(e).__name__}: {str(e)[:300]}"}
     return out

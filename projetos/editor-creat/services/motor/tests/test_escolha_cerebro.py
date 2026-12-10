@@ -390,3 +390,26 @@ def test_queda_rapida_de_rede_tem_quatro_tentativas(monkeypatch):
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     _, u = g._gerar(None, ["oi"])
     assert n["k"] == 3 and esperas == [2, 4]
+
+
+def test_testar_agora_confere_o_modelo_que_dirige_e_o_da_conversa(monkeypatch, tmp_path):
+    """10/12: o teste do Claude usava o modelo leve e dizia "ok" mesmo se o modelo da direção (Fable) não estivesse liberado."""
+    from motor import config
+    from motor.api import direcao as D
+    from motor.cerebro import escolha
+    monkeypatch.setenv("EDITOR_DADOS", str(tmp_path))
+    monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "sk-ant-teste")
+    monkeypatch.delenv("EDITOR_VERTEX_KEY", raising=False)
+    monkeypatch.setattr(escolha, "modelo_claude", lambda cfg=None: "claude-fable-5-2")
+    pedidos = []
+
+    class Msgs:
+        def create(self, model, **k):
+            pedidos.append(model)
+            if model == "claude-fable-5-2":
+                raise RuntimeError("404 model not found")
+            return type("M", (), {"content": [type("B", (), {"text": "ok"})()]})()
+    monkeypatch.setattr(config, "cliente_anthropic", lambda *a, **k: type("C", (), {"messages": Msgs()})())
+    out = D.cerebro_teste()
+    assert pedidos == ["claude-fable-5-2", config.carregar().modelo_conversa]
+    assert out["claude"]["ok"] is False and "direcao" in out["claude"]["erro"] and out["claude"]["modelos"]["conversa"]["ok"]
