@@ -302,6 +302,23 @@ def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None):
     return out
 
 
+def cerebro_rival(cerebro, cfg, i: int):
+    """10/12 (dono: "faça o que é melhor"): no ULTRA os três diretores não pensam com a mesma cabeça. Com o Claude dirigindo:
+    o diretor 2 (cinema) usa EDITOR_MODELO_RIVAL (Opus 5.5) e o diretor 3 (verdade e emoção) usa o Gemini, outra família de
+    modelo e crédito do Google. Sem Gemini, ou com outro cérebro, todos usam o cérebro principal. Devolve (cérebro, kwargs)."""
+    if getattr(cerebro, "nome", "") != "anthropic":
+        return cerebro, {}
+    if i >= 3:
+        try:
+            from motor.cerebro import gemini_vertex
+            if gemini_vertex.disponivel():
+                return gemini_vertex.CerebroGemini(cfg), {}
+        except Exception:  # noqa: BLE001 - sem Gemini, o rival usa o Claude
+            pass
+    mod = getattr(cfg, "modelo_rival", "") if cfg is not None else ""
+    return cerebro, ({"modelo": mod} if mod else {})
+
+
 def nomes_no_pedido(pedido: dict | None) -> set:
     """Quem da equipe o dono citou no pedido (texto ou áudio transcrito): vale como confirmação para o chip com o nome."""
     from motor.etapas.catalogo import tokens
@@ -356,9 +373,10 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         angulos_rivais = ANGULOS_ULTRA[1:] if getattr(cerebro, "nome", "") != "sessao" else ()
         for i, ang in enumerate(angulos_rivais, start=2):
             try:
-                with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as px:
-                    d2, u3 = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
-                                             maximo_saida=getattr(cfg, "orcamento_saida", 4000))
+                cer_i, kw_i = cerebro_rival(cerebro, cfg, i)
+                with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cer_i)) as px:
+                    d2, u3 = cer_i.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
+                                           maximo_saida=getattr(cfg, "orcamento_saida", 4000), **kw_i)
                     usos.append(dict(u3, chamada="diretor"))
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)

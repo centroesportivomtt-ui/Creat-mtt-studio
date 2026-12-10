@@ -145,6 +145,10 @@ class Config:
     cerebro: str = field(default_factory=lambda: _env("EDITOR_CEREBRO", "fixture"))                # fixture | anthropic | sessao
     modelo_direcao: str = field(default_factory=lambda: _env("EDITOR_MODELO_DIRECAO", "claude-opus-5-5"))
     modelo_leve: str = field(default_factory=lambda: _env("EDITOR_MODELO_LEVE", "claude-haiku-5-5"))
+    # 10/12 (dono: "verifique o que é melhor"): o crítico e os diretores rivais do ULTRA usam outro modelo que o diretor. Um olhar
+    # independente acha o que o mesmo modelo não vê, e custa a metade. "" = o mesmo modelo da direção.
+    modelo_critico: str = field(default_factory=lambda: _env("EDITOR_MODELO_CRITICO", "claude-opus-5-5"))
+    modelo_rival: str = field(default_factory=lambda: _env("EDITOR_MODELO_RIVAL", "claude-opus-5-5"))
     # 27/11: três esforços separados. A direção fica no que o dono escolher; correção do contrato e crítico não herdam
     # o esforço da direção (com max no diretor, cada correção custaria 60 a 100 s a mais).
     esforco_direcao: str = field(default_factory=lambda: _esforco("EDITOR_ESFORCO_DIRECAO", "high"))

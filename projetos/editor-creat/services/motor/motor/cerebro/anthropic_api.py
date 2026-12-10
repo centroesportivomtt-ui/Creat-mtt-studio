@@ -450,12 +450,14 @@ class CerebroAnthropic:
             uso_final["s"] = round(sum(segs), 1)
         return obj, uso_final
 
-    def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000) -> tuple[dict, dict]:
+    def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000,
+                modelo: str | None = None) -> tuple[dict, dict]:
         corpo = self._base(sistema, catalogo_txt, [{"type": "text", "text": pedido_txt}, {"type": "text", "text": LIMITES_DIRECAO}])
         esf = self.cfg.esforco_direcao          # 27/11: a direção fica no esforço que o dono escolheu; só as correções ficam leves
-        texto, uso = self._chamar(self.cfg.modelo_direcao, esf, corpo, esquema, teto_saida(esf))
+        mod = modelo or self.cfg.modelo_direcao  # 10/12: diretor rival do ULTRA pode vir com outro modelo
+        texto, uso = self._chamar(mod, esf, corpo, esquema, teto_saida(esf))
         if self._sem_gramatica:
-            return self._conserta(self.cfg.modelo_direcao, esf, corpo, esquema, texto, uso,
+            return self._conserta(mod, esf, corpo, esquema, texto, uso,
                                   esforco_correcao=self.cfg.esforco_correcao, catalogo_txt=catalogo_txt)
         return json.loads(texto), uso
 
@@ -468,9 +470,10 @@ class CerebroAnthropic:
                  {"type": "text", "text": LIMITES_DIRECAO}]
         corpo = self._base(sistema, catalogo_txt, cauda)
         esf = self.cfg.esforco_critico          # 27/11: EDITOR_ESFORCO_CRITICO (medium, como antes)
-        texto, uso = self._chamar(self.cfg.modelo_direcao, esf, corpo, esquema, teto_saida(esf))
+        mod = getattr(self.cfg, "modelo_critico", "") or self.cfg.modelo_direcao   # 10/12: olhar independente do diretor
+        texto, uso = self._chamar(mod, esf, corpo, esquema, teto_saida(esf))
         if self._sem_gramatica:
-            return self._conserta(self.cfg.modelo_direcao, esf, corpo, esquema, texto, uso,
+            return self._conserta(mod, esf, corpo, esquema, texto, uso,
                                   esforco_correcao=self.cfg.esforco_correcao, catalogo_txt=catalogo_txt)
         return json.loads(texto), uso
 

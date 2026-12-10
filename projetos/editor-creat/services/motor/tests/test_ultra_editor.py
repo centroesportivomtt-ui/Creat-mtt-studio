@@ -100,3 +100,39 @@ def test_cerebro_sessao_nao_roda_diretores_rivais(dados):
     dirigir_e_resolver(cerebro=c, loja=Loja(), catalogo=cat, catalogo_txt=txt, pedido={"texto": "reel", "modo": "ultra"},
                        analises={an["arquivo"]["id"]: an}, trilhas=TRILHAS)
     assert len(c.pedidos) == 1
+
+
+def test_ultra_com_claude_usa_tres_cabecas_diferentes(monkeypatch):
+    """10/12: diretor principal no modelo da direção (Fable), rival 2 no EDITOR_MODELO_RIVAL (Opus), rival 3 no Gemini."""
+    import dataclasses
+    from motor import config
+    from motor.cerebro import gemini_vertex
+    from motor.etapas import direcao as D
+    cfg = dataclasses.replace(config.carregar(), modelo_rival="claude-opus-5-5")
+    claude = type("C", (), {"nome": "anthropic"})()
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
+    c2, k2 = D.cerebro_rival(claude, cfg, 2)
+    c3, k3 = D.cerebro_rival(claude, cfg, 3)
+    assert c2 is claude and k2 == {"modelo": "claude-opus-5-5"}
+    assert isinstance(c3, gemini_vertex.CerebroGemini) and k3 == {}
+    monkeypatch.delenv("EDITOR_VERTEX_KEY")
+    c3b, k3b = D.cerebro_rival(claude, cfg, 3)
+    assert c3b is claude and k3b == {"modelo": "claude-opus-5-5"}            # sem Gemini, o rival fica no Claude
+    gem = type("G", (), {"nome": "gemini"})()
+    assert D.cerebro_rival(gem, cfg, 2) == (gem, {}) and D.cerebro_rival(gem, cfg, 3) == (gem, {})
+
+
+def test_critico_do_claude_usa_o_modelo_do_critico(monkeypatch):
+    import dataclasses
+    from motor import config
+    from motor.cerebro import anthropic_api as A
+    usados = []
+    c = A.CerebroAnthropic.__new__(A.CerebroAnthropic)
+    c.cfg = dataclasses.replace(config.carregar(), modelo_direcao="claude-fable-5-2", modelo_critico="claude-opus-5-5")
+    c._sem_gramatica = False
+    c._base = lambda *a, **k: {}
+    c._chamar = lambda mod, *a, **k: usados.append(mod) or ("{}", {})
+    c.criticar(sistema="s", catalogo_txt="c", direcao={}, pedido_txt="p", esquema={})
+    c.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema={})
+    c.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema={}, modelo="claude-opus-5-5")
+    assert usados == ["claude-opus-5-5", "claude-fable-5-2", "claude-opus-5-5"]
