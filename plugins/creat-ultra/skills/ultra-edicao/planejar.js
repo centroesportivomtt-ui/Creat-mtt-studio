@@ -112,7 +112,11 @@ const direcoes = (await parallel(ANGULOS.map((a, i) => () => agent(`${BASE}\n${M
 const JUIZES = ['retenção (quem assiste fica até o fim?)', 'pulo do gato e acabamento premium', 'verdade, marca creat.MTT e convite final']
 const notas = await parallel(direcoes.map((d, i) => () => parallel(JUIZES.map((j) => () => agent(`${BASE}\n\nDireção ${i + 1}: ${JSON.stringify(d)}\nJulgue só por ${j}. Nota de 0 a 10, o ponto mais forte e o mais fraco.`, { label: `juiz ${i + 1}: ${j.slice(0, 18)}`, phase: 'Dirigir', schema: NOTA, effort: 'high' }))).then((ns) => ({ i, d, ns: ns.filter(Boolean), media: ns.filter(Boolean).reduce((s, n) => s + n.nota, 0) / Math.max(1, ns.filter(Boolean).length) }))))
 const ranking = notas.filter(Boolean).sort((a, b) => b.media - a.media)
-const vencedora = ranking.length ? await agent(`${BASE}\n${MATERIA}\n\nDireções julgadas (da melhor para a pior): ${JSON.stringify(ranking.map((r) => ({ media: r.media, notas: r.ns, direcao: r.d })))}\nFaça a direção FINAL: parta da vencedora e enxerte as melhores ideias das outras e as correções que os juízes pediram.`, { label: 'síntese da direção', phase: 'Dirigir', schema: DIRECAO, effort: 'high' }) : null
+const sintese = ranking.length ? await agent(`${BASE}\n${MATERIA}\n\nDireções julgadas (da melhor para a pior): ${JSON.stringify(ranking.map((r) => ({ media: r.media, notas: r.ns, direcao: r.d })))}\nFaça a direção FINAL: parta da vencedora e enxerte as melhores ideias das outras e as correções que os juízes pediram.`, { label: 'síntese da direção', phase: 'Dirigir', schema: DIRECAO, effort: 'high' }) : null
+// 09/12 (prova com os 3 clipes do Kal): juízes ou síntese caíram por limite de modelo e a direção voltava vazia.
+// Sem síntese, fica a direção mais bem julgada; sem nenhum juiz, a primeira que veio. Nunca devolve direção vazia.
+const vencedora = sintese || (ranking[0] && ranking[0].d) || direcoes[0] || null
+if (!sintese && vencedora) log('A síntese não voltou: segue a direção ' + (ranking[0] ? 'mais bem julgada' : 'sem julgamento') + '.')
 
 // ---------- 5. perguntas: só o que é decisão do dono ----------
 phase('Perguntas')
@@ -126,5 +130,6 @@ return {
   ferramentas: FERRAMENTAS,
   direcao: vencedora,
   ranking: ranking.map((r) => ({ diretor: r.i + 1, media: r.media })),
+  direcoes_sem_sintese: sintese ? undefined : direcoes,
   perguntas: (perguntas && perguntas.perguntas) || [],
 }
