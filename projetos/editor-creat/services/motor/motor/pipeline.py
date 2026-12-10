@@ -22,6 +22,9 @@ def _dados(con, projeto: str) -> dict:
 ETAPAS_DE_ARQUIVO = ("ingest", "analise")
 FUNDO = ("entregas", "espelho", "master")   # etapas de fundo: fora do encadeamento do filme (falha nunca põe o projeto em erro)
 ESTADOS_FINAIS = ("entregue", "erro", "reprovado_qa")
+# 10/12: o que o reinício não reabre sozinho. "parado" não é final (o dono volta com consertar, direção manual ou refazer),
+# mas nada começa sozinho nele.
+ESTADOS_PARADOS = ESTADOS_FINAIS + ("parado",)
 
 
 def _cerebro_fixo(d: dict) -> bool:
@@ -259,33 +262,48 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
 def reconciliar(con) -> int:
     """Roda no start do worker. Se a máquina caiu entre 'concluir' e 'depois' (antes da transação única), um projeto
     pode ter ficado parado com o último job 'feito' e nada na fila. Para cada projeto aberto e parado, reaplica o
-    'depois' do job feito mais recente (idempotente: enfileirar não duplica; etapas pulam o que já têm)."""
+    'depois' do job feito mais recente (idempotente: enfileirar não duplica; etapas pulam o que já têm).
+
+    10/12 (p_03f1398673, v9 ressuscitada duas vezes): o dono parou o projeto e cada deploy reabria a esteira a partir da
+    direção já descartada (montagem, conferência e conserto sozinhos, 6 vezes por subida, uma por worker). Agora:
+    - projeto 'parado' não volta: o /parar promete que nada novo começa sozinho;
+    - se o job mais recente do projeto foi cancelado (/parar ou reprovação do dono), não há o que reaplicar;
+    - a checagem e o 'depois' rodam na MESMA transação: os outros workers que sobem juntos veem o job já na fila."""
     n = 0
-    abertos = con.execute(f"SELECT id FROM projetos WHERE estado NOT IN ({','.join('?' * len(ESTADOS_FINAIS))})", ESTADOS_FINAIS).fetchall()
+    abertos = con.execute(f"SELECT id FROM projetos WHERE estado NOT IN ({','.join('?' * len(ESTADOS_PARADOS))})",
+                          ESTADOS_PARADOS).fetchall()
     _ph = ",".join("?" * len(FUNDO))
     for p in abertos:
         pid = p["id"]
-        ativo = con.execute(f"SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN ({_ph}) LIMIT 1",
-                            (pid, *FUNDO)).fetchone()
-        if ativo:
-            continue
-        j = con.execute(f"SELECT * FROM jobs WHERE projeto=? AND estado='feito' AND etapa NOT IN ({_ph}) ORDER BY atualizado DESC LIMIT 1",
-                        (pid, *FUNDO)).fetchone()
-        if j is None:
-            continue
-        job = dict(j)
-        job["entrada"] = json.loads(job["entrada"] or "{}")
-        saida = json.loads(job["saida"]) if job.get("saida") else {}
-        if job["etapa"] == "entrega":
-            est = con.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"]
-            if est == "dirigindo":       # o dono reprovou depois da entrega: a nova direção já foi pedida pela rota
-                continue
         con.execute("BEGIN IMMEDIATE")
         try:
-            depois(con, job, saida)
+            feito = _reaplicar_um(con, pid, _ph)
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")
             raise
-        n += 1
+        n += feito
     return n
+
+
+def _reaplicar_um(con, pid: str, _ph: str) -> int:
+    est = con.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()
+    if est is None or est["estado"] in ESTADOS_PARADOS:      # relido dentro da transação: outro worker pode ter mudado
+        return 0
+    ativo = con.execute(f"SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN ({_ph}) LIMIT 1",
+                        (pid, *FUNDO)).fetchone()
+    if ativo:
+        return 0
+    ultimo = con.execute(f"SELECT estado FROM jobs WHERE projeto=? AND etapa NOT IN ({_ph}) ORDER BY atualizado DESC, rowid DESC LIMIT 1",
+                         (pid, *FUNDO)).fetchone()
+    if ultimo is None or ultimo["estado"] != "feito":        # o último foi cancelado ou falhou: nada caiu entre concluir e depois
+        return 0
+    j = con.execute(f"SELECT * FROM jobs WHERE projeto=? AND estado='feito' AND etapa NOT IN ({_ph}) ORDER BY atualizado DESC, rowid DESC LIMIT 1",
+                    (pid, *FUNDO)).fetchone()
+    job = dict(j)
+    job["entrada"] = json.loads(job["entrada"] or "{}")
+    saida = json.loads(job["saida"]) if job.get("saida") else {}
+    if job["etapa"] == "entrega" and est["estado"] == "dirigindo":
+        return 0                    # o dono reprovou depois da entrega: a nova direção já foi pedida pela rota
+    depois(con, job, saida)
+    return 1

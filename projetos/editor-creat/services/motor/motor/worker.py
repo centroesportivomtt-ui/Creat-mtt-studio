@@ -165,6 +165,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         _transacao(con, fechar)
     except ErroDefinitivo as e:
         def desistir():
+            if _foi_cancelado(con, job, et, alvo_ev, t0):
+                return                      # 10/12: parado a pedido não vira "erro" no projeto nem aviso de erro no celular
             if isinstance(e, disco.DiscoCheio) and _esperar_espaco(con, job, e, nums):
                 return                      # o espaço que falta é de outro job rodando agora: volta à fila com atraso
             con.execute("UPDATE jobs SET max_tentativas=tentativas WHERE id=?", (job["id"],))
@@ -180,6 +182,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         _transacao(con, desistir)
     except Exception as e:  # noqa: BLE001 - qualquer falha volta para a fila
         def registrar():
+            if _foi_cancelado(con, job, et, alvo_ev, t0):
+                return                      # 10/12: o /parar matou o ffmpeg no meio; a falha é consequência, não defeito
             estado = banco.falhar(con, job["id"], traceback.format_exc())
             frase = passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), e=e, vai_tentar=estado == "pendente")
             passos.fechar_raiz("erro", frase)
@@ -191,6 +195,19 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         _transacao(con, registrar)
     finally:
         passos.soltar()
+    return True
+
+
+def _foi_cancelado(con, job: dict, et: str, alvo_ev, t0: float) -> bool:
+    """10/12 (p_03f1398673): job cancelado (/parar, reprovação do dono) que termina em exceção. Antes saía como erro ("a
+    montagem da V10 parou (faltou um arquivo de trabalho)") e, no erro definitivo, falha_definitiva punha o projeto em
+    'erro' e avisava o celular. Cancelado fecha como parado a pedido, sem mexer no estado do projeto. Dentro da transação."""
+    r = con.execute("SELECT estado FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    if r is None or r["estado"] != "cancelado":
+        return False
+    passos.fechar_raiz("fim")
+    banco.emitir(con, job["projeto"], "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
+                 dados={"s": round(time.time() - t0, 2), "cancelado": True})
     return True
 
 
