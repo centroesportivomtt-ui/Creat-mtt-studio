@@ -20,7 +20,7 @@ def _dados(con, projeto: str) -> dict:
 
 
 ETAPAS_DE_ARQUIVO = ("ingest", "analise")
-FUNDO = ("entregas", "espelho", "master")   # etapas de fundo: fora do encadeamento do filme (falha nunca põe o projeto em erro)
+FUNDO = ("entregas", "espelho", "master", "dropbox")   # etapas de fundo: fora do encadeamento do filme (falha nunca põe o projeto em erro)
 ESTADOS_FINAIS = ("entregue", "erro", "reprovado_qa")
 # 10/12: o que o reinício não reabre sozinho. "parado" não é final (o dono volta com consertar, direção manual ou refazer),
 # mas nada começa sozinho nele.
@@ -125,6 +125,8 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 avisos_push.avisar(None, projeto, "precisa", versao=alvo, estado="reprovado_qa")     # aviso no celular do dono
     elif etapa == "entrega":
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
+        if (_dados(con, projeto).get("dropbox") or {}).get("pedido"):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
+            banco.enfileirar(con, "dropbox", projeto, alvo, prioridade=6)
         avisos_push.avisar(None, projeto, "pronta", versao=alvo, estado="entregue")             # aviso no celular do dono
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
 
@@ -221,7 +223,8 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
             banco.emitir(con, projeto, "aviso", alvo=None if alvo in (None, "-") else alvo,
                          mensagem=claro or f"O master 4K da {str(alvo).upper()} não saiu. O filme aprovado continua pronto.")
             return
-        o_que = "O envio para a página de entregas" if etapa == "entregas" else "A cópia do material no Cloudflare"
+        o_que = {"entregas": "O envio para a página de entregas", "dropbox": f"O envio da {str(alvo).upper()} ao Dropbox"}.get(
+            etapa, "A cópia do material no Cloudflare")
         banco.emitir(con, projeto, "aviso", alvo=None if alvo in (None, "-") else alvo,
                      mensagem=f"{o_que} não deu certo agora. O material está seguro no editor.")
         return

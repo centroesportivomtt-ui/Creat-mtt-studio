@@ -1,0 +1,141 @@
+"""10/12 (pedido do dono): o filme entregue cai sozinho na pasta do Dropbox dele, por uma solicitação de arquivos."""
+import json
+import pathlib
+
+import pytest
+
+from motor import backup, banco, config, pipeline
+from motor.etapas import Contexto, ErroDefinitivo, obter
+
+URL = "https://www.dropbox.com/request/abcdEFGH1234ijkl"
+
+
+@pytest.fixture()
+def con(dados):
+    c = banco.conectar(config.carregar().banco)
+    yield c
+    c.close()
+
+
+def _projeto(con, dados_proj=None, nome="A Linha Que Vira Filme — versão ação"):
+    t = banco.agora_iso()
+    con.execute("INSERT INTO projetos (id, nome, estado, tipo_video, criado, atualizado, dados) VALUES (?,?,?,?,?,?,?)",
+                ("p1", nome, "entregue", None, t, t, json.dumps(dados_proj or {})))
+
+
+class _Arm:
+    def __init__(self, raiz: pathlib.Path):
+        self.raiz = raiz
+
+    def existe(self, k):
+        return (self.raiz / k).exists()
+
+    def caminho_local(self, k):
+        return self.raiz / k
+
+
+def _ctx(con, tmp_path, versao="v19", entrada=None):
+    arm = _Arm(tmp_path / "arm")
+    base = tmp_path / "arm" / "saidas" / "p1" / versao
+    base.mkdir(parents=True)
+    (base / "final.mp4").write_bytes(b"video")
+    (base / "capa.jpg").write_bytes(b"capa")
+    banco.enfileirar(con, "dropbox", "p1", versao, entrada=entrada)
+    job = banco.pegar(con, "t", etapas=["dropbox"])
+    return Contexto(con=con, cfg=config.carregar(), job=job, armazenamento=arm)
+
+
+def test_sem_acento_tira_acento_e_caractere_proibido():
+    from motor.etapas.dropbox import sem_acento
+    assert sem_acento('Ação: "Linha"/Filme?  é ótimo') == "Acao Linha Filme e otimo"
+    assert sem_acento("creat.MTT - Na Linha") == "creat.MTT - Na Linha"
+
+
+def test_envia_filme_e_capa_sem_acento_e_registra(con, dados, tmp_path, monkeypatch):
+    _projeto(con, {"dropbox": {"pedido": URL, "nome": "creat.MTT - Na Linha", "remetente": "creat.MTT"}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    enviados = {}
+
+    def falso(cfg, arquivos, url, **k):
+        enviados.update(arquivos=[pathlib.Path(a).name for a in arquivos], url=url, remetente=k.get("remetente"),
+                        existiam=all(pathlib.Path(a).exists() for a in arquivos))
+        return True, "ok"
+    monkeypatch.setattr(backup, "enviar", falso)
+    ctx = _ctx(con, tmp_path)
+    saida = obter("dropbox")(ctx)
+    assert enviados["arquivos"] == ["creat.MTT - Na Linha - versao 19.mp4", "creat.MTT - Na Linha - versao 19 capa.jpg"]
+    assert enviados["url"] == URL and enviados["remetente"] == "creat.MTT" and enviados["existiam"]
+    assert saida["versao"] == "v19"
+    d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
+    assert "v19" in d["dropbox"]["enviados"]
+    assert not (tmp_path / "dados" / "tmp" / "dropbox" / "p1" / "v19").exists()   # cópia temporária apagada
+
+
+def test_nome_padrao_e_o_do_projeto_sem_acento(con, dados, tmp_path, monkeypatch):
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    nomes = []
+    monkeypatch.setattr(backup, "enviar", lambda cfg, arqs, url, **k: (nomes.extend(pathlib.Path(a).name for a in arqs), (True, "ok"))[1])
+    obter("dropbox")(_ctx(con, tmp_path))
+    assert nomes[0] == "A Linha Que Vira Filme versao acao - versao 19.mp4"
+
+
+def test_falha_do_envio_volta_a_fila_e_nao_registra(con, dados, tmp_path, monkeypatch):
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    monkeypatch.setattr(backup, "enviar", lambda *a, **k: (False, "tempo esgotado"))
+    with pytest.raises(RuntimeError):
+        obter("dropbox")(_ctx(con, tmp_path))
+    d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
+    assert not d["dropbox"].get("enviados")
+
+
+def test_versao_nao_entregue_nao_vai(con, dados, tmp_path, monkeypatch):
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','reprovada',?)", (banco.agora_iso(),))
+    monkeypatch.setattr(backup, "enviar", lambda *a, **k: pytest.fail("não devia enviar"))
+    with pytest.raises(ErroDefinitivo):
+        obter("dropbox")(_ctx(con, tmp_path))
+
+
+def test_ja_enviada_nao_repete_a_nao_ser_a_pedido(con, dados, tmp_path, monkeypatch):
+    _projeto(con, {"dropbox": {"pedido": URL, "enviados": {"v19": {"em": "x"}}}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    monkeypatch.setattr(backup, "enviar", lambda *a, **k: pytest.fail("não devia enviar de novo"))
+    assert obter("dropbox")(_ctx(con, tmp_path))["pulado"] == "já enviada"
+
+
+def test_entrega_poe_o_dropbox_na_fila_so_com_endereco(con, dados):
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    pipeline.depois(con, {"etapa": "entrega", "projeto": "p1", "alvo": "v19"}, {})
+    assert con.execute("SELECT estado FROM jobs WHERE etapa='dropbox' AND alvo='v19'").fetchone()["estado"] == "pendente"
+    con.execute("DELETE FROM jobs")
+    con.execute("UPDATE projetos SET dados='{}'")
+    pipeline.depois(con, {"etapa": "entrega", "projeto": "p1", "alvo": "v20"}, {})
+    assert con.execute("SELECT 1 FROM jobs WHERE etapa='dropbox'").fetchone() is None
+
+
+def test_falha_definitiva_do_dropbox_nao_poe_o_projeto_em_erro(con, dados):
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    pipeline.falha_definitiva(con, {"etapa": "dropbox", "projeto": "p1", "alvo": "v19"}, "tempo esgotado")
+    assert con.execute("SELECT estado FROM projetos WHERE id='p1'").fetchone()["estado"] == "entregue"
+    msg = con.execute("SELECT mensagem FROM eventos WHERE projeto='p1' AND tipo='aviso'").fetchone()["mensagem"]
+    assert "Dropbox" in msg and "V19" in msg
+
+
+def test_rotas_validam_endereco_e_versao(dados):
+    from fastapi.testclient import TestClient
+    from motor.api.app import criar
+    c = TestClient(criar())
+    k = banco.conectar(config.carregar().banco)
+    try:
+        _projeto(k)
+        k.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    finally:
+        k.close()
+    h = {"Authorization": f"Bearer {config.carregar().token}"} if getattr(config.carregar(), "token", None) else {}
+    assert c.put("/v1/projetos/p1/dropbox", json={"pedido": "https://exemplo.com/x"}, headers=h).status_code == 422
+    assert c.post("/v1/projetos/p1/versoes/v19/dropbox", headers=h).status_code == 409        # sem endereço ainda
+    r = c.put("/v1/projetos/p1/dropbox", json={"pedido": URL, "nome": "creat.MTT - Na Linha"}, headers=h)
+    assert r.status_code == 200 and r.json()["ligado"] is True and "pedido" not in r.json()
+    assert c.post("/v1/projetos/p1/versoes/v19/dropbox", headers=h).status_code == 202

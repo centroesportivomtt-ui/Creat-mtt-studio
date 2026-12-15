@@ -84,7 +84,7 @@ def recolher_mortos(con) -> int:
     return _transacao(con, fazer)
 
 
-FUNDO = ("entregas", "espelho")     # etapas de fundo: sem eventos etapa_* (o site não mostra na linha do tempo do filme)
+FUNDO = ("entregas", "espelho", "dropbox")     # etapas de fundo: sem eventos etapa_* (o site não mostra na linha do tempo do filme)
 PERIODO_S = 15 * 60
 _ULTIMA_VOLTA = {"t": 0.0}
 

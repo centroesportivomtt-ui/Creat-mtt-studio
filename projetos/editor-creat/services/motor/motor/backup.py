@@ -279,13 +279,13 @@ def _montar(cfg, dados, pasta, memoria, arq_zip, arq_mem, tmp_zip, entrou, fora,
 
 
 # ---------------------------------------------------------------- envio
-def enviar(cfg, arquivos: list[str], url: str, *, limite_s: int = 900) -> tuple[bool, str]:
+def enviar(cfg, arquivos: list[str], url: str, *, limite_s: int = 900, remetente: str | None = None) -> tuple[bool, str]:
     """Envia pela solicitação de arquivos com o navegador do kit (o mesmo Chromium do render). Devolve (ok, última linha)."""
     script = config.KIT / "ferramentas" / "dropbox-enviar.cjs"
     # ambiente da máquina SEM segredos: o navegador não herda chave do cérebro, token do motor, senha, R2... (lista de bloqueio:
     # a lista de permissão de antes deixava de fora alguma variável que o Chromium precisa no servidor e o envio caía, 20/11)
     env = {k: v for k, v in os.environ.items() if not _SEGREDO.search(k)}
-    env.update(DROPBOX_REMETENTE_NOME=os.environ.get("EDITOR_BACKUP_NOME", "Editor creatMTT"),
+    env.update(DROPBOX_REMETENTE_NOME=remetente or os.environ.get("EDITOR_BACKUP_NOME", "Editor creatMTT"),
                DROPBOX_REMETENTE_EMAIL=os.environ.get("EDITOR_BACKUP_EMAIL", "entrega@creatmtt.com.br"))
     try:
         r = subprocess.run(["node", str(script), "--pedido", url, *arquivos], capture_output=True, text=True, timeout=limite_s, env=env, cwd=str(config.KIT))

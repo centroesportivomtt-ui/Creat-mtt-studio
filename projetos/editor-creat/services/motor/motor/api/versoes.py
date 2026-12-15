@@ -553,3 +553,51 @@ def cabecalho_segurada(pid: str, v: str):
         chave = _segurada(con, arm, pid, v)
         tam = arm.tamanho(chave)
     return Response(headers={"Accept-Ranges": "bytes", "Content-Length": str(tam), "Content-Type": "video/mp4", **CAB_SEGURADA})
+
+
+# ---------------------------------------------------------------- Dropbox do dono (10/12)
+class DropboxProjeto(BaseModel):
+    """Endereço de uma solicitação de arquivos do Dropbox (só upload, sem chave). Vazio desliga."""
+    pedido: Optional[str] = Field(default=None, max_length=120)
+    nome: Optional[str] = Field(default=None, max_length=80)        # nome do filme no arquivo (sem acento é aplicado na hora)
+    remetente: Optional[str] = Field(default=None, max_length=40)   # o Dropbox põe este nome na frente do arquivo
+
+
+@rotas.put("/projetos/{pid}/dropbox")
+def configurar_dropbox(pid: str, corpo: DropboxProjeto):
+    """Liga a entrega automática: toda versão entregue deste projeto cai sozinha na pasta da solicitação de arquivos."""
+    from motor import backup
+    _valida(pid)
+    url = (corpo.pedido or "").strip()
+    if url and not backup.PEDIDO_OK.match(url):
+        raise HTTPException(422, "o endereço precisa ser uma solicitação de arquivos do Dropbox (https://www.dropbox.com/request/...)")
+    with _ctx() as (cfg, con, arm):
+        if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+            raise HTTPException(404, "projeto não encontrado")
+
+        def mexer(d):
+            db = d.setdefault("dropbox", {})
+            if url:
+                db.update(pedido=url, nome=(corpo.nome or "").strip() or db.get("nome"), remetente=(corpo.remetente or "").strip() or db.get("remetente"))
+            else:
+                db.pop("pedido", None)
+        d = banco.atualizar_dados(con, pid, mexer)
+        db = d.get("dropbox") or {}
+        return {"ligado": bool(db.get("pedido")), "nome": db.get("nome"), "remetente": db.get("remetente"), "enviados": db.get("enviados") or {}}
+
+
+@rotas.post("/projetos/{pid}/versoes/{v}/dropbox", status_code=202)
+def mandar_dropbox(pid: str, v: str):
+    """Manda (de novo) ao Dropbox uma versão já entregue: a etapa de fundo cuida do envio e avisa na mesa."""
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "projeto não encontrado")
+        if not ((json.loads(r["dados"] or "{}").get("dropbox") or {}).get("pedido")):
+            raise HTTPException(409, "este projeto ainda não tem o endereço do Dropbox (PUT /projetos/{pid}/dropbox)")
+        est = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+        if est is None or est["estado"] != "entregue":
+            raise HTTPException(409, "só versão entregue (aprovada na conferência) vai ao Dropbox")
+        jid = banco.enfileirar(con, "dropbox", pid, v, entrada={"de_novo": True}, prioridade=6)
+        return {"job": jid, "versao": v}

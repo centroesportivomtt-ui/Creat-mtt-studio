@@ -19,7 +19,7 @@ from typing import Callable
 ORDEM = ("ingest", "analise", "catalogo", "direcao", "montagem", "qa", "entrega")
 # Etapas de fundo, fora do encadeamento do filme: nunca põem o projeto em erro e não aparecem na linha do tempo do site.
 #   entregas: filme aprovado -> página de entregas no Cloudflare R2;  espelho: original enviado -> cópia no R2 (desligado).
-FUNDO = ("entregas", "espelho")
+FUNDO = ("entregas", "espelho", "dropbox")
 _REGISTRO: dict[str, Callable] = {}
 
 
