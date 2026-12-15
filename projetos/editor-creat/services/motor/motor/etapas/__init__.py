@@ -34,8 +34,13 @@ def ainda_e_minha(ctx) -> None:
     job = getattr(ctx, "job", None) or {}
     if not job.get("id"):
         return
+    import sqlite3
     from motor import banco
-    if not banco.ainda_meu(ctx.con, job):
+    try:
+        existe = ctx.con.execute("SELECT 1 FROM jobs WHERE id=?", (job["id"],)).fetchone() is not None
+    except sqlite3.OperationalError:     # ferramenta ou teste com banco próprio, sem fila: não há posse a conferir
+        return
+    if existe and not banco.ainda_meu(ctx.con, job):
         raise ErroDefinitivo("parado a pedido: o resultado desta etapa foi descartado")
 
 
