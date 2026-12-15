@@ -30,14 +30,37 @@ _PY_SCHEMAS = str(config.SCHEMAS / "py")
 if _PY_SCHEMAS not in sys.path:
     sys.path.insert(0, _PY_SCHEMAS)
 
-CHECAGENS = ("formato", "duracao", "sincronia", "lufs", "true_peak", "quadros_pretos", "zona_segura", "legenda_x_fala",
-             "fala_cortada", "voz_externa", "cobertura_sintonia",
-             "frase_repetida", "tom_sala_sem_voz", "logo_100", "legenda_sobre_rosto", "telas_desfocadas", "regra_memoria", "cor_medida", "fatos",
-             # 09/12: quatro regras do dono que só existiam como texto. AVISAM e não seguram a entrega (BLOQUEIA = False) até
-             # serem calibradas em filme real (detector novo sem calibragem já prendeu filme em laço: frase_repetida, voz_externa)
-             "estab_borda", "voz_natural", "legenda_contraste", "logo_animada",
-             "sons_reais",                    # M6: o que entrou do banco de sons reais e voz escondida no stem 'reais'
-             "olho_ia")                       # olho_ia por último: não gasta em versão que já reprovou (ja_reprovou)
+_BASE = ("formato", "duracao", "sincronia", "lufs", "true_peak", "quadros_pretos", "zona_segura", "legenda_x_fala",
+         "fala_cortada", "voz_externa", "cobertura_sintonia",
+         "frase_repetida", "tom_sala_sem_voz", "logo_100", "legenda_sobre_rosto", "telas_desfocadas", "regra_memoria", "cor_medida", "fatos",
+         # 09/12: quatro regras do dono que só existiam como texto. AVISAM e não seguram a entrega (BLOQUEIA = False) até
+         # serem calibradas em filme real (detector novo sem calibragem já prendeu filme em laço: frase_repetida, voz_externa)
+         "estab_borda", "voz_natural", "legenda_contraste", "logo_animada",
+         "sons_reais")                    # M6: o que entrou do banco de sons reais e voz escondida no stem 'reais'
+# 15/12 (releitura, onda 3, item 8 e C5): o que a conferência não tinha. pedido_atendido (o pedido do dono item a item; segura
+# o item não atendido), retencao (primeiro estímulo, maior trecho sem novidade, convite no fim; segura só o ar morto com prova
+# no filme), variedade (a cara dos últimos filmes; avisa) e taxa_fala (fala acima de 1,1x sem decisão do diretor; avisa).
+# Antes do olho_ia: pedido não atendido ou ar morto provado já reprovam, e o olho pago não gasta (ja_reprovou).
+NOVAS_ONDA3 = ("pedido_atendido", "retencao", "variedade", "taxa_fala")
+
+
+def ids_do_schema() -> set[str] | None:
+    """Os ids de checagem que o qa.schema.json aceita (None se o schema não se lê)."""
+    try:
+        from validar import esquema
+        return set(esquema("qa")["properties"]["checagens"]["items"]["properties"]["id"]["enum"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def registradas(base: tuple, novas: tuple, aceitos: set[str] | None) -> tuple[str, ...]:
+    """15/12: a lista de checagens com as novas da onda 3 SÓ quando o contrato do relatório (qa.schema.json, enum de `id`) já
+    as aceita. Um id fora do enum faz `conferir` levantar "relatório de QA fora do schema" e derrubaria TODA conferência; o
+    schema é de outro escritor, então a checagem nova entra sozinha quando o id chega lá (e não antes). olho_ia sempre por último."""
+    return tuple(base) + tuple(n for n in novas if aceitos is not None and n in aceitos) + ("olho_ia",)
+
+
+CHECAGENS = registradas(_BASE, NOVAS_ONDA3, ids_do_schema())      # olho_ia por último: não gasta em versão que já reprovou
 
 
 def normalizar(txt: str) -> str:
@@ -79,8 +102,11 @@ class Conferencia:
     """Tudo que as checagens precisam, carregado só quando alguma pede (transcrição é cara: cache por arquivo)."""
 
     def __init__(self, final: pathlib.Path, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, evidencias=None, fontes=None, cor=None,
-                 montagem: dict | None = None, previas: dict | None = None):
+                 montagem: dict | None = None, previas: dict | None = None, contexto: dict | None = None):
         self.cor = cor or []
+        # 15/12 (onda 3): o que a conferência precisa saber de fora do filme: a lista viva dos pedidos do dono ("pedidos"), os
+        # filmes anteriores guardados ("historico") e a direção da versão ("direcao"). Sem ele, cada checagem usa o que o EDL tem.
+        self.contexto = contexto
         self.montagem = montagem or {}          # montagem.json (sons reais: o que entrou e o que faltou)
         self.final = pathlib.Path(final)
         self.edl = edl
@@ -555,12 +581,12 @@ def _rodar(nome: str, c: Conferencia) -> dict:
 
 def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, evidencias=None, fontes=None, cor=None,
              video_chave: str | None = None, so: list[str] | None = None, progresso=None, montagem: dict | None = None,
-             previas: dict | None = None) -> dict:
+             previas: dict | None = None, contexto: dict | None = None) -> dict:
     t0 = time.time()
     if previas is None and montagem and os.environ.get("EDITOR_QA_ADIANTADO", "1") != "0":
         previas = carregar_previas(((montagem.get("qa_previo") or {}) if isinstance(montagem.get("qa_previo"), dict) else {}).get("arquivo"))
     c = Conferencia(final, edl, cfg, mix=mix, stems=stems, overlay_dir=overlay_dir, evidencias=evidencias, fontes=fontes, cor=cor,
-                    montagem=montagem, previas=previas)
+                    montagem=montagem, previas=previas, contexto=contexto)
     itens = []
     nomes = [n for n in CHECAGENS if not so or n in so]
     pool_img = None
@@ -672,7 +698,8 @@ def etapa_qa(ctx) -> dict:
     mix = arm.caminho_local(mont["chaves"]["mix"]) if mont.get("chaves", {}).get("mix") else None
     evid = pathlib.Path(ctx.cfg.dados) / "tmp" / "qa" / p / v
     rel = conferir(final, edl, ctx.cfg, mix=mix, stems=stems, overlay_dir=mont.get("overlay_dir"), evidencias=evid, cor=mont.get("cor"),
-                   fontes=Fontes(edl, arm, ctx.cfg.dados), video_chave=f"{base}/final.mp4", progresso=ctx.progresso, montagem=mont)
+                   fontes=Fontes(edl, arm, ctx.cfg.dados), video_chave=f"{base}/final.mp4", progresso=ctx.progresso, montagem=mont,
+                   contexto=contexto_da_etapa(ctx.con, arm, p, v, edl))
     for arq in sorted(evid.glob("*")):
         if arq.is_file() and not arq.name.startswith("_"):
             arm.gravar(f"{base}/qa/{arq.name}", arq)
@@ -688,6 +715,48 @@ def etapa_qa(ctx) -> dict:
     return {"aprovado": rel["aprovado"], "resumo": resumo(rel), "sha256": sha,
             "checagens": [{"id": x["id"], "ok": False, "detalhe": x.get("detalhe", ""), "valor": x.get("valor")}
                           for x in rel["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl)}
+
+
+def contexto_da_etapa(con, arm, p: str, v: str, edl: dict) -> dict:
+    """15/12 (onda 3): o contexto das checagens novas, lido do banco e do armazenamento. Cada parte que falha fica de fora
+    (a checagem cai no que o EDL tem); nunca derruba a conferência. Não entra na chave da conferência de propósito: a entrega
+    confere a mesma chave (`entrega.py`), e o que muda aqui (pedido novo, outro filme guardado) já vem com versão nova.
+    - pedidos: a lista viva do projeto (projetos.dados["pedidos"], sem os revogados), com a assinatura de antes de cada pedido;
+    - atendidos_antes: os itens de mudança já atendidos numa versão anterior (pedido_atendido.atendidos_antes);
+    - direcao: a direção que gerou a versão (direcao_<n>.json; a do conserto rápido é a da versão de origem, `origem.de`);
+    - historico: os últimos filmes de outros projetos (variedade.carregar_historico)."""
+    out: dict = {}
+    try:
+        from motor import pedido as PED
+        r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        out["pedidos"] = PED.vivos(json.loads((r["dados"] if r else None) or "{}"))
+    except Exception:  # noqa: BLE001, S110 - sem a lista, pedido_atendido usa as restrições do EDL
+        pass
+    try:
+        # 15/12 (fechamento da onda 3): item de mudança já atendido numa versão anterior não segura a versão que volta ao que
+        # era (o dono pediu «volta a música de antes»): os EDLs desde a versão que respondeu ao pedido mostram o que já foi feito
+        from motor.etapas.qa import pedido_atendido as PA
+        out["atendidos_antes"] = PA.atendidos_antes(out.get("pedidos"), v, lambda n: arm.ler_json(f"saidas/{p}/v{n}/edl.json"))
+    except Exception:  # noqa: BLE001, S110 - sem o histórico, o item de mudança não atendido segura (como antes)
+        pass
+    try:
+        vistos, alvo = set(), v
+        while alvo and alvo not in vistos and len(vistos) < 12:
+            vistos.add(alvo)
+            n = int(re.sub(r"\D", "", str(alvo)) or 0)
+            try:
+                out["direcao"] = arm.ler_json(f"projetos/{p}/direcao_{n}.json")
+                break
+            except Exception:  # noqa: BLE001 - versão sem direção própria (conserto rápido): a da origem
+                alvo = ((arm.ler_json(f"saidas/{p}/v{n}/edl.json") if alvo != v else edl).get("origem") or {}).get("de")
+    except Exception:  # noqa: BLE001, S110 - sem a direção, taxa_fala não acha decisão (só avisa)
+        pass
+    try:
+        from motor.etapas.qa import variedade
+        out["historico"] = variedade.carregar_historico(arm, con, p)
+    except Exception:  # noqa: BLE001, S110 - sem histórico, variedade diz que não comparou
+        pass
+    return out
 
 
 def _externo(edl: dict) -> dict:

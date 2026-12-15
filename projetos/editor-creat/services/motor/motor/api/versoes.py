@@ -223,7 +223,10 @@ NOME_CHECAGEM = {"frase_repetida": "frase repetida no áudio", "lufs": "volume",
                  "sons_reais": "efeito sonoro com voz", "cobertura_sintonia": "imagem fora da fala", "duracao": "duração",
                  "legenda_sobre_rosto": "legenda sobre o rosto", "cor_medida": "cor", "tom_sala_sem_voz": "tom de sala",
                  "estab_borda": "borda ou ondulação na estabilização", "voz_natural": "fundo da voz irregular",
-                 "legenda_contraste": "legenda com pouco contraste", "logo_animada": "logo parada"}
+                 "legenda_contraste": "legenda com pouco contraste", "logo_animada": "logo parada",
+                 # 15/12 (onda 3): as 4 conferências novas
+                 "pedido_atendido": "pedido do dono não atendido", "retencao": "ar morto", "variedade": "repetição dos últimos filmes",
+                 "taxa_fala": "fala acelerada sem decisão"}
 
 
 def _num(v) -> int:

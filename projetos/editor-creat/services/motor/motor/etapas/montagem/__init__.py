@@ -349,7 +349,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         "final": res_comp["final"], "mix": res_au["mix"], "stems": res_au["stems"], "overlay_dir": res_ov.get("dir"),
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
-        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr") if k2 in v["info"]} if v.get("info") else {}),
+        "planos": {k: {"arquivo": v["arquivo"], "cache": v["cache"], **({k2: v["info"][k2] for k2 in ("ms_quadro", "estab", "jit_antes", "jit_depois", "zoom_x", "estab_metodo", "jit_vidstab", "aviso_estab", "hdr", "estab_guarda", "pele") if k2 in v["info"]} if v.get("info") else {}),
                        **({k2: v["info"][k2] for k2 in ("aviso", "congelado_q", "buffer", "aviso_buffer", "intermediario", "reframe") if k2 in v["info"]} if v.get("info") else {}),
                        **({"reframe_estado": v["reframe"]} if v.get("reframe") else {}),
                        **({"limpeza": v["limpeza"]} if v.get("limpeza") else {}),          # 09/12: limpeza no escuro
@@ -542,6 +542,10 @@ def revisao_cor(edl: dict, res_pl: dict, pasta: pathlib.Path) -> list[dict]:
         item = {"plano": p["id"], "t0": p["t0"], "t1": p["t1"], "look": info["look"], "look_nome": info["look_nome"],
                 "balanco": info.get("balanco"), "antes": info["antes"], "depois": info["depois"],
                 "saturacao": CR.checar_saturacao(info["antes"], info["depois"], info["look"])}   # cor viva: antes/depois e aviso
+        # 15/12 (onda 3, pele): onde a pele foi medida (rosto ou quadro inteiro), se o look é escolha da direção e o giro feito
+        for k in ("pele_ancora", "look_de_escolha", "pele_giro"):
+            if k in info:
+                item[k] = info[k]
         for lado in ("antes", "depois"):
             destino = pasta / f"{p['id']}_{lado}.jpg"
             shutil.copyfile(info[f"{lado}_jpg"], destino)

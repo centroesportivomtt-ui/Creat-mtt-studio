@@ -228,6 +228,187 @@ def tom_de_sala(edl: dict, fontes: Fontes, N: int, cfg=None) -> tuple[np.ndarray
     return _st(out) + piso, {"tom_sala": [ts["fonte"], ts["s0"], ts["s1"]], "laco_s": round(len(x) / SR, 2)}
 
 
+# ------------------------------------------------------------------ 15/12: cama de ambiente casada com o fundo da fala
+# Releitura, onda 3 (regra do dono de 11/11: "tom de sala constante por baixo da fala, sem corte de ruído entre um trecho e outro").
+# Medido no ar em 15/12 (p_2455ef3278 v14, stems): o fundo DENTRO das peças de voz fica em -38 a -40 dB (a academia com música, que
+# a limpeza deixa de propósito para a voz soar natural), e a cama do tom de sala em -52 dB; a cada vão entre peças o fundo caía
+# 13 dB ("o ruído some entre os trechos" em 6 pontos). Sem `tom_sala` no EDL (p_374baca961 v5), o vão caía no piso rosa de -66 dB.
+# Agora a cama acompanha o fundo da fala:
+# - o fundo de cada peça é medido na própria pista de voz (percentil PISO_PCT dos quadros de 20 ms), limitado ao fundo da FONTE
+#   (o menor entre as peças dela) + FUNDO_VARIA_DB: peça de fala corrida mede fala, não fundo;
+# - (fechamento da onda, abaixo: a cama segue o fundo de CADA peça, não o maior) sob a peça o fundo somado fica entre a cama e a
+#   cama + 3 dB (soma de potências), e no vão fica na cama. Salto máximo de 3 dB por construção; a cama nunca desce abaixo do nível
+#   pedido no EDL (tom_sala.db);
+# - sem tom de sala no EDL (ou trecho vazio), a cama nasce do próprio fundo da voz: o espectro dos quadros sem fala, com fase
+#   aleatória (o timbre do lugar, nenhuma palavra), no mesmo nível;
+# - teto TETO_CAMA_DB: fundo de fonte mais alto que isso não é copiado (a cama não vira chiado); o relatório diz o salto que sobra.
+PISO_PCT = 5               # percentil dos quadros de 20 ms da peça que é o fundo (fala tem micro pausas; o fundo é o chão delas)
+TETO_CAMA_DB = -36.0       # dB (nível da voz -17 LUFS): a cama nunca passa disso
+QUADRO_CAMA = 0.02
+CAMA_FOLGA_DB = 1.0        # a cama fica 1 dB acima do maior fundo medido: o percentil 5 dos quadros fica ~0,3 dB abaixo do nível
+                           # médio do ruído, e com a folga o salto peça/vão fica em ~2,7 dB (sem ela passava de 3 dB)
+
+
+def _env_db(x: np.ndarray) -> np.ndarray:
+    h = max(1, int(QUADRO_CAMA * SR))
+    n = len(x) // h
+    if n == 0:
+        return np.zeros(0)
+    return 20 * np.log10(np.sqrt(np.mean(x[: n * h].reshape(n, h).astype(np.float64) ** 2, axis=1)) + 1e-10)
+
+
+FUNDO_VARIA_DB = 6.0       # o fundo de uma mesma gravação não varia mais que isso entre as peças dela; acima, a peça mediu fala
+
+
+def fundos_da_voz(voz: np.ndarray, pecas: list[dict]) -> dict:
+    """{"pecas": {id: dB}, "fontes": {fonte: dB}}: o fundo de cada peça na pista de voz montada (sem 60 ms das pontas, que são
+    o fade) e o de cada fonte (o menor das peças dela). O fundo da peça é limitado a fonte + FUNDO_VARIA_DB: peça de fala
+    corrida, sem micro pausa, mede a fala e não o fundo (p_374baca961 v5: uma só fonte com "fundos" de -36 a -68 dB)."""
+    brutos = {}
+    for v in pecas or []:
+        a, b = int((float(v["t0"]) + 0.06) * SR), int((float(v["t1"]) - 0.06) * SR)
+        e = _env_db(voz[max(0, a):max(0, b)])
+        e = e[e > -100]                                     # silêncio digital (peça sem som) não é fundo
+        if len(e) < 10:
+            continue
+        brutos[v["id"]] = (v.get("fonte", "?"), float(np.percentile(e, PISO_PCT)))
+    por_fonte: dict = {}
+    for fid, f in brutos.values():
+        por_fonte[fid] = round(min(por_fonte.get(fid, f), f), 1)
+    por_peca = {i: round(min(f, por_fonte[fid] + FUNDO_VARIA_DB), 1) for i, (fid, f) in brutos.items()}
+    return {"pecas": por_peca, "fontes": por_fonte}
+
+
+def cama_do_fundo(voz: np.ndarray, pecas: list[dict], N: int, nivel_db: float, seed: int = 72) -> np.ndarray | None:
+    """Cama estéreo com o timbre do fundo da própria voz: os quadros de 20 ms das peças que ficam a até 3 dB do fundo delas
+    (só fundo, nenhuma palavra), espectro médio, fase aleatória, no nível pedido. None sem quadros de fundo suficientes."""
+    from scipy.signal import welch
+    h = int(QUADRO_CAMA * SR)
+    trechos = []
+    for v in pecas or []:
+        a, b = int((float(v["t0"]) + 0.06) * SR), int((float(v["t1"]) - 0.06) * SR)
+        x = voz[max(0, a):max(0, b)]
+        e = _env_db(x)
+        if len(e) < 10:
+            continue
+        lim = float(np.percentile(e[e > -100], PISO_PCT)) + 3.0 if (e > -100).any() else -200
+        for i in np.flatnonzero((e <= lim) & (e > -100)):
+            trechos.append(x[i * h:(i + 1) * h])
+    if len(trechos) < 10:
+        return None
+    ruido = np.concatenate(trechos).astype(np.float64)
+    f, pxx = welch(ruido, fs=SR, nperseg=min(2048, len(ruido)))
+    rng = np.random.default_rng(seed)
+    n = 1 << int(np.ceil(np.log2(N + 1)))
+    fr = np.fft.rfftfreq(n, 1 / SR)
+    mag = np.sqrt(np.interp(fr, f, pxx))
+    out = np.zeros((N, 2), np.float32)
+    for c in range(2):
+        out[:, c] = np.fft.irfft(mag * np.exp(1j * rng.uniform(0, 2 * np.pi, len(fr))), n)[:N]
+    out *= 10 ** (nivel_db / 20) / (10 ** (_rms_mono_db(out) / 20) + 1e-12)
+    return out
+
+
+def _rms_mono_db(x: np.ndarray) -> float:
+    """Nível (dB) da soma mono (média dos canais): o que o celular em mono e a conferência ouvem. Dois canais de fase
+    diferente (a cama difusa) somam 3 dB abaixo do nível de cada canal; a voz (igual nos dois) não perde nada."""
+    m = x.mean(1) if x.ndim == 2 else x
+    return float(20 * np.log10(float(np.sqrt(np.mean(m.astype(np.float64) ** 2))) + 1e-12))
+
+
+# 15/12 (fechamento da onda 3): a cama acompanha o fundo LOCAL. Antes ela subia até o MAIOR fundo entre todas as peças de todas as
+# fontes e cobria o filme inteiro, com o timbre de todas misturado: num Reel com o Marcos falando no carro (fundo -65 dB) e no salão
+# (-38 dB, gente e música), a fala do carro ganhava por baixo o murmúrio do salão a -37 dB, quase 30 dB acima do que tinha ("fundo
+# com ruído estranho", regra do dono de 11/11). Agora:
+# - sob cada peça a cama fica no fundo DELA (+ CAMA_FOLGA_DB, até TETO_CAMA_DB); nos vãos, rampa em dB entre a peça de antes e a de
+#   depois; antes da 1a e depois da última, o nível da peça da ponta. Na emenda colada entre fontes, rampa de RAMPA_EMENDA_S;
+# - o fundo de uma peça nunca sobe mais que ~3 dB (a cama no nível do próprio fundo soma +3 dB, e é isso que tira o buraco);
+# - sem tom de sala no EDL, o timbre da cama vem de CADA fonte (os quadros sem fala das peças dela), trocado com pesos de
+#   potência constante nas rampas; com tom de sala, a cama dele recebe a curva de ganho (nunca abaixo do nível pedido no EDL).
+RAMPA_EMENDA_S = 0.06       # meia rampa (s) nas pontas de cada peça: a troca de nível na emenda colada entre fontes não é seca
+PASSO_CAMA_S = 0.01         # resolução da curva de nível da cama
+
+
+def _curva(pontos: list[tuple[float, float]], N: int) -> np.ndarray:
+    """Curva por amostra (N) a partir de pontos (t, valor) já em ordem, interpolada a cada PASSO_CAMA_S (constante nas pontas)."""
+    xs = np.array([p[0] for p in pontos], np.float64)
+    ys = np.array([p[1] for p in pontos], np.float64)
+    nq = max(2, int(np.ceil(N / SR / PASSO_CAMA_S)) + 1)
+    tt = np.arange(nq) * PASSO_CAMA_S
+    grade = np.interp(tt, xs, ys)
+    return np.interp(np.arange(N) / SR, tt, grade)
+
+
+def _pontos_das_pecas(pecas: list[dict], valor) -> list[tuple[float, float]]:
+    """(t, valor(peça)) nas duas pontas de cada peça (aparadas em RAMPA_EMENDA_S), em ordem de tempo. Peça sem valor fica de fora."""
+    pts = []
+    for v in pecas:
+        y = valor(v)
+        if y is None:
+            continue
+        a, b = float(v["t0"]) + RAMPA_EMENDA_S, float(v["t1"]) - RAMPA_EMENDA_S
+        b = max(a, b)
+        pts += [(a, float(y)), (b, float(y))]
+    pts.sort(key=lambda p: p[0])
+    return pts
+
+
+def niveis_da_cama(pecas: list[dict], fundos: dict) -> dict:
+    """{id: nível da cama sob a peça (dB)}: o fundo da peça + CAMA_FOLGA_DB, até TETO_CAMA_DB. Peça sem fundo medido fica de fora."""
+    return {i: round(min(float(f) + CAMA_FOLGA_DB, TETO_CAMA_DB), 1) for i, f in (fundos or {}).items()}
+
+
+def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int) -> tuple[np.ndarray, dict]:
+    """A cama de ambiente (tom de sala + piso rosa) segue o fundo de cada trecho de fala (fundo local, no máximo TETO_CAMA_DB) e,
+    sem tom de sala, nasce do fundo de cada fonte. Devolve (cama, relatório "cama")."""
+    pecas = sorted(edl.get("voz") or [], key=lambda v: float(v["t0"]))
+    if not pecas:
+        return amb, {"cama": None}
+    fd = fundos_da_voz(voz, pecas)
+    if not fd["pecas"]:
+        return amb, {"cama": {"motivo": "fundo da voz não medido"}}
+    alvos = niveis_da_cama(pecas, fd["pecas"])
+    maior = float(max(fd["pecas"].values()))
+    alvo = float(max(alvos.values()))
+    tem_tom = bool(edl.get("tom_sala"))
+    atual = _rms_mono_db(amb)
+    nivel = _curva(_pontos_das_pecas(pecas, lambda v: alvos.get(v["id"])), N)          # dB por amostra
+    rel = {"fundos_fontes_db": fd["fontes"], "maior_fundo_db": round(maior, 1), "alvo_db": round(alvo, 1),
+           "alvos_pecas_db": alvos, "antes_db": round(atual, 1)}
+    if maior > TETO_CAMA_DB:
+        rel["teto"] = f"fundo da fonte a {maior:.1f} dB, acima do teto da cama ({TETO_CAMA_DB:.0f} dB): sobra {maior - TETO_CAMA_DB:.1f} dB de salto"
+    if not tem_tom or atual < -62.0:                       # sem tom de sala (ou só o piso rosa, -69 dB na soma mono): a cama vem do fundo da voz
+        fontes = sorted({v.get("fonte", "?") for v in pecas if v["id"] in alvos})
+        geral = None
+        timbres = {}
+        for f in fontes:                                   # o timbre de cada lugar, no nível 0 dB (a curva dá o nível)
+            t = cama_do_fundo(voz, [v for v in pecas if v.get("fonte", "?") == f], N, 0.0, seed=72 + len(timbres))
+            if t is None:
+                geral = geral if geral is not None else cama_do_fundo(voz, pecas, N, 0.0)
+                t = geral
+            if t is not None:
+                timbres[f] = t
+        if not timbres:
+            rel["motivo"] = "sem quadros de fundo para fazer a cama"
+            return amb, {"cama": rel}
+        pesos = {f: _curva(_pontos_das_pecas(pecas, lambda v, f=f: (1.0 if v.get("fonte", "?") == f else 0.0) if v["id"] in alvos else None), N)
+                 for f in timbres}
+        soma2 = np.sqrt(sum(w ** 2 for w in pesos.values())) + 1e-9          # potência constante na troca de lugar
+        g = (10 ** (nivel / 20)).astype(np.float32)
+        nova = np.zeros((N, 2), np.float32)
+        for f, t in timbres.items():
+            nova += t * ((pesos[f] / soma2).astype(np.float32) * g)[:, None]
+        rel.update(origem="fundo da voz", depois_db=round(alvo, 1), timbres=sorted(timbres))
+        return (amb + nova).astype(np.float32), {"cama": rel}
+    alvo_t = np.maximum(nivel, atual)                     # nunca abaixo do nível que a direção pediu (tom_sala.db)
+    if float(alvo_t.max()) <= atual + 0.5:                 # a cama pedida já cobre o fundo da fala
+        rel.update(origem="tom de sala", depois_db=round(atual, 1))
+        return amb, {"cama": rel}
+    g = (10 ** ((alvo_t - atual) / 20)).astype(np.float32)
+    rel.update(origem="tom de sala", depois_db=round(float(alvo_t.max()), 1), ganho_db=round(float(alvo_t.max()) - atual, 1))
+    return (amb * g[:, None]).astype(np.float32), {"cama": rel}
+
+
 DIRETO_SOB_REAL_DB = 6.0
 
 
@@ -337,6 +518,8 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
         extra_max = float(extra.max())
 
     amb, rel_amb = tom_de_sala(edl, fontes, N, cfg)
+    amb, rel_cama = casar_cama(amb, voz, edl, N)           # 15/12: o fundo não some nem salta entre os trechos de fala
+    rel_amb.update(rel_cama)
     ambiente_em = (reais or {}).get("ambiente_em") if reais is not None else None
     direto = _st(som_direto(edl, fontes, N, cfg, ambiente_em))
     vz = _st(voz)

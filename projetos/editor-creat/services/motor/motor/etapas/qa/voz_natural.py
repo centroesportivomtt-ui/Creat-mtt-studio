@@ -21,8 +21,12 @@ import pathlib
 
 import numpy as np
 
-# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True (falta o
-# conserto: tom de sala contínuo sob a fala). Não calibrado em 15/12: os stems dos casos reais não saem do editor sem entrega.
+# 15/12 (onda 3): só avisa. Calibrado em 15/12 nos 5 casos da releitura (qa.json do ar; stems só das versões entregues):
+# p_2455ef3278 v14, 6 "o ruído some" conferidos nos stems, 6 de 6 reais (fundo da voz -38 a -40 dB, vão -52 dB); p_374baca961 v5,
+# 7 alarmes (4 saltos, 3 buracos) numa só fonte, 0 de 7 reais (peça sem pausa mediu fala: corrigido abaixo, FUNDO_VARIA_DB);
+# A LINHA v19 e Super Kal v7 sem stems (não entregues): não conferidos. Precisão conferida 6/13 = 46%: não segura a entrega.
+# O conserto existe (montagem/mix.casar_cama na montagem, conserto_local.casar_tom_sala no conserto); para segurar, troque
+# BLOQUEIO_LIGADO para True depois de conferir >= 90% num gabarito com stems.
 BLOQUEIO_LIGADO = False
 ID, BLOQUEIA = "voz_natural", BLOQUEIO_LIGADO
 QUADRO = 0.02
@@ -36,6 +40,8 @@ BOMBA_DB = 4.0
 ESPALHA_DB = 9.0
 VAO_MIN = 0.3
 FALA_MIN = 2.0            # segundos de fala para valer a medida
+PCT_SEM_PAUSA = 5         # 15/12: peça sem pausa: o fundo é o chão das micro pausas (era o percentil 10, que pega fala)
+FUNDO_VARIA_DB = 5.0      # 15/12: peça sem pausa mede no máximo o fundo da fonte + isto (abaixo do SALTO_DB: a estimativa sozinha nunca vira salto)
 
 
 def _mono(arq) -> tuple[np.ndarray, int]:
@@ -135,8 +141,19 @@ def checar(c):
         ps = _pausas(env, v, palavras)
         pisos = [(a, b, _piso(env, a, b)) for a, b in ps]
         pisos = [(a, b, p) for a, b, p in pisos if p is not None]
-        piso = float(np.median([p for *_, p in pisos])) if pisos else _piso(env, float(v["t0"]), float(v["t1"]), 10)
-        pecas.append({"id": v["id"], "t0": float(v["t0"]), "t1": float(v["t1"]), "pausas": pisos, "piso": piso})
+        piso = float(np.median([p for *_, p in pisos])) if pisos else _piso(env, float(v["t0"]), float(v["t1"]), PCT_SEM_PAUSA)
+        pecas.append({"id": v["id"], "fonte": v.get("fonte"), "t0": float(v["t0"]), "t1": float(v["t1"]), "pausas": pisos, "piso": piso,
+                      "estimado": not pisos})
+    # 15/12 (calibragem nos casos reais): peça sem pausa de verdade mede a fala, não o fundo. No comunicado (p_374baca961 v5),
+    # uma só fonte, mesmo microfone e mesma limpeza deu "fundos" de -36 a -68 dB e 4 saltos de 11 a 18 dB, todos falsos (a única
+    # peça com pausa medida dá o fundo real, -68). O fundo estimado fica limitado ao menor fundo da mesma fonte + FUNDO_VARIA_DB.
+    menor: dict = {}
+    for p in pecas:
+        if p["piso"] is not None:
+            menor[p["fonte"]] = min(menor.get(p["fonte"], p["piso"]), p["piso"])
+    for p in pecas:
+        if p["estimado"] and p["piso"] is not None:
+            p["piso"] = min(p["piso"], menor[p["fonte"]] + FUNDO_VARIA_DB)
     saltos, buracos, silencios, bombas, irregulares = [], [], [], [], []
     for p, q in itertools.pairwise(pecas):
         if p["piso"] is not None and q["piso"] is not None and abs(p["piso"] - q["piso"]) > SALTO_DB:

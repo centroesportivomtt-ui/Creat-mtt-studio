@@ -3,6 +3,17 @@ GET  /v1/biblioteca                   -> fichas (com licença, se pode tocar e p
 POST /v1/biblioteca {url, tipo, titulo, nome?, clima?, licenca{...}} -> baixa pelo link (Dropbox/Drive) e registra em segundo plano
 POST /v1/biblioteca/{tipo}/{id}/retirar -> tira de uso (a ficha fica, para histórico)
 POST /v1/biblioteca/gerar {clima, bpm?, duracao_s, curva?, titulo?} -> trilha original por IA (Google Lyria), `gerada_ia`, em segundo plano
+
+Acervo grande em pacote (onda 3, 15/12), pelo MESMO envio em partes do material (motor/api/envio_r2.py: R2, partes de 8 a 100 MiB,
+até 60 GB, mesma autenticação do motor). O zip (com `indice.json`) vai direto para o R2 em partes; ao concluir, o motor baixa,
+confere sha256, licença e ficha de cada item e registra (trilha, lut, textura, legenda, broll). Rodar de novo não duplica.
+POST   /v1/biblioteca/acervo/envio/iniciar        {nome (.zip), tamanho, parte_mb?, paralelas?} -> 201 {sessao, chave, parte_bytes, partes[{n,url}]}
+                                                   sem R2: 200 {"ligado": false}
+GET    /v1/biblioteca/acervo/envio/{sessao}       -> {estado: enviando|registrando|pronto|erro, enviadas[], resultado?, erro?}
+POST   /v1/biblioteca/acervo/envio/{sessao}/partes {de, ate} -> {partes[{n,url}]}
+POST   /v1/biblioteca/acervo/envio/{sessao}/concluir {partes[{n,etag}]} -> 202 {estado}: fecha o envio e registra em segundo plano.
+                                                   Idempotente: repetir devolve o estado; registro interrompido (servidor reiniciou) recomeça.
+DELETE /v1/biblioteca/acervo/envio/{sessao}       -> aborta
 """
 from __future__ import annotations
 
@@ -120,9 +131,213 @@ def gerar(corpo: NovaTrilhaIA):
 
 
 @rotas.post("/biblioteca/{tipo}/{ident}/retirar")
-def retirar(tipo: Literal["trilha", "sfx"], ident: str):
+def retirar(tipo: Literal["trilha", "sfx", "lut", "textura", "legenda", "broll"], ident: str):
     if not BIB.ID_OK.match(ident):
         raise HTTPException(422, "identificador inválido")
     if not BIB.retirar(config.carregar(), tipo, ident):
         raise HTTPException(404, "som não encontrado")
     return {"retirado": ident}
+
+
+# ================================================================ acervo grande em pacote (onda 3, 15/12)
+# Por quê: o zip das 34 trilhas estava no Dropbox do dono (link privado, o servidor não baixa) e o acervo vai crescer para
+# filtros, texturas, estilos de legenda e b-roll ("preciso de um banco de dados bem grande pra tudo", dono, 15/12). O envio
+# em partes pelo R2 já existia para o material dos projetos e aguenta 60 GB retomando de onde parou; aqui ele é reaproveitado
+# (mesmos limites, mesmas URLs pré-assinadas, mesma autenticação do motor), sem projeto: a sessão vive em `<dados>/envios_acervo`.
+import json as _json  # noqa: E402
+import re as _re  # noqa: E402
+import secrets as _secrets  # noqa: E402
+import shutil as _shutil  # noqa: E402
+
+from motor.api import envio_r2 as _ENV  # noqa: E402
+from motor.provedores import envio_r2 as _R2  # noqa: E402
+
+RE_SESSAO_ACERVO = _re.compile(r"^a_[0-9a-f]{16}$")
+FOLGA_DISCO_ACERVO = 2 << 30                   # 15/12: o que fica livre no volume de dados além do zip e do conteúdo aberto
+_REGISTRANDO: set[str] = set()                  # sessões com registro rodando NESTE processo (outro estado = interrompido)
+_TRAVA_ACERVO = threading.Lock()
+
+
+def _s3():
+    return _ENV._s3()                           # o mesmo cliente do envio do material (os testes trocam num lugar só)
+
+
+def _pasta_acervo(cfg) -> pathlib.Path:
+    p = pathlib.Path(cfg.dados) / "envios_acervo"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _gravar_sessao(cfg, sessao: str, s: dict) -> None:
+    arq = _pasta_acervo(cfg) / f"{sessao}.json"
+    tmp = arq.with_name(arq.name + ".tmp")
+    tmp.write_text(_json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(arq)
+
+
+def _sessao_acervo(cfg, sessao: str) -> dict:
+    if not RE_SESSAO_ACERVO.fullmatch(sessao):
+        raise HTTPException(404, "envio não encontrado")
+    arq = _pasta_acervo(cfg) / f"{sessao}.json"
+    if not arq.exists():
+        raise HTTPException(404, "envio não encontrado")
+    return _json.loads(arq.read_text(encoding="utf-8"))
+
+
+@rotas.post("/biblioteca/acervo/envio/iniciar")
+def acervo_iniciar(corpo: _ENV.Iniciar):
+    from fastapi.responses import JSONResponse
+    if not _R2.ligado():
+        return {"ligado": False, "motivo": "o envio direto (R2) não está ligado neste servidor"}
+    if pathlib.Path(corpo.nome).suffix.lower() != ".zip":
+        raise HTTPException(422, "o pacote do acervo é um .zip com indice.json")
+    if corpo.tamanho > _R2.MAX_BYTES:
+        raise HTTPException(422, f"o arquivo passa do limite de {_R2.MAX_BYTES // 2**30} GB")
+    # 15/12 (fechamento da onda 3): o pacote aberto tem teto de BIB.MAX_DESCOMPACTADO (20 GiB) e mídia (mp4, flac, png) quase não
+    # comprime: zip maior que isso falhava SÓ depois de horas de envio e do download inteiro. Recusa já na abertura.
+    if corpo.tamanho > BIB.MAX_DESCOMPACTADO:
+        raise HTTPException(422, f"o pacote passa de {BIB.MAX_DESCOMPACTADO >> 30} GB (o limite do pacote aberto); divida em pacotes menores")
+    cfg = config.carregar()
+    sessao = "a_" + _secrets.token_hex(8)
+    s = {"chave": f"envio/acervo/{sessao}.zip", "nome": corpo.nome[:300], "tamanho": corpo.tamanho,
+         "parte": _R2.tamanho_da_parte(corpo.tamanho, corpo.parte_mb), "paralelas": min(_R2.PARALELAS, corpo.paralelas or _R2.PARALELAS),
+         "tipo": "application/zip", "estado": "enviando", "criado": _agora()}
+    s3 = _s3()
+    s["upload_id"] = s3.iniciar(s["chave"], s["tipo"])
+    s3.garantir_cors()
+    _gravar_sessao(cfg, sessao, s)
+    return JSONResponse(status_code=201, content={"sessao": sessao, "chave": s["chave"], "parte_bytes": s["parte"],
+                                                  "paralelas": s["paralelas"], "partes": _ENV._urls(s3, s, 1, _ENV._n_partes(s))})
+
+
+def _agora() -> str:
+    from motor import banco
+    return banco.agora_iso()
+
+
+@rotas.get("/biblioteca/acervo/envio/{sessao}")
+def acervo_estado(sessao: str):
+    cfg = config.carregar()
+    s = _sessao_acervo(cfg, sessao)
+    base = {"estado": s["estado"], "parte_bytes": s["parte"], "nome": s["nome"]}
+    if s["estado"] != "enviando":
+        if s["estado"] == "registrando" and sessao not in _REGISTRANDO:
+            base["interrompido"] = True         # o servidor reiniciou no meio: concluir de novo recomeça (o zip segue no R2)
+        return {**base, "enviadas": [], **{k: s[k] for k in ("resultado", "erro") if k in s}}
+    try:
+        enviadas = _s3().partes_enviadas(s["chave"], s["upload_id"])
+    except Exception as e:  # noqa: BLE001 - o R2 não conhece mais o envio: começa de novo
+        raise HTTPException(404, "envio não encontrado no armazenamento") from e
+    return {**base, "enviadas": enviadas}
+
+
+@rotas.post("/biblioteca/acervo/envio/{sessao}/partes")
+def acervo_partes(sessao: str, corpo: _ENV.Intervalo):
+    cfg = config.carregar()
+    s = _sessao_acervo(cfg, sessao)
+    if s["estado"] != "enviando":
+        raise HTTPException(409, "este envio já foi concluído")
+    n = _ENV._n_partes(s)
+    if corpo.ate < corpo.de or corpo.ate > n:
+        raise HTTPException(422, f"as partes vão de 1 a {n}")
+    return {"partes": _ENV._urls(_s3(), s, corpo.de, corpo.ate)}
+
+
+def _baixar_do_r2(s3, chave: str, destino: pathlib.Path) -> None:
+    corpo = s3.s3.get_object(Bucket=s3.bucket, Key=chave)["Body"]
+    with open(destino, "wb") as f:
+        for bloco in iter(lambda: corpo.read(8 << 20), b""):
+            f.write(bloco)
+
+
+def _registrar_sessao(sessao: str) -> None:
+    """Baixa o zip do R2, abre, confere e registra cada item. O resultado (novos, atualizados, iguais, fora) fica na sessão."""
+    from motor.provedores import armazenamento_de
+    cfg = config.carregar()
+    trabalho = pathlib.Path(cfg.dados) / "tmp" / "acervo" / sessao
+    s = _sessao_acervo(cfg, sessao)
+    try:
+        _shutil.rmtree(trabalho, ignore_errors=True)
+        trabalho.mkdir(parents=True, exist_ok=True)
+        # 15/12 (fechamento da onda 3): o zip baixa para o volume de dados (o mesmo do banco, dos projetos e das montagens em
+        # andamento). Sem espaço para o zip + o conteúdo aberto + folga, nem começa: antes o download enchia o disco no meio e
+        # derrubava a montagem que rodava junto.
+        livre, precisa = _shutil.disk_usage(trabalho).free, 2 * int(s["tamanho"]) + FOLGA_DISCO_ACERVO
+        if livre < precisa:
+            raise RuntimeError(f"sem espaço no servidor para abrir o pacote: precisa de {precisa / 2**30:.1f} GB livres e há "
+                               f"{livre / 2**30:.1f} GB; divida em pacotes menores ou libere espaço")
+        s3 = _s3()
+        zip_arq = trabalho / "pacote.zip"
+        _baixar_do_r2(s3, s["chave"], zip_arq)
+        pasta = BIB.extrair_pacote(zip_arq, trabalho / "aberto")
+        zip_arq.unlink(missing_ok=True)
+        res = BIB.registrar_pacote(cfg, armazenamento_de(cfg), pasta)
+        s.update(estado="pronto", resultado=res, pronto_em=_agora())
+        s.pop("erro", None)
+        _gravar_sessao(cfg, sessao, s)
+        try:
+            s3.apagar(s["chave"])               # o acervo já está no armazenamento da biblioteca: o zip não ocupa o R2
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as e:  # noqa: BLE001 - o motivo aparece para quem enviou
+        s.update(estado="erro", erro=str(e)[:300])
+        _gravar_sessao(cfg, sessao, s)
+    finally:
+        _shutil.rmtree(trabalho, ignore_errors=True)
+        with _TRAVA_ACERVO:
+            _REGISTRANDO.discard(sessao)
+
+
+def _disparar(sessao: str) -> bool:
+    with _TRAVA_ACERVO:
+        if sessao in _REGISTRANDO:
+            return False
+        _REGISTRANDO.add(sessao)
+    threading.Thread(target=_registrar_sessao, args=(sessao,), daemon=True).start()
+    return True
+
+
+@rotas.post("/biblioteca/acervo/envio/{sessao}/concluir", status_code=202)
+def acervo_concluir(sessao: str, corpo: _ENV.Concluir):
+    cfg = config.carregar()
+    s = _sessao_acervo(cfg, sessao)
+    if s["estado"] in ("pronto",):
+        return {"estado": s["estado"], "resultado": s.get("resultado")}
+    if s["estado"] in ("registrando", "erro"):  # resposta perdida, servidor reiniciou ou erro de registro: recomeça sem reenviar
+        if s["estado"] == "erro" or sessao not in _REGISTRANDO:
+            s["estado"] = "registrando"
+            _gravar_sessao(cfg, sessao, s)
+            _disparar(sessao)
+        return {"estado": "registrando"}
+    n = _ENV._n_partes(s)
+    if sorted(p.n for p in corpo.partes) != list(range(1, n + 1)):
+        raise HTTPException(422, f"faltam partes: esperava de 1 a {n}")
+    s3 = _s3()
+    try:
+        s3.concluir(s["chave"], s["upload_id"], [{"n": p.n, "etag": p.etag} for p in corpo.partes])
+        tam = s3.tamanho(s["chave"])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, f"o armazenamento não aceitou fechar o envio ({type(e).__name__})") from e
+    if tam != int(s["tamanho"]):
+        raise HTTPException(409, f"o arquivo ficou com {tam} bytes e deveria ter {s['tamanho']}")
+    s.update(estado="registrando", concluido_em=_agora())
+    _gravar_sessao(cfg, sessao, s)
+    _disparar(sessao)
+    return {"estado": "registrando"}
+
+
+@rotas.delete("/biblioteca/acervo/envio/{sessao}")
+def acervo_abortar(sessao: str):
+    cfg = config.carregar()
+    s = _sessao_acervo(cfg, sessao)
+    if s["estado"] == "registrando" and sessao in _REGISTRANDO:
+        raise HTTPException(409, "o pacote está sendo registrado agora; espere terminar")
+    try:
+        if s["estado"] == "enviando":
+            _s3().abortar(s["chave"], s["upload_id"])
+        elif s["estado"] != "pronto":           # fechado mas não registrado (erro ou interrompido): o zip sai do R2
+            _s3().apagar(s["chave"])
+    except Exception:  # noqa: BLE001 - já foi abortado ou apagado
+        pass
+    (_pasta_acervo(cfg) / f"{sessao}.json").unlink(missing_ok=True)
+    return {"abortado": s["estado"] == "enviando", "estado": s["estado"]}

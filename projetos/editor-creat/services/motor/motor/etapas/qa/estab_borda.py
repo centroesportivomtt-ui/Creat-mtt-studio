@@ -31,10 +31,14 @@ import subprocess
 
 import numpy as np
 
-# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True. Conferido em
-# 15/12 no Super Kal v6 (quadros reais): as 2 "bordas pretas" acusadas (6,6 s e 13,1 s, lado de baixo) são o banco preto do carro
-# na cena, não preenchimento da estabilização: 0 de 2 confirmadas. A régua de borda confunde objeto escuro na beira com borda e
-# não pode segurar a entrega assim; falta também conserto (reestabilizar com recorte mínimo).
+# 15/12 (onda 3): só avisa. Calibragem nos casos reais (quadros do filme entregue e evidências do ar):
+# - borda: 1 de 8 confirmada. Super Kal v6, 0 de 2 (banco preto do carro); academia p_2455ef3278 v14, 0 de 5 (camisa preta e teto
+#   escuro na beira do quadro); A LINHA p_03f1398673 v19 P26 aos 56,6 s, 1 de 1 (faixa esticada de verdade na esquerda). 12,5%;
+# - ondulação: não comprovada. Na academia v14 a mesma janela mede de 1 a 42 px conforme a região do quadro (prancheta e braços
+#   em movimento na frente da câmera puxam o LK); a régua mede movimento de quem está em cena junto com o tremor.
+# Não segura a entrega. O conserto existe: a montagem confere a própria estabilização (montagem/planos.guarda_lk e a guarda do
+# vidstab: nunca borda, sem respirar) e o conserto rápido manda o plano acusado pelo LK guardado (conserto_local.reestabilizar).
+# Para segurar, troque BLOQUEIO_LIGADO para True depois de a régua acertar >= 90% num gabarito.
 BLOQUEIO_LIGADO = False
 ID, BLOQUEIA = "estab_borda", BLOQUEIO_LIGADO
 PRETO = 8                # cinza (0-255) até onde o pixel é o preto do preenchimento (vinheta de cena média fica acima)

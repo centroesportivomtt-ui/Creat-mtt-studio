@@ -32,6 +32,11 @@ TABELA: dict[str, tuple[str, str]] = {
     "legenda_contraste": ("Legenda apagada", "A letra da legenda tem pouco contraste com o fundo e fica difícil de ler"),
     "logo_animada": ("Logo parada", "A logo surge inteira de uma vez e fica parada, sem animação de entrada"),
     "sons_reais": ("Efeito sonoro", "Um efeito sonoro do banco tem voz ou não entrou como pedido"),
+    # 15/12 (onda 3): as 4 conferências novas, ligadas no schema no fechamento da onda
+    "pedido_atendido": ("Seu pedido", "Um item do que você pediu não está no filme"),
+    "retencao": ("Ar morto", "Um trecho fica parado e sem fala, sem nada novo para o olho ou o ouvido"),
+    "variedade": ("Mesmice", "O filme repete a música, o gancho ou o fecho dos últimos filmes"),
+    "taxa_fala": ("Fala acelerada", "A fala foi acelerada além de 1,1x sem decisão da direção"),
     "olho_ia": ("Olho de IA", "A revisão por IA achou um defeito que segura a entrega"),
 }
 

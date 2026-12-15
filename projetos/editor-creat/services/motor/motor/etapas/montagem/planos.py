@@ -44,7 +44,9 @@ from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes,
 
 # p6 (27/11): buffer JPEG em 4:4:4 q95 (o 4:2:0 q96 dava 42 dB) e fim do cache de planos lidos pela metade (quadro congelado
 # que era reaproveitado em todas as versões); o p5 inteiro sai do cache uma vez.
-VERSAO = "p6"
+# p7 (15/12, releitura onda 3): guarda da estabilização (sem borda esticada/preta, sem ondular) e giro de pele medido no rosto
+# mudam a imagem do plano estabilizado e do plano de pele fora da faixa: o cache p6 é refeito uma vez.
+VERSAO = "p7"
 
 # ganho r,g,b; gama; contraste em S; saturação; ponto preto  (V2 calibrado em 17/11 + equivalentes dos looks do V1)
 COR = {
@@ -581,6 +583,149 @@ def correcao(c: np.ndarray, sig: float, mx: float, my: float, mrot: float = 0.01
     return np.clip(tgt - c, -lim, lim)
 
 
+# 15/12 (releitura, onda 3: a regra do dono "estabiliza sempre, sem ondular nem borda preta" ganha conserto na montagem). Antes,
+# o plano saía como saísse: o LK com giro amostrava fora da região lida (BORDER_REPLICATE: borda esticada, A LINHA v19 P26 aos
+# 56,6 s, conferida no quadro) e o vidstab com zoom adaptativo podia "respirar". Agora a montagem confere a própria saída:
+# - LK: tremor que sobra acima de ONDA_GUARDA_PX tenta suavização mais forte (SIG_FORTE) com o recorte mínimo que cabe; quadro
+#   que amostraria fora da região (transbordo > TRANSBORDO_MAX_PX) faz o plano ir SÓ por translação (sem giro: a janela fica
+#   dentro da fonte por construção, nunca há borda);
+# - vidstab: sai com borda PRETA (crop=black) para ela ser medida sem ambiguidade; preto novo dentro da área das janelas (que a
+#   fonte não tinha) ou respiração de escala acima de ESCALA_GUARDA_PX refaz com zoom fixo (optzoom=1) e, se ainda falhar, vai
+#   pelo LK com a guarda acima. Nenhum quadro com preenchimento chega ao filme (no fechamento da onda, a faixa fina e a cunha de
+#   canto, que a fração de área deixava passar, também recusam: FAIXA_LINHA_MIN e CANTO_PX).
+SIG_PADRAO = 12.0          # suavização do LK (quadros), a de sempre
+SIG_FORTE = 24.0           # suavização mais forte quando o tremor que sobra ainda ondula
+ONDA_GUARDA_PX = 2.0       # tremor residual (px numa saída de 1080) acima disso = ondulando (a régua da conferência estab_borda)
+ESCALA_GUARDA_PX = 3.0     # respiração de escala (px na borda) acima disso = o zoom adaptativo pulsou (régua da conferência)
+TRANSBORDO_MAX_PX = 0.5    # px (da região lida) que um canto do quadro pode cair fora antes de virar borda esticada
+PRETO_VIDSTAB = 3          # canal máximo do preenchimento preto do vidstab (crop=black) depois da ida e volta de cor
+PRETO_FRACAO_MAX = 0.002   # fração da área das janelas que pode ficar preta-nova num quadro antes de o vidstab ser recusado
+# 15/12 (fechamento da onda 3): a fração de área sozinha deixava passar a borda preta FINA, que é a que aparece: uma faixa de 2 px
+# na lateral de uma fonte vertical 1080x1920 dá 0,185% (abaixo de 0,2%) e uma cunha de giro de 40 px no canto, 0,04%. O
+# preenchimento do vidstab sempre entra pela beira: agora a beira é medida em resolução cheia (`faixa_preta`) e QUALQUER faixa ou
+# cunha visível recusa o vidstab (refaz com zoom fixo ou vai pelo LK). A fração de área fica para o preto grande no miolo.
+FAIXA_LINHA_MIN = 0.3      # linha da beira (coluna ou fileira) com 30% ou mais de preto novo = faixa preta
+CANTO_PX = 6               # preto novo contínuo a partir de um canto, ao longo da beira, com 6 px ou mais = cunha de giro visível
+
+
+def transbordo_px(A: np.ndarray, b: np.ndarray, ww: int, wh: int, W: int, H: int) -> float:
+    """Quanto (px da região lida, ww x wh) o quadro de saída W x H amostra FORA da região: o maior excesso entre os 4 cantos
+    mapeados pela afim inversa (o warpAffine com WARP_INVERSE_MAP leva o pixel de saída (x, y) a A @ (x, y) + b). 0 = dentro.
+    É o que vira borda esticada (BORDER_REPLICATE) no filme."""
+    cantos = np.array([[0.0, 0.0], [W - 1.0, 0.0], [0.0, H - 1.0], [W - 1.0, H - 1.0]])
+    m = cantos @ np.asarray(A, np.float64).T + np.asarray(b, np.float64)
+    fora = np.maximum.reduce([-m[:, 0], m[:, 0] - (ww - 1), -m[:, 1], m[:, 1] - (wh - 1), np.zeros(4)])
+    return float(fora.max())
+
+
+def respiracao_px(zs: list, meia_altura_px: float) -> float:
+    """Respiração de escala de um plano estabilizado (px na borda): a variação do zoom medido entre a fonte e a saída nas
+    amostras. Zoom fixo dá 0; o zoom adaptativo do vidstab que sobe e desce dá a pulsação que a conferência chama de ondular."""
+    zs = [float(z) for z in zs if z]
+    if len(zs) < 3:
+        return 0.0
+    return round((max(zs) - min(zs)) * meia_altura_px, 2)
+
+
+def guarda_lk(c: np.ndarray, sel: np.ndarray, bw: float, bh: float, zmin: float, mults: tuple, W: int, transbordo) -> dict:
+    """15/12: escolhe a correção do LK com a guarda da regra do dono. `c` = caminho acumulado (x, y, giro) na escala da fonte,
+    `sel` = os quadros usados, `transbordo(d, mult)` = maior transbordo (px) dos quadros com essa correção.
+    Ordem: suavização padrão no MENOR zoom em que a correção cabe na margem; se o tremor que sobra passa de ONDA_GUARDA_PX, a
+    suavização mais forte (no menor zoom em que ELA cabe); se algum quadro amostra fora da região, a mesma correção sem giro
+    (só translação; 15/12, fechamento: antes disso o próximo zoom com o giro e o giro em parte). Devolve {"d", "mult", "jit", "sig",
+    "translacao", "giro" (fração do giro corrigida), "transbordo_px", "notas"}; d None = sem correção possível."""
+    def tentar(sig):
+        ultimo = (None, 1.0)                                 # como antes: nenhum zoom com folga = fica o último que coube
+        for mult in mults:
+            mx = (bw - bw / (zmin * mult)) / 2 * 0.92
+            my = (bh - bh / (zmin * mult)) / 2 * 0.92
+            if mx < 4 or my < 4:
+                continue
+            d = correcao(c, sig, mx, my)
+            ultimo = (d, mult)
+            if np.mean((np.abs(d[sel, 0]) >= mx * 0.999) | (np.abs(d[sel, 1]) >= my * 0.999)) < 0.2:
+                return d, mult
+        return ultimo
+
+    meia_diag = math.hypot(W, W * bh / bw) / 2              # px da saída do centro ao canto: o giro que sobra anda isso por rad
+
+    def jit_de(d, mult):
+        # 15/12 (fechamento da onda 3): o giro que sobra entra na régua (meia diagonal x resíduo angular). Antes só x e y contavam:
+        # o plano que perdia a correção de giro saía dado como estabilizado e seguia balançando ~11 px no canto, sem aviso
+        if d is None:
+            return None
+        xy = jitter((c + d)[sel], W / (bw / (zmin * mult)))
+        return round(float(math.hypot(xy, tremor_giro((c + d)[sel, 2], meia_diag))), 2)
+
+    def margens(mult):
+        return (bw - bw / (zmin * mult)) / 2 * 0.92, (bh - bh / (zmin * mult)) / 2 * 0.92
+
+    notas = []
+    d, mult = tentar(SIG_PADRAO)
+    sig = SIG_PADRAO
+    jit = jit_de(d, mult)
+    if d is not None and jit is not None and jit > ONDA_GUARDA_PX:
+        d2, m2 = tentar(SIG_FORTE)
+        j2 = jit_de(d2, m2)
+        if d2 is not None and j2 is not None and j2 < jit:
+            notas.append(f"suavização mais forte ({SIG_PADRAO:.0f} -> {SIG_FORTE:.0f}): tremor {jit} -> {j2} px")
+            d, mult, jit, sig = d2, m2, j2, SIG_FORTE
+    translacao, tb, giro = False, 0.0, 1.0
+    if d is not None:
+        tb = float(transbordo(d, mult))
+        if tb > TRANSBORDO_MAX_PX:
+            # 15/12 (fechamento da onda 3): antes, qualquer transbordo tirava o giro do plano inteiro (fonte vertical com tremor de
+            # mão: 13 de 30 planos no zoom 1,05 iam só por translação, e o giro sem correção rolava até 11 px no canto). Agora, em
+            # ordem: (1) o próximo zoom da lista COM o giro inteiro; (2) no mesmo zoom, o giro corrigido em parte (o que cabe na
+            # margem); (3) só então, só translação (que por construção nunca deixa borda).
+            achou = None
+            for m2 in [x for x in mults if x > mult + 1e-9]:
+                mx, my = margens(m2)
+                if mx < 4 or my < 4:
+                    continue
+                d2 = correcao(c, sig, mx, my)
+                t2 = float(transbordo(d2, m2))
+                if t2 <= TRANSBORDO_MAX_PX:
+                    achou = (d2, m2, t2)
+                    break
+            if achou is not None:
+                notas.append(f"zoom {mult:.2f} -> {achou[1]:.2f} para o giro caber sem borda (amostrava {tb:.1f} px fora)".replace(".", ","))
+                d, mult, tb = achou
+                jit = jit_de(d, mult)
+            else:
+                for f in (0.75, 0.5, 0.25):
+                    d2 = d.copy()
+                    d2[:, 2] *= f
+                    t2 = float(transbordo(d2, mult))
+                    if t2 <= TRANSBORDO_MAX_PX:
+                        achou = (d2, f, t2)
+                        break
+                if achou is not None:
+                    notas.append(f"giro corrigido a {achou[1] * 100:.0f}%: o giro inteiro amostrava {tb:.1f} px fora da imagem".replace(".", ","))
+                    d, giro, tb = achou
+                else:
+                    d = d.copy()
+                    d[:, 2] = 0.0                            # sem giro: a janela só anda, presa dentro da fonte (sem borda)
+                    notas.append(f"só translação: o giro amostrava {tb:.1f} px fora da imagem (borda esticada)")
+                    translacao, giro, tb = True, 0.0, float(transbordo(d, mult))
+                jit = jit_de(d, mult)
+                if jit is not None and jit > ONDA_GUARDA_PX:
+                    notas.append(f"o giro que sobra deixa {jit} px de tremor (acima de {ONDA_GUARDA_PX:.0f} px)".replace(".", ","))
+    return {"d": d, "mult": mult, "jit": jit, "sig": sig, "translacao": translacao, "giro": giro, "transbordo_px": round(tb, 2),
+            "notas": notas}
+
+
+def tremor_giro(rot: np.ndarray, meia_diag: float) -> float:
+    """15/12: o tremor de GIRO que sobra (px no canto da saída): RMS do desvio do ângulo para a média móvel de 0,5 s (a mesma
+    janela de `jitter`) vezes a meia diagonal da saída."""
+    rot = np.asarray(rot, np.float64)
+    if len(rot) < 5:
+        return 0.0
+    k = min(15, len(rot) // 2 * 2 - 1)
+    sm = np.convolve(np.pad(rot, (k // 2, k // 2), mode="edge"), np.ones(k) / k, "valid")
+    return float(np.sqrt(np.mean((rot - sm) ** 2))) * meia_diag
+
+
 def jitter(c: np.ndarray, escala: float) -> float:
     """tremor residual (px na saída 1080): RMS do desvio para a média móvel de 0,5 s."""
     if len(c) < 5:
@@ -613,6 +758,16 @@ def passo_lk(cv2, prev, g) -> tuple[float, float, float]:
 # ---------------------------------------------------------------- estabilização vidstab (01/12, estudo da casa)
 VIDSTAB_DETECT = "vidstabdetect=shakiness=8:accuracy=15"
 VIDSTAB_TRANSFORM = "vidstabtransform=smoothing=20:optzoom=2:zoomspeed=0.5:interpol=bicubic"
+# 15/12: crop=black (antes, o padrão "keep" enchia a falta com o quadro anterior, que na borda vira faixa esticada e não se mede).
+# O preto é conferido quadro a quadro em _estabilizar_vidstab e nunca chega ao filme. optzoom=1 = zoom fixo do plano inteiro
+# (sem respirar), a segunda tentativa quando o adaptativo pulsa ou deixa borda.
+VIDSTAB_CROP = "crop=black"
+
+
+def transform_vidstab(optzoom: int = 2) -> str:
+    """O filtro de transformação com o zoom pedido: 2 = adaptativo (o de sempre), 1 = fixo no plano inteiro."""
+    base = VIDSTAB_TRANSFORM if optzoom == 2 else VIDSTAB_TRANSFORM.replace("optzoom=2:zoomspeed=0.5", f"optzoom={int(optzoom)}")
+    return f"{base}:{VIDSTAB_CROP}"
 VIDSTAB_NITIDEZ = "unsharp=5:5:0.5:5:5:0"                 # devolve o que o bicúbico amacia, sem halo (luma 0,5; croma 0)
 VIDSTAB_DESLOC_MAX = 0.07     # fração do menor lado: com o giro máximo, o zoom ótimo fica perto de +16% (o teto do LK)
 VIDSTAB_GIRO_MAX = 0.02       # rad (~1,1°)
@@ -639,7 +794,7 @@ def metodo_estab() -> str:
     return "vidstab" if tem_vidstab() else "lk"
 
 
-def vidstab(n: int, w: int, h: int, fps: float, pega, recebe=None, *, nice: int = 5) -> list:
+def vidstab(n: int, w: int, h: int, fps: float, pega, recebe=None, *, nice: int = 5, optzoom: int = 2) -> list:
     """Estabiliza n quadros BGR uint8 de w x h com o vidstab em 2 passos, por pipe (sem vídeo intermediário em disco; o .trf
     fica numa pasta temporária). `pega(i)` devolve o quadro i (chamado uma vez por passo, em ordem: nada fica todo na RAM);
     `recebe(i, quadro)` recebe cada quadro estabilizado. Sem `recebe`, devolve a lista estabilizada."""
@@ -707,7 +862,7 @@ def vidstab(n: int, w: int, h: int, fps: float, pega, recebe=None, *, nice: int 
         rodar("vidstabdetect", f"{ida},{VIDSTAB_DETECT}:result=t.trf", False)
         # teto do corte: deslocamento e giro limitados (o zoom ótimo segue o que foi limitado), no máximo o mesmo +16% do LK
         teto = f"maxshift={max(4, int(VIDSTAB_DESLOC_MAX * min(w, h)))}:maxangle={VIDSTAB_GIRO_MAX}"
-        rodar("vidstabtransform", f"{ida},{VIDSTAB_TRANSFORM}:{teto}:input=t.trf,{VIDSTAB_NITIDEZ},{volta}", True)
+        rodar("vidstabtransform", f"{ida},{transform_vidstab(optzoom)}:{teto}:input=t.trf,{VIDSTAB_NITIDEZ},{volta}", True)
     return saida_lista
 
 
@@ -749,36 +904,85 @@ def escala_entre(cv2, a, b) -> float | None:
     return None if M is None else float(math.hypot(M[0, 0], M[1, 0]))
 
 
+def preto_novo(saida: np.ndarray, fonte: np.ndarray, area: tuple | None = None) -> float:
+    """15/12: fração da `area` (x0, y0, x1, y1 em px do quadro; None = o quadro todo) em que a saída do vidstab ficou PRETA
+    (preenchimento do crop=black: todos os canais <= PRETO_VIDSTAB) onde a fonte NÃO era preta. Cena escura de verdade não
+    conta (a fonte já era preta ali); o banco preto do carro e a camisa preta também não (não são novos)."""
+    h, w = saida.shape[:2]
+    x0, y0, x1, y1 = area if area else (0, 0, w, h)
+    x0, y0 = max(0, int(x0)), max(0, int(y0))
+    x1, y1 = min(w, int(x1)), min(h, int(y1))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return 0.0
+    s = saida[y0:y1:2, x0:x1:2]
+    f = fonte[y0:y1:2, x0:x1:2]
+    novo = (s.max(axis=2) <= PRETO_VIDSTAB) & (f.max(axis=2) > PRETO_VIDSTAB + 12)
+    return float(novo.mean())
+
+
+def faixa_preta(saida: np.ndarray, fonte: np.ndarray, area: tuple | None = None) -> tuple[float, int]:
+    """15/12 (fechamento da onda 3): o preenchimento preto do vidstab medido NA BEIRA da `area`, em resolução cheia (é por ali que
+    ele sempre entra). Devolve (maior fração de preto novo numa linha da beira, maior trecho contínuo de preto novo a partir de um
+    canto ao longo da beira, em px). Preto novo = saída <= PRETO_VIDSTAB onde a fonte não era preta (o que a fonte já tinha
+    não conta). Faixa de 2 px na lateral: linha com 100%; cunha de giro de 40 px no canto: trecho de 40 px."""
+    h, w = saida.shape[:2]
+    x0, y0, x1, y1 = area if area else (0, 0, w, h)
+    x0, y0 = max(0, int(round(x0))), max(0, int(round(y0)))
+    x1, y1 = min(w, int(round(x1))), min(h, int(round(y1)))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return 0.0, 0
+    linhas = (saida[y0, x0:x1], saida[y1 - 1, x0:x1], saida[y0:y1, x0], saida[y0:y1, x1 - 1])
+    fontes = (fonte[y0, x0:x1], fonte[y1 - 1, x0:x1], fonte[y0:y1, x0], fonte[y0:y1, x1 - 1])
+    frac, canto = 0.0, 0
+    for s_, f_ in zip(linhas, fontes):
+        novo = (s_.max(axis=-1) <= PRETO_VIDSTAB) & (f_.max(axis=-1) > PRETO_VIDSTAB + 12)
+        frac = max(frac, float(novo.mean()))
+        for ponta in (novo, novo[::-1]):
+            corre = int(np.argmin(ponta)) if not ponta.all() else len(ponta)
+            canto = max(canto, corre)
+    return round(frac, 4), canto
+
+
 def _estabilizar_vidstab(cv2, buf: "Buffer", idx: np.ndarray, fps: float, gwh: tuple, gs: tuple, corte: float,
-                         esc_saida: float, nice: int) -> dict:
+                         esc_saida: float, nice: int, *, optzoom: int = 2, area: tuple | None = None,
+                         meia_altura_px: float = 960.0) -> dict:
     """Passa os quadros do buffer do plano (em ordem) pelo vidstab e MEDE o tremor que sobrou na imagem estabilizada, com a
     mesma métrica e escala do `jit_antes` (a janela do plano recorta a imagem já ampliada, então a escala é a mesma).
-    Em streaming: buffer em disco (plano grande) nunca é aberto inteiro na RAM. Devolve {'buf', 'jit', 'zoom'}."""
+    Em streaming: buffer em disco (plano grande) nunca é aberto inteiro na RAM. Devolve {'buf', 'jit', 'zoom'}.
+    15/12 (guarda da regra do dono): também {'preto': maior fração de preto novo dentro de `area` (a área das janelas do plano,
+    em px do buffer) num quadro, 'respira': respiração de escala em px na borda (12 amostras de zoom)}."""
     chaves = sorted(buf)
     h, w = buf[chaves[0]].shape[:2]
     pega = lambda i: buf[chaves[i]]                      # noqa: E731
-    amostras = set(np.linspace(0, len(chaves) - 1, min(6, len(chaves))).astype(int).tolist())
+    amostras = set(np.linspace(0, len(chaves) - 1, min(12, len(chaves))).astype(int).tolist())
     traj = Trajetoria(cv2, gwh[0], gwh[1], gs[0], gs[1], corte)
     novo = buf.novo()
-    zs = [1.0]
+    zs = []
+    pretos = [0.0]
+    faixas = [(0.0, 0)]
 
     def recebe(i, q):
         traj.add(q)
+        src = pega(i)
         if i in amostras:
-            z = escala_entre(cv2, pega(i), q)
+            z = escala_entre(cv2, src, q)
             if z:
                 zs.append(z)
+        pretos.append(preto_novo(q, src, area))
+        faixas.append(faixa_preta(q, src, area))
         novo[chaves[i]] = q
 
     try:
-        vidstab(len(chaves), w, h, fps, pega, recebe, nice=nice)
+        vidstab(len(chaves), w, h, fps, pega, recebe, nice=nice, optzoom=optzoom)
     except BaseException:
         novo.fechar()
         raise
     c = traj.caminho()
     pos = {n: i for i, n in enumerate(chaves)}
     sel = np.array([pos.get(int(n), 0) for n in idx])
-    return {"buf": novo, "jit": round(jitter(c[sel], esc_saida), 2), "zoom": round(max(zs), 3)}
+    return {"buf": novo, "jit": round(jitter(c[sel], esc_saida), 2), "zoom": round(max([1.0] + zs), 3),
+            "preto": round(max(pretos), 4), "respira": respiracao_px(zs, meia_altura_px), "optzoom": optzoom,
+            "faixa": max(f for f, _ in faixas), "canto_px": max(k for _, k in faixas)}
 
 
 def jitter_arquivo(arq: str, largura: int = 360) -> float:
@@ -862,6 +1066,107 @@ def desfoca(img, caixas: list):
 
 
 # ---------------------------------------------------------------- plano
+# ---------------------------------------------------------------- pele (15/12)
+# Releitura, onda 3: a regra do dono "pele tratada" ganha conserto. Plano em que a pele saiu fora da faixa natural do
+# vetorscópio (CR.PELE_FAIXA, 105° a 145°) é girado de volta, SÓ na pele, até 4° para dentro da faixa, quando:
+# - a pele foi medida NO ROSTO (YuNet): nos casos reais de 15/12 a máscara de cor de pele do quadro inteiro pegava o cenário (parede
+#   vermelha da academia, 53% do quadro; parede bege da loja, 25% a 55%) e todo aviso de pele era a parede (p_2455ef3278 v14 P00
+#   conferido no quadro: a pele do rosto estava natural). Sem rosto, nada gira;
+# - o look NÃO é escolha de cor da direção (look que dessatura, look que guarda a cor da luz de propósito, como palco e rua à
+#   noite, ou look antigo tingido): aí a pele fica como a direção quis;
+# - a fonte permite: o giro cabe em PELE_GIRO_MAX e a cor da pele não é a do cenário (a máscara do giro, perto da cor medida no
+#   rosto, cobre no máximo PELE_FRACAO_MAX do quadro).
+PELE_GIRO_MAX = 20.0       # graus: mais que isso, a "pele" medida não é pele ou a fonte não tem como voltar sem cor falsa
+PELE_MARGEM = 4.0          # graus para dentro da faixa (o mínimo que tira do vermelho/verde sem trocar o caráter da luz)
+PELE_JANELA = 20.0         # graus em volta da cor medida no rosto que o giro alcança (o resto da imagem não muda)
+PELE_FRACAO_MAX = 0.15     # fração do quadro que a máscara do giro pode cobrir (mais que isso, o cenário tem a cor da pele)
+
+
+def look_de_escolha(look: str | None) -> bool:
+    """O look é uma escolha de cor da direção que mexe na pele de propósito?"""
+    L = CR.LOOKS.get(look or "")
+    if L:
+        return bool(L.get("dessatura")) or float(L.get("wb", 1.0)) < 0.4
+    c = COR.get(look or "")
+    if c:
+        return max(abs(g - 1.0) for g in c["g"]) >= 0.05 or float(c["sat"]) < 0.7
+    return False
+
+
+def _angulos_croma(img) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    cv2 = _cv2()
+    ycc = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb).astype(np.float32)
+    cr, cb = ycc[:, :, 1] - 128.0, ycc[:, :, 2] - 128.0
+    return ycc, np.degrees(np.arctan2(cr, cb)) % 360.0, (cr, cb)
+
+
+def mascara_giro_pele(img, ang_ref: float) -> np.ndarray:
+    """Peso 0..1 de cada pixel no giro: pele (faixa YCrCb da casa) com a cor perto da medida no rosto, suavizado."""
+    cv2 = _cv2()
+    _, ang, _ = _angulos_croma(img)
+    dist = np.abs((ang - float(ang_ref) + 180.0) % 360.0 - 180.0)
+    peso = np.clip(1.0 - dist / PELE_JANELA, 0.0, 1.0) * (CR.mascara_pele(img) > 0)
+    return cv2.GaussianBlur(peso.astype(np.float32), (0, 0), 2.0)
+
+
+def girar_pele(img, giro: float, ang_ref: float) -> np.ndarray:
+    """Gira a matiz da pele `giro` graus no vetorscópio (Cb, Cr), só onde mascara_giro_pele pesa. Luma intacta."""
+    cv2 = _cv2()
+    if not giro:
+        return img
+    ycc, _, (cr, cb) = _angulos_croma(img)
+    peso = mascara_giro_pele(img, ang_ref)
+    if not peso.any():
+        return img
+    th = np.radians(float(giro)) * peso
+    co, si = np.cos(th), np.sin(th)
+    ycc[:, :, 2] = cb * co - cr * si + 128.0          # o ângulo é atan2(Cr, Cb): girar de Cb para Cr soma graus
+    ycc[:, :, 1] = cb * si + cr * co + 128.0
+    return cv2.cvtColor(np.clip(ycc, 0, 255).astype(np.uint8), cv2.COLOR_YCrCb2BGR)
+
+
+def medir_pele_no_rosto(img, rostos: list | None) -> tuple[dict, bool]:
+    """(medição de CR.medir, a pele foi medida no rosto?). CR.medir só restringe aos rostos com >= 30 px de pele dentro deles."""
+    med = CR.medir(img, rostos)
+    if not rostos or not med.get("pele"):
+        return med, False
+    peq = CR._peq(img)
+    h, w = peq.shape[:2]
+    m = CR.mascara_pele(peq) > 0
+    dentro = np.zeros_like(m)
+    for c in rostos:
+        x0, y0, cw, ch = c[:4]
+        a, b = int((x0 + cw * 0.2) * w), int((y0 + ch * 0.2) * h)
+        c1, d1 = int((x0 + cw * 0.8) * w), int((y0 + ch * 0.8) * h)
+        dentro[max(0, b):max(0, d1), max(0, a):max(0, c1)] = True
+    return med, bool((m & dentro).sum() >= 30)
+
+
+def decidir_pele(depois_rosto: dict | None, ancorada: bool, look: str | None, fracao_giro: float | None) -> dict:
+    """{"giro": graus (0 = não gira), "motivo"} pela regra do topo. `depois_rosto` = medição do quadro do meio já com a cor,
+    `fracao_giro` = fração do quadro que a máscara do giro cobriria."""
+    pele = (depois_rosto or {}).get("pele")
+    if not pele:
+        return {"giro": 0.0, "motivo": "sem pele medida"}
+    ang = float(pele["angulo"])
+    if CR.pele_ok(pele):
+        return {"giro": 0.0, "motivo": "pele na faixa", "angulo": ang}
+    if not ancorada:
+        return {"giro": 0.0, "motivo": "sem rosto para ancorar a pele (a máscara pode ser o cenário)", "angulo": ang}
+    if look_de_escolha(look):
+        return {"giro": 0.0, "motivo": f"look {look} é escolha de cor da direção", "angulo": ang}
+    lo, hi = CR.PELE_FAIXA
+    lado = ((ang - CR.PELE_LINHA + 180.0) % 360.0) - 180.0           # < 0: verde/amarelo demais; > 0: magenta demais
+    alvo = lo + PELE_MARGEM if lado < 0 else hi - PELE_MARGEM
+    giro = ((alvo - ang + 180.0) % 360.0) - 180.0
+    if abs(giro) > PELE_GIRO_MAX:
+        return {"giro": 0.0, "motivo": f"a fonte não permite: {abs(giro):.0f}° fora (máximo {PELE_GIRO_MAX:.0f}°)", "angulo": ang}
+    if fracao_giro is not None and fracao_giro > PELE_FRACAO_MAX:
+        return {"giro": 0.0, "motivo": f"o cenário tem a cor da pele ({fracao_giro * 100:.0f}% do quadro): girar mudaria o cenário",
+                "angulo": ang}
+    return {"giro": round(giro, 1), "motivo": "pele fora da faixa: girada", "angulo": ang, "alvo": round(alvo, 1)}
+
+
 def tempos_fonte(p: dict, nf: int, fps: float) -> np.ndarray:
     if p.get("rampa"):
         return np.array([interp_kf(p["rampa"], k / max(1, nf - 1))[0] for k in range(nf)])
@@ -1074,6 +1379,26 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     if not buf:
         raise RuntimeError(f"plano {p['id']}: nenhum quadro decodificado de {arq}")
 
+    def afim(k, d_, mult_, ox=0.0, oy=0.0):
+        """15/12: a afim inversa (A, b) do quadro k de saída para a região lida, com a correção `d_` e o zoom `mult_`. É a
+        MESMA conta do laço de quadros abaixo (que a usa), para a guarda conferir o transbordo antes de renderizar."""
+        n_ = int(idx[k])
+        cx, cy, ww_, wh_ = janela(k / max(1, nf - 1), mult_)
+        th = 0.0
+        if d_ is not None:
+            dd = d_[int(np.clip(n_ - a0, 0, len(d_) - 1))]
+            cx = min(max(cx - dd[0], ww_ / 2), m.w - ww_ / 2)
+            cy = min(max(cy - dd[1], wh_ / 2), m.h - wh_ / 2)
+            th = -dd[2]
+        sc = ww_ / W                                       # px de fonte por px de saída
+        co, si = math.cos(th), math.sin(th)
+        A = np.array([[co * sc * fzx, -si * sc * fzx], [si * sc * fzy, co * sc * fzy]])
+        b = np.array([(cx - rx0) * fzx, (cy - ry0) * fzy]) - A @ np.array([W / 2 + ox, H / 2 + oy])
+        return A, b, sc
+
+    def transbordo(d_, mult_) -> float:
+        return max(transbordo_px(*afim(k, d_, mult_)[:2], ww, wh, W, H) for k in range(nf))
+
     d = None
     mult = 1.0
     if medir and len(tr) > 8:
@@ -1084,37 +1409,58 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         esc_saida = W / (bw / zmin)                              # px de fonte -> px da saída 1080
         info["jit_antes"] = round(jitter(c[sel], esc_saida), 2)
         if estab == "sim" or info["jit_antes"] > 1.5:
-            # LK primeiro (só conta, não renderiza): é o plano B e a régua do vidstab
-            for mult in MULTS:
-                mx = (bw - bw / (zmin * mult)) / 2 * 0.92
-                my = (bh - bh / (zmin * mult)) / 2 * 0.92
-                if mx < 4 or my < 4:
-                    continue
-                d = correcao(c, 12.0, mx, my)
-                if np.mean((np.abs(d[sel, 0]) >= mx * 0.999) | (np.abs(d[sel, 1]) >= my * 0.999)) < 0.2:
-                    break
-            jit_lk = round(jitter((c + d)[sel], W / (bw / (zmin * mult))), 2) if d is not None else None
-            if d is None:
-                mult = 1.0
+            # LK primeiro (só conta, não renderiza): é o plano B e a régua do vidstab. 15/12: com a guarda (suavização mais
+            # forte se ainda ondula; só translação se o giro amostraria fora da imagem)
+            g = guarda_lk(c, sel, bw, bh, zmin, MULTS, W, transbordo)
+            d, mult, jit_lk = g["d"], g["mult"], g["jit"]
+            guarda = {"sig": g["sig"], "translacao": g["translacao"], "giro": g["giro"], "transbordo_px": g["transbordo_px"],
+                      "notas": list(g["notas"])}
+            notas_lk = list(g["notas"])
             metodo = "lk" if fixo else (p.get("estab_metodo") or metodo_estab())
             if metodo == "vidstab":
+                # área das janelas do plano (zoom 1) em px do buffer: preto novo ali dentro apareceria no filme
+                area = ((min(j[0] - j[2] / 2 for j in js) - rx0) * fzx, (min(j[1] - j[3] / 2 for j in js) - ry0) * fzy,
+                        (max(j[0] + j[2] / 2 for j in js) - rx0) * fzx, (max(j[1] + j[3] / 2 for j in js) - ry0) * fzy)
+                meia = H / 2 * 1080.0 / W
                 try:
-                    r = _estabilizar_vidstab(cv2, buf, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice)
-                    # vale se o tremor MEDIDO na saída caiu e não ficou visivelmente (> 1 px) pior que o previsto do LK
                     limite = min(info["jit_antes"], jit_lk + LK_FOLGA_PX if jit_lk is not None else info["jit_antes"])
-                    info["jit_vidstab"] = r["jit"]
-                    if r["jit"] < limite:
-                        buf.fechar()
-                        buf, d, mult = r["buf"], None, 1.0
-                        info.update(estab=True, estab_metodo="vidstab", jit_depois=r["jit"], zoom_x=r["zoom"], jit_lk_previsto=jit_lk)
-                    else:
+                    aceito = None
+                    for oz in (2, 1):
+                        r = _estabilizar_vidstab(cv2, buf, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice,
+                                                 optzoom=oz, area=area, meia_altura_px=meia)
+                        info["jit_vidstab"] = r["jit"]
+                        # vale se o tremor MEDIDO na saída caiu e não ficou visivelmente (> 1 px) pior que o previsto do LK
+                        if r["jit"] >= limite:
+                            r["buf"].fechar()
+                            info["aviso_estab"] = (f"vidstab deixou {r['jit']} px de tremor (antes {info['jit_antes']}, LK previsto "
+                                                   f"{jit_lk}); foi pelo LK")
+                            break
+                        ruim = []
+                        if r["preto"] > PRETO_FRACAO_MAX:
+                            ruim.append(f"borda preta em {r['preto'] * 100:.1f}% da área visível")
+                        elif r.get("faixa", 0.0) >= FAIXA_LINHA_MIN or r.get("canto_px", 0) >= CANTO_PX:
+                            # 15/12 (fechamento da onda 3): faixa fina ou cunha no canto também recusa (nunca borda preta)
+                            ruim.append(f"faixa preta na beira ({r.get('faixa', 0.0) * 100:.0f}% de uma linha, {r.get('canto_px', 0)} px no canto)")
+                        if r["respira"] > ESCALA_GUARDA_PX:
+                            ruim.append(f"zoom respirando {r['respira']:.1f} px")
+                        if not ruim:
+                            aceito = r
+                            break
                         r["buf"].fechar()
-                        info["aviso_estab"] = (f"vidstab deixou {r['jit']} px de tremor (antes {info['jit_antes']}, LK previsto "
-                                               f"{jit_lk}); foi pelo LK")
+                        guarda["notas"].append(f"vidstab optzoom={oz}: " + " e ".join(ruim) + ("; refeito com zoom fixo" if oz == 2 else "; foi pelo LK"))
+                    if aceito is not None:
+                        buf.fechar()
+                        buf, d, mult = aceito["buf"], None, 1.0
+                        info.update(estab=True, estab_metodo="vidstab", jit_depois=aceito["jit"], zoom_x=aceito["zoom"], jit_lk_previsto=jit_lk)
+                        # o que vale é o vidstab: a guarda do LK (plano B que não foi usado) sai das notas e vai ao lado
+                        guarda = {"optzoom": aceito["optzoom"], "respira_px": aceito["respira"], "preto": aceito["preto"],
+                                  "notas": [x for x in guarda["notas"] if x not in notas_lk], "lk_plano_b": notas_lk or None}
                 except Exception as e:  # noqa: BLE001 - qualquer falha do vidstab cai no método anterior
                     info["aviso_estab"] = f"vidstab falhou ({type(e).__name__}: {str(e)[:200]}); foi pelo LK"
             if not info["estab"] and d is not None:
                 info.update(estab=True, estab_metodo="lk", zoom_x=mult, jit_depois=jit_lk)
+            if info["estab"]:
+                info["estab_guarda"] = guarda
 
     # 2) quadros
     seed = int(hash_obj(p["id"])[:8], 16)
@@ -1169,6 +1515,28 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
             rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)
     cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
+    # 15/12 (onda 3, pele): o quadro do meio, com a cor, medido NO ROSTO decide o giro de pele do plano (decidir_pele)
+    pele_giro, pele_ref, rostos_meio = 0.0, None, None
+    try:
+        A_, b_, _ = afim(k_meio, d, mult)
+        q_meio = cv2.warpAffine(pega(int(idx[k_meio])), np.hstack([A_, b_[:, None]]), (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                borderMode=cv2.BORDER_REPLICATE)
+        modelo_r = p.get("_pele_rostos") or p.get("_rostos") or RF.modelo_rostos(None)
+        if modelo_r:
+            from motor.provedores.visao_local import DetectorRostos
+            rostos_meio = [r[:4] for r in DetectorRostos(None, modelo=modelo_r).detectar(q_meio)] or None
+        dep = colorir(q_meio, k_meio)
+        med_d, ancorada = medir_pele_no_rosto(dep, rostos_meio)
+        fr_giro = None
+        if med_d.get("pele"):
+            fr_giro = float((mascara_giro_pele(dep, med_d["pele"]["angulo"]) > 0.5).mean())
+        dec = decidir_pele(med_d, ancorada, cor_meio, fr_giro)
+        if dec.get("giro"):
+            pele_giro, pele_ref = float(dec["giro"]), float(dec["angulo"])
+        if med_d.get("pele") and not CR.pele_ok(med_d["pele"]):
+            info["pele"] = {k: v for k, v in dec.items()}
+    except Exception as e:  # noqa: BLE001 - a medida de pele nunca derruba o plano
+        info["aviso_pele"] = f"{type(e).__name__}: {str(e)[:160]}"
     modo = modo_intermediario(saida)
     ext = INTERMEDIARIOS[modo]["ext"]
     tmp = f"{saida}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp{ext}"
@@ -1186,14 +1554,6 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                 fr = cv2.addWeighted(fr, float(1 - frac[k]), pega(n + 1), float(frac[k]), 0)
             base = cv2.addWeighted(ant, 0.5, fr, 0.5, 0) if (mblur and ant is not None) else fr
             ant = fr
-            u = k / max(1, nf - 1)
-            cx, cy, ww_, wh_ = janela(u, mult)
-            th = 0.0
-            if d is not None:
-                dd = d[int(np.clip(n - a0, 0, len(d) - 1))]
-                cx = min(max(cx - dd[0], ww_ / 2), m.w - ww_ / 2)
-                cy = min(max(cy - dd[1], wh_ / 2), m.h - wh_ / 2)
-                th = -dd[2]
             tt = k / FPS
             ox = oy = 0.0
             for t0_, du, f in tremores:
@@ -1201,17 +1561,16 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                     e = (1 - (tt - t0_) / du) ** 2
                     ox += sacode[k, 0] * 40 * f * e
                     oy += sacode[k, 1] * 40 * f * e
-            sc = ww_ / W                                   # px de fonte por px de saída
-            co, si = math.cos(th), math.sin(th)
-            A = np.array([[co * sc * fzx, -si * sc * fzx], [si * sc * fzy, co * sc * fzy]])
-            b = np.array([(cx - rx0) * fzx, (cy - ry0) * fzy]) - A @ np.array([W / 2 + ox, H / 2 + oy])
+            A, b, sc = afim(k, d, mult, ox, oy)            # 15/12: a mesma conta que a guarda da estabilização conferiu
             interp = cv2.INTER_LINEAR if sc * fzx >= 0.95 else cv2.INTER_CUBIC
             o = cv2.warpAffine(base, np.hstack([A, b[:, None]]), (W, H), flags=interp | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
             if caixas:
                 o = desfoca(o, caixas)
             antes = o if k == k_meio else None
             o = colorir(o, k)
-            bl = cv2.GaussianBlur(o, (0, 0), 1.0)
+            if pele_giro:
+                o = girar_pele(o, pele_giro, pele_ref)
+            bl =cv2.GaussianBlur(o, (0, 0), 1.0)
             o = vinheta(cv2.addWeighted(o, 1.18, bl, -0.18, 0))
             if antes is not None:
                 antes_depois = (antes, o.copy())
@@ -1256,7 +1615,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         marca_truncado(saida).unlink(missing_ok=True)
     if antes_depois is not None:
         try:                                                # é só revisão: falha aqui nunca derruba o plano pronto
-            info["cor"] = gravar_antes_depois(saida, {**p, "cor": cor_meio, "balanco": bal_meio}, *antes_depois)
+            info["cor"] = gravar_antes_depois(saida, {**p, "cor": cor_meio, "balanco": bal_meio}, *antes_depois, rostos=rostos_meio,
+                                              pele=info.get("pele"))
         except Exception as e:  # noqa: BLE001
             info["aviso_cor"] = f"{type(e).__name__}: {e}"
     info["ms_quadro"] = round((time.time() - t_ini) * 1000 / nf, 1)
@@ -1296,7 +1656,7 @@ def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     # "cena" não muda a imagem do plano da fala (o fundo é outro clipe, com chave própria): fora da chave
     # 03/12 (bloco 6): "seguir" sozinho não muda a imagem (o que muda é "reframe", posto por com_reframe só na fonte horizontal
     # com detector, ou o "trajeto" do EDL); "_rostos" é o caminho do modelo, só para o processo do plano
-    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena", "seguir", "_rostos")}
+    q = {k: v for k, v in p.items() if k not in ("bloco", "som_direto_db", "janela", "cena", "seguir", "_rostos", "_pele_rostos")}
     q["t1"] = round(p["t1"] - p["t0"], 4)
     q.pop("t0", None)
     if isinstance(q.get("limpeza"), dict):                  # 09/12: só o que muda a imagem (de onde veio a luz, não)
@@ -1355,8 +1715,10 @@ def _look_novo(p: dict) -> bool:
     return cor in CR.LOOKS and (cor not in COR or bool(p.get("balanco")))
 
 
-def gravar_antes_depois(saida: str, p: dict, antes, depois) -> dict:
-    """Quadro do meio do plano antes e depois da cor (540x960) + medição dos dois, ao lado do clipe no cache."""
+def gravar_antes_depois(saida: str, p: dict, antes, depois, rostos: list | None = None, pele: dict | None = None) -> dict:
+    """Quadro do meio do plano antes e depois da cor (540x960) + medição dos dois, ao lado do clipe no cache.
+    15/12: com `rostos` (caixas do YuNet no quadro do meio), a pele é medida NO ROSTO e o sidecar diz `pele_ancora` ("rosto" ou
+    "quadro": a conferência cor_medida só acusa pele medida no rosto); `pele` = a decisão do giro (decidir_pele)."""
     cv2 = _cv2()
     base = base_clipe(saida)
     for nome, img in (("antes", antes), ("depois", depois)):
@@ -1365,9 +1727,12 @@ def gravar_antes_depois(saida: str, p: dict, antes, depois) -> dict:
         if not cv2.imwrite(tmp, peq, [cv2.IMWRITE_JPEG_QUALITY, 86]):
             raise OSError(f"não gravou {nome}.jpg")
         os.replace(tmp, f"{base}.{nome}.jpg")
-    m_a, m_d = CR.medir(antes), CR.medir(depois)
+    (m_a, anc_a), (m_d, anc_d) = medir_pele_no_rosto(antes, rostos), medir_pele_no_rosto(depois, rostos)
     info = {"look": p.get("cor", "neutro"), "look_nome": (CR.LOOKS.get(p.get("cor", "")) or {}).get("nome", p.get("cor", "neutro")),
-            "balanco": p.get("balanco"), "antes": m_a, "depois": m_d, "versao": CR.VERSAO}
+            "balanco": p.get("balanco"), "antes": m_a, "depois": m_d, "versao": CR.VERSAO,
+            "pele_ancora": "rosto" if (anc_a and anc_d) else "quadro", "look_de_escolha": look_de_escolha(p.get("cor"))}
+    if pele:
+        info["pele_giro"] = pele
     import json
     tmp = pathlib.Path(f"{base}.cor.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
@@ -1566,7 +1931,8 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
             if tocar:
                 os.utime(destino)
             continue
-        tarefas.append((p, arq, fontes.offset(p["fonte"]), str(destino), fmt, nice))
+        # 15/12: o caminho do YuNet vai ao processo do plano para medir a pele no rosto (fora da chave do cache, como `_rostos`)
+        tarefas.append(({**p, "_pele_rostos": rostos} if rostos else p, arq, fontes.offset(p["fonte"]), str(destino), fmt, nice))
     return res, tarefas
 
 

@@ -38,8 +38,16 @@ def _raiz(cfg) -> pathlib.Path:
     return pathlib.Path(cfg.dados) / "biblioteca"
 
 
+# 15/12 (onda 3): uma ficha por tipo do acervo grande. Antes era "trilha ou sfx" e qualquer outro tipo caía em sfx.json em
+# silêncio; agora tipo desconhecido é erro (lut no arquivo de efeitos sonoros viraria som quebrado na montagem).
+ARQUIVOS_TIPO = {"trilha": "trilhas.json", "sfx": "sfx.json", "lut": "luts.json", "textura": "texturas.json",
+                 "legenda": "legendas.json", "broll": "brolls.json"}
+
+
 def _arq(cfg, tipo: str) -> pathlib.Path:
-    return _raiz(cfg) / ("trilhas.json" if tipo == "trilha" else "sfx.json")
+    if tipo not in ARQUIVOS_TIPO:
+        raise ValueError(f"tipo de acervo desconhecido: {tipo!r}")
+    return _raiz(cfg) / ARQUIVOS_TIPO[tipo]
 
 
 def ler(cfg, tipo: str) -> list[dict]:
@@ -177,11 +185,12 @@ def _ident(titulo: str, existentes: set[str]) -> str:
 
 def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenca: dict, clima: str | None = None,
               nome: str | None = None, origem_url: str | None = None, geracao: dict | None = None, ficha: dict | None = None,
-              ident: str | None = None) -> dict:
+              ident: str | None = None, sha256_origem: str | None = None) -> dict:
     """Converte, mede e registra. Recusa sem licença válida. Efeito com o mesmo nome substitui o anterior.
     `geracao`: ficha da trilha gerada por IA (modelo, rota, pedido, custo, bpm alvo; motor/provedores/musica_lyria.py).
     `ficha` (15/12, onda 2): campos do acervo medidos na catalogação (energia, clima canônico, loudness, origem, tags...);
-    só entram as chaves de CAMPOS_FICHA. `ident`: id fixo do acervo (o mesmo do índice), para subir de novo sem duplicar."""
+    só entram as chaves de CAMPOS_FICHA. `ident`: id fixo do acervo (o mesmo do índice), para subir de novo sem duplicar.
+    `sha256_origem` (15/12, onda 3): sha256 do arquivo que chegou no pacote; o pacote igual subido de novo é reconhecido e pulado."""
     if tipo not in ("trilha", "sfx"):
         raise ValueError("tipo deve ser trilha ou sfx")
     prob = problema_licenca(licenca)
@@ -222,6 +231,8 @@ def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenc
                     item[k] = v
             if ficha and ficha.get("bpm"):
                 item["bpm_medido"] = True
+        if sha256_origem:
+            item["sha256_origem"] = sha256_origem
         if geracao:
             item["geracao"] = {**{k: geracao[k] for k in ("modelo", "rota", "prompt", "custo_usd", "bpm_alvo", "dur_pedida", "curva",
                                                            "marca_dagua", "mime") if geracao.get(k) is not None}, "gerada_em": _agora()}
@@ -263,7 +274,8 @@ def listar(cfg, arm=None) -> dict:
     casa = [dict({k: s.get(k) for k in ("id", "tipo", "titulo", "dur", "licenca")}, ativo=True, pode_tocar=s["id"] not in ativos, origem="kit",
                  problema=("substituído pelo efeito que você registrou" if s["id"] in ativos else None)) for s in sfx_da_casa()]
     return {"trilhas": [ficha(i) for i in ler(cfg, "trilha")], "sfx": proprios + casa,
-            "tipos_licenca": TIPOS_LICENCA, "nomes_sfx": list(NOMES_SFX)}
+            "tipos_licenca": TIPOS_LICENCA, "nomes_sfx": list(NOMES_SFX),
+            **listar_acervo(cfg, arm)}          # 15/12 (onda 3): luts, texturas, legendas e brolls com ficha
 
 
 # ================================================================ acervo com ficha (onda 2, 15/12)
@@ -764,3 +776,501 @@ def anotar_uso_do_edl(cfg, *, cliente: str | None, projeto: str, versao: str, ed
     tid = next((t.get("id") for t in trilhas if t.get("chave") == chave), None) or pathlib.PurePosixPath(str(chave)).stem
     anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=tid)
     return tid
+
+
+# ================================================================ acervo grande: pacote com vários tipos (onda 3, 15/12)
+# Por quê (decisão do dono, 15/12: "preciso de um banco de dados bem grande pra tudo: músicas, filtros, texturas, legendas,
+# b-rolls"): até aqui só entrava trilha e efeito, um link por vez, e o acervo de 34 trilhas não chegava ao servidor (o zip
+# do Dropbox é privado). Agora um pacote (zip com `indice.json`) sobe em partes pelo R2 (motor/api/biblioteca.py) e entra
+# aqui: cada item tem ficha mínima do seu tipo, sha256 conferido e licença conferida; o mesmo pacote subido de novo não
+# duplica nada (id fixo + sha256 da origem). Regra de licença dos tipos novos: só Pexels, Pixabay, CC0 ou própria.
+
+TIPOS_ACERVO = ("lut", "textura", "legenda", "broll")
+TIPOS_PACOTE = ("trilha",) + TIPOS_ACERVO
+CHAVES_INDICE = {"trilhas": "trilha", "luts": "lut", "texturas": "textura", "legendas": "legenda", "brolls": "broll"}
+PASTA_TIPO = {"trilha": "trilhas", "lut": "luts", "textura": "texturas", "legenda": "legendas", "broll": "brolls"}
+LICENCAS_MIDIA = ("propria", "pexels", "pixabay", "cc0")
+CATEGORIAS_TEXTURA = {"grao": "overlay", "poeira": "screen", "vazamento_luz": "screen", "arranhado": "screen", "bokeh": "screen"}
+MISTURAS = ("screen", "overlay", "soft_light", "multiply", "add")
+EXT_IMAGEM = (".png", ".jpg", ".jpeg", ".webp")
+EXT_VIDEO = (".mp4", ".mov", ".webm", ".m4v")
+EXT_AUDIO_PACOTE = (".flac", ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus")
+LADO_MIN_PX = 720                        # textura e b-roll esticados num 1080x1920: menos que HD vira borrão
+BROLL_DUR = (1.0, 180.0)
+MAX_ENTRADAS_ZIP = 20000
+MAX_DESCOMPACTADO = 20 << 30             # 20 GiB: trava contra zip-bomba e contra encher o volume do servidor
+# dados por quadro do kit (não são estilo): ficam fora do JSON de estilo de legenda
+_PROPS_DADOS = {"palavras", "texto", "frases", "inicio", "toFixed", "ritmo"}
+# campos da ficha de trilha que a catalogação mediu e sobem com ela (os mesmos de acervo_subir na onda 2)
+CAMPOS_SUBIR_TRILHA = ("energia", "energia_alvo", "energia_medida", "lufs", "pico_dbtp", "ganho_db", "origem", "descricao",
+                       "instrumentos", "clipe_pct", "silencio_max_s", "brilho", "densidade", "ouvida_em", "acervo", "bpm", "fase",
+                       "virada", "secoes", "tom", "tom_origem", "bpm_ouvido")
+
+
+def _sha256(arq: pathlib.Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(arq, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def origem_licenca(lic: dict | None) -> str | None:
+    """De qual das licenças aceitas no acervo de mídia a ficha é: propria, pexels, pixabay, cc0. None se não é nenhuma."""
+    if not isinstance(lic, dict):
+        return None
+    if lic.get("tipo") == "propria":
+        return "propria"
+    if lic.get("tipo") != "livre":
+        return None
+    txt = _sem_acento(" ".join(str(lic.get(k) or "") for k in ("fonte", "nome", "termos_url", "atribuicao")))
+    if "pexels" in txt:
+        return "pexels"
+    if "pixabay" in txt:
+        return "pixabay"
+    if re.search(r"\bcc0\b|cc-0|creative commons zero|dominio publico|public domain", txt):
+        return "cc0"
+    return None
+
+
+def problema_licenca_item(tipo: str, lic: dict | None) -> str | None:
+    """Licença por tipo. Trilha segue a regra de sempre (inclui comprada e gerada por IA, como o Lyria com autorização do
+    dono); LUT, textura, estilo de legenda e b-roll só entram com Pexels, Pixabay, CC0 ou própria (decisão de 15/12)."""
+    prob = problema_licenca(lic)
+    if prob or tipo not in TIPOS_ACERVO:
+        return prob
+    if origem_licenca(lic) is None:
+        return (f"licença de {tipo} só entra se for Pexels, Pixabay, CC0 ou própria "
+                f"(veio tipo {lic.get('tipo')!r}, fonte {str(lic.get('fonte'))[:40]!r})")
+    return None
+
+
+def _sondar(arq: pathlib.Path) -> dict:
+    """largura, altura e duração (vídeo) pelo ffprobe. Arquivo que o ffprobe não lê é recusado."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(arq)],
+                       capture_output=True, text=True, timeout=120)
+    try:
+        d = json.loads(r.stdout or "{}")
+    except ValueError:
+        d = {}
+    v = next((s for s in d.get("streams") or [] if s.get("codec_type") == "video"), None)
+    if r.returncode != 0 or v is None:
+        raise ValueError("arquivo de imagem ou vídeo que eu não consigo ler")
+    larg, alt = int(v.get("width") or 0), int(v.get("height") or 0)
+    rot = 0
+    for sd in v.get("side_data_list") or []:          # vídeo de celular gravado em pé com rotação nos metadados
+        if "rotation" in sd:
+            rot = abs(int(float(sd["rotation"]))) % 180
+    if str((v.get("tags") or {}).get("rotate") or "0").lstrip("-") in ("90", "270"):
+        rot = 90
+    if rot == 90:
+        larg, alt = alt, larg
+    try:
+        dur = float((d.get("format") or {}).get("duration") or v.get("duration") or 0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    return {"largura": larg, "altura": alt, "dur": round(dur, 2), "codec": v.get("codec_name")}
+
+
+def _texto(f: dict, campo: str, *, minimo: int = 2, maximo: int = 60, obrigatorio: bool = True) -> str | None:
+    v = str(f.get(campo) or "").strip()
+    if not v:
+        if obrigatorio:
+            raise ValueError(f"falta {campo} na ficha")
+        return None
+    if not minimo <= len(v) <= maximo:
+        raise ValueError(f"{campo} deve ter de {minimo} a {maximo} letras")
+    return v
+
+
+def conferir_lut(arq: pathlib.Path) -> dict:
+    """Filtro de cor .cube (Adobe/Resolve): LUT_3D_SIZE N (2 a 65) com N³ linhas de 3 números, ou LUT_1D_SIZE com N linhas."""
+    if arq.suffix.lower() != ".cube":
+        raise ValueError("filtro de cor precisa ser um arquivo .cube")
+    if arq.stat().st_size > 64 << 20:
+        raise ValueError("arquivo .cube grande demais")
+    dim = n = None
+    linhas = 0
+    for bruta in arq.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = bruta.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        cab = ln.split()
+        if cab[0] in ("LUT_3D_SIZE", "LUT_1D_SIZE"):
+            try:
+                dim, n = (3 if cab[0] == "LUT_3D_SIZE" else 1), int(cab[1])
+            except (IndexError, ValueError):
+                raise ValueError("tamanho do .cube ilegível") from None
+            continue
+        if cab[0] in ("TITLE", "DOMAIN_MIN", "DOMAIN_MAX", "LUT_3D_INPUT_RANGE", "LUT_1D_INPUT_RANGE"):
+            continue
+        try:
+            nums = [float(x) for x in cab]
+        except ValueError:
+            raise ValueError(f".cube com linha que não é número: {ln[:40]!r}") from None
+        if len(nums) != 3 or not all(np.isfinite(nums)):
+            raise ValueError(".cube com linha que não tem 3 números")
+        linhas += 1
+    if dim is None:
+        raise ValueError(".cube sem LUT_3D_SIZE nem LUT_1D_SIZE")
+    if dim == 3 and not 2 <= n <= 65:
+        raise ValueError("LUT_3D_SIZE fora de 2 a 65")
+    if dim == 1 and not 2 <= n <= 65536:
+        raise ValueError("LUT_1D_SIZE fora de 2 a 65536")
+    esperadas = n ** 3 if dim == 3 else n
+    if linhas != esperadas:
+        raise ValueError(f".cube incompleto: {linhas} linhas de cor, esperava {esperadas}")
+    return {"lut_dim": dim, "lut_tamanho": n}
+
+
+def modelos_legenda() -> dict[str, set[str]]:
+    """{modelo do kit: props de estilo que ele lê}, lido do próprio kit (packages/kit/kit/modelos/legenda*.js). Assim o
+    estilo do acervo nunca promete um parâmetro que o kit ignora em silêncio."""
+    from motor import config
+    out: dict[str, set[str]] = {}
+    for js in sorted((config.KIT / "kit" / "modelos").glob("legenda*.js")):
+        try:
+            props = set(re.findall(r"\bp\.([A-Za-z_][A-Za-z0-9_]*)", js.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+        out[js.stem] = props - _PROPS_DADOS
+    return out
+
+
+def _regra_prop(modelo: str, nome: str) -> tuple:
+    """Como conferir cada prop de estilo (lido dos modelos do kit em 15/12): cor, verdadeiro/falso, espaçamento em "em",
+    escolha fixa ou número com faixa. A legenda revelada mede em pixels; as outras, em fração da altura."""
+    if nome.startswith("cor"):
+        return ("cor",)
+    if nome in ("veu", "letras"):
+        return ("bool",)
+    if nome == "espaco":
+        return ("em",)
+    if modelo == "legenda_revelada":
+        return {"x": ("num", 0, 1080), "base": ("num", 0, 1920), "tam": ("num", 24, 260), "largura": ("num", 0.2, 1.0),
+                "entrada": ("num", 0, 5), "saida": ("num", 0, 5)}.get(nome, ("num", 0, 1))
+    if nome == "saida":
+        return ("escolha", {"corte", "fade"})
+    if nome in ("y", "largura", "base", "topo", "chaveLargura"):
+        return ("num", 0.0, 1.0)
+    if nome in ("acima", "abaixo"):
+        return ("num", 0.3, 3.0)
+    if nome in ("tamanho", "tamanhoChave", "tam"):
+        return ("num", 24, 260)
+    if nome == "porPagina":
+        return ("num", 1, 8)
+    if nome == "peso":
+        return ("num", 100, 900)
+    return ("num", 0, 60)
+
+
+def conferir_legenda(arq: pathlib.Path) -> dict:
+    """Estilo de legenda = JSON {modelo, props}: modelo de legenda do kit e só os props de estilo que ele lê, com cor em
+    #rrggbb e número dentro da faixa. Prop desconhecido é recusado (erro de digitação viraria estilo que não aparece)."""
+    if arq.suffix.lower() != ".json":
+        raise ValueError("estilo de legenda precisa ser um arquivo .json")
+    try:
+        d = json.loads(arq.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("estilo de legenda com JSON ilegível") from None
+    if not isinstance(d, dict):
+        raise ValueError("estilo de legenda deve ser um objeto {modelo, props}")
+    modelos = modelos_legenda()
+    modelo = d.get("modelo")
+    if modelo not in modelos:
+        raise ValueError(f"modelo de legenda {modelo!r} não existe no kit (há: {', '.join(sorted(modelos))})")
+    props = d.get("props") or {}
+    if not isinstance(props, dict) or not props:
+        raise ValueError("estilo de legenda sem props")
+    sobra = sorted(set(props) - modelos[modelo])
+    if sobra:
+        raise ValueError(f"{modelo} não lê {', '.join(sobra)}")
+    for k, v in props.items():
+        regra = _regra_prop(modelo, k)
+        if regra[0] == "cor":
+            if not (isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)):
+                raise ValueError(f"{k} deve ser uma cor #rrggbb")
+        elif regra[0] == "bool":
+            if not isinstance(v, bool):
+                raise ValueError(f"{k} deve ser verdadeiro ou falso")
+        elif regra[0] == "em":
+            if not (isinstance(v, str) and re.fullmatch(r"(0|[0-2](\.\d{1,3})?)em", v)):
+                raise ValueError(f"{k} deve ser um espaçamento como 0.2em (até 2em)")
+        elif regra[0] == "escolha":
+            if v not in regra[1]:
+                raise ValueError(f"{k} deve ser um de: {', '.join(sorted(regra[1]))}")
+        else:
+            lo, hi = regra[1], regra[2]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v) or not lo <= v <= hi:
+                raise ValueError(f"{k} deve ser número entre {lo:g} e {hi:g}")
+    return {"modelo": modelo, "props": props}
+
+
+def conferir_ficha(tipo: str, arq: pathlib.Path, f: dict) -> dict:
+    """Ficha mínima por tipo + medidas do arquivo. Devolve os campos que vão para a biblioteca; erro explica o que falta."""
+    if tipo == "lut":
+        out = conferir_lut(arq)
+        out.update({k: _texto(f, k, maximo=80, obrigatorio=False) for k in ("clima", "ambiente", "descricao")})
+        inten = f.get("intensidade", 1.0)
+        if isinstance(inten, bool) or not isinstance(inten, (int, float)) or not 0.05 <= float(inten) <= 1.0:
+            raise ValueError("intensidade do filtro vai de 0,05 a 1")
+        out["intensidade"] = float(inten)
+        return {k: v for k, v in out.items() if v is not None}
+    if tipo == "legenda":
+        out = conferir_legenda(arq)
+        out.update({k: _texto(f, k, maximo=80, obrigatorio=False) for k in ("clima", "descricao")})
+        return {k: v for k, v in out.items() if v is not None}
+    if tipo == "textura":
+        ext = arq.suffix.lower()
+        if ext not in EXT_IMAGEM + EXT_VIDEO:
+            raise ValueError("textura precisa ser imagem (png, jpg, webp) ou vídeo (mp4, mov, webm)")
+        cat = str(f.get("categoria") or "").strip()
+        if cat not in CATEGORIAS_TEXTURA:
+            raise ValueError(f"categoria da textura deve ser uma de: {', '.join(CATEGORIAS_TEXTURA)}")
+        mistura = str(f.get("mistura") or CATEGORIAS_TEXTURA[cat])
+        if mistura not in MISTURAS:
+            raise ValueError(f"mistura deve ser uma de: {', '.join(MISTURAS)}")
+        m = _sondar(arq)
+        if min(m["largura"], m["altura"]) < LADO_MIN_PX:
+            raise ValueError(f"textura pequena demais ({m['largura']}x{m['altura']}); o menor lado precisa de {LADO_MIN_PX} px")
+        video = ext in EXT_VIDEO
+        if video and m["dur"] < 1.0:
+            raise ValueError("textura em vídeo precisa de pelo menos 1 s")
+        return {"categoria": cat, "mistura": mistura, "midia": "video" if video else "imagem", "largura": m["largura"],
+                "altura": m["altura"], **({"dur": m["dur"]} if video else {}),
+                **{k: v for k, v in {"descricao": _texto(f, "descricao", maximo=120, obrigatorio=False)}.items() if v}}
+    if tipo == "broll":
+        if arq.suffix.lower() not in EXT_VIDEO:
+            raise ValueError("b-roll precisa ser vídeo (mp4, mov, webm)")
+        tema, lugar = _texto(f, "tema"), _texto(f, "lugar")
+        ori = str(f.get("orientacao") or "").strip()
+        if ori not in ("vertical", "horizontal"):
+            raise ValueError("orientacao do b-roll deve ser vertical ou horizontal")
+        m = _sondar(arq)
+        medida = "vertical" if m["altura"] > m["largura"] else "horizontal" if m["largura"] > m["altura"] else "quadrado"
+        if medida != ori:
+            raise ValueError(f"a ficha diz {ori}, mas o vídeo é {medida} ({m['largura']}x{m['altura']})")
+        if min(m["largura"], m["altura"]) < LADO_MIN_PX:
+            raise ValueError(f"b-roll pequeno demais ({m['largura']}x{m['altura']}); o menor lado precisa de {LADO_MIN_PX} px")
+        if not BROLL_DUR[0] <= m["dur"] <= BROLL_DUR[1]:
+            raise ValueError(f"b-roll deve ter de {BROLL_DUR[0]:g} a {BROLL_DUR[1]:g} s (tem {m['dur']:g} s)")
+        tags = f.get("tags") or []
+        if not isinstance(tags, list) or len(tags) > 20 or any(not isinstance(t, str) or len(t) > 40 for t in tags):
+            raise ValueError("tags do b-roll: lista de até 20 palavras curtas")
+        return {"tema": tema, "lugar": lugar, "orientacao": ori, "largura": m["largura"], "altura": m["altura"], "dur": m["dur"],
+                **({"tags": [t.strip() for t in tags if t.strip()]} if tags else {}),
+                **{k: v for k, v in {"clima": _texto(f, "clima", maximo=80, obrigatorio=False),
+                                     "descricao": _texto(f, "descricao", maximo=160, obrigatorio=False)}.items() if v}}
+    raise ValueError(f"tipo de acervo desconhecido: {tipo!r}")
+
+
+def registrar_midia(cfg, arm, arquivo: pathlib.Path, *, tipo: str, ident: str, titulo: str, licenca: dict, ficha: dict,
+                    sha256: str) -> dict:
+    """Registra LUT, textura, estilo de legenda ou b-roll: confere ficha e licença, grava o arquivo em
+    `biblioteca/<tipo>s/<id><ext>` e a ficha em `<dados>/biblioteca/<tipo>s.json`. Mesmo id substitui (não duplica)."""
+    if tipo not in TIPOS_ACERVO:
+        raise ValueError(f"tipo de acervo desconhecido: {tipo!r}")
+    if not ID_OK.match(str(ident or "")):
+        raise ValueError("id do acervo inválido")
+    prob = problema_licenca_item(tipo, licenca)
+    if prob:
+        raise ValueError(prob)
+    campos = conferir_ficha(tipo, arquivo, ficha)
+    chave = f"biblioteca/{PASTA_TIPO[tipo]}/{ident}{arquivo.suffix.lower()}"
+    with _TRAVA:
+        itens = ler(cfg, tipo)
+        arm.gravar(chave, arquivo)
+        item = {"id": ident, "tipo": tipo, "titulo": (titulo or ident).strip()[:80], "chave": chave, "ativo": True, **campos,
+                "licenca": {**{k: licenca.get(k) for k in ("tipo", "fonte", "autor", "termos_url", "atribuicao")},
+                            "origem": origem_licenca(licenca), "uso_comercial": True, "registrado_em": _agora()},
+                "sha256_origem": sha256, "bytes": arquivo.stat().st_size}
+        velho = next((i for i in itens if i.get("id") == ident), None)
+        if velho and velho.get("chave") != chave:           # trocou de extensão (jpg -> png): o arquivo antigo sai
+            try:
+                arm.apagar(velho["chave"])
+            except Exception:  # noqa: BLE001 - sobra no armazenamento não quebra o registro
+                pass
+        itens = [i for i in itens if i.get("id") != ident] + [item]
+        _gravar(cfg, tipo, itens)
+        return item
+
+
+def acervo_valido(cfg, tipo: str, arm=None) -> tuple[list[dict], list[str]]:
+    """(itens que a montagem pode usar, avisos do que ficou de fora) para lut, textura, legenda ou broll."""
+    ok, fora = [], []
+    for i in ler(cfg, tipo):
+        if i.get("ativo") is False:
+            continue
+        prob = problema_licenca_item(tipo, i.get("licenca"))
+        if prob:
+            fora.append(f"{tipo} {i.get('id')}: {prob}")
+        elif arm is not None and not _audio_ok(arm, i):
+            fora.append(f"{tipo} {i.get('id')}: arquivo não encontrado")
+        else:
+            ok.append(i)
+    return ok, fora
+
+
+def listar_acervo(cfg, arm=None) -> dict:
+    out = {}
+    for tipo in TIPOS_ACERVO:
+        lista = []
+        for i in ler(cfg, tipo):
+            prob = problema_licenca_item(tipo, i.get("licenca"))
+            lista.append({**{k: v for k, v in i.items() if k not in ("chave", "sha256_origem")},
+                          "pode_usar": bool(i.get("ativo", True)) and prob is None and (arm is None or _audio_ok(arm, i)),
+                          "problema": prob})
+        out[PASTA_TIPO[tipo]] = lista
+    return out
+
+
+# ---------------------------------------------------------------- pacote (zip com indice.json)
+def extrair_pacote(zip_arq: pathlib.Path, destino: pathlib.Path) -> pathlib.Path:
+    """Abre o zip com cuidado (sem caminho para fora, sem link simbólico, sem zip-bomba, com espaço no disco) e devolve a
+    pasta onde está o `indice.json`."""
+    import shutil
+    import zipfile
+    try:
+        z = zipfile.ZipFile(zip_arq)
+    except zipfile.BadZipFile:
+        raise ValueError("o arquivo enviado não é um zip") from None
+    with z:
+        infos = z.infolist()
+        if len(infos) > MAX_ENTRADAS_ZIP:
+            raise ValueError(f"zip com {len(infos)} arquivos: o limite por pacote é {MAX_ENTRADAS_ZIP}")
+        total = 0
+        for i in infos:
+            n = i.filename
+            if n.startswith("/") or "\\" in n or ".." in pathlib.PurePosixPath(n).parts or re.match(r"^[A-Za-z]:", n):
+                raise ValueError(f"zip com caminho suspeito: {n[:80]}")
+            if (i.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError(f"zip com link simbólico: {n[:80]}")
+            total += i.file_size
+        if total > MAX_DESCOMPACTADO:
+            raise ValueError(f"o pacote aberto passa de {MAX_DESCOMPACTADO >> 30} GB; divida em pacotes menores")
+        destino.mkdir(parents=True, exist_ok=True)
+        livre = shutil.disk_usage(destino).free
+        if total + (512 << 20) > livre:
+            raise ValueError(f"sem espaço no disco do servidor para abrir o pacote ({total >> 20} MB; livres {livre >> 20} MB)")
+        z.extractall(destino)
+    achados = sorted(destino.rglob("indice.json"), key=lambda p: len(p.parts))
+    if not achados:
+        raise ValueError("o pacote não tem indice.json")
+    return achados[0].parent
+
+
+def itens_do_indice(ind: dict) -> list[tuple[str, dict]]:
+    """[(tipo, ficha)] das listas `trilhas`, `luts`, `texturas`, `legendas`, `brolls` e da lista genérica `itens` (com tipo)."""
+    out = []
+    for chave, tipo in CHAVES_INDICE.items():
+        for f in ind.get(chave) or []:
+            if isinstance(f, dict):
+                out.append((tipo, f))
+    for f in ind.get("itens") or []:
+        if isinstance(f, dict):
+            out.append((str(f.get("tipo") or ""), f))
+    return out
+
+
+def _arquivo_do_item(pasta: pathlib.Path, f: dict) -> pathlib.Path:
+    nome = str(f.get("arquivo") or "")
+    rel = pathlib.PurePosixPath(nome)
+    if not nome or rel.is_absolute() or ".." in rel.parts or "\\" in nome:
+        raise ValueError("nome de arquivo inválido")
+    arq = (pasta / rel).resolve()
+    if pasta.resolve() not in arq.parents or not arq.is_file():
+        raise ValueError("arquivo não está no pacote")
+    return arq
+
+
+def conferir_pacote(pasta: pathlib.Path) -> tuple[list[dict], list[str]]:
+    """(itens prontos, problemas) sem gravar nada. Cada item pronto: {tipo, id, arquivo (Path), sha256, ficha}. Confere tipo,
+    id, arquivo dentro do pacote, sha256 da ficha e licença do tipo. As medidas de mídia (ffprobe, .cube, estilo) ficam para
+    o registro, que recusa o item com o motivo."""
+    try:
+        ind = json.loads((pasta / "indice.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("indice.json ilegível") from None
+    if not isinstance(ind, dict):
+        raise ValueError("indice.json deve ser um objeto")
+    ok, erros, vistos = [], [], set()
+    for tipo, f in itens_do_indice(ind):
+        ident = str(f.get("id") or "")
+        rot = f"{tipo or '?'} {ident or '?'}"
+        if tipo not in TIPOS_PACOTE:
+            erros.append(f"{rot}: tipo desconhecido (aceitos: {', '.join(TIPOS_PACOTE)})")
+            continue
+        if not ID_OK.match(ident):
+            erros.append(f"{rot}: id inválido")
+            continue
+        if (tipo, ident) in vistos:
+            erros.append(f"{rot}: id repetido no índice")
+            continue
+        vistos.add((tipo, ident))
+        if f.get("aceita") is False or (tipo == "trilha" and not f.get("aceita")):
+            erros.append(f"{rot}: a catalogação não aceitou")
+            continue
+        try:
+            arq = _arquivo_do_item(pasta, f)
+        except ValueError as e:
+            erros.append(f"{rot}: {e}")
+            continue
+        if tipo == "trilha" and arq.suffix.lower() not in EXT_AUDIO_PACOTE:
+            erros.append(f"{rot}: trilha precisa ser áudio")
+            continue
+        sha = _sha256(arq)
+        if sha != str(f.get("sha256") or "").lower():
+            erros.append(f"{rot}: o arquivo não é o da ficha (sha256 diferente)")
+            continue
+        prob = problema_licenca_item(tipo, f.get("licenca"))
+        if prob:
+            erros.append(f"{rot}: {prob}")
+            continue
+        ok.append({"tipo": tipo, "id": ident, "arquivo": arq, "sha256": sha, "ficha": f})
+    return ok, erros
+
+
+def _ja_esta(cfg, arm, tipo: str, ident: str, sha: str) -> bool:
+    i = next((x for x in ler(cfg, tipo) if x.get("id") == ident), None)
+    return bool(i) and i.get("sha256_origem") == sha and i.get("ativo") is not False and (arm is None or _audio_ok(arm, i))
+
+
+def registrar_pacote(cfg, arm, pasta: pathlib.Path, *, so: set[str] | None = None, avisar=None) -> dict:
+    """Confere e registra todo o pacote. Item igual ao que já está (mesmo tipo, id e sha256, ativo e com arquivo) é pulado;
+    sha256 novo substitui; item com problema fica de fora com o motivo; item retirado pelo dono fica retirado. Nunca duplica."""
+    prontos, fora = conferir_pacote(pasta)
+    res = {"novos": [], "atualizados": [], "iguais": [], "retirados": [], "fora": list(fora)}
+    for it in prontos:
+        tipo, ident, f = it["tipo"], it["id"], it["ficha"]
+        if so and ident not in so:
+            continue
+        rot = f"{tipo} {ident}"
+        # 15/12 (fechamento da onda 3): item que o dono tirou de uso (POST /v1/biblioteca/<tipo>/<id>/retirar) não volta por
+        # reenviar o pacote. Antes, _ja_esta não o via como igual e registrar/registrar_midia gravavam "ativo": True por cima do
+        # retirado_em: o b-roll ou a trilha que ele não quer mais voltava aos filmes sem ninguém pedir. Para voltar, só a mão.
+        if any(x.get("id") == ident and x.get("ativo") is False for x in ler(cfg, tipo)):
+            res["retirados"].append(f"{rot}: retirado pelo dono; o pacote não o põe de volta")
+            continue
+        if _ja_esta(cfg, arm, tipo, ident, it["sha256"]):
+            res["iguais"].append(rot)
+            continue
+        existia = any(x.get("id") == ident for x in ler(cfg, tipo))
+        try:
+            if tipo == "trilha":
+                lic = {k: f["licenca"].get(k) for k in ("tipo", "fonte", "autor", "termos_url", "atribuicao", "uso_comercial")}
+                registrar(cfg, arm, it["arquivo"], tipo="trilha", titulo=f.get("titulo") or ident, licenca=lic, clima=f.get("clima"),
+                          ident=ident, geracao=f.get("geracao") or None, sha256_origem=it["sha256"],
+                          ficha={k: f.get(k) for k in CAMPOS_SUBIR_TRILHA if f.get(k) is not None})
+            else:
+                registrar_midia(cfg, arm, it["arquivo"], tipo=tipo, ident=ident, titulo=f.get("titulo") or ident,
+                                licenca=f["licenca"], ficha=f, sha256=it["sha256"])
+        except Exception as e:  # noqa: BLE001 - um item ruim não derruba o pacote; o motivo vai para o dono
+            res["fora"].append(f"{rot}: {str(e)[:200]}")
+            continue
+        res["atualizados" if existia else "novos"].append(rot)
+        if avisar:
+            avisar(rot)
+    res["por_tipo"] = {t: sum(1 for k in ("novos", "atualizados", "iguais") for r in res[k] if r.split(" ", 1)[0] == t)
+                       for t in TIPOS_PACOTE}
+    return res

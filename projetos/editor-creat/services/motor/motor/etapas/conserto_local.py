@@ -23,7 +23,12 @@ pelo plano de quem fala, silenciava o som do lugar e tirava a logo do cliente pa
 - legenda_sobre_rosto e legenda_contraste (novos; as checagens só avisam): entram no mesmo conserto quando alguma outra
   checagem reprovou ("todos os achados numa correção só"). Rosto: a legenda muda de altura só no plano do cruzamento
   (`legendas.y_trechos`, o mesmo campo que montagem/rostos.py respeita). Contraste: a palavra-chave troca de cor quando a outra
-  cor lê melhor no fundo medido (`corChave`) e, quando o contrato da legenda tiver o campo `contorno`, liga o contorno escuro."""
+  cor lê melhor no fundo medido (`corChave`) e, quando o contrato da legenda tiver o campo `contorno`, liga o contorno escuro.
+- estab_borda e voz_natural (15/12, regras do dono, novos; só quando a própria checagem barra): plano que ondula ou estica borda vai pela estabilização guardada
+  (`reestabilizar`: estab sim + zoom fixo, o LK com a guarda da montagem; o take contínuo inteiro junto); fundo que some ou salta
+  entre os trechos sobe o tom de sala a diferença medida, ou ganha um tom de sala se o EDL não tinha (`casar_tom_sala`). A montagem
+  já faz o principal sozinha (planos.guarda_lk e a guarda do vidstab; mix.casar_cama): isto é o passo a mais do conserto.
+  cor_medida (pele) não tem conserto no EDL: o giro de pele é da montagem (planos.decidir_pele)."""
 from __future__ import annotations
 
 import copy
@@ -33,8 +38,18 @@ from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
 IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
-                    "quadros_pretos")
-AVISOS_CONSERTAVEIS = ("legenda_sobre_rosto", "legenda_contraste")   # 15/12: só avisam; consertados junto quando algo reprovou
+                    "quadros_pretos", "estab_borda", "voz_natural")
+# 15/12: só avisam; consertados junto quando algo reprovou. cor_medida não tem conserto no EDL: a pele é girada na montagem
+# (planos.decidir_pele). estab_borda e voz_natural ficam SÓ em IDS_CONSERTAVEIS (agem quando a própria checagem barra, isto é,
+# depois que o BLOQUEIO_LIGADO delas for ligado com >= 90% no gabarito). Fechamento da onda 3 (15/12): como aviso pegando carona
+# no que outra checagem barrou, agiam quase sempre em alarme falso (borda 1 de 8, voz 6 de 13 nos casos reais): o zoom fixo de
+# 1,10 tirava do vidstab o plano que tinha saído bom e fechava o selfie, e o tom de sala subia sem motivo. A montagem já faz o
+# principal sozinha (planos.guarda_lk, a guarda do vidstab e mix.casar_cama).
+AVISOS_CONSERTAVEIS = ("legenda_sobre_rosto", "legenda_contraste")
+ESTAB_ZOOM_CONSERTO = 1.10  # 15/12: zoom fixo do plano reestabilizado (margem para a suavização mais forte; o contrato vai até 1,16)
+ESTAB_ZOOM_PASSO = 0.04
+ESTAB_ZOOM_MAX = 1.16
+TETO_TOM_SALA_DB = -36.0    # 15/12: o tom de sala nunca sobe acima disso (o mesmo teto da cama em montagem/mix.py)
 RESSINC_MAX_S = 2.0        # 15/12: deslocamento máximo do take da própria fala que a ressincronia aceita
 Y_LEGENDA_MIN = 0.25       # 15/12: a legenda não sobe acima disto ao sair de cima do rosto
 RE_LOGO_PNG_MARCA = re.compile(r"^(?:/@abs)?/?(?:[^\s]*/)?marcas/([a-z0-9][a-z0-9-]{0,39})/logo\.png$")
@@ -531,6 +546,19 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         feitos += notas
         if motivo:
             DIAGNOSTICO["legenda_contraste"] = motivo
+    # 15/12 (onda 3): as regras do dono de estabilização e voz natural, só quando a PRÓPRIA checagem barra (fechamento da onda:
+    # como aviso de carona agiam em alarme falso; ver AVISOS_CONSERTAVEIS)
+    for cid, fn in (("estab_borda", lambda c: reestabilizar(novo, c.get("valor") or {})),
+                    ("voz_natural", lambda c: casar_tom_sala(novo, c.get("valor") or {}, fontes))):
+        ch = barram.get(cid)
+        if not ch:
+            continue
+        notas, motivo = fn(ch)
+        feitos += notas
+        if motivo:
+            DIAGNOSTICO[cid] = motivo
+        if cid in barram and not notas:
+            restantes.append(cid)
     # 09/12: o texto sai de cima do rosto por medida, a cada montagem (montagem/rostos.py); descer a legenda às cegas aqui brigava com
     # ele. 15/12: o que sobra DEPOIS da montagem (medido no filme pronto) vira y_trechos do plano, que rostos.py mantém
     return novo, feitos, sorted(set(restantes))
@@ -666,3 +694,100 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
             motivos.append(f"{len(resto)} amostra(s) pedem contorno ou caixa na legenda, e o contrato da legenda ainda não tem o campo "
                            "`contorno` (packages/schemas/edl.schema.json, montagem/overlay.py e os modelos de legenda do kit)")
     return notas, ("; ".join(motivos) or None)
+
+
+# ------------------------------------------------------------------ 15/12: regras do dono (estabilização e voz natural)
+def _cadeia_do_take(planos: list[dict], alvo: dict) -> list[dict]:
+    """O plano e os vizinhos colados do MESMO take contínuo (mesma fonte, o tempo da fonte segue sem salto): o zoom fixo da
+    estabilização precisa ser o mesmo neles, senão o quadro salta de escala no corte (02/12, `estab_zoom`)."""
+    pl = sorted(planos, key=lambda p: float(p["t0"]))
+    i = next(j for j, p in enumerate(pl) if p is alvo)
+
+    def colado(a, b):
+        fim_a = float(a["s0"]) + (float(a["t1"]) - float(a["t0"])) * float(a.get("vel", 1.0) or 1.0)
+        return (a["fonte"] == b["fonte"] and abs(float(b["t0"]) - float(a["t1"])) < 0.05 and abs(float(b["s0"]) - fim_a) < 0.1
+                and not a.get("rampa") and not b.get("rampa"))
+    ini = fim = i
+    while ini > 0 and colado(pl[ini - 1], pl[ini]):
+        ini -= 1
+    while fim + 1 < len(pl) and colado(pl[fim], pl[fim + 1]):
+        fim += 1
+    return pl[ini:fim + 1]
+
+
+def reestabilizar(edl: dict, valor: dict) -> tuple[list[str], str | None]:
+    """Plano que a conferência estab_borda acusou (borda que não é da fonte, ou ondulação acima do limiar) vai pela
+    estabilização guardada: `estab: "sim"` e `estab_zoom` fixo (vai pelo LK, com a guarda de montagem/planos.guarda_lk: suavização
+    mais forte se ainda ondula e só translação se o giro amostraria fora da imagem, nunca borda). Sem zoom fixo, ESTAB_ZOOM_CONSERTO;
+    com zoom fixo, um passo a mais de margem (até ESTAB_ZOOM_MAX). O take contínuo inteiro leva o mesmo zoom. Nada sai do filme.
+    -> (notas, motivo do que ficou)."""
+    lim = valor.get("limiares") or {}
+    onda, escala = float(lim.get("onda_px", 2.0)), float(lim.get("escala_px", 3.0))
+    por_id = {p["id"]: p for p in edl.get("planos") or []}
+    notas, sem, feitos = [], [], set()
+    for it in valor.get("planos") or []:
+        on = it.get("ondulacao") or {}
+        borda = it.get("borda")
+        ondula = float(on.get("tremor_px") or 0) > onda or float(on.get("escala_px") or 0) > escala
+        if not borda and not ondula:
+            continue
+        p = por_id.get(it.get("plano"))
+        if p is None or p["id"] in feitos:
+            continue
+        atual = p.get("estab_zoom")
+        novo = ESTAB_ZOOM_CONSERTO if not atual else round(min(ESTAB_ZOOM_MAX, float(atual) + ESTAB_ZOOM_PASSO), 2)
+        if atual and novo <= float(atual) + 1e-6:
+            sem.append(p["id"])
+            continue
+        cadeia = _cadeia_do_take(list(por_id.values()), p)
+        for q in cadeia:
+            q["estab"], q["estab_zoom"] = "sim", novo
+            feitos.add(q["id"])
+        porque = ("borda " + "/".join(borda.get("lados") or [])) if borda else (
+            f"ondulando {max(float(on.get('tremor_px') or 0), float(on.get('escala_px') or 0)):.1f} px")
+        ids = ", ".join(q["id"] for q in cadeia)
+        notas.append(f"{ids}: reestabilizado com recorte mínimo e guarda (zoom fixo {novo:.2f}; {porque})".replace(".", ","))
+    motivo = (f"já no zoom máximo da estabilização ({ESTAB_ZOOM_MAX:.2f}) sem sair do aviso: {', '.join(sem)}" if sem else None)
+    return notas, motivo
+
+
+def _buscar_tom_sala(edl: dict, fontes, dur: float = 2.0) -> dict | None:
+    """Trecho sem palavra nenhuma e fora das peças usadas (o mesmo critério de _novo_tom_sala), para a cama de tom de sala de um
+    EDL que veio sem ela. Prefere a fonte da maior parte da fala."""
+    if fontes is None or not edl.get("voz"):
+        return None
+    conta: dict = {}
+    for v in edl["voz"]:
+        conta[v["fonte"]] = conta.get(v["fonte"], 0.0) + float(v["t1"]) - float(v["t0"])
+    principal = max(conta, key=conta.get)
+    falso = {**edl, "tom_sala": {"fonte": principal, "s0": 0.0, "s1": dur, "db": -48}}
+    achado = _novo_tom_sala(falso, fontes)
+    return {**achado, "difuso": True} if achado else None
+
+
+def casar_tom_sala(edl: dict, valor: dict, fontes=None) -> tuple[list[str], str | None]:
+    """voz_natural acusou o fundo sumindo entre os trechos (buraco) ou mudando de nível (salto): a cama de tom de sala sobe a
+    diferença medida (a conta é em dB relativos: vale em qualquer ganho do master), até TETO_TOM_SALA_DB. Sem tom de sala no EDL,
+    procura um trecho sem fala nas fontes (`_buscar_tom_sala`). A montagem já casa a cama com o fundo da voz a cada mix
+    (montagem/mix.casar_cama); isto é o passo a mais quando a conferência ainda ouve o buraco. -> (notas, motivo)."""
+    buracos = [b for b in valor.get("buracos") or [] if b.get("piso_db") is not None and b.get("vao_db") is not None]
+    saltos = [s for s in valor.get("saltos") or [] if s.get("de") is not None and s.get("para") is not None]
+    if not buracos and not saltos and not valor.get("silencio_digital"):
+        return [], "o aviso não é de fundo que some ou salta (bombeamento é da limpeza da voz, não da cama)"
+    falta = max([float(b["piso_db"]) - float(b["vao_db"]) for b in buracos] + [abs(float(s["para"]) - float(s["de"])) - 3.0 for s in saltos]
+                + [0.0])
+    ts = edl.get("tom_sala")
+    if not ts:
+        novo = _buscar_tom_sala(edl, fontes)
+        if not novo:
+            return [], "sem tom de sala no EDL e nenhum trecho sem fala nas fontes: a montagem faz a cama do fundo da própria voz"
+        edl["tom_sala"] = novo
+        return [f"tom de sala novo de {novo['fonte']} {novo['s0']:.2f}-{novo['s1']:.2f} s, difuso (o fundo não some entre os trechos)"
+                .replace(".", ",")], None
+    db = float(ts.get("db", -48))
+    alvo = round(min(TETO_TOM_SALA_DB, db + falta), 1)
+    if alvo <= db + 0.5:
+        return [], (f"o tom de sala já está no teto ({TETO_TOM_SALA_DB:.0f} dB)" if db >= TETO_TOM_SALA_DB - 0.5
+                    else "a diferença medida é menor que 0,5 dB")
+    ts["db"] = alvo
+    return [f"tom de sala sobe de {db:.1f} para {alvo:.1f} dB (o fundo caía {falta:.1f} dB entre os trechos)".replace(".", ",")], None

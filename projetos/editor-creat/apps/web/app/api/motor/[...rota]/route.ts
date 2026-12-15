@@ -21,7 +21,11 @@ const LIMITE_IMAGEM = 8 * 1024 * 1024;
 // 09/12: avisos no celular (Web Push): a chave pública, a assinatura deste aparelho (POST grava, DELETE com corpo apaga),
 // a lista de aparelhos e o aviso de teste. O motor confere método e corpo; o site só deixa estes 4 caminhos passarem.
 const ROTA_AVISOS = 'avisos\\/(chave|assinatura|assinaturas|teste)';
-const PERMITIDAS = new RegExp(String.raw`^v1\/(saude|${ROTA_AVISOS}|cerebro\/escolha|atualizacoes|atualizacoes\/buscar|atualizacoes\/r_auto_[0-9]{8}_[0-9]{1,4}\/desfazer|conversa|${ROTA_MARCAS}|memoria|memoria\/(regras\/r_dono_|checagens\/c_dono_|vocabulario\/v_)[0-9a-f]{8}\/apagar|referencias|backup|backup\/config|backup\/rodar|gastos|entregas\/clientes|clientes|clientes\/lc_[a-f0-9]{12}\/(revogar|tratar)|biblioteca|biblioteca\/(trilha|sfx)\/[a-z0-9_-]{2,41}\/retirar|projetos|projetos\/p_[a-z0-9]{4,40}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|arquivos(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+)$`);
+// 15/12 (onda 3, acervo grande): o pacote do acervo sobe em partes direto ao R2 (motor/ferramentas/acervo_enviar.py chama
+// iniciar, estado, partes e concluir; DELETE aborta). Só o id de sessão do motor (a_ + 16 hex) passa. Retirar vale também para
+// os tipos novos (filtro de cor, textura, estilo de legenda e b-roll).
+const ROTA_ACERVO = 'biblioteca\\/acervo\\/envio\\/(iniciar|a_[0-9a-f]{16}(\\/(partes|concluir))?)';
+const PERMITIDAS = new RegExp(String.raw`^v1\/(saude|${ROTA_AVISOS}|cerebro\/escolha|atualizacoes|atualizacoes\/buscar|atualizacoes\/r_auto_[0-9]{8}_[0-9]{1,4}\/desfazer|conversa|${ROTA_MARCAS}|memoria|memoria\/(regras\/r_dono_|checagens\/c_dono_|vocabulario\/v_)[0-9a-f]{8}\/apagar|referencias|backup|backup\/config|backup\/rodar|gastos|entregas\/clientes|clientes|clientes\/lc_[a-f0-9]{12}\/(revogar|tratar)|biblioteca|biblioteca\/(trilha|sfx|lut|textura|legenda|broll)\/[a-z0-9_-]{2,41}\/retirar|${ROTA_ACERVO}|projetos|projetos\/p_[a-z0-9]{4,40}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|arquivos(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+)$`);
 // onda 5: o botão "Testar agora" da tela Sistema (pergunta curta a cada cérebro). Só leitura: GET, nunca POST/PUT/DELETE.
 const SO_GET = /^v1\/cerebro\/teste$/;
 const ENTRA = ['content-type', 'range', 'if-range', 'last-event-id', 'accept'];

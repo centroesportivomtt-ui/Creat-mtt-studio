@@ -35,7 +35,10 @@ def _conf(tmp_path, dados, *, stems=True, itens=True, faltou=True):
 
 
 def test_checagem_entra_antes_do_olho_ia_e_no_schema():
-    assert "sons_reais" in QA.CHECAGENS and QA.CHECAGENS.index("sons_reais") == QA.CHECAGENS.index("olho_ia") - 1
+    # 15/12 (fechamento da onda 3): as 4 checagens novas (pedido_atendido, retencao, variedade, taxa_fala) entram entre ela e o
+    # olho de IA quando o schema as aceita; a regra que vale segue: sons_reais roda antes do olho de IA, que é sempre o último
+    assert "sons_reais" in QA.CHECAGENS and QA.CHECAGENS.index("sons_reais") < QA.CHECAGENS.index("olho_ia") == len(QA.CHECAGENS) - 1
+    assert all(QA.CHECAGENS.index(n) > QA.CHECAGENS.index("sons_reais") for n in QA.NOVAS_ONDA3 if n in QA.CHECAGENS)
     import validar
     assert "sons_reais" in validar.esquema("qa")["properties"]["checagens"]["items"]["properties"]["id"]["enum"]
 
