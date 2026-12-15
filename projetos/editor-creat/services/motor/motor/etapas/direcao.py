@@ -717,8 +717,15 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve a V{n_ant}; o diretor assume.",
                      dados={"detalhe": f"restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}"})
         return None
-    n = int(indice.get("ultima", 0)) + 1
-    v = f"v{n}"
+    # 15/12 (p_03f1398673, v14→v15→v16): o conserto "fez" algo mas o filme saiu IGUAL e a conferência reprovou o mesmo corte três
+    # vezes, cada volta uma montagem inteira. EDL igual ao anterior (fora a origem) não vira versão: o diretor assume.
+    # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
+    so_remontar = any(str(f).startswith("pico real") for f in feitos)
+    if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada na V{n_ant}; o diretor assume.",
+                     dados={"detalhe": f"feitos sem efeito: {'; '.join(feitos)[:400]}"})
+        return None
+    n, v = antes_de_gravar(ctx, arm, p, int(indice.get("ultima", 0)) + 1)     # parada a pedido não grava; número tomado troca
     if edl_ant.get("origem", {}).get("manual") or edl_ant.get("origem", {}).get("cerebro") == "direcao_manual":
         novo["origem"]["manual"] = True                      # a linhagem do corte manual continua protegida do diretor
     for k in ("pedido", "direto", "resumo", "mudancas", "t_player", "consertos_reaplicados"):   # 09/12: o pedido (e o ajuste direto) era da versão anterior;

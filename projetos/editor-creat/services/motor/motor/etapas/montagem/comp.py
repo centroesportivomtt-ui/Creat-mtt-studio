@@ -902,7 +902,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             elif tf is None:
                 info["decisao"] = "nenhuma pessoa achada no começo do plano: o plano da fala entra como gravado"
             else:
-                rd2 = leitor(arq_fundo(i), W, H, pular(k - p0, k))
+                rd2 = leitor(arq_fundo(i), W, H, pular(k - p0))
                 info.update(escala=tf["s"], pos=tf["pos"], busto=tf["busto"], decisao="pessoa dentro da cena")
             pessoa["cena_planos"].append(info)
         ult_cena = None

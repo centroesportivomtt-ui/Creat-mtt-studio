@@ -185,3 +185,60 @@ def test_entrega_parada_nao_promove_versao_reprovada(con, dados):
     with pytest.raises(ErroDefinitivo):
         obter("entrega")(Contexto(con=con, cfg=config.carregar(), job=job, armazenamento=Arm()))
     assert con.execute("SELECT estado, link FROM versoes WHERE id='v6'").fetchone()["estado"] == "reprovada"
+
+
+# ---------- 15/12: o defeito que travou o p_03f1398673 por 5 dias, e o laço v14→v15→v16 ----------
+class _ArmMem:
+    def __init__(self, arqs):
+        self.arqs = dict(arqs)
+
+    def ler_json(self, k):
+        if k not in self.arqs:
+            raise FileNotFoundError(k)
+        return json.loads(json.dumps(self.arqs[k]))
+
+    def gravar_json(self, k, obj):
+        self.arqs[k] = json.loads(json.dumps(obj))
+
+    def existe(self, k):
+        return k in self.arqs
+
+    def caminho(self, k):
+        return k
+
+
+def _ctx_direcao(con, pid="p1"):
+    class Ctx:
+        pass
+    c = Ctx()
+    c.con, c.cfg, c.job = con, config.carregar(), {}
+    c.projeto = pid
+    return c
+
+
+@pytest.mark.parametrize("feitos,espera_versao", [(["fala cortada: B7.2.2 corta o fim em 80.87"], False),
+                                                   (["pico real: 0.70 dBTP no filme"], True)])
+def test_conserto_que_nao_muda_o_filme_nao_vira_versao(con, dados, monkeypatch, feitos, espera_versao):
+    from motor.etapas import conserto_local as CL
+    from motor.etapas import direcao as D
+    _projeto(con, estado="dirigindo")
+    edl = {"projeto": "p1", "duracao": 10.0, "planos": [], "voz": [], "origem": {"versao": "v14"}}
+    arm = _ArmMem({"saidas/p1/v14/edl.json": edl, "projetos/p1/direcao_14.json": {"blocos": []},
+                   "saidas/p1/v14/qa.json": {"checagens": [{"id": "fala_cortada", "ok": False, "bloqueia": True}]}})
+    monkeypatch.setattr(CL, "consertar", lambda e, qa, **k: (json.loads(json.dumps(e)), list(feitos), []))
+    monkeypatch.setattr(D, "marca_existe", lambda arm: None)
+    import validar
+    monkeypatch.setattr(validar, "erros", lambda tipo, obj: [])
+    indice = {"por_entrada": {}, "ultima": 14}
+    r = D._conserto_local(_ctx_direcao(con), arm, indice, "chave", {"versao_anterior": "v14"})
+    if espera_versao:
+        assert r is not None and "saidas/p1/v15/edl.json" in arm.arqs     # o pico pede a mesma EDL montada de novo, de propósito
+    else:
+        assert r is None and "saidas/p1/v15/edl.json" not in arm.arqs     # o diretor assume; nenhuma montagem gasta à toa
+
+
+def test_pessoa_dentro_da_cena_le_o_fundo_sem_quebrar():
+    """O TypeError de pular(k - p0, k) derrubou as montagens da v17, v18 e v19 (desde 01/12, só com pessoa dentro da cena)."""
+    import inspect
+    from motor.etapas.montagem import comp
+    assert "pular(k - p0, k)" not in inspect.getsource(comp)
