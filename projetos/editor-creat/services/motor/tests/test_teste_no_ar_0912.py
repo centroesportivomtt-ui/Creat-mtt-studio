@@ -67,12 +67,17 @@ def test_logo_png_de_versao_antiga_troca_pelo_vetor_sem_diretor():
     assert [q["chave"] for q in novo["qa"]["logos"]] == ["assets/marca/logo_creatMTT_studio_claro.svg", "marcas/super-kal/logo.svg"]
 
 
-def test_logo_sem_vetor_possivel_sai_do_fecho_e_o_filme_segue():
+def test_logo_sem_vetor_possivel_fica_e_vai_para_o_diretor():
+    """15/12 (onda 3, "conserto nunca reduz camadas criativas"): antes a logo do cliente SAÍA do fecho para a conferência passar.
+    Agora o conserto rápido não apaga: a logo fica e logo_100 volta como restante (o diretor ou o cadastro da marca resolve).
+    O comportamento antigo continua existindo só pedido de propósito (consertar_logo(..., apagar=True))."""
     ruim = {"camada": "fecho", "logo": "logo.png", "vetor": False, "erro": "não é vetor"}
     for vetor in (lambda s: None, None, lambda s: 1 / 0):
         novo, feitos, restantes = conserto_local.consertar(_edl_logo(), _qa_logo(ruim), vetor=vetor)
-        assert restantes == [] and "saiu do fecho" in feitos[0]
-        assert "logo_cliente" not in novo["motion"][0]["props"] and len(novo["qa"]["logos"]) == 1
+        assert restantes == ["logo_100"] and feitos == []
+        assert novo["motion"][0]["props"]["logo_cliente"] == "marcas/super-kal/logo.png" and len(novo["qa"]["logos"]) == 2
+    edl = _edl_logo()
+    assert "saiu do fecho" in conserto_local.consertar_logo(edl, None, apagar=True)[0] and "logo_cliente" not in edl["motion"][0]["props"]
 
 
 def test_logo_com_outro_defeito_continua_indo_para_a_direcao():

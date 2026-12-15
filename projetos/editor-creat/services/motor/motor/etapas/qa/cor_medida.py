@@ -5,7 +5,10 @@ Cor viva (regra do dono, 25/11): plano que saiu mais pálido que a fonte sem a d
 também vira aviso, com a saturação média antes e depois."""
 from motor.etapas import cor as CR
 
-ID, BLOQUEIA = "cor_medida", False
+# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True (falta o
+# conserto de pele). Não calibrado em 15/12; nos casos reais, a maioria dos avisos de pele diz "já vinha assim do material".
+BLOQUEIO_LIGADO = False
+ID, BLOQUEIA = "cor_medida", BLOQUEIO_LIGADO
 ESTOURO_MAX, ESMAGADO_MAX = 0.04, 0.08
 
 

@@ -333,6 +333,9 @@ class _CerebroFalso:
     def dirigir(self, **_):
         d = direcao()
         d["conceito"] = "do diretor"
+        # 15/12 (releitura): versão igual à anterior não monta mais. O diretor de teste muda o gancho, como um diretor de
+        # verdade que atende o pedido (antes devolvia a direção da V1 e a "versão nova" era a mesma)
+        d["gancho"] = dict(d.get("gancho") or {}, texto_tela=["DO DIRETOR"])
         return d, orcamento.uso("gemini-4-carbon", entrada=100, saida=100, cerebro="gemini")
 
     def criticar(self, *, direcao, **_):
@@ -486,7 +489,9 @@ def test_conversa_leva_o_tempo_do_player_ate_a_fila(app_conversa):
             job = k.execute("SELECT entrada FROM jobs WHERE projeto=? AND etapa='direcao'", (pid,)).fetchone()
         finally:
             k.close()
-        assert json.loads(job["entrada"]) == {"reprovacao": "Tirar a fala de 0:12", "versao_anterior": "v1", "t_player": 12.34}
+        # 15/12: a entrada leva também o pedido da lista viva e o estado da versão antes do ajuste (se nada mudar, ela volta a ele)
+        assert json.loads(job["entrada"]) == {"reprovacao": "Tirar a fala de 0:12", "versao_anterior": "v1", "t_player": 12.34,
+                                              "pedido_id": "pd1", "estado_antes": "entregue"}
 
 
 def test_etapa_com_defeito_no_ajuste_direto_cai_no_diretor(etapa, monkeypatch):

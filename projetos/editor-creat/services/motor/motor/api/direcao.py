@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from motor import banco, config, pipeline
+from motor import pedido as PED
 from motor.etapas import armazem_b
 from motor.memoria.loja import Loja
 
@@ -92,7 +93,9 @@ class PedidoEntrada(BaseModel):
 
 class Reprovacao(BaseModel):
     motivo: str = Field(..., min_length=3, max_length=1000)
-    vira_regra: bool = True        # False: refaz só este projeto, sem gravar regra, checagem nem vocabulário da casa
+    # 15/12 (decisão do dono, releitura item 2): "Pedir ajuste" vale só para este filme. Regra da casa (para TODOS os filmes) só
+    # quando o dono marca de propósito; antes vinha marcado e cada reprovação virava regra global (8 regras no ar).
+    vira_regra: bool = False       # True: além de refazer, grava regra, checagem e vocabulário da casa
     # 09/12 (ajuste direto): o ponto do player quando o dono diz "aqui"/"esse trecho", em segundos no filme DESTA versão
     t_player: Optional[float] = Field(None, ge=0, le=6 * 3600)
 
@@ -134,27 +137,41 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
         dados = json.loads(r["dados"] or "{}")
         dados["pedido"] = {"texto": texto[:200], "tipo_video": tipo, "modo": corpo.modo, **({"cliente": corpo.cliente} if corpo.cliente else {})}
+        # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
+        # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
+        leitura = ler_pedido(cfg, texto, formato=corpo.formato)
+        # no pedido do começo só valem as restrições (não há versão anterior para "música diferente" ou "gancho novo")
+        leitura = dict(leitura, itens=[i for i in leitura["itens"] if i["tipo"] == "restricao"],
+                       avisos=[a for a in leitura["avisos"] if a != PED.AVISO_VAGO])
+        if leitura["itens"]:
+            PED.registrar(dados, texto, leitura, de=None, antes=None, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=?, atualizado=? WHERE id=?", (json.dumps(dados), banco.agora_iso(), pid))
         banco.emitir(con, pid, "estado", mensagem="Pedido recebido.", dados={"pedido": texto[:200]})
+        if leitura.get("itens") or leitura.get("avisos"):
+            avisar_leitura(con, pid, leitura)
         dirigindo = pipeline.tentar_dirigir(con, pid)
         return {"pedido": pedido, "dirigindo": dirigindo}
 
 
-def _retirar_das_entregas(con, pid: str, versao: str) -> None:
-    """Versão reprovada que estava (ou ia) na página de entregas do Cloudflare sai de lá (etapa de fundo, sem esperar a rede)."""
+def _retirar_das_entregas(con, pid: str, versao: str) -> dict | None:
+    """Versão reprovada que estava (ou ia) na página de entregas do Cloudflare sai de lá (etapa de fundo, sem esperar a rede).
+    15/12 (revisão da onda 1): devolve como a entrega estava antes (None se nada saiu), para a direção desfazer a retirada
+    quando a rodada termina sem versão nova ("Nada montado": o filme entregue continua sendo o entregue)."""
+    import copy
     from motor import entregas_r2
     if not entregas_r2.ligado():
-        return
+        return None
     marcou = {}
 
     def mexer(d):
         e = (d.get("entregas") or {}).get(versao)
         if e and e.get("estado") in ("no_ar", "pendente", "enviando"):
+            marcou["antes"] = copy.deepcopy(e)
             e.update(estado="retirando", acao="retirar", proxima=None, proxima_ts=None)
-            marcou["sim"] = True
     banco.atualizar_dados(con, pid, mexer)
     if marcou:
         banco.enfileirar(con, "entregas", pid, versao, entrada={"acao": "retirar"}, prioridade=6)
+    return marcou.get("antes")
 
 
 @rotas.post("/projetos/{pid}/versoes/{versao}/consertar", status_code=202)
@@ -557,18 +574,51 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
             gastos.registrar(cfg, "regra", r["uso"], projeto=pid, versao=versao)
         con.execute("UPDATE versoes SET estado='reprovada', reprovacao=? WHERE projeto=? AND id=?", (corpo.motivo, pid, versao))
         from motor import cliente as _cliente
-        _cliente.revogar_versao(con, pid, versao)          # link do cliente desta versão fecha de vez
-        _retirar_das_entregas(con, pid, versao)
+        # 15/12 (revisão da onda 1): guarda quais links fecharam e como a entrega estava; se a direção terminar sem versão nova
+        # ("Nada montado"), a etapa de direção reabre esses links e devolve o filme à página (motor/etapas/direcao.sem_versao)
+        _cliente.preparar(con)
+        links = [r["id"] for r in con.execute("SELECT id FROM links_cliente WHERE projeto=? AND versao=? AND revogado IS NULL", (pid, versao))]
+        _cliente.revogar_versao(con, pid, versao)          # link do cliente desta versão fecha (de vez, se vier versão nova)
+        entrega_antes = _retirar_das_entregas(con, pid, versao)
+        # 15/12 (releitura, onda 1): o leitor do pedido classifica (pontual, revisão, recriação), quebra em itens conferíveis e
+        # diz ANTES de rodar o que o editor ainda não faz; o pedido entra na lista viva do projeto (projetos.dados.pedidos)
+        leitura = ler_pedido(cfg, corpo.motivo, t_player=corpo.t_player)
+        antes = None
+        try:
+            antes = PED.assinatura(_armazem(cfg).ler_json(f"saidas/{pid}/{versao}/edl.json"))
+        except Exception:  # noqa: BLE001 - sem o EDL da versão, os itens relativos (música diferente) ficam sem conferência
+            antes = None
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0            # nova rodada pedida pelo dono: o auto-ajuste do QA volta a ter as 2 tentativas
+        novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
-        entrada = {"reprovacao": corpo.motivo, "versao_anterior": versao}
+        avisar_leitura(con, pid, leitura, versao=versao)
+        entrada = {"reprovacao": corpo.motivo, "versao_anterior": versao, "pedido_id": novo["id"], "estado_antes": v["estado"]}
+        if links or entrega_antes:
+            entrada["desfazer"] = {"links": links, "entrega": entrega_antes}
         if corpo.t_player is not None:
             entrada["t_player"] = round(float(corpo.t_player), 2)
         banco.enfileirar(con, "direcao", pid, entrada=entrada, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", f"Versão {versao} reprovada: virou regra da casa. Refazendo a direção." if vira_regra
-                           else f"Versão {versao} reprovada (só neste projeto). Refazendo a direção.")
-        return {"regra": r["regra"], "checagem": r["checagem"], "vocabulario": r["vocabulario"], "nova_direcao": True}
+                           else f"Ajuste da {versao} pedido (só neste projeto). Refazendo a direção.")
+        return {"regra": r["regra"], "checagem": r["checagem"], "vocabulario": r["vocabulario"], "nova_direcao": True, "leitura": leitura}
+
+
+def ler_pedido(cfg, texto: str, *, t_player=None, formato: str | None = None) -> dict:
+    """15/12: a leitura do pedido (motor/pedido.py), com quantas músicas a biblioteca tem (uma só: trocar a música vira aviso)."""
+    try:
+        n = len(armazem_b.trilhas(cfg))
+    except Exception:  # noqa: BLE001 - sem a biblioteca, sem o aviso de música
+        n = None
+    return PED.ler(texto, t_player=t_player, n_trilhas=n, formato=formato)
+
+
+def avisar_leitura(con, pid: str, leitura: dict, *, versao: str | None = None) -> None:
+    """15/12: o que o leitor entendeu vai para a mesa antes de rodar; o que o editor ainda não faz vai como aviso, sem travar."""
+    banco.emitir(con, pid, "etapa_progresso", etapa="direcao", alvo=versao, mensagem=PED.resumo(leitura),
+                 dados={"pedido_lido": {k: leitura.get(k) for k in ("classe", "itens", "manter", "avisos", "vago")}})
+    for a in leitura.get("avisos") or []:
+        banco.emitir(con, pid, "aviso", etapa="direcao", alvo=versao, mensagem=a)
 
 
 @rotas.get("/memoria")

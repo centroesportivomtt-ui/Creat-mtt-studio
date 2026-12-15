@@ -23,19 +23,18 @@ def _real():
     return _dado("bastidor21_v12_edl.json"), _dado("bastidor21_v12_qa.json")
 
 
-def test_cobertura_real_da_v12_e_consertada_so_no_trecho_que_falhou():
+def test_cobertura_real_da_v12_o_apoio_fica():
+    """15/12 (onda 3): o conserto rápido não troca mais o apoio pelo plano de quem fala (antes: "volta para quem fala" 8x).
+    Só o take da própria fala deslocado é ressincronizado; o resto da cobertura vai para o diretor. Nenhum plano some."""
     edl, qa = _real()
     reprovados = [c for c in qa["checagens"] if c["id"] == "cobertura_sintonia"][0]["valor"]["reprovados"]
     assert len(reprovados) == 8
     novo, feitos, restantes = CL.consertar(edl, qa)               # sem fontes: a fala cortada fica para a direção
-    assert restantes == ["fala_cortada"] and len([f for f in feitos if "volta para quem fala" in f]) == 8
+    assert not [f for f in feitos if "volta para quem fala" in f]
+    assert "fala_cortada" in restantes and ("cobertura_sintonia" in restantes or all("volta para a sincronia" in f for f in feitos if f.startswith("P")))
+    assert {p["id"] for p in novo["planos"]} == {p["id"] for p in edl["planos"]}, "nenhum plano de apoio troca nem some"
     assert novo["legendas"]["y"] == 0.65 and edl["legendas"]["y"] == 0.62 and any(f.startswith("legendas:") for f in feitos)
-    cob = CS.coberturas(novo["planos"], novo["voz"])
-    assert not (set(cob) & set(reprovados)), "nenhum plano reprovado cobre fala de outra pessoa depois do conserto"
     assert validar.erros("edl", novo) == []
-    ps = sorted(novo["planos"], key=lambda p: p["t0"])
-    assert all(abs(a["t1"] - b["t0"]) < 1e-3 for a, b in zip(ps, ps[1:])), "sem buraco nem sobreposição"
-    assert abs(ps[-1]["t1"] - edl["planos"][-1]["t1"]) < 1e-6 and abs(ps[0]["t0"]) < 1e-6
     assert novo["voz"] == edl["voz"] and novo["legendas"]["palavras"] == edl["legendas"]["palavras"] and novo["trilha"] == edl["trilha"]   # o resto não mexe
 
 
@@ -47,9 +46,12 @@ def test_conserto_nao_altera_o_edl_de_entrada():
 
 
 def test_so_o_trecho_troca_o_resto_do_plano_continua_alinhado():
+    """A troca no lugar (consertar_cobertura) continua existindo para quem pedir de propósito; 15/12: `consertar` não a chama."""
     edl, qa = _real()
     p00 = next(p for p in edl["planos"] if p["id"] == "P00")
-    novo, _, _ = CL.consertar(edl, qa)
+    reprovados = [c for c in qa["checagens"] if c["id"] == "cobertura_sintonia"][0]["valor"]["reprovados"]
+    novo = json.loads(json.dumps(edl))
+    CL.consertar_cobertura(novo, reprovados)
     ficou = [p for p in novo["planos"] if p["id"].startswith("P00p") and p["fonte"] == p00["fonte"]]
     assert ficou and ficou[0]["t0"] == p00["t0"] and abs(ficou[0]["s0"] - p00["s0"]) < 1e-3     # começo do P00 igual
     troca = [p for p in novo["planos"] if p["id"].startswith("P00p") and p["fonte"] != p00["fonte"]]
@@ -89,15 +91,15 @@ def test_fim_sem_pausa_recua_para_antes_da_palavra_partida():
     assert 1.0 < out["V1"]["s1"] < 1.2
 
 
-def test_voz_externa_no_som_direto_silencia_so_o_plano_de_apoio():
+def test_voz_externa_no_som_direto_nao_silencia_o_som_do_lugar():
+    """15/12 (onda 3): antes o conserto silenciava o som direto do plano de apoio; agora o som do lugar fica e o diretor decide."""
     edl, qa = _real()
     p = next(x for x in edl["planos"] if x["id"] == "P03")
     p["som_direto_db"] = -20
     qa2 = {"checagens": [{"id": "voz_externa", "ok": False, "bloqueia": True,
                           "valor": {"achados": [{"id": "P03", "tipo": "som_direto"}]}}]}
     novo, feitos, restantes = CL.consertar(edl, qa2)
-    assert restantes == [] and next(x for x in novo["planos"] if x["id"] == "P03")["som_direto_db"] is None
-    assert [x["som_direto_db"] for x in novo["planos"] if x["id"] != "P03"] == [x["som_direto_db"] for x in edl["planos"] if x["id"] != "P03"]
+    assert restantes == ["voz_externa"] and feitos == [] and next(x for x in novo["planos"] if x["id"] == "P03")["som_direto_db"] == -20
 
 
 def test_som_direto_alem_do_fim_da_gravacao_sai_no_conserto_local():

@@ -1,7 +1,8 @@
 """Memória da casa (ARQUITETURA.md §10): regras, vocabulário, checagens, modelos de vídeo e casos.
 
 Raiz: EDITOR_MEMORIA (testes usam uma cópia) ou projetos/editor-creat/memoria (versionada no git).
-Toda reprovação do dono vira REGRA (entra no próximo prompt) + CHECAGEM (o QA ou o próprio EDL conferem), com origem.
+Reprovação que o dono MARCA como regra da casa vira REGRA (entra no próximo prompt) + CHECAGEM (o QA ou o próprio EDL
+conferem), com origem. 15/12: "Pedir ajuste" sem a marca vale só para o filme (não passa por aqui).
 Gravação atômica; nada de material de cliente aqui (logos de cliente ficam no armazenamento).
 """
 from __future__ import annotations
@@ -106,7 +107,11 @@ class Loja:
     def regras(self, tipo_video: str | None = None) -> list[dict]:
         fora = self.apagados()["regras"]
         todas = [r for r in self._ler("regras.json", {"regras": []})["regras"] if r.get("id") not in fora]
-        return [r for r in todas if not r.get("tipos") or not tipo_video or tipo_video in r["tipos"] or tipo_video == "auto"]
+        # 15/12 (releitura, itens 2 e 24): projeto em "auto" recebe só as regras sem tipo. Antes recebia todas, inclusive as de
+        # outro tipo (a assinatura aba71 do bastidor saía em anúncio de supermercado). Sem tipo pedido (None): todas (Caderno).
+        if tipo_video == "auto":
+            return [r for r in todas if not r.get("tipos")]
+        return [r for r in todas if not r.get("tipos") or not tipo_video or tipo_video in r["tipos"]]
 
     def vocabulario(self) -> list[dict]:
         fora = self.apagados()["vocabulario"]
@@ -349,6 +354,39 @@ class Loja:
     def avaliar_edl(self, edl: dict) -> list[dict]:
         return [avaliar(c, edl) for c in self.checagens() if c.get("executor", "edl") == "edl"]
 
+    # ---------- migração de 15/12: as regras nascidas de reprovação saem (decisão do dono) ----------
+    def limpar_regras_de_reprovacao(self, *, simular: bool = False) -> dict:
+        """15/12 (decisão do dono, pergunta 3 da releitura): apaga as regras r_dono_* que nasceram de reprovação e a checagem
+        c_dono_* gêmea de cada uma (mesmo hash, mesma origem), com lápide (o `semear` não traz de volta). O vocabulário
+        confirmado fica. Idempotente: rodar de novo não acha nada. `simular=True` só conta.
+
+        Como rodar (no servidor do motor, com EDITOR_MEMORIA apontando para o volume da memória):
+            python -c "from motor.memoria.loja import Loja; print(Loja().limpar_regras_de_reprovacao(simular=True))"
+            python -c "from motor.memoria.loja import Loja; print(Loja().limpar_regras_de_reprovacao())"
+        """
+        import fcntl
+        self.raiz.mkdir(parents=True, exist_ok=True)
+        with open(self.raiz / ".trava", "a+") as trava:
+            fcntl.flock(trava, fcntl.LOCK_EX)
+            try:
+                regras = [r for r in self._ler("regras.json", {"regras": []}).get("regras", [])
+                          if pode_apagar("regra", r.get("id", "")) and str(r.get("origem", "")).startswith(ORIGEM_DONO)]
+                gemeas = {"c_dono_" + r["id"][len("r_dono_"):] for r in regras}
+                checagens = [c for c in self._ler("checagens.json", {"checagens": []}).get("checagens", [])
+                             if c.get("id") in gemeas and str(c.get("origem", "")).startswith(ORIGEM_DONO)]
+                out = {"regras": [{"id": r["id"], "texto": r.get("texto", "")} for r in regras],
+                       "checagens": [c["id"] for c in checagens], "vocabulario_mantido": len(self.vocabulario()), "simulado": simular}
+                if not simular:
+                    for tipo, ids in (("regra", [r["id"] for r in regras]), ("checagem", [c["id"] for c in checagens])):
+                        for ident in ids:
+                            try:
+                                self._apagar(tipo, ident)
+                            except KeyError:     # já tinha lápide (arquivo e lápide fora de sincronia): segue
+                                pass
+                return out
+            finally:
+                fcntl.flock(trava, fcntl.LOCK_UN)
+
 
 ESQUEMA_PROPOSTA = {
     "type": "object", "additionalProperties": False, "required": ["regra", "checagem", "vocabulario"],
@@ -411,6 +449,12 @@ def propor_regra(motivo: str) -> dict:
 def avaliar(c: dict, edl: dict) -> dict:
     tipo, p = c["tipo"], c.get("params", {})
     ok, detalhe = True, ""
+    restricoes = set((edl.get("origem") or {}).get("restricoes") or [])
+    if tipo == "fecho_contem" and "@" in str(p.get("texto", "")) and "sem_arroba" in restricoes:
+        # 15/12 (releitura, item 3; "marcos 71" v8 -> v9): o dono pediu o filme sem @; a regra da casa que exige o @ no fecho
+        # não vale contra o pedido dele (a correção automática devolvia o @)
+        return {"id": c["id"], "tipo": tipo, "ok": True, "gravidade": c.get("gravidade", "bloqueia"),
+                "detalhe": "dispensada: o dono pediu o filme sem @"}
     if tipo == "legenda_proibida":
         proib = {norm(w) for w in p.get("palavras", [])}
         achadas = sorted({norm(str(w[2])) for w in edl.get("legendas", {}).get("palavras", [])} & proib)

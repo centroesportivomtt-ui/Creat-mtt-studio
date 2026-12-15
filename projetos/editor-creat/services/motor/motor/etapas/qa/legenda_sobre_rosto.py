@@ -13,7 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-ID, BLOQUEIA = "legenda_sobre_rosto", False
+# 15/12 (onda 3): só avisa até a calibragem no gabarito (ver docs/releitura-editor-2026-12-15.md, onda 3). Para segurar a entrega,
+# troque BLOQUEIO_LIGADO para True (uma linha; o conserto rápido já tem o conserto: conserto_local.afastar_legenda_do_rosto).
+# Calibrado em 15/12 nos casos reais: 2 de 2 quadros de evidência mostram a letra sobre o rosto (Super Kal v5 34,0 s, "música"
+# na testa; A LINHA v19 60,2 s, frase sobre olhos e nariz): precisão 2/2 na amostra, pequena demais para ligar o bloqueio.
+BLOQUEIO_LIGADO = False
+ID, BLOQUEIA = "legenda_sobre_rosto", BLOQUEIO_LIGADO
 LIMIAR = 0.08
 
 
@@ -49,7 +54,8 @@ def _achados_no_quadro(det, q, a, c, t) -> list[dict]:
         y0, y1 = int((y + h * 0.25) * c.H), int((y + h * 0.85) * c.H)
         cob = a[max(0, y0):y1, max(0, x0):x1].mean() if (x1 > x0 and y1 > y0) else 0
         if cob > LIMIAR:
-            out.append({"t": round(t, 2), "cobertura": round(float(cob), 2)})
+            # 15/12: a caixa do rosto (fração da altura) vai junto: o conserto rápido decide para onde a legenda sai
+            out.append({"t": round(t, 2), "cobertura": round(float(cob), 2), "rosto": [round(float(y), 3), round(float(y + h), 3)]})
     return out
 
 

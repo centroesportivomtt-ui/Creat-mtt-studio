@@ -66,7 +66,10 @@ def test_reprovacao_de_cobertura_vira_versao_nova_sem_chamar_o_cerebro(app_conve
         arm = _arm()
         v2 = arm.ler_json(f"saidas/{pid}/v2/edl.json")
         assert v2["origem"]["cerebro"] == "conserto_local" and v2["origem"]["conserto_local"]["seguidos"] == 1
-        assert not CS.coberturas(v2["planos"], v2["voz"]).keys() & {"P00", "P17", "P25", "P34", "P35", "P37", "P38", "P42"}
+        # 15/12 (onda 3): o apoio FICA (o conserto rápido não troca pelo plano de quem fala); o que não ressincroniza vai como restante
+        assert {p["id"] for p in v2["planos"]} == {p["id"] for p in edl["planos"]}
+        assert "cobertura_sintonia" in v2["origem"]["conserto_local"]["restantes"] or \
+            not CS.coberturas(v2["planos"], v2["voz"]).keys() & {"P00", "P17", "P25", "P34", "P35", "P37", "P38", "P42"}
         assert v2["voz"] == edl["voz"] and v2["duracao"] == edl["duracao"]
         assert arm.ler_json(f"projetos/{pid}/uso_2.json")["total"]["custo_usd"] == 0
         assert arm.ler_json(f"projetos/{pid}/direcao_2.json") == arm.ler_json(f"projetos/{pid}/direcao_1.json")

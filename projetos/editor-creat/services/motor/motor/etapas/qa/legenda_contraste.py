@@ -18,7 +18,14 @@ import os
 
 import numpy as np
 
-ID, BLOQUEIA = "legenda_contraste", False
+# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True (o conserto
+# rápido já troca a cor da palavra-chave pelo fundo medido e liga o contorno quando o contrato da legenda tiver o campo:
+# conserto_local.ajustar_contraste). Calibrado em 15/12 nos casos reais (Super Kal v1, v2, v5; A LINHA v19): 4 de 4 quadros de
+# evidência têm a palavra-chave vermelha sobre fundo claro (camisa bege, fachada rosa) com 1,2 a 1,4:1 medidos, a razão é real;
+# no olho, 3 dos 4 ainda se leem pelo tamanho (330 px, sombra dura). A régua mede certo; o limite de 3:1 para a chave gigante
+# ainda não foi calibrado contra "ilegível de verdade", por isso não liga o bloqueio.
+BLOQUEIO_LIGADO = False
+ID, BLOQUEIA = "legenda_contraste", BLOQUEIO_LIGADO
 MINIMO = 3.0
 AMOSTRAS = 24
 PASSO_MIN = 0.5

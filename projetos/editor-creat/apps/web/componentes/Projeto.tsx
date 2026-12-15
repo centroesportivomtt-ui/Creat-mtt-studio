@@ -1505,7 +1505,8 @@ function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, ao
   const vMais = versoes.find((v) => v.id === ultMais.current) ?? null;
   const vCliente = ultCliente.current;
   const [motivo, setMotivo] = useState('');
-  const [regra, setRegra] = useState(true);
+  // 15/12 (decisão do dono): "Pedir ajuste" vale só para este vídeo; regra da casa só quando o dono marca
+  const [regra, setRegra] = useState(false);
   const [indo, setIndo] = useState(false);
   const [tentou, setTentou] = useState(false);   // o erro da página só aparece na gaveta depois de um toque nela
   const campoAjuste = useRef<HTMLTextAreaElement>(null);
@@ -1515,14 +1516,14 @@ function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, ao
     <>
       <Gaveta aberta={Boolean(ajusteDe)} aoMudar={(a) => { if (!a) aoFecharAjuste(); }} teste="gaveta-ajuste" focoInicial={campoAjuste}
         titulo={`Pedir ajuste da ${(vAjuste ?? '').toUpperCase()}`}
-        aoFechar={() => { setTentou(false); if (!indo) { setMotivo(''); setRegra(true); } }}>
+        aoFechar={() => { setTentou(false); if (!indo) { setMotivo(''); setRegra(false); } }}>
         <form className="form" id={vAjuste ? `ajuste-${vAjuste}` : undefined} style={{ gap: 16, maxWidth: 'none' }} onSubmit={async (e) => {
           e.preventDefault();
           if (!vAjuste || motivo.trim().length < 3 || indo) return;
           setIndo(true);
           setTentou(true);
           try {
-            if (await aoPedirAjuste(vAjuste, motivo.trim(), regra)) { aoFecharAjuste(); setMotivo(''); setRegra(true); }
+            if (await aoPedirAjuste(vAjuste, motivo.trim(), regra)) { aoFecharAjuste(); setMotivo(''); setRegra(false); }
           } finally { setIndo(false); }
         }}>
           <label className="campo">

@@ -21,7 +21,10 @@ import pathlib
 
 import numpy as np
 
-ID, BLOQUEIA = "voz_natural", False
+# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True (falta o
+# conserto: tom de sala contínuo sob a fala). Não calibrado em 15/12: os stems dos casos reais não saem do editor sem entrega.
+BLOQUEIO_LIGADO = False
+ID, BLOQUEIA = "voz_natural", BLOQUEIO_LIGADO
 QUADRO = 0.02
 PAUSA_MIN = 0.25
 APARA = 0.06

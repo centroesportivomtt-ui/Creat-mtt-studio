@@ -149,19 +149,34 @@ def test_4a_frase_que_nao_esta_na_fonte_ou_uma_vez_a_mais_reprova(tmp_path, dado
     assert not rel["aprovado"] and "4x no mix (roteiro e fonte têm 3x)" in c["frase_repetida"]["detalhe"]
 
 
+def _stem_em_laco(tmp_path, fonte_audio: str, a: float, periodo: float = 3.0, vezes: int = 3) -> str:
+    """15/12: stem com laço de verdade: a mesma janela da fonte [a, a + periodo] tocada `vezes` vezes seguidas (o transcritor falso
+    põe as palavras a 0,3 s cada, então a FRASE de 10 palavras ocupa 3,0 s e cai em cima de cada volta do laço)."""
+    import soundfile as sf
+    x, sr = sf.read(fonte_audio, dtype="float32")
+    trecho = x[int(a * sr):int((a + periodo) * sr)]
+    arq = tmp_path / f"laco_{a:.1f}.wav"
+    sf.write(str(arq), np.tile(trecho, vezes), sr)
+    return str(arq)
+
+
 def test_4a_laco_no_stem_ambiente_nunca_afrouxa(tmp_path, dados, material, monkeypatch):
+    """15/12: o stem ambiente agora tem o laço de verdade (a mesma janela tocada duas vezes): o diálogo não afrouxa o ambiente.
+    A mesma contagem sobre o áudio da câmera sem laço (pessoas diferentes dizendo a frase) não se confirma no som e passa."""
     from motor.etapas import qa
     _ouvir(monkeypatch, _Ouvido(mix=" ".join([FRASE] * 3), stem_ambiente=" ".join([FRASE] * 2)))
-    stem = material["fontes"]["camA"]["audio"]
+    stem = _stem_em_laco(tmp_path, material["fontes"]["camA"]["audio"], 10.6)
     rel, c = _conferir(tmp_path, _edl_frase(material), ["frase_repetida"], stems={"ambiente": stem})
-    assert not rel["aprovado"] and "no ambiente" in c["frase_repetida"]["detalhe"]
+    assert not rel["aprovado"] and "no ambiente" in c["frase_repetida"]["detalhe"] and "confirmado no som" in c["frase_repetida"]["detalhe"]
+    rel, c = _conferir(tmp_path, _edl_frase(material), ["frase_repetida"], stems={"ambiente": material["fontes"]["camA"]["audio"]})
+    assert rel["aprovado"] and "não se confirma no som" in c["frase_repetida"]["detalhe"], c["frase_repetida"]["detalhe"]
 
 
 def test_4a_stem_direto_so_afrouxa_para_o_plano_aceito_como_dialogo(tmp_path, dados, material, monkeypatch):
     from motor.etapas import qa
     from motor.etapas.qa import voz_externa as VE
     _ouvir(monkeypatch, _Ouvido(mix=" ".join([FRASE] * 3), stem_direto=" ".join([FRASE] * 2)))
-    stem = material["fontes"]["camB"]["audio"]
+    stem = _stem_em_laco(tmp_path, material["fontes"]["camB"]["audio"], 14.8 + D)   # 15/12: o laço de verdade no stem direto
     plano = _plano("P1", "camB", 14.7 + D, 0.0, 12.2, som_direto_db=-20)          # B repete a FRASE duas vezes no som direto
     edl = _edl_frase(material, planos=[plano])
     aceito = {"P1": True}

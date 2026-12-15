@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 
 from motor import banco
+from motor import pedido as PED
 from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
@@ -62,10 +64,31 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
         if receita and receita.get("sem_transicoes"):
             linhas.append("neste modo NÃO use as saídas: " + ", ".join(receita["sem_transicoes"]) + " (use corte_batida, match, fade ou as que restarem)")
     if correcao:
+        leitura = leitura_do_ajuste(correcao)
+        classe = (leitura or {}).get("classe")
+        v_ant = correcao.get("versao_anterior")
         if correcao.get("reprovacao"):
-            linhas.append(f"O DONO PEDIU UM AJUSTE na versão {correcao.get('versao_anterior')}: «{correcao['reprovacao']}». Faça EXATAMENTE "
-                          "esse ajuste e mantenha IGUAL todo o resto que o pedido não toca: mesmas falas na mesma ordem, mesmos planos, "
-                          "mesma música, mesmo estilo, mesmas letras e mesmo fecho. O dono compara as duas versões lado a lado.")
+            # 15/12 (releitura, item 1): o pedido manda. Saiu o «mantenha IGUAL todo o resto»: com ele, «do zero, tudo diferente»
+            # devolvia o mesmo gancho, o mesmo fecho e a mesma música. O que fica igual é só o que o dono protegeu (leitura.manter).
+            if classe == "recriacao":
+                linhas.append(f"O DONO PEDIU UMA RECRIAÇÃO a partir da versão {v_ant}: «{correcao['reprovacao']}». A versão anterior foi "
+                              "recusada inteira: dirija do zero, com conceito, gancho, trilha, família de legenda e transições novos. "
+                              "Não use a direção anterior como base.")
+            elif classe == "pontual":
+                linhas.append(f"O DONO PEDIU UM AJUSTE PONTUAL na versão {v_ant}: «{correcao['reprovacao']}». O pedido manda: faça "
+                              "exatamente o que ele pede, item por item, e a versão nova tem de mostrar a mudança. A direção anterior "
+                              "serve de base para o que o pedido não toca.")
+            else:
+                linhas.append(f"O DONO PEDIU UMA REVISÃO da versão {v_ant}: «{correcao['reprovacao']}». O pedido manda: tudo o que ele "
+                              "pede tem de mudar de verdade no filme, e a versão nova não pode sair igual à anterior. O que o pedido não "
+                              "cita pode mudar se isso servir ao pedido.")
+            its = [i for i in (leitura or {}).get("itens") or [] if i.get("possivel", True)]
+            if its:
+                linhas.append("ITENS DO PEDIDO (cada um é conferido no filme montado): " + "; ".join(i["texto"] for i in its) + ".")
+            if (leitura or {}).get("manter"):          # 15/12 (revisão): vale também na recriação («do zero, mas mantém a música»)
+                linhas.append("O DONO PEDIU PARA MANTER (vem igual da versão anterior): " + ", ".join(leitura["manter"]) + ".")
+            if (leitura or {}).get("avisos"):
+                linhas.append("O EDITOR AINDA NÃO FAZ (o dono já foi avisado; não prometa isso no conceito): " + " ".join(leitura["avisos"]))
             if correcao.get("t_player") is not None:
                 # 09/12 (achado 2): o ponto que o dono apontou no player não se perde quando o ajuste cai no diretor
                 ponto = correcao.get("ponto_player") or _mmss_player(correcao["t_player"])
@@ -85,9 +108,32 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
                 linhas.append(f"A CONFERÊNCIA AUTOMÁTICA reprovou a versão {correcao.get('versao_anterior')}: {resumo}. Corrija na direção.")
             if avisos:
                 linhas.append(f"A conferência também AVISOU (não segura a entrega; não mude a direção só por causa disto): {_txt(avisos)}.")
+        vivos_txt = PED.para_prompt(correcao.get("pedidos") or [])
+        if vivos_txt:
+            # 15/12 (releitura, item 3): a correção automática e o diretor de um pedido novo veem o que o dono já pediu neste projeto
+            linhas.append("PEDIDOS DO DONO NESTE PROJETO (o que já foi atendido não pode voltar atrás):\n" + vivos_txt)
         if correcao.get("direcao_anterior"):
-            linhas.append("DIREÇÃO ANTERIOR (mude só o necessário): " + json.dumps(correcao["direcao_anterior"], ensure_ascii=False, separators=(",", ":")))
+            d_txt = json.dumps(correcao["direcao_anterior"], ensure_ascii=False, separators=(",", ":"))
+            if classe == "recriacao":
+                # 15/12: em recriação a direção anterior não vai como base; vai só o que NÃO pode se repetir
+                linhas.append("NÃO REPITA da versão recusada: " + PED.nao_repita(correcao["direcao_anterior"], (leitura or {}).get("manter")) + ".")
+            elif correcao.get("reprovacao") and classe == "pontual":
+                linhas.append("DIREÇÃO ANTERIOR (base; o pedido manda): " + d_txt)
+            elif correcao.get("reprovacao"):
+                linhas.append("DIREÇÃO ANTERIOR (referência, não molde; o pedido manda e o que ele pede tem de mudar): " + d_txt)
+            else:
+                linhas.append("DIREÇÃO ANTERIOR (corrija o que a conferência apontou; o que o dono pediu e foi atendido fica): " + d_txt)
     return sistema, catalogo_txt, "\n".join(linhas)
+
+
+def leitura_do_ajuste(correcao: dict | None) -> dict | None:
+    """15/12: a leitura do pedido do dono (motor/pedido.py) que veio na correção, ou lida aqui do texto. None sem pedido do dono."""
+    c = correcao or {}
+    if isinstance(c.get("leitura"), dict):
+        return c["leitura"]
+    if isinstance(c.get("reprovacao"), str) and c["reprovacao"].strip():
+        return PED.ler(c["reprovacao"], t_player=c.get("t_player"))
+    return None
 
 
 def _mmss_player(t) -> str:
@@ -268,38 +314,63 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
         return r
 
 
-# 09/12 (dono: o ajuste não pode refazer o filme inteiro): no ajuste pedido pelo dono, o que o pedido não cita volta a ser o da
-# direção anterior, campo a campo, depois do diretor e do crítico. Assim "tira a parte do corredor" nunca troca a música.
+# 15/12 (releitura): o que volta da direção anterior depois do diretor e do crítico é só o que foi protegido (preservar_no_ajuste
+# e proteger, abaixo); a cópia de 09/12 por lista de palavras saiu.
 ANGULOS_ULTRA = (
     "\nÂNGULO DESTE DIRETOR: retenção. Gancho nos 2 primeiros segundos, nada de ar morto, cada trecho puxa o seguinte, final com convite claro.",
     "\nÂNGULO DESTE DIRETOR: cinema. O pulo do gato visual (transição motivada, tipografia cinética, cor por cena, zoom no AUGE) que faz perguntar \"como fizeram isso?\".",
     "\nÂNGULO DESTE DIRETOR: verdade e emoção. A história pelo conflito e pela fala mais forte, emoção real, nada inventado.",
 )
 
-_TEMAS_PRESERVADOS = {
-    # fronteira de palavra nos temas curtos (revisão de 09/12: "excelente" casava "lent" e soltava a velocidade da fala;
-    # "custom" casava "tom"). O texto chega em minúsculas.
-    "trilha": r"m[uú]sic|trilha|batida|\bbpm\b|\britmo|animad|\bcalm|agitad|som de fundo",
-    "estilo": r"\bestilo|\bcor\b|\bcores\b|\blook\b|filtro|\btom\b|\bclima\b|escur|\bclar[oa]|contraste",
-    "letras": r"legend|\bletras?\b|\btextos?\b|escrit|\bfontes?\b|tipograf|\bpalavras?\b",
-    "fecho": r"\bfinal|fecho|\bfim\b|encerr|\blogo\b|\bcta\b|chamada|convite",
-    "vel_fala": r"r[aá]pid|\bdevagar\b|\blent[oa]s?\b|velocidade|aceler",
-    "gancho": r"gancho|\bcome[cç]o\b|\bin[ií]cio\b|abertura|\bprimeir",
-}
+CAMPOS_PRESERVAVEIS = ("trilha", "estilo", "letras", "fecho", "vel_fala", "gancho")
 
 
-def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None):
-    """Devolve a direção nova com os campos que o pedido do dono NÃO cita copiados da anterior (função pura)."""
+def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None = None, *, campos=None, volume=False):
+    """Devolve a direção nova com os campos PROTEGIDOS copiados da anterior (função pura).
+
+    15/12 (releitura, item 1): até aqui copiava tudo o que o texto do dono não citava por uma lista de palavras, e «do zero,
+    tudo diferente» voltava com o mesmo gancho, fecho e música. Agora só volta o que alguém protegeu de propósito:
+    - o que o pedido do dono manda manter ("mantém a música", "o gancho está bom": motor/pedido.py, leitura.manter);
+    - `campos`: o que um pedido anterior já mudou e foi atendido (a correção automática não desfaz).
+    Pedido de recriação não protege nada além do que o dono mandou manter nele («do zero, mas mantém a música», revisão de 15/12).
+    No ajuste pontual, `leitura.manter` já traz também o que o pedido não toca (motor/pedido.py, manter_auto).
+    15/12 (revisão): a trilha protegida volta da anterior, mas o VOLUME pedido no mesmo texto fica o da nova («não muda a
+    música, só abaixa o volume»)."""
     import copy
-    import re
-    if not (isinstance(nova, dict) and isinstance(anterior, dict) and pedido_ajuste):
+    if not (isinstance(nova, dict) and isinstance(anterior, dict)):
         return nova
-    txt = str(pedido_ajuste).lower()
+    proteger = list(campos or [])
+    volume = bool(volume)
+    if pedido_ajuste:
+        leitura = PED.ler(pedido_ajuste)
+        proteger += [c for c in leitura["manter"] if c not in proteger]
+        volume = volume or any(str(i.get("id", "")).startswith("volume_musica") for i in leitura["itens"])
+    proteger = [c for c in proteger if c in CAMPOS_PRESERVAVEIS and c in anterior]
+    if not proteger:
+        return nova
     out = copy.deepcopy(nova)
-    for campo, tema in _TEMAS_PRESERVADOS.items():
-        if campo in anterior and not re.search(tema, txt):
-            out[campo] = copy.deepcopy(anterior[campo])
+    for campo in proteger:
+        out[campo] = copy.deepcopy(anterior[campo])
+        if campo == "trilha" and volume and isinstance(out[campo], dict) and isinstance(nova.get("trilha"), dict):
+            for k in ("ganho_db", "volume"):
+                if k in nova["trilha"]:
+                    out[campo][k] = copy.deepcopy(nova["trilha"][k])
     return out
+
+
+def proteger(d, correcao: dict | None):
+    """15/12: o que volta da direção anterior depois do diretor e do crítico. Recriação: só o «manter» dela. Pedido do dono: só o que ele mandou
+    manter. Correção automática da conferência: também o que um pedido do dono já mudou e foi atendido (não desfaz o pedido)."""
+    c = correcao or {}
+    ant = c.get("direcao_anterior")
+    if not isinstance(ant, dict) or not isinstance(d, dict):
+        return d
+    leitura = leitura_do_ajuste(c)
+    campos = list((leitura or {}).get("manter") or [])        # recriação: só o que o dono mandou manter nela (revisão de 15/12)
+    if c.get("corrigir_qa"):
+        campos += [x for x in PED.campos_atendidos(c.get("pedidos") or []) if x not in campos]
+    volume = any(str(i.get("id", "")).startswith("volume_musica") for i in (leitura or {}).get("itens") or [])
+    return preservar_no_ajuste(d, ant, None, campos=campos, volume=volume) if campos else d
 
 
 def cerebro_rival(cerebro, cfg, i: int):
@@ -337,13 +408,13 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
     sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao)
     prompt_tokens = orcamento.estimar_tokens(sistema + cat_txt + pedido_txt)
     usos = []
-    ultra = (pedido or {}).get("modo") == "ultra" and not correcao
+    # 15/12 (releitura): recriação pedida pelo dono num projeto ULTRA volta a ter os 3 diretores (antes nenhum ajuste tinha)
+    ultra = (pedido or {}).get("modo") == "ultra" and (not correcao or (leitura_do_ajuste(correcao) or {}).get("classe") == "recriacao")
     with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as ps:
         direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + (ANGULOS_ULTRA[0] if ultra else ""),
                                      esquema=esquema, maximo_saida=getattr(cfg, "orcamento_saida", 4000))
         usos.append(dict(u, chamada="diretor"))
-        if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
-            direcao = preservar_no_ajuste(direcao, correcao["direcao_anterior"], correcao["reprovacao"])
+        direcao = proteger(direcao, correcao)
         ps.modelo = ps.modelo or _modelo_do_uso(u)
         if ao_usar:
             ao_usar(usos[-1], len(usos) - 1)
@@ -426,8 +497,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                 pc.anotar(resultado="não rodou")
                 pc.achou(f"O crítico não respondeu; segue a direção do diretor | {type(e).__name__}: {str(e)[:300]}")
                 revisada, u2 = direcao, None
-            if correcao and correcao.get("reprovacao") and correcao.get("direcao_anterior"):
-                revisada = preservar_no_ajuste(revisada, correcao["direcao_anterior"], correcao["reprovacao"])
+            revisada = proteger(revisada, correcao)
             if u2 is not None:
                 usos.append(dict(u2, chamada="critico"))
                 pc.modelo = pc.modelo or _modelo_do_uso(u2)
@@ -503,6 +573,19 @@ def rodar(ctx) -> dict:
         if correcao.get("t_player") is not None and correcao.get("reprovacao"):
             # o ponto em texto (m:ss e o que está ali) para o diretor, caso o ajuste não seja direto; a chave já foi calculada
             correcao["ponto_player"] = ponto_do_player(correcao, edl_ant, catalogo)
+    # 15/12 (releitura, itens 1 e 3): a lista viva dos pedidos do projeto vai em toda rodada (correção automática, conserto
+    # rápido, pedido novo) e o pedido do dono é lido (classe e itens) antes de dirigir. A chave já foi calculada.
+    vivos = pedidos_vivos(ctx.con, p)
+    if correcao is not None:
+        if vivos:
+            correcao["pedidos"] = vivos
+        if correcao.get("reprovacao"):
+            try:                                 # 15/12 (revisão): com quantas músicas a biblioteca tem (uma só: trocar não é possível)
+                n_trilhas = len(armazem_b.trilhas(ctx.cfg))
+            except Exception:  # noqa: BLE001 - sem a biblioteca, o item de música fica como possível
+                n_trilhas = None
+            correcao["leitura"] = PED.ler(correcao["reprovacao"], t_player=correcao.get("t_player"), n_trilhas=n_trilhas)
+    classe = (leitura_do_ajuste(correcao) or {}).get("classe")
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
         protegida = _direcao_protegida(arm, p, correcao["versao_anterior"])
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
@@ -534,8 +617,9 @@ def rodar(ctx) -> dict:
     def ao_usar(u, i):   # cada chamada vai ao livro logo depois de feita (mesma linha e mesma ref de antes): o custo aparece no passo
         i += len(usos_leitor)                          # a leitura do ajuste direto ocupa as primeiras posições do uso_<n>.json
         gastos.registrar(ctx.cfg, "critico" if u.get("chamada") == "critico" else "direcao", u, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#{i}")
-    if correcao and correcao.get("reprovacao") and not correcao.get("corrigir_qa"):
+    if correcao and correcao.get("reprovacao") and not correcao.get("corrigir_qa") and classe != "recriacao":
         # 09/12: ajuste simples do dono vai direto na direção anterior, sem o diretor (motor/etapas/ajuste_direto.py)
+        # 15/12: recriação nunca vai por aqui (o ajuste direto parte da direção anterior inteira)
         feito, usos_leitor = _ajuste_direto(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido, analises=analises,
                                             loja=loja, cerebro=cerebro, n=n, v=v, edl_ant=edl_ant)
         if feito is not None:
@@ -558,12 +642,33 @@ def rodar(ctx) -> dict:
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
+    if edl_ant is not None and classe != "recriacao":
+        # 09/12: volume (ou ausência) da música pedido antes continua, a não ser que o pedido novo fale de música.
+        # 15/12: recriação não herda nada da versão recusada.
+        from motor.etapas import ajuste_direto
+        ajuste_direto.herdar(r["edl"], edl_ant, (correcao or {}).get("reprovacao"))
+    aplicar_restricoes(r["edl"], vivos, r["direcao"])
+    if correcao and correcao.get("corrigir_qa"):
+        # 15/12 (releitura, item 3; "marcos 71" v8 -> v9 devolveu o @ que o dono tirou): a correção automática não desfaz pedido atendido
+        desf = PED.desfeitos(vivos, r["edl"])
+        if desf:
+            return sem_versao(ctx, p, correcao, "a correção automática desfaria o que você pediu (" + ", ".join(
+                str(i.get("texto")) for i in desf[:3]) + ")", cerebro.nome)
+    r["edl"].setdefault("origem", {})["entradas"] = marca_das_entradas(pedido, loja, cat_txt)
+    if edl_ant is not None and igual_ao_anterior(r["edl"], edl_ant, r["direcao"], (correcao or {}).get("direcao_anterior")):
+        # 15/12 (releitura, item 1; comunicado da loja de motos, v5 = v4): versão igual à anterior não monta
+        return sem_versao(ctx, p, correcao, f"a direção nova saiu igual à {str(correcao.get('versao_anterior')).upper()}", cerebro.nome)
+    if edl_ant is not None and correcao and correcao.get("reprovacao") and not correcao.get("corrigir_qa"):
+        # 15/12 (revisão da onda 1; diagnóstico: "item pedido sem mudança não monta"): o filme pode não ser igual e ainda assim
+        # deixar o pedido de fora (outro conceito com o mesmo gancho e a fala a 1,1x). O que tem campo no EDL (música fora,
+        # volume) é aplicado aqui sem diretor; item conferível que continua sem atender não monta e volta ao dono com o porquê.
+        faltam = atender_o_que_da(r["edl"], leitura_do_ajuste(correcao) or {}, edl_ant)
+        if faltam:
+            return sem_versao(ctx, p, correcao, "o diretor não fez o que você pediu (" + ", ".join(str(i.get("texto")) for i in faltam[:3])
+                              + ")", cerebro.nome)
     n, v = antes_de_gravar(ctx, arm, p, n)          # 10/12: parada a pedido não grava; número tomado por outro caminho troca
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
     marcar_pedido(r["edl"]["origem"], correcao)
-    if edl_ant is not None:     # 09/12: volume (ou ausência) da música pedido antes continua, a não ser que o pedido novo fale de música
-        from motor.etapas import ajuste_direto
-        ajuste_direto.herdar(r["edl"], edl_ant, (correcao or {}).get("reprovacao"))
     if usos_leitor:
         r["usos"] = usos_leitor + r["usos"]
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
@@ -581,7 +686,194 @@ def rodar(ctx) -> dict:
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0,
                  mensagem=f"Direção pronta ({r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala). Custo: US$ {total['custo_usd']:.2f}.",
                  dados={"tokens": total, "avisos": r["avisos"][:5]})
+    marcar_pedidos(ctx, p, r["edl"], v)
     return {"versao": v, "duracao": r["edl"]["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"], "cerebro": cerebro.nome}
+
+
+def pedidos_vivos(con, p: str) -> list[dict]:
+    """15/12: a lista viva dos pedidos do dono neste projeto (projetos.dados["pedidos"], sem os revogados)."""
+    try:
+        r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        return PED.vivos(json.loads((r["dados"] if r else None) or "{}"))
+    except Exception:  # noqa: BLE001 - sem a lista, a direção segue como antes (nunca derruba a rodada)
+        return []
+
+
+def aplicar_restricoes(edl: dict, vivos: list[dict], direcao: dict | None = None) -> list[str]:
+    """15/12: o que o dono restringiu (sem @, fala natural...) vale em toda versão nova, de qualquer caminho. O que dá para
+    reaplicar sem diretor é reaplicado no EDL (e na direção guardada, se vier); a lista vai em origem.restricoes (a conferência
+    da memória lê: o @ da creat deixa de ser exigido contra pedido do dono)."""
+    rest = [i for p in vivos or [] for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado"]
+    feitos = PED.reaplicar(edl, rest) if rest else []
+    if rest and direcao is not None:
+        PED.reaplicar_direcao(direcao, rest)
+    ids = PED.restricoes(vivos or [])
+    if ids:
+        edl.setdefault("origem", {})["restricoes"] = ids
+    else:
+        (edl.get("origem") or {}).pop("restricoes", None)
+    return feitos
+
+
+def _mexer_dados(con, p: str, mexer) -> None:
+    if getattr(con, "in_transaction", False):          # já dentro de uma transação: lê e grava nela
+        r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        d = json.loads((r["dados"] if r else None) or "{}")
+        mexer(d)
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), p))
+    else:
+        banco.atualizar_dados(con, p, mexer)
+
+
+def marcar_pedidos(ctx, p: str, edl: dict, v: str) -> list[dict]:
+    """15/12 (releitura, onda 1): depois da versão nova, cada item vivo da lista do projeto vira atendido ou aberto pelo EDL, e
+    a mesa diz o resultado ("2 de 3 itens do seu pedido atendidos; em aberto: ..."). Nunca derruba a direção."""
+    res: list = []
+    try:
+        _mexer_dados(ctx.con, p, lambda d: res.extend(PED.marcar(d, edl, v)))
+    except Exception:  # noqa: BLE001 - a lista é conforto: sem ela, a versão segue
+        return []
+    if res:
+        ok = [x for x in res if x["atendido"]]
+        aberto = [str(x["texto"]) for x in res if not x["atendido"]]
+        msg = f"Pedido conferido na {v.upper()}: {len(ok)} de {len(res)} item(ns) atendido(s)" + (f"; em aberto: {', '.join(aberto[:4])}" if aberto else "") + "."
+        try:
+            banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, mensagem=msg, dados={"pedido_conferido": res[:20]})
+        except Exception:  # noqa: BLE001 - o relato nunca derruba a versão
+            pass
+    return res
+
+
+# o que não muda o filme: texto de rastreio da direção (o conceito e os riscos não aparecem na tela)
+_SO_TEXTO = ("conceito", "riscos", "alem_do_pedido", "tese_serie")
+
+
+def igual_ao_anterior(edl: dict, edl_ant: dict, d_nova: dict | None = None, d_ant: dict | None = None) -> bool:
+    """15/12 (releitura, item 1): a versão nova é a anterior de novo? EDL igual fora a origem; ou a mesma direção (fora o texto de
+    rastreio) com a mesma música, o mesmo volume, os mesmos ajustes e o mesmo fecho. A segunda conta existe porque a montagem
+    acerta o EDL gravado (junta peças de voz): o EDL recém-resolvido de uma direção igual não bate byte a byte com o montado."""
+    if not (isinstance(edl, dict) and isinstance(edl_ant, dict)):
+        return False
+    if {k: x for k, x in edl.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
+        return True
+    if not (isinstance(d_nova, dict) and isinstance(d_ant, dict)):
+        return False
+    if {k: x for k, x in d_nova.items() if k not in _SO_TEXTO} != {k: x for k, x in d_ant.items() if k not in _SO_TEXTO}:
+        return False
+
+    o, o_ant = edl.get("origem") or {}, edl_ant.get("origem") or {}
+    # 15/12 (revisão): o que muda o EDL por fora da direção também conta. As vozes (pedido.json, trocadas pela conversa) estão
+    # na origem desde sempre; a marca das entradas (vocabulário, catálogo, pedido) só nas versões novas: conta quando as duas têm
+    if o.get("vozes") != o_ant.get("vozes"):
+        return False
+    if o.get("entradas") and o_ant.get("entradas") and o["entradas"] != o_ant["entradas"]:
+        return False
+
+    def marca(e):
+        tr = e.get("trilha") or {}
+        return (tr.get("chave"), tr.get("ganho_db"), (e.get("origem") or {}).get("ajustes") or {},
+                [m.get("props") for m in e.get("motion") or [] if str(m.get("modelo") or "").startswith("fecho")])
+    return marca(edl) == marca(edl_ant)
+
+
+PASSO_VOLUME_DB = 4.0          # 15/12: "música mais baixa/alta" que o diretor não fez vai 4 dB além da versão do pedido
+
+
+def atender_o_que_da(edl: dict, leitura: dict, edl_ant: dict) -> list[dict]:
+    """15/12 (revisão da onda 1): confere cada item possível do pedido no EDL novo, contra a versão do pedido. O que o diretor
+    não fez e tem campo no EDL (tirar a música, música mais baixa ou mais alta) é aplicado aqui, no lugar, como o ajuste direto
+    faz (origem.ajustes, que as versões seguintes herdam). Devolve os itens que continuam sem atender (vazio = monta).
+    Gancho novo só é conferido quando a versão do pedido tinha gancho na tela (sem ele não há com o que comparar)."""
+    from motor.etapas import ajuste_direto as AD
+    antes = PED.assinatura(edl_ant) or {}
+    faltam = []
+    for i in (leitura or {}).get("itens") or []:
+        if not i.get("possivel", True) or (i.get("id") == "gancho_novo" and not antes.get("gancho")):
+            continue
+        if PED.atende(i, edl, antes) is not False:
+            continue
+        cur = AD._ajustes(edl)
+        tr = edl.get("trilha") or {}
+        if i["id"] == "sem_musica":
+            AD.aplicar_no_edl(edl, dict(cur, sem_trilha=True), base=cur)
+        elif i["id"] in ("volume_musica_baixo", "volume_musica_alto") and tr.get("chave") and not cur.get("sem_trilha"):
+            alvo = float(antes.get("ganho_db") or -14) + (PASSO_VOLUME_DB if i["id"] == "volume_musica_alto" else -PASSO_VOLUME_DB)
+            extra = alvo - float(tr.get("ganho_db", -14) or 0)
+            AD.aplicar_no_edl(edl, dict(cur, trilha_db=round(float(cur.get("trilha_db") or 0) + extra, 2)), base=cur)
+        if PED.atende(i, edl, antes) is False:
+            faltam.append(i)
+    return faltam
+
+
+def marca_das_entradas(pedido: dict | None, loja, cat_txt: str) -> str:
+    """15/12 (revisão da onda 1): o que muda o EDL por fora da direção (pedido.json: vozes, ambiente, modo, cliente; o
+    vocabulário da casa; o catálogo). Vai em origem.entradas; `igual_ao_anterior` compara, para a troca de vozes pela conversa
+    ou a palavra nova do vocabulário com a direção igual não virar "Nada montado" falso."""
+    try:
+        voc = loja.vocabulario() if loja is not None else []
+    except Exception:  # noqa: BLE001 - sem ler o vocabulário, a marca fica sem ele (na dúvida, a versão monta)
+        voc = None
+    return _hash(pedido or {}, voc, armazem_b_hash(cat_txt or ""))
+
+
+def sem_versao(ctx, p: str, correcao: dict | None, motivo: str, cerebro_nome: str | None) -> dict:
+    """15/12: a rodada termina SEM versão (nada monta) e volta ao dono com o porquê. Pedido do dono: a versão anterior volta ao
+    estado que tinha antes da reprovação (o dono pode pedir de novo sobre ela). A etapa seguinte é decidida no pipeline."""
+    import re
+    c = correcao or {}
+    v_ant = str(c.get("versao_anterior") or "")
+    ent = (getattr(ctx, "job", None) or {}).get("entrada")
+    estado_antes = ent.get("estado_antes") if isinstance(ent, dict) else None
+    dono = bool(c.get("reprovacao")) and not c.get("corrigir_qa")
+    if dono and re.fullmatch(r"v[0-9]{1,3}", v_ant) and estado_antes in ("entregue", "reprovada_qa", "aprovada_qa", "erro"):
+        ctx.con.execute("UPDATE versoes SET estado=? WHERE projeto=? AND id=? AND estado='reprovada'", (estado_antes, p, v_ant))
+        if estado_antes == "entregue":
+            desfazer_reprovacao(ctx.con, p, v_ant, ent.get("desfazer") if isinstance(ent, dict) else None)
+    if dono:
+        msg = (f"Nada montado: {motivo}. A {v_ant.upper()} continua como estava. Diga o que mudar (gancho, música, legenda, um "
+               "trecho) ou peça «do zero» para um filme novo.")
+        est = "entregue" if estado_antes == "entregue" else "reprovado_qa"
+    else:
+        msg = f"Nada montado: {motivo}. A {v_ant.upper()} fica para você olhar."
+        est = "reprovado_qa"
+    passos.achou(msg)
+    banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v_ant or None, progresso=1.0, mensagem=msg,
+                 dados={"sem_versao": True, "motivo": motivo})
+    return {"versao": None, "sem_versao": True, "de": v_ant or None, "motivo": motivo, "estado_projeto": est, "mensagem": msg,
+            "cerebro": cerebro_nome}
+
+
+def desfazer_reprovacao(con, p: str, v: str, desfazer: dict | None) -> None:
+    """15/12 (revisão da onda 1): a reprovação fechou o link do cliente e tirou o filme da página de entregas; a rodada terminou
+    sem versão nova, então a versão volta a ser a entregue DE VERDADE: os links que a reprovação fechou reabrem e a entrega volta
+    (retirada ainda na fila: cancelada e o estado de antes volta; já feita: o envio entra na fila de novo). Nunca derruba."""
+    d = desfazer if isinstance(desfazer, dict) else {}
+    try:
+        ids = [str(x) for x in d.get("links") or [] if x]
+        if ids:
+            con.execute(f"UPDATE links_cliente SET revogado=NULL WHERE projeto=? AND versao=? AND id IN ({','.join('?' * len(ids))})",
+                        (p, v, *ids))
+    except Exception:  # noqa: BLE001 - sem a tabela de links, segue
+        pass
+    antes = d.get("entrega")
+    if not isinstance(antes, dict):
+        return
+    try:
+        cancelou = con.execute("UPDATE jobs SET estado='cancelado', erro='reprovação desfeita (nada montado)', atualizado=? "
+                               "WHERE projeto=? AND alvo=? AND etapa='entregas' AND estado='pendente'", (time.time(), p, v)).rowcount
+
+        def mexer(dd):
+            e = dd.setdefault("entregas", {}).setdefault(v, {})
+            if cancelou:                     # a retirada nem rodou: a página continua como estava
+                e.clear()
+                e.update(antes)
+            else:                            # a retirada já rodou (ou está rodando): o filme sobe de novo
+                e.update(estado="pendente", acao="enviar", proxima=None, proxima_ts=None)
+        _mexer_dados(con, p, mexer)
+        if not cancelou or antes.get("estado") != "no_ar":     # o envio que ia acontecer (ou a volta à página) entra na fila
+            banco.enfileirar(con, "entregas", p, v, entrada={"acao": "enviar"}, prioridade=6)
+    except Exception:  # noqa: BLE001 - a entrega é conforto: o estado da versão já voltou
+        pass
 
 
 def marcar_pedido(origem: dict, correcao: dict | None) -> None:
@@ -641,6 +933,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     if correcao.get("t_player") is not None:
         edl["origem"]["t_player"] = round(float(correcao["t_player"]), 2)
     marcar_pedido(edl["origem"], correcao)
+    aplicar_restricoes(edl, correcao.get("pedidos") or [], r["direcao"])        # 15/12: o que o dono restringiu vale aqui também
     total = orcamento.somar(usos) if usos else {"entrada": 0, "saida": 0, "custo_usd": 0.0}
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": usos, "total": total, "cerebro": "ajuste_direto",
@@ -657,11 +950,14 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=linha,
                  dados={"ajuste_direto": r["itens"][:12], "tokens": total})
+    marcar_pedidos(ctx, p, edl, v)
     return {"versao": v, "duracao": edl["duracao"], "tokens_saida": total["saida"], "custo_usd": total["custo_usd"],
             "cerebro": "ajuste_direto"}, []
 
 
-MAX_CONSERTOS_SEGUIDOS = 8     # custo zero: o editor conserta sozinho até 8 vezes seguidas (30/11); depois o diretor assume
+# custo zero: o editor conserta sozinho até 8 vezes seguidas (30/11); depois o diretor assume. 15/12: cada conserto conta nas 2 voltas
+# automáticas do pipeline (MAX_CORRECOES_AUTOMATICAS); as 8 só valem somando os "Consertar" que o dono toca
+MAX_CONSERTOS_SEGUIDOS = 8
 MAX_CONSERTOS_MANUAL = 8      # corte escrito à mão (29/11): só conserto local, quantas vezes precisar; o diretor nunca troca o filme
 
 
@@ -717,6 +1013,15 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve a V{n_ant}; o diretor assume.",
                      dados={"detalhe": f"restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}"})
         return None
+    # 15/12 (releitura, item 3): o conserto rápido não desfaz o que o dono pediu e já foi atendido ("marcos 71": o @ voltou).
+    # O que dá para reaplicar (o @ fora do fecho) é reaplicado; o resto recusa o conserto e o diretor assume com a lista.
+    vivos = correcao.get("pedidos") or []
+    feitos = list(feitos) + aplicar_restricoes(novo, vivos)
+    desf = PED.desfeitos(vivos, novo)
+    if desf:
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido desfaria o seu pedido na V{n_ant}; o diretor assume.",
+                     dados={"detalhe": "desfaria: " + ", ".join(str(i.get("texto")) for i in desf[:4])})
+        return None
     # 15/12 (p_03f1398673, v14→v15→v16): o conserto "fez" algo mas o filme saiu IGUAL e a conferência reprovou o mesmo corte três
     # vezes, cada volta uma montagem inteira. EDL igual ao anterior (fora a origem) não vira versão: o diretor assume.
     # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
@@ -751,13 +1056,9 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         passos.achou(detalhe)
     except Exception:  # noqa: BLE001 - o relato nunca derruba o conserto
         pass
-    try:                                                    # conserto local não gasta crédito: não conta nas 2 correções automáticas do pipeline
-        linha = ctx.con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
-        dd = json.loads((linha["dados"] if linha else None) or "{}")
-        dd["correcoes_auto"] = max(0, int(dd.get("correcoes_auto", 0)) - 1)
-        ctx.con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), p))
-    except Exception:  # noqa: BLE001 - contador é conforto, nunca derruba o conserto
-        pass
+    # 15/12 (releitura, item 16): o conserto rápido CONTA nas 2 voltas automáticas do pipeline. Antes ele devolvia o contador e
+    # o laço não tinha teto de verdade (32 versões no filme das 3 lojas, 19 em "A LINHA").
+    marcar_pedidos(ctx, p, novo, v)
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0, mensagem=f"{resumo}. Sem custo.",
                  dados={"conserto_local": feitos[:30], "restantes": restantes, "detalhe": detalhe})
     return {"versao": v, "duracao": novo["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "conserto_local"}

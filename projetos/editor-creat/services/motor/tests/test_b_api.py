@@ -41,7 +41,8 @@ def test_pedido_grava_e_espera_envio(cli):
 def test_reprovar_cria_regra_e_nova_direcao(cli):
     c, con = cli
     assert c.post("/v1/projetos/p1/versoes/v7/reprovar", json={"motivo": "não gostei"}).status_code == 404
-    r = c.post("/v1/projetos/p1/versoes/v1/reprovar", json={"motivo": "não é 'voando', é 'Ruan'"})
+    # 15/12 (decisão do dono): regra da casa só quando o dono marca vira_regra (o padrão vale só para o filme)
+    r = c.post("/v1/projetos/p1/versoes/v1/reprovar", json={"motivo": "não é 'voando', é 'Ruan'", "vira_regra": True})
     assert r.status_code == 200 and r.json()["checagem"]["tipo"] == "legenda_proibida"
     job = [j for j in banco.jobs_do_projeto(con, "p1") if j["etapa"] == "direcao"]
     assert job and job[0]["estado"] == "pendente"

@@ -23,7 +23,22 @@ cujo atraso em relação à câmera da voz a conferência MEDE de novo pelo som 
 no meio e no fim do cruzamento. Sincronizado não é cobertura e não pede rosto. Em "uma" e no automático nada muda.
 
 A decisão é pura (`cruzamentos`, `coberturas`, `decidir`, com `deltas` = {(fonte da voz, fonte do plano): atraso}) e o detector
-é injetável (`checar(c, detector=)`, `c._rostos` ou `_detector`), para teste."""
+é injetável (`checar(c, detector=)`, `c._rostos` ou `_detector`), para teste.
+
+15/12 (releitura do editor, onda 3): apoio com gente volta a valer. Medido em produção: 39 reprovações por esta checagem, 34
+falsas, porque qualquer rosto na cobertura sem a anotação `plano.cobertura` reprovava e o diretor não tem como escrever a
+anotação. Agora, rosto na tela sem anotação só reprova quando QUEM FALA aparece falando outra coisa (`fala_na_tela`, medido no
+som do próprio take mostrado):
+- o take é da mesma câmera e mostra o MESMO trecho de fonte da fala, deslocado (a boca da própria fala fora de sincronia:
+  Super Kal v1, P09 0,83 s atrás da própria voz) -> reprova;
+- no take mostrado há voz contínua (VE.voz_continua, >= 0,4 s acima do piso + 6 dB) com a MESMA voz da peça que toca por cima
+  (assinatura CAM++ >= falante.LIMIAR; sem assinatura, altura da voz a menos de 20%) -> reprova: a pessoa que se ouve está na
+  tela falando outra frase;
+- no take mostrado ninguém fala, ou fala outra voz -> não reprova: é apoio com outra pessoa (ou a pessoa ouvindo);
+- sem as fontes, ou sem como medir: a régua antiga (rosto sem anotação reprova), para não passar calado.
+A anotação que já existe continua valendo (olhar produto/acao com assunto aprova; olhar camera reprova).
+Limite conhecido: com um microfone só gravando as duas pessoas, a voz de quem está atrás da câmera aparece no take de quem
+está na frente; se essa for a voz da peça, a checagem reprova o take de quem ouve (o olho de IA vê esses pontos)."""
 from __future__ import annotations
 
 import math
@@ -40,6 +55,7 @@ SEGUIDAS_ROSTO_MIN = 2         # amostras seguidas com rosto: a fração sozinha
 ROSTO_MIN = 0.30               # largura do rosto / largura do quadro: rosto em primeiro plano (0,20 pegava b-roll comum; revisão de 19/11)
 CRUZAMENTO_MIN_S = 0.08        # encostar 1-2 quadros na emenda não é cobertura
 OLHARES = ("produto", "camera", "acao")
+MESMO_TRECHO_MIN = 0.5         # 15/12: fração do take mostrado que cai dentro do trecho de fonte da própria fala
 
 
 def _base(fid: str) -> str:
@@ -115,15 +131,20 @@ def tempos_amostra(trechos: list[tuple[float, float]], passo: float = PASSO_AMOS
 
 def decidir(planos: list[dict], vozes: list[dict], fracao_rosto: dict[str, float | None],
             seguidas: dict[str, int] | None = None, primeiro_plano: dict[str, float | None] | None = None,
-            deltas: dict | None = None) -> list[dict]:
+            deltas: dict | None = None, fala_tela: dict[str, dict | None] | None = None) -> list[dict]:
     """Função pura: planos, vozes, a fração de quadros com rosto de cada plano de cobertura, (opcional) a maior sequência de
     amostras seguidas com rosto e (opcional) a largura do maior rosto quando ele está em primeiro plano (>= ROSTO_MIN) na
     maioria das amostras -> reprovações. A pessoa está na tela se fração >= FRACAO_ROSTO_MIN OU seguidas >= SEGUIDAS_ROSTO_MIN
     OU primeiro_plano medido.
 
     Cada reprovação: {"id", "motivo", "fracao" (ou None), "olhar" (ou None), "trechos", "primeiro_plano"}.
-    `fracao_rosto[id]` None = não medido."""
+    `fracao_rosto[id]` None = não medido.
+
+    15/12: `fala_tela` ({id: {"fala": bool, "motivo"} ou None}, de `fala_na_tela`) decide o rosto sem anotação: fala True =
+    quem fala aparece falando outra coisa (reprova); False = apoio com pessoa que não fala por cima (aprova); id ausente ou
+    None = não medido, vale a régua antiga (rosto sem anotação reprova)."""
     seguidas = seguidas or {}
+    fala_tela = fala_tela or {}
     primeiro_plano = primeiro_plano or {}
     pid = {p["id"]: p for p in planos}
     out = []
@@ -140,9 +161,93 @@ def decidir(planos: list[dict], vozes: list[dict], fracao_rosto: dict[str, float
         elif fr is None:
             out.append({**base, "motivo": "NÃO VERIFICADO: rosto não medido neste plano"})
         elif na_tela and (olhar not in OLHARES or not str(cob.get("assunto") or "").strip()):
+            ft = fala_tela.get(i)
+            if ft is not None and not ft.get("fala"):
+                continue                                  # 15/12: apoio com pessoa que não fala por cima: vale
+            if ft is not None:
+                out.append({**base, "motivo": f"quem fala aparece falando outra coisa (boca fora de sincronia): {ft.get('motivo')}"})
+                continue
             onde = f"rosto em primeiro plano ({pp:.0%} da largura) fora de sincronia" if pp is not None else "a pessoa na tela"
             out.append({**base, "motivo": f"cobertura com {onde} sem conferência de sintonia"})
     return out
+
+
+def mesmo_trecho(p: dict, v: dict, a: float, b: float) -> bool:
+    """Função pura (15/12): no cruzamento [a, b], o take mostrado é da mesma câmera da fala e mostra (em pelo menos
+    MESMO_TRECHO_MIN do tempo) o trecho de fonte da própria peça de voz, deslocado: a boca da própria fala fora de sincronia."""
+    if p.get("rampa") or _base(p["fonte"]) != _base(v["fonte"]):
+        return False
+    s0, s1 = sorted((_src(p, a), _src(p, b)))
+    if s1 - s0 <= 1e-6:
+        return False
+    dentro = max(0.0, min(s1, float(v["s1"])) - max(s0, float(v["s0"])))
+    return dentro >= MESMO_TRECHO_MIN * (s1 - s0)
+
+
+def _cos(a, b) -> float | None:
+    import numpy as np
+    if a is None or b is None:
+        return None
+    a, b = np.asarray(a, np.float64).ravel(), np.asarray(b, np.float64).ravel()
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    return None if na < 1e-9 or nb < 1e-9 else float(a @ b / (na * nb))
+
+
+def fala_na_tela(c, p: dict, cruz: list[tuple[dict, float, float]]) -> dict | None:
+    """15/12: quem fala aparece falando outra coisa no take `p`? `cruz` = [(peça de voz, a, b)] cruzamentos fora de sincronia.
+    -> {"fala": bool, "motivo"} ou None (não medido: sem as fontes, áudio que não se lê, voz no take sem como identificar)."""
+    import numpy as np
+
+    from motor import audio_fala
+    from motor.etapas import falante as F
+    from motor.etapas.qa import voz_externa as VE
+    for v, a, b in cruz:
+        if mesmo_trecho(p, v, a, b):
+            return {"fala": True, "motivo": f"o take mostra o trecho da própria fala {v['id']} deslocado "
+                                            f"({_src(p, a) - _src(v, a):+.2f} s)".replace(".", ",")}
+    if getattr(c, "fontes", None) is None:
+        return None
+    sr = VE.SR_FALA
+    try:
+        x, off = c.audio_fonte(p["fonte"], sr)
+        piso = VE._piso_fonte(c, p["fonte"])
+    except Exception:  # noqa: BLE001 - sem ouvir o take: não medido (vale a régua antiga)
+        return None
+    outras = []
+    for v, a, b in cruz:
+        s0, s1 = sorted((_src(p, a), _src(p, b)))
+        seg = VE._trecho(x, sr, s0 - off, s1 - off)
+        ts, f, lv = audio_fala.f0_serie(seg, sr)
+        pis = min(piso, float(np.percentile(lv, 10))) if len(lv) else piso
+        trechos = VE.voz_continua(ts, f, lv, pis)
+        if not trechos:
+            continue                                      # ninguém fala no take neste cruzamento
+        voz_tela = np.concatenate([seg[int(ta * sr):int(tb * sr)] for ta, tb in trechos])
+        try:
+            xv, offv = c.audio_fonte(v["fonte"], sr)
+            ref = VE._trecho(xv, sr, float(v["s0"]) - offv, float(v["s1"]) - offv)
+        except Exception:  # noqa: BLE001
+            return None
+        mesma, como = None, ""
+        try:
+            ass = VE._assinador(c)
+            if getattr(ass, "disponivel", False):
+                cs = _cos(ass.assinar(voz_tela, sr), ass.assinar(ref, sr))
+                if cs is not None:
+                    mesma, como = cs >= F.LIMIAR, f"assinatura {cs:.2f}"
+        except Exception:  # noqa: BLE001 - sem assinatura, tenta a altura da voz
+            mesma = None
+        if mesma is None:
+            t1, t2 = F.tom_hz(voz_tela, sr), F.tom_hz(ref, sr)
+            if t1 and t2:
+                mesma, como = abs(t1 / t2 - 1.0) < VE.TOM_LONGE, f"altura da voz {t1:.0f} x {t2:.0f} Hz"
+        if mesma is None:
+            return None
+        dur = sum(tb - ta for ta, tb in trechos)
+        if mesma:
+            return {"fala": True, "motivo": f"a voz de {v['id']} fala no take mostrado ({dur:.1f} s, {como})".replace(".", ",")}
+        outras.append(f"outra voz fala no take ({como})")
+    return {"fala": False, "motivo": "; ".join(outras) or "ninguém fala no take mostrado"}
 
 
 def _detector(c):
@@ -292,7 +397,21 @@ def checar(c, detector=None):
     fracao = {i: m["fracao"] for i, m in med.items()}
     seguidas = {i: m["seguidas"] for i, m in med.items()}
     primeiro = {i: m["primeiro_plano"] for i, m in med.items()}
-    reprov = decidir(planos, vozes, fracao, seguidas, primeiro, deltas)
+    # 15/12: rosto na tela sem anotação: quem aparece é quem fala, falando outra coisa? (medido no som do take)
+    vid = {v["id"]: v for v in vozes}
+    fala_tela: dict = {}
+    for i in medir:
+        cob_i = pid[i].get("cobertura") or {}
+        f_i = fracao.get(i)
+        na_tela = f_i is not None and (f_i >= FRACAO_ROSTO_MIN or int(seguidas.get(i) or 0) >= SEGUIDAS_ROSTO_MIN or primeiro.get(i) is not None)
+        if not na_tela or (cob_i.get("olhar") in OLHARES and str(cob_i.get("assunto") or "").strip()):
+            continue
+        cruz = [(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]]
+        try:
+            fala_tela[i] = fala_na_tela(c, pid[i], cruz)
+        except Exception:  # noqa: BLE001 - medida que quebra: régua antiga (não passa calado)
+            fala_tela[i] = None
+    reprov = decidir(planos, vozes, fracao, seguidas, primeiro, deltas, fala_tela)
     evid = []
     for r in reprov:
         t, q = (med.get(r["id"]) or {}).get("quadro") or (None, None)
@@ -311,6 +430,9 @@ def checar(c, detector=None):
     d = [f"{len(cob)} plano(s) de cobertura sobre fala; rosto medido em {len(medir)} ({nome})" + sinc_txt]
     if linhas:
         d.append(f"{len(reprov)} reprovado(s): " + "; ".join(linhas))
+    apoio = [i for i, ft in fala_tela.items() if ft is not None and not ft.get("fala") and i not in {r["id"] for r in reprov}]
+    if apoio:
+        d.append("apoio com pessoa que não fala por cima: " + ", ".join(f"{i} ({fala_tela[i]['motivo']})" for i in apoio))
     anotados = [i for i in cob if pid[i].get("cobertura") and i not in {r['id'] for r in reprov}]
     if anotados:
         d.append("com conferência de sintonia: " + ", ".join(f"{i} ({pid[i]['cobertura'].get('olhar')}: {str(pid[i]['cobertura'].get('assunto', ''))[:50]})"
@@ -319,5 +441,6 @@ def checar(c, detector=None):
             "valor": {"coberturas": {i: {"trechos": cob[i], "fracao_rosto": None if fracao.get(i) is None else round(fracao[i], 2),
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i)} for i in cob},
-                      "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra},
+                      "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra,
+                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None}},
             "detalhe": "; ".join(d)}

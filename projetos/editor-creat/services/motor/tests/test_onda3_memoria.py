@@ -27,7 +27,9 @@ def cli(dados, tmp_path, monkeypatch):
 
 
 def _reprovar(c, motivo):
-    r = c.post("/v1/projetos/p_aaaa1111/versoes/v1/reprovar", json={"motivo": motivo})
+    # 15/12 (decisão do dono): "Pedir ajuste" vale só para o filme; regra da casa só com a marca vira_regra (o Caderno que estes
+    # testes apagam nasce dela)
+    r = c.post("/v1/projetos/p_aaaa1111/versoes/v1/reprovar", json={"motivo": motivo, "vira_regra": True})
     assert r.status_code == 200, r.text
     return r.json()
 

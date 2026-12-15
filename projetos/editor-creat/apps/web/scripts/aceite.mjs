@@ -402,9 +402,10 @@ async function principal() {
     page.on('request', ouvir);
     await page.click('[data-teste=pedir-ajuste-barra]');
     const abriu = await page.waitForSelector('[data-teste=gaveta-ajuste] [data-teste=ajuste-texto]', { timeout: 8000 }).then(() => true, () => false);
-    const regraAntes = (await page.textContent('[data-teste=ajuste-consequencia]').catch(() => '')) ?? '';
-    await page.click('[data-teste=gaveta-ajuste] label:has([data-teste=ajuste-so-este])');
+    // 15/12 (decisão do dono): a gaveta abre em "Só neste vídeo"; regra da casa só marcando de propósito
     const soEste = (await page.textContent('[data-teste=ajuste-consequencia]').catch(() => '')) ?? '';
+    await page.click('[data-teste=gaveta-ajuste] label:has([data-teste=ajuste-regra])');
+    const regraAntes = (await page.textContent('[data-teste=ajuste-consequencia]').catch(() => '')) ?? '';
     const confirmaApagado = await page.isDisabled('[data-teste=ajuste-confirmar]');
     await page.screenshot({ path: path.join(PRINTS, 'onda2-gaveta-ajuste.png') });
     await page.click('[data-teste=ajuste-cancelar]');

@@ -239,7 +239,8 @@ def anotar(cfg, pid: str, e: dict) -> dict:
 
 
 def _exec_ajuste(cfg, pid, e, esp, so_neste_projeto):
-    vira = bool((esp["cartao"].get("evento") or {}).get("vira_regra", True)) and not so_neste_projeto
+    # 15/12 (decisão do dono): o ajuste vale só para este filme; nunca vira regra da casa sem o dono marcar (o cartão vem sem)
+    vira = bool((esp["cartao"].get("evento") or {}).get("vira_regra", False)) and not so_neste_projeto
     res = executar_ajuste(pid, e["versao"], e["o_que_mudar"], vira_regra=vira, vozes=e.get("vozes"), cfg=cfg, t_player=e.get("tempo_s"))
     return res, (TEXTO_AJUSTE_FEITO if vira else TEXTO_AJUSTE_SO_AQUI)
 
@@ -503,17 +504,15 @@ def cartao_ajuste(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
     trecho = repete_de_fora(entrada["o_que_mudar"], textos_de_fora(con, pid, ja_lidos))
     vozes_antes = _pedido_atual(cfg, pid).get("vozes") or "auto"
     muda_vozes = entrada.get("vozes") and entrada["vozes"] != vozes_antes
-    # ajuste apontado num ponto é deste filme (não vira regra da casa), mesmo quando o ponto era de outra versão e saiu
-    pontual = entrada.get("tempo_s") is not None or bool(entrada.get("ponto_descartado"))
     c = {"turno": turno, "tool_use_id": tool_use_id, "acao": "ajuste", "versao": v, "titulo": f"Pedir ajuste da {v}",
          **({"mudancas": [{"campo": NOME_CAMPO["vozes"], "antes": ROTULO_VOZES.get(vozes_antes, vozes_antes),
                                 "depois": ROTULO_VOZES[entrada["vozes"]]}]} if muda_vozes else {}),
          **({"tempo_s": entrada["tempo_s"]} if entrada.get("tempo_s") is not None else {}),
          "texto_exato": entrada["o_que_mudar"], "refaz": ["direcao", "montagem", "qa"], "comeca_agora": True,
-         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": trecho is None and not pontual,
-         "volta": (f"A {v} continua guardada. Vira regra da casa e vale para TODOS os projetos, como no botão Pedir ajuste."
-                   if trecho is None and not pontual
-                   else f"A {v} continua guardada. Vale só para este projeto: não vira regra da casa.")}
+         # 15/12 (decisão do dono, releitura item 2): "Pedir ajuste" vale só para este filme. Antes, todo ajuste da conversa
+         # virava regra para TODOS os projetos e as reprovações abriam a lista de regras do diretor.
+         "custo_usd_est": custo, "minutos_est": minutos, "vira_regra": False,
+         "volta": f"A {v} continua guardada. Vale só para este projeto: não vira regra da casa."}
     avisos = []
     if trecho is not None:
         avisos.append(f"Este texto repete algo que veio de fora (fala de vídeo ou texto de cliente): “{trecho}”. "
@@ -546,7 +545,7 @@ def cartao_pedido(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
 
 
 # ---------------- execução (as mesmas funções das rotas antigas) ----------------
-def executar_ajuste(pid: str, versao: str, texto: str, vira_regra: bool = True, *, vozes: str | None = None, cfg=None,
+def executar_ajuste(pid: str, versao: str, texto: str, vira_regra: bool = False, *, vozes: str | None = None, cfg=None,
                     t_player: float | None = None) -> dict:
     from motor.api import direcao
     if vozes and vozes != _pedido_atual(cfg, pid).get("vozes"):

@@ -9,7 +9,21 @@ O que se conserta aqui, sem modelo e sem chamada paga:
   as mesmas funções da conferência; o resto do filme anda no mapa de tempo de `cortes.aplicar`.
 
 O que não se conserta aqui (voz_externa, frase_repetida, tom de sala...) volta na lista `restantes`: aí a direção normal assume,
-como antes. Sem nada consertado, nada muda."""
+como antes. Sem nada consertado, nada muda.
+
+15/12 (releitura do editor, onda 3: "conserto nunca reduz camadas criativas"): o conserto só apagava. Trocava a imagem de apoio
+pelo plano de quem fala, silenciava o som do lugar e tirava a logo do cliente para a conferência passar. Agora:
+- cobertura_sintonia: o apoio FICA. Só o take da própria fala deslocado (mesma câmera, mesmo trecho de fonte, boca fora de
+  sincronia) é ressincronizado no lugar (`ressincronizar_cobertura`: o mesmo take, alinhado à voz). O resto vai para o diretor.
+- voz_externa: conversa de fundo no som direto não é mais silenciada (vai para o diretor). Som direto que passa do fim da
+  gravação sai (não existe som ali para tirar).
+- logo_100: logo do cliente sem vetor possível não sai mais do fecho (vai para o diretor).
+- quadros_pretos (novo): buraco sem plano no EDL (Super Kal 15-12: a voz fala sobre 0,8 s de preto) é coberto esticando o
+  plano vizinho (`cobrir_buracos`), sem tirar nada.
+- legenda_sobre_rosto e legenda_contraste (novos; as checagens só avisam): entram no mesmo conserto quando alguma outra
+  checagem reprovou ("todos os achados numa correção só"). Rosto: a legenda muda de altura só no plano do cruzamento
+  (`legendas.y_trechos`, o mesmo campo que montagem/rostos.py respeita). Contraste: a palavra-chave troca de cor quando a outra
+  cor lê melhor no fundo medido (`corChave`) e, quando o contrato da legenda tiver o campo `contorno`, liga o contorno escuro."""
 from __future__ import annotations
 
 import copy
@@ -18,9 +32,17 @@ import re
 from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
-IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100")
+IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
+                    "quadros_pretos")
+AVISOS_CONSERTAVEIS = ("legenda_sobre_rosto", "legenda_contraste")   # 15/12: só avisam; consertados junto quando algo reprovou
+RESSINC_MAX_S = 2.0        # 15/12: deslocamento máximo do take da própria fala que a ressincronia aceita
+Y_LEGENDA_MIN = 0.25       # 15/12: a legenda não sobe acima disto ao sair de cima do rosto
 RE_LOGO_PNG_MARCA = re.compile(r"^(?:/@abs)?/?(?:[^\s]*/)?marcas/([a-z0-9][a-z0-9-]{0,39})/logo\.png$")
 Y_LEGENDA_MAX = 0.66       # a zona segura (QA) barra texto abaixo de ~0,70 da altura com legenda de 2 linhas (V38, 29/11)
+# 15/12 (revisão): meia altura do bloco de legenda, em fração da altura (cinética: chave de 330 px + 2 linhas de 72 px;
+# cinema: chave de 163 px + 2 linhas de 42 px), e a folga entre o bloco e o rosto
+MEIA_BLOCO = {"legenda_cinetica": 0.12, "legenda_cinema": 0.07}
+MARGEM_ROSTO = 0.02
 
 
 def _src(x: dict, t: float) -> float:
@@ -33,8 +55,50 @@ def _modelo(planos: list[dict], fonte: str, t: float, excluir: str) -> dict | No
     return min(cand, key=lambda p: abs((float(p["t0"]) + float(p["t1"])) / 2 - t)) if cand else None
 
 
+def ressincronizar_cobertura(edl: dict, reprovados: list[str]) -> tuple[list[str], list[str]]:
+    """15/12: o take da própria fala deslocado volta para a sincronia, no lugar: o plano reprovado que cruza UMA peça de voz da
+    mesma câmera e mostra o mesmo trecho de fonte dela (`CS.mesmo_trecho`), a menos de RESSINC_MAX_S, ganha o `s0` que põe a boca
+    na voz. Nada sai do filme. Devolve (notas, ids que não têm esse conserto)."""
+    vozes = edl.get("voz") or []
+    notas, sem = [], []
+    for p in edl.get("planos") or []:
+        if p["id"] not in set(reprovados or []):
+            continue
+        cruz = [x for x in CS.cruzamentos([p], vozes) if not x["sincronizado"]]
+        vs = {x["voz"] for x in cruz}
+        v = next((q for q in vozes if q["id"] in vs), None) if len(vs) == 1 else None
+        if v is None or p.get("janela") or not any(CS.mesmo_trecho(p, v, x["a"], x["b"]) for x in cruz):
+            sem.append(p["id"])
+            continue
+        novo_s0 = _src(v, float(p["t0"]))
+        desloc = novo_s0 - float(p["s0"])
+        if abs(desloc) > RESSINC_MAX_S or novo_s0 < 0:
+            sem.append(p["id"])
+            continue
+        vel_v = float(v.get("vel", 1.0) or 1.0)
+        # 15/12 (revisão da onda 3): o take que atravessa um corte seco na voz (duas peças da mesma fonte, trechos diferentes)
+        # não pode trocar uma sincronia por outra. Ressincronizar com a 2a peça tirava a 1a de sincronia, a volta seguinte
+        # desfazia, e o laço ia até o teto de consertos (uma montagem inteira por volta). Só ressincroniza se nenhum cruzamento
+        # que estava sincronizado sai de sincronia; senão vai para o diretor com o motivo.
+        ja_ok = {x["voz"] for x in CS.cruzamentos([p], vozes) if x["sincronizado"]}
+        teste = dict(p, s0=round(novo_s0, 4), vel=vel_v)
+        perde = sorted({x["voz"] for x in CS.cruzamentos([teste], vozes) if x["voz"] in ja_ok and not x["sincronizado"]})
+        if perde:
+            sem.append(p["id"])
+            DIAGNOSTICO["cobertura_sintonia"] = (f"{p['id']} atravessa um corte na voz: sincronizar com {v['id']} tiraria "
+                                                 f"{', '.join(perde)} de sincronia (precisa partir o plano na emenda)")
+            continue
+        mudou_vel = abs(float(p.get("vel", 1.0) or 1.0) - vel_v) > 1e-6
+        p["s0"], p["vel"] = round(novo_s0, 4), vel_v              # a imagem anda na velocidade da voz (Super Kal v1: 1,0 x 1,12)
+        notas.append((f"{p['id']}: o take da fala {v['id']} volta para a sincronia ({desloc:+.2f} s na fonte"
+                      + (f", velocidade {vel_v:.2f} como a voz" if mudou_vel else "") + "); o plano fica").replace(".", ","))
+    return notas, sem
+
+
 def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
-    """Troca, NO LUGAR, o trecho de cada plano reprovado que cobre fala que não é dele pelo plano de quem fala. Devolve as notas."""
+    """Troca, NO LUGAR, o trecho de cada plano reprovado que cobre fala que não é dele pelo plano de quem fala. Devolve as notas.
+    15/12: `consertar` não chama mais (o conserto não troca o apoio pelo plano de quem fala para fugir da checagem); fica para
+    quem conserta à mão pedir de propósito."""
     planos = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
     vozes = {v["id"]: v for v in edl.get("voz") or []}
     alvo = set(reprovados or [])
@@ -219,10 +283,11 @@ def forcar_cortes(edl: dict, problemas: list[dict], envs: dict, offs: dict, pals
 DIAGNOSTICO: dict = {}     # por que a fala cortada não teve conserto local (vai na mensagem do editor)
 
 
-def consertar_logo(edl: dict, vetor=None) -> list[str]:
+def consertar_logo(edl: dict, vetor=None, apagar: bool = False) -> list[str]:
     """09/12 (teste no ar): versão dirigida antes da logo em vetor guarda `marcas/<cliente>/logo.png` no fecho e a conferência
     reprova ("não é vetor"). Não é caso de diretor: a chave troca para o SVG da mesma marca (`vetor(slug)` vetoriza na hora, uma
-    vez) e, sem vetor possível, a logo do cliente sai do fecho. O filme nunca fica preso por causa da logo."""
+    vez). 15/12: sem vetor possível, a logo do cliente FICA (o conserto não apaga camada; `consertar` devolve logo_100 como
+    restante). `apagar=True` é o comportamento antigo (a logo sai), só para quem pedir de propósito."""
     chaves: dict[str, str | None] = {}
 
     def troca(ch):
@@ -246,20 +311,20 @@ def consertar_logo(edl: dict, vetor=None) -> list[str]:
                 nova, eh_marca = troca(pr[k])
                 if eh_marca and nova:
                     pr[k] = nova
-                elif eh_marca:
+                elif eh_marca and apagar:
                     pr.pop(k, None)
     qa = edl.get("qa") if isinstance(edl.get("qa"), dict) else None
     if qa and qa.get("logos"):
         logos = []
         for q in qa["logos"]:
             nova, eh_marca = troca((q or {}).get("chave"))
-            if not eh_marca:
+            if not eh_marca or (not nova and not apagar):
                 logos.append(q)
             elif nova:
                 logos.append({**q, "chave": nova})
         qa["logos"] = logos
     return [f"logo de {s}: o fecho passa a usar o vetor" if ch else f"logo de {s} saiu do fecho (só existe em PNG e não deu para vetorizar)"
-            for s, ch in sorted(chaves.items())]
+            for s, ch in sorted(chaves.items()) if ch or apagar]
 
 
 def _novo_tom_sala(edl: dict, fontes) -> dict | None:
@@ -330,11 +395,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
     feitos, restantes = [], [i for i in barram if i not in IDS_CONSERTAVEIS]
     cs = barram.get("cobertura_sintonia")
     if cs:
-        notas = consertar_cobertura(novo, ((cs.get("valor") or {}).get("reprovados")) or [])
-        if notas:
-            feitos += notas
-        else:
+        # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)
+        notas, sem = ressincronizar_cobertura(novo, ((cs.get("valor") or {}).get("reprovados")) or [])
+        feitos += notas
+        if sem or not notas:
             restantes.append("cobertura_sintonia")
+            msg = (f"apoio com quem fala fora de sincronia em {', '.join(sem)}: o conserto não troca o apoio "
+                   "pelo plano de quem fala; o diretor escolhe outro apoio ou anota") if sem else "nada a ressincronizar"
+            # 15/12 (revisão): o motivo do corte na voz (ressincronizar_cobertura) fica junto
+            DIAGNOSTICO["cobertura_sintonia"] = "; ".join(x for x in (DIAGNOSTICO.get("cobertura_sintonia"), msg) if x)
     ve = barram.get("voz_externa")
     if ve:
         valor = ve.get("valor") or {}
@@ -346,22 +415,22 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         nv_outros = [a for a in nv if a.get("id") not in alem]
         diretos = {a["id"] for a in achados if a.get("tipo") == "som_direto"}
         outros = [a for a in achados if a.get("tipo") != "som_direto"]
-        mudos, curtos = [], []
+        # 15/12: o som do lugar não é silenciado para passar (conversa de fundo vai para o diretor). Só sai o som direto que
+        # passa do fim da gravação: ali não há som nenhum para tirar.
+        curtos = []
         for p in novo.get("planos") or []:
             base = p["id"].split("p")[0] if "p" in p["id"][1:] else p["id"]
             if p.get("som_direto_db") is None:
                 continue
-            if p["id"] in diretos or base in diretos:
-                p["som_direto_db"] = None
-                mudos.append(p["id"])
-            elif p["id"] in alem or base in alem:
+            if (p["id"] in alem or base in alem) and not (p["id"] in diretos or base in diretos):
                 p["som_direto_db"] = None
                 curtos.append(p["id"])
-        if mudos:
-            feitos.append(f"som direto silenciado em {', '.join(mudos)} (tinha conversa de fundo)")
         if curtos:
             feitos.append(f"som direto retirado em {', '.join(curtos)} (a gravação acaba antes do fim do plano)")
-        if outros or nv_outros or not (mudos or curtos):
+        if diretos:
+            DIAGNOSTICO["voz_externa"] = (f"conversa de fundo no som direto de {', '.join(sorted(diretos))}: o conserto não silencia o som "
+                                          "do lugar; o diretor escolhe outro trecho")
+        if diretos or outros or nv_outros or not curtos:
             restantes.append("voz_externa")
     lg = barram.get("logo_100")
     if lg:
@@ -372,6 +441,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             feitos += notas
         else:
             restantes.append("logo_100")
+            if ruins:
+                DIAGNOSTICO["logo_100"] = "logo sem vetor possível: o conserto não tira a logo do fecho; o diretor (ou o cadastro da marca) resolve"
     ts_ = barram.get("tom_sala_sem_voz")
     if ts_:
         nts = _novo_tom_sala(novo, fontes) if fontes is not None else None
@@ -435,5 +506,163 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             _limpar_legenda(novo)
             feitos += [f"voz {x['depois']} separada de {x['antes']} ({x['s']:.2f} s por cima; sairia em dobro)".replace(".", ",")
                        for x in sb["sobrepostas"]]
-    # 09/12: o texto sai de cima do rosto por medida, a cada montagem (montagem/rostos.py); descer a legenda às cegas aqui brigava com ele
+    qp = barram.get("quadros_pretos")
+    if qp:
+        notas, falta = cobrir_buracos(novo)
+        feitos += notas
+        if falta or not notas:
+            restantes.append("quadros_pretos")
+            DIAGNOSTICO["quadros_pretos"] = (f"buraco sem plano que o plano vizinho não cobre: {falta}" if falta
+                                             else "preto com plano por cima (cena escura ou render): vai para o diretor")
+    # 15/12: avisos das regras do dono com conserto, no mesmo passo (só quando alguma checagem reprovou e o conserto roda).
+    # 15/12 (revisão): e só quando algo que BARRA foi consertado. Sem isso, um aviso bastava para virar versão nova com a mesma
+    # reprovação (gastava uma volta e um número de versão, e mexia no corte escrito à mão sem motivo que barre)
+    avisos = {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("id") in AVISOS_CONSERTAVEIS}
+    if not feitos and avisos:
+        DIAGNOSTICO["avisos"] = "avisos de legenda ficam para quando algo que barra for consertado: " + ", ".join(sorted(avisos))
+        avisos = {}
+    if "legenda_sobre_rosto" in avisos:
+        notas, motivo = afastar_legenda_do_rosto(novo, avisos["legenda_sobre_rosto"].get("valor") or [])
+        feitos += notas
+        if motivo:
+            DIAGNOSTICO["legenda_sobre_rosto"] = motivo
+    if "legenda_contraste" in avisos:
+        notas, motivo = ajustar_contraste(novo, avisos["legenda_contraste"].get("valor") or {})
+        feitos += notas
+        if motivo:
+            DIAGNOSTICO["legenda_contraste"] = motivo
+    # 09/12: o texto sai de cima do rosto por medida, a cada montagem (montagem/rostos.py); descer a legenda às cegas aqui brigava com
+    # ele. 15/12: o que sobra DEPOIS da montagem (medido no filme pronto) vira y_trechos do plano, que rostos.py mantém
     return novo, feitos, sorted(set(restantes))
+
+
+# ------------------------------------------------------------------ 15/12: consertos que não apagam
+def cobrir_buracos(edl: dict) -> tuple[list[str], list]:
+    """Buraco sem plano no EDL (preto na tela) coberto pelo plano vizinho, NO LUGAR: o 1o buraco (antes do 1o plano) puxa o
+    começo do plano seguinte para trás (s0 recua junto, o take continua o mesmo); buraco no meio estica o plano anterior para a
+    frente. Plano sincronizado com a voz continua sincronizado (o relógio da fonte anda junto). -> (notas, buracos que sobraram)."""
+    from motor.etapas.qa.quadros_pretos import buracos_sem_plano
+    notas, falta = [], []
+    planos = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
+    for a, b in buracos_sem_plano(edl):
+        depois = next((p for p in planos if abs(float(p["t0"]) - b) < 1e-3 and not p.get("janela")), None)
+        antes = next((p for p in reversed(planos) if abs(float(p["t1"]) - a) < 1e-3 and not p.get("janela")), None)
+        if depois is not None and (antes is None or a < 1e-3):
+            vel = float(depois.get("vel", 1.0) or 1.0)
+            recua = (float(depois["t0"]) - a) * vel
+            if float(depois["s0"]) - recua < -1e-6 or depois.get("rampa"):
+                falta.append([a, b])
+                continue
+            depois["s0"] = round(float(depois["s0"]) - recua, 4)
+            depois["t0"] = round(a, 4)
+            notas.append(f"{depois['id']}: começa em {a:.2f} s em vez de {b:.2f} s (cobre o preto sem plano)".replace(".", ","))
+        elif antes is not None and not antes.get("rampa"):
+            antes["t1"] = round(b, 4)
+            notas.append(f"{antes['id']}: vai até {b:.2f} s (cobre o preto sem plano em {a:.2f}-{b:.2f} s)".replace(".", ","))
+        else:
+            falta.append([a, b])
+    return notas, falta
+
+
+def afastar_legenda_do_rosto(edl: dict, achados: list) -> tuple[list[str], str | None]:
+    """A legenda que ainda cruza o rosto no filme pronto (legenda_sobre_rosto, com a caixa do rosto) muda de altura SÓ no plano
+    do cruzamento (`legendas.y_trechos` [t0, t1, y], do plano inteiro: a legenda não pula a cada palavra): vai para baixo do
+    queixo se cabe na zona segura, senão para cima da testa. Nada sai. -> (notas, motivo de não ter feito)."""
+    leg = edl.get("legendas") or {}
+    if leg.get("modelo") not in ("legenda_cinetica", "legenda_cinema"):
+        return [], f"a altura por trecho só existe na legenda cinética e na cinema (esta é {leg.get('modelo') or 'legenda'})"
+    com_caixa = [a for a in achados if isinstance(a, dict) and isinstance(a.get("rosto"), (list, tuple)) and len(a["rosto"]) == 2]
+    if not com_caixa:
+        return [], "o achado não trouxe a caixa do rosto"
+    planos = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
+    trechos = [list(x) for x in leg.get("y_trechos") or []]
+    y_base = float(leg.get("y", 0.62 if leg.get("modelo") != "legenda_cinema" else 0.72))
+    notas, feitos_planos, sem = [], set(), []
+    for a in sorted(com_caixa, key=lambda a: a["t"]):
+        t = float(a["t"])
+        p = next((q for q in planos if float(q["t0"]) <= t < float(q["t1"])), None)
+        if p is None or p["id"] in feitos_planos:
+            continue
+        topo, base = float(a["rosto"][0]), float(a["rosto"][1])
+        y_ant = next((float(x[2]) for x in trechos if float(x[0]) <= t < float(x[1])), y_base)
+        # 15/12 (revisão): `y` é o CENTRO do bloco (legenda_cinetica.js), e a palavra-chave de 330 px ocupa ~0,17 da altura.
+        # A conta usa a meia altura do bloco (topo do bloco abaixo do queixo, base do bloco acima da testa) e nunca move a
+        # legenda NA DIREÇÃO do rosto: antes, y 0,62 com rosto até 0,50 ia para 0,60 (subia e continuava no queixo).
+        meia = MEIA_BLOCO.get(leg.get("modelo"), 0.12)
+        y_baixo, y_cima = round(base + MARGEM_ROSTO + meia, 3), round(topo - MARGEM_ROSTO - meia, 3)
+        if y_ant >= y_baixo or y_ant <= y_cima:
+            sem.append(p["id"])          # pela conta do bloco já está fora do rosto: não mexe às cegas
+            continue
+        if y_baixo <= Y_LEGENDA_MAX:
+            y = y_baixo                  # desce (y_baixo > y_ant)
+        elif y_cima >= Y_LEGENDA_MIN:
+            y = y_cima                   # sobe (y_cima < y_ant)
+        else:
+            sem.append(p["id"])
+            continue
+        t0, t1 = round(float(p["t0"]), 3), round(float(p["t1"]), 3)
+        trechos = [x for x in trechos if not (float(x[0]) < t1 and float(x[1]) > t0)] + [[t0, t1, y]]
+        feitos_planos.add(p["id"])
+        notas.append(f"legenda sai de cima do rosto no plano {p['id']} ({t0:.2f}-{t1:.2f} s): altura {y_ant:.2f} -> {y:.2f}".replace(".", ","))
+    if notas:
+        leg["y_trechos"] = sorted(trechos)
+        edl["legendas"] = leg
+    return notas, (f"sem altura livre (rosto grande ou já fora pela conta do bloco) no plano {', '.join(sem)}" if sem else None)
+
+
+VERMELHO_CHAVE, AMBAR_CHAVE = (229, 35, 27), (245, 184, 77)     # as cores da palavra-chave do kit (RGB)
+
+
+def _schema_legenda_aceita(campo: str) -> bool:
+    """O contrato do EDL (packages/schemas/edl.schema.json) aceita `legendas.<campo>`? (legendas tem additionalProperties false)"""
+    import json
+
+    from motor import config
+    try:
+        sc = json.loads((config.SCHEMAS / "edl.schema.json").read_text(encoding="utf-8"))
+        return campo in (((sc.get("properties") or {}).get("legendas") or {}).get("properties") or {})
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
+    """Legenda com pouco contraste (legenda_contraste, com a cor da letra e do fundo de cada amostra baixa), sem apagar nada:
+    1. a tinta que falha é a palavra-chave (vermelho ou âmbar) e a outra cor da chave lê melhor no MESMO fundo medido: troca
+       `legendas.corChave` (só a cinética tem as duas cores);
+    2. a letra que falha é a branca (ou a troca não resolve): contorno escuro (`legendas.contorno`), quando o contrato da
+       legenda tiver o campo; sem ele, o motivo diz o que falta. -> (notas, motivo do que ficou)."""
+    from motor.etapas.qa.legenda_contraste import MINIMO, razao
+    leg = edl.get("legendas") or {}
+    baixas = [b for b in (valor or {}).get("baixas") or [] if isinstance(b, dict) and b.get("letra") and b.get("fundo")]
+    if not baixas:
+        return [], "sem as amostras baixas no relatório"
+    bgr = lambda rgb: list(rgb)[::-1]                                    # noqa: E731 - razao() recebe BGR
+    eh = lambda letra, cor: max(abs(int(x) - int(y)) for x, y in zip(letra, cor)) <= 40   # noqa: E731
+    chave = [b for b in baixas if eh(b["letra"], VERMELHO_CHAVE) or eh(b["letra"], AMBAR_CHAVE)]
+    resto = [b for b in baixas if b not in chave]
+    notas, motivos = [], []
+    if chave and leg.get("modelo") == "legenda_cinetica":
+        atual = "ambar" if leg.get("corChave") == "ambar" else "vermelho"
+        outra = "vermelho" if atual == "ambar" else "ambar"
+        cor = {"vermelho": VERMELHO_CHAVE, "ambar": AMBAR_CHAVE}
+        med = lambda nome: sorted(razao(bgr(cor[nome]), bgr(b["fundo"])) for b in chave)[len(chave) // 2]   # noqa: E731
+        if med(outra) > med(atual) + 0.2:
+            leg["corChave"] = outra
+            edl["legendas"] = leg
+            notas.append(f"palavra-chave da legenda passa de {atual} para {outra}: contraste mediano {med(atual):.1f}:1 -> "
+                         f"{med(outra):.1f}:1 nos fundos medidos".replace(".", ","))
+            if med(outra) < MINIMO:
+                resto += chave
+        else:
+            resto += chave
+    elif chave:
+        resto += chave
+    if resto:
+        if _schema_legenda_aceita("contorno"):
+            leg["contorno"] = True
+            edl["legendas"] = leg
+            notas.append(f"legenda ganha contorno escuro ({len(resto)} amostra(s) abaixo de {MINIMO:.0f}:1)")
+        else:
+            motivos.append(f"{len(resto)} amostra(s) pedem contorno ou caixa na legenda, e o contrato da legenda ainda não tem o campo "
+                           "`contorno` (packages/schemas/edl.schema.json, montagem/overlay.py e os modelos de legenda do kit)")
+    return notas, ("; ".join(motivos) or None)

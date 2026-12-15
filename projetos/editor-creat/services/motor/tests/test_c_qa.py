@@ -8,12 +8,22 @@ import pytest
 from motor import config
 
 
-def _video(tmp_path, nome="f.mp4", preto_ate=0.0, dur=2.0):
+def _laco(sr: int, dur: float, periodo: float = 0.9) -> np.ndarray:
+    """15/12: som com laço DE VERDADE: o mesmo trecho com sílabas (ruído modulado a 4 Hz) tocado de novo a cada `periodo` s
+    (a frase_repetida agora só reprova o que se confirma no som: a mesma janela tocada duas vezes)."""
+    rng = np.random.default_rng(7)
+    n = int(periodo * sr)
+    tt = np.arange(n) / sr
+    trecho = rng.normal(0, 1, n) * (0.15 + 0.85 * np.abs(np.sin(2 * np.pi * 4 * tt)))
+    return np.tile(trecho, int(np.ceil(dur / periodo)))[: int(dur * sr)]
+
+
+def _video(tmp_path, nome="f.mp4", preto_ate=0.0, dur=2.0, laco=False):
     import pyloudnorm as pyln
     import soundfile as sf
     sr = 48000
     t = np.arange(int(dur * sr)) / sr
-    x = 0.1 * np.sin(2 * np.pi * 440 * t)
+    x = 0.1 * np.sin(2 * np.pi * 440 * t) if not laco else 0.1 * _laco(sr, dur)
     x = x * 10 ** ((-14 - pyln.Meter(sr).integrated_loudness(np.stack([x, x], 1))) / 20)   # estéreo: mede como sai
     w = tmp_path / "a.wav"
     sf.write(w, np.stack([x, x], 1).astype(np.float32), sr)
@@ -96,11 +106,13 @@ class _Falso:
     ("pessoal que vai competir aqui", "vai competir agora vai competir agora", False),
 ])
 def test_frase_repetida_e_tom_de_sala(tmp_path, dados, monkeypatch, mix, amb, deve_passar):
+    """15/12: o som do filme agora tem o laço de verdade (a mesma janela de 0,9 s tocada de novo, no tempo das palavras do
+    transcritor falso): a frase repetida só reprova confirmada no som. O mesmo texto sobre som sem laço: test_onda3_regua.py."""
     from motor.etapas import qa
-    f = _video(tmp_path)
+    f = _video(tmp_path, dur=3.0, laco=True)
     monkeypatch.setattr(qa.Conferencia, "transcrever", lambda self, nome, arq, **k: _Falso({"mix": mix, "stem_ambiente": amb})(nome, arq))
     edl = _edl(voz=[{"id": "V1", "fonte": "a", "s0": 0, "s1": 1, "t0": 0, "t1": 1, "texto": "pessoal que vai competir aqui"}],
-               tom_sala={"fonte": "b", "s0": 0, "s1": 2})
+               tom_sala={"fonte": "b", "s0": 0, "s1": 2}, duracao=3.0)
     stems = {"ambiente": str(f)}
     rel = qa.conferir(f, edl, config.carregar(), stems=stems, mix=f, so=["frase_repetida", "tom_sala_sem_voz"])
     assert rel["aprovado"] is deve_passar, rel["checagens"]
@@ -129,9 +141,10 @@ def test_checagem_que_quebra_reprova(tmp_path, dados, monkeypatch):
     ([{"id": "P1", "fonte": "a", "s0": 0, "t0": 0.0, "t1": 2.0, "vel": 1.0, "som_direto_db": -20}], False),   # laço DENTRO do som direto
 ])
 def test_frase_repetida_no_direto_so_conta_onde_ha_som_direto(tmp_path, dados, monkeypatch, planos, deve_passar):
-    """27/11 (V9 dos Bastidores): "e o que" 74x num stem direto com 2,2 s de som; o resto era silêncio normalizado."""
+    """27/11 (V9 dos Bastidores): "e o que" 74x num stem direto com 2,2 s de som; o resto era silêncio normalizado.
+    15/12: o stem tem o laço de verdade (ver _laco); sem ele, a repetição não se confirma no som e não reprova."""
     from motor.etapas import qa
-    f = _video(tmp_path)
+    f = _video(tmp_path, dur=3.0, laco=True)
     monkeypatch.setattr(qa.Conferencia, "transcrever",
                         lambda self, nome, arq, **k: _Falso({"mix": "pessoal que vai competir aqui", "stem_direto": "e o que e o que e o que"})(nome, arq))
     edl = _edl(voz=[{"id": "V1", "fonte": "a", "s0": 0, "s1": 1, "t0": 0, "t1": 1, "texto": "pessoal que vai competir aqui"}])

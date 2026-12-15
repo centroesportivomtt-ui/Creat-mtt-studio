@@ -31,7 +31,12 @@ import subprocess
 
 import numpy as np
 
-ID, BLOQUEIA = "estab_borda", False
+# 15/12 (onda 3): só avisa até a calibragem no gabarito. Para segurar a entrega, troque BLOQUEIO_LIGADO para True. Conferido em
+# 15/12 no Super Kal v6 (quadros reais): as 2 "bordas pretas" acusadas (6,6 s e 13,1 s, lado de baixo) são o banco preto do carro
+# na cena, não preenchimento da estabilização: 0 de 2 confirmadas. A régua de borda confunde objeto escuro na beira com borda e
+# não pode segurar a entrega assim; falta também conserto (reestabilizar com recorte mínimo).
+BLOQUEIO_LIGADO = False
+ID, BLOQUEIA = "estab_borda", BLOQUEIO_LIGADO
 PRETO = 8                # cinza (0-255) até onde o pixel é o preto do preenchimento (vinheta de cena média fica acima)
 MIOLO_ESCURO = 40        # mediana do miolo abaixo disso: cena escura, a borda não se mede
 BORDA_PX = 4             # profundidade mínima da faixa, em px na saída 1080

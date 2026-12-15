@@ -55,7 +55,8 @@ def test_ajuste_forjado_nao_age_sem_o_toque_e_o_toque_e_unico(app_conversa):
         pid = novo_projeto(c, estado="entregue", versoes=[("v1", "entregue")])
         conf, _ = _cartao(c, pid, "propor_ajuste", {"versao": "v1", "o_que_mudar": "  Cortar o silêncio de 0:12   a 0:14. "}, "toolu_aj1")
         assert conf and conf["acao"] == "ajuste" and conf["texto_exato"] == "Cortar o silêncio de 0:12 a 0:14."
-        assert conf["refaz"] == ["direcao", "montagem", "qa"] and conf["vira_regra"] is True and conf["custo_usd_est"] == 0.40
+        # 15/12 (decisão do dono): o ajuste da conversa vale só para este filme (antes vira_regra vinha True)
+        assert conf["refaz"] == ["direcao", "montagem", "qa"] and conf["vira_regra"] is False and conf["custo_usd_est"] == 0.40
         assert esperar_fim(pid)[0]["dados"]["stop"] == "pausa"
         assert _jobs(pid) == []                                                 # nada rodou
         url = f"/v1/projetos/{pid}/conversa/confirmar"
@@ -77,7 +78,8 @@ def test_ajuste_forjado_nao_age_sem_o_toque_e_o_toque_e_unico(app_conversa):
         esperar_fim(pid, 2)
         conferir_eventos_da_conversa(pid)
     tr = f.pedidos[0]["messages"][-1]["content"][0]
-    assert tr["tool_use_id"] == "toolu_aj1" and json.loads(tr["content"]) == {"feito": True, "nova_direcao": True}
+    # 15/12 (decisão do dono): o ajuste vale só neste projeto, e o Nimbus fica sabendo (so_neste_projeto)
+    assert tr["tool_use_id"] == "toolu_aj1" and json.loads(tr["content"]) == {"feito": True, "nova_direcao": True, "so_neste_projeto": True}
 
 
 def test_dizer_nao_nao_muda_nada(app_conversa):
@@ -530,6 +532,7 @@ def test_nota_que_vira_regra_vai_ao_livro(app_conversa, monkeypatch):
     monkeypatch.setattr(loja.Loja, "registrar_reprovacao", com_uso)
     with app_conversa() as c:
         pid = novo_projeto(c, versoes=[("v1", "entregue")])
-        assert c.post(f"/v1/projetos/{pid}/versoes/v1/reprovar", json={"motivo": "mais curto"}).status_code == 200
+        # 15/12: a regra (e a chamada que a escreve) só existe quando o dono marca vira_regra
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/reprovar", json={"motivo": "mais curto", "vira_regra": True}).status_code == 200
     linhas = [json.loads(x) for x in (config.carregar().dados / "gastos.jsonl").read_text().splitlines()]
     assert [(x["o_que"], x["projeto"], x["versao"]) for x in linhas] == [("regra", pid, "v1")]

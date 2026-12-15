@@ -215,14 +215,16 @@ def test_cartao_com_a_chave_desligada_nao_executa_e_fica_para_depois(app_convers
         assert r.status_code == 200 and r.json()["feito"] is True
 
 
-def test_ajuste_diz_que_vale_para_todos_e_so_neste_projeto_nao_grava_regra(app_conversa):
-    """Achado médio (segurança): o ajuste virava regra global sem o dono saber. Agora o cartão diz e dá para escolher."""
+def test_ajuste_vale_so_neste_projeto_e_nao_grava_regra(app_conversa):
+    """Achado médio (segurança): o ajuste virava regra global sem o dono saber.
+    15/12 (decisão do dono, releitura item 2): o ajuste da conversa vale só para este filme, sempre; regra da casa nunca nasce
+    dele (antes o cartão vinha com vira_regra True e um botão "Só neste projeto")."""
     with app_conversa() as c:
         pid = novo_projeto(c, estado="entregue", versoes=[("v1", "entregue")])
         conf = _cartao(c, pid, {"versao": "v1", "o_que_mudar": "cortar o silêncio do começo do filme"}, "toolu_s1")
-        assert conf["vira_regra"] is True and "TODOS os projetos" in conf["volta"] and "atencao" not in conf
+        assert conf["vira_regra"] is False and "só para este projeto" in conf["volta"] and "atencao" not in conf
         r = c.post(f"/v1/projetos/{pid}/conversa/confirmar",
-                   json={"tool_use_id": "toolu_s1", "sim": True, "entrada_hash": conf["entrada_hash"], "so_neste_projeto": True})
+                   json={"tool_use_id": "toolu_s1", "sim": True, "entrada_hash": conf["entrada_hash"]})
         assert r.status_code == 200 and r.json()["feito"] is True
         assert "só para este projeto" in eventos(pid, "resposta")[0]["dados"]["detalhe"]
         mem = pathlib.Path(os.environ["EDITOR_MEMORIA"])
