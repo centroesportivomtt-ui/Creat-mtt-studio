@@ -1160,9 +1160,14 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     if cxs is not None:                                     # 03/12 (bloco 6): o corte seco da janela no quadro exato
         rf = info.setdefault("reframe", {"algo": RF.ALGO, "do_edl": True})
         rf["cortes_quadro"] = RF.refinar(cxs, cys, ts, traj, dist, dicas=p.get("cor_cenas"))
-        jw = RF.largura_janela(m.w, m.h, fmt, zmin)
-        rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
-        rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)
+        if RF.alta(m.w, m.h, fmt):                          # 15/12: na vertical, o passo e o passeio são em alturas de janela
+            jh = RF.altura_janela(m.w, m.h, fmt, zmin)
+            rf["salto_max"] = round(RF.salto_max(cys, jh), 4)
+            rf["passeio"] = round(float((np.max(cys) - np.min(cys)) / max(1e-9, jh)), 3)
+        else:
+            jw = RF.largura_janela(m.w, m.h, fmt, zmin)
+            rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
+            rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)
     cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
     modo = modo_intermediario(saida)
     ext = INTERMEDIARIOS[modo]["ext"]
@@ -1331,13 +1336,16 @@ def com_reframe(p: dict, arq: str, fmt: dict, rostos: str | None) -> tuple[dict,
     except Exception:  # noqa: BLE001 - sem meta não há como decidir: segue como antes
         return p, None
     w, h = (m.h, m.w) if int(p.get("giro") or 0) in (90, 270) else (m.w, m.h)
-    if not m.tem_video or not RF.larga(w, h, fmt):
+    # 15/12 (item 11): fonte mais ALTA que a saída (o 9:16 do celular num filme 4:5, 1:1 ou 16:9) também segue o rosto, na
+    # vertical. Antes só a fonte larga seguia, e a janela do 4:5 ficava parada onde o resolvedor pôs.
+    ex = RF.eixo(w, h, fmt) if m.tem_video else None
+    if ex is None:
         return p, None
     if not RF.ativo():
         return p, "desligado"
     if not rostos:
         return p, "sem_detector"
-    return {**p, "reframe": f"{RF.ALGO}:yunet", "_rostos": rostos}, "seguindo"
+    return {**p, "reframe": f"{RF.ALGO_Y if ex == 'y' else RF.ALGO}:yunet", "_rostos": rostos}, "seguindo"
 
 
 def _look_novo(p: dict) -> bool:

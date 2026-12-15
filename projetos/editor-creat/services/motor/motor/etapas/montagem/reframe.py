@@ -20,6 +20,13 @@ mais larga que a saída (9:16 x 1,05), o render do plano calcula uma TRAJETÓRIA
 
 `trajeto` = [[s, cx, cy], ...]: s no tempo do clipe (o mesmo de `s0`), cx/cy fração da fonte (já girada). Dois pontos com o
 mesmo `s` = corte seco. Entre os pontos, interpolação LINEAR (o smoothstep do `enquadre` anda e para a cada chave).
+
+15/12 (releitura, item 11 "formato preso no vertical"): o mesmo reenquadre na VERTICAL. Com o formato no pedido, a fonte do
+celular (9:16) vira 4:5, 1:1 ou 16:9: agora a fonte é mais ALTA que a saída e a janela precisa andar para cima e para baixo
+(antes nada mudava e a janela ficava parada no centro que o resolvedor deu: quem se mexia saía do quadro ou da zona segura).
+Mesmo caminho (zona morta, teto, preso no rosto, suavização), no eixo y e em alturas de janela; o rosto fica um pouco acima
+do meio da janela (ROSTO_ACIMA), como no enquadramento de quem fala. Algoritmo próprio (`ALGO_Y`) na chave do cache: os planos
+horizontais já em cache (ALGO) não mudam.
 """
 from __future__ import annotations
 
@@ -48,6 +55,8 @@ COBERTURA_MIN = 0.25         # a trilha escolhida tem de aparecer em 25% da cena
 CORTE_HIST = 0.35            # mesmo limiar de planos.CORTE_HIST (distância de Bhattacharyya HSV 16x8)
 CORTE_HIST_DICA = 0.6        # nas trocas que a análise viu, o limiar cai a 60%
 LARGA = 1.05                 # fonte mais larga que a saída por este fator: reenquadra
+ALGO_Y = "rf2y"              # 15/12: reenquadre vertical (fonte mais alta que a saída: 9:16 -> 4:5, 1:1, 16:9)
+ROSTO_ACIMA = 0.08           # 15/12: o centro da janela fica 8% da altura dela ABAIXO do rosto: o rosto a 42% da altura do quadro
 
 
 def ativo() -> bool:
@@ -73,6 +82,29 @@ def larga(w: float, h: float, fmt: dict) -> bool:
     """Fonte mais larga que a saída (já com o giro aplicado): há folga lateral para a janela andar."""
     W, H = float(fmt.get("w", 1080)), float(fmt.get("h", 1920))
     return h > 0 and w / h > (W / H) * LARGA
+
+
+def alta(w: float, h: float, fmt: dict) -> bool:
+    """15/12: fonte mais ALTA que a saída (9:16 do celular para 4:5, 1:1 ou 16:9): há folga vertical para a janela andar.
+    15/12 (revisão da onda 2): nunca num filme 9:16. Gravação de tela e celular de tela alta (1080x2340, 1170x2532, 720x1600)
+    são mais altos que 9:16; com a janela andando na vertical, todo filme vertical com essas fontes mudava de enquadre e era
+    renderizado de novo (o 9:16 tinha de sair igual a antes). O reenquadre vertical é só para os formatos novos do pedido."""
+    W, H = float(fmt.get("w", 1080)), float(fmt.get("h", 1920))
+    if H > 0 and abs((W / H) - 9 / 16) < 0.02 * (9 / 16):
+        return False
+    return h > 0 and w > 0 and (W / H) > (w / h) * LARGA
+
+
+def eixo(w: float, h: float, fmt: dict) -> str | None:
+    """'x' (fonte larga: anda de lado), 'y' (fonte alta: anda para cima e para baixo) ou None (mesma proporção)."""
+    return "x" if larga(w, h, fmt) else "y" if alta(w, h, fmt) else None
+
+
+def altura_janela(w: float, h: float, fmt: dict, zoom: float) -> float:
+    """15/12: altura da janela do formato em fração da altura da fonte, no zoom dado (a mesma conta de planos.render_plano)."""
+    W, H = float(fmt.get("w", 1080)), float(fmt.get("h", 1920))
+    bh = w * H / W if w / h <= W / H else h
+    return min(1.0, bh / max(1e-6, zoom) / h)
 
 
 def largura_janela(w: float, h: float, fmt: dict, zoom: float) -> float:
@@ -214,12 +246,16 @@ def _trilhas(amostras: list, aspecto: float, hz: float) -> list[dict]:
 
 
 def trajeto(amostras: list, *, janela_w: float, cx0: float = 0.5, cy0: float = 0.45, aspecto: float = 16 / 9,
-            dicas: list | None = None, hz: float = HZ) -> tuple[list, dict]:
+            dicas: list | None = None, hz: float = HZ, eixo: str = "x", janela_h: float = 1.0) -> tuple[list, dict]:
     """Função pura. `amostras` = [{t, rostos: [[x, y, w, h, conf]], dist (histograma contra a anterior), mov (cx do que se
     mexe ou None)}] em ordem de tempo; `janela_w` = largura da janela no menor zoom do plano (fração da fonte); (cx0, cy0) = o
     centro que o resolvedor deu (a queda sem rosto nem assunto, e o desempate entre rostos); `aspecto` = largura/altura da fonte.
+    15/12: `eixo="y"` (fonte mais alta que a saída) anda na vertical, em alturas de janela (`janela_h`); sem rosto fica no
+    centro que o resolvedor deu (o "assunto" é só horizontal).
 
     Devolve (trajeto [[s, cx, cy]], relatório {cenas: [{de, ate, segue}], cortes, amostras, com_rosto})."""
+    if eixo == "y":
+        return _trajeto_y(amostras, janela_w=janela_w, janela_h=janela_h, cx0=cx0, cy0=cy0, aspecto=aspecto, dicas=dicas, hz=hz)
     if not amostras:
         return [], {"cenas": [], "cortes": 0, "amostras": 0, "com_rosto": 0}
     cortes = _cortes(amostras, dicas or [])
@@ -263,6 +299,50 @@ def trajeto(amostras: list, *, janela_w: float, cx0: float = 0.5, cy0: float = 0
         cenas.append({"de": round(float(seg[0]["t"]), 3), "ate": round(float(seg[-1]["t"]), 3), "segue": segue})
     com = sum(1 for a in amostras if a.get("rostos"))
     return pts, {"cenas": cenas, "cortes": len(cortes), "amostras": len(amostras), "com_rosto": com}
+
+
+def _trajeto_y(amostras: list, *, janela_w: float, janela_h: float, cx0: float, cy0: float, aspecto: float,
+               dicas: list | None, hz: float) -> tuple[list, dict]:
+    """15/12: o `trajeto` no eixo vertical. Mesma escolha de trilha e mesmos cortes; o caminho (zona morta, teto, preso no
+    rosto, suavização) roda sobre o y do rosto + ROSTO_ACIMA janela. O x fica no x mediano do rosto da cena (na fonte do
+    celular para 4:5 a janela já tem a largura toda e o x nem anda)."""
+    if not amostras:
+        return [], {"cenas": [], "cortes": 0, "amostras": 0, "com_rosto": 0, "eixo": "y"}
+    cortes = _cortes(amostras, dicas or [])
+    lim = [0, *cortes, len(amostras)]
+    pts: list = []
+    cenas = []
+    for a, b in zip(lim, lim[1:]):
+        seg = amostras[a:b]
+        n = len(seg)
+        trs = _trilhas(seg, aspecto, hz)
+        segue, ys, cx = "centro", None, cx0
+        if trs:
+            def nota(t):
+                my = float(np.mean([p[1] for p in t["pts"].values()]))
+                return sum(p[2] for p in t["pts"].values()) * (1 + 0.5 * max(0.0, 1 - abs(my - cy0) / 0.25))
+            t = max(trs, key=nota)
+            if len(t["pts"]) >= min(3, n) and len(t["pts"]) >= COBERTURA_MIN * n:
+                ys = _preenche([t["pts"][i][1] + ROSTO_ACIMA * janela_h if i in t["pts"] else None for i in range(n)])
+                cx = float(np.median([p[0] for p in t["pts"].values()]))
+                segue = "rosto"
+        if ys is None:
+            cy = float(np.clip(cy0, janela_h / 2, 1 - janela_h / 2)) if janela_h < 1 else 0.5
+            cam = np.full(n, cy)
+        else:
+            cam = caminho(ys, janela_h, hz)
+        cx = round(float(np.clip(cx, janela_w / 2, 1 - janela_w / 2)) if janela_w < 1 else 0.5, 4)
+        for s, c in zip(seg, cam):
+            pts.append([round(float(s["t"]), 4), cx, round(float(c), 4)])
+        if a > 0:                                           # corte seco, como no eixo x
+            ta, tb = amostras[a - 1]["t"], amostras[a]["t"]
+            meio = round((ta + tb) / 2, 4)
+            k = len(pts) - n
+            ant = pts[k - 1]
+            pts[k:k] = [[meio, ant[1], ant[2]], [meio, pts[k][1], pts[k][2]]]
+        cenas.append({"de": round(float(seg[0]["t"]), 3), "ate": round(float(seg[-1]["t"]), 3), "segue": segue})
+    com = sum(1 for a in amostras if a.get("rostos"))
+    return pts, {"cenas": cenas, "cortes": len(cortes), "amostras": len(amostras), "com_rosto": com, "eixo": "y"}
 
 
 def posicoes(traj: list, ts) -> tuple[np.ndarray, np.ndarray]:
@@ -421,9 +501,11 @@ def para_plano(p: dict, arq: str, m, ts: np.ndarray, offset: float, fmt: dict, k
                   nice=nice, pasta_cache=pasta_cache)
     zmin = min(k[1] for k in kf)
     jw = largura_janela(m.w, m.h, fmt, zmin)
+    jh = altura_janela(m.w, m.h, fmt, zmin)
+    ex = "y" if alta(m.w, m.h, fmt) else "x"               # 15/12: fonte alta (9:16 -> 4:5...) anda na vertical
     traj, rel = trajeto(am, janela_w=jw, cx0=float(kf[0][2]), cy0=float(kf[0][3]), aspecto=m.w / m.h,
-                        dicas=p.get("cor_cenas"))
-    rel.update(algo=ALGO, ms=round((time.time() - t0) * 1000), janela=round(jw, 4))
+                        dicas=p.get("cor_cenas"), eixo=ex, janela_h=jh)
+    rel.update(algo=ALGO_Y if ex == "y" else ALGO, ms=round((time.time() - t0) * 1000), janela=round(jh if ex == "y" else jw, 4))
     return traj, rel
 
 

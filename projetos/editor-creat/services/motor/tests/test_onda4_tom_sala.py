@@ -163,14 +163,20 @@ def _com_marca(tmp_path, d, cliente, cadastradas):
 
 
 def test_logo_do_cliente_entra_sozinha_quando_cadastrada(tmp_path):
+    # 15/12 (onda 2, decisão do dono): peça de cliente tem a logo DELE como protagonista do fecho (props.logo), sem a da
+    # creat.MTT ao lado (logo_cliente punha a creat embaixo) e só ela na conferência de logo
     edl = _com_marca(tmp_path, direcao(), "super_kal", {"super-kal"})
-    assert _fecho(edl)["logo_cliente"] == "marcas/super-kal/logo.png"
-    assert any(lg["chave"] == "marcas/super-kal/logo.png" for lg in edl["qa"]["logos"])
+    assert _fecho(edl)["logo"] == "marcas/super-kal/logo.png" and "logo_cliente" not in _fecho(edl)
+    assert [lg["chave"] for lg in edl["qa"]["logos"]] == ["marcas/super-kal/logo.png"]
 
 
 def test_logo_sem_cadastro_nao_vira_chave_quebrada(tmp_path):
+    # 15/12 (onda 2): cliente sem logo não ganha a da creat no lugar: o fecho vira cartão só de texto (a direção, antes,
+    # para e pede o arquivo: direcao.parar_sem_logo) e nenhuma chave de marca vai para a conferência
     edl = _com_marca(tmp_path, direcao(), "super-kal", set())
-    assert "logo_cliente" not in _fecho(edl) and all("marcas/" not in lg["chave"] for lg in edl["qa"]["logos"])
+    fecho = next(m for m in edl["motion"] if m["id"] == "fecho")
+    assert fecho["modelo"] == "cartao_tipo" and "logo_cliente" not in fecho["props"]
+    assert edl["qa"]["logos"] == []
     d = direcao()
     d["fecho"]["logo_cliente"] = "marca_que_nao_existe"
     edl2 = _com_marca(tmp_path, d, None, {"super-kal"})

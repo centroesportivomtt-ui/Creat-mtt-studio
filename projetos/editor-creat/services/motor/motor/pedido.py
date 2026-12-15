@@ -7,8 +7,9 @@ esqueciam o pedido: o @ que saiu a pedido do dono voltou na v9 de "marcos 71".
 
 O que faz (regra simples, sem custo de API):
 - `ler(texto)` classifica em pontual, revisão ou recriação e quebra o texto em itens conferíveis no EDL (sem logo, sem @,
-  trilha diferente, volume da música, gancho novo, velocidade da fala, formato). O que o motor ainda não faz (formato
-  diferente de 9:16, 3D) vira aviso ANTES de rodar, sem travar o resto do pedido.
+  trilha diferente, volume da música, gancho novo, velocidade da fala, formato). O que o motor ainda não faz (3D) vira aviso
+  ANTES de rodar, sem travar o resto do pedido. 15/12 (onda 2): o formato (9:16, 4:5, 1:1, 16:9) deixou de ser "não faço":
+  `formato_da_peca` diz em que formato a versão sai (o último pedido vivo de formato manda; sem ele, o do formulário).
 - `assinatura(edl)` e `atende(item, edl, antes)` conferem cada item no EDL montado.
 - A lista viva dos pedidos do projeto (projetos.dados["pedidos"]): `registrar`, `marcar`, `vivos`, `desfeitos`, `reaplicar`.
   Cada pedido e cada item têm estado: aberto, atendido ou revogado (o dono pediu o contrário depois).
@@ -133,9 +134,28 @@ _CAMPOS_DO_PONTUAL = (
 # o que o motor ainda não faz: aviso antes de rodar, sem travar o pedido
 _VAGO = re.compile(r"\berrad\w*|\bruim\b|\bnao gostei|\bnao curti|\bnao ficou bo[am]|\bhorrivel|\bpessim\w*|\bfei[oa]\b"
                    r"|\bnao (?:esta|ta) bo[am]|\brefaz\w*\b|\bde novo\b|\bnao serve|\bnao e isso")
-_FORMATO = re.compile(r"\b(4\s*[:x/]\s*5|1\s*[:x/]\s*1|16\s*[:x/]\s*9)\b|\bquadrad[oa]\b|\bhorizontal\b|\bdeitad[oa]\b|\bpaisagem\b|\bfeed quadrado")
+# 15/12 (onda 2): "9:16" também é pedido de formato («volta para 9:16» depois de um 4:5 revoga o 4:5)
+# 15/12 (revisão da onda 2): com o formato virando item POSSÍVEL (revoga o anterior e reformata o filme inteiro), palavra solta
+# não basta. «faz um quadrado vermelho atrás do preço» virava 1:1, «a cena dela deitada no sofá» e «tira aquele texto na
+# horizontal» viravam 16:9. Agora: a proporção escrita (4:5, 1x1, 16/9, 9:16), menos hora e data («às 9:16», «dia 16/9»), ou
+# a palavra com contexto de formato: «formato quadrado», «vídeo na horizontal», «filme deitado», «feed quadrado» ou um verbo
+# de mudar o filme («volta pro vertical», «deixa na horizontal», «passa para quadrado»). «vertical», «em pé» e «retrato» são 9:16.
+_FORMATO = re.compile(r"\b(4\s*[:x/]\s*5|1\s*[:x/]\s*1|16\s*[:x/]\s*9|9\s*[:x/]\s*16)\b")
+_NAO_FORMATO_ANTES = re.compile(r"(?:\b(?:as|aos|ate|das|desde|dia|data)\s*)$")
+_NAO_FORMATO_DEPOIS = re.compile(r"^\s*(?:h|hs|hr|hrs|horas?|min|minutos?)\b")
+_PALAVRA_FORMATO = r"(quadrad[oa]|horizontal|deitad[oa]|paisagem|vertical|em pe|retrato)\b"
+_FORMATO_PALAVRA = re.compile(
+    r"\b(?:formato|proporcao|video|filme|reel|reels|post|feed|versao|corte|enquadramento)\s+(?:(?:em|no|na|de|do|da)\s+)?"
+    r"(?:formato\s+)?" + _PALAVRA_FORMATO
+    + r"|\b(?:volt\w*|deix\w*|mant\w*|pass\w*|vir\w*|mud\w*|troc\w*|faz\w*|quero|sai\w*|coloc\w*|bot\w*|refaz\w*|mont\w*"
+    r"|export\w*)\s+(?:(?:o|a|esse|essa|este|esta)\s+(?:video|filme|reel|peca|versao|corte)\s+)?"
+    r"(?:pro|pra|para o|para a|para|no|na|em|o|a)\s+(?:formato\s+)?" + _PALAVRA_FORMATO)
 _TRES_D = re.compile(r"\b3\s?d\b|\btridimension\w*")
-AVISO_FORMATO = "Formato {f}: o editor ainda monta só em 9:16 (vertical). O filme sai em 9:16; o resto do pedido segue."
+# 15/12 (onda 2): o formato pedido é feito (era "o editor ainda monta só em 9:16"). O aviso agora diz o que muda, antes de rodar,
+# e só um formato fora da tabela (ex.: 2:3) continua impossível.
+AVISO_FORMATO = ("Formato {f} ({w}x{h}): o filme sai em {f}, não em 9:16. Reenquadre pelo rosto, legenda e zona segura do {f}; "
+                 "o resto do pedido segue.")
+AVISO_FORMATO_FORA = "Formato {f}: o editor monta em 9:16, 4:5, 1:1 e 16:9. O filme sai em 9:16; o resto do pedido segue."
 AVISO_3D = "3D: o kit do editor ainda não tem cena ou objeto 3D. O filme sai com grafismo 2D; o resto do pedido segue."
 AVISO_LOGO = ("Tirar a logo: o fecho ainda sai sempre com a logo (o perfil de marca vem na onda 2). "
               "O @ e o resto do pedido seguem.")
@@ -145,12 +165,15 @@ AVISO_VAGO = ("O pedido não diz o que mudar. O diretor refaz a direção pelo t
 
 
 def _formato_pedido(txt: str) -> str | None:
-    m = _FORMATO.search(txt)
+    for m in _FORMATO.finditer(txt):
+        if _NAO_FORMATO_ANTES.search(txt[:m.start()]) or _NAO_FORMATO_DEPOIS.search(txt[m.end():]):
+            continue                                       # «às 9:16», «dia 16/9»: hora e data, não formato
+        return re.sub(r"\s*[x/]\s*|\s*:\s*", ":", m.group(1))
+    m = _FORMATO_PALAVRA.search(txt)
     if not m:
         return None
-    if m.group(1):
-        return re.sub(r"\s*[x/]\s*|\s*:\s*", ":", m.group(1))
-    return "1:1" if "quadrad" in m.group(0) else "16:9"
+    w = next(g for g in m.groups() if g)
+    return "1:1" if w.startswith("quadrad") else "9:16" if w in ("vertical", "em pe", "retrato") else "16:9"
 
 
 def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None) -> dict:
@@ -190,10 +213,20 @@ def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, forma
     if "sem_musica" in ids:
         itens = [i for i in itens if i["id"] not in ("trilha_diferente", "volume_musica_baixo", "volume_musica_alto")]
     avisos: list[str] = []
-    f = _formato_pedido(txt) or (formato if formato and formato != "9:16" else None)
-    if f and f != "9:16":
-        itens.append({"id": "formato", "texto": f"Formato {f}", "tipo": "restricao", "campo": "formato", "possivel": False, "valor": f})
-        avisos.append(AVISO_FORMATO.format(f=f))
+    # 15/12 (onda 2): formato da tabela vira item POSSÍVEL (o resolvedor monta no tamanho dele e a conferência confere); "9:16"
+    # escrito no texto também é item (volta ao vertical). O do formulário só vira item quando não é o 9:16 de sempre.
+    from motor.etapas.montagem import formatos as FMT
+    f_txt = _formato_pedido(txt)
+    f = f_txt or (formato if formato and formato != FMT.PADRAO else None)
+    if f:
+        valido = FMT.normalizar(f)
+        itens.append({"id": "formato", "texto": f"Formato {valido or f}", "tipo": "restricao", "campo": "formato",
+                      "possivel": valido is not None, "valor": valido or f})
+        if valido is None:
+            avisos.append(AVISO_FORMATO_FORA.format(f=f))
+        elif valido != FMT.PADRAO:
+            w, h = FMT.FORMATOS[valido]
+            avisos.append(AVISO_FORMATO.format(f=valido, w=w, h=h))
     if _TRES_D.search(txt):
         itens.append({"id": "tres_d", "texto": "Elemento em 3D", "tipo": "mudanca", "campo": None, "possivel": False})
         avisos.append(AVISO_3D)
@@ -276,14 +309,25 @@ def assinatura(edl: dict | None) -> dict | None:
 
 
 def _razao(w, h) -> str | None:
-    try:
-        r = float(w) / float(h)
-    except (TypeError, ValueError, ZeroDivisionError):
+    """15/12 (onda 2): a mesma tabela de formatos da montagem (um lugar só); fora dela, 'LxA'."""
+    from motor.etapas.montagem import formatos as FMT
+    if w is None or h is None:
         return None
-    for nome, v in (("9:16", 9 / 16), ("4:5", 4 / 5), ("1:1", 1.0), ("16:9", 16 / 9)):
-        if abs(r - v) < 0.02:
-            return nome
-    return f"{w}x{h}"
+    return FMT.razao(w, h) or f"{w}x{h}"
+
+
+def formato_da_peca(pedido: dict | None, pedidos_vivos: list[dict] | None = None) -> str:
+    """15/12 (onda 2, item 11): em que formato a próxima versão sai. Manda o pedido vivo MAIS NOVO com item de formato possível
+    (o dono escreveu «Manter 4:5» na reprovação); sem ele, o formato do formulário do pedido; sem nada, 9:16. A direção decide
+    isto num ponto só, antes de qualquer caminho que resolve (motor/etapas/direcao.py, `pedido_para_resolver`, revisão de 15/12)."""
+    from motor.etapas.montagem import formatos as FMT
+    for p in reversed(pedidos_vivos or []):
+        for i in p.get("itens") or []:
+            if i.get("id") == "formato" and i.get("estado") != "revogado" and i.get("possivel", True):
+                f = FMT.normalizar(i.get("valor"))
+                if f:
+                    return f
+    return FMT.normalizar((pedido or {}).get("formato")) or FMT.PADRAO
 
 
 def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
@@ -343,7 +387,8 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
     for p in lista:
         for i in p.get("itens") or []:
             contra = set(OPOSTOS.get(i.get("id")) or ()) & novos
-            if i.get("estado") != "revogado" and (contra or (i.get("id") in novos and i.get("tipo") == "mudanca")):
+            # 15/12 (onda 2): o formato é restrição, mas um formato novo substitui o antigo («agora em 1:1» depois de «4:5»)
+            if i.get("estado") != "revogado" and (contra or (i.get("id") in novos and (i.get("tipo") == "mudanca" or i.get("id") == "formato"))):
                 i["estado"] = "revogado"
         p["estado"] = _estado_pedido(p)
     n = 1 + max((int(str(p.get("id", "pd0"))[2:] or 0) for p in lista if str(p.get("id", "")).startswith("pd")

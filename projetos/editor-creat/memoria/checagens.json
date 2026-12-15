@@ -10,7 +10,18 @@
    },
    "descricao": "O fecho mostra o arroba confirmado @creat.mtt.",
    "origem": "dono 17/11/2026",
-   "gravidade": "bloqueia"
+   "gravidade": "bloqueia",
+   "marca": "creat"
+  },
+  {
+   "id": "c_marca_da_peca",
+   "executor": "edl",
+   "tipo": "marca_da_peca",
+   "params": {},
+   "descricao": "Peça de cliente sem a creat.MTT dentro do filme: nenhum texto, logo, @ ou assinatura da casa (Aba 71) na tela, contando o que o kit desenharia sozinho por padrão. A fala que cita a creat vira aviso.",
+   "origem": "dono 15/12/2026",
+   "gravidade": "bloqueia",
+   "marca": "cliente"
   },
   {
    "id": "c_marca_sem_e",

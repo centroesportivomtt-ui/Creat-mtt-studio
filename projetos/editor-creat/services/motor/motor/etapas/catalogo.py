@@ -427,6 +427,16 @@ def _alinhamento(ctx, arm, p: str, analises: list[dict]) -> dict | None:
     return rel
 
 
+def chave_entrada(analises: list[dict], pedido, trilhas, vozes: str) -> str:
+    """O que, se mudar, refaz o catálogo (o resto reaproveita o catalogo.txt já montado).
+    15/12 (revisão da onda 2): as trilhas do acervo entram na chave. O catálogo mostra ao diretor as músicas que existem; sem
+    isto, um projeto com catálogo em cache (o Super Kal refeito do zero) continuava vendo só a 70-abas depois da subida do
+    acervo, o diretor pedia a 70-abas e o filme saía com a mesma música de sempre."""
+    ids_trilhas = sorted(str(t.get("id")) for t in trilhas or [])
+    return hash_texto(json.dumps([a["arquivo"]["id"] for a in analises]) + json.dumps(pedido, sort_keys=True, ensure_ascii=False)
+                      + json.dumps([len(json.dumps(a)) for a in analises]) + f"|vozes {vozes}" + "|trilhas " + json.dumps(ids_trilhas))
+
+
 try:
     from motor.etapas import ErroDefinitivo, etapa
 except ImportError:  # pragma: no cover
@@ -455,8 +465,7 @@ if etapa is not None:
         modelos = loja.Loja().nomes_modelos()
         from motor.etapas import falante as _fal, vozes as _vz
         voz_pronta = _fal.modelo_presente(ctx.cfg)           # o catálogo com e sem vozes rotuladas são diferentes
-        chave_in = hash_texto(json.dumps([a["arquivo"]["id"] for a in analises]) + json.dumps(pedido, sort_keys=True, ensure_ascii=False)
-                              + json.dumps([len(json.dumps(a)) for a in analises]) + f"|vozes {_vz.VERSAO} {voz_pronta}")
+        chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}")
         meta = arm.ler_json(f"projetos/{p}/catalogo.meta.json", padrao={})
         if meta.get("entrada") == chave_in and arm.existe(f"projetos/{p}/catalogo.txt"):
             return {"catalogo": meta.get("hash"), "tokens": meta.get("tokens"), "reaproveitado": True}

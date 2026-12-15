@@ -20,6 +20,8 @@ from motor.etapas import audio_vales as AV
 from motor.etapas import cor as COR
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
+from motor import marca as MARCA
+from motor.etapas.montagem import formatos as FMT
 from motor.etapas.catalogo import EQUIPE, norm, tokens
 
 LETRA = "a-zà-öø-ÿ"
@@ -266,8 +268,14 @@ class Resolvedor:
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
                  ambiente: str | None = None, vozes: str | None = None, movimentos: dict | None = None,
-                 ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None):
+                 ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None,
+                 pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
+                 formato=None, trilha_do_dono: bool = False):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
+        # 15/12 (onda 2, música; pedido da frente de música): o cliente para o livro de uso das trilhas e se a trilha foi
+        # escolhida pelo dono pelo nome (troca de música na tela: fica mesmo se tocou nos últimos filmes do cliente)
+        self.cliente = cliente
+        self.trilha_do_dono = bool(trilha_do_dono)
         # 09/12 (teste no ar): nome da equipe que o dono citou no pedido (quem chama passa); vale como confirmação para o chip
         self.nomes_confirmados = {str(n).upper() for n in (nomes_confirmados or ())}
         # corte no vale (01/12): ouvido(chave do áudio da fonte) -> envelope da conferência (audio_vales.ouvido). Sem ele, o corte
@@ -279,7 +287,11 @@ class Resolvedor:
         self.ouvinte = ouvinte
         self._tom_info: dict | None = None
         self.mov = movimentos or {}                         # arquivo -> série de motor/movimento.py (opcional)
-        self.formato = {"w": 1080, "h": 1920, "fps": 30}
+        # 15/12 (releitura, item 11): o formato é campo do pedido (9:16, 4:5, 1:1, 16:9). Até aqui era 1080x1920 fixo e «Manter
+        # 4:5» virava só aviso. Ordem: `formato` de quem chama (o pedido vivo mais novo, pedido.formato_da_peca), senão o do
+        # formulário do pedido, senão 9:16. Fora da tabela também cai no 9:16 (nunca um tamanho que a montagem não conhece).
+        self.formato = FMT.dimensoes(formato if FMT.normalizar(formato) else (pedido or {}).get("formato"))
+        self.razao = FMT.razao(self.formato["w"], self.formato["h"])
         self._amp: dict[str, float] = {}                    # clipe -> maior ampliação usada (aviso no fim)
         self._mom_usados = {cb["m"] for b in direcao.get("blocos", []) for cb in b.get("cobertura", [])}
         self.vozes = vozes if vozes in ("uma", "varias") else None
@@ -297,8 +309,24 @@ class Resolvedor:
         self._usadas_por: dict[str, str] = {}             # repetição -> id do ditado que o diretor escolheu
         self.r = modelo["ritmo"]
         self._chaves_logo: dict[str, str] = {}               # 09/12: slug -> logo.svg (o fecho usa o vetor)
-        if marca_existe is not None:                         # logo do cliente pelo código (onda 4, D48)
+        # 15/12 (releitura, C1; decisão do dono): de quem é a peça. Gancho, fecho, chip, destaque da legenda e cor saem do
+        # PERFIL da peça, não do modelo de vídeo: em peça de cliente a creat.MTT não aparece (nem logo, nem @, nem
+        # "// creat.MTT", nem chip ou cargo da casa) e o fecho leva a logo VETORIAL do cliente ou nenhuma. Quem chama passa
+        # o pedido e o nome do projeto quando tem; sem eles, vale o cliente do pedido e o que a direção põe na tela.
+        self.perfil = perfil or MARCA.perfil_da_peca(cliente=cliente, pedido=pedido, nome_projeto=nome_projeto, direcao=direcao,
+                                                     existe=marca_existe, cadastradas=marcas_cadastradas)
+        if self.perfil.get("dona") == MARCA.CLIENTE:
+            self.m = MARCA.aplicar_no_modelo(modelo, self.perfil)
+            if isinstance(direcao.get("fecho"), dict) and direcao["fecho"].get("logo_cliente") is not None:
+                # a logo do cliente é a PROTAGONISTA do fecho (props.logo); logo_cliente faria o kit pôr a creat embaixo
+                self.d = {**direcao, "fecho": {k: v for k, v in direcao["fecho"].items() if k != "logo_cliente"}}
+        elif marca_existe is not None:                       # logo do cliente pelo código (onda 4, D48)
             self.d = _com_logo_cliente(direcao, cliente, marca_existe, self.avisos, self._chaves_logo)
+
+    def _y(self, y: float) -> float:
+        """15/12 (item 11): altura de texto pensada no 9:16 -> a mesma posição relativa na zona segura do formato da peça.
+        No 9:16 devolve o mesmo número (nenhum filme vertical muda)."""
+        return FMT.y_no_formato(y, self.formato["w"], self.formato["h"])
 
     def chave_logo_cliente(self, slug: str) -> str:
         """Chave que o fecho e a conferência usam: o SVG da marca quando existe (ou foi gerado), senão o PNG (antes de 09/12)."""
@@ -559,11 +587,17 @@ class Resolvedor:
 
     # --- grade da trilha
     def _trilha(self):
-        dt = self.d.get("trilha") or {}
-        tid = dt.get("id") or (dt.get("ids") or [None])[0]
-        t = next((x for x in self.trilhas if x["id"] == tid), None) or (self.trilhas[0] if self.trilhas else None)
-        if tid and (t is None or t["id"] != tid):
-            self.avisos.append(f"trilha {tid} não está na biblioteca; usando {t['id'] if t else 'nenhuma'}")
+        """15/12 (onda 2, música; troca pedida pela frente de música): a escolha sai do acervo (motor/biblioteca.py) e não da
+        primeira trilha da lista. Trilha pedida que não existe vira aviso com o nome e o que entrou; a que tocou nos 3 últimos
+        filmes do mesmo cliente é trocada por outra do mesmo clima, com aviso (a não ser que o dono a tenha escolhido pelo nome).
+        O cliente do livro é a dona da peça (perfil de marca; casa = creat-mtt), mesmo quando o pedido não traz o campo cliente."""
+        from motor import biblioteca
+        cliente = (self.perfil or {}).get("slug") or self.cliente
+        t, av = biblioteca.escolher_da_direcao(self.trilhas, self.d.get("trilha") or {}, cliente=cliente, projeto=self.projeto,
+                                               respeitar_pedida=self.trilha_do_dono)
+        for a in av:
+            if a not in self.avisos:
+                self.avisos.append(a)
         return t
 
     def _na_batida(self, t: float, trilha) -> float:
@@ -648,8 +682,40 @@ class Resolvedor:
 
     def resolver(self) -> dict:
         if SF.ativo(self.d):                                # filme sem fala (M3): a trilha é a espinha, não a voz
-            return self._emendar_musicas(SF.resolver(self))
-        return self._emendar_musicas(self._resolver_com_fala())
+            return self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(SF.resolver(self))))
+        return self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._resolver_com_fala())))
+
+    def _formato_no_edl(self, edl: dict) -> dict:
+        """15/12 (item 11): grava o formato pedido em `origem.formato_pedido` (a conferência `formato` reprova o filme que sair
+        em outra proporção) e põe a legenda do caminho sem fala na zona do formato (lá o y vem direto do modelo)."""
+        if isinstance(edl, dict):
+            edl.setdefault("origem", {})["formato_pedido"] = self.razao
+            leg = edl.get("legendas")
+            if SF.ativo(self.d) and isinstance(leg, dict) and isinstance(leg.get("y"), (int, float)):
+                leg["y"] = self._y(leg["y"])
+        return edl
+
+    def _marca_no_edl(self, edl: dict) -> dict:
+        """15/12 (C1): a última trava da marca. Grava o perfil em `origem.marca` (a conferência lê a dona dali) e, em peça
+        de cliente, tira o que ainda for da casa: o diretor pode ter escrito «@creat.mtt» no fecho ou «SIGA A creat.MTT»
+        num rótulo, e o caminho sem fala monta as logos conferidas por conta própria."""
+        avisos = MARCA.aplicar_no_edl(edl, self.perfil)
+        for a in avisos:
+            if a not in self.avisos:
+                self.avisos.append(a)
+            riscos = edl.setdefault("qa", {}).setdefault("riscos", [])
+            if a not in riscos:
+                riscos.append(a)
+        return edl
+
+    def _logos_conferidas(self, fecho_t: float) -> list[dict]:
+        """qa.logos: a logo do fecho (a do perfil) e a do cliente ao lado, quando é peça da casa com parceiro. 15/12: peça
+        de cliente sem vetor não tem logo nenhuma no fecho, e nenhuma chave vazia vai para a conferência."""
+        t = round(fecho_t + SF.pouso_logo(self.m), 3)
+        out = [{"t": t, "chave": self.m["fecho"]["logo"]}] if self.m["fecho"].get("logo") else []
+        if (self.d.get("fecho") or {}).get("logo_cliente"):
+            out.append({"t": t, "chave": self.chave_logo_cliente(self.d["fecho"]["logo_cliente"])})
+        return out
 
     def _resolver_com_fala(self) -> dict:
         d = self.d
@@ -718,8 +784,7 @@ class Resolvedor:
             "planos": planos, "motion": motion, "legendas": legendas, "fx": fx,
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
-            "qa": {"logos": [{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": self.m["fecho"]["logo"]}]
-                   + ([{"t": round(L["fecho_t"] + SF.pouso_logo(self.m), 3), "chave": self.chave_logo_cliente(d['fecho']['logo_cliente'])}] if d["fecho"].get("logo_cliente") else []),
+            "qa": {"logos": self._logos_conferidas(L["fecho_t"]),
                    "falas_confirmadas": sorted({fd["id"] for b in d["blocos"] for fd in b["falas"] if fd.get("corrigir")}),
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
@@ -1327,14 +1392,15 @@ class Resolvedor:
         self._whips = []
         g = d.get("gancho") or {}
         if g.get("texto_tela"):
-            props = {"sobrelinha": m["gancho"].get("sobrelinha"), "linhas": g["texto_tela"], "y": m["gancho"].get("y", 0.42)}
+            # 15/12 (item 11): a altura do título é pensada no 9:16; fora dele vai para a MESMA posição dentro da zona do formato
+            props = {"sobrelinha": m["gancho"].get("sobrelinha"), "linhas": g["texto_tela"], "y": self._y(m["gancho"].get("y", 0.42))}
             if g.get("troca") and g["troca"].get("risca"):
                 props["troca"] = {"de": g["troca"]["risca"], "para": g["troca"].get("para", ""), "em": 0.62, "dur": 0.36}
                 sfx.append({"t": 0.62, "som": m["sfx"]["troca"], "g": -8, "pan": 0})
             camada = {"id": "gancho", "modelo": m["gancho"]["modelo"], "de": 0.0, "ate": round(min(m["gancho"]["dur"], L["duracao"]), 3), "props": props}
             if g.get("atras_da_pessoa"):            # quem fala passa NA FRENTE do título (a composição escolhe a altura legível)
                 camada["atras"] = True
-                props["y"] = m["gancho"].get("y_atras", Y_ATRAS)
+                props["y"] = self._y(m["gancho"].get("y_atras", Y_ATRAS))
             motion.append(camada)
             sfx.append({"t": 0.0, "som": m["sfx"]["gancho"], "g": -6, "pan": 0})
         primeira = {}
@@ -1352,6 +1418,12 @@ class Resolvedor:
                 if ch["nome"].upper() in vistos:
                     continue
                 vistos.add(ch["nome"].upper())
+                cliente = self.perfil.get("dona") == MARCA.CLIENTE
+                if cliente and ch["nome"].upper() in EQUIPE:
+                    # 15/12 (decisão do dono): em peça de cliente a casa não aparece, e isso inclui o chip da equipe
+                    # («Marcos · creat.MTT» no Reel do Super Kal v7). O crédito da casa vai no texto do post.
+                    self.avisos.append(f"chip «{ch['nome']}» saiu: peça de cliente não leva chip da equipe da casa (decisão do dono, 15/12)")
+                    continue
                 if ch["nome"].upper() in EQUIPE and ch["nome"].upper() not in confirmada:
                     # 09/12 (teste no ar): o diretor pôs "Ruan · creat.MTT" no representante do cliente. Nome de pessoa na tela
                     # é fato: só entra com a pessoa confirmada (voz identificada, citada na fala ou no pedido do dono).
@@ -1363,9 +1435,16 @@ class Resolvedor:
                     de = m["gancho"]["dur"] + 0.1
                 if ch["nome"].upper() not in EQUIPE and not ch["nome"].isupper():
                     self.avisos.append(f"chip «{ch['nome']}»: nome de terceiro nunca em chip (use a função)")
+                cargo = ch.get("funcao") or m["chip"]["cargo"]
+                if cliente and MARCA.RE_CASA.search(str(cargo or "")):       # cargo «creat.MTT» do diretor: vira o do perfil
+                    cargo = m["chip"].get("cargo")
+                props_chip = {"nome": ch["nome"].capitalize() if ch["nome"].upper() in EQUIPE else ch["nome"]}
+                if cargo:
+                    props_chip["cargo"] = cargo
+                if cliente:
+                    props_chip["aba"] = False                 # sem `aba: false` o kit põe o monograma "c." da casa no chip
                 motion.append({"id": f"chip_{b['id']}_{k}", "modelo": m["chip"]["modelo"], "de": round(de, 3), "ate": round(de + m["chip"]["dur"], 3),
-                               "props": {"nome": ch["nome"].capitalize() if ch["nome"].upper() in EQUIPE else ch["nome"],
-                                         "cargo": ch.get("funcao") or m["chip"]["cargo"]}})
+                               "props": props_chip})
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["chip"], "g": -10, "pan": 0})
             for k, tx in enumerate(b.get("texto_tela") or []):
                 de = bl["t0"] + 0.2 + k * m["texto_tela"]["dur"]
@@ -1392,6 +1471,10 @@ class Resolvedor:
                 sfx.append({"t": round(bl["t0"], 3), "som": m["sfx"]["drop"], "g": -3, "pan": 0})
         fe = d["fecho"]
         arroba = fe.get("arroba")
+        if self.perfil.get("dona") == MARCA.CLIENTE:
+            # 15/12: em peça de cliente o @ só fica se é do cliente (o da ficha da marca, ou um que o diretor escreveu e não é
+            # da casa); «@creat.mtt» nunca. Sem @ conhecido, o fecho sai sem @ (não se inventa perfil de rede de ninguém).
+            arroba = MARCA.arroba_do_cliente(arroba) or self.perfil.get("arroba")
         palavras = fe["cta"].split()
         meio = max(1, len(palavras) // 2)
         linhas = [" ".join(palavras[:meio]), "*" + " ".join(palavras[meio:]) + "*"] if len(palavras) > 1 else [fe["cta"]]
@@ -1399,7 +1482,12 @@ class Resolvedor:
         props = {"cta": linhas, "apoio": apoio or None, "arroba": arroba, "logo": m["fecho"]["logo"]}
         if fe.get("logo_cliente"):
             props["logo_cliente"] = self.chave_logo_cliente(fe["logo_cliente"])     # 09/12: o SVG da marca
-        motion.append({"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props})
+        camada_fecho = {"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props}
+        if self.perfil.get("dona") == MARCA.CLIENTE:
+            # 15/12: a logo VETORIAL do cliente é a protagonista (props.logo, revelação e respiro do kit, sem caixa, sem a
+            # assinatura da creat embaixo); sem vetor, cartão só de texto: o `fecho` sem logo desenharia a da creat
+            MARCA.fecho_de_cliente(camada_fecho, self.perfil, self.perfil.get("logo"))
+        motion.append(camada_fecho)
         sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
         self._formato_cinetico(L, motion, fx, sfx)
         self._formato_tipografico(L, motion, fx, sfx)
@@ -1443,7 +1531,9 @@ class Resolvedor:
                     tempos = [round(a + k * passo, 3) for k in range(n)]
                     pesada = next((k for k, x in enumerate(partes) if re.match(r"^\*.+\*$", x)), n - 1)
                     motion.append({"id": f"tese_{b['id']}", "modelo": "cartao_tipo", "de": round(de, 3), "ate": round(ate, 3),
-                                   "props": {"partes": partes, "tempos": tempos, "cor": "vermelho", "saida": "corte", "assinatura": "creat.MTT"}})
+                                   "props": {"partes": partes, "tempos": tempos, "cor": self.perfil.get("cor") or "vermelho", "saida": "corte",
+                                             # 15/12: a assinatura do rodapé é a marca da casa: só em peça da creat.MTT
+                                             **({"assinatura": self.perfil["assinatura"]} if self.perfil.get("assinatura") else {})}})
                     sfx.append({"t": tempos[pesada], "som": som_impacto, "g": -6, "pan": 0})
                     self._sem_texto_sobre_cartao(motion, sfx, de, ate, b["id"])
             if b.get("pb"):
@@ -1694,12 +1784,17 @@ class Resolvedor:
                     continue
                 t0 = v["t0"] + (max(p[0], v["s0"]) - v["s0"]) / v["vel"]
                 t1 = v["t0"] + (min(p[1], v["s1"]) - v["s0"]) / v["vel"]
-                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if norm(txt).replace(" ", "") in enfase or norm(txt) in enfase else 0])
+                # 15/12 (C1): o destaque sai do perfil da peça. Casa: as palavras do modelo (creat, mtt, abas...), como antes.
+                # Cliente: nome da marca, produtos da ficha, o obrigatório do pedido e preço (a v6 do comunicado tinha 79
+                # palavras e nenhuma destacada, porque o modelo só conhecia palavras da casa)
+                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) else 0])
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
-            return {"modelo": "legenda_cinetica", "y": lm.get("y_cinetico", 0.74), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
+            return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
         if self.d.get("estilo") == "cinema":                  # duas vozes: linha fina em caixa alta + frase-chave dourada
-            return {"modelo": "legenda_cinema", "y": lm.get("y_cinema", 0.72), "palavras": chaves_cinema(out)}
-        return {"modelo": lm.get("modelo", "legenda"), "y": lm.get("y", 0.62), "palavras": out}
+            return {"modelo": "legenda_cinema", "y": self._y(lm.get("y_cinema", 0.72)), "palavras": chaves_cinema(out)}
+        # 15/12 (item 11): legenda por formato. O y do modelo é do 9:16 (0,62 = 76% da faixa segura do Reels); no 4:5 a legenda
+        # a 0,62 de um quadro mais baixo encosta no queixo de quem fala, então vai para 76% da faixa segura do formato
+        return {"modelo": lm.get("modelo", "legenda"), "y": self._y(lm.get("y", 0.62)), "palavras": out}
 
     # --- tom de sala: trecho SEM fala, do mesmo ambiente da voz principal
     def _tom_sala(self, L):

@@ -407,10 +407,12 @@ def resumo_reframe(res_pl: dict) -> dict:
            "sem_detector": sum(1 for e in est if e == "sem_detector"), "desligado": sum(1 for e in est if e == "desligado"),
            "falhas": len(falhas), "avisos": []}
     if out["sem_detector"]:
-        out["avisos"].append(f"reframe 9:16 sem detector de rosto (YuNet indisponível): {out['sem_detector']} plano(s) de fonte "
-                             "horizontal ficaram com o enquadre fixo de antes")
+        # 15/12 (revisão da onda 2): desde o formato no pedido o reenquadre também anda na vertical (9:16 -> 4:5, 1:1, 16:9);
+        # o aviso não diz mais "9:16 ... fonte horizontal" para um plano vertical
+        out["avisos"].append(f"reframe sem detector de rosto (YuNet indisponível): {out['sem_detector']} plano(s) de fonte em "
+                             "outra proporção ficaram com o enquadre fixo de antes")
     if out["desligado"]:
-        out["avisos"].append(f"reframe 9:16 desligado (EDITOR_REFRAME=0): {out['desligado']} plano(s) de fonte horizontal com "
+        out["avisos"].append(f"reframe desligado (EDITOR_REFRAME=0): {out['desligado']} plano(s) de fonte em outra proporção com "
                              "o enquadre fixo de antes")
     out["avisos"] += [f"reframe falhou, ficou o enquadre fixo: {f}" for f in falhas[:5]]
     return out

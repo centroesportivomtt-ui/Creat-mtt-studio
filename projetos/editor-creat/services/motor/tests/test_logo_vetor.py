@@ -235,7 +235,8 @@ def test_logo_png_antiga_vira_svg_no_uso_e_a_conferencia_passa(tmp_path, dados):
     existe = DIR.marca_existe(armazem_b.Armazem(dados=dados, provedor=arm))
     edl = _resolver_com_marca(tmp_path, existe)
     fecho = next(m for m in edl["motion"] if m["modelo"] == "fecho")["props"]
-    assert fecho["logo_cliente"] == "marcas/super-kal/logo.svg"
+    # 15/12 (onda 2, decisão do dono): em peça de cliente a logo vetorial dele é a do fecho (props.logo), sem a creat ao lado
+    assert fecho["logo"] == "marcas/super-kal/logo.svg" and "logo_cliente" not in fecho
     assert any(lg["chave"] == "marcas/super-kal/logo.svg" for lg in edl["qa"]["logos"])
     base = dados / "armazenamento" / "marcas" / "super-kal"
     assert 'data-origem="vetorizado"' in (base / "logo.svg").read_text() and (base / "logo_original.png").is_file()
@@ -258,7 +259,11 @@ def test_sem_vetor_possivel_o_fecho_sai_sem_a_logo_e_a_conferencia_so_avisa(tmp_
         raise RuntimeError("sem ferramenta")
     monkeypatch.setattr(marcas, "_do_raster", quebra)
     edl = _resolver_com_marca(tmp_path, DIR.marca_existe(armazem_b.Armazem(dados=dados, provedor=arm)))
-    fecho = next(m for m in edl["motion"] if m["modelo"] == "fecho")["props"]
+    # 15/12 (onda 2): sem vetor, o fecho do cliente vira cartão só de texto (o `fecho` sem logo desenharia a da creat); a
+    # direção para antes de montar e pede o arquivo (direcao.parar_sem_logo, em test_onda2_fechamento.py)
+    camada = next(m for m in edl["motion"] if m["id"] == "fecho")
+    fecho = camada["props"]
+    assert camada["modelo"] == "cartao_tipo"
     assert "logo_cliente" not in fecho and all("marcas/" not in lg["chave"] for lg in edl["qa"]["logos"])
     assert any(x.startswith(marcas.AVISO_SO_PNG) for x in edl["origem"]["avisos"])
     c = _C(arm)

@@ -6,6 +6,13 @@ Tolerância de 16 px (sombra do texto e cantoneiras do chip, que o kit encosta n
 Estilo cinema (01/12/2026): `legenda_cinema` e `chip_serie` são TEXTO e ficam fora de TELA_CHEIA, medidos como qualquer legenda.
 O véu atrás da legenda (alfa <= 0,26) e o fundo translúcido do chip (alfa 0,66) ficam abaixo do limite de alfa da medida (> 200
 de 255): só a letra conta.
+
+15/12 (releitura, item 11): a zona é a do FORMATO do filme (montagem/formatos.py). No 9:16 é a mesma de sempre (285/440/120/60);
+no 4:5, 1:1 e 16:9 é a de cada tela (o 4:5 também passa na aba Reels, e lá a interface cobre os últimos 155 px e a direita).
+Antes, com a zona do Reels fixa em px, um 1080x1350 media o texto contra uma faixa feita para outro quadro.
+Fora do 9:16 a conferência também mede o ROSTO (YuNet, 1 quadro por segundo do filme final): o reenquadre do formato tem de
+deixar quem fala dentro da zona. Por ora isso só informa (valor `rosto`), não segura: a régua nova entra medida, sem alarme falso
+(onda 3 da releitura).
 """
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +20,13 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 ID, BLOQUEIA = "zona_segura", True
-ZONA = {"topo": 285, "base": 440, "direita": 120, "esquerda": 60}
+ZONA = {"topo": 285, "base": 440, "direita": 120, "esquerda": 60}       # a do 9:16 (a de cada formato: zona_do_quadro)
+
+
+def zona_do_quadro(W: int, H: int) -> dict:
+    """15/12: a zona segura do formato do filme (9:16 = ZONA, sem mudança)."""
+    from motor.etapas.montagem import formatos as FMT
+    return FMT.zona(W, H)
 # cartao_tipo (placa creme opaca) e moldura_cartao (placa creme com janela, alfa médio ~0,47, abaixo do CHEIO) são
 # grafismo de tela cheia: medidos como texto, toda moldura reprovava o filme (53 de ~60 quadros "fora", 01/12/2026).
 # O texto deles tem a regra "seguro" própria no kit (checar.cjs).
@@ -60,8 +73,9 @@ def checar(c):
         return {"ok": not tem_texto, "bloqueia": tem_texto, "detalhe": "overlay indisponível para medir" if tem_texto else "sem overlay (nada a conferir)"}
     mot = c.edl.get("motion", []) or []
     W, H = c.W, c.H
-    x0, x1 = ZONA["esquerda"] - TOL, W - ZONA["direita"] + TOL
-    y0, y1 = ZONA["topo"] - TOL, H - ZONA["base"] + TOL
+    Z = zona_do_quadro(W, H)
+    x0, x1 = Z["esquerda"] - TOL, W - Z["direita"] + TOL
+    y0, y1 = Z["topo"] - TOL, H - Z["base"] + TOL
     piores, medidos = [], 0
     # 02/12 (QA mais rápido, mesma medida): primeiro a lista dos quadros medidos (mesma amostra a cada 3, mesma regra de tela
     # cheia), depois a caixa de cada PNG (um por inode) em várias threads (imread e numpy soltam o GIL), e por fim a mesma
@@ -89,15 +103,95 @@ def checar(c):
         fora = max(x0 - bb[0], bb[2] - x1, y0 - bb[1], bb[3] - y1)
         if fora > 0:
             piores.append((fora, n, bb))
+    rosto = _rosto_do_formato(c, W, H)
+    # 15/12: fora do 9:16 o valor diz a zona usada e o rosto; no 9:16 o valor fica exatamente o de antes
+    extra = {"zona": Z, **({"rosto": rosto} if rosto else {})} if Z != ZONA else {}
     if not piores:
-        return {"ok": True, "valor": {"quadros_medidos": medidos}, "detalhe": f"{medidos} quadros com texto medidos, tudo dentro da zona"}
+        val = {"quadros_medidos": medidos, **extra}
+        return {"ok": True, "valor": val, "detalhe": f"{medidos} quadros com texto medidos, tudo dentro da zona" + _frase_rosto(rosto)}
     piores.sort(reverse=True)
     fora, n, bb = piores[0]
     q = c.quadro(n / c.FPS)
     evid = []
     if q is not None:
-        cv2.rectangle(q, (ZONA["esquerda"], ZONA["topo"]), (W - ZONA["direita"], H - ZONA["base"]), (0, 255, 0), 3)
+        cv2.rectangle(q, (Z["esquerda"], Z["topo"]), (W - Z["direita"], H - Z["base"]), (0, 255, 0), 3)
         cv2.rectangle(q, bb[:2], bb[2:], (0, 0, 255), 3)
         evid.append(c.salvar_quadro(q, f"zona_{n:05d}.jpg"))
-    return {"ok": False, "valor": {"quadros_fora": len(piores), "pior_px": int(fora), "pior_t": round(n / c.FPS, 2), "caixa": list(bb)},
-            "detalhe": f"{len(piores)} quadro(s) com texto fora da zona; pior {fora} px em {n / c.FPS:.2f} s", "evidencia": evid}
+    return {"ok": False, "valor": {"quadros_fora": len(piores), "pior_px": int(fora), "pior_t": round(n / c.FPS, 2), "caixa": list(bb),
+                                   **extra},
+            "detalhe": f"{len(piores)} quadro(s) com texto fora da zona; pior {fora} px em {n / c.FPS:.2f} s" + _frase_rosto(rosto),
+            "evidencia": evid}
+
+
+# ---------------------------------------------------------------- rosto na zona (15/12, formato além do 9:16)
+def janelas_tela_cheia(edl: dict) -> list[tuple[float, float]]:
+    """(de, ate) das camadas de tela cheia (fecho, cartão, transição...): ali o rosto some ou fica desfocado de propósito."""
+    return [(float(m["de"]), float(m["ate"])) for m in (edl or {}).get("motion") or [] if m.get("modelo") in TELA_CHEIA]
+
+
+def rostos_fora_da_zona(final, W: int, H: int, fps: float, duracao: float, modelo: str, passo_s: float = 1.0,
+                        ler=None, pular: list | None = None) -> dict:
+    """Um quadro por segundo do filme (no meio de cada segundo): o maior rosto (YuNet) cabe na zona segura do formato?
+    `pular`: janelas (de, ate) fora da medida (tela cheia: `janelas_tela_cheia`). Devolve {amostras, com_rosto, fora,
+    pior_px, tempos_fora, tempos_sem_rosto}. `ler(t) -> quadro BGR` troca a leitura (teste)."""
+    import subprocess
+
+    import cv2
+    from motor.provedores.visao_local import DetectorRostos
+    det = DetectorRostos(None, modelo=modelo)
+    if det.yunet is None:
+        raise RuntimeError("YuNet não carregou")
+    Z = zona_do_quadro(W, H)
+
+    def _ler(t):
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t:.3f}", "-i", str(final), "-frames:v", "1",
+                            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, timeout=60)
+        if r.returncode != 0 or len(r.stdout) < W * H * 3:
+            return None
+        return np.frombuffer(r.stdout[: W * H * 3], np.uint8).reshape(H, W, 3)
+    ler = ler or _ler
+    tempos = [t for t in (round(passo_s * (k + 0.5), 3) for k in range(max(1, int(float(duracao) // passo_s))))
+              if not any(a <= t < b for a, b in pular or [])]
+    com, fora, pior, t_fora, sem = 0, 0, 0, [], []
+    for t in tempos:
+        q = ler(t)
+        if q is None:
+            continue
+        rs = det.detectar(q)
+        if not rs:
+            sem.append(t)
+            continue
+        x, y, w, h = max(rs, key=lambda r: r[2] * r[3])[:4]
+        bb = (x * W, y * H, (x + w) * W, (y + h) * H)
+        com += 1
+        d = max(Z["esquerda"] - bb[0], Z["topo"] - bb[1], bb[2] - (W - Z["direita"]), bb[3] - (H - Z["base"]))
+        if d > TOL:
+            fora += 1
+            pior = max(pior, int(round(d)))
+            t_fora.append(t)
+    return {"amostras": len(tempos), "com_rosto": com, "fora": fora, "pior_px": pior, "tempos_fora": t_fora[:12],
+            "tempos_sem_rosto": sem[:12]}
+
+
+def _rosto_do_formato(c, W: int, H: int) -> dict | None:
+    """Só fora do 9:16 e só com o YuNet no disco (a conferência nunca baixa modelo). Falha não derruba a checagem."""
+    from motor.etapas.montagem import formatos as FMT
+    if FMT.razao(W, H) in (None, FMT.PADRAO):
+        return None
+    try:
+        from motor.etapas.montagem import reframe as RF
+        modelo = RF.modelo_rostos(getattr(c, "cfg", None))
+        if not modelo:
+            return None
+        return rostos_fora_da_zona(c.final, W, H, c.FPS, float(c.edl.get("duracao") or 0), modelo, pular=janelas_tela_cheia(c.edl))
+    except Exception as e:  # noqa: BLE001 - a medida do rosto só informa
+        return {"erro": f"{type(e).__name__}: {str(e)[:120]}"}
+
+
+def _frase_rosto(rosto: dict | None) -> str:
+    if not rosto or "amostras" not in rosto:
+        return ""
+    if not rosto["com_rosto"]:
+        return f"; rosto: nenhum nas {rosto['amostras']} amostras"
+    return (f"; rosto dentro da zona em {rosto['com_rosto'] - rosto['fora']} de {rosto['com_rosto']} amostras com rosto"
+            + (f" (pior {rosto['pior_px']} px)" if rosto["fora"] else ""))

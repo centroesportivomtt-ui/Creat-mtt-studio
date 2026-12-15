@@ -2,6 +2,22 @@
  "versao": "1",
  "regras": [
   {
+   "id": "r_peca_cliente",
+   "texto": "Peça de cliente (decisão do dono, 15/12): a creat.MTT não aparece dentro do filme. Nada de logo da creat, @creat.mtt, \"// creat.MTT\", chip ou cargo da equipe da casa, nem a etiqueta Aba 71; o crédito da casa vai no texto do post. O fecho leva a logo vetorial do cliente (o editor põe a cadastrada) ou nenhuma; o @ só se for o do cliente. Gancho, destaque e convite falam do cliente, do produto e do preço.",
+   "origem": "dono 15/12/2026",
+   "data": "2026-12-15",
+   "marca": "cliente",
+   "tipos": null
+  },
+  {
+   "id": "r_alem_cliente",
+   "texto": "Interpretar além do pedido em peça de cliente: o pedido é o piso. Proponha a versão mais ousada que venda o CLIENTE (o negócio, o produto, a oferta), com ousadia na forma e verdade no conteúdo; a qualidade da casa aparece no filme, nunca a marca dela.",
+   "origem": "dono 15/12/2026",
+   "data": "2026-12-15",
+   "marca": "cliente",
+   "tipos": null
+  },
+  {
    "id": "r_retencao",
    "texto": "Retenção sempre: gancho nos 2 primeiros segundos, nada de ar morto, novidade para o olho ou o ouvido a cada 2-4 s, cada bloco puxa o seguinte, final com convite claro. Entre bonito e interessante, vence o interessante.",
    "origem": "dono 10/11/2026",
@@ -13,6 +29,7 @@
    "texto": "Interpretar além do pedido: o pedido é o piso. Proponha a versão mais ousada que venda a creat.MTT (campo alem_do_pedido), com ousadia na forma e verdade no conteúdo.",
    "origem": "dono 10/11/2026",
    "data": "2026-11-17",
+   "marca": "creat",
    "tipos": null
   },
   {
@@ -20,6 +37,7 @@
    "texto": "Em reel da creat.MTT (bastidor, evento), a fala do Marcos para a câmera é a base; imagens do dia entram como prova por cima.",
    "origem": "dono 11/11/2026",
    "data": "2026-11-17",
+   "marca": "creat",
    "tipos": [
     "evento",
     "bastidor",
@@ -52,6 +70,7 @@
    "texto": "Marcos, Ruan e Xande aparecem com chip na primeira aparição (MARCOS · creat.MTT etc.). A imagem nunca contradiz a fala: quando a fala cita o Ruan, mostre o Ruan ou mantenha o falante.",
    "origem": "dono 17/11/2026",
    "data": "2026-11-17",
+   "marca": "creat",
    "tipos": null
   },
   {
@@ -66,6 +85,7 @@
    "texto": "A marca se escreve creat.MTT (creat sem E). Arroba confirmado: @creat.mtt. O fecho termina com a logo da creat.MTT animada e o convite.",
    "origem": "dono 17/11/2026",
    "data": "2026-11-17",
+   "marca": "creat",
    "tipos": null
   },
   {
@@ -125,6 +145,7 @@
    "texto": "Assinatura da casa: etiqueta vermelha ABA 71; a transição aba71 leva para a logo no fecho. Abas de navegador como linguagem visual quando o assunto é a creat (70 abas abertas na cabeça).",
    "origem": "dono",
    "data": "2026-11-17",
+   "marca": "creat",
    "tipos": [
     "bastidor",
     "empresa"

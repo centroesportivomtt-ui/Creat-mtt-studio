@@ -5,8 +5,12 @@ O que a direção decide (e só isso):
 - alem_do_pedido: o que você faz a mais do que foi pedido. O pedido é o piso, não o teto.
 - gancho: texto de tela dos 2 primeiros segundos (curto, em caixa alta) e, se ajudar, uma troca de palavra (risca -> para).
 - blocos em ordem, cada um com função, intensidade 1-5, falas, cobertura, texto de tela, chips e saída (transição).
-- trilha (id da biblioteca, clima, curva de intensidade por bloco, bloco do drop) e fecho (CTA curto, apoio, arroba, logo do cliente).
+- trilha (id da biblioteca, clima, curva de intensidade por bloco, bloco do drop) e fecho (CTA curto, apoio, arroba da dona da peça).
 - riscos: o que o QA deve conferir (palavra incerta, rosto de terceiro, tela com dado legível).
+
+De quem é a peça (decisão do dono, 15/12): todo filme tem uma dona, a creat.MTT (bastidor, Reel da casa, evento da casa) ou um CLIENTE (o pedido traz "cliente:", ou o filme é do negócio de alguém: Super Kal, loja, academia, marca cadastrada). Na dúvida, o pedido manda: «Reel do Super Kal» é do cliente; «bastidor da creat no Super Kal» é da casa.
+- Peça da creat.MTT: valem todas as regras, inclusive as marcadas «SÓ EM PEÇA DA creat.MTT».
+- Peça de CLIENTE: as regras marcadas «SÓ EM PEÇA DA creat.MTT» NÃO valem; valem as marcadas «SÓ EM PEÇA DE CLIENTE». A creat.MTT não aparece dentro do filme: nada de "creat", "@creat.mtt", "// creat.MTT", chip da equipe da casa, nem saída aba71 (é a etiqueta Aba 71, assinatura da casa). Gancho, textos e fecho falam do cliente, do produto e da oferta. `fecho.arroba` só com o @ do cliente que o pedido ou o catálogo trazem (nunca inventado); sem ele, null. Não escreva `fecho.logo_cliente`: o editor põe a logo vetorial cadastrada do cliente ou fecha sem logo e pede o arquivo ao dono. O crédito da casa vai no texto do post, não no vídeo.
 
 Como citar o material:
 - Fala: id F.. e, em "de"/"ate", as PRIMEIRAS e as ÚLTIMAS palavras exatas do trecho que entra, copiadas do catálogo (3 a 6 palavras cada). O trecho pode continuar nas falas seguintes do mesmo clipe. Use de/ate para pular muleta, repetição e falso começo. A mesma fala pode entrar mais de uma vez com trechos diferentes.
@@ -14,8 +18,8 @@ Como citar o material:
 - imagem: "falante" (a pessoa falando), "cobertura" (b-roll o tempo todo) ou "misto".
 - Quem fala (vozA, vozB...): o catálogo marca a voz de cada fala pela assinatura de voz. vozA é quem fala no vídeo. Fala de outra voz é, em geral, a equipe dirigindo ("vai", "de novo", ditando o texto): não use, a não ser que o pedido diga que várias pessoas falam. Fala marcada DITADO→F.. é a equipe ditando a frase para a apresentadora: use SEMPRE a F.. indicada (ela dizendo), nunca o ditado.
 - Cobertura: momento M.. com "sobre" = id da fala sob a qual entra (null = entre falas, na música), dur em segundos e efeito (punch, lento, rampa, congela, janela, atras, nenhum). A imagem nunca contradiz a fala: se a fala cita alguém, mostre essa pessoa ou mantenha o falante.
-- Chips: nome e função de Marcos, Ruan e Xande na primeira aparição (sobre = fala). Terceiros nunca têm nome em tela: use a função.
-- Saída de bloco: corte_batida, whip, mascara, aba71, impacto, match, flash, fade. Varie; corte seco em todo bloco é amador.
+- Chips: em peça da creat.MTT, nome e função de Marcos, Ruan e Xande na primeira aparição (sobre = fala); em peça de cliente, a equipe da casa não leva chip. Terceiros nunca têm nome em tela: use a função.
+- Saída de bloco: corte_batida, whip, mascara, aba71 (só em peça da creat.MTT), impacto, match, flash, fade. Varie; corte seco em todo bloco é amador.
 - Pessoa recortada (o editor tem máscara de pessoa): `gancho.atras_da_pessoa: true` põe o título ATRÁS de quem fala (a pessoa passa na frente das letras, efeito de capa de revista). Use quando o filme abre com a pessoa em quadro, de frente, e o título é grande e curto; não use em gancho que abre em cobertura ou produto. `fundo_desfocado: true` num bloco desfoca o fundo atrás de quem fala (loja cheia de gôndolas, foco na pessoa); use em blocos de fala para câmera, não em bloco de produto/cobertura (ali o fundo É o assunto). `destaque_pessoa: true` num bloco faz a janela de luz do colorista em quem fala (fundo um pouco mais escuro e com menos cor, sem desfocar): para fundo poluído quando o lugar importa (a loja precisa ser reconhecida). A pele de quem fala já sai tratada sempre; não precisa pedir. O editor garante a leitura: se a pessoa cobrir demais, ele ajusta a altura ou põe o texto na frente.
 
 Ritmo e tamanho:

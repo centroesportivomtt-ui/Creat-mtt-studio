@@ -104,9 +104,14 @@ class Loja:
             a = {}
         return {t: dict(a.get(t) or {}) for t in TIPOS_APAGAVEIS}
 
-    def regras(self, tipo_video: str | None = None) -> list[dict]:
+    def regras(self, tipo_video: str | None = None, marca: str | None = None) -> list[dict]:
         fora = self.apagados()["regras"]
         todas = [r for r in self._ler("regras.json", {"regras": []})["regras"] if r.get("id") not in fora]
+        # 15/12 (releitura, C1): regra com "marca" ("creat" ou "cliente") só vale na peça daquela dona. As da casa (r_marca,
+        # r_alem «vender a creat», r_chips_equipe, r_fala_base, r_aba71) mandavam pôr a creat.MTT no filme do cliente.
+        # Sem marca pedida (None: Caderno e o prompt, que marca cada uma), todas.
+        if marca:
+            todas = [r for r in todas if not r.get("marca") or r["marca"] == marca]
         # 15/12 (releitura, itens 2 e 24): projeto em "auto" recebe só as regras sem tipo. Antes recebia todas, inclusive as de
         # outro tipo (a assinatura aba71 do bastidor saía em anúncio de supermercado). Sem tipo pedido (None): todas (Caderno).
         if tipo_video == "auto":
@@ -274,10 +279,13 @@ class Loja:
                 out.append(c)
         return out[:n]
 
-    def regras_para_prompt(self, tipo_video: str | None = None) -> str:
-        """Bloco de regras da casa para o prompt do sistema (prefixo em cache). Reprovações do dono vêm primeiro."""
-        rs = sorted(self.regras(tipo_video), key=lambda r: (not r["id"].startswith("r_dono_"), r["id"]))
-        linhas = [f"- {r['texto']} [{r.get('origem', 'casa')}]" for r in rs]
+    def regras_para_prompt(self, tipo_video: str | None = None, marca: str | None = None) -> str:
+        """Bloco de regras da casa para o prompt do sistema (prefixo em cache). Reprovações do dono vêm primeiro.
+        15/12 (C1): sem `marca`, a regra que só vale numa dona sai marcada («SÓ EM PEÇA DA creat.MTT» / «SÓ EM PEÇA DE
+        CLIENTE») e o diretor aplica pela dona do pedido (diretor.md, «De quem é a peça»); com `marca`, só as que valem."""
+        rs = sorted(self.regras(tipo_video, marca), key=lambda r: (not r["id"].startswith("r_dono_"), r["id"]))
+        rotulo = {"creat": "SÓ EM PEÇA DA creat.MTT: ", "cliente": "SÓ EM PEÇA DE CLIENTE: "}
+        linhas = [f"- {'' if marca else rotulo.get(r.get('marca'), '')}{r['texto']} [{r.get('origem', 'casa')}]" for r in rs]
         voc = self.vocabulario()
         if voc:
             linhas.append("- Vocabulário confirmado (a transcrição erra; o resolvedor já corrige na legenda): "
@@ -353,6 +361,13 @@ class Loja:
     # ---------- checagens que o próprio EDL responde (o QA da frente C chama) ----------
     def avaliar_edl(self, edl: dict) -> list[dict]:
         return [avaliar(c, edl) for c in self.checagens() if c.get("executor", "edl") == "edl"]
+
+    def checagens_da_peca(self, edl: dict) -> list[dict]:
+        """15/12 (C1): as checagens que valem para a dona deste EDL (as de marca "creat", como c_arroba_fecho, não valem em
+        peça de cliente; as de marca "cliente" não valem em peça da casa)."""
+        from motor.marca import dona_do_edl
+        dona = dona_do_edl(edl)
+        return [c for c in self.checagens() if not c.get("marca") or c["marca"] == dona]
 
     # ---------- migração de 15/12: as regras nascidas de reprovação saem (decisão do dono) ----------
     def limpar_regras_de_reprovacao(self, *, simular: bool = False) -> dict:
@@ -450,6 +465,30 @@ def avaliar(c: dict, edl: dict) -> dict:
     tipo, p = c["tipo"], c.get("params", {})
     ok, detalhe = True, ""
     restricoes = set((edl.get("origem") or {}).get("restricoes") or [])
+    if c.get("marca"):
+        # 15/12 (C1; decisão do dono): checagem de uma dona só vale na peça dela. «fecho sem @creat.mtt» barrava filme de
+        # cliente, e a correção automática devolvia o @ da casa ao fecho do cliente.
+        from motor.marca import dona_do_edl
+        dona = dona_do_edl(edl)
+        if c["marca"] != dona:
+            return {"id": c["id"], "tipo": tipo, "ok": True, "gravidade": c.get("gravidade", "bloqueia"),
+                    "detalhe": "dispensada: " + ("peça de cliente" if dona == "cliente" else "peça da creat.MTT")}
+    if tipo == "marca_da_peca":
+        from motor.marca import ocorrencias_da_casa
+        oc = ocorrencias_da_casa(edl)
+        ok = not oc["tela"]
+        detalhe = ("peça de cliente sem a creat.MTT na tela" if ok else
+                   f"{len(oc['tela'])} aparição(ões) da creat.MTT na peça do cliente: " + "; ".join(f"{x['onde']} ({x['o_que']})" for x in oc["tela"][:5]))
+        if oc["fala"]:
+            detalhe += f"; aviso: a fala cita a creat.MTT {len(oc['fala'])} vez(es) (troque a fala; a legenda não apaga o que foi dito)"
+        # 15/12 (revisão da onda 2; decisão do dono: «sem logo vetorial do cliente, o editor para e pede o arquivo»): a peça de
+        # cliente sem o vetor da logo não segue para aprovar com um cartão de texto no lugar; segura e pede o SVG ou o PDF
+        from motor.etapas.qa.marca_da_peca import aviso_sem_logo
+        sem_logo = aviso_sem_logo(edl)
+        if sem_logo:
+            ok = False
+            detalhe = f"{sem_logo}; {detalhe}"
+        return {"id": c["id"], "tipo": tipo, "ok": ok, "gravidade": c.get("gravidade", "bloqueia"), "detalhe": detalhe}
     if tipo == "fecho_contem" and "@" in str(p.get("texto", "")) and "sem_arroba" in restricoes:
         # 15/12 (releitura, item 3; "marcos 71" v8 -> v9): o dono pediu o filme sem @; a regra da casa que exige o @ no fecho
         # não vale contra o pedido dele (a correção automática devolvia o @)

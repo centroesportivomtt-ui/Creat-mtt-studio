@@ -264,7 +264,73 @@ def marca_existe(arm: armazem_b.Armazem):
         from motor import marcas
         return marcas.garantir_vetor(arm.provedor, slug) if arm.provedor is not None else None
     existe.chave_logo = chave_logo
+
+    def listar() -> list[dict]:
+        """15/12 (onda 2, marca): as marcas cadastradas (nome e medidas da logo). O perfil da peça acha o cliente citado no
+        pedido ou no nome do projeto por elas e põe a logo no fecho com a largura certa (a do Super Kal é quadrada)."""
+        from motor import marcas
+        try:
+            return marcas.listar(arm.provedor) if arm.provedor is not None else []
+        except Exception:  # noqa: BLE001 - sem a lista, valem só os clientes fixos da página de entregas
+            return []
+
+    def ficha(slug: str) -> dict | None:
+        """15/12 (onda 2, marca): marcas/<slug>/marca.json (nome e medidas da logo) para o perfil da peça."""
+        from motor import marcas
+        try:
+            return marcas.ler(arm.provedor, slug) if arm.provedor is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+    existe.listar = listar
+    existe.ficha = ficha
     return existe
+
+
+def anotar_trilha(cfg, p: str, v: str, edl: dict) -> None:
+    """15/12 (onda 2, música): toda versão gravada vai ao livro de uso das trilhas (motor/biblioteca.py), com a dona da peça
+    (origem.marca.slug; casa = creat-mtt). Sem isso o livro ficava vazio e a regra «não repetir a trilha dos 3 últimos filmes
+    do mesmo cliente» nunca agia. Falha aqui nunca derruba a versão."""
+    try:
+        from motor import biblioteca
+        from motor.marca import SLUG_CASA
+        cliente = ((edl.get("origem") or {}).get("marca") or {}).get("slug") or SLUG_CASA
+        biblioteca.anotar_uso_do_edl(cfg, cliente=cliente, projeto=p, versao=v, edl=edl, trilhas=armazem_b.trilhas(cfg))
+    except Exception:  # noqa: BLE001, S110 - o livro é ajuda para não repetir; a versão vale sem ele
+        pass
+
+
+def nome_do_projeto(con, p: str) -> str | None:
+    """15/12 (onda 2, marca): o nome que o dono deu ao projeto («Super Kal 15-12 (ultra)») entra na conta de quem é a peça."""
+    try:
+        r = con.execute("SELECT nome FROM projetos WHERE id=?", (p,)).fetchone()
+        return (r["nome"] if r else None) or None
+    except Exception:  # noqa: BLE001 - sem o nome, a dona sai do pedido
+        return None
+
+
+def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None) -> dict:
+    """15/12 (revisão da onda 2, item 11): o pedido que TODO caminho que resolve recebe (diretor, ajuste direto, troca de
+    música, direção manual), com o formato da peça já decidido num ponto só: o pedido vivo mais novo de formato manda; sem ele,
+    o do formulário (PED.formato_da_peca). Antes a troca de música e o ajuste direto liam só o formulário e voltavam para 9:16
+    o filme que estava em 4:5 a pedido. O formato só entra quando difere do 9:16 de sempre ou o formulário já tinha um (o
+    pedido dos filmes verticais fica igual). O `pedido` original continua na chave e em `marca_das_entradas`."""
+    from motor.etapas.montagem import formatos as FMT
+    base = dict(pedido or {})
+    f = PED.formato_da_peca(base, vivos)
+    if f != FMT.PADRAO or base.get("formato"):
+        base["formato"] = f
+    return base
+
+
+def parar_sem_logo(pedido: dict | None, nome_projeto: str | None, existe) -> None:
+    """15/12 (revisão da onda 2; decisão do dono: «sem logo vetorial do cliente, o editor para e pede o arquivo»). Peça de
+    cliente cuja marca não tem SVG/PDF (nem PNG que dê para vetorizar) não monta: a rodada para ANTES do diretor (nenhum custo)
+    com o pedido do arquivo. Antes o fecho virava cartão de texto e a peça seguia para aprovar sem a logo do cliente."""
+    from motor import marca as MARCA
+    perfil = MARCA.perfil_da_peca(cliente=(pedido or {}).get("cliente"), pedido=pedido or {}, nome_projeto=nome_projeto,
+                                  existe=existe)
+    if perfil.get("dona") == MARCA.CLIENTE and not perfil.get("logo"):
+        raise ErroDefinitivo(perfil.get("aviso") or f"{MARCA.AVISO_SEM_LOGO} de {perfil.get('nome')}: mande a logo em SVG ou PDF")
 
 
 def _ferramenta_cerebro(cerebro) -> str:
@@ -296,9 +362,11 @@ def _encaixe(ps, edl: dict | None, problemas: list, direcao: dict) -> None:
 def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict | None, trilhas: list[dict], energias: dict | None = None,
                   movimentos: dict | None = None, vocabulario: list | None = None,
                   ferramenta: str = "resolvedor do editor (encaixe por palavra e batida)", ouvinte=None,
-                  marca_existe=None, ouvido=None) -> tuple[dict | None, list]:
+                  marca_existe=None, ouvido=None, nome_projeto: str | None = None,
+                  trilha_do_dono: bool = False) -> tuple[dict | None, list]:
     """Uma passada do resolvedor (direção -> EDL) dentro do passo da mesa. Devolve (edl, []) ou (None, problemas).
-    Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha)."""
+    Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha).
+    15/12 (onda 2): o pedido inteiro e o nome do projeto vão ao resolvedor (de quem é a peça, formato pedido)."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
     modelo = loja.modelo_com_modo(d.get("modelo") or "evento-reel", (pedido or {}).get("modo"))
     with passos.passo("direcao.resolvedor", ferramenta=ferramenta) as pr:
@@ -307,7 +375,8 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
                          projeto=catalogo["projeto"],
                          ambiente=(pedido or {}).get("ambiente"), vozes=(pedido or {}).get("vozes"), ouvinte=ouvinte,
                          marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido,
-                         nomes_confirmados=nomes_no_pedido(pedido)), []
+                         nomes_confirmados=nomes_no_pedido(pedido), pedido=pedido or {}, nome_projeto=nome_projeto,
+                         trilha_do_dono=trilha_do_dono), []
         except ErroResolucao as e:
             r = None, e.problemas
         _encaixe(pr, r[0], r[1], d)
@@ -399,7 +468,8 @@ def nomes_no_pedido(pedido: dict | None) -> set:
 
 def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str, pedido: dict, analises: dict, trilhas: list[dict],
                        energias: dict | None = None, correcao: dict | None = None, criticar: bool = True, cfg=None,
-                       movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None) -> dict:
+                       movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None,
+                       nome_projeto: str | None = None) -> dict:
     """Núcleo testável sem banco: devolve {direcao, edl, usos, prompt_tokens, direcao_tokens, avisos, critica}.
     Mesa ao vivo: diretor, resolvedor e crítico viram passos (sem job, não emitem nada). `ao_usar(uso, i)` é chamado logo
     depois de cada chamada ao cérebro, para o gasto entrar no livro (e no passo certo) na hora."""
@@ -432,7 +502,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
 
     def tentar(d):
         return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
-                             movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido)
+                             movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
+                             nome_projeto=nome_projeto)
 
     edl, problemas = tentar(direcao)
     rivais: list = []
@@ -529,11 +600,11 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             "avisos": edl["origem"]["avisos"], "critica": critica}
 
 
-def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=None):
+def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=None, nome_projeto=None):
     return dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
                               trilhas=armazem_b.trilhas(ctx.cfg), energias=_energias(arm, analises), correcao=correcao, cfg=ctx.cfg,
                               movimentos=_movimentos(arm, analises), ao_usar=ao_usar, ouvinte=ouvinte(arm, analises),
-                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg))
+                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg), nome_projeto=nome_projeto)
 
 
 @etapa("direcao")
@@ -557,8 +628,15 @@ def rodar(ctx) -> dict:
     feito = indice["por_entrada"].get(chave)
     if feito and arm.existe(f"saidas/{p}/{feito}/edl.json"):
         return {"versao": feito, "reaproveitada": True, "cerebro": "sem_cerebro" if (correcao or {}).get("trocar_trilha") else ctx.cfg.cerebro}
+    # 15/12 (releitura, itens 1 e 3): a lista viva dos pedidos do projeto vai em toda rodada (correção automática, conserto
+    # rápido, pedido novo). 15/12 (revisão da onda 2): lida ANTES de qualquer caminho que resolve, para o formato da peça e
+    # o perfil de marca valerem também na troca de música e no ajuste direto. A chave já foi calculada com o pedido original.
+    vivos = pedidos_vivos(ctx.con, p)
+    nome = nome_do_projeto(ctx.con, p)
+    pedido_res = pedido_para_resolver(pedido, vivos)
+    parar_sem_logo(pedido_res, nome, marca_existe(arm))     # decisão do dono (15/12): peça de cliente sem vetor não monta
     if correcao and correcao.get("trocar_trilha"):          # onda 3 (D25): troca só a música, sem chamar o cérebro
-        return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido)
+        return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
     edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
@@ -573,9 +651,7 @@ def rodar(ctx) -> dict:
         if correcao.get("t_player") is not None and correcao.get("reprovacao"):
             # o ponto em texto (m:ss e o que está ali) para o diretor, caso o ajuste não seja direto; a chave já foi calculada
             correcao["ponto_player"] = ponto_do_player(correcao, edl_ant, catalogo)
-    # 15/12 (releitura, itens 1 e 3): a lista viva dos pedidos do projeto vai em toda rodada (correção automática, conserto
-    # rápido, pedido novo) e o pedido do dono é lido (classe e itens) antes de dirigir. A chave já foi calculada.
-    vivos = pedidos_vivos(ctx.con, p)
+    # o pedido do dono é lido (classe e itens) antes de dirigir (a lista viva já foi lida acima)
     if correcao is not None:
         if vivos:
             correcao["pedidos"] = vivos
@@ -595,7 +671,7 @@ def rodar(ctx) -> dict:
             raise ErroDefinitivo("o conserto local não achou mais o que consertar sozinho; o corte escrito à mão foi preservado "
                                  "(não chamo o diretor para não trocar o filme): a versão fica segurada para olhar")
     if (ctx.job.get("entrada") or {}).get("direcao_manual"):
-        return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido, ctx.job["entrada"])
+        return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido_res, ctx.job["entrada"], nome_projeto=nome)
     from motor.cerebro import edl_fixo
     if ctx.cfg.cerebro == "fixture" and edl_fixo.ativo():
         return _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao)
@@ -620,13 +696,13 @@ def rodar(ctx) -> dict:
     if correcao and correcao.get("reprovacao") and not correcao.get("corrigir_qa") and classe != "recriacao":
         # 09/12: ajuste simples do dono vai direto na direção anterior, sem o diretor (motor/etapas/ajuste_direto.py)
         # 15/12: recriação nunca vai por aqui (o ajuste direto parte da direção anterior inteira)
-        feito, usos_leitor = _ajuste_direto(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido, analises=analises,
-                                            loja=loja, cerebro=cerebro, n=n, v=v, edl_ant=edl_ant)
+        feito, usos_leitor = _ajuste_direto(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, analises=analises,
+                                            loja=loja, cerebro=cerebro, n=n, v=v, edl_ant=edl_ant, nome_projeto=nome)
         if feito is not None:
             return feito
     try:
         try:
-            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
+            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao, ao_usar=ao_usar, nome_projeto=nome)
         except AguardandoDiretor:
             raise
         except Exception as e:  # noqa: BLE001 - o outro cérebro (Claude <-> Gemini) assume: crédito acabado, serviço fora, direção fora do contrato
@@ -639,7 +715,7 @@ def rodar(ctx) -> dict:
             passos.achou(msg + " | " + tecnico)
             banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg, dados={"detalhe": tecnico})
             cerebro = outro
-            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=ao_usar)
+            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao, ao_usar=ao_usar, nome_projeto=nome)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
     if edl_ant is not None and classe != "recriacao":
@@ -677,6 +753,7 @@ def rodar(ctx) -> dict:
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": r["usos"], "total": total, "prompt_tokens_estimados": r["prompt_tokens"],
                                                     "direcao_tokens_estimados": r["direcao_tokens"], "checagens_edl": loja.avaliar_edl(r["edl"])})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", r["edl"])
+    anotar_trilha(ctx.cfg, p, v, r["edl"])          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.anotar(versao=v, dur=round(float(r["edl"]["duracao"])), falas=len(r["edl"]["voz"]))
     passos.achou(f"{v.upper()} dirigida: {r['edl']['duracao']:.0f} s, {len(r['edl']['voz'])} trechos de fala | crítica {r['critica']}")
     indice["por_entrada"][chave] = v
@@ -887,7 +964,7 @@ def marcar_pedido(origem: dict, correcao: dict | None) -> None:
 
 
 def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict, analises: dict, loja: Loja,
-                   cerebro, n: int, v: str, edl_ant: dict | None) -> tuple[dict | None, list]:
+                   cerebro, n: int, v: str, edl_ant: dict | None, nome_projeto: str | None = None) -> tuple[dict | None, list]:
     """09/12 (dono: "corrigir demora e não sei se mexe só no que pedi"): o pedido simples vira operações na direção da versão
     anterior, sem diretor nem crítico (motor/etapas/ajuste_direto.py). Devolve (saída da etapa, []) quando fez; (None, usos
     pagos da leitura) quando o diretor assume, em silêncio para o dono: só a linha "Esse ajuste precisa do diretor"."""
@@ -911,7 +988,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
         def resolver(d):
             return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                                  movimentos=movimentos, vocabulario=voc, ouvinte=ouv, marca_existe=existe, ouvido=ouvido,
-                                 ferramenta="resolvedor do editor (ajuste direto, sem nova direção)")
+                                 ferramenta="resolvedor do editor (ajuste direto, sem nova direção)", nome_projeto=nome_projeto)
         consertos = consertos_da_linhagem(arm.ler_json, p, edl_ant)
         r = AD.tentar(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
                       t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou,
@@ -940,6 +1017,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
                                                     "ajuste_direto": {"ops": r["leitura"].get("ops"), "confianca": r["leitura"].get("confianca"),
                                                                       "porque": r["leitura"].get("porque")}})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    anotar_trilha(ctx.cfg, p, v, edl)          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.emitir_decisao(v, r["direcao"], AD.CRITICA)
     linha = AD.linha_do_fio(r["resumo"])
     passos.anotar(versao=v, dur=round(float(edl["duracao"])), falas=len(edl["voz"]))
@@ -1044,6 +1122,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "conserto_local"})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", novo)
+    anotar_trilha(ctx.cfg, p, v, novo)          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     indice["por_entrada"][chave] = v
     indice["ultima"] = n
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
@@ -1122,7 +1201,7 @@ def maior_versao(con, projeto: str) -> int:
     return n
 
 
-def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: dict, entrada: dict) -> dict:
+def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: dict, entrada: dict, nome_projeto: str | None = None) -> dict:
     """29/11: a direção escrita por uma pessoa (ou por uma sessão do Claude fora do editor) entra no lugar do diretor: o mesmo
     resolvedor transforma a direção em EDL (legenda por palavra, enquadre, cor, gráficos, efeitos), sem chamar o cérebro e sem
     gastar crédito de API. `giro` {"C07": 270} corrige fonte gravada com a imagem de lado (vai em edl.fontes[...].rotacao)."""
@@ -1143,7 +1222,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=armazem_b.trilhas(ctx.cfg),
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises), vocabulario=loja.vocabulario(),
                                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
-                                   ferramenta="direção manual (resolvedor do editor)")
+                                   ferramenta="direção manual (resolvedor do editor)", nome_projeto=nome_projeto)
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(str(x) for x in problemas[:8]))
     for fid, g in (entrada.get("giro") or {}).items():
@@ -1158,6 +1237,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "direcao_manual"})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    anotar_trilha(ctx.cfg, p, v, edl)          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.achou(f"{v.upper()}: {edl['duracao']:.0f} s, {len(edl['voz'])} trechos de fala (direção manual)")
     indice["por_entrada"][chave] = v
     indice["ultima"] = n
@@ -1169,7 +1249,8 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     return {"versao": v, "duracao": edl["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "direcao_manual"}
 
 
-def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict) -> dict:
+def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalogo: dict, pedido: dict,
+                   nome_projeto: str | None = None) -> dict:
     """Troca de música sem cérebro (onda 3, seção 5): copia a direção da versão de origem, troca trilha.id e roda SÓ o
     resolvedor. Mesmos blocos e falas; os cortes andam até uma batida (a grade é da música) e a duração pode mudar. A versão
     de origem não é tocada (continua entregue e aprovável). Custo da direção: US$ 0."""
@@ -1207,7 +1288,8 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas,
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises),
                                    ferramenta="resolvedor do editor (troca de música, sem nova direção)",
-                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg))
+                                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
+                                   nome_projeto=nome_projeto, trilha_do_dono=True)   # 15/12: o dono escolheu esta pelo nome
     if edl is None:
         raise ErroDefinitivo("a música nova não encaixou no filme: " + "; ".join(str(x) for x in problemas[:3]))
     try:                        # 09/12: o volume que o dono pediu antes vale também para a música nova
@@ -1225,6 +1307,7 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": total, "cerebro": "sem_cerebro",
                                                     "troca_de_trilha": {"de": de, "trilha": tid}})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    anotar_trilha(ctx.cfg, p, v, edl)          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.anotar(versao=v, dur=round(float(edl["duracao"])), falas=len(edl["voz"]))
     passos.achou(f"{v.upper()}: música trocada, {edl['duracao']:.0f} s, {len(edl['voz'])} trechos de fala; sem nova direção")
     indice.setdefault("por_entrada", {})[chave] = v
@@ -1259,6 +1342,7 @@ def _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao) -> dict:
     edl["origem"].update({"versao": v, "cerebro": "fixture-edl", "fontes_do_envio": trocadas})
     marcar_pedido(edl["origem"], correcao)
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", edl)
+    anotar_trilha(ctx.cfg, p, v, edl)          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "fixture-edl"})
     indice["por_entrada"][chave] = v

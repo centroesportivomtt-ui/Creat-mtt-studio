@@ -63,7 +63,13 @@ def tempo_fonte(p: dict, t: float) -> float:
     return float(p.get("s0", 0.0)) + (t - float(p["t0"])) * float(p.get("vel", 1.0) or 1.0)
 
 
-def janela_plano(p: dict, t: float, fw: int, fh: int, W: int, H: int, rosto_cx: float | None = None) -> tuple[float, float, float, float]:
+def _alta(fw, fh, W, H) -> bool:
+    from motor.etapas.montagem import reframe as RF
+    return RF.alta(fw, fh, {"w": W, "h": H})
+
+
+def janela_plano(p: dict, t: float, fw: int, fh: int, W: int, H: int, rosto_cx: float | None = None,
+                 rosto_cy: float | None = None) -> tuple[float, float, float, float]:
     """(x0, y0, ww, wh) da janela 9:16 do plano no quadro da fonte (px do quadro lido), a mesma conta de `render_plano`.
     Fonte mais larga que a saída com `seguir: rosto` (sem trajeto pronto): a janela vai para o rosto, como o reframe."""
     kf = p.get("enquadre") or [[0, 1.0, 0.5, 0.5], [1, 1.03, 0.5, 0.5]]
@@ -83,6 +89,11 @@ def janela_plano(p: dict, t: float, fw: int, fh: int, W: int, H: int, rosto_cx: 
             pass
     elif p.get("seguir") == "rosto" and fw / fh > W / H + 0.02 and rosto_cx is not None:
         cx = rosto_cx
+    elif p.get("seguir") == "rosto" and rosto_cy is not None and _alta(fw, fh, W, H):
+        # 15/12 (item 11): fonte mais alta que a saída (9:16 num filme 4:5): a janela anda na vertical, como o reframe.
+        # 15/12 (revisão): a mesma regra do reframe (RF.alta), que nunca vale num filme 9:16
+        from motor.etapas.montagem import reframe as RF
+        cy = rosto_cy + RF.ROSTO_ACIMA * min(1.0, bh / max(1e-6, z) / fh)
     z *= float(p.get("estab_zoom") or 1.0)
     ww, wh = bw / z, bh / z
     x = min(max(cx * fw, ww / 2), fw - ww / 2)
@@ -97,7 +108,7 @@ def rostos_no_quadro(p: dict, t: float, quadro, detector, W: int, H: int) -> lis
     if not caixas:
         return []
     maior = max(caixas, key=lambda b: b[2] * b[3])
-    x0, y0, ww, wh = janela_plano(p, t, fw, fh, W, H, rosto_cx=maior[0] + maior[2] / 2)
+    x0, y0, ww, wh = janela_plano(p, t, fw, fh, W, H, rosto_cx=maior[0] + maior[2] / 2, rosto_cy=maior[1] + maior[3] / 2)
     out = []
     for bx, by, bw, bh, *_ in caixas:
         a = ((bx * fw - x0) / ww * W, (by * fh - y0) / wh * H, ((bx + bw) * fw - x0) / ww * W, ((by + bh) * fh - y0) / wh * H)
