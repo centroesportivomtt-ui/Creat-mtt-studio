@@ -203,6 +203,7 @@
     { v: "depoimentos", ico: "🎙️", t: "Depoimentos e entrevistas", s: "Convidados e parceiros falando da marca" },
   ];
   const SITE_TIPOS = [
+    { v: "rapido", ico: "⚡", t: "Site rápido com a cara da marca", s: "Pronto em horas, para começar a ser encontrado hoje" },
     { v: "landing", ico: "🎯", t: "Página de vendas (landing page)", s: "Uma página focada em fazer o cliente chamar" },
     { v: "catalogo", ico: "📖", t: "Catálogo ou cardápio com pedido no WhatsApp", s: "O cliente escolhe e o pedido chega pronto" },
     { v: "institucional", ico: "🏛️", t: "Site institucional", s: "Quem somos, serviços, prova e contato" },
