@@ -1,0 +1,459 @@
+{
+ "versao": 1,
+ "descricao": "Blocos HyperFrames do kit (16/12/2026, onda 6). Cada bloco: arquivo vendorizado em fontes/ (Apache-2.0, ver LICENCA-hyperframes.md) e a receita que a ponte (ponte.cjs) aplica para o filme (palavras, páginas, palavra-chave, medidas, fontes locais). Só entra no filme o bloco com prova verde em provas.json (provar.cjs gera os quadros, mede e um humano olha). tipo: legenda | transicao | titulo. area: zona (dentro da zona segura do kit) | tela (quadro inteiro). cai_para: o modelo atual do kit quando o HyperFrames não está na máquina ou o bloco falha. pico: fração da duração em que a transição cobre mais (o corte do vídeo por baixo cai ali).",
+ "hyperframes": "0.10.46",
+ "node_minimo": "22.19.0",
+ "blocos": {
+  "hf_leg_recorte": {
+   "tipo": "legenda",
+   "nome": "Recorte da esquerda para a direita",
+   "fonte": "caption-clip-wipe.html",
+   "origem": "caption-clip-wipe",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "RAW_GROUPS",
+    "forma": "pares"
+   },
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "indices"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_editorial": {
+   "tipo": "legenda",
+   "nome": "Editorial: serifa grande na palavra-chave",
+   "fonte": "caption-editorial-emphasis.html",
+   "origem": "caption-editorial-emphasis",
+   "area": "zona",
+   "palavras": "W",
+   "grupos": {
+    "var": "BLOCKS",
+    "forma": "editorial"
+   },
+   "por_pagina": 5,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda_cinema"
+  },
+  "hf_leg_emoji": {
+   "tipo": "legenda",
+   "nome": "Pop com contorno (emoji só em palavra conhecida)",
+   "fonte": "caption-emoji-pop.html",
+   "origem": "caption-emoji-pop",
+   "area": "zona",
+   "palavras": "TRANSCRIPT",
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "palavras"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda_cinetica",
+   "trocas": [
+    [
+     "var SAFE_ZONE_WIDTH = 1400;",
+     "var SAFE_ZONE_WIDTH = {LARG_UTIL};"
+    ]
+   ]
+  },
+  "hf_leg_glitch": {
+   "tipo": "legenda",
+   "nome": "Glitch RGB com linhas de tubo",
+   "fonte": "caption-glitch-rgb.html",
+   "origem": "caption-glitch-rgb",
+   "area": "zona",
+   "palavras": "TRANSCRIPT",
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica",
+   "css": ".gl-scanlines,.gl-overlay{display:none!important}"
+  },
+  "hf_leg_degrade": {
+   "tipo": "legenda",
+   "nome": "Degradê com quique elástico",
+   "fonte": "caption-gradient-fill.html",
+   "origem": "caption-gradient-fill",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "GROUPS",
+    "forma": "objetos"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_destaque": {
+   "tipo": "legenda",
+   "nome": "Fundo vermelho que varre a palavra dita",
+   "fonte": "caption-highlight.html",
+   "origem": "caption-highlight",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "RAW_GROUPS",
+    "forma": "pares"
+   },
+   "por_pagina": 3,
+   "trocas": [
+    [
+     "\"Montserrat\", 1620)",
+     "\"Montserrat\", {LARG_UTIL})"
+    ]
+   ],
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_impacto": {
+   "tipo": "legenda",
+   "nome": "Uma palavra por vez, tela cheia, entrada alternada",
+   "fonte": "caption-kinetic-slam.html",
+   "origem": "caption-kinetic-slam",
+   "area": "zona",
+   "palavras": "WORDS",
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "indices"
+   },
+   "por_pagina": 1,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_matriz": {
+   "tipo": "legenda",
+   "nome": "Letras embaralhadas que decodificam",
+   "fonte": "caption-matrix-decode.html",
+   "origem": "caption-matrix-decode",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "GROUPS",
+    "forma": "objetos"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_neon_acento": {
+   "tipo": "legenda",
+   "nome": "Neon multicolor na palavra-chave",
+   "fonte": "caption-neon-accent.html",
+   "origem": "caption-neon-accent",
+   "area": "zona",
+   "palavras": "TRANSCRIPT",
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "palavras"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda_cinetica",
+   "trocas": [
+    [
+     "var SAFE_ZONE_WIDTH = 1400;",
+     "var SAFE_ZONE_WIDTH = {LARG_UTIL};"
+    ],
+    [
+     "var MAX_WORDS_PER_GROUP = 4;",
+     "var MAX_WORDS_PER_GROUP = 3;"
+    ]
+   ]
+  },
+  "hf_leg_neon": {
+   "tipo": "legenda",
+   "nome": "Neon ciano e magenta",
+   "fonte": "caption-neon-glow.html",
+   "origem": "caption-neon-glow",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "GROUPS",
+    "forma": "objetos"
+   },
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "indices"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_camadas": {
+   "tipo": "legenda",
+   "nome": "Palavra-chave 3D atrás, frase na frente",
+   "fonte": "caption-parallax-layers.html",
+   "origem": "caption-parallax-layers",
+   "area": "zona",
+   "palavras": "W",
+   "grupos": {
+    "var": "BLOCKS",
+    "forma": "parallax"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda_cinema"
+  },
+  "hf_leg_particulas": {
+   "tipo": "legenda",
+   "nome": "Explosão de partículas na palavra-chave",
+   "fonte": "caption-particle-burst.html",
+   "origem": "caption-particle-burst",
+   "area": "zona",
+   "palavras": "WORDS",
+   "grupos": {
+    "var": "RAW_GROUPS",
+    "forma": "pares"
+   },
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "indices"
+   },
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_pilula": {
+   "tipo": "legenda",
+   "nome": "Pílula com karaokê por palavra",
+   "fonte": "caption-pill-karaoke.html",
+   "origem": "caption-pill-karaoke",
+   "area": "zona",
+   "palavras": "TRANSCRIPT",
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda",
+   "trocas": [
+    [
+     "var SAFE_ZONE_WIDTH = 1400;",
+     "var SAFE_ZONE_WIDTH = {LARG_UTIL};"
+    ],
+    [
+     "var PILL_MAX_WIDTH = 1400;",
+     "var PILL_MAX_WIDTH = {LARG_UTIL};"
+    ],
+    [
+     "var MAX_WORDS_PER_GROUP = 4;",
+     "var MAX_WORDS_PER_GROUP = 3;"
+    ]
+   ]
+  },
+  "hf_leg_textura": {
+   "tipo": "legenda",
+   "nome": "Textura de concreto dentro da letra",
+   "fonte": "caption-texture.html",
+   "origem": "caption-texture",
+   "area": "zona",
+   "palavras": "WORDS",
+   "chaves": {
+    "var": "KEYWORDS",
+    "forma": "indices"
+   },
+   "por_pagina": 1,
+   "trocas": [
+    [
+     "vars.texture || \"lava\"",
+     "vars.texture || \"concrete-042-a\""
+    ]
+   ],
+   "arquivos": [
+    {
+     "de": "concrete-042-a.png",
+     "para": "compositions/components/concrete-042-a.png"
+    }
+   ],
+   "duracao_original": "8",
+   "cai_para": "legenda_cinetica"
+  },
+  "hf_leg_peso": {
+   "tipo": "legenda",
+   "nome": "Peso da fonte que muda entre linhas",
+   "fonte": "caption-weight-shift.html",
+   "origem": "caption-weight-shift",
+   "area": "zona",
+   "palavras": "TRANSCRIPT",
+   "por_pagina": 4,
+   "duracao_original": "8",
+   "dur_js": "var DURATION = {D};",
+   "cai_para": "legenda_cinema",
+   "trocas": [
+    [
+     "var SAFE_ZONE_WIDTH = 1400;",
+     "var SAFE_ZONE_WIDTH = {LARG_UTIL};"
+    ]
+   ]
+  },
+  "hf_tr_flash": {
+   "tipo": "transicao",
+   "nome": "Flash de câmera editorial",
+   "fonte": "editorial-flash-overlay.html",
+   "origem": "editorial-flash-overlay",
+   "area": "tela",
+   "duracao_original": "4",
+   "duracao_padrao": 1.0,
+   "cai_para": null
+  },
+  "hf_tr_luz": {
+   "tipo": "transicao",
+   "nome": "Vazamento de luz de filme",
+   "fonte": "organic-light-leak-overlay.html",
+   "origem": "organic-light-leak-overlay",
+   "area": "tela",
+   "duracao_original": "4",
+   "duracao_padrao": 1.6,
+   "cai_para": null
+  },
+  "hf_tr_rabisco": {
+   "tipo": "transicao",
+   "nome": "Rabisco de marcador que cobre e limpa",
+   "fonte": "hw-scribble-transition.html",
+   "origem": "hw-scribble-transition",
+   "area": "tela",
+   "duracao_original": "2.2",
+   "dur_js": "DUR = {D};",
+   "duracao_padrao": 2.2,
+   "duracao_fixa": true,
+   "trocas": [
+    [
+     "color: null,",
+     "color: \"{COR}\","
+    ]
+   ],
+   "variaveis_padrao": {
+    "cor": "#ffb020"
+   },
+   "cai_para": null
+  },
+  "hf_tr_parede": {
+   "tipo": "transicao",
+   "nome": "Parede de palavras que inverte e limpa",
+   "fonte": "mk-clone-wall-transition.html",
+   "origem": "mk-clone-wall-transition",
+   "area": "tela",
+   "duracao_original": "2.4",
+   "dur_js": "DUR = {D};",
+   "duracao_padrao": 2.4,
+   "duracao_fixa": true,
+   "requer_texto": true,
+   "trocas": [
+    [
+     "word: \"HyperFrames\",",
+     "word: \"{TEXTO}\","
+    ],
+    [
+     "enabled: true, // outgoing-frame card",
+     "enabled: false, // outgoing-frame card"
+    ],
+    [
+     "fontSize: 240,",
+     "fontSize: 200,"
+    ]
+   ],
+   "cai_para": null,
+   "entrada_coberta": true
+  },
+  "hf_tr_grade": {
+   "tipo": "transicao",
+   "nome": "Grade de quadrados que cobre e abre",
+   "fonte": "casa-grade-pixel.html",
+   "origem": "grid-pixelate-wipe",
+   "area": "tela",
+   "medidas": false,
+   "duracao_original": "1.2",
+   "duracao_padrao": 1.0,
+   "trocas": [
+    [
+     "{COR}",
+     "{COR}"
+    ]
+   ],
+   "variaveis_padrao": {
+    "cor": "#0b0b0f"
+   },
+   "cai_para": null
+  },
+  "hf_tr_veu": {
+   "tipo": "transicao",
+   "nome": "Véu de luz que passa pelo corte",
+   "fonte": "casa-veu.html",
+   "origem": "fade-through",
+   "area": "tela",
+   "medidas": false,
+   "duracao_original": "0.9",
+   "duracao_padrao": 0.9,
+   "trocas": [
+    [
+     "{COR}",
+     "{COR}"
+    ]
+   ],
+   "variaveis_padrao": {
+    "cor": "#f8f5ec"
+   },
+   "cai_para": null
+  },
+  "hf_tr_cortina": {
+   "tipo": "transicao",
+   "nome": "Cortina de palco que abre (entrada coberta)",
+   "fonte": "curtain-reveal.html",
+   "origem": "curtain-reveal",
+   "area": "tela",
+   "slot": "curtain-reveal-stage",
+   "duracao_original": "2.4",
+   "duracao_padrao": 1.4,
+   "cai_para": null,
+   "hospede": true,
+   "variaveis_padrao": {
+    "tone": "burgundy",
+    "pelmet": "off",
+    "spotlight": "off"
+   },
+   "entrada_coberta": true
+  },
+  "hf_tr_colagem": {
+   "tipo": "transicao",
+   "nome": "Colagem de papel rasgado que sai (entrada coberta)",
+   "fonte": "paper-collage-reveal.html",
+   "origem": "paper-collage-reveal",
+   "area": "tela",
+   "slot": "paper-collage-reveal-content",
+   "duracao_original": "2.6",
+   "duracao_padrao": 1.5,
+   "cai_para": null,
+   "hospede": true,
+   "variaveis_padrao": {
+    "panels": 6,
+    "tone": "mixed",
+    "spread": "outward"
+   },
+   "entrada_coberta": true
+  },
+  "hf_tr_mergulho": {
+   "tipo": "transicao",
+   "nome": "Mergulho no escuro pelo corte (mesmo primitivo do véu, cor tinta)",
+   "fonte": "casa-veu.html",
+   "origem": "fade-through",
+   "area": "tela",
+   "medidas": false,
+   "duracao_original": "0.9",
+   "duracao_padrao": 0.8,
+   "trocas": [
+    [
+     "{COR}",
+     "{COR}"
+    ]
+   ],
+   "variaveis_padrao": {
+    "cor": "#050507"
+   },
+   "cai_para": null
+  }
+ }
+}

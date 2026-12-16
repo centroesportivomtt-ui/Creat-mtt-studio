@@ -6,18 +6,159 @@ entravam na peça. Estas funções são a régua comum de quem corta (`ferrament
 `fala_cortada` e `voz_externa`). Tudo em numpy/scipy, sem modelo.
 
 Convenções: tempos em segundos da FONTE; envelope em dB na banda da fala (200-7500 Hz, para o "s" contar), passo de 10 ms.
+
+16/12 (onda 6, ouvido): o "é fala?" deixa de ser só VOLUME. O limiar de volume (entre o piso e o nível alto do arquivo) achava
+que música alta era fala, e o corte de silêncio deixava a música "falando" (garimpo de 16/12). Agora o detector de voz Silero que
+já vem dentro do faster-whisper (limiar 0,5, silêncio mínimo 300 ms, folga 100 ms; nada a instalar) marca onde há VOZ, e o
+quadro de 10 ms só conta como fala quando está acima do limiar de volume E dentro de um trecho de voz do Silero. O volume
+continua dando a borda fina (10 ms, o "s" final); o Silero só tira o que é música, ruído ou máquina. Quedas seguras: sem o
+faster-whisper, com EDITOR_VAD_FALA=0, ou quando o Silero não ouve voz nenhuma no arquivo (só música, ou percussão muito alta
+que engole a voz: falha dele, não silêncio), ou quando a voz dele cobre menos de 20% do som alto (mais provável erro dele que
+música), fica o corte por volume de antes, com o motivo em `env["vad"]`. Som alto fora da voz mais curto que 0,5 s (sílaba que
+o Silero perdeu na borda) continua fala; só sai o trecho longo (música, máquina). Com trilha alta e a voz separada à mão,
+`envelope(..., voz=<voz separada>)` roda o Silero só sobre a voz. Provado em 16/12 em 4 falas reais do Super Kal: nada de fala
+apagado (0 s fora da voz); com a música do acervo a -4 dB por cima, o Silero sobre o mix cobriu só 7% e caiu no volume.
 """
 from __future__ import annotations
+
+import logging
+import os
 
 import numpy as np
 
 PASSO = 0.01
+log = logging.getLogger("motor.audio_fala")
+
+# 16/12 (onda 6): parâmetros do Silero pedidos no garimpo (limiar 0,5, silêncio mínimo 300 ms, folga 100 ms)
+VAD_LIMIAR = 0.5
+VAD_SILENCIO_MS = 300
+VAD_FOLGA_MS = 100
+VAD_MIN_VOZ_PCT = 1.0          # Silero com menos que isso de voz no arquivo: não é prova de silêncio (pode ser falha dele), fica o volume
+VAD_COBERTURA_MIN = 0.2        # a voz do Silero cobre menos que isso do som alto do arquivo: desconfia do Silero, fica o volume
+def _float_env(nome: str, padrao: float) -> float:
+    """16/12 (fechamento da onda 6, achado do revisor): variável com texto inválido não derruba o motor na importação."""
+    try:
+        return float(os.environ.get(nome, "") or padrao)
+    except ValueError:
+        return padrao
 
 
-def envelope(x: np.ndarray, sr: int) -> dict:
+VAD_SOM_MIN_S = _float_env("EDITOR_VAD_SOM_MIN_S", 0.5)   # som alto fora da voz mais curto que isso fica
+VAD_MARGEM_DB = 0.5            # quadro alto fora da voz desce para esta distância abaixo do limiar (deixa de contar como fala)
+
+
+def vad_ligado() -> bool:
+    """EDITOR_VAD_FALA: vazio/1 = permitido (padrão desde 16/12); 0/nao/off = corte só por volume em tudo, como antes.
+    16/12 (fechamento da onda 6): é a chave GERAL. Quem liga o Silero de fato é o contrato do EDL (`contrato_onda6`) ou quem
+    chama `envelope(..., vad=True)`; sem pedir, o envelope é o de volume de antes."""
+    return (os.environ.get("EDITOR_VAD_FALA") or "1").strip().lower() not in ("0", "nao", "não", "false", "off")
+
+
+def contrato_onda6(edl: dict | None) -> bool:
+    """16/12 (fechamento da onda 6, achado do revisor): o Silero só entra no EDL resolvido com ele (direção NOVA depois da onda 6,
+    `origem.ouvido_onda6`, gravado por direcao._resolver_uma). Quem corta (montagem.cortes, conserto, pré-voo) e quem confere
+    (qa.fala_cortada) leem a mesma marca: filme antigo remontado ouve como antes, por volume, e sai igual."""
+    return bool(((edl or {}).get("origem") or {}).get("ouvido_onda6")) and vad_ligado()
+
+
+def trechos_de_voz(x: np.ndarray, sr: int, *, limiar: float = VAD_LIMIAR, silencio_ms: int = VAD_SILENCIO_MS,
+                   folga_ms: int = VAD_FOLGA_MS) -> list[tuple[float, float]] | None:
+    """Trechos [(a, b)] em segundos onde o Silero (o do faster-whisper, ONNX, CPU) ouve VOZ. None quando não dá para ouvir
+    (faster-whisper ausente ou erro): quem chama fica com o volume. 25 s de áudio em 0,03 a 0,07 s (garimpo de 16/12)."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+    except Exception as e:  # noqa: BLE001 - sem o pacote: queda segura para o volume
+        log.info("detector de voz indisponível (%s): corte por volume", type(e).__name__)
+        return None
+    y = x.mean(1) if x.ndim > 1 else x
+    y = np.asarray(y, np.float32)
+    if sr != 16000:
+        from math import gcd
+
+        from scipy.signal import resample_poly
+        g = gcd(int(sr), 16000)
+        y = resample_poly(y, 16000 // g, int(sr) // g).astype(np.float32)
+    if len(y) < 1600:
+        return []
+    try:
+        ts = get_speech_timestamps(y, VadOptions(threshold=float(limiar), min_silence_duration_ms=int(silencio_ms),
+                                                  speech_pad_ms=int(folga_ms)), sampling_rate=16000)
+    except Exception as e:  # noqa: BLE001 - modelo ausente/corrompido: volume
+        log.warning("detector de voz falhou (%s: %s): corte por volume", type(e).__name__, e)
+        return None
+    return [(round(t["start"] / 16000, 3), round(t["end"] / 16000, 3)) for t in ts]
+
+
+def mascara_de_trechos(trechos: list[tuple[float, float]], n: int, passo: float = PASSO) -> np.ndarray:
+    """Quadros (de `passo` s) que caem dentro de algum trecho de voz."""
+    m = np.zeros(n, bool)
+    for a, b in trechos:
+        i, j = max(0, int(np.floor(a / passo))), min(n, int(np.ceil(b / passo)))
+        if j > i:
+            m[i:j] = True
+    return m
+
+
+def _so_trechos_longos(b: np.ndarray, minimo: int) -> np.ndarray:
+    """Só as corridas de True com pelo menos `minimo` quadros (o resto vira False)."""
+    out = np.zeros(len(b), bool)
+    if not len(b):
+        return out
+    d = np.diff(np.r_[0, b.astype(np.int8), 0])
+    for i, j in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)):
+        if j - i >= minimo:
+            out[i:j] = True
+    return out
+
+
+def aplicar_voz(env: dict, trechos: list[tuple[float, float]] | None, motivo: str | None = None) -> dict:
+    """Junta o Silero ao envelope de volume: quadro acima do limiar FORA de um trecho de voz desce para abaixo do limiar
+    (deixa de ser fala para todas as réguas daqui, de quem corta e de quem confere). O envelope cru fica em `db_volume`.
+    Sem trechos (None) ou com o Silero sem ouvir voz no arquivo, nada muda e `env["vad"]` diz por quê."""
+    e = np.asarray(env["db"], np.float64)
+    n = len(e)
+    if trechos is None:
+        env["vad"] = {"usado": False, "motivo": motivo or "detector de voz indisponível: corte por volume"}
+        return env
+    m = mascara_de_trechos(trechos, n)
+    alto = e > env["limiar"]
+    voz_pct = 100.0 * float(m.mean()) if n else 0.0
+    som_pct = 100.0 * float(alto.mean()) if n else 0.0
+    cobertura = float((alto & m).sum()) / max(1, int(alto.sum()))
+    if voz_pct < VAD_MIN_VOZ_PCT:
+        # arquivo só de música (nada a cortar por fala) ou o Silero surdo sob percussão alta: nos dois casos o volume de antes
+        env["vad"] = {"usado": False, "voz_pct": round(voz_pct, 1), "som_pct": round(som_pct, 1),
+                      "motivo": "o detector de voz não ouviu fala no arquivo: corte por volume"}
+        return env
+    if cobertura < VAD_COBERTURA_MIN:
+        # a voz do Silero cobre quase nada do som alto do arquivo: mais provável o Silero errando (voz distante, gritada,
+        # sintética) do que 80% de música. Na dúvida, não se apaga fala: fica o volume
+        env["vad"] = {"usado": False, "voz_pct": round(voz_pct, 1), "som_pct": round(som_pct, 1),
+                      "cobertura": round(cobertura, 2),
+                      "motivo": f"o detector de voz cobre só {round(100 * cobertura)}% do som alto: corte por volume"}
+        return env
+    tirar = _so_trechos_longos(alto & ~m, int(round(VAD_SOM_MIN_S / PASSO)))
+    env["db_volume"] = e
+    env["db"] = np.where(tirar, np.minimum(e, env["limiar"] - VAD_MARGEM_DB), e)
+    hf = env.get("db_hf")
+    if hf is not None and len(hf) == n and env.get("limiar_hf") is not None:
+        # 16/12 (fechamento): o chiado fora da voz (prato e chimbal da música) também deixa de contar como "s" colado
+        env["db_hf_volume"] = np.asarray(hf, np.float64)
+        env["db_hf"] = np.where(tirar, np.minimum(hf, env["limiar_hf"] - VAD_MARGEM_DB), hf)
+    env["vad"] = {"usado": True, "trechos": len(trechos), "voz_pct": round(voz_pct, 1), "som_pct": round(som_pct, 1),
+                  "som_fora_da_voz_s": round(float(tirar.sum()) * PASSO, 2)}
+    return env
+
+
+def envelope(x: np.ndarray, sr: int, *, vad: bool | None = None, voz: np.ndarray | None = None,
+             sr_voz: int | None = None) -> dict:
     """Envelope da banda da fala e o limiar que separa fala de ambiente (entre o piso e o nível alto do arquivo).
     Traz também o envelope do CHIADO (3,5-7,5 kHz), onde mora o "s" final ("calorias", "horas"): a vogal acaba e o "s"
-    segue por 100 a 200 ms quase sem energia abaixo de 3 kHz."""
+    segue por 100 a 200 ms quase sem energia abaixo de 3 kHz.
+
+    16/12 (onda 6): `vad=True` passa o envelope pelo detector de voz (`aplicar_voz`), se EDITOR_VAD_FALA não o desligou.
+    16/12 (fechamento): `vad=None`/False = o volume de antes (o padrão não muda filme antigo; ver `contrato_onda6`).
+    `voz`: a voz separada do mesmo trecho (mesmo começo), quando a trilha está alta; o Silero ouve só ela."""
     from scipy.signal import butter, sosfilt
     x = x.mean(1) if x.ndim > 1 else x
     h = max(1, int(sr * PASSO))
@@ -34,6 +175,12 @@ def envelope(x: np.ndarray, sr: int) -> dict:
         hf = banda(3500, 7500)                              # mesma banda em 16 kHz (QA) e 48 kHz (ajuste): a decisão tem de bater
         out["db_hf"] = hf
         out["limiar_hf"] = float(np.percentile(hf, 15)) + 9.0
+    if vad and vad_ligado() and n:
+        if voz is not None:
+            out = aplicar_voz(out, trechos_de_voz(np.asarray(voz), int(sr_voz or sr)))
+            out["vad"]["sobre"] = "voz separada"
+        else:
+            out = aplicar_voz(out, trechos_de_voz(x, sr))
     return out
 
 
@@ -200,6 +347,14 @@ def comeco_colado(env: dict, s0: float, minimo: float = 0.15, alcance: float = 0
 # ------------------------------------------------------------------ voz que não é do falante
 TOM_CONTINUO = 1.2      # razão máxima de F0 entre quadros vizinhos (20 ms) da mesma linha de tom
 FAIXA_MIN_DB = 10.0     # arquivo com menos que isso entre piso e nível alto não tem fala que se ouça (mudo, só ruído)
+
+
+def so_volume(env: dict) -> dict:
+    """16/12 (fechamento da onda 6): o envelope como seria sem o Silero (para quem só pode ficar MAIS tolerante com ele, como a
+    peça "surda" da conferência, que não pode passar a reprovar por falha do detector de voz)."""
+    if "db_volume" not in env:
+        return env
+    return {**env, "db": env["db_volume"], **({"db_hf": env["db_hf_volume"]} if "db_hf_volume" in env else {})}
 
 
 def audivel(env: dict, a: float, b: float, minimo: float = 0.05) -> bool:

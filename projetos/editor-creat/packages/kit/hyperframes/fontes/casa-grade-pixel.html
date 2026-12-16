@@ -1,0 +1,47 @@
+<!doctype html>
+<!--
+  casa-grade-pixel (16/12/2026, onda 6): composição hospedeira do fragmento "grid-pixelate-wipe" do HyperFrames
+  (heygen-com/hyperframes, Apache-2.0; arquivo original ao lado, grid-pixelate-wipe.html). Mudanças da casa: vira
+  composição raiz própria (o original é um fragmento sem linha do tempo), grade 9 x 16 para o quadro em pé, linha do tempo
+  cobre -> segura -> descobre escrita aqui a partir do exemplo de uso do original, cor por variável {COR}.
+  O corte do vídeo por baixo acontece no pico (quadro todo coberto), em 0,5 da duração.
+-->
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      html, body { width: 1080px; height: 1920px; margin: 0; overflow: hidden; background: transparent; }
+      #grade-raiz { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+      #grid-pixelate-overlay { position: absolute; inset: 0; display: grid; pointer-events: none; --grid-color: {COR}; }
+      #grid-pixelate-overlay .grid-cell { background: var(--grid-color); transform: scale(0); transform-origin: center center; }
+    </style>
+  </head>
+  <body>
+    <div id="grade-raiz" data-composition-id="grade-pixel" data-start="0" data-duration="1.2" data-width="1080" data-height="1920">
+      <div id="grid-pixelate-overlay"></div>
+    </div>
+    <script>
+      (function () {
+        window.__timelines = window.__timelines || {};
+        var COLS = 9, ROWS = 16;
+        var overlay = document.getElementById("grid-pixelate-overlay");
+        overlay.style.gridTemplateColumns = "repeat(" + COLS + ", 1fr)";
+        overlay.style.gridTemplateRows = "repeat(" + ROWS + ", 1fr)";
+        for (var i = 0; i < COLS * ROWS; i++) {
+          var cell = document.createElement("div");
+          cell.className = "grid-cell";
+          overlay.appendChild(cell);
+        }
+        var D = Number(document.getElementById("grade-raiz").getAttribute("data-duration")) || 1.2;
+        var meio = D * 0.5, lado = Math.min(0.5, D * 0.42);
+        var tl = gsap.timeline({ paused: true });
+        tl.to({}, { duration: D, ease: "none" }, 0);
+        tl.to("#grid-pixelate-overlay .grid-cell", { scale: 1.04, duration: lado * 0.55, stagger: { amount: lado * 0.45, grid: [ROWS, COLS], from: "center" }, ease: "power2.in" }, meio - lado);
+        tl.to("#grid-pixelate-overlay .grid-cell", { scale: 0, duration: lado * 0.55, stagger: { amount: lado * 0.45, grid: [ROWS, COLS], from: "edges" }, ease: "power2.out" }, meio + 0.02);
+        window.__timelines["grade-pixel"] = tl;
+        tl.seek(0);
+      })();
+    </script>
+  </body>
+</html>

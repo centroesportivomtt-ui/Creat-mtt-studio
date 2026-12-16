@@ -47,11 +47,12 @@ VERSAO_CACHE = 1
 
 
 # ------------------------------------------------------------------ envelope (o mesmo da conferência)
-def envelope(x: np.ndarray, sr: int = SR) -> dict:
-    """`audio_fala.envelope` (régua 1) + `db_cheio`, o envelope de 10 ms em banda cheia da régua 2."""
+def envelope(x: np.ndarray, sr: int = SR, *, vad: bool = False) -> dict:
+    """`audio_fala.envelope` (régua 1) + `db_cheio`, o envelope de 10 ms em banda cheia da régua 2.
+    16/12 (fechamento da onda 6): `vad=True` = a régua com o Silero (só para a direção nova; ver audio_fala.contrato_onda6)."""
     from motor.etapas.qa import fala_cortada as FC
     x = x.mean(1) if x.ndim > 1 else x
-    env = AF.envelope(x, sr)
+    env = AF.envelope(x, sr, vad=vad)
     env["db_cheio"] = FC.envelope_db(np.asarray(x, np.float32), sr)
     return env
 
@@ -73,13 +74,15 @@ def _de_npz(dados, assinatura: list) -> dict | None:
     return env
 
 
-def chave_cache(chave_audio: str) -> str:
-    """Onde mora a curva de uma fonte: ao lado do áudio quando ele já está em derivados/, senão em derivados/fala_env/."""
+def chave_cache(chave_audio: str, vad: bool = False) -> str:
+    """Onde mora a curva de uma fonte: ao lado do áudio quando ele já está em derivados/, senão em derivados/fala_env/.
+    16/12 (fechamento da onda 6): a curva com o Silero mora em outro arquivo (`_vad`); a de volume (filmes antigos) fica intacta."""
     h = hashlib.sha1(chave_audio.encode()).hexdigest()[:10]
     p = pathlib.PurePosixPath(chave_audio)
+    suf = "_vad" if vad else ""
     if chave_audio.startswith("derivados/"):
-        return str(p.parent / f"fala_env_{p.stem}_{h}.npz")
-    return f"derivados/fala_env/{h}.npz"
+        return str(p.parent / f"fala_env_{p.stem}_{h}{suf}.npz")
+    return f"derivados/fala_env/{h}{suf}.npz"
 
 
 def ouvido(arm=None, cfg=None):
@@ -116,21 +119,23 @@ def ouvido(arm=None, cfg=None):
     def ouvir(chave: str) -> dict | None:
         if not chave:
             return None
-        if chave in memo:
-            return memo[chave]
+        vad = bool(ouvir.vad) and AF.vad_ligado()      # 16/12 (fechamento da onda 6): a direção nova liga (direcao._resolver_uma)
+        mk = (chave, vad)
+        if mk in memo:
+            return memo[mk]
         env = None
         try:
             caminho = _caminho(chave)
             st = caminho.stat()
-            assinatura = [chave, st.st_size, int(st.st_mtime)]
-            ck = chave_cache(chave)
+            assinatura = [chave, st.st_size, int(st.st_mtime)] + (["vad"] if vad else [])
+            ck = chave_cache(chave, vad)
             if arm is not None and arm.existe(ck):
                 try:
                     env = _de_npz(arm.caminho(ck), assinatura)
                 except (OSError, ValueError, KeyError):
                     env = None
             if env is None:
-                env = envelope(ler_audio(caminho, sr=SR, cfg=cfg), SR)
+                env = envelope(ler_audio(caminho, sr=SR, cfg=cfg), SR, vad=vad)
                 if arm is not None:
                     try:
                         arm.gravar_bytes(ck, _para_npz(env, assinatura))
@@ -138,8 +143,9 @@ def ouvido(arm=None, cfg=None):
                         pass
         except Exception:  # noqa: BLE001 - sem áudio: o corte fica como o resolvedor fazia e a conferência decide
             env = None
-        memo[chave] = env
+        memo[mk] = env
         return env
+    ouvir.vad = False                                  # 16/12 (fechamento): volume de antes até a direção nova pedir o Silero
     ouvir.audio = audio
     ouvir.assinador = assinador
     return ouvir

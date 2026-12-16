@@ -130,6 +130,35 @@ XF_EMENDA_S = 0.05            # cruzamento das emendas por compasso (o mesmo do 
 TOL_SEM_BPM_S = 0.05          # sem bpm (sem grade), "casada" é a menos de 50 ms
 
 
+GRADE_BATIDAS_MIN = 8         # 16/12 (onda 6): menos batidas gravadas que isso não é grade
+
+
+def grade_gravada(tr: dict, *, cru: bool = False) -> tuple[float | None, float]:
+    """(bpm, fase) da grade de batidas de uma trilha (ou faixa) do EDL. 16/12 (onda 6, frente ouvido e ritmo):
+    - com `batidas` gravadas pelo beat_this na entrada do acervo (motor/ferramentas/batidas.py): bpm = 60 / mediana dos
+      intervalos, fase = o 1º tempo forte (`tempos_fortes`) ou a 1ª batida. Vale no lugar do 120 de reserva;
+    - sem batidas: o de antes. `cru=False` (casar_auge): o 120 de reserva (bpm_medido falso) não é grade -> None.
+      `cru=True` (laço e esticamento das faixas): o bpm do EDL como está, mesmo o de reserva (EDL antigo sai igual)."""
+    bt = tr.get("batidas") if isinstance(tr, dict) else None
+    if isinstance(bt, list) and len(bt) >= GRADE_BATIDAS_MIN:
+        b = np.asarray(sorted(float(t) for t in bt if isinstance(t, (int, float))), np.float64)
+        ibi = np.diff(b)
+        ibi = ibi[ibi > 1e-3]
+        if len(ibi):
+            bpm = 60.0 / float(np.median(ibi))
+            decl = tr.get("bpm") if tr.get("bpm_medido", True) is not False else None
+            # 16/12 (fechamento da onda 6, achado do revisor): batidas que contradizem o andamento declarado (meio tempo, dobro)
+            # não viram grade: vale o bpm que o resolvedor usou (o de antes)
+            bate = not decl or abs(bpm / float(decl) - 1) <= 0.04
+            if 40.0 <= bpm <= 240.0 and bate:
+                fortes = [float(t) for t in (tr.get("tempos_fortes") or []) if isinstance(t, (int, float))]
+                return round(bpm, 3), round(min(fortes) if fortes else float(b[0]), 3)
+    if cru:
+        return tr.get("bpm"), float(tr.get("fase", 0) or 0)
+    bpm = float(tr["bpm"]) if tr.get("bpm") and tr.get("bpm_medido", True) is not False else None
+    return bpm, float(tr.get("fase") or 0.0)
+
+
 def contrato_onda4(edl: dict) -> bool:
     """16/12 (fechamento da onda 4, achado do revisor): o EDL resolvido no contrato de ritmo de 16/12 (direcao._resolver_uma grava
     `origem.ritmo_onda4`). Só ele ganha o arranjo novo da música no auge e a automação de volume na montagem: a remontagem de uma
@@ -276,8 +305,8 @@ def casar_auge(edl: dict, m: np.ndarray) -> tuple[list | None, dict]:
     if au is None:
         return None, {"casada": False, "por_que": "o filme não marca auge (sem riser, sem bloco de clímax e a curva é plana)"}
     # 16/12 (fechamento): o 120 de reserva da biblioteca (bpm_medido falso) não é grade; o resolvedor também não o usa (_bpm_real)
-    bpm = float(tr["bpm"]) if tr.get("bpm") and tr.get("bpm_medido", True) is not False else None
-    fase = float(tr.get("fase") or 0.0)
+    # 16/12 (onda 6): com as batidas gravadas pelo beat_this no item, a grade vem delas (grade_gravada)
+    bpm, fase = grade_gravada(tr)
     try:
         mp = MU.mapa(m.mean(1) if m.ndim > 1 else m, SR, bpm, fase)
     except Exception as e:  # noqa: BLE001 - música que não se deixa medir não derruba a montagem
@@ -325,7 +354,8 @@ def montar_faixas(edl: dict, arquivos: dict) -> tuple[np.ndarray, dict]:
     ant = None                                         # (seg já com ganho, d0 no filme) da faixa anterior, antes dos fades
     for k, f in enumerate(fx):
         razao = float(f.get("razao") or 1.0)
-        m = ler_esticada(pathlib.Path(arquivos[f["chave"]]), razao, f.get("bpm"), float(f.get("fase") or 0.0))
+        bpm_f, fase_f = grade_gravada(f, cru=True)        # 16/12 (onda 6): sem batidas gravadas, exatamente o bpm/fase da faixa
+        m = ler_esticada(pathlib.Path(arquivos[f["chave"]]), razao, bpm_f, fase_f)
         d0 = int(round(float(f["entra_em"]) * SR))
         fim = int(round((float(fx[k + 1]["entra_em"]) + float(fx[k + 1].get("xf") or 0.0)) * SR)) if k + 1 < len(fx) else N
         fim = min(fim, N)
@@ -423,7 +453,7 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
                 out[d0:d0 + n] += seg[:n]
     else:
         pos, fonte = 0, 0
-        bpm, fase = tr.get("bpm"), float(tr.get("fase", 0) or 0)
+        bpm, fase = grade_gravada(tr, cru=True)          # 16/12 (onda 6): sem batidas gravadas, o bpm/fase do EDL como antes
         while pos < N and len(m) > 0:
             n = min(len(m) - fonte, N - pos)
             if n <= int(0.06 * SR):

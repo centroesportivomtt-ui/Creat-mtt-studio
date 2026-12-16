@@ -427,14 +427,124 @@ def _alinhamento(ctx, arm, p: str, analises: list[dict]) -> dict | None:
     return rel
 
 
-def chave_entrada(analises: list[dict], pedido, trilhas, vozes: str) -> str:
+def chave_entrada(analises: list[dict], pedido, trilhas, vozes: str, broll: str = "") -> str:
     """O que, se mudar, refaz o catálogo (o resto reaproveita o catalogo.txt já montado).
     15/12 (revisão da onda 2): as trilhas do acervo entram na chave. O catálogo mostra ao diretor as músicas que existem; sem
     isto, um projeto com catálogo em cache (o Super Kal refeito do zero) continuava vendo só a 70-abas depois da subida do
-    acervo, o diretor pedia a 70-abas e o filme saía com a mesma música de sempre."""
+    acervo, o diretor pedia a 70-abas e o filme saía com a mesma música de sempre.
+    16/12 (onda 6, visão): `broll` = assinatura do modelo de busca de b-roll. Vazia (sem modelo) = a mesma chave de antes:
+    nenhum catálogo em cache é refeito só por esta mudança."""
     ids_trilhas = sorted(str(t.get("id")) for t in trilhas or [])
     return hash_texto(json.dumps([a["arquivo"]["id"] for a in analises]) + json.dumps(pedido, sort_keys=True, ensure_ascii=False)
-                      + json.dumps([len(json.dumps(a)) for a in analises]) + f"|vozes {vozes}" + "|trilhas " + json.dumps(ids_trilhas))
+                      + json.dumps([len(json.dumps(a)) for a in analises]) + f"|vozes {vozes}" + "|trilhas " + json.dumps(ids_trilhas)
+                      + (f"|broll {broll}" if broll else ""))
+
+
+# ================================================================ B-ROLL DISPONÍVEL (16/12, onda 6, frente visão)
+# Por quê: o diretor via cada clipe por um resumo de ~20 palavras e não sabia ONDE, no material, havia imagem para a palavra
+# que pede cobertura ("açougue", "cacau", "caixa"). Agora o catálogo ganha uma seção curta com, para as palavras do pedido e as
+# que mais se repetem nas falas, os melhores planos do PRÓPRIO material (clipe e trecho no tempo do clipe, nota do SigLIP 2).
+# O acervo de b-roll também é buscado, mas fica só no broll.json: a direção ainda não põe b-roll do acervo (caixa de
+# ferramentas: "não prometa"). Sem o modelo (motor/etapas/broll_busca.py) não há seção e o catálogo sai igual ao de antes.
+BROLL_FRASES_MAX = 12
+BROLL_POR_FRASE = 3
+_PARADAS = set("""porque quando onde entao assim aqui agora ainda tambem sempre nunca coisa coisas isso esse essa esses essas aquele
+aquela aquilo muito muita muitos muitas outro outra outros outras nosso nossa nossos nossas voces vocês estao estava estamos
+tinha tenho temos fazer feito fazendo falar falando dizer disse vamos vai vou foram ser sera seria sendo esta estou olha olhar
+obrigado obrigada pessoal galera tudo nada cada mesmo mesma porque pode podem poder precisa preciso""".split())
+
+
+def frases_broll(pedido: dict | None, clipes: list[dict], n: int = BROLL_FRASES_MAX) -> list[str]:
+    """As palavras que o diretor provavelmente cobre com imagem: obrigatórias do pedido (inteiras), palavras longas do pedido
+    e as palavras de conteúdo que mais se repetem nas falas (2+ vezes). Determinístico (mesma entrada, mesma lista)."""
+    pedido = pedido or {}
+    out: list[str] = []
+
+    def por(x: str) -> None:
+        x = " ".join(str(x or "").split()).strip(" .,;:!?\"'")
+        if x and len(x) >= 3 and norm(x) not in {norm(o) for o in out} and len(out) < n:
+            out.append(x)
+    for o in pedido.get("obrigatorio") or []:
+        if isinstance(o, str) and 1 <= len(o.split()) <= 4:
+            por(o)
+    for w, orig in _palavras(pedido.get("texto", "")):
+        if len(w) >= 5 and w not in GENERICAS and w not in _PARADAS:
+            por(orig)
+    conta: dict[str, int] = {}
+    forma: dict[str, str] = {}
+    for c in clipes:
+        for f in c.get("falas") or []:
+            for w, orig in _palavras(f.get("texto", "")):
+                if len(w) >= 5 and w not in GENERICAS and w not in _PARADAS:
+                    conta[w] = conta.get(w, 0) + 1
+                    forma.setdefault(w, orig)
+    for w, k in sorted(conta.items(), key=lambda x: (-x[1], x[0])):
+        if k < 2:
+            break
+        por(forma[w])
+    return out
+
+
+def _palavras(s: str) -> list[tuple[str, str]]:
+    """(forma sem acento para comparar, forma original em minúsculas para a busca): o SigLIP entende "açougue" melhor que
+    "acougue"."""
+    return [(norm(w), w) for w in re.findall(r"[^\W\d_]+", str(s or "").lower()) if norm(w)]
+
+
+def texto_broll(achados: dict[str, list[dict]], clipes: list[dict]) -> str:
+    """A seção do catálogo: uma linha por palavra com os planos do próprio material (Cnn e trecho em segundos do clipe)."""
+    ids = {c["arquivo"]: c["id"] for c in clipes}
+    linhas = []
+    for frase, hs in achados.items():
+        partes = [f"{ids[h['clipe']]} {_num(h['t0'])}-{_num(h['t1'])} s (nota {h['nota']:.2f})"
+                  for h in hs if h.get("origem", "projeto") == "projeto" and h.get("clipe") in ids][:BROLL_POR_FRASE]
+        if partes:
+            linhas.append(f'- "{frase}": ' + "; ".join(partes))
+    if not linhas:
+        return ""
+    return ("### B-roll disponível (imagem real do material para a palavra: clipe, trecho no tempo do clipe e nota 0-1 da busca "
+            "por imagem; use como cobertura quando a fala citar a palavra)\n" + "\n".join(linhas))
+
+
+def broll_para_diretor(ctx, arm, p: str, analises: list[dict], cat: dict, pedido: dict | None) -> str | None:
+    """Indexa o material do projeto (incremental), busca as palavras e grava `projetos/<p>/broll.json`. Devolve a seção do
+    catálogo ("" sem achado; o catálogo nunca quebra por causa do b-roll).
+    16/12 (fechamento da onda 6, achado do revisor): FALHA (memória, tempo, filho que morreu, modelo indisponível) devolve
+    None, e a etapa não grava a chave com o b-roll: a próxima montagem do catálogo tenta de novo, em vez de reaproveitar para
+    sempre o catálogo sem a seção."""
+    try:
+        from motor.etapas import broll_busca as BR
+        if not BR.disponivel(ctx.cfg):
+            return None
+        frases = frases_broll(pedido, cat.get("clipes") or [])
+        if not frases:
+            return ""
+        ctx.progresso(0.5, "Procurando b-roll no próprio material para as palavras do pedido.")
+        rel = BR.indexar_projeto(ctx.cfg, arm, p, analises,
+                                 progresso=lambda f, m: ctx.progresso(0.5 + 0.3 * f, m))
+        achados = BR.buscar(ctx.cfg, arm, frases, projeto=p, acervo=True, k=BROLL_POR_FRASE + 2)
+        arm.gravar_json(f"projetos/{p}/broll.json", {"modelo": BR.assinatura_modelo(ctx.cfg), "frases": frases,
+                                                     "achados": achados, "indice": rel})
+        return texto_broll(achados, cat.get("clipes") or [])
+    except Exception as e:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning("b-roll por frase não entrou no catálogo: %s", e)
+        return None
+
+
+def caber_broll(txt: str, sec: str, limite: int | None) -> str:
+    """16/12 (fechamento da onda 6, achado do revisor): a seção de b-roll entra DEPOIS do corte do catálogo; ela só entra até
+    onde cabe no orçamento de tokens (as linhas de baixo saem primeiro; sem nenhuma linha que caiba, a seção fica de fora)."""
+    if not sec or not limite:
+        return sec
+    linhas = sec.rstrip("\n").split("\n")
+    cab, corpo = linhas[0], linhas[1:]
+    while corpo:
+        cand = cab + "\n" + "\n".join(corpo)
+        if estimar_tokens(txt.rstrip() + "\n\n" + cand + "\n") <= int(limite):
+            return cand
+        corpo.pop()
+    return ""
 
 
 try:
@@ -465,7 +575,12 @@ if etapa is not None:
         modelos = loja.Loja().nomes_modelos()
         from motor.etapas import falante as _fal, vozes as _vz
         voz_pronta = _fal.modelo_presente(ctx.cfg)           # o catálogo com e sem vozes rotuladas são diferentes
-        chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}")
+        try:                                                  # 16/12 (onda 6): vazio sem o modelo de b-roll (chave igual à de antes)
+            from motor.etapas import broll_busca as _br
+            broll_sig = _br.assinatura_modelo(ctx.cfg)
+        except Exception:  # noqa: BLE001
+            broll_sig = ""
+        chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll=broll_sig)
         meta = arm.ler_json(f"projetos/{p}/catalogo.meta.json", padrao={})
         if meta.get("entrada") == chave_in and arm.existe(f"projetos/{p}/catalogo.txt"):
             return {"catalogo": meta.get("hash"), "tokens": meta.get("tokens"), "reaproveitado": True}
@@ -473,6 +588,15 @@ if etapa is not None:
         cat, txt = montar(analises, pedido, p, limite=ctx.cfg.orcamento_entrada, trilhas=trilhas, modelos=modelos,
                           armazenamento=ctx.armazenamento, dados=ctx.cfg.dados, cfg=ctx.cfg)
         validar.validar("catalogo", cat)
+        if broll_sig:                                         # 16/12 (onda 6): b-roll disponível por palavra, no texto do diretor
+            sec = broll_para_diretor(ctx, arm, p, analises, cat, pedido)
+            if sec is None:                                   # 16/12 (fechamento): falhou agora; a chave não guarda o b-roll
+                chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll="")
+                sec = ""
+            sec = caber_broll(txt, sec, (cat.get("orcamento") or {}).get("limite"))
+            if sec:
+                txt = txt.rstrip() + "\n\n" + sec + "\n"
+                cat["orcamento"]["tokens_estimados"] = estimar_tokens(txt)
         arm.gravar_json(f"projetos/{p}/catalogo.json", cat)
         arm.gravar_texto(f"projetos/{p}/catalogo.txt", txt)
         h = hash_texto(txt)

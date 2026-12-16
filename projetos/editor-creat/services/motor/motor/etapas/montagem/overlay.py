@@ -322,6 +322,12 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
     if not pal:
         return []
+    if str(lg.get("modelo") or "").startswith(HF_LEGENDA):
+        # 16/12 (onda 6): estilo de legenda do HyperFrames; bloco sem prova verde cai no modelo do kit que ele indica
+        rec = hf_blocos().get(lg["modelo"])
+        if rec:
+            return camadas_legenda_hf(edl, pal, lg["modelo"], rec)
+        return _camadas_legenda({**edl, "legendas": {**lg, "modelo": hf_cai_para(lg["modelo"])}})
     if lg.get("modelo") == "legenda_cinetica":
         return camadas_legenda_cinetica(edl, pal)
     if lg.get("modelo") == "legenda_cinema":
@@ -460,10 +466,315 @@ def produtos_na_cena(motion: list[dict], fontes: Fontes | None, edl: dict | None
     return avisos
 
 
+# ---------------------------------------------------------------- HyperFrames no kit (16/12/2026, onda 6)
+# Blocos `hf_*` (legenda, transição) vêm do registro do kit (packages/kit/hyperframes/registro.json) e só valem com prova
+# verde em provas.json. Não passam pelo Chromium do kit: a ponte (hyperframes/ponte.cjs) renderiza cada um numa sequência
+# PNG RGBA e o overlay cola por cima do quadro do kit (legenda e transição são o topo da grade de camadas), na posição que a
+# ponte devolve (a caixa da zona segura, ou o quadro inteiro). HyperFrames ausente, bloco sem prova ou render que falha: a
+# legenda sai no modelo do kit indicado em `cai_para`, a transição vira corte seco, e o aviso vai para origem.avisos. EDL sem
+# bloco hf_ monta a mesma cena de sempre (nenhuma chave nova): filme antigo remontado sai igual.
+HF_PREFIXO = "hf_"
+HF_LEGENDA = "hf_leg_"
+HF_DIR = KIT / "hyperframes"
+HF_SEM_PROVA = "sem prova"
+
+
+def _hf_ler() -> tuple[dict, dict]:
+    try:
+        reg = json.loads((HF_DIR / "registro.json").read_text(encoding="utf-8")).get("blocos") or {}
+        prv = json.loads((HF_DIR / "provas.json").read_text(encoding="utf-8")).get("blocos") or {}
+    except (OSError, ValueError):
+        return {}, {}
+    return reg, prv
+
+
+def hf_blocos(tipo: str | None = None) -> dict:
+    """id -> receita (com `prova`) dos blocos HyperFrames com prova verde; `tipo` filtra (legenda, transicao, titulo)."""
+    reg, prv = _hf_ler()
+    return {k: {**v, "prova": prv[k]} for k, v in reg.items() if (prv.get(k) or {}).get("ok") and (tipo is None or v.get("tipo") == tipo)}
+
+
+def hf_cai_para(bloco: str) -> str:
+    reg, _ = _hf_ler()
+    return (reg.get(bloco) or {}).get("cai_para") or "legenda_cinetica"
+
+
+def camadas_legenda_hf(edl: dict, pal: list, bloco: str, rec: dict) -> list[dict]:
+    """A legenda do filme num estilo HyperFrames: as palavras sob cartão/fecho saem (a mesma regra das outras), as páginas são
+    as da casa (paginas_cineticas, com a curta que cola na seguinte) e o filme vira trechos que param em cada cartão (o bloco
+    nunca desenha por cima de camada opaca). Uma camada por trecho; tempo das palavras absoluto (a ponte recebe relativo)."""
+    dur = float(edl["duracao"])
+    lg = edl.get("legendas") or {}
+    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
+    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    pags = [g for g in paginas_cineticas(pal, int(rec.get("por_pagina") or 4)) if not all(_curta(w[2]) for w in g)]
+    trechos, atual = [], []
+    for g in pags:
+        if atual and any(atual[-1][-1][0] < a <= g[0][0] for a, _ in cartoes):
+            trechos.append(atual)
+            atual = []
+        atual.append(g)
+    if atual:
+        trechos.append(atual)
+    camadas = []
+    for n, tr in enumerate(trechos):
+        de = max(0.0, tr[0][0][0] - 0.05)
+        ate = min([dur, tr[-1][-1][1] + CINETICA_SOBRA] + [a for a, _ in cartoes if a > de])
+        if n + 1 < len(trechos):
+            ate = min(ate, trechos[n + 1][0][0][0] - 0.06)
+        palavras, paginas, alturas = [], [], []
+        for k, g in enumerate(tr):
+            paginas.append([len(palavras), len(palavras) + len(g) - 1])
+            palavras += [{"p": str(w[2]).strip(), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})} for w in g]
+            # 16/12 (fechamento da onda 6, achado do revisor): a altura de cada página é a mesma régua das outras legendas
+            # (legendas.y e y_trechos, que rostos.py move para fora do rosto); a colagem põe o bloco nela (_hf_colar)
+            p0 = max(de, g[0][0] - 0.05)
+            p1 = (tr[k + 1][0][0] - 0.05) if k + 1 < len(tr) else ate
+            alturas.append([round(p0, 3), round(max(p0, p1), 3), round(float(_y_trecho(lg, p0, max(p0 + 1e-3, p1), lg.get("y", 0.62))), 4)])
+        if ate > de:
+            camadas.append({"id": f"hfleg{n + 1}", "modelo": bloco, "de": round(de, 3), "ate": round(ate, 3),
+                            "props": {"palavras": palavras, "paginas": paginas, "y": alturas[0][2] if alturas else lg.get("y", 0.62),
+                                      "yPaginas": alturas}})
+    return camadas
+
+
+def _hf_disponivel() -> str | None:
+    """None se a ponte acha o HyperFrames na versão fixada; senão o motivo (vira aviso)."""
+    try:
+        r = subprocess.run(["node", str(HF_DIR / "ponte.cjs"), "--ver"], capture_output=True, text=True, timeout=30, cwd=str(KIT))
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"node indisponível ({e.__class__.__name__})"
+    m = re.search(r"HFVER (\{.*\})", r.stdout or "")
+    if r.returncode != 0 or not m:
+        return "HyperFrames não está nesta máquina"
+    v = json.loads(m.group(1))
+    return None if v.get("confere") else f"HyperFrames {v.get('versao')} diferente da fixada ({v.get('fixada')})"
+
+
+HF_MARCA = re.compile(r"\bcreat(?![a-z])", re.I)          # creat, creat.MTT, Creat Nuvem; não "create", "creative"
+HF_S_POR_QUADRO = 1.5                                      # teto de tempo do render: 1,5 s por quadro (medido: 0,05 a 0,9)
+HF_MARGEM_S = 60.0                                         # folga do motor sobre o tempo-limite da própria ponte
+
+
+def _hf_pedido(edl: dict, m: dict, escala: float, workers: int, rec: dict | None = None) -> dict:
+    """16/12 (fechamento da onda 6, achados do revisor): (a) a limpeza da marca na peça de cliente usa fronteira de palavra e
+    olha também as variáveis; (b) bloco que exige texto (`requer_texto`, a parede de palavras) sem texto do filme NÃO inventa
+    um ("OFERTA" saía em filme de academia): levanta e o bloco cai; (c) no master, a legenda da zona segura (sem escala nativa
+    no HyperFrames) é renderizada a 1x e ampliada na colagem (`ampliar`), no mesmo estilo da versão aprovada; (d) o tempo-limite
+    acompanha o tamanho do bloco."""
+    from motor import marca as MARCA
+    from motor.etapas.montagem.texto_caixas import ZONA
+    rec = rec or {}
+    de = float(m["de"])
+    p = m.get("props") or {}
+    cliente = MARCA.dona_do_edl(edl) == MARCA.CLIENTE
+    texto = str(p.get("texto") or "")
+    if texto and cliente and HF_MARCA.search(texto):
+        texto = ""                                          # peça de cliente: nada da creat.MTT, nem dentro de um bloco
+    variaveis = {k: ("" if cliente and HF_MARCA.search(str(v)) else v) for k, v in (p.get("variaveis") or {}).items()}
+    if rec.get("requer_texto") and not texto.strip():
+        raise RuntimeError(f"{m['modelo']}: bloco pede o texto do filme e não veio nenhum (não se inventa palavra)")
+    fmt = edl.get("formato") or {}
+    fps = float(fmt.get("fps", 30))
+    dur = round(float(m["ate"]) - de, 3)
+    ampliar = (rec.get("area") or "zona") != "tela" and abs(float(escala) - 1.0) > 1e-9
+    return {"bloco": m["modelo"], "formato": {"w": int(fmt.get("w", 1080)), "h": int(fmt.get("h", 1920)), "fps": fps},
+            "escala": 1.0 if ampliar else float(escala), **({"ampliar": float(escala)} if ampliar else {}),
+            "duracao": dur, "texto": texto, "variaveis": variaveis,
+            "palavras": [{**w, "i": round(float(w["i"]) - de, 3), "f": round(float(w["f"]) - de, 3)} for w in p.get("palavras") or []],
+            "paginas": p.get("paginas") or [], "zona": {k: ZONA[k] for k in ("topo", "base", "esquerda", "direita")},
+            "workers": max(1, min(2, int(workers))),
+            "timeout_s": int(min(3600, max(300, 60 + dur * fps * HF_S_POR_QUADRO)))}
+
+
+def _versao_hf() -> str:
+    """16/12 (fechamento da onda 6, achado do revisor): impressão de TUDO que muda um bloco HyperFrames: a ponte (.cjs), o
+    registro, as provas, os arquivos vendorizados, as fontes do kit e o GSAP. Antes só .js/.css/.html do kit entravam, e
+    consertar a ponte ou trocar uma fonte reaproveitava os quadros antigos em silêncio."""
+    itens = []
+    for raiz in (HF_DIR, KIT / "assets" / "fonts"):
+        if raiz.is_dir():
+            itens += [(f"{raiz.name}/{f.relative_to(raiz)}", f.stat().st_size, int(f.stat().st_mtime)) for f in raiz.rglob("*") if f.is_file()]
+    gs = KIT / "node_modules" / "gsap" / "package.json"
+    if gs.is_file():
+        itens.append(("gsap", gs.stat().st_size, int(gs.stat().st_mtime)))
+    return hash_obj(sorted(itens))
+
+
+def _hf_tinta(d: pathlib.Path, quadros: int) -> list[int] | None:
+    """Faixa vertical [y0, y1] (px da caixa) onde o bloco desenha, pela união do alfa de quadros amostrados. Serve para a
+    colagem pôr a legenda na altura da régua da casa (_hf_colar)."""
+    from PIL import Image
+    import numpy as np
+    y0, y1 = None, None
+    passo = max(1, int(quadros) // 24)
+    for k in range(0, int(quadros), passo):
+        arq = d / f"quadro_{k:05d}.png"
+        if not arq.exists():
+            continue
+        a = np.asarray(Image.open(arq).getchannel("A"))
+        linhas = np.flatnonzero((a > 24).any(axis=1))
+        if len(linhas):
+            y0 = int(linhas[0]) if y0 is None else min(y0, int(linhas[0]))
+            y1 = int(linhas[-1]) if y1 is None else max(y1, int(linhas[-1]))
+    return None if y0 is None else [y0, y1 + 1]
+
+
+def _matar_grupo(proc) -> None:
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _hf_render(ped: dict, base: pathlib.Path) -> dict:
+    """Um bloco pela ponte, com cache pelo pedido e por tudo que muda o bloco (_versao_hf). Falha: RuntimeError com o motivo.
+    16/12 (fechamento): estouro de tempo mata o grupo inteiro (node da ponte e o Chrome do HyperFrames), sem órfão."""
+    h = hash_obj(ped, _versao_hf(), "hf2")
+    d = base / "hf" / h
+    feito = d / "_feito.json"
+    if feito.exists():
+        return json.loads(feito.read_text())
+    d.parent.mkdir(parents=True, exist_ok=True)
+    arq = d.parent / f"{h}.pedido.json"
+    gravar_json(arq, {**ped, "saida": str(d)})
+    proc = subprocess.Popen(["node", str(HF_DIR / "ponte.cjs"), str(arq)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            cwd=str(KIT), start_new_session=True)
+    _abaixo_do_worker(proc.pid)
+    try:
+        out, err = proc.communicate(timeout=float(ped.get("timeout_s") or 900) + HF_MARGEM_S)
+    except subprocess.TimeoutExpired:
+        _matar_grupo(proc)
+        proc.communicate()
+        raise RuntimeError(f"{ped['bloco']}: o render passou de {int(float(ped.get('timeout_s') or 900))} s (cancelado)")
+    m = re.search(r"HFSTATS (\{.*\})", out or "")
+    if proc.returncode != 0 or not m:
+        causa = {3: "HyperFrames não está nesta máquina", 6: "sem escala nativa para o master"}.get(proc.returncode, (err or "").strip()[-300:])
+        raise RuntimeError(f"{ped['bloco']}: {causa}")
+    res = {**json.loads(m.group(1)), "dir": str(d)}
+    if ped.get("ampliar"):
+        res["ampliar"] = float(ped["ampliar"])
+    try:
+        res["tinta"] = _hf_tinta(d, int(res.get("quadros") or 0))
+    except Exception:  # noqa: BLE001 - sem a faixa, o bloco fica onde a ponte pôs
+        res["tinta"] = None
+    gravar_json(feito, res)
+    return res
+
+
+def _hf_preparar(edl: dict, cena: dict, base: pathlib.Path, escala: float, workers: int) -> tuple[dict, list[dict], list[str]]:
+    """Renderiza os blocos hf_ da cena. Devolve (cena sem eles, com o modelo do kit no lugar do que falhou; blocos prontos;
+    avisos). Legenda que falha em qualquer trecho volta inteira no `cai_para` (o filme não mistura dois estilos)."""
+    hf = cena.pop("hyperframes", None) or []
+    if not hf:
+        return cena, [], []
+    avisos, prontos, caiu_leg = [], [], None
+    provados = hf_blocos()
+    motivo_geral = _hf_disponivel()
+    for m in hf:
+        try:
+            if motivo_geral:
+                raise RuntimeError(motivo_geral)
+            if m["modelo"] not in provados:
+                raise RuntimeError(f"{m['modelo']}: {HF_SEM_PROVA} em quadro")
+            r = _hf_render(_hf_pedido(edl, m, escala, workers, provados[m["modelo"]]), base)
+            prontos.append({**r, "de": float(m["de"]), "ate": float(m["ate"]), "modelo": m["modelo"],
+                            "props": {k: v for k, v in (m.get("props") or {}).items() if k in ("y", "yPaginas")}})
+        except Exception as e:  # noqa: BLE001 - bloco que não sai nunca derruba o filme: cai para o kit, com aviso
+            if str(m["modelo"]).startswith(HF_LEGENDA):
+                caiu_leg = caiu_leg or (m["modelo"], str(e))
+            elif isinstance((m.get("props") or {}).get("reserva"), dict) and m["props"]["reserva"].get("modelo"):
+                # 16/12 (fechamento, achado do revisor): quem pôs a transição HyperFrames deixou a de sempre de reserva
+                rs = dict(m["props"]["reserva"])
+                cena["camadas"] = cena["camadas"] + [_fixa_caminhos(rs, None)]
+                avisos.append(f"{m.get('id')}: transição HyperFrames não saiu ({e}); ficou a de sempre ({rs['modelo']})")
+            else:
+                avisos.append(f"{m.get('id')}: transição HyperFrames não saiu ({e}); ficou o corte seco")
+    if caiu_leg:
+        prontos = [p for p in prontos if not str(p["modelo"]).startswith(HF_LEGENDA)]
+        cai = hf_cai_para(caiu_leg[0])
+        avisos.append(f"legenda HyperFrames «{caiu_leg[0]}» não saiu ({caiu_leg[1]}); entrou a do kit ({cai})")
+        lg = edl.get("legendas") or {}
+        reserva = camadas_legenda({**edl, "legendas": {**lg, "modelo": cai}})
+        cena["camadas"] = cena["camadas"] + [_fixa_caminhos(c, None) for c in reserva if float(c["ate"]) > float(c["de"])]
+    return cena, prontos, avisos
+
+
+def _hf_dy(b: dict, t: float, H: int) -> float:
+    """16/12 (fechamento da onda 6, achado do revisor): deslocamento vertical (px a 1x) que põe o centro do que o bloco desenha
+    (`tinta`) na altura da página no ar (`yPaginas`, a mesma régua de legendas.y e y_trechos que rostos.py e camadas.py medem).
+    O bloco fica dentro da zona segura (preso em topo e base). Sem a faixa medida: onde a ponte pôs."""
+    from motor.etapas.montagem.texto_caixas import ZONA
+    tinta = b.get("tinta")
+    p = b.get("props") or {}
+    if not tinta or p.get("y") is None:
+        return 0.0
+    y = float(p["y"])
+    for a, z, yy in p.get("yPaginas") or []:
+        if float(a) - 1e-6 <= t < float(z) + 1e-6:
+            y = float(yy)
+            break
+    t0, t1 = float(b["y"]) + tinta[0], float(b["y"]) + tinta[1]
+    dy = H * y - (t0 + t1) / 2
+    topo, base = float(ZONA["topo"]), float(H - ZONA["base"])
+    if t0 + dy < topo:
+        dy = topo - t0
+    if t1 + dy > base:
+        dy = base - t1
+    return dy
+
+
+def _hf_colar(d: pathlib.Path, prontos: list[dict], cena: dict, escala: float, janela: tuple[float, float] | None) -> int:
+    """Cola os quadros dos blocos (na ordem da cena) por cima dos PNG do kit. Quadro repetido do kit é link físico: grava um
+    arquivo novo e troca (os outros quadros que dividem o inode ficam como estavam). Devolve quantos quadros mudaram."""
+    import concurrent.futures as cf
+    from PIL import Image
+    fps = float((cena.get("formato") or {}).get("fps") or 30)
+    W = int(round(int((cena.get("formato") or {}).get("w") or 1080) * escala))
+    H = int(round(int((cena.get("formato") or {}).get("h") or 1920) * escala))
+    a0 = int(round(janela[0] * fps)) if janela else 0
+    a1 = int(round(janela[1] * fps)) if janela else int(round(float(cena["duracao"]) * fps))
+    por_quadro: dict[int, list] = {}
+    # grade de camadas: legenda, depois título, e a transição por cima de tudo (ela cobre o quadro no corte)
+    reg, _ = _hf_ler()
+    ordem = {"legenda": 0, "titulo": 1, "transicao": 2}
+    H1 = int((cena.get("formato") or {}).get("h") or 1920)
+    for b in sorted(prontos, key=lambda b: ordem.get((reg.get(b["modelo"]) or {}).get("tipo"), 1)):
+        n0 = int(round(b["de"] * fps))
+        n1 = min(int(round(b["ate"] * fps)), n0 + int(b["quadros"]))
+        amp = float(b.get("ampliar") or 1.0)
+        for n in range(max(n0, a0), min(n1, a1)):
+            dy = _hf_dy(b, n / fps, H1) if str(b["modelo"]).startswith(HF_LEGENDA) else 0.0
+            por_quadro.setdefault(n, []).append((pathlib.Path(b["dir"]) / f"quadro_{n - n0:05d}.png", int(round(b["x"] * escala)),
+                                                 int(round((b["y"] + dy) * escala)), amp))
+
+    def um(item):
+        n, camadas = item
+        alvo = d / f"quadro_{n:05d}.png"
+        tela = Image.open(alvo).convert("RGBA") if alvo.exists() else Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        for arq, x, y, amp in camadas:
+            if arq.exists():
+                img = Image.open(arq).convert("RGBA")
+                if abs(amp - 1.0) > 1e-9:                  # master: a legenda da zona sai a 1x e é ampliada (mesmo estilo)
+                    img = img.resize((int(round(img.width * amp)), int(round(img.height * amp))), Image.LANCZOS)
+                tela.alpha_composite(img, (x, y))
+        tmp = alvo.with_suffix(".hf.png")
+        tela.save(tmp, compress_level=1)
+        os.replace(tmp, alvo)
+        return 1
+    d.mkdir(parents=True, exist_ok=True)
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        return sum(ex.map(um, sorted(por_quadro.items())))
+
+
 def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = None) -> dict:
     """atras=None: todas as camadas; True: só as que vão ATRÁS da pessoa; False: só as da frente (a legenda é sempre da frente)."""
     motion = [dict(m) for m in edl.get("motion", []) if atras is None or bool(m.get("atras")) == atras]
-    if atras is not True and not any(m["modelo"] in MODELOS_LEGENDA for m in edl.get("motion", [])):
+    if atras is not True and not any(m["modelo"] in MODELOS_LEGENDA or str(m["modelo"]).startswith(HF_LEGENDA) for m in edl.get("motion", [])):
         motion += camadas_legenda(edl)
     if any(m.get("modelo") == PRODUTO for m in motion):
         # 16/12 (onda 5b): a entrada do produto citado na fala; imagem ausente vira aviso do filme e a camada sai
@@ -477,16 +788,25 @@ def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = No
         m.pop("ancora", None)                             # 16/12: rastro da âncora na palavra (resolvedor); o kit não usa
         m["de"] = max(0.0, float(m["de"]))
         m["ate"] = min(float(edl["duracao"]), float(m["ate"]))
-    return {"nome": f"overlay-{edl.get('projeto', 'p')}", "formato": edl.get("formato", {"w": 1080, "h": 1920, "fps": 30}),
-            "duracao": float(edl["duracao"]), "cor": "transparent", "camadas": [m for m in motion if m["ate"] > m["de"]]}
+    vivas = [m for m in motion if m["ate"] > m["de"]]
+    cena = {"nome": f"overlay-{edl.get('projeto', 'p')}", "formato": edl.get("formato", {"w": 1080, "h": 1920, "fps": 30}),
+            "duracao": float(edl["duracao"]), "cor": "transparent",
+            "camadas": [m for m in vivas if not str(m["modelo"]).startswith(HF_PREFIXO)]}
+    hf = [m for m in vivas if str(m["modelo"]).startswith(HF_PREFIXO)]
+    if hf:
+        cena["hyperframes"] = hf                          # 16/12 (onda 6): fora do Chromium do kit; a ponte renderiza
+    return cena
 
 
 def _versao_kit() -> str:
     """Impressão do código do kit (nome, tamanho e data de cada .js/.css/.html): mudar um modelo invalida o cache do overlay.
     Sem isso, um ajuste no kit com o EDL igual reaproveitava o overlay antigo em silêncio (Maryna, 25/11/2026)."""
     raiz = pathlib.Path(KIT)
+    # 16/12 (fechamento da onda 6): os arquivos do HyperFrames (hyperframes/) não entram aqui (têm a impressão própria,
+    # _versao_hf, no cache de cada bloco): filme sem bloco hf_ mantém o cache e o hash de antes
     itens = sorted((str(f.relative_to(raiz)), f.stat().st_size, int(f.stat().st_mtime))
-                   for f in raiz.rglob("*") if f.is_file() and f.suffix in (".js", ".css", ".html"))
+                   for f in raiz.rglob("*") if f.is_file() and f.suffix in (".js", ".css", ".html")
+                   and f.relative_to(raiz).parts[0] != "hyperframes")
     return hash_obj(itens)
 
 
@@ -549,11 +869,18 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     `escala` (09/12, master 4K): a cena continua no formato do EDL (1080x1920, a régua de todos os modelos do kit) e o
     Chromium desenha com deviceScaleFactor = escala: texto e vetores nítidos em 2160x3840, nunca um PNG ampliado."""
     cena = cena_do_edl(edl, fontes, atras)
-    if not cena["camadas"]:
-        return {"dir": None, "stats": {"quadros": 0}, "cena": cena, "cache": False}
     escala = float(escala or 1.0)
+    # 16/12 (onda 6): blocos HyperFrames saem da cena do kit, renderizam pela ponte e são colados depois; o que falha volta
+    # como modelo do kit (legenda) ou corte seco (transição), com aviso no filme. Sem bloco hf_ nada disto roda.
+    cena, hf_prontos, hf_avisos = _hf_preparar(edl, cena, base, escala, workers)
+    if hf_avisos:
+        avs = edl.setdefault("origem", {}).setdefault("avisos", [])
+        avs += [a for a in hf_avisos if a not in avs]
+    if not cena["camadas"] and not hf_prontos:
+        return {"dir": None, "stats": {"quadros": 0}, "cena": cena, "cache": False}
+    hf_chave = [["hf", [p["dir"] for p in hf_prontos]]] if hf_prontos else []   # vazio: o mesmo hash de antes da onda 6
     if abs(escala - 1.0) > 1e-9:
-        h = hash_obj(cena, janela, "ov2", _versao_kit(), ["escala", escala])
+        h = hash_obj(cena, janela, "ov2", _versao_kit(), ["escala", escala], *hf_chave)
         d = base / h
         feito = d / "_feito.json"
         if feito.exists():
@@ -566,15 +893,17 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
         if progresso:
             progresso(0.0, f"Motion em escala {escala:g}: {len(cena['camadas'])} camadas, {workers} fatias")
         t0 = time.time()
-        stats = _renderizar_escala(comandos_escala(arq_cena, d, cena, escala, workers, nice, janela))
+        stats = _renderizar_escala(comandos_escala(arq_cena, d, cena, escala, workers, nice, janela)) if cena["camadas"] else {"quadros": 0}
         stats["relogio_s"] = round(time.time() - t0, 1)
         stats["escala"] = escala
         if stats.get("erros"):
             stats["aviso"] = "o navegador registrou erros (ver log do kit)"
+        if hf_prontos:
+            stats["hyperframes"] = {"blocos": [p["modelo"] for p in hf_prontos], "quadros_colados": _hf_colar(d, hf_prontos, cena, escala, janela)}
         res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
         gravar_json(feito, res)
         return {**res, "cache": False}
-    h = hash_obj(cena, janela, "ov2", _versao_kit())
+    h = hash_obj(cena, janela, "ov2", _versao_kit(), *hf_chave)
     d = base / h
     feito = d / "_feito.json"
     if feito.exists():
@@ -584,6 +913,12 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     d.mkdir(parents=True)
     arq_cena = base / f"{h}.cena.json"
     gravar_json(arq_cena, cena)
+    if not cena["camadas"]:                                # só blocos HyperFrames: nada para o Chromium do kit
+        stats = {"quadros": 0, "hyperframes": {"blocos": [p["modelo"] for p in hf_prontos],
+                                               "quadros_colados": _hf_colar(d, hf_prontos, cena, 1.0, janela)}}
+        res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
+        gravar_json(feito, res)
+        return {**res, "cache": False}
     cmd = (["nice", "-n", str(nice)] if nice else []) + ["node", str(KIT / "ferramentas" / "render.cjs"), str(arq_cena), "--alfa", "png",
                                                          "--out", str(d) + "/", "--workers", str(max(1, workers)), "--json"]
     if janela:
@@ -608,6 +943,8 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     stats["relogio_s"] = round(time.time() - t0, 1)
     if stats.get("erros"):
         stats["aviso"] = "o navegador registrou erros (ver log do kit)"
+    if hf_prontos:
+        stats["hyperframes"] = {"blocos": [p["modelo"] for p in hf_prontos], "quadros_colados": _hf_colar(d, hf_prontos, cena, 1.0, janela)}
     res = {"dir": str(d), "stats": stats, "cena": str(arq_cena)}
     gravar_json(feito, res)
     return {**res, "cache": False}

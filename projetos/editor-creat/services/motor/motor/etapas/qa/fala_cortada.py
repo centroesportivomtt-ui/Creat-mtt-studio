@@ -118,7 +118,9 @@ def nao_ouvidas(voz: list[dict], envelopes: dict, offsets: dict | None = None) -
     offsets = offsets or {}
     out = []
     for v in sorted(voz, key=lambda v: v["t0"]):
-        env = envelopes[v["fonte"]]
+        # 16/12 (fechamento da onda 6, achado do revisor): a peça "surda" é julgada no VOLUME, sem o Silero. O detector de voz só
+        # pode deixar a conferência mais tolerante (música alta não é fala), nunca segurar a versão porque perdeu um grito.
+        env = audio_fala.so_volume(envelopes[v["fonte"]])
         off = float(offsets.get(v["fonte"], 0.0))
         a, b = float(v["s0"]) - off, float(v["s1"]) - off
         if audio_fala.audivel(env, a, b):
@@ -137,12 +139,13 @@ def nao_ouvidas(voz: list[dict], envelopes: dict, offsets: dict | None = None) -
 
 def envelope_fonte(c, fid: str) -> tuple[dict, float] | None:
     """Envelope do arquivo inteiro da fonte (o limiar fala x ambiente depende do arquivo todo), com cache na conferência."""
-    k = ("envelope", fid)
+    vad = audio_fala.contrato_onda6(getattr(c, "edl", None))   # 16/12 (fechamento da onda 6): a mesma marca de quem corta
+    k = ("envelope", fid, vad)
     if k not in c.memo:
         a = c.audio_fonte(fid, SR_FALA)
         if a is None:
             return None
-        c.memo[k] = (audio_fala.envelope(a[0], SR_FALA), a[1])
+        c.memo[k] = (audio_fala.envelope(a[0], SR_FALA, vad=vad), a[1])
     return c.memo[k]
 
 

@@ -15,6 +15,7 @@ import json
 import re
 import time
 
+from motor import audio_fala
 from motor import banco
 from motor import pedido as PED
 from motor.cerebro import orcamento, prompts_texto
@@ -477,6 +478,11 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
     filme não mudar inteiro (cortes, legenda, grafismos) num pedido pontual."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
     modelo = loja.modelo_com_modo(d.get("modelo") or "evento-reel", (pedido or {}).get("modo"))
+    # 16/12 (fechamento da onda 6, achado do revisor): o corte no vale ouve com o Silero só na direção NOVA, e o EDL leva a marca
+    # (origem.ouvido_onda6) para a montagem e a conferência ouvirem igual. Direção guardada re-resolve por volume, como foi entregue.
+    vad_nova = bool(nova) and ouvido is not None and hasattr(ouvido, "vad") and audio_fala.vad_ligado()
+    if ouvido is not None and hasattr(ouvido, "vad"):
+        ouvido.vad = vad_nova
     decidida = vel_decidida(d)                      # 16/12 (onda 4): o que o diretor escreveu, antes do padrão de 1,0
     exigir = nova if exigir_ancora is None else bool(exigir_ancora)
 
@@ -504,6 +510,8 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
         if isinstance(r[0], dict) and contrato_novo:
             # a montagem só casa a virada no auge e automatiza o volume da música no EDL deste contrato (trilha.contrato_onda4)
             r[0].setdefault("origem", {})["ritmo_onda4"] = True
+        if isinstance(r[0], dict) and vad_nova:
+            r[0].setdefault("origem", {})["ouvido_onda6"] = True     # audio_fala.contrato_onda6
 
         if isinstance(r[0], dict) and decidida is not None and decidida > PADRAO_VEL_FALA + 1e-3:
             r[0].setdefault("origem", {})["vel_diretor"] = decidida     # decisão do diretor: qa/taxa_fala libera até ela

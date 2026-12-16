@@ -4,11 +4,35 @@ FROM mcr.microsoft.com/playwright:v1.63.0-noble
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip ffmpeg fonts-dejavu-core poppler-utils potrace \
     && rm -rf /var/lib/apt/lists/* && corepack enable && corepack prepare pnpm@9.15.0 --activate
+# 16/12 (fechamento da onda 6): venv SEPARADO com torch CPU (~1,0 GB) para o beat_this (batidas na entrada do acervo, comando
+# `beat_this`) e para converter o SigLIP 2 em ONNX uma vez no boot (motor/modelos_onda6.py). O torch nunca entra no venv do
+# motor nem no processo do worker. Antes do COPY do código: a camada (a mais pesada) fica no cache do build entre deploys.
+# Build sem ele: --build-arg EDITOR_COM_TORCH=0 (a batida volta ao detector antigo e o b-roll por frase fica desligado; nada quebra).
+ARG EDITOR_COM_TORCH=1
+RUN if [ "$EDITOR_COM_TORCH" = "1" ]; then python3 -m venv /opt/torch-cpu \
+    && /opt/torch-cpu/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0+cpu torchaudio==2.11.0+cpu torchvision==0.26.0+cpu \
+    && /opt/torch-cpu/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.11.0+cpu torchaudio==2.11.0+cpu torchvision==0.26.0+cpu \
+       numpy==2.2.6 beat-this==1.1.0 einops==0.8.2 rotary-embedding-torch==0.9.2 soxr==1.1.0 soundfile==0.13.1 \
+       open-clip-torch==4.2.2 timm==1.0.31 onnx==1.23.2 onnxruntime==1.23.2 tokenizers==0.23.3 huggingface-hub==2.5.0 \
+    && ln -sf /opt/torch-cpu/bin/beat_this /usr/local/bin/beat_this \
+    && /opt/torch-cpu/bin/python -c "import torch, torchaudio, beat_this.inference, open_clip, onnx, onnxruntime, tokenizers; assert not torch.cuda.is_available()"; fi
+# 16/12 (fechamento da onda 6): HyperFrames 0.10.46 (Apache-2.0, ~126 MB) FORA do kit, em /opt/hyperframes (onde a ponte
+# packages/kit/hyperframes/ponte.cjs procura): o node_modules do kit não muda e o cache do overlay dos filmes antigos fica igual.
+# O HyperFrames pede Node >= 22.19 (a imagem base só promete Node 22): abaixo disso só avisa, e a ponte cai para o kit no render.
+# Navegador: o headless shell do Playwright da imagem (o HyperFrames testa a captura rápida beginFrame e, se não ligar,
+# cai sozinho para screenshot); sem ele, o Chromium completo do Playwright.
+RUN npm install --prefix /opt/hyperframes --omit=dev --no-audit --no-fund hyperframes@0.10.46 \
+    && node -e "const v=process.versions.node.split('.').map(Number); if (v[0]<22||(v[0]===22&&v[1]<19)) console.warn('AVISO: Node '+process.versions.node+' abaixo de 22.19: o HyperFrames vai cair para o kit')" \
+    && CH="$(ls -d /ms-playwright/chromium_headless_shell-*/chrome-*/headless_shell 2>/dev/null | head -1)" \
+    && if [ -z "$CH" ]; then CH="$(ls -d /ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1)"; fi \
+    && mkdir -p /opt/hf-chrome \
+    && if [ -n "$CH" ]; then ln -sf "$CH" /opt/hf-chrome/chrome-headless-shell; else echo "AVISO: Chromium do Playwright não achado para o HyperFrames"; fi
 WORKDIR /app/projetos/editor-creat
 COPY packages ./packages
 COPY memoria ./memoria
 COPY services/motor ./services/motor
-RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2,avisos]"
+# 16/12 (fechamento da onda 6): extra `onda6` = onnx-asr 0.13.0 (Parakeet, 2,6 MB, só numpy).
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2,avisos,onda6]"
 RUN cd packages/kit && npm install --omit=dev --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright@1.63.0
 # também global: o envio do backup (20/11) não achou o playwright local do kit no servidor. O kit (ferramentas/comum.cjs)
 # procura nas pastas globais; NODE_PATH cobre qualquer outro script node da casa.
@@ -18,6 +42,8 @@ RUN cd apps/web && pnpm install --frozen-lockfile && pnpm build
 COPY deploy/iniciar.sh /usr/local/bin/iniciar.sh
 RUN chmod +x /usr/local/bin/iniciar.sh
 ENV PATH=/opt/venv/bin:$PATH EDITOR_DADOS=/dados MOTOR_URL=http://127.0.0.1:8787 NODE_ENV=production NODE_PATH=/usr/lib/node_modules:/usr/local/lib/node_modules
+# 16/12 (fechamento da onda 6): HyperFrames com versão fixada, sem telemetria nem checagem de versão, no Chromium da imagem
+ENV HYPERFRAMES_BROWSER_PATH=/opt/hf-chrome/chrome-headless-shell HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 DO_NOT_TRACK=1
 # 27/11: teto das threads do BLAS/OpenMP (sem ele cada Python com numpy abre um pool por núcleo visível, até 63 se o contêiner
 # mostra o host) = EDITOR_THREADS. Vale também para `railway run` e ferramentas; a escuta sobrescreve no filho dela.
 ENV OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2

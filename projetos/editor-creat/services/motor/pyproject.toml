@@ -21,6 +21,9 @@ dependencies = [
 [project.optional-dependencies]
 transcricao = ["faster-whisper>=1.2.1"]
 parakeet = ["sherpa-onnx>=1.10"]
+# 16/12 (fechamento da onda 6): Parakeet TDT v3 via onnx-asr (segunda opinião da transcrição; 2,6 MB, só numpy; o modelo de
+# ~670 MB baixa no boot para o volume, motor/modelos_onda6.py). Versão fixada: a 0.13.0 traz `end_timestamps` que o provedor lê.
+onda6 = ["onnx-asr==0.13.0"]
 cerebro = ["anthropic>=2.10,<3"]
 r2 = ["boto3>=1.34"]
 voz = ["deepfilternet>=0.5.6"]

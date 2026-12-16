@@ -1,0 +1,912 @@
+{
+ "versao": 1,
+ "atualizado": "2026-12-16 (fechamento da onda 6: checagens iguais aos caminhos da imagem)",
+ "regra_do_dono": "16/12: para cada função, a ferramenta de MELHOR qualidade; entre as de mesmo nível, a mais barata (aberta/local > plataforma com crédito > paga por uso); nunca entrega menos; confere saldo antes de gastar; registra cada uso e custo.",
+ "como_ler": {
+  "tipo": "local = aberta, roda no servidor sem custo; api = chave no servidor (fal, Higgsfield, Vertex), paga por uso; conector = plataforma do dono atendida FORA do servidor por uma sessão do Claude (Adobe, DaVinci AI, ElevenLabs, ImagineArt, Picsart, vidIQ, Higgsfield app); app_pc = app do PC do dono pela Filmit (Premiere, After Effects, DaVinci Resolve).",
+  "qualidade": "0 a 10. medida=true quando há número de prova (garimpo 16/12, pesquisa C, medição registrada no código). Nota sem medição vale 1 ponto a menos na escolha até ser medida (nunca tira do lugar uma ferramenta provada).",
+  "qualidade_por_uso": "nota que vale num uso específico (ex.: trecho com música alta); fora dele vale `qualidade`.",
+  "usos": "se existir, a ferramenta só entra quando o uso pedido está na lista.",
+  "so_referencia": "nunca é escolhida (serve de ideia para o kit).",
+  "checar": "como saber se está disponível agora: modulo (achável sem importar), arquivo_dados (relativo a EDITOR_DADOS), arquivo_kit (relativo ao kit), binario (no PATH), env_algum (alguma variável preenchida), nao_instalado (motivo; fica indisponível até a imagem trazer)."
+ },
+ "ordem_custo": {
+  "local": 0,
+  "conector": 1,
+  "app_pc": 1,
+  "api": 2
+ },
+ "funcoes": {
+  "transcricao": {
+   "nome": "Transcrição da fala",
+   "atual": "faster_whisper",
+   "ferramentas": [
+    {
+     "id": "faster_whisper",
+     "nome": "Whisper (faster-whisper small + turbo no ouvido fino)",
+     "tipo": "local",
+     "qualidade": 8.0,
+     "medida": true,
+     "qualidade_por_uso": {
+      "trecho_com_musica": 5.0
+     },
+     "fonte_qualidade": "pesquisa C (motor/provedores/transcricao_parakeet.py): WER 6,7% em pt-BR informal; garimpo 16/12: sob música alta inventou frases em inglês («Oography class»)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT",
+     "checar": {
+      "modulo": [
+       "faster_whisper"
+      ]
+     },
+     "imagem": "já está na imagem"
+    },
+    {
+     "id": "parakeet_tdt",
+     "nome": "Parakeet TDT 0.6B v3 (segunda opinião)",
+     "tipo": "local",
+     "qualidade": 7.0,
+     "medida": true,
+     "qualidade_por_uso": {
+      "trecho_com_musica": 8.5
+     },
+     "fonte_qualidade": "pesquisa C: WER 11,6% em pt-BR informal (pior que o Whisper na fala comum); garimpo 16/12: 7 a 11x o tempo real e não inventou nada no trecho com música alta; não trava no português",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT (código) e CC-BY-4.0 (pesos: crédito nos termos)",
+     "checar": {
+      "modulo": [
+       "onnx_asr"
+      ],
+      "arquivo_dados": [
+       "modelos/parakeet-tdt-0.6b-v3-onnx/encoder-model.int8.onnx"
+      ]
+     },
+     "imagem": "pip sherpa-onnx (versão a fixar no build) ou onnx-asr==0.13.0 (a que o garimpo rodou); pesos parakeet-tdt-0.6b-v3 int8 (~640 MB, Hugging Face, baixar no build com token) em <dados>/modelos/parakeet; 1,5 GB de RAM"
+    },
+    {
+     "id": "scribe_api",
+     "nome": "ElevenLabs Scribe (provedor do motor, chave no servidor)",
+     "tipo": "api",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa (nota de mercado); provedor motor/provedores/transcricao_scribe.py desligado sem ELEVENLABS_API_KEY",
+     "custo_usd": null,
+     "custo_unidade": "por hora de áudio (preço a conferir antes)",
+     "licenca": "comercial (termos ElevenLabs)",
+     "checar": {
+      "env_algum": [
+       "ELEVENLABS_API_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "elevenlabs",
+      "como": "conector ElevenLabs account_get_usage (fora do servidor)"
+     }
+    },
+    {
+     "id": "elevenlabs_transcrever",
+     "nome": "ElevenLabs (conector do dono, creative_transcribe_audio)",
+     "tipo": "conector",
+     "plataforma": "ElevenLabs",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos da assinatura do dono",
+     "checar": {},
+     "saldo": {
+      "servico": "elevenlabs",
+      "como": "account_get_usage pela sessão que atende a fila"
+     }
+    }
+   ]
+  },
+  "voz": {
+   "nome": "Voz sintética e locução (narração, troca de voz)",
+   "atual": null,
+   "nota_atual": "o motor não gera voz: sem ferramenta, o filme segue só com a voz gravada",
+   "ferramentas": [
+    {
+     "id": "elevenlabs_voz",
+     "nome": "ElevenLabs (conector do dono)",
+     "tipo": "conector",
+     "plataforma": "ElevenLabs",
+     "qualidade": 9.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa (referência de mercado); garimpo 16/12: voz sintética aberta ficou sem prova",
+     "custo_usd": null,
+     "custo_unidade": "créditos por mil caracteres",
+     "checar": {},
+     "saldo": {
+      "servico": "elevenlabs",
+      "como": "account_get_usage"
+     }
+    },
+    {
+     "id": "davinci_ai_voz",
+     "nome": "DaVinci AI generate_voice (conector)",
+     "tipo": "conector",
+     "plataforma": "DaVinci AI",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos por mil caracteres",
+     "checar": {},
+     "saldo": {
+      "servico": "davinci_ai",
+      "como": "balance / show_plans_and_credits"
+     }
+    },
+    {
+     "id": "vidiq_locucao",
+     "nome": "vidIQ voiceover (conector)",
+     "tipo": "conector",
+     "plataforma": "vidIQ",
+     "qualidade": 7.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "vidiq",
+      "como": "vidiq_balance"
+     }
+    },
+    {
+     "id": "imagineart_fala",
+     "nome": "ImagineArt generate_speech (conector)",
+     "tipo": "conector",
+     "plataforma": "ImagineArt",
+     "qualidade": 7.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "imagineart",
+      "como": "get_balance"
+     }
+    }
+   ]
+  },
+  "musica": {
+   "nome": "Trilha (música)",
+   "atual": "acervo_biblioteca",
+   "ferramentas": [
+    {
+     "id": "acervo_biblioteca",
+     "nome": "Acervo da casa (biblioteca com ficha e licença)",
+     "tipo": "local",
+     "qualidade": 7.5,
+     "medida": false,
+     "fonte_qualidade": "sem escuta às cegas; faixa pronta, não feita sob medida para o corte (acervo da onda 2: Lyria 3 Pro e composição por código)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "registrada por faixa",
+     "checar": {}
+    },
+    {
+     "id": "lyria_3_pro",
+     "nome": "Google Lyria 3 Pro (Vertex, provedor do motor)",
+     "tipo": "api",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem escuta às cegas; referência atual de trilha gerada (motor/provedores/musica_lyria.py)",
+     "custo_usd": 0.08,
+     "custo_unidade": "por faixa (até 184 s)",
+     "licenca": "comercial sob os termos do Google Cloud; SynthID",
+     "checar": {
+      "env_algum": [
+       "EDITOR_VERTEX_PROJETO",
+       "EDITOR_VERTEX_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "vertex",
+      "como": "faturamento do Google Cloud (sem consulta pelo motor)"
+     }
+    },
+    {
+     "id": "ace_step_fal",
+     "nome": "ACE-Step 1.5 pela fal",
+     "tipo": "api",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "garimpo 16/12: 30 s a 96,02 BPM (pedido 96), -14,7 LUFS, sem clipar; a qualidade DE OUVIDO não foi provada (falta escuta às cegas contra a Lyria)",
+     "custo_usd": 0.018,
+     "custo_unidade": "por faixa de 60 s (US$ 0,0003/s, preço da página do modelo)",
+     "licenca": "MIT; autor declara uso comercial liberado",
+     "checar": {
+      "env_algum": [
+       "FAL_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "fal",
+      "como": "GET https://api.fal.ai/v1/account/billing?expand=credits"
+     }
+    },
+    {
+     "id": "elevenlabs_musica",
+     "nome": "ElevenLabs música (conector)",
+     "tipo": "conector",
+     "plataforma": "ElevenLabs",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "elevenlabs",
+      "como": "account_get_usage"
+     }
+    },
+    {
+     "id": "davinci_ai_musica",
+     "nome": "DaVinci AI generate_music (conector)",
+     "tipo": "conector",
+     "plataforma": "DaVinci AI",
+     "qualidade": 7.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "preço fixo por faixa em créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "davinci_ai",
+      "como": "balance"
+     }
+    }
+   ]
+  },
+  "efeito_sonoro": {
+   "nome": "Efeito sonoro (whoosh, impacto, riser, ambiência)",
+   "atual": "kit_sons_reais",
+   "ferramentas": [
+    {
+     "id": "kit_sons_reais",
+     "nome": "Kit da casa (Sonniss GDC) + banco de sons reais (archive.org) + variação",
+     "tipo": "local",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição; motor/sfx_variado.py e motor/etapas/sons_reais.py",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {}
+    },
+    {
+     "id": "elevenlabs_sfx",
+     "nome": "ElevenLabs efeitos (conector)",
+     "tipo": "conector",
+     "plataforma": "ElevenLabs",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "elevenlabs",
+      "como": "account_get_usage"
+     }
+    },
+    {
+     "id": "higgsfield_sfx",
+     "nome": "Higgsfield busca e gera efeitos (conector do app)",
+     "tipo": "conector",
+     "plataforma": "Higgsfield",
+     "qualidade": 7.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos do app",
+     "checar": {},
+     "saldo": {
+      "servico": "higgsfield_app",
+      "como": "balance do conector (carteira diferente da API)"
+     }
+    },
+    {
+     "id": "vidiq_sfx",
+     "nome": "vidIQ sound_effect_search/generate (conector)",
+     "tipo": "conector",
+     "plataforma": "vidIQ",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "vidiq",
+      "como": "vidiq_balance"
+     }
+    }
+   ]
+  },
+  "broll": {
+   "nome": "B-roll (imagem de apoio)",
+   "atual": "catalogo_proprio",
+   "ferramentas": [
+    {
+     "id": "catalogo_proprio",
+     "nome": "Material do dono pelo catálogo (diretor + visão)",
+     "tipo": "local",
+     "qualidade": 6.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição; o diretor escolhe pela descrição do catálogo",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {}
+    },
+    {
+     "id": "siglip2",
+     "nome": "SigLIP 2 (busca de imagem por frase em português, ONNX)",
+     "tipo": "local",
+     "qualidade": 9.0,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: 8 de 8 acertos em 1o lugar nos quadros do Super Kal (7 com frase em português), 0,14 s por quadro; amostra pequena",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT e Apache-2.0",
+     "checar": {
+      "modulo": [
+       "onnxruntime"
+      ],
+      "arquivo_dados": [
+       "modelos/siglip2/visual.onnx"
+      ]
+     },
+     "imagem": "SigLIP 2 exportado para ONNX (a exportação ainda não foi provada) em <dados>/modelos/siglip2/{visual,texto}.onnx + tokenizer; nunca torch no venv do motor; PySceneDetect (BSD-3) para os quadros-chave"
+    },
+    {
+     "id": "pexels_pixabay",
+     "nome": "Pexels e Pixabay (API grátis)",
+     "tipo": "api",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição; licença de uso livre",
+     "custo_usd": 0.0,
+     "custo_unidade": "grátis",
+     "licenca": "licença Pexels / Pixabay",
+     "checar": {
+      "env_algum": [
+       "PEXELS_API_KEY",
+       "PIXABAY_API_KEY"
+      ]
+     }
+    },
+    {
+     "id": "filmit_broll",
+     "nome": "Filmit br_search/br_place no Premiere do dono",
+     "tipo": "app_pc",
+     "plataforma": "Filmit (Premiere)",
+     "qualidade": 6.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa (banco de estoque: não é melhor que o material do próprio cliente sem prova)",
+     "custo_usd": 0.0,
+     "custo_unidade": "licença do dono",
+     "checar": {}
+    },
+    {
+     "id": "kling_higgsfield",
+     "nome": "Plano gerado (Kling 2.5 Turbo Pro pela API do Higgsfield)",
+     "tipo": "api",
+     "qualidade": 7.5,
+     "medida": false,
+     "usos": [
+      "plano_gerado"
+     ],
+     "fonte_qualidade": "sem escuta/olhar às cegas; preço medido em 11/11 (CLAUDE.md da casa). Só onde não existe material real (verdade em primeiro lugar)",
+     "custo_usd": 0.35,
+     "custo_unidade": "por vídeo de 5 s",
+     "checar": {
+      "env_algum": [
+       "HIGGSFIELD_API_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "higgsfield",
+      "como": "POST /estimate/<modelo> (grátis) antes; saldo só pelo console ou pela resposta da API"
+     }
+    }
+   ]
+  },
+  "recorte_pessoa": {
+   "nome": "Recorte de pessoa (texto atrás da pessoa, fundo desfocado)",
+   "atual": "rvm",
+   "ferramentas": [
+    {
+     "id": "rvm",
+     "nome": "Robust Video Matting MobileNetV3 (ONNX)",
+     "tipo": "local",
+     "qualidade": 7.5,
+     "medida": true,
+     "fonte_qualidade": "medição de 20/11 (motor/etapas/pessoa.py): temporal, borda não treme, ~11 ms por quadro em 640x360; garimpo 16/12: o modelo não estava no disco",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "GPL-3.0 (só no servidor, nunca distribuir)",
+     "checar": {
+      "arquivo_dados": [
+       "modelos/rvm_mobilenetv3_fp32.onnx"
+      ]
+     },
+     "imagem": "rvm_mobilenetv3_fp32.onnx (15 MB, github.com, sha256 conferido em pessoa.py) baixado no build"
+    },
+    {
+     "id": "birefnet_lite",
+     "nome": "BiRefNet general-lite (quadro-chave)",
+     "tipo": "local",
+     "qualidade": 9.0,
+     "medida": true,
+     "usos": [
+      "quadro_chave"
+     ],
+     "fonte_qualidade": "garimpo 16/12: ombro, orelha, gola e mão limpos, sem halo; 14 a 19 s por quadro e 6,4 GB de RAM (um trabalho por vez)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por quadro",
+     "licenca": "MIT",
+     "checar": {
+      "modulo": [
+       "onnxruntime"
+      ],
+      "arquivo_dados": [
+       "modelos/birefnet/BiRefNet-general-lite.onnx"
+      ]
+     },
+     "imagem": "BiRefNet-general-lite em ONNX (214 MB) em <dados>/modelos/birefnet; nunca pelo rembg (estourou a memória duas vezes no garimpo)"
+    },
+    {
+     "id": "photoshop_recorte",
+     "nome": "Adobe remover fundo (conector)",
+     "tipo": "conector",
+     "plataforma": "Adobe",
+     "qualidade": 9.0,
+     "medida": false,
+     "usos": [
+      "quadro_chave"
+     ],
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos generativos da assinatura",
+     "checar": {}
+    },
+    {
+     "id": "picsart_recorte",
+     "nome": "Picsart remover fundo (conector)",
+     "tipo": "conector",
+     "plataforma": "Picsart",
+     "qualidade": 8.0,
+     "medida": false,
+     "usos": [
+      "quadro_chave"
+     ],
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "picsart",
+      "como": "picsart_balance"
+     }
+    }
+   ]
+  },
+  "upscale": {
+   "nome": "Upscale (subir resolução)",
+   "atual": "lanczos",
+   "ferramentas": [
+    {
+     "id": "lanczos",
+     "nome": "ffmpeg lanczos na decodificação (master 4K)",
+     "tipo": "local",
+     "qualidade": 6.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição; motor/etapas/montagem/master.py. Garimpo 16/12: frente de upscale ficou sem prova",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {
+      "binario": [
+       "ffmpeg"
+      ]
+     }
+    },
+    {
+     "id": "topaz_fal",
+     "nome": "Topaz upscale de vídeo pela fal",
+     "tipo": "api",
+     "qualidade": 9.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa (fila do dono, item 23)",
+     "custo_usd": null,
+     "custo_unidade": "por segundo de vídeo (conferir em /v1/models/pricing antes)",
+     "checar": {
+      "env_algum": [
+       "FAL_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "fal",
+      "como": "GET https://api.fal.ai/v1/account/billing?expand=credits"
+     }
+    },
+    {
+     "id": "davinci_ai_upscale",
+     "nome": "DaVinci AI upscale_video (conector)",
+     "tipo": "conector",
+     "plataforma": "DaVinci AI",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos pela altura do vídeo",
+     "checar": {},
+     "saldo": {
+      "servico": "davinci_ai",
+      "como": "balance; get_cost mede antes"
+     }
+    },
+    {
+     "id": "higgsfield_upscale",
+     "nome": "Higgsfield upscale_video (conector do app)",
+     "tipo": "conector",
+     "plataforma": "Higgsfield",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos do app",
+     "checar": {},
+     "saldo": {
+      "servico": "higgsfield_app",
+      "como": "balance do conector"
+     }
+    }
+   ]
+  },
+  "camera_lenta": {
+   "nome": "Câmera lenta (quadros intermediários)",
+   "atual": "mistura_quadros",
+   "ferramentas": [
+    {
+     "id": "mistura_quadros",
+     "nome": "Mistura dos quadros vizinhos (render do motor)",
+     "tipo": "local",
+     "qualidade": 5.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição; motor/etapas/montagem/planos.py camera_lenta (fantasma no movimento rápido)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {}
+    },
+    {
+     "id": "rife",
+     "nome": "RIFE (interpolação aberta, ONNX)",
+     "tipo": "local",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "sem prova nesta casa (fora do garimpo 16/12)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT",
+     "checar": {
+      "nao_instalado": "RIFE não testado nem na imagem"
+     }
+    },
+    {
+     "id": "film_fal",
+     "nome": "FILM (Google) pela fal",
+     "tipo": "api",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa (fila do dono, item 23)",
+     "custo_usd": null,
+     "custo_unidade": "por vídeo (conferir em /v1/models/pricing antes)",
+     "checar": {
+      "env_algum": [
+       "FAL_KEY"
+      ]
+     },
+     "saldo": {
+      "servico": "fal",
+      "como": "GET https://api.fal.ai/v1/account/billing?expand=credits"
+     }
+    }
+   ]
+  },
+  "grafismo": {
+   "nome": "Grafismo (títulos, transições, motion)",
+   "atual": "kit_casa",
+   "ferramentas": [
+    {
+     "id": "kit_casa",
+     "nome": "Kit da casa (Chromium + GSAP, 41 modelos)",
+     "tipo": "local",
+     "qualidade": 7.0,
+     "medida": true,
+     "fonte_qualidade": "dono 15/12 («sempre no mesmo padrão»); variedade: gancho igual em 95 de 95 EDLs do ar (motor/etapas/qa/variedade.py)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {
+      "binario": [
+       "node"
+      ]
+     }
+    },
+    {
+     "id": "hyperframes",
+     "nome": "HyperFrames (HeyGen, 448 blocos)",
+     "tipo": "local",
+     "qualidade": 8.5,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: 10 s em 1080x1920 a 30 qps em 29,8 s na CPU, texto nítido, duração exata, transição WebGL em CPU; 448 blocos contados",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "Apache-2.0",
+     "checar": {
+      "arquivo": [
+       "/opt/hyperframes/node_modules/hyperframes/package.json"
+      ],
+      "arquivo_kit": [
+       "node_modules/hyperframes/package.json"
+      ],
+      "um_dos_arquivos": true
+     },
+     "imagem": "npm hyperframes@0.10.46 (versão exata), Node >= 22.19, chrome-headless-shell, HYPERFRAMES_NO_TELEMETRY=1, filtrar os 37 blocos WebGPU (126 MB)"
+    },
+    {
+     "id": "after_effects_filmit",
+     "nome": "After Effects do dono pela Filmit",
+     "tipo": "app_pc",
+     "plataforma": "Filmit (After Effects)",
+     "qualidade": 8.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": 0.0,
+     "custo_unidade": "licença do dono (PC ligado)",
+     "checar": {}
+    },
+    {
+     "id": "picsart_cena",
+     "nome": "Picsart cenas de motion (conector)",
+     "tipo": "conector",
+     "plataforma": "Picsart",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": null,
+     "custo_unidade": "créditos",
+     "checar": {},
+     "saldo": {
+      "servico": "picsart",
+      "como": "picsart_balance"
+     }
+    }
+   ]
+  },
+  "legenda": {
+   "nome": "Legenda animada",
+   "atual": "kit_legenda",
+   "ferramentas": [
+    {
+     "id": "kit_legenda",
+     "nome": "Legendas do kit (legenda, cinética, cinema)",
+     "tipo": "local",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {
+      "binario": [
+       "node"
+      ]
+     }
+    },
+    {
+     "id": "hyperframes_legenda",
+     "nome": "HyperFrames (16 estilos de legenda)",
+     "tipo": "local",
+     "qualidade": 8.0,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: render provado e fonte variável mudando de peso palavra por palavra; 16 estilos contados",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "Apache-2.0",
+     "checar": {
+      "arquivo": [
+       "/opt/hyperframes/node_modules/hyperframes/package.json"
+      ],
+      "arquivo_kit": [
+       "node_modules/hyperframes/package.json"
+      ],
+      "um_dos_arquivos": true
+     },
+     "imagem": "o mesmo do HyperFrames (grafismo)"
+    },
+    {
+     "id": "pycaps",
+     "nome": "pycaps (legenda por palavra em CSS)",
+     "tipo": "local",
+     "qualidade": 6.0,
+     "medida": true,
+     "so_referencia": true,
+     "fonte_qualidade": "garimpo 16/12: sincronizado com erro de 1 quadro, visual de modelo pronto, sem pulo do gato (só referência)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT",
+     "checar": {
+      "nao_instalado": "só referência"
+     }
+    },
+    {
+     "id": "filmit_legenda",
+     "nome": "Filmit cap_build no Premiere do dono",
+     "tipo": "app_pc",
+     "plataforma": "Filmit (Premiere)",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": 0.0,
+     "custo_unidade": "licença do dono",
+     "checar": {}
+    }
+   ]
+  },
+  "cor": {
+   "nome": "Correção de cor",
+   "atual": "looks_casa",
+   "ferramentas": [
+    {
+     "id": "looks_casa",
+     "nome": "Cor por ambiente do motor (looks, balanço, LUT do acervo)",
+     "tipo": "local",
+     "qualidade": 7.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição; motor/etapas/cor.py e qa/cor_medida.py. Garimpo 16/12: cor por IA ficou sem prova",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {}
+    },
+    {
+     "id": "resolve_filmit",
+     "nome": "DaVinci Resolve do dono pela Filmit (colorista na sessão)",
+     "tipo": "app_pc",
+     "plataforma": "Filmit (DaVinci Resolve)",
+     "qualidade": 9.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa; a API do Resolve não aplica grade sozinha: a sessão no PC faz",
+     "custo_usd": 0.0,
+     "custo_unidade": "licença do dono (PC ligado)",
+     "checar": {}
+    },
+    {
+     "id": "lumetri_filmit",
+     "nome": "Lumetri no Premiere do dono pela Filmit",
+     "tipo": "app_pc",
+     "plataforma": "Filmit (Premiere)",
+     "qualidade": 8.0,
+     "medida": false,
+     "fonte_qualidade": "sem medição nesta casa",
+     "custo_usd": 0.0,
+     "custo_unidade": "licença do dono (PC ligado)",
+     "checar": {}
+    }
+   ]
+  },
+  "batida": {
+   "nome": "Batida e compasso da música",
+   "atual": "detector_atual",
+   "ferramentas": [
+    {
+     "id": "detector_atual",
+     "nome": "Detector de andamento da biblioteca",
+     "tipo": "local",
+     "qualidade": 5.0,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: andamento certo em 6 de 12 faixas",
+     "custo_usd": 0.0,
+     "custo_unidade": "por faixa",
+     "checar": {}
+    },
+    {
+     "id": "beat_this",
+     "nome": "beat_this (CPJKU), processo separado na entrada do acervo",
+     "tipo": "local",
+     "qualidade": 9.2,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: andamento certo em 11 de 12 faixas; viradas a 0 a 26 ms de um tempo forte; ~8x o tempo real",
+     "custo_usd": 0.0,
+     "custo_unidade": "por faixa",
+     "licenca": "MIT",
+     "checar": {
+      "binario": [
+       "beat_this"
+      ]
+     },
+     "imagem": "beat_this pelo git (commit a fixar) com torch CPU (~880 MB) num venv SEPARADO do motor, chamado por processo"
+    }
+   ]
+  },
+  "quem_fala": {
+   "nome": "Quem fala em cada trecho (diarização)",
+   "atual": "campp_pausas",
+   "ferramentas": [
+    {
+     "id": "campp_pausas",
+     "nome": "Assinatura CAM++ nas pausas (motor/etapas/vozes.py)",
+     "tipo": "local",
+     "qualidade": 6.5,
+     "medida": false,
+     "fonte_qualidade": "sem medição de borda",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {
+      "arquivo_dados": [
+       "modelos/wespeaker_voxceleb_campp.onnx"
+      ]
+     }
+    },
+    {
+     "id": "sherpa_diarizacao",
+     "nome": "sherpa-onnx (segmentação pyannote + CAM++)",
+     "tipo": "local",
+     "qualidade": 7.5,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: 25 s em 2 a 3 s com 200 MB; bordas com erro < 0,3 s; dois rapazes de voz parecida no celular viraram um só (pista, não verdade)",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "Apache-2.0 e MIT",
+     "checar": {
+      "modulo": [
+       "sherpa_onnx"
+      ],
+      "arquivo_dados": [
+       "modelos/sherpa/segmentation.onnx"
+      ]
+     },
+     "imagem": "pip sherpa-onnx (versão a fixar) + sherpa-onnx-pyannote-segmentation-3-0 (36 MB) em <dados>/modelos/sherpa/segmentation.onnx"
+    }
+   ]
+  },
+  "deteccao_voz": {
+   "nome": "Detectar voz e cortar silêncio pela voz",
+   "atual": "corte_por_volume",
+   "ferramentas": [
+    {
+     "id": "corte_por_volume",
+     "nome": "Corte por volume (energia)",
+     "tipo": "local",
+     "qualidade": 5.0,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: confunde música alta com fala",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "checar": {}
+    },
+    {
+     "id": "silero_vad",
+     "nome": "Silero VAD (já dentro do faster-whisper)",
+     "tipo": "local",
+     "qualidade": 8.5,
+     "medida": true,
+     "fonte_qualidade": "garimpo 16/12: 25 s em 0,03 a 0,07 s; achou exatamente a fala misturada com música; nenhum falso positivo em música sozinha; perde fala sob percussão muito alta",
+     "custo_usd": 0.0,
+     "custo_unidade": "por filme",
+     "licenca": "MIT",
+     "checar": {
+      "modulo": [
+       "faster_whisper"
+      ]
+     },
+     "imagem": "nada a instalar (não instalar o pacote silero-vad: puxa 950 MB)"
+    }
+   ]
+  }
+ }
+}

@@ -4,13 +4,29 @@ FROM mcr.microsoft.com/playwright:v1.63.0-noble
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip ffmpeg fonts-dejavu-core poppler-utils potrace \
     && rm -rf /var/lib/apt/lists/*
+# 16/12 (fechamento da onda 6): o mesmo das camadas novas do Dockerfile.tudo (ver lá o porquê de cada uma).
+ARG EDITOR_COM_TORCH=1
+RUN if [ "$EDITOR_COM_TORCH" = "1" ]; then python3 -m venv /opt/torch-cpu \
+    && /opt/torch-cpu/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0+cpu torchaudio==2.11.0+cpu torchvision==0.26.0+cpu \
+    && /opt/torch-cpu/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.11.0+cpu torchaudio==2.11.0+cpu torchvision==0.26.0+cpu \
+       numpy==2.2.6 beat-this==1.1.0 einops==0.8.2 rotary-embedding-torch==0.9.2 soxr==1.1.0 soundfile==0.13.1 \
+       open-clip-torch==4.2.2 timm==1.0.31 onnx==1.23.2 onnxruntime==1.23.2 tokenizers==0.23.3 huggingface-hub==2.5.0 \
+    && ln -sf /opt/torch-cpu/bin/beat_this /usr/local/bin/beat_this \
+    && /opt/torch-cpu/bin/python -c "import torch, torchaudio, beat_this.inference, open_clip, onnx, onnxruntime, tokenizers; assert not torch.cuda.is_available()"; fi
+RUN npm install --prefix /opt/hyperframes --omit=dev --no-audit --no-fund hyperframes@0.10.46 \
+    && node -e "const v=process.versions.node.split('.').map(Number); if (v[0]<22||(v[0]===22&&v[1]<19)) console.warn('AVISO: Node '+process.versions.node+' abaixo de 22.19: o HyperFrames vai cair para o kit')" \
+    && CH="$(ls -d /ms-playwright/chromium_headless_shell-*/chrome-*/headless_shell 2>/dev/null | head -1)" \
+    && if [ -z "$CH" ]; then CH="$(ls -d /ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1)"; fi \
+    && mkdir -p /opt/hf-chrome \
+    && if [ -n "$CH" ]; then ln -sf "$CH" /opt/hf-chrome/chrome-headless-shell; else echo "AVISO: Chromium do Playwright não achado para o HyperFrames"; fi
 WORKDIR /app/projetos/editor-creat
 COPY packages ./packages
 COPY memoria ./memoria
 COPY services/motor ./services/motor
-RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2,avisos]"
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -e "./services/motor[transcricao,cerebro,r2,avisos,onda6]"
 RUN cd packages/kit && npm install --omit=dev --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright@1.63.0
 ENV PATH=/opt/venv/bin:$PATH EDITOR_DADOS=/dados MOTOR_HOST=0.0.0.0
+ENV HYPERFRAMES_BROWSER_PATH=/opt/hf-chrome/chrome-headless-shell HYPERFRAMES_NO_TELEMETRY=1 HYPERFRAMES_NO_UPDATE_CHECK=1 DO_NOT_TRACK=1
 WORKDIR /app/projetos/editor-creat/services/motor
 EXPOSE 8787
 CMD ["uvicorn", "motor.api.app:criar", "--factory", "--host", "0.0.0.0", "--port", "8787", "--no-access-log"]

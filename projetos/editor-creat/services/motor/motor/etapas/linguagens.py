@@ -96,6 +96,55 @@ def acervo_padrao(lg: dict | None) -> dict:
     return out
 
 
+# 16/12 (onda 6, HyperFrames no kit): estilos de legenda e transições HyperFrames que cada linguagem aceita. A lista é a
+# intenção; o que vale no filme é a interseção com os blocos de prova verde do kit (packages/kit/hyperframes/provas.json),
+# então bloco que perdeu a prova some daqui sozinho. Nenhum bloco tem marca da creat.MTT (servem para filme de cliente).
+HYPERFRAMES_POR_LINGUAGEM: dict[str, dict[str, tuple[str, ...]]] = {
+    "bastidor_vivo": {"legendas": ("hf_leg_destaque", "hf_leg_pilula", "hf_leg_recorte"),
+                      "transicoes": ("hf_tr_rabisco", "hf_tr_flash", "hf_tr_colagem")},
+    "comunicado_claro": {"legendas": ("hf_leg_peso", "hf_leg_recorte"), "transicoes": ("hf_tr_veu", "hf_tr_mergulho", "hf_tr_grade")},
+    "oferta_varejo": {"legendas": ("hf_leg_destaque", "hf_leg_degrade", "hf_leg_impacto", "hf_leg_emoji"),
+                      "transicoes": ("hf_tr_flash", "hf_tr_parede", "hf_tr_grade")},
+    "treino_energia": {"legendas": ("hf_leg_impacto", "hf_leg_glitch", "hf_leg_neon_acento"),
+                       "transicoes": ("hf_tr_grade", "hf_tr_parede", "hf_tr_flash")},
+    "cinema_documental": {"legendas": ("hf_leg_peso",), "transicoes": ("hf_tr_luz", "hf_tr_mergulho", "hf_tr_veu")},
+    "tech_preciso": {"legendas": ("hf_leg_matriz", "hf_leg_glitch", "hf_leg_neon"), "transicoes": ("hf_tr_grade", "hf_tr_mergulho")},
+    "vlog_leve": {"legendas": ("hf_leg_pilula", "hf_leg_emoji", "hf_leg_degrade"), "transicoes": ("hf_tr_colagem", "hf_tr_rabisco", "hf_tr_luz")},
+    "institucional_premium": {"legendas": ("hf_leg_peso", "hf_leg_recorte"), "transicoes": ("hf_tr_luz", "hf_tr_veu", "hf_tr_mergulho")},
+}
+
+
+def hyperframes_da_linguagem(lid: str | None) -> dict[str, list[str]]:
+    """{"legendas": [...], "transicoes": [...]}: os blocos HyperFrames da linguagem que têm prova verde AGORA no kit."""
+    from motor.etapas.montagem.overlay import hf_blocos   # import tardio: a montagem só carrega quando alguém pergunta
+    quer = HYPERFRAMES_POR_LINGUAGEM.get(str(lid or "")) or {}
+    leg, tr = hf_blocos("legenda"), hf_blocos("transicao")
+    return {"legendas": [b for b in quer.get("legendas", ()) if b in leg], "transicoes": [b for b in quer.get("transicoes", ()) if b in tr]}
+
+
+def camada_transicao_hf(bloco: str, corte: float, lid: str | None = None, texto: str | None = None, n: int = 1,
+                        reserva: dict | None = None) -> dict | None:
+    """A camada de motion de uma transição HyperFrames que passa pelo corte em `corte` (s): o pico medido na prova (o quadro
+    mais coberto) cai no corte; a de entrada coberta começa no corte. None se o bloco não tem prova ou (com `lid`) não é da
+    linguagem: quem chama mantém a transição de sempre.
+    16/12 (fechamento da onda 6, achados do revisor): bloco que pede o texto do filme (`requer_texto`, a parede de palavras)
+    sem `texto` também devolve None (nada de palavra inventada). `reserva`: a camada do kit que estaria ali; se o render do
+    HyperFrames falhar, ela volta no lugar (overlay._hf_preparar), em vez de o corte ficar seco."""
+    from motor.etapas.montagem.overlay import hf_blocos
+    rec = hf_blocos("transicao").get(bloco)
+    if not rec or (lid and bloco not in hyperframes_da_linguagem(lid)["transicoes"]):
+        return None
+    if rec.get("requer_texto") and not str(texto or "").strip():
+        return None
+    dur = float(rec.get("duracao_padrao") or 1.0)
+    pico = 0.0 if rec.get("entrada_coberta") else float((rec.get("prova") or {}).get("pico") or 0.5)
+    de = max(0.0, float(corte) - pico * dur)
+    props = {"texto": texto} if texto else {}
+    if isinstance(reserva, dict) and reserva.get("modelo"):
+        props["reserva"] = dict(reserva)                 # dentro de props: o schema da camada não aceita chave nova
+    return {"id": f"hftr{n}", "modelo": bloco, "de": round(de, 3), "ate": round(de + dur, 3), "props": props}
+
+
 @lru_cache(maxsize=1)
 def _dados() -> dict:
     return json.loads(ARQ.read_text(encoding="utf-8"))

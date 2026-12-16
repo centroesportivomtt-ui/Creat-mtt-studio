@@ -68,9 +68,10 @@ def envelopes(edl: dict, fontes, cfg=None) -> tuple[dict, dict]:
     """{fonte: envelope a 16 kHz do arquivo inteiro} e {fonte: offset}, como a conferência (qa/fala_cortada.envelope_fonte)."""
     from motor.etapas.montagem.comum import ler_audio
     envs, offs = {}, {}
+    vad = AF.contrato_onda6(edl)       # 16/12 (fechamento da onda 6): Silero só no EDL resolvido com ele; antigo ouve por volume
     for fid in sorted({v["fonte"] for v in edl.get("voz") or []}):
         x = ler_audio(fontes.audio(fid), sr=SR, cfg=cfg)
-        envs[fid] = AF.envelope(x, SR)
+        envs[fid] = AF.envelope(x, SR, vad=vad)
         offs[fid] = float(fontes.offset(fid))
     return envs, offs
 

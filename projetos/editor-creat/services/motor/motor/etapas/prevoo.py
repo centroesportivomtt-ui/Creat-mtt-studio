@@ -43,7 +43,8 @@ def ouvir_fontes(edl: dict, fontes, cfg=None) -> tuple[dict, dict, dict, list[di
 
     def um(fid):
         try:
-            sub = {"voz": [v for v in edl.get("voz") or [] if v.get("fonte") == fid]}
+            # 16/12 (fechamento da onda 6): a origem vai junto (a marca ouvido_onda6 decide se o Silero entra, igual à conferência)
+            sub = {"voz": [v for v in edl.get("voz") or [] if v.get("fonte") == fid], "origem": edl.get("origem") or {}}
             e, o = C.envelopes(sub, fontes, cfg)
             return fid, e[fid], o[fid], C.palavras(fontes, fid), None
         except Exception as ex:  # noqa: BLE001 - a fonte fica sem verificar; o pré-voo nunca quebra por uma fonte

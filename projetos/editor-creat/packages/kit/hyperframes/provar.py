@@ -1,0 +1,157 @@
+"""Prova em quadro dos blocos HyperFrames (16/12/2026, onda 6). Ferramenta de bancada: roda a ponte com uma frase de amostra,
+mede os quadros e grava provas.json. Só bloco com prova verde entra no filme (o motor lê provas.json).
+
+    python hyperframes/provar.py                      # todos os blocos do registro
+    python hyperframes/provar.py hf_leg_destaque ...  # só estes
+    python hyperframes/provar.py --olhado hf_leg_destaque,hf_tr_flash   # marca os que um humano olhou em tamanho real
+
+Medidas (sem opinião, só o que o quadro mostra):
+- legenda: há texto em >= 85% dos quadros em que uma palavra está sendo dita; o desenho não encosta na borda da caixa da
+  zona segura (encostar = cortado); o primeiro quadro, antes da 1a palavra, está vazio.
+- transição: começa e termina limpa (< 3% de cobertura; a de "entrada coberta" começa cheia); o pico (cobertura máxima)
+  passa de 35% do quadro; o pico vira `pico` (fração da duração) para o corte do vídeo cair ali.
+Grava também uma folha com 6 quadros sobre fundo cinza em <tmp>/hf-provas/<bloco>.jpg para o olho humano.
+Depende só de Pillow e numpy (os mesmos do motor). Nada pago, nada de rede no render.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+from PIL import Image
+
+AQUI = pathlib.Path(__file__).resolve().parent
+REG = AQUI / "registro.json"
+PROVAS = AQUI / "provas.json"
+TMP = pathlib.Path(os.environ.get("HF_PROVAS_TMP") or (pathlib.Path(tempfile.gettempdir()) / "hf-provas"))
+ZONA = {"topo": 285, "base": 440, "esquerda": 60, "direita": 120}
+# frase de amostra sem marca de ninguém (nem da creat.MTT nem de cliente)
+AMOSTRA = [("Hoje", 0.15, 0.42), ("tem", 0.42, 0.6), ("oferta", 0.6, 1.05, True), ("de", 1.05, 1.15), ("verdade,", 1.15, 1.6),
+           ("corre", 1.85, 2.15), ("que", 2.15, 2.3), ("acaba", 2.3, 2.75, True), ("amanhã", 2.75, 3.2), ("cedo!", 3.2, 3.55)]
+ENTRADA_COBERTA = ()   # vem do registro: `entrada_coberta` (corte seco para o bloco cheio, que depois limpa)
+
+
+def _paginas(pal, por):
+    out, a = [], 0
+    for k in range(1, len(pal) + 1):
+        if k == len(pal) or k - a >= por or pal[k]["i"] - pal[k - 1]["f"] > 0.45 or re.search(r"[.!?,]$", pal[k - 1]["p"]):
+            out.append([a, k - 1])
+            a = k
+    return out
+
+
+def pedido(bid: str, rec: dict, saida: pathlib.Path) -> dict:
+    ped = {"bloco": bid, "formato": {"w": 1080, "h": 1920, "fps": 30}, "escala": 1, "zona": ZONA, "saida": str(saida), "workers": 1}
+    if rec["tipo"] == "legenda":
+        pal = [{"p": w[0], "i": w[1], "f": w[2], "chave": len(w) > 3} for w in AMOSTRA]
+        ped.update(duracao=4.0, palavras=pal, paginas=_paginas(pal, int(rec.get("por_pagina") or 4)))
+    else:
+        ped.update(duracao=float(rec.get("duracao_padrao") or 1.2), texto=rec.get("texto_padrao") or "")
+    return ped
+
+
+def rodar(ped: dict) -> dict:
+    arq = pathlib.Path(ped["saida"]).with_suffix(".json")
+    arq.write_text(json.dumps(ped, ensure_ascii=False))
+    r = subprocess.run(["node", str(AQUI / "ponte.cjs"), str(arq)], capture_output=True, text=True, timeout=900)
+    m = re.search(r"HFSTATS (\{.*\})", r.stdout)
+    if r.returncode != 0 or not m:
+        raise RuntimeError(f"ponte saiu com {r.returncode}: {(r.stderr or r.stdout)[-500:]}")
+    return json.loads(m.group(1))
+
+
+def _alfa(d: pathlib.Path, n: int) -> np.ndarray:
+    return np.asarray(Image.open(d / f"quadro_{n:05d}.png").convert("RGBA"))[..., 3]
+
+
+def medir(bid: str, rec: dict, ped: dict, st: dict) -> dict:
+    d = pathlib.Path(ped["saida"])
+    n, fps = int(st["quadros"]), float(st["fps"])
+    if rec["tipo"] == "legenda":
+        falando, com_texto, borda, primeiro = 0, 0, 0, None
+        for k in range(n):
+            a = _alfa(d, k)
+            tem = bool((a > 16).any())
+            t = k / fps
+            if k == 0:
+                primeiro = tem
+            if any(w["i"] + 0.06 <= t <= w["f"] for w in ped["palavras"]):
+                falando += 1
+                com_texto += tem
+            if tem and ((a[:, :2] > 16).any() or (a[:, -2:] > 16).any() or (a[:2, :] > 16).any() or (a[-2:, :] > 16).any()):
+                borda += 1
+        cob = com_texto / max(1, falando)
+        ok = cob >= 0.85 and borda == 0 and not primeiro
+        motivo = [] if ok else ([f"texto em só {cob:.0%} dos quadros falados"] if cob < 0.85 else []) + \
+            ([f"encosta na borda da zona segura em {borda} quadros"] if borda else []) + (["desenha antes da 1a palavra"] if primeiro else [])
+        return {"ok": ok, "motivo": "; ".join(motivo), "texto_nos_quadros_falados": round(cob, 3), "quadros_na_borda": borda}
+    curva = [float((_alfa(d, k).astype(np.float32) / 255.0).mean()) for k in range(n)]
+    pk = int(np.argmax(curva))
+    coberta = bool(rec.get("entrada_coberta"))
+    ini_ok = curva[0] >= 0.35 if coberta else curva[0] < 0.03
+    fim_ok = curva[-1] < 0.03
+    ok = ini_ok and fim_ok and max(curva) >= 0.35
+    motivo = [] if ok else (["início não está limpo" if not coberta else "não começa coberta"] if not ini_ok else []) + \
+        (["não termina limpa"] if not fim_ok else []) + ([f"pico de só {max(curva):.0%}"] if max(curva) < 0.35 else [])
+    return {"ok": ok, "motivo": "; ".join(motivo), "pico": round(pk / max(1, n - 1), 3), "cobertura_pico": round(max(curva), 3),
+            "inicio": round(curva[0], 3), "fim": round(curva[-1], 3), "entrada_coberta": coberta}
+
+
+def folha(bid: str, ped: dict, st: dict) -> pathlib.Path:
+    d = pathlib.Path(ped["saida"])
+    n = int(st["quadros"])
+    ks = [int(round(x * (n - 1))) for x in (0.1, 0.25, 0.4, 0.55, 0.7, 0.85)]
+    W, H = 1080, 1920
+    tela = Image.new("RGB", (W * 3 // 2, H * 2 // 2), (30, 30, 30))
+    for j, k in enumerate(ks):
+        bg = Image.new("RGBA", (W, H), (62, 84, 96, 255))
+        q = Image.open(d / f"quadro_{k:05d}.png").convert("RGBA")
+        bg.alpha_composite(q, (int(st["x"]), int(st["y"])))
+        tela.paste(bg.convert("RGB").resize((W // 2, H // 2)), ((j % 3) * W // 2, (j // 3) * H // 2))
+    out = TMP / f"{bid}.jpg"
+    tela.save(out, quality=82)
+    return out
+
+
+def main(argv: list[str]) -> int:
+    reg = json.loads(REG.read_text())["blocos"]
+    provas = json.loads(PROVAS.read_text()) if PROVAS.exists() else {"blocos": {}}
+    if argv[:1] == ["--olhado"]:
+        for bid in argv[1].split(","):
+            if bid in provas["blocos"]:
+                provas["blocos"][bid]["olhado_em_quadro"] = datetime.date.today().isoformat()
+        PROVAS.write_text(json.dumps(provas, ensure_ascii=False, indent=1) + "\n")
+        return 0
+    TMP.mkdir(parents=True, exist_ok=True)
+    alvo = argv or list(reg)
+    for bid in alvo:
+        rec = reg[bid]
+        saida = TMP / bid
+        ped = pedido(bid, rec, saida)
+        try:
+            st = rodar(ped)
+            med = medir(bid, rec, ped, st)
+            med.update(quadros=st["quadros"], ms_quadro=st["ms_quadro"], captura=st.get("captura"), versao=st.get("versao"),
+                       avisos=st.get("avisos") or [], folha=str(folha(bid, ped, st)))
+        except Exception as e:  # noqa: BLE001 - bloco que não roda fica com prova vermelha e o motivo
+            med = {"ok": False, "motivo": str(e)[:400]}
+        anterior = provas["blocos"].get(bid) or {}
+        med["data"] = datetime.date.today().isoformat()
+        if anterior.get("olhado_em_quadro") and med.get("ok"):
+            med["olhado_em_quadro"] = anterior["olhado_em_quadro"]
+        provas["blocos"][bid] = med
+        print(bid, "OK" if med["ok"] else "FALHOU", med.get("motivo") or "", med.get("ms_quadro") or "", flush=True)
+    provas["hyperframes"] = json.loads(REG.read_text()).get("hyperframes")
+    PROVAS.write_text(json.dumps(provas, ensure_ascii=False, indent=1) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

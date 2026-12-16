@@ -9,6 +9,10 @@ MAPA = {
                       "r2": "motor.provedores.armazenamento_r2:ArmazenamentoR2"},
     "transcricao": {"faster-whisper": "motor.provedores.transcricao_fw:FasterWhisper",
                     "parakeet": "motor.provedores.transcricao_parakeet:Parakeet",
+                    # 16/12 (onda 6): Whisper com o Parakeet (onnx-asr) de segunda opinião; sem o Parakeet, é o Whisper de sempre
+                    "faster-whisper+parakeet": "motor.provedores.segunda_opiniao:WhisperComSegundaOpiniao",
+                    # 16/12 (fechamento): sem onnx-asr ou sem o modelo, cai para o faster-whisper (nunca quebra a análise)
+                    "parakeet-onnx": "motor.provedores.segunda_opiniao:parakeet_ou_whisper",
                     "scribe": "motor.provedores.transcricao_scribe:Scribe"},
     "visao": {"local": "motor.provedores.visao_local:VisaoLocal",
               "claude-leve": "motor.provedores.visao_claude:VisaoClaude",

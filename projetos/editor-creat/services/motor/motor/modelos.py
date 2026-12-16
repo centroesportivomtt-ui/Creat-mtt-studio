@@ -33,11 +33,19 @@ def baixar() -> dict:
     from motor.etapas.montagem import dfn3
     from motor.etapas import alinhar
     from motor.provedores import visao_local
-    return {"pessoa": pessoa._modelo(cfg) is not None, "voz": falante._modelo(cfg) is not None,
-            "rostos": visao_local._modelo_yunet(cfg) is not None,   # reframe (bloco 6) só lê do disco: chega aqui no boot
-            "limpeza_voz": dfn3._pasta(cfg) is not None, "medidor_voz": qualidade_voz._modelo(cfg) is not None,
-            "navegador": navegador(cfg)["ok"],
-            "alinhador": alinhar.pasta(cfg) is not None}      # bloco 1: 241 MB, por último (os pequenos chegam antes)
+    out = {"pessoa": pessoa._modelo(cfg) is not None, "voz": falante._modelo(cfg) is not None,
+           "rostos": visao_local._modelo_yunet(cfg) is not None,   # reframe (bloco 6) só lê do disco: chega aqui no boot
+           "limpeza_voz": dfn3._pasta(cfg) is not None, "medidor_voz": qualidade_voz._modelo(cfg) is not None,
+           "navegador": navegador(cfg)["ok"],
+           "alinhador": alinhar.pasta(cfg) is not None}      # bloco 1: 241 MB, por último (os pequenos chegam antes)
+    # 16/12 (fechamento da onda 6): beat_this, Parakeet (se ligado), BiRefNet (se pedido) e a conversão do SigLIP 2 para ONNX,
+    # depois de todos os de antes (os do filme de hoje chegam primeiro). Cada um confere e cai sozinho (motor/modelos_onda6.py)
+    try:
+        from motor import modelos_onda6
+        out["onda6"] = {k: bool(v.get("ok")) for k, v in modelos_onda6.baixar(cfg).items()}
+    except Exception as e:  # noqa: BLE001 - o boot nunca cai por um modelo novo
+        out["onda6"] = {"erro": type(e).__name__}
+    return out
 
 
 if __name__ == "__main__":

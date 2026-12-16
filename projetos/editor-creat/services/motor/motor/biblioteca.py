@@ -198,47 +198,63 @@ def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenc
         raise ValueError(f"não registro som sem licença válida: {prob}")
     if tipo == "sfx" and (not nome or not ID_OK.match(nome)):
         raise ValueError("o efeito precisa de um nome curto (ex.: impacto, chip, cta)")
-    with _TRAVA:
-        itens = ler(cfg, tipo)
-        if tipo == "trilha" and ident is not None:
-            if not ID_OK.match(ident):
-                raise ValueError("id do acervo inválido")
-        else:
-            ident = nome if tipo == "sfx" else _ident(titulo, {i.get("id") for i in itens})
-        chave = f"biblioteca/{'trilhas' if tipo == 'trilha' else 'sfx'}/{ident}.wav"
-        with tempfile.TemporaryDirectory() as d:
-            wav = pathlib.Path(d) / "a.wav"
-            dur = converter(arquivo, wav, max_s=600 if tipo == "trilha" else 15)
-            bpm, fase = andamento(*ler_wav(wav)) if tipo == "trilha" else (None, 0.0)
-            ouvida = {}
-            if tipo == "trilha":                                  # o editor ouve a música: virada, partes e tom (motor/musica.py)
-                try:
-                    from motor import musica
-                    ouvida = musica.mapa(*ler_wav(wav), bpm, fase)
-                except Exception:  # noqa: BLE001 - música sem mapa continua valendo (corte na batida como antes)
-                    ouvida = {}
-            arm.gravar(chave, wav)
-        item = {"id": ident, "tipo": tipo, "titulo": titulo.strip()[:80], "chave": chave, "dur": round(dur, 2), "ativo": True,
-                "licenca": {**{k: licenca.get(k) for k in ("tipo", "fonte", "autor", "termos_url", "atribuicao")},
-                            "uso_comercial": True, "registrado_em": _agora()}, "origem_url": origem_url}
+    if tipo == "trilha" and ident is not None and not ID_OK.match(ident):
+        raise ValueError("id do acervo inválido")
+    # 16/12 (fechamento da onda 6, achado do revisor): converter e MEDIR (o beat_this leva até minutos, em processo à parte)
+    # fica FORA da trava do acervo; só a escolha do id, a gravação do wav e a do índice ficam dentro. Assim o filme que escolhe
+    # música não espera a trilha nova ser medida.
+    with tempfile.TemporaryDirectory() as d:
+        wav = pathlib.Path(d) / "a.wav"
+        dur = converter(arquivo, wav, max_s=600 if tipo == "trilha" else 15)
+        bpm, fase = andamento(*ler_wav(wav)) if tipo == "trilha" else (None, 0.0)
+        grade_bt = {}
         if tipo == "trilha":
-            item.update(bpm=bpm or 120.0, bpm_medido=bpm is not None, fase=fase, clima=(clima or "").strip()[:40] or None)
-            item.update({k: v for k, v in ouvida.items() if v})
-            # 15/12 (onda 2): ficha do acervo (energia, loudness, origem...). O clima fica como veio: a escolha traduz texto livre
-            # ("animado", "oferta") para o clima canônico na hora (`clima_canonico`), sem reescrever fichas antigas.
-            for k, v in (ficha or {}).items():
-                if (k in CAMPOS_FICHA or k in CAMPOS_MEDIDOS) and v is not None:
-                    item[k] = v
-            if ficha and ficha.get("bpm"):
-                item["bpm_medido"] = True
-        if sha256_origem:
-            item["sha256_origem"] = sha256_origem
-        if geracao:
-            item["geracao"] = {**{k: geracao[k] for k in ("modelo", "rota", "prompt", "custo_usd", "bpm_alvo", "dur_pedida", "curva",
-                                                           "marca_dagua", "mime") if geracao.get(k) is not None}, "gerada_em": _agora()}
-        itens = [i for i in itens if i.get("id") != ident] + [item]
-        _gravar(cfg, tipo, itens)
-        return item
+            # 16/12 (onda 6): batidas, tempos fortes e andamento pelo beat_this (processo separado; 11 de 12 contra 6 de 12
+            # do detector acima no garimpo). Sem o beat_this, fica o detector de antes. O andamento declarado na ficha manda.
+            try:
+                from motor.ferramentas import batidas as BT
+                grade_bt = BT.escolher((bpm, fase), BT.medir(wav, dur), (ficha or {}).get("bpm"))
+                bpm, fase = (grade_bt["bpm"] if grade_bt.get("bpm_medido") else None), grade_bt.get("fase", fase)
+            except Exception:  # noqa: BLE001 - batida que não se mede nunca impede a trilha de entrar
+                grade_bt = {}
+        ouvida = {}
+        if tipo == "trilha":                                  # o editor ouve a música: virada, partes e tom (motor/musica.py)
+            try:
+                from motor import musica
+                ouvida = musica.mapa(*ler_wav(wav), bpm, fase)
+            except Exception:  # noqa: BLE001 - música sem mapa continua valendo (corte na batida como antes)
+                ouvida = {}
+        with _TRAVA:
+            itens = ler(cfg, tipo)
+            if not (tipo == "trilha" and ident is not None):
+                ident = nome if tipo == "sfx" else _ident(titulo, {i.get("id") for i in itens})
+            chave = f"biblioteca/{'trilhas' if tipo == 'trilha' else 'sfx'}/{ident}.wav"
+            arm.gravar(chave, wav)
+            item = {"id": ident, "tipo": tipo, "titulo": titulo.strip()[:80], "chave": chave, "dur": round(dur, 2), "ativo": True,
+                    "licenca": {**{k: licenca.get(k) for k in ("tipo", "fonte", "autor", "termos_url", "atribuicao")},
+                                "uso_comercial": True, "registrado_em": _agora()}, "origem_url": origem_url}
+            if tipo == "trilha":
+                item.update(bpm=bpm or 120.0, bpm_medido=bpm is not None, fase=fase, clima=(clima or "").strip()[:40] or None)
+                item.update({k: v for k, v in ouvida.items() if v})
+                # 15/12 (onda 2): ficha do acervo (energia, loudness, origem...). O clima fica como veio: a escolha traduz texto
+                # livre ("animado", "oferta") para o clima canônico na hora (`clima_canonico`), sem reescrever fichas antigas.
+                for k, v in (ficha or {}).items():
+                    if (k in CAMPOS_FICHA or k in CAMPOS_MEDIDOS) and v is not None:
+                        item[k] = v
+                if ficha and ficha.get("bpm"):
+                    item["bpm_medido"] = True
+                if grade_bt.get("grade_fonte"):                        # 16/12 (onda 6): a grade gravada do beat_this
+                    item.update({k: grade_bt[k] for k in ("batidas", "tempos_fortes", "compasso", "grade_fonte") if k in grade_bt})
+                    if "fase" in grade_bt:                              # 1º tempo forte (vence a fase do pente de ataques da ficha)
+                        item["fase"] = grade_bt["fase"]
+            if sha256_origem:
+                item["sha256_origem"] = sha256_origem
+            if geracao:
+                item["geracao"] = {**{k: geracao[k] for k in ("modelo", "rota", "prompt", "custo_usd", "bpm_alvo", "dur_pedida", "curva",
+                                                               "marca_dagua", "mime") if geracao.get(k) is not None}, "gerada_em": _agora()}
+            itens = [i for i in itens if i.get("id") != ident] + [item]
+            _gravar(cfg, tipo, itens)
+            return item
 
 
 def retirar(cfg, tipo: str, ident: str) -> bool:

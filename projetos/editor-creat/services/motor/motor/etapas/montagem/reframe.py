@@ -65,11 +65,16 @@ def ativo() -> bool:
 
 
 def modelo_rostos(cfg=None) -> str | None:
-    """Caminho do YuNet se já está no disco (nunca baixa aqui: o boot baixa, `python -m motor.modelos`)."""
+    """Caminho do YuNet se já está no disco (nunca baixa aqui: o boot baixa, `python -m motor.modelos`).
+    16/12 (onda 6, frente visão): EDITOR_YUNET apontando para um arquivo que não existe desligava o reenquadre em silêncio, mesmo
+    com o modelo baixado no caminho padrão (o mesmo buraco do EDITOR_PESSOA). Agora avisa e procura no caminho padrão."""
     from motor.provedores.visao_local import YUNET_NOME
     env = os.environ.get("EDITOR_YUNET", "").strip()
     if env:
-        return env if os.path.isfile(env) else None
+        if os.path.isfile(env):
+            return env
+        import logging
+        logging.getLogger(__name__).warning("EDITOR_YUNET aponta para %s, que não existe: procuro o YuNet no caminho padrão", env)
     dados = getattr(cfg, "dados", None)
     if dados:
         p = pathlib.Path(dados) / "modelos" / YUNET_NOME

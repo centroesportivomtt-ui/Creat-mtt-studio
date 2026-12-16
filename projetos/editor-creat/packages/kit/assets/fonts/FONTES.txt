@@ -20,3 +20,13 @@ em /usr/share/doc/fonts-inter/copyright: Copyright 2016-2023 The Inter Project A
 das Inter Medium e Black acima:
 - Inter-Light.otf (300), Inter-Regular.otf (400). Registradas como família "Inter Fino" no tokens.css (a família "Inter"
   continua só com 500 e 900, para nenhum modelo antigo trocar de peso). Papel: a linha comum da legenda_cinema.
+
+HyperFrames no kit (16/12/2026, onda 6), baixadas de github.com/google/fonts (raw.githubusercontent.com, ramo main). Usadas só
+pela ponte do HyperFrames (hyperframes/ponte.cjs troca o link do Google Fonts de cada estilo do catálogo por estes arquivos;
+nada vem da rede no render). Nenhuma entra no tokens.css (os modelos antigos do kit não mudam de fonte):
+- Poppins-Bold.ttf, Poppins-ExtraBold.ttf: Copyright 2020 The Poppins Project Authors (Indian Type Foundry). SIL OFL 1.1 (OFL.txt). Estilos recorte e pílula.
+- Gabarito-VF.ttf (Gabarito[wght].ttf): Copyright 2023 The Gabarito Project Authors (Naipe Foundry). SIL OFL 1.1. Estilo emoji.
+- SpaceGrotesk-VF.ttf (SpaceGrotesk[wght].ttf): Copyright 2020 The Space Grotesk Project Authors (Florian Karsten). SIL OFL 1.1. Estilos glitch e matriz.
+- Outfit-VF.ttf (Outfit[wght].ttf): Copyright 2021 The Outfit Project Authors (On Brand Investments). SIL OFL 1.1. Estilos neon e partículas.
+- PlayfairDisplay-VF.ttf, PlayfairDisplay-Italic-VF.ttf: Copyright 2017 The Playfair Display Project Authors (Claus Eggers Sørensen). SIL OFL 1.1. Estilo editorial (ainda sem prova verde).
+- Montserrat-VF.ttf (Montserrat[wght].ttf): Copyright 2011 The Montserrat Project Authors (Julieta Ulanovsky). SIL OFL 1.1. Pesos 300 a 900 dos estilos destaque, degradê, neon acento e peso.
