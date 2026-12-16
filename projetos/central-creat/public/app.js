@@ -88,7 +88,7 @@
     $("#topo").hidden = false; $("#abas").hidden = false;
     $("#quemNome").textContent = S.eu.nome + (S.eu.admin ? " · admin" : "");
     if (!S.logoOk) { S.logoOk = true; window.LOGO.animar($("#logoTopo"), { rapido: true }).catch(() => {}); }
-    const abas = [["hoje", "🏠", "Hoje"], ["listas", "✅", "Checklists"], ["produtos", "🧩", "Produtos"]];
+    const abas = [["hoje", "🏠", "Hoje"], ["listas", "✅", "Checklists"], ["produtos", "🧩", "Produtos"], ["marcas", "🎨", "Marcas"]];
     if (S.eu.admin) abas.push(["equipe", "👥", "Equipe"]);
     $("#abas").innerHTML = abas.map(([k, i, t]) => `<button type="button" data-aba="${k}" ${S.aba === k ? 'aria-current="page"' : ""}><span class="i">${i}</span>${t}</button>`).join("");
   }
@@ -97,7 +97,7 @@
     if (!S.tok || !S.e) { $("#topo").hidden = true; $("#abas").hidden = true; if (S.tok && !S.e) { $("#app").innerHTML = '<p class="mudo" style="padding:30px;text-align:center">Carregando…</p>'; return; } telaLogin(); return; }
     if (S.aba === "equipe" && !S.eu.admin) S.aba = "hoje";
     casca();
-    const v = { hoje: vHoje, listas: vListas, produtos: vProdutos, equipe: vEquipe }[S.aba] || vHoje;
+    const v = { hoje: vHoje, listas: vListas, produtos: vProdutos, marcas: vMarcas, equipe: vEquipe }[S.aba] || vHoje;
     $("#app").innerHTML = v();
     animarLogosMtt();
   }
@@ -208,6 +208,69 @@
           ${ab ? `<div class="pilha">${mel.map((m) => `<div class="melhoria ${m.feito ? "feito" : ""}"><button class="caixa" data-mel="${p.id}|${m.id}" aria-pressed="${m.feito}" aria-label="${m.feito ? "Reabrir" : "Fechar"}: ${esc(m.texto)}"><i>✓</i></button><span>${esc(m.texto)}</span><button class="link" data-mel-rm="${p.id}|${m.id}" aria-label="Tirar">✕</button></div>`).join("")}
             <form data-form-mel="${p.id}" class="linha-btn" style="flex-wrap:nowrap"><input name="texto" placeholder="Anotar uma melhoria" maxlength="200" required><button class="btn peq prim" type="submit">Anotar</button></form></div>` : ""}</article>`;
       }).join("")}</div>`;
+  }
+
+  // ---------- MARCAS ----------
+  const USO = {
+    mtt: "Vetor oficial. Na tela, sempre animado a partir do vetor, sem caixa, com fundo transparente. Nunca PNG pequeno ampliado.",
+    kal: "As partes brancas pedem fundo escuro (ou a cor da marca). Sobre branco puro o logo perde força.",
+    drako: "Branco e vermelho: use sobre fundo escuro. Sobre claro, o branco some.",
+    ctmtt: "O CT vinho quase some no preto e o MTT branco some no branco. Use placa cinza média, ou brilho branco sutil atrás do CT.",
+  };
+  const MARCAS_MTT = [["claro", "marca/logo_creatMTT_studio_claro.svg", "versão para fundo escuro"], ["escuro", "marca/logo_creatMTT_studio_escuro.svg", "versão para fundo claro"]];
+  const doSvg = (d) => { try { return atob(String(d).split(",")[1] || ""); } catch { return ""; } };
+  const coresSvg = (t) => [...new Set([...t.matchAll(/(?:fill|stroke)="(#[0-9a-fA-F]{3,8})"/g)].map((m) => m[1].toLowerCase()))];
+  const razao = (t) => { const m = /viewBox="[\d.\-]+[ ,]+[\d.\-]+[ ,]+([\d.]+)[ ,]+([\d.]+)"/.exec(t); return m ? { l: +m[1], a: +m[2] } : { l: 4, a: 1 }; };
+  const MARCAS = []; // preenchido ao abrir a aba: {id, nome, svg, ref, nota}
+  function montarMarcas() {
+    MARCAS.length = 0;
+    for (const c of S.e.clientes) {
+      if (c.id === "mtt") continue;
+      const t = c.logo && c.logo.startsWith("data:image/svg+xml") ? doSvg(c.logo) : "";
+      MARCAS.push({ id: c.id, nome: c.nome, svg: t, src: c.logo || "", nota: USO[c.id] || (t ? "" : "Este logo está em imagem, não em vetor. Se tiver o vetor (SVG), envie para trocar.") });
+    }
+  }
+  function vMarcas() {
+    montarMarcas();
+    const prova = (src, bg) => `<span class="prova" style="background:${bg}"><img src="${esc(src)}" alt=""></span>`;
+    const xadrez = "repeating-conic-gradient(#bbb 0 25%, #eee 0 50%) 0 0/16px 16px";
+    const cartao = (m, src, nome, extra) => {
+      const cores = m.svg ? coresSvg(m.svg) : [], r = m.svg ? razao(m.svg) : null;
+      return `<article class="prod"><h2 style="overflow-wrap:anywhere">${esc(nome)}</h2>
+        <div class="provas">${prova(src, "#111")}${prova(src, "#fff")}${prova(src, xadrez)}</div>
+        <p class="mudo pequeno">Fundo escuro · fundo claro · transparente (xadrez)</p>
+        ${m.svg ? `<div class="chips">${cores.map((c) => `<span class="chip"><i class="amostra" style="background:${esc(c)}"></i>${esc(c)}</span>`).join("")}${r ? `<span class="chip">proporção ${r.l > r.a ? (r.l / r.a).toFixed(1) + ":1" : "1:" + (r.a / r.l).toFixed(1)}</span>` : ""}<span class="chip ok">vetor</span></div>` : '<div class="chips"><span class="chip alerta">imagem, não vetor</span></div>'}
+        ${m.nota ? `<p class="mudo pequeno">${esc(m.nota)}</p>` : ""}${extra || ""}
+        <div class="linha-btn">${m.svg ? `<button class="btn peq prim" data-baixar-svg="${esc(m.id)}">Baixar SVG (vetor)</button><button class="btn peq" data-baixar-png="${esc(m.id)}">Baixar PNG transparente</button>` : ""}</div></article>`;
+    };
+    const mttCartoes = MARCAS_MTT.map(([k, arq, o]) => {
+      const m = { id: "mtt-" + k, nome: "creat.MTT", svg: S.mttSvg ? S.mttSvg[k] || "" : "", nota: k === "claro" ? USO.mtt : "" };
+      return cartao(m, arq, "creat.MTT · " + o, "");
+    }).join("");
+    if (!S.mttSvg) carregarMtt();
+    return `<div class="pilha"><div><h1>Marcas</h1><p class="mudo">Logos em vetor, com fundo transparente e as cores exatas. Baixe o SVG para qualquer tamanho, ou o PNG transparente (3000 px) para quem não abre vetor.</p></div>
+      ${mttCartoes}${MARCAS.map((m) => cartao(m, m.src || "", m.nome, "")).join("")}</div>`;
+  }
+  async function carregarMtt() {
+    S.mttSvg = {};
+    try { for (const [k, arq] of MARCAS_MTT) S.mttSvg[k] = await (await fetch(arq)).text(); } catch {}
+    if (S.aba === "marcas") render();
+  }
+  function marcaPorId(id) {
+    if (id.startsWith("mtt-")) { const k = id.slice(4); return { nome: "creat.MTT" + (k === "claro" ? " - fundo escuro" : " - fundo claro"), svg: (S.mttSvg || {})[k] || "" }; }
+    return MARCAS.find((m) => m.id === id);
+  }
+  function baixar(blob, nome) { const u = URL.createObjectURL(blob), a = document.createElement("a"); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+  const nomeArq = (n) => n.replace(/[\\/:*?"<>|]/g, "").trim();
+  async function baixarSvg(id) { const m = marcaPorId(id); if (!m || !m.svg) return aviso("Vetor indisponível.", true); baixar(new Blob([m.svg], { type: "image/svg+xml" }), `${nomeArq(m.nome)} - logo - vetor.svg`); }
+  async function baixarPng(id) {
+    const m = marcaPorId(id); if (!m || !m.svg) return aviso("Vetor indisponível.", true);
+    const r = razao(m.svg), L = 3000, A = Math.max(1, Math.round((L * r.a) / r.l));
+    const img = new Image(); const url = URL.createObjectURL(new Blob([m.svg], { type: "image/svg+xml" }));
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("Não consegui desenhar o vetor.")); img.src = url; });
+    const cv = document.createElement("canvas"); cv.width = L; cv.height = A; // sem fundo: o canvas nasce transparente
+    cv.getContext("2d").drawImage(img, 0, 0, L, A); URL.revokeObjectURL(url);
+    cv.toBlob((b) => b ? baixar(b, `${nomeArq(m.nome)} - logo - transparente.png`) : aviso("Não consegui gerar o PNG.", true), "image/png");
   }
 
   // ---------- EQUIPE (admin) ----------
@@ -365,6 +428,8 @@
       else if ((b = q("[data-rm-item]"))) { if (confirm("Tirar este item?")) { await op("item.remover", { lista: S.lista, item: b.dataset.rmItem }); S.aberto = null; render(); } }
       else if ((b = q("[data-rm-lista]"))) { if (confirm("Apagar este checklist de vez?")) { await op("lista.remover", { id: S.lista }); S.lista = null; render(); } }
       else if ((b = q("[data-rm-cli]"))) { if (confirm("Remover este cliente?")) { await op("cliente.remover", { id: b.dataset.rmCli }); S.cli = null; render(); } }
+      else if ((b = q("[data-baixar-svg]"))) await baixarSvg(b.dataset.baixarSvg);
+      else if ((b = q("[data-baixar-png]"))) await baixarPng(b.dataset.baixarPng);
       else if ((b = q("[data-prod]"))) { S.prodAberto = S.prodAberto === b.dataset.prod ? null : b.dataset.prod; render(); }
       else if ((b = q("[data-mel]"))) { const [p, m] = b.dataset.mel.split("|"); const pr = S.e.produtos.find((x) => x.id === p), me = pr.melhorias.find((x) => x.id === m); await op("produto.melhoria", { id: p, acao: "marcar", item: m, feito: !me.feito }); render(); }
       else if ((b = q("[data-mel-rm]"))) { const [p, m] = b.dataset.melRm.split("|"); await op("produto.melhoria", { id: p, acao: "remover", item: m }); render(); }

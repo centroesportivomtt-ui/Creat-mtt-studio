@@ -114,3 +114,8 @@ a.btn{color:var(--tinta)}
 .atividade li{font-size:.85rem;color:var(--tinta2);padding:6px 0;border-bottom:1px solid var(--linha);overflow-wrap:anywhere}
 .nojs{padding:20px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.provas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.prova{display:grid;place-items:center;height:92px;border-radius:12px;border:1px solid var(--linha);overflow:hidden}
+.prova img{max-width:88%;max-height:80%;display:block}
+.amostra{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;border:1px solid var(--linha);vertical-align:-1px}
