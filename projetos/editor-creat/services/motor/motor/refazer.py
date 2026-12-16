@@ -505,6 +505,10 @@ def _gravar_dados(con, pid: str, mexer) -> None:
 
 def _sem_correcao_auto(d: dict) -> None:
     d["correcoes_auto"] = 2         # D23: se a conferência reprovar, o editor para e espera o dono
+    # 16/12 (fecho da onda 9): a barrada no portão não gasta a vaga de montagem (pipeline.cota_da_volta), então "parar na 1a
+    # reprovação" também esgota o teto total de tentativas (a troca de música passa pelo portão)
+    from motor.pipeline import MAX_TENTATIVAS_TOTAL, PORTAO_AUTO
+    d[PORTAO_AUTO] = MAX_TENTATIVAS_TOTAL
 
 
 def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None) -> dict:

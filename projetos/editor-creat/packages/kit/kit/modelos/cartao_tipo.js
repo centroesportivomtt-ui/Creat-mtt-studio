@@ -128,6 +128,69 @@ export default async function cartao_tipo(ctx, c) {
     tl.fromTo(c.el, { clipPath: "inset(0% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 100% 0%)", duration: dSai, ease: EASE.saida, immediateRender: false }, c.ate - dSai);
   }
 
+  // 7) 16/12 (onda 9; retenção da v22 do Super Kal: "fecho parado por 1,5 s"): depois que a última parte pousa, o cartão
+  //    segue VIVO até o fim (ou até o wipe começar), sem nada sair da zona segura:
+  //    - empurrão de câmera: o bloco cresce 3% em velocidade constante (cabe na folga de 3% medida no passo 1);
+  //    - as partes menores derivam 24 px para lados opostos (na escada à esquerda, só para a direita: a margem fica);
+  //    - uma luz de vitrine atravessa o papel creme da esquerda para a direita (o creme clareia ~5% na faixa).
+  //    Medido com a régua da conferência (retencao.diferencas_imagem, 4 quadros/s): o cartão do fecho da v22 tinha 1,25 s
+  //    parado (5 amostras abaixo de 0,012); com isto, a maior sequência parada é de 1 amostra (0,25 s).
+  //    Tudo é função pura de t (aCada): o mesmo quadro sai igual em qualquer worker do render paralelo.
+  const tPouso = Math.max(tempos[n - 1] + 0.22, n > 1 ? tempos[peso] + 0.24 : tempos[0] + 0.22);
+  const tVivo = p.saida === "wipe" ? c.ate - dSai - dLinha - 0.02 * n : c.ate;
+  const placa = c.el.querySelector(".mk-cartao-placa");
+  bloco.style.transformOrigin = centro ? "50% 50%" : "0% 50%";
+  const VIVO = { empurra: 0.03, deriva: 24, luz: "#F6F2E9", ciclo: 1.6 };
+  // 16/12 (fecho da onda 9, achado do revisor): o empurrão e a deriva são LIMITADOS pela zona segura de cada linha. A folga de 3%
+  // do passo 1 só valia para a parte de maior peso; a parte menor longa (já limitada pela largura, `cabe`) saía da zona com o
+  // empurrão somado à deriva ([*VEM*, DAR UM ALÔ NO SUPER KAL HOJE]: caixa até x 962). Conta: a caixa da linha (com a folga da
+  // máscara) depois da deriva e da escala do bloco (origem no centro ou na margem esquerda) fica dentro de ZONA (x de
+  // ZONA.esquerda a W - ZONA.direita; y de ZONA.topo a H - ZONA.base). Sem folga nenhuma, a linha não se mexe (a luz continua).
+  const zx0 = ZONA.esquerda - esq, zx1 = W - ZONA.direita - esq;          // a zona no sistema do bloco
+  const zy0 = ZONA.topo - topoBloco, zy1 = H - ZONA.base - topoBloco;
+  const ox = centro ? larg / 2 : 0, oy = altura / 2;                      // origem da escala do bloco
+  const caixas = linhas.map((ln) => ({ x0: parseFloat(ln.style.left), y0: parseFloat(ln.style.top),
+    x1: parseFloat(ln.style.left) + parseFloat(ln.style.width), y1: parseFloat(ln.style.top) + parseFloat(ln.style.height) }));
+  const cabeEsc = (v, o, lim) => (v === o ? Infinity : (lim - o) / (v - o));        // maior escala em que v (relativo a o) cabe em lim
+  let sMax = 1 + VIVO.empurra;
+  caixas.forEach((b) => {
+    if (b.x1 > ox) sMax = Math.min(sMax, cabeEsc(b.x1, ox, zx1));
+    if (b.x0 < ox) sMax = Math.min(sMax, cabeEsc(b.x0, ox, zx0));
+    if (b.y1 > oy) sMax = Math.min(sMax, cabeEsc(b.y1, oy, zy1));
+    if (b.y0 < oy) sMax = Math.min(sMax, cabeEsc(b.y0, oy, zy0));
+  });
+  const empurra = Math.max(0, Math.min(VIVO.empurra, sMax - 1));
+  const sFim = 1 + empurra;
+  const deriva = linhas.map((_, i) => {                                   // px com sinal, já dentro da zona na escala máxima
+    if (i === peso) return 0;
+    const lado = centro ? (i % 2 ? 1 : -1) : 1;
+    const b = caixas[i];
+    const folga = lado > 0 ? (zx1 - ox) / sFim - (b.x1 - ox) : (b.x0 - ox) - (zx0 - ox) / sFim;
+    return lado * Math.max(0, Math.min(VIVO.deriva, folga - 1));
+  });
+  // o movimento tem VELOCIDADE fixa (a do fecho de 2 s): num cartão longo ele vai e volta (onda triangular de meio período
+  // `ciclo`) em vez de ficar mais lento a cada quadro (5 s davam 2,5 s "parado" na régua da retenção)
+  const meio = Math.max(0.3, Math.min(VIVO.ciclo, tVivo - tPouso));
+  ctx.aCada((t) => {
+    const dt = Math.max(0, Math.min(t, tVivo) - tPouso);
+    const k = dt / meio, r = k % 2;
+    const u = r <= 1 ? r : 2 - r;                                        // 0 -> 1 -> 0 ... (triangular, velocidade constante)
+    bloco.style.scale = (1 + empurra * u).toFixed(5);
+    linhas.forEach((ln, i) => {
+      if (i === peso) return;
+      ln.style.translate = `${(deriva[i] * u).toFixed(2)}px 0px`;
+    });
+    if (dt <= 0) { placa.style.background = CREME; return; }
+    // a faixa entra pela esquerda já no 1º quadro depois do pouso; nas voltas seguintes ela anda meio ciclo defasada, para estar
+    // no meio da varredura quando o bloco inverte o sentido (onde ele para por um instante): sempre há algo mexendo
+    // (num cartão longo, uma segunda faixa vem 75% atrás: sempre há uma faixa inteira no papel)
+    const fase = k <= 1 ? k : (k - 0.5) % 1;
+    const xs = k <= 1 ? [-10 + 150 * fase] : [-10 + 150 * fase, -10 + 150 * fase - 75, -10 + 150 * fase + 75];
+    const stops = xs.filter((x) => x > -30 && x < 130).sort((a, b) => a - b)
+      .map((x) => `${CREME} ${(x - 30).toFixed(2)}%, ${VIVO.luz} ${x.toFixed(2)}%, ${CREME} ${(x + 30).toFixed(2)}%`);
+    placa.style.background = stops.length ? `linear-gradient(105deg, ${stops.join(", ")})` : CREME;
+  });
+
   ctx.cue(tempos[0], "chip", -12);
   ctx.cue(tempos[peso], "impacto", -10);
   const fimSeguro = p.saida === "wipe" ? c.ate - dSai - dLinha - 0.02 * n : c.ate;

@@ -145,29 +145,31 @@ def test_portao_segura_antes_do_render_e_a_tentativa_nao_aparece(dados, monkeypa
     assert "Ajuste interno antes de mostrar (fala cortada)" in textos
 
 
-def test_teto_de_3_tentativas_para_antes_de_gastar_e_pergunta_numa_frase(dados, monkeypatch):
-    """O mesmo bloqueio real (B6.0.0 «muito», C03 44,46 s) segurando as 3 tentativas: nenhum render, nenhuma versão na tela, o
-    projeto fica "precisa de você" com a frase do que falta e do que o editor faz se o dono disser sim. A 2a e a 3a voltas repetem
-    o mesmo ponto: contam como falha do conserto (o código antigo parava na 1a repetição e marcava a "melhor versão" para o dono)."""
+def test_teto_de_tentativas_para_antes_de_gastar_e_pergunta_numa_frase(dados, monkeypatch):
+    """O mesmo bloqueio real (B6.0.0 «muito», C03 44,46 s) segurando TODAS as tentativas: nenhum render, nenhuma versão na tela, o
+    projeto fica "precisa de você" com a frase do que falta e do que o editor faz se o dono disser sim. As voltas seguintes repetem
+    o mesmo ponto: contam como falha do conserto (o código antigo parava na 1a repetição e marcava a "melhor versão" para o dono).
+    16/12 (onda 9, cota por custo): a barrada no portão (~20 s, nada renderizado) não gasta a vaga de montagem; o teto é o total de
+    MAX_TENTATIVAS_TOTAL (6) tentativas. Antes desta regra, 3 barradas baratas no portão paravam a rodada sem nenhuma montagem."""
     cfg = config.carregar()
     con = banco.conectar(cfg.banco)
     _projeto(con)
-    e = Esteira([_portao_falha(FALA_B6), _portao_falha(FALA_B6), _portao_falha(FALA_B6)])
+    e = Esteira([_portao_falha(FALA_B6) for _ in range(pipeline.MAX_TENTATIVAS_TOTAL + 2)])
     e.rodar(monkeypatch, cfg, con)
-    assert len(e.direcoes) == 3 and e.montagens == [] and e.conferencias == []
+    assert len(e.direcoes) == pipeline.MAX_TENTATIVAS_TOTAL == 6 and e.montagens == [] and e.conferencias == []
     est, d = _estado(con)
     assert est == "reprovado_qa"
     assert d["precisa_de_voce"]["falta"] == FRASE_B6
-    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (3 tentativas internas, nenhuma mostrada): ")
+    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (6 tentativas internas, nenhuma mostrada): ")
     assert "melhor_versao" not in d                                   # nada de "a melhor versão ficou marcada para você"
-    assert d["laco"]["falhas_do_conserto"] == 2 and d["laco"]["repetida"] == ["fala_cortada"]
-    assert _versoes(con) == {"v1": "tentativa_reprovada", "v2": "tentativa_reprovada", "v3": "reprovada_qa"}
+    assert d["laco"]["falhas_do_conserto"] == 5 and d["laco"]["repetida"] == ["fala_cortada"]
+    assert _versoes(con) == {**{f"v{i}": "tentativa_reprovada" for i in range(1, 6)}, "v6": "reprovada_qa"}
     assert API_V.listar("p1")["versoes"] == []                        # nada aparece
     with pytest.raises(API_V.HTTPException) as ex:                    # e a tentativa com defeito não toca como "segurada"
-        API_V._segurada(con, None, "p1", "v3")
+        API_V._segurada(con, None, "p1", "v6")
     assert ex.value.status_code == 409 and "tentativa interna" in ex.value.detail
     msg = con.execute("SELECT mensagem FROM eventos WHERE projeto='p1' AND tipo='estado' ORDER BY id DESC LIMIT 1").fetchone()["mensagem"]
-    assert msg.endswith(FRASE_B6) and "V3" not in msg
+    assert msg.endswith(FRASE_B6) and "V6" not in msg
 
 
 def test_sem_estrategia_nova_para_na_hora_sem_chamar_o_diretor(dados, monkeypatch):
@@ -223,7 +225,11 @@ def test_frase_do_que_falta_no_qa_real_da_v9():
     seguram = [c for c in q["checagens"] if not c["ok"] and c["bloqueia"]]
     assert [c["id"] for c in seguram] == ["fala_cortada", "voz_externa", "tom_sala_sem_voz"]
     assert motivos_qa.frase_do_que_falta(seguram) == FRASE_B6.replace("trecho?", "trecho (e mais 2 pontos)?")
-    assert motivos_qa.frase_do_que_falta(seguram[1:2]).startswith("o som do lugar no apoio P00, P05, P11 em 0 s tem conversa de fundo: deixo")
+    # 16/12 (onda 9): apoio com conversa no som direto é regra fixa do dono (entra mudo sozinho): a frase nunca pergunta isso; com
+    # o editor parado, ela diz que parou e pergunta só se monta de novo (nunca se "deixa mudo")
+    so_apoio = motivos_qa.frase_do_que_falta(seguram[1:2])
+    assert so_apoio.startswith("o som do lugar no apoio P00, P05, P11 em 0 s tem conversa de fundo: pela sua regra") and "?" not in so_apoio
+    assert motivos_qa.frase_do_que_falta(seguram[1:2], parou=True).endswith("monto de novo com eles mudos?")
 
 
 # ------------------------------------------------------------------ portão: o preto sem plano pelo EDL (dado real)
@@ -425,7 +431,9 @@ def test_portao_monta_so_o_audio_e_roda_as_checagens_da_conferencia(dados, tmp_p
     from motor.etapas.montagem import cortes as C
     edl["origem"]["cortes_audio"] = {"algo": C.ALGO, "voz": C.hash_voz(edl["voz"])}
     rel = PV.portao(edl, Fontes(edl), cfg, tmp_path / "portao")
-    assert [x["id"] for x in rel["checagens"]] == ["quadros_pretos", "legenda_x_fala", "fala_cortada", "voz_externa", "tom_sala_sem_voz"]
+    # 16/12 (onda 9): legenda_palavras entrou no contrato (qa.schema.json) e roda no portão (CHECAGENS_AUDIO)
+    assert [x["id"] for x in rel["checagens"]] == ["quadros_pretos", "legenda_x_fala", "fala_cortada", "voz_externa", "tom_sala_sem_voz",
+                                                   "legenda_palavras"]
     fc = next(x for x in rel["checagens"] if x["id"] == "fala_cortada")
     assert fc["ok"] is False and fc["valor"]["reprovadas"] == ["V1"]
     assert rel["aprovado"] is False and not list((tmp_path / "portao").rglob("*.mp4"))   # nenhum vídeo montado

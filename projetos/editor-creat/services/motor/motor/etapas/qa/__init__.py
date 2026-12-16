@@ -42,6 +42,10 @@ _BASE = ("formato", "duracao", "sincronia", "lufs", "true_peak", "quadros_pretos
 # no filme), variedade (a cara dos últimos filmes; avisa) e taxa_fala (fala acima de 1,1x sem decisão do diretor; avisa).
 # Antes do olho_ia: pedido não atendido ou ar morto provado já reprovam, e o olho pago não gasta (ja_reprovou).
 NOVAS_ONDA3 = ("pedido_atendido", "retencao", "variedade", "taxa_fala")
+# 16/12 (onda 9, regra nova da produção: "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai"):
+# legenda_palavras (bloqueia). Entra pela mesma porta das da onda 3: só quando o qa.schema.json aceita o id (o schema é de outro
+# escritor; o patch está em /tmp/claude-0/onda9/qa_schema_legenda_palavras.patch). Roda também no portão (CHECAGENS_AUDIO).
+NOVAS_ONDA9 = ("legenda_palavras",)
 
 
 def ids_do_schema() -> set[str] | None:
@@ -69,7 +73,7 @@ def registradas(base: tuple, novas: tuple, aceitos: set[str] | None) -> tuple[st
     return tuple(base) + tuple(n for n in novas if aceitos is not None and n in aceitos) + ("olho_ia",)
 
 
-CHECAGENS = registradas(_BASE, NOVAS_ONDA3, ids_do_schema())      # olho_ia por último: não gasta em versão que já reprovou
+CHECAGENS = registradas(_BASE, NOVAS_ONDA3 + NOVAS_ONDA9, ids_do_schema())      # olho_ia por último: não gasta em versão que já reprovou
 
 
 def normalizar(txt: str) -> str:
@@ -645,7 +649,10 @@ def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, e
 # 16/12 (onda 7, ordem do dono: "sai a versão e depois olham os quadros para ver o defeito"): as checagens que bloqueiam e só
 # precisam do ÁUDIO (mix e stems da montagem, fontes e EDL), nunca do vídeo pronto. O portão (motor/etapas/prevoo.py) monta só o
 # áudio e roda ESTAS checagens, pelas MESMAS funções da conferência (_rodar -> checar), antes de gastar o render do vídeo.
-CHECAGENS_AUDIO: tuple[str, ...] = ("legenda_x_fala", "fala_cortada", "voz_externa", "tom_sala_sem_voz")
+CHECAGENS_AUDIO: tuple[str, ...] = ("legenda_x_fala", "fala_cortada", "voz_externa", "tom_sala_sem_voz",
+                                     # 16/12 (onda 9): não precisa do vídeo (confiança das análises das fontes e, para a palavra
+                                     # suspeita, a segunda transcrição da janela da fonte); só roda quando está em CHECAGENS
+                                     "legenda_palavras")
 
 
 def conferir_audio(edl: dict, cfg, *, mix, stems: dict | None, fontes=None, evidencias=None, so: tuple[str, ...] | list[str] | None = None,

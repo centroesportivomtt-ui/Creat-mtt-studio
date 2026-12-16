@@ -18,7 +18,9 @@ Fonte cujo áudio não dá para ler vai em `nao_verificado` (e `ok` fica falso: 
 `conferir` é função pura sobre o EDL: não grava nada, não cria versão nem job.
 
 16/12 (onda 7): aqui mora também o PORTÃO (`portao`, etapa "portao" da fila, entre a direção e a montagem): monta só o áudio e
-roda as checagens de áudio da conferência pelas mesmas funções antes do render do vídeo. Ver o bloco no fim do arquivo."""
+roda as checagens de áudio da conferência pelas mesmas funções antes do render do vídeo. Ver o bloco no fim do arquivo.
+16/12 (onda 9): o portão roda também a sincronia de boca (cobertura_sintonia, `sintonia_antes_do_render`) e, quando o contrato do
+relatório já aceita o id, a legenda sem palavra inexistente (legenda_palavras, pela lista CHECAGENS_AUDIO)."""
 from __future__ import annotations
 
 import copy
@@ -197,7 +199,10 @@ def conferir_linha_do_tempo(edl: dict) -> list[dict]:
 
 
 # ------------------------------------------------------------------ legenda
-def conferir_legenda(edl: dict) -> dict:
+def conferir_legenda(edl: dict, pals: dict | None = None) -> dict:
+    """Palavras da legenda fora de toda voz, sob camada que cobre a legenda e (16/12, onda 9), com as palavras das análises das
+    fontes (`pals`, as que `ouvir_fontes` já leu), as que a régua de `qa.legenda_palavras` tira (não existem ou sem certeza da
+    transcrição), em `duvidosas`."""
     from motor.etapas.montagem.overlay import CINETICA_JUSTA, COBRE_LEGENDA
     pal = sorted((w for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 3),
                  key=lambda w: float(w[0]))
@@ -213,7 +218,13 @@ def conferir_legenda(edl: dict) -> dict:
         if ocultas:
             sob.append({"camada": m.get("id"), "modelo": m.get("modelo"), "de": a, "ate": b, "n": len(ocultas),
                         "palavras": " ".join(ocultas)[:300]})
-    return {"fora_da_voz": fora[:LISTA_MAX], "n_fora_da_voz": len(fora), "sob_camada": sob}
+    out = {"fora_da_voz": fora[:LISTA_MAX], "n_fora_da_voz": len(fora), "sob_camada": sob}
+    if pals:
+        from motor.etapas.qa import legenda_palavras as LP
+        duv = LP.problemas(edl, pals)
+        out["duvidosas"] = [{k: d[k] for k in ("t0", "texto", "fonte", "s", "conf", "forma")} for d in duv[:LISTA_MAX]]
+        out["n_duvidosas"] = len(duv)
+    return out
 
 
 # ------------------------------------------------------------------ tudo
@@ -221,8 +232,12 @@ def conferir(edl: dict, fontes, cfg=None) -> dict:
     envs, offs, pals, nao = ouvir_fontes(edl, fontes, cfg)
     cortes = conferir_cortes(edl, envs, offs, pals, completo=not nao)
     linha = conferir_linha_do_tempo(edl)
-    leg = conferir_legenda(edl)
-    ok = not cortes["itens"] and not linha and not leg["n_fora_da_voz"] and not nao
+    leg = conferir_legenda(edl, pals)
+    # 16/12 (onda 9): palavra duvidosa da legenda só tira o `ok` quando a conferência já tem a checagem (o id entra no relatório
+    # quando o qa.schema.json o aceita: `qa.CHECAGENS`); antes disso fica só listada
+    from motor.etapas import qa as QA
+    duvida = bool(leg.get("n_duvidosas")) and "legenda_palavras" in QA.CHECAGENS
+    ok = not cortes["itens"] and not linha and not leg["n_fora_da_voz"] and not nao and not duvida
     return {"ok": ok, "cortes": cortes["itens"], "cortes_confirmados_ignorados": cortes["confirmados_ignorados"],
             "montagem_mexe_nos_cortes": cortes["montagem_mexe"], "reacomoda": cortes["reacomoda"],
             "linha_do_tempo": linha, "legenda": leg, "nao_verificado": nao,
@@ -238,6 +253,8 @@ def resumo(cortes: list, linha: list, leg: dict, nao: list) -> str:
         partes.append(f"{len(linha)} problema(s) na linha do tempo ({', '.join(tipos)})")
     if leg["n_fora_da_voz"]:
         partes.append(f"{leg['n_fora_da_voz']} palavra(s) da legenda fora da voz")
+    if leg.get("n_duvidosas"):
+        partes.append(f"{leg['n_duvidosas']} palavra(s) da legenda sem certeza da transcrição")
     if nao:
         partes.append(f"{len(nao)} fonte(s) sem verificar ({', '.join(x['fonte'] for x in nao)})")
     return "; ".join(partes) if partes else "nada que a montagem mexa nem que a conferência reprove nestas réguas"
@@ -400,10 +417,47 @@ def portao(edl: dict, fontes, cfg, pasta, *, preparado: bool = False, contexto: 
             extra["falas_fora_do_texto"] = obs[:20]
     except Exception as ex:  # noqa: BLE001 - a régua nova que quebra não segura nem libera sozinha: fica dito no relatório
         extra["alheias_nao_rodou"] = f"{type(ex).__name__}: {str(ex)[:200]}"
+    # 16/12 (onda 9): a sincronia de boca da conferência (cobertura_sintonia) antes do render, pela mesma régua (ver
+    # `sintonia_antes_do_render`). Régua que quebra não segura nem libera sozinha: a conferência completa ainda julga.
+    try:
+        st = sintonia_antes_do_render(e, fontes, cfg, pasta)
+        if st is not None and not st["ok"]:
+            itens.append(st)                            # segura: entra no relatório (qa.json da tentativa) como a da conferência
+        elif st is not None:
+            extra["sintonia"] = st["detalhe"]           # passou: fica dito, sem item novo no relatório do portão
+    except Exception as ex:  # noqa: BLE001
+        extra["sintonia_nao_rodou"] = f"{type(ex).__name__}: {str(ex)[:200]}"
     sem_corte = anotar_reprovaveis(itens, ((e.get("origem") or {}).get("cortes_vale") or {}).get("reprovaveis") or [])
     return {"aprovado": not any(not x["ok"] and x["bloqueia"] for x in itens), "checagens": itens, "notas": notas,
             "audio_s": au["s"], "tempo_s": round(time.time() - t0, 1), **({"sons_reais": au["sons_reais"]} if au.get("sons_reais") else {}),
             **extra, **({"trechos_sem_corte": sem_corte} if sem_corte else {})}
+
+
+def sintonia_antes_do_render(edl: dict, fontes, cfg, pasta) -> dict | None:
+    """16/12 (onda 9; Super Kal, filme do Léo: a v16 e a v17 foram seguradas por cobertura_sintonia só DEPOIS do render inteiro,
+    P24 e P38 com o take mostrando a própria fala deslocada, +0,39 s e -0,62 s, e P31 com a voz de B5.0.1 falando no take): o item
+    `cobertura_sintonia` do portão, com o MESMO id e o mesmo formato de valor da conferência (`reprovados`), para o conserto agir
+    igual (`conserto_local.ressincronizar_cobertura` e as saídas locais). A régua é a da conferência
+    (`qa.cobertura_sintonia.checar_antes_do_render`: cruzamentos, `mesmo_trecho`, voz no take medida no áudio da fonte, atraso das
+    câmeras do diálogo), com o rosto pelos quadros-chave da análise da fonte em vez dos quadros do filme. Medido no EDL real da v16:
+    segura P24, P31 e P38 (as três da conferência) em ~3 s, sem render; v12, v22 e v23 (aprovadas) passam.
+    Filme sem nenhum plano por cima de fala que não é dele: None (o portão não acrescenta item; não há o que medir)."""
+    from motor.etapas.qa import cobertura_sintonia as CS0
+    if not CS0.coberturas(edl.get("planos") or [], edl.get("voz") or []):     # o atraso medido do diálogo só tira cobertura
+        return None
+    from motor.etapas import qa as QA
+    from motor.etapas.qa import cobertura_sintonia as CS
+    pasta = pathlib.Path(pasta)
+    c = QA.Conferencia(pasta / "_sem_video.mp4", edl, cfg, evidencias=pasta / "evid_sintonia", fontes=fontes)
+    t0 = time.time()
+    try:
+        r = CS.checar_antes_do_render(c)
+    finally:
+        c.encerrar()
+    item = {"id": CS.ID, "ok": bool(r.get("ok")), "bloqueia": True, "detalhe": f"{r.get('detalhe', '')} [{time.time() - t0:.1f} s]"}
+    if r.get("valor") is not None:
+        item["valor"] = r["valor"]
+    return item
 
 
 def falas_alheias(edl: dict, fontes, cfg=None) -> tuple[list[dict], list[dict]]:
