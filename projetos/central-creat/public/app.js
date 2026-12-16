@@ -266,10 +266,10 @@
   async function baixarPng(id) {
     const m = marcaPorId(id); if (!m || !m.svg) return aviso("Vetor indisponível.", true);
     const r = razao(m.svg), L = 3000, A = Math.max(1, Math.round((L * r.a) / r.l));
-    const img = new Image(); const url = URL.createObjectURL(new Blob([m.svg], { type: "image/svg+xml" }));
+    const img = new Image(); const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(m.svg); // data: (a política do site não aceita blob: em imagem)
     await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("Não consegui desenhar o vetor.")); img.src = url; });
     const cv = document.createElement("canvas"); cv.width = L; cv.height = A; // sem fundo: o canvas nasce transparente
-    cv.getContext("2d").drawImage(img, 0, 0, L, A); URL.revokeObjectURL(url);
+    cv.getContext("2d").drawImage(img, 0, 0, L, A);
     cv.toBlob((b) => b ? baixar(b, `${nomeArq(m.nome)} - logo - transparente.png`) : aviso("Não consegui gerar o PNG.", true), "image/png");
   }
 
