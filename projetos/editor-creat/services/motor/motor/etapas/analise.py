@@ -40,10 +40,17 @@ _CACHE: dict = {}
 def _instancia(tipo: str, cfg):
     """Provedor efetivo, reaproveitado no processo; se o pago/opcional não sobe, cai no local (e registra)."""
     nome = cfg.provedor_efetivo(tipo)
+    if tipo == "transcricao":
+        # 16/12 (onda 8): a transcrição pergunta ao roteador de ferramentas (Whisper principal; Parakeet de testemunha quando
+        # o modelo está no volume). Sem nada novo disponível, `nome` é o de sempre e nada muda.
+        from motor.provedores import transcricao_no_fluxo
+        nome, dec = transcricao_no_fluxo(cfg)
+        _CACHE["decisao_transcricao"] = dec
     k = (tipo, nome, str(cfg.dados), getattr(cfg, "whisper_modelo", ""), cfg.threads)
     if k not in _CACHE:
         try:
-            _CACHE[k] = provedor(tipo, cfg)
+            # só passa o nome quando o roteador mudou a escolha (a chamada de sempre continua com dois argumentos)
+            _CACHE[k] = provedor(tipo, cfg, nome) if nome != cfg.provedor_efetivo(tipo) else provedor(tipo, cfg)
         except Exception as e:  # noqa: BLE001
             local = {"transcricao": "faster-whisper", "visao": "local"}[tipo]
             if nome == local:
@@ -54,6 +61,22 @@ def _instancia(tipo: str, cfg):
             mod, cls = MAPA[tipo][local].split(":")
             _CACHE[k] = getattr(importlib.import_module(mod), cls)(cfg)
     return _CACHE[k]
+
+
+def _registrar_transcricao(cfg, prov, projeto: str, segundos: float, dur) -> None:
+    """16/12 (onda 8, regra do dono: todo uso de ferramenta registrado com o custo): uma linha por transcrição feita de fato
+    (a reaproveitada do cache não conta). Local = US$ 0; a paga registra o que a tabela diz, como estimado."""
+    try:
+        from motor import ferramentas_registro as R
+        from motor.provedores import REGISTRO_DE
+        nome = (_CACHE.get("decisao_transcricao") or {}).get("nome") or cfg.provedor_efetivo("transcricao")
+        if "Parakeet" not in type(prov).__name__ and "SegundaOpiniao" not in type(prov).__name__ and "parakeet" in nome:
+            nome = "faster-whisper"                      # o roteador pediu a testemunha, mas o provedor caiu para o Whisper
+        for fid in REGISTRO_DE.get(nome, ()):
+            R.usou(cfg, fid, projeto=projeto, custo_usd=0.0 if fid != "scribe_api" else None,
+                   detalhe=f"transcrição de {float(dur or 0):.0f} s de áudio ({nome})", segundos=segundos)
+    except Exception:  # noqa: BLE001, S110 - registrar nunca derruba a análise
+        pass
 
 
 def _visao_local(cfg):
@@ -394,6 +417,7 @@ def analise(ctx: Contexto) -> dict:
                 tr = tr_prov.transcrever(wav, idioma="pt", palavras=True, dicas=dicas,
                                          progresso=lambda f: ctx.progresso(0.1 + 0.6 * f, "Transcrevendo"))
                 arm.gravar_json(ck, {"assinatura": sig_tr, "transcricao": tr, "segundos": round(time.time() - t1, 2)})
+                _registrar_transcricao(cfg, tr_prov, p, time.time() - t1, midia.get("duracao"))
             tr = filtrar_transcricao(tr, db)
         tempos["analise_transcricao"] = round(time.time() - t1, 2)
         falas = tr["segmentos"]

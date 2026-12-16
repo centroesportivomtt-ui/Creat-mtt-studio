@@ -149,7 +149,11 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
         if et in disco.ETAPAS_DO_WORKER:      # 09/12: sem o mínimo livre (nem depois da limpeza), para ANTES de escrever
             disco.garantir(cfg, et, con, atual=(proj, alvo_ev) if alvo_ev else None)
         with _Batimento(cfg, job["id"], dono=job.get("dono")):
-            saida = obter(et)(Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)) or {}
+            ctx_job = Contexto(con=con, cfg=cfg, job=job, armazenamento=arm)
+            saida = obter(et)(ctx_job) or {}
+            # 16/12 (onda 8): as ferramentas da onda 6 rodando sozinhas (índice de b-roll na leitura, fila de geração e
+            # roteador depois da direção). Fora da transação, dentro do batimento; nunca levanta e não muda o encadeamento.
+            pipeline.apos_etapa(ctx_job, et, saida)
 
         def fechar():   # concluir + evento + próxima etapa: tudo ou nada (reinício no meio não perde o encadeamento)
             # 01/12: job cancelado enquanto rodava (/parar, reprovação do dono) NÃO volta à vida. Antes o worker terminava a montagem

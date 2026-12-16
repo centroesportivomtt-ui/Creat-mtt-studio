@@ -1,0 +1,1333 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Contagem conferida</title>
+<style>
+/* Conceito: Contagem Conferida (nova geração do Lápis Vermelho). Toda versão chega como cópia de cinema:
+   a contagem de ponta 6-5-4-3-2 passa por cima do primeiro quadro do filme; cada número é uma conferência MEDIDA
+   no filme pronto (pedido, gancho, ritmo, novidade, verdade); no 2 o lápis circula e o filme acende.
+   Momento-assinatura: "A cópia chega conferida", até 2 s, uma vez por versão, qualquer toque pula.
+   Layout (rodada 4): coluna flexível. Topo, palco que MEDE a si mesmo (container query: o filme é o maior 9:16 que
+   cabe no que sobrou), rodapé com a altura do próprio conteúdo e barra de uma linha. Nada é posicionado por conta.
+   Ousadia em um lugar só: a contagem com o lápis. O resto é calmo. */
+@font-face{font-family:'Anton';src:url('fontes/Anton-Regular.woff2') format('woff2');font-display:block}
+@font-face{font-family:'JetBrains Mono';src:url('fontes/JetBrainsMono-Bold.woff2') format('woff2');font-weight:700;font-display:block}
+@font-face{font-family:'Montserrat Black';src:url('fontes/MontserratBlack.woff2') format('woff2');font-weight:900;font-display:block}
+
+:root{
+  --cor-lapis:#E8261C; --cor-vez:#F2A516; --cor-sobre-vez:#17130A;
+  --fonte-display:'Anton',Impact,'Arial Narrow',sans-serif;
+  --fonte-dado:'JetBrains Mono',ui-monospace,Menlo,monospace;
+  --fonte-marca:'Montserrat Black',system-ui,sans-serif;
+  --fonte-texto:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  --t-rotulo:14px; --t-apoio:15px; --t-corpo:17px; --t-titulo:22px;
+  --t-contagem:clamp(96px,30vw,140px);
+  --margem:16px; --raio-1:4px;--raio-2:10px;--raio-3:16px;--raio-pilula:999px;
+  --altura-topo:48px; --altura-barra:64px; --alvo:44px; --seguro-baixo:env(safe-area-inset-bottom,0px);
+  --curva-entrada:cubic-bezier(.22,1,.36,1); --curva-gaveta:cubic-bezier(.32,.72,0,1);
+  --d-toque:120ms; --d-troca:240ms; --d-gaveta:360ms; --d-revela:400ms; --d-traco:600ms; --d-numero:300ms;
+  --cor-fundo:#0E0D0C; --cor-superficie:#181614; --cor-superficie-2:#221F1C; --cor-linha:#34302B;
+  --cor-tinta:#F4F1EA; --cor-tinta-2:#A9A399; --cor-tinta-3:#8C857A;
+  --cor-lapis-texto:#FF4A3D; --cor-vez-texto:#F6B73C; --cor-ok:#7CC98F; --cor-sobre-ok:#06150C;
+  --cor-pelicula:#050505; --sombra-gaveta:0 -12px 40px rgb(0 0 0 / .5);
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-tema="escuro"]){
+    --cor-fundo:#F2F1ED; --cor-superficie:#FFFFFF; --cor-superficie-2:#E9E7E2; --cor-linha:#D6D3CC;
+    --cor-tinta:#111111; --cor-tinta-2:#57534C; --cor-tinta-3:#6E6A63;
+    --cor-lapis-texto:#C81E18; --cor-vez-texto:#8A5300; --cor-ok:#1F6B35; --cor-sobre-ok:#FFFFFF;
+    --cor-pelicula:#111111; --sombra-gaveta:0 -12px 40px rgb(17 17 17 / .16); color-scheme:light;
+  }
+}
+:root[data-tema="claro"]{
+  --cor-fundo:#F2F1ED; --cor-superficie:#FFFFFF; --cor-superficie-2:#E9E7E2; --cor-linha:#D6D3CC;
+  --cor-tinta:#111111; --cor-tinta-2:#57534C; --cor-tinta-3:#6E6A63;
+  --cor-lapis-texto:#C81E18; --cor-vez-texto:#8A5300; --cor-ok:#1F6B35; --cor-sobre-ok:#FFFFFF;
+  --cor-pelicula:#111111; --sombra-gaveta:0 -12px 40px rgb(17 17 17 / .16); color-scheme:light;
+}
+/* a película (tela do projeto) é escura também no tema claro; redefine TODOS os pares de cor, inclusive o "sobre" */
+.pelicula{
+  --cor-fundo:#0E0D0C; --cor-superficie:#181614; --cor-superficie-2:#221F1C; --cor-linha:#34302B;
+  --cor-tinta:#F4F1EA; --cor-tinta-2:#A9A399; --cor-tinta-3:#8C857A; --cor-lapis-texto:#FF4A3D; --cor-vez-texto:#F6B73C;
+  --cor-ok:#7CC98F; --cor-sobre-ok:#06150C; --cor-pelicula:#050505;
+  color-scheme:dark; color:var(--cor-tinta);
+}
+@media (min-width:1024px){ :root{ --margem:32px; --altura-topo:56px; } }
+
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--cor-fundo);color:var(--cor-tinta);font:400 var(--t-corpo)/1.4 var(--fonte-texto);-webkit-font-smoothing:antialiased;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+img{display:block}
+:focus-visible{outline:2px solid var(--cor-tinta);outline-offset:2px}
+.tela{display:none}
+.tela.ativa{display:block}
+
+/* ---------- primitivas ---------- */
+.rotulo{font:700 var(--t-rotulo)/1.3 var(--fonte-dado);letter-spacing:.06em;text-transform:uppercase}
+.apoio{font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2)}
+.botao{min-height:48px;padding:0 18px;border-radius:var(--raio-2);display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 var(--t-corpo)/1 var(--fonte-texto);white-space:nowrap;transition:transform var(--d-toque) var(--curva-entrada)}
+.botao:active{transform:scale(.97)}
+.botao svg{width:20px;height:20px;flex:none}
+.botao--vez{background:var(--cor-vez);color:var(--cor-sobre-vez)}
+.botao--sec{background:var(--cor-superficie-2);color:var(--cor-tinta)}
+.botao--icone{width:48px;min-width:48px;padding:0}
+.botao--largo{width:100%}
+.chip{min-height:44px;padding:0 16px;border-radius:var(--raio-pilula);background:var(--cor-superficie-2);display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 var(--t-apoio)/1 var(--fonte-texto);white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--cor-tinta);color:var(--cor-fundo)}
+.ico{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* lápis: traço desenhado à mão */
+.lapis{position:absolute;pointer-events:none;overflow:visible}
+.lapis path{fill:none;stroke:var(--cor-lapis);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.desenha path{stroke-dasharray:1;stroke-dashoffset:1;animation:traco var(--d-traco) var(--curva-entrada) forwards}
+@keyframes traco{to{stroke-dashoffset:0}}
+.tique{width:22px;height:22px;flex:none;overflow:visible}
+.tique path{fill:none;stroke:var(--cor-lapis);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.tique--trac path{stroke-dasharray:3 3}
+.tique--til path{stroke:var(--cor-vez-texto)}
+.tique--vazio circle{fill:none;stroke:var(--cor-tinta-3);stroke-width:1.6}
+.tique--volta path{stroke:var(--cor-vez-texto)}
+.til{color:var(--cor-vez-texto);font:700 var(--t-apoio)/1 var(--fonte-dado);margin-right:4px}
+
+/* ================= TELA DO PROJETO (celular) ================= */
+.projeto{position:relative;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--cor-pelicula);overflow:clip;--lateral:68px}
+/* luz ambiente: o quadro desfocado atrás do filme. Rodada 4: mais escura (.32) e com véu nas duas margens, para o texto
+   da borda e do trilho ficar acima de 4,5:1 mesmo com filme de imagem clara (parede branca, praia, céu). */
+.ambiente{position:absolute;inset:-40px;z-index:0;overflow:hidden;pointer-events:none}
+.ambiente img{width:100%;height:100%;object-fit:cover;filter:blur(30px) brightness(.32) saturate(1.2);transform:scale(1.15)}
+.ambiente::after{content:"";position:absolute;inset:40px;background:
+  linear-gradient(to right,rgb(5 5 5 / .86) 0,rgb(5 5 5 / .6) 56px,rgb(5 5 5 / 0) 96px),
+  linear-gradient(to left,rgb(5 5 5 / .86) 0,rgb(5 5 5 / .6) 56px,rgb(5 5 5 / 0) 96px),
+  linear-gradient(to bottom,rgb(5 5 5 / .55),rgb(5 5 5 / 0) 90px,rgb(5 5 5 / 0) 52%,rgb(5 5 5 / .9) 82%)}
+
+.topo{position:relative;z-index:30;flex:none;height:calc(var(--altura-topo) + 8px);padding:4px 8px 0 4px;display:flex;align-items:center;gap:4px}
+.topo__voltar{width:44px;height:44px;display:grid;place-items:center;color:#F4F1EA;flex:none}
+/* rodada 4: o nome quebra em duas linhas antes de cortar (a data do projeto nunca some) */
+.topo__nome{font:400 20px/1.15 var(--fonte-display);letter-spacing:.01em;text-transform:uppercase;color:#F4F1EA;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;flex:1;min-width:0;padding:2px 0}
+.luz{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--raio-pilula);background:rgb(14 13 12 / .8);color:#F4F1EA;flex:none}
+.luz i{width:8px;height:8px;border-radius:50%;background:var(--cor-ok)}
+.luz--vivo i{background:var(--cor-lapis);animation:pisca 1.6s ease-in-out infinite}
+.luz--vez{color:var(--cor-vez-texto)} .luz--vez i{background:var(--cor-vez)}
+.luz--neutra i{background:var(--cor-tinta-2)}
+@keyframes pisca{50%{opacity:.25}}
+.topo__som{width:44px;height:44px;display:grid;place-items:center;color:#F4F1EA;flex:none}
+
+/* palco: mede a si mesmo. --fh = altura do filme (o maior 9:16 que cabe entre as margens e no que sobrou de altura) */
+.palco{position:relative;z-index:5;flex:1;min-height:0;container-type:size;
+  --fh:min(100cqh,calc((100cqw - 2 * var(--lateral)) * 16 / 9));
+  /* a sobra vai 70% para cima e 30% para baixo: a leitura fica perto do filme em tela alta */
+  --acima:calc((100cqh - var(--fh)) * .7);--abaixo:calc((100cqh - var(--fh)) * .3)}
+.filme{position:absolute;left:50%;top:var(--acima);height:var(--fh);aspect-ratio:9/16;transform:translateX(-50%);overflow:hidden;background:#050505;border-radius:var(--raio-1);box-shadow:0 0 0 1px rgb(244 241 234 / .08),0 18px 50px rgb(0 0 0 / .55);-webkit-touch-callout:none;user-select:none}
+.filme>img{width:100%;height:100%;object-fit:cover;transition:filter var(--d-revela) var(--curva-entrada)}
+.filme__prog{position:absolute;z-index:3;left:0;right:0;bottom:0;height:4px;background:rgb(244 241 234 / .25)}
+.filme__prog i{display:block;height:100%;width:0;background:#fff}
+/* margem esquerda: a borda da película */
+.borda{position:absolute;z-index:6;left:0;width:var(--lateral);top:var(--acima);bottom:var(--abaixo);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px 0 2px}
+.borda__marca{writing-mode:vertical-rl;transform:rotate(180deg);font:400 var(--t-rotulo)/1.3 var(--fonte-display);letter-spacing:.14em;color:var(--cor-lapis-texto);white-space:nowrap;overflow:hidden;max-height:58%}
+.borda__marca span{color:#C9C3B8}
+@container (max-height:380px){.borda__marca span{display:none}}
+.borda__tempo{text-align:center;font:700 var(--t-apoio)/1.2 var(--fonte-dado);color:#F4F1EA}
+.borda__tempo small{display:block;font:700 var(--t-rotulo)/1.25 var(--fonte-dado);color:#C9C3B8}
+.borda__tempo small.bloco{color:var(--cor-lapis-texto);font-family:var(--fonte-display);font-weight:400;letter-spacing:.06em;margin-top:6px}
+.borda__play{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgb(244 241 234 / .14);color:#F4F1EA;margin-top:10px}
+/* trilho de gavetas (à direita, como num Reel) */
+.trilho{position:absolute;z-index:20;right:0;width:var(--lateral);top:var(--acima);display:flex;flex-direction:column;align-items:center}
+.trilho button{width:64px;min-height:66px;padding:0 2px;display:flex;flex-direction:column;align-items:center;gap:4px;color:#F4F1EA;font:600 var(--t-rotulo)/1.1 var(--fonte-texto);text-align:center;text-shadow:0 1px 6px rgb(0 0 0 / .9)}
+.trilho__bola{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgb(14 13 12 / .72);border:1px solid rgb(244 241 234 / .16);flex:none}
+.trilho__bola img{width:44px;height:44px;border-radius:50%;object-fit:cover}
+.projeto[data-segurando] #lapis-bt .trilho__bola{background:#F4F1EA;color:#111}
+.cores4{display:grid;grid-template-columns:repeat(2,10px);gap:4px}
+.cores4 i{width:10px;height:10px;border-radius:50%;display:block}
+/* dica do gesto */
+.dica{position:absolute;z-index:20;left:50%;transform:translateX(-50%);bottom:calc(var(--abaixo) + 14px);display:none;white-space:nowrap;box-shadow:0 6px 20px rgb(0 0 0 / .4);align-items:center;gap:8px;min-height:40px;padding:0 14px 0 12px;border-radius:var(--raio-pilula);background:#F4F1EA;color:#111;font:600 var(--t-apoio)/1 var(--fonte-texto)}
+.projeto[data-dica] .dica{display:inline-flex}
+
+/* rodapé: altura do próprio conteúdo (o palco fica com o resto) */
+.rodape{position:relative;z-index:10;flex:none}
+.rodape>*{display:none}
+.leitura{padding:10px var(--margem) 4px}
+.projeto:is([data-estado="pronta"]) .leitura{display:block}
+.leitura__frase{font:600 var(--t-corpo)/1.32 var(--fonte-texto);color:#F4F1EA;max-width:34ch;text-wrap:balance}
+.leitura__frase b{color:var(--cor-vez-texto);font-weight:600}
+.veredito{display:flex;align-items:center;gap:12px;margin-top:6px;min-height:52px;width:100%;text-align:left}
+.veredito__nota{position:relative;padding:6px 12px;font:700 var(--t-apoio)/1 var(--fonte-dado);color:#F4F1EA;white-space:nowrap;flex:none}
+.veredito__nota .lapis{inset:-6px -8px;width:calc(100% + 16px);height:calc(100% + 12px)}
+.veredito__txt{font-size:var(--t-apoio);line-height:1.3;color:#C9C3B8;flex:1;min-width:0}
+.veredito__txt strong{color:#F4F1EA;font-weight:600}
+.veredito>.ico{color:#C9C3B8}
+
+/* barra de uma linha */
+.barra{position:relative;z-index:30;flex:none;padding:8px var(--margem) calc(8px + var(--seguro-baixo));min-height:calc(var(--altura-barra) + var(--seguro-baixo));display:flex;gap:8px;align-items:center;background:#0E0D0C}
+.barra .botao--vez{flex:1;min-width:0}
+.barra .botao--vez span{overflow:hidden;text-overflow:ellipsis}
+.barra__estado{flex:1;min-width:0;display:flex;align-items:center;gap:10px;font:600 var(--t-apoio)/1.25 var(--fonte-texto)}
+.barra__estado small{display:block;font:700 var(--t-rotulo)/1.2 var(--fonte-dado);color:var(--cor-tinta-2);letter-spacing:.04em;text-transform:uppercase}
+.disco{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font:900 14px/1 var(--fonte-marca);background:var(--cor-superficie-2);color:var(--cor-tinta);position:relative;flex:none}
+.disco--ok{background:var(--cor-ok);color:var(--cor-sobre-ok)}
+.disco[data-vivo]::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:2px solid transparent;border-top-color:var(--cor-vez);animation:gira 1.1s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+
+/* ---------- a contagem (momento-assinatura) ---------- */
+.contagem{position:absolute;inset:0;z-index:25;display:none;align-items:center;justify-content:center;flex-direction:column;gap:18px;background:rgb(5 5 5 / .38)}
+.projeto[data-contando] .contagem{display:flex}
+.projeto[data-contando] .filme>img{filter:grayscale(1) brightness(.14) blur(2px)}
+.projeto[data-contando] :is(.trilho,.dica,.borda,.leitura){opacity:0}
+.projeto[data-contando] .ambiente img{filter:blur(30px) brightness(.2) saturate(0)}
+.lider{position:relative;width:min(54vw,214px);aspect-ratio:1;border-radius:50%}
+.lider__aro{position:absolute;inset:0;border-radius:50%;border:2px solid rgb(244 241 234 / .85)}
+.lider__aro2{position:absolute;inset:12%;border-radius:50%;border:1.5px solid rgb(244 241 234 / .45)}
+.lider__varre{position:absolute;inset:0;border-radius:50%;background:conic-gradient(rgb(242 165 22 / .5) var(--ang,0deg),transparent 0)}
+.lider::before,.lider::after{content:"";position:absolute;background:rgb(244 241 234 / .55)}
+.lider::before{left:-14%;right:-14%;top:50%;height:1.5px}
+.lider::after{top:-14%;bottom:-14%;left:50%;width:1.5px}
+.lider__num{position:absolute;inset:0;display:grid;place-items:center;font:400 var(--t-contagem)/1 var(--fonte-display);color:#F4F1EA;z-index:2;text-shadow:0 2px 18px rgb(0 0 0 / .6)}
+.lider .lapis{inset:16%;width:68%;height:68%;z-index:3}
+/* rodada 4: durante a contagem, UMA palavra por número (300 ms dá para ler uma palavra, não duas linhas) */
+.contagem__crit{font:400 30px/1 var(--fonte-display);letter-spacing:.04em;text-transform:uppercase;color:#F4F1EA;min-height:32px}
+.contagem__fila{display:flex;gap:14px}
+.contagem__fila .tique{width:26px;height:26px;opacity:.22}
+.contagem__fila .tique.ok{opacity:1}
+.contagem__pular{min-height:44px;padding:0 16px;color:#D8D3C8;font:600 var(--t-apoio)/1 var(--fonte-texto)}
+
+/* ---------- segurar: o lápis por cima do filme ---------- */
+.raiox{position:absolute;inset:0;z-index:4;display:none}
+.projeto[data-segurando] .raiox{display:block}
+.projeto[data-segurando] .filme{box-shadow:0 0 0 2px var(--cor-lapis),0 18px 50px rgb(0 0 0 / .55)}
+.projeto[data-segurando] .leitura{display:none}
+.projeto[data-segurando] .raiox__faixa{display:grid}
+.projeto[data-segurando] .dica{display:none}
+.raiox__nota{position:absolute;padding:6px 9px;border-radius:var(--raio-2);background:#F4F1EA;color:#111;font:600 var(--t-apoio)/1.2 var(--fonte-texto);white-space:nowrap}
+.raiox__nota em{font:700 var(--t-rotulo)/1 var(--fonte-dado);font-style:normal;color:#A3150F;margin-left:6px}
+.raiox__faixa{gap:8px;margin:8px var(--margem) 6px;padding:14px;border-radius:var(--raio-3);background:rgb(14 13 12 / .92)}
+.raiox__faixa p{font-size:var(--t-apoio);line-height:1.35;color:#F4F1EA}
+.raiox__faixa p span{font:700 var(--t-rotulo)/1 var(--fonte-dado);color:var(--cor-lapis-texto);letter-spacing:.05em;margin-right:6px;text-transform:uppercase}
+.antesdepois{display:flex;gap:8px}
+.antesdepois .chip{flex:1}
+
+/* ---------- estados ---------- */
+.cartela{padding:12px var(--margem) 8px}
+.projeto[data-estado="conferindo"] .cartela-conferindo,.projeto[data-estado="trabalhando"] .cartela-trabalhando,
+.projeto[data-estado="aprovado"] .cartela-aprovado,.projeto[data-estado="entregue"] .cartela-entregue,
+.projeto[data-estado="parou"] .cartela-parou,.projeto[data-estado="pergunta"] .folha-pergunta{display:block}
+.projeto:not([data-estado="pronta"]) :is(.borda,.trilho,.dica){display:none}
+.estado__titulo{font:600 var(--t-titulo)/1.2 var(--fonte-texto);color:#F4F1EA;text-wrap:balance}
+.estado__apoio{margin-top:6px;font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2)}
+.etapas{display:flex;gap:4px;margin-bottom:12px}
+.etapas i{flex:1;height:4px;border-radius:2px;background:rgb(244 241 234 / .22)}
+.etapas i.ok{background:#F4F1EA}
+.etapas i.agora{background:var(--cor-vez)}
+.promessas{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:14px}
+.promessas li{display:flex;align-items:center;gap:8px;font-size:var(--t-apoio);color:var(--cor-tinta-2)}
+.promessas .tique{width:20px;height:20px}
+/* conferindo: o primeiro quadro do MATERIAL BRUTO do dono em negativo (nunca a tentativa em conferência) */
+.projeto[data-estado="conferindo"] .filme>img{filter:invert(1) grayscale(1) brightness(.55) contrast(1.15)}
+.luzmesa{position:absolute;inset:0;z-index:2;background:linear-gradient(to bottom,transparent 0%,rgb(242 165 22 / .16) 48%,transparent 56%);background-size:100% 220%;animation:luz 4.8s linear infinite;display:none}
+@keyframes luz{from{background-position:0 120%}to{background-position:0 -100%}}
+.projeto[data-estado="conferindo"] .luzmesa{display:block}
+.lider--parado{position:absolute;z-index:11;left:50%;top:calc(var(--acima) + var(--fh) / 2);transform:translate(-50%,-50%);width:min(38vw,160px,70cqh);display:none}
+.lider--parado .lider__num{font-size:22px;letter-spacing:.06em}
+.projeto[data-estado="conferindo"] .lider--parado{display:block}
+.projeto[data-estado="conferindo"] .lider--parado .lider__varre{animation:varre 3.2s linear infinite;background:conic-gradient(rgb(242 165 22 / .45) 70deg,transparent 0)}
+@keyframes varre{to{transform:rotate(360deg)}}
+.demorado{display:none;margin-top:10px;padding-left:12px;border-left:3px solid var(--cor-vez);font:600 var(--t-apoio)/1.4 var(--fonte-texto);color:#F4F1EA}
+.projeto[data-demorado] .demorado{display:block}
+/* trabalhando: sem filme (ainda não existe). A tela vira a mesa: material do dono + o que já está decidido */
+.projeto[data-estado="trabalhando"] .palco{display:none}
+.projeto[data-estado="trabalhando"] .rodape{flex:1;min-height:0;overflow:auto}
+.folha{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:16px}
+.folha figure{position:relative;aspect-ratio:3/4;border-radius:var(--raio-1);overflow:hidden;background:#222}
+.folha img{width:100%;height:100%;object-fit:cover}
+.folha .lapis{inset:-3px;width:calc(100% + 6px);height:calc(100% + 6px)}
+.folha .risco{position:absolute;inset:0;background:linear-gradient(to top right,transparent 47%,var(--cor-lapis) 48%,var(--cor-lapis) 52%,transparent 53%)}
+.folha .fraco img{filter:grayscale(1) brightness(.5)}
+.folha figcaption{position:absolute;left:4px;bottom:4px;padding:2px 4px;border-radius:3px;background:rgb(5 5 5 / .8);font:700 var(--t-rotulo)/1 var(--fonte-dado);color:#F4F1EA}
+.decidido{list-style:none;margin-top:8px}
+.decidido li{display:grid;grid-template-columns:28px 1fr;gap:2px 10px;padding:10px 0;border-top:1px solid var(--cor-linha)}
+.decidido li:first-child{border-top:0}
+.decidido b{font:600 var(--t-apoio)/1.3 var(--fonte-texto);color:#F4F1EA}
+.decidido span{grid-column:2;font-size:var(--t-apoio);color:var(--cor-tinta-2);line-height:1.4}
+.decidido .falta b{color:var(--cor-tinta-2)}
+@media (max-width:1023px){.decidido li{padding:8px 0;align-items:center}.decidido span{display:none}}
+.sub-rotulo{font:700 var(--t-rotulo)/1.3 var(--fonte-dado);letter-spacing:.06em;text-transform:uppercase;color:var(--cor-tinta-2);margin:20px 0 4px}
+
+/* pergunta única: o quadro do material do dono, recortado com a BOCA no centro (coordenadas do rosto, não à mão) */
+@media (max-width:1023px){
+  .projeto[data-estado="pergunta"] .filme{left:var(--margem);right:var(--margem);top:8px;bottom:0;width:auto;height:auto;transform:none;aspect-ratio:auto;border-radius:var(--raio-2)}
+  /* assistindo: o filme abre de borda a borda, como o público vê; o topo flutua por cima */
+  .projeto[data-estado="assistindo"] .topo{position:absolute;left:0;right:0;top:0}
+  .projeto[data-estado="assistindo"] .filme{left:0;top:0;width:100%;height:100%;transform:none;aspect-ratio:auto;border-radius:0}
+}
+.recorte{position:absolute;display:none;left:50%;top:56%;width:max(134%,calc(100cqh * 2.05));aspect-ratio:9/10;transform:translate(-61%,-79.5%)}
+.recorte img{width:100%;height:100%;display:block}
+.recorte .lapis{left:48.5%;top:73%;width:25%;height:13%}
+.projeto[data-estado="pergunta"] .recorte{display:block}
+.projeto[data-estado="pergunta"] .filme>img{display:none}
+.marca-onde{position:absolute;z-index:4;left:8px;top:8px;display:none}
+.projeto[data-estado="pergunta"] .marca-onde{display:inline-flex}
+.onda{position:absolute;inset:0;display:none;place-items:center;background:#0B0A09}
+.onda img{width:86%;opacity:.9}
+.projeto[data-geral] .onda{display:grid}
+.projeto[data-geral] .recorte{display:none}
+.folha-pergunta{padding:14px var(--margem) calc(14px + var(--seguro-baixo));background:var(--cor-superficie);border-radius:var(--raio-3) var(--raio-3) 0 0;margin-top:10px}
+.pergunta-fala{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 0 12px;margin-bottom:12px;border-bottom:1px solid var(--cor-linha)}
+.pergunta-fala p:last-child{font-size:var(--t-corpo);margin-top:4px}
+.pergunta-fala u{text-decoration:none;background:linear-gradient(var(--cor-lapis),var(--cor-lapis)) 0 100%/100% 2.5px no-repeat}
+.folha-pergunta h2{font:600 20px/1.28 var(--fonte-texto);margin:4px 0 6px;text-wrap:pretty}
+.perde{font-size:var(--t-apoio);line-height:1.4;color:#F4F1EA;margin-bottom:4px}
+.perde b{font:700 var(--t-rotulo)/1 var(--fonte-dado);letter-spacing:.05em;text-transform:uppercase;color:var(--cor-tinta-2);margin-right:6px}
+.folha-pergunta .botoes{display:grid;gap:8px;margin-top:12px}
+.ouvir{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:var(--raio-pilula);background:var(--cor-superficie-2);color:var(--cor-tinta);font:600 var(--t-apoio)/1 var(--fonte-texto);flex:none}
+.projeto[data-estado="pergunta"] .barra{display:none}
+/* aprovado, entregue, parou */
+.carimbo{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:2px solid var(--cor-ok);border-radius:var(--raio-2);color:var(--cor-ok);font:400 20px/1 var(--fonte-display);letter-spacing:.06em;transform:rotate(-3deg);margin-bottom:10px}
+.progresso{height:4px;border-radius:2px;background:rgb(244 241 234 / .2);overflow:hidden;margin-top:12px}
+.progresso i{display:block;height:100%;width:62%;background:var(--cor-ok)}
+.linha-programa{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;margin-top:12px;padding:8px 12px;border-radius:var(--raio-2);background:var(--cor-superficie-2);text-align:left}
+.linha-programa b{display:block;font:600 var(--t-apoio)/1.2 var(--fonte-texto)}
+.linha-programa small{display:block;font-size:var(--t-rotulo);color:var(--cor-tinta-2);margin-top:2px;line-height:1.3}
+.linha-programa .ico:last-child{margin-left:auto;color:var(--cor-tinta-2)}
+.cartela-parou .cartao-invertido{padding:16px;border-radius:var(--raio-3);background:#F4F1EA;color:#111}
+.cartao-invertido .rotulo{color:#57534C}
+.cartao-invertido .estado__titulo{color:#111;margin-top:6px}
+.cartao-invertido .estado__apoio{color:#3E3A34}
+.projeto[data-estado="parou"] .filme>img{filter:grayscale(1) brightness(.4)}
+.projeto[data-estado="aprovado"] .filme,.projeto[data-estado="entregue"] .filme{box-shadow:0 0 0 2px rgb(124 201 143 / .5),0 18px 50px rgb(0 0 0 / .55)}
+
+/* ---------- gavetas ---------- */
+.veu{position:fixed;inset:0;z-index:48;background:rgb(0 0 0 / .5);opacity:0;pointer-events:none;transition:opacity var(--d-gaveta)}
+.gaveta,.conversa{position:fixed;z-index:50;left:0;right:0;bottom:0;max-height:90vh;max-height:90dvh;display:flex;flex-direction:column;background:var(--cor-superficie);border-radius:var(--raio-3) var(--raio-3) 0 0;box-shadow:var(--sombra-gaveta);transform:translateY(105%);transition:transform var(--d-gaveta) var(--curva-gaveta)}
+body[data-gaveta] .gaveta,body[data-conversa] .conversa{transform:none}
+body:is([data-gaveta],[data-conversa]) .veu{opacity:1;pointer-events:auto}
+.gaveta__cabeca{padding:0 var(--margem);flex:none}
+/* rodada 4: o fechar mora na linha da alça, nunca por cima das abas */
+.gaveta__linha{display:flex;align-items:center;justify-content:space-between;height:48px}
+.gaveta__linha .alca{margin:0}
+.gaveta__titulo{font:700 var(--t-rotulo)/1 var(--fonte-dado);letter-spacing:.06em;text-transform:uppercase;color:var(--cor-tinta-2)}
+.gaveta__fechar{width:44px;height:44px;display:grid;place-items:center;color:var(--cor-tinta-2);margin-right:-8px}
+.gaveta__abas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0 0 12px}
+.gaveta__abas .chip{padding:0 4px;min-width:0}
+@media (max-width:349px){.gaveta__abas{grid-template-columns:1fr 1fr}}
+.gaveta__corpo{overflow-y:auto;overscroll-behavior:contain;padding:4px var(--margem) calc(24px + var(--seguro-baixo));flex:1}
+.alca{width:40px;height:4px;border-radius:2px;background:var(--cor-linha)}
+.painel{display:none}
+.painel.ativo{display:block}
+.painel h2{font:600 var(--t-titulo)/1.2 var(--fonte-texto)}
+.painel h3{font:700 var(--t-rotulo)/1.3 var(--fonte-dado);letter-spacing:.06em;text-transform:uppercase;color:var(--cor-tinta-2);margin:28px 0 10px}
+.cita{margin-top:8px;font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2)}
+.lista{list-style:none}
+.lista>li{display:grid;grid-template-columns:28px 1fr auto;gap:4px 12px;align-items:start;padding:14px 0;border-top:1px solid var(--cor-linha)}
+.lista>li:first-child{border-top:0}
+.lista .tit{font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.lista .sub{grid-column:2;font-size:var(--t-apoio);line-height:1.4;color:var(--cor-tinta-2)}
+.lista .sub b{color:var(--cor-tinta);font-weight:600}
+.lista .acao{grid-row:1 / span 2;grid-column:3;align-self:center}
+.lista .estado-item{grid-column:2;font:700 var(--t-rotulo)/1.3 var(--fonte-dado);letter-spacing:.04em;text-transform:uppercase;color:var(--cor-tinta-2)}
+.ver{display:inline-flex;align-items:center;gap:4px;min-height:44px;min-width:44px;padding:0 4px;color:var(--cor-tinta);font:600 var(--t-apoio)/1 var(--fonte-texto);white-space:nowrap}
+.ver em{font:700 var(--t-rotulo)/1 var(--fonte-dado);font-style:normal;color:var(--cor-tinta-2)}
+.play44{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--cor-superficie-2)}
+.lado{display:grid;grid-template-columns:1fr 28px 1fr;gap:6px;align-items:center;margin-top:10px;grid-column:2 / span 2}
+.lado figure{position:relative;border-radius:var(--raio-1);overflow:hidden;aspect-ratio:9/12}
+.lado img{width:100%;height:100%;object-fit:cover;object-position:50% 30%}
+.lado figcaption{position:absolute;left:6px;top:6px;padding:3px 6px;border-radius:4px;background:rgb(5 5 5 / .78);color:#F4F1EA;font:700 var(--t-rotulo)/1 var(--fonte-dado)}
+.lado svg{width:28px;height:28px}
+.lado svg path{stroke:var(--cor-lapis);stroke-width:2.4;fill:none;stroke-linecap:round}
+.tabela{width:100%;border-collapse:collapse;font-size:var(--t-apoio)}
+.tabela th{font:700 var(--t-rotulo)/1 var(--fonte-dado);letter-spacing:.05em;color:var(--cor-tinta-2);text-align:right;padding:0 0 8px;text-transform:uppercase}
+.tabela th:first-child{text-align:left}
+.tabela td{padding:11px 0;border-top:1px solid var(--cor-linha);text-align:right;font:700 var(--t-apoio)/1 var(--fonte-dado);color:var(--cor-tinta-2)}
+.tabela td:first-child{text-align:left;font:500 var(--t-apoio)/1.2 var(--fonte-texto);color:var(--cor-tinta)}
+.tabela td.vence{color:var(--cor-tinta)}
+.tabela td.vence span{position:relative;display:inline-block;padding:4px 6px}
+.tabela td.vence .lapis{inset:-4px -6px;width:calc(100% + 12px);height:calc(100% + 8px)}
+.tabela td.fora{font:500 var(--t-rotulo)/1.2 var(--fonte-texto);color:var(--cor-tinta-3)}
+.frase-juri{font:600 var(--t-corpo)/1.4 var(--fonte-texto);margin:4px 0 14px}
+.aviso-juri{display:flex;gap:10px;align-items:flex-start;padding:12px;border-radius:var(--raio-2);background:var(--cor-superficie-2);margin:0 0 14px;font-size:var(--t-apoio);line-height:1.45}
+.aviso-juri .til{font-size:20px;line-height:1}
+.conferiu{list-style:none}
+.conferiu li{display:grid;grid-template-columns:28px 1fr;gap:2px 10px;padding:12px 0;border-top:1px solid var(--cor-linha)}
+.conferiu li:first-child{border-top:0}
+.conferiu b{font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.conferiu span{grid-column:2;font-size:var(--t-apoio);color:var(--cor-tinta-2);line-height:1.4}
+.conferiu .promessas{grid-column:2;margin-top:8px}
+.conferiu .promessas li{display:flex;border:0;padding:0;font-size:var(--t-apoio)}
+
+/* cartela da linguagem (a ponta do rolo) */
+.rolo{position:relative;padding:18px 16px 16px;border-radius:var(--raio-2);background:#0A0D12;color:#F4EFE4;overflow:hidden;margin-top:6px}
+.rolo::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:repeating-linear-gradient(90deg,transparent 0 10px,#1c2230 10px 18px)}
+.rolo .rotulo{color:#B9B2A5}
+.rolo__nome{font:400 44px/0.95 var(--fonte-display);text-transform:uppercase;letter-spacing:.01em;margin:8px 0 12px}
+.rolo__cores{display:flex;flex-wrap:wrap;gap:8px 14px}
+.rolo__cores span{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-apoio)}
+.rolo__cores i{width:18px;height:18px;border-radius:50%;border:1px solid rgb(244 239 228 / .3)}
+.rolo dl{display:grid;grid-template-columns:auto 1fr;gap:10px 14px;margin-top:16px;font-size:var(--t-apoio);line-height:1.4}
+.rolo dt{font:700 var(--t-rotulo)/1.4 var(--fonte-dado);letter-spacing:.05em;text-transform:uppercase;color:#B9B2A5}
+.rolo__porque{margin-top:16px;padding-left:12px;border-left:3px solid #E5231B;font:600 var(--t-corpo)/1.4 var(--fonte-texto)}
+.diretor{padding:16px 0;border-top:1px solid var(--cor-linha)}
+.diretor__cabeca{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.diretor__cabeca b{font:600 var(--t-corpo)/1.2 var(--fonte-texto)}
+.diretor__media{position:relative;font:700 22px/1 var(--fonte-dado);padding:6px 10px}
+.diretor__media .lapis{inset:-4px -6px;width:calc(100% + 12px);height:calc(100% + 8px)}
+.venceu{font:700 var(--t-rotulo)/1 var(--fonte-dado);color:var(--cor-lapis-texto);letter-spacing:.06em}
+.diretor__ideia{margin:6px 0 12px;font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2)}
+.notas5{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;text-align:center}
+.notas5 div{padding:8px 0;border-radius:var(--raio-1);background:var(--cor-superficie-2)}
+.notas5 b{display:block;font:700 var(--t-apoio)/1 var(--fonte-dado)}
+.notas5 span{display:block;margin-top:6px;font-size:var(--t-rotulo);color:var(--cor-tinta-2)}
+.diretor .botao{margin-top:12px}
+/* rodada 4: o risco é fino, para o título continuar legível */
+.riscado{text-decoration:line-through;text-decoration-color:rgb(232 38 28 / .8);text-decoration-thickness:1.5px}
+
+/* feito com */
+.feito{display:grid;grid-template-columns:56px 1fr auto;gap:4px 12px;align-items:center;padding:14px 0;border-top:1px solid var(--cor-linha)}
+.feito:first-of-type{border-top:0}
+.feito img,.feito .amostra{width:56px;height:70px;border-radius:var(--raio-1);object-fit:cover;grid-row:1 / span 2}
+.feito .amostra{display:grid;place-items:center;background:#0A0D12;font:400 26px/1 var(--fonte-display)}
+.feito .tit{font:600 var(--t-corpo)/1.25 var(--fonte-texto);align-self:end}
+.feito .tit span{font:700 var(--t-rotulo)/1 var(--fonte-dado);color:var(--cor-tinta-2);margin-left:6px}
+.feito .sub{font-size:var(--t-apoio);line-height:1.4;color:var(--cor-tinta-2);align-self:start}
+.feito .acao{grid-row:1 / span 2;grid-column:3}
+.ferr{padding:12px 0;border-top:1px solid var(--cor-linha)}
+.ferr:first-of-type{border-top:0}
+.ferr b{font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.ferr p{font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2);margin-top:2px}
+.programas{display:grid;gap:8px;margin-top:4px}
+.programa{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 12px;border-radius:var(--raio-2);background:var(--cor-superficie-2)}
+.programa__ico{width:40px;height:40px;border-radius:8px;display:grid;place-items:center;font:900 17px/1 var(--fonte-marca);flex:none}
+.programa b{display:block;font:600 var(--t-corpo)/1.2 var(--fonte-texto)}
+.programa small{display:block;font-size:var(--t-rotulo);line-height:1.3;color:var(--cor-tinta-2);margin-top:2px}
+.enviado{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:var(--t-apoio);color:var(--cor-tinta-2)}
+
+/* versões */
+.versao{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--cor-linha)}
+.versao:first-of-type{border-top:0}
+.versao img{width:52px;height:92px;border-radius:var(--raio-1);object-fit:cover}
+.versao b{font:400 26px/1 var(--fonte-display)}
+.versao p{font-size:var(--t-apoio);line-height:1.4;color:var(--cor-tinta-2);margin-top:4px}
+.selo{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--raio-pilula);font:700 var(--t-rotulo)/1 var(--fonte-dado);letter-spacing:.04em;background:var(--cor-superficie-2);vertical-align:3px}
+.selo--pronta{color:var(--cor-vez-texto)}
+
+/* conversa por rodada */
+.conversa__corpo{overflow-y:auto;padding:0 var(--margem) 12px;flex:1}
+.rodada{padding:10px 0 4px}
+.rodada__cab{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;width:100%;text-align:left}
+.rodada__cab b{font:400 20px/1 var(--fonte-display);letter-spacing:.02em}
+.rodada__cab span{font-size:var(--t-apoio);color:var(--cor-tinta-2)}
+.fala{max-width:86%;margin:8px 0;padding:10px 12px;border-radius:14px;font-size:var(--t-apoio);line-height:1.45}
+.fala--dono{margin-left:auto;background:var(--cor-superficie-2);border-bottom-right-radius:4px}
+.fala--editor{background:#26221E;border-bottom-left-radius:4px}
+.fala small{display:block;font:700 var(--t-rotulo)/1.3 var(--fonte-dado);color:var(--cor-tinta-2);margin-bottom:4px;letter-spacing:.04em;text-transform:uppercase}
+.conversa__envio{display:flex;gap:8px;padding:10px var(--margem) calc(10px + var(--seguro-baixo));border-top:1px solid var(--cor-linha)}
+.conversa__envio input{flex:1;min-width:0;height:48px;padding:0 14px;border-radius:var(--raio-pilula);border:1px solid var(--cor-linha);background:var(--cor-fundo);font-size:var(--t-corpo)}
+
+/* ================= PÁGINAS (Acervo, Ferramentas, Mapa) ================= */
+.pagina{max-width:1180px;margin:0 auto;padding:0 var(--margem) 48px}
+.ptopo{position:sticky;top:0;z-index:30;height:var(--altura-topo);display:flex;align-items:center;gap:4px;background:var(--cor-fundo);margin:0 calc(var(--margem) * -1);padding:0 8px 0 4px}
+.ptopo h1{font:400 22px/1 var(--fonte-display);text-transform:uppercase;letter-spacing:.02em;flex:1}
+.resumo{font:600 var(--t-titulo)/1.25 var(--fonte-texto);margin:12px 0 4px;max-width:30ch;text-wrap:balance}
+/* rodada 4: abas do acervo quebram em duas linhas no celular: nenhuma fica escondida fora da tela */
+.segmentos{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}
+.nota-prova{font-size:var(--t-apoio);color:var(--cor-tinta-2);margin:4px 0 10px;line-height:1.45}
+.ladrilhos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+.ladrilho img,.ladrilho .aa{width:100%;aspect-ratio:4/5;border-radius:var(--raio-2);object-fit:cover;background:#111}
+.ladrilho .aa{display:grid;place-items:center;background-size:cover;background-position:center}
+.ladrilho b{display:block;font:600 var(--t-corpo)/1.25 var(--fonte-texto);margin-top:8px}
+.ladrilho p{font-size:var(--t-apoio);line-height:1.4;color:var(--cor-tinta-2);margin-top:2px}
+.usado{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;margin-top:6px;border-radius:var(--raio-pilula);background:var(--cor-superficie-2);font:600 var(--t-rotulo)/1.2 var(--fonte-texto);color:var(--cor-tinta)}
+.usado em{font:700 var(--t-rotulo)/1 var(--fonte-dado);font-style:normal;color:var(--cor-lapis-texto)}
+.usado--nao{background:none;padding:0;min-height:28px;color:var(--cor-tinta-3)}
+.item{display:grid;grid-template-columns:64px 1fr;gap:4px 14px;padding:14px 0;border-top:1px solid var(--cor-linha);align-items:start}
+.item:first-child{border-top:0}
+.item__img{width:64px;height:64px;border-radius:var(--raio-2);object-fit:cover;grid-row:1 / span 3;background:#111}
+.item__nome{font:600 var(--t-corpo)/1.25 var(--fonte-texto)}
+.item__frase{font-size:var(--t-apoio);line-height:1.4;color:var(--cor-tinta-2)}
+.item .usado{justify-self:start}
+.ladrilho .usado{display:grid;justify-items:start;gap:3px;padding:7px 12px;border-radius:var(--raio-2)}
+.ladrilho .usado em{display:block}
+.ladrilho .usado--nao{padding:0}
+.busca{display:flex;gap:8px;margin:8px 0 14px}
+.busca input{flex:1;min-width:0;height:48px;padding:0 14px;border-radius:var(--raio-2);border:1px solid var(--cor-linha);background:var(--cor-superficie);font-size:var(--t-corpo)}
+.achados{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.achado{position:relative;border-radius:var(--raio-1);overflow:hidden;aspect-ratio:9/16;background:#111}
+.achado img{width:100%;height:100%;object-fit:cover}
+.achado span{position:absolute;left:0;right:0;bottom:0;padding:16px 6px 6px;background:linear-gradient(transparent,rgb(5 5 5 / .92));color:#F4F1EA;font:700 var(--t-rotulo)/1.2 var(--fonte-dado)}
+.saldos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.saldo{padding:12px;border-radius:var(--raio-2);background:var(--cor-superficie);border:1px solid var(--cor-linha)}
+.saldo b{display:block;font:600 var(--t-corpo)/1.2 var(--fonte-texto)}
+.saldo strong{display:block;font:700 var(--t-corpo)/1.2 var(--fonte-dado);margin-top:6px}
+.saldo strong.sem{font:600 var(--t-apoio)/1.3 var(--fonte-texto);color:var(--cor-tinta)}
+.saldo span{display:block;font-size:var(--t-rotulo);line-height:1.35;color:var(--cor-tinta-2);margin-top:4px}
+.funcao{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:14px 0;border-top:1px solid var(--cor-linha)}
+.funcao:first-child{border-top:0}
+.funcao b{font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.funcao .quem{font:600 var(--t-apoio)/1.3 var(--fonte-texto);color:var(--cor-tinta)}
+.funcao .quem small{display:block;font-weight:400;font-size:var(--t-rotulo);color:var(--cor-tinta-2)}
+.funcao p{grid-column:1 / span 2;font-size:var(--t-apoio);line-height:1.45;color:var(--cor-tinta-2)}
+.funcao .nota{grid-row:1 / span 2;grid-column:2;text-align:right;font:700 var(--t-corpo)/1 var(--fonte-dado);display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.funcao .nota span{display:inline-flex;align-items:center;gap:4px}
+.funcao .nota small{font:500 var(--t-rotulo)/1.3 var(--fonte-texto);color:var(--cor-tinta-2)}
+.funcao .nota.estimada{color:var(--cor-tinta-2)}
+.funcao .nota .tique{width:18px;height:18px}
+.fila{list-style:none}
+.fila li{display:grid;grid-template-columns:40px 1fr;gap:2px 12px;padding:12px 0;border-top:1px solid var(--cor-linha)}
+.fila li:first-child{border-top:0}
+.fila .programa__ico{grid-row:1 / span 3}
+.fila b{font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.fila span{font-size:var(--t-apoio);color:var(--cor-tinta-2);line-height:1.4}
+.fila span em{font-style:normal;color:var(--cor-tinta)}
+.fila .acoes{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.fila .acoes .botao{min-height:44px;font-size:var(--t-apoio)}
+.pede{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px;border-radius:var(--raio-3);background:var(--cor-superficie);border:1px solid var(--cor-linha);margin-top:16px}
+.pede p{flex:1 1 200px;font-size:var(--t-apoio);line-height:1.4}
+.pede p b{display:block;font:600 var(--t-corpo)/1.3 var(--fonte-texto)}
+.secao h2{font:700 var(--t-rotulo)/1.3 var(--fonte-dado);letter-spacing:.06em;text-transform:uppercase;color:var(--cor-tinta-2);margin:32px 0 8px}
+.mapa a{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:0 4px;border-top:1px solid var(--cor-linha);font:600 var(--t-corpo)/1.2 var(--fonte-texto)}
+.mapa a small{font-size:var(--t-apoio);color:var(--cor-tinta-2);font-weight:400;text-align:right}
+.mapa h2{margin-top:28px}
+/* rodada 4: Aba 71 a 19 px (texto grande): o branco sobre o vermelho da marca passa de 3:1 sem mudar o vermelho */
+.aba71{display:inline-block;padding:4px 8px;background:var(--cor-lapis);color:#fff;font:900 19px/1 var(--fonte-marca);letter-spacing:.04em;transform:rotate(-2deg)}
+
+/* ================= TELAS PEQUENAS ================= */
+@media (max-width:379px){
+  .topo__som{display:none}
+  .projeto{--lateral:62px}
+  .barra .so-texto-largo{display:none}
+  .barra .encolhe{width:48px;min-width:48px;padding:0}
+}
+@media (max-width:339px){
+  .topo__nome{font-size:18px}
+  .leitura__frase{font-size:16px}
+  .veredito__txt{font-size:var(--t-rotulo)}
+  .projeto{--lateral:58px}
+  .trilho button{width:58px}
+}
+@media (max-height:620px){
+  .folha-pergunta h2{font-size:18px}
+  .folha-pergunta .calma{display:none}
+  .promessas{gap:6px 12px;margin-top:10px}
+  .cartela{padding-top:8px}
+}
+
+/* ================= COMPUTADOR ================= */
+.so-pc{display:none}
+@media (min-width:1024px){
+  .so-celular{display:none!important}
+  .so-pc{display:block}
+  .projeto{display:grid;grid-template-columns:360px minmax(0,1fr) 440px;grid-template-rows:var(--altura-topo) minmax(0,1fr) auto auto;background:var(--cor-fundo)}
+  .ambiente{grid-column:2;grid-row:2 / 5;inset:0}
+  .ambiente::after{inset:0;background:linear-gradient(to bottom,rgb(5 5 5 / .3),rgb(5 5 5 / .7))}
+  .topo{grid-column:1 / -1;grid-row:1;height:var(--altura-topo);padding:0 24px 0 12px;background:var(--cor-fundo);border-bottom:1px solid var(--cor-linha)}
+  .topo__nome{font-size:22px}
+  .palco{grid-column:2;grid-row:2 / 5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px 24px}
+  .filme{position:relative;left:auto;top:auto;transform:none;height:min(640px,calc(100cqh - 170px));flex:none}
+  .fita-pc{width:100%;max-width:640px;position:relative;z-index:2}
+  .lider--parado{top:50%}
+  .lado-esq{grid-column:1;grid-row:2 / 5;overflow-y:auto;padding:28px 24px 24px 32px;border-right:1px solid var(--cor-linha);display:flex;flex-direction:column;min-height:0}
+  .gaveta{position:relative;grid-column:3;grid-row:2 / 5;transform:none;max-height:none;border-radius:0;box-shadow:none;border-left:1px solid var(--cor-linha);z-index:5;background:var(--cor-fundo);min-height:0;left:auto;right:auto;bottom:auto}
+  .gaveta__linha{height:20px}
+  .gaveta__linha>*{display:none}
+  .gaveta__abas{grid-template-columns:repeat(4,auto);justify-content:start}
+  .gaveta__abas .chip{padding:0 14px}
+  .conversa{left:auto;right:0;top:var(--altura-topo);width:440px;max-height:none;border-radius:0;border-left:1px solid var(--cor-linha)}
+  .veu{display:none}
+  .trilho,.leitura,.dica,.borda{display:none!important}
+  .projeto:is([data-estado="pronta"],[data-estado="assistindo"]) :is(.rodape,.barra){display:none}
+  .projeto[data-segurando] .rodape{display:block;grid-column:2;grid-row:4;z-index:12}
+  .projeto[data-segurando] .raiox__faixa{max-width:560px;margin:0 auto 16px}
+  /* estados sem versão para aprovar: palco na largura toda; o rodapé (cartela) e a MESMA barra do celular descem
+     embaixo, centrados em 640 px. As ações nunca somem (rodada 4). */
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) :is(.gaveta,.lado-esq,.fita-pc){display:none}
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) .palco{grid-column:1 / -1;grid-row:2}
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) .ambiente{grid-column:1 / -1}
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) .rodape{grid-column:1 / -1;grid-row:3;width:100%;max-width:640px;justify-self:center}
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) .barra{grid-column:1 / -1;grid-row:4;width:100%;max-width:640px;justify-self:center;background:transparent;padding-bottom:24px}
+  .projeto:not([data-estado="pronta"]):not([data-estado="assistindo"]) .filme{height:min(520px,calc(100cqh - 24px))}
+  .projeto.projeto[data-estado="pergunta"] .filme{width:560px;height:min(340px,calc(100cqh - 24px));aspect-ratio:auto;border-radius:var(--raio-2)}
+  .projeto[data-estado="pergunta"] .recorte{width:max(134%,800px)}
+  .folha-pergunta{border-radius:var(--raio-3);margin-bottom:24px}
+  /* trabalhando no computador: a mesa em duas colunas, ocupando a tela */
+  .projeto.projeto[data-estado="trabalhando"] .rodape{grid-row:2 / 4;max-width:1180px;align-self:start;overflow:visible;padding-top:16px}
+  .cartela-trabalhando .mesa{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:40px;align-items:start}
+  .cartela-trabalhando .folha{grid-template-columns:repeat(4,1fr);gap:10px}
+  .ladrilhos{grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 20px}
+  .saldos{grid-template-columns:repeat(4,1fr)}
+  .duas-col{display:grid;grid-template-columns:1fr 1fr;column-gap:48px}
+  .pagina .grade-itens{display:grid;grid-template-columns:1fr 1fr;column-gap:40px}
+}
+.notas-dir{list-style:none}
+.notas-dir li{display:grid;grid-template-columns:52px 1fr;gap:10px;padding:12px 0;border-top:1px solid var(--cor-linha)}
+.notas-dir li:first-child{border-top:0}
+.notas-dir time{font:700 var(--t-rotulo)/1.5 var(--fonte-dado);color:var(--cor-tinta-2)}
+.notas-dir b{font:600 var(--t-apoio)/1.3 var(--fonte-texto)}
+.notas-dir p{font-size:var(--t-rotulo);line-height:1.45;color:var(--cor-tinta-2);margin-top:2px}
+.notas-dir li.agora{background:linear-gradient(90deg,rgb(232 38 28 / .12),transparent);border-left:3px solid var(--cor-lapis);padding-left:8px;margin-left:-11px}
+.notas-dir li.agora time{color:var(--cor-lapis-texto)}
+.pc-titulo{font:600 var(--t-titulo)/1.25 var(--fonte-texto);margin:10px 0 0;text-wrap:balance}
+.pc-titulo b{color:var(--cor-vez-texto);font-weight:600}
+.pc-ling{font:400 20px/1 var(--fonte-display);color:var(--cor-lapis-texto);letter-spacing:.03em;text-transform:uppercase}
+.pc-acoes{margin-top:auto;padding-top:20px;display:grid;grid-template-columns:1fr 1fr 48px;gap:8px}
+.pc-acoes .botao--vez{grid-column:1 / -1}
+.pc-fita{position:relative;height:96px;border-radius:var(--raio-1);background:#141210;overflow:hidden;border:1px solid #2A2622}
+.pc-fita__planos{position:absolute;left:0;right:0;top:20px;height:52px;display:flex;gap:2px}
+.pc-fita__planos img{height:100%;flex:1;min-width:0;object-fit:cover;opacity:.92}
+.pc-fita::before,.pc-fita::after{content:"";position:absolute;left:0;right:0;height:12px;background:repeating-linear-gradient(90deg,transparent 0 8px,#2A2622 8px 14px)}
+.pc-fita::before{top:4px}.pc-fita::after{bottom:4px}
+.pc-fita__cab{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:57%}
+.pc-fita__blocos{position:relative;height:22px;margin-top:8px}
+.pc-fita__blocos span{position:absolute;top:0;font:400 var(--t-rotulo)/1 var(--fonte-display);letter-spacing:.06em;color:var(--cor-tinta-2)}
+.pc-fita__nota{position:absolute;top:14px;width:12px;height:12px;border:2.5px solid var(--cor-lapis);border-radius:50%;transform:translateX(-6px)}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:120ms!important}
+  .desenha path{stroke-dashoffset:0}
+}
+</style>
+</head>
+<body>
+
+<!-- ================= MAPA DA MAQUETE ================= -->
+<section class="tela" id="t-mapa">
+  <div class="pagina mapa">
+    <div class="ptopo"><h1>Maquete · nova geração</h1><span class="aba71">Aba 71</span></div>
+    <p class="resumo">Contagem conferida. Projeto «Reel Super Kal 15-12».</p>
+    <p class="apoio">Toque numa tela. A seta de voltar de cada tela traz para cá. Rodada 4: os casos tristes também têm tela.</p>
+    <h2 class="rotulo">Projeto no celular</h2>
+    <a href="#contagem">A cópia chega conferida <small>momento-assinatura, 2 s</small></a>
+    <a href="#pronta">Pronta para aprovar <small>V2, melhor que a V1</small></a>
+    <a href="#segurar">Segurar o filme <small>o lápis mostra o que foi feito</small></a>
+    <a href="#pedido">Seu pedido <small>item a item, o que a contagem conferiu</small></a>
+    <a href="#ideia">A ideia <small>linguagem, 3 diretores, não repeti</small></a>
+    <a href="#feito">Feito com <small>acervo, ferramentas, levar para o programa</small></a>
+    <a href="#versoes">Versões <small>V2 contra V1, às cegas</small></a>
+    <a href="#conversa">Conversa <small>por rodada</small></a>
+    <h2 class="rotulo">Casos tristes e variações</h2>
+    <a href="#pronta~primeira">Primeira versão <small>sem anterior para comparar</small></a>
+    <a href="#versoes~perdeu">Nova perdeu da anterior <small>e chega mesmo assim</small></a>
+    <a href="#pronta~empate">Empatou com a anterior</a>
+    <a href="#pedido~fora">Comparação parcial <small>3 de 5 pontos comparáveis</small></a>
+    <a href="#contagem~ressalva">Contagem com ressalva <small>til na novidade</small></a>
+    <a href="#pedido~casos">Pedido com itens difíceis <small>não conferível, avisado, desfeito</small></a>
+    <a href="#ideia~solo">Fora do ULTRA <small>um diretor só</small></a>
+    <a href="#pronta~claro">Filme de imagem clara <small>teste de contraste das margens</small></a>
+    <h2 class="rotulo">Estados</h2>
+    <a href="#trabalhando">Trabalhando <small>montando</small></a>
+    <a href="#conferindo">Conferindo antes de te mostrar</a>
+    <a href="#conferindo~demorado">Conferindo há mais de 10 minutos</a>
+    <a href="#pergunta">Precisa de você <small>pergunta com quadro e palavra</small></a>
+    <a href="#pergunta~geral">Precisa de você <small>pergunta sem quadro (som de fundo)</small></a>
+    <a href="#aprovado">Aprovado <small>indo para o Dropbox</small></a>
+    <a href="#entregue">Entregue</a>
+    <a href="#parou">Parou <small>erro do servidor</small></a>
+    <h2 class="rotulo">Páginas</h2>
+    <a href="#acervo">Acervo <small>filtros, texturas, legendas, trilhas, imagens</small></a>
+    <a href="#ferramentas">Ferramentas da equipe <small>a melhor para cada função, saldos, fila</small></a>
+  </div>
+</section>
+
+<!-- ================= PROJETO ================= -->
+<section class="tela pelicula" id="t-projeto">
+<div class="projeto" id="projeto" data-estado="pronta">
+  <div class="ambiente" aria-hidden="true"><img id="amb" src="img/gancho_g.jpg" alt=""></div>
+
+  <header class="topo">
+    <a class="topo__voltar" href="#mapa" aria-label="Voltar para Projetos"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
+    <span class="topo__nome" id="nome">Reel Super Kal <span style="white-space:nowrap">15-12</span></span>
+    <span class="luz rotulo" id="luz"><i></i><span id="luz-txt">Pronta</span></span>
+    <button class="topo__som so-celular" aria-label="Som do filme"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg></button>
+  </header>
+
+  <!-- lado esquerdo (só computador, estado pronta) -->
+  <aside class="lado-esq so-pc">
+    <span class="pc-ling">Bastidor vivo</span>
+    <p class="pc-titulo" data-frase></p>
+    <div class="veredito" style="margin-top:16px" data-veredito></div>
+    <h3 class="rotulo" style="color:var(--cor-tinta-2);margin:28px 0 4px">Notas do diretor</h3>
+    <ol class="notas-dir">
+      <li><time>0:00</time><div><b>Abre com uma pergunta</b><p>«O que vai nessa sacola?» entra na palavra. Seu pedido.</p></div></li>
+      <li><time>0:20</time><div><b>A pessoa que entra revela a loja</b><p>A passagem da linguagem Bastidor vivo.</p></div></li>
+      <li class="agora"><time>0:25</time><div><b>A música vira aqui</b><p>Na resposta «nota 10», a trilha sobe e a câmera fecha na batida.</p></div></li>
+      <li><time>0:38</time><div><b>Imagem achada pela frase</b><p>«cliente com a sacola», no seu vídeo 2.</p></div></li>
+      <li><time>0:42</time><div><b>Fecha só com texto</b><p>Sem logo girando: repetia os últimos 3 filmes.</p></div></li>
+    </ol>
+    <div class="pc-acoes">
+      <button class="botao botao--vez" data-vai="aprovado" data-v-aprovar>Aprovar a V2</button>
+      <button class="botao botao--sec"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>Marcar</button>
+      <button class="botao botao--sec botao--icone" aria-label="Conversa" data-conversa><svg class="ico" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+    </div>
+  </aside>
+
+  <div class="palco" id="palco">
+    <div class="filme" id="filme">
+      <img id="quadro" src="img/gancho_g.jpg" alt="Quadro do filme: senhor sorrindo em frente ao Super Kal, com o texto O que vai nessa sacola?">
+      <div class="luzmesa"></div>
+      <!-- pergunta: o quadro do material do dono, com a boca no centro; o lápis segue as coordenadas do rosto -->
+      <div class="recorte"><img src="img/pergunta.jpg" alt="Seu vídeo 3 aos 0:44: o senhor falando, de perto"><svg class="lapis desenha" viewBox="0 0 100 60" preserveAspectRatio="none"><path pathLength="1" d="M10 30C8 12 80 4 92 26c8 16-30 30-58 28C14 52 4 40 14 24"/></svg></div>
+      <div class="onda"><img src="img/onda.png" alt="O som de fundo do filme, em onda"></div>
+      <span class="marca-onde rotulo luz" id="marca-onde">Seu vídeo 3 · 0:44</span>
+      <div class="raiox" aria-hidden="true">
+        <svg class="lapis desenha" viewBox="0 0 100 100" preserveAspectRatio="none" style="left:16%;top:12%;width:66%;height:32%"><path pathLength="1" d="M48 6C22 4 6 26 10 52c4 28 34 44 60 36 24-8 28-36 18-58C80 12 60 4 36 10"/></svg>
+        <span class="raiox__nota" style="left:6px;top:45%">segue o rosto</span>
+        <svg class="lapis desenha" viewBox="0 0 100 20" preserveAspectRatio="none" style="left:10%;top:67.5%;width:80%;height:14px"><path pathLength="1" d="M2 12C30 6 70 16 98 8"/></svg>
+        <span class="raiox__nota" style="right:6px;top:72%">entrou na palavra <em>0:01,2</em></span>
+      </div>
+      <div class="filme__prog"><i id="prog"></i></div>
+    </div>
+
+    <!-- borda da película (margem esquerda do celular) -->
+    <div class="borda">
+      <span class="borda__marca">Bastidor vivo <span data-marca>· V2 · Super Kal</span></span>
+      <div style="display:flex;flex-direction:column;align-items:center">
+        <span class="borda__tempo"><span id="tempo">0:00</span><small>de 0:44</small><small class="bloco" id="bloco">GANCHO</small></span>
+        <button class="borda__play" aria-label="Tocar o filme" id="play-borda"><svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M7 4l13 8-13 8z"/></svg></button>
+      </div>
+    </div>
+
+    <!-- trilho de gavetas: sem número no selo (rodada 4: uma fração só na tela, a do veredito) -->
+    <nav class="trilho" aria-label="O que tem dentro desta versão">
+      <button data-abre="pedido"><span class="trilho__bola"><svg class="ico" viewBox="0 0 24 24" style="color:#FF4A3D"><path d="M5 12l4 4 10-10"/></svg></span><span class="trilho__rot">Pedido</span></button>
+      <button data-abre="ideia"><span class="trilho__bola"><span class="cores4"><i style="background:#E5231B"></i><i style="background:#F4EFE4"></i><i style="background:#3a4252"></i><i style="background:#F5B84D"></i></span></span><span class="trilho__rot">Ideia</span></button>
+      <button data-abre="feito"><span class="trilho__bola"><img src="img/prova-cinema-quente.jpg" alt=""></span><span class="trilho__rot">Feito com</span></button>
+      <button data-abre="versoes"><span class="trilho__bola" style="font:400 17px/1 var(--fonte-display)" data-bola-versoes>V1</span><span class="trilho__rot">Versões</span></button>
+      <button id="lapis-bt" aria-pressed="false"><span class="trilho__bola"><svg class="ico" viewBox="0 0 24 24" style="color:#FF4A3D"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4zM14 6l3 3"/></svg></span><span class="trilho__rot">Lápis</span></button>
+    </nav>
+
+    <div class="dica" id="dica"><svg class="ico" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M9 11V5a2 2 0 014 0v6M13 10V8a2 2 0 014 0v4M17 11a2 2 0 014 0v3a7 7 0 01-7 7h-1a7 7 0 01-6-3l-3-5a2 2 0 013-2l2 2"/></svg>Segure o filme e veja o que fiz</div>
+
+    <!-- momento-assinatura -->
+    <div class="contagem" id="contagem" aria-live="polite">
+      <div class="lider">
+        <div class="lider__varre" id="varre"></div>
+        <div class="lider__aro"></div><div class="lider__aro2"></div>
+        <div class="lider__num" id="num">6</div>
+        <svg class="lapis" id="circulo2" viewBox="0 0 100 100" preserveAspectRatio="none" style="display:none"><path pathLength="1" d="M50 8C20 6 6 30 9 54c3 26 30 40 55 36 26-4 32-30 28-50C88 18 66 6 40 12"/></svg>
+      </div>
+      <div class="contagem__crit" id="crit">Pedido</div>
+      <div class="contagem__fila" id="fila"></div>
+      <button class="contagem__pular" id="pular">Toque para pular</button>
+    </div>
+
+    <div class="lider lider--parado" aria-hidden="true">
+      <div class="lider__varre"></div><div class="lider__aro"></div><div class="lider__aro2"></div>
+      <div class="lider__num">conferindo</div>
+    </div>
+
+    <!-- computador: a fita com as notas do lápis -->
+    <div class="fita-pc so-pc">
+      <div class="pc-fita">
+        <div class="pc-fita__planos" id="pcplanos"></div>
+        <i class="pc-fita__nota" style="left:2%"></i><i class="pc-fita__nota" style="left:46%"></i><i class="pc-fita__nota" style="left:57%"></i><i class="pc-fita__nota" style="left:86%"></i>
+        <div class="pc-fita__cab"></div>
+      </div>
+      <div class="pc-fita__blocos"><span style="left:0">GANCHO</span><span style="left:20%">CONTEXTO</span><span style="left:46%">VIRADA</span><span style="left:58%;color:var(--cor-lapis-texto)">AUGE</span><span style="left:87%">CONVITE</span></div>
+    </div>
+  </div>
+
+  <!-- rodapé: o conteúdo de cada estado, com a altura dele -->
+  <div class="rodape" id="rodape">
+    <div class="leitura" id="leitura">
+      <p class="leitura__frase" data-frase></p>
+      <button class="veredito" data-abre="pedido" data-veredito></button>
+    </div>
+
+    <div class="raiox__faixa">
+      <p><span>Neste segundo</span>O título entra na palavra «sacola». A câmera anda junto e para na frase forte.</p>
+      <div class="antesdepois" role="group" aria-label="Ver o filme ou o vídeo original">
+        <button class="chip" aria-pressed="true" data-ad="depois">O filme</button>
+        <button class="chip" aria-pressed="false" data-ad="antes">Seu vídeo original</button>
+      </div>
+    </div>
+
+    <div class="cartela cartela-conferindo">
+      <div class="etapas"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="agora"></i><i></i></div>
+      <p class="estado__titulo">Conferindo antes de te mostrar</p>
+      <p class="estado__apoio">A nova versão só aparece quando passar em tudo.</p>
+      <p class="demorado">Ainda conferindo. Prefiro demorar a te mostrar com erro.</p>
+      <ul class="promessas" id="promessas"></ul>
+    </div>
+
+    <div class="cartela cartela-trabalhando">
+      <div class="etapas"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="agora"></i><i></i><i></i></div>
+      <p class="rotulo" style="color:var(--cor-vez-texto)">Etapa 4 de 6 · Montando</p>
+      <p class="estado__titulo" style="margin-top:6px">Linguagem escolhida: Bastidor vivo</p>
+      <p class="estado__apoio">A fala do cliente é a espinha. O dia na loja entra como prova.</p>
+      <div class="mesa">
+        <div>
+          <p class="sub-rotulo">Do seu material</p>
+          <p class="apoio">Circulei o que abre o filme. Risquei o que ficou fraco.</p>
+          <div class="folha" id="folha"></div>
+        </div>
+        <div>
+          <p class="sub-rotulo">Já decidido</p>
+          <ul class="decidido" id="decidido"></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="cartela cartela-aprovado">
+      <span class="carimbo">Aprovado</span>
+      <p class="estado__titulo">Levando para a sua pasta do Dropbox</p>
+      <p class="estado__apoio">Super Kal / Reel Super Kal 15-12 / 1 - Vídeos. Você não precisa fazer nada.</p>
+      <div class="progresso"><i></i></div>
+    </div>
+
+    <div class="cartela cartela-entregue">
+      <span class="carimbo">Entregue</span>
+      <p class="estado__titulo">Está na sua pasta, com a capa</p>
+      <p class="estado__apoio">O cliente pode aprovar pelo link, sem baixar nada.</p>
+      <button class="linha-programa"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span><b>Abrir a pasta no Dropbox</b><small>Vídeo, capa e a montagem editável (pasta 7)</small></span><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+
+    <div class="cartela cartela-parou">
+      <div class="cartao-invertido">
+        <p class="rotulo">Parou na montagem</p>
+        <p class="estado__titulo">O servidor ficou sem espaço por um momento.</p>
+        <p class="estado__apoio">Nada do seu material se perdeu. Tentando de novo, ele recomeça da montagem.</p>
+      </div>
+    </div>
+
+    <!-- pergunta única: o texto vem PRONTO do motor (precisa_de_voce.pergunta), nunca da frase "Parei antes de gastar mais" -->
+    <div class="folha-pergunta" role="region" aria-labelledby="pq">
+      <div class="pergunta-fala">
+        <div><p class="rotulo" style="color:var(--cor-tinta-2)" id="pq-rot">O que ele diz</p><p id="pq-fala">«uma pessoa que eu estimo <u>muito</u>»</p></div>
+        <button class="ouvir"><svg class="ico" viewBox="0 0 24 24" style="width:16px;height:16px;fill:currentColor;stroke:none"><path d="M7 4l13 8-13 8z"/></svg>Ouvir 3 s</button>
+      </div>
+      <p class="rotulo" style="color:var(--cor-vez-texto)">Uma pergunta</p>
+      <h2 id="pq">Aqui não há pausa para cortar sem comer o «muito». Posso tirar essa frase do filme?</h2>
+      <p class="perde" id="pq-perde"><b>Se tirar</b>O filme perde 3 s dessa fala. O resto fica igual.</p>
+      <p class="apoio calma">Tentei resolver sozinho antes de te chamar. Depois da resposta, confiro tudo de novo.</p>
+      <div class="botoes">
+        <button class="botao botao--vez" data-vai="conferindo" id="pq-sim">Pode tirar a frase</button>
+        <button class="botao botao--sec"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>Prefiro outra saída</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- barra de uma linha -->
+  <div class="barra" id="barra-acao"></div>
+
+  <!-- ================= GAVETAS ================= -->
+  <div class="veu" data-fecha></div>
+  <section class="gaveta" id="gaveta" aria-label="Dentro da versão">
+    <div class="gaveta__cabeca">
+      <div class="gaveta__linha so-celular"><span class="gaveta__titulo" data-gaveta-tit>Dentro da V2</span><span class="alca"></span><button class="gaveta__fechar" data-fecha aria-label="Fechar"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="gaveta__linha so-pc"></div>
+      <div class="gaveta__abas" role="tablist">
+        <button class="chip" role="tab" data-aba="pedido">Pedido</button>
+        <button class="chip" role="tab" data-aba="ideia">Ideia</button>
+        <button class="chip" role="tab" data-aba="feito">Feito com</button>
+        <button class="chip" role="tab" data-aba="versoes">Versões</button>
+      </div>
+    </div>
+    <div class="gaveta__corpo">
+      <!-- SEU PEDIDO -->
+      <div class="painel" id="p-pedido">
+        <h2>Seu pedido, item a item</h2>
+        <p class="cita">«Música menos triste e um gancho que pergunte alguma coisa. Até 45 segundos. Sem a nossa logo.»</p>
+        <ul class="lista" id="lista-pedido" style="margin-top:10px"></ul>
+        <h3>O que a contagem conferiu</h3>
+        <p class="apoio" style="margin:-4px 0 6px">Medido no filme pronto, depois de montar.</p>
+        <ul class="conferiu" id="conferiu"></ul>
+        <div id="bloco-juri"></div>
+      </div>
+
+      <!-- A IDEIA -->
+      <div class="painel" id="p-ideia">
+        <h2>A ideia deste filme</h2>
+        <div class="rolo">
+          <p class="rotulo">Linguagem do filme · 1 de 8</p>
+          <p class="rolo__nome">Bastidor vivo</p>
+          <div class="rolo__cores"><span><i style="background:#E5231B"></i>vermelho</span><span><i style="background:#F4EFE4"></i>creme</span><span><i style="background:#0A0D12"></i>noite</span><span><i style="background:#F5B84D"></i>âmbar</span></div>
+          <dl>
+            <dt>Letra</dt><dd>pesada, legenda forte em vermelho</dd>
+            <dt>Câmera</dt><dd>anda junto e para na frase forte</dd>
+            <dt>Corte</dt><dd>quem entra no plano revela o próximo</dd>
+            <dt>Som</dt><dd>a música baixa quando alguém fala</dd>
+            <dt>Fecho</dt><dd>só texto, sem logo</dd>
+          </dl>
+          <p class="rolo__porque">Por que esta: o filme é bastidor. A fala do cliente é a espinha e o dia na loja é a prova.</p>
+        </div>
+        <p class="apoio" style="margin-top:10px">Não usei Oferta de varejo: não há preço para bater no tempo da música.</p>
+        <h3 id="tit-diretores">3 diretores, 1 escolhido</h3>
+        <p class="apoio" style="margin:-4px 0 4px" id="apoio-diretores">Nota que cada um deu ao plano, antes de montar. A contagem do filme pronto é outra conta, medida depois.</p>
+        <div id="diretores"></div>
+        <h3>Não repeti dos últimos filmes</h3>
+        <ul class="lista" id="lista-repeti"></ul>
+      </div>
+
+      <!-- FEITO COM -->
+      <div class="painel" id="p-feito">
+        <h2>Feito com</h2>
+        <div id="lista-feito" style="margin-top:6px"></div>
+        <h3>Quem fez cada parte</h3>
+        <div id="lista-ferr"></div>
+        <a class="ver" href="#ferramentas" style="margin-top:4px">Ver todas as ferramentas ›</a>
+        <h3>Levar para o seu programa</h3>
+        <p class="apoio" style="margin-bottom:10px">A montagem inteira, editável, para mexer no seu computador.</p>
+        <div class="programas">
+          <div class="programa"><span class="programa__ico" style="background:#2b0d3b;color:#E9A6FF">Pr</span><span><b>Premiere Pro</b><small>Abre a montagem como está</small></span></div>
+          <div class="programa"><span class="programa__ico" style="background:#1d2a33;color:#8FD3FF">Dv</span><span><b>DaVinci Resolve e Final Cut</b><small>Abre a montagem como está</small></span></div>
+        </div>
+        <p class="apoio" style="margin-top:10px">A legenda em texto e um leia-me vão junto. As gravações são as suas, pelos mesmos nomes.</p>
+        <button class="botao botao--sec botao--largo" style="margin-top:12px"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 12v5M9.5 14.5L12 17l2.5-2.5"/></svg>Mandar para a pasta 7 do Dropbox</button>
+        <p class="enviado"><svg class="tique" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M3 13c2 1 4 3 5 5 3-6 8-11 13-14"/></svg>Já está em «7 - Projeto editável» desde a aprovação da V1.</p>
+      </div>
+
+      <!-- VERSÕES -->
+      <div class="painel" id="p-versoes">
+        <h2>Versões</h2>
+        <div id="versoes-juri" style="margin-top:10px"></div>
+        <h3>Todas</h3>
+        <div id="lista-versoes"></div>
+        <p class="apoio" style="margin-top:14px">Só ganha número a versão que passou em tudo. Tentativa que não passou não aparece.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONVERSA por rodada -->
+  <section class="conversa" id="conversa" aria-label="Conversa">
+    <div class="gaveta__cabeca"><div class="gaveta__linha"><span class="gaveta__titulo">Conversa</span><span class="alca so-celular"></span><button class="gaveta__fechar" data-fecha aria-label="Fechar"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
+    <div class="conversa__corpo">
+      <div class="rodada">
+        <button class="rodada__cab"><b>Rodada da V1</b><span>Seu pedido · montada e conferida</span></button>
+      </div>
+      <div class="rodada" style="border-top:1px solid var(--cor-linha)">
+        <div class="rodada__cab"><b>Rodada da V2</b><span>hoje, 14:02</span></div>
+        <p class="fala fala--dono"><small>Você · áudio de 9 s</small>A música tá triste. Bota uma mais pra cima e abre com uma pergunta.</p>
+        <p class="fala fala--editor"><small>Editor</small>Troquei a trilha pela Amanhecer, mais leve, e o filme agora abre com «O que vai nessa sacola?». Conferi tudo antes de te mostrar.</p>
+        <p class="fala fala--dono"><small>Você · marcou 0:25</small>Aqui ficou ótimo.</p>
+        <p class="fala fala--editor"><small>Editor</small>Anotei: a virada da música no 0:25 fica como está nas próximas.</p>
+      </div>
+    </div>
+    <div class="conversa__envio">
+      <input aria-label="Escreva para o editor" placeholder="Escreva ou segure o microfone">
+      <button class="botao botao--sec botao--icone" aria-label="Segure para falar"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+    </div>
+  </section>
+</div>
+</section>
+
+<!-- ================= ACERVO ================= -->
+<section class="tela" id="t-acervo">
+  <div class="pagina">
+    <div class="ptopo"><a class="topo__voltar" href="#mapa" aria-label="Voltar" style="color:var(--cor-tinta)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a><h1>Acervo</h1></div>
+    <p class="resumo">61 filtros de cor, 79 texturas, 40 legendas e as trilhas da casa.</p>
+    <p class="apoio">Tudo liberado para usar. Cada item diz em que filme entrou.</p>
+    <div class="segmentos" role="tablist" id="abas-acervo">
+      <button class="chip" data-acv="filtros">Filtros de cor</button>
+      <button class="chip" data-acv="texturas">Texturas</button>
+      <button class="chip" data-acv="legendas">Legendas</button>
+      <button class="chip" data-acv="trilhas">Trilhas</button>
+      <button class="chip" data-acv="imagens">Achar imagem</button>
+    </div>
+    <div id="acervo-corpo"></div>
+  </div>
+</section>
+
+<!-- ================= FERRAMENTAS ================= -->
+<section class="tela" id="t-ferramentas">
+  <div class="pagina">
+    <div class="ptopo"><a class="topo__voltar" href="#mapa" aria-label="Voltar" style="color:var(--cor-tinta)"><svg class="ico" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a><h1>Ferramentas da equipe</h1></div>
+    <p class="resumo">Para cada função, a melhor que funciona agora.</p>
+    <p class="apoio">Qualidade primeiro, preço depois. Nota com tique foi medida por nós. Nota em cinza, com «estimada», ainda não foi medida aqui.</p>
+    <div class="pede">
+      <p><b>2 pedidos esperam o seu pode</b>US$ 0,95 no total, nas suas contas da ElevenLabs e da DaVinci AI.</p>
+      <a class="botao botao--vez" href="#ferramentas-fila">Ver e autorizar</a>
+    </div>
+    <div class="secao"><h2>Saldo de cada plataforma</h2>
+      <p class="nota-prova">Sem gastar nada para ler. Nunca mostra saldo de conta de anúncio.</p>
+      <div class="saldos" id="saldos"></div>
+    </div>
+    <div class="duas-col">
+      <div class="secao"><h2>A escolhida de cada função</h2><div id="funcoes"></div></div>
+      <div class="secao" id="ferramentas-fila"><h2>Pedidos para as suas plataformas</h2>
+        <p class="nota-prova">Quando a melhor ferramenta é uma conta sua, o pedido entra nesta fila e a equipe gera lá. fal e Higgsfield já têm o seu pode permanente; as outras esperam você.</p>
+        <ul class="fila" id="fila-ger"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const TIQUE='<svg class="tique" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13c2 1 4 3 5 5 3-6 8-11 13-14"/></svg>';
+const TIQUE_T='<svg class="tique tique--trac" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13c2 1 4 3 5 5 3-6 8-11 13-14"/></svg>';
+const TIL='<svg class="tique tique--til" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c3-5 6-5 9-2s6 3 9-2"/></svg>';
+const VAZIO='<svg class="tique tique--vazio" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>';
+const VOLTA='<svg class="tique tique--volta" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5V3M5.5 7.5A8 8 0 1 1 4 13"/></svg>';
+const CIRC='<svg class="lapis desenha" viewBox="0 0 100 60" preserveAspectRatio="none"><path pathLength="1" d="M8 32C6 12 70 4 92 20c12 9 2 30-30 33C30 56 4 46 7 28 9 16 40 9 64 11"/></svg>';
+const SETA='<svg class="ico" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M9 5l7 7-7 7"/></svg>';
+const PLAY='<svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M7 4l13 8-13 8z"/></svg>';
+const MIC='<svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>';
+const CONV='<svg class="ico" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>';
+const PASTA='<svg class="ico" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>';
+const CLAQ='<svg class="ico" viewBox="0 0 24 24"><path d="M4 9h16v11H4zM4 9l2-5h12l2 5M9 4l-2 5M15 4l2 5"/></svg>';
+const SINO='<svg class="ico" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"/></svg>';
+
+/* ---------- dados de exemplo (Super Kal). Números das versões = numero_mostrado: o dono nunca vê buraco. ---------- */
+const QUADROS=[['gancho',0],['f_2_9',2.9],['f_4_0',4],['f_6_4',6.4],['f_9_17',9.2],['f_20_17',20.2],['f_22_63',22.6],['f_23_8',23.8],['f_25_07',25.1],['f_26_3',26.3],['f_32_07',32.1],['f_38_8',38.8],['fecho',42]];
+const BLOCOS=[['GANCHO',0,2.9],['CONTEXTO',2.9,20],['VIRADA',20,25],['AUGE',25,38],['CONVITE',38,44]];
+const PROMESSAS=['Fala sem corte','Sem voz de fora','Fundo natural','Legenda fiel à fala','Imagem firme','Nada inventado'];
+/* a contagem: 5 conferências MEDIDAS no filme pronto (qa.json + juri_cego.notas da própria versão). Uma fonte só,
+   igual dentro e fora do ULTRA. Durante a contagem aparece só a palavra; a medida fica no Pedido. */
+const CONT=[
+ {n:'Pedido',m:'4 de 4 itens feitos.'},
+ {n:'Gancho',m:'A primeira troca de imagem vem aos 0,4 s.'},
+ {n:'Ritmo',m:'Nenhum trecho parado por mais de 2,8 s.'},
+ {n:'Novidade',m:'Nada igual aos 3 últimos filmes do Super Kal.',r:'A trilha Amanhecer também entrou no filme de 02/12.'},
+ {n:'Verdade',m:'As 6 conferências de acabamento passaram:',p:1}
+];
+const PEDIDO_BASE=[
+ {e:'atendido',t:'Música menos triste',s:'Antes: <b>70 Abas</b>, pesada. Agora: <b>Amanhecer</b>, mais leve.',a:`<button class="play44" aria-label="Ouvir a música nova">${PLAY}</button>`},
+ {e:'atendido',t:'Um gancho que pergunte',s:'Agora abre com <b>«O que vai nessa sacola?»</b>',lado:1,a:`<button class="ver">Ver <em>0:00</em></button>`},
+ {e:'atendido',t:'Até 45 segundos',s:'Tinha <b>47 s</b>. Agora tem <b>44 s</b>.',a:''},
+ {e:'atendido',t:'Sem a nossa logo',s:'Nenhuma marca da creat.MTT no filme. Só a do Super Kal.',a:`<button class="ver">Ver <em>0:42</em></button>`}
+];
+/* os 4 estados do motor (qa/pedido_atendido.py). "não atendido" segura a entrega: nunca chega a uma versão mostrada. */
+const PEDIDO_CASOS=[
+ {e:'atendido',t:'Música menos triste',s:'Antes: <b>70 Abas</b>, pesada. Agora: <b>Amanhecer</b>, mais leve.',a:`<button class="play44" aria-label="Ouvir a música nova">${PLAY}</button>`},
+ {e:'nao_conferivel',t:'Um gancho que pergunte',s:'Fiz: abre com <b>«O que vai nessa sacola?»</b>. Não tenho régua para conferir, porque a V1 abria sem gancho.',a:`<button class="ver">Ver <em>0:00</em></button>`},
+ {e:'avisado',t:'Até 45 segundos',s:'Avisei antes de montar que não dá: a fala do cliente sozinha tem 46 s. Ficou com <b>47 s</b>.',a:''},
+ {e:'desfeito',t:'Sem a nossa logo',s:'Feito na V1, mas voltou na V2. Se não foi você quem pediu, toque em Refazer.',a:`<button class="botao botao--sec" style="min-height:44px;font-size:15px">Refazer</button>`}
+];
+const ESTADO_ITEM={atendido:[TIQUE,''],nao_conferivel:[TIQUE_T,'Feito, sem régua'],avisado:[VAZIO,'Avisei antes'],desfeito:[VOLTA,'Voltou ao que era']};
+const JURI={ // critério: [anterior, nova]
+ ganhou:[['Gancho','7,5','9,0'],['Ritmo','8,0','9,0'],['Seu pedido','6,0','10'],['Novidade','5,5','7,5'],['Verdade','10','10']],
+ empate:[['Gancho','7,5','9,0'],['Ritmo','9,0','7,5'],['Seu pedido','9,0','9,0'],['Novidade','7,0','7,0'],['Verdade','10','10']],
+ perdeu:[['Gancho','9,0','9,0'],['Ritmo','9,5','7,5'],['Seu pedido','8,0','10'],['Novidade','8,5','7,0'],['Verdade','10','10']],
+ fora:[['Gancho','7,5','9,0'],['Ritmo','8,0','9,0'],['Seu pedido','fora','fora'],['Novidade','fora','fora'],['Verdade','10','10']]
+};
+const DIRETORES=[
+ {n:'Diretor da retenção',m:'8,6',v:1,i:'«A pergunta da sacola abre a porta e cada cliente responde com o que leva do Super Kal.»',ns:['9,0','9,0','10','7,5','7,5']},
+ {n:'Diretor do gancho',m:'8,1',i:'«Abre no preço gritado e corta para a fila do caixa.»',ns:['9,5','7,0','9,0','7,5','7,5']},
+ {n:'Diretor da emoção',m:'7,4',i:'«Começa no silêncio do carro e só abre a música no abraço.»',ns:['6,0','7,5','8,0','8,0','7,5']}
+];
+const REPETI=[
+ {t:'Gancho com número na tela',s:'Estava em 2 dos últimos 3 filmes do Super Kal.'},
+ {t:'Fecho com a logo girando',s:'Repetia os últimos 3. Agora fecha só com texto.'},
+ {t:'Legenda branca em caixa alta',s:'Troquei pela palavra que acende, em vermelho.'},
+ {t:'Trilha 70 Abas',s:'Entrou na V1 e no filme de 02/12.'}
+];
+const FEITO=[
+ {img:'img/prova-cinema-quente.jpg',t:'Filtro de cor',n:'Cinema quente',v:'35%',s:'Pele quente, fim de tarde.'},
+ {img:'img/prova-tex-grao-fino.jpg',t:'Textura',n:'Grão fino',v:'6%',s:'Tira o ar de celular sem sujar a fala.'},
+ {aa:1,t:'Legenda',n:'Palavra que acende',v:'vermelho',s:'A palavra forte acende na hora em que é dita.'},
+ {img:'img/f_25_07_p.jpg',t:'Trilha',n:'Amanhecer',v:'0:44',s:'112 batidas por minuto. Vira aos 0:31, no abraço.'},
+ {img:'img/bruto7.jpg',t:'Imagem achada pela frase',n:'«cliente com a sacola»',v:'',s:'Achei no seu vídeo 2, aos 0:08.'}
+];
+const FERR=[
+ ['Ouvir a fala','Whisper, programa aberto de transcrição. Grátis, e a melhor nota entre os que funcionam no nosso servidor.'],
+ ['Achar imagem pela frase','SigLIP 2, que entende imagem e frase. Acertou 8 de 8 no seu material.'],
+ ['Batida da música','Beat This, medidor de batida. Acertou o andamento em 11 de 12 músicas.'],
+ ['Recorte da pessoa','BiRefNet, recortador de pessoa. Nota 9, e o seu vídeo não sai do nosso servidor.']
+];
+
+/* ---------- cenários (casos tristes): #tela~cenario ---------- */
+const CEN_BASE={v:'V2',ant:'V1',juri:'ganhou',til:false,diretores:3,pedido:'base',claro:false};
+const CENARIOS={
+ primeira:{v:'V1',ant:null,juri:null},
+ perdeu:{juri:'perdeu'}, empate:{juri:'empate'}, fora:{juri:'fora'},
+ ressalva:{til:true}, solo:{diretores:1}, casos:{pedido:'casos'}, claro:{claro:true}
+};
+let C={...CEN_BASE};
+
+function frase(){ return C.ant ? `Desde a ${C.ant}: <b>música mais leve</b> e o gancho agora pergunta.` : 'Primeira montagem do seu pedido.'; }
+function linhaJuri(){
+  if(!C.ant) return 'Primeira versão do seu pedido.';
+  return {ganhou:`Ficou melhor que a ${C.ant}.`,fora:`Ficou melhor que a ${C.ant}.`,empate:`Empatou com a ${C.ant}.`,perdeu:`<span class="til">~</span>A ${C.ant} foi melhor no ritmo.`}[C.juri];
+}
+function veredito(){
+  const n=C.til?'4 de 5':'5 de 5';
+  const l1=C.til?'<strong>conferências sem ressalva.</strong>':'<strong>conferências passaram.</strong>';
+  const l2=C.til?'A trilha repete um filme recente.':linhaJuri();
+  return `<span class="veredito__nota">${n}${CIRC}</span><span class="veredito__txt">${l1}<br>${l2}</span><svg class="ico" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>`;
+}
+function renderCenario(){
+  $$('[data-frase]').forEach(e=>e.innerHTML=frase());
+  $$('[data-veredito]').forEach(e=>{e.innerHTML=veredito(); e.setAttribute('aria-label',e.textContent.replace(/\s+/g,' ').trim()+'. Abrir seu pedido');});
+  $$('[data-marca]').forEach(e=>e.textContent=`· ${C.v} · Super Kal`);
+  $$('[data-v-aprovar]').forEach(e=>e.textContent=`Aprovar a ${C.v}`);
+  $('[data-gaveta-tit]').textContent=`Dentro da ${C.v}`;
+  $('[data-bola-versoes]').textContent=C.ant?C.ant:C.v;
+  // pedido
+  const itens=C.pedido==='casos'?PEDIDO_CASOS:PEDIDO_BASE;
+  $('#lista-pedido').innerHTML=itens.map(p=>{const [ic,rot]=ESTADO_ITEM[p.e];return `<li>${ic}<span class="tit">${p.t}</span><span class="acao">${p.a}</span>${rot?`<span class="estado-item">${rot}</span>`:''}<span class="sub">${p.s}</span>${(p.lado&&C.ant)?`<div class="lado"><figure><img src="img/f_20_17_g.jpg" alt=""><figcaption>${C.ant}</figcaption></figure><svg viewBox="0 0 28 28"><path d="M3 14h20M17 8l6 6-6 6"/></svg><figure><img src="img/gancho_g.jpg" alt=""><figcaption>${C.v}</figcaption></figure></div>`:''}</li>`}).join('');
+  $('#conferiu').innerHTML=CONT.map((c,i)=>{const til=C.til&&i===3;return `<li>${til?TIL:TIQUE}<b>${c.n}</b><span>${til?c.r:c.m}</span>${c.p?`<ul class="promessas">${PROMESSAS.map(p=>`<li style="color:var(--cor-tinta)">${TIQUE}${p}</li>`).join('')}</ul>`:''}</li>`}).join('');
+  // júri cego (Pedido e Versões)
+  let jb='', jv='';
+  if(!C.ant){
+    jb=`<h3>Ficou melhor que a anterior?</h3><p class="apoio">É a primeira versão. Da próxima em diante, comparo cada versão nova com a anterior sem saber qual é qual.</p>`;
+    jv=`<p class="frase-juri">${C.v} é a primeira. Ainda não há com o que comparar.</p>`;
+  } else {
+    const rows=JURI[C.juri];
+    const tab='<table class="tabela"><tr><th>Ponto</th><th>'+C.ant+'</th><th>'+C.v+'</th></tr>'+rows.map(([c,a,b])=>{
+      if(a==='fora') return `<tr><td>${c}</td><td class="fora" colspan="2">não deu para comparar</td></tr>`;
+      const fa=parseFloat(a.replace(',','.')),fb=parseFloat(b.replace(',','.'));
+      return `<tr><td>${c}</td><td class="${fa>fb?'vence':''}">${fa>fb?`<span>${a}${CIRC}</span>`:a}</td><td class="${fb>fa?'vence':''}">${fb>fa?`<span>${b}${CIRC}</span>`:b}</td></tr>`}).join('')+'</table>';
+    const TX={
+      ganhou:[`Julguei a ${C.v} e a ${C.ant} sem saber qual era qual. A ${C.v} ficou melhor no gancho, no ritmo, no pedido e na novidade. Empate na verdade.`,''],
+      empate:[`Julguei as duas sem saber qual era qual: empate. A ${C.v} ganhou no gancho e perdeu no ritmo.`,''],
+      perdeu:[`Julguei as duas sem saber qual era qual. A ${C.ant} ficou melhor no ritmo e na novidade.`,`<div class="aviso-juri"><span class="til">~</span><span>Mostro a ${C.v} porque ela passou em todas as conferências e faz o que você pediu. A ${C.ant} continua aqui, se você preferir.</span></div><button class="botao botao--sec botao--largo" style="margin-bottom:14px">Comparar no mesmo segundo</button>`],
+      fora:[`Julguei as duas sem saber qual era qual. A ${C.v} ficou melhor no gancho e no ritmo. Empate na verdade.`,`<p class="apoio" style="margin:-6px 0 14px">Comparei 3 pontos de 5. Pedido e novidade ficam de fora: a ${C.ant} é de antes dessas conferências.</p>`]
+    }[C.juri];
+    jb=`<h3>Ficou melhor que a ${C.ant}?</h3><p class="frase-juri">${TX[0]}</p>${TX[1]}${tab}`;
+    jv=`<p class="frase-juri">${TX[0]}</p>${TX[1]}${C.juri==='perdeu'?'':'<button class="botao botao--sec botao--largo">Comparar no mesmo segundo</button>'}`;
+  }
+  $('#bloco-juri').innerHTML=jb; $('#versoes-juri').innerHTML=jv;
+  $('#lista-versoes').innerHTML=`<div class="versao"><img src="img/gancho_p.jpg" alt=""><div><b>${C.v}</b> <span class="selo selo--pronta">PRONTA</span><p>${C.ant?'Você pediu música menos triste e um gancho que pergunte.':'Seu pedido: Reel do Super Kal com a fala do cliente.'}</p></div><a class="ver" href="#pronta">Ver ›</a></div>`+
+    (C.ant?`<div class="versao"><img src="img/f_20_17_p.jpg" alt=""><div><b>${C.ant}</b>${C.juri==='perdeu'?' <span class="selo">MELHOR NO RITMO</span>':''}<p>Primeira montagem. Abria com «Um alô pro Super Kal».</p></div><button class="ver">Ver ›</button></div>`:'');
+  // diretores
+  const solo=C.diretores===1;
+  $('#tit-diretores').textContent=solo?'O diretor deste filme':'3 diretores, 1 escolhido';
+  $('#apoio-diretores').textContent=solo?'Fora do ULTRA, um diretor só. A nota é do plano, dada antes de montar.':'Nota que cada um deu ao plano, antes de montar. A contagem do filme pronto é outra conta, medida depois.';
+  $('#diretores').innerHTML=(solo?[{...DIRETORES[0],v:0,m:'8,9'}]:DIRETORES).map(d=>`<div class="diretor"><div class="diretor__cabeca"><div><b>${d.n}</b>${d.v?'<br><span class="venceu">VENCEU</span>':''}</div><span class="diretor__media">${d.m}${d.v?CIRC:''}</span></div><p class="diretor__ideia">${d.i}</p><div class="notas5">${d.ns.map((x,k)=>`<div><b>${x}</b><span>${['Gancho','Ritmo','Pedido','Novidade','Verdade'][k]}</span></div>`).join('')}</div>${(d.v||solo)?'':'<button class="botao botao--sec botao--largo">Fazer a próxima com esta ideia</button>'}</div>`).join('');
+}
+
+/* ---------- listas fixas ---------- */
+$('#promessas').innerHTML=PROMESSAS.map(p=>`<li>${VAZIO}${p}</li>`).join('');
+$('#lista-repeti').innerHTML=REPETI.map(r=>`<li><svg class="tique" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12c5-1 11 1 16-1"/></svg><span class="tit riscado">${r.t}</span><span class="sub">${r.s}</span></li>`).join('')+`<li>${TIQUE_T}<span class="tit">Repeti de propósito</span><span class="sub">O vermelho do Super Kal. É a marca dele.</span></li>`;
+$('#lista-feito').innerHTML=FEITO.map(f=>`<div class="feito">${f.aa?'<span class="amostra" style="color:#FF4A3D">Aa</span>':`<img src="${f.img}" alt="">`}<span class="tit">${f.n}<span>${f.v}</span></span><span class="acao"><a class="ver" href="#acervo">Acervo ${SETA}</a></span><span class="sub"><b style="color:var(--cor-tinta-2);font-weight:600">${f.t}.</b> ${f.s}</span></div>`).join('');
+$('#lista-ferr').innerHTML=FERR.map(([a,b])=>`<div class="ferr"><b>${a}</b><p>${b}</p></div>`).join('');
+$('#fila').innerHTML=CONT.map((_,i)=>`<svg class="tique" data-i="${i}" viewBox="0 0 24 24"><path d="M3 13c2 1 4 3 5 5 3-6 8-11 13-14"/></svg>`).join('');
+/* folha de contato: SÓ material bruto do dono (sem título nem legenda do filme) */
+$('#folha').innerHTML=[1,2,3,4,5,6,7,8].map(i=>`<figure class="${[4,8].includes(i)?'fraco':''}"><img src="img/bruto${i}.jpg" alt="">${[4,8].includes(i)?'<i class="risco"></i>':''}${i===3?'<svg class="lapis desenha" viewBox="0 0 100 100" preserveAspectRatio="none"><path pathLength="1" d="M50 4C18 4 4 30 6 56c2 28 30 42 56 38 28-4 36-34 30-56C86 14 62 2 36 8"/></svg>':''}<figcaption>${['Vídeo 1','Vídeo 1','Vídeo 3','Vídeo 3','Vídeo 2','Vídeo 1','Vídeo 3','Vídeo 1'][i-1]}</figcaption></figure>`).join('');
+$('#decidido').innerHTML=[
+ [TIQUE,'Linguagem: Bastidor vivo','A segunda colocada foi Oferta de varejo.'],
+ [TIQUE,'Gancho: «O que vai nessa sacola?»','Abre na pergunta, do seu pedido.'],
+ [TIQUE,'Trilha: Amanhecer','Mais leve que a 70 Abas. Vira no abraço.'],
+ [TIQUE,'Tamanho: 44 s','Você pediu até 45.'],
+ [VAZIO,'Montar o filme','agora','falta'],
+ [VAZIO,'Conferir antes de te mostrar','depois de montar','falta']
+].map(([i,b,s,f])=>`<li class="${f||''}">${i}<b>${b}</b><span>${s}</span></li>`).join('');
+$('#pcplanos').innerHTML=QUADROS.map(([q])=>`<img src="img/${q}_p.jpg" alt="">`).join('');
+
+/* régua de tempo */
+const DUR=44;
+function quadro(src){const img=$('#quadro'); if(!img.src.endsWith(src)){img.src=src;} if(!C.claro) $('#amb').src=src;}
+function mostra(t){
+  const q=[...QUADROS].reverse().find(([,s])=>s<=t)||QUADROS[0];
+  quadro('img/'+q[0]+'_g.jpg');
+  const b=BLOCOS.find(([,a,z])=>t>=a&&t<z)||BLOCOS[BLOCOS.length-1];
+  $('#bloco').textContent=b[0];
+  $('#tempo').textContent=Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+  $('#prog').style.width=(t/DUR*100)+'%';
+}
+
+/* barra de ação por estado: em TODOS os estados existe uma ação e a Conversa (rodada 4) */
+const conv=`<button class="botao botao--sec botao--icone" aria-label="Conversa" data-conversa>${CONV}</button>`;
+function BARRA(e){return ({
+  pronta:`<button class="botao botao--vez" id="assistir">${PLAY}<span>Assistir a ${C.v}</span></button><button class="botao botao--sec encolhe" aria-label="Marcar">${MIC}<span class="so-texto-largo">Marcar</span></button>${conv}`,
+  assistindo:`<button class="botao botao--vez" data-vai="aprovado">${CLAQ}<span>Aprovar a ${C.v}</span></button><button class="botao botao--sec encolhe" aria-label="Marcar">${MIC}<span class="so-texto-largo">Marcar</span></button>${conv}`,
+  conferindo:`<div class="barra__estado"><span class="disco" data-vivo>LU</span><span>Lupa conferindo<small>há 4 min</small></span></div><button class="botao botao--sec encolhe" aria-label="Me avise">${SINO}<span class="so-texto-largo">Me avise</span></button>${conv}`,
+  trabalhando:`<div class="barra__estado"><span class="disco" data-vivo>FA</span><span>Faísca montando<small>há 6 min</small></span></div><button class="botao botao--sec encolhe" aria-label="Me avise">${SINO}<span class="so-texto-largo">Me avise</span></button>${conv}`,
+  aprovado:`<div class="barra__estado"><span class="disco disco--ok">TR</span><span>Trilho entregando<small>falta 1 min</small></span></div>${conv}`,
+  entregue:`<button class="botao botao--vez"><span>Mandar o link ao cliente</span></button>${conv}`,
+  parou:`<button class="botao botao--vez"><span>Tentar de novo</span></button>${conv}`
+})[e]||'';}
+function barra(e){ $('#barra-acao').innerHTML=BARRA(e); const a=$('#assistir'); if(a) a.onclick=tocar; }
+document.addEventListener('click',e=>{if(e.target.closest('#play-borda'))tocar()});
+const LUZ={pronta:['Pronta',''],assistindo:['Pronta',''],conferindo:['No ar 04:12','luz--vivo'],trabalhando:['No ar 06:40','luz--vivo'],pergunta:['Sua vez','luz--vez'],aprovado:['Aprovado',''],entregue:['Entregue',''],parou:['Parou','luz--neutra']};
+function luz(e){const [t,c]=LUZ[e]||LUZ.pronta; $('#luz-txt').textContent=t; $('#luz').className='luz rotulo '+c;}
+
+/* tocar: a âmbar troca de trabalho (Assistir -> Aprovar) */
+let rel=null;
+function tocar(){ estado('assistindo'); let t=0; clearInterval(rel); rel=setInterval(()=>{t+=0.6; if(t>DUR){clearInterval(rel);t=DUR} mostra(t)},300); }
+
+/* ---------- o momento-assinatura: a contagem ---------- */
+let timers=[];
+const reduzido=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+function contar(){
+  if(reduzido()){ fimContagem(); return; }          /* movimento reduzido: o veredito aparece pronto, nada conta */
+  const pj=$('#projeto'); pj.setAttribute('data-contando','');
+  quadro('img/gancho_g.jpg');
+  $$('#fila .tique').forEach(x=>{x.classList.remove('ok');x.classList.remove('tique--til')});
+  $('#circulo2').style.display='none';
+  const N=[6,5,4,3,2], D=300;
+  N.forEach((n,i)=>timers.push(setTimeout(()=>{
+    $('#num').textContent=n; $('#crit').textContent=CONT[i].n;
+    /* o tique de cada conferência acende quando ela passa, isto é, quando o número seguinte entra */
+    if(i>0){ const t=$(`#fila .tique[data-i="${i-1}"]`); t.classList.add('ok'); if(C.til&&i-1===3) t.classList.add('tique--til'); }
+    animaVarre(D);
+    if(n===2){ const c=$('#circulo2'); c.style.display='block'; c.classList.remove('desenha'); void c.offsetWidth; c.classList.add('desenha');
+      timers.push(setTimeout(()=>$('#fila .tique[data-i="4"]').classList.add('ok'),200)); }
+  },i*D)));
+  timers.push(setTimeout(fimContagem,N.length*D+400));
+}
+function animaVarre(d){const v=$('#varre');const ini=performance.now();(function f(n){const p=Math.min(1,(n-ini)/d);v.style.setProperty('--ang',(p*360)+'deg');if(p<1)requestAnimationFrame(f)})(ini)}
+function fimContagem(){
+  timers.forEach(clearTimeout); timers=[];
+  const pj=$('#projeto'); pj.removeAttribute('data-contando'); pj.setAttribute('data-dica','');
+  $$('[data-veredito] .lapis').forEach(n=>{n.classList.remove('desenha'); void n.getBoundingClientRect(); n.classList.add('desenha');});
+}
+$('#pular').onclick=fimContagem;
+$('#contagem').addEventListener('pointerdown',fimContagem);
+
+/* ---------- segurar o filme ---------- */
+let seg=null;
+$('#filme').addEventListener('pointerdown',()=>{if($('#projeto').dataset.estado!=='pronta')return; seg=setTimeout(()=>$('#projeto').setAttribute('data-segurando',''),450)});
+['pointerup','pointerleave','pointercancel'].forEach(ev=>$('#filme').addEventListener(ev,()=>{clearTimeout(seg); if(!location.hash.startsWith('#segurar')) $('#projeto').removeAttribute('data-segurando')}));
+$$('[data-ad]').forEach(b=>b.onclick=()=>{$$('[data-ad]').forEach(x=>x.setAttribute('aria-pressed',x===b));quadro(b.dataset.ad==='antes'?'img/carro_antes.jpg':'img/carro_depois.jpg')});
+document.addEventListener('click',e=>{if(e.target.closest('#lapis-bt')){const pj=$('#projeto');const on=!pj.hasAttribute('data-segurando');pj.toggleAttribute('data-segurando',on);$('#lapis-bt').setAttribute('aria-pressed',on)}});
+
+/* ---------- gavetas e conversa ---------- */
+function abre(aba){
+  delete document.body.dataset.conversa;
+  document.body.dataset.gaveta=aba;
+  $$('.painel').forEach(p=>p.classList.toggle('ativo',p.id==='p-'+aba));
+  $$('[data-aba]').forEach(c=>c.setAttribute('aria-pressed',c.dataset.aba===aba));
+}
+function fecha(){ delete document.body.dataset.gaveta; delete document.body.dataset.conversa; if(innerWidth>=1024) abre('pedido'); }
+document.addEventListener('click',e=>{
+  const a=e.target.closest('[data-abre]'); if(a){abre(a.dataset.abre);return}
+  const b=e.target.closest('[data-aba]'); if(b){abre(b.dataset.aba);return}
+  const c=e.target.closest('[data-conversa]'); if(c){document.body.dataset.conversa='1';return}
+  const f=e.target.closest('[data-fecha]'); if(f){fecha();return}
+  const v=e.target.closest('[data-vai]'); if(v){location.hash=v.dataset.vai}
+});
+
+/* ---------- acervo ---------- */
+const ACV={
+ filtros:{nota:'Todos sobre o mesmo rosto. A metade esquerda de cada quadro é o original; a direita, com o filtro.',lad:1,itens:[
+  ['prova-cinema-quente','Cinema quente','Pele quente, fim de tarde.','Super Kal · V2 · 0:00'],
+  ['prova-hora-dourada','Hora dourada','Sol baixo, dourado sem exagero.',''],
+  ['prova-cinema-frio','Cinema frio','Azul de madrugada, sério.',''],
+  ['prova-filme-desbotado','Filme desbotado','Cor de foto antiga, macia.','Tmp Car · V3 · 0:12'],
+  ['prova-teal-laranja-suave','Azul e laranja suave','O par de cor do cinema, sem forçar a pele.',''],
+  ['prova-verao-vivo','Verão vivo','Cor alta para praia e festa.',''],
+  ['prova-noturno','Noturno','Rua à noite, luz de poste.',''],
+  ['prova-pb-contrastado','Preto e branco forte','Para o momento que pede peso.',''],
+  ['prova-sepia-memoria','Sépia memória','Lembrança, depoimento antigo.',''],
+  ['prova-neon-urbano','Neon urbano','Rosa e azul de letreiro.','']]},
+ texturas:{nota:'De perto, para dar para ver o grão. No filme vai sempre fraquinha: a porcentagem é a força usada.',lad:1,itens:[
+  ['prova-tex-grao-fino','Grão fino','Tira o ar de celular sem sujar a fala.','Super Kal · V2 · 6%'],
+  ['prova-tex-grao-grosso','Grão grosso','Película de verdade, para bastidor.',''],
+  ['prova-tex-arranhado-filme','Arranhado de filme','Cópia antiga. Só no fecho.',''],
+  ['prova-tex-bokeh-noite','Luzes da noite','Bolinhas de luz desfocadas atrás.','']]},
+ legendas:{nota:'Cada estilo foi medido para ler bem em cima de qualquer imagem.',lad:1,itens:[
+  ['aa:#FF4A3D:none','Palavra que acende, vermelha','A palavra forte acende na hora certa.','Super Kal · V2 · 0:00'],
+  ['aa:#F5B84D:none','Palavra que acende, âmbar','O mesmo movimento, em âmbar.',''],
+  ['aa:#fff:#E8261C','Tarja vermelha','Palavra branca dentro de uma tarja.','Evitada: repetia os últimos filmes'],
+  ['aa:#111:#F4EFE4','Bilhete creme','Letra escura em papel claro.','']]},
+ trilhas:{nota:'A batida e as viradas de cada música foram medidas na entrada.',itens:[
+  ['f_25_07_p','Amanhecer','112 batidas por minuto. Vira aos 0:31.','Super Kal · V2 · 0:00'],
+  ['f_9_17_p','70 Abas','128 batidas por minuto. Pesada, de abertura.','Super Kal · V1 · 0:00'],
+  ['f_32_07_p','Arrancada','138 batidas por minuto. Vira aos 0:36.',''],
+  ['fecho_p','Respiro','90 batidas por minuto. Para fala longa.','']]},
+ imagens:{}
+};
+function usadoHTML(u){return u?(u.startsWith('Evitada')?`<span class="usado usado--nao">${u}</span>`:`<a class="usado" href="#pronta"><span>Usado em ›</span><em>${u}</em></a>`):'<span class="usado usado--nao">Ainda não usado</span>';}
+function acervo(aba){
+  $$('[data-acv]').forEach(c=>c.setAttribute('aria-pressed',c.dataset.acv===aba));
+  const d=ACV[aba]; let h='';
+  if(aba==='imagens'){
+    h=`<p class="nota-prova">Descreva o que você procura. Eu acho no seu próprio material.</p><div class="busca"><input aria-label="Descreva a imagem" value="cliente com a sacola"><button class="botao botao--sec">Achar</button></div>
+    <div class="achados"><div class="achado"><img src="img/bruto7.jpg" alt=""><span>Vídeo 2 · 0:08</span></div><div class="achado"><img src="img/bruto3.jpg" alt=""><span>Vídeo 3 · 0:21</span></div><div class="achado"><img src="img/bruto4.jpg" alt=""><span>Vídeo 3 · 0:02</span></div></div>
+    <a class="usado" style="margin-top:12px" href="#pronta">Usada em <em>Super Kal · V2 · 0:38</em> ›</a>`;
+  } else if(d.lad){
+    h=`<p class="nota-prova">${d.nota}</p><div class="ladrilhos">`+d.itens.map(([img,n,f,u])=>{
+      let fig;
+      if(img.startsWith('aa:')){const [,c,bg]=img.split(':');fig=`<span class="aa" style="background-image:url(img/pergunta.jpg)"><span style="color:${c};background:${bg==='none'?'rgb(0 0 0 / .35)':bg};font:400 30px/1 var(--fonte-display);padding:6px 10px;border-radius:4px">Aa</span></span>`}
+      else fig=`<img src="img/${img}.jpg" alt="">`;
+      return `<div class="ladrilho">${fig}<b>${n}</b><p>${f}</p>${usadoHTML(u)}</div>`}).join('')+'</div>';
+  } else {
+    h=`<p class="nota-prova">${d.nota}</p><div class="grade-itens">`+d.itens.map(([img,n,f,u])=>`<div class="item"><img class="item__img" src="img/${img}.jpg" alt=""><span class="item__nome">${n}</span><span class="item__frase">${f}</span>${usadoHTML(u)}</div>`).join('')+'</div>';
+  }
+  $('#acervo-corpo').innerHTML=h;
+}
+$$('[data-acv]').forEach(c=>c.onclick=()=>acervo(c.dataset.acv));
+
+/* ---------- ferramentas (as 14 funções do registro, com o nome traduzido e uma palavra de apoio) ---------- */
+$('#saldos').innerHTML=[
+ ['fal','US$ 18,40','lido pela conta agora há 2 min'],
+ ['Higgsfield',null,'Não mostra saldo pela conta. O custo e o desconto são conferidos antes de cada geração.'],
+ ['ElevenLabs','41.200 caracteres','lido pela equipe há 3 h'],
+ ['DaVinci AI','1.250 créditos','lido pela equipe há 3 h'],
+ ['ImagineArt','380 créditos','lido pela equipe há 3 h'],
+ ['Picsart','120 créditos','lido pela equipe ontem'],
+ ['vidIQ','64 créditos','lido pela equipe ontem'],
+ ['Adobe',null,'Plano mensal. Não cobra por uso.']
+].map(([n,v,s])=>`<div class="saldo"><b>${n}</b>${v?`<strong>${v}</strong>`:''}<span>${s}</span></div>`).join('');
+const FUN=[
+ ['Ouvir a fala','Whisper','programa aberto de transcrição','A ElevenLabs tem nota de mercado maior, mas ainda não foi medida aqui.','8,0',1],
+ ['Voz de locução','ElevenLabs','sua conta','Voz brasileira nativa. É conta sua: o pedido vai para a fila.','9,0',0],
+ ['Música','Acervo da casa','músicas com licença','Licença garantida. Quando o acervo não tem o clima, gera uma nova.','7,5',0],
+ ['Efeito sonoro','Acervo da casa','sons gravados de verdade','Grátis e com licença. A ElevenLabs entra quando falta um som.','7,0',0],
+ ['Achar imagem pela frase','SigLIP 2','entende imagem e frase','Acertou 8 de 8 no seu material. Funciona no nosso servidor, grátis.','9,0',1],
+ ['Recorte da pessoa','BiRefNet','recortador de pessoa','Ombro e cabelo limpos, e o seu vídeo não sai do nosso servidor.','9,0',1],
+ ['Aumentar a qualidade','Topaz, pela fal','deixa o vídeo em 4K','A melhor para 4K. Custo conferido antes, por filme.','9,0',0],
+ ['Câmera lenta','FILM, pela fal','cria os quadros do meio','A opção aberta e grátis ainda não está instalada.','8,5',0],
+ ['Grafismo','HyperFrames','animações prontas','Centenas de animações prontas, grátis, com texto nítido.','8,5',1],
+ ['Legenda','HyperFrames','16 estilos de legenda','A palavra muda de peso na hora em que é dita.','8,0',1],
+ ['Cor','Filtros do acervo','cor por ambiente','O DaVinci Resolve do seu computador entra quando ele está ligado.','7,0',0],
+ ['Batida da música','Beat This','medidor de batida','Acertou o andamento em 11 de 12 músicas.','9,2',1],
+ ['Quem fala','Separador de vozes','aberto','Bordas certas a menos de 0,3 s. Duas vozes parecidas podem virar uma.','7,5',1],
+ ['Detectar a voz','Silero','separa fala de barulho','Achou a fala no meio da música sem errar.','8,5',1]
+];
+$('#funcoes').innerHTML=FUN.map(([f,q,apoio,p,n,med])=>`<div class="funcao"><b>${f}</b><span class="quem">${q}<small>${apoio}</small></span><span class="nota ${med?'':'estimada'}"><span>${med?TIQUE:''}${n}</span><small>${med?'medida':'estimada'}</small></span><p>${p}</p></div>`).join('');
+$('#fila-ger').innerHTML=[
+ ['El','#13201a','#7CE0A8','Voz do fecho, 6 s','Super Kal · V2 · fecho','ElevenLabs · custa uns <em>US$ 0,40</em> · espera o seu pode',1],
+ ['Dv','#1d2a33','#8FD3FF','Aumentar a qualidade do seu vídeo 3','Super Kal · V2 · 0:20 a 0:31','DaVinci AI · custa uns <em>US$ 0,55</em> · espera o seu pode',1],
+ ['Hf','#2a1a10','#FFB36B','Plano da loja vazia ao amanhecer','Tmp Car · V4 · abertura','Higgsfield · custo conferido: <em>US$ 0,28</em> · gerando',0],
+ ['Ia','#2b1030','#F59BE0','Efeito de sacola de papel','Super Kal · V2 · 0:08','ImagineArt · feito, já está no acervo',0]
+].map(([s,bg,c,t,f,st,pede])=>`<li><span class="programa__ico" style="background:${bg};color:${c}">${s}</span><b>${t}</b><span>${f}</span><span>${st}</span>${pede?'<div class="acoes" style="grid-column:2"><button class="botao botao--sec">Pode gastar</button><button class="botao botao--sec">Agora não</button></div>':''}</li>`).join('');
+
+/* ---------- estados e rotas ---------- */
+function estado(e){
+  const pj=$('#projeto'); pj.dataset.estado=e; barra(e); luz(e);
+  if(e==='conferindo') quadro('img/bruto_g.jpg');
+  else if(e==='parou') quadro('img/bruto_g.jpg');
+  else if(e!=='assistindo' && e!=='pergunta') mostra(e==='aprovado'||e==='entregue'?38.8:0);
+}
+function pergunta(geral){
+  const pj=$('#projeto'); pj.toggleAttribute('data-geral',geral);
+  if(geral){
+    $('#marca-onde').textContent='Som de fundo · 0:12 a 0:19';
+    $('#pq-rot').textContent='O que se ouve atrás'; $('#pq-fala').innerHTML='gente conversando, longe';
+    $('#pq').textContent='O fundo da sala ainda parece gente conversando. Posso tirar esse fundo e deixar só o barulho do lugar?';
+    $('#pq-perde').innerHTML='<b>Se tirar</b>O fundo fica mais limpo de 0:12 a 0:19. A fala não muda.';
+    $('#pq-sim').textContent='Pode tirar o fundo';
+  } else {
+    $('#marca-onde').textContent='Seu vídeo 3 · 0:44';
+    $('#pq-rot').textContent='O que ele diz'; $('#pq-fala').innerHTML='«uma pessoa que eu estimo <u>muito</u>»';
+    $('#pq').textContent='Aqui não há pausa para cortar sem comer o «muito». Posso tirar essa frase do filme?';
+    $('#pq-perde').innerHTML='<b>Se tirar</b>O filme perde 3 s dessa fala. O resto fica igual.';
+    $('#pq-sim').textContent='Pode tirar a frase';
+  }
+}
+function rota(){
+  const [h,cen]=(location.hash||'#mapa').slice(1).split('~');
+  C={...CEN_BASE,...(CENARIOS[cen]||{})};
+  timers.forEach(clearTimeout); timers=[]; clearInterval(rel);
+  $$('.tela').forEach(t=>t.classList.remove('ativa'));
+  const pj=$('#projeto'); ['data-contando','data-segurando','data-dica','data-demorado','data-geral'].forEach(a=>pj.removeAttribute(a));
+  delete document.body.dataset.gaveta; delete document.body.dataset.conversa;
+  renderCenario();
+  if(h==='mapa'){$('#t-mapa').classList.add('ativa');}
+  else if(h.startsWith('acervo')){$('#t-acervo').classList.add('ativa');acervo(h.split('-')[1]||'filtros');}
+  else if(h.startsWith('ferramentas')){$('#t-ferramentas').classList.add('ativa'); if(h==='ferramentas-fila') setTimeout(()=>$('#ferramentas-fila').scrollIntoView(),50);}
+  else{
+    $('#t-projeto').classList.add('ativa');
+    const est={conferindo:'conferindo',trabalhando:'trabalhando',pergunta:'pergunta',aprovado:'aprovado',entregue:'entregue',assistindo:'assistindo',parou:'parou'}[h]||'pronta';
+    estado(est);
+    if(h==='pergunta') pergunta(cen==='geral');
+    if(cen==='demorado') pj.setAttribute('data-demorado','');
+    if(C.claro){ $('#quadro').src='img/claro.jpg'; $('#amb').src='img/claro.jpg'; }
+    if(h==='contagem') contar();
+    if(h==='segurar'){pj.setAttribute('data-segurando','');quadro('img/gancho_g.jpg')}
+    if(['pedido','ideia','feito','versoes'].includes(h)) abre(h);
+    else if(h==='conversa') document.body.dataset.conversa='1';
+    else if(innerWidth>=1024) abre('pedido');
+  }
+  document.body.dataset.pronto='1';
+}
+addEventListener('hashchange',rota);
+document.fonts.ready.then(rota);
+</script>
+</body>
+</html>

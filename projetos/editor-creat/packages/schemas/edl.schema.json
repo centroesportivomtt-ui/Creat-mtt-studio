@@ -114,6 +114,7 @@
         "corChave": { "enum": ["vermelho", "ambar"], "description": "legenda_cinetica: cor da palavra-chave. ambar quando o ambiente do filme é vermelho (camisa, parede): vermelho sobre vermelho não se lê." },
         "y_trechos": { "type": "array", "description": "legenda_cinetica/legenda_cinema: [t0, t1, y] troca a altura (fração da tela) das páginas que passam mais da metade do tempo no trecho. Para a legenda sair da boca em selfie fechado ou de cima de uma estampa.", "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
         "estilo": { "type": "object", "additionalProperties": false, "description": "16/12 (onda 5): estilo da legenda decidido pela linguagem ou pela direção. familia = o modelo do kit (inter, inter_cinetica, inter_serifa); cor = a da palavra-chave (a mesma de corChave); peso = regular ou forte (gravado para o overlay; o kit de hoje ainda não o desenha); cor_de = quem decidiu a cor (direcao: conserto automático não desfaz; linguagem: o conserto pode trocar pelo contraste medido). Opcional: EDL antigo não tem.", "properties": { "familia": { "type": "string" }, "cor": { "enum": ["vermelho", "ambar"] }, "peso": { "enum": ["regular", "forte"] }, "cor_de": { "enum": ["direcao", "linguagem"] } } },
+        "acervo": { "type": "object", "additionalProperties": false, "required": ["id", "props"], "description": "16/12 (onda 8): estilo de legenda do ACERVO (biblioteca/legendas) escolhido pela direção por personalidade ou por id: os props de estilo do modelo do kit (tamanho, palavras por página, largura, cor da chave...) que o overlay aplica por cima da legenda do filme; a altura (y) e o modelo ficam nos campos de sempre (`y`, `modelo`). `de`: direcao (pedido pelo id), familia (sorteado na personalidade) ou parente (o pedido não existia; entrou o mais parecido). Opcional: EDL antigo não tem e sai igual.", "properties": { "id": { "type": "string" }, "modelo": { "type": "string" }, "props": { "type": "object" }, "de": { "enum": ["direcao", "familia", "parente"] } } },
         "letras": { "type": "boolean", "default": false, "description": "legenda_cinetica: a palavra-chave entra letra por letra (1 letra por quadro, escala 1,3 -> 1, sem borrão). O resto da página não muda. Vem do campo `letras` da direção." },
         "palavras": { "type": "array", "description": "[t0, t1, texto, ênfase 0/1] na linha do tempo do filme. Só palavra dita e confirmada.", "items": { "type": "array", "minItems": 3, "maxItems": 4 } }
       }
@@ -150,6 +151,8 @@
         "ganho_db": { "type": "number", "default": -14 },
         "ducking": { "type": "object", "additionalProperties": false, "properties": { "db": { "type": "number", "default": 10 }, "desce": { "type": "number", "default": 0.4 }, "sobe": { "type": "number", "default": 0.55 } } },
         "acorde_final": { "type": ["number", "null"], "description": "t do filme onde o acorde final cai (logo)." },
+        "batidas": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): tempos (s do arquivo) das batidas medidas na entrada do acervo (motor/ferramentas/batidas.py, beat_this). Com 8 ou mais, a montagem tira a grade daqui (montagem/trilha.grade_gravada) no lugar do bpm declarado; batidas que contradizem o bpm são ignoradas. Opcional: EDL antigo não tem e sai igual." },
+        "tempos_fortes": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): tempos (s do arquivo) do 1 de cada compasso; o primeiro vira a fase da grade quando há `batidas`." },
         "faixas": {
           "type": "array", "minItems": 1, "maxItems": 4,
           "description": "Opcional (M4): 2 ou 3 músicas em sequência; com faixas, emendas não é usado. A 1a faixa é a de trilha.chave.",
@@ -163,7 +166,9 @@
             "bpm": { "type": ["number", "null"] },
             "fase": { "type": "number" },
             "modo": { "type": "string", "enum": ["casada", "respiro"] },
-            "troca_em": { "type": "number", "description": "s do filme do 1 do compasso em que esta faixa assume." }
+            "troca_em": { "type": "number", "description": "s do filme do 1 do compasso em que esta faixa assume." },
+            "batidas": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): como em trilha.batidas, desta faixa." },
+            "tempos_fortes": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): como em trilha.tempos_fortes, desta faixa." }
           } }
         }
       }

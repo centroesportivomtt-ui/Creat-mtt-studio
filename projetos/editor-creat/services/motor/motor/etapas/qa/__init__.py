@@ -53,6 +53,15 @@ def ids_do_schema() -> set[str] | None:
         return None
 
 
+def _esquema_qa_props() -> set[str] | None:
+    """As chaves de topo que o qa.schema.json aceita (None se o schema não se lê): chave nova só entra quando o contrato a tem."""
+    try:
+        from validar import esquema
+        return set(esquema("qa")["properties"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def registradas(base: tuple, novas: tuple, aceitos: set[str] | None) -> tuple[str, ...]:
     """15/12: a lista de checagens com as novas da onda 3 SÓ quando o contrato do relatório (qa.schema.json, enum de `id`) já
     as aceita. Um id fora do enum faz `conferir` levantar "relatório de QA fora do schema" e derrubaria TODA conferência; o
@@ -620,6 +629,12 @@ def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, e
         c.encerrar()
     rel = {"versao": "1", "projeto": edl.get("projeto", "p"), "video": video_chave or str(final),
            "aprovado": not any((not x["ok"]) and x["bloqueia"] for x in itens), "checagens": itens, "tempo_s": round(time.time() - t0, 1)}
+    try:                                                   # 16/12 (fecho da onda 8): o carimbo das réguas de áudio (conserto_local.consertar)
+        from motor.etapas import audio_vales as _AV
+        if "regua" in (_esquema_qa_props() or ()):
+            rel["regua"] = _AV.REGUA_AUDIO
+    except Exception:  # noqa: BLE001, S110 - sem o carimbo o conserto trata o relatório como antigo (mede de novo antes de agir)
+        pass
     from validar import erros
     e = erros("qa", rel)
     if e:
@@ -695,6 +710,57 @@ def pode_reaproveitar(ant: dict, chave_ant: str | None, chave: str) -> bool:
     return bool(chave_ant) and chave_ant == chave and set(CHECAGENS) <= {x.get("id") for x in ant.get("checagens") or []}
 
 
+# 16/12 (onda 8, ordem do dono: "é para usar tudo"): o JÚRI CEGO roda sozinho no fim da conferência. Toda versão que PASSOU é
+# comparada com a anterior aprovada do mesmo projeto (qa/juri_cego.aviso_da_conferencia) e o resultado entra como AVISO: nunca
+# muda `aprovado`, nunca bloqueia, nunca libera, gasto zero. Versão reprovada não é julgada.
+# Onde o aviso aparece: no passo da mesa ("qa.juri_cego"), na coluna versoes.qa (o site lista checagem que não bloqueia como
+# aviso), na saída do job e em saidas/<p>/<v>/juri_cego.json. No qa.json ele só entra como checagem quando o contrato
+# (qa.schema.json, enum de `id`, de outro escritor) aceitar "juri_cego": id fora do enum deixaria o relatório fora do schema.
+def juri_no_fim(ctx, arm, p: str, v: str, rel: dict) -> dict | None:
+    """O item de aviso do júri para a versão aprovada (None se reprovada, sem anterior aprovada, desligado ou em falha).
+    `rel` não muda de `aprovado`; ganha a checagem "juri_cego" só se o schema aceitar. Nunca levanta."""
+    try:
+        if not isinstance(rel, dict) or rel.get("aprovado") is not True or os.environ.get("EDITOR_JURI_CEGO", "1") == "0":
+            return None
+        from motor.etapas import passos
+        from motor.etapas.qa import juri_cego as JC
+        with passos.passo("qa.juri_cego", ferramenta="motor.etapas.qa.juri_cego", nome="juri_cego") as ps:
+            item = JC.aviso_da_conferencia(arm, p, v, con=getattr(ctx, "con", None), qa=rel)
+            if item is None:
+                ps.anotar(resultado="ok")
+                ps.achou("Sem versão anterior aprovada para comparar.")     # fecho: não afirma «primeira» (pode haver anterior sem EDL)
+                return None
+            ps.anotar(resultado="ok" if item["ok"] else "aviso")
+            ps.achou(item["detalhe"])
+        aceitos = ids_do_schema()
+        if aceitos is not None and JC.ID in aceitos:
+            antes = list(rel.get("checagens") or [])
+            rel["checagens"] = [x for x in antes if x.get("id") != JC.ID] + [item]
+            from validar import erros
+            if erros("qa", rel):                           # o contrato não aceitou o formato: o relatório fica como estava
+                rel["checagens"] = antes
+        return item
+    except Exception as e:  # noqa: BLE001 - o júri é aviso: nunca derruba nem muda a conferência
+        import logging
+        logging.getLogger("motor.qa").warning("júri cego de %s/%s não rodou: %s", p, v, e)
+        return None
+
+
+def _coluna_com_juri(col: dict, item: dict | None) -> dict:
+    """A coluna versoes.qa com o aviso do júri (uma checagem que não bloqueia; o site mostra como aviso)."""
+    if not item:
+        return col
+    col = dict(col)
+    col["checagens"] = [x for x in col.get("checagens") or [] if x.get("id") != item["id"]] + [
+        {"id": item["id"], "ok": item["ok"], "bloqueia": False, "detalhe": (item.get("detalhe") or "")[:200]}]
+    return col
+
+
+def _saida_juri(item: dict | None) -> dict:
+    return {"juri_cego": {"veredito": (item.get("valor") or {}).get("veredito"), "aviso": item.get("detalhe"),
+                          "pior_em": (item.get("valor") or {}).get("pior_em"), "melhor_em": (item.get("valor") or {}).get("melhor_em")}} if item else {}
+
+
 @etapa("qa")
 def etapa_qa(ctx) -> dict:
     from motor.etapas.montagem.comum import Fontes
@@ -714,11 +780,13 @@ def etapa_qa(ctx) -> dict:
         chave_ant = pathlib.Path(arm.caminho_local(f"{base}/qa.chave")).read_text().strip()
         if pathlib.Path(arm.caminho_local(f"{base}/qa.sha256")).read_text().strip() == sha and pode_reaproveitar(ant, chave_ant, chave):
             ainda_e_minha(ctx)                              # 10/12: conferência parada não muda o estado da versão
+            juri = juri_no_fim(ctx, arm, p, v, dict(ant))    # 16/12 (onda 8): aviso; a cópia não mexe no relatório guardado
             ctx.con.execute("UPDATE versoes SET estado=?, qa=? WHERE projeto=? AND id=? AND estado!='entregue'",
-                            ("aprovada_qa" if ant["aprovado"] else "reprovada_qa", json.dumps(resumo_coluna(ant, f"{base}/qa.json"), ensure_ascii=False), p, v))
+                            ("aprovada_qa" if ant["aprovado"] else "reprovada_qa",
+                             json.dumps(_coluna_com_juri(resumo_coluna(ant, f"{base}/qa.json"), juri), ensure_ascii=False), p, v))
             _resumo_no_passo(ant)
             return {"aprovado": ant["aprovado"], "reaproveitado": True, "resumo": resumo(ant), "sha256": sha,
-                    "checagens": [x for x in ant["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl)}
+                    "checagens": [x for x in ant["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl), **_saida_juri(juri)}
     stems = {n: str(arm.caminho_local(k)) for n, k in (mont.get("chaves", {}).get("stems") or {}).items()}
     for n, local in (mont.get("stems_locais") or {}).items():        # stem privado (som do banco isolado): só no disco de trabalho
         if n not in stems and local and pathlib.Path(local).exists():
@@ -732,17 +800,21 @@ def etapa_qa(ctx) -> dict:
         if arq.is_file() and not arq.name.startswith("_"):
             arm.gravar(f"{base}/qa/{arq.name}", arq)
     import io
+    aprovado_antes = rel["aprovado"]
+    juri = juri_no_fim(ctx, arm, p, v, rel)                 # 16/12 (onda 8): júri cego automático, só aviso (versão aprovada)
+    rel["aprovado"] = aprovado_antes                        # o júri nunca libera nem segura: o veredito da conferência é este
     arm.gravar(f"{base}/qa.json", io.BytesIO(json.dumps(rel, ensure_ascii=False, indent=1).encode()))
     arm.gravar(f"{base}/qa.sha256", io.BytesIO(sha.encode()))
     arm.gravar(f"{base}/qa.chave", io.BytesIO(chave.encode()))
     ainda_e_minha(ctx)                                      # 10/12: conferência parada não muda o estado da versão
     ctx.con.execute("UPDATE versoes SET estado=?, qa=? WHERE projeto=? AND id=?",
-                    ("aprovada_qa" if rel["aprovado"] else "reprovada_qa", json.dumps(resumo_coluna(rel, f"{base}/qa.json"), ensure_ascii=False), p, v))
+                    ("aprovada_qa" if rel["aprovado"] else "reprovada_qa",
+                     json.dumps(_coluna_com_juri(resumo_coluna(rel, f"{base}/qa.json"), juri), ensure_ascii=False), p, v))
     _resumo_no_passo(rel)
     # saída curta (vai para o job e, se reprovar, para a próxima direção corrigir)
     return {"aprovado": rel["aprovado"], "resumo": resumo(rel), "sha256": sha,
             "checagens": [{"id": x["id"], "ok": False, "detalhe": x.get("detalhe", ""), "valor": x.get("valor")}
-                          for x in rel["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl)}
+                          for x in rel["checagens"] if not x["ok"] and x["bloqueia"]], **_externo(edl), **_saida_juri(juri)}
 
 
 def contexto_da_etapa(con, arm, p: str, v: str, edl: dict) -> dict:

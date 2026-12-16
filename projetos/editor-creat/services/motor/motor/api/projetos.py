@@ -129,15 +129,81 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
         return [dict(r) for r in linhas]
 
 
+def separar_versoes(dados: dict | None, linhas: list[dict]) -> tuple[list[dict], list[dict], set[str]]:
+    """16/12 (onda 8): (versões que a tela mostra, tentativas técnicas, ids internos). A regra é a MESMA da lista de versões
+    (`motor.api.versoes.interna`): tentativa interna (projetos.dados["internas"]) ou 'tentativa_reprovada' não é versão para o
+    dono. A tentativa técnica sai sem vídeo e sem link (nunca toca nem baixa) e com o que a barrou (dados["tentativas"])."""
+    from motor.api import versoes as V
+    dados = dados if isinstance(dados, dict) else {}
+    hist: dict[str, dict] = {}
+    for t in dados.get("tentativas") or []:
+        if isinstance(t, dict) and t.get("versao"):
+            hist[str(t["versao"])] = t                     # a última anotação de cada tentativa vence
+    visiveis, tecnicas = [], []
+    for d in linhas:
+        if V.interna(dados, d["id"], d.get("estado")):
+            h = hist.get(d["id"]) or {}
+            tecnicas.append({"id": d["id"], "estado": d.get("estado"), "criado": d.get("criado"), "qa": d.get("qa"),
+                             "reprovacao": d.get("reprovacao"), "onde": h.get("onde"), "barrou": list(h.get("barrou") or []),
+                             "repetiu": list(h.get("repetiu") or [])})
+        else:
+            visiveis.append(d)
+    internas = {t["id"] for t in tecnicas} | {str(x) for x in dados.get("internas") or [] if isinstance(x, str)}
+    return visiveis, tecnicas, internas
+
+
+CAMPOS_TECNICOS = ("laco", "tentativas")      # histórico das tentativas internas: engenharia, nunca texto para o dono
+
+
+def _limpo(x, internas: set[str]):
+    """Todo texto (em qualquer nível) sem o número de tentativa interna."""
+    if isinstance(x, str):
+        return banco._sem_numero(x, internas) if internas else x
+    if isinstance(x, list):
+        return [_limpo(i, internas) for i in x]
+    if isinstance(x, dict):
+        return {k: _limpo(i, internas) for k, i in x.items()}
+    return x
+
+
+def _texto_do_dono(p: dict, internas: set[str]) -> None:
+    """16/12 (fecho da onda 8, achado do revisor): `dados.laco` e `dados.tentativas` (o que barrou cada tentativa interna, com o
+    número dela) saem de `dados` e ficam só em `tentativas_tecnicas` (cada tentativa ganha as falhas do laço). Todo campo de
+    texto de `precisa_de_voce` sai sem número de tentativa interna (antes só frase e falta); o número continua, estruturado,
+    em `precisa_de_voce.versao_tecnica` (a mesma convenção dos jobs), nunca em frase."""
+    dados = p.get("dados") if isinstance(p.get("dados"), dict) else {}
+    laco = dados.get("laco") if isinstance(dados.get("laco"), dict) else {}
+    falhas = {str(t.get("versao")): t.get("falhas") for t in laco.get("tentativas") or [] if isinstance(t, dict) and t.get("versao")}
+    for t in p.get("tentativas_tecnicas") or []:
+        if t.get("id") in falhas:
+            t["falhas"] = falhas[t["id"]]
+    for k in CAMPOS_TECNICOS:
+        dados.pop(k, None)
+    pv = dados.get("precisa_de_voce")
+    if isinstance(pv, dict):
+        dados["precisa_de_voce"] = {k: (x if k == "versao_tecnica" else _limpo(x, internas)) for k, x in pv.items()}
+
+
 @rotas.get("/projetos/{pid}")
 def ver_projeto(pid: str):
+    """16/12 (onda 8, ordem do dono: "versão com defeito não deve sair de forma nenhuma"): `versoes` traz só o que a tela pode
+    mostrar. Antes vinha a tabela crua e só o site filtrava: qualquer tela nova, ou a antiga em cache, mostrava a tentativa
+    com defeito. As internas ficam em `tentativas_tecnicas` (engenharia), sem vídeo e sem link. Texto que vai para o dono
+    (erro do job, a frase do "precisa de você") sai sem o número da tentativa; o job dela leva o número em `versao_tecnica`."""
     with _con() as con:
         p = _projeto(con, pid)
         p["arquivos"] = [dict(r) for r in con.execute("SELECT id, nome, chave, bytes, estado, criado FROM arquivos WHERE projeto=? ORDER BY id", (pid,))]
-        p["versoes"] = [dict(r) for r in con.execute("SELECT id, estado, video, qa, link, reprovacao, criado FROM versoes WHERE projeto=? ORDER BY criado", (pid,))]
+        linhas = [dict(r) for r in con.execute("SELECT id, estado, video, qa, link, reprovacao, criado FROM versoes WHERE projeto=? ORDER BY criado", (pid,))]
+        p["versoes"], p["tentativas_tecnicas"], internas = separar_versoes(p["dados"], linhas)
         p["jobs"] = banco.jobs_do_projeto(con, pid)
         for j in p["jobs"]:
             j["erro"] = (j["erro"] or "").strip().splitlines()[-1][:300] if j["erro"] else None
+            if internas:
+                if j.get("alvo") in internas:
+                    j["versao_tecnica"], j["alvo"] = j["alvo"], None
+                if j["erro"]:
+                    j["erro"] = banco._sem_numero(j["erro"], internas)
+        _texto_do_dono(p, internas)
         from motor.etapas import espelho
         nuvem = espelho.resumo(con, pid)
         if nuvem is not None:             # só com o espelho ligado (EDITOR_ESPELHO=1): desligado, nada aparece na tela
@@ -395,7 +461,8 @@ _RE_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 _RE_SAIDA = re.compile(r"^saidas/([^/]+)/([^/]+)/(.+)$")
-_SO_ENTREGUE = re.compile(r"^(final\.mp4|master_4k\.mp4|mix\.wav|stems/.*|capa\.jpg|entrega\.json|cor\.json|cor/.*)$")
+# 16/12 (onda 8): o projeto editável (FCPXML, XML do Premiere, legenda) também é o filme saindo do editor: só de versão entregue
+_SO_ENTREGUE = re.compile(r"^(final\.mp4|master_4k\.mp4|mix\.wav|stems/.*|capa\.jpg|entrega\.json|cor\.json|cor/.*|projeto_editavel/.*)$")
 
 
 _NUNCA_SERVIDO = re.compile(r"^stems/reais(\.[A-Za-z0-9]+)?$")   # som do banco (Sonniss) isolado: a licença proíbe redistribuir
@@ -410,15 +477,33 @@ def _liberado(chave: str) -> None:
     áudio) de uma versão só saem por aqui depois que a versão está 'entregue' (QA aprovado e mesmo sha256). A segurada pela
     conferência pode ser assistida só na tela do projeto, marcada como não entregue, pela rota própria
     `/v1/projetos/{pid}/versoes/{v}/segurada/video` (api/versoes.py), que nunca passa por esta função nem redireciona para o R2.
-    Evidências do QA continuam visíveis.
+    Evidências do QA continuam visíveis só de versão que a tela mostra: de tentativa interna nada de saidas/<p>/<v>/ sai.
     O stem `reais` (sons do banco sozinhos, M6) nunca sai, nem entregue: só o filme e o mix completo, que são a obra."""
     m = _RE_SAIDA.match(chave)
     if m and _NUNCA_SERVIDO.match(m.group(3)):
         raise HTTPException(403, "o som do banco isolado não é servido (licença: só dentro do filme)")
-    if not m or not _SO_ENTREGUE.match(m.group(3)):
+    if not m:
         return
+    pid, v, resto = m.group(1), m.group(2), m.group(3)
+    from motor.api import versoes as V
     with _con() as con:
-        r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (m.group(1), m.group(2))).fetchone()
+        r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+        # 16/12 (fecho da onda 8, achado do revisor; regra do dono: "nenhuma versão com defeito pode aparecer, tocar, ser baixada
+        # ou entregue; tentativa interna é invisível"): de tentativa interna NADA de saidas/<p>/<v>/ sai por aqui (os quadros da
+        # conferência em qa/*.jpg são quadros da versão com defeito; qa.json, edl.json, folha.jpg e portao.json também). Antes só
+        # a lista escondia a versão e tudo isso abria por endereço direto. Versão visível (inclusive reprovada_qa antiga e
+        # entregue) continua servindo as evidências, como o site e a engenharia leem hoje.
+        dados_p = V._dados_projeto(con, pid)
+        if V.interna(dados_p if isinstance(dados_p, dict) else {}, v, r["estado"] if r is not None else None):
+            raise HTTPException(403, V.NAO_MOSTRA)
+        if resto.startswith("projeto_editavel/"):
+            # a MESMA trava da rota /editavel: entregue, não interna e com a conferência aprovada no qa.json
+            from motor.api import editavel as E
+            _cfg, arm = _config()
+            E.trava(con, arm, pid, v)
+            return
+    if not _SO_ENTREGUE.match(resto):
+        return
     if r is None or r["estado"] != "entregue":
         raise HTTPException(403, "esta versão não foi entregue: não baixa, não tem link e não vai para o cliente (a segurada pela "
                                  "conferência dá para assistir só na tela do projeto)")

@@ -8,7 +8,7 @@
 // por cima do quadro do kit, na posição devolvida (x, y).
 //
 //   node hyperframes/ponte.cjs pedido.json            -> imprime "HFSTATS {...}" e grava <saida>/quadro_00000.png...
-//   node hyperframes/ponte.cjs --ver                  -> imprime "HFVER {...}" (binário, versão) ou sai com 3 se ausente
+//   node hyperframes/ponte.cjs --ver                  -> imprime "HFVER {...}" (binário, versão, Node) ou sai com 3 se ausente
 //   node hyperframes/ponte.cjs --montar pedido.json   -> só monta o projeto (teste, sem render); imprime "HFPROJ <dir>"
 //
 // Pedido: {bloco, formato:{w,h,fps}, escala, duracao, palavras:[{p,i,f,chave}], paginas:[[i0,i1]...], texto,
@@ -27,6 +27,28 @@ const AQUI = __dirname;
 const KIT = path.resolve(AQUI, "..");
 const VERSAO_FIXADA = "0.10.46";
 const SAIDA_AUSENTE = 3;
+// 16/12/2026 (onda 8): o HyperFrames 0.10.46 pede Node >= 22.19 (`node_minimo` do registro). Antes a ponte não conferia: com
+// Node mais velho o render quebrava no meio (HF_FALHOU) depois de montar o projeto. Agora `--ver` diz a versão do Node e se
+// ela serve, e o render sai com 7 ("HF_NODE_VELHO") antes de começar; o motor cai para o bloco do kit com aviso.
+const SAIDA_NODE_VELHO = 7;
+
+function nodeMinimo() {
+  try { return String(registro().node_minimo || "22.19.0"); } catch (_) { return "22.19.0"; }
+}
+
+function versaoMenor(a, b) {
+  // a < b, comparando os três números (22.9.0 < 22.19.0); o que não for número conta como 0
+  const pa = String(a).replace(/^v/, "").split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).replace(/^v/, "").split(".").map((x) => parseInt(x, 10) || 0);
+  for (let k = 0; k < 3; k++) {
+    if ((pa[k] || 0) !== (pb[k] || 0)) return (pa[k] || 0) < (pb[k] || 0);
+  }
+  return false;
+}
+
+function nodeServe(versao) {
+  return !versaoMenor(versao || process.versions.node, nodeMinimo());
+}
 const FONTES_KIT = path.join(KIT, "assets", "fonts");
 
 // famílias que os arquivos do HyperFrames pedem ao Google Fonts -> arquivo local do kit (OFL). Nenhuma fonte vem da rede.
@@ -309,7 +331,8 @@ function main() {
     const bin = acharBinario();
     if (!bin) { console.error("HF_AUSENTE"); process.exit(SAIDA_AUSENTE); }
     const v = versaoDe(bin);
-    console.log("HFVER " + JSON.stringify({ bin, versao: v, fixada: VERSAO_FIXADA, confere: v === VERSAO_FIXADA }));
+    console.log("HFVER " + JSON.stringify({ bin, versao: v, fixada: VERSAO_FIXADA, confere: v === VERSAO_FIXADA,
+      node: process.versions.node, node_minimo: nodeMinimo(), node_ok: nodeServe() }));
     return;
   }
   if (a[0] === "--montar") {
@@ -319,10 +342,12 @@ function main() {
     return;
   }
   if (!a[0]) { console.error("uso: ponte.cjs pedido.json | --ver | --montar pedido.json"); process.exit(2); }
+  if (!nodeServe()) { console.error(`HF_NODE_VELHO: Node ${process.versions.node} < ${nodeMinimo()}`); process.exit(SAIDA_NODE_VELHO); }
   renderizar(JSON.parse(fs.readFileSync(a[0], "utf8")));
 }
 
 if (require.main === module) {
   try { main(); } catch (e) { console.error("HF_ERRO: " + (e && e.message)); process.exit(5); }
 }
-module.exports = { adaptar, caixa, trocarArray, paginasPadrao, acharBinario, FAMILIAS, VERSAO_FIXADA };
+module.exports = { adaptar, caixa, trocarArray, paginasPadrao, acharBinario, FAMILIAS, VERSAO_FIXADA, versaoMenor, nodeServe, nodeMinimo,
+  SAIDA_NODE_VELHO };

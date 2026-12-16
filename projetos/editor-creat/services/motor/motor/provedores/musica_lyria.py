@@ -345,4 +345,12 @@ def gerar_e_registrar(cfg, arm, *, clima: str | None, bpm: float | None, duracao
                          projeto=projeto, servico="google")
     except Exception:  # noqa: BLE001 - livro de gastos nunca derruba quem chamou
         pass
+    try:
+        # 16/12 (onda 8, regra do dono: todo uso de ferramenta registrado com o custo): a linha de uso do roteador (conta no
+        # teto da versão). O livro de gastos já foi lançado acima: `livro=False` não lança de novo.
+        from motor import ferramentas_registro as R
+        R.registrar_uso(cfg, "lyria_3_pro", projeto=projeto, custo_usd=float(g.get("custo_usd") or 0.0), livro=False,
+                        detalhe=f"música gerada ({g.get('modelo')}, rota {g.get('rota')}), {float(duracao_s):.0f} s")
+    except Exception:  # noqa: BLE001, S110
+        pass
     return item

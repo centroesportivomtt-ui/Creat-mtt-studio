@@ -9,6 +9,14 @@ devolvido vai para `acervo_gerado/<projeto>/<id>/<arquivo>`; música e efeito so
 licença `gerada_ia` (motor/biblioteca.registrar), para o diretor e o resolvedor enxergarem. Cada conclusão é um uso registrado
 (ferramentas_registro.registrar_uso).
 
+16/12 (onda 8, ordem do dono: "é para usar tudo... de forma que a gente não tenha que gastar"): a fila entrou NO FLUXO.
+Depois de cada direção (motor/pipeline.apos_etapa, fora da transação, sem travar a montagem), `pedidos_do_filme` lê o EDL e
+abre os pedidos que o filme deixou sem atender: imagem de apoio que o material não tem (b-roll por IA), música quando o filme
+ficou sem trilha, e voz quando a direção pede locução. Cada pedido leva o CUSTO ESTIMADO (preço de tabela do registro; None =
+preço a conferir), o TETO da versão (ferramentas_registro.teto_versao), `dentro_do_teto` e o estado. Nada é gerado nem gasto
+aqui: o pedido espera uma sessão com os conectores (ou o "pode" do dono para a API paga) e o filme segue com o que tem.
+Pedido de tentativa interna (onda 7) guarda o número em `versao_tecnica`: o dono nunca vê número de versão que não saiu.
+
 uso (na máquina do motor, com EDITOR_DADOS do servidor):
     python -m motor.ferramentas.fila_geracao listar [--todos] [--projeto p_x]
     python -m motor.ferramentas.fila_geracao mostrar <id>
@@ -70,8 +78,12 @@ def ler(arm, pid: str) -> dict | None:
 
 def gravar(arm, *, funcao: str, ferramenta: str, prompt: str, formato, onde_entra, prazo: str | None = None,
            projeto: str | None = None, versao: str | None = None, seguiu_com: str | None = None, porque: str | None = None,
-           extra: dict | None = None) -> dict:
-    """Grava (ou devolve o já existente) o pedido. Não gasta nada: só anota."""
+           extra: dict | None = None, interna: bool = False, custo_estimado_usd: float | None = None,
+           teto_usd: float | None = None) -> dict:
+    """Grava (ou devolve o já existente) o pedido. Não gasta nada: só anota.
+    16/12 (onda 8): todo pedido leva custo estimado (o informado, ou o preço de tabela da ferramenta; None = a conferir), o
+    teto da versão e `dentro_do_teto`. `interna=True` (tentativa que ainda não passou na conferência): o número vai em
+    `versao_tecnica` e `versao` fica None, para nenhuma tela mostrar versão que não saiu."""
     from motor import ferramentas_registro as R
     pid = ident(projeto=projeto, funcao=funcao, ferramenta=ferramenta, prompt=prompt, onde_entra=onde_entra)
     ja = ler(arm, pid)
@@ -81,7 +93,17 @@ def gravar(arm, *, funcao: str, ferramenta: str, prompt: str, formato, onde_entr
         return ja
     ach = R.achar(ferramenta)
     f = ach[1] if ach else {"id": ferramenta}
-    p = {"id": pid, "estado": "aberto", "criado_em": _agora(),
+    custo = custo_estimado_usd if custo_estimado_usd is not None else (f.get("custo_usd") if isinstance(f.get("custo_usd"), (int, float)) else None)
+    try:
+        teto = float(R.teto_versao() if teto_usd is None else teto_usd)
+    except Exception:  # noqa: BLE001
+        teto = None
+    orcamento = {"custo_estimado_usd": custo, "teto_usd": teto,
+                 "dentro_do_teto": (custo <= teto + 1e-9) if isinstance(custo, (int, float)) and teto is not None else None,
+                 "preco_a_conferir": custo is None}
+    if interna:
+        orcamento["versao_tecnica"], versao = versao, None
+    p = {"id": pid, "estado": "aberto", "criado_em": _agora(), **orcamento,
          "prazo": prazo or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + PRAZO_PADRAO_H * 3600)),
          "funcao": funcao, "ferramenta": ferramenta, "ferramenta_nome": f.get("nome"), "plataforma": f.get("plataforma"),
          "tipo": f.get("tipo"), "projeto": projeto, "versao": versao, "prompt": str(prompt or "").strip(), "formato": formato,
@@ -186,6 +208,145 @@ def escolher_e_enfileirar(cfg, arm, funcao: str, piso: float = 0.0, *, pedido: d
         except Exception as ex:  # noqa: BLE001 - a fila é a mais; o filme segue com a escolha de agora
             e.setdefault("avisos", []).append(f"pedido não foi para a fila: {type(ex).__name__}")
     return e
+
+
+# ------------------------------------------------------------------ 16/12 (onda 8): a fila no fluxo do filme
+# As frases que avisam "apoio por frase sem imagem" (direção e etapas/broll_frase escrevem o mesmo começo).
+# Fecho da onda 8: também «a imagem que serve já está em outro ponto do filme» e «... é um momento de fala» (o material não tem
+# OUTRA imagem para a frase: é caso de plano gerado).
+RE_APOIO_SEM_IMAGEM = re.compile(r"apoio por frase «([^»]{2,160})»[^:]*: .*(nenhuma imagem|não está disponível|falhou|a imagem que serve)", re.I)
+PISO_GERACAO = 7.0
+
+
+# 16/12 (fecho da onda 8, achado do revisor): "sem música" não é só o texto do pedido original. O dono também tira a música
+# por ajuste («tira a música, só a voz»), e isso chega no EDL como restrição viva (origem.restricoes), como ajuste herdado
+# (origem.ajustes.sem_trilha) ou no texto do ajuste (origem.pedido).
+RE_SEM_MUSICA = re.compile(r"\b(?:sem|tir\w*|remov\w*|retir\w*|cort\w*)\s+(?:a\s+|o\s+)?(?:m[uú]sica|trilha|som de fundo)", re.I)
+MARCA_DO_FILME = "do_filme"            # pedido aberto pelo fluxo (pedidos_do_filme), não por comando: a versão seguinte pode fechar
+
+
+def filme_sem_musica_a_pedido(edl: dict | None, pedido: dict | None = None) -> bool:
+    """O dono mandou o filme ficar sem música? (pedido original, ajuste escrito, restrição viva ou ajuste herdado)"""
+    origem = (edl or {}).get("origem") or {}
+    textos = [str((pedido or {}).get(k) or "") for k in ("texto", "pedido", "musica", "observacoes", "transcricao")] + [str(origem.get("pedido") or "")]
+    return bool("sem_musica" in (origem.get("restricoes") or []) or (origem.get("ajustes") or {}).get("sem_trilha")
+                or any(RE_SEM_MUSICA.search(t) for t in textos))
+
+
+def _pedir(cfg, arm, funcao: str, *, prompt: str, formato, onde_entra, projeto, versao, interna, seguiu_com=None) -> dict | None:
+    """Um pedido pela regra do roteador: a melhor ferramenta de geração da função (conector do dono ou API paga), com custo
+    estimado e teto. Nunca gera nem gasta. None quando a função não tem ferramenta de geração no registro."""
+    from motor import ferramentas_registro as R
+    e = R.no_fluxo(cfg, funcao, PISO_GERACAO, projeto=projeto, versao=versao)
+    alvo = e.get("pedido_para")
+    if not alvo:                                         # nenhum conector na frente: a melhor paga do ranking (só anotada)
+        alvo = next((f for f in (R.ferramentas(funcao) if funcao in R.funcoes() else [])
+                     if f.get("tipo") == "api" and f.get("id") in (e.get("ranking") or [])), None)
+    if not alvo:
+        return None
+    return gravar(arm, funcao=funcao, ferramenta=alvo["id"], prompt=prompt, formato=formato, onde_entra=onde_entra,
+                  projeto=projeto, versao=versao, seguiu_com=seguiu_com or e.get("usar"), porque=e.get("porque"), interna=interna,
+                  extra={MARCA_DO_FILME: True})
+
+
+def _da_versao(arm, p: dict, versao: str | None, interna: bool) -> dict:
+    """O pedido aberto que a versão nova continua querendo passa a apontar para ela (a tentativa anterior não existe mais)."""
+    campo = "versao_tecnica" if interna else "versao"
+    if p.get("estado") == "aberto" and versao and p.get(campo) != versao:
+        p[campo] = versao
+        if not interna:
+            p.pop("versao_tecnica", None)
+        else:
+            p["versao"] = None
+        _gravar(arm, p)
+    return p
+
+
+def pedidos_do_filme(cfg, arm, projeto: str, versao: str | None, edl: dict, *, interna: bool = True, pedido: dict | None = None,
+                     direcao: dict | None = None, max_pedidos: int = 8) -> list[dict]:
+    """O que o filme pediu e o servidor não tinha: vira pedido na fila (estado aberto, custo estimado, teto). Só anota.
+    - b-roll por IA: cada apoio por frase que saiu sem imagem (avisos do EDL, `origem.broll_busca` com `m` vazio);
+    - música: o filme ficou sem trilha e ninguém pediu "sem música" (pedido, ajuste, restrição viva: filme_sem_musica_a_pedido);
+    - voz: a direção traz `locucao` (texto a ser dito).
+    Devolve os pedidos (os já existentes voltam como estão: o id é fixo pelo conteúdo). Nunca levanta.
+    Fecho da onda 8 (achado do revisor): a direção mais nova do projeto é quem manda no que a fila deve ter. (1) O pedido de
+    música aberto do projeto é UM só: a tentativa seguinte (conceito novo, outro texto) reaproveita o que já está aberto em vez
+    de abrir outro. (2) Pedido aberto PELO FLUXO (marca `do_filme`) que a versão nova não quer mais (frase que saiu, filme
+    que ganhou trilha ou ficou sem música a pedido, tentativa descartada) é cancelado na hora, com o motivo. Pedido aberto por
+    comando ou já concluído nunca é tocado. Assim uma rodada de 3 tentativas deixa no máximo `max_pedidos` abertos."""
+    out: list[dict] = []
+    try:
+        abertos_do_filme = [x for x in listar(arm, estado="aberto", projeto=projeto) if x.get(MARCA_DO_FILME)] if projeto else []
+        origem = (edl or {}).get("origem") or {}
+        fmt = (edl or {}).get("formato") or {}
+        formato = {"w": fmt.get("w"), "h": fmt.get("h"), "fps": fmt.get("fps")}
+        frases: list[tuple[str, str | None]] = []
+        for x in origem.get("broll_busca") or []:
+            if isinstance(x, dict) and x.get("busca") and not x.get("m"):
+                frases.append((str(x["busca"]).strip(), x.get("bloco")))
+        for av in origem.get("avisos") or []:
+            m = RE_APOIO_SEM_IMAGEM.search(str(av))
+            if m:
+                b = re.search(r"no bloco (B\d+)", str(av))
+                frases.append((m.group(1).strip(), b.group(1) if b else None))
+        vistos = set()
+        for frase, bloco in frases:
+            if not frase or frase.lower() in vistos or len(out) >= max_pedidos:
+                continue
+            vistos.add(frase.lower())
+            p = _pedir(cfg, arm, "broll", prompt=frase, formato={**formato, "dur_s": 4, "tipo": "video"},
+                       onde_entra={"bloco": bloco, "papel": "apoio por frase"}, projeto=projeto, versao=versao, interna=interna,
+                       seguiu_com="sem o plano (o bloco segue com a cobertura que tem)")
+            if p:
+                out.append(p)
+        sem_musica = filme_sem_musica_a_pedido(edl, pedido)
+        if isinstance(edl, dict) and not (edl.get("trilha") or {}).get("chave") and not sem_musica and len(out) < max_pedidos:
+            ja = next((x for x in abertos_do_filme if x.get("funcao") == "musica"), None)
+            if ja is not None:
+                p = _da_versao(arm, ja, versao, interna)       # um pedido de música aberto por projeto: a tentativa nova o herda
+            else:
+                clima = str(origem.get("conceito") or (direcao or {}).get("conceito") or "trilha instrumental para o filme")[:300]
+                p = _pedir(cfg, arm, "musica", prompt=clima, formato={"dur_s": round(float(edl.get("duracao") or 30.0), 1), "tipo": "audio"},
+                           onde_entra={"papel": "trilha do filme"}, projeto=projeto, versao=versao, interna=interna,
+                           seguiu_com="sem trilha")
+            if p:
+                out.append(p)
+        loc = (direcao or {}).get("locucao") if isinstance(direcao, dict) else None
+        if isinstance(loc, dict):
+            loc = loc.get("texto")
+        if isinstance(loc, str) and loc.strip() and len(out) < max_pedidos:
+            p = _pedir(cfg, arm, "voz", prompt=loc.strip()[:2000], formato={"tipo": "audio", "idioma": "pt-BR"},
+                       onde_entra={"papel": "locução"}, projeto=projeto, versao=versao, interna=interna,
+                       seguiu_com="só a voz gravada")
+            if p:
+                out.append(p)
+        # o que o fluxo abriu para uma tentativa anterior e esta versão não quer mais: fecha (nada foi gerado nem gasto)
+        querem = {x.get("id") for x in out}
+        for x in abertos_do_filme:
+            if x.get("id") in querem:
+                _da_versao(arm, x, versao, interna)
+                continue
+            try:
+                cancelar(arm, x["id"], "a versão que pediu foi substituída e a nova não precisa mais deste arquivo"
+                         if not (x.get("funcao") == "musica" and sem_musica) else "o dono pediu o filme sem música")
+            except Exception:  # noqa: BLE001, S110 - pedido que não cancela fica como está (vence no prazo)
+                pass
+    except Exception as e:  # noqa: BLE001 - a fila é a mais: nunca trava a montagem
+        import logging
+        logging.getLogger("motor.fila_geracao").warning("pedidos do filme %s não foram para a fila: %s", projeto, e)
+    return out
+
+
+def resumo(arm, projeto: str | None = None) -> dict:
+    """Para a tela e para o relatório: quantos pedidos por estado, o custo estimado dos abertos e os que passam do teto."""
+    todos = listar(arm, estado=None, projeto=projeto)
+    abertos = [p for p in todos if p.get("estado") == "aberto"]
+    return {"abertos": len(abertos), "concluidos": sum(1 for p in todos if p.get("estado") == "concluido"),
+            "cancelados": sum(1 for p in todos if p.get("estado") == "cancelado"),
+            "custo_estimado_usd": round(sum(float(p["custo_estimado_usd"]) for p in abertos
+                                            if isinstance(p.get("custo_estimado_usd"), (int, float))), 4),
+            "preco_a_conferir": sum(1 for p in abertos if p.get("custo_estimado_usd") is None),
+            "fora_do_teto": [p["id"] for p in abertos if p.get("dentro_do_teto") is False]}
 
 
 def _main(argv=None) -> int:

@@ -278,9 +278,48 @@ def precisa(edl: dict) -> bool:
     return any(m.get("atras") for m in edl.get("motion") or []) or any(usa_mascara(p) for p in edl.get("planos") or [])
 
 
+PISO_RECORTE = 7.5           # 16/12 (onda 8): o RVM medido (7,5) é o piso do recorte em vídeo; o quadro-chave pede o BiRefNet
+
+
+def ferramenta_do_recorte(cfg, *, uso: str | None = None, projeto: str | None = None, versao: str | None = None) -> dict:
+    """16/12 (onda 8): o recorte de pessoa pergunta ao roteador (motor/ferramentas_registro.no_fluxo). Em vídeo o padrão é o
+    RVM; no QUADRO-CHAVE (`uso="quadro_chave"`) o BiRefNet entra quando o modelo está no volume. Conector do dono (Photoshop,
+    Picsart) nunca é chamado daqui: vira sugestão registrada. Nunca levanta; com o roteador desligado ou ilegível, `usar`
+    é o de antes (RVM em vídeo; no quadro-chave, o BiRefNet se o modelo está no disco)."""
+    padrao = "rvm"
+    try:
+        from motor import ferramentas_registro as R
+
+        def dfn(f):
+            if f.get("id") == "rvm":
+                return (True, "disponível") if _modelo(cfg) is not None else (False, "falta o modelo do RVM")
+            if f.get("id") == "birefnet_lite":
+                pb = _caminho_birefnet(cfg)
+                return (True, "disponível") if pb is not None and pb.is_file() else (False, "modelo BiRefNet fora do disco")
+            return R.disponivel(f, cfg)
+        e = R.no_fluxo(cfg, "recorte_pessoa", PISO_RECORTE, padrao=padrao, uso=uso, projeto=projeto, versao=versao, disponivel_fn=dfn)
+        if e.get("erro") and uso == "quadro_chave":
+            e["usar"] = "birefnet_lite"                  # a regra de antes: tenta o BiRefNet e cai no RVM sozinho
+        return e
+    except Exception as ex:  # noqa: BLE001
+        return {"usar": "birefnet_lite" if uso == "quadro_chave" else padrao, "padrao": padrao, "erro": f"{type(ex).__name__}: {str(ex)[:120]}"}
+
+
 def recortador_para(edl: dict, cfg) -> Recortador | None:
-    """Só carrega o modelo quando o filme pede (sem custo nos filmes que não usam)."""
-    return Recortador(cfg) if precisa(edl) else None
+    """Só carrega o modelo quando o filme pede (sem custo nos filmes que não usam).
+    16/12 (onda 8): pergunta ao roteador e registra o uso (US$ 0, local). O recortador devolvido é o RVM de sempre."""
+    if not precisa(edl):
+        return None
+    try:
+        from motor import ferramentas_registro as R
+        proj, ver = edl.get("projeto"), (edl.get("origem") or {}).get("versao")
+        esc = ferramenta_do_recorte(cfg, projeto=proj, versao=ver)
+        n = sum(1 for p in edl.get("planos") or [] if usa_mascara(p)) + sum(1 for m in edl.get("motion") or [] if m.get("atras"))
+        R.usou(cfg, "rvm", projeto=proj, versao=ver, custo_usd=0.0,
+               detalhe=f"máscara de pessoa em {n} ponto(s) do filme" + (f"; {esc['porque']}" if esc.get("porque") else ""))
+    except Exception:  # noqa: BLE001, S110 - o registro nunca derruba a montagem
+        pass
+    return Recortador(cfg)
 
 
 # ================================================================ modo qualidade: BiRefNet só em quadro-chave (16/12, onda 6)
@@ -437,6 +476,10 @@ def recorte_qualidade(bgr: np.ndarray, cfg, *, rvm=None, espera_s: float | None 
         if a is not None and a.shape == (h, w):
             out.update(alfa=a.astype(np.float32) / 255.0, motor="birefnet", cache=True, segundos=round(time.time() - t0, 2))
             return out
+    esc = ferramenta_do_recorte(cfg, uso="quadro_chave")      # 16/12 (onda 8): o roteador decide; fora da vez, o RVM de sempre
+    _pb = _caminho_birefnet(cfg)
+    if esc.get("usar") != "birefnet_lite" and not esc.get("erro") and _pb is not None and _pb.is_file():
+        return reserva("o roteador ficou com o RVM: " + str((esc.get("avisos") or [esc.get("porque") or "BiRefNet indisponível"])[-1])[:160])
     modelo = modelo_qualidade(cfg, baixar=baixar)
     if modelo is None:
         return reserva("modelo BiRefNet fora do disco" if _caminho_birefnet(cfg) is not None else "modo qualidade desligado")

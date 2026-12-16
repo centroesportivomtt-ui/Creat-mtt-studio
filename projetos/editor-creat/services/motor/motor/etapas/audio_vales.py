@@ -44,6 +44,10 @@ EXPANDIR = 0.30             # quanto se anda para medir o trecho que passa
 PAUSA_JUNTA = 0.06          # falas seguidas da mesma fonte com menos que isto entre as pontas no vale viram uma peça só
 FADE_CAUDA = 0.06           # corte sem vale limpo (cauda curta, murmúrio logo depois): a peça sai com fade de 60 ms
 VERSAO_CACHE = 1
+# 16/12 (fecho da onda 8): o carimbo das réguas de áudio (fala cortada, voz de fora, tom de sala, fala alheia na borda). Vai no
+# relatório do portão e da conferência (qa.json `regua`); o conserto só desmente com a medida de agora o relatório SEM este
+# carimbo (régua antiga). TROCAR o valor sempre que uma dessas réguas mudar de limiar ou de regra.
+REGUA_AUDIO = "2026-12-16-onda8"
 
 
 # ------------------------------------------------------------------ envelope (o mesmo da conferência)
@@ -432,3 +436,122 @@ def conversa_no_som_direto(x: np.ndarray, piso: float, s0_arq: float, dur: float
     from motor.etapas.qa import voz_externa as VE
     ts, f, lv = AF.f0_serie(VE._trecho(x, sr, s0_arq, s0_arq + dur), sr)
     return VE.voz_continua(ts, f, lv, piso)
+
+
+# ------------------------------------------------------------------ 16/12 (onda 8): fala que não é da peça, colada na BORDA dela
+# Super Kal p_89aa45e10e, v9: a peça B6.0.0 («uma pessoa nota 10 uma pessoa que eu estimo muito», C03) começa em 40,21 s e leva
+# 1,3 s de «deixa eu ver aqui, já baixa», de OUTRA pessoa (o resolvedor da v8 mediu no servidor: "assinatura 0,01"). O começo
+# certo («uma», 41,50 s) reprovava na fala cortada (100 ms depois de «baixa», sem pausa) e quem consertou voltou a ponta até a
+# pausa anterior, por cima da fala alheia. A conferência não vê: a fala cortada passa (tem pausa) e a voz de fora, no diálogo,
+# só lista "4 falas de outra voz". Aqui a régua, do lado de quem corta e do portão:
+# - `palavras_alheias`: as palavras da transcrição da FONTE que ficam dentro da peça (pelo meio da palavra) e não são do texto
+#   dela, em cada borda. O texto da peça é escrito pelo resolvedor com as palavras que ele pôs dentro dela; o que entra depois
+#   (ponta movida pelo conserto ou pelos cortes da montagem) não está no texto nem na legenda;
+# - `fala_na_alheia`: a prova no som, no envelope da conferência (o da fala cortada): 0,4 s ou mais acima do limiar fala x
+#   ambiente dentro do trecho alheio. Palavra que o Whisper inventou no silêncio não conta. (A régua 1b, voz contínua pelo F0,
+#   ficou de fora de propósito: medida na C03 real, «e é o primo que a gente tem de coração», fala clara, não tem 0,4 s seguidos
+#   de F0; como prova de "tem fala" ela deixaria passar fala de verdade);
+# - `sair_da_alheia`: a ponta nova FORA da fala alheia, só onde a régua de corte da conferência passa (régua 1 do começo, réguas
+#   1 a 4 do fim; no diálogo, o vale do diálogo com outra voz medida). Sem ponto que passe: None (quem chama marca o trecho).
+ALHEIA_MIN_S = 0.4          # fala dentro do trecho alheio para a borda contar (o mesmo tempo da régua 1b da conferência)
+ALHEIA_CASA_MIN = 0.6       # o texto da peça precisa casar com pelo menos isto das palavras dela para a régua valer
+
+
+def _tok(txt) -> list[str]:
+    from motor.etapas.qa import normalizar
+    return normalizar(txt or "").split()
+
+
+def palavras_alheias(pal: list | None, s0: float, s1: float, texto: str | None) -> dict:
+    """Função pura. {"inicio": {...}, "fim": {...}} (só as bordas que têm): as palavras de `pal` (transcrição da fonte, tempo
+    da fonte) com o meio dentro de [s0, s1) que vêm ANTES da primeira palavra do `texto` da peça (ou DEPOIS da última).
+    Cada borda: {"s": [a, b] (trecho alheio, dentro da peça), "palavras", "n", "limite": onde a fala da peça começa (início) ou
+    acaba (fim), em tempo da fonte}. Palavra trocada pelo diretor (correção, marca) não é alheia: troca conta como palavra da
+    peça. Sem texto, sem palavras ou com o texto casando com menos de ALHEIA_CASA_MIN das palavras: {} (não dá para julgar)."""
+    import difflib
+    T = _tok(texto)
+    W = sorted((w for w in pal or [] if len(w) > 2 and s0 <= (float(w[0]) + float(w[1])) / 2 < s1), key=lambda w: float(w[0]))
+    if not T or not W:
+        return {}
+    A, dono = [], []                                   # tokens das palavras da fonte e o índice da palavra de cada um
+    for i, w in enumerate(W):
+        for t in _tok(w[2]):
+            A.append(t)
+            dono.append(i)
+    if not A:
+        return {}
+    blocos = [b for b in difflib.SequenceMatcher(None, A, T, autojunk=False).get_matching_blocks() if b.size]
+    if sum(b.size for b in blocos) < ALHEIA_CASA_MIN * len(T):
+        return {}
+    pri, ult = blocos[0], blocos[-1]
+    n_ini = max(0, pri.a - pri.b)                      # tokens antes do 1o casamento, menos os do texto sem par (troca, não alheia)
+    n_fim = max(0, (len(A) - (ult.a + ult.size)) - (len(T) - (ult.b + ult.size)))
+    out = {}
+    if n_ini:
+        k = dono[n_ini - 1]                            # última palavra inteira alheia
+        if n_ini < len(A) and dono[n_ini] == k:        # a palavra seguinte divide tokens com a peça: não é alheia inteira
+            k -= 1
+        if k >= 0:
+            out["inicio"] = {"s": [round(max(s0, float(W[0][0])), 3), round(min(s1, float(W[k][1])), 3)], "n": k + 1,
+                             "palavras": " ".join(str(w[2]).strip() for w in W[:k + 1]),
+                             "limite": round(float(W[k + 1][0]), 3) if k + 1 < len(W) else round(s1, 3)}
+    if n_fim:
+        k = dono[len(A) - n_fim]                       # primeira palavra inteira alheia
+        if len(A) - n_fim - 1 >= 0 and dono[len(A) - n_fim - 1] == k:
+            k += 1
+        if k < len(W):
+            out["fim"] = {"s": [round(max(s0, float(W[k][0])), 3), round(min(s1, float(W[-1][1])), 3)], "n": len(W) - k,
+                          "palavras": " ".join(str(w[2]).strip() for w in W[k:]),
+                          "limite": round(float(W[k - 1][1]), 3) if k > 0 else round(s0, 3)}
+    return out
+
+
+def fala_na_alheia(env: dict, a: float, b: float, off: float = 0.0) -> float:
+    """A prova no som de que o trecho alheio [a, b] (tempo da fonte) tem fala de verdade: quantos segundos o envelope da
+    CONFERÊNCIA (`audio_fala.envelope` do arquivo inteiro, o da fala cortada e de `nao_ouvidas`) fica acima do limiar fala x
+    ambiente dentro dele. Palavra que o Whisper inventou no silêncio dá 0; quem chama exige ALHEIA_MIN_S."""
+    e, lim = env["db"], env["limiar"]
+    i, j = max(0, int(round((a - off) / PASSO))), min(len(e), int(round((b - off) / PASSO)))
+    return round(float(np.sum(np.asarray(e[i:j]) > lim)) * PASSO, 2) if j > i else 0.0
+
+
+def bordas_alheias(env: dict, pal: list | None, s0: float, s1: float, texto: str | None, off: float = 0.0) -> dict:
+    """`palavras_alheias` com a prova no som: só fica a borda cujo trecho alheio tem ALHEIA_MIN_S ou mais de fala
+    (`fala_na_alheia`); cada uma ganha "fala_s". É a régua que o portão, o conserto e o resolvedor chamam."""
+    out = {}
+    for lado, al in palavras_alheias(pal, s0, s1, texto).items():
+        fala = fala_na_alheia(env, al["s"][0], al["s"][1], off)
+        if fala >= ALHEIA_MIN_S:
+            out[lado] = {**al, "fala_s": fala}
+    return out
+
+
+def sair_da_alheia(env: dict, lado: str, alheia: dict, pal: list | None, off: float = 0.0, dialogo=None,
+                   ini_peca: float | None = None) -> float | None:
+    """A ponta nova (tempo do ARQUIVO) fora da fala alheia `alheia` (de `palavras_alheias`), entre o fim dela e a primeira palavra
+    da peça (início) ou entre a última palavra da peça e o começo dela (fim), só num ponto em que a régua de corte da CONFERÊNCIA
+    passa: `inicio_passa` (régua 1) no começo, `fim_passa` (réguas 1 a 4) no fim, fora de palavra. `dialogo`(lado, corte) -> bool
+    (outra voz MEDIDA): aí vale também o vale do diálogo (`_vale_do_dialogo`). Nenhum ponto passa (as duas falas coladas, sem
+    pausa): None."""
+    a, b = float(alheia["s"][0]) - off, float(alheia["s"][1]) - off
+    lim = float(alheia["limite"]) - off
+    if lado == "inicio":
+        lo, hi = b, lim + PALAVRA_DENTRO
+
+        def passa(t):
+            return not _dentro_de_palavra(pal, t + off) and inicio_passa(env, t)[0]
+        x0 = max(lo, lim - MARGEM)
+    else:
+        lo, hi = lim - PALAVRA_DENTRO, a
+
+        def passa(t):
+            return fim_passa(env, t, pal, off)[0]
+        x0 = min(hi, lim + MARGEM)
+    if hi < lo:
+        return None
+    s = _procurar(passa, _grade(x0), lo, hi, lado)
+    if s is None and dialogo is not None:
+        s = _vale_do_dialogo(env, lado, _grade(x0), lo, hi, pal, off, ini_peca)
+        if s is not None and not dialogo(lado, s):
+            s = None
+    return s

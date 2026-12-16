@@ -297,23 +297,27 @@ def test_c03_44s_passa_nas_reguas_com_a_regua_2_consertada(tmp_path):
 
 def test_conserto_real_v8_v9_mira_com_a_regua_da_conferencia_e_escala(tmp_path):
     """A cadeia real: conserto da v8 (qa_v8 real) e conserto da v9 (qa_v9 real), com o áudio real das fontes.
-    - conserto da v8: com a régua 2 consertada, o fim da B6.0.0 em 44,46 s passa nas réguas da conferência (a v9 real tinha esse
-      fim e a conferência de antes reprovou pela régua 2 errada); a voz de fora no apoio fica para o diretor na 1a vez (15/12);
-    - conserto da v9: a conversa que voltou no apoio faz P00, P05, P11 e P16 entrarem mudos (memória: o mesmo alvo voltou);
-    - a fala cortada ainda tem o passo do diretor: o portão NÃO para à toa (sem_estrategia vazio)."""
+    16/12 (fecho da onda 8): o que este teste travava na onda 7 mudou de propósito, e é isso que ele trava agora.
+    - conserto da v8: o qa_v8 é de régua antiga (sem carimbo). O fim «muito» da B6.0.0 passa na régua de hoje e NÃO é mexido (na
+      onda 7 ia para 44,46 s); o começo dela não tem ponto limpo que não leve «deixa eu ver aqui, já baixa» (fala de outra
+      pessoa): o conserto não gasta a tentativa e cede a volta ao diretor. O EDL volta como entrou;
+    - conserto da v9 (qa_v9 real, também de régua antiga): só a conversa nos 4 apoios se confirma; eles entram mudos já nesta
+      volta, sem diretor (na onda 7 isso só acontecia na 2a vez);
+    - a fala cortada do relatório ainda tem saída: o portão NÃO para à toa (sem_estrategia vazio)."""
     from motor.etapas.montagem.comum import Fontes
     cfg = config.carregar()
     e8 = _fontes_reais(tmp_path, _real_json("edl_v8.json"))
     v9, feitos, rest = CL.consertar(e8, _real_json("qa_v8.json"), fontes=Fontes(e8, None, None), cfg=cfg)
     b6 = next(v for v in v9["voz"] if v["id"] == "B6.0.0")
-    assert b6["s1"] == 44.46 and rest == ["voz_externa"], (b6, rest, CL.DIAGNOSTICO)
-    mem = v9["origem"][CL.MEMORIA]
-    assert mem["tentou"]["fala_cortada:C03@44:fim"] == ["pausa"] and mem["esgotados"] == []
-    assert mem["tentou"]["voz_externa:P00"] == ["diretor"] and v9["tom_sala"]["s0"] == 63.61
-    v10, feitos10, rest10 = CL.consertar(v9, _real_json("qa_v9.json"), fontes=Fontes(v9, None, None), cfg=cfg)
-    mudos = sorted(p["id"] for p in v10["planos"] if p["id"] in ("P00", "P05", "P11", "P16") and p.get("som_direto_db") is None)
-    assert mudos == ["P00", "P05", "P11", "P16"] and rest10 == []
-    assert set(v10["origem"][CL.MEMORIA]["repetidos"]) >= {"voz_externa:P00", "fala_cortada:C03@44:fim"}
+    assert (b6["s0"], b6["s1"]) == (41.5, 44.37) and feitos == [] and rest == ["fala_cortada"], (b6, rest, CL.DIAGNOSTICO)
+    assert "cede_ao_diretor" in CL.DIAGNOSTICO and v9["voz"] == e8["voz"] and v9["tom_sala"] == e8["tom_sala"]
+    e9 = _fontes_reais(tmp_path / "v9", _real_json("edl_v9.json"))
+    v10, feitos10, rest10 = CL.consertar(e9, _real_json("qa_v9.json"), fontes=Fontes(e9, None, None), cfg=cfg)
+    antes = {p["id"]: p.get("som_direto_db") for p in e9["planos"]}
+    mudos = sorted(p["id"] for p in v10["planos"] if p.get("som_direto_db") is None and antes.get(p["id"]) is not None)
+    assert mudos == ["P00", "P05", "P11", "P16"] and rest10 == [] and len(feitos10) == 1
+    assert v10["origem"][CL.MEMORIA]["tentou"]["voz_externa:P00"] == ["mutar_apoio"]
+    assert next(v for v in v10["voz"] if v["id"] == "B6.0.0")["s1"] == 44.46          # o fim que a régua de hoje aprova fica
     assert PV.sem_estrategia_nova(v10, [FALA_B6]) == []
 
 

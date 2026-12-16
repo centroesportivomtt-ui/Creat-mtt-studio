@@ -1,0 +1,312 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://creatmtt.local/schemas/fila-geracao.schema.json",
+ "title": "Fila de pedidos de geração (GET /v1/geracao/fila e GET /v1/projetos/{pid}/geracao)",
+ "description": "16/12 (onda 8). Pedidos que esperam uma ferramenta de fora do servidor (conector do dono, app do PC) ou o \"pode\" para uma API paga. Só leitura: nada é gerado nem gasto por esta rota. O pedido nunca diz onde o arquivo devolvido está no servidor (só `tem_arquivo`).",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "estado",
+  "projeto",
+  "pedidos",
+  "total",
+  "contagem",
+  "custo",
+  "teto"
+ ],
+ "properties": {
+  "estado": {
+   "enum": [
+    "aberto",
+    "concluido",
+    "cancelado",
+    "todos"
+   ]
+  },
+  "projeto": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "erro": {
+   "type": "string"
+  },
+  "total": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "quantos pedidos há no filtro (a lista vem cortada em `limite`)"
+  },
+  "pedidos": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "estado",
+     "funcao",
+     "ferramenta",
+     "projeto",
+     "projeto_nome",
+     "versao",
+     "prompt",
+     "custo_estimado_usd",
+     "custo_usd",
+     "teto_usd",
+     "dentro_do_teto",
+     "tem_arquivo",
+     "vencido"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^g_[0-9a-f]{12}$"
+     },
+     "estado": {
+      "enum": [
+       "aberto",
+       "concluido",
+       "cancelado"
+      ]
+     },
+     "funcao": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ferramenta": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ferramenta_nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plataforma": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tipo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "projeto": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "projeto_nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "versao": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^v[0-9]{1,4}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "só versão que a tela mostra"
+     },
+     "versao_tecnica": {
+      "type": "string",
+      "description": "engenharia: tentativa interna (a tela não mostra)"
+     },
+     "prompt": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "formato": {},
+     "onde_entra": {},
+     "prazo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "criado_em": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "concluido_em": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "cancelado_em": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "custo_estimado_usd": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "nulo = preço ainda não conferido"
+     },
+     "custo_usd": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "teto_usd": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "dentro_do_teto": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "preco_a_conferir": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "acervo_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "como_atender": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "seguiu_com": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "porque": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "nota": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "motivo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tem_arquivo": {
+      "type": "boolean"
+     },
+     "vencido": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "contagem": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "aberto",
+    "concluido",
+    "cancelado"
+   ],
+   "properties": {
+    "aberto": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "concluido": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "cancelado": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "custo": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "estimado_abertos_usd",
+    "gasto_concluidos_usd",
+    "preco_a_conferir",
+    "fora_do_teto"
+   ],
+   "properties": {
+    "estimado_abertos_usd": {
+     "type": "number"
+    },
+    "gasto_concluidos_usd": {
+     "type": "number"
+    },
+    "preco_a_conferir": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "fora_do_teto": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "teto": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "por_versao_usd",
+    "pagas_ligadas",
+    "roteador_ligado"
+   ],
+   "properties": {
+    "por_versao_usd": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "pagas_ligadas": {
+     "type": "boolean"
+    },
+    "roteador_ligado": {
+     "type": "boolean"
+    }
+   }
+  }
+ }
+}

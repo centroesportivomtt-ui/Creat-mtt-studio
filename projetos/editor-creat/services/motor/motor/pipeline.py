@@ -156,6 +156,111 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
 
 
+# ------------------------------------------------------------------ 16/12 (onda 8): as ferramentas da onda 6 no fluxo
+# Ordem do dono (16/12): "É para você usar tudo, é para dar um jeito, resolver". O que a onda 6 deixou "só por comando" passa a
+# rodar sozinho. `apos_etapa` é chamado pelo worker logo depois de a etapa terminar bem, FORA da transação do banco e dentro do
+# batimento do job (trabalho que demora não trava a fila nem deixa o job parecer morto). Nada aqui decide o caminho do filme:
+# `depois` continua mandando no encadeamento. Qualquer falha vira registro no log e o filme segue (nunca levanta).
+# - analise: índice de b-roll do projeto (SigLIP 2) feito na leitura do material, incremental (etapas/broll_frase.py);
+# - direcao: o que o filme pediu e o servidor não tinha vai para a fila de geração com custo estimado e teto
+#   (ferramentas/fila_geracao.pedidos_do_filme: b-roll por IA, música, voz), e os pontos sem lugar único no código (música do
+#   acervo, câmera lenta) perguntam ao roteador e registram o uso e a sugestão (motor/ferramentas_registro.no_fluxo).
+# O júri cego automático fica dentro da própria conferência (etapas/qa.juri_no_fim): ele precisa do relatório e do armazenamento.
+GANCHOS_ONDA8 = ("analise", "direcao")
+RE_CAMERA_LENTA = "câmera lenta de verdade precisa"
+
+
+def ganchos_ligados() -> bool:
+    import os
+    return os.environ.get("EDITOR_GANCHOS_ONDA8", "1").strip() != "0"
+
+
+def apos_etapa(ctx, etapa: str, saida: dict | None) -> dict:
+    """Ganchos da onda 8, fora da transação. Devolve o que cada gancho fez (para o log e os testes). Nunca levanta."""
+    feito: dict = {}
+    if etapa not in GANCHOS_ONDA8 or not ganchos_ligados():
+        return feito
+    if getattr(getattr(ctx, "con", None), "in_transaction", False):
+        return {"pulado": "a etapa deixou uma transação aberta: o gancho não segura a trava do banco"}
+    import logging
+    log = logging.getLogger("motor.pipeline")
+    try:
+        if etapa == "analise":
+            feito["broll"] = _gancho_indice_broll(ctx)
+        elif etapa == "direcao":
+            feito.update(_gancho_depois_da_direcao(ctx, saida or {}))
+    except Exception as e:  # noqa: BLE001 - gancho é a mais: a etapa já terminou bem e o filme segue
+        log.warning("gancho da onda 8 depois de %s (%s) falhou: %s", etapa, getattr(ctx, "projeto", "?"), e)
+        feito["erro"] = f"{type(e).__name__}: {str(e)[:160]}"
+    # 16/12 (fecho da onda 8, achado do revisor): o worker não usa o retorno, então o registro é AQUI. Peça ausente (modelo
+    # fora do volume, índice pulado) e o que a fila e o roteador anotaram ficam no log do servidor, uma linha por etapa.
+    try:
+        b = feito.get("broll") if isinstance(feito.get("broll"), dict) else None
+        if b is not None and not b.get("feito"):
+            log.info("gancho da onda 8 (%s, %s): índice de b-roll não rodou: %s", etapa, getattr(ctx, "projeto", "?"), b.get("motivo"))
+        elif feito:
+            log.info("gancho da onda 8 (%s, %s): %s", etapa, getattr(ctx, "projeto", "?"),
+                     json.dumps({k: (v if k != "broll" else {x: v.get(x) for x in ("feito", "planos", "quadros", "segundos")})
+                                 for k, v in feito.items()}, ensure_ascii=False, default=str)[:600])
+    except Exception:  # noqa: BLE001, S110 - o registro nunca derruba o gancho
+        pass
+    return feito
+
+
+def _gancho_indice_broll(ctx) -> dict:
+    """Índice de b-roll na leitura do material. Sem o modelo no volume: pula sem erro e registra o motivo."""
+    from motor.etapas import armazem_b, broll_frase, passos
+    arm = armazem_b.Armazem(ctx)
+    try:
+        from motor.etapas import broll_busca as BR
+        tem = BR.disponivel(ctx.cfg)
+    except Exception:  # noqa: BLE001
+        tem = False
+    if not tem:                                            # o caso de hoje no ar: nada roda, nada aparece na mesa, só o registro
+        return {"feito": False, "motivo": "modelo de busca por imagem (SigLIP 2) fora do volume: o apoio por frase fica desligado"}
+    # a chave é a da visão da análise (packages/schemas/equipe.json, de outro escritor, não tem linha própria para o índice)
+    with passos.passo("analise.visao", ferramenta="SigLIP 2 (local, grátis): índice de imagens para o apoio por frase") as ps:
+        rel = broll_frase.indexar_na_leitura(ctx.cfg, arm, ctx.projeto)
+        if rel.get("feito"):
+            ps.anotar(planos=rel.get("planos"), quadros=rel.get("quadros"))
+            ps.achou(f"{rel.get('planos', 0)} planos do material prontos para a busca por frase"
+                     + (f" ({rel.get('quadros')} quadros novos)" if rel.get("quadros") else " (nada novo para indexar)"))
+        else:
+            ps.achou("Índice de imagens não foi feito agora; a edição segue sem o apoio por frase.")
+    return rel
+
+
+def _gancho_depois_da_direcao(ctx, saida: dict) -> dict:
+    """Fila de geração e roteador depois da direção (só anota: nada é gerado, nada é gasto, a montagem não espera)."""
+    import pathlib
+    feito: dict = {}
+    arm, p, v = ctx.armazenamento, ctx.projeto, saida.get("versao")
+    if arm is None or not v or saida.get("sem_versao") or not arm.existe(f"saidas/{p}/{v}/edl.json"):
+        return feito
+    edl = json.loads(pathlib.Path(arm.caminho_local(f"saidas/{p}/{v}/edl.json")).read_text(encoding="utf-8"))
+    pedido = None
+    try:
+        pedido = _dados(ctx.con, p).get("pedido")
+    except Exception:  # noqa: BLE001
+        pedido = None
+    from motor import ferramentas_registro as R
+    from motor.ferramentas import fila_geracao as FG
+    pedidos = FG.pedidos_do_filme(ctx.cfg, arm, p, v, edl, interna=True, pedido=pedido if isinstance(pedido, dict) else None)
+    feito["fila"] = [x.get("id") for x in pedidos]
+    roteador = {}
+    trilha = (edl.get("trilha") or {}).get("chave")
+    if trilha:                                             # música: a do acervo (grátis) é a que toca; conector melhor vira sugestão
+        e = R.no_fluxo(ctx.cfg, "musica", 6.5, padrao="acervo_biblioteca", projeto=p, versao=v)
+        R.usou(ctx.cfg, "acervo_biblioteca", projeto=p, versao=v, custo_usd=0.0, detalhe=f"trilha do acervo: {str(trilha)[-60:]}")
+        roteador["musica"] = {"usar": e.get("usar"), "sugestao": e.get("sugestao"), "porque": e.get("porque")}
+    if any(RE_CAMERA_LENTA in str(a) for a in (edl.get("origem") or {}).get("avisos") or []):
+        e = R.no_fluxo(ctx.cfg, "camera_lenta", 4.0, padrao="mistura_quadros", projeto=p, versao=v)
+        roteador["camera_lenta"] = {"usar": e.get("usar"), "sugestao": e.get("sugestao"), "porque": e.get("porque"),
+                                    "avisos": (e.get("avisos") or [])[:2]}
+    feito["roteador"] = roteador
+    return feito
+
+
 def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
     """O portão (onde="portao") ou a conferência completa (onde="qa") segurou a versão `alvo`.
 

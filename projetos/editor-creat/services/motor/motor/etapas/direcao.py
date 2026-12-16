@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 
@@ -24,6 +25,8 @@ from motor.etapas import audio_vales
 from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
 from motor.memoria import variedade as MEM
 from motor.memoria.loja import Loja
+
+log = logging.getLogger("motor.direcao")
 
 
 # Modos de edição (estilo): o mesmo material pode virar filmes bem diferentes. O dono escolhe no pedido; "auto" deixa o diretor decidir.
@@ -62,7 +65,7 @@ TETO_SISTEMA = 5600          # 16/12: fichas do sistema do diretor (o teste guar
 
 
 def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict | None = None, acervo_txt: str | None = None,
-                  memoria_txt: str | None = None) -> tuple[str, str, str]:
+                  memoria_txt: str | None = None, acervo_nav: str | None = None) -> tuple[str, str, str]:
     """Devolve (sistema, catalogo_txt, pedido_txt). O sistema muda por tipo de vídeo e pelo TEXTO do pedido (a linguagem
     candidata vai inteira e os casos são escolhidos por semelhança, 16/12): o cache do prefixo vale dentro de um filme
     (diretor, rivais e crítico usam o mesmo sistema), não entre filmes. O catálogo vem depois; o pedido por último.
@@ -70,6 +73,12 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
     modelos do kit, câmeras e acervo), a mesma para Claude e Gemini; a memória contra repetição (`memoria_txt`, famílias
     proibidas dos últimos filmes) vai no pedido, que muda a cada filme e não quebra o cache do prefixo."""
     from motor.etapas import catalogo as CAT
+    if acervo_nav:
+        # 16/12 (onda 8): o acervo inteiro por família (acervo_para_prompt) vai no FIM DO CATÁLOGO: mesmo prefixo em cache para
+        # diretor, rivais e crítico, e fora do sistema, que não tem folga. A caixa de ferramentas deixa de levar a contagem
+        # por tipo com o «filtros, texturas e legendas não entram pela direção: não prometa», que agora é falso.
+        acervo_txt = None
+        catalogo_txt = (catalogo_txt.rstrip() + "\n\n" if catalogo_txt.strip() else "") + acervo_nav.strip() + "\n"
     tipo = (pedido or {}).get("tipo_video") or "auto"
     base = prompts_texto("diretor").replace("{regras}", loja.regras_para_prompt(tipo)).replace("{modelos}", loja.modelos_para_prompt())
     casos = (_casos_txt(loja, pedido, tipo) or "- nenhum ainda") + _referencias_txt()
@@ -464,11 +473,410 @@ def sem_acelerar_para_caber(d: dict, resolver_fn) -> tuple[dict | None, list]:
     return edl2, prob2
 
 
+# ================================================================ onda 8 (16/12/2026): o diretor enxerga e escolhe o acervo inteiro
+# Ordens do dono: «é para usar tudo», «preciso ter um banco de dados bem grande pra ter infinitas possibilidades», «as edições
+# são sempre no mesmo padrão», «versão com defeito não deve sair de forma nenhuma».
+# - O prompt leva o acervo do servidor resumido por família (motor/biblioteca.texto_navegavel), os blocos HyperFrames com prova
+#   por função (linguagens.texto_hyperframes) e o apoio por frase, no fim do CATÁLOGO (prefixo em cache), não no sistema (que
+#   não tem folga). Teto: ACERVO_TETO_TOKENS.
+# - Antes do resolvedor (`escolher_acervo`, `apoio_por_frase`): família vira id sorteado fora do que os últimos filmes
+#   usaram; id que o servidor não tem vira o parente mais próximo; filtro reprovado na prova de pele vira o protegido; `busca`
+#   vira `m`. O que foi escolhido fica GRAVADO na direção (como a linguagem e a velocidade): a guardada re-resolve igual.
+# - Depois do resolvedor (`aplicar_no_edl`): o estilo de legenda do acervo e os blocos HyperFrames entram no EDL, só o que
+#   tem prova e só se o HyperFrames está na máquina; senão fica o do kit e o aviso registra. Nada disso pula conferência:
+#   o EDL final é o que o portão, a montagem (texto fora do rosto, cor do destaque medida no fundo) e a conferência leem.
+ACERVO_TETO_TOKENS = 1500
+LEGENDA_Y_FAIXA = (0.55, 0.72)        # altura que o estilo do acervo pode pedir: a faixa da legenda da casa (abaixo do título
+#                                       do gancho, acima do chip); estilo "no alto" ou "no centro" fica na altura do filme
+# O título diz «CAIXA DE FERRAMENTAS»: o sistema manda prometer só o que a caixa tem, e este bloco é parte dela (o texto do
+# sistema, cerebro/prompts/diretor.md, não ganhou uma palavra: medido em 16/12, sobravam 11 tokens até o teto, e passar dele
+# corta os casos aprovados).
+ACERVO_CAB = ("## CAIXA DE FERRAMENTAS, parte 2: ACERVO DO SERVIDOR (o que existe agora; tudo opcional, sem o campo vale o da "
+              "linguagem). Escolha FAMÍLIA + intenção, nunca um id que você não vê: o editor sorteia um item dela, não repete o "
+              "dos últimos filmes deste cliente e, se a família faltar, usa a parente mais próxima e avisa.")
+APOIO_TXT = ("Apoio por frase: quando nenhum M.. do catálogo mostra o que a fala pede, a cobertura leva `busca` no lugar de `m`: "
+             "{\"busca\": \"mão pegando fruta na gôndola\", \"sobre\": \"F02.1\", \"na_palavra\": \"fruta\", \"dur\": 2}. Frase curta e "
+             "concreta do que a câmera gravou (objeto, ação, lugar); o editor acha a imagem no próprio material e, sem achado, tira "
+             "o item e avisa. Com um M.. que serve, use `m`; nunca `busca` para o que não foi gravado.")
+_USO_POR_TIPO = (("varejo", ("anuncio", "anúncio", "oferta", "produto", "varejo", "encarte", "promo")),
+                 ("evento", ("evento", "festa", "show", "inaugura")),
+                 ("institucional", ("institucional", "empresa", "comunicado", "depoimento")),
+                 ("bastidor", ("bastidor", "vlog", "daily", "making")))
+
+
+def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True) -> str:
+    """O bloco do acervo para o fim do catálogo. Corta em degraus até caber no teto: nomes dos blocos HyperFrames, usos e
+    climas, lista por linguagem. Acervo vazio e sem HyperFrames: só o apoio por frase (se houver) ou texto vazio.
+    `hf=False`: o HyperFrames não está nesta máquina; os blocos nem são oferecidos (o diretor só vê o que pode sair).
+    `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido."""
+    from motor import biblioteca as BIB
+    from motor.etapas import linguagens as LING
+
+    def montar(usos: bool, nomes: bool, lings: bool) -> str:
+        corpo = BIB.texto_navegavel(nav, usos=usos)
+        try:
+            thf = LING.texto_hyperframes(linguagens=lings, nomes=nomes) if hf else ""
+        except Exception:  # noqa: BLE001 - registro do kit ilegível: o prompt vai sem HyperFrames
+            thf = ""
+        partes = [ACERVO_CAB, corpo] if corpo else []
+        if thf:
+            partes.append(("" if corpo else "## CAIXA DE FERRAMENTAS, parte 2\n")
+                          + "HyperFrames (blocos animados com prova em quadro; se não renderizar, fica o do kit):\n" + thf)
+        if apoio:
+            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + APOIO_TXT)
+        return "\n".join(partes)
+    txt = ""
+    for degrau in ((True, True, True), (True, False, True), (False, False, True), (False, False, False)):
+        txt = montar(*degrau)
+        if orcamento.estimar_tokens(txt) <= teto:
+            break
+    return txt
+
+
+def _uso_do_pedido(pedido: dict | None) -> str | None:
+    p = pedido or {}
+    alvo = " ".join(str(p.get(k) or "") for k in ("tipo_video", "modo")).lower()
+    return next((uso for uso, chaves in _USO_POR_TIPO if any(c in alvo for c in chaves)), None)
+
+
+def _cliente_do_pedido(pedido: dict | None, nome_projeto: str | None) -> str:
+    try:
+        from motor import marca as MARCA
+        _dona, slug, _por = MARCA.dona_pelo_pedido(cliente=(pedido or {}).get("cliente"), pedido=pedido or {}, nome_projeto=nome_projeto)
+        return slug or MARCA.SLUG_CASA
+    except Exception:  # noqa: BLE001
+        return "creat"
+
+
+def acervo_usado(historico: list | None, pedido: dict | None, correcao: dict | None, nome_projeto: str | None = None) -> dict[str, list[str]]:
+    """{lut, textura, legenda} -> ids que os últimos filmes usaram (a mesma janela da memória contra repetição: 3 do cliente e
+    5 no geral), lidos da direção guardada de cada um. Recriação pedida pelo dono: o filme recusado deste projeto também conta.
+    Correção de um filme entregue (ajuste pontual, conserto) e «igual ao anterior» não evitam nada."""
+    out: dict[str, list[str]] = {"lut": [], "textura": [], "legenda": []}
+    p, c = pedido or {}, correcao or {}
+    recriacao = (leitura_do_ajuste(c) or {}).get("classe") == "recriacao"
+    if (c and not recriacao) or MEM.pede_igual(p.get("texto"), p.get("transcricao"), c.get("reprovacao")):
+        return out
+    fontes = [c["direcao_anterior"]] if recriacao and isinstance(c.get("direcao_anterior"), dict) else []
+    fontes += [h["direcao"] for h in MEM.janela(_cliente_do_pedido(p, nome_projeto), historico or []) if isinstance(h.get("direcao"), dict)]
+    for d in fontes:
+        ac = d.get("acervo") if isinstance(d.get("acervo"), dict) else {}
+        for t in out:
+            i = ac[t].get("id") if isinstance(ac.get(t), dict) else None
+            if i and i != "nenhum" and str(i) not in out[t]:
+                out[t].append(str(i))
+    return out
+
+
+def texto_acervo_usado(usado: dict | None, nav: dict | None) -> str:
+    """Uma linha para o pedido do diretor: o que os últimos filmes usaram do acervo, com a família, para ele pedir outra."""
+    if not usado or not any(usado.values()):
+        return ""
+    fichas = {t: {i["id"]: i for i in (nav or {}).get(t) or []} for t in ("lut", "textura", "legenda")}
+    campo = {"lut": ("filtro", "familia"), "textura": ("textura", "categoria"), "legenda": ("legenda", "personalidade")}
+    partes = []
+    for t, (nome, fam) in campo.items():
+        its = [f"{i} ({fichas[t][i][fam]})" if i in fichas[t] else str(i) for i in (usado.get(t) or [])[:3]]
+        if its:
+            partes.append(f"{nome} " + ", ".join(its))
+    return ("ACERVO DOS ÚLTIMOS FILMES (o editor não repete o item; para mudar a cara do filme, peça outra família): "
+            + " | ".join(partes) + ".") if partes else ""
+
+
+def pessoa_no_material(catalogo: dict | None) -> bool:
+    """Há pessoa em cena? Pelo catálogo: clipe com pessoas, com fala ou com momento de fala. Na dúvida, sim (protege a pele)."""
+    clipes = (catalogo or {}).get("clipes")
+    if not isinstance(clipes, list) or not clipes:
+        return True
+    return any(c.get("pessoas") or c.get("falas") or any(str(m.get("tipo") or "").startswith("fala") for m in c.get("momentos") or [])
+               for c in clipes if isinstance(c, dict))
+
+
+def escolher_acervo(d: dict, *, nav: dict | None, usado: dict | None = None, semente: str = "", pessoa: bool = True,
+                    anterior: dict | None = None, uso: str | None = None) -> list[dict]:
+    """A escolha do diretor (família, categoria, personalidade, ou um id) vira o item do servidor, NA direção (que é a
+    guardada). Devolve o rastro [{tipo, onde, pedido, entrou, como, motivo}] (`motivo` não vazio vira aviso do filme).
+    - sem `nav` (biblioteca ilegível): nada muda, a direção segue como veio;
+    - `anterior`: a direção da versão anterior numa correção que não é recriação; a mesma família pedida de novo fica com o
+      item que já estava no filme (ajuste pontual não troca o filtro);
+    - filme sem escolha de filtro: se o padrão da linguagem foi usado nos últimos filmes (`usado`), entra outro da MESMA
+      família e força (a cara da linguagem fica, o filme não sai igual ao anterior)."""
+    from motor import biblioteca as BIB
+    from motor.etapas import linguagens as LING
+    rastro: list[dict] = []
+    if not isinstance(d, dict) or not isinstance(nav, dict):
+        return rastro
+    usado = usado or {}
+    ant = anterior.get("acervo") if isinstance(anterior, dict) and isinstance(anterior.get("acervo"), dict) else {}
+    campo = {"lut": "familia", "textura": "categoria", "legenda": "personalidade"}
+    fichas = {t: {i["id"]: i for i in nav.get(t) or []} for t in campo}
+
+    def um(tipo: str, dono: dict, onde: str, herda: dict | None) -> None:
+        ped = dono.get(tipo)
+        if not isinstance(ped, dict):
+            return
+        pid = str(ped.get("id") or "")
+        if pid == "nenhum" or (tipo == "legenda" and pid.startswith("hf_leg_")):
+            return
+        quer = ped.get(campo[tipo])
+        if not pid and not quer:
+            return
+        original = {k: ped[k] for k in ("id", "familia", "forca", "categoria", "personalidade", "clima") if ped.get(k)}
+        if pid and isinstance(herda, dict) and str(herda.get("id") or "") == pid:
+            # 16/12 (fecho da onda 8, achado do revisor): correção que não é recriação e traz o MESMO id da versão entregue
+            # (o padrão da linguagem gravado desde a onda 5b, ex. «cinema-quente» do Super Kal v8/v9): fica como está. Antes o
+            # sorteio trocava pela gêmea protegida (ou por outra família) num ajuste que não pediu cor, e a troca de música e o
+            # ajuste direto mantinham o antigo: o mesmo filme saía com duas cores conforme o caminho.
+            return
+        if not pid and isinstance(herda, dict) and herda.get("id") in fichas[tipo] and (
+                herda.get(campo[tipo]) == quer or fichas[tipo][herda["id"]].get(campo[tipo]) == quer):
+            ped["id"] = herda["id"]                       # a mesma família numa correção: o item do filme entregue fica
+            rastro.append({"tipo": tipo, "onde": onde, "pedido": original, "entrou": herda["id"], "como": "herdado", "motivo": ""})
+            return
+        ficha, como, motivo = BIB.escolher_do_acervo(nav, tipo, {**ped, **({"uso": uso} if uso else {})}, evitar=usado.get(tipo),
+                                                     semente=f"{semente}|{onde}|{tipo}", pessoa=pessoa)
+        if ficha is None:
+            if not pid or tipo == "legenda":
+                dono.pop(tipo, None)                      # nada serve: vale o padrão da linguagem (o resolvedor decide)
+            if motivo:
+                rastro.append({"tipo": tipo, "onde": onde, "pedido": original, "entrou": None, "como": como, "motivo": motivo})
+            return
+        if como != "id" or not pid:
+            ped["id"] = ficha["id"]
+            rastro.append({"tipo": tipo, "onde": onde, "pedido": original, "entrou": ficha["id"], "como": como, "motivo": motivo})
+
+    filme = d.get("acervo") if isinstance(d.get("acervo"), dict) else None
+    if filme is not None:
+        for t in campo:
+            um(t, filme, "filme", ant.get(t) if isinstance(ant.get(t), dict) else None)
+    ant_blocos = {b.get("id"): b.get("acervo") for b in (anterior or {}).get("blocos") or []
+                  if isinstance(b, dict) and isinstance(b.get("acervo"), dict)} if isinstance(anterior, dict) else {}
+    for b in d.get("blocos") or []:
+        if isinstance(b, dict) and isinstance(b.get("acervo"), dict):
+            for t in ("lut", "textura"):
+                um(t, b["acervo"], f"bloco {b.get('id')}", (ant_blocos.get(b.get("id")) or {}).get(t))
+    # o padrão da linguagem que os últimos filmes já usaram: outro da mesma família e força
+    lg = LING.obter(d.get("linguagem")) if d.get("linguagem") else None
+    if lg and not isinstance((d.get("acervo") or {}).get("lut"), dict) and not ant and usado.get("lut"):
+        try:
+            pad = (LING.acervo_padrao(lg, existe=set(fichas["lut"]), pessoa=pessoa) or {}).get("lut")
+        except Exception:  # noqa: BLE001
+            pad = None
+        if pad and pad["id"] in fichas["lut"] and pad["id"] in usado["lut"]:
+            base = fichas["lut"][pad["id"]]
+            ficha, _como, _m = BIB.escolher_do_acervo(nav, "lut", {"familia": base["familia"], "forca": base["forca"]},
+                                                      evitar=usado["lut"], semente=f"{semente}|padrao|lut", pessoa=pessoa)
+            if ficha and ficha["id"] != pad["id"] and ficha["id"] not in usado["lut"]:
+                if not isinstance(d.get("acervo"), dict):
+                    d["acervo"] = {}
+                d["acervo"]["lut"] = {"id": ficha["id"], "intensidade": pad["intensidade"]}
+                rastro.append({"tipo": "lut", "onde": "filme", "pedido": {"padrao": pad["id"]}, "entrou": ficha["id"], "como": "variado",
+                               "motivo": f"o filtro padrão da linguagem («{pad['id']}») foi usado nos últimos filmes deste cliente; "
+                                         f"entrou «{ficha['id']}», da mesma família ({base['familia']})"})
+    return rastro
+
+
+def _sem_familia_solta(d: dict) -> list[str]:
+    """Escolha do acervo SEM id que chegou até o resolvedor (família, categoria ou personalidade que ninguém sorteou, ou o
+    objeto vazio) sai da direção, para valer o padrão da linguagem e ele ficar gravado: a direção guardada nunca re-resolve
+    diferente do filme entregue. Fecho da onda 8 (achado do revisor): devolve um aviso por escolha que saiu (antes sumia em
+    silêncio na direção manual e na guardada editada, que não passam pelo sorteio do diretor)."""
+    avisos: list[str] = []
+    if not isinstance(d, dict):
+        return avisos
+    campo = {"lut": "familia", "textura": "categoria", "legenda": "personalidade"}
+    donos = [("filme", d.get("acervo"))] + [(f"bloco {b.get('id')}", b.get("acervo")) for b in d.get("blocos") or [] if isinstance(b, dict)]
+    for onde, dono in donos:
+        if not isinstance(dono, dict):
+            continue
+        for t in campo:
+            if isinstance(dono.get(t), dict) and not dono[t].get("id"):
+                quer = dono[t].get(campo[t])
+                dono.pop(t)
+                avisos.append(f"acervo ({onde}): a escolha por {campo[t]} «{quer}» não foi sorteada nesta passada (acervo do servidor "
+                              "fora de alcance); ficou o padrão da linguagem" if quer else
+                              f"acervo ({onde}): `{t}` veio sem id e sem {campo[t]}; ficou o padrão da linguagem")
+    if isinstance(d.get("acervo"), dict) and not d["acervo"]:
+        d.pop("acervo")
+    return avisos
+
+
+def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None) -> list[dict]:
+    """Apoio por FRASE (contrato de 16/12): cada cobertura com `busca` e sem `m` ganha o `m` do momento do catálogo que
+    cobre o trecho achado pela busca por imagem (`buscar(frases) -> {frase: [achados]}`). A `busca` fica no item, como
+    rastro. Item sem `m` que não achou nada (ou sem buscador, modelo ausente, erro) SAI da cobertura: o resolvedor exige
+    `m`, e o bloco segue com a cobertura que tem. Devolve o rastro [{bloco, busca, m, clipe, fonte, t0, t1, nota, motivo}].
+    16/12 (fecho da onda 8, achado dos dois revisores): há UM passo só, o de etapas/broll_frase (nota mínima medida de 0,10
+    também no que vem do cache do catálogo, nunca repete plano já usado no filme, nunca usa momento de fala como imagem).
+    A cópia mais fraca que morava aqui (aceitava nota a partir de 0,02 e repetia o fundo do bloco) saiu."""
+    from motor.etapas import broll_frase as BF
+    return BF.apoio_por_frase(d, catalogo, buscar)
+
+
+def _legendas_do_servidor() -> dict | None:
+    """As fichas navegáveis dos estilos de legenda do servidor, pela mesma pasta de dados que o resolvedor lê. None se a
+    biblioteca não abre (o estilo pedido vira aviso e fica a legenda da linguagem)."""
+    try:
+        import pathlib
+        import types
+
+        from motor import biblioteca as BIB
+        from motor import config as CONFIG
+        cfg = types.SimpleNamespace(dados=pathlib.Path(CONFIG._env("EDITOR_DADOS", str(CONFIG.RAIZ_REPO / "dados"))))
+        return BIB.acervo_navegavel(cfg, None, ("legenda",))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=None, sem_hf: bool = False) -> list[str]:
+    """O que a direção escolheu e o resolvedor ainda não lê entra no EDL (no lugar): o estilo de legenda do acervo
+    (`acervo.legenda.id`: props de estilo em `legendas.acervo`, o modelo e, dentro da faixa segura, a altura), a legenda
+    HyperFrames (`hf_leg_*` em `legendas.modelo`) e a transição HyperFrames de cada bloco (`saida_hf`: camada `transicao`
+    com `props.hf`, a do kit de reserva). Só entra o que tem prova e é da linguagem; HyperFrames fora da máquina
+    (`hf_estado()` devolve o motivo), estilo sem contraste medido ou item que sumiu do servidor: fica o do kit e o aviso
+    registra. `sem_hf`: a conferência reprovou a legenda da versão anterior; nenhum bloco HyperFrames de legenda entra.
+    Direção sem esses campos: o EDL não muda um byte. Devolve os avisos (também gravados em origem.avisos).
+    Fecho da onda 8: bloco HyperFrames que NÃO entrou (legenda ou transição) sai de `d`, que é a direção guardada: ela passa a
+    valer como o filme entregue e a re-resolução sem diretor não muda de legenda nem ganha transição por causa da máquina."""
+    from motor.etapas import linguagens as LING
+    avisos: list[str] = []
+    if not isinstance(d, dict) or not isinstance(edl, dict):
+        return avisos
+    ac = d.get("acervo") if isinstance(d.get("acervo"), dict) else {}
+    leg = ac.get("legenda") if isinstance(ac.get("legenda"), dict) else None
+    pid = str((leg or {}).get("id") or "")
+    trans = [(b.get("id"), str(b["saida_hf"]), b) for b in d.get("blocos") or [] if isinstance(b, dict) and b.get("saida_hf")]
+    if not pid and not trans:
+        return avisos
+    lid = d.get("linguagem")
+    origem = edl.setdefault("origem", {})
+    rastro: dict = {}
+    estado = None
+    if pid.startswith("hf_leg_") or trans:
+        try:
+            from motor.etapas.montagem import overlay as OV
+            estado = (hf_estado or OV.hf_estado)()
+        except Exception as e:  # noqa: BLE001
+            estado = f"HyperFrames indisponível ({type(e).__name__})"
+    lg = edl.get("legendas") if isinstance(edl.get("legendas"), dict) else None
+    tem_legenda_propria = any(str(m.get("modelo") or "").startswith("legenda") for m in edl.get("motion") or [])
+    if pid and lg is not None and lg.get("palavras") and not tem_legenda_propria:
+        if pid.startswith("hf_leg_"):
+            motivo = (estado or ("a conferência reprovou a legenda da versão anterior" if sem_hf else None)
+                      or (None if LING.hf_aceito(pid, lid, "legenda") else f"sem prova em quadro ou fora da linguagem {lid}"))
+            if motivo:
+                avisos.append(f"legenda HyperFrames «{pid}» não entrou ({motivo}); ficou a legenda da linguagem ({lg.get('modelo', 'legenda')})")
+                rastro["legenda"] = {"pedido": pid, "entrou": None, "motivo": motivo}
+                # 16/12 (fecho da onda 8, achado do revisor): o pedido que não entrou SAI da direção, que é a guardada. Antes
+                # ele ficava lá e a re-resolução sem diretor (troca de música, ajuste direto) trazia o bloco de volta quando
+                # o HyperFrames aparecia na máquina, ou devolvia a legenda que a conferência tinha reprovado.
+                ac.pop("legenda", None)
+                if not ac:
+                    d.pop("acervo", None)
+            else:
+                lg["modelo"] = pid
+                lg.pop("letras", None)
+                lg.pop("acervo", None)
+                rastro["legenda"] = {"pedido": pid, "entrou": pid, "de": "direcao"}
+        else:
+            if nav is None:
+                nav = _legendas_do_servidor()
+            item = next((i for i in (nav or {}).get("legenda") or [] if i.get("id") == pid), None)
+            motivo = ("não está no acervo do servidor" if item is None else
+                      "o modelo não é paginado pelo editor" if not item.get("no_filme") else
+                      "sem contraste medido em qualquer fundo" if not item.get("provado") else None)
+            if motivo:
+                avisos.append(f"estilo de legenda «{pid}» não entrou ({motivo}); ficou a legenda da linguagem ({lg.get('modelo', 'legenda')})")
+                rastro["legenda"] = {"pedido": pid, "entrou": None, "motivo": motivo}
+            else:
+                props = dict(item.get("props") or {})
+                y = props.pop("y", None)
+                lg["modelo"] = item["modelo"]
+                if isinstance(y, (int, float)) and not isinstance(y, bool) and LEGENDA_Y_FAIXA[0] <= float(y) <= LEGENDA_Y_FAIXA[1]:
+                    lg["y"] = float(y)
+                if item["modelo"] != "legenda_cinetica":
+                    lg.pop("letras", None)
+                elif props.pop("letras", None) is True:
+                    lg["letras"] = True
+                lg["acervo"] = {"id": pid, "modelo": item["modelo"], "props": props,
+                                "de": "direcao" if (leg or {}).get("personalidade") is None else "familia"}
+                cor = props.get("corChave")
+                if isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor) and not origem.get("paleta_destaque"):
+                    # a cor da chave do estilo entra na MEDIDA de contraste da montagem (rostos.decidir_destaque): primeiro
+                    # ela; se não ler no fundo real da página, o âmbar e o vermelho da casa, e por fim o contorno
+                    origem["paleta_destaque"] = [cor.upper(), "#F5B84D", "#E5231B"]
+                rastro["legenda"] = {"pedido": pid, "entrou": pid, "modelo": item["modelo"], "de": lg["acervo"]["de"]}
+    elif pid:
+        avisos.append(f"estilo de legenda «{pid}» não entrou (o filme não tem legenda de fala ou já traz a legenda do formato)")
+        if pid.startswith("hf_leg_"):
+            ac.pop("legenda", None)                        # idem: bloco HyperFrames que não entrou não fica na guardada
+            if not ac:
+                d.pop("acervo", None)
+    # ---- transições HyperFrames por bloco
+    if trans:
+        blocos = {b.get("id"): b for b in edl.get("blocos") or [] if isinstance(b, dict)}
+        motion = edl.setdefault("motion", [])
+        postas = []
+        for bid, bloco_hf, b in trans:
+            bl = blocos.get(bid)
+            motivo = None
+            if estado:
+                motivo = estado
+            elif bl is None or bl.get("t1") is None:
+                motivo = "o bloco não tem plano no filme"
+            elif len(postas) >= LING.HF_TRANSICOES_MAX:
+                motivo = f"o filme já tem {LING.HF_TRANSICOES_MAX} transições HyperFrames"
+            cam = None
+            if motivo is None:
+                corte = float(bl["t1"])
+                if corte >= float(edl.get("duracao") or 0) - 0.3:
+                    motivo = "é o último bloco (não há corte de saída)"
+                else:
+                    kit = next((m for m in motion if m.get("modelo") == "transicao" and not (m.get("props") or {}).get("hf")
+                                and abs(float((m.get("props") or {}).get("corte", (float(m["de"]) + float(m["ate"])) / 2)) - corte) < 0.06), None)
+                    fx = next((f.get("nome") or f.get("tipo") for f in edl.get("fx") or []
+                               if isinstance(f, dict) and abs(float(f.get("t", -9)) - corte) < 0.06), None)
+                    tt = next((str(x.get("texto") if isinstance(x, dict) else x).strip() for x in b.get("texto_tela") or []
+                               if (x.get("texto") if isinstance(x, dict) else x)), None)
+                    cam = LING.transicao_hf_no_edl(bloco_hf, corte, lid, texto=tt[:24] if tt else None, n=len(postas) + 1, kit=kit, fx=fx)
+                    if cam is None:
+                        motivo = "sem prova em quadro, fora da linguagem ou pede um `texto_tela` que o bloco não tem"
+            if cam is None:
+                avisos.append(f"bloco {bid}: transição HyperFrames «{bloco_hf}» não entrou ({motivo}); ficou a transição de sempre")
+                b.pop("saida_hf", None)                    # fecho da onda 8: o que não entrou não fica na direção guardada
+                continue
+            cam["ate"] = round(min(float(cam["ate"]), float(edl.get("duracao") or cam["ate"])), 3)
+            if kit is not None:
+                motion[motion.index(kit)] = cam            # a do kit vira a reserva, dentro da mesma camada
+            else:
+                motion.append(cam)
+            postas.append({"bloco": bid, "hf": bloco_hf, "corte": round(corte, 3)})
+        if postas:
+            rastro["transicoes"] = postas
+    if avisos:
+        av = origem.setdefault("avisos", [])
+        av.extend(a for a in avisos if a not in av)
+    if rastro:
+        origem["acervo_onda8"] = {**(origem.get("acervo_onda8") or {}), **rastro}
+    return avisos
+
+
+def _qa_reprovou_legenda(correcao: dict | None) -> bool:
+    """A conferência da versão anterior reprovou (ou avisou) algo da LEGENDA (contraste, zona, texto sobre rosto)? Então a
+    correção não insiste num bloco HyperFrames de legenda (ele não troca de cor pelo fundo medido): volta a do kit."""
+    qa = (correcao or {}).get("corrigir_qa")
+    if not isinstance(qa, dict):
+        return False
+    return any(not c.get("ok", True) and re.search(r"legenda|contraste|zona_segura|texto_rosto", str(c.get("id") or c.get("nome") or ""))
+               for c in qa.get("checagens") or [] if isinstance(c, dict))
+
+
 def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict | None, trilhas: list[dict], energias: dict | None = None,
                   movimentos: dict | None = None, vocabulario: list | None = None,
                   ferramenta: str = "resolvedor do editor (encaixe por palavra e batida)", ouvinte=None,
                   marca_existe=None, ouvido=None, nome_projeto: str | None = None,
-                  trilha_do_dono: bool = False, nova: bool = False, exigir_ancora: bool | None = None) -> tuple[dict | None, list]:
+                  trilha_do_dono: bool = False, nova: bool = False, exigir_ancora: bool | None = None,
+                  buscar_broll=None, acervo_nav: dict | None = None, hf_estado=None, sem_hf: bool = False) -> tuple[dict | None, list]:
     """Uma passada do resolvedor (direção -> EDL) dentro do passo da mesa. Devolve (edl, []) ou (None, problemas).
     Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha).
     15/12 (onda 2): o pedido inteiro e o nome do projeto vão ao resolvedor (de quem é a peça, formato pedido).
@@ -478,6 +886,10 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
     filme não mudar inteiro (cortes, legenda, grafismos) num pedido pontual."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
     modelo = loja.modelo_com_modo(d.get("modelo") or "evento-reel", (pedido or {}).get("modo"))
+    # 16/12 (onda 8): apoio por frase. `busca` vira `m` antes do resolvedor (que exige `m`); cobertura sem `m` que não achou
+    # imagem sai com aviso. Vale para toda direção que passa aqui (a guardada já vem com `m`: nada muda).
+    rastro_apoio = apoio_por_frase(d, catalogo, buscar_broll)
+    soltas = _sem_familia_solta(d)                  # fecho da onda 8: escolha do acervo sem id que ninguém sorteou sai, com aviso
     # 16/12 (fechamento da onda 6, achado do revisor): o corte no vale ouve com o Silero só na direção NOVA, e o EDL leva a marca
     # (origem.ouvido_onda6) para a montagem e a conferência ouvirem igual. Direção guardada re-resolve por volume, como foi entregue.
     vad_nova = bool(nova) and ouvido is not None and hasattr(ouvido, "vad") and audio_fala.vad_ligado()
@@ -518,6 +930,28 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
 
         if isinstance(r[0], dict) and decidida is not None and decidida > PADRAO_VEL_FALA + 1e-3:
             r[0].setdefault("origem", {})["vel_diretor"] = decidida     # decisão do diretor: qa/taxa_fala libera até ela
+        if isinstance(r[0], dict):
+            # 16/12 (onda 8): o que a direção escolheu e o resolvedor ainda não lê (estilo de legenda do acervo, blocos
+            # HyperFrames) entra no EDL aqui, para a direção guardada re-resolver igual ao filme entregue; e o rastro do
+            # apoio por frase fica em origem.broll_busca. Direção sem esses campos: o EDL sai como saía.
+            try:
+                aplicar_no_edl(d, r[0], nav=acervo_nav, hf_estado=hf_estado, sem_hf=sem_hf)
+            except Exception as e:  # noqa: BLE001 - a escolha a mais nunca derruba a resolução: fica o do kit, com aviso
+                # fecho da onda 8: só o tipo do erro vai ao aviso (a tela mostra origem.avisos; a mensagem crua de um
+                # FileNotFoundError levava caminho interno do servidor), o detalhe fica no log
+                log.warning("acervo e HyperFrames da direção não entraram (%s: %s)", type(e).__name__, e)
+                r[0].setdefault("origem", {}).setdefault("avisos", []).append(
+                    f"acervo e HyperFrames da direção não entraram ({type(e).__name__}); ficou o do kit")
+            if soltas:
+                av = r[0].setdefault("origem", {}).setdefault("avisos", [])
+                av.extend(x for x in soltas if x not in av)
+            buscas = [{"bloco": b.get("id"), "busca": c["busca"], "m": c.get("m")} for b in d.get("blocos") or [] if isinstance(b, dict)
+                      for c in b.get("cobertura") or [] if isinstance(c, dict) and c.get("busca")]
+            if buscas or rastro_apoio:
+                o8 = r[0].setdefault("origem", {})
+                o8["broll_busca"] = [x for x in rastro_apoio if x.get("m")] or buscas
+                av = o8.setdefault("avisos", [])
+                av.extend(x["motivo"] for x in rastro_apoio if x.get("motivo") and x["motivo"] not in av)
         _encaixe(pr, r[0], r[1], d)
         return r
 
@@ -553,10 +987,18 @@ def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None = None, *, cam
         leitura = PED.ler(pedido_ajuste)
         proteger += [c for c in leitura["manter"] if c not in proteger]
         volume = volume or any(str(i.get("id", "")).startswith("volume_musica") for i in leitura["itens"])
+    # 16/12 (onda 8): a cara protegida («mantém a legenda», «a cor está boa», ou o ajuste pontual que não toca nela) inclui o
+    # que a direção escolheu no acervo: filtro, textura e estilo de legenda voltam da versão anterior (sem o campo lá, saem).
+    cara = "estilo" in proteger and (isinstance(anterior.get("acervo"), dict) or isinstance(nova.get("acervo"), dict))
     proteger = [c for c in proteger if c in CAMPOS_PRESERVAVEIS and c in anterior]
-    if not proteger:
+    if not proteger and not cara:
         return nova
     out = copy.deepcopy(nova)
+    if cara:
+        if isinstance(anterior.get("acervo"), dict):
+            out["acervo"] = copy.deepcopy(anterior["acervo"])
+        else:
+            out.pop("acervo", None)
     for campo in proteger:
         out[campo] = copy.deepcopy(anterior[campo])
         if campo == "trilha" and volume and isinstance(out[campo], dict) and isinstance(nova.get("trilha"), dict):
@@ -784,20 +1226,38 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                        energias: dict | None = None, correcao: dict | None = None, criticar: bool = True, cfg=None,
                        movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None,
                        nome_projeto: str | None = None, historico: list | None = None, ler_quadro=None,
-                       acervo_txt: str | None = None) -> dict:
+                       acervo_txt: str | None = None, acervo: dict | None = None, buscar_broll=None, hf_estado=None) -> dict:
     """Núcleo testável sem banco: devolve {direcao, edl, usos, prompt_tokens, direcao_tokens, avisos, critica, juri, memoria}.
     Mesa ao vivo: diretor, resolvedor e crítico viram passos (sem job, não emitem nada). `ao_usar(uso, i)` é chamado logo
     depois de cada chamada ao cérebro, para o gasto entrar no livro (e no passo certo) na hora.
     16/12 (onda 5): `historico` (memoria/variedade.carregar) liga a memória contra repetição; `ler_quadro(chave) -> bytes`
-    deixa o crítico ver os quadros-chave quando o cérebro enxerga imagem; `acervo_txt` entra na caixa de ferramentas."""
+    deixa o crítico ver os quadros-chave quando o cérebro enxerga imagem; `acervo_txt` entra na caixa de ferramentas.
+    16/12 (onda 8): `acervo` (biblioteca.acervo_navegavel) liga o acervo inteiro por família no prompt e a escolha por
+    família com sorteio fora do que os últimos filmes usaram; `buscar_broll(frases)` liga o apoio por frase; `hf_estado()`
+    diz se o HyperFrames está na máquina (padrão: overlay.hf_estado). Sem eles, tudo como antes."""
     import validar
     from motor.etapas import catalogo as CAT
     from motor.etapas import linguagens as LING
     esquema = validar.esquema("direcao")
     n_trilhas = len(trilhas) if trilhas is not None else None
     proib = memoria_da_peca(historico, pedido, correcao, n_trilhas, nome_projeto)
+    # 16/12 (onda 8): o que os últimos filmes usaram do acervo (mesma janela da memória) e o bloco navegável do acervo
+    usado = acervo_usado(historico, pedido, correcao, nome_projeto) if isinstance(acervo, dict) else {}
+    memoria_txt = "\n".join(x for x in (MEM.texto_proibidas(proib), texto_acervo_usado(usado, acervo)) if x)
+    acervo_nav_txt = None
+    if isinstance(acervo, dict):
+        try:                                               # o HyperFrames está nesta máquina? (resposta guardada por 5 min)
+            from motor.etapas.montagem import overlay as _OV
+            hf_ok = (hf_estado or _OV.hf_estado)() is None
+        except Exception:  # noqa: BLE001
+            hf_ok = False
+        try:
+            acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok) or None
+        except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
+            log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)
+            acervo, usado, acervo_nav_txt = None, {}, None   # sem o bloco o diretor não vê família: vale o padrão da linguagem
     sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao, acervo_txt=acervo_txt,
-                                                 memoria_txt=MEM.texto_proibidas(proib))
+                                                 memoria_txt=memoria_txt, acervo_nav=acervo_nav_txt)
     prompt_tokens = orcamento.estimar_tokens(sistema + cat_txt + pedido_txt)
     usos = []
     # 15/12 (releitura): recriação pedida pelo dono num projeto ULTRA volta a ter os 3 diretores (antes nenhum ajuste tinha)
@@ -837,10 +1297,33 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             # 16/12 (onda 5): direção nova sem linguagem recebe a padrão do modelo/modo e ela fica GRAVADA na direção (como a
             # velocidade acima): o contrato aberto vale para todo filme novo e a direção guardada re-resolve como foi entregue
             d["linguagem"] = LING.padrao_para(d.get("modelo"), (pedido or {}).get("modo"), d.get("estilo"))
-        return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
-                             movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
-                             nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir)
+        # 16/12 (onda 8): família, categoria e personalidade viram o item do servidor ANTES de resolver, gravados na direção
+        rastro = []                                           # (biblioteca ilegível: `_resolver_uma` tira a família sem id e avisa)
+        if isinstance(d, dict) and isinstance(acervo, dict):
+            try:
+                rastro = escolher_acervo(d, nav=acervo, usado=usado, semente=str(catalogo.get("projeto") or ""), pessoa=pessoa,
+                                         anterior=_ant if isinstance(_ant, dict) and not recriacao else None, uso=_uso_do_pedido(pedido))
+            except Exception as e:  # noqa: BLE001 - a escolha no acervo nunca derruba a direção: vale o padrão da linguagem
+                rastro = [{"tipo": "acervo", "onde": "filme", "pedido": None, "entrou": None, "como": "nenhum",
+                           "motivo": f"a escolha no acervo falhou ({type(e).__name__}); ficou o padrão da linguagem"}]
+            if rastro:
+                rastros.append((d, rastro))
+        r = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
+                          movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
+                          nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir, buscar_broll=buscar_broll,
+                          acervo_nav=acervo, hf_estado=hf_estado, sem_hf=sem_hf)
+        feito = [x for dd, rs in rastros if dd is d for x in rs]
+        if isinstance(r[0], dict) and feito:
+            o8 = r[0].setdefault("origem", {})
+            o8["acervo_onda8"] = {**(o8.get("acervo_onda8") or {}), "escolhas": feito}
+            av = o8.setdefault("avisos", [])
+            av.extend(f"acervo ({x['onde']}): {x['motivo']}" for x in feito if x.get("motivo") and f"acervo ({x['onde']}): {x['motivo']}" not in av)
+        return r
 
+    rastros: list = []
+    pessoa = pessoa_no_material(catalogo)
+    recriacao = (leitura_do_ajuste(correcao) or {}).get("classe") == "recriacao"
+    sem_hf = _qa_reprovou_legenda(correcao)
     # 16/12 (onda 5): a correção de um filme entregue ANTES das linguagens (direção anterior sem `linguagem`) continua no
     # contrato dele: o diretor que devolve a mesma direção devolve o mesmo filme (versão igual não monta) e o ajuste não troca
     # a cara inteira. Recriação pedida pelo dono e filme novo entram no contrato das linguagens.
@@ -1025,12 +1508,38 @@ def _acervo_txt(ctx) -> str | None:
         return None
 
 
+def _acervo_nav(ctx) -> dict | None:
+    """16/12 (onda 8): o acervo do servidor em fichas navegáveis (motor/biblioteca.acervo_navegavel). None se a biblioteca não
+    abre: a direção segue sem o bloco do acervo e sem a escolha por família (o padrão da linguagem, como antes)."""
+    try:
+        from motor import biblioteca
+        return biblioteca.acervo_navegavel(ctx.cfg)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _buscador_broll(arm, ctx):
+    """16/12 (onda 8): `buscar(frases) -> {frase: [achados]}` para o apoio por frase, ou None sem o modelo de busca por imagem
+    nesta máquina (o prompt nem oferece `busca`). Fecho da onda 8: é o buscador de etapas/broll_frase, que aplica a nota
+    mínima medida também à frase que a etapa do catálogo já buscou (projetos/<p>/broll.json guarda achado a partir de 0,02).
+    EDITOR_BROLL=0 desliga o apoio por frase no ar sem novo deploy (broll_busca.motor). Nunca levanta aqui; erro na busca
+    levanta para quem chama (que tira o item e avisa)."""
+    try:
+        from motor.etapas import broll_frase as BF
+        return BF.buscador(arm, ctx)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=None, nome_projeto=None):
+    nav = _acervo_nav(ctx)
     return dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
                               trilhas=armazem_b.trilhas(ctx.cfg), energias=_energias(arm, analises), correcao=correcao, cfg=ctx.cfg,
                               movimentos=_movimentos(arm, analises), ao_usar=ao_usar, ouvinte=ouvinte(arm, analises),
                               marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg), nome_projeto=nome_projeto,
-                              historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm), acervo_txt=_acervo_txt(ctx))
+                              historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm),
+                              acervo_txt=None if nav is not None else _acervo_txt(ctx), acervo=nav,
+                              buscar_broll=_buscador_broll(arm, ctx))
 
 
 @etapa("direcao")
@@ -1680,12 +2189,27 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
             analises[a["arquivo"]["id"]] = a
     loja = Loja()
     ctx.progresso(0.2, "Direção manual: resolvendo falas, planos e legendas.")
+    # 16/12 (fecho da onda 8, achado do revisor): a direção escrita à mão também pode escolher por família e pedir apoio por
+    # frase (o schema aceita); antes isso só era sorteado e buscado no caminho do diretor e aqui sumia em silêncio
+    nav, rastro_manual = _acervo_nav(ctx), []
+    if isinstance(nav, dict):
+        try:
+            rastro_manual = escolher_acervo(d, nav=nav, semente=str(catalogo.get("projeto") or p), pessoa=pessoa_no_material(catalogo),
+                                            uso=_uso_do_pedido(pedido))
+        except Exception as e:  # noqa: BLE001 - a escolha no acervo nunca derruba a direção
+            log.warning("direção manual: a escolha no acervo falhou (%s: %s)", type(e).__name__, e)
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=armazem_b.trilhas(ctx.cfg),
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises), vocabulario=loja.vocabulario(),
                                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
-                                   ferramenta="direção manual (resolvedor do editor)", nome_projeto=nome_projeto)
+                                   ferramenta="direção manual (resolvedor do editor)", nome_projeto=nome_projeto,
+                                   buscar_broll=_buscador_broll(arm, ctx), acervo_nav=nav)
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(str(x) for x in problemas[:8]))
+    if rastro_manual:
+        o8 = edl.setdefault("origem", {})
+        o8["acervo_onda8"] = {**(o8.get("acervo_onda8") or {}), "escolhas": rastro_manual}
+        av = o8.setdefault("avisos", [])
+        av.extend(f"acervo ({x['onde']}): {x['motivo']}" for x in rastro_manual if x.get("motivo") and f"acervo ({x['onde']}): {x['motivo']}" not in av)
     for fid, g in (entrada.get("giro") or {}).items():
         if fid in edl.get("fontes", {}) and int(g) in (0, 90, 180, 270):
             edl["fontes"][fid]["rotacao"] = int(g)

@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -107,12 +108,63 @@ def grade(batidas: list[float], numeros: list[int] | None = None) -> dict | None
             "variacao": round(estavel, 3), "grade_fonte": "beat_this"}
 
 
-def medir(wav: pathlib.Path, dur: float | None = None) -> dict | None:
-    """Roda o beat_this (processo separado, CPU) sobre o arquivo e devolve a `grade`, ou None (com o motivo no log)."""
-    exe = executavel()
-    if exe is None:
-        log.info("beat_this ausente: batidas pelo detector de antes")
+PISO_BATIDA = 8.0            # 16/12 (onda 8): abaixo disto a grade não vale mais que o detector de antes
+
+
+def _cfg_registro(cfg=None):
+    """Onde o uso é registrado: o cfg de quem chamou, ou a pasta de dados do ambiente (a biblioteca chama `medir` sem cfg)."""
+    if cfg is not None:
+        return cfg
+    dados = (os.environ.get("EDITOR_DADOS") or "").strip()
+    if not dados:
         return None
+    import types
+    return types.SimpleNamespace(dados=pathlib.Path(dados))
+
+
+def ferramenta_da_batida(cfg=None) -> dict:
+    """16/12 (onda 8): a batida pergunta ao roteador (motor/ferramentas_registro.no_fluxo). `usar` = "beat_this" quando o
+    comando existe nesta máquina (pelo mesmo `executavel` daqui: EDITOR_BEAT_THIS, PATH ou /opt/beat-this); senão o padrão
+    de antes, "detector_atual" (autocorrelação da biblioteca). Nunca levanta."""
+    try:
+        from motor import ferramentas_registro as R
+
+        def dfn(f):
+            if f.get("id") == "beat_this":
+                return (True, "disponível") if executavel() is not None else (False, "falta o programa beat_this")
+            return R.disponivel(f, cfg)
+        e = R.no_fluxo(_cfg_registro(cfg), "batida", PISO_BATIDA, padrao="detector_atual", disponivel_fn=dfn)
+        if e.get("erro"):                                 # roteador desligado ou ilegível: a regra de antes (beat_this se existe)
+            e["usar"] = "beat_this" if executavel() is not None else "detector_atual"
+        return e
+    except Exception as e:  # noqa: BLE001
+        return {"usar": "beat_this" if executavel() is not None else "detector_atual", "padrao": "detector_atual",
+                "erro": f"{type(e).__name__}: {str(e)[:120]}"}
+
+
+def medir(wav: pathlib.Path, dur: float | None = None, cfg=None) -> dict | None:
+    """Roda o beat_this (processo separado, CPU) sobre o arquivo e devolve a `grade`, ou None (com o motivo no log).
+    16/12 (onda 8): pergunta antes ao roteador e registra o uso (US$ 0, local) com o tempo medido."""
+    t_ini = time.time()
+    esc = ferramenta_da_batida(cfg)
+    exe = executavel()
+    if exe is None or esc.get("usar") != "beat_this":
+        log.info("beat_this fora da vez (%s): batidas pelo detector de antes",
+                 "ausente" if exe is None else (esc.get("erro") or "o roteador ficou com o detector de antes"))
+        return None
+    g = _medir_beat_this(exe, wav, dur)
+    try:
+        from motor import ferramentas_registro as R
+        R.usou(_cfg_registro(cfg), "beat_this" if g is not None else "detector_atual", custo_usd=0.0,
+               detalhe=(f"grade de {pathlib.Path(wav).name}: {g['bpm']} bpm, {len(g['batidas'])} batidas" if g is not None
+                        else f"beat_this sem grade em {pathlib.Path(wav).name}: fica o detector de antes"),
+               segundos=time.time() - t_ini)
+    except Exception:  # noqa: BLE001, S110 - registrar nunca derruba a medida
+        pass
+    return g
+
+
+def _medir_beat_this(exe: str, wav: pathlib.Path, dur: float | None = None) -> dict | None:
     wav = pathlib.Path(wav)
     if dur is None:
         try:

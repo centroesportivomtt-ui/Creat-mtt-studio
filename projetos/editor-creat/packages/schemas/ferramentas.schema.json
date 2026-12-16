@@ -1,0 +1,492 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://creatmtt.local/schemas/ferramentas.schema.json",
+ "title": "Painel das ferramentas (GET /v1/ferramentas)",
+ "description": "16/12 (onda 8). Por função do editor: o que o roteador escolhe agora e por quê, o que foi usado e gasto no mês, o teto por versão e as sugestões de ferramenta do dono que o servidor não chama sozinho. Só leitura.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "mes",
+  "funcoes",
+  "gasto_mes",
+  "teto",
+  "sugestoes"
+ ],
+ "properties": {
+  "mes": {
+   "type": "string",
+   "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$"
+  },
+  "erro": {
+   "type": "string"
+  },
+  "funcoes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "funcao",
+     "nome",
+     "vai",
+     "vai_nome",
+     "tipo",
+     "tipo_nome",
+     "nota",
+     "medida",
+     "custo_usd",
+     "custo_unidade",
+     "fila",
+     "porque",
+     "avisos",
+     "usos_mes",
+     "gasto_mes_usd",
+     "ultimo_uso"
+    ],
+    "properties": {
+     "funcao": {
+      "type": "string"
+     },
+     "nome": {
+      "type": "string"
+     },
+     "vai": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "vai_nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tipo": {
+      "enum": [
+       "local",
+       "api",
+       "conector",
+       "app_pc",
+       null
+      ]
+     },
+     "tipo_nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "nota": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "medida": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "custo_usd": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "custo_unidade": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "fila": {
+      "type": "boolean",
+      "description": "true = existe ferramenta melhor fora do servidor (conector ou app do PC do dono): vai pela fila de geração"
+     },
+     "porque": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avisos": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "usos_mes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "gasto_mes_usd": {
+      "type": "number"
+     },
+     "ultimo_uso": {
+      "anyOf": [
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "quando",
+         "funcao",
+         "ferramenta",
+         "ferramenta_nome",
+         "projeto",
+         "projeto_nome",
+         "versao",
+         "custo_usd",
+         "estimado",
+         "porque",
+         "detalhe"
+        ],
+        "properties": {
+         "quando": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "funcao": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ferramenta": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "ferramenta_nome": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "projeto": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "projeto_nome": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "versao": {
+          "anyOf": [
+           {
+            "type": "string",
+            "pattern": "^v[0-9]{1,4}$"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "description": "só versão que a tela mostra"
+         },
+         "versao_tecnica": {
+          "type": "string",
+          "description": "engenharia: o número da tentativa interna (a tela não mostra)"
+         },
+         "custo_usd": {
+          "type": "number"
+         },
+         "estimado": {
+          "type": "boolean"
+         },
+         "porque": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "detalhe": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "gasto_mes": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "mes",
+    "total_usd",
+    "estimado_usd",
+    "usos",
+    "por_ferramenta",
+    "ultimos"
+   ],
+   "properties": {
+    "mes": {
+     "type": "string"
+    },
+    "total_usd": {
+     "type": "number"
+    },
+    "estimado_usd": {
+     "type": "number"
+    },
+    "usos": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "por_ferramenta": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "nome",
+       "funcao",
+       "usos",
+       "custo_usd"
+      ],
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "nome": {
+        "type": "string"
+       },
+       "funcao": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "usos": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "custo_usd": {
+        "type": "number"
+       }
+      }
+     }
+    },
+    "ultimos": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "quando",
+       "funcao",
+       "ferramenta",
+       "ferramenta_nome",
+       "projeto",
+       "projeto_nome",
+       "versao",
+       "custo_usd",
+       "estimado",
+       "porque",
+       "detalhe"
+      ],
+      "properties": {
+       "quando": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "funcao": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "ferramenta": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "ferramenta_nome": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "projeto": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "projeto_nome": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "versao": {
+        "anyOf": [
+         {
+          "type": "string",
+          "pattern": "^v[0-9]{1,4}$"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "só versão que a tela mostra"
+       },
+       "versao_tecnica": {
+        "type": "string",
+        "description": "engenharia: o número da tentativa interna (a tela não mostra)"
+       },
+       "custo_usd": {
+        "type": "number"
+       },
+       "estimado": {
+        "type": "boolean"
+       },
+       "porque": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "detalhe": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "teto": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "por_versao_usd",
+    "pagas_ligadas",
+    "roteador_ligado"
+   ],
+   "properties": {
+    "por_versao_usd": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "pagas_ligadas": {
+     "type": "boolean"
+    },
+    "roteador_ligado": {
+     "type": "boolean"
+    }
+   }
+  },
+  "sugestoes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "quando",
+     "funcao",
+     "ferramenta",
+     "nome",
+     "plataforma",
+     "tipo",
+     "projeto",
+     "projeto_nome",
+     "versao",
+     "frase",
+     "pedido"
+    ],
+    "properties": {
+     "quando": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "funcao": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ferramenta": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plataforma": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tipo": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "projeto": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "projeto_nome": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "versao": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "frase": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "pedido": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

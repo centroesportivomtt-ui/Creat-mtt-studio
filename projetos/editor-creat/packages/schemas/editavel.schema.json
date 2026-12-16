@@ -1,0 +1,302 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://creatmtt.local/schemas/editavel.schema.json",
+ "title": "Projeto editável de uma versão aprovada (GET /v1/projetos/{pid}/versoes/{v}/editavel)",
+ "description": "16/12 (onda 8). O que o pacote para Premiere e DaVinci Resolve traz. Só versão entregue e aprovada na conferência responde 200; tentativa interna e versão reprovada respondem 403. Todo endereço é um caminho da API (/v1/...): nunca caminho do servidor, chave solta do armazenamento ou endereço assinado. `no_pacote` é o caminho relativo dentro da pasta baixada, o mesmo que o FCPXML e o XML do Premiere escrevem.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "projeto",
+  "versao",
+  "nome",
+  "pronto",
+  "fcpxml",
+  "arquivos",
+  "midias",
+  "stems",
+  "pacote",
+  "contagem",
+  "avisos",
+  "problemas",
+  "pasta_midia",
+  "como_abrir",
+  "nao_vem"
+ ],
+ "properties": {
+  "projeto": {
+   "type": "string"
+  },
+  "versao": {
+   "type": "string"
+  },
+  "nome": {
+   "type": "string"
+  },
+  "pronto": {
+   "type": "boolean",
+   "description": "false = o arquivo gerado não passou na conferência de estrutura (`problemas`); as rotas de download respondem 409"
+  },
+  "fcpxml": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "versao",
+    "versoes"
+   ],
+   "properties": {
+    "versao": {
+     "enum": [
+      "1.9",
+      "1.10"
+     ]
+    },
+    "versoes": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "1.9",
+       "1.10"
+      ]
+     }
+    }
+   }
+  },
+  "arquivos": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "qual",
+     "nome",
+     "para",
+     "bytes",
+     "url"
+    ],
+    "properties": {
+     "qual": {
+      "enum": [
+       "fcpxml",
+       "premiere",
+       "legenda",
+       "leia"
+      ]
+     },
+     "nome": {
+      "type": "string"
+     },
+     "para": {
+      "type": "string"
+     },
+     "bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "url": {
+      "type": "string",
+      "pattern": "^/v1/"
+     }
+    }
+   }
+  },
+  "midias": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/midia"
+   }
+  },
+  "stems": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "nome",
+     "no_pacote",
+     "bytes",
+     "url"
+    ],
+    "properties": {
+     "nome": {
+      "type": "string"
+     },
+     "no_pacote": {
+      "type": "string",
+      "pattern": "^Stems/"
+     },
+     "bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "url": {
+      "type": "string",
+      "pattern": "^/v1/"
+     }
+    }
+   }
+  },
+  "pacote": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "url",
+    "bytes",
+    "com_midia"
+   ],
+   "properties": {
+    "url": {
+     "type": "string",
+     "pattern": "^/v1/"
+    },
+    "bytes": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "com_midia": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "url",
+      "bytes",
+      "disponivel",
+      "motivo"
+     ],
+     "properties": {
+      "url": {
+       "type": "string",
+       "pattern": "^/v1/"
+      },
+      "bytes": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "disponivel": {
+       "type": "boolean"
+      },
+      "motivo": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "contagem": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "avisos": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "problemas": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "pasta_midia": {
+   "type": "string"
+  },
+  "como_abrir": {
+   "type": "object",
+   "required": [
+    "resolve",
+    "premiere",
+    "final_cut"
+   ],
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "nao_vem": {
+   "type": "string"
+  }
+ },
+ "$defs": {
+  "midia": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "tipo",
+    "nome",
+    "no_pacote",
+    "incluido",
+    "bytes",
+    "motivo",
+    "url"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^m[0-9]{1,3}$"
+    },
+    "tipo": {
+     "enum": [
+      "gravacao",
+      "trecho",
+      "trilha",
+      "efeito"
+     ],
+     "description": "trecho = pedaço já cortado pelo editor, não a gravação do celular"
+    },
+    "nome": {
+     "type": "string"
+    },
+    "no_pacote": {
+     "type": "string",
+     "pattern": "^[^/\\\\][^\\\\]*$",
+     "description": "relativo à pasta do pacote (Midia/..., efeitos em Midia/sfx/...)"
+    },
+    "nome_original": {
+     "type": "string",
+     "description": "o nome que o dono deu ao arquivo quando subiu"
+    },
+    "incluido": {
+     "type": "boolean",
+     "description": "false = fica offline no app (ver `motivo`)"
+    },
+    "bytes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "motivo": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "url": {
+     "anyOf": [
+      {
+       "type": "string",
+       "pattern": "^/v1/"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "GET com Range; nulo quando não vem no pacote"
+    },
+    "origem": {
+     "enum": [
+      "biblioteca",
+      "casa",
+      "gerado"
+     ],
+     "description": "só no efeito sonoro"
+    }
+   }
+  }
+ }
+}

@@ -623,8 +623,10 @@ class Resolvedor:
             w0, w1 = pal[ws][0], pal[we][1]
             depois = [a for k, c, a, _ in usos if k != ch and c == rf["clipe"] and a > w1 - 1e-6]
             antes = [b for k, c, _, b in usos if k != ch and c == rf["clipe"] and b < w0 + 1e-6]
+            self._fala_no_vale = rf.get("id")          # 16/12 (onda 8): a marca da outra pessoa medida leva o id da fala
             pecas, coladas, notas = self._no_vale(rf["clipe"], rf["pecas"], pal, ws, we,
                                                   teto=min(depois) if depois else None, piso=max(antes) if antes else None)
+            self._fala_no_vale = None
             s0, s1 = pecas[0][0], pecas[-1][1]
             dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1]
             i0, i1 = min([ws] + dentro), max([we] + dentro)
@@ -707,8 +709,19 @@ class Resolvedor:
             ok, quem = AV.mesma_pessoa(env, xa, lado, x, (a - off, b - off), assinador() if assinador else None)
             if not ok:
                 notas.append(f"diálogo: a fala colada {'depois' if lado == 'fim' else 'antes'} é de outra pessoa ({quem}): sem extensão")
+                self._marcar_outra(lado, x + off, quem)
             return ok
         return pode
+
+    def _marcar_outra(self, lado: str, s: float, quem: str) -> None:
+        """16/12 (onda 8, item b): a fala colada na ponta `lado` da fala em resolução foi MEDIDA como de outra pessoa (assinatura
+        ou altura da voz, as funções da conferência). Fica em `origem.cortes_vale.outras` ({"fala", "ponta", "s", "motivo"}): é a
+        prova que o portão e o conserto usam para tratar o que entrar dali como fala alheia (antes ficava só no aviso em texto)."""
+        fala = getattr(self, "_fala_no_vale", None)
+        outras = self._vales.setdefault("outras", [])
+        if fala and not any(m.get("fala") == fala and m.get("ponta") == lado for m in outras):
+            outras.append({"fala": fala, "ponta": lado, "s": round(float(s), 2),
+                           "motivo": f"a fala colada {'depois' if lado == 'fim' else 'antes'} é de outra pessoa ({quem})"})
 
     def _dialogo(self, env: dict, off: float, chave: str, a: float, b: float):
         """16/12 (onda 7): no diálogo (vozes "varias"), `(lado, corte) -> bool`: a fala colada do outro lado do corte é de OUTRA
@@ -724,7 +737,10 @@ class Resolvedor:
             if xa is None:
                 return False
             # mesma_pessoa devolve False só com OUTRA voz medida; sem fala colada ou sem como medir, não é diálogo
-            return not AV.mesma_pessoa(env, xa, lado, corte, (a - off, b - off), assinador() if assinador else None)[0]
+            ok, quem = AV.mesma_pessoa(env, xa, lado, corte, (a - off, b - off), assinador() if assinador else None)
+            if not ok:
+                self._marcar_outra(lado, corte + off, quem)
+            return not ok
         return outra
 
     def _energia(self, aid, s0, s1, w0, w1):
@@ -1262,8 +1278,54 @@ class Resolvedor:
             pal_v = _palavras_da_peca(vl, resolvidas)
             fora = desmentidas([p[2] for p in pal_v])
             v["texto"] = " ".join(_limpa(p[2] if k in fora else aplicar_vocabulario(p[2], self.voc)) for k, p in enumerate(pal_v)) or None
+        try:
+            self._bordas_alheias(edl, L["voz"])
+        except Exception as e:  # noqa: BLE001 - a guarda nova nunca derruba a resolução: o portão mede de novo antes de montar
+            self.avisos.append(f"a régua da fala alheia na borda não rodou ({type(e).__name__}); o portão mede antes de montar")
         self._sem_voz_sobreposta(edl)
         return edl
+
+    def _bordas_alheias(self, edl: dict, voz_l: list[dict]) -> None:
+        """16/12 (onda 8, item b; Super Kal v8/v9: a B10.0.1 saiu do resolvedor terminando em «não foi, meu irmão, que», de outra
+        pessoa, e a B6.0.0 ganhou no conserto «deixa eu ver aqui, já baixa»). Depois de o texto de cada peça existir, cada ponta
+        passa pela régua da fala alheia (`bordas_alheias_do_edl`): com prova de outra pessoa (a marca medida no corte no vale,
+        `_marcar_outra`, ou a medida da conferência agora), a ponta sai de cima da fala alheia quando há ponto que passe na régua
+        da conferência; sem ponto, o trecho fica marcado em `origem.cortes_vale.alheias` e o portão segura antes de montar."""
+        if self.ouvido is None or not edl.get("voz"):
+            return
+        from motor.etapas.qa import fala_cortada as FC
+        from motor.etapas.qa import voz_externa as VE
+        clipe = {v["id"]: vl.get("clipe") for v, vl in zip(edl["voz"], voz_l)}
+        audio = getattr(self.ouvido, "audio", None)
+        assinador = getattr(self.ouvido, "assinador", None)
+        marcas = {(m.get("fala"), m.get("ponta")): m.get("motivo") for m in self._vales.get("outras") or []}
+
+        def medir(v):
+            ev, cid = self._env(v["fonte"]), clipe.get(v["id"])
+            return (ev[0], ev[1], self.pal(cid)) if ev is not None and cid else None
+
+        def outra(v, lado, al):
+            if marcas.get((v.get("fala"), lado)):
+                return marcas[(v.get("fala"), lado)]
+            ev = self._env(v["fonte"])
+            xa = audio(ev[2]) if audio and ev is not None else None
+            if xa is None:
+                return None
+            off, s0, s1, lim = ev[1], float(v["s0"]), FC.fim_na_fonte(v), float(al["limite"])
+            dono = (max(s0, lim), min(s1, lim + FC.TRECHO_MAX_S)) if lado == "inicio" else (max(s0, lim - FC.TRECHO_MAX_S), min(s1, lim))
+            eh, quem = FC.outra_pessoa(VE._trecho(xa, AV.SR, dono[0] - off, dono[1] - off),
+                                       VE._trecho(xa, AV.SR, al["s"][0] - off, al["s"][1] - off), AV.SR, assinador() if assinador else None)
+            return quem if eh else None
+        r = bordas_alheias_do_edl(edl, medir, outra, varias=self.vozes == "varias")
+        for vid, pts in r["forcar"].items():
+            self.avisos.append(f"voz {vid}: a ponta saiu de cima de fala de outra pessoa ("
+                               + ", ".join(f"{'começo' if k == 's0' else 'fim'} em {_br(x)} s" for k, x in sorted(pts.items())) + ")")
+        for m in r["marcas"]:
+            self._vales.setdefault("alheias", []).append(m)
+            self.avisos.append(f"voz {m['id']}: {m['motivo']}; sem ponto de corte que passe na régua da conferência: o portão segura "
+                               "antes de montar e o conserto troca a saída")
+        if r["forcar"] or r["marcas"]:
+            edl.setdefault("origem", {})["cortes_vale"] = dict(self._vales)
 
     def _sem_voz_sobreposta(self, edl: dict) -> None:
         """01/12: nenhuma peça de voz por cima de outra no filme (a montagem soma as duas: voz em dobro e pico alto). Sobreposição
@@ -2927,6 +2989,48 @@ def _com_logo_cliente(direcao: dict, cliente: str | None, existe, avisos: list, 
     if lc is None:
         fe.pop("logo_cliente", None)
     return {**direcao, "fecho": fe}
+
+
+def bordas_alheias_do_edl(edl: dict, medir, outra, *, varias: bool = False) -> dict:
+    """16/12 (onda 8, item b): a régua da fala alheia nas pontas das peças de voz de um EDL, do lado de quem corta.
+    `medir(peça) -> (envelope da conferência, offset, palavras da fonte) | None`; `outra(peça, lado, alheia) -> prova | None` (a
+    fala alheia é de OUTRA pessoa? sem prova, a ponta fica: a mesma pessoa emendando a frase não é voz de fora).
+    Para cada ponta com fala alheia provada (`audio_vales.bordas_alheias`): `audio_vales.sair_da_alheia` procura o ponto FORA dela
+    em que a régua de corte da conferência passa (no diálogo, também o vale do diálogo). Achou: a ponta anda para lá, NO LUGAR,
+    com o aparo exato do conserto (`conserto_local.aparar_ponta`: o pedaço tirado sai da linha do tempo). Não achou: a ponta fica e
+    volta em "marcas" ({"id", "fala", "fonte", "ponta", "s", "palavras", "motivo"}). Emenda colada entre peças fica de fora.
+    -> {"forcar": {id: {"s0"|"s1": tempo da fonte}}, "marcas": [...]}."""
+    from motor.etapas.qa import fala_cortada as FC
+    voz = edl.get("voz") or []
+    sem_fim, sem_ini = FC.emendas(voz)
+    forcar: dict = {}
+    marcas: list = []
+    for v in voz:
+        m = medir(v) if v.get("texto") else None
+        if m is None or not m[2]:
+            continue
+        env, off, pal = m
+        s0, s1 = float(v["s0"]), FC.fim_na_fonte(v)
+        for lado, al in AV.bordas_alheias(env, pal, s0, s1, v["texto"], off).items():
+            if (lado == "fim" and v["id"] in sem_fim) or (lado == "inicio" and v["id"] in sem_ini):
+                continue
+            prova = outra(v, lado, al)
+            if not prova:
+                continue
+            c = AV.sair_da_alheia(env, lado, al, pal, off, dialogo=(lambda _l, _c: True) if varias else None, ini_peca=s0 - off)
+            if c is not None:
+                forcar.setdefault(v["id"], {})["s0" if lado == "inicio" else "s1"] = round(c + off, 3)
+            else:
+                marcas.append({"id": v["id"], "fala": v.get("fala"), "fonte": v["fonte"], "ponta": lado, "s": al["s"],
+                               "palavras": al["palavras"][:80],
+                               "motivo": (f"{'termina' if lado == 'fim' else 'começa'} levando «{al['palavras'][:60]}» (fonte {v['fonte']} "
+                                          f"{al['s'][0]:.2f}-{al['s'][1]:.2f} s), fala de outra pessoa ({str(prova)[:80]})")})
+    if forcar:
+        from motor.etapas.conserto_local import aparar_ponta
+        for vid, pts in forcar.items():                        # a ponta entra na peça: aparo exato (legenda e planos do resto não se mexem)
+            for k, x in sorted(pts.items()):
+                aparar_ponta(edl, vid, k, x)
+    return {"forcar": forcar, "marcas": marcas}
 
 
 def resolver(direcao: dict, catalogo: dict, analises, modelo_video: dict, trilhas: list[dict] | None = None, **kw) -> dict:

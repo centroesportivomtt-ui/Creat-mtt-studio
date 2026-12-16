@@ -24,19 +24,20 @@ from motor.etapas import ErroDefinitivo, ainda_e_minha, etapa, passos
 from motor.etapas import cor as CR
 from motor.etapas import fatos
 from motor.etapas import pessoa as PESSOA
+from motor.etapas.montagem import audio as AUDIO
 from motor.etapas.montagem import comp as COMP
-from motor.etapas.montagem import cortes as CORTES
+from motor.etapas.montagem import cortes as CORTES  # noqa: F401 - 16/12 (onda 8): o uso foi para montagem/audio.py; o nome fica (quem importa daqui)
 from motor.etapas.montagem import dfn3 as DFN3
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import mix as MIX
 from motor.etapas.montagem import overlay as OV
 from motor.etapas.montagem import planos as PL
-from motor.etapas.montagem import reais as REAIS
+from motor.etapas.montagem import reais as REAIS  # noqa: F401 - idem
 from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem import rostos as ROSTOS
-from motor.etapas.montagem import trilha as TR
-from motor.etapas.montagem import voz as VZ
-from motor.etapas.montagem.comum import SR, Fontes, Vigia, gravar_json, hash_obj, nucleos
+from motor.etapas.montagem import trilha as TR  # noqa: F401 - idem
+from motor.etapas.montagem import voz as VZ  # noqa: F401 - idem
+from motor.etapas.montagem.comum import SR, Fontes, Vigia, gravar_json, hash_obj, nucleos  # noqa: F401 - SR: idem
 
 _PY_SCHEMAS = str(config.SCHEMAS / "py")
 if _PY_SCHEMAS not in sys.path:
@@ -207,36 +208,8 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         return r
 
     def audio():
-        voz, rel_voz = cronometro("voz", VZ.montar_voz, edl, fontes, trabalho / "tmp_audio", cfg)
-        chave_tr = (edl.get("trilha") or {}).get("chave")
-        arq_tr = fontes.arquivo_qualquer(chave_tr) if chave_tr else None
-        if arq_tr is not None and not pathlib.Path(arq_tr).exists():
-            raise ErroDefinitivo(f"trilha não encontrada: {chave_tr}")
-        arquivos = {}
-        for f in (edl.get("trilha") or {}).get("faixas") or []:   # filme com 2 ou 3 músicas (M4): cada uma pela sua chave
-            a = fontes.arquivo_qualquer(f["chave"])
-            if not pathlib.Path(a).exists():
-                raise ErroDefinitivo(f"trilha não encontrada: {f['chave']}")
-            arquivos[f["chave"]] = a
-        trilha, rel_tr = cronometro("trilha", TR.montar_trilha, edl, arq_tr, arquivos)
-        from motor import biblioteca as BIB
-        sfx, rel_sfx = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)))
-        pista, rel_reais = None, None
-        if edl.get("sons_reais"):                           # som real (M6): só o que já está no cache, nunca a rede
-            from motor import sons_reais as SONS
-            try:
-                carregados = SONS.carregar(edl, cfg)
-            except Exception as e:  # noqa: BLE001 - cache ilegível não derruba o filme: sai sem os sons reais
-                carregados, rel_reais = [], {"sons": [], "erro": f"{type(e).__name__}: {str(e)[:120]}"}
-            if carregados:
-                try:
-                    pista, rel_reais = REAIS.pista(edl, carregados, int(round(edl["duracao"] * SR)))
-                except Exception as e:  # noqa: BLE001 - conta que quebra na pista não derruba o áudio: sai sem os sons reais
-                    pista, rel_reais = None, {"sons": [], "erro": f"{type(e).__name__}: {str(e)[:120]}"}
-            rel_reais = rel_reais or {"sons": []}
-        rel_mix = cronometro("mix", MIX.mixar, edl, voz, trilha, sfx, fontes, trabalho / "audio", cfg, reais=pista)
-        shutil.rmtree(trabalho / "tmp_audio", ignore_errors=True)
-        return {"voz": rel_voz, "trilha": rel_tr, "sfx": rel_sfx, **({"reais": rel_reais} if rel_reais is not None else {}), **rel_mix}
+        # 16/12 (onda 8): o áudio do filme tem UMA função (montagem/audio.py); o portão (etapas/prevoo.py) chama a mesma
+        return AUDIO.montar_audio(edl, fontes, cfg, trabalho, cronometro=cronometro)
 
     t_ini = time.time()
     prog(0.02, "Montagem: planos, motion e áudio em paralelo")
@@ -716,15 +689,9 @@ def etapa_montagem(ctx) -> dict:
     # corte de fala pelo som (onda 4, D44): só a ponta que a conferência reprovaria muda; a marca em origem.cortes_audio faz a
     # segunda montagem do mesmo EDL não mexer em nada (e o render reaproveitado continua valendo)
     fontes_edl = Fontes(edl, arm, ctx.cfg.dados)
-    with passos.passo("montagem.cortes", ferramenta="régua de fala do editor (envelope do áudio da fonte, sem modelo)",
-                      n=len(edl.get("voz") or [])) as ps_ct:
-        rel_ct = CORTES.ajustar_edl(edl, fontes_edl, ctx.cfg)
-        # 01/12: nenhuma peça de voz por cima de outra no filme (somaria a voz em dobro); a que nasceu sobreposta é empurrada
-        rel_sb = CORTES.separar_sobrepostas(edl)
-        ps_ct.anotar(mexidas=rel_ct.get("mexidas"), juntadas=rel_ct.get("juntadas"),
-                     sobrepostas=len(rel_sb["sobrepostas"]) or None).achou(CORTES.achado(rel_ct) + (
-                         f"; {len(rel_sb['sobrepostas'])} peça(s) de voz sobreposta(s) separada(s)" if rel_sb["sobrepostas"] else ""))
-    _sincronizar(edl, fontes_edl, ctx.cfg)
+    # 16/12 (onda 8): cortes pelo som, voz sobreposta e sincronia das câmeras pela MESMA função do portão (montagem/audio.py)
+    AUDIO.preparar_som(edl, fontes_edl, ctx.cfg, sincronizar=_sincronizar,
+                       passo_cortes=lambda: passos.passo("montagem.cortes", ferramenta=AUDIO.FERRAMENTA_CORTES, n=len(edl.get("voz") or [])))
     # 09/12: plano de gravação escura ou noturna ganha limpeza de imagem; a decisão (luz, força, de onde veio a medida) fica
     # em edl.origem.limpeza_imagem, gravada junto com o EDL (o master 4K remonta com a mesma decisão)
     # (o número de planos limpos aparece no passo montagem.planos; sem passo novo, que pediria linha nova no equipe.json)
@@ -745,16 +712,12 @@ def etapa_montagem(ctx) -> dict:
             return {"versao": v, "reaproveitada": True, "final": f"saidas/{p}/{v}/final.mp4"}
     sons = None
     if edl.get("sons_reais"):                               # a rede só é usada AQUI, antes do render (M6); falha = aviso
-        from motor import sons_reais as SONS
         ctx.progresso(0.01, f"Montagem: buscando {len(edl['sons_reais'])} som(ns) real(is) do banco")
         # mesa ao vivo: o dono vê a busca dos sons reais como um passo (quantos entraram, quantos ficaram de fora e o tamanho)
         with passos.passo("montagem.sons", ferramenta="banco de sons reais da casa (gravações livres do archive.org), baixados e conferidos",
                           n=len(edl["sons_reais"])) as ps_sr:
-            try:
-                sons = SONS.preparar(edl, ctx.cfg)
-            except Exception as e:  # noqa: BLE001 - nada dos sons reais derruba a montagem
-                sons = {"itens": [], "faltaram": [{"id": it["id"], "desc": it["desc"], "motivo": f"preparação quebrou ({type(e).__name__})", "pendente": True}
-                                                  for it in edl["sons_reais"]], "pendentes": len(edl["sons_reais"]), "avisos": [], "licenca": SONS.LICENCA}
+            # 16/12 (onda 8): a mesma função do portão (montagem/audio.py); nada dos sons reais derruba a montagem
+            sons = AUDIO.preparar_sons_reais(edl, ctx.cfg)
             _achado_sons(ps_sr, sons, len(edl["sons_reais"]))
     rel = montar(edl, trabalho, Fontes(edl, arm, ctx.cfg.dados), ctx.cfg, progresso=ctx.progresso, sons_reais=sons,
                  seguro=modo_seguro(ctx.job))
