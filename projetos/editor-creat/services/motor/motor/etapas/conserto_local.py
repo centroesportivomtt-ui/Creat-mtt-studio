@@ -600,6 +600,109 @@ def _mover_para_tomada(edl: dict, vid: str, r: dict) -> None:
 DIAGNOSTICO: dict = {}     # por que a fala cortada não teve conserto local (vai na mensagem do editor)
 
 
+ZS_PASSO = 0.03          # um passo da legenda (fração da tela, ~58 px no 9:16)
+ZS_Y_MIN, ZS_Y_MAX = 0.3, 0.72
+ZS_FOLGA_S = 0.4         # a palavra da legenda está no ar um pouco antes e depois do próprio tempo (página)
+# legendas que o kit recorta na zona segura (clipPath da zona no próprio modelo): nunca são o texto que estourou
+LEGENDA_PRESA_NA_ZONA = {"legenda_cinema", "legenda_cinetica"}
+
+
+def _y_legenda_em(leg: dict, t: float) -> tuple[float, int | None]:
+    """(altura em fração da tela, índice do y_trecho que vale em t ou None): a mesma regra de camadas.faixa_legenda."""
+    modelo = str(leg.get("modelo") or "legenda")
+    y = float(leg.get("y", 0.72 if modelo == "legenda_cinema" else (0.74 if modelo == "legenda_cinetica" else 0.62)))
+    idx = None
+    for i, tr in enumerate(leg.get("y_trechos") or []):
+        if len(tr) >= 3 and float(tr[0]) <= t < float(tr[1]):
+            y, idx = float(tr[2]), i
+    return y, idx
+
+
+def consertar_zona_segura(edl: dict, valor) -> list[str]:
+    """Texto fora da zona segura (16/12, depois da onda 9; "A linha que vira filme" v23, v24 e v25 seguradas pelo MESMO quadro,
+    55 px em 12,40 s). O conserto antigo só subia `legendas.y`, mas naquele trecho a legenda tinha altura própria
+    (`legendas.y_trechos` [12,03 - 17,35] em 0,59), que vale por cima da geral: a altura mudava no EDL e nada mudava na tela.
+    Agora o conserto usa o que a conferência mediu (`valor.pior_t` e `valor.caixa`, o retângulo do texto no pior quadro):
+    - acha o lado que estourou (topo, base, esquerda, direita) contra a zona do formato;
+    - se a legenda está no ar naquele instante e o estouro é em cima ou embaixo, move A ALTURA QUE VALE ali (o y_trecho do
+      instante, ou a geral quando não há trecho), um passo para dentro;
+    - senão, a camada de texto que está no ar ali (chip, rótulo, gancho...) e que não é de tela cheia sai do filme: um texto que
+      a conferência não deixa passar não pode segurar o filme inteiro, e a retirada fica dita nos riscos da versão.
+    Sem `valor` (relatório antigo) faz o de antes: sobe a altura geral um passo. Devolve o que foi feito ([] = nada a fazer)."""
+    from motor.etapas.montagem import formatos as FMT
+    from motor.etapas.qa.zona_segura import TELA_CHEIA
+    leg = edl.get("legendas") or {}
+    feitos: list[str] = []
+    v = valor if isinstance(valor, dict) else {}
+    t, bb = v.get("pior_t"), v.get("caixa")
+    if t is None or not isinstance(bb, (list, tuple)) or len(bb) < 4:
+        y = float(leg.get("y", 0.62))
+        if y > 0.5:
+            leg["y"] = round(max(0.5, y - ZS_PASSO), 3)
+            edl["legendas"] = leg
+            feitos.append(f"legendas: sobem de {y:.2f} para {leg['y']:.2f} (texto fora da zona segura)")
+        return feitos
+    t = float(t)
+    f = edl.get("formato") or {}
+    W, H = int(f.get("w") or 1080), int(f.get("h") or 1920)
+    Z = FMT.zona(W, H)
+    lados = {"topo": Z["topo"] - bb[1], "base": bb[3] - (H - Z["base"]), "esquerda": Z["esquerda"] - bb[0],
+             "direita": bb[2] - (W - Z["direita"])}
+    lado = max(lados, key=lambda k: lados[k])
+    leg_no_ar = any(p and len(p) >= 3 and float(p[0]) - ZS_FOLGA_S <= t <= float(p[1]) + ZS_FOLGA_S for p in leg.get("palavras") or [])
+    if leg_no_ar and lado in ("topo", "base") and leg.get("modelo") not in LEGENDA_PRESA_NA_ZONA:
+        y, idx = _y_legenda_em(leg, t)
+        # a caixa do estouro tem de ser da legenda: o centro dela perto da altura da legenda (meia tela de folga não basta)
+        cy = (bb[1] + bb[3]) / 2 / H
+        if abs(cy - y) < 0.12:
+            passo = max(ZS_PASSO, (lados[lado] + 8) / H)
+            novo_y = round(min(ZS_Y_MAX, max(ZS_Y_MIN, y - passo if lado == "base" else y + passo)), 3)
+            if novo_y != round(y, 3):
+                if idx is not None:
+                    leg["y_trechos"][idx][2] = novo_y
+                    a, b = leg["y_trechos"][idx][:2]
+                    feitos.append(f"legenda de {float(a):.2f} a {float(b):.2f} s: {'sobe' if lado == 'base' else 'desce'} de {y:.2f} "
+                                  f"para {novo_y:.2f} (texto fora da zona segura em {t:.2f} s)".replace(".", ","))
+                else:
+                    leg["y"] = novo_y
+                    feitos.append(f"legendas: {'sobem' if lado == 'base' else 'descem'} de {y:.2f} para {novo_y:.2f} "
+                                  f"(texto fora da zona segura em {t:.2f} s)".replace(".", ","))
+                edl["legendas"] = leg
+                return feitos
+    ativos = [m for m in edl.get("motion") or [] if float(m.get("de", 0)) <= t < float(m.get("ate", 0))
+              and m.get("modelo") not in TELA_CHEIA and not str(m.get("modelo", "")).startswith("legenda")]
+    if not ativos:
+        return feitos
+    # a camada que sai é a cuja caixa (texto_caixas, a mesma conta da grade) cruza o texto medido; sem caixa conhecida de nenhuma,
+    # só sai quando ela é a única no ar (com legenda no ar e mais de uma camada sem caixa, não há como saber: fica para o dono)
+    from motor.etapas.montagem import texto_caixas as TC
+
+    def _cruza(m) -> float:
+        try:
+            c = TC.caixa_camada(m, W, H)
+        except Exception:  # noqa: BLE001 - modelo que a conta não mede
+            c = None
+        if not c:
+            return -1.0
+        return max(0.0, min(c[2], bb[2]) - max(c[0], bb[0])) * max(0.0, min(c[3], bb[3]) - max(c[1], bb[1]))
+    medidas = [(_cruza(m), m) for m in ativos]
+    com_cruz = [x for x in medidas if x[0] > 0]
+    if com_cruz:
+        alvo = max(com_cruz, key=lambda x: x[0])[1]
+    elif len(ativos) == 1 and (not leg_no_ar or leg.get("modelo") in LEGENDA_PRESA_NA_ZONA):
+        alvo = ativos[0]
+    else:
+        return feitos
+    edl["motion"] = [m for m in edl.get("motion") or [] if m is not alvo]
+    feitos.append(f"{alvo.get('modelo')} de {float(alvo.get('de', 0)):.2f} a {float(alvo.get('ate', 0)):.2f} s sai do filme "
+                  f"(texto {lados[lado]:.0f} px fora da zona segura, lado {lado}, em {t:.2f} s)".replace(".", ","))
+    qa_n = edl.setdefault("qa", {})
+    risco = (f"o texto «{alvo.get('modelo')}» de {float(alvo.get('de', 0)):.1f} s saiu no conserto: ficava fora da zona segura "
+             "do Reels; se fizer falta, peça de volta em outra posição").replace(".", ",")
+    qa_n["riscos"] = [r for r in qa_n.get("riscos") or [] if r != risco] + [risco]
+    return feitos
+
+
 def consertar_logo(edl: dict, vetor=None, apagar: bool = False) -> list[str]:
     """09/12 (teste no ar): versão dirigida antes da logo em vetor guarda `marcas/<cliente>/logo.png` no fecho e a conferência
     reprova ("não é vetor"). Não é caso de diretor: a chave troca para o SVG da mesma marca (`vetor(slug)` vetoriza na hora, uma
@@ -1026,13 +1129,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             else:
                 restantes.append("fala_cortada")
                 fc_outro_resto = True
-    if "zona_segura" in barram:                              # texto fora da zona segura: a legenda sobe um passo (não desce nunca por isso)
-        leg = novo.get("legendas") or {}
-        y = float(leg.get("y", 0.62))
-        if y > 0.5:
-            leg["y"] = round(max(0.5, y - 0.03), 3)
-            novo["legendas"] = leg
-            feitos.append(f"legendas: sobem de {y:.2f} para {leg['y']:.2f} (texto fora da zona segura)")
+    if "zona_segura" in barram:                              # texto fora da zona segura
+        nota_zs = consertar_zona_segura(novo, barram["zona_segura"].get("valor"))
+        if nota_zs:
+            feitos.extend(nota_zs)
         else:
             restantes.append("zona_segura")
     tp = barram.get("true_peak")

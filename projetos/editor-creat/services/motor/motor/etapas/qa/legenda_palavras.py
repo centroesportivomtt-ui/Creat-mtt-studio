@@ -29,7 +29,9 @@ Uma segunda transcrição sozinha NÃO confirma: medido com o mesmo Whisper smal
 (>= 0,5) e só serve para trocar a palavra pela forma que ela ouviu quando essa forma é confirmada pela mesma régua.
 
 Origem da lista `COMUNS`: as palavras com frequência Zipf >= 5,0 do português no wordfreq 3.1.1 (Robyn Speer; dados CC BY-SA
-4.0), sem acento, como a régua compara. Embutida aqui para não depender de pacote novo na imagem.
+4.0, https://github.com/rspeer/wordfreq), sem acento, como a régua compara. Embutida aqui para não depender de pacote novo
+na imagem. A lista `COMUNS` (só ela, não o resto deste arquivo) é obra derivada desses dados e segue sob a mesma licença,
+CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), com o crédito acima.
 
 A checagem (`checar`, BLOQUEIA): para cada palavra da legenda, acha a peça de voz que toca nela, leva o tempo do filme para o
 tempo da fonte (`s = v.s0 + (t - v.t0) * vel`) e lê a confiança na análise da fonte (`montagem.cortes.palavras`, analise.json ao

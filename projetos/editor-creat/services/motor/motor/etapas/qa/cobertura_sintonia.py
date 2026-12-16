@@ -639,6 +639,5 @@ def checar(c, detector=None):
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i)} for i in cob},
                       "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra,
-                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None},
-                      **({"nao_verificados": nao_verif} if nao_verif else {})},
+                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None}},
             "detalhe": "; ".join(d)}

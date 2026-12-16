@@ -181,8 +181,14 @@ export default async function cartao_tipo(ctx, c) {
       ln.style.translate = `${(deriva[i] * u).toFixed(2)}px 0px`;
     });
     if (dt <= 0) { placa.style.background = CREME; return; }
-    const x = -10 + 150 * (k % 1 || (k > 0 ? 1 : 0));                    // a faixa entra pela esquerda já no 1º quadro depois do pouso
-    placa.style.background = `linear-gradient(105deg, ${CREME} ${(x - 30).toFixed(2)}%, ${VIVO.luz} ${x.toFixed(2)}%, ${CREME} ${(x + 30).toFixed(2)}%)`;
+    // a faixa entra pela esquerda já no 1º quadro depois do pouso; nas voltas seguintes ela anda meio ciclo defasada, para estar
+    // no meio da varredura quando o bloco inverte o sentido (onde ele para por um instante): sempre há algo mexendo
+    // (num cartão longo, uma segunda faixa vem 75% atrás: sempre há uma faixa inteira no papel)
+    const fase = k <= 1 ? k : (k - 0.5) % 1;
+    const xs = k <= 1 ? [-10 + 150 * fase] : [-10 + 150 * fase, -10 + 150 * fase - 75, -10 + 150 * fase + 75];
+    const stops = xs.filter((x) => x > -30 && x < 130).sort((a, b) => a - b)
+      .map((x) => `${CREME} ${(x - 30).toFixed(2)}%, ${VIVO.luz} ${x.toFixed(2)}%, ${CREME} ${(x + 30).toFixed(2)}%`);
+    placa.style.background = stops.length ? `linear-gradient(105deg, ${stops.join(", ")})` : CREME;
   });
 
   ctx.cue(tempos[0], "chip", -12);
