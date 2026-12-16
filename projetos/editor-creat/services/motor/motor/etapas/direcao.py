@@ -662,8 +662,11 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     pc.modelo = pc.modelo or _modelo_do_uso(pago)
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)
-                if isinstance(e, AguardandoDiretor) or edl is None:
+                so_ancora = edl is None and bool(problemas) and all(str(x).startswith("âncora: ") for x in problemas)
+                if isinstance(e, AguardandoDiretor) or (edl is None and not so_ancora):
                     raise                                      # sem direção que resolva, o crítico era a única saída
+                # 16/12 (bateria da onda 4): direção que só não resolveu por âncora segue para o último recurso abaixo
+                # (grafismos na posição padrão + aviso), igual a quando o crítico responde e também não ancora
                 # 09/12: o crítico é a segunda olhada, não o filme. Se ele não responde, a direção que já resolveu segue
                 # (antes a falha dele derrubava a direção inteira, já paga, e o projeto parava)
                 pc.anotar(resultado="não rodou")
