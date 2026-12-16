@@ -1690,6 +1690,18 @@ def rodar(ctx) -> dict:
         except (FileNotFoundError, ValueError, KeyError):
             qa_ant = correcao.get("corrigir_qa")
         conserto_local.herdar_memoria(r["edl"], edl_ant, qa_ant if isinstance(qa_ant, dict) else None)
+        # 16/12 (fecho da onda 9): a regra fixa do dono (apoio com conversa entra mudo) atravessa o diretor pelo TRECHO DA FONTE
+        # medido na tentativa anterior (o portão grava portao.json; a conferência, qa.json): a direção nova renumera os planos e o
+        # conserto que cedeu a volta devolveu o EDL sem o mudo
+        rel_fixa = qa_ant if isinstance(qa_ant, dict) else None
+        if not any(c.get("id") in conserto_local.REGRAS_FIXAS for c in (rel_fixa or {}).get("checagens") or [] if isinstance(c, dict)):
+            try:
+                rel_fixa = arm.ler_json(f"saidas/{p}/{correcao['versao_anterior']}/portao.json")
+            except (FileNotFoundError, ValueError, KeyError):
+                rel_fixa = correcao.get("corrigir_qa") if isinstance(correcao.get("corrigir_qa"), dict) else rel_fixa
+        notas_fixa = conserto_local.regra_fixa_no_edl(r["edl"], rel_fixa)
+        if notas_fixa:
+            r["edl"]["origem"]["regra_fixa"] = notas_fixa
     if usos_leitor:
         r["usos"] = usos_leitor + r["usos"]
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])

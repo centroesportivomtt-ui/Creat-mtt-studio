@@ -20,6 +20,13 @@ from motor import avisos_push, banco
 
 MAX_TENTATIVAS_INTERNAS = 3            # 16/12 (onda 7): tentativas internas por pedido (a direção + 2 consertos), portão ou conferência
 MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o contador correcoes_auto conta as voltas depois da 1a
+# 16/12 (onda 9, cota por custo): a barrada no PORTÃO (~20 s, só áudio, nada renderizado) não gasta a mesma cota de uma montagem.
+# Por pedido: até MAX_TENTATIVAS_INTERNAS montagens (render + conferência completa; `correcoes_auto` conta as voltas depois de uma
+# montagem reprovada, como sempre: refazer.py grava 2 para "parar na 1a reprovação" e continua valendo) e até MAX_TENTATIVAS_TOTAL
+# tentativas no total, portão incluso (`barradas_portao` conta as voltas depois de uma barrada no portão). Super Kal 16/12: v14 e
+# v15 barradas no portão gastaram 2 das 3 tentativas e a v16, a 1a montagem da rodada, já era a última.
+MAX_TENTATIVAS_TOTAL = 6
+PORTAO_AUTO = "barradas_portao"        # projetos.dados[PORTAO_AUTO]: voltas da rodada que nasceram de uma barrada no portão
 INTERNAS = "internas"                  # projetos.dados["internas"]: versões que ainda não passaram em tudo que bloqueia
 
 
@@ -102,8 +109,12 @@ def depois(con, job: dict, saida: dict | None) -> None:
             # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
             # tentativa tem defeito e não é mostrada). Para antes de gastar mais, com a frase do que falta da última tentativa.
             d = _dados(con, projeto)
+            d.pop(PORTAO_AUTO, None)            # 16/12 (onda 9): a rodada parou; a próxima (do dono) começa com a cota inteira
             con.execute("UPDATE versoes SET estado='reprovada_qa' WHERE projeto=? AND id=? AND estado='tentativa_reprovada'", (projeto, saida["de"]))
-            falta = (d.get("laco") or {}).get("falta") or "a correção automática não achou outro caminho: quer que eu tente outro?"
+            # 16/12 (fecho da onda 9): a frase de quando o editor PAROU (a regra fixa não vai ser aplicada sozinha: nada de «eu confiro
+            # de novo sozinho» numa rodada que parou)
+            lc = d.get("laco") or {}
+            falta = lc.get("falta_parado") or lc.get("falta") or "a correção automática não achou outro caminho: quer que eu tente outro?"
             msg = f"Parei antes de gastar mais (a correção automática não mudaria o filme): {falta}"
             d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": saida["de"], "em": banco.agora_iso(),
                                     "motivo": str(saida.get("motivo") or "")[:300]}
@@ -299,26 +310,47 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         return
     d = _dados(con, projeto)
     n = int(d.get("correcoes_auto", 0))
+    nb = int(d.get(PORTAO_AUTO, 0) or 0)                # 16/12 (onda 9): voltas que nasceram de barrada no portão
     interna = alvo in (d.get(INTERNAS) or [])
     # 15/12 (releitura, item 16): teto real do laço. Cada volta automática (conserto rápido ou diretor) conta.
-    laco = registrar_tentativa(d, alvo, saida, nova_rodada=n == 0, onde=onde)
+    laco = registrar_tentativa(d, alvo, saida, nova_rodada=n == 0 and nb == 0, onde=onde)
     repetida = laco.get("repetida") or []
     if _cerebro_fixo(d):
         n = MAX_CORRECOES_AUTOMATICAS   # fixture devolve a mesma direção: refazer gastaria 2 renders à toa
     from motor.api.motivos_qa import frase_do_que_falta, nome_curto
-    laco["falta"] = frase_do_que_falta(saida.get("checagens") or [])     # 16/12: a frase do dono, se a rodada parar aqui
     falhou = ", ".join(nome_curto(c.get("id", "?")) for c in (saida.get("checagens") or []) if not c.get("ok"))[:120] or "conferência"
     # 16/12 (onda 7): a interna sem volta pela frente continua 'reprovada_qa' (escondida): é a base que a conversa e o
     # "Consertar" do dono usam para a próxima rodada. A que tem volta vira 'tentativa_reprovada' (só histórico técnico).
     # sem estratégia nova para nenhum alvo que barra (o portão leu a memória do conserto): para já, antes de gastar mais
-    vai_voltar = n < MAX_CORRECOES_AUTOMATICAS and (interna or not repetida) and not (interna and saida.get("sem_estrategia"))
+    # 16/12 (onda 9): cota por custo (`cota_da_volta`). O que já é regra fixa do dono (apoio com conversa entra mudo) não para a rodada
+    # para perguntar: a volta acontece (dentro do teto total) e o conserto resolve sozinho; fica anotado no laço.
+    fixas = regras_fixas_que_barram(saida.get("checagens") or []) if interna else []
+    so_fixa = bool(fixas) and len(fixas) == len([c for c in saida.get("checagens") or [] if not c.get("ok") and c.get("bloqueia", True)])
+    if fixas:
+        laco["regra_fixa"] = fixas
+    # 16/12 (fecho da onda 9, achado do revisor): a regra fixa só ganha montagem a mais quando o conserto ainda não falhou nela (o
+    # mesmo apoio no mesmo ponto da volta anterior = o conserto não conseguiu calar; mais um render seria igual) e nunca com o
+    # cérebro fixture (a guarda de `_cerebro_fixo` vale para ela também).
+    so_fixa = so_fixa and not (set(fixas) & set(repetida)) and not _cerebro_fixo(d)
+    # a barrada no portão só fica fora do teto de montagens na tentativa interna e com cérebro de verdade (o fixture devolve a mesma
+    # direção: cada volta seria a mesma barrada)
+    onde_cota = onde if interna and not _cerebro_fixo(d) else "qa"
+    vai_voltar = (cota_da_volta(n, nb, onde=onde_cota, so_regra_fixa=so_fixa) and (interna or not repetida)
+                  and not (interna and saida.get("sem_estrategia")))
+    # 16/12: a frase do dono, se a rodada parar aqui. Fecho da onda 9: a frase depende de o editor seguir ou parar (a regra fixa só
+    # se promete quando a volta acontece); `falta_parado` é a de quando a rodada para depois (a direção sem versão nova)
+    laco["falta"] = frase_do_que_falta(saida.get("checagens") or [], parou=not vai_voltar)
+    laco["falta_parado"] = frase_do_que_falta(saida.get("checagens") or [], parou=True)
     if interna:
         con.execute("UPDATE versoes SET estado=? WHERE projeto=? AND id=? AND estado IN ('montando','montada','reprovada_qa','aprovada_qa')",
                     ("tentativa_reprovada" if vai_voltar else "reprovada_qa", projeto, alvo))
     if vai_voltar:
         # 15/12: versão antiga (visível) com o mesmo ponto barrando duas vezes para já. 16/12: a interna segue (o conserto troca de
         # estratégia: ESCALADA), e o teto de tentativas segura.
-        d["correcoes_auto"] = n + 1
+        if onde == "portao" and interna:
+            d[PORTAO_AUTO] = nb + 1              # 16/12 (onda 9): a barrada barata não gasta a cota das montagens
+        else:
+            d["correcoes_auto"] = n + 1
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
         banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
         if interna:
@@ -326,11 +358,13 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
             # versão técnica) vai em dados.tecnico, para a engenharia; a mesa do site mostra só a frase.
             banco.emitir(con, projeto, "qa_reprovado", etapa=onde,
                          mensagem=f"Ajuste interno antes de mostrar ({falhou}). Nenhuma versão com defeito sai daqui.",
-                         dados={"tentativa_interna": True, "onde": onde, "tentativa": n + 1, "de": MAX_TENTATIVAS_INTERNAS,
-                                "repetiu": repetida, "tecnico": {"versao": alvo, "resumo": str(saida.get("resumo") or "")[:600],
-                                                                  "checagens": [c.get("id") for c in saida.get("checagens") or []]}})
-            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar (tentativa {n + 2} de "
-                               f"{MAX_TENTATIVAS_INTERNAS}): {falhou}.")
+                         dados={"tentativa_interna": True, "onde": onde, "tentativa": n + nb + 1, "de": MAX_TENTATIVAS_TOTAL,
+                                "montagens": n, "de_montagens": MAX_TENTATIVAS_INTERNAS, "repetiu": repetida,
+                                **({"regra_fixa": fixas} if fixas else {}),
+                                "tecnico": {"versao": alvo, "resumo": str(saida.get("resumo") or "")[:600],
+                                            "checagens": [c.get("id") for c in saida.get("checagens") or []]}})
+            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar (tentativa {n + nb + 2} de "
+                               f"{MAX_TENTATIVAS_TOTAL}): {falhou}.")
         else:
             # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
             banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
@@ -339,6 +373,7 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
             banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
                                f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
         return
+    d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): a rodada parou; a próxima começa com a cota inteira
     if interna:
         _precisa_de_voce(con, projeto, alvo, saida, d, laco)
         return
@@ -438,6 +473,7 @@ def _fechar_rodada(d: dict) -> None:
     rodada anterior (a v12 passou na 3a tentativa; o ajuste do dono parou na 1a falha dizendo "3 tentativas internas, nenhuma
     mostrada"). Zera o contador e o laço; o histórico técnico (dados["tentativas"]) fica."""
     d["correcoes_auto"] = 0
+    d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): as barradas no portão também são por pedido
     d.pop("laco", None)
 
 
@@ -450,6 +486,33 @@ def _mexer_dados(con, projeto: str, mexer) -> dict:
     return d
 
 
+def cota_da_volta(n: int, nb: int, *, onde: str = "qa", so_regra_fixa: bool = False) -> bool:
+    """16/12 (onda 9): cabe mais uma volta automática na cota do pedido? `n` = voltas depois de montagem reprovada
+    (`correcoes_auto`), `nb` = voltas depois de barrada no portão (`barradas_portao`). Teto total: a próxima tentativa seria a
+    (n + nb + 2)a, no máximo MAX_TENTATIVAS_TOTAL.
+    Teto de montagens (até MAX_TENTATIVAS_INTERNAS por pedido): só a MONTAGEM reprovada (`onde` = "qa") o consome. Fecho da onda 9
+    (achado do revisor): a barrada no portão não renderizou nada, então não pode gastar a vaga da montagem que ainda não aconteceu
+    (Super Kal: v16 e v17 montadas e reprovadas, v18 barrada no portão: a 3a montagem prometida tem de acontecer na v19). Antes o
+    teto de montagens valia também no portão e a rodada parava na v18 com 3 tentativas, como antes da onda 9.
+    refazer.py (montar, conferir ou trocar a música de novo, "parar na 1a reprovação") grava n = 2 E esgota o teto total
+    (`barradas_portao`), por isso continua parando também no portão.
+    Regra fixa do dono sozinha (o conserto resolve sem decisão nova) ganha UMA montagem a mais, nunca passa do teto total (quem
+    chama tira a regra fixa que já falhou no mesmo ponto e a do cérebro fixture)."""
+    if n + nb + 2 > MAX_TENTATIVAS_TOTAL:
+        return False
+    if onde == "portao":
+        return True
+    return n < MAX_CORRECOES_AUTOMATICAS or (so_regra_fixa and n < MAX_CORRECOES_AUTOMATICAS + 1)
+
+
+def regras_fixas_que_barram(checagens: list[dict]) -> list[str]:
+    """As checagens que barram e se resolvem inteiras por regra fixa do dono (`motivos_qa.so_regra_fixa`, a mesma que o conserto
+    aplica). Import leve: o pipeline não carrega o conserto (nem as etapas que ele puxa)."""
+    from motor.api.motivos_qa import so_regra_fixa
+    return [str(c.get("id")) for c in checagens or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)
+            and so_regra_fixa(c)]
+
+
 def versao_interna(dados: dict, versao) -> bool:
     return versao in ((dados or {}).get(INTERNAS) or [])
 
@@ -459,7 +522,7 @@ def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) 
     você") com UMA frase do que falta e do que o editor vai fazer; a tentativa fica escondida ('reprovada_qa' em "internas": não
     toca, não baixa, não é entregue; é só a base da próxima rodada que o dono pedir) e nenhuma "melhor versão" é oferecida."""
     from motor.api.motivos_qa import frase_do_que_falta
-    falta = frase_do_que_falta(saida.get("checagens") or [])
+    falta = frase_do_que_falta(saida.get("checagens") or [], parou=True)     # fecho da onda 9: o editor parou aqui
     n_tent = len([t for t in laco.get("tentativas") or [] if isinstance(t, dict)])
     msg = f"Parei antes de gastar mais ({n_tent} tentativa{'s' if n_tent != 1 else ''} interna{'s' if n_tent != 1 else ''}, nenhuma mostrada): {falta}"
     d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": alvo, "em": banco.agora_iso(),
@@ -575,7 +638,7 @@ def _parar_externo(con, projeto: str, alvo, saida: dict, onde: str = "qa") -> No
         falta = None
         try:
             from motor.api.motivos_qa import frase_do_que_falta
-            falta = frase_do_que_falta(saida.get("checagens") or [])
+            falta = frase_do_que_falta(saida.get("checagens") or [], externo=True)   # fecho da onda 9: sem conserto automático
         except Exception:  # noqa: BLE001 - a frase é só para a tela
             pass
         d["precisa_de_voce"] = {"frase": msg, "falta": falta or msg, "versao_tecnica": alvo, "em": banco.agora_iso(), "edl_externo": True}

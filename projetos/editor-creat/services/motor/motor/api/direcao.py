@@ -200,6 +200,7 @@ def consertar_versao(pid: str, versao: str):
             raise HTTPException(404, "a conferência desta versão não foi guardada") from None
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0
+        d.pop("barradas_portao", None)   # 16/12 (fecho da onda 9): a cota do portão também é por pedido
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         banco.enfileirar(con, "direcao", pid, entrada={"corrigir_qa": qa, "versao_anterior": versao}, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", f"Consertando só o que a conferência reprovou na {versao.upper()}.")
@@ -411,6 +412,7 @@ def direcao_manual(pid: str, corpo: dict):
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
         dd = _projeto(con, pid)["dados"]
         dd["correcoes_auto"] = 0
+        dd.pop("barradas_portao", None)   # 16/12 (fecho da onda 9): a cota do portão também é por pedido
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(dd), pid))
         banco.enfileirar(con, "direcao", pid, entrada={"direcao_manual": d, "giro": giro, "nonce": __import__("uuid").uuid4().hex}, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", "Direção manual recebida: montando o filme com ela.")
@@ -460,6 +462,7 @@ def versao_de_edl(pid: str, versao: str, corpo: dict):
         con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, pid, "montando", B.agora_iso()))
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0
+        d.pop("barradas_portao", None)   # 16/12 (fecho da onda 9): a cota do portão também é por pedido
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         # 16/12 (onda 7, fecho; revisão: "continua existindo um caminho em que uma versão sai com bloqueio e aparece na tela"): o
         # EDL mandado de fora também nasce TENTATIVA INTERNA (some da tela até a conferência completa aprovar) e passa pelo portão
@@ -599,6 +602,7 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
             antes = None
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0            # nova rodada pedida pelo dono: o auto-ajuste do QA volta a ter as 2 tentativas
+        d.pop("barradas_portao", None)     # 16/12 (fecho da onda 9): a cota do portão também é por pedido
         novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         avisar_leitura(con, pid, leitura, versao=versao)

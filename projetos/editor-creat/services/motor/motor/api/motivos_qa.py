@@ -37,6 +37,8 @@ TABELA: dict[str, tuple[str, str]] = {
     "retencao": ("Ar morto", "Um trecho fica parado e sem fala, sem nada novo para o olho ou o ouvido"),
     "variedade": ("Mesmice", "O filme repete a música, o gancho ou o fecho dos últimos filmes"),
     "taxa_fala": ("Fala acelerada", "A fala foi acelerada além de 1,1x sem decisão da direção"),
+    # 16/12 (onda 9): regra nova da produção, "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai"
+    "legenda_palavras": ("Palavra duvidosa na legenda", "A legenda tem palavra que não existe ou que a transcrição não ouviu com certeza"),
     "olho_ia": ("Olho de IA", "A revisão por IA achou um defeito que segura a entrega"),
 }
 
@@ -109,16 +111,61 @@ def _s(x) -> str:
         return "?"
 
 
-def frase_do_que_falta(checagens: list[dict]) -> str:
+# 16/12 (onda 9): regras fixas do dono que o editor aplica sozinho, sem perguntar. Mora aqui (módulo leve, sem dependências) porque
+# três lugares leem: o conserto (etapas/conserto_local, que aplica), o pipeline (a volta não para para perguntar) e esta frase.
+REGRAS_FIXAS = {
+    # checagem: (tipo do achado, o que o editor faz sozinho, a regra do dono em uma frase)
+    "voz_externa": ("som_direto", "mutar_apoio", "apoio com conversa no som direto entra mudo"),
+}
+
+
+def so_regra_fixa(checagem: dict) -> bool:
+    """A checagem que barra se resolve inteira por regra fixa do dono (sem decisão nova)? Hoje: voz_externa só com achados de som
+    direto de apoio (sem voz de fora dentro da fala e sem «não verificado»)."""
+    cid = str((checagem or {}).get("id") or "")
+    regra = REGRAS_FIXAS.get(cid)
+    val = (checagem or {}).get("valor")
+    if not regra or not isinstance(val, dict):
+        return False
+    ach = [a for a in val.get("achados") or [] if isinstance(a, dict)]
+    return bool(ach) and all(a.get("tipo") == regra[0] for a in ach) and not val.get("nao_verificados")
+
+
+def _frase_regra_fixa(c: dict, extra: str, *, parou: bool = False, externo: bool = False) -> str:
+    """A frase do que o editor faz sozinho pela regra fixa do dono (sem pergunta sobre a regra).
+    16/12 (fecho da onda 9, achado do revisor): «eu confiro de novo sozinho» só quando a volta acontece. Com o editor PARADO (teto
+    total, sem estratégia nova, a direção sem versão nova) a frase diz que parou e pergunta só se pode gastar mais uma montagem;
+    no EDL mandado de fora (sem conserto automático) diz o que mudar no EDL."""
+    val = c.get("valor") if isinstance(c.get("valor"), dict) else {}
+    ach = [x for x in val.get("achados") or [] if isinstance(x, dict)]
+    planos = sorted({str(x.get("id")) for x in ach})
+    t = next((x.get("t") for x in ach if x.get("t") is not None), None)
+    quando_ = f" em {_s(t[0] if isinstance(t, list) and t else t)}" if t is not None else ""
+    um = len(planos) == 1
+    base = (f"o som do lugar no apoio {', '.join(planos[:3])}{quando_} tem conversa de fundo: pela sua regra (apoio com conversa "
+            f"entra mudo), {'esse apoio entra mudo' if um else 'esses apoios entram mudos'}")
+    if externo:
+        return f"{base}: mande o EDL de novo com o som direto {'dele' if um else 'deles'} desligado{extra}"
+    if parou:
+        return f"{base}, mas parei antes de gastar mais tentativas: monto de novo com {'ele mudo' if um else 'eles mudos'}{extra}?"
+    return f"{base} e eu confiro de novo sozinho{extra}"
+
+
+def frase_do_que_falta(checagens: list[dict], *, parou: bool = False, externo: bool = False) -> str:
     """UMA frase do que ainda segura a tentativa e do que o editor vai fazer se o dono disser sim (a pergunta fecha a frase).
     Usa o `valor` que a própria checagem grava (portão ou conferência). Ex.: «o trecho C03 44 s não tem pausa para cortar
     "muito" sem cortar a fala: tiro esse trecho?». Ordem: a primeira checagem que segura, na ordem da conferência."""
     seguram = [c for c in checagens or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)]
     if not seguram:
         return "a conferência ainda segura o filme: quer que eu tente outro caminho?"
-    c = seguram[0]
-    cid, val = str(c.get("id") or ""), c.get("valor") if isinstance(c.get("valor"), dict) else {}
+    # 16/12 (onda 9): o que já é regra fixa do dono (REGRAS_FIXAS, acima: apoio com conversa no som direto entra mudo) nunca
+    # vira pergunta (v19: «deixo esse apoio mudo?», e isso já era regra dele). A frase fala do primeiro ponto que pede decisão; se
+    # só sobra regra fixa, diz o que o editor faz sozinho, sem pergunta.
+    c = next((x for x in seguram if not so_regra_fixa(x)), None)
     extra = f" (e mais {len(seguram) - 1} ponto{'s' if len(seguram) > 2 else ''})" if len(seguram) > 1 else ""
+    if c is None:
+        return _frase_regra_fixa(seguram[0], extra, parou=parou, externo=externo)
+    cid, val = str(c.get("id") or ""), c.get("valor") if isinstance(c.get("valor"), dict) else {}
     if cid == "fala_cortada":
         pr = next((x for x in val.get("problemas") or [] if isinstance(x, dict)), None)
         if pr:
@@ -127,13 +174,8 @@ def frase_do_que_falta(checagens: list[dict]) -> str:
                 return f"{onde} começa colado em outra fala, antes de «{pr.get('palavra', '?')}»: tiro esse trecho{extra}?"
             return f"{onde} não tem pausa para cortar «{pr.get('palavra', '?')}» sem cortar a fala: tiro esse trecho{extra}?"
     if cid == "voz_externa":
-        ach = [x for x in val.get("achados") or [] if isinstance(x, dict)]
-        planos = sorted({str(x.get("id")) for x in ach if x.get("tipo") == "som_direto"})
-        if planos:
-            t = next((x.get("t") for x in ach if x.get("tipo") == "som_direto"), None)
-            quando_ = f" em {_s(t[0] if isinstance(t, list) and t else t)}" if t is not None else ""
-            return (f"o som do lugar no apoio {', '.join(planos[:3])}{quando_} tem conversa de fundo: deixo "
-                    f"{'esse apoio mudo' if len(planos) == 1 else 'esses apoios mudos'}{extra}?")
+        # 16/12 (onda 9): o som direto do apoio é regra fixa (entra mudo sozinho); a pergunta é só sobre a voz de fora DENTRO da fala
+        ach = [x for x in val.get("achados") or [] if isinstance(x, dict) and x.get("tipo") != "som_direto"]
         if ach:
             return f"tem uma voz de fora dentro da fala em {_s((ach[0].get('t') or [None])[0] if isinstance(ach[0].get('t'), list) else ach[0].get('t'))}: tiro esse trecho{extra}?"
     if cid == "tom_sala_sem_voz":

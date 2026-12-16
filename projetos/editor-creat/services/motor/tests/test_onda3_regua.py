@@ -356,12 +356,18 @@ def test_f_take_da_propria_fala_deslocado_volta_para_a_sincronia_no_lugar():
     assert restantes == [] and "volta para a sincronia" in feitos[0] and not CS.coberturas(novo["planos"], novo["voz"])
 
 
-def test_f_conversa_de_fundo_nao_silencia_o_som_do_lugar():
+def test_f_conversa_de_fundo_no_apoio_entra_mudo_pela_regra_fixa():
+    """15/12 a conversa de fundo ia ao diretor (o som do lugar não era silenciado na 1a vez). 16/12 (onda 9): regra fixa do dono,
+    "apoio com conversa entra mudo", já na 1a volta e sem decisão nova: o som direto do apoio sai (a imagem fica), nada sobra para o
+    diretor, e outro plano com som direto que não foi achado fica como estava."""
     from motor.etapas import conserto_local as K
-    edl = _edl(duracao=4.0, planos=[{"id": "P1", "fonte": "B", "s0": 3.0, "t0": 0.0, "t1": 4.0, "vel": 1.0, "som_direto_db": -20}])
+    edl = _edl(duracao=4.0, planos=[{"id": "P1", "fonte": "B", "s0": 3.0, "t0": 0.0, "t1": 2.0, "vel": 1.0, "som_direto_db": -20},
+                                    {"id": "P2", "fonte": "B", "s0": 9.0, "t0": 2.0, "t1": 4.0, "vel": 1.0, "som_direto_db": -20}])
     qa = {"checagens": [{"id": "voz_externa", "ok": False, "bloqueia": True, "valor": {"achados": [{"id": "P1", "tipo": "som_direto"}]}}]}
     novo, feitos, restantes = K.consertar(edl, qa)
-    assert novo["planos"][0]["som_direto_db"] == -20 and feitos == [] and restantes == ["voz_externa"]
+    assert novo["planos"][0]["som_direto_db"] is None and novo["planos"][1]["som_direto_db"] == -20
+    assert restantes == [] and len(feitos) == 1 and "apoio P1 entra mudo" in feitos[0] and "regra do dono" in feitos[0]
+    assert edl["planos"][0]["som_direto_db"] == -20                  # o EDL de entrada não muda
 
 
 def test_f_o_edl_de_entrada_nao_muda():

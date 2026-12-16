@@ -20,7 +20,10 @@ export default function rotulo(ctx, c) {
   if (h2) h2.textContent = p.sub;
   tl.fromTo(card, { clipPath: "inset(0% 100% 0% 0% round 8px)" }, { clipPath: "inset(0% 0% 0% 0% round 8px)", duration: 0.36, ease: EASE.chegada }, t0);
   if (h2) tl.fromTo(h2, { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.3, ease: EASE.chegada }, t0 + 0.22);
-  tl.to(card, { clipPath: "inset(0% 0% 0% 100% round 8px)", duration: 0.22, ease: EASE.saida, immediateRender: false }, c.ate - 0.24);
+  // 16/12 (onda 9; Super Kal v22, 74,6 s: o rótulo «DEUS ABENÇOE» saía por uma cortina da esquerda para a direita e o último
+  // quadro mostrava «BENÇOE»): a saída nunca recorta o texto. O cartão sai INTEIRO: some e recua 16 px para a esquerda
+  // (o caminho por onde entrou), com a máscara aberta até o fim. Pedaço de palavra nunca aparece na saída.
+  tl.to(card, { opacity: 0, x: -16, duration: 0.22, ease: EASE.saida, immediateRender: false }, c.ate - 0.24);
   ctx.aCada((t) => {
     // revelação letra a letra (0,16 s): nunca mostra letra errada, nem no primeiro quadro do filme (pedido do dono, 02/12)
     const k = prog(t, t0 + 0.05, 0.16), n = Math.ceil(k * p.titulo.length);

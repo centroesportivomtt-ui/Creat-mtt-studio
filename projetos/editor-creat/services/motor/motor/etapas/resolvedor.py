@@ -161,6 +161,26 @@ def desmentidas(palavras: list[str]) -> set[int]:
     return fora
 
 
+def apoio_fora_da_cena(p: dict, voz: list[dict]) -> bool:
+    """16/12 (onda 9): no diálogo ("varias"), o som direto do apoio `p` com certeza NÃO é o diálogo da cena, decidido só pelo EDL com
+    a mesma conta de `qa.voz_externa.cena_do_som_direto`: nenhuma fala toca junto com o plano (>= CRUZA_S), ou todas as que tocam
+    são da MESMA câmera e o trecho do som direto fica a mais de CENA_GAP_S de cada uma (outra cena). Fala de outra câmera tocando
+    junto: a cena só se decide com a sincronia medida na conferência (False: não decide aqui)."""
+    from motor.etapas.qa import cobertura_sintonia as COB
+    from motor.etapas.qa import fala_cortada as FC
+    from motor.etapas.qa import voz_externa as VE
+    vel = float(p.get("vel", 1.0) or 1.0)
+    ps0 = float(p["s0"])
+    ps1 = ps0 + (float(p["t1"]) - float(p["t0"])) * vel
+    juntas = [v for v in voz or [] if min(float(p["t1"]), float(v["t1"])) - max(float(p["t0"]), float(v["t0"])) >= VE.CRUZA_S]
+    for v in juntas:
+        if COB._base(v["fonte"]) != COB._base(p["fonte"]):
+            return False
+        if max(0.0, ps0 - FC.fim_na_fonte(v), float(v["s0"]) - ps1) <= VE.CENA_GAP_S:
+            return False
+    return True
+
+
 def palavras_do_arquivo(analise: dict) -> list[list]:
     out = []
     for s in analise["transcricao"]["segmentos"]:
@@ -1259,7 +1279,10 @@ class Resolvedor:
                        **({"sons_reais": self._sons_reais} if sons is not None else {}),
                        **({"tom_sala": self._tom_info} if self._tom_info is not None else {}),
                        **({"cortes_vale": dict(self._vales)} if self.ouvido is not None else {}),
-                       **({"som_direto_mudo": self._som_mudo} if getattr(self, "_som_mudo", None) else {})},
+                       **({"som_direto_mudo": self._som_mudo} if getattr(self, "_som_mudo", None) else {}),
+                       # 16/12 (fecho da onda 9): os nomes que a régua da legenda aceitou aqui (vocabulário, perfil) para a
+                       # conferência, o portão e o conserto julgarem com a MESMA régua (legenda_palavras.nomes_do_projeto)
+                       **({"legenda_nomes": self._legenda_nomes} if getattr(self, "_legenda_nomes", None) else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,
             "blocos": L["blocos"],
@@ -1579,7 +1602,7 @@ class Resolvedor:
                 self.__dict__.setdefault("_ajustes_fonte", []).append(
                     {"clipe": cid, "t0": round(p["t0"], 2), "s0": [round(s_antes, 2), p["s0"]], "vel": [round(v_antes, 3), round(vel, 3)]})
 
-    def _som_direto_sem_conversa(self, planos: list) -> None:
+    def _som_direto_sem_conversa(self, planos: list, voz: list | None = None) -> None:
         """16/12 (onda 7): apoio com conversa no som direto entra MUDO, decidido aqui, antes de montar, com a régua 1b da conferência
         (`audio_vales.conversa_no_som_direto`, a conta de `qa.voz_externa`). O lugar continua soando pela cama (tom de sala difuso,
         sem palavra possível): sai só a banda com gente falando.
@@ -1590,20 +1613,26 @@ class Resolvedor:
         Sem ouvido (testes antigos, ferramentas) ou sem áudio da fonte, nada muda (a conferência continua sendo a régua).
         16/12 (fecho; revisão): a exceção `qa.vozes_confirmadas` saiu daqui: a direção não tem "qa" (direcao.schema.json,
         additionalProperties false) e o EDL que este resolvedor monta não leva vozes_confirmadas; ela só existe em EDL escrito à
-        mão (POST .../edl), que não passa pelo resolvedor. No diálogo ("varias") nada é silenciado aqui (ver o corpo)."""
+        mão (POST .../edl), que não passa pelo resolvedor. No diálogo ("varias") só o apoio que com certeza não é a cena
+        (`apoio_fora_da_cena`, 16/12 onda 9) é silenciado aqui (ver o corpo)."""
         audio = getattr(self.ouvido, "audio", None) if getattr(self, "ouvido", None) is not None else None
         if audio is None:
             return
-        if getattr(self, "vozes", None) == "varias":
-            # 16/12 (fecho; revisão): no diálogo a conferência aceita o som direto da PRÓPRIA cena (voz_externa.
-            # cena_do_som_direto, com a sincronia que a montagem só mede depois): silenciar aqui tiraria o som da cena. O portão
-            # e a conferência julgam; se o apoio com conversa voltar, o conserto deixa o apoio mudo (ESCALADA "mutar_apoio").
-            return
+        dialogo = getattr(self, "vozes", None) == "varias"
+        # 16/12 (fecho; revisão): no diálogo a conferência aceita o som direto da PRÓPRIA cena (voz_externa.cena_do_som_direto, com a
+        # sincronia que a montagem só mede depois): silenciar aqui tiraria o som da cena.
+        # 16/12 (onda 9): mas o que a conferência decide SÓ PELO EDL já se decide aqui, com a mesma conta (`apoio_fora_da_cena`):
+        # nenhuma fala toca junto com o plano (v19 P29, C04 33,01 s: «não é o diálogo: nenhuma fala toca junto com este plano»), ou
+        # só falas da MESMA câmera, longe do trecho do som direto (outra cena). Esse apoio com conversa entra mudo já aqui e o portão
+        # não barra (antes: portão, conserto e o teto de tentativas gastos para chegar ao mesmo apoio mudo). Com fala de outra câmera
+        # tocando junto, a cena só se decide com a sincronia medida: fica para a conferência, como antes.
         memo: dict = {}
         mudos = []
         for p in planos:
             if p.get("som_direto_db") is None:
                 continue
+            if dialogo and (voz is None or not apoio_fora_da_cena(p, voz)):
+                continue                                # sem as falas (quem chama não passou): a conferência decide
             fid = p.get("fonte")
             try:
                 info = self._fontes({fid})[fid]
@@ -1618,11 +1647,11 @@ class Resolvedor:
             x, piso = memo[chave]
             vel = float(p.get("vel") or 1.0)
             dur = (float(p["t1"]) - float(p["t0"])) * vel
-            voz = AV.conversa_no_som_direto(x, piso, float(p["s0"]) - float(info.get("offset") or 0.0), dur)
-            if voz:
+            conversa = AV.conversa_no_som_direto(x, piso, float(p["s0"]) - float(info.get("offset") or 0.0), dur)
+            if conversa:
                 p["som_direto_db"] = None
                 mudos.append({"t0": round(float(p["t0"]), 2), "fonte": fid, "s0": round(float(p["s0"]), 2),
-                              "voz": [[round(float(p["s0"]) + a, 2), round(float(p["s0"]) + b, 2)] for a, b in voz[:4]]})
+                              "voz": [[round(float(p["s0"]) + a, 2), round(float(p["s0"]) + b, 2)] for a, b in conversa[:4]]})
         if mudos:
             self._som_mudo = mudos
             self.avisos.append(f"apoio com conversa no som direto entra mudo em {len(mudos)} plano(s) ("
@@ -1633,7 +1662,7 @@ class Resolvedor:
         (sem_fala.resolver põe som direto em todo plano com áudio) passa pela mesma régua 1b antes de montar."""
         if isinstance(edl, dict) and edl.get("planos"):
             self._som_mudo = None
-            self._som_direto_sem_conversa(edl["planos"])
+            self._som_direto_sem_conversa(edl["planos"], edl.get("voz") or [])
             if getattr(self, "_som_mudo", None):           # o aviso já entra em origem.avisos (a lista é a mesma: R.avisos)
                 edl.setdefault("origem", {})["som_direto_mudo"] = self._som_mudo
         return edl
@@ -1885,7 +1914,7 @@ class Resolvedor:
             if amp > 1.0 + 1e-3:
                 self._ampliados[p["id"]] = amp
             p["t0"], p["t1"] = round(p["t0"], 4), round(p["t1"], 4)
-        self._som_direto_sem_conversa(out)              # 16/12 (onda 7): depois dos ids finais (qa.vozes_confirmadas usa o id)
+        self._som_direto_sem_conversa(out, L.get("voz"))   # 16/12 (onda 7): depois dos ids finais; onda 9: com as falas (diálogo)
         # Aviso só pela ampliação do FORMATO (fonte horizontal recortada para 9:16, fonte menor que a saída): o zoom
         # criativo do enquadre (intensidade, punch) é escolha da direção, fica só em origem.ampliacao. Senão todo filme
         # sairia com aviso, e os avisos vão para o crítico (chamada paga) e para as 5 vagas do evento da etapa.
@@ -2666,7 +2695,26 @@ class Resolvedor:
         lm = self.m["legenda"]
         # 30/11 (Bastidor): com 0,5 o editor jogava fora 10% de todas as palavras (924 de 9.210) e SEMPRE os nomes (Drako 0,19, Kal 0,00,
         # Xande e Ruan ~0,48) e as letras soltas («tira o E», «CRE T»). Só fica de fora o que tem confiança quase nula (alucinação).
-        conf_min = min(float(lm.get("conf_min", 0.5)), float(os.environ.get("EDITOR_LEGENDA_CONF_MIN", "0.15") or 0.15))
+        # 16/12 (onda 9, regra nova da produção: "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra
+        # sai"): o piso de 0,15 deixava passar «ervam» (0,49) e «copo» (0,45) no filme do Léo (Super Kal v22). A régua agora é uma
+        # só, a de qa/legenda_palavras.py (a mesma do conserto e da conferência): abaixo de 0,5 fica só a palavra confirmada (nome
+        # do projeto ou da casa, palavra comum do português, ou ouvida com certeza em outro ponto das análises do projeto). Os
+        # nomes da casa continuam (Drako 0,19, Kal 0,00): estão em NOMES_DA_CASA, que entra nos nomes do projeto. O que sai vai
+        # para qa.riscos (nome próprio incerto pede a grafia no vocabulário). Tirar a palavra não move o tempo de nenhuma outra.
+        from motor.etapas.qa import legenda_palavras as LP
+        # 16/12 (fecho da onda 9, achado do revisor: "a régua não é a mesma nos três lugares"): o léxico é o das MESMAS fontes que a
+        # conferência e o conserto leem (as da voz: legenda_palavras.palavras_das_fontes), e os nomes que só o resolvedor conhece
+        # (a grafia do vocabulário do projeto e o nome do perfil) vão para o EDL (origem.legenda_nomes), onde nomes_do_projeto(edl)
+        # os lê. Antes um nome do vocabulário com confiança baixa ficava aqui e a conferência mandava o conserto tirá-lo.
+        pp = {}
+        for cid in sorted({v["fonte"] for v in L["voz"]}):
+            try:
+                pp[cid] = palavras_do_arquivo(self.an[self.clipe[cid]["arquivo"]])
+            except (KeyError, TypeError):
+                pp[cid] = []
+        lex = LP.corpus(pp)
+        self._legenda_nomes = sorted(set(LP.nomes_do_vocabulario(self.voc, [str((self.perfil or {}).get("nome") or "")])))
+        nomes = LP.nomes_do_projeto(vocabulario=self.voc, extra=[str((self.perfil or {}).get("nome") or "")])
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
@@ -2674,7 +2722,9 @@ class Resolvedor:
             fora = desmentidas([p[2] for p in pal_v])          # "Juan Carlos" não vira "Ruan Carlos"
             for k, p in enumerate(pal_v):
                 corrigida = p[2] if k in fora else ortografia_da_casa(aplicar_vocabulario(p[2], self.voc))
-                if p[3] < conf_min and corrigida == p[2] and norm(corrigida) not in NOMES_DA_CASA:   # incerta e não confirmada: fica fora
+                if corrigida == p[2] and not LP.julgar(p[2], p[3], lex=lex, nomes=nomes)[0]:   # incerta e não confirmada: fica fora
+                    self.avisos += LP.avisos([{"s": float(p[0]), "texto": str(p[2]), "conf": p[3],
+                                               "nome": LP.parece_nome(p[2], pal_v[k - 1][2] if k else None)}], v.get("fonte"))
                     continue
                 txt = _limpa(corrigida)
                 if not txt:

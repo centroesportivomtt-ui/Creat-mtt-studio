@@ -1,0 +1,442 @@
+"""legenda_palavras (16/12, onda 9): nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai.
+
+Regra nova da produção (Super Kal, "filme do Léo", p_89aa45e10e, v22): a versão passou com «as pessoas ervam em vida» e «o copo
+Deus abençoe» na legenda. As duas vinham da análise da fonte C04 (a004): «ervam» 17,42 s com confiança 0,49 e «copo» 54,119 s com
+0,45. O resolvedor guardava qualquer palavra acima de 0,15 (`resolvedor._legendas`: `min(0,5, EDITOR_LEGENDA_CONF_MIN=0,15)`,
+regra de 30/11 para não perder nome próprio), o que desmentia a regra da casa `r_so_dito` ("palavra incerta fica fora"); e a
+confiança se perde no EDL (a palavra da legenda é [t0, t1, texto, destaque]), então a conferência não tinha como ver.
+
+A régua (uma função só, `julgar`, usada pelo resolvedor, pelo conserto e pela conferência/portão):
+- palavra com confiança da transcrição >= CONF_CERTA (0,5, a de `r_so_dito`) fica;
+- abaixo disso fica só a palavra CONFIRMADA: nome do projeto ou da casa (vocabulário, termos da casa, marca do cliente), uma
+  das ~1000 palavras mais comuns do português (`COMUNS`, + `FALA_ORAL`), ou a mesma palavra ouvida COM CERTEZA (>= 0,5) em outro
+  ponto das análises do projeto (`corpus`);
+- a que sobra sai da legenda. Nome próprio incerto (maiúscula no meio da frase) sai também e vai para `qa.riscos`, para alguém
+  pôr a grafia no vocabulário do projeto.
+Fecho da onda 9 (revisão: "a régua pune a palavra rara, não a incerta"): ser comum só confirma de CONF_PISO_COMUM (0,1) para
+cima, e a palavra com confiança entre 0,5 e CONF_ALTA (0,8) que nem é comum nem foi ouvida com certeza em outro ponto vai à
+segunda transcrição na conferência: se ela ouvir OUTRA palavra com certeza no mesmo ponto, a da legenda sai («ossas,» 0,55,
+«rapaziara» 0,68). A palavra real e rara com confiança abaixo de 0,5 continua saindo quando nada a confirma: é a regra da
+produção ("sem certeza da transcrição, a palavra sai"), não um falso positivo. Os nomes que só o resolvedor conhece
+(vocabulário, perfil) vão no EDL (`origem.legenda_nomes`) e o léxico é sempre o das fontes da voz: a régua é a mesma no
+resolvedor, no conserto, no pré-voo, no portão e na conferência.
+Medido no dado real (a001..a004 + EDLs v12, v16, v22, v23): das 88 palavras abaixo de 0,5 da a004, a régua tira só as que nem
+são comuns nem foram confirmadas: «ervam», «copo», «esportar», «desiança», «engrapa», «tecno» e «manual» (este último a v22 já
+tinha trocado à mão por «ele»: "Será que ele é cliente do Super Kal"). Na v23 (aprovada com as duas legendas corrigidas): 0
+reprovadas. Na v12: só «copo» (o mesmo erro da v22, que estava lá e ninguém tinha visto).
+Uma segunda transcrição sozinha NÃO confirma: medido com o mesmo Whisper small da conferência, na janela da fonte, ela repete
+«copo» (0,37) e deixa de repetir «acho», «vamos», «quanto» e «me»; por isso ela só confirma quando ouve a palavra COM certeza
+(>= 0,5) e só serve para trocar a palavra pela forma que ela ouviu quando essa forma é confirmada pela mesma régua.
+
+Origem da lista `COMUNS`: as palavras com frequência Zipf >= 5,0 do português no wordfreq 3.1.1 (Robyn Speer; dados CC BY-SA
+4.0), sem acento, como a régua compara. Embutida aqui para não depender de pacote novo na imagem.
+
+A checagem (`checar`, BLOQUEIA): para cada palavra da legenda, acha a peça de voz que toca nela, leva o tempo do filme para o
+tempo da fonte (`s = v.s0 + (t - v.t0) * vel`) e lê a confiança na análise da fonte (`montagem.cortes.palavras`, analise.json ao
+lado do áudio). Palavra que não vem da transcrição (corrigida pelo vocabulário, escrita pelo diretor) e EDL sem as análises não
+são julgadas aqui (a régua do resolvedor já valeu). O conserto na raiz é `corrigir_legenda`: a palavra duvidosa SAI da lista
+(ou vira a forma confirmada), sem mexer no tempo de nenhuma outra."""
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+
+ID, BLOQUEIA = "legenda_palavras", True
+CONF_CERTA = 0.5               # a mesma de r_so_dito ("palavra incerta fica fora")
+# 16/12 (fecho da onda 9, achado do revisor: "a régua pune a palavra rara, não a incerta"). Dois limites a mais, medidos no dado
+# real (a001..a004; v12, v16, v22, v23):
+# - CONF_PISO_COMUM: a palavra comum só se confirma por ser comum até aqui; abaixo disso a transcrição praticamente chutou (C04
+#   54,38 s «Deus» 0,01, C03 12,44 s «Quer» 0,00) e ela precisa da mesma prova de qualquer outra (ouvida com certeza em outro ponto,
+#   nome do projeto). Nas legendas reais isso não tira nada: todas as comuns abaixo de 0,1 (É 0,06, o 0,02...) foram ouvidas com
+#   certeza em outro ponto;
+# - CONF_ALTA: palavra com 0,5 <= confiança < 0,8 que não é comum, nem nome, nem ouvida com certeza em outro ponto é a que pode não
+#   existir com confiança "boa" (C01 25,41 s «ossas,» 0,55; C04 37,15 s «rapaziara» 0,68). A conferência pergunta à segunda
+#   transcrição: se ela ouve OUTRA palavra com certeza no mesmo ponto, a da legenda sai (ou vira a forma confirmada). Sem a segunda
+#   transcrição, ou se ela ouve a mesma palavra (ou nada com certeza), fica: 0,5 é a certeza da casa (`r_so_dito`).
+CONF_PISO_COMUM = 0.1
+CONF_ALTA = 0.8
+PAR_FOLGA_S = 0.12             # tempo da fonte da palavra da legenda x palavra da análise
+VOZ_FOLGA_S = 0.08             # a palavra da legenda pertence à peça de voz que a cobre (com esta folga nas pontas)
+SEGUNDA_JANELA_S = 1.5         # a segunda transcrição ouve a palavra com 1,5 s de contexto de cada lado
+SEGUNDA_FOLGA_S = 0.25
+LISTA_MAX = 40
+
+# fala oral que o Whisper ouve com confiança baixa e que a lista escrita não tem
+FALA_ORAL = frozenset(("ne", "mano", "to", "ta", "po", "ce", "ces", "uai", "opa", "beleza", "galera", "bora", "pro", "pros", "pras",
+                       "tava", "tavam", "tamo", "dai", "aham", "uhum", "hein", "oxe", "oxente", "vixe", "eita", "rapaz", "moca",
+                       "moco", "irmaos"))
+
+_COMUNS = """
+a abaixo abril acabar acabou acao acesso acha achei acho acima acoes acontece acontecer aconteceu acordo acredito agora
+agosto agua ah ai ainda ajuda ajudar alem algo alguem algum alguma algumas alguns ali alta alto altura amanha ambiente ambos
+america americano amigo amigos amo amor and animais ano anos antes ao aos apenas apesar apoio apos aprender aquela aquele
+aqueles aqui aquilo ar area areas armas arte artigo as assim associacao assunto ataque ate atencao atividades atras atraves
+atual atualmente aumento autor b bairro baixo banco banda base bastante bem blog boa boas boca bom branco brasil brasileira
+brasileiro brasileiros busca c cabeca cabelo cada cafe cama camara caminho campanha campo canal capital cara carlos carro
+casa casamento caso casos causa central centro cerca certa certeza certo chama chamada chamado chamar chefe chega chegar
+chegou cidade cidades cima cinco civil claro clube codigo coisa coisas colocar com comeca comecar comecou comer comida
+comigo comissao como companhia comprar comum comunicacao comunidade condicoes conhecer conhecido conhecimento consegue
+conseguir conseguiu conselho consigo construcao conta contar conteudo continua continuar contra controle copa coracao corpo
+costa criacao crianca criancas criar crime cultura cultural curso d da dados dando daqui dar das data de decisao defesa
+deixa deixar deixou dela dele deles demais dentro depois desculpa desde desenvolvimento dessa dessas desse desses desta
+deste deu deus deve devem deveria devido dez dezembro dia dias diferenca diferente diferentes dificil digital dinheiro
+direcao direito direitos diretor disse disso diversas diversos diz dizem dizendo dizer do dois domingo dor dormir dos duas
+durante e economia edicao educacao ela elas ele eles em embora empresa empresas encontra encontrar encontro energia enquanto
+ensino entanto entao entender entrada entrar entre epoca equipe era eram errado escola escolha espaco especial especialmente
+espera esperar espero essa essas esse esses esta estado estados estamos estao estar estas estava estavam este estes estilo
+estou estudo estudos etc eu eua europa evento eventos ex exemplo exercito existe existem experiencia faca facebook facil
+faco faculdade fala falando falar falou falta familia fase fato favor faz fazem fazendo fazer federal feira feita feito
+feliz festa fevereiro fez fica ficar ficou filha filho filhos filme filmes fim final finalmente fiquei fiz fizeram fogo foi
+fonte for fora foram forca forcas forma formacao forte fosse foto fotos frente fui fundo futebol futuro ganhar gente geral
+globo gosta gostaria gosto governo gracas grande grandes grupo grupos guerra ha havia historia hoje homem homens hora horas
+hospital houve http humano humanos i ia idade ideia igreja imagem imagens importa importante importantes in incluindo indo
+informacao informacoes ingles inicio instituto interesse interior internacional internet ir ira irma irmao isso isto ja
+janeiro jeito jesus joao jogar jogo jogos john jornal jose jovem jovens julho junho junto juntos justica la lado las legal
+lei lembra ler leva levar levou lhe liberdade licenca lider liga linda lingua linha lista livre livro livros lo locais local
+logo longe longo los lugar luta luz m mae maio maior maiores maioria mais mal maneira manha manter mao maos mar marco maria
+mas massa me media medico medio medo meio melhor melhores membros menos mensagem mente mercado merda mes meses mesma mesmo
+meu meus mil milhoes militar mim minha minhas ministerio ministro minutos missao modelo modo momento monte morrer morreu
+morte mortos mostra mostrar motivo movimento mudanca mudar muita muitas muito muitos mulher mulheres mundial mundo municipal
+municipio musica n na nacional nada nao nas natal negocio negocios nem nenhum nenhuma nessa nesse nesta neste ninguem nivel
+no noite nome normal norte nos nossa nossas nosso nossos nota noticias nova novamente novas novembro novo novos num numa
+numero nunca o objetivo obra obras obrigada obrigado of oficial oi olha olhar olhos on onde online ontem opiniao
+oportunidade ordem organizacao original os ou ouro outra outras outro outros outubro ouvir p pagar pagina pai pais paises
+palavra palavras papel para parar parece parte partes participacao partido partir passa passado passar passo passou paulo
+paz pe pedir pedro pegar pela pelas pelo pelos pena pensa pensando pensar pequena pequeno perder pergunta periodo perto
+pesquisa pessoa pessoal pessoas pior plano pode podem podemos poder poderia podia pois policia politica politico ponto
+pontos populacao popular por porem porque porta portanto porto portugal portugues posicao possa possivel posso possui pouco
+poucos povo pra praia precisa preciso preco premio presenca presente presidente primeira primeiro primeiros principais
+principal principalmente prisao problema problemas processo producao professor profissional programa projeto projetos
+propria proprio prova proxima proximo publica publico quais qual qualidade qualquer quando quanto quarta quarto quase quatro
+que quem quer querem queria quero questao quiser r radio rapido razao reais real realidade realmente receber recebeu
+recursos rede redes regiao rei relacao relacoes republica respeito responsavel resposta resto resultado resultados revista
+rio rua s sabado sabe sabem saber sabia sai sair sala santa santos sao saude se seguinte seguir segunda segundo seguranca
+sei seis seja sejam selecao sem semana semanas sempre sendo senhor senhora sentido sentir ser sera serao serem seria serie
+serio servico servicos sete setembro seu seus sexo sexta show si sido significa silva sim simples simplesmente sinto sistema
+site situacao so sob sobre sociais social sociedade sol somente somos sorte sou sua suas sucesso sul super superior ta tais
+tal talvez tambem tanto tao tarde te tecnologia televisao tem tema temos tempo tempos tendo tenha tenho tentando tentar ter
+tera teria termos terra teu teve texto the ti time tinha tinham tipo tirar titulo tive tivesse to toda todas todo todos
+tomar tornar tornou total trabalhar trabalho traducao tras trata tres tribunal tu tua tudo tv twitter ultima ultimo ultimos
+um uma umas uniao unica unico unidos universidade uns us usando usar uso vai vale valor vamos vao varias varios ve veio veja
+vejo velho vem ver verdade verde versao vez vezes vi via viagem vida video vir visita vista visto vitoria viu viver vivo
+voce voces volta voltar vontade votos vou voz x you zona
+"""
+COMUNS = frozenset(_COMUNS.split()) | FALA_ORAL
+
+
+# ------------------------------------------------------------------ a régua (pura)
+def fichas(txt) -> list[str]:
+    """Minúsculas, sem acento, pontuação vira espaço (a mesma conta de `qa.normalizar`)."""
+    t = unicodedata.normalize("NFKD", str(txt or "").lower())
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return "".join(ch if ch.isalnum() else " " for ch in t).split()
+
+
+def corpus(palavras_por_fonte: dict) -> dict[str, list[tuple[str, float, float]]]:
+    """{ficha: [(fonte, s, conf)]} de todas as palavras das análises do projeto (o léxico do que a transcrição ouviu)."""
+    out: dict[str, list] = {}
+    for fid, pal in (palavras_por_fonte or {}).items():
+        for p in pal or []:
+            if len(p) < 3:
+                continue
+            c = float(p[3]) if len(p) > 3 and p[3] is not None else 1.0
+            for f in fichas(p[2]):
+                out.setdefault(f, []).append((fid, float(p[0]), c))
+    return out
+
+
+def ouvida_com_certeza(ficha: str, lex: dict | None, fonte=None, s: float | None = None) -> bool:
+    """A mesma ficha ouvida com confiança >= CONF_CERTA em OUTRO ponto das análises (não a própria ocorrência)."""
+    for fid, t, c in (lex or {}).get(ficha) or []:
+        if c >= CONF_CERTA and not (fid == fonte and s is not None and abs(t - s) < 0.05):
+            return True
+    return False
+
+
+def nomes_do_vocabulario(vocabulario: list | None = None, extra=()) -> set[str]:
+    """As fichas que só quem resolve conhece (a grafia `para` do vocabulário do projeto e o nome do perfil): o resolvedor as grava
+    em `origem.legenda_nomes` para a conferência, o portão e o conserto usarem a mesma régua (fecho da onda 9)."""
+    out: set[str] = set()
+    for v in vocabulario or []:
+        if isinstance(v, dict) and v.get("para"):
+            out |= set(fichas(v["para"]))
+    for x in extra or ():
+        out |= set(fichas(x))
+    return out
+
+
+def nomes_do_projeto(edl: dict | None = None, vocabulario: list | None = None, extra=()) -> set[str]:
+    """Fichas dos nomes que a legenda pode escrever mesmo com confiança baixa: os da casa (resolvedor.NOMES_DA_CASA, que já soma
+    os termos da casa), a grafia do vocabulário do projeto (`para`), o nome e o slug da marca do cliente (`origem.marca`) e os que
+    o resolvedor gravou no EDL (`origem.legenda_nomes`: vocabulário e perfil; fecho da onda 9, a régua é a mesma nos três
+    lugares)."""
+    out: set[str] = set()
+    try:
+        from motor.etapas.resolvedor import NOMES_DA_CASA
+        for n in NOMES_DA_CASA:
+            out |= set(fichas(n))
+    except Exception:  # noqa: BLE001, S110 - sem o resolvedor, valem os nomes do projeto
+        pass
+    out |= nomes_do_vocabulario(vocabulario, extra)
+    origem = (edl or {}).get("origem") or {}
+    marca = origem.get("marca") or {}
+    if isinstance(marca, dict):
+        for k in ("nome", "slug", "arroba"):
+            out |= set(fichas(marca.get(k) or ""))
+    for x in origem.get("legenda_nomes") or []:
+        out |= set(fichas(x))
+    return out
+
+
+def julgar(txt, conf, *, fonte=None, s: float | None = None, lex: dict | None = None, nomes: set | None = None) -> tuple[bool, str]:
+    """(fica, por quê). A régua inteira, para o resolvedor, o conserto e a conferência."""
+    fs = fichas(txt)
+    if not fs:
+        return True, "sem letra"
+    if conf is None:
+        return True, "não veio da transcrição (vocabulário ou diretor)"
+    c = float(conf)
+    if c >= CONF_CERTA:
+        return True, "transcrição com certeza"
+    nomes = nomes or set()
+    comum_vale = c >= CONF_PISO_COMUM          # fecho da onda 9: abaixo do piso, ser comum não confirma (a transcrição chutou)
+    faltam = [f for f in fs if f not in nomes and not (comum_vale and f in COMUNS) and not ouvida_com_certeza(f, lex, fonte, s)]
+    if not faltam:
+        return True, "confirmada (nome do projeto, palavra comum ou ouvida com certeza em outro ponto)"
+    return False, (f"confiança {c:.2f} da transcrição e «{' '.join(faltam)}» sem confirmação (não é nome do projeto, nem palavra "
+                   f"comum do português, nem foi ouvida com certeza em outro ponto)").replace("0.", "0,")
+
+
+def a_conferir(txt, conf, *, fonte=None, s: float | None = None, lex: dict | None = None, nomes: set | None = None) -> bool:
+    """Fecho da onda 9: a palavra que fica pela régua mas que pode não existir (CONF_CERTA <= confiança < CONF_ALTA, nem comum,
+    nem nome do projeto, nem ouvida com certeza em outro ponto). A conferência pergunta à segunda transcrição (ver `problemas`)."""
+    if conf is None:
+        return False
+    c = float(conf)
+    if not CONF_CERTA <= c < CONF_ALTA:
+        return False
+    nomes = nomes or set()
+    return any(f not in nomes and f not in COMUNS and not ouvida_com_certeza(f, lex, fonte, s) for f in fichas(txt))
+
+
+def parece_nome(txt: str, anterior: str | None) -> bool:
+    """Maiúscula no meio da frase (não depois de ponto): nome próprio, que vai para `qa.riscos` quando sai."""
+    t = str(txt or "").strip()
+    if not t or not t[0].isupper() or anterior is None:
+        return False
+    return not re.search(r"[.!?…]\W*$", str(anterior).strip())
+
+
+def filtrar_peca(pal: list, *, fonte=None, lex: dict | None = None, nomes: set | None = None) -> tuple[list, list[dict]]:
+    """Palavras de uma peça de voz ([s, e, texto, conf, ...], tempo da fonte) -> (as que ficam, na mesma ordem e sem mexer em
+    nada; as que saem, {"s", "e", "texto", "conf", "motivo", "nome"}). Para o resolvedor e o conserto: tirar a palavra da
+    lista não move o tempo de nenhuma outra."""
+    fica, sai = [], []
+    ant = None
+    for p in pal or []:
+        conf = p[3] if len(p) > 3 else None
+        ok, porque = julgar(p[2], conf, fonte=fonte, s=float(p[0]), lex=lex, nomes=nomes)
+        if ok:
+            fica.append(p)
+        else:
+            sai.append({"s": round(float(p[0]), 3), "e": round(float(p[1]), 3), "texto": str(p[2]), "conf": conf,
+                        "motivo": porque, "nome": parece_nome(p[2], ant)})
+        ant = p[2]
+    return fica, sai
+
+
+def avisos(sai: list[dict], fonte=None) -> list[str]:
+    """Frases para `qa.riscos`: o que saiu da legenda e o nome próprio incerto (para a grafia ir para o vocabulário)."""
+    out = []
+    for x in sai:
+        onde = (f"{fonte} {x['s']:.2f} s" if fonte else f"{x['s']:.2f} s").replace(".", ",")
+        c = "" if x.get("conf") is None else f", confiança {float(x['conf']):.2f}".replace(".", ",")
+        if x.get("nome"):
+            out.append(f"legenda: nome próprio incerto «{x['texto']}» ({onde}{c}) saiu da legenda; se é nome do projeto, "
+                       f"ponha a grafia no vocabulário")
+        else:
+            out.append(f"legenda: «{x['texto']}» ({onde}{c}) saiu: sem certeza da transcrição")
+    return out
+
+
+# ------------------------------------------------------------------ a legenda do EDL
+def _par(pal: list, s: float, txt) -> list | None:
+    """A palavra da análise que é esta palavra da legenda: mesmo texto (fichas), com o tempo da fonte dentro dela (com folga)."""
+    alvo = fichas(txt)
+    cand = [p for p in pal or [] if float(p[0]) - PAR_FOLGA_S <= s <= float(p[1]) + PAR_FOLGA_S and fichas(p[2]) == alvo]
+    return min(cand, key=lambda p: abs((float(p[0]) + float(p[1])) / 2 - s)) if cand else None
+
+
+def mapear(edl: dict, palavras_por_fonte: dict) -> list[dict]:
+    """Cada palavra de `legendas.palavras` com a peça de voz que toca nela, o tempo da fonte e a palavra da análise (conf)."""
+    voz = sorted(edl.get("voz") or [], key=lambda v: float(v["t0"]))
+    out = []
+    for i, w in enumerate((edl.get("legendas") or {}).get("palavras") or []):
+        if not isinstance(w, (list, tuple)) or len(w) < 3:
+            continue
+        m = (float(w[0]) + float(w[1])) / 2
+        v = next((v for v in voz if float(v["t0"]) - VOZ_FOLGA_S <= m <= float(v["t1"]) + VOZ_FOLGA_S), None)
+        item = {"i": i, "t0": float(w[0]), "t1": float(w[1]), "texto": str(w[2]), "voz": None, "fonte": None, "s": None, "conf": None}
+        if v is not None:
+            s = float(v["s0"]) + (m - float(v["t0"])) * float(v.get("vel", 1.0) or 1.0)
+            p = _par(palavras_por_fonte.get(v.get("fonte")) or [], s, w[2])
+            item.update(voz=v["id"], fonte=v.get("fonte"), s=round(s, 3))
+            if p is not None:
+                item.update(conf=float(p[3]) if len(p) > 3 and p[3] is not None else None, s_par=round(float(p[0]), 3),
+                            e_par=round(float(p[1]), 3))
+        out.append(item)
+    return out
+
+
+def _junto(a: float, b: float, s: float, e: float) -> bool:
+    """A palavra [a, b] da segunda transcrição é a mesma posição da palavra [s, e] da análise: metade (ou mais) da menor das duas
+    em comum; palavra de duração zero (o Whisper às vezes dá) conta se cai dentro da outra, com SEGUNDA_FOLGA_S."""
+    comum = min(b, e) - max(a, s)
+    menor = min(b - a, e - s)
+    if menor <= 1e-6:
+        return s - SEGUNDA_FOLGA_S <= a <= e + SEGUNDA_FOLGA_S
+    return comum >= 0.5 * menor
+
+
+def problemas(edl: dict, palavras_por_fonte: dict, *, nomes: set | None = None, segunda=None) -> list[dict]:
+    """Função pura (com `segunda` injetável): as palavras da legenda que a régua tira. `segunda(fonte, a, b)` -> palavras
+    [s, e, texto, conf] em tempo da FONTE (uma segunda transcrição da janela) ou None. Cada problema: {"i", "t0", "t1", "texto",
+    "fonte", "s", "conf", "motivo", "forma"}; forma = a palavra que a segunda transcrição ouviu com certeza no mesmo ponto e que
+    passa na régua (o conserto troca); None = a palavra sai."""
+    lex = corpus(palavras_por_fonte)
+    if nomes is None:
+        nomes = nomes_do_projeto(edl)
+    out = []
+    for it in mapear(edl, palavras_por_fonte):
+        if it["conf"] is None:
+            continue
+        s = it.get("s_par", it["s"])
+        ok, porque = julgar(it["texto"], it["conf"], fonte=it["fonte"], s=s, lex=lex, nomes=nomes)
+        suspeita = ok and segunda is not None and a_conferir(it["texto"], it["conf"], fonte=it["fonte"], s=s, lex=lex, nomes=nomes)
+        if ok and not suspeita:
+            continue
+        if suspeita:
+            # fecho da onda 9: confiança "boa" mas palavra que nem é comum nem foi ouvida com certeza em outro ponto: só sai se a
+            # segunda transcrição ouvir OUTRA palavra com certeza no mesmo ponto (prova de que a primeira errou)
+            try:
+                ouv = segunda(it["fonte"], s - SEGUNDA_JANELA_S, s + SEGUNDA_JANELA_S) or []
+            except Exception:  # noqa: BLE001 - sem a segunda transcrição vale a régua (fica)
+                ouv = []
+            e = it.get("e_par", s)
+            certas = [o for o in ouv if len(o) >= 3 and _junto(float(o[0]), float(o[1]), s, e)
+                      and (float(o[3]) if len(o) > 3 and o[3] is not None else 0.0) >= CONF_CERTA and fichas(o[2])]
+            if not certas or any(fichas(o[2]) == fichas(it["texto"]) for o in certas):
+                continue
+            boas = [o for o in certas if julgar(o[2], o[3], fonte=it["fonte"], s=float(o[0]), lex=lex, nomes=nomes)[0]]
+            melhor = max(boas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s)) if boas else None
+            forma = re.sub(r"^[^\w]+|[^\w]+$", "", str(melhor[2])) if melhor is not None else None
+            outra = re.sub(r"^[^\w]+|[^\w]+$", "", str(max(certas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s))[2]))
+            porque = (f"confiança {float(it['conf']):.2f}, palavra que nem é comum nem foi ouvida com certeza em outro ponto, e a "
+                      f"segunda transcrição ouviu «{outra}» com certeza no mesmo ponto").replace("0.", "0,")
+            out.append({"i": it["i"], "t0": round(it["t0"], 3), "t1": round(it["t1"], 3), "texto": it["texto"], "fonte": it["fonte"],
+                        "s": round(s, 3), "conf": round(float(it["conf"]), 2), "motivo": porque, "forma": forma or None})
+            continue
+        forma = None
+        if segunda is not None:
+            try:
+                ouv = segunda(it["fonte"], s - SEGUNDA_JANELA_S, s + SEGUNDA_JANELA_S) or []
+            except Exception:  # noqa: BLE001 - sem a segunda transcrição vale a régua
+                ouv = []
+            e = it.get("e_par", s)
+            perto = [o for o in ouv if len(o) >= 3 and _junto(float(o[0]), float(o[1]), s, e)]
+            certas = [o for o in perto if (float(o[3]) if len(o) > 3 and o[3] is not None else 0.0) >= CONF_CERTA]
+            if any(fichas(o[2]) == fichas(it["texto"]) for o in certas):
+                continue                                   # a segunda transcrição ouviu a mesma palavra com certeza
+            boas = [o for o in certas if julgar(o[2], o[3], fonte=it["fonte"], s=float(o[0]), lex=lex, nomes=nomes)[0]
+                    and fichas(o[2])]
+            if boas:
+                melhor = max(boas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s))
+                forma = re.sub(r"^[^\w]+|[^\w]+$", "", str(melhor[2]))
+                porque += f"; a segunda transcrição ouviu «{forma}» com certeza no mesmo ponto"
+        out.append({"i": it["i"], "t0": round(it["t0"], 3), "t1": round(it["t1"], 3), "texto": it["texto"], "fonte": it["fonte"],
+                    "s": round(s, 3), "conf": round(float(it["conf"]), 2), "motivo": porque, "forma": forma or None})
+    return out
+
+
+def corrigir_legenda(edl: dict, probs: list[dict]) -> tuple[dict, list[str]]:
+    """O conserto na raiz (puro): cada palavra duvidosa sai de `legendas.palavras` (ou vira a `forma` confirmada), achada pelo
+    índice E pelo tempo e texto (o índice velho não apaga a palavra errada). Nenhuma outra palavra muda de tempo.
+    -> (EDL novo, notas)."""
+    import copy
+    novo = copy.deepcopy(edl)
+    pal = (novo.get("legendas") or {}).get("palavras")
+    if not isinstance(pal, list) or not probs:
+        return novo, []
+    notas, tirar = [], set()
+    for pr in probs:
+        i = pr.get("i")
+        ok = isinstance(i, int) and 0 <= i < len(pal) and str(pal[i][2]) == str(pr.get("texto")) \
+            and abs(float(pal[i][0]) - float(pr.get("t0", pal[i][0]))) < 1e-3
+        if not ok:
+            i = next((k for k, w in enumerate(pal) if str(w[2]) == str(pr.get("texto"))
+                      and abs(float(w[0]) - float(pr.get("t0", -9))) < 1e-3), None)
+        if i is None:
+            continue
+        onde = f"{float(pal[i][0]):.2f} s".replace(".", ",")
+        if pr.get("forma"):
+            pal[i] = [pal[i][0], pal[i][1], pr["forma"]] + list(pal[i][3:])
+            notas.append(f"legenda: «{pr['texto']}» em {onde} virou «{pr['forma']}» (a segunda transcrição ouviu com certeza)")
+        else:
+            tirar.add(i)
+            notas.append(f"legenda: «{pr['texto']}» em {onde} saiu (sem certeza da transcrição)")
+    if tirar:
+        novo["legendas"]["palavras"] = [w for k, w in enumerate(pal) if k not in tirar]
+    return novo, notas
+
+
+# ------------------------------------------------------------------ a checagem
+def palavras_das_fontes(edl: dict, fontes) -> dict:
+    """{fonte: palavras da análise} das fontes que a voz usa (`montagem.cortes.palavras`: analise.json ao lado do áudio)."""
+    from motor.etapas.montagem import cortes as C
+    out = {}
+    for fid in sorted({v.get("fonte") for v in edl.get("voz") or [] if v.get("fonte")}):
+        try:
+            out[fid] = C.palavras(fontes, fid)
+        except Exception:  # noqa: BLE001 - fonte sem análise: as palavras dela não são julgadas aqui
+            out[fid] = []
+    return out
+
+
+def _segunda_da_conferencia(c):
+    """A segunda transcrição pela conferência (o mesmo transcritor dela, janela da fonte, com cache): palavras em tempo da fonte.
+    EDITOR_LEGENDA_SEGUNDA=0 desliga (só a régua)."""
+    if os.environ.get("EDITOR_LEGENDA_SEGUNDA", "1").strip() == "0" or not hasattr(c, "transcrever_janela"):
+        return None
+
+    def ouvir(fid, a, b):
+        a = max(0.0, float(a))
+        tr = c.transcrever_janela(fid, a, float(b))
+        if not tr or tr.get("erro"):
+            return None
+        return [[float(w[0]) + a, float(w[1]) + a, w[2], w[3] if len(w) > 3 else None]
+                for s in tr.get("segmentos") or [] for w in s.get("palavras") or []]
+    return ouvir
+
+
+def checar(c):
+    edl = c.edl
+    pal = (edl.get("legendas") or {}).get("palavras") or []
+    if not pal:
+        return {"ok": True, "detalhe": "sem legenda palavra a palavra no EDL"}
+    if getattr(c, "fontes", None) is None:
+        return {"ok": True, "detalhe": "sem as fontes: a confiança das palavras não se recupera aqui (vale a régua do resolvedor)"}
+    pp = palavras_das_fontes(edl, c.fontes)
+    if not any(pp.values()):
+        return {"ok": True, "detalhe": "as fontes não têm análise com palavras (clipe pronto): nada a julgar"}
+    mp = mapear(edl, pp)
+    julgadas = sum(1 for x in mp if x["conf"] is not None)
+    probs = problemas(edl, pp, segunda=_segunda_da_conferencia(c))
+    det = f"{julgadas} de {len(pal)} palavra(s) da legenda com a confiança da transcrição"
+    if not probs:
+        return {"ok": True, "valor": {"julgadas": julgadas, "problemas": []}, "detalhe": det + "; nenhuma sem certeza"}
+    lista = "; ".join(f"«{p['texto']}» em {p['t0']:.2f} s (fonte {p['fonte']} {p['s']:.2f} s, confiança {p['conf']:.2f})".replace(".", ",")
+                      for p in probs[:8])
+    return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX]},
+            "detalhe": f"{det}; {len(probs)} palavra(s) que não existem ou sem certeza da transcrição na legenda: {lista} "
+                       f"(sem certeza, a palavra sai da legenda)"}

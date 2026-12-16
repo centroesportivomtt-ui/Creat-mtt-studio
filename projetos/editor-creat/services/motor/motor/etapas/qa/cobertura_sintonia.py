@@ -364,6 +364,203 @@ def deltas_medidos(c, planos: list[dict], vozes: list[dict]) -> dict:
     return out
 
 
+# ================================================================== 16/12 (onda 9): a mesma régua ANTES do render (portão)
+# Super Kal, filme do Léo (p_89aa45e10e): a v16 foi segurada por esta checagem só DEPOIS do render inteiro (P24 e P38: o take mostra
+# a própria fala deslocada, +0,39 s e -0,62 s; P31: a voz de B5.0.1 fala no take mostrado, altura 188 x 178 Hz), e a v17 de novo.
+# Quase tudo da régua se mede sem o filme pronto: os cruzamentos e o `mesmo_trecho` são só EDL; a voz no take (`fala_na_tela`) é
+# medida no áudio da FONTE; o atraso entre as câmeras do diálogo (`deltas_medidos`) também. Só o rosto vinha dos quadros do filme:
+# aqui ele vem dos quadros-chave da análise da fonte (`analise.sinais.rostos`, o mesmo detector YuNet), no tempo de fonte de cada
+# amostra, com o zoom do enquadre e o tamanho da janela/PiP. Medido na v16: a mesma decisão de pessoa na tela da conferência nos
+# 11 planos de cobertura (P01, P06, P11 fora; P13, P20, P24, P31, P35, P38, P40 dentro; P17 fica abaixo pela análise, e não fala).
+# O portão segura SÓ o que a conferência reprovaria com certeza: quem fala aparece falando outra coisa (pessoa na tela pela
+# análise) e o take com o olhar "camera" anotado. O resto (rosto sem anotação e sem como medir a fala; e, desde o fecho da onda
+# 9, também o take da própria fala deslocada quando a análise não tem o rosto daquele trecho: `nao_verificados`) fica para a
+# conferência completa, que vê o filme pronto. O rosto só conta quando cai no pedaço da fonte que aparece no filme
+# (`janela_visivel`).
+ROSTO_KF_MAX_S = 0.6           # amostra sem quadro-chave da análise a menos disto (tempo de fonte) não conta como lida
+
+
+def analise_da_fonte(fontes, fid: str, _cache: dict | None = None) -> dict | None:
+    """A analise.json ao lado do áudio da fonte (onde `montagem.cortes.palavras` também lê). None quando não há."""
+    import json
+    import pathlib
+    try:
+        arq = pathlib.Path(fontes.audio(fid)).parent / "analise.json"
+    except Exception:  # noqa: BLE001 - fonte que não se resolve: sem análise
+        return None
+    if _cache is not None and str(arq) in _cache:
+        return _cache[str(arq)]
+    try:
+        a = json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else None
+    except (OSError, ValueError):
+        a = None
+    if _cache is not None:
+        _cache[str(arq)] = a
+    return a
+
+
+def escala_no_filme(p: dict, t: float, midia: dict | None, W: int, H: int) -> tuple[float, float]:
+    """(fator da altura, fator da largura): quanto uma medida normalizada da FONTE vale no quadro do filme no instante `t`. O
+    quadro da fonte cobre o 9:16 (a dimensão que sobra é cortada), o `enquadre` [[u, zoom, cx, cy]] aproxima, e a janela/PiP
+    mostra o plano no tamanho dela (cobrindo a caixa da janela)."""
+    from motor.etapas.montagem.comum import interp_kf
+    a_f = W / max(1, H)
+    ws, hs = (midia or {}).get("w"), (midia or {}).get("h")
+    a_s = (float(ws) / float(hs)) if ws and hs else a_f
+    dur = max(1e-6, float(p["t1"]) - float(p["t0"]))
+    kf = p.get("enquadre") or []
+    z = float(interp_kf(kf, max(0.0, min(1.0, (t - float(p["t0"])) / dur)))[0]) if kf else 1.0
+    j = p.get("janela") or None
+    jw, jh = (float(j["w"]), float(j["h"])) if isinstance(j, dict) and j.get("w") and j.get("h") else (1.0, 1.0)
+    # a fonte cobre a caixa (jw x jh do quadro; tela cheia = 1 x 1): o lado que sobra é cortado
+    return z * max(jw * a_f / a_s, jh), z * max(jw, jh * a_s / a_f)
+
+
+def janela_visivel(p: dict, t: float, fh: float, fw: float) -> tuple[float, float, float, float] | None:
+    """16/12 (fecho da onda 9, achado do revisor): o pedaço da FONTE (normalizado, centro cx, cy e tamanho vw x vh) que aparece no
+    quadro do filme no instante `t`: o recorte para o 9:16 e o zoom do enquadre (`escala_no_filme`: fh, fw) em volta do centro do
+    enquadre [u, zoom, cx, cy] ou do `trajeto` [[s, cx, cy]] (tempo da fonte). None = não dá para saber pelo EDL (o enquadre
+    automático `seguir: rosto` sem trajeto segue o rosto: o rosto está na janela)."""
+    from motor.etapas.montagem.comum import interp_kf
+    if p.get("seguir") == "rosto" and not p.get("trajeto"):
+        return None
+    j = p.get("janela") or None
+    jw, jh = (float(j["w"]), float(j["h"])) if isinstance(j, dict) and j.get("w") and j.get("h") else (1.0, 1.0)
+    vw, vh = min(1.0, jw / max(1e-6, fw)), min(1.0, jh / max(1e-6, fh))
+    cx, cy = 0.5, 0.5
+    kf = p.get("enquadre") or []
+    if kf and len(kf[0]) >= 4:
+        dur = max(1e-6, float(p["t1"]) - float(p["t0"]))
+        v = interp_kf(kf, max(0.0, min(1.0, (t - float(p["t0"])) / dur)))
+        cx, cy = float(v[1]), float(v[2])
+    tr = [x for x in p.get("trajeto") or [] if isinstance(x, (list, tuple)) and len(x) >= 3]
+    if tr:
+        s = _src(p, t)
+        tr = sorted(tr, key=lambda x: float(x[0]))
+        if s <= float(tr[0][0]):
+            cx, cy = float(tr[0][1]), float(tr[0][2])
+        elif s >= float(tr[-1][0]):
+            cx, cy = float(tr[-1][1]), float(tr[-1][2])
+        else:
+            for a, b in zip(tr, tr[1:]):
+                if float(a[0]) <= s <= float(b[0]):
+                    x = (s - float(a[0])) / max(1e-9, float(b[0]) - float(a[0]))
+                    cx, cy = float(a[1]) + (float(b[1]) - float(a[1])) * x, float(a[2]) + (float(b[2]) - float(a[2])) * x
+                    break
+    cx = min(max(cx, vw / 2), 1 - vw / 2)                 # a janela não sai da fonte (a montagem prende do mesmo jeito)
+    cy = min(max(cy, vh / 2), 1 - vh / 2)
+    return cx, cy, vw, vh
+
+
+def rosto_pela_analise(p: dict, ts: list[float], analise: dict | None, W: int, H: int) -> dict:
+    """A medida de `medir_rosto` (fração com rosto >= ROSTO_ALTURA_MIN, seguidas, larguras, primeiro plano) com as caixas dos
+    quadros-chave da análise da fonte em vez dos quadros do filme. Amostra sem quadro-chave a até ROSTO_KF_MAX_S não é lida."""
+    vazio = {"fracao": None, "quadro": None, "seguidas": 0, "larguras": [], "primeiro_plano": None}
+    if not analise:
+        return vazio
+    kts = sorted(float(q["t"]) for q in ((analise.get("derivados") or {}).get("quadros_chave") or []) if q.get("t") is not None)
+    ros = [(float(r["t"]), r.get("caixas") or []) for r in ((analise.get("sinais") or {}).get("rostos") or []) if r.get("t") is not None]
+    if not kts and ros:
+        kts = sorted({t for t, _ in ros})
+    if not kts:
+        return vazio
+    com, lidos, tt, marcas, larguras = 0, 0, [], [], []
+    for t in ts:
+        s = _src(p, t)
+        k = min(kts, key=lambda x: abs(x - s))
+        tt.append(t)
+        if abs(k - s) > ROSTO_KF_MAX_S:
+            marcas.append(False)
+            continue
+        caixas = next((cx for tk, cx in ros if abs(tk - k) < 0.02), [])
+        fh, fw = escala_no_filme(p, t, analise.get("midia"), W, H)
+        # fecho da onda 9: só conta o rosto que CAI no pedaço da fonte que aparece no filme (recorte 9:16 + zoom + centro do
+        # enquadre); antes um rosto fora do recorte (fonte deitada) contava como pessoa na tela e o portão segurava à toa
+        vis = janela_visivel(p, t, fh, fw)
+        if vis is not None:
+            vcx, vcy, vw, vh = vis
+            caixas = [r for r in caixas if len(r) >= 4 and abs(float(r[0]) + float(r[2]) / 2 - vcx) <= vw / 2
+                      and abs(float(r[1]) + float(r[3]) / 2 - vcy) <= vh / 2]
+        h = max([float(r[3]) for r in caixas if len(r) >= 4] or [0.0]) * fh
+        w = max([float(r[2]) for r in caixas if len(r) >= 4] or [0.0]) * fw
+        lidos += 1
+        larguras.append(round(w, 3))
+        com += h >= ROSTO_ALTURA_MIN
+        marcas.append(h >= ROSTO_ALTURA_MIN)
+    if not lidos:
+        return vazio
+    grandes = [w for w in larguras if w >= ROSTO_MIN]
+    return {"fracao": com / lidos, "quadro": None, "seguidas": sequencia_max(tt, marcas), "larguras": larguras,
+            "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
+
+
+def checar_antes_do_render(c, analises: dict | None = None) -> dict:
+    """A régua de `checar` sem o filme pronto (portão). `analises` = {câmera (base da fonte): analise} injetável; sem ela, lê a
+    analise.json de cada fonte (`c.fontes`). Devolve o item no formato de `checar` (valor com `reprovados`, que o conserto usa),
+    com `antes_do_render: True`. Segura só o que a conferência reprovaria com certeza (ver o bloco acima)."""
+    planos, vozes = c.edl.get("planos") or [], c.edl.get("voz") or []
+    deltas = deltas_medidos(c, planos, vozes)
+    cob = coberturas(planos, vozes, deltas)
+    outra = sorted({x["plano"] for x in cruzamentos(planos, vozes, deltas) if x.get("camera") == "outra"})
+    if not cob:
+        return {"ok": True, "valor": {"antes_do_render": True, "reprovados": [], "sincronizados_outra_camera": outra},
+                "detalhe": "antes do render: nenhuma cobertura (todo trecho com fala mostra o take da fala)"}
+    pid = {p["id"]: p for p in planos}
+    cache: dict = {}
+
+    def an(fid):
+        if analises is not None:
+            return analises.get(_base(fid)) or analises.get(fid)
+        return analise_da_fonte(c.fontes, fid, cache) if getattr(c, "fontes", None) is not None else None
+    medir = [i for i in cob if (pid[i].get("cobertura") or {}).get("olhar") != "camera"]
+    med = {i: rosto_pela_analise(pid[i], tempos_amostra(cob[i]), an(pid[i]["fonte"]), c.W, c.H) for i in medir}
+    fracao = {i: m["fracao"] for i, m in med.items()}
+    seguidas = {i: m["seguidas"] for i, m in med.items()}
+    primeiro = {i: m["primeiro_plano"] for i, m in med.items()}
+    vid = {v["id"]: v for v in vozes}
+    fala_tela: dict = {}
+    for i in medir:
+        cob_i = pid[i].get("cobertura") or {}
+        f_i = fracao.get(i)
+        na_tela = f_i is not None and (f_i >= FRACAO_ROSTO_MIN or int(seguidas.get(i) or 0) >= SEGUIDAS_ROSTO_MIN or primeiro.get(i) is not None)
+        if not na_tela or (cob_i.get("olhar") in OLHARES and str(cob_i.get("assunto") or "").strip()):
+            continue
+        cruz = [(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]]
+        try:
+            fala_tela[i] = fala_na_tela(c, pid[i], cruz)
+        except Exception:  # noqa: BLE001 - medida que quebra: fica para a conferência completa
+            fala_tela[i] = None
+    segura, nao_verif = [], []
+    for r in decidir(planos, vozes, fracao, seguidas, primeiro, deltas, fala_tela):
+        if r["olhar"] == "camera" or str(r["motivo"]).startswith("quem fala aparece falando outra coisa"):
+            segura.append(r)
+        elif r["fracao"] is None:
+            # fecho da onda 9 (achado do revisor): sem o rosto pela análise o portão NÃO segura. A conferência completa mede o rosto
+            # no filme e pode aprovar (rosto fora da tela); segurar aqui gastava uma tentativa barata a cada volta num ponto que a
+            # conferência deixaria passar (o mesmo padrão de tentativas gastas no portão do incidente). Fica anotado.
+            cruz = [x for x in cruzamentos([pid[r["id"]]], vozes, deltas) if not x["sincronizado"]]
+            x = next((x for x in cruz if mesmo_trecho(pid[r["id"]], vid[x["voz"]], x["a"], x["b"])), None)
+            if x is not None:
+                v = vid[x["voz"]]
+                d = _src(pid[r["id"]], x["a"]) - _src(v, x["a"])           # o deslocamento do MESMO cruzamento da voz (nit)
+                nao_verif.append({"id": r["id"], "motivo": (f"o take mostra o trecho da própria fala {v['id']} deslocado ({d:+.2f} s), "
+                                                            f"mas o rosto não foi medido antes do render: a conferência julga").replace(".", ",")})
+    linhas = [f"{r['id']} ({', '.join(f'{a:.2f}-{b:.2f} s' for a, b in r['trechos'])}"
+              + (f", rosto em {r['fracao']:.0%} das amostras pela análise" if r["fracao"] is not None else "") + f"): {r['motivo']}"
+              for r in segura]
+    d = [f"antes do render: {len(cob)} plano(s) de cobertura sobre fala; rosto pela análise das fontes em {sum(1 for i in medir if fracao.get(i) is not None)}"]
+    if linhas:
+        d.append(f"{len(segura)} reprovado(s): " + "; ".join(linhas))
+    return {"ok": not segura,
+            "valor": {"antes_do_render": True, "reprovados": [r["id"] for r in segura], "sincronizados_outra_camera": outra,
+                      "coberturas": {i: {"trechos": cob[i], "fracao_rosto": None if fracao.get(i) is None else round(fracao[i], 2),
+                                         "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
+                                         "primeiro_plano": primeiro.get(i), "rosto_por": "analise"} for i in cob},
+                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None},
+                      **({"nao_verificados": nao_verif} if nao_verif else {})},
+            "detalhe": "; ".join(d)}
+
+
 def checar(c, detector=None):
     planos, vozes = c.edl.get("planos") or [], c.edl.get("voz") or []
     deltas = deltas_medidos(c, planos, vozes)
@@ -442,5 +639,6 @@ def checar(c, detector=None):
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i)} for i in cob},
                       "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra,
-                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None}},
+                      "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None},
+                      **({"nao_verificados": nao_verif} if nao_verif else {})},
             "detalhe": "; ".join(d)}
