@@ -89,6 +89,8 @@ def depois(con, job: dict, saida: dict | None) -> None:
         espelho.enfileirar(con, projeto, alvo)          # cópia no Cloudflare (desligada sem o "pode" do dono); não atrasa a edição
         tentar_dirigir(con, projeto)
     elif etapa == "catalogo":
+        # 16/12: catálogo novo = pedido novo (primeira direção, pedido com ajustes de uma versão, "refazer do catálogo"): rodada nova
+        _mexer_dados(con, projeto, _fechar_rodada)
         banco.enfileirar(con, "direcao", projeto, entrada=saida, prioridade=2)
     elif etapa == "direcao":
         versao = saida.get("versao") or "v1"
@@ -252,7 +254,16 @@ def liberar_interna(con, projeto: str, versao) -> None:
         tent.append({"versao": versao, "onde": "qa", "aprovada": True, "em": banco.agora_iso()})
         d["tentativas"] = tent[-60:]
         d.pop("precisa_de_voce", None)
+        _fechar_rodada(d)                       # 16/12: versão aprovada fecha a rodada; o próximo pedido tem as 3 tentativas dele
     _mexer_dados(con, projeto, mexer)
+
+
+def _fechar_rodada(d: dict) -> None:
+    """16/12 (achado no ar, Super Kal v13): o teto de tentativas é POR PEDIDO. Sem isto, o pedido seguinte herdava o contador da
+    rodada anterior (a v12 passou na 3a tentativa; o ajuste do dono parou na 1a falha dizendo "3 tentativas internas, nenhuma
+    mostrada"). Zera o contador e o laço; o histórico técnico (dados["tentativas"]) fica."""
+    d["correcoes_auto"] = 0
+    d.pop("laco", None)
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:
