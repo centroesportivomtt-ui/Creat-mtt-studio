@@ -178,6 +178,8 @@ def ganchos_ligados() -> bool:
 def apos_etapa(ctx, etapa: str, saida: dict | None) -> dict:
     """Ganchos da onda 8, fora da transação. Devolve o que cada gancho fez (para o log e os testes). Nunca levanta."""
     feito: dict = {}
+    if etapa == "direcao":
+        _gancho_corte_pedido(ctx, saida or {})   # fora da chave dos ganchos da onda 8 e fora do `feito` (o fluxo não muda)
     if etapa not in GANCHOS_ONDA8 or not ganchos_ligados():
         return feito
     if getattr(getattr(ctx, "con", None), "in_transaction", False):
@@ -205,6 +207,25 @@ def apos_etapa(ctx, etapa: str, saida: dict | None) -> dict:
     except Exception:  # noqa: BLE001, S110 - o registro nunca derruba o gancho
         pass
     return feito
+
+
+def _gancho_corte_pedido(ctx, saida: dict) -> dict | None:
+    """16/12 (corte pedido, rodada 4): a emenda que o dono pediu é marcada no EDL da versão nova logo depois da direção (e de todo
+    conserto, que também é etapa "direcao"), fora da transação e dentro do batimento do job, ANTES de o `depois` enfileirar o
+    portão ou a montagem (`cortes_pedidos`). Guarda própria: com transação aberta, não marca (a conferência reprova como hoje).
+    Nunca levanta."""
+    try:
+        v = saida.get("versao")
+        if not v or saida.get("sem_versao") or getattr(getattr(ctx, "con", None), "in_transaction", False):
+            return None
+
+        def avisar(frase):
+            ctx.progresso(0.99, frase)
+        return cortes_pedidos(ctx.con, ctx.projeto, v, arm=getattr(ctx, "armazenamento", None), cfg=getattr(ctx, "cfg", None),
+                              na_transacao=False, avisar=avisar)
+    except Exception as e:  # noqa: BLE001 - o gancho nunca derruba a etapa que já terminou bem
+        print(f"[corte_pedido] gancho depois da direção falhou ({type(e).__name__}: {str(e)[:160]})", flush=True)
+        return None
 
 
 def _gancho_indice_broll(ctx) -> dict:
@@ -335,6 +356,55 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         msg += f" A melhor versão é a {str(melhor['versao']).upper()} (segura só em: {barram}): ficou marcada para você."
     banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"melhor_versao": melhor} if melhor else None)
     avisos_push.avisar(None, projeto, "precisa", versao=(melhor or {}).get("versao") or alvo, estado="reprovado_qa")     # aviso no celular do dono
+
+
+# ------------------------------------------------------------------ 16/12: emenda pedida pelo dono
+def cortes_pedidos(con, projeto: str, versao, arm=None, cfg=None, *, na_transacao: bool = True, avisar=None) -> dict | None:
+    """16/12 (Super Kal p_89aa45e10e, v13: "cortar 'rapaziada' e emendar 'dá um abraço' em 'a todo mundo'"): depois da direção e
+    do conserto, antes do portão, a emenda que o dono pediu é marcada e aplicada no EDL da versão (`etapas.corte_pedido.marcar`),
+    lendo e regravando saidas/<p>/<v>/edl.json pelo armazenamento. Os pedidos são os que valem agora (`textos_do_projeto`: abertos
+    e o da rodada atual, de projetos.dados). Sem verbo de corte nesses pedidos e sem marca no EDL, nem importa a montagem.
+    Quem chama: `apos_etapa` (o worker, depois da etapa "direcao", FORA da transação e dentro do batimento), antes de o `depois`
+    enfileirar o portão ou a montagem: vale com o portão ligado, desligado ou não registrado. `na_transacao=True` (quem chamar de
+    dentro de uma transação) põe teto na soma das fontes ouvidas (`corte_pedido.TETO_AUDIO_TRANSACAO_S`). `avisar(frase)` só é chamado quando
+    há emenda pedida neste EDL (a mesa do portão não fala de emenda à toa). Qualquer falha só registra e APAGA a
+    marca que estiver no EDL (ninguém fica com uma marca que o gancho não conferiu): a versão segue e a conferência julga."""
+    chave = f"saidas/{projeto}/{versao}/edl.json"
+    try:
+        from motor.etapas import corte_pedido
+        textos = corte_pedido.textos_do_projeto(_dados(con, projeto))
+        if cfg is None:
+            from motor import config
+            cfg = config.carregar()
+        if arm is None:
+            from motor.provedores import armazenamento_de
+            arm = armazenamento_de(cfg)
+        if arm is None or not arm.existe(chave):
+            return None
+        edl = arm.ler_json(chave)
+        if "cortes_pedidos" not in (edl.get("origem") or {}) and not corte_pedido.objetos_de_corte(textos):
+            return None                           # nada a marcar e nada forjado a apagar: o EDL fica intocado (nem importa a montagem)
+        from motor.etapas.montagem.comum import Fontes
+        rel = corte_pedido.marcar(edl, textos, Fontes(edl, arm, cfg.dados), cfg,
+                                  teto_audio_s=corte_pedido.TETO_AUDIO_TRANSACAO_S if na_transacao else None, avisar=avisar)
+        if rel.get("mudou"):
+            arm.gravar_json(chave, edl)
+        if rel.get("marcadas") or rel.get("recusadas") or rel.get("removidas"):
+            print(f"[corte_pedido] {projeto}/{versao}: {len(rel['marcadas'])} emenda(s) pedida(s) aplicada(s), "
+                  f"{len(rel['recusadas'])} recusada(s), {rel['removidas']} marca(s) antiga(s) apagada(s); "
+                  f"{rel.get('tempo_s')} s, {rel.get('audio_s')} s de áudio", flush=True)
+        return rel
+    except Exception as e:  # noqa: BLE001 - o gancho nunca derruba o fluxo: a versão segue e a conferência julga
+        print(f"[corte_pedido] {projeto}/{versao}: não marcou ({type(e).__name__}: {str(e)[:160]})", flush=True)
+        try:                                      # a marca que o gancho não conferiu sai do disco
+            if arm is not None and arm.existe(chave):
+                edl = arm.ler_json(chave)
+                if "cortes_pedidos" in (edl.get("origem") or {}):
+                    edl["origem"].pop("cortes_pedidos", None)
+                    arm.gravar_json(chave, edl)
+        except Exception as e2:  # noqa: BLE001 - a conferência ignora a marca sem pedido vivo do dono de qualquer jeito
+            print(f"[corte_pedido] {projeto}/{versao}: marca não apagada ({type(e2).__name__})", flush=True)
+        return None
 
 
 # ------------------------------------------------------------------ 16/12 (onda 7): tentativa interna

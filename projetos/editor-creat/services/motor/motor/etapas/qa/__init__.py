@@ -821,11 +821,12 @@ def contexto_da_etapa(con, arm, p: str, v: str, edl: dict) -> dict:
     """15/12 (onda 3): o contexto das checagens novas, lido do banco e do armazenamento. Cada parte que falha fica de fora
     (a checagem cai no que o EDL tem); nunca derruba a conferência. Não entra na chave da conferência de propósito: a entrega
     confere a mesma chave (`entrega.py`), e o que muda aqui (pedido novo, outro filme guardado) já vem com versão nova.
+    - projeto: o projeto do job (a fala_cortada lê por ele os pedidos do dono no banco; nunca pelo EDL);
     - pedidos: a lista viva do projeto (projetos.dados["pedidos"], sem os revogados), com a assinatura de antes de cada pedido;
     - atendidos_antes: os itens de mudança já atendidos numa versão anterior (pedido_atendido.atendidos_antes);
     - direcao: a direção que gerou a versão (direcao_<n>.json; a do conserto rápido é a da versão de origem, `origem.de`);
     - historico: os últimos filmes de outros projetos (variedade.carregar_historico)."""
-    out: dict = {}
+    out: dict = {"projeto": p}             # 16/12 (corte pedido): o projeto do JOB; a fala_cortada lê os pedidos do dono por ele
     try:
         from motor import pedido as PED
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()

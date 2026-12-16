@@ -374,11 +374,14 @@ def pretos_do_edl(edl: dict) -> dict:
             "valor": {"pretos": [r["t"] for r in ruins], "sem_plano": ruins}, "detalhe": det}
 
 
-def portao(edl: dict, fontes, cfg, pasta, *, preparado: bool = False, contexto: str | None = None) -> dict:
+def portao(edl: dict, fontes, cfg, pasta, *, preparado: bool = False, contexto: str | None = None,
+           contexto_qa: dict | None = None) -> dict:
     """O portão inteiro, sem gravar nada fora de `pasta` (apagada no fim por quem chama). -> {"aprovado", "checagens" (todas, no
     formato do relatório da conferência), "notas", "audio_s", "tempo_s"}. `preparado=True`: o EDL já passou por `preparar_edl`.
     `contexto` (16/12, onda 8): o contexto da revisão de fatos da etapa (projeto e pedido), para o EDL do portão levar a mesma
-    correção de número que a montagem vai levar quando a resposta já está no cache (`fatos_do_cache`)."""
+    correção de número que a montagem vai levar quando a resposta já está no cache (`fatos_do_cache`).
+    `contexto_qa` (16/12, corte pedido): o contexto da CONFERÊNCIA ({"projeto": <projeto do job>}); a fala_cortada lê por ele os
+    pedidos do dono no banco, nunca pelo EDL. Não confundir com `contexto`, que é o da revisão de fatos."""
     from motor.etapas import qa as QA
     t0 = time.time()
     pasta = pathlib.Path(pasta)
@@ -387,7 +390,7 @@ def portao(edl: dict, fontes, cfg, pasta, *, preparado: bool = False, contexto: 
     e, notas = (edl, []) if preparado else preparar_edl(edl, fontes, cfg, contexto=contexto)
     itens = [pretos_do_edl(e)]
     au = montar_audio(e, fontes, cfg, pasta)
-    itens += QA.conferir_audio(e, cfg, mix=au["mix"], stems=au["stems"], fontes=fontes, evidencias=pasta / "evid")
+    itens += QA.conferir_audio(e, cfg, mix=au["mix"], stems=au["stems"], fontes=fontes, evidencias=pasta / "evid", contexto=contexto_qa)
     # 16/12 (onda 8, item b): fala de outra pessoa colada na borda de uma peça (a conferência não vê: só lista "falas de outra voz")
     extra = {}
     try:
@@ -547,7 +550,7 @@ def etapa_portao(ctx) -> dict:
     except Exception:  # noqa: BLE001 - sem o contexto o portão só não reaproveita os fatos do cache
         contexto = None
     try:
-        rel = portao(edl, fontes_p, ctx.cfg, trabalho, contexto=contexto)
+        rel = portao(edl, fontes_p, ctx.cfg, trabalho, contexto=contexto, contexto_qa={"projeto": p})
     except Exception as e:  # noqa: BLE001 - o portão nunca segura sozinho por defeito dele: a montagem e a conferência completa seguem
         rel = {"aprovado": True, "checagens": [], "nao_rodou": f"{type(e).__name__}: {str(e)[:300]}"}
     finally:
