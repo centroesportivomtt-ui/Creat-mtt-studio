@@ -76,6 +76,13 @@ O dono delegou a escolha dos modos. O Claude decide sozinho e registra, sem perg
 - Agente de workflow que só devolve dados não precisa da linha. Ela é para o que o dono lê.
 - A regra é reforçada por gancho: `.claude/settings.json` injeta `.claude/modo-linha.txt` a cada comando.
 
+## Nome das conversas (regra do dono, 16/12, vale para toda conversa)
+
+- Todo título de conversa segue `Empresa · Função · Projeto`. Exemplos: `Tmp Car · Edição de vídeo · Confraternização 2026`, `Super Kal · Redes sociais · TikTok`, `creat.MTT · App · Quiz de orçamento`. Empresa é para quem o trabalho é feito (o mesmo nome da pasta do Dropbox); assunto pessoal usa `Pessoal`.
+- Funções padrão: Edição de vídeo, Redes sociais, Tráfego pago, Site, App, Design, Textos, Operação, Ferramentas, Computador.
+- Toda conversa leva a etiqueta `empresa:<nome-curto>` (exemplos: `empresa:tmp-car`, `empresa:super-kal`, `empresa:creat-mtt`, `empresa:ct-mtt`, `empresa:pessoal`). É ela que filtra as conversas de uma empresa num lugar só.
+- Na primeira resposta de uma conversa nova, o Claude ajusta o título e a etiqueta sozinho (`set_session_title` e `set_session_tags`) e cria as conversas filhas já com nome e etiqueta.
+
 ## Regras da casa
 
 - A tese é uma só: resultado para o negócio local, produzido pela agência de agentes, com o cliente assistindo a equipe na sede 3D. Produto que não conversa com a tese não entra na vitrine.
