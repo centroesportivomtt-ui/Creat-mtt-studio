@@ -73,7 +73,16 @@ async function salvarEstado(e, por, txt) {
 async function carregarEquipe() { return (await ler("central/equipe.json")) || { membros: {} }; }
 
 const TIPOS_LISTA = ["rotina", "visita", "evento", "gravacao", "entrega"];
-const logoValido = (s) => typeof s === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length <= 90000;
+function logoValido(s) {
+  if (typeof s !== "string") return false;
+  if (/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(s)) {
+    if (s.length > 140000) return false;
+    const svg = Buffer.from(s.split(",")[1], "base64").toString("utf8");
+    // só vetor puro: sem script, sem evento, sem imagem ou página externa embutida
+    return /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(svg) && !/<script|<foreignObject|<iframe|<image|<use|javascript:|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']?(?!#)/i.test(svg);
+  }
+  return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length <= 90000;
+}
 const corValida = (s) => /^#[0-9a-fA-F]{6}$/.test(s) ? s : "#7c8cff";
 const dataValida = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "");
 const horaValida = (s) => (/^\d{2}:\d{2}$/.test(s) ? s : "");

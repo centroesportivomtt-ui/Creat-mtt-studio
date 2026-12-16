@@ -45,7 +45,9 @@
   // ---------- partes comuns ----------
   const cliente = (id) => (S.e.clientes || []).find((c) => c.id === id);
   const ini = (n) => n.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
-  const logoCli = (c) => `<span class="logo" style="--c:${esc(c.cor)}">${c.logo ? `<img src="${esc(c.logo)}" alt="">` : esc(ini(c.nome))}</span>`;
+  // creat.MTT: sempre o vetor oficial animado, sem caixa (regra da casa). Os outros: logo em vetor sobre uma placa da cor da marca.
+  const logoCli = (c) => (c.id === "mtt" ? `<span class="logo-mtt" data-logo-mtt aria-label="creat.MTT"></span>` : `<span class="logo" style="--c:${esc(c.cor)}">${c.logo ? `<img src="${esc(c.logo)}" alt="${esc(c.nome)}">` : esc(ini(c.nome))}</span>`);
+  function animarLogosMtt() { document.querySelectorAll("[data-logo-mtt]").forEach((el) => { if (!el.dataset.ok) { el.dataset.ok = "1"; window.LOGO.animar(el, { rapido: true }).catch(() => {}); } }); }
   const rosto = (id) => { const a = A.EQUIPE.find((x) => x.id === id); return `<span class="rosto">${window.AVATAR(a.id, a.cor)}</span>`; };
 
   function chipPrazo(i, l) {
@@ -97,6 +99,7 @@
     casca();
     const v = { hoje: vHoje, listas: vListas, produtos: vProdutos, equipe: vEquipe }[S.aba] || vHoje;
     $("#app").innerHTML = v();
+    animarLogosMtt();
   }
 
   // ---------- HOJE ----------

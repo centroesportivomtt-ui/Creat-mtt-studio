@@ -65,8 +65,10 @@ a.btn{color:var(--tinta)}
 .grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(min-width:560px){.grade{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .cli{display:grid;justify-items:center;gap:8px;padding:16px 10px;border-radius:var(--raio);background:var(--cartao);border:1px solid var(--linha);text-align:center;min-height:150px;align-content:center}
-.cli .logo{width:68px;height:68px;border-radius:18px;display:grid;place-items:center;font-weight:800;font-size:1.5rem;color:#fff;background:var(--c,#7c8cff);overflow:hidden}
-.cli .logo img{width:100%;height:100%;object-fit:contain;background:#fff}
+.cli .logo{width:100%;max-width:160px;height:96px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.5rem;color:#fff;background:var(--c,#7c8cff);overflow:hidden}
+.cli .logo img{width:100%;height:100%;object-fit:contain;padding:8px;background:transparent;display:block}
+.cli .logo-mtt{width:100%;max-width:160px;height:96px;display:grid;place-items:center}
+.cli .logo-mtt svg{width:100%;height:auto;max-height:100%;overflow:visible;display:block}
 .cli b{overflow-wrap:anywhere}.cli small{color:var(--tinta2);font-size:.78rem}
 .cli.novo{border-style:dashed;color:var(--tinta2)}
 .barra{height:8px;border-radius:99px;background:var(--bg2);overflow:hidden}
