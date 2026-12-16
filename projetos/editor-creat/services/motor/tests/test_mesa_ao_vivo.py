@@ -126,7 +126,12 @@ class _CerebroComCusto:
 
     def dirigir(self, **_):
         from b_sintetico import direcao
-        return direcao(), orcamento.uso("claude-opus-5-5", entrada=1200, saida=3100, cache_lido=15000, esforco="high", cerebro="anthropic")
+        # 16/12 (releitura, onda 4): o diretor escreve no contrato novo (texto de tela e punch ancorados na palavra); sem âncora,
+        # a direção nova volta ao crítico por âncora e haveria um encaixe a mais
+        d = direcao()
+        d["blocos"][1]["texto_tela"] = [{"texto": "ABA 01", "na_palavra": "a gente trabalha"}]
+        d["blocos"][1]["cobertura"][0]["na_palavra"] = "automação"
+        return d, orcamento.uso("claude-opus-5-5", entrada=1200, saida=3100, cache_lido=15000, esforco="high", cerebro="anthropic")
 
     def criticar(self, *, direcao, **_):
         import copy

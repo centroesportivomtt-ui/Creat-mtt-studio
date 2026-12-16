@@ -17,6 +17,7 @@ import re
 from motor import movimento as MV
 from motor import musica as MU
 from motor.etapas import audio_vales as AV
+from motor.etapas import camadas as CAM
 from motor.etapas import cor as COR
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
@@ -264,14 +265,79 @@ def _palavras_da_peca(v: dict, resolvidas: dict) -> list[list]:
     return out
 
 
+# ---------------- âncora na palavra (16/12, releitura, onda 4)
+# Contrato de 16/12: texto de tela, apoio/b-roll (inclusive o zoom de impacto, efeito punch), efeito sonoro pontual e palavra em
+# tela levam `na_palavra`, as palavras exatas da fala em que entram (como o de/ate da fala). O resolvedor os põe no início da
+# palavra - 0,1 s pelo tempo da transcrição levado ao filme. Por que: a posição padrão do bloco errava a palavra de 1,6 a 15 s
+# (academia v14) e o k-ésimo rótulo chegava a nascer depois do fim do bloco (4 camadas negativas nos 108 EDLs do ar).
+TIPOS_ANCORA = TIPO_TELA_CHEIA + TIPO_SOBRE_CENA        # palavra em tela: número, relógio, contorno, palavra na tela, cores
+
+
+def item_texto_tela(x) -> tuple[str, str | None]:
+    """Item de texto_tela: string (contrato antigo, sem âncora) ou {texto, na_palavra} (16/12)."""
+    if isinstance(x, dict):
+        return str(x.get("texto") or ""), (str(x["na_palavra"]).strip() or None) if x.get("na_palavra") else None
+    return str(x), None
+
+
+def tem_ancora(d: dict) -> bool:
+    """A direção já fala o contrato de 16/12 (alguma âncora em qualquer lugar): então toda âncora que falta é erro."""
+    for b in d.get("blocos") or []:
+        if any(item_texto_tela(x)[1] for x in b.get("texto_tela") or []):
+            return True
+        if any(cb.get("na_palavra") for cb in b.get("cobertura") or []) or any(s.get("na_palavra") for s in b.get("sons") or []):
+            return True
+        if isinstance(b.get("na_palavra"), dict) and any(b["na_palavra"].values()):
+            return True
+    return False
+
+
+def ancoras_que_faltam(d: dict) -> list[str]:
+    """Os grafismos do contrato de 16/12 sem `na_palavra`, em frase para o diretor corrigir. Bloco sem fala e filme sem fala
+    não precisam (não há palavra onde ancorar)."""
+    out = []
+    for b in d.get("blocos") or []:
+        if not b.get("falas"):
+            continue
+        bid = b.get("id")
+        for x in b.get("texto_tela") or []:
+            txt, na = item_texto_tela(x)
+            if not na:
+                out.append(f"bloco {bid}: texto de tela «{txt}» sem na_palavra (escreva {{\"texto\": \"{txt}\", \"na_palavra\": "
+                           "\"as palavras exatas da fala em que ele entra\"}, copiadas do catálogo como no de/ate da fala)")
+        com_som = {s.get("m") for s in b.get("sons") or [] if s.get("papel") == "pontual" and s.get("na_palavra")}
+        for cb in b.get("cobertura") or []:
+            if cb.get("sobre") and not cb.get("na_palavra") and cb.get("m") not in com_som:
+                o_que = "zoom de impacto (punch)" if cb.get("efeito") == "punch" else "apoio"
+                out.append(f"bloco {bid}: {o_que} {cb.get('m')} sobre {cb['sobre']} sem na_palavra (as palavras exatas da fala em que a "
+                           "imagem entra)")
+        com_cob = {cb.get("m") for cb in b.get("cobertura") or [] if cb.get("na_palavra")}
+        for so in b.get("sons") or []:
+            if so.get("papel") == "pontual" and not so.get("na_palavra") and so.get("m") not in com_cob:
+                out.append(f"bloco {bid}: efeito sonoro «{so.get('desc')}» sem na_palavra (nem no som nem na cobertura do {so.get('m')})")
+        ancs = b.get("na_palavra") if isinstance(b.get("na_palavra"), dict) else {}
+        for k in TIPOS_ANCORA:
+            if b.get(k) and not ancs.get(k):
+                out.append(f"bloco {bid}: {k} sem âncora (escreva \"na_palavra\": {{\"{k}\": \"as palavras exatas da fala\"}} no bloco)")
+    return out
+
+
 class Resolvedor:
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
                  ambiente: str | None = None, vozes: str | None = None, movimentos: dict | None = None,
                  ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None,
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
-                 formato=None, trilha_do_dono: bool = False):
+                 formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
+        # 16/12 (onda 4): quem chama com a direção recém-escrita pelo diretor passa exigir_ancora=True (grafismo sem âncora é
+        # erro devolvido ao diretor e ao crítico; direcao._resolver_uma(nova=True)). Fechamento da onda (achado do revisor): o
+        # padrão era "decide pela direção" (uma âncora bastava para o modo estrito), e isso travava o ajuste direto do dono
+        # numa direção guardada: «tira o som» deixava sem âncora a cobertura que a herdava do som e o resolvedor recusava um
+        # ajuste que funcionava. Agora o padrão (None/False) é aviso: direção guardada nunca é recusada por âncora.
+        self.exigir_ancora = bool(exigir_ancora)
+        self._ancoras: list[dict] = []
+        self._pal_filme_memo: tuple | None = None
         # 15/12 (onda 2, música; pedido da frente de música): o cliente para o livro de uso das trilhas e se a trilha foi
         # escolhida pelo dono pelo nome (troca de música na tela: fica mesmo se tocou nos últimos filmes do cliente)
         self.cliente = cliente
@@ -682,8 +748,57 @@ class Resolvedor:
 
     def resolver(self) -> dict:
         if SF.ativo(self.d):                                # filme sem fala (M3): a trilha é a espinha, não a voz
-            return self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(SF.resolver(self))))
-        return self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._resolver_com_fala())))
+            return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(SF.resolver(self)))))
+        return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._resolver_com_fala()))))
+
+    def _grade(self, edl: dict) -> dict:
+        """16/12 (onda 4): a grade única de camadas (motor/etapas/camadas.py) no fim de todo caminho: recusa camada que termina
+        antes de começar ou de duração zero, tira o rótulo da janela do gancho, desfaz caixa de texto sobreposta no mesmo
+        instante. Os avisos vão para o crítico e para a conferência; o rastro das âncoras fica em origem.ancoras."""
+        if not isinstance(edl, dict):
+            return edl
+        n = len(self.avisos)
+        for a in CAM.arrumar(edl):
+            if a not in self.avisos:
+                self.avisos.append(a)
+        org = edl.setdefault("origem", {})
+        if org.get("avisos") is not self.avisos:
+            org.setdefault("avisos", [])
+            org["avisos"].extend(a for a in self.avisos[n:] if a not in org["avisos"])
+        if self._ancoras:
+            org["ancoras"] = list(self._ancoras)
+        return self._avisos_em_riscos(edl, n)
+
+    # --- âncora na palavra (16/12)
+    def _palavras_filme(self, L) -> list[list]:
+        """Todas as palavras ditas no tempo do filme [t0, t1, texto, bloco] (sem o corte por confiança da legenda: a âncora
+        precisa achar também o nome que o reconhecimento duvidou)."""
+        if self._pal_filme_memo is not None and self._pal_filme_memo[0] is L:
+            return self._pal_filme_memo[1]
+        out = []
+        res = getattr(self, "_resolvidas", None) or {}
+        for v in L["voz"]:
+            for p in (_palavras_da_peca(v, res) if res else []):
+                t0 = v["t0"] + (max(p[0], v["s0"]) - v["s0"]) / v["vel"]
+                t1 = v["t0"] + (min(p[1], v["s1"]) - v["s0"]) / v["vel"]
+                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), str(p[2]), v["bloco"]])
+        out.sort(key=lambda w: w[0])
+        self._pal_filme_memo = (L, out)
+        return out
+
+    def _ancorar(self, na_palavra: str, quem: str, L, perto: float, janela: tuple[float, float] | None) -> tuple[float, dict]:
+        """Instante do grafismo: início da palavra - 0,1 s. Palavra não achada: aviso e o começo da frase mais próxima."""
+        corr = lambda t: ortografia_da_casa(aplicar_vocabulario(t, self.voc))      # noqa: E731 - a mesma correção da legenda
+        a = CAM.achar(na_palavra, self._palavras_filme(L), perto=perto, janela=janela, vocabulario=self.voc, corrigir=corr)
+        t = CAM.instante(a)
+        if not a["achou"]:
+            self.avisos.append(f"{quem}: «{na_palavra}» não foi achada na fala; entrou no começo da frase mais próxima ({_br(t)} s)")
+        elif a.get("motivo"):
+            self.avisos.append(f"{quem}: «{na_palavra}» {a['motivo']} ({_br(a['t'])} s)")
+        reg = {"quem": quem, "na_palavra": na_palavra, "t_palavra": a["t"] if a["achou"] else None, "t": t, "achou": a["achou"],
+               **({"ouvida": a["texto"]} if a["achou"] and a.get("texto") else {})}
+        self._ancoras.append(reg)
+        return t, {"na_palavra": na_palavra, "t_palavra": reg["t_palavra"], "achou": a["achou"]}
 
     def _formato_no_edl(self, edl: dict) -> dict:
         """15/12 (item 11): grava o formato pedido em `origem.formato_pedido` (a conferência `formato` reprova o filme que sair
@@ -731,8 +846,15 @@ class Resolvedor:
             for fd in b["falas"]:
                 if fd.get("fundo_de") and fd["fundo_de"] not in self.mom:
                     self.problemas.append(f"fala {fd['id']}: fundo_de {fd['fundo_de']} não existe no catálogo")
+        faltam = ancoras_que_faltam(d)
+        if faltam and self.exigir_ancora:                  # 16/12: sem âncora é erro da direção, não posição padrão
+            self.problemas += ["âncora: " + x for x in faltam]
+        elif faltam:
+            self.avisos.append(f"direção sem âncora na palavra (contrato de antes de 16/12): {len(faltam)} grafismo(s) na posição "
+                               "padrão do bloco")
         if self.problemas:
             raise ErroResolucao(self.problemas)
+        self._resolvidas = resolvidas
         self._vales_todas(resolvidas)
         self._juntar_falas(resolvidas)
         trilha = self._trilha()
@@ -1117,6 +1239,7 @@ class Resolvedor:
                     d = cb.get("dur") or min(2.0, span)
                     faixas.append((t, min(f1, t + d)))
                     t += d
+            faixas = self._cob_na_palavra(itens, faixas, f0, f1, L)
             for (cb, b, _), (t0, t1) in zip(itens, faixas):
                 if t1 - t0 >= 0.25:
                     cobertos.append(self._cob(cb, b, t0, t1, som, lento))
@@ -1176,6 +1299,34 @@ class Resolvedor:
                                    f"{self.formato['w']}x{self.formato['h']}; até {_br(self._amp[cid])}x com o enquadre); "
                                    "acima de 1,0 a imagem perde nitidez")
         return out
+
+    def _cob_na_palavra(self, itens: list, faixas: list, f0: float, f1: float, L) -> list:
+        """16/12 (onda 4): apoio e zoom de impacto com `na_palavra` entram na palavra - 0,1 s, dentro da janela da fala (`sobre`),
+        com a duração pedida. O som pontual do momento herda a âncora quando a cobertura não tem a dela (o som cai no plano do
+        momento, que agora está na palavra). Sem âncora, a faixa de sempre. Faixas que se cruzariam: a de antes acaba onde a
+        seguinte começa (nenhuma imagem de apoio por cima de outra)."""
+        sons_na = {}
+        for bb in self.d.get("blocos") or []:
+            for so in bb.get("sons") or []:
+                if so.get("papel") == "pontual" and so.get("na_palavra") and so.get("m"):
+                    sons_na.setdefault((bb["id"], so["m"]), so["na_palavra"])
+        novas, mexeu = [], False
+        for (cb, b, _), (a, z) in zip(itens, faixas):
+            na = cb.get("na_palavra") or sons_na.get((b["id"], cb["m"]))
+            if not na:
+                novas.append([a, z])
+                continue
+            o_que = "zoom de impacto" if cb.get("efeito") == "punch" else "apoio"
+            t, _anc = self._ancorar(str(na), f"{o_que} {cb['m']} ({b['id']})", L, f0, (f0, f1))
+            t = min(max(t, f0), max(f0, f1 - 0.25))
+            novas.append([t, min(f1, t + (z - a))])
+            mexeu = True
+        if not mexeu:
+            return faixas
+        ordem = sorted(range(len(novas)), key=lambda k: novas[k][0])
+        for i, j in zip(ordem, ordem[1:]):
+            novas[i][1] = min(novas[i][1], novas[j][0])
+        return [tuple(x) for x in novas]
 
     # --- pessoa dentro da cena (01/12, referência formato-cinema-podcast-deepstory)
     def _ref_cena(self, v: dict, L: dict) -> dict | None:
@@ -1446,10 +1597,19 @@ class Resolvedor:
                 motion.append({"id": f"chip_{b['id']}_{k}", "modelo": m["chip"]["modelo"], "de": round(de, 3), "ate": round(de + m["chip"]["dur"], 3),
                                "props": props_chip})
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["chip"], "g": -10, "pan": 0})
-            for k, tx in enumerate(b.get("texto_tela") or []):
-                de = bl["t0"] + 0.2 + k * m["texto_tela"]["dur"]
-                motion.append({"id": f"texto_{b['id']}_{k}", "modelo": m["texto_tela"]["modelo"], "de": round(de, 3), "ate": round(min(de + m["texto_tela"]["dur"], bl["t1"] + 0.5), 3),
-                               "props": {"titulo": tx, "x": m["texto_tela"].get("x", 60), "y": m["texto_tela"].get("y", 330)}})
+            for k, item in enumerate(b.get("texto_tela") or []):
+                tx, na = item_texto_tela(item)
+                anc = None
+                if na:
+                    # 16/12 (onda 4): na palavra que o texto nomeia (início - 0,1 s), procurada dentro do bloco
+                    de, anc = self._ancorar(na, f"texto de tela «{tx}» ({b['id']})", L, float(bl["t0"]), (float(bl["t0"]), float(bl["t1"])))
+                    ate = min(de + m["texto_tela"]["dur"], float(L["fecho_t"]))
+                else:                                       # contrato antigo: a posição padrão de sempre (a grade recusa a negativa)
+                    de = bl["t0"] + 0.2 + k * m["texto_tela"]["dur"]
+                    ate = min(de + m["texto_tela"]["dur"], bl["t1"] + 0.5)
+                motion.append({"id": f"texto_{b['id']}_{k}", "modelo": m["texto_tela"]["modelo"], "de": round(de, 3), "ate": round(ate, 3),
+                               "props": {"titulo": tx, "x": m["texto_tela"].get("x", 60), "y": m["texto_tela"].get("y", 330)},
+                               **({"ancora": anc} if anc else {})})
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["texto_tela"], "g": -12, "pan": 0})
             tr = m["transicoes"].get(b["saida"])
             corte = bl["t1"]
@@ -1627,14 +1787,45 @@ class Resolvedor:
                         self.avisos.append(f"{x['id']} entrou {_br(delta)} s depois: nasceria por cima do cartão {TIPO_MODELO[k]} do bloco {b['id']}")
                 return ate
 
+            ancs = b.get("na_palavra") if isinstance(b.get("na_palavra"), dict) else {}
+
+            def na(k: str, cur: float) -> float:
+                """16/12 (onda 4): com âncora, a peça nasce na palavra - 0,1 s (nunca antes do que já está na tela: o título do
+                gancho, a moldura e o cartão anterior). Sem âncora, o cursor de sempre."""
+                if not ancs.get(k):
+                    return cur
+                t, anc = self._ancorar(str(ancs[k]), f"{k} do bloco {b['id']}", L, t0, (t0, t1))
+                self._anc_peca = anc
+                if t < t0 - 1e-6 or t > limite - TIPO_MIN + 1e-6:
+                    # 16/12 (fechamento da onda 4, achado do revisor): palavra achada FORA do bloco (o `achar` procura no
+                    # filme todo quando não acha no bloco) puxava a peça para depois do fim do bloco: `por` a derrubava e o
+                    # cursor passava do limite, derrubando também a peça seguinte, que tinha a âncora certa. Aqui vale como
+                    # não achada: aviso, e a peça fica no lugar livre do bloco (o cursor), dentro do bloco.
+                    self._anc_peca = {**anc, "achou": False, "t_palavra": None}
+                    self.avisos.append(f"{k} do bloco {b['id']}: «{ancs[k]}» só aparece fora do bloco; entrou no lugar livre do "
+                                       f"bloco ({_br(cur)} s)")
+                    return min(cur, max(t0, limite - TIPO_MIN))
+                if t < cur - 1e-6:
+                    self.avisos.append(f"{k} do bloco {b['id']} entrou {_br(cur - t)} s depois da palavra: a tela estava ocupada")
+                return max(cur, t)
+
+            def poe(k: str, cur: float) -> float:
+                self._anc_peca = None
+                antes = len(motion)
+                fim = por(k, na(k, cur))
+                if self._anc_peca and len(motion) > antes:
+                    motion[antes]["ancora"] = self._anc_peca
+                # 16/12: o cursor nunca passa do limite do bloco (uma peça que não coube não empurra as seguintes para fora)
+                return min(fim, limite) if len(motion) > antes else cur
+
             for k in TIPO_TELA_CHEIA:
                 if b.get(k):
-                    cursor = por(k, cursor)
+                    cursor = poe(k, cursor)
             if falas:
                 cursor = max(cursor, min(v["t0"] for v in falas))
             for k in TIPO_SOBRE_CENA:
                 if b.get(k):
-                    cursor = por(k, cursor)
+                    cursor = poe(k, cursor)
 
             if b.get("pixelado"):
                 corte = t1
@@ -1887,7 +2078,9 @@ class Resolvedor:
                 t += d
         return {"chave": trilha["chave"], "bpm": trilha["bpm"], "fase": trilha.get("fase", 0.0), "emendas": emendas,
                 "ganho_db": tm.get("ganho_db", -14), "ducking": tm.get("ducking", {"db": 10, "desce": 0.4, "sobe": 0.55}),
-                "acorde_final": round(L["fecho_t"] + 0.6, 3)}
+                "acorde_final": round(L["fecho_t"] + 0.6, 3),
+                # 16/12 (fechamento da onda 4): o bpm de reserva (120, não medido) vai marcado para a montagem não o usar de grade
+                **({"bpm_medido": False} if trilha.get("bpm") and trilha.get("bpm_medido") is False else {})}
 
 
     # --- duas ou três músicas em sequência (M4)

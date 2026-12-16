@@ -409,6 +409,51 @@ def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int) -> tuple[np.
     return (amb * g[:, None]).astype(np.float32), {"cama": rel}
 
 
+# ------------------------------------------------------------------ 16/12: curva de energia vira automação de volume da trilha
+# Onda 4 da releitura (frente de ritmo). Antes a música tocava num nível só do começo ao fim (só o ducking mexia): o gancho calmo,
+# a prova e o AUGE tinham a mesma cama, e "A LINHA" v11 chegou ao clímax com a música no mesmo volume da explicação. Agora a
+# intensidade de cada bloco (a curva que o diretor escreve, 1 a 5, guardada em `blocos[].intensidade`) vira automação: o pico da
+# curva fica em 0 dB e cada ponto abaixo desce AUTOMACAO_DB_POR_NIVEL, até AUTOMACAO_MAX_DB. A subida para o pico é rápida (a
+# explosão cai no corte do auge), a descida é lenta. A automação entra ANTES do nível da cama (o LUFS pedido em `ganho_db`
+# continua valendo para a música inteira) e o ducking sob a fala continua por cima, igual. Curva plana ou blocos sem intensidade
+# (EDL antigo): nada muda.
+AUTOMACAO_DB_POR_NIVEL = 1.5
+AUTOMACAO_MAX_DB = 6.0
+RAMPA_SOBE_PICO_S = 0.08      # subida para o pico (o drop): quase seca, no corte
+RAMPA_S = 0.6                 # as outras trocas de nível: sem degrau audível
+
+
+def automacao_trilha(edl: dict, N: int) -> tuple[np.ndarray | None, dict]:
+    """Função pura: ganho linear por amostra (N) da trilha pela curva de intensidade dos blocos, ou None quando a curva é plana
+    ou não existe. Relatório: dB de cada bloco."""
+    blocos = sorted((b for b in edl.get("blocos") or [] if isinstance(b.get("intensidade"), (int, float))
+                     and b.get("t0") is not None and b.get("t1") is not None), key=lambda b: float(b["t0"]))
+    if not blocos:
+        return None, {"automacao": None}
+    topo = max(float(b["intensidade"]) for b in blocos)
+    if all(float(b["intensidade"]) == topo for b in blocos):
+        return None, {"automacao": "curva plana"}
+    dbs = [-min(AUTOMACAO_MAX_DB, (topo - float(b["intensidade"])) * AUTOMACAO_DB_POR_NIVEL) for b in blocos]
+    pts: list[tuple[float, float]] = []
+    for k, (b, g) in enumerate(zip(blocos, dbs)):
+        t0, t1 = float(b["t0"]), float(b["t1"])
+        if k > 0:
+            ant = dbs[k - 1]
+            r = RAMPA_SOBE_PICO_S if g > ant and g == 0.0 else RAMPA_S
+            ini = max(t0, pts[-1][0] + 1e-3) if pts else t0
+            pts.append((ini, ant))                            # a troca começa no corte e leva `r` s
+            pts.append((min(ini + r, max(ini + 1e-3, t1)), g))
+        else:
+            pts.append((t0, g))
+        pts.append((max(t1, pts[-1][0] + 1e-3), g))
+    xs = np.array([p[0] for p in pts])
+    ys = np.array([p[1] for p in pts])
+    tt = np.arange(N) / SR
+    g = (10 ** (np.interp(tt, xs, ys) / 20)).astype(np.float32)
+    # 16/12 (fechamento): bloco sem id (EDL escrito à mão) não derruba a mixagem; a automação é tempero
+    return g, {"automacao": {str(b.get("id") or f"bloco{k}"): round(d, 1) for k, (b, d) in enumerate(zip(blocos, dbs))}}
+
+
 DIRETO_SOB_REAL_DB = 6.0
 
 
@@ -471,6 +516,16 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
         lt = meter.integrated_loudness(trilha.astype(np.float64))
         if np.isfinite(lt):
             trilha = trilha * 10 ** ((float(tr.get("ganho_db", -14)) - lt) / 20)
+    # 16/12 (onda 4): a curva de intensidade dos blocos vira automação de volume, antes do ducking. Fechamento (achado do revisor):
+    # entra DEPOIS do LUFS da cama, só descendo (pico a 0 dB): antes o LUFS vinha depois e os blocos baixos puxavam o integrado
+    # para baixo, então o pico subia acima do nível antigo e a música ficava mais alta sob a voz no auge. E só no EDL do
+    # contrato de 16/12: a remontagem de versão antiga não muda a mixagem que o dono já ouviu.
+    rel_auto: dict = {"automacao": None}
+    from motor.etapas.montagem.trilha import contrato_onda4
+    if np.abs(trilha).max() > 0 and contrato_onda4(edl):
+        g_auto, rel_auto = automacao_trilha(edl, N)
+        if g_auto is not None:
+            trilha = trilha * g_auto[: len(trilha), None]
 
     gmus = None
     if reais is not None:                                   # o ambiente real segue a música (envelope ANTES do ducking)
@@ -556,6 +611,6 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
         margem = round(float(20 * np.log10(rv_ / rt_)), 1)
     return {"mix": str(saida / "mix.wav"), "stems": stems, "lufs": round(float(meter.integrated_loudness(mix.astype(np.float64))), 2),
             "true_peak_db": round(true_peak_db(mix), 2), "ganho_total_db": round(20 * np.log10(gt), 2), "voz_sobre_cama_db": margem,
-            "folga_extra_max_db": round(extra_max, 1), **rel_codec, **rel_amb,
+            "folga_extra_max_db": round(extra_max, 1), **rel_codec, **rel_amb, **rel_auto,
             **({"direto_sob_real": [p.get("id") for p in edl.get("planos", []) if p.get("som_direto_db") is not None
                                     and sob_ambiente_real(p, ambiente_em)]} if reais is not None else {})}

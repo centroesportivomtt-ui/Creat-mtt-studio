@@ -46,8 +46,8 @@
    "type": "number",
    "minimum": 1.0,
    "maximum": 1.25,
-   "default": 1.1,
-   "description": "Aceleração da fala (1,1 a 1,2 normalmente; 1,08 quando a pessoa já fala rápido)."
+   "default": 1.0,
+   "description": "Velocidade da fala. 16/12 (onda 4): 1,0 por padrão (fala natural; omita o campo). Acima de 1,0 só por decisão de direção, com motivo no conceito (pessoa que fala devagar demais); nunca para caber no tempo: para caber, corte fala."
   },
   "estilo": {
    "enum": [
@@ -280,6 +280,12 @@
           "atras"
          ],
          "default": "nenhum"
+        },
+        "na_palavra": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60,
+         "description": "16/12: as palavras exatas da fala (do 'sobre') em que a imagem de apoio entra; com efeito punch é o instante do zoom de impacto. Obrigatório quando 'sobre' é uma fala."
         }
        }
       }
@@ -287,9 +293,35 @@
      "texto_tela": {
       "type": "array",
       "maxItems": 4,
+      "description": "Texto de tela (rótulo) do bloco. 16/12: cada item é {texto, na_palavra}: na_palavra = as palavras exatas da fala em que o texto entra (copiadas do catálogo, como no de/ate da fala); o editor põe o texto no início dessa palavra - 0,1 s. Item só texto (string) é do contrato antigo: fica na posição padrão do bloco e, em direção nova, é erro.",
       "items": {
-       "type": "string",
-       "maxLength": 40
+       "maxLength": 40,
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 40
+        },
+        {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "texto",
+          "na_palavra"
+         ],
+         "properties": {
+          "texto": {
+           "type": "string",
+           "maxLength": 40
+          },
+          "na_palavra": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 60,
+           "description": "As palavras exatas da fala em que o texto entra (1 a 6 palavras)."
+          }
+         }
+        }
+       ]
       }
      },
      "chips": {
@@ -488,6 +520,12 @@
          "maximum": 3,
          "default": 2,
          "description": "Só no pontual: 1 discreto, 2 normal, 3 em destaque."
+        },
+        "na_palavra": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60,
+         "description": "16/12: só no pontual, as palavras exatas da fala em que o som cai (a cobertura do momento m entra nelas). Basta no som ou na cobertura do mesmo m."
         }
        }
       }
@@ -536,6 +574,43 @@
        }
       },
       "description": "Minimapa da rota (formato vida em jogo): chip no canto de cima à direita com a linha da rota, o ponto atual pulsando em vermelho, um traço que avança e o horário. Fica no ar o bloco todo (some no título do gancho e nos cartões de tela cheia, e sai da frente de texto_tela longo). Blocos colados com rota viram um mapa só: o traço anda de um para o outro. Para vídeo de dia/viagem com várias paradas."
+     },
+     "na_palavra": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "palavra_tela": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "description": "Palavras exatas da fala em que a palavra na tela entra."
+       },
+       "cores": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "description": "Palavras exatas da fala em que a palavra em cores entra."
+       },
+       "numero": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "description": "Palavras exatas da fala em que o cartão de número entra."
+       },
+       "relogio": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "description": "Palavras exatas da fala em que o cartão de relógio entra."
+       },
+       "contorno": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60,
+        "description": "Palavras exatas da fala em que a palavra em contorno entra."
+       }
+      },
+      "description": "16/12: âncora da palavra em tela do bloco: para cada recurso usado (palavra_tela, cores, numero, relogio, contorno), as palavras exatas da fala em que ele entra. O editor o põe no início da palavra - 0,1 s. Obrigatória para todo recurso de palavra em tela usado no bloco."
      }
     }
    }

@@ -14,6 +14,11 @@ Acelerar além do decidido para caber no tempo nunca é decisão: avisa sempre.
 
 Mede também palavras por segundo de fala (legenda / tempo de voz) e põe no valor, para calibrar (sem segurar nada).
 Só avisa (BLOQUEIA = False): «fala natural» pedida pelo dono é conferida e segurada por `pedido_atendido`.
+
+16/12 (onda 4 da releitura, frente de ritmo): o padrão virou 1,0 (motor/etapas/direcao.py, `PADRAO_VEL_FALA`). A régua desceu
+junto: QUALQUER aceleração acima de 1,0x sem decisão avisa (antes 1,1x passava calado, e era justamente o 1,1 padrão que acelerava
+91 de 108 filmes). E acelerar para caber no tempo avisa sempre, mesmo com decisão do diretor: a decisão é sobre o trecho, não
+sobre a duração (para caber, corta fala).
 """
 from __future__ import annotations
 
@@ -21,7 +26,7 @@ import re
 
 ID, BLOQUEIA = "taxa_fala", False
 
-LIMITE_VEL = 1.1                  # acima disto (com folga de 0,005) precisa de decisão
+LIMITE_VEL = 1.0                  # 16/12: o padrão é 1,0; acima disto (com folga de 0,005) precisa de decisão (era 1,1)
 FOLGA = 0.005
 _PARA_CABER = re.compile(r"fala acelerada de ([\d.,]+)x para ([\d.,]+)x para caber")
 
@@ -98,6 +103,14 @@ def conferir_edl(edl: dict, direcao: dict | None = None, pedidos: list | None = 
         if teto is None or p["vel"] > teto + FOLGA:
             sem_decisao.append(dict(p, decidido=teto))
     valor = {**m, "decisao": d, "sem_decisao": len(sem_decisao)}
+    caber = m["acelerou_para_caber"]
+    if caber and caber.get("para") and caber["para"] > (caber.get("de") or 1.0) + FOLGA and not d["confirmada"]:
+        # 16/12: acelerar para caber no tempo nunca é decisão, nem com o diretor tendo escolhido a velocidade do trecho
+        det = (f"o motor acelerou a fala de {caber['de']:.2f}x para {caber['para']:.2f}x para caber no tempo: para caber, corte fala; "
+               "não acelere")
+        if sem_decisao:
+            det += f" ({len(sem_decisao)} peça(s) acima de {LIMITE_VEL:.1f}x sem decisão)"
+        return {"ok": False, "valor": valor, "detalhe": det}
     if not sem_decisao:
         if m["acima"]:
             det = f"fala a até {m['vel_max']:.2f}x por decisão ({', '.join(d['fonte'])})"
@@ -108,9 +121,6 @@ def conferir_edl(edl: dict, direcao: dict | None = None, pedidos: list | None = 
     det = (f"fala acelerada sem decisão do diretor: {len(sem_decisao)} de {len(edl.get('voz') or [])} peça(s) acima de {LIMITE_VEL:.1f}x "
            f"(até {max(x['vel'] for x in sem_decisao):.2f}x")
     det += (")" if decidido == {None} else f"; o diretor decidiu {', '.join(f'{x:.2f}x' for x in sorted(v for v in decidido if v is not None))})")
-    if m["acelerou_para_caber"]:
-        det += (f"; o motor acelerou de {m['acelerou_para_caber']['de']:.2f}x para {m['acelerou_para_caber']['para']:.2f}x para caber no "
-                "tempo (para caber, corte fala; não acelere)")
     return {"ok": False, "valor": valor, "detalhe": det}
 
 

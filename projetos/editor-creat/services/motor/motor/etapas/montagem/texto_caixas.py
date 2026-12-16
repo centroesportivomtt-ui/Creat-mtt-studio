@@ -321,3 +321,92 @@ def caixa_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float
     if y is None:
         return (ZONA["esquerda"], H - ZONA["base"] - 190.0, W - ZONA["direita"], H - ZONA["base"])
     return (ZONA["esquerda"], float(y), W - ZONA["direita"], float(y) + 190.0)
+
+
+# ---------------------------------------------------------------- 16/12 (releitura, onda 4): caixas para a grade de camadas
+# A grade única de camadas (motor/etapas/camadas.py) precisa da caixa de TODO texto que dá para sobrepor, não só do gancho, da
+# legenda, do rótulo e do chip: a palavra na tela, a palavra em cores e o minimapa entram aqui, com a mesma conta dos modelos
+# (palavra_tela.js, palavra_cores.js, minimapa.js). Por que: nos 116 EDLs do ar a sobreposição só era vista no quadro pronto.
+def _alt_desenho(txt: str, arquivo: str, px: float) -> float:
+    """Altura do desenho das letras (ascendente + descendente reais) em px, como o measureText do canvas."""
+    try:
+        f = _fonte(arquivo, 100)
+        b = f.getbbox(txt or "H")
+        return float(b[3] - b[1]) * float(px) / 100.0
+    except Exception:  # noqa: BLE001 - sem a fonte: 0,74 do corpo (caixa alta da Anton)
+        return 0.74 * float(px)
+
+
+def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    """palavra_tela.js: letras com 9% da altura, quebra em 2 linhas antes de encolher abaixo de 80%, centro em y 0,70, preso
+    na zona segura. A caixa inclui o respiro (pd) das linhas."""
+    cru = str(props.get("texto") or "").strip().upper()
+    L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
+    larg, cx = R - L, (L + R) / 2
+    h100 = max(1e-6, _alt_desenho("H", ANTON, 100))
+    alvo = int(float(props.get("altura") or 0.09) * H / (h100 / 100))
+
+    def cabe(ls):
+        return int(min((larg * 0.98) / 1.08 / max(1e-6, largura(s, ANTON, 100) / 100) for s in ls))
+    linhas = [s.strip() for s in cru.split("|") if s.strip()][:2] if "|" in cru else [cru]
+    if len(linhas) == 1 and cabe(linhas) < alvo * 0.8 and " " in cru:
+        ps = cru.split()
+        linhas = min(([" ".join(ps[:k]), " ".join(ps[k:])] for k in range(1, len(ps))),
+                     key=lambda par: max(largura(par[0], ANTON, 100), largura(par[1], ANTON, 100)))
+    px = min(alvo, cabe(linhas))
+    pd, vao = round(px * 0.05), round(px * 0.1)
+    alt = sum(_alt_desenho(s, ANTON, px) for s in linhas) + vao * (len(linhas) - 1)
+    topo = round(H * float(props.get("y") or 0.7) - alt / 2)
+    topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * 0.06)))
+    w = max(largura(s, ANTON, px) for s in linhas)
+    return (cx - w / 2 - pd, topo - pd, cx + w / 2 + pd, topo + alt + pd)
+
+
+def caixa_palavra_cores(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    """palavra_cores.js: Inter Black com ~62% da largura (máx. 330 px), centro em y 0,60, com o pulinho das letras (14%)."""
+    txt = str(props.get("texto") or "")
+    L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
+    w100 = max(1e-6, largura(txt, INTER_BLACK, 100))
+    px = int(min(float(props.get("maior") or 330), float(props.get("largura") or 0.62) * W / (w100 / 100), (R - L - 8) / (w100 / 100)))
+    alt, hop = _alt_desenho(txt, INTER_BLACK, px), round(px * 0.14)
+    topo = round(H * float(props.get("y") or 0.6) - alt / 2)
+    topo = max(ZONA["topo"] + 16 + hop, min(topo, H - ZONA["base"] - 20 - alt))
+    w = largura(txt, INTER_BLACK, px)
+    cx = (L + R) / 2
+    return (cx - w / 2, topo - hop, cx + w / 2, topo + alt)
+
+
+def caixa_minimapa(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    """minimapa.js: 320 x 124 no canto de cima à direita da zona segura, 16 px de folga."""
+    x0, y0 = W - ZONA["direita"] - 16 - 320, ZONA["topo"] + 16
+    return (x0, y0, x0 + 320, y0 + 124)
+
+
+def caixa_camada(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float] | None:
+    """A caixa (px do quadro 9:16 de referência) de uma camada de texto do `motion`, ou None quando o modelo não é texto
+    que se mede aqui (transição, cartão de tela cheia, fecho, legenda: a legenda tem as páginas dela em `layout_legenda`)."""
+    p = camada.get("props") or {}
+    mod = str(camada.get("modelo") or "")
+    try:
+        if mod.startswith("gancho"):
+            return caixa_gancho(p, W, H)
+        if mod == "rotulo":
+            return caixa_rotulo(p, W)
+        if mod == "chip":
+            return caixa_chip(p, W, H)
+        if mod == "chip_serie":                         # canto de baixo, placa mais baixa que o chip de nome (topo ~1365)
+            return (ZONA["esquerda"], H - ZONA["base"] - 115.0, W - ZONA["direita"], H - ZONA["base"])
+        if mod == "palavra_tela":
+            return caixa_palavra_tela(p, W, H)
+        if mod == "palavra_cores":
+            return caixa_palavra_cores(p, W, H)
+        if mod == "minimapa":
+            return caixa_minimapa(p, W, H)
+    except Exception:  # noqa: BLE001 - prop estranha de EDL antigo: a camada não entra na conta (nunca quebra)
+        return None
+    return None
+
+
+def sobrepoe(a, b, tol: float = 4.0) -> bool:
+    """Duas caixas (x0, y0, x1, y1) se cruzam por mais de `tol` px nos dois eixos."""
+    return min(a[2], b[2]) - max(a[0], b[0]) > tol and min(a[3], b[3]) - max(a[1], b[1]) > tol

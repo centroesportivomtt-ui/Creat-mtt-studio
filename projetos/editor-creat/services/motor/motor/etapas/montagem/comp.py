@@ -555,8 +555,14 @@ def cobertura_por_linha(texto: np.ndarray, a: np.ndarray) -> float:
     return pior
 
 
-OCULTO_MAX = 0.30          # a pessoa pode cobrir até 30% da linha mais coberta do texto de trás (p90 da janela)
+# 16/12 (releitura, onda 4, "letra legível"): o título atrás da pessoa precisa de pelo menos 90% das letras visíveis em TODO
+# quadro da janela (0 a 2,3 s no gancho). Antes valia o p90 da janela com até 30% coberto: 1 quadro em 10 podia esconder a
+# palavra inteira e 30% de "SOBRE DIETA" já é "SOB…TA". Agora a régua é o pior quadro (máximo), na linha mais coberta.
+VISIVEL_MIN = 0.90         # parte mínima de cada linha do texto de trás que fica visível, em todo quadro
+OCULTO_MAX = round(1.0 - VISIVEL_MIN, 2)     # 0,10: a pessoa cobre no máximo 10% da linha mais coberta, no pior quadro
+EFEITO_MIN = 0.02          # abaixo disto a pessoa não passa na frente de verdade (o "atrás" não aparece)
 DESLOCA = (0.0, -0.08, -0.16, 0.08, -0.24)   # posições testadas para o texto de trás (fração da altura), na ordem de preferência
+ESCALAS = (1.0, 0.85, 0.72)  # 16/12: escalas testadas (o título menor cabe acima da cabeça ou entre os ombros)
 ZONA = (0.06, 0.78)        # o texto deslocado não sai da zona segura vertical do Reels
 
 
@@ -572,6 +578,45 @@ def deslocar(val, dy: int, H: int):
     return ("rgba", max(0, a), min(H, b), rgb[c0:c1], al[c0:c1], *val[5:])
 
 
+def escalar(val, s: float, W: int, H: int):
+    """16/12: camada RGBA do kit escalada `s` em volta do centro da caixa dela (cortada nas bordas do quadro). s = 1: a mesma.
+    Reduzir com INTER_AREA: a letra menor continua nítida (nunca amplia: as escalas testadas são <= 1)."""
+    if val is None or val[0] != "rgba" or abs(s - 1.0) < 1e-6:
+        return val
+    cv2 = _cv2()
+    y0, y1, x0, x1, rgb, al = _rgba(val)
+    h, w = y1 - y0, x1 - x0
+    nh, nw = max(1, int(round(h * s))), max(1, int(round(w * s)))
+    # 16/12 (fechamento da onda 4, achado do revisor): a camada do kit tem alfa DIRETO (RGB do pixel transparente = 0). Reduzir
+    # RGB e alfa separados puxava a cor da borda para o preto (anel escuro em volta da letra branca). Pré-multiplica o RGB pelo
+    # alfa antes do resize e divide depois: a borda fica com a cor da letra e só o alfa cai.
+    af = np.asarray(al, dtype=np.float32).reshape(h, w, 1) / 255.0
+    pm = np.asarray(rgb, dtype=np.float32) * af
+    pm2 = cv2.resize(pm, (nw, nh), interpolation=cv2.INTER_AREA).reshape(nh, nw, -1)
+    af2 = cv2.resize(af.reshape(h, w), (nw, nh), interpolation=cv2.INTER_AREA).reshape(nh, nw, 1)
+    r2 = np.where(af2 > 1e-4, pm2 / np.maximum(af2, 1e-4), 0.0)
+    r2 = np.clip(np.rint(r2), 0, 255).astype(rgb.dtype).reshape((nh, nw) + tuple(np.asarray(rgb).shape[2:]))
+    a2 = np.clip(np.rint(af2 * 255.0), 0, 255).astype(al.dtype).reshape(nh, nw, 1)
+    ny0, nx0 = int(round((y0 + y1) / 2 - nh / 2)), int(round((x0 + x1) / 2 - nw / 2))
+    cy0, cx0 = max(0, -ny0), max(0, -nx0)
+    cy1, cx1 = nh - max(0, ny0 + nh - H), nw - max(0, nx0 + nw - W)
+    if cy1 <= cy0 or cx1 <= cx0:
+        return None
+    return ("rgba", ny0 + cy0, ny0 + cy1, np.ascontiguousarray(r2[cy0:cy1, cx0:cx1]), np.ascontiguousarray(a2[cy0:cy1, cx0:cx1]),
+            nx0 + cx0, nx0 + cx1)
+
+
+def posicionar_atras(val, cand, W: int, H: int):
+    """16/12: o texto de trás numa posição candidata (deslocamento, escala); aceita o deslocamento sozinho (formato antigo)."""
+    d, s = cand if isinstance(cand, tuple) else (float(cand or 0.0), 1.0)
+    return deslocar(escalar(val, s, W, H), int(round(d * H)), H)
+
+
+def candidatos_atras() -> list[tuple[float, float]]:
+    """Na ordem de preferência: o tamanho da direção em todas as alturas, depois cada escala menor em todas as alturas."""
+    return [(d, s) for s in ESCALAS for d in DESLOCA]
+
+
 def janelas(ks: list[int]) -> list[tuple[int, int]]:
     """Quadros seguidos viram janelas [a, b)."""
     out = []
@@ -583,19 +628,39 @@ def janelas(ks: list[int]) -> list[tuple[int, int]]:
     return out
 
 
-def escolher_posicao(cobertura: dict[float, list[float]], vazio: bool) -> tuple[float | None, str]:
-    """Função pura: cobertura[desloc] = parte do texto coberta pela pessoa, por quadro. Devolve (deslocamento, motivo); None =
-    texto vai para a FRENTE (nenhuma posição se lê). Prefere a posição original; entre as legíveis, a que tem a pessoa
-    passando na frente de verdade (>= 5% coberto), senão a original."""
+def escolher_posicao(cobertura: dict, vazio: bool) -> tuple:
+    """Função pura: cobertura[candidato] = parte da linha mais coberta do texto sob a pessoa, por quadro. O candidato é o
+    deslocamento (float, formato antigo) ou (deslocamento, escala). Devolve (candidato, motivo); None = texto vai para a
+    FRENTE (nenhuma posição se lê).
+
+    16/12 (onda 4): legível = no PIOR quadro a pessoa cobre no máximo OCULTO_MAX (90% das letras visíveis em todo quadro;
+    antes era o p90 até 30%). Ordem: tamanho da direção em todas as alturas, depois as escalas menores; entre as legíveis, a
+    primeira em que a pessoa passa na frente de verdade (>= EFEITO_MIN no pior quadro), senão a primeira legível."""
     if vazio:
         return 0.0, "sem pessoa na janela: texto normal"
-    p90 = {d: float(np.percentile(v, 90)) if v else 0.0 for d, v in cobertura.items()}
-    legiveis = [d for d in DESLOCA if d in p90 and p90[d] <= OCULTO_MAX]
+    if not cobertura:
+        return None, "sem medida da pessoa: texto na frente"
+    pior = {c: max(v) if v else 0.0 for c, v in cobertura.items()}
+
+    def chave(c):
+        return c if isinstance(c, tuple) else (float(c), 1.0)
+    ordem = {c: i for i, c in enumerate(candidatos_atras())}
+    cands = sorted(pior, key=lambda c: ordem.get(chave(c), len(ordem)))
+    legiveis = [c for c in cands if pior[c] <= OCULTO_MAX + 1e-9]
     if not legiveis:
-        return None, f"a pessoa cobriria {min(p90.values()):.0%} do texto em qualquer posição: texto na frente"
-    com_efeito = [d for d in legiveis if p90[d] >= 0.05]
-    d = (com_efeito or legiveis)[0]
-    return d, f"atrás da pessoa, {p90[d]:.0%} coberto" + (f", deslocado {d:+.0%} da altura" if d else "")
+        m = min(pior.values())
+        return None, (f"a pessoa cobriria {m:.0%} do texto em algum quadro em qualquer altura e escala (só {1 - m:.0%} visível; "
+                      f"mínimo {VISIVEL_MIN:.0%}): texto na frente")
+    # 16/12 (fechamento da onda 4, achado do revisor): o tamanho da direção legível vence qualquer escala menor, mesmo sem o
+    # efeito atrás (antes «85% do tamanho com 5% coberto» vencia «100% do tamanho com 0% coberto» só pelo efeito, e o título do
+    # gancho perdia 15% a 28% do tamanho). Reduz só quando nenhuma altura no tamanho da direção se lê.
+    cheio = [c for c in legiveis if abs(chave(c)[1] - 1.0) < 1e-6]
+    grupo = cheio or legiveis
+    com_efeito = [c for c in grupo if pior[c] >= EFEITO_MIN]
+    c = (com_efeito or grupo)[0]
+    d, s = chave(c)
+    return c, (f"atrás da pessoa, no pior quadro {pior[c]:.0%} coberto ({1 - pior[c]:.0%} visível)"
+               + (f", deslocado {d:+.0%} da altura" if d else "") + (f", {s:.0%} do tamanho" if abs(s - 1.0) > 1e-6 else ""))
 
 
 def compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str | None, saida: pathlib.Path, *,
@@ -784,6 +849,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     guardadas: dict[int, np.ndarray] = {}
     estado_fim: dict[int, tuple[int, list]] = {}
     pessoa["janelas_atras"] = []
+    pessoa["avisos"] = []                                    # 16/12: título que não coube atrás da pessoa (foi para a frente)
     if rec is not None and dir_overlay_atras:
         ks = ov_atras.presentes(k for k in range(fa, fb) if k in plano_de)
         for a0, b0 in janelas(ks):
@@ -815,24 +881,40 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     a = mascara_na_cena(a, tf_cena(i))
                 pessoa_vista = pessoa_vista or float(a.mean()) > 0.02
                 val = ov_atras.pegar(k)
-                for d in DESLOCA:
-                    v = deslocar(val, int(round(d * H)), H)
-                    if d != 0.0 and (v is None or (v[0] == "rgba" and (v[1] < ZONA[0] * H or v[2] > ZONA[1] * H))):
-                        fora_da_zona.add(d)                  # um quadro fora da zona segura já tira a posição inteira
+                for cand in candidatos_atras():              # 16/12: altura E escala (antes só a altura)
+                    if cand in fora_da_zona:
                         continue
-                    cob.setdefault(d, []).append(cobertura(v, a))
+                    v = posicionar_atras(val, cand, W, H)
+                    if cand != (0.0, 1.0) and (v is None or (v[0] == "rgba" and (v[1] < ZONA[0] * H or v[2] > ZONA[1] * H))):
+                        fora_da_zona.add(cand)               # um quadro fora da zona segura já tira a posição inteira
+                        cob.pop(cand, None)
+                        continue
+                    cob.setdefault(cand, []).append(cobertura(v, a))
             if rd is not None and hasattr(rd, "close"):
                 rd.close()
             if i_atual is not None and hasattr(rec, "_estado"):
                 estado_fim[b0] = (i_atual, list(rec._estado))   # a composição continua a memória do modelo depois da janela
-            d, motivo = escolher_posicao({x: v for x, v in cob.items() if x not in fora_da_zona}, not pessoa_vista)
+            cob_ok = {x: v for x, v in cob.items() if x not in fora_da_zona}
+            d, motivo = escolher_posicao(cob_ok, not pessoa_vista)
+            if d is not None and not isinstance(d, tuple):
+                d = (float(d), 1.0)                          # "sem pessoa": a posição da direção
             if d is None:                                    # texto foi para a frente: só fica a máscara de quem vai desfocar
                 for k in range(a0, b0):
                     if not PESSOA.usa_mascara(planos[plano_de[k]]):
                         guardadas.pop(k, None)
+                pior = min((max(v) for v in cob_ok.values() if v), default=None)
+                pessoa["avisos"].append(
+                    f"texto de trás de {a0 / FPS:.2f} a {b0 / FPS:.2f} s: nenhuma altura nem escala deixa {VISIVEL_MIN:.0%} das letras "
+                    f"visíveis em todo quadro" + (f" (melhor: {1 - pior:.0%})" if pior is not None else "")
+                    + "; entrou na frente da pessoa, sem o efeito atrás")
             for k in range(a0, b0):
                 posicao[k] = d
-            pessoa["janelas_atras"].append({"de": round(a0 / FPS, 2), "ate": round(b0 / FPS, 2), "deslocamento": d, "decisao": motivo})
+            pior_esc = max(cob_ok.get(d) or [0.0]) if d is not None else None
+            pessoa["janelas_atras"].append({"de": round(a0 / FPS, 2), "ate": round(b0 / FPS, 2),
+                                            "deslocamento": d[0] if d is not None else None,
+                                            "escala": d[1] if d is not None else None,
+                                            "visivel_min": round(1.0 - pior_esc, 3) if pior_esc is not None else None,
+                                            "decisao": motivo})
 
     def frente(img, k):
         """Quadro sem plano por baixo (buraco/fecho): a camada de trás entra por cima, sem máscara."""
@@ -921,12 +1003,12 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             na_cena = rd2 is not None and f2 is not None
             atras_val = ov_atras.pegar(k)
             a = None
-            d_at = posicao.get(k, 0.0)
+            d_at = posicao.get(k, (0.0, 1.0))
             if atras_val is not None and d_at is None:     # nenhuma posição legível: o texto entra na frente
                 atras_val, atras_frente = None, atras_val
             else:
                 atras_frente = None
-                atras_val = deslocar(atras_val, int(round((d_at or 0.0) * H)), H)
+                atras_val = posicionar_atras(atras_val, d_at, W, H)   # 16/12: altura e escala da passada prévia
             if rec is not None and (desf > 0 or dest > 0 or pele > 0 or atras_val is not None or na_cena):
                 tm = time.time()
                 if k in estado_fim and estado_fim[k][0] == i:   # saiu da janela guardada: o modelo segue quente, sem pulo
@@ -1233,6 +1315,7 @@ def _juntar_pessoa(rs: list[dict]) -> dict:
     out["ms_mascara"] = round(sum(p.get("ms_mascara", 0.0) * p.get("quadros_mascara", 0) for p in ps)
                               / max(1, out["quadros_mascara"]), 1)
     out["janelas_atras"] = [j for p in ps for j in p.get("janelas_atras", [])]
+    out["avisos"] = [a for p in ps for a in p.get("avisos", [])]   # 16/12
     vistos: set = set()
     out["cena_planos"] = [c for p in ps for c in p.get("cena_planos", []) if not (c["plano"] in vistos or vistos.add(c["plano"]))]
     return out

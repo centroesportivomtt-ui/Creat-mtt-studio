@@ -8,6 +8,8 @@
 //   palavras: [{ p: "CADA", i: 2.60, f: 2.85 }, ...]  tempos absolutos (ex.: transcrição do faster-whisper)
 //   porPagina: máximo de palavras por página quando não há "|" (3)
 //   y: centro da legenda em fração da altura (0.60)   tamanho: px (104)   largura: fração útil (0.78)
+import { destaqueDaPagina, cssContorno } from "../destaque.js";
+
 export default function legenda(ctx, c) {
   const { el, tl, EASE, DUR, W, H } = ctx;
   const p = c.props;
@@ -55,6 +57,8 @@ export default function legenda(ctx, c) {
     });
     const ini = pag[0].i;
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
+    // 16/12 (onda 4): cor de destaque desta página pelo contraste medido no fundo (motor); sem medida, o âmbar de sempre
+    const dq = destaqueDaPagina(p, ini, fim, "#F5B84D");
     tl.set(caixa, { display: "none" }, c.de);
     tl.set(caixa, { display: "block" }, ini);
     tl.set(caixa, { display: "none" }, fim);
@@ -73,7 +77,8 @@ export default function legenda(ctx, c) {
       tl.set(s, { opacity: 1 }, ini);
       tl.fromTo(s, { scale: 1.12, y: 8 }, { scale: 1, y: 0, duration: DUR.palavra, ease: EASE.chegadaForte, immediateRender: false }, w.i);
       // ativa: âmbar enquanto é a palavra falada; depois volta a branco (palavra-chave continua âmbar)
-      tl.set(s, { color: "#F5B84D" }, w.i);
+      tl.set(s, { color: dq.cor }, w.i);
+      if (dq.contorno && w.chave) Object.assign(s.style, cssContorno(dq.contorno, tam));
       const sai = k < pag.length - 1 ? pag[k + 1].i : null;
       if (sai !== null && !w.chave) tl.to(s, { color: "#FFFFFF", duration: 0.1, ease: "none", immediateRender: false }, sai);
       s.classList.add("mk-leg");

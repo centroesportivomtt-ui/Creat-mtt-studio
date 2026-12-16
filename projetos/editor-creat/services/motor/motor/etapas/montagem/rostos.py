@@ -15,6 +15,12 @@ Como decide (regra em 5 linhas):
 4. Legenda: o `legendas.y` do filme é o que minimiza o cruzamento somado de todas as páginas; plano em que ele ainda cruza
    ganha um `legendas.y_trechos` [t0, t1, y] do plano inteiro (nunca por palavra: a legenda não pula a cada palavra).
 5. Empate: a posição mais perto da que a direção escolheu. Sem rosto, sem detector ou com erro: nada muda.
+6. (16/12, onda 4) Altura estável: todo `y_trechos` (da direção, do conserto ou deste passo) é alinhado aos cortes. Cada
+   plano tem UMA altura de legenda; a troca só acontece no corte (`alinhar_trechos`, conferido por `saltos_no_plano`).
+7. (16/12, onda 4) Cor do destaque pelo contraste: o fundo de cada página (os mesmos quadros lidos para achar o rosto, no
+   enquadramento do filme) decide a cor da palavra-chave dentro da paleta da peça, com razão WCAG >= 4,5 contra o fundo
+   local; nenhuma cor da paleta chega lá: a melhor ganha contorno (preto ou branco, >= 4,5 contra a própria cor). Decisão
+   em `origem.texto_rosto.destaque.trechos` [de, ate, cor, contorno]; na cinética também `legendas.corChave` (filme).
 
 Marca: `edl.origem.texto_rosto` (algoritmo, o que mudou, cruzamentos previstos antes/depois e `marca` = impressão do texto e
 dos planos DEPOIS do ajuste). Rodar de novo no mesmo EDL não faz nada; o master 4K remonta com a mesma decisão.
@@ -33,7 +39,7 @@ import numpy as np
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
-ALGO = "tr1"
+ALGO = "tr2"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste
 EPS = 0.004                # cobertura abaixo disto é zero (borda de sombra)
 PASSO_GANCHO = 0.45        # amostra do título a cada 0,45 s
 MARGEM_PX = 10             # respiro entre o texto e o rosto, além da folga do rosto
@@ -45,6 +51,10 @@ GRADE_Y = [round(0.30 + 0.01 * k, 2) for k in range(51)]      # centro da legend
 PESO_MIOLO = 3.0           # o miolo do rosto (olhos à boca) pesa 4x o resto do rosto
 PESO_CABELO = 0.3          # texto em cima do cabelo conta 30% do que contaria em cima do rosto
 GANHO_TRECHO = 0.02        # o plano só ganha altura própria se o cruzamento cai pelo menos isto
+REDUZ = 8                  # 16/12: o fundo da legenda é medido num quadro de W/8 x H/8 (135 x 240 no 9:16)
+CONTRASTE_MIN = 4.5        # 16/12: razão WCAG mínima do destaque contra o fundo local (o pedido do dono: nunca ilegível)
+FUNDO_PCT = 20             # o fundo de uma página vale o percentil 20 da razão: 80% do fundo sob a letra passa
+FOLGA_FUNDO = 12           # px em volta das caixas da página que também contam como fundo (a borda da letra)
 MODELOS_PRONTOS = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica", "legenda_cinema")
 
 
@@ -101,14 +111,19 @@ def janela_plano(p: dict, t: float, fw: int, fh: int, W: int, H: int, rosto_cx: 
     return x - ww / 2, y - wh / 2, ww, wh
 
 
-def rostos_no_quadro(p: dict, t: float, quadro, detector, W: int, H: int) -> list[tuple[float, float, float, float]]:
-    """Rostos (x0, y0, x1, y1) em px do FILME no instante t do plano `p`, a partir do quadro da fonte."""
+def rostos_no_quadro(p: dict, t: float, quadro, detector, W: int, H: int, janela_out: list | None = None) -> list[tuple[float, float, float, float]]:
+    """Rostos (x0, y0, x1, y1) em px do FILME no instante t do plano `p`, a partir do quadro da fonte.
+    16/12: `janela_out` recebe a janela do plano no quadro da fonte (px), a mesma que o filme mostra (o fundo da legenda)."""
     fh, fw = quadro.shape[:2]
     caixas = [b for b in detector.detectar(quadro) if b[2] > 0 and b[3] > 0]
     if not caixas:
+        if janela_out is not None:
+            janela_out.append(janela_plano(p, t, fw, fh, W, H))
         return []
     maior = max(caixas, key=lambda b: b[2] * b[3])
     x0, y0, ww, wh = janela_plano(p, t, fw, fh, W, H, rosto_cx=maior[0] + maior[2] / 2, rosto_cy=maior[1] + maior[3] / 2)
+    if janela_out is not None:
+        janela_out.append((x0, y0, ww, wh))
     out = []
     for bx, by, bw, bh, *_ in caixas:
         a = ((bx * fw - x0) / ww * W, (by * fh - y0) / wh * H, ((bx + bw) * fw - x0) / ww * W, ((by + bh) * fh - y0) / wh * H)
@@ -257,7 +272,9 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     if detector is None:
         detector = _detector_padrao(cfg)
     if detector is None:
-        return {"pulado": True, "motivo": "sem detector de rosto no disco"}
+        # 16/12: sem detector a altura ainda fica estável no plano (alinhar não precisa de rosto); a cor fica como está
+        alinhados = _alinhar_no_edl(edl, None, W, H) if tem_leg else None
+        return {"pulado": True, "motivo": "sem detector de rosto no disco", **({"trechos_alinhados": alinhados} if alinhados is not None else {})}
     if ler is None:
         ler = leitor_ffmpeg(fontes, edl)
     if atras_possivel is None:
@@ -276,10 +293,17 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     for pg in paginas0:
         for t in _amostras_pagina(edl, pg["de"], pg["ate"]):
             tempos.add(t)
-    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads)
+    fundos: dict = {}
+    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos)
     if not any(rostos.values()):
         rel = {"algo": ALGO, "amostras": len(rostos), "rostos": 0, "mudou": [], "s": round(time.time() - t_ini, 2),
                "resumo": None}
+        if tem_leg:                                      # 16/12: sem rosto, a altura e a cor do destaque ainda valem
+            alinhados = _alinhar_no_edl(edl, None, W, H)
+            if alinhados is not None:
+                rel["trechos_alinhados"] = alinhados
+            rel["destaque"] = decidir_destaque(edl, fundos, W, H)
+            rel["saltos_no_plano"] = saltos_no_plano(edl, W, H)
         origem["texto_rosto"] = {**rel, "marca": marca(edl)}
         return rel
 
@@ -332,12 +356,24 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         leg_rel = {"y_antes": y_antes, "y": y_novo, "trechos": escritos}
         if abs(y_novo - y_antes) > 1e-6 or escritos:
             mudou.append({"texto": "legenda", **leg_rel})
+    # 4) 16/12: altura estável (cada plano com uma altura, troca só no corte) e cor do destaque pelo fundo de cada página
+    extra_rel: dict = {}
+    if tem_leg:
+        av_alt: list = []
+        alinhados = _alinhar_no_edl(edl, rostos, W, H, obst=obst, avisos=av_alt)
+        if alinhados is not None:
+            extra_rel["trechos_alinhados"] = alinhados
+        if av_alt:
+            extra_rel["avisos_altura"] = av_alt
+        extra_rel["destaque"] = decidir_destaque(edl, fundos, W, H)
+        extra_rel["saltos_no_plano"] = saltos_no_plano(edl, W, H)
     depois = _cruzamentos(OV, edl, rostos, W, H)
     resumo = _resumo(como_g, leg_rel, mudou)
     rel = {"algo": ALGO, "detector": getattr(detector, "nome", "?"), "amostras": len(rostos),
            "rostos": sum(1 for v in rostos.values() if v), "mudou": mudou,
            "cruzamentos_previstos": {"antes": antes, "depois": depois},
-           "trechos_escritos": (leg_rel or {}).get("trechos") or [], "s": round(time.time() - t_ini, 2), "resumo": resumo}
+           "trechos_escritos": (leg_rel or {}).get("trechos") or [], "s": round(time.time() - t_ini, 2), "resumo": resumo,
+           **extra_rel}
     origem["texto_rosto"] = {**rel, "marca": marca(edl)}
     return rel
 
@@ -385,7 +421,21 @@ def _amostras_pagina(edl: dict, de: float, ate: float) -> list[float]:
     return out
 
 
-def _medir_rostos(edl, tempos, ler, detector, W, H, threads) -> dict[float, list]:
+def fundo_no_filme(quadro, janela: tuple, W: int, H: int) -> np.ndarray | None:
+    """16/12: o que o filme mostra naquele instante (a janela do plano no quadro da fonte), reduzido a W/REDUZ x H/REDUZ,
+    para medir o fundo da legenda sem guardar o quadro inteiro. Sem a cor do plano (a grade muda pouco a luminância; a
+    folga fica no limiar)."""
+    import cv2
+    fh, fw = quadro.shape[:2]
+    x0, y0, ww, wh = janela
+    a, b = max(0, int(round(x0))), min(fw, int(round(x0 + ww)))
+    c, d = max(0, int(round(y0))), min(fh, int(round(y0 + wh)))
+    if b - a < 4 or d - c < 4:
+        return None
+    return cv2.resize(quadro[c:d, a:b], (max(1, W // REDUZ), max(1, H // REDUZ)), interpolation=cv2.INTER_AREA)
+
+
+def _medir_rostos(edl, tempos, ler, detector, W, H, threads, fundos: dict | None = None) -> dict[float, list]:
     pedidos = []
     for t in tempos:
         p = plano_em(edl, t)
@@ -396,10 +446,18 @@ def _medir_rostos(edl, tempos, ler, detector, W, H, threads) -> dict[float, list
         lidos = list(ex.map(lambda tp: (tp[0], tp[1], _ler(ler, tp)), pedidos))
     out = {}
     for t, p, q in lidos:
+        jan: list = []
         try:
-            out[t] = [] if q is None else rostos_no_quadro(p, t, q, detector, W, H)
+            out[t] = [] if q is None else rostos_no_quadro(p, t, q, detector, W, H, janela_out=jan)
         except Exception:  # noqa: BLE001
             out[t] = []
+        if fundos is not None and q is not None and jan:
+            try:
+                f = fundo_no_filme(q, jan[0], W, H)
+                if f is not None:
+                    fundos[t] = f
+            except Exception:  # noqa: BLE001 - sem o fundo naquele instante: a cor do destaque fica como está
+                pass
     return out
 
 
@@ -567,3 +625,245 @@ def _cruzamentos(OV, edl: dict, rostos: dict, W: int, H: int) -> int:
             n += 1
     return n
 
+
+
+# ---------------------------------------------------------------- 16/12 (onda 4): altura da legenda estável dentro do plano
+# Antes: `y_trechos` vindos da direção ou do conserto podiam começar e acabar no meio de um plano, e a página seguinte, ainda
+# no mesmo plano, pulava de altura (a régua da releitura: "altura da legenda fixa dentro do plano e trocada só no corte").
+# Agora cada plano fica com UMA altura: a do trecho que melhor serve aquele plano inteiro (menos rosto coberto, sem sair da
+# zona segura, sem bater em rótulo/chip/título; empate: o que cobre mais tempo do plano). As bordas viram os cortes.
+def _fora_da_zona(pg: dict, y: float, H: int) -> float:
+    rects = TC.posicionar(pg, y, H)
+    if not rects:
+        return 0.0
+    topo, pe = min(r[1] for r in rects), max(r[3] for r in rects)
+    return 1.0 if (topo < TC.ZONA["topo"] - TOL_ZONA or pe > H - TC.ZONA["base"] + TOL_ZONA) else 0.0
+
+
+def alinhar_trechos(planos: list[dict], trechos: list, y_padrao: float, custo=None) -> list[list[float]]:
+    """Função pura: `trechos` [t0, t1, y] em qualquer tempo -> trechos com as bordas nos cortes (um y por plano).
+    `custo(plano, y)` (opcional) escolhe entre as alturas que tocam o plano; sem ele vale a que cobre mais tempo do plano.
+    O plano que nenhum trecho toca fica no `y_padrao` (sem trecho). Planos vizinhos com a mesma altura viram um trecho só."""
+    trs = [(float(a), float(b), float(y)) for a, b, y in trechos or [] if float(b) > float(a)]
+    if not trs:
+        return []
+    out: list[list[float]] = []
+    for p in sorted(planos or [], key=lambda p: float(p["t0"])):
+        t0, t1 = float(p["t0"]), float(p["t1"])
+        if t1 - t0 <= 1e-6:
+            continue
+        partes: dict[float, float] = {}
+        donas: set[float] = set()
+        cobre = 0.0
+        for a, b, y in trs:
+            ov = min(b, t1) - max(a, t0)
+            if ov > 1e-6:
+                partes[round(y, 4)] = partes.get(round(y, 4), 0.0) + ov
+                cobre += ov
+                # 16/12 (fechamento da onda 4, achado do revisor): o trecho é DECISÃO (direção, conserto ou o próprio encaixe
+                # desviando de rosto; o custo daqui não vê estampa nem produto, que são o motivo dele). Ele é dono do plano
+                # quando cobre metade do plano OU quando metade dele cai neste plano: assim um trecho curto no meio do plano
+                # vira a altura do plano inteiro em vez de sumir calado, e só a sobra que vaza para o plano vizinho não manda lá.
+                if ov >= 0.5 * (t1 - t0) - 1e-6 or ov >= 0.5 * (b - a) - 1e-6:
+                    donas.add(round(y, 4))
+        if not partes:
+            continue
+        resto = (t1 - t0) - cobre
+        pad = round(y_padrao, 4)
+        if donas:
+            cands = sorted(donas, key=lambda y: -partes[y])
+            if custo is not None:
+                y = min(cands, key=lambda y: (round(float(custo(p, y)), 3), -partes[y]))
+                # a altura padrão só desfaz a decisão quando é ESTRITAMENTE melhor (a decisão cobriria rosto ou sairia da zona)
+                if resto > 1e-6 and pad not in donas and round(float(custo(p, pad)), 3) < round(float(custo(p, y)), 3) - 1e-3:
+                    y = pad
+            else:
+                y = cands[0]
+        else:
+            if resto > 1e-6:
+                partes[pad] = partes.get(pad, 0.0) + resto
+            if custo is not None:
+                y = min(partes, key=lambda y: (round(float(custo(p, y)), 3), -partes[y]))
+            else:
+                y = max(partes, key=lambda y: partes[y])
+        if abs(y - y_padrao) < 1e-6:
+            continue
+        if out and abs(out[-1][1] - t0) < 1e-3 and abs(out[-1][2] - y) < 1e-6:
+            out[-1][1] = round(t1, 3)
+        else:
+            out.append([round(t0, 3), round(t1, 3), round(y, 3)])
+    return out
+
+
+def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list | None = None, avisos: list | None = None) -> list | None:
+    """Alinha `legendas.y_trechos` aos cortes NO LUGAR. Devolve os trechos novos (lista, pode ser vazia) ou None se nada mudou.
+    16/12: trecho decidido que some no alinhamento (a altura padrão era estritamente melhor no plano) vira frase em `avisos`."""
+    lg = edl.get("legendas") or {}
+    trs = [list(map(float, tr)) for tr in lg.get("y_trechos") or []]
+    if not trs or not edl.get("planos"):
+        return None
+    from motor.etapas.montagem import overlay as OV
+    y_pad = float(lg.get("y", 0.62 if lg.get("modelo") != "legenda_cinema" else 0.72))
+    por_plano: dict[str, list] = {}
+    for pg in _paginas(OV, edl, W, H):
+        p = _plano_da_pagina(edl, pg)
+        if p is not None:
+            por_plano.setdefault(p["id"], []).append(pg)
+    obst = _obstaculos(edl, W, H) if obst is None else obst
+    extra = _extra_gancho(edl, W, H)
+
+    def custo(p, y):
+        return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H) + _fora_da_zona(pg, y, H) for pg in por_plano.get(p["id"]) or [])
+    novos = alinhar_trechos(edl["planos"], trs, y_pad, custo)
+    if [[round(x, 3) for x in tr] for tr in trs] == novos:
+        return None
+    if avisos is not None:
+        for a, b, y in trs:
+            if not any(abs(ny - y) < 1e-3 and na < b and a < nb for na, nb, ny in novos):
+                avisos.append(f"altura {y:.2f} da legenda de {a:.2f} a {b:.2f} s saiu: no plano dela a altura padrão {y_pad:.2f} "
+                              "cobre menos rosto ou fica dentro da zona segura")
+    lg = dict(lg)
+    if novos:
+        lg["y_trechos"] = novos
+    else:
+        lg.pop("y_trechos", None)
+    edl["legendas"] = lg
+    return novos
+
+
+def saltos_no_plano(edl: dict, W: int, H: int) -> list[dict]:
+    """A régua: planos em que a legenda aparece em mais de uma altura (página que passa a maior parte no plano). Vazio = a
+    altura só troca no corte."""
+    from motor.etapas.montagem import overlay as OV
+    por: dict[str, set] = {}
+    for cam in OV.camadas_legenda(edl):
+        y = round(float((cam.get("props") or {}).get("y", 0.62)), 3)
+        for pg in TC.layout_legenda(cam, W, H):
+            p = _plano_da_pagina(edl, pg)
+            if p is not None:
+                por.setdefault(p["id"], set()).add(y)
+    return [{"plano": k, "alturas": sorted(v)} for k, v in por.items() if len(v) > 1]
+
+
+# ---------------------------------------------------------------- 16/12 (onda 4): cor do destaque pelo contraste medido
+# Antes: a cor da palavra-chave era fixa por modelo (vermelho na cinética, dourado no cinema) e só trocava depois do filme
+# pronto, pelo conserto (legenda_contraste mediu 1,2 a 1,4:1 com chave vermelha em camisa bege e fachada rosa). Agora o fundo
+# de cada página decide ANTES do render: a primeira cor da paleta da peça (a da direção primeiro) com razão WCAG >= 4,5 em 80%
+# do fundo sob a página; nenhuma passa: a de maior razão, com contorno preto ou branco (toda cor tem >= 4,58:1 contra um dos
+# dois), e o contorno vira o fundo imediato da letra. Nunca destaque ilegível.
+CORES_CHAVE = {"vermelho": "#E5231B", "ambar": "#F5B84D", "dourado": "#D9B45A"}
+PALETA_MODELO = {"legenda_cinetica": ("vermelho", "ambar"), "legenda_cinema": ("dourado", "vermelho"),
+                 "legenda": ("ambar", "vermelho")}
+
+
+def _rgb(hexa: str) -> np.ndarray:
+    h = str(hexa).lstrip("#")
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float64)
+
+
+def _lum(rgb: np.ndarray) -> np.ndarray:
+    """Luminância relativa WCAG de cores RGB 0-255 (a mesma conta de qa/legenda_contraste.luminancia, vetorizada)."""
+    c = np.asarray(rgb, np.float64) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return lin @ np.array([0.2126, 0.7152, 0.0722])
+
+
+def razao_wcag(cor_rgb, fundo_rgb) -> np.ndarray:
+    lc, lf = _lum(np.asarray(cor_rgb, np.float64)), _lum(np.asarray(fundo_rgb, np.float64))
+    return (np.maximum(lc, lf) + 0.05) / (np.minimum(lc, lf) + 0.05)
+
+
+def paleta_destaque(edl: dict) -> list[tuple[str, str]]:
+    """(nome, #hex) permitidos para a palavra-chave desta peça, a escolha da direção primeiro. `origem.paleta_destaque`
+    (lista de #hex, a marca do cliente) substitui a paleta do modelo."""
+    lg = edl.get("legendas") or {}
+    propria = [c for c in ((edl.get("origem") or {}).get("paleta_destaque") or [])
+               if isinstance(c, str) and len(c.lstrip("#")) == 6]
+    if propria:
+        return [(c.upper(), "#" + c.lstrip("#").upper()) for c in propria]
+    nomes = list(PALETA_MODELO.get(lg.get("modelo") or "legenda", PALETA_MODELO["legenda"]))
+    atual = lg.get("corChave")
+    if atual in nomes:
+        nomes.remove(atual)
+        nomes.insert(0, atual)
+    return [(n, CORES_CHAVE[n]) for n in nomes]
+
+
+def escolher_cor_destaque(fundo_bgr: np.ndarray, paleta: list[tuple[str, str]]) -> dict:
+    """Função pura: `fundo_bgr` (N x 3, BGR 0-255) = os pixels do fundo sob a página. Devolve {nome, cor, razao, razoes,
+    contorno, razao_contorno}: a primeira da paleta com razão >= CONTRASTE_MIN no percentil FUNDO_PCT; senão a de maior
+    razão com contorno (#000000 ou #FFFFFF, o que der mais razão contra a própria cor)."""
+    px = np.asarray(fundo_bgr, np.float64).reshape(-1, 3)[:, ::-1]
+    razoes = {nome: float(np.percentile(razao_wcag(_rgb(hx), px), FUNDO_PCT)) for nome, hx in paleta}
+    for nome, hx in paleta:
+        if razoes[nome] >= CONTRASTE_MIN:
+            return {"nome": nome, "cor": hx, "razao": round(razoes[nome], 2), "razoes": razoes, "contorno": None}
+    nome, hx = max(paleta, key=lambda c: razoes[c[0]])
+    lc = float(_lum(_rgb(hx)))
+    preto, branco = (lc + 0.05) / 0.05, 1.05 / (lc + 0.05)
+    return {"nome": nome, "cor": hx, "razao": round(razoes[nome], 2), "razoes": razoes,
+            "contorno": "#000000" if preto >= branco else "#FFFFFF", "razao_contorno": round(max(preto, branco), 2)}
+
+
+def _tem_chave(cam: dict, de: float, ate: float) -> bool:
+    for w in (cam.get("props") or {}).get("palavras") or []:
+        i = float(w.get("i", -1))
+        if de - 1e-3 <= i < ate and (w.get("chave") or str(w.get("p", "")).startswith("*")):
+            return True
+    return False
+
+
+def decidir_destaque(edl: dict, fundos: dict, W: int, H: int) -> dict:
+    """A cor da palavra-chave de cada página pelo fundo medido (os quadros lidos para achar o rosto). Grava a decisão no
+    relatório (`trechos` [de, ate, cor, contorno]: os modelos de legenda do kit leem como `destaqueTrechos`) e, na
+    cinética, troca `legendas.corChave` do filme quando a outra cor passa em mais páginas (o campo que o overlay já leva)."""
+    pal = paleta_destaque(edl)
+    rel = {"paleta": [hx for _, hx in pal], "trechos": [], "medidas": [], "avisos": []}
+    if not fundos:
+        rel["motivo"] = "sem quadros do fundo: a cor do destaque fica a da direção"
+        return rel
+    from motor.etapas.montagem import overlay as OV
+    ts = np.array(sorted(fundos))
+    fh, fw = next(iter(fundos.values())).shape[:2]
+    sx, sy = fw / W, fh / H
+    for cam in OV.camadas_legenda(edl):
+        y = float((cam.get("props") or {}).get("y", 0.62))
+        for pg in TC.layout_legenda(cam, W, H):
+            de, ate = float(pg["de"]), float(pg["ate"])
+            if not _tem_chave(cam, de, ate):
+                continue
+            rects = TC.posicionar(pg, y, H)
+            if not rects:
+                continue
+            x0 = int(max(0, (min(r[0] for r in rects) - FOLGA_FUNDO) * sx))
+            x1 = int(min(fw, (max(r[2] for r in rects) + FOLGA_FUNDO) * sx + 1))
+            y0 = int(max(0, (min(r[1] for r in rects) - FOLGA_FUNDO) * sy))
+            y1 = int(min(fh, (max(r[3] for r in rects) + FOLGA_FUNDO) * sy + 1))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            dentro = [t for t in ts if de - 1e-3 <= t <= ate + 1e-3]
+            if not dentro and len(ts):                  # página curta sem amostra: o instante lido mais perto (até 0,5 s)
+                t = float(ts[np.argmin(np.abs(ts - (de + ate) / 2))])
+                dentro = [t] if abs(t - (de + ate) / 2) <= 0.5 + (ate - de) / 2 else []
+            if not dentro:
+                continue
+            px = np.concatenate([fundos[float(t)][y0:y1, x0:x1].reshape(-1, 3) for t in dentro])
+            esc = escolher_cor_destaque(px, pal)
+            rel["trechos"].append([round(de, 3), round(ate, 3), esc["cor"], esc["contorno"]])
+            rel["medidas"].append({"de": round(de, 3), "ate": round(ate, 3), "nome": esc["nome"], "razao": esc["razao"],
+                                   "razoes": {k: round(v, 2) for k, v in esc["razoes"].items()},
+                                   **({"contorno": esc["contorno"], "razao_contorno": esc["razao_contorno"]} if esc["contorno"] else {})})
+            if esc["contorno"]:
+                rel["avisos"].append(f"página de {de:.2f} a {ate:.2f} s: nenhuma cor da paleta chega a {CONTRASTE_MIN:g}:1 no fundo "
+                                     f"(melhor {esc['nome']} {esc['razao']:.1f}:1); o destaque ganha contorno {esc['contorno']}")
+    lg = edl.get("legendas") or {}
+    if lg.get("modelo") == "legenda_cinetica" and rel["medidas"] and not (edl.get("origem") or {}).get("paleta_destaque"):
+        passa = {n: sum(1 for m in rel["medidas"] if m["razoes"].get(n, 0.0) >= CONTRASTE_MIN) for n in ("vermelho", "ambar")}
+        atual = lg.get("corChave") or "vermelho"
+        melhor = max(passa, key=lambda n: (passa[n], n == atual))
+        if passa[melhor] > passa[atual]:
+            lg = dict(lg)
+            lg["corChave"] = melhor
+            edl["legendas"] = lg
+            rel["cor_filme"] = {"antes": atual, "depois": melhor, "paginas_legiveis": passa}
+    return rel

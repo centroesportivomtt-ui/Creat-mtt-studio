@@ -286,7 +286,38 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     return camadas
 
 
+def trechos_de_destaque(edl: dict) -> list[list]:
+    """16/12 (fechamento da onda 4, achado do revisor): a cor (e o contorno) do destaque por página, medida no fundo pelo encaixe
+    (montagem/rostos.decidir_destaque, gravada em `origem.texto_rosto.destaque.trechos` [de, ate, cor, contorno]). Só itens
+    bem formados; EDL antigo sem o campo devolve [] e a legenda sai como sempre."""
+    tr = (((edl.get("origem") or {}).get("texto_rosto") or {}).get("destaque") or {}).get("trechos") or []
+    out = []
+    for x in tr if isinstance(tr, list) else []:
+        try:
+            de, ate, cor = float(x[0]), float(x[1]), str(x[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        contorno = x[3] if len(x) > 3 and isinstance(x[3], str) else None
+        if ate > de and cor:
+            out.append([round(de, 3), round(ate, 3), cor, contorno])
+    return out
+
+
 def camadas_legenda(edl: dict) -> list[dict]:
+    """As camadas de legenda do filme. 16/12 (fechamento da onda 4): cada camada leva `destaqueTrechos` (só os trechos que
+    cruzam o tempo dela) para os três modelos do kit (cinética, cinema e a padrão) pintarem a palavra-chave da página com a
+    cor medida no fundo e, quando nenhuma cor da paleta lê, com o contorno. Antes a medida ficava só no relatório."""
+    cams = _camadas_legenda(edl)
+    tr = trechos_de_destaque(edl)
+    if tr:
+        for c in cams:
+            meu = [x for x in tr if x[0] < float(c["ate"]) and float(c["de"]) < x[1]]
+            if meu:
+                c.setdefault("props", {})["destaqueTrechos"] = meu
+    return cams
+
+
+def _camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
     if not pal:
@@ -295,9 +326,17 @@ def camadas_legenda(edl: dict) -> list[dict]:
         return camadas_legenda_cinetica(edl, pal)
     if lg.get("modelo") == "legenda_cinema":
         return camadas_legenda_cinema(edl, pal)
+    # 16/12 (releitura, onda 4, grade de camadas): a legenda padrão também sai de baixo do cartão opaco. Só a cinética e a
+    # cinema davam lugar a ele; na padrão a página seguia por baixo (Tmp car v1 a v6: leg3 de 8,1 a 14,5 s sob o cartão de
+    # relógio de 8,0 a 9,2 s, leg5 sob o cartão de número). Mesma regra das outras: palavra sob o cartão (ou a menos de
+    # 0,25 s dele) não é desenhada e continua em `legendas.palavras` para o QA; a página vira quando o cartão entra e sai
+    # quando ele entra por cima.
+    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
+    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
     grupos, atual = [], []
     for w in pal:
-        if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))):
+        if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))
+                      or any(atual[-1][0] < a <= w[0] for a, _ in cartoes)):
             grupos.append(atual)
             atual = []
         atual.append(w)
@@ -310,6 +349,9 @@ def camadas_legenda(edl: dict) -> list[dict]:
         if n + 1 < len(grupos):
             ate = min(ate, grupos[n + 1][0][0] - 0.06)
         ate = min(max(ate, g[-1][1] + 0.02), float(edl["duracao"]))
+        ate = min([ate] + [a for a, _ in cartoes if a > de])      # o cartão entra por cima: a página sai
+        if ate <= de:
+            continue
         palavras = []
         for k, w in enumerate(g):
             txt = str(w[2]).strip()
@@ -330,6 +372,7 @@ def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = No
     motion = _fixa_caminhos(motion, fontes)
     for m in motion:
         m.pop("atras", None)                              # o kit não conhece a marca: quem decide a ordem é a composição
+        m.pop("ancora", None)                             # 16/12: rastro da âncora na palavra (resolvedor); o kit não usa
         m["de"] = max(0.0, float(m["de"]))
         m["ate"] = min(float(edl["duracao"]), float(m["ate"]))
     return {"nome": f"overlay-{edl.get('projeto', 'p')}", "formato": edl.get("formato", {"w": 1080, "h": 1920, "fps": 30}),

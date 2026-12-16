@@ -107,7 +107,10 @@ def _titulos_da_tela(direcao: dict | None) -> str:
     d = direcao or {}
     partes = list((d.get("gancho") or {}).get("texto_tela") or [])
     for b in d.get("blocos") or []:
-        partes += [str(x) for x in b.get("texto_tela") or []]
+        # 16/12 (fechamento da onda 4): o item de texto_tela pode ser {texto, na_palavra}. Só o TEXTO é título de tela; as
+        # palavras da âncora são fala (citar «a creat filmou» na fala não faz da peça de cliente uma peça da casa). Inline,
+        # sem importar o resolvedor (ele importa este módulo).
+        partes += [str(x.get("texto") or "") if isinstance(x, dict) else str(x) for x in b.get("texto_tela") or []]
     return " ".join(str(x) for x in partes)
 
 

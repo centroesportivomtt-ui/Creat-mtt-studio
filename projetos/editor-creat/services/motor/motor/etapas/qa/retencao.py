@@ -17,6 +17,15 @@ que o EDL acusa E em que a imagem fica parada (nenhuma mudança acima do limiar 
 `voz` calado, ou o mix inteiro em silêncio). Sem o filme ou sem como ouvir a voz, é só aviso. Primeiro estímulo tardio, falta
 de convite e abertura baixa avisam. Detector novo segurando antes de calibrar já prendeu filme em laço (frase_repetida,
 voz_externa): por isso a régua de prova é estrita e o resto avisa até o gabarito da onda 3 medir a precisão.
+
+16/12 (onda 4, frente de ritmo):
+5. Energia por segundo no filme montado (janelas de 0,25 s): viva = fala (stem; sem stem, o EDL) OU som desenhado (stem `sfx`;
+   sem stem, os efeitos do EDL) OU movimento (imagem). Buraco de mais de 1 s fora de pausa declarada e do fecho é reprovação
+   CANDIDATA (ENERGIA_BLOQUEIO_LIGADO = False até a precisão ser provada). Filme sem fala: a música conta como som.
+6. Fecho de no máximo 2 s (do início do motion fecho ao fim) e com movimento (nenhum trecho parado de mais de 1 s): avisa.
+Medido nos 4 filmes do ar com final.mp4 legível (A LINHA v11, academia v14, set v5, comunicado v11; os outros 3 baixaram
+quebrados): 1 buraco candidato (A LINHA v11, 32,0-33,25 s, o clímax mudo que o diagnóstico já tinha visto: verdadeiro) e os 4
+fechos com 3,6 a 3,74 s, 3 deles parados por 1,25 a 2,75 s.
 """
 from __future__ import annotations
 
@@ -33,6 +42,10 @@ import numpy as np
 # A regra da onda ("nenhuma checagem segura sem precisão medida") vale aqui como nas 5 regras do dono: a prova completa continua
 # rodando e o relatório diz "seguraria", mas só avisa. Para segurar, troque para True depois de >= 90% num gabarito.
 BLOQUEIO_LIGADO = False
+# 16/12 (onda 4, energia por segundo): buraco de mais de 1 s sem fala, som desenhado nem movimento no filme montado é reprovação
+# CANDIDATA. Fica desligado pela mesma regra da onda 3: a precisão medida nos 7 filmes do ar (só final.mp4, sem stems; fala e som
+# pelo EDL) não chegou a 90% (números no relatório da frente de ritmo). Para segurar, troque para True depois do gabarito.
+ENERGIA_BLOQUEIO_LIGADO = False
 ID, BLOQUEIA = "retencao", BLOQUEIO_LIGADO
 STEMS_DE_FALA = ("voz", "direto", "reais")   # 15/12: quem fala pode estar no som direto (`direto`) ou nos sons reais (`reais`)
 
@@ -48,6 +61,14 @@ LIMIAR_MOV = 0.012                # diferença média (0 a 1, cinza 64 px) entre
 LIMIAR_VOZ_DB = -45.0             # stem de voz acima disso (RMS de 0,25 s) = alguém falando
 LIMIAR_SILENCIO_DB = -50.0        # mix inteiro abaixo disso = silêncio (prova sem stem de voz)
 ABERTURA_BAIXA_DB = 10.0          # primeiros 3 s mais de 10 dB abaixo da mediana do mix = abertura sem energia
+
+# 16/12 (onda 4, frente de ritmo): energia por segundo e fecho curto (regra do dono: «nada de ar morto»; diagnóstico: "fecho de no
+# máximo 2 s, com movimento"). Janelas de 0,25 s (as mesmas da prova acima).
+LIMITE_BURACO_S = 1.0             # mais que isso sem fala, som desenhado nem movimento = buraco de energia
+LIMIAR_SFX_DB = -45.0             # stem `sfx` acima disso (RMS de 0,25 s) = som desenhado tocando
+SFX_DUR_EDL_S = 0.5               # sem o stem, cada efeito do EDL conta como 0,5 s de som (whoosh, hit, pop curtos)
+LIMITE_FECHO_S = 2.0              # fecho (do início do motion fecho até o fim) de no máximo 2 s
+FOLGA_FECHO_S = 0.05
 
 # verbos e chamadas de convite (sem acento, minúsculas): «segue», «chama no direct», «comenta», «link na bio»...
 _CONVITE = re.compile(r"\b(?:segu\w*|sig[ao]\w*|chama\w*|comenta\w*|compartilh\w*|salv[ae]\w*|marc[ae]\w*|link|bio|clica\w*|clique\w*"
@@ -345,6 +366,122 @@ def _sons(c):
     return voz_db, mix_db
 
 
+# ------------------------------------------------------------------ 16/12: energia por segundo e fecho (onda 4, frente de ritmo)
+def _janelas_de_intervalos(intervalos, n: int, passo: float = 0.25) -> np.ndarray:
+    """Máscara de n janelas de `passo` s tocadas por algum intervalo [a, b]."""
+    m = np.zeros(n, bool)
+    for a, b in intervalos:
+        i0, i1 = max(0, int(np.floor(float(a) / passo))), min(n, int(np.ceil(float(b) / passo)))
+        if i1 > i0:
+            m[i0:i1] = True
+    return m
+
+
+def energia_por_janela(n: int, diffs=None, fala=None, som=None, passo: float = 0.25) -> dict:
+    """Função pura: de cada janela de `passo` s, o que a mantém viva. `diffs` = diferenças de imagem entre amostras consecutivas
+    (diffs[j] cobre a janela j); `fala` e `som` = máscaras booleanas por janela (já decididas pelo stem ou pelo EDL).
+    Devolve {"mov", "fala", "som", "viva"} (máscaras de n janelas)."""
+    mov = np.zeros(n, bool)
+    if diffs is not None and len(diffs):
+        k = min(n, len(diffs))
+        mov[:k] = np.asarray(diffs[:k]) >= LIMIAR_MOV
+    f = np.zeros(n, bool) if fala is None else np.r_[np.asarray(fala, bool), np.zeros(max(0, n - len(fala)), bool)][:n]
+    s = np.zeros(n, bool) if som is None else np.r_[np.asarray(som, bool), np.zeros(max(0, n - len(som)), bool)][:n]
+    return {"mov": mov, "fala": f, "som": s, "viva": mov | f | s}
+
+
+def buracos_de_energia(viva, excluir=(), passo: float = 0.25, limite: float = LIMITE_BURACO_S) -> list[dict]:
+    """Função pura: os trechos de janelas mortas seguidas com mais de `limite` s, fora dos intervalos de `excluir` (pausas declaradas
+    e o fecho, que tem régua própria). Em ordem decrescente de duração."""
+    viva = np.asarray(viva, bool).copy()
+    viva |= _janelas_de_intervalos(excluir, len(viva), passo)       # trecho excluído não é buraco (nem emenda dois buracos)
+    out, i, n = [], 0, len(viva)
+    while i < n:
+        if viva[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and not viva[j]:
+            j += 1
+        if (j - i) * passo > limite + 1e-9:
+            out.append({"t0": round(i * passo, 2), "t1": round(j * passo, 2), "dur": round((j - i) * passo, 2)})
+        i = j
+    return sorted(out, key=lambda g: -g["dur"])
+
+
+def fala_do_edl(edl: dict, n: int, passo: float = 0.25) -> np.ndarray:
+    """Sem o stem de voz: as janelas com fala segundo o EDL (peças de voz e palavras da legenda)."""
+    iv = [(v["t0"], v["t1"]) for v in edl.get("voz") or [] if v.get("t0") is not None and v.get("t1") is not None]
+    iv += [(w[0], w[1]) for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 2]
+    return _janelas_de_intervalos(iv, n, passo)
+
+
+def som_do_edl(edl: dict, n: int, passo: float = 0.25) -> np.ndarray:
+    """Sem o stem de efeitos: cada efeito sonoro do EDL vale SFX_DUR_EDL_S s a partir do seu instante. 16/12 (fechamento, achado
+    do revisor): o som de âncora "fim" (o riser que TERMINA no corte do auge) vale os SFX_DUR_EDL_S s ANTES do instante; antes
+    a janela que ele enche contava morta e a de depois contava viva."""
+    iv = []
+    for s in edl.get("sfx") or []:
+        if s.get("t") is None:
+            continue
+        t = float(s["t"])
+        iv.append((max(0.0, t - SFX_DUR_EDL_S), t) if s.get("ancora") == "fim" else (t, t + SFX_DUR_EDL_S))
+    return _janelas_de_intervalos(iv, n, passo)
+
+
+def medir_fecho(edl: dict, diffs=None, passo: float = 0.25) -> dict | None:
+    """Função pura: o fecho (início do motion fecho até o fim do filme) tem no máximo 2 s e mexe? `diffs` = diferenças de imagem
+    DO FECHO (amostras a `passo` s a partir do início dele). parado_s = maior trecho sem mudança acima do limiar. None sem fecho."""
+    fe = fecho_ate_o_fim(edl)
+    if fe is None:
+        return None
+    out = {"t0": round(fe[0], 2), "dur": round(fe[1] - fe[0], 2), "longo": fe[1] - fe[0] > LIMITE_FECHO_S + FOLGA_FECHO_S}
+    if diffs is not None and len(diffs):
+        mexe = np.asarray(diffs) >= LIMIAR_MOV
+        maior, run = 0, 0
+        for x in mexe:
+            run = 0 if x else run + 1
+            maior = max(maior, run)
+        out["parado_s"] = round(maior * passo, 2)
+        out["parado"] = maior * passo > LIMITE_BURACO_S + 1e-9 or not mexe.any()
+    return out
+
+
+def _sfx_db(c):
+    try:
+        st = c.stems or {}
+        if "sfx" in st:
+            x, sr = _ler(st["sfx"])
+            return rms_db(x, sr)
+    except Exception:  # noqa: BLE001 - sem o stem, o som desenhado vem do EDL
+        return None
+    return None
+
+
+def energia_do_filme(c, voz_db, mix_db, sem_fala: bool) -> dict | None:
+    """Energia por segundo no filme montado. Fala: o stem (voz, direto, reais) quando existe; sem ele, o EDL. Som desenhado: o
+    stem `sfx`; sem ele, os efeitos do EDL. Filme sem fala (só música): a música também conta como som (é ela que leva o filme).
+    Movimento: diferença de imagem a cada 0,25 s. Fora: pausas declaradas e o fecho (régua própria em medir_fecho)."""
+    dur = float(c.edl.get("duracao") or 0.0)
+    if dur <= 0:
+        return None
+    diffs = diferencas_imagem(c.final, 0.0, dur)
+    if diffs is None:
+        return None
+    n = int(np.ceil(dur / 0.25))
+    fonte_fala = "stem" if voz_db is not None else "EDL"
+    fala = (np.asarray(voz_db) >= LIMIAR_VOZ_DB) if voz_db is not None else fala_do_edl(c.edl, n)
+    sd = _sfx_db(c)
+    som = (sd >= LIMIAR_SFX_DB) if sd is not None else som_do_edl(c.edl, n)
+    if sem_fala and mix_db is not None:
+        som = np.r_[som, np.zeros(max(0, n - len(som)), bool)][:n] | np.r_[mix_db >= LIMIAR_SILENCIO_DB, np.zeros(max(0, n - len(mix_db)), bool)][:n]
+    e = energia_por_janela(n, diffs, fala, som)
+    fe = fecho_ate_o_fim(c.edl)
+    buracos = buracos_de_energia(e["viva"], pausas_declaradas(c.edl) + ([fe] if fe else []))
+    return {"buracos": buracos, "fala_pelo": fonte_fala, "som_pelo": "stem" if sd is not None else "EDL",
+            "viva_pct": round(100 * float(e["viva"].mean()), 1), "diffs": diffs}
+
+
 # ------------------------------------------------------------------ checagem
 def checar(c):
     m = medir_edl(c.edl)
@@ -383,8 +520,33 @@ def checar(c):
     baixa = abertura_baixa(mix_db)
     if baixa is not None and baixa > ABERTURA_BAIXA_DB:
         avisos.append(f"abertura baixa: os primeiros 3 s ficam {baixa:.0f} dB abaixo do resto do filme")
+    # 16/12 (onda 4): energia por segundo (buraco > 1 s sem fala, som desenhado nem movimento) e fecho de no máximo 2 s com movimento
+    energia = energia_do_filme(c, voz_db, mix_db, sem_fala) if final_ok else None
+    candidatos = []
+    if energia is not None:
+        candidatos = energia["buracos"]
+        if candidatos:
+            txt = "; ".join(f"{g['dur']:.2f} s ({g['t0']:.2f}-{g['t1']:.2f} s)" for g in candidatos[:5])
+            avisos.append(f"energia: {len(candidatos)} buraco(s) de mais de {LIMITE_BURACO_S:.0f} s sem fala, som desenhado nem movimento: "
+                          f"{txt} (fala pelo {energia['fala_pelo']}, som pelo {energia['som_pelo']}); cubra ou declare a pausa"
+                          + ("" if ENERGIA_BLOQUEIO_LIGADO else " (reprovação candidata; em observação até medir a precisão)"))
+    fe_diffs = None
+    fe_rng = fecho_ate_o_fim(c.edl)
+    if fe_rng is not None and energia is not None:
+        fe_diffs = energia["diffs"][int(fe_rng[0] / 0.25):]
+    fecho = medir_fecho(c.edl, fe_diffs)
+    if fecho is not None:
+        if fecho["longo"]:
+            avisos.append(f"fecho de {fecho['dur']:.1f} s (máximo {LIMITE_FECHO_S:.0f} s): encurte o fecho")
+        if fecho.get("parado"):
+            avisos.append(f"fecho parado por {fecho['parado_s']:.1f} s: o fecho precisa de movimento até o fim")
     valor = {"primeiro_estimulo_s": pe["t"], "primeiro_no_filme_s": no_filme, "maior_trecho": m["maior_trecho"],
-             "trechos_longos": provas, "convite": m["convite"], "abertura_db_abaixo": baixa, "pausas": m["pausas"]}
+             "trechos_longos": provas, "convite": m["convite"], "abertura_db_abaixo": baixa, "pausas": m["pausas"],
+             "energia": None if energia is None else {k: v for k, v in energia.items() if k != "diffs"}, "fecho": fecho}
+    if candidatos and ENERGIA_BLOQUEIO_LIGADO and not segura:
+        det = ("buraco de energia no filme montado: " + "; ".join(f"{g['dur']:.2f} s ({g['t0']:.2f}-{g['t1']:.2f} s)" for g in candidatos[:5])
+               + "; avisos: " + "; ".join(avisos))
+        return {"ok": False, "bloqueia": True, "valor": valor, "detalhe": det}
     if segura:
         det = ("ar morto com prova no filme montado: " + "; ".join(f"{g['dur']:.1f} s ({g['t0']:.1f}-{g['t1']:.1f} s) com imagem parada e "
                "sem voz" for g in segura) + ". Cubra com corte, zoom, texto na palavra ou som desenhado, ou declare a pausa")
@@ -392,7 +554,8 @@ def checar(c):
             det += " (seguraria; em observação até o gabarito medir a precisão)"
         if avisos:
             det += "; avisos: " + "; ".join(avisos)
-        return {"ok": False, "bloqueia": BLOQUEIO_LIGADO, "valor": valor, "detalhe": det, "evidencia": evid}
+        return {"ok": False, "bloqueia": BLOQUEIO_LIGADO or bool(candidatos and ENERGIA_BLOQUEIO_LIGADO), "valor": valor, "detalhe": det,
+                "evidencia": evid}
     if avisos:
         return {"ok": False, "bloqueia": False, "valor": valor, "detalhe": "aviso de retenção: " + "; ".join(avisos)}
     return {"ok": True, "valor": valor,

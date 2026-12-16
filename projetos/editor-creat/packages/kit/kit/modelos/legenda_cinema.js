@@ -53,6 +53,8 @@ export function paginar(ws, porPagina = 6) {
   return out;
 }
 
+import { destaqueDaPagina, cssContorno } from "../destaque.js";
+
 export default function legenda_cinema(ctx, c) {
   const { el, tl, W, H, ZONA } = ctx;
   const p = c.props;
@@ -139,6 +141,8 @@ export default function legenda_cinema(ctx, c) {
     // troca por corte quando a seguinte nasce logo depois; a última página obedece `saida` ("corte" quando o motor emenda outra camada)
     const corta = prox !== undefined ? prox - fim < CORTE : p.saida === "corte";
     const k = pag.findIndex((w) => w.chave);
+    // 16/12 (onda 4): cor da frase-chave desta página pelo contraste medido no fundo (motor); sem medida, o dourado de sempre
+    const dq = destaqueDaPagina(p, ini, fim, corK);
 
     // blocos de texto (linhas) com a batida em que nascem
     const itens = [];
@@ -205,7 +209,8 @@ export default function legenda_cinema(ctx, c) {
         position: "absolute", left: xDe(it.w).toFixed(1) + "px", top: (it.base - it.v.fa).toFixed(1) + "px", whiteSpace: "pre",
         font: it.font, lineHeight: lh.toFixed(2) + "px", transformOrigin: "50% 60%",
         ...(ehK
-          ? { color: corK, WebkitTextStroke: "2px rgba(28,20,6,0.92)", paintOrder: "stroke fill", textShadow: SOMBRA_K }
+          ? { color: dq.cor, WebkitTextStroke: "2px rgba(28,20,6,0.92)", paintOrder: "stroke fill", textShadow: SOMBRA_K,
+              ...(dq.contorno ? cssContorno(dq.contorno, tamK) : {}) }
           : { color: "#FFFFFF", letterSpacing: ls, textShadow: SOMBRA_L }),
       };
       const s = el("div", "mk-leg " + (ehK ? "mk-lcn-k" : "mk-lcn-l"), caixa, css);

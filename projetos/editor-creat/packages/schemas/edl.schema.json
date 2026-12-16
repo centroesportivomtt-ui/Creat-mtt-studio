@@ -102,7 +102,8 @@
       "items": {
         "type": "object", "additionalProperties": false, "required": ["id", "modelo", "de", "ate", "props"],
         "properties": { "id": { "type": "string" }, "modelo": { "type": "string" }, "de": { "type": "number" }, "ate": { "type": "number" }, "props": { "type": "object" },
-          "atras": { "type": "boolean", "default": false, "description": "Camada ATRÁS da pessoa: entra entre o fundo e quem aparece no plano (máscara de pessoa na composição). Sem pessoa no quadro, aparece normal." } }
+          "atras": { "type": "boolean", "default": false, "description": "Camada ATRÁS da pessoa: entra entre o fundo e quem aparece no plano (máscara de pessoa na composição). Sem pessoa no quadro, aparece normal." },
+          "ancora": { "type": "object", "additionalProperties": false, "required": ["na_palavra"], "description": "16/12 (onda 4): rastro da âncora na palavra: as palavras da direção, o início da palavra achada no tempo do filme (null = não achada; a camada caiu no começo da frase mais próxima) e se achou. Opcional: EDL antigo não tem (a conferência avisa, nunca quebra).", "properties": { "na_palavra": { "type": "string" }, "t_palavra": { "type": ["number", "null"] }, "achou": { "type": "boolean" } } } }
       }
     },
     "legendas": {
@@ -142,6 +143,7 @@
       "properties": {
         "chave": { "type": ["string", "null"] },
         "bpm": { "type": ["number", "null"] },
+        "bpm_medido": { "type": "boolean", "default": true, "description": "16/12 (onda 4): false = o bpm é o 120 de reserva da biblioteca, não medido; a montagem não o usa como grade para casar a virada no auge. Ausente (EDL antigo) = medido." },
         "fase": { "type": "number", "default": 0, "description": "Tempo (s) da 1a batida no arquivo." },
         "emendas": { "type": "array", "description": "[t_filme, s_trilha_de, s_trilha_ate, xf]: trechos da trilha na ordem (V1 trilha2 / V2 corte km).", "items": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } },
         "ganho_db": { "type": "number", "default": -14 },

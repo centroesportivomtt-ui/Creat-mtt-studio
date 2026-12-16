@@ -11,6 +11,17 @@ Trilha (V1/py/trilha2.py + corte por meios-compassos do V2/py/mix.py, como bibli
   meio) e corre `razao` s de música por s de filme (esticamento fatiado na batida, que mantém o tom; atempo só sem bpm). Com faixas,
   `emendas` não é usado; o resolvedor põe a troca no 1 do compasso das duas (musica.ponto_de_troca).
 
+Auge (16/12, onda 4 da releitura, frente de ritmo): antes de tocar, a montagem OUVE a música (musica.mapa: a virada, a maior
+subida sustentada de energia) e confere se ela cai a menos de meia batida do AUGE do filme (o corte do riser que o resolvedor pôs
+no bloco do drop; senão o bloco de função auge/clímax/virada; senão o de maior intensidade). Se não cai, refaz as emendas:
+- a música começa adiantada (pula a intro) ou com entrada atrasada (entra depois do 0 do filme), sempre deslocada em batidas
+  inteiras da grade que o resolvedor usou para os cortes (os cortes continuam na batida);
+- intro longa demais para uma entrada atrasada curta: a intro repete por compassos inteiros até a virada cair no auge;
+- música que acaba antes do filme: volta por compassos inteiros até a virada (um segundo auge), em vez de desistir.
+Por que: o resolvedor desistia ("a virada não coube no auge") sempre que a música não cobria o filme a partir do ponto
+casado, e sem a virada na ficha nem tentava; o diagnóstico de 15/12 mediu metade dos filmes com a virada fora do auge.
+Quando não dá, o relatório da trilha (`auge`) diz por quê.
+
 SFX: procura `<som>.wav` em MK_SOM/sfx/ (biblioteca licenciada, fora do git). Sem a biblioteca, sintetiza uma versão
 determinística do som pelo nome (whoosh, hit/boom, pop, tick, riser, glitch, swish, stamp…) para o motor nunca parar.
 Transições (09/12): o resolvedor já escolheu um som diferente para cada uma (motor/sfx_variado.py, registrado em
@@ -18,6 +29,7 @@ Transições (09/12): o resolvedor já escolheu um som diferente para cada uma (
 """
 from __future__ import annotations
 
+import math
 import pathlib
 
 import numpy as np
@@ -111,6 +123,184 @@ def ler_esticada(arq: pathlib.Path, razao: float, bpm: float | None = None, fase
     return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
 
 
+# ---------------------------------------------------------------- 16/12: a virada da música no AUGE do filme (onda 4)
+FUNCOES_AUGE = ("auge", "climax", "clímax", "virada", "drop", "pico", "explosao", "explosão")
+ATRASO_MAX_S = 6.0            # entrada atrasada até isso; mais que isso, a intro repete por compassos (o filme não fica sem música)
+XF_EMENDA_S = 0.05            # cruzamento das emendas por compasso (o mesmo do resolvedor)
+TOL_SEM_BPM_S = 0.05          # sem bpm (sem grade), "casada" é a menos de 50 ms
+
+
+def contrato_onda4(edl: dict) -> bool:
+    """16/12 (fechamento da onda 4, achado do revisor): o EDL resolvido no contrato de ritmo de 16/12 (direcao._resolver_uma grava
+    `origem.ritmo_onda4`). Só ele ganha o arranjo novo da música no auge e a automação de volume na montagem: a remontagem de uma
+    versão antiga (um ajuste de legenda) não muda a música nem a mixagem que o dono já ouviu e aprovou."""
+    return bool((edl.get("origem") or {}).get("ritmo_onda4"))
+
+
+def auge_do_filme(edl: dict) -> dict | None:
+    """Função pura: onde está o AUGE do filme. 1) o bloco que o diretor marcou como o do drop (`trilha.drop_em`): o resolvedor
+    põe nele o efeito `impacto` de força 1,0 no corte; 2) o bloco de função auge/clímax/virada; 3) o riser que o resolvedor pôs no
+    corte de um bloco de intensidade 5; 4) o bloco de maior intensidade, se a curva tem um pico (todos iguais: sem auge).
+    16/12 (fechamento, achado do revisor): o riser vinha primeiro e o PRIMEIRO riser vencia; como há riser em todo bloco de
+    intensidade 5, um bloco intenso antes do drop roubava o auge e a montagem tirava a virada do lugar que o diretor marcou."""
+    drop = sorted(float(e["t"]) for e in edl.get("fx") or [] if e.get("tipo") == "impacto" and e.get("t") is not None
+                  and float(e.get("forca") or 0) >= 1.0 - 1e-6)
+    blocos = sorted(edl.get("blocos") or [], key=lambda b: float(b.get("t0") or 0))
+    if drop:
+        b = next((b for b in blocos if abs(float(b.get("t0") or 0) - drop[0]) < 1e-3), None)
+        return {"t": round(drop[0], 3), **({"bloco": b.get("id")} if b else {}), "como": "bloco do drop marcado pelo diretor"}
+    for b in blocos:
+        if str(b.get("funcao") or "").lower() in FUNCOES_AUGE:
+            return {"t": round(float(b["t0"]), 3), "bloco": b.get("id"), "como": f"bloco de função {b.get('funcao')}"}
+    ris = sorted(float(c["t"]) for c in edl.get("sfx") or [] if (c.get("transicao") or {}).get("tipo") == "riser" and c.get("t") is not None)
+    if ris:
+        return {"t": round(ris[0], 3), "como": "riser do resolvedor no corte do auge"}
+    ints = [b.get("intensidade") for b in blocos if isinstance(b.get("intensidade"), (int, float))]
+    if ints and max(ints) > min(ints):
+        b = next(b for b in blocos if b.get("intensidade") == max(ints))
+        return {"t": round(float(b["t0"]), 3), "bloco": b.get("id"), "como": f"bloco mais intenso ({b.get('intensidade')})"}
+    return None
+
+
+def virada_no_filme(emendas: list, virada: float, dur: float) -> float | None:
+    """Função pura: o 1o instante do filme em que a música toca a virada, pelas emendas [[t_filme, s_de, s_ate, xf], ...]
+    (sem emendas: a música do começo, t = virada)."""
+    if not emendas:
+        return round(virada, 3) if virada < dur else None
+    for tf, sa, sb, _ in emendas:
+        # 16/12 (fechamento, achado do revisor): as emendas vão arredondadas a 3 casas. O trecho que TERMINA na virada (o laço da
+        # intro) não a toca, e o que COMEÇA nela conta mesmo com o início arredondado para cima; antes a virada era "achada" no
+        # fim do laço e o plano certo era descartado
+        if float(sa) - 2e-3 <= virada < float(sb) - 2e-3:
+            t = float(tf) + virada - float(sa)
+            return round(t, 3) if t < dur else None
+    return None
+
+
+def _cobrir_depois(segs: list, t: float, s: float, dur: float, td: float, virada: float, compasso: float | None) -> str | None:
+    """Acrescenta a `segs` a música do filme `t` (tocando `s`) até o fim do filme. Quando a música acaba antes, volta por compassos
+    inteiros até a virada (segundo auge) ou, perto do fim da música, ao compasso mais distante possível. Devolve o porquê de não
+    conseguir (None quando cobriu)."""
+    voltas = 0
+    while t < dur - 1e-3:
+        resta = dur - t
+        if s + resta <= td + 1e-6:
+            segs.append([t, s, s + resta])
+            return None
+        if compasso:
+            # sai no último compasso inteiro (contado da virada) antes do fim da música e volta para a virada: o salto é de
+            # compassos inteiros (a grade dos cortes segue valendo) e a virada toca de novo (segundo auge)
+            ate, volta = virada + math.floor((td - 0.1 - virada) / compasso + 1e-9) * compasso, virada
+            if ate - s < 0.5:                             # já passou do último compasso: sai na última batida, mesma posição do compasso
+                b = compasso / 4
+                ate = virada + math.floor((td - 0.1 - virada) / b + 1e-9) * b
+                volta = virada + round(((ate - virada) % compasso) / b) * b
+                if volta >= ate - 0.25:
+                    volta -= compasso
+        else:
+            ate, volta = td - 0.05, virada
+        if ate - s < 0.5 or volta < 0 or volta >= ate - 0.25:
+            return "a música é curta demais para voltar por compasso"
+        segs.append([t, s, ate])
+        t += ate - s
+        s = volta
+        voltas += 1
+        if voltas > 40:
+            return "voltas demais para cobrir o filme"
+    return None
+
+
+def planejar_auge(dur: float, td: float, virada: float, t_auge: float, bpm: float | None, fase: float = 0.0,
+                  s_de0: float = 0.0) -> tuple[list | None, dict]:
+    """Função pura: as emendas que põem a virada da música no AUGE do filme, mantendo a grade de batidas que o resolvedor usou
+    (s = t + s_de0 + n batidas). Devolve (emendas [[t, s_de, s_ate, xf]] ou None, relatório)."""
+    b = 60.0 / bpm if bpm else None
+    compasso = 4 * b if b else None
+    if b:
+        off = s_de0 + round((virada - t_auge - s_de0) / b) * b
+    else:
+        off = virada - t_auge
+    segs: list = []
+    como = []
+    if b and off > virada + 1e-6:
+        # 16/12 (fechamento): auge colado no 0 do filme e o arredondamento para a batida fazia a música começar DEPOIS da virada
+        # (ela nunca tocava). Recua uma batida: a virada toca no começo do filme, mais perto do auge que for possível.
+        off -= b
+    if virada - off >= dur - 1e-3:
+        return None, {"por_que": f"a virada cairia aos {virada - off:.2f} s, depois do fim do filme ({dur:.2f} s)"}
+    if off >= -1e-6:                                    # pula a intro: a música começa em `off`
+        t_ini, s_ini = 0.0, max(0.0, off)
+        como.append(f"a música começa em {s_ini:.2f} s (pula a intro)" if s_ini > 0.01 else "a música começa do 0")
+    elif -off <= ATRASO_MAX_S or not compasso:          # entrada atrasada
+        t_ini, s_ini = -off, 0.0
+        como.append(f"entrada atrasada: a música entra aos {-off:.2f} s do filme")
+    else:                                               # intro repete por compassos inteiros até a virada cair no auge
+        n_c = math.floor((virada - (fase % compasso)) / compasso + 1e-9)
+        if n_c < 1:
+            return None, {"por_que": "a intro da música tem menos de um compasso para repetir"}
+        laco_ini = virada - n_c * compasso              # trecho da intro que repete (compassos inteiros até a virada)
+        t_v = virada - off                              # a virada no filme, na grade dos cortes (a menos de meia batida do auge)
+        t, pre = t_v, []
+        while t > 1e-6:                                 # de trás para a frente: [laco_ini, virada] repetido até o 0 do filme
+            L = min(virada - laco_ini, t)
+            pre.append([t - L, virada - L, virada])
+            t -= L
+        segs += pre[::-1]
+        t_ini, s_ini = t_v, virada
+        como.append(f"a intro repete por compassos ({len(pre)} vez(es) {n_c} compasso(s)) até a virada cair no auge")
+    if t_ini >= dur - 1e-3:
+        return None, {"por_que": "a virada cairia depois do fim do filme"}
+    n0 = len(segs)
+    falha = _cobrir_depois(segs, t_ini, s_ini, dur, td, virada, compasso)
+    if falha:
+        return None, {"por_que": falha}
+    if len(segs) - n0 > 1:
+        como.append(f"volta por compasso até a virada {len(segs) - n0 - 1} vez(es) para cobrir o filme")
+    em = []
+    for k, (t, sa, sb) in enumerate(segs):
+        xf = XF_EMENDA_S if (k > 0 or sa > 0.01 or t > 0.01) else 0.0
+        em.append([round(t, 3), round(sa, 3), round(sb, 3), xf])
+    t_v = virada_no_filme([[e[0], e[1], e[2] + (1e-3 if k + 1 == len(em) else 0), e[3]] for k, e in enumerate(em)], virada, dur)
+    erro = None if t_v is None else round(t_v - t_auge, 3)
+    return em, {"como": "; ".join(como), "virada_no_filme": t_v, "erro_s": erro}
+
+
+def casar_auge(edl: dict, m: np.ndarray) -> tuple[list | None, dict]:
+    """A virada da música cai a menos de meia batida do AUGE? Se não, as emendas novas (planejar_auge). Devolve (emendas novas ou
+    None para manter as do EDL, relatório `auge`)."""
+    from motor import musica as MU
+    tr = edl.get("trilha") or {}
+    dur = float(edl["duracao"])
+    td = len(m) / SR
+    au = auge_do_filme(edl)
+    if au is None:
+        return None, {"casada": False, "por_que": "o filme não marca auge (sem riser, sem bloco de clímax e a curva é plana)"}
+    # 16/12 (fechamento): o 120 de reserva da biblioteca (bpm_medido falso) não é grade; o resolvedor também não o usa (_bpm_real)
+    bpm = float(tr["bpm"]) if tr.get("bpm") and tr.get("bpm_medido", True) is not False else None
+    fase = float(tr.get("fase") or 0.0)
+    try:
+        mp = MU.mapa(m.mean(1) if m.ndim > 1 else m, SR, bpm, fase)
+    except Exception as e:  # noqa: BLE001 - música que não se deixa medir não derruba a montagem
+        return None, {"casada": False, "auge": au, "por_que": f"não deu para medir a música ({type(e).__name__})"}
+    v = mp.get("virada")
+    if v is None:
+        return None, {"casada": False, "auge": au, "por_que": "a música não tem virada clara (nenhuma subida sustentada de 3 dB)"}
+    meia = 30.0 / bpm if bpm else TOL_SEM_BPM_S
+    em = tr.get("emendas") or []
+    t_v = virada_no_filme(em, float(v), dur)
+    rel = {"auge": au, "virada_musica": v, "meia_batida_s": round(meia, 3)}
+    if t_v is not None and abs(t_v - au["t"]) <= meia + 1e-6:
+        return None, {**rel, "casada": True, "como": "as emendas do EDL já põem a virada no auge", "virada_no_filme": t_v,
+                      "erro_s": round(t_v - au["t"], 3)}
+    s_de0 = float(em[0][1]) - float(em[0][0]) if em else 0.0
+    novas, r = planejar_auge(dur, td, float(v), float(au["t"]), bpm, fase, s_de0)
+    if novas is None:
+        return None, {**rel, "casada": False, "virada_no_filme_antes": t_v, **r}
+    ok = r.get("erro_s") is not None and abs(r["erro_s"]) <= meia + 1e-6
+    return (novas if ok else None), {**rel, **r, "casada": ok, "virada_no_filme_antes": t_v,
+                                     **({} if ok else {"por_que": "o plano novo não pôs a virada a menos de meia batida"})}
+
+
 JANELA_NIVEL_S = 4.0          # nível casado na troca: 4 s de A sozinha antes do cruzamento contra 4 s de B sozinha depois
 FALTA_AVISO_S = 0.5           # música que acaba antes do filme por mais que isso vira aviso (silêncio no fim)
 
@@ -188,7 +378,20 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
         return out, {"musica": False}
     m = ler_trilha(arq)
     emendas = tr.get("emendas") or []
-    rel = {"musica": True, "dur_trilha": round(len(m) / SR, 2), "emendas": len(emendas)}
+    # 16/12 (onda 4): a virada da música no AUGE do filme; o EDL antigo sem bpm/auge só ganha o porquê no relatório
+    if contrato_onda4(edl):
+        novas, rel_auge = casar_auge(edl, m)
+    else:
+        novas, rel_auge = None, {"casada": None, "por_que": "EDL de antes de 16/12: a música toca como foi entregue"}
+    if novas is not None:
+        # 16/12 (fechamento, achado do revisor): as emendas novas voltam ao EDL (trilha.emendas descreve o filme que sai; a
+        # conferência e a próxima montagem leem dali, e a próxima já acha a virada casada)
+        rel_auge["emendas_antes"] = emendas
+        emendas = novas
+        if isinstance(edl.get("trilha"), dict):
+            edl["trilha"]["emendas"] = novas
+    rel = {"musica": True, "dur_trilha": round(len(m) / SR, 2), "emendas": len(emendas), "auge": rel_auge,
+           **({"emendas_novas": novas} if novas is not None else {})}
     if emendas:
         for k, (tf, sa, sb, xf) in enumerate(emendas):
             a, b = int(round(sa * SR)), min(len(m), int(round(sb * SR)))
@@ -203,7 +406,7 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
                 d0 -= (a - pre_a)
                 w = np.sin(np.linspace(0, np.pi / 2, a - pre_a)) ** 2
                 seg[: a - pre_a] *= w[:, None]
-            elif a > 0:                                 # música que começa do meio (auge na virada): entrada suave, sem estalo
+            elif a > 0 or d0 > 0:                       # música do meio (auge na virada) ou entrada atrasada (16/12): entrada suave
                 n0 = min(len(seg), int(round(max(xf, 0.03) * SR)))
                 seg[:n0] *= (np.sin(np.linspace(0, np.pi / 2, n0)) ** 2)[:, None]
             if k < len(emendas) - 1:                    # sai no crossfade

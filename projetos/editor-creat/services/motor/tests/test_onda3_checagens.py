@@ -372,8 +372,10 @@ def test_taxa_fala_avisa_acima_de_1_1_sem_decisao_do_diretor(tmp_path):
     from motor.etapas.qa import _rodar
     from motor.etapas.qa import taxa_fala as T
     item = _rodar("taxa_fala", _conf(tmp_path, _vel(1.2)))
-    assert item["ok"] is False and item["bloqueia"] is False and "3 de 3 peça(s) acima de 1.1x" in item["detalhe"]
-    assert T.conferir_edl(_vel(1.1))["ok"] and T.conferir_edl(_vel(1.0))["ok"]
+    # 16/12 (releitura, onda 4): a régua desceu para 1,0x (fala a 1,0 por padrão; acima só por decisão do diretor). O 1,1 sem
+    # decisão, que antes passava, agora avisa
+    assert item["ok"] is False and item["bloqueia"] is False and "3 de 3 peça(s) acima de 1.0x" in item["detalhe"]
+    assert not T.conferir_edl(_vel(1.1))["ok"] and T.conferir_edl(_vel(1.0))["ok"]
     assert T.conferir_edl(_vel(1.2), direcao={"vel_fala": 1.2})["ok"]                       # o diretor decidiu 1,2x
     assert _rodar("taxa_fala", _conf(tmp_path, _vel(1.2), {"direcao": {"vel_fala": 1.2}}))["ok"]
     caber = _vel(1.2, origem={"avisos": ["fala acelerada de 1.10x para 1.20x para caber no alvo de 30 s"]})

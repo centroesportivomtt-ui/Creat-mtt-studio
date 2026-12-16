@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 
 from motor import banco
@@ -19,7 +20,7 @@ from motor import pedido as PED
 from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
-from motor.etapas.resolvedor import ErroResolucao, resolver
+from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
 from motor.memoria.loja import Loja
 
 
@@ -359,26 +360,120 @@ def _encaixe(ps, edl: dict | None, problemas: list, direcao: dict) -> None:
     ps.achou(txt)
 
 
+# 16/12 (onda 4 da releitura, frente de ritmo): fala a 1,0 por padrão. Antes a direção sem `vel_fala` saía a 1,1x (o resolvedor
+# usa `vel_fala or 1.1`) e ainda subia até 1,2x para caber no alvo: 91 de 108 EDLs do ar saíram acelerados e o dono escreveu
+# «Vídeo todo acelerado, fora de tempo» (comunicado da loja de motos v5). Agora:
+# - direção sem `vel_fala` resolve a 1,0 (o número que o diretor escreve continua sendo decisão e vale como está);
+# - acelerar para caber no tempo nunca é decisão: se o resolvedor acelerou ("para caber no alvo"), resolve de novo na velocidade
+#   decidida e o EDL ganha o aviso «não cabe: corte fala» (vai ao crítico e à conferência); quem corta é o diretor;
+# - o EDL guarda `origem.vel_padrao` e, quando o diretor decidiu, `origem.vel_diretor` (lido por qa/taxa_fala).
+# O conserto de raiz é no resolvedor (`vel_fala or 1.1` e a subida até 1,2x); esta camada some sozinha quando ele parar de acelerar.
+PADRAO_VEL_FALA = 1.0
+_PARA_CABER = re.compile(r"fala acelerada de [\d.,]+x para ([\d.,]+)x para caber no alvo de ([\d.,]+) s")
+_FORA_DO_ALVO = re.compile(r"fora de ±10% do alvo")
+
+
+def vel_decidida(d: dict) -> float | None:
+    """A velocidade que o diretor escreveu (`vel_fala` > 0), ou None."""
+    try:
+        v = float(d.get("vel_fala")) if d.get("vel_fala") is not None else None
+    except (TypeError, ValueError):
+        return None
+    return v if v and v > 0 else None
+
+
+def com_padrao_de_velocidade(d: dict) -> dict:
+    """Função pura: a direção que vai ao resolvedor. Sem `vel_fala` decidida, vai a 1,0 (cópia; a direção guardada não muda)."""
+    if vel_decidida(d) is not None:
+        return d
+    return {**d, "vel_fala": PADRAO_VEL_FALA}
+
+
+def alvo_sem_acelerar(edl: dict, vel: float) -> float | None:
+    """Função pura: o alvo de duração que faz o resolvedor NÃO acelerar (ele acelera quando passa de +10% do alvo), a partir do
+    EDL acelerado: a fala a `vel` dura (soma das peças x vel aplicada / vel) e o resto do filme não muda."""
+    va = float((edl.get("origem") or {}).get("vel_aplicada") or edl.get("vel_fala") or vel)
+    fala = sum(float(v["t1"]) - float(v["t0"]) for v in edl.get("voz") or [])
+    if fala <= 0 or va <= vel + 1e-3:
+        return None
+    dur_vel = float(edl["duracao"]) - fala + fala * va / vel
+    return round(dur_vel / 1.10 * 1.03 + 1.0, 1)          # 3% e 1 s de folga: a grade de batidas mexe a duração um pouco
+
+
+def sem_acelerar_para_caber(d: dict, resolver_fn) -> tuple[dict | None, list]:
+    """Resolve `d` (já com o padrão de velocidade) e, se o resolvedor acelerou para caber no alvo, resolve de novo sem acelerar
+    e troca o aviso por «a fala a X não cabe no alvo: corte fala». `resolver_fn(d) -> (edl, problemas)`."""
+    edl, prob = resolver_fn(d)
+    if not isinstance(edl, dict):
+        return edl, prob
+    o = edl.setdefault("origem", {})
+    vel = vel_decidida(d) or PADRAO_VEL_FALA
+    o["vel_padrao"] = PADRAO_VEL_FALA
+    caber = next((m for a in o.get("avisos") or [] for m in [_PARA_CABER.search(str(a))] if m), None)
+    if caber is None:
+        return edl, prob
+    alvo = float(caber.group(2).replace(",", "."))
+    novo_alvo = alvo_sem_acelerar(edl, vel)
+    if novo_alvo is None:
+        return edl, prob
+    edl2, prob2 = resolver_fn({**d, "duracao_alvo": max(novo_alvo, float(d.get("duracao_alvo") or 0))})
+    if not isinstance(edl2, dict) or any(_PARA_CABER.search(str(a)) for a in (edl2.get("origem") or {}).get("avisos") or []):
+        return edl, prob                                    # não deu para resolver sem acelerar: fica o de antes (taxa_fala avisa)
+    o2 = edl2.setdefault("origem", {})
+    sobra = float(edl2["duracao"]) - alvo
+    aviso = (f"a fala a {vel:.2f}x não cabe no alvo de {alvo:.0f} s ({float(edl2['duracao']):.1f} s, {sobra:+.1f} s): para caber, "
+             "corte fala; a fala não é acelerada para caber no tempo")
+    for lista in (o2.get("avisos"), (edl2.get("qa") or {}).get("riscos")):
+        if isinstance(lista, list):
+            lista[:] = [a for a in lista if not _FORA_DO_ALVO.search(str(a))] + ([aviso] if aviso not in lista else [])
+    o2["vel_padrao"] = PADRAO_VEL_FALA
+    return edl2, prob2
+
+
 def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict | None, trilhas: list[dict], energias: dict | None = None,
                   movimentos: dict | None = None, vocabulario: list | None = None,
                   ferramenta: str = "resolvedor do editor (encaixe por palavra e batida)", ouvinte=None,
                   marca_existe=None, ouvido=None, nome_projeto: str | None = None,
-                  trilha_do_dono: bool = False) -> tuple[dict | None, list]:
+                  trilha_do_dono: bool = False, nova: bool = False, exigir_ancora: bool | None = None) -> tuple[dict | None, list]:
     """Uma passada do resolvedor (direção -> EDL) dentro do passo da mesa. Devolve (edl, []) ou (None, problemas).
     Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha).
-    15/12 (onda 2): o pedido inteiro e o nome do projeto vão ao resolvedor (de quem é a peça, formato pedido)."""
+    15/12 (onda 2): o pedido inteiro e o nome do projeto vão ao resolvedor (de quem é a peça, formato pedido).
+    16/12 (fechamento da onda 4): `nova=True` só para a direção recém-escrita pelo diretor (ou crítico): grafismo sem âncora
+    vira problema devolvido ao crítico (exigir_ancora) e a fala sem `vel_fala` vai a 1,0. Direção guardada (ajuste direto,
+    troca de música, conserto local) re-resolve como foi entregue: sem âncora é aviso e a velocidade é a de sempre, para o
+    filme não mudar inteiro (cortes, legenda, grafismos) num pedido pontual."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
     modelo = loja.modelo_com_modo(d.get("modelo") or "evento-reel", (pedido or {}).get("modo"))
-    with passos.passo("direcao.resolvedor", ferramenta=ferramenta) as pr:
+    decidida = vel_decidida(d)                      # 16/12 (onda 4): o que o diretor escreveu, antes do padrão de 1,0
+    exigir = nova if exigir_ancora is None else bool(exigir_ancora)
+
+    def uma(dd):
         try:
-            r = resolver(d, catalogo, analises, modelo, trilhas, vocabulario=voc, energias=energias, movimentos=movimentos,
-                         projeto=catalogo["projeto"],
-                         ambiente=(pedido or {}).get("ambiente"), vozes=(pedido or {}).get("vozes"), ouvinte=ouvinte,
-                         marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido,
-                         nomes_confirmados=nomes_no_pedido(pedido), pedido=pedido or {}, nome_projeto=nome_projeto,
-                         trilha_do_dono=trilha_do_dono), []
+            return resolver(dd, catalogo, analises, modelo, trilhas, vocabulario=voc, energias=energias, movimentos=movimentos,
+                            projeto=catalogo["projeto"],
+                            ambiente=(pedido or {}).get("ambiente"), vozes=(pedido or {}).get("vozes"), ouvinte=ouvinte,
+                            marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido,
+                            nomes_confirmados=nomes_no_pedido(pedido), pedido=pedido or {}, nome_projeto=nome_projeto,
+                            trilha_do_dono=trilha_do_dono, exigir_ancora=exigir), []
         except ErroResolucao as e:
-            r = None, e.problemas
+            return None, e.problemas
+
+    with passos.passo("direcao.resolvedor", ferramenta=ferramenta) as pr:
+        # direção do contrato de 16/12: a nova, a guardada com a fala a 1,0 gravada, ou a guardada com alguma âncora na palavra
+        # (âncora só existe desde 16/12; cobre a direção nova em que o diretor decidiu acelerar)
+        contrato_novo = nova or (decidida is not None and decidida <= PADRAO_VEL_FALA + 1e-3) or tem_ancora(d)
+        if nova:
+            r = sem_acelerar_para_caber(com_padrao_de_velocidade(d), uma)
+        elif contrato_novo:
+            r = sem_acelerar_para_caber(d, uma)         # direção guardada do contrato de 16/12 (fala a 1,0): mesma conta da entrega
+        else:
+            r = uma(d)                                  # guardada antes de 16/12: re-resolve como foi entregue (compatível)
+        if isinstance(r[0], dict) and contrato_novo:
+            # a montagem só casa a virada no auge e automatiza o volume da música no EDL deste contrato (trilha.contrato_onda4)
+            r[0].setdefault("origem", {})["ritmo_onda4"] = True
+
+        if isinstance(r[0], dict) and decidida is not None and decidida > PADRAO_VEL_FALA + 1e-3:
+            r[0].setdefault("origem", {})["vel_diretor"] = decidida     # decisão do diretor: qa/taxa_fala libera até ela
         _encaixe(pr, r[0], r[1], d)
         return r
 
@@ -500,10 +595,15 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         raise ErroDefinitivo("direção fora do schema: " + "; ".join(erros[:5]))
     voc = loja.vocabulario()
 
-    def tentar(d):
+    def tentar(d, exigir: bool = True):
+        # 16/12 (fechamento da onda 4): direção recém-escrita. A fala sem `vel_fala` decidida fica gravada a 1,0 NA direção (que é
+        # a guardada): o ajuste direto («fala mais devagar») e a troca de música leem a velocidade dali, e o filme re-resolvido
+        # sai igual ao entregue. Grafismo sem âncora é problema para o crítico corrigir (exigir).
+        if isinstance(d, dict) and vel_decidida(d) is None:
+            d["vel_fala"] = PADRAO_VEL_FALA
         return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                              movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
-                             nome_projeto=nome_projeto)
+                             nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir)
 
     edl, problemas = tentar(direcao)
     rivais: list = []
@@ -545,6 +645,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         direcao, edl, problemas = cands[0]
         rivais = [c[0] for c in cands[1:]]
     critica = "não rodou"
+    rev_so_ancora = None                    # 16/12: revisão do crítico que só não resolveu por âncora (fica para o último recurso)
     if criticar:
         avisos = list(problemas or (edl["origem"]["avisos"] if edl else []))
         for k, r in enumerate(rivais[:2], start=1):   # modo ultra: as ideias dos outros diretores entram como pontos a considerar
@@ -591,8 +692,22 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                 direcao, edl, problemas, critica = revisada, edl2, [], "aplicada"
             else:
                 critica = "descartada (não resolveu: " + "; ".join(prob2[:3]) + ")"
+                if prob2 and all(str(x).startswith("âncora: ") for x in prob2):
+                    rev_so_ancora = revisada
         else:
             critica = "sem mudança"
+    if edl is None and problemas and all(str(x).startswith("âncora: ") for x in problemas):
+        # 16/12 (fechamento da onda 4): a direção (já paga) que o crítico não conseguiu ancorar não morre: resolve com os
+        # grafismos sem âncora na posição padrão e o aviso diz quantos (a conferência e o dono veem). Erro de outro tipo segue erro.
+        if rev_so_ancora is not None:          # a revisão do crítico (que mexeu no resto) vale mais que a direção de antes dela
+            direcao = rev_so_ancora
+        edl, problemas2 = tentar(direcao, exigir=False)
+        if edl is not None:
+            aviso = f"direção sem âncora em {len(problemas)} grafismo(s) mesmo depois do crítico: ficaram na posição padrão do bloco"
+            edl.setdefault("origem", {}).setdefault("avisos", []).append(aviso)
+            critica = critica + " | " + aviso
+        else:
+            problemas = problemas2
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(problemas[:6]))
     validar.validar("edl", edl)

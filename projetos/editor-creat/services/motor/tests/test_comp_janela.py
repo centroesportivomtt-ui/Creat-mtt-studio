@@ -102,7 +102,8 @@ def test_plano_sobreposto_entra_no_quadro_certo_do_seu_arquivo(tmp_path):
 
 # ---------------------------------------------------------------- texto de trás: a máscara no mesmo quadro da imagem
 class RecortadorQueAnota:
-    """'Pessoa' = retângulo central (cobre 24% de uma faixa de largura inteira: fica atrás), e anota cada quadro que recebe."""
+    """'Pessoa' = retângulo central (cobre 8% de uma faixa de largura inteira: fica atrás), e anota cada quadro que recebe.
+    16/12 (onda 4): era 24%; o título atrás agora exige 90% das letras visíveis em todo quadro, e 24% coberto vai para a frente."""
     disponivel = True
 
     def __init__(self):
@@ -115,7 +116,7 @@ class RecortadorQueAnota:
         self.vistos.append(bgr[:, :, 1].astype(np.int16).copy())
         h, w = bgr.shape[:2]
         a = np.zeros((h, w), np.float32)
-        a[int(0.25 * h):, int(0.38 * w):int(0.62 * w)] = 1.0
+        a[int(0.25 * h):, int(0.46 * w):int(0.54 * w)] = 1.0
         return a
 
 
@@ -147,7 +148,7 @@ def test_mascara_do_texto_de_tras_e_do_mesmo_quadro_que_a_imagem(tmp_path):
         assert _dif(previa[i], comp[i]) < 1.0, f"quadro {ks[i]}: a passada prévia viu outro quadro (dif {_dif(previa[i], comp[i]):.1f})"
     # o texto está atrás: a 'pessoa' fica igual ao filme sem texto, e a faixa fora dela fica clara (o texto aparece)
     filme, sem = _cinza(tmp_path / "f.mp4"), _filme(tmp_path, "sem.mp4", edl["planos"], res)
-    pessoa = (slice(int(0.40 * H), int(0.50 * H)), slice(int(0.38 * W), int(0.62 * W)))
+    pessoa = (slice(int(0.40 * H), int(0.50 * H)), slice(int(0.46 * W) + 3, int(0.54 * W) - 3))   # 16/12: miolo da pessoa estreita (sem a borda do codec)
     fora = (slice(int(0.40 * H), int(0.50 * H)), slice(0, int(0.30 * W)))
-    assert _dif(filme[24][pessoa], sem[24][pessoa]) < 1.0
+    assert _dif(filme[24][pessoa], sem[24][pessoa]) < 3.0          # 16/12: faixa estreita, o anel do codec pesa mais na média (texto vazado daria > 20)
     assert filme[24][fora].mean() > 200 and _dif(filme[24][fora], sem[24][fora]) > 20

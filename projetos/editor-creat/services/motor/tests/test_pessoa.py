@@ -10,7 +10,8 @@ W, H, FPS = 270, 480, 30
 
 
 class RecortadorFalso:
-    """'Pessoa' = retângulo central (x 38-62%, y 25-100%), igual em todo quadro."""
+    """'Pessoa' = retângulo central (x 47-53%, y 25-100%), igual em todo quadro. 16/12 (onda 4): era x 38-62% (24% do título
+    coberto); com a régua nova (90% das letras visíveis em todo quadro) a pessoa estreita é a que deixa o título atrás."""
     disponivel = True
 
     def __init__(self):
@@ -22,20 +23,21 @@ class RecortadorFalso:
     def alfa(self, bgr):
         h, w = bgr.shape[:2]
         a = np.zeros((h, w), np.float32)
-        a[int(0.25 * h):, int(0.38 * w):int(0.62 * w)] = 1.0
+        a[int(0.25 * h):, int(0.47 * w):int(0.53 * w)] = 1.0
         return a
 
 
 def test_escolher_posicao():
+    # 16/12 (onda 4): legível = no PIOR quadro a pessoa cobre no máximo 10% (antes: p90 até 30%)
     from motor.etapas.montagem.comp import escolher_posicao
     assert escolher_posicao({}, True) == (0.0, "sem pessoa na janela: texto normal")
-    d, m = escolher_posicao({0.0: [0.2] * 10, -0.08: [0.1] * 10}, False)
-    assert d == 0.0 and "20% coberto" in m                                     # a original já se lê: fica
-    d, m = escolher_posicao({0.0: [0.6] * 10, -0.08: [0.5] * 10, -0.16: [0.12] * 10}, False)
+    d, m = escolher_posicao({0.0: [0.08] * 10, -0.08: [0.05] * 10}, False)
+    assert d == 0.0 and "8% coberto" in m                                      # a original já se lê: fica
+    d, m = escolher_posicao({0.0: [0.6] * 10, -0.08: [0.5] * 10, -0.16: [0.06] * 10}, False)
     assert d == -0.16 and "deslocado" in m                                     # sobe até a pessoa cobrir pouco
-    d, m = escolher_posicao({0.0: [0.7] * 10, -0.08: [0.6] * 10}, False)
+    d, m = escolher_posicao({0.0: [0.2] * 10, -0.08: [0.15] * 10}, False)
     assert d is None and "na frente" in m                                      # nenhuma legível: texto na frente
-    d, _ = escolher_posicao({0.0: [0.0] * 10, -0.08: [0.15] * 10}, False)
+    d, _ = escolher_posicao({0.0: [0.0] * 10, -0.08: [0.05] * 10}, False)
     assert d == -0.08                                                          # legível E com a pessoa passando na frente
 
 
@@ -97,13 +99,13 @@ def _compor(tmp_path, ov_atras, rec, planos=None):
 
 
 def test_texto_atras_da_pessoa(tmp_path):
-    # texto em y 300-340: a "pessoa" (x 38-62%) cobre ~28% da largura do texto, dentro do legível
+    # texto em y 300-340: a "pessoa" (x 47-53%) cobre ~7% da largura do texto, dentro do legível (16/12: máximo 10%)
     r, fr = _compor(tmp_path, _overlay_texto(tmp_path, 300, 340), RecortadorFalso())
     p = r["pessoa"]
     assert p["atras_quadros"] == 30 and p["janelas_atras"][0]["deslocamento"] == 0.0, p
     assert fr[320, 135].mean() < 200                                           # na pessoa: o plano, não o texto
     assert fr[320, 40].mean() > 230                                            # fora dela: o texto
-    assert 0.2 < p["atras_oculto_max"] <= 0.30
+    assert 0.02 < p["atras_oculto_max"] <= 0.10
 
 
 def test_texto_atras_sobe_quando_a_pessoa_cobre_demais(tmp_path):
@@ -120,7 +122,7 @@ def test_texto_atras_sobe_quando_a_pessoa_cobre_demais(tmp_path):
     assert j["deslocamento"] is not None and j["deslocamento"] < 0, j          # subiu para cima da cabeça
     y = int((280 / H + j["deslocamento"]) * H)
     assert fr[y, 135].mean() > 230                                             # o texto aparece inteiro lá em cima
-    assert (260 / H + j["deslocamento"]) >= C.ZONA[0] and comp.OCULTO_MAX == 0.30
+    assert (260 / H + j["deslocamento"]) >= C.ZONA[0] and comp.OCULTO_MAX == 0.10          # 16/12: era 0,30 (p90)
 
 
 def test_sem_modelo_texto_por_cima_e_aviso(tmp_path):
