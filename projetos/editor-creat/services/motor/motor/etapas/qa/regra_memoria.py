@@ -9,14 +9,28 @@ c_marca_da_peca reprova e o aviso do resolvedor sobe para a mesa pedindo o SVG o
 ID, BLOQUEIA = "regra_memoria", True
 
 
+def _marca_fixa(edl: dict) -> dict | None:
+    """16/12 (achado no ar, Super Kal v22): a marca da casa em peça de cliente segura SEMPRE, com ou sem a regra na memória
+    gravada no servidor (a decisão do dono é fixa; a memória pode estar vazia, sem a regra ou indisponível)."""
+    from motor.etapas.qa.marca_da_peca import conferir_edl
+    r = conferir_edl(edl)
+    return None if r.get("ok") else {"id": "c_marca_da_peca", "ok": False, "gravidade": "bloqueia", "detalhe": r.get("detalhe", "")}
+
+
 def checar(c):
+    fixa = _marca_fixa(c.edl)
     try:
         from motor.memoria.loja import Loja
         loja = Loja()
         res = loja.avaliar_edl(c.edl)
         humanas = [ch for ch in loja.checagens_da_peca(c.edl) if ch.get("tipo") == "revisao_humana"]
     except Exception as e:  # noqa: BLE001
+        if fixa:
+            return {"ok": False, "valor": {"falhas": [fixa["id"]], "avisos": [], "humanas": 0},
+                    "detalhe": f"reprovadas: {fixa['id']} ({fixa['detalhe']}); memória indisponível ({e})"}
         return {"ok": True, "bloqueia": False, "detalhe": f"memória indisponível ({e})"}
+    if fixa and not any(r.get("id") == fixa["id"] and not r.get("ok") for r in res):
+        res = [r for r in res if r.get("id") != fixa["id"]] + [fixa]
     falhas = [r for r in res if not r["ok"] and r.get("gravidade", "bloqueia") == "bloqueia"]
     avisos = [r for r in res if not r["ok"] and r.get("gravidade", "bloqueia") != "bloqueia"]
     det = [f"{len(res)} regra(s) da memória conferida(s) no EDL"]

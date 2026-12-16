@@ -331,6 +331,19 @@ def _padrao_da_casa(m: dict) -> list[str]:
         achou.append("cartão com a assinatura da creat.MTT no rodapé")
     if mod == "transicao" and p.get("tipo") == "aba71":
         achou.append("transição aba71 (etiqueta Aba 71, assinatura da casa)")
+    # 16/12 (achado no ar, Super Kal v22): a moldura de cartão desenha a assinatura da casa (monograma, «creat.MTT» e ®)
+    # no rodapé sempre que `assinatura` não é false; a conferência não via porque a prop não estava no EDL
+    if mod == "moldura_cartao" and p.get("assinatura") is not False:
+        achou.append("moldura de cartão com a assinatura da creat.MTT no rodapé")
+    if mod == "papel" and p.get("modo") in ("envelope", "cartao"):
+        if not p.get("aba") or _tem_casa(p.get("aba")) or "aba 71" in str(p.get("aba")).lower():
+            achou.append(f"papel ({p.get('modo')}) com a etiqueta Aba 71 da casa")
+        a_ = p.get("assinatura")
+        if isinstance(a_, dict) and not a_.get("texto"):
+            achou.append("papel com a assinatura a lápis «creat.MTT» (padrão do kit)")
+        r_ = p.get("arroba")
+        if isinstance(r_, dict) and not r_.get("texto"):
+            achou.append("papel com o @creat.mtt datilografado (padrão do kit)")
     return achou
 
 
@@ -471,6 +484,16 @@ def aplicar_no_edl(edl: dict, perfil: dict) -> list[str]:
                 p.pop("logoAssinatura", None)
             if p.get("cor") == "vermelho":
                 p["cor"] = perfil.get("cor") or "preto"
+        elif mod == "moldura_cartao":
+            # 16/12 (achado no ar, Super Kal v22): sem `assinatura: false` o kit põe a assinatura da casa no rodapé
+            p["assinatura"] = False
+        elif mod == "papel" and p.get("modo") in ("envelope", "cartao"):
+            # a etiqueta do papel leva o nome do cliente (o padrão do kit é «Aba 71», a assinatura da casa)
+            if not p.get("aba") or _tem_casa(p.get("aba")) or "aba 71" in str(p.get("aba")).lower():
+                p["aba"] = str(perfil.get("nome") or "")[:18] or " "
+            for k in ("assinatura", "arroba"):
+                if isinstance(p.get(k), dict) and not p[k].get("texto"):
+                    p.pop(k)
         elif mod == "segue_perfil" and _padrao_da_casa(m):
             fora_ids.add(m["id"])
             avisos.append("o «segue o perfil» saiu: sem o perfil do cliente, o kit mostraria o da creat.MTT")
