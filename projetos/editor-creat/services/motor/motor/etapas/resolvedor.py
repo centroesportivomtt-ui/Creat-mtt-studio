@@ -331,6 +331,8 @@ class Resolvedor:
     _ctx_bloco: str | None = None
     _cam_ultimo: dict | None = None
     _cam_i = 0
+    acervo: dict | None = None                               # 16/12 (onda 5b): {tipo: [itens da biblioteca]}; None = lê do servidor
+    _direcao_entrada: dict | None = None
 
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
@@ -338,8 +340,12 @@ class Resolvedor:
                  ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None,
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
                  formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
-                 contrato_linguagem: bool | None = None):
+                 contrato_linguagem: bool | None = None, acervo: dict | None = None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
+        # 16/12 (onda 5b): o acervo de filtros de cor e texturas que pode entrar ({"lut": [...], "textura": [...]}, fichas de
+        # biblioteca.acervo_valido). None = o resolvedor lê da biblioteca do servidor só se a direção ou a linguagem pedir
+        self.acervo = acervo
+        self._direcao_entrada = direcao                      # 16/12 (fechamento da 5b): onde o padrão do acervo fica gravado
         # 16/12 (onda 4): quem chama com a direção recém-escrita pelo diretor passa exigir_ancora=True (grafismo sem âncora é
         # erro devolvido ao diretor e ao crítico; direcao._resolver_uma(nova=True)). Fechamento da onda (achado do revisor): o
         # padrão era "decide pela direção" (uma âncora bastava para o modo estrito), e isso travava o ajuste direto do dono
@@ -884,6 +890,19 @@ class Resolvedor:
         n = len(self.avisos)
         if self.contrato5:
             self._linguagem_no_edl(edl)
+        self._acervo_no_edl(edl)
+        # 16/12 (fechamento da 5b, achado do revisor): o produto citado na fala (bloco.produtos -> produto_palavra do kit) é
+        # ligado aqui, antes da grade, junto com o campo no schema da direção. Antes o prompt já pedia o campo e o contrato o
+        # recusava (remendo pago no Gemini, produto apagado em silêncio no Anthropic). Imagem que não está no projeto, palavra
+        # não dita ou nenhum lugar livre: aviso e o filme segue sem o produto.
+        try:
+            voc = getattr(self, "voc", None) or []
+            for a in CAM.produtos_na_palavra(self.d if isinstance(self.d, dict) else {}, edl, vocabulario=voc,
+                                             corrigir=lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc))):
+                if a not in self.avisos:
+                    self.avisos.append(a)
+        except Exception as ex:  # noqa: BLE001 - produto nunca derruba a resolução
+            self.avisos.append(f"produto citado na fala ficou de fora (erro: {str(ex)[:80]})")
         for a in CAM.arrumar(edl):
             if a not in self.avisos:
                 self.avisos.append(a)
@@ -924,6 +943,142 @@ class Resolvedor:
         t_logo = float(fe["de"]) + min(dur_f - 0.05, pouso + 0.15)
         for lo in qa.get("logos") or []:
             lo["t"] = round(min(float(lo["t"]), t_logo), 3)
+
+    # --- acervo no filme: filtro de cor (LUT) e textura (16/12, onda 5b)
+    ACERVO_TIPOS = ("lut", "textura")
+
+    def _itens_acervo(self) -> dict[str, dict[str, dict]]:
+        """{tipo: {id: ficha}} do que pode entrar (ativo, licença válida, com chave de arquivo). Sem `acervo` de quem chama, lê a
+        biblioteca do servidor (motor.biblioteca.acervo_valido); qualquer erro vira acervo vazio (o filme sai sem filtro)."""
+        memo = self.__dict__.get("_acervo_memo")
+        if memo is not None:
+            return memo
+        fonte = self.acervo
+        if fonte is None:
+            try:
+                import pathlib
+                import types
+
+                from motor import biblioteca as BIB
+                from motor import config as CONFIG
+                # só a pasta de dados (a ficha mora em <dados>/biblioteca/<tipo>s.json): sem montar a Config inteira
+                cfg = types.SimpleNamespace(dados=pathlib.Path(CONFIG._env("EDITOR_DADOS", str(CONFIG.RAIZ_REPO / "dados"))))
+                fonte = {t: BIB.acervo_valido(cfg, t)[0] for t in self.ACERVO_TIPOS}
+            except Exception:  # noqa: BLE001 - biblioteca ilegível não derruba a resolução: sem filtro e sem textura
+                fonte = {}
+        memo = {t: {str(i["id"]): i for i in (fonte.get(t) or []) if isinstance(i, dict) and i.get("id") and i.get("chave")
+                    and i.get("ativo", True) is not False} for t in self.ACERVO_TIPOS}
+        self.__dict__["_acervo_memo"] = memo
+        return memo
+
+    def _acervo_item(self, tipo: str, pedido, padrao, quem: str):
+        """Entrada do EDL para um tipo: a escolha da direção (id do acervo), senão o padrão da linguagem. Devolve a entrada,
+        "nenhum" (a direção desligou) ou None (nada). Item pedido que não está no acervo do servidor: aviso, e vale o padrão da
+        linguagem (se existir); o padrão que não existe some em silêncio (o filme sai como hoje)."""
+        itens = self._itens_acervo()[tipo]
+        nome = "filtro de cor" if tipo == "lut" else "textura"
+        escolha, de = None, None
+        if isinstance(pedido, str):
+            pedido = {"id": pedido}
+        if isinstance(pedido, dict) and pedido.get("id"):
+            pid = str(pedido["id"])
+            if pid == "nenhum":
+                return "nenhum"
+            if pid in itens:
+                escolha, de = pedido, "direcao"
+            else:
+                self.avisos.append(f"{quem}: {nome} «{pid[:40]}» não está no acervo do servidor; segue sem ele"
+                                   + (f" (entrou o padrão da linguagem, «{padrao['id']}»)" if padrao and padrao.get("id") in itens else ""))
+        if escolha is None and padrao and padrao.get("id") in itens:
+            escolha, de = padrao, "linguagem"
+        if escolha is None:
+            return None
+        it = itens[str(escolha["id"])]
+        campo, (lo, hi), base = (("intensidade", LING.LUT_INTENSIDADE, LING.LUT_INTENSIDADE_PADRAO) if tipo == "lut"
+                                 else ("opacidade", LING.TEXTURA_OPACIDADE, LING.TEXTURA_OPACIDADE_PADRAO))
+        v_pad = (padrao or {}).get(campo, base)
+        v = escolha.get(campo, v_pad)
+        try:
+            # 16/12 (fechamento da 5b, achado do revisor): direção fora do schema (ajuste manual, JSON antigo) com null ou texto
+            # na força vira aviso e vale a da linguagem; antes float(None) derrubava a resolução inteira
+            fv = float(v)
+            if fv != fv:                                       # NaN
+                raise ValueError(v)
+        except (TypeError, ValueError):
+            self.avisos.append(f"{quem}: {campo} «{str(v)[:20]}» do {nome} não é número; ficou {float(v_pad):g}")
+            fv = float(v_pad)
+        x = min(hi, max(lo, fv))
+        if abs(x - fv) > 1e-9:
+            self.avisos.append(f"{quem}: {campo} {fv:g} d{'o filtro' if tipo == 'lut' else 'a textura'} fora de {lo:g} a {hi:g}; "
+                               f"ficou {x:g}")
+        if de == "direcao" and padrao and str(escolha["id"]) == str(padrao.get("id")) and abs(fv - float(v_pad)) < 1e-9:
+            de = "linguagem"                                   # o padrão gravado na direção nova (abaixo) continua sendo dela
+        if tipo == "lut":
+            teto = float(it.get("intensidade") or 1.0)         # a ficha do acervo pode limitar o filtro (ex.: P&B a 0,8)
+            return {"id": it["id"], "chave": it["chave"], "intensidade": round(min(x, teto), 3), "de": de}
+        return {"id": it["id"], "chave": it["chave"], "mistura": it.get("mistura") or "overlay", "opacidade": round(x, 3),
+                "midia": it.get("midia") or "imagem", "de": de}
+
+    def _acervo_no_edl(self, edl: dict) -> None:
+        """`edl.acervo` (16/12, onda 5b): filtro de cor e textura do filme e por bloco. A direção escolhe por id do acervo em
+        `acervo` (filme) ou `bloco.acervo`; sem escolha, o padrão da linguagem (linguagens.acervo_padrao), só se o item existe na
+        biblioteca. Bloco com {"id": "nenhum"} desliga ali. Direção sem `acervo` e sem linguagem: o EDL sai sem o campo, igual ao
+        de hoje (a montagem não muda um pixel)."""
+        d = self.d if isinstance(self.d, dict) else {}
+        filme = d.get("acervo") if isinstance(d.get("acervo"), dict) else {}
+        blocos = {b.get("id"): b["acervo"] for b in d.get("blocos") or [] if isinstance(b, dict) and isinstance(b.get("acervo"), dict)}
+        # 16/12 (fechamento da 5b, achado do revisor): o padrão da linguagem só vale para direção do contrato 5b, isto é, a que
+        # traz o campo `acervo` (mesmo vazio) ou a recém-escrita pelo diretor (exigir_ancora=True, o mesmo sinal de "direção
+        # nova" da onda 4). Direção da onda 5 já entregue (com `linguagem`, sem `acervo`) re-resolve SEM filtro e sem grão: a
+        # imagem do filme não muda sozinha numa remontagem só porque o acervo subiu ao servidor.
+        nova = bool(getattr(self, "exigir_ancora", False))
+        padrao = LING.acervo_padrao(self.ling) if (self.contrato5 and ("acervo" in d or nova)) else {}
+        if not filme and not blocos and not any(padrao.values()):
+            return
+        out: dict = {}
+        for t in self.ACERVO_TIPOS:
+            e = self._acervo_item(t, filme.get(t), padrao.get(t), "acervo do filme")
+            if isinstance(e, dict):
+                out[t] = e
+        if nova and any(padrao.values()):
+            self._gravar_acervo_na_direcao(filme, out, padrao)
+        no_edl = {p.get("bloco") for p in edl.get("planos") or []}
+        por_bloco: dict = {}
+        for bid, ped in blocos.items():
+            if bid not in no_edl:
+                self.avisos.append(f"bloco {bid}: acervo pedido, mas o bloco não tem plano no filme; ignorado")
+                continue
+            x: dict = {}
+            for t in self.ACERVO_TIPOS:
+                if t not in ped:
+                    continue                                 # sem o tipo: herda o do filme
+                e = self._acervo_item(t, ped[t], None, f"bloco {bid}")
+                if e == "nenhum":
+                    x[t] = None
+                elif isinstance(e, dict):
+                    x[t] = e
+            if x:
+                por_bloco[str(bid)] = x
+        if por_bloco:
+            out["blocos"] = por_bloco
+        if out:
+            edl["acervo"] = out
+
+    def _gravar_acervo_na_direcao(self, filme: dict, out: dict, padrao: dict) -> None:
+        """16/12 (fechamento da 5b): na direção nova, o que o padrão da linguagem decidiu fica GRAVADO na direção (como a
+        `linguagem` e a `vel_fala` em direcao.py): o tipo que entrou pelo padrão vira escolha explícita, e o que não entrou (item
+        ainda fora do servidor) vira {"id": "nenhum"}. A direção guardada re-resolve igual ao filme entregue, mesmo que o acervo
+        mude depois. Escolha válida do diretor fica como está."""
+        novo = {k: v for k, v in filme.items()}
+        for t in self.ACERVO_TIPOS:
+            e = out.get(t)
+            campo = "intensidade" if t == "lut" else "opacidade"
+            if isinstance(e, dict) and e.get("de") == "linguagem" and padrao.get(t):
+                novo[t] = {"id": padrao[t]["id"], campo: padrao[t][campo]}
+            elif not isinstance(e, dict) and t not in filme:
+                novo[t] = {"id": "nenhum"}
+        for alvo in {id(x): x for x in (self.d, self._direcao_entrada) if isinstance(x, dict)}.values():
+            alvo["acervo"] = {k: dict(v) if isinstance(v, dict) else v for k, v in novo.items()}
 
     # --- âncora na palavra (16/12)
     def _palavras_filme(self, L) -> list[list]:

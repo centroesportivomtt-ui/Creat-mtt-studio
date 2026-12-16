@@ -53,6 +53,49 @@ EIXO_B_DX = 0.04
 EIXO_MIN_S = 1.6                      # plano mais curto que isto não troca de eixo (vira parado)
 
 
+# 16/12 (onda 5b, «o acervo novo entra no filme»): filtro de cor (LUT .cube) e textura do acervo que cada linguagem usa quando a
+# direção não escolhe. Só entra se o item EXISTE na biblioteca do servidor (o resolvedor confere; sem o item, o filme sai sem
+# ele, como hoje). Intensidade do filtro baixa de propósito (ele vem por cima da cor por ambiente, que já é a correção) e
+# opacidade da textura de 4 a 12% (grão que se sente e não se vê). `None` = a linguagem não usa (comunicado: imagem limpa).
+# Um campo `acervo` na própria linguagem (linguagens.json) vence esta tabela.
+LUT_INTENSIDADE = (0.05, 1.0)
+LUT_INTENSIDADE_PADRAO = 0.45
+TEXTURA_OPACIDADE = (0.04, 0.12)
+TEXTURA_OPACIDADE_PADRAO = 0.06
+ACERVO_PADRAO: dict[str, dict] = {
+    "bastidor_vivo": {"lut": {"id": "cinema-quente", "intensidade": 0.35}, "textura": {"id": "grao-fino", "opacidade": 0.06}},
+    "comunicado_claro": {"lut": None, "textura": None},
+    "oferta_varejo": {"lut": {"id": "verao-vivo", "intensidade": 0.4}, "textura": None},
+    "treino_energia": {"lut": {"id": "bleach-bypass", "intensidade": 0.35}, "textura": {"id": "grao-medio", "opacidade": 0.07}},
+    "cinema_documental": {"lut": {"id": "cinema-quente", "intensidade": 0.5}, "textura": {"id": "grao-medio", "opacidade": 0.08}},
+    "tech_preciso": {"lut": {"id": "cinema-frio", "intensidade": 0.35}, "textura": None},
+    "vlog_leve": {"lut": {"id": "matte-pastel", "intensidade": 0.3}, "textura": {"id": "grao-fino", "opacidade": 0.05}},
+    "institucional_premium": {"lut": {"id": "teal-laranja-suave", "intensidade": 0.3}, "textura": {"id": "grao-fino", "opacidade": 0.04}},
+}
+
+
+def acervo_padrao(lg: dict | None) -> dict:
+    """{"lut": {id, intensidade} | None, "textura": {id, opacidade} | None} da linguagem (cópia; sem linguagem: {}).
+    Intensidade e opacidade já dentro das faixas (LUT_INTENSIDADE, TEXTURA_OPACIDADE)."""
+    if not lg:
+        return {}
+    base = lg.get("acervo") if isinstance(lg.get("acervo"), dict) else ACERVO_PADRAO.get(str(lg.get("id") or ""), {})
+    out: dict = {}
+    lut = base.get("lut")
+    if isinstance(lut, dict) and lut.get("id"):
+        out["lut"] = {"id": str(lut["id"]), "intensidade": min(LUT_INTENSIDADE[1], max(
+            LUT_INTENSIDADE[0], float(lut.get("intensidade", LUT_INTENSIDADE_PADRAO))))}
+    else:
+        out["lut"] = None
+    tx = base.get("textura")
+    if isinstance(tx, dict) and tx.get("id"):
+        out["textura"] = {"id": str(tx["id"]), "opacidade": min(TEXTURA_OPACIDADE[1], max(
+            TEXTURA_OPACIDADE[0], float(tx.get("opacidade", TEXTURA_OPACIDADE_PADRAO))))}
+    else:
+        out["textura"] = None
+    return out
+
+
 @lru_cache(maxsize=1)
 def _dados() -> dict:
     return json.loads(ARQ.read_text(encoding="utf-8"))

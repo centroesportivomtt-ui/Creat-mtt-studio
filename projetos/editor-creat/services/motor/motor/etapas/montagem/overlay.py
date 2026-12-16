@@ -364,11 +364,113 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     return camadas
 
 
+# ---------------------------------------------------------------- produto citado na fala (16/12/2026, onda 5b)
+# A entrada do `produto_palavra` do kit (a camada nasce em motor/etapas/camadas.produtos_na_palavra, na palavra que nomeia o
+# produto). Aqui, antes do render: a imagem precisa existir no projeto (ausente: aviso em origem.avisos e a camada sai, o filme
+# segue sem ela); página de PDF vira PNG pelo pdftoppm (o mesmo da ferramenta do kit, pagina_pdf.cjs); fundo transparente
+# sempre (recorte "nenhum" vira "auto": o modelo tira o fundo branco liso ou esfuma a borda, nunca um retângulo); e a caixa
+# máxima fica dentro da zona segura do kit.
+PRODUTO = "produto_palavra"
+PDF_LADO = 2000           # lado maior da página rasterizada (o mesmo padrão de pagina_pdf.cjs)
+
+
+def _imagem_produto(img: str, fontes: Fontes | None) -> pathlib.Path | str | None:
+    """A imagem do produto no disco (ou a URL como veio), ou None se não está no projeto."""
+    if re.match(r"^(https?:|data:)", img):
+        return img
+    try:
+        if img.startswith(("assets/", "kit/")):
+            p = KIT / img
+        elif img.startswith("/@abs/"):
+            p = pathlib.Path(img[len("/@abs"):])
+        elif img.startswith("/"):
+            p = pathlib.Path(img)
+        elif fontes is not None:
+            p = pathlib.Path(fontes.arquivo_qualquer(img))
+        else:
+            p = pathlib.Path(img)
+        return p if p.is_file() else None
+    except Exception:  # noqa: BLE001 - chave sem armazenamento, caminho estranho: a imagem não está no projeto
+        return None
+
+
+def _pagina_pdf(pdf: pathlib.Path, pagina) -> pathlib.Path | None:
+    """Página do PDF do cliente em PNG (cache pelo arquivo, data e página). Sem pdftoppm ou página que não sai: None."""
+    import hashlib
+    import tempfile
+    exe = shutil.which("pdftoppm") or next((x for x in ("/usr/local/bin/pdftoppm", "/usr/bin/pdftoppm") if os.path.exists(x)), None)
+    if not exe:
+        return None
+    n = max(1, int(pagina or 1)) if str(pagina or 1).isdigit() else 1
+    st = pdf.stat()
+    h = hashlib.sha256(f"{pdf.resolve()}|{st.st_size}|{int(st.st_mtime)}|{n}|{PDF_LADO}".encode()).hexdigest()[:20]
+    dest = pathlib.Path(tempfile.gettempdir()) / "editor-produto-pdf" / f"{h}.png"
+    if dest.is_file():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run([exe, "-png", "-f", str(n), "-l", str(n), "-singlefile", "-scale-to", str(PDF_LADO), str(pdf.resolve()),
+                        str(dest.with_suffix(""))], check=True, capture_output=True, timeout=120)
+    except Exception:  # noqa: BLE001 - PDF quebrado ou página que não existe
+        return None
+    return dest if dest.is_file() else None
+
+
+def _na_zona(props: dict, W: int, H: int) -> dict:
+    """A caixa máxima do produto (x, y, largura, altura em fração) dentro da zona segura do kit: encolhe se não cabe, desliza
+    para dentro se passa da borda."""
+    from motor.etapas.montagem.texto_caixas import ZONA
+    zx0, zy0, zx1, zy1 = ZONA["esquerda"] / W, ZONA["topo"] / H, 1 - ZONA["direita"] / W, 1 - ZONA["base"] / H
+    out = dict(props)
+    w = min(float(props.get("largura", 0.62)), zx1 - zx0)
+    h = min(float(props.get("altura", 0.36)), zy1 - zy0)
+    x = min(max(float(props.get("x", 0.5)), zx0 + w / 2), zx1 - w / 2)
+    y = min(max(float(props.get("y", 0.4)), zy0 + h / 2), zy1 - h / 2)
+    out.update(x=round(x, 4), y=round(y, 4), largura=round(w, 4), altura=round(h, 4))
+    return out
+
+
+def produtos_na_cena(motion: list[dict], fontes: Fontes | None, edl: dict | None = None) -> list[str]:
+    """Confere e prepara (no lugar) as camadas `produto_palavra` de `motion` e devolve os avisos. Camada sem imagem no
+    projeto sai. Nada mais muda: as outras camadas passam como vieram."""
+    avisos: list[str] = []
+    W, H = int((edl or {}).get("formato", {}).get("w") or 1080), int((edl or {}).get("formato", {}).get("h") or 1920)
+    for m in list(motion):
+        if m.get("modelo") != PRODUTO:
+            continue
+        props = dict(m.get("props") or {})
+        img = str(props.get("imagem") or "").strip()
+        local = _imagem_produto(img, fontes) if img else None
+        if local is None:
+            motion.remove(m)
+            avisos.append(f"{m.get('id')}: a imagem do produto «{img or '-'}» não está no projeto; o produto saiu (o filme segue sem ele)")
+            continue
+        if isinstance(local, pathlib.Path) and local.suffix.lower() == ".pdf":
+            png = _pagina_pdf(local, props.get("pagina"))
+            if png is None:
+                motion.remove(m)
+                avisos.append(f"{m.get('id')}: a página {props.get('pagina') or 1} do PDF «{local.name}» não virou imagem; o produto saiu")
+                continue
+            local = png
+        props.pop("pagina", None)
+        props["imagem"] = str(local.resolve()) if isinstance(local, pathlib.Path) else local
+        if props.get("recorte") not in ("auto", "branco", "suave"):
+            props["recorte"] = "auto"                    # fundo transparente sempre: nunca a imagem com o retângulo dela
+        m["props"] = _na_zona(props, W, H)
+    return avisos
+
+
 def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = None) -> dict:
     """atras=None: todas as camadas; True: só as que vão ATRÁS da pessoa; False: só as da frente (a legenda é sempre da frente)."""
     motion = [dict(m) for m in edl.get("motion", []) if atras is None or bool(m.get("atras")) == atras]
     if atras is not True and not any(m["modelo"] in MODELOS_LEGENDA for m in edl.get("motion", [])):
         motion += camadas_legenda(edl)
+    if any(m.get("modelo") == PRODUTO for m in motion):
+        # 16/12 (onda 5b): a entrada do produto citado na fala; imagem ausente vira aviso do filme e a camada sai
+        avs = edl.setdefault("origem", {}).setdefault("avisos", [])
+        for a in produtos_na_cena(motion, fontes, edl):
+            if a not in avs:
+                avs.append(a)
     motion = _fixa_caminhos(motion, fontes)
     for m in motion:
         m.pop("atras", None)                              # o kit não conhece a marca: quem decide a ordem é a composição

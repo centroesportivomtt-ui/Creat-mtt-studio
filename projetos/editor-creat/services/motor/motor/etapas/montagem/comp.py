@@ -46,13 +46,23 @@ def gop(fps: float) -> int:
     return max(1, int(round(2 * float(fps))))
 
 
-def leitor(arq: str, W: int, H: int, pular_s: float = 0.0):
+def _escapar_filtro(caminho: str) -> str:
+    """Caminho de arquivo dentro de um argumento de filtro do ffmpeg (barra invertida, aspas e dois-pontos escapados)."""
+    return str(caminho).replace("\\", "\\\\").replace("'", "\\'").replace(":", "\\:")
+
+
+def leitor(arq: str, W: int, H: int, pular_s: float = 0.0, lut: str | None = None):
     """Quadros BGR do plano a partir de `pular_s`. Para começar no quadro n, passe meio quadro ANTES de n (ver `pular` em
-    `_compor`): o -ss sai com 4 casas e, arredondado para cima, a busca exata do ffmpeg descarta o próprio quadro n."""
+    `_compor`): o -ss sai com 4 casas e, arredondado para cima, a busca exata do ffmpeg descarta o próprio quadro n.
+    16/12 (onda 5b): `lut` = .cube já misturado (cor.cube_misturado) aplicado pela lut3d do ffmpeg na leitura do plano, que já
+    traz a cor por ambiente: o filtro do acervo fica DEPOIS da correção e ANTES de qualquer camada do kit (legenda intacta)."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-filter_threads", filter_threads()]
     if pular_s > 0:
         cmd += ["-ss", f"{pular_s:.4f}"]
-    cmd += ["-i", arq, "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=bgr24", "-f", "rawvideo", "-"]
+    vf = "scale=in_color_matrix=bt709:in_range=tv,format=bgr24"
+    if lut:
+        vf += f",lut3d=file={_escapar_filtro(lut)}:interp=tetrahedral"
+    cmd += ["-i", arq, "-vf", vf, "-f", "rawvideo", "-"]
     n = W * H * 3
     # 27/11: o stderr fica num arquivo temporário (não DEVNULL) para separar a falta momentânea de thread (EAGAIN) do
     # arquivo ruim; sem nenhum quadro por EAGAIN, tenta de novo em vez de o plano sair congelado no último quadro.
@@ -245,6 +255,285 @@ class Overlay:
         y0, y1, x0, x1, rgb, al = _rgba(val)
         base[y0:y1, x0:x1] = _misturar(base[y0:y1, x0:x1], rgb, al)
         return base
+
+
+# ---------------------------------------------------------------- acervo no filme: LUT e textura (onda 5b, 16/12)
+# Por quê (releitura do editor, onda 5b): o acervo tem filtros de cor (.cube) e texturas (grão, poeira, vazamento de luz,
+# papel) e agora a direção escolhe por id, por filme ou por bloco (`edl.acervo`, escrito pelo resolvedor). Ordem das camadas:
+#   plano (cor por ambiente, já no cache de planos) -> LUT do acervo (lut3d do ffmpeg na leitura, pele protegida na tabela)
+#   -> pessoa (pele, cena, destaque, desfoque) -> TEXTURA (mistura suave, 4 a 12%) -> texto atrás da pessoa -> FX -> kit
+#   (legenda e grafismos, por cima de tudo: a textura nunca suja a letra).
+# Item sem arquivo no servidor, .cube ilegível ou textura que não abre: aviso no relatório e o filme segue sem ele.
+TEXTURA_LADO_VIDEO = 1080        # textura em vídeo fica guardada com no máximo este lado (memória: 24 quadros)
+TEXTURA_QUADROS_MAX = 48
+
+
+def _arquivo_acervo(chave: str | None) -> str | None:
+    """Caminho local da chave do acervo: absoluta (teste, ferramenta) ou pelo armazenamento do motor (R2 baixa para o cache)."""
+    if not chave:
+        return None
+    if str(chave).startswith("/"):
+        return str(chave) if os.path.exists(chave) else None
+    if chave in _ARQ_ACERVO:
+        # 16/12 (fechamento da 5b, achado do revisor): o caminho guardado só vale se o arquivo ainda existe (a limpeza do cache
+        # local pode apagá-lo num worker que roda dias); e a falta (None) nunca é guardada: o R2 que caiu um instante não deixa
+        # todo filme seguinte sem filtro até reiniciar. Cada Acervo pergunta uma vez por item (cache dele), então é barato.
+        if os.path.exists(_ARQ_ACERVO[chave]):
+            return _ARQ_ACERVO[chave]
+        _ARQ_ACERVO.pop(chave, None)
+    arq = None
+    try:
+        from motor import config as CONFIG
+        from motor import provedores as PROV
+        arm = PROV.armazenamento_de(CONFIG.Config())
+        if arm is not None and arm.existe(chave):
+            p = str(arm.caminho_local(chave))
+            arq = p if os.path.exists(p) else None
+    except Exception:  # noqa: BLE001 - armazenamento fora do ar: o filme segue sem o item (aviso no relatório)
+        arq = None
+    if arq is not None:
+        _ARQ_ACERVO[chave] = arq
+    return arq
+
+
+_IMPRESSAO_ACERVO: dict = {}
+
+
+def impressao_acervo(edl: dict) -> list:
+    """16/12 (fechamento da 5b, achado do revisor): o CONTEÚDO dos arquivos do acervo que o EDL usa (cube e textura), para a
+    chave das partes guardadas. Só o id e a chave não bastam: o .cube subido de novo com a mesma chave reaproveitava a parte
+    com o filtro velho. Arquivo ausente entra como None (quando ele aparecer, a chave muda e a parte é refeita)."""
+    import hashlib
+    a = edl.get("acervo") if isinstance(edl.get("acervo"), dict) else {}
+    chaves = set()
+    for grupo in [a] + [b for b in (a.get("blocos") or {}).values() if isinstance(b, dict)]:
+        for t in ("lut", "textura"):
+            e = grupo.get(t)
+            if isinstance(e, dict) and e.get("chave"):
+                chaves.add(str(e["chave"]))
+    out = []
+    for ch in sorted(chaves):
+        arq = _arquivo_acervo(ch)
+        dig = None
+        if arq:
+            try:
+                st = os.stat(arq)
+                k = (arq, st.st_size, st.st_mtime_ns, st.st_ino)
+                if k not in _IMPRESSAO_ACERVO:
+                    h = hashlib.blake2b(digest_size=16)
+                    with open(arq, "rb") as f:
+                        for bloco in iter(lambda: f.read(1 << 20), b""):
+                            h.update(bloco)
+                    _IMPRESSAO_ACERVO[k] = h.hexdigest()
+                dig = _IMPRESSAO_ACERVO[k]
+            except OSError:
+                dig = None
+        out.append([ch, dig])
+    return out
+
+
+_ARQ_ACERVO: dict = {}
+
+
+def _cobrir(img: np.ndarray, W: int, H: int) -> np.ndarray:
+    """Redimensiona cobrindo W x H (sem faixa) e corta o centro."""
+    cv2 = _cv2()
+    h, w = img.shape[:2]
+    s = max(W / w, H / h)
+    nw, nh = max(W, int(round(w * s))), max(H, int(round(h * s)))
+    r = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    x0, y0 = (nw - W) // 2, (nh - H) // 2
+    return np.ascontiguousarray(r[y0:y0 + H, x0:x0 + W])
+
+
+GRAO_GANHO_MAX = 8.0
+
+
+def ganho_textura(tex_bgr: np.ndarray, mistura: str) -> float:
+    """Ganho que leva uma placa centrada no cinza (grão em overlay/soft_light) à faixa cheia: o pico (p99,5) do desvio do cinza
+    vai a 0,5. Por quê: as placas de grão do acervo foram feitas para 100% (grão fino com desvio de ~8 níveis), e a regra é
+    textura a 4-12% de opacidade, que numa placa assim não mexe nem 1 nível. Normalizada, a opacidade da linguagem passa a
+    dizer o quanto de grão se vê (6% = ~2 níveis de desvio, «se sente e não se vê»). Screen, add e multiply não mudam (poeira,
+    luz e papel já vêm na faixa cheia)."""
+    if mistura not in ("overlay", "soft_light"):
+        return 1.0
+    d = np.abs(tex_bgr[::4, ::4].astype(np.float32) * (1.0 / 255.0) - 0.5)
+    s = float(np.percentile(d, 99.5))
+    return 1.0 if s < 0.01 else float(min(GRAO_GANHO_MAX, max(1.0, 0.5 / s)))
+
+
+def preparar_textura(tex_bgr: np.ndarray, mistura: str, opacidade: float, ganho: float = 1.0) -> np.ndarray:
+    """Do quadro da textura (BGR uint8 já em W x H) ao termo T (int16, em 1/256) que a mistura soma. Com a = base em 0..255 e
+    t = textura em 0..1, cada modo misturado com a opacidade o é exatamente:
+    - screen:      saída = a + T x (255 - a),       T = o x t
+    - add:         saída = a + T x 255,             T = o x t
+    - multiply:    saída = a - T x a,               T = o x (1 - t)        (papel: a fibra escurece, o branco some)
+    - overlay:     saída = a + T x min(a, 255 - a), T = o x (2t - 1)       (grão: meio-tom mexe, preto e branco não estouram)
+    - soft_light:  saída = a + T x a x (255 - a) / 255
+    Inteiro de propósito: em float32 eram ~36 ms por quadro 1080x1920; em int16 com as operações do OpenCV, ~13 ms (erro de
+    no máximo 1 nível)."""
+    tf = tex_bgr.astype(np.float32) * (1.0 / 255.0)
+    o = float(opacidade)
+    if mistura in ("screen", "add"):
+        T = o * tf
+    elif mistura == "multiply":
+        T = o * (1.0 - tf)
+    else:                                           # overlay e soft_light (placa de grão levada à faixa cheia: ganho_textura)
+        T = o * np.clip((2.0 * tf - 1.0) * float(ganho), -1.0, 1.0)
+    return np.round(T * 256.0).astype(np.int16)
+
+
+def misturar_textura(img: np.ndarray, T: np.ndarray, mistura: str) -> np.ndarray:
+    cv2 = _cv2()
+    a = np.asarray(img, np.uint8)
+    if mistura == "screen":
+        m = cv2.bitwise_not(a)                      # 255 - a
+    elif mistura == "add":
+        m = np.full_like(a, 255)
+    elif mistura == "multiply":
+        m = a
+    elif mistura == "soft_light":
+        m = cv2.multiply(a, cv2.bitwise_not(a), scale=1.0 / 255.0)
+    else:                                           # overlay
+        m = cv2.min(a, cv2.bitwise_not(a))
+    d = cv2.multiply(m.astype(np.int16), T, scale=1.0 / 256.0, dtype=cv2.CV_16S)
+    s = cv2.subtract(a.astype(np.int16), d, dtype=cv2.CV_16S) if mistura == "multiply" else cv2.add(a.astype(np.int16), d, dtype=cv2.CV_16S)
+    return cv2.convertScaleAbs(s)
+
+
+class _Textura:
+    """Uma textura do acervo no tamanho do filme: imagem (um termo só) ou vídeo (até TEXTURA_QUADROS_MAX quadros em laço, no
+    ritmo dela, guardados com lado <= TEXTURA_LADO_VIDEO; o termo do quadro atual é refeito só quando o quadro muda)."""
+
+    def __init__(self, arq: str, mistura: str, opacidade: float, midia: str, W: int, H: int, FPS: float):
+        self.mistura, self.o, self.W, self.H, self.FPS = mistura, float(opacidade), W, H, float(FPS)
+        self.video = midia == "video" or os.path.splitext(arq)[1].lower() in (".mp4", ".mov", ".webm", ".m4v")
+        self._ult: tuple | None = None
+        if not self.video:
+            cv2 = _cv2()
+            img = cv2.imread(arq, cv2.IMREAD_COLOR)
+            if img is None:
+                raise ValueError("textura que eu não consigo abrir")
+            img = _cobrir(img, W, H)
+            self.ganho = ganho_textura(img, mistura)
+            self.T = preparar_textura(img, mistura, self.o, self.ganho)
+            return
+        s = min(1.0, TEXTURA_LADO_VIDEO / max(W, H))
+        w2, h2 = max(2, int(round(W * s)) // 2 * 2), max(2, int(round(H * s)) // 2 * 2)
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of",
+                            "csv=p=0", arq], capture_output=True, text=True, timeout=60)
+        try:
+            num, den = (r.stdout.strip() or "24/1").split("/")
+            self.fps_tex = max(1.0, float(num) / max(1.0, float(den)))
+        except ValueError:
+            self.fps_tex = 24.0
+        b = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", arq, "-frames:v", str(TEXTURA_QUADROS_MAX), "-vf",
+                            f"scale={w2}:{h2}:force_original_aspect_ratio=increase,crop={w2}:{h2},format=bgr24",
+                            "-f", "rawvideo", "-"], capture_output=True, timeout=300).stdout
+        n = len(b) // (w2 * h2 * 3)
+        if n < 1:
+            raise ValueError("textura em vídeo sem quadro legível")
+        self.quadros = np.frombuffer(b[:n * w2 * h2 * 3], np.uint8).reshape(n, h2, w2, 3)
+        self.ganho = ganho_textura(self.quadros[0], mistura)        # um ganho só para o laço inteiro (o grão não pisca)
+
+    def termo(self, k: int) -> np.ndarray:
+        if not self.video:
+            return self.T
+        i = int(k / self.FPS * self.fps_tex) % len(self.quadros)
+        if self._ult is None or self._ult[0] != i:
+            cv2 = _cv2()
+            T = preparar_textura(self.quadros[i], self.mistura, self.o, self.ganho)   # no tamanho guardado (menor), depois amplia
+            if T.shape[:2] != (self.H, self.W):
+                T = cv2.resize(T, (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+            self._ult = (i, T)
+        return self._ult[1]
+
+    def aplicar(self, img: np.ndarray, k: int) -> np.ndarray:
+        return misturar_textura(img, self.termo(k), self.mistura)
+
+
+class Acervo:
+    """O `edl.acervo` resolvido para a composição: LUT por plano (cube misturado, para o leitor) e textura por plano (o bloco
+    vence o filme; null no bloco desliga ali). Buraco e fecho usam a textura do filme. Tudo o que falha vira aviso."""
+
+    def __init__(self, edl: dict, W: int, H: int, FPS: float, pasta_luts: str | None = None):
+        self.cfg = edl.get("acervo") if isinstance(edl.get("acervo"), dict) else {}
+        self.W, self.H, self.FPS = W, H, FPS
+        self.pasta_luts = pasta_luts
+        self.avisos: list[str] = []
+        self._luts: dict = {}
+        self._tex: dict = {}
+        self.ms_textura = 0.0
+        self.quadros_textura = 0
+        self.planos_lut = 0
+
+    @staticmethod
+    def de(edl: dict, W: int, H: int, FPS: float) -> "Acervo | None":
+        a = edl.get("acervo")
+        return Acervo(edl, W, H, FPS) if isinstance(a, dict) and (a.get("lut") or a.get("textura") or a.get("blocos")) else None
+
+    def _do_plano(self, tipo: str, plano: dict | None):
+        if plano is not None:
+            b = (self.cfg.get("blocos") or {}).get(str(plano.get("bloco")))
+            if isinstance(b, dict) and tipo in b:
+                return b[tipo]                       # None = desligado no bloco
+        return self.cfg.get(tipo)
+
+    def lut(self, plano: dict | None) -> str | None:
+        e = self._do_plano("lut", plano)
+        if not isinstance(e, dict) or not e.get("chave"):
+            return None
+        k = (e["chave"], round(float(e.get("intensidade", 1.0)), 4))
+        if k not in self._luts:
+            arq = _arquivo_acervo(e["chave"])
+            if arq is None:
+                self.avisos.append(f"filtro de cor «{e.get('id')}» sem arquivo no servidor ({e['chave']}): o filme segue sem ele")
+                self._luts[k] = None
+            else:
+                from motor.etapas import cor as COR
+                try:
+                    self._luts[k] = COR.cube_misturado(arq, k[1], self.pasta_luts)[0]
+                except Exception as ex:  # noqa: BLE001 - .cube ruim não derruba o filme
+                    self.avisos.append(f"filtro de cor «{e.get('id')}» ilegível ({str(ex)[:80]}): o filme segue sem ele")
+                    self._luts[k] = None
+        return self._luts[k]
+
+    def textura(self, plano: dict | None) -> _Textura | None:
+        e = self._do_plano("textura", plano)
+        if not isinstance(e, dict) or not e.get("chave") or float(e.get("opacidade") or 0) <= 0:
+            return None
+        k = (e["chave"], e.get("mistura"), round(float(e["opacidade"]), 4))
+        if k not in self._tex:
+            arq = _arquivo_acervo(e["chave"])
+            if arq is None:
+                self.avisos.append(f"textura «{e.get('id')}» sem arquivo no servidor ({e['chave']}): o filme segue sem ela")
+                self._tex[k] = None
+            else:
+                try:
+                    self._tex[k] = _Textura(arq, str(e.get("mistura") or "overlay"), k[2], str(e.get("midia") or "imagem"),
+                                            self.W, self.H, self.FPS)
+                except Exception as ex:  # noqa: BLE001 - textura ruim não derruba o filme
+                    self.avisos.append(f"textura «{e.get('id')}» não abriu ({str(ex)[:80]}): o filme segue sem ela")
+                    self._tex[k] = None
+            if len([v for v in self._tex.values() if v is not None]) > 3:      # memória: no máximo 3 texturas vivas
+                velho = next(kk for kk, v in self._tex.items() if v is not None and kk != k)
+                self._tex[velho] = None
+                self._tex.pop(velho)
+        return self._tex.get(k)
+
+    def aplicar_textura(self, img: np.ndarray, plano: dict | None, k: int) -> np.ndarray:
+        tx = self.textura(plano)
+        if tx is None:
+            return img
+        t = time.time()
+        out = tx.aplicar(img, k)
+        self.ms_textura += (time.time() - t) * 1000
+        self.quadros_textura += 1
+        return out
+
+    def relatorio(self) -> dict:
+        return {"avisos": list(dict.fromkeys(self.avisos)), "planos_lut": self.planos_lut, "quadros_textura": self.quadros_textura,
+                "ms_textura": round(self.ms_textura / max(1, self.quadros_textura), 2)}
 
 
 def desfocar_fundo(img: np.ndarray, a: np.ndarray, forca: float) -> np.ndarray:
@@ -722,6 +1011,17 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     efeitos = FX.efeitos_fecho(edl) + FX.preparar(list(edl.get("fx", []) or []), planos)
     saltos = [e for e in efeitos if e["tipo"] in ("salto", "gl")]
     um_cache: dict = {}
+    # 16/12 (onda 5b): filtro de cor e textura do acervo (edl.acervo). Sem o campo: None, e nada abaixo muda (filme de hoje)
+    acv = Acervo.de(edl, W, H, FPS)
+
+    def lut_de(i: int) -> str | None:
+        return acv.lut(planos[i]) if (acv is not None and 0 <= i < len(planos)) else None
+
+    def tex(img, i: int | None, k: int):
+        """Textura do acervo no quadro k (plano i; None = buraco/fecho, vale a do filme). Sem acervo: o próprio quadro."""
+        if acv is None:
+            return img
+        return acv.aplicar_textura(img, planos[i] if i is not None and 0 <= i < len(planos) else None, k)
 
     def pular(n: int) -> float:
         """Segundos a pular num plano para o leitor começar no quadro n DELE: meio quadro antes de n. O -ss com 4 casas
@@ -732,23 +1032,32 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         de cada parte (antes só este último). n <= 0: do começo, como sempre."""
         return (n - 0.5) / FPS if n > 0 else 0.0
 
-    def um_quadro(i: int, ultimo: bool):
-        """Primeiro (ou último) quadro do plano i, lido sob demanda e guardado: o salto mostra o vizinho na emenda."""
+    def um_quadro(i: int, ultimo: bool, cru: bool = False):
+        """Primeiro (ou último) quadro do plano i, lido sob demanda e guardado: o salto mostra o vizinho na emenda.
+        16/12 (fechamento da 5b, achado do revisor): `cru=True` devolve o quadro SEM a textura do acervo, para quem ainda vai
+        passá-lo pelo tex() (o buraco no começo de uma parte): antes o grão entrava duas vezes ali."""
         if not 0 <= i < len(planos):
             return None
+        if cru:
+            um_quadro(i, ultimo)
+            return um_cache.get(("cru", i, ultimo))
         if (i, ultimo) not in um_cache:
             pl = planos[i]
             arq = planos_res.get(pl["id"], {}).get("arquivo")
             fr = None
             if arq and os.path.exists(arq):
                 n = quadro(pl["t1"], FPS) - quadro(pl["t0"], FPS)
-                rd = leitor(arq, W, H, pular(n - 3) if ultimo else 0.0)
+                rd = leitor(arq, W, H, pular(n - 3) if ultimo else 0.0, lut=lut_de(i))
                 for q in rd:
                     fr = q
                     if not ultimo:
                         break
                 rd.close()
-            um_cache[(i, ultimo)] = cena_solta(i, fr, ultimo)
+            q = cena_solta(i, fr, ultimo)
+            um_cache[("cru", i, ultimo)] = q
+            if q is not None and acv is not None:          # 16/12: o vizinho do salto com a mesma textura do plano dele
+                q = tex(q.copy(), i, quadro(pl["t1"], FPS) - 1 if ultimo else quadro(pl["t0"], FPS))
+            um_cache[(i, ultimo)] = q
         return um_cache[(i, ultimo)]
 
     from motor.etapas.montagem.planos import id_cena
@@ -797,7 +1106,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         if fr is None or cena_de(i) is None or tf_cena(i) is None:
             return fr
         n = quadro(planos[i]["t1"], FPS) - quadro(planos[i]["t0"], FPS)
-        rd = leitor(arq_fundo(i), W, H, max(0, n - 3) / FPS if ultimo else 0.0)
+        rd = leitor(arq_fundo(i), W, H, max(0, n - 3) / FPS if ultimo else 0.0, lut=lut_de(i))
         f2 = None
         for q in rd:
             f2 = q
@@ -813,6 +1122,12 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         """Só quando um salto está no ar: o anterior é o último quadro já visto (ou lido do plano i-1); o seguinte, o 1o de i+1."""
         if not saltos or not FX.ativos(saltos, tt):
             return None
+        if anterior is not None and acv is not None:
+            # 16/12 (fechamento da 5b): o último quadro visto é guardado SEM textura; na emenda do salto ele leva a mesma
+            # textura que o vizinho seguinte (um_quadro), e o grão não muda de cara por 1 ou 2 quadros
+            cru_ant = anterior
+            return {"anterior": lambda: tex(cru_ant.copy(), max(0, i - 1), max(0, int(round(tt * FPS)) - 1)),
+                    "seguinte": lambda: um_quadro(i + 1, False)}
         return {"anterior": (lambda: anterior) if anterior is not None else (lambda: um_quadro(i - 1, True)),
                 "seguinte": lambda: um_quadro(i + 1, False)}
     saida.parent.mkdir(parents=True, exist_ok=True)
@@ -940,10 +1255,10 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         arq = planos_res.get(pl["id"], {}).get("arquivo")
         fr = None
         if arq and os.path.exists(arq):
-            rd = leitor(arq, W, H, pular(c - 1 - quadro(pl["t0"], FPS)))
+            rd = leitor(arq, W, H, pular(c - 1 - quadro(pl["t0"], FPS)), lut=lut_de(i))
             fr = next(rd, None)
             rd.close()
-        return fr if fr is not None else um_quadro(i, True)
+        return fr if fr is not None else um_quadro(i, True, cru=True)   # 16/12: cru, o tex() do buraco põe o grão uma vez
     t0 = time.time()
     ult = None
     hist: list = []
@@ -955,14 +1270,17 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         if p1 <= fa or p0 >= fb:
             continue
         while k < min(p0, fb):                               # buraco entre planos: segura o último quadro
-            img = reserva().copy()
+            img = tex(reserva().copy(), None, k)
             img = frente(FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, i - 1, ult)), k)
             enc.stdin.write(img.tobytes())
             k += 1
             escritos += 1
             buracos += 1
         arq = planos_res.get(p["id"], {}).get("arquivo")
-        rd = leitor(arq, W, H, pular(k - p0)) if arq and os.path.exists(arq) else iter(())
+        lut_p = lut_de(i)
+        if lut_p and acv is not None:
+            acv.planos_lut += 1
+        rd = leitor(arq, W, H, pular(k - p0), lut=lut_p) if arq and os.path.exists(arq) else iter(())
         anterior = ult                                       # último quadro do plano anterior (o salto mostra na emenda)
         desf = float((p.get("fundo") or {}).get("desfoque") or 0.0)
         dest = float((p.get("fundo") or {}).get("destaque") or 0.0)
@@ -984,7 +1302,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             elif tf is None:
                 info["decisao"] = "nenhuma pessoa achada no começo do plano: o plano da fala entra como gravado"
             else:
-                rd2 = leitor(arq_fundo(i), W, H, pular(k - p0))
+                rd2 = leitor(arq_fundo(i), W, H, pular(k - p0), lut=lut_p)
                 info.update(escala=tf["s"], pos=tf["pos"], busto=tf["busto"], decisao="pessoa dentro da cena")
             pessoa["cena_planos"].append(info)
         ult_cena = None
@@ -1001,6 +1319,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 if q2 is not None:
                     f2 = q2                                  # fundo que acaba antes do plano: segura o último quadro
             na_cena = rd2 is not None and f2 is not None
+            tex_feita = False
             atras_val = ov_atras.pegar(k)
             a = None
             d_at = posicao.get(k, (0.0, 1.0))
@@ -1033,6 +1352,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 if desf > 0 and not na_cena:
                     img = desfocar_fundo(img, a, desf)
                     pessoa["desfoque_quadros"] += 1
+                img, tex_feita = tex(img, i, k), True        # 16/12: textura na imagem, antes do texto atrás da pessoa
                 if atras_val is not None:
                     img, oc = texto_atras(img, atras_val, a)
                     pessoa["atras_quadros"] += 1
@@ -1041,6 +1361,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             elif atras_val is not None:                     # sem modelo: por cima e depois do FX, exatamente como antes
                 atras_frente = atras_val
             base_pessoa = ult_cena if na_cena and ult_cena is not None else fr   # o quadro SEM texto (gagueira, mão na frente)
+            if not tex_feita:
+                img = tex(img, i, k)                         # 16/12: sem modelo de pessoa, a textura entra aqui (antes do FX)
             if efeitos:
                 img = FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, i, anterior))
                 hist.append(base_pessoa)
@@ -1072,7 +1394,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
         if ult_cena is not None:
             ult = ult_cena                                   # o vizinho do salto e o buraco seguram o quadro COMPOSTO
     while k < fb:                                            # depois do último plano (fecho cheio do kit)
-        img = reserva().copy()
+        img = tex(reserva().copy(), None, k)
         img = frente(FX.aplicar(img, k / FPS, efeitos, hist, vizinhos(k / FPS, len(planos) - 1, ult)), k)
         enc.stdin.write(img.tobytes())
         k += 1
@@ -1087,8 +1409,11 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     if pessoa["atras_quadros"]:
         pessoa["atras_oculto_medio"] = round(oculto_soma / pessoa["atras_quadros"], 3)
     pessoa["ms_mascara"] = round(t_masc * 1000 / max(1, pessoa["quadros_mascara"]), 1)
-    return {"final": str(saida), "quadros": escritos, "quadros_sem_plano": buracos, "s": round(dt, 1), "pessoa": pessoa,
-            "ms_quadro": round(dt * 1000 / max(1, escritos), 1), "janela": [fa / FPS, fb / FPS]}
+    r = {"final": str(saida), "quadros": escritos, "quadros_sem_plano": buracos, "s": round(dt, 1), "pessoa": pessoa,
+         "ms_quadro": round(dt * 1000 / max(1, escritos), 1), "janela": [fa / FPS, fb / FPS]}
+    if acv is not None:
+        r["acervo"] = acv.relatorio()
+    return r
 
 
 # ---------------------------------------------------------------- composição em partes (01/12)
@@ -1304,6 +1629,17 @@ def _parte(idx: int, edl: dict, planos_res: dict, dir_overlay, saida: str, quadr
     return r
 
 
+def _juntar_acervo(rs: list[dict]) -> dict:
+    """16/12 (fechamento da 5b, achado do revisor): o relatório do acervo das partes junto, como o do filme inteiro. Antes a
+    composição em partes (o caminho dos filmes longos) perdia os avisos «sem arquivo no servidor», «ilegível» e «não abriu»:
+    o filme saía sem o item e sem aviso. A parte guardada traz o relatório de quando foi feita."""
+    acs = [x["acervo"] for x in rs if isinstance(x.get("acervo"), dict)]
+    qt = sum(int(a.get("quadros_textura") or 0) for a in acs)
+    return {"avisos": list(dict.fromkeys(av for a in acs for av in a.get("avisos") or [])),
+            "planos_lut": sum(int(a.get("planos_lut") or 0) for a in acs), "quadros_textura": qt,
+            "ms_textura": round(sum(float(a.get("ms_textura") or 0) * int(a.get("quadros_textura") or 0) for a in acs) / max(1, qt), 2)}
+
+
 def _juntar_pessoa(rs: list[dict]) -> dict:
     ps = [r["pessoa"] for r in rs]
     out = dict(ps[0])
@@ -1345,6 +1681,9 @@ def _impressao_codigo() -> str:
     h = hashlib.sha256()
     aqui = pathlib.Path(__file__).resolve().parent
     arqs = [aqui / n for n in ("comp.py", "fx.py", "gl.py", "maos.py", "comum.py")]
+    # 16/12 (fechamento da 5b, achado do revisor): cor.py decide pixels da composição desde a 5b (cube_misturado: proteção da
+    # pele, recuos, reamostragem); mudar a mistura do filtro precisa refazer as partes guardadas
+    arqs.append(aqui.parent / "cor.py")
     arqs.append(pathlib.Path(PESSOA.__file__).resolve())
     sh = aqui / "shaders"
     if sh.is_dir():
@@ -1425,6 +1764,9 @@ def chaves_partes(edl: dict, planos_res: dict, dir_overlay: str | None, dir_over
     atras = _digests_png(dir_overlay_atras, range(fa, fb))
     base = [VERSAO_PARTE, _impressao_codigo(), [W, H, FPS], int(crf), int(threads), rec_id,
             os.environ.get("EDITOR_MAOS_NA_FRENTE", "0")]
+    if edl.get("acervo"):                                    # 16/12 (onda 5b): trocar o filtro ou a textura refaz as partes
+        base.append(edl["acervo"])
+        base.append(impressao_acervo(edl))                   # 16/12 (fechamento): e o conteúdo dos arquivos, não só a chave
     out = []
     for a, b in trechos:
         idx = [i for i, (p0, p1) in enumerate(pq) if p0 < b + 1 and p1 > a - 1]
@@ -1663,4 +2005,4 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
                        for k, ((a, b), x) in enumerate(zip(trechos, res))],
             "partes_reaproveitadas": sum(1 for x in res if x.get("reaproveitada")),
             "s_partes": round(t_comp, 1), "s_juncao": round(dt - t_comp, 1), "s_chaves": round(s_chaves, 2), "threads_parte": th,
-            "processos": n}
+            "processos": n, **({"acervo": _juntar_acervo(res)} if any(isinstance(x.get("acervo"), dict) for x in res) else {})}

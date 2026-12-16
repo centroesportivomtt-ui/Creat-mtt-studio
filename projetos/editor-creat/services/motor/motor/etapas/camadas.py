@@ -36,8 +36,9 @@ JUNTAS = 0.1               # duas camadas que nascem a menos disto uma da outra 
 # cartões opacos de tela cheia: a legenda e o texto não aparecem por baixo (overlay.COBRE_LEGENDA sem as palavras em tela,
 # que não são opacas: lá elas SÃO a legenda daquele instante)
 OPACAS = ("cartao_tipo", "cartao_numero", "cartao_relogio", "palavra_contorno", "fecho", "fecho2", "fecho_logo", "vitrine", "segue_perfil")
-# o que só existe ancorado (contrato de 16/12): texto de tela, apoio/b-roll, zoom de impacto, efeito sonoro e palavra em tela
-ANCORAVEIS = ("rotulo", "palavra_tela", "palavra_cores")
+# o que só existe ancorado (contrato de 16/12): texto de tela, apoio/b-roll, zoom de impacto, efeito sonoro e palavra em tela.
+# 16/12 (onda 5b): o produto citado na fala (`produto_palavra` do kit) também só existe na palavra que o nomeia
+ANCORAVEIS = ("rotulo", "palavra_tela", "palavra_cores", "produto_palavra")
 
 
 # ---------------------------------------------------------------- âncora
@@ -159,6 +160,8 @@ def _fmt(edl: dict) -> tuple[int, int]:
 
 
 def _caixa(m: dict, W: int, H: int):
+    if m.get("modelo") == PRODUTO:                      # 16/12 (onda 5b): a família nova entra na grade com a caixa dela
+        return caixa_produto(m.get("props") or {}, W, H)
     from motor.etapas.montagem import texto_caixas as TC
     return TC.caixa_camada(m, W, H)                     # o kit desenha no tamanho do formato da cena (W x H do EDL)
 
@@ -241,6 +244,10 @@ def _br(x: float) -> str:
 SOM_DA_FAMILIA = {"chip": ("chip",), "chip_serie": ("chip",), "rotulo": ("embaralha", "texto", "texto_tela"),
                   "palavra_tela": ("risco",), "palavra_cores": ("chip",), "cartao_numero": ("impacto", "drop"),
                   "cartao_relogio": ("embaralha",), "palavra_contorno": ("abre",)}
+# 16/12 (fechamento da 5b, achado do revisor): camada cujo som NÃO está no edl.sfx (o `produto_palavra` toca o próprio som
+# pelo ctx.cue do kit). Quando a grade empurra ou tira o produto, nenhum som do motor anda junto; antes o único som do mesmo
+# instante (o de um som ou cobertura ancorados na mesma palavra) era movido ou apagado com ele.
+SEM_SOM_NO_SFX = ("produto_palavra",)
 
 
 def _mover_som(edl: dict, camada: dict, de_novo: float | None) -> None:
@@ -254,6 +261,8 @@ def _mover_som(edl: dict, camada: dict, de_novo: float | None) -> None:
     no_t = [x for x in sfx if _num(x.get("t")) is not None and abs(float(x["t"]) - de_antigo) < 1e-3]
     if not no_t:
         return
+    if str(camada.get("modelo")) in SEM_SOM_NO_SFX:
+        return                                           # 16/12: o som dele é do kit; o do mesmo t é de outra camada
     familia = SOM_DA_FAMILIA.get(str(camada.get("modelo")), ())
     da_familia = [x for x in no_t if str(x.get("som") or "") in familia]
     if da_familia:
@@ -261,7 +270,8 @@ def _mover_som(edl: dict, camada: dict, de_novo: float | None) -> None:
     elif len(no_t) == 1:
         s = no_t[0]
     else:
-        juntas = [m for m in edl.get("motion") or [] if _num(m.get("de")) is not None and abs(float(m["de"]) - de_antigo) < 1e-3]
+        juntas = [m for m in edl.get("motion") or [] if _num(m.get("de")) is not None and abs(float(m["de"]) - de_antigo) < 1e-3
+                  and str(m.get("modelo")) not in SEM_SOM_NO_SFX]
         k = next((i for i, m in enumerate(juntas) if m is camada), 0)
         s = no_t[min(k, len(no_t) - 1)]
     if de_novo is None:
@@ -367,4 +377,244 @@ def arrumar(edl: dict) -> list[str]:
         avisos.append(f"{len(sobra)} par(es) de caixas de texto ainda se cruzam depois da grade: "
                       + ", ".join(f"{a.get('id')} × {b.get('id')}" for a, b in sobra[:4]))
     mot.sort(key=lambda x: float(x["de"]))               # a ordem de sempre do resolvedor (por entrada), estável
+    return avisos
+
+
+# ---------------------------------------------------------------- produto citado na fala (16/12/2026, onda 5b)
+# Por quê (diagnóstico da onda 5, "grafismo de produto citado na fala"): até aqui o produto do cliente só aparecia no fecho
+# (vitrine) ou num apoio de vídeo. O kit ganhou `produto_palavra` (packages/kit/kit/modelos/produto_palavra.js: a imagem do
+# cliente recortada, fundo transparente, sem caixa, com nome e preço opcionais); aqui ele entra pela âncora que já existe
+# (início da palavra - 0,1 s), na grade de camadas (a caixa dele conta nas colisões) e fora da zona de rosto.
+# Contrato da direção (campo `produtos` do bloco; ligar no schema e no resolvedor):
+#   "produtos": [{"imagem": "<arquivo do projeto: logo, foto do produto, página de PDF>", "na_palavra": "suco de laranja",
+#                 "nome": "Suco de Laranja 1 L", "preco": "R$ 9,90", "entrada": "pop" | "queda" | "giro" | "lateral",
+#                 "pagina": 3 (só PDF)}]
+# Regras: sem âncora não entra (nunca posição padrão); palavra não achada: aviso e sai (produto mostrado enquanto a pessoa
+# fala de outra coisa engana quem assiste); imagem que não está no projeto: aviso e sai; quem fala em quadro: o produto vai
+# para o lado do rosto, sem nome e preço (o kit desenha o texto no centro, que é onde o rosto está); nenhum lugar livre do
+# rosto: aviso e sai. A montagem confere de novo a imagem no disco (montagem/overlay.py) antes do render.
+PRODUTO = "produto_palavra"
+PRODUTO_DUR = 1.8          # no ar: o pop (0,75 s), o reflexo e o nome lidos, sem virar papel de parede
+PRODUTO_MAX = 3            # por bloco
+ENTRADAS_PRODUTO = ("pop", "queda", "giro", "lateral")
+TXT_NOME_PX, TXT_PRECO_PX = 74, 150          # as do modelo do kit (Anton), para a caixa contar o texto embaixo do produto
+FOLGA_LEGENDA = 0.065      # meia altura da faixa da legenda em fração da tela (página de 3 palavras a 94 px, com respiro)
+# rosto de quem fala em quadro no 9:16 (fração da tela): sem detector, a zona que o enquadre automático (seguir rosto) deixa
+# para o rosto, da testa ao queixo, com margem. Quem tem o detector passa `rostos(t)` e vale o rosto medido.
+ROSTO_PADRAO = (0.28, 0.13, 0.72, 0.50)
+
+
+def _zona_frac(W: int, H: int) -> tuple[float, float, float, float]:
+    from motor.etapas.montagem.texto_caixas import ZONA
+    return (ZONA["esquerda"] / W, ZONA["topo"] / H, 1 - ZONA["direita"] / W, 1 - ZONA["base"] / H)
+
+
+def caixa_produto(props: dict, W: int = 1080, H: int = 1920) -> tuple[float, float, float, float] | None:
+    """Caixa (px) do produto no quadro: a caixa máxima do modelo (x, y, largura, altura em fração) mais o nome e o preço,
+    que o kit põe embaixo, no centro da faixa. É a caixa que a grade usa para não cruzar com rótulo, chip ou título."""
+    try:
+        x, y = float(props.get("x", 0.5)) * W, float(props.get("y", 0.4)) * H
+        w, h = float(props.get("largura", 0.62)) * W, float(props.get("altura", 0.36)) * H
+    except (TypeError, ValueError):
+        return None
+    x0, y0, x1, y1 = x - w / 2, y - h / 2, x + w / 2, y + h / 2
+    alt_txt = (TXT_NOME_PX * 1.22 if props.get("nome") else 0) + (TXT_PRECO_PX * 1.22 if props.get("preco") else 0)
+    if alt_txt:
+        zx0, _, zx1, _ = _zona_frac(W, H)
+        x0, x1 = min(x0, zx0 * W), max(x1, zx1 * W)             # o texto ocupa a faixa inteira
+        y1 = y1 + 0.02 * H + alt_txt
+    return (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))
+
+
+def _area(r) -> float:
+    return max(0.0, r[2] - r[0]) * max(0.0, r[3] - r[1])
+
+
+def _cruza(a, b) -> float:
+    return _area((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
+
+
+def _fala_em_quadro(edl: dict, t: float) -> bool:
+    """Quem fala está em quadro em `t`: o plano no ar é da mesma fonte da voz que soa (plano de fala, não apoio)."""
+    plano = next((p for p in edl.get("planos") or [] if float(p["t0"]) - 1e-6 <= t < float(p["t1"]) - 1e-6), None)
+    voz = next((v for v in edl.get("voz") or [] if float(v["t0"]) - 1e-6 <= t < float(v["t1"]) - 1e-6), None)
+    return bool(plano and voz and str(plano.get("fonte")) == str(voz.get("fonte")))
+
+
+def _rostos_no_trecho(edl: dict, de: float, ate: float, rostos) -> list[tuple]:
+    """Rostos (fração da tela) no ar entre `de` e `ate`: os medidos (`rostos(t)`) ou, sem detector, a zona padrão quando
+    quem fala está em quadro."""
+    out = []
+    for t in (de + 0.05, (de + ate) / 2, max(de, ate - 0.05)):
+        if rostos is not None:
+            out += [tuple(map(float, r)) for r in (rostos(t) or [])]
+        elif _fala_em_quadro(edl, t):
+            out.append(ROSTO_PADRAO)
+    return list(dict.fromkeys(out))
+
+
+FOLGA_CINETICA = 0.115     # sem medir: meia altura de uma página cinética com palavra-chave (0,21 H medidos) e respiro
+
+
+def _faixa_legenda(edl: dict, de: float, ate: float) -> tuple[float, float] | None:
+    """Faixa vertical (fração da tela) que a legenda ocupa entre `de` e `ate`.
+    16/12 (fechamento da 5b, achado do revisor): a folga fixa de 0,065 era a meia altura da legenda simples de 3 palavras. A
+    `legenda_cinetica` (y 0,74 no resolvedor) tem página de ~0,21 H com a palavra-chave grande, e o produto ficava ~58 px por
+    cima dela; a `legenda_cinema` nasce em 0,72, não 0,62. Agora a faixa sai da caixa real das páginas no ar
+    (texto_caixas.layout_cinetica / layout_bloco + posicionar, as mesmas que o passo dos rostos usa)."""
+    leg = edl.get("legendas") or {}
+    if not leg.get("palavras"):
+        return None
+    modelo = str(leg.get("modelo") or "legenda")
+    y = float(leg.get("y", 0.72 if modelo == "legenda_cinema" else (0.74 if modelo == "legenda_cinetica" else 0.62)))
+    for a, b, yy in leg.get("y_trechos") or []:
+        if float(a) < ate and float(b) > de:
+            y = float(yy)
+    if modelo not in ("legenda_cinetica", "legenda_cinema"):
+        return (y - FOLGA_LEGENDA, y + FOLGA_LEGENDA)
+    W, H = _fmt(edl)
+    try:
+        from motor.etapas.montagem import texto_caixas as TC
+        ws = [{"p": str(p[2]), "i": float(p[0]), "f": float(p[1]), "chave": bool(p[3]) if len(p) > 3 else False}
+              for p in leg.get("palavras") or [] if p and len(p) >= 3]
+        if modelo == "legenda_cinetica":
+            pags = []
+            for pg in TC.layout_cinetica({"palavras": ws}, W, H):
+                fim = min(pg["prox"], pg["f"] + 1.2) if pg["prox"] is not None else pg["f"] + 1.2
+                if pg["i"] < ate and fim > de:
+                    pags.append(pg)
+        else:
+            perto = [w for w in ws if w["i"] < ate + 1.5 and w["f"] > de - 1.5] or ws
+            pags = TC.layout_bloco({"palavras": perto}, modelo, W, H)
+        caixas = [c for pg in pags for c in TC.posicionar(pg, y, H)]
+        if caixas:
+            return (min(c[1] for c in caixas) / H - 0.01, max(c[3] for c in caixas) / H + 0.01)
+    except Exception:  # noqa: BLE001 - medida que falha cai na folga larga (nunca põe o produto em cima da legenda)
+        pass
+    f = FOLGA_CINETICA if modelo == "legenda_cinetica" else FOLGA_LEGENDA * 1.6
+    return (y - f, y + f)
+
+
+def _candidatos_produto(com_texto: bool, legenda, W: int, H: int) -> list[tuple[str, dict]]:
+    """Lugares do produto, do maior para o menor: centro (acima da legenda), lado esquerdo e lado direito do rosto."""
+    zx0, zy0, zx1, zy1 = _zona_frac(W, H)
+    teto = (legenda[0] if legenda else zy1) - 0.01
+    out = []
+    alt_txt = ((TXT_NOME_PX * 1.22 + TXT_PRECO_PX * 1.22) / H + 0.02) if com_texto else 0.0
+    h = min(0.36, teto - zy0 - 0.01 - alt_txt)
+    if h >= 0.14:
+        out.append(("centro", {"x": 0.5, "y": round(zy0 + 0.01 + h / 2, 3), "largura": 0.62, "altura": round(h, 3)}))
+    lado_h = min(0.30, teto - zy0 - 0.02)
+    if lado_h >= 0.14:
+        cy = round(zy0 + 0.02 + lado_h / 2 + 0.06, 3) if teto - zy0 - 0.02 - lado_h >= 0.06 else round(zy0 + 0.02 + lado_h / 2, 3)
+        esq = (zx0 + 0.01, ROSTO_PADRAO[0] - 0.01)
+        dir_ = (ROSTO_PADRAO[2] + 0.01, zx1 - 0.01)
+        for nome, (a, b) in (("esquerda", esq), ("direita", dir_)):
+            if b - a >= 0.14:
+                out.append((nome, {"x": round((a + b) / 2, 3), "y": cy, "largura": round(b - a, 3), "altura": round(lado_h, 3)}))
+    return out
+
+
+def produtos_na_palavra(direcao: dict, edl: dict, *, existe=None, rostos=None, vocabulario: list[dict] | None = None,
+                        corrigir=None) -> list[str]:
+    """Põe no EDL (no lugar) o produto citado na fala de cada bloco da direção (`bloco.produtos`) e devolve os avisos.
+
+    `existe(imagem) -> str | None`: a chave/caminho da imagem no projeto, ou None se não está lá (sem `existe`: caminho
+    absoluto ou do kit precisa existir no disco; chave do armazenamento passa e a montagem confere). `rostos(t)`: rostos
+    medidos [(x0, y0, x1, y1) em fração da tela]; sem ele, a zona padrão quando quem fala está em quadro.
+    Direção sem `produtos` (toda direção de antes de 16/12): nada muda. Chamar ANTES de `arrumar`, que aplica a grade."""
+    import os
+    avisos: list[str] = []
+    blocos_d = [b for b in direcao.get("blocos") or [] if b.get("produtos")]
+    if not blocos_d:
+        return avisos
+    mot = edl.setdefault("motion", [])
+    W, H = _fmt(edl)
+    pal = sorted((list(p) for p in (edl.get("legendas") or {}).get("palavras") or [] if p and len(p) >= 3), key=lambda p: float(p[0]))
+    janelas = {b.get("id"): (float(b["t0"]), float(b["t1"])) for b in edl.get("blocos") or [] if "t0" in b and "t1" in b}
+    fecho = next((m for m in mot if m.get("id") == "fecho"), None)
+    fim = min(float(edl.get("duracao") or 1e9), float(fecho["de"]) if fecho else 1e9)
+    from motor import config
+
+    def no_disco(img: str) -> str | None:
+        if re.match(r"^(https?:|data:)", img):
+            return img
+        if img.startswith(("assets/", "kit/")):
+            return img if (config.KIT / img).is_file() else None
+        if img.startswith("/@abs/"):
+            return img if os.path.isfile(img[len("/@abs"):]) else None
+        if img.startswith("/"):
+            return img if os.path.isfile(img) else None
+        return img                                       # chave do armazenamento: a montagem confere (overlay)
+
+    for b in blocos_d:
+        bid = b.get("id")
+        jan = janelas.get(bid)
+        for k, item in enumerate((b.get("produtos") or [])[:PRODUTO_MAX + 1]):
+            quem = f"produto «{(item or {}).get('nome') or (item or {}).get('imagem')}» ({bid})"
+            if k >= PRODUTO_MAX:
+                avisos.append(f"bloco {bid}: mais de {PRODUTO_MAX} produtos citados; os de depois ficaram de fora")
+                break
+            if not isinstance(item, dict) or not str(item.get("imagem") or "").strip():
+                avisos.append(f"{quem}: sem imagem; o produto saiu")
+                continue
+            img = str(item["imagem"]).strip()
+            chave = existe(img) if existe is not None else no_disco(img)
+            if not chave:
+                avisos.append(f"{quem}: a imagem «{img}» não está no projeto; o produto saiu (o filme segue sem ele)")
+                continue
+            na = str(item.get("na_palavra") or "").strip()
+            if not na:
+                avisos.append(f"{quem}: sem na_palavra; produto só entra na palavra que o nomeia e saiu")
+                continue
+            if not pal:
+                avisos.append(f"{quem}: filme sem fala; não há palavra onde o produto entrar e ele saiu")
+                continue
+            a = achar(na, pal, perto=jan[0] if jan else 0.0, janela=jan, vocabulario=vocabulario, corrigir=corrigir)
+            if not a["achou"]:
+                avisos.append(f"{quem}: «{na}» não foi achada na fala; o produto saiu (nunca entra fora da palavra)")
+                continue
+            de = instante(a)
+            ate = min(de + PRODUTO_DUR, fim - 0.05)
+            if ate - de < TEXTO_MIN:
+                avisos.append(f"{quem}: «{na}» cai em cima do fecho; o produto saiu")
+                continue
+            com_texto = bool(item.get("nome") or item.get("preco"))
+            leg = _faixa_legenda(edl, de, ate)
+            rost = _rostos_no_trecho(edl, de, ate, rostos)
+            vivos = [(m, _caixa(m, W, H)) for m in mot if m not in invalidas([m]) and _junto(m, {"de": de, "ate": ate}) > TOL_TEMPO]
+            escolhido = None
+            for tentativa_texto in ((True, False) if com_texto else (False,)):
+                for nome_lugar, pos in _candidatos_produto(tentativa_texto, leg, W, H):
+                    props_t = {**pos, **({"nome": item.get("nome"), "preco": item.get("preco")} if tentativa_texto else {})}
+                    cx = caixa_produto({k2: v for k2, v in props_t.items() if v is not None}, W, H)
+                    cf = (cx[0] / W, cx[1] / H, cx[2] / W, cx[3] / H)
+                    if any(_cruza(cf, r) > 0.0 for r in rost):
+                        continue                         # nunca em cima do rosto de quem fala
+                    if leg and min(cf[3], leg[1]) - max(cf[1], leg[0]) > 0.0:
+                        continue                         # nem em cima da legenda
+                    if any(c is not None and _cruza(cx, c) > 0 for _, c in vivos):
+                        continue                         # nem em cima de um texto que já está no ar
+                    escolhido = (nome_lugar, props_t, tentativa_texto)
+                    break
+                if escolhido:
+                    break
+            if escolhido is None:
+                avisos.append(f"{quem}: nenhum lugar livre do rosto, da legenda e dos textos no ar em {_br(de)} s; o produto saiu")
+                continue
+            nome_lugar, props_t, ficou_texto = escolhido
+            if com_texto and not ficou_texto:
+                avisos.append(f"{quem}: nome e preço ficaram de fora: com eles o produto não cabia livre do rosto, da legenda e dos "
+                              f"textos no ar (foi só a imagem, {nome_lugar})")
+            # a entrada "lateral" do kit vem da direita e atravessa a tela: produto à esquerda do rosto entra no lugar (pop)
+            entrada = item.get("entrada") if item.get("entrada") in ENTRADAS_PRODUTO else ("lateral" if nome_lugar == "direita" else "pop")
+            if entrada == "lateral" and nome_lugar == "esquerda":
+                entrada = "pop"
+            props = {"imagem": chave, **{k2: v for k2, v in props_t.items() if v is not None}, "entrada": entrada,
+                     "recorte": "auto", "sombra": True, "brilho": True, "deriva": True}
+            if item.get("pagina") is not None:
+                props["pagina"] = item["pagina"]
+            mot.append({"id": f"produto_{bid}_{k}", "modelo": PRODUTO, "de": round(de, 3), "ate": round(ate, 3), "props": props,
+                        "ancora": {"na_palavra": na, "t_palavra": a["t"], "achou": True}})
+    mot.sort(key=lambda x: float(x["de"]))
     return avisos

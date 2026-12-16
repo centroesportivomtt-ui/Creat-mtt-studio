@@ -222,13 +222,20 @@ def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
             out.append((float(m["de"]), float(m["ate"]), TC.caixa_rotulo(m.get("props") or {}, W)))
         elif m.get("modelo") in ("chip", "chip_serie"):
             out.append((float(m["de"]), float(m["ate"]), TC.caixa_chip(m.get("props") or {}, W, H)))
+        elif m.get("modelo") == "produto_palavra":
+            # 16/12 (pendência da onda 5b): o produto citado na fala também é obstáculo; sem isso este passo podia
+            # levar a legenda ou o título do gancho para cima da imagem do produto
+            from motor.etapas.camadas import caixa_produto
+            cx = caixa_produto(m.get("props") or {}, W, H)
+            if cx is not None:
+                out.append((float(m["de"]), float(m["ate"]), cx))
     return out
 
 
 def marca(edl: dict) -> str:
     """Impressão de tudo que decide a posição do texto (o que o passo lê e o que ele escreve)."""
     mot = [{k: m.get(k) for k in ("id", "modelo", "de", "ate", "props", "atras")} for m in edl.get("motion") or []
-           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra"))]
+           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto"))]
     lg = edl.get("legendas") or {}
     pl = [{k: p.get(k) for k in ("fonte", "t0", "t1", "s0", "vel", "rampa", "enquadre", "seguir", "trajeto", "estab_zoom")}
           for p in edl.get("planos") or []]

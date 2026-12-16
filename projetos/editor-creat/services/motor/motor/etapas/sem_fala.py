@@ -576,6 +576,7 @@ def resolver(R) -> dict:
 
     # planos
     zooms = R.m.get("intensidade", {})
+    contrato5 = bool(getattr(R, "contrato5", False))          # 16/12 (onda 5b): direção com `linguagem` (contrato aberto)
     lento_vel = float(R.m.get("cobertura", {}).get("lento_vel", 0.5))
     planos, sem_lento = [], set()
     for k_p, (pg, (w, s0)) in enumerate(zip(planos_g, escolha)):
@@ -593,16 +594,24 @@ def resolver(R) -> dict:
                 sem_lento.add(c["id"])
                 R.avisos.append(f"{c['id']}: câmera lenta pedida, mas a fonte tem {fps:.0f} fps (só 60 fps ou mais fica liso): vai em 1x")
         z = zooms.get(str(pg["e"]), {}).get("zoom", 1.0)
-        zoom = 1.0 if k_p % 2 == 0 else z                          # corte de escala entre planos vizinhos
+        # 16/12 (onda 5b): no contrato da linguagem a câmera de cada plano já sai da curva dela (R._plano calcula o kf pela
+        # linguagem e aí ignora `zoom`). Fechamento da 5b (achado do revisor): isto é só cinto de segurança para o caso de a
+        # curva não devolver kf, quando o plano cairia no `zoom` alternado; a mudança que vale é tirar o punch fixo abaixo.
+        # Direção sem `linguagem`: igual a antes
+        zoom = 1.0 if (contrato5 or k_p % 2 == 0) else z           # corte de escala entre planos vizinhos (contrato antigo)
         extra = {}
         if midia.get("tem_audio", True) and vel == 1.0:
             extra["som_direto_db"] = SOM_DIRETO_DB                # o lugar respira por baixo da música
         if pg["forte"]:
             extra["flash"] = [[0.0, 0.12, 0.8]]
         p = R._plano("P", pg["bloco"], pg["t0"], pg["t1"], c["id"], s0, vel, zoom, **extra)
-        if pg["forte"]:                                           # a virada: punch no plano mais forte
+        if pg["forte"] and not contrato5:                         # a virada: punch no plano mais forte (contrato antigo)
             z0 = p["enquadre"][0]
             p["enquadre"] = [[0, 1.0, z0[2], z0[3]], [1, 1.15, z0[2], z0[3]]]
+        # 16/12 (onda 5b): no contrato da linguagem o punch (aproximação de impacto) só nasce no plano forte do AUGE MARCADO
+        # (trilha.drop_em ou bloco de função de auge) e só se a linguagem usa punch ou o diretor pediu `punch_auge` ali: quem
+        # decide é R._camera_tipo, dentro do R._plano acima. Antes o sem_fala sobrescrevia o enquadre com 1,00 -> 1,15 em
+        # todo plano forte, mesmo em linguagem sóbria e mesmo quando o "auge" era só o bloco mais intenso (fora do AUGE).
         planos.append(p)
     if hasattr(R, "_qualidade_planos"):
         R._qualidade_planos(planos)

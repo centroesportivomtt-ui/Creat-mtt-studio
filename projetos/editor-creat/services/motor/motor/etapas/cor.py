@@ -457,6 +457,212 @@ def catalogo() -> list[dict]:
     return [{"id": k, "nome": v["nome"], "desc": v["desc"]} for k, v in LOOKS.items()]
 
 
+# ---------------------------------------------------------------- LUT 3D do acervo (onda 5b, 16/12)
+# Por quê (releitura do editor, onda 5b «o acervo novo entra no filme»): o acervo ganhou filtros .cube (cinema quente, neon,
+# P&B...) e a direção agora escolhe um por filme ou por bloco. O filtro entra DEPOIS da cor por ambiente (que já mora no
+# plano) e nunca inteiro na pele: a tabela é misturada com a identidade (intensidade da direção ou da linguagem) e, nas
+# entradas que são pele, a mistura recua até a pele ficar na faixa do vetorscópio (PELE_FAIXA) e sem estourar a luz. A
+# mistura é feita NA TABELA (a interpolação do lut3d é linear nas entradas, então misturar a tabela com a identidade dá
+# exatamente a mistura das imagens), e o ffmpeg aplica uma lut3d só, sem split nem blend.
+LUT_PELE_PROTECAO = 0.5        # a pele recebe no máximo metade da intensidade do filtro
+LUT_PELE_LUZ_MAX = 0.08        # a pele não clareia mais que isto (em 0..1) pelo filtro
+LUT_PELE_TETO = 0.90           # nem passa deste teto de luma (onde a pele vira mancha branca)
+LUT_TAMANHO_MAX = 129
+
+
+def ler_cube(caminho) -> np.ndarray:
+    """Tabela de um .cube 3D como array [b][g][r][3] em 0..1 (R varia mais rápido, como no formato). DOMAIN fora de 0..1, LUT
+    1D ou tabela incompleta: ValueError (o chamador avisa e segue sem o filtro)."""
+    n, dmin, dmax, vals = None, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], []
+    with open(caminho, encoding="utf-8", errors="replace") as fh:
+        for linha in fh:
+            s = linha.strip()
+            if not s or s.startswith("#"):
+                continue
+            chave = s.split()[0].upper()
+            if chave == "TITLE":
+                continue
+            if chave == "LUT_1D_SIZE":
+                raise ValueError("LUT 1D não é aceita (só .cube 3D)")
+            if chave == "LUT_3D_SIZE":
+                n = int(s.split()[1])
+                if not 2 <= n <= LUT_TAMANHO_MAX:
+                    raise ValueError(f"LUT_3D_SIZE {n} fora de 2..{LUT_TAMANHO_MAX}")
+                continue
+            if chave == "DOMAIN_MIN":
+                dmin = [float(x) for x in s.split()[1:4]]
+                continue
+            if chave == "DOMAIN_MAX":
+                dmax = [float(x) for x in s.split()[1:4]]
+                continue
+            p = s.split()
+            if len(p) == 3:
+                vals.append((float(p[0]), float(p[1]), float(p[2])))
+    if n is None:
+        raise ValueError("sem LUT_3D_SIZE")
+    if dmin != [0.0, 0.0, 0.0] or dmax != [1.0, 1.0, 1.0]:
+        raise ValueError("DOMAIN diferente de 0..1 não é aceito")
+    if len(vals) != n ** 3:
+        raise ValueError(f"tabela com {len(vals)} entradas (esperado {n ** 3})")
+    return np.clip(np.asarray(vals, np.float64).reshape(n, n, n, 3), 0.0, 1.0)
+
+
+def identidade_cube(n: int) -> np.ndarray:
+    x = np.linspace(0.0, 1.0, n)
+    b, g, r = np.meshgrid(x, x, x, indexing="ij")
+    return np.stack([r, g, b], axis=-1)
+
+
+def pele_suave(rgb: np.ndarray) -> np.ndarray:
+    """Quanto cada cor (r, g, b em 0..1, último eixo) é pele, de 0 a 1: a mesma faixa YCrCb de mascara_pele (Cr 135-180,
+    Cb 85-135, luz >= 40, em 8 bits), com borda suave de 10 níveis para a mistura não fazer degrau no degradê da pele."""
+    r, g, b = rgb[..., 0] * 255.0, rgb[..., 1] * 255.0, rgb[..., 2] * 255.0
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cr = (r - y) * 0.713 + 128.0
+    cb = (b - y) * 0.564 + 128.0
+
+    def faixa(v, a, z, borda=10.0):
+        return np.clip(np.minimum(v - a, z - v) / borda + 1.0, 0.0, 1.0)
+    return faixa(cr, 135, 180) * faixa(cb, 85, 135) * np.clip((y - 30.0) / 10.0, 0.0, 1.0)
+
+
+def _angulo_tab(rgb: np.ndarray) -> np.ndarray:
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    yy = 0.299 * r + 0.587 * g + 0.114 * b
+    return np.degrees(np.arctan2((r - yy) * 0.713, (b - yy) * 0.564)) % 360.0
+
+
+def _croma_tab(rgb: np.ndarray) -> np.ndarray:
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    yy = 0.299 * r + 0.587 * g + 0.114 * b
+    return np.hypot((r - yy) * 0.713, (b - yy) * 0.564)
+
+
+def _dist_linha_tab(ang: np.ndarray) -> np.ndarray:
+    d = np.abs(ang - PELE_LINHA) % 360.0
+    return np.minimum(d, 360.0 - d)
+
+
+def lut_monocromatica(tab: np.ndarray) -> bool:
+    """Filtro que tira a cor de propósito (P&B): a cor média da saída fica abaixo de 30% da entrada. Nele a pele também perde a
+    cor (pele colorida num filme P&B seria defeito, não proteção); só a trava de luz continua valendo."""
+    ident = identidade_cube(tab.shape[0])
+    ci = float(np.median(_croma_tab(ident)))
+    return ci > 1e-6 and float(np.median(_croma_tab(tab))) < 0.3 * ci
+
+
+LUT_NOS_MIN = 33               # 16/12: tabela menor é reamostrada antes da mistura (nó a cada 8 níveis, a pele cabe na grade)
+
+
+def reamostrar_cube(tab: np.ndarray, n: int) -> np.ndarray:
+    """A mesma tabela em n nós por eixo, por interpolação trilinear (separável: um eixo de cada vez)."""
+    m = tab.shape[0]
+    if m == n:
+        return tab
+    x = np.linspace(0.0, m - 1.0, n)
+    i0 = np.clip(np.floor(x).astype(int), 0, m - 2)
+    f = x - i0
+    out = tab
+    for eixo in range(3):
+        a, b = np.take(out, i0, axis=eixo), np.take(out, i0 + 1, axis=eixo)
+        forma = [1, 1, 1, 1]
+        forma[eixo] = n
+        out = a + (b - a) * f.reshape(forma)
+    return out
+
+
+def _dilatar_nos(v: np.ndarray) -> np.ndarray:
+    """Máximo de cada nó com os 26 vizinhos: a lut3d interpola entre os nós em volta da cor, então o vizinho de um nó de pele
+    também precisa da proteção (sem isso a pele escura, entre nós, herdava o filtro inteiro dos vizinhos que não são pele)."""
+    p = np.pad(v, 1, mode="edge")
+    out = v.copy()
+    n0, n1, n2 = v.shape
+    for a in range(3):
+        for b in range(3):
+            for c in range(3):
+                out = np.maximum(out, p[a:a + n0, b:b + n1, c:c + n2])
+    return out
+
+
+def misturar_cube(tab: np.ndarray, intensidade: float, *, proteger_pele: bool = True) -> tuple[np.ndarray, dict]:
+    """(tabela misturada, medidas). Saída = entrada + w x (filtro - entrada), com w = intensidade fora da pele e no máximo
+    intensidade x (1 - LUT_PELE_PROTECAO) na pele. Onde o filtro ainda gira a pele para longe da linha natural (mais de 20
+    graus da linha e pior que a própria entrada), clareia mais que LUT_PELE_LUZ_MAX ou passa do teto, w cai pela metade (até 8
+    vezes) só naquelas entradas. Filtro P&B (lut_monocromatica): a pele perde a cor junto, só a luz é travada."""
+    if tab.shape[0] < LUT_NOS_MIN:                              # 16/12: grade fina antes de proteger a pele
+        tab = reamostrar_cube(tab, LUT_NOS_MIN)
+    n = tab.shape[0]
+    ident = identidade_cube(n)
+    i = float(min(1.0, max(0.0, intensidade)))
+    w = np.full(tab.shape[:3], i)
+    mono = lut_monocromatica(tab)
+    pele = _dilatar_nos(pele_suave(ident)) if proteger_pele else np.zeros(tab.shape[:3])
+    if not mono:
+        w = w * (1.0 - LUT_PELE_PROTECAO * pele)
+    recuos = 0
+    if proteger_pele:
+        e_pele = pele > 0.05
+        pesos = np.array([0.299, 0.587, 0.114])
+        y_in = ident @ pesos
+        d_in = _dist_linha_tab(_angulo_tab(ident))
+        for _ in range(8):
+            out = ident + w[..., None] * (tab - ident)
+            y_out = out @ pesos
+            a_out = _angulo_tab(out)
+            # 16/12: gira demais = longe da linha (pior que a entrada) OU sai da faixa do vetorscópio (PELE_FAIXA)
+            girou = (not mono) & (_croma_tab(out) > 0.02) & (
+                (_dist_linha_tab(a_out) > np.maximum(d_in + 6.0, 20.0)) | (a_out < PELE_FAIXA[0]) | (a_out > PELE_FAIXA[1]))
+            luz = (y_out > y_in + LUT_PELE_LUZ_MAX) | ((y_out > LUT_PELE_TETO) & (y_in <= LUT_PELE_TETO))
+            ruim = e_pele & (girou | luz) & (w > 1e-4)
+            if not ruim.any():
+                break
+            w = np.where(ruim, w * 0.5, w)
+            recuos += 1
+    out = np.clip(ident + w[..., None] * (tab - ident), 0.0, 1.0)
+    forte = pele > 0.5
+    return out, {"intensidade": round(i, 3), "monocromatica": mono, "recuos": recuos,
+                 "pele_w_media": round(float(w[forte].mean()), 3) if forte.any() else None}
+
+
+def gravar_cube(tab: np.ndarray, caminho, titulo: str = "creat.MTT acervo") -> str:
+    n = tab.shape[0]
+    linhas = [f'TITLE "{titulo}"', f"LUT_3D_SIZE {n}", "DOMAIN_MIN 0.0 0.0 0.0", "DOMAIN_MAX 1.0 1.0 1.0"]
+    linhas += [f"{r:.6f} {g:.6f} {b:.6f}" for r, g, b in tab.reshape(-1, 3)]
+    with open(caminho, "w", encoding="ascii") as fh:
+        fh.write("\n".join(linhas) + "\n")
+    return str(caminho)
+
+
+def cube_misturado(origem, intensidade: float, pasta=None, *, proteger_pele: bool = True) -> tuple[str, dict]:
+    """O .cube pronto para a lut3d do ffmpeg: a tabela do acervo misturada (intensidade) e com a pele protegida, gravada uma vez
+    por (arquivo, tamanho, data, intensidade) numa pasta de trabalho com nome sem caractere especial (o filtro do ffmpeg não
+    precisa de escape). Processos paralelos gravam no mesmo nome por troca atômica."""
+    import hashlib
+    import os
+    import pathlib
+    import tempfile
+    st = os.stat(origem)
+    h = hashlib.sha256(repr((str(origem), st.st_size, st.st_mtime_ns, round(float(intensidade), 4), proteger_pele,
+                             LUT_PELE_PROTECAO, LUT_PELE_LUZ_MAX, LUT_PELE_TETO, PELE_FAIXA, LUT_NOS_MIN, "v2")).encode()).hexdigest()[:24]
+    pasta = pathlib.Path(pasta or (pathlib.Path(tempfile.gettempdir()) / "editor_luts"))
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / f"lut_{h}.cube"
+    med_arq = pasta / f"lut_{h}.json"
+    if destino.exists() and med_arq.exists():
+        import json
+        try:
+            return str(destino), json.loads(med_arq.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    tab, med = misturar_cube(ler_cube(origem), intensidade, proteger_pele=proteger_pele)
+    tmp = destino.with_name(f".{destino.name}.{os.getpid()}.tmp")
+    gravar_cube(tab, tmp)
+    os.replace(tmp, destino)
+    import json
+    med_arq.write_text(json.dumps(med), encoding="utf-8")
+    return str(destino), med
+
+
 if __name__ == "__main__":       # python -m motor.etapas.cor cube <look> <saida.cube>
     import sys
     if len(sys.argv) == 4 and sys.argv[1] == "cube" and sys.argv[2] in LOOKS:

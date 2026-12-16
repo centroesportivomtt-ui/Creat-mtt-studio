@@ -97,6 +97,53 @@
     }
    }
   },
+  "acervo": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para o filme inteiro, por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir).",
+   "properties": {
+    "lut": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "id"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 60
+      },
+      "intensidade": {
+       "type": "number",
+       "minimum": 0.05,
+       "maximum": 1,
+       "description": "Força do filtro (0,05 a 1); sem o campo, a da linguagem (~0,3 a 0,5). A pele recebe no máximo a metade."
+      }
+     }
+    },
+    "textura": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "id"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 60
+      },
+      "opacidade": {
+       "type": "number",
+       "minimum": 0.02,
+       "maximum": 0.2,
+       "description": "Opacidade da textura; o editor usa de 0,04 a 0,12 (fora disso, o valor mais próximo com aviso)."
+      }
+     }
+    }
+   }
+  },
   "serie": {
    "type": "string",
    "minLength": 1,
@@ -457,6 +504,103 @@
        "troca_eixo"
       ],
       "description": "16/12 (onda 5): câmera dos planos do bloco: parado, afastar (abre 1,14 -> 1,00), punch_auge (só no AUGE marcado), deriva (lateral lenta), troca_eixo (a 2a metade reenquadra do outro lado). Sem o campo, a curva da linguagem."
+     },
+     "acervo": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para os planos deste bloco (vence o do filme), por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir).",
+      "properties": {
+       "lut": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+         },
+         "intensidade": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 1,
+          "description": "Força do filtro (0,05 a 1); sem o campo, a da linguagem (~0,3 a 0,5). A pele recebe no máximo a metade."
+         }
+        }
+       },
+       "textura": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+         },
+         "opacidade": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 0.2,
+          "description": "Opacidade da textura; o editor usa de 0,04 a 0,12 (fora disso, o valor mais próximo com aviso)."
+         }
+        }
+       }
+      }
+     },
+     "produtos": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "16/12 (onda 5b): produto citado na fala (produto_palavra do kit): a imagem que JÁ está no projeto (logo, foto do produto, página do encarte) entra recortada, sem caixa, NA PALAVRA que o nomeia, fora do rosto e da legenda. Nunca invente arquivo nem preço. Imagem fora do projeto, palavra não dita ou sem lugar livre: aviso e o filme segue sem o produto. Filme sem fala não leva.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "imagem",
+        "na_palavra"
+       ],
+       "properties": {
+        "imagem": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 300,
+         "description": "Arquivo do projeto (chave do armazenamento ou caminho do kit)."
+        },
+        "na_palavra": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 80,
+         "description": "As palavras exatas da fala (1 a 6) em que o produto entra."
+        },
+        "nome": {
+         "type": "string",
+         "maxLength": 40
+        },
+        "preco": {
+         "type": "string",
+         "maxLength": 20,
+         "description": "Só o preço que o pedido ou o material traz (nunca inventado)."
+        },
+        "entrada": {
+         "enum": [
+          "pop",
+          "queda",
+          "giro",
+          "lateral"
+         ]
+        },
+        "pagina": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 500,
+         "description": "Página do PDF (só quando a imagem é um PDF)."
+        }
+       }
+      }
      },
      "fundo_desfocado": {
       "type": "boolean",
