@@ -8,6 +8,18 @@
   "pele-natural": "pele natural", "institucional": "institucional", "evento": "evento", "memoria": "memoria", "cinema-frio": "cinema frio"
  },
  "usos_validos": ["varejo", "institucional", "bastidor", "evento"],
+ "_leia_onda8": "16/12/2026 (onda 8, só metadado; nenhum arquivo do pacote muda): `categorias_finas` é a categoria de navegação das texturas que o pacote guardou em arranhado e vazamento_luz (motor/biblioteca.py aceita vhs, crt, vinheta, gradiente e halacao; a versão em vídeo `<id>-loop` herda a do item). `reprovados_pele` lista os 9 filtros de base que a prova de pele reprovou e a versão com a pele protegida que entra no lugar quando há pessoa em cena (null = não há gêmea: vale a parente mais próxima da mesma família, ou ele mesmo se a família não tem outro).",
+ "categorias_finas": {
+  "vhs-linhas": "vhs", "vhs-ruido": "vhs", "crt-fosforo": "crt",
+  "halacao-quente": "halacao", "halacao-vermelha-borda": "halacao",
+  "vinheta-suave": "vinheta", "vinheta-media": "vinheta", "vinheta-oval-forte": "vinheta",
+  "gradiente-por-do-sol": "gradiente", "gradiente-noite-azul": "gradiente", "gradiente-teal-laranja": "gradiente", "gradiente-rosa-roxo": "gradiente"
+ },
+ "reprovados_pele": {
+  "cinema-quente": "cinema-quente-pele", "cinema-frio": "cinema-frio-pele", "hora-dourada": "hora-dourada-pele",
+  "verao-vivo": "verao-vivo-pele", "neon-urbano": "neon-urbano-pele", "noturno": "noturno-pele",
+  "teal-laranja-suave": "teal-laranja-limpo", "bleach-bypass": "doc-cinza-urbano", "sepia-memoria": null
+ },
  "base_meta": {
   "cinema-quente": {"familia": "cinema-quente", "forca": "media", "usos": ["institucional", "bastidor", "evento"]},
   "cinema-frio": {"familia": "cinema-frio", "forca": "media", "usos": ["institucional", "bastidor"]},

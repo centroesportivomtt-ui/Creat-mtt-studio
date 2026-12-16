@@ -111,8 +111,11 @@ def test_efeito_licenciado_vence_o_da_casa_e_vale_sem_reiniciar(tmp_path, dados)
     B.registrar(cfg, _arm(cfg), _batida(tmp_path, dur=0.6, nome="r.wav"), tipo="sfx", titulo="Risco", licenca=LIC, nome="risco")
     x1, origem1 = TR.som("risco", pasta)
     assert origem1 == "biblioteca" and len(x1) != len(x0)
-    src = (config.RAIZ_REPO / "services/motor/motor/etapas/montagem/__init__.py").read_text()
+    # 16/12 (fecho da onda 8): o áudio da montagem virou montagem/audio.py (a função única da montagem e do portão); é lá que
+    # os efeitos sonoros são montados com a pasta da biblioteca, e a etapa de montagem chama essa função
+    src = (config.RAIZ_REPO / "services/motor/motor/etapas/montagem/audio.py").read_text()
     assert "BIB.pasta_sfx(cfg)" in src
+    assert "AUDIO.montar_audio" in (config.RAIZ_REPO / "services/motor/motor/etapas/montagem/__init__.py").read_text()
 
 
 def test_arquivo_sem_audio_e_recusado(tmp_path, dados):

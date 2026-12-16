@@ -23,6 +23,13 @@ variedade e marca) fica fora da média comparada, e a aderência só compara qua
 Assim versão antiga sem checagem não "ganha" de graça com o 10 neutro, e o aviso não acusa piora que ninguém mediu. O resultado vai para `saidas/<p>/<v>/juri_cego.json` com as
 notas, o vencedor e um aviso em texto curto quando a nova perde. Chamar depois da etapa de QA: `julgar_versao(arm, p, v)`.
 
+16/12 (onda 8, ordem do dono: "é para usar tudo"): o júri roda SOZINHO no fim da conferência (etapas/qa.etapa_qa chama
+`aviso_da_conferencia`). Toda versão que PASSOU na conferência é comparada com a anterior APROVADA do mesmo projeto
+(`anterior_aprovada`: versões 'aprovada_qa' ou 'entregue' no banco, ou qa.json com aprovado=true; tentativa interna reprovada
+nunca é a referência). O resultado vira AVISO: veredito "melhor", "igual" ou "pior", com a lista do que melhorou e do que
+piorou (`melhor_em`, `pior_em`). Nunca bloqueia e nunca libera: `bloqueia` é sempre False e o `aprovado` da conferência não é
+lido nem escrito aqui. Gasto zero (só lê JSON que já existe).
+
 uso: python -m motor.etapas.qa.juri_cego <projeto> <versao>
 """
 from __future__ import annotations
@@ -225,6 +232,107 @@ def anterior(arm, p: str, v: str, max_voltar: int = 12) -> str | None:
         if arm.existe(f"saidas/{p}/v{k}/edl.json"):
             return f"v{k}"
     return None
+
+
+# ------------------------------------------------------------------ 16/12 (onda 8): o júri no fluxo, como aviso da conferência
+ESTADOS_APROVADOS = ("aprovada_qa", "entregue")
+# 16/12 (fecho da onda 8, achado do revisor): quando o dono pede mudança, a versão que ele viu (passou na conferência e foi
+# entregue) vira 'reprovada' no banco (api/direcao). É o caminho MAIS COMUM de uma versão nova, e o júri ficava mudo ("primeira
+# versão aprovada") justamente nele. 'reprovada' pelo dono vale como referência quando o qa.json dela diz aprovado=true;
+# 'reprovada_qa' e 'tentativa_reprovada' (defeito) nunca valem.
+ESTADO_RECUSADA_PELO_DONO = "reprovada"
+
+
+def anterior_aprovada(arm, p: str, v: str, con=None, max_voltar: int = 40) -> str | None:
+    """A versão anterior do projeto que PASSOU na conferência e tem EDL guardado. Com o banco: estado 'aprovada_qa' ou
+    'entregue', ou 'reprovada' pelo dono com qa.json aprovado (tentativa interna reprovada fica de fora). Sem o banco (ou se
+    ele não responde): qa.json com aprovado=true."""
+    n = _n(v)
+    if not n:
+        return None
+    aprovadas = pelo_dono = None
+    if con is not None:
+        try:
+            marc = ",".join("?" * (len(ESTADOS_APROVADOS) + 1))
+            linhas = [(r["id"], r["estado"]) if hasattr(r, "keys") else (r[0], r[1])
+                      for r in con.execute(f"SELECT id, estado FROM versoes WHERE projeto=? AND estado IN ({marc})",
+                                           (p, *ESTADOS_APROVADOS, ESTADO_RECUSADA_PELO_DONO))]
+            aprovadas = {i for i, e in linhas if e in ESTADOS_APROVADOS}
+            pelo_dono = {i for i, e in linhas if e == ESTADO_RECUSADA_PELO_DONO}
+        except Exception:  # noqa: BLE001 - banco sem a tabela (bancada): cai no qa.json
+            aprovadas = pelo_dono = None
+    for k in range(n - 1, max(0, n - 1 - max_voltar), -1):
+        vk = f"v{k}"
+        if aprovadas is not None and vk not in aprovadas and vk not in (pelo_dono or ()):
+            continue
+        if not arm.existe(f"saidas/{p}/{vk}/edl.json"):
+            continue
+        if aprovadas is None or vk in (pelo_dono or ()):
+            # sem banco, ou versão que o DONO recusou ao pedir mudança: só vale se a conferência dela aprovou
+            qa = _ler(arm, f"saidas/{p}/{vk}/qa.json")
+            if not (isinstance(qa, dict) and qa.get("aprovado") is True):
+                continue
+        return vk
+    return None
+
+
+def veredito(res: dict, nova: str, velha: str) -> dict:
+    """{"veredito": "melhor" | "igual" | "pior", "melhor_em": [...], "pior_em": [...], "comparados": [...]} em nomes de tela."""
+    por = res.get("por_criterio") or {}
+    melhor_em = [NOMES[c] for c, w in por.items() if w == nova]
+    pior_em = [NOMES[c] for c, w in por.items() if w == velha]
+    vr = res.get("vencedor_rotulo")
+    return {"veredito": "melhor" if vr == nova else ("pior" if vr == velha else "igual"), "melhor_em": melhor_em, "pior_em": pior_em,
+            "comparados": [NOMES[c] for c in res.get("comparados") or []]}
+
+
+def frase(vd: dict, velha: str | None = None) -> str:
+    """A frase do aviso, sem número de versão que o dono não viu: "júri cego: melhor que a anterior aprovada (em gancho)"."""
+    ref = "a anterior aprovada"
+    if not vd.get("comparados"):
+        return f"júri cego: sem medidas comparáveis com {ref}"
+    base = {"melhor": f"júri cego: melhor que {ref}", "igual": "júri cego: igual à anterior aprovada", "pior": f"júri cego: pior que {ref}"}[vd["veredito"]]
+    partes = []
+    if vd.get("melhor_em"):
+        partes.append("melhorou em " + ", ".join(vd["melhor_em"]))
+    if vd.get("pior_em"):
+        partes.append("piorou em " + ", ".join(vd["pior_em"]))
+    return base + (" (" + "; ".join(partes) + ")" if partes else "") + ("; vale comparar as duas" if vd["veredito"] == "pior" else "")
+
+
+def aviso_da_conferencia(arm, p: str, v: str, *, con=None, qa: dict | None = None, gravar: bool = True) -> dict | None:
+    """O item de AVISO da conferência para a versão `v`, que acabou de passar: compara com a anterior aprovada e devolve
+    {"id": "juri_cego", "ok": veredito != "pior", "bloqueia": False, "valor": {...}, "detalhe": frase}. None sem versão
+    anterior aprovada (primeira do projeto) ou se qualquer coisa falhar. Só é chamado para versão aprovada; se `qa` vier
+    reprovado, não julga (o júri não compara versão com defeito). Grava saidas/<p>/<v>/juri_cego.json. Nunca levanta."""
+    try:
+        if isinstance(qa, dict) and qa.get("aprovado") is not True:
+            return None
+        velha = anterior_aprovada(arm, p, v, con=con)
+        if not velha or velha == v:
+            return None
+        edl_n, edl_v = _ler(arm, f"saidas/{p}/{v}/edl.json"), _ler(arm, f"saidas/{p}/{velha}/edl.json")
+        if not isinstance(edl_n, dict) or not isinstance(edl_v, dict):
+            return None
+        qa_n = qa if isinstance(qa, dict) else _ler(arm, f"saidas/{p}/{v}/qa.json")
+        res = julgar({"edl": edl_n, "qa": qa_n, "rotulo": v}, {"edl": edl_v, "qa": _ler(arm, f"saidas/{p}/{velha}/qa.json"), "rotulo": velha})
+        vd = veredito(res, v, velha)
+        txt = frase(vd, velha)
+        notas_de = {c["rotulo"]: (c.get("comparada") if c.get("comparada") is not None else c["notas"]["total"]) for c in res["cegos"].values()}
+        valor = {**vd, "contra": velha, "nota": notas_de.get(v), "nota_anterior": notas_de.get(velha), "diferenca": res.get("diferenca")}
+        if gravar:
+            out = {"versao": "1", "projeto": p, "nova": v, "anterior": velha, "anterior_aprovada": True,
+                   "quando": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "vencedor": res["vencedor_rotulo"],
+                   "nova_ganhou": res["vencedor_rotulo"] == v, **vd,
+                   "notas": {c["rotulo"]: c["notas"] for c in res["cegos"].values()},
+                   "por": {c["rotulo"]: c["por"] for c in res["cegos"].values()},
+                   "por_criterio": res["por_criterio"], "diferenca": res["diferenca"], "bloqueia": False,
+                   "fora_da_comparacao": res.get("fora"), "aviso": txt, "custo_usd": 0.0}
+            arm.gravar(f"saidas/{p}/{v}/juri_cego.json", io.BytesIO(json.dumps(out, ensure_ascii=False, indent=1).encode()))
+        return {"id": ID, "ok": vd["veredito"] != "pior", "bloqueia": False, "valor": valor, "detalhe": txt}
+    except Exception as e:  # noqa: BLE001 - o júri é aviso; nunca derruba nem muda a conferência
+        log.warning("júri cego (aviso da conferência) de %s/%s não rodou: %s", p, v, e)
+        return None
 
 
 def aviso(res: dict, nova: str, velha: str) -> str:

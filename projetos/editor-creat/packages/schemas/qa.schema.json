@@ -28,6 +28,7 @@
       }
     },
     "portao": { "type": "boolean", "description": "16/12 (onda 7): relatório do PORTÃO (antes do render: só o áudio montado e as checagens de áudio da conferência, pelas mesmas funções). Grava o qa.json da tentativa interna que o portão segurou; o filme não chegou a ser montado." },
+    "regua": { "type": "string", "description": "16/12 (fecho da onda 8): carimbo das réguas de áudio com que o relatório foi feito (motor/etapas/audio_vales.REGUA_AUDIO). O conserto local só desmente com a medida de agora o relatório SEM o carimbo de hoje (régua antiga); o relatório fresco vale como está. Opcional: relatório antigo não tem." },
     "tempo_s": { "type": "number" }
   }
 }

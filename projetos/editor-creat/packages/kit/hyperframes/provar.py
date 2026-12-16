@@ -7,7 +7,10 @@ mede os quadros e grava provas.json. Só bloco com prova verde entra no filme (o
 
 Medidas (sem opinião, só o que o quadro mostra):
 - legenda: há texto em >= 85% dos quadros em que uma palavra está sendo dita; o desenho não encosta na borda da caixa da
-  zona segura (encostar = cortado); o primeiro quadro, antes da 1a palavra, está vazio.
+  zona segura (encostar = cortado); o primeiro quadro, antes da 1a palavra, está vazio; e (16/12, onda 8) o bloco tem
+  CONTRASTE PRÓPRIO: posto sobre branco e sobre preto, a tinta dele continua com pelo menos 4,5:1 entre o claro e o escuro
+  (contorno, sombra dura ou placa atrás da letra). O bloco HyperFrames não troca de cor pelo fundo medido, como a legenda
+  do kit faz; sem contraste próprio ele some num fundo claro. A prova antiga (sem `contraste_proprio`) continua valendo.
 - transição: começa e termina limpa (< 3% de cobertura; a de "entrada coberta" começa cheia); o pico (cobertura máxima)
   passa de 35% do quadro; o pico vira `pico` (fração da duração) para o corte do vídeo cair ali.
 Grava também uma folha com 6 quadros sobre fundo cinza em <tmp>/hf-provas/<bloco>.jpg para o olho humano.
@@ -71,6 +74,37 @@ def _alfa(d: pathlib.Path, n: int) -> np.ndarray:
     return np.asarray(Image.open(d / f"quadro_{n:05d}.png").convert("RGBA"))[..., 3]
 
 
+CONTRASTE_PROPRIO_MIN = 4.5
+
+
+def _luminancia(rgb: np.ndarray) -> np.ndarray:
+    c = rgb.astype(np.float64) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return lin @ np.array([0.2126, 0.7152, 0.0722])
+
+
+def contraste_proprio(quadros: list[np.ndarray]) -> float | None:
+    """16/12 (onda 8): o pior contraste do bloco consigo mesmo, em fundo branco e em fundo preto. Para cada quadro RGBA com
+    tinta: compõe sobre o fundo, olha a caixa da tinta e mede a razão WCAG entre o claro (percentil 97) e o escuro (percentil
+    3) lá dentro. Letra branca com contorno escuro dá ~21:1 nos dois fundos; letra branca sem nada atrás dá 1:1 no branco.
+    Devolve a mediana dos quadros no pior fundo (None sem quadro com tinta)."""
+    por_fundo: dict[int, list[float]] = {0: [], 255: []}
+    for q in quadros:
+        a = q[..., 3].astype(np.float64) / 255.0
+        ys, xs = np.where(a > 16 / 255.0)
+        if len(ys) < 50:
+            continue
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        rgb, al = q[y0:y1, x0:x1, :3].astype(np.float64), a[y0:y1, x0:x1, None]
+        for fundo in por_fundo:
+            lum = _luminancia(rgb * al + fundo * (1 - al)).ravel()
+            claro, escuro = np.percentile(lum, 97), np.percentile(lum, 3)
+            por_fundo[fundo].append(float((claro + 0.05) / (escuro + 0.05)))
+    if not por_fundo[0]:
+        return None
+    return round(min(float(np.median(v)) for v in por_fundo.values()), 2)
+
+
 def medir(bid: str, rec: dict, ped: dict, st: dict) -> dict:
     d = pathlib.Path(ped["saida"])
     n, fps = int(st["quadros"]), float(st["fps"])
@@ -88,10 +122,15 @@ def medir(bid: str, rec: dict, ped: dict, st: dict) -> dict:
             if tem and ((a[:, :2] > 16).any() or (a[:, -2:] > 16).any() or (a[:2, :] > 16).any() or (a[-2:, :] > 16).any()):
                 borda += 1
         cob = com_texto / max(1, falando)
-        ok = cob >= 0.85 and borda == 0 and not primeiro
+        amostra = [np.asarray(Image.open(d / f"quadro_{k:05d}.png").convert("RGBA")) for k in range(0, n, max(1, n // 12))]
+        cp = contraste_proprio(amostra)
+        cp_ok = cp is None or cp >= CONTRASTE_PROPRIO_MIN
+        ok = cob >= 0.85 and borda == 0 and not primeiro and cp_ok
         motivo = [] if ok else ([f"texto em só {cob:.0%} dos quadros falados"] if cob < 0.85 else []) + \
-            ([f"encosta na borda da zona segura em {borda} quadros"] if borda else []) + (["desenha antes da 1a palavra"] if primeiro else [])
-        return {"ok": ok, "motivo": "; ".join(motivo), "texto_nos_quadros_falados": round(cob, 3), "quadros_na_borda": borda}
+            ([f"encosta na borda da zona segura em {borda} quadros"] if borda else []) + (["desenha antes da 1a palavra"] if primeiro else []) + \
+            ([f"sem contraste próprio em fundo claro ou escuro ({cp:g}:1)"] if not cp_ok else [])
+        return {"ok": ok, "motivo": "; ".join(motivo), "texto_nos_quadros_falados": round(cob, 3), "quadros_na_borda": borda,
+                **({"contraste_proprio": cp} if cp is not None else {})}
     curva = [float((_alfa(d, k).astype(np.float32) / 255.0).mean()) for k in range(n)]
     pk = int(np.argmax(curva))
     coberta = bool(rec.get("entrada_coberta"))

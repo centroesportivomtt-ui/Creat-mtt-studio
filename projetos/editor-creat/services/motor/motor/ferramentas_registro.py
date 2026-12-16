@@ -21,6 +21,18 @@ Como escolhe (`escolher(função, piso)`):
    (16/12, fechamento da onda 6, achado do revisor: o padrão nunca gasta sem conferir). API grátis (custo 0) não precisa;
 6. nada acima do piso: fica a ferramenta ATUAL do motor, com aviso. Nunca quebra o filme.
 
+16/12 (onda 8, ordem do dono: "é para usar tudo... de forma que a gente não tenha que gastar"): o roteador passou a ser
+perguntado PELO FLUXO (`no_fluxo`), e não só por comando. Cada ponto do filme que tinha ferramenta fixa (transcrição e segunda
+opinião, batida da música, recorte de pessoa, upscale do master, câmera lenta, música e voz) chama `no_fluxo(cfg, função, piso)`:
+- devolve `usar` = o id que roda AGORA no servidor, ou o `padrao` de quem chamou (o comportamento de antes) quando nada
+  melhor está disponível ou qualquer coisa falha (nunca levanta, nunca derruba a montagem);
+- API paga só entra com as três travas: EDITOR_FERRAMENTAS_PAGAS=1 (padrão: desligado, nada pago roda sozinho), saldo
+  conferido e positivo (`conferir_saldo`) e custo dentro do que ainda cabe no TETO DA VERSÃO (EDITOR_FERRAMENTAS_TETO_USD,
+  padrão US$ 0,50; `gasto_da_versao` soma o que a versão já gastou em ferramentas_usos.jsonl). Preço não conferido não entra;
+- conector e app do PC do dono NUNCA são chamados pelo servidor: viram sugestão registrada para o dono
+  (<dados>/ferramentas_sugestoes.jsonl) e, quando quem chama passa `arm` e `pedido`, um pedido na fila de geração;
+- cada uso é registrado com o custo por quem usou (`registrar_uso`).
+
 O texto `porque` é curto e vai para a tela. Nada aqui importa modelo nem faz rede, a não ser `conferir_saldo` (GET de saldo,
 grátis) quando chamado. Ferramentas desligadas à mão: EDITOR_FERRAMENTAS_DESLIGADAS="id1,id2".
 
@@ -28,6 +40,7 @@ uso: python -m motor.ferramentas_registro [função] [--piso N] [--uso trecho_co
 """
 from __future__ import annotations
 
+import calendar
 import importlib.util
 import json
 import logging
@@ -180,11 +193,13 @@ def _rotulo(f: dict, uso: str | None) -> str:
 
 
 def escolher(funcao: str, piso: float = 0.0, *, uso: str | None = None, cfg=None, reg: dict | None = None,
-             disponivel_fn=None, saldo_fn=None) -> dict:
+             disponivel_fn=None, saldo_fn=None, orcamento_usd: float | None = None) -> dict:
     """A ferramenta que roda agora para a função, obedecendo a regra do dono. Nunca levanta por ferramenta ausente.
 
     disponivel_fn(f) -> (bool, motivo): troca a checagem do disco (testes, painel). saldo_fn(servico) -> {"saldo_usd": x}:
     confere o saldo das APIs pagas (sem ele, a escolha diz que falta conferir).
+    16/12 (onda 8): `orcamento_usd` = o que ainda cabe no teto da versão. API paga que custa mais que isso, ou com preço ainda
+    não conferido, sai da vez (None = sem teto, como antes).
     Devolve {funcao, uso, piso, id, ferramenta, tipo, nota, custo_usd, melhor, fila, pedido_para, porque, avisos,
     abaixo_do_piso, saldo_conferido, preco_a_conferir, ranking}."""
     reg = reg or carregar()
@@ -227,6 +242,10 @@ def escolher(funcao: str, piso: float = 0.0, *, uso: str | None = None, cfg=None
                 if sv <= 0 or (isinstance(custo, (int, float)) and sv < custo):
                     pulos.append(f"{nome_f}: saldo {serv} de US$ {sv:.2f} não cobre"
                                  + (f" US$ {custo:.3f}" if isinstance(custo, (int, float)) else " o uso"))
+                    continue
+                if orcamento_usd is not None and not (isinstance(custo, (int, float)) and custo <= float(orcamento_usd) + 1e-9):
+                    pulos.append(f"{nome_f}: fora do teto da versão (cabe US$ {max(0.0, float(orcamento_usd)):.2f}"
+                                 + (f", custa US$ {custo:.3f})" if isinstance(custo, (int, float)) else ", preço não conferido)"))
                     continue
                 saldo_conferido = True
         escolhida = f
@@ -337,14 +356,185 @@ def conferir_saldo(servico: str, *, http=None, modelo: str | None = None, parame
             "como": "a sessão do Claude que atende a fila confere no conector do dono"}
 
 
+# ------------------------------------------------------------------ 16/12 (onda 8): o roteador perguntado pelo fluxo
+TETO_VERSAO_USD = 0.50            # teto de gasto com ferramenta paga por versão (EDITOR_FERRAMENTAS_TETO_USD)
+SALDO_VALE_S = 300.0              # o saldo conferido vale 5 min no processo (o GET é grátis, mas não a cada plano)
+_SALDOS: dict = {}
+
+
+def ligado() -> bool:
+    """EDITOR_ROTEADOR=0 = saída de emergência: todo ponto do fluxo volta à ferramenta fixa de antes."""
+    return os.environ.get("EDITOR_ROTEADOR", "1").strip() != "0"
+
+
+def pagas_ligadas() -> bool:
+    """Ferramenta paga só roda sozinha com o "pode" do dono na variável (padrão: nada pago entra no fluxo)."""
+    return os.environ.get("EDITOR_FERRAMENTAS_PAGAS", "").strip() in ("1", "sim", "true")
+
+
+def teto_versao() -> float:
+    try:
+        return max(0.0, float(os.environ.get("EDITOR_FERRAMENTAS_TETO_USD", "") or TETO_VERSAO_USD))
+    except ValueError:
+        return TETO_VERSAO_USD
+
+
+SEM_VERSAO_VALE_S = 6 * 3600.0     # gasto do projeto lançado sem versão conta no teto da versão em curso por 6 h
+
+
+def gasto_da_versao(cfg, projeto: str | None, versao: str | None, agora: float | None = None) -> float:
+    """O que a versão já gastou com ferramenta (linhas com custo em ferramentas_usos.jsonl). Sem projeto: 0.
+    16/12 (fecho da onda 8, achado do revisor): o gasto do PROJETO lançado sem versão (a música gerada na direção, antes de a
+    versão ter número) também conta, enquanto é recente (SEM_VERSAO_VALE_S): antes ele ficava de fora e o teto dizia que
+    cabia o valor inteiro de novo. Linha sem data legível conta (na dúvida, não gasta)."""
+    if not projeto or cfg is None:
+        return 0.0
+    try:
+        t = time.time() if agora is None else float(agora)
+
+        def recente(u: dict) -> bool:
+            try:
+                return t - calendar.timegm(time.strptime(str(u.get("quando")), "%Y-%m-%dT%H:%M:%SZ")) <= SEM_VERSAO_VALE_S
+            except (TypeError, ValueError):
+                return True
+        return round(sum(float(u.get("custo_usd") or 0.0) for u in ler_usos(cfg)
+                         if u.get("projeto") == projeto and (versao is None or u.get("versao") == versao
+                                                             or (not u.get("versao") and float(u.get("custo_usd") or 0.0) > 0 and recente(u)))), 5)
+    except Exception:  # noqa: BLE001 - livro ilegível: conta como teto cheio (não gasta às cegas)
+        return float("inf")
+
+
+def saldo_do_fluxo(servico: str) -> dict:
+    """`saldo_fn` do fluxo: confere de verdade (GET grátis), com o resultado guardado por SALDO_VALE_S."""
+    ant = _SALDOS.get(servico)
+    if ant and time.time() - ant[0] < SALDO_VALE_S:
+        return ant[1]
+    r = conferir_saldo(servico)
+    _SALDOS[servico] = (time.time(), r)
+    return r
+
+
+def _arq_sugestoes(cfg) -> pathlib.Path:
+    return pathlib.Path(cfg.dados) / "ferramentas_sugestoes.jsonl"
+
+
+def ler_sugestoes(cfg) -> list[dict]:
+    arq = _arq_sugestoes(cfg)
+    if not arq.exists():
+        return []
+    out = []
+    for ln in arq.read_text(encoding="utf-8").splitlines():
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            out.append(d)
+    return out
+
+
+def registrar_sugestao(cfg, escolha: dict, *, projeto: str | None = None, versao: str | None = None, pedido: str | None = None) -> bool:
+    """Conector ou app do PC do dono que seria melhor que a ferramenta do servidor: o servidor NÃO chama; fica a sugestão para
+    o dono (uma linha por função, ferramenta e projeto: a remontagem não repete). True se a linha entrou agora."""
+    try:
+        f = escolha.get("pedido_para") or {}
+        if cfg is None or not f.get("id"):
+            return False
+        chave = [escolha.get("funcao"), f.get("id"), projeto]
+        if any([s.get("funcao"), s.get("ferramenta"), s.get("projeto")] == chave for s in ler_sugestoes(cfg)):
+            return False
+        linha = {"quando": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "funcao": escolha.get("funcao"), "ferramenta": f.get("id"),
+                 "nome": f.get("nome"), "tipo": f.get("tipo"), "plataforma": f.get("plataforma"), "projeto": projeto, "versao": versao,
+                 "seguiu_com": escolha.get("id"), "nota": nota(f, escolha.get("uso")), "medida": bool(f.get("medida")),
+                 "saldo": (f.get("saldo") or {}).get("como"),
+                 "frase": (f"{f.get('nome', f.get('id'))} faria melhor ({escolha.get('funcao')}); roda fora do servidor, pela sua conta: "
+                           "o filme seguiu com " + str((escolha.get("ferramenta") or {}).get("nome") or escolha.get("id") or "o de sempre")),
+                 **({"pedido": str(pedido)[:200]} if pedido else {})}
+        arq = _arq_sugestoes(cfg)
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        with open(arq, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(linha, ensure_ascii=False) + "\n")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("sugestão de ferramenta não foi registrada: %s", e)
+        return False
+
+
+def no_fluxo(cfg, funcao: str, piso: float = 0.0, *, padrao: str | None = None, uso: str | None = None,
+             projeto: str | None = None, versao: str | None = None, arm=None, pedido: dict | None = None,
+             disponivel_fn=None, saldo_fn=None, reg: dict | None = None) -> dict:
+    """A pergunta que cada ponto do filme faz ANTES de usar a ferramenta fixa. Nunca levanta.
+
+    Devolve a escolha de `escolher` com mais: `usar` (o id que roda agora; o `padrao` de quem chamou quando nada melhor roda,
+    quando a escolhida é a de sempre ou quando algo falhou), `mudou` (usar != padrao), `padrao`, `sugestao` (True quando um
+    conector ou app do PC ficou registrado como sugestão para o dono), `teto` ({teto_usd, gasto_usd, cabe_usd} quando há paga
+    em jogo) e `erro` (texto, quando caiu no padrão por falha do próprio roteador).
+    `pedido` = {prompt, formato, onde_entra, prazo?}: com `arm`, a sugestão também vira pedido na fila de geração."""
+    base = {"funcao": funcao, "uso": uso, "piso": piso, "id": padrao, "usar": padrao, "padrao": padrao, "mudou": False,
+            "sugestao": False, "fila": False, "avisos": [], "porque": None, "ferramenta": None, "tipo": None}
+    if not ligado():
+        return {**base, "erro": "roteador desligado (EDITOR_ROTEADOR=0)"}
+    try:
+        orc = None
+        sfn = saldo_fn
+        teto = None
+        if pagas_ligadas():
+            sfn = sfn or saldo_do_fluxo
+            gasto = gasto_da_versao(cfg, projeto, versao)
+            teto = {"teto_usd": teto_versao(), "gasto_usd": gasto, "cabe_usd": round(max(0.0, teto_versao() - gasto), 5)}
+            orc = teto["cabe_usd"]
+        else:
+            sfn = None                                   # sem o "pode" na variável, nenhuma paga entra (nem com saldo)
+        e = escolher(funcao, piso, uso=uso, cfg=cfg, reg=reg, disponivel_fn=disponivel_fn, saldo_fn=sfn, orcamento_usd=orc)
+        e["padrao"] = padrao
+        e["usar"] = e.get("id") or padrao
+        e["mudou"] = bool(padrao) and e["usar"] != padrao
+        e["teto"] = teto
+        e["sugestao"] = False
+        if e.get("fila") and e.get("pedido_para"):
+            e["sugestao"] = registrar_sugestao(cfg, e, projeto=projeto, versao=versao, pedido=(pedido or {}).get("prompt"))
+            if arm is not None and pedido:
+                try:
+                    from motor.ferramentas import fila_geracao as FG
+                    p = FG.gravar(arm, funcao=funcao, ferramenta=e["pedido_para"]["id"], prompt=pedido.get("prompt", ""),
+                                  formato=pedido.get("formato"), onde_entra=pedido.get("onde_entra"), prazo=pedido.get("prazo"),
+                                  projeto=projeto, versao=versao, seguiu_com=e.get("usar"), porque=e.get("porque"),
+                                  interna=bool(pedido.get("interna")))
+                    e.update(pedido_fila=p["id"], pedido_estado=p.get("estado"), pedido_arquivo=p.get("arquivo"))
+                except Exception as ex:  # noqa: BLE001 - a fila é a mais; o filme segue com a escolha de agora
+                    e.setdefault("avisos", []).append(f"pedido não foi para a fila: {type(ex).__name__}")
+        return e
+    except Exception as ex:  # noqa: BLE001 - registro ilegível, função desconhecida: o ponto do filme segue como antes
+        log.warning("roteador de ferramentas não respondeu para %s (%s): fica %s", funcao, ex, padrao)
+        return {**base, "erro": f"{type(ex).__name__}: {str(ex)[:160]}"}
+
+
+def usou(cfg, escolha: dict | str, *, projeto: str | None = None, versao: str | None = None, custo_usd: float | None = None,
+         detalhe: str | None = None, segundos: float | None = None) -> bool:
+    """`registrar_uso` para os pontos do fluxo: aceita a escolha de `no_fluxo` (registra o id de `usar`) e o tempo medido."""
+    try:
+        if isinstance(escolha, dict) and escolha.get("usar") and escolha.get("usar") != escolha.get("id"):
+            escolha = str(escolha["usar"])                # caiu no padrão de quem chamou: registra o que rodou de fato
+        det = detalhe
+        if segundos is not None:
+            det = f"{detalhe + '; ' if detalhe else ''}{float(segundos):.1f} s"
+        if cfg is None:
+            return False
+        return registrar_uso(cfg, escolha, projeto=projeto, versao=versao, custo_usd=custo_usd, detalhe=det)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _arq_usos(cfg) -> pathlib.Path:
     return pathlib.Path(cfg.dados) / "ferramentas_usos.jsonl"
 
 
 def registrar_uso(cfg, escolha: dict | str, *, projeto: str | None = None, versao: str | None = None, custo_usd: float | None = None,
-                  detalhe: str | None = None) -> bool:
+                  detalhe: str | None = None, livro: bool = True) -> bool:
     """Uma linha por uso em <dados>/ferramentas_usos.jsonl (grátis também); custo > 0 entra no livro de gastos
-    (motor/cerebro/gastos.py). Nunca derruba quem chamou. True se a linha entrou."""
+    (motor/cerebro/gastos.py). Nunca derruba quem chamou. True se a linha entrou.
+    16/12 (onda 8): `livro=False` para quem já lançou o gasto no livro por conta própria (a música gerada): a linha de uso
+    entra com o custo (conta no teto da versão), sem lançar duas vezes."""
     try:
         if isinstance(escolha, str):
             ach = achar(escolha)
@@ -353,17 +543,22 @@ def registrar_uso(cfg, escolha: dict | str, *, projeto: str | None = None, versa
         f = escolha.get("ferramenta") or {}
         # 16/12 (fechamento da onda 6, achado do revisor): sem o custo medido, o preço de tabela entra marcado como ESTIMADO
         estimado = custo_usd is None and isinstance(f.get("custo_usd"), (int, float)) and f.get("custo_usd") > 0
+        # 16/12 (fecho da onda 8, achado do revisor): API paga SEM preço na tabela (o Scribe) usada sem custo medido não é
+        # uso grátis: a linha entra marcada (estimado + preco_a_conferir) para o livro de usos não mostrar US$ 0,00 limpo
+        a_conferir = (custo_usd is None and (escolha.get("tipo") or f.get("tipo")) == "api"
+                      and not isinstance(f.get("custo_usd"), (int, float)))
         custo = custo_usd if custo_usd is not None else (f.get("custo_usd") if isinstance(f.get("custo_usd"), (int, float)) else 0.0)
         custo = round(float(custo or 0.0), 5)
         linha = {"quando": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "funcao": escolha.get("funcao"), "ferramenta": escolha.get("id"),
                  "tipo": escolha.get("tipo") or f.get("tipo"), "projeto": projeto, "versao": versao, "custo_usd": custo,
-                 "porque": escolha.get("porque"), "fila": bool(escolha.get("fila")), **({"estimado": True} if estimado else {}),
+                 "porque": escolha.get("porque"), "fila": bool(escolha.get("fila")), **({"estimado": True} if estimado or a_conferir else {}),
+                 **({"preco_a_conferir": True} if a_conferir else {}),
                  **({"detalhe": str(detalhe)[:200]} if detalhe else {})}
         arq = _arq_usos(cfg)
         arq.parent.mkdir(parents=True, exist_ok=True)
         with open(arq, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(linha, ensure_ascii=False) + "\n")
-        if custo > 0:
+        if custo > 0 and livro:
             from motor.cerebro import gastos
             serv = (f.get("saldo") or {}).get("servico") or f.get("tipo") or "ferramenta"
             gastos.registrar(cfg, f"ferramenta:{escolha.get('id')}", {"custo_usd": custo, "modelo": escolha.get("id"),

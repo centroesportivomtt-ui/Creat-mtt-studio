@@ -74,16 +74,76 @@ ACERVO_PADRAO: dict[str, dict] = {
 }
 
 
-def acervo_padrao(lg: dict | None) -> dict:
+# 16/12 (onda 8, «filtros com pele protegida»): os 9 filtros de base que a prova de pele reprovou (giram o matiz, saturam ou
+# estouram canal na pele) e o que entra no lugar: a gêmea `-pele` (a mesma receita com a pele protegida) ou, sem gêmea, a mais
+# parecida da mesma família que passou; None = a família não tem outro. A lista oficial mora no metadado do pacote
+# (motor/ferramentas/acervo_grande.json, `reprovados_pele`); esta cópia vale se o arquivo faltar.
+LUT_PELE_RESERVA: dict[str, str | None] = {
+    "cinema-quente": "cinema-quente-pele", "cinema-frio": "cinema-frio-pele", "hora-dourada": "hora-dourada-pele",
+    "verao-vivo": "verao-vivo-pele", "neon-urbano": "neon-urbano-pele", "noturno": "noturno-pele",
+    "teal-laranja-suave": "teal-laranja-limpo", "bleach-bypass": "doc-cinza-urbano", "sepia-memoria": None,
+}
+_BIB_MEMO: dict = {}
+
+
+def luts_reprovados_na_pele() -> dict[str, str | None]:
+    """{id reprovado: id protegido | None} (o metadado do pacote; sem ele, a cópia de reserva)."""
+    try:
+        from motor import biblioteca as BIB
+        return dict(BIB.meta_do_pacote().get("reprovados_pele") or LUT_PELE_RESERVA)
+    except Exception:  # noqa: BLE001
+        return dict(LUT_PELE_RESERVA)
+
+
+def _luts_do_servidor() -> set[str]:
+    """Ids dos filtros que a biblioteca do servidor tem agora (ativos, com licença válida). Lê a mesma pasta de dados que o
+    resolvedor lê; em cache pela data do arquivo. Biblioteca ilegível: conjunto vazio (vale o id antigo, como antes)."""
+    try:
+        import pathlib
+        import types
+
+        from motor import biblioteca as BIB
+        from motor import config as CONFIG
+        dados = pathlib.Path(CONFIG._env("EDITOR_DADOS", str(CONFIG.RAIZ_REPO / "dados")))
+        arq = dados / "biblioteca" / BIB.ARQUIVOS_TIPO["lut"]
+        st = arq.stat()
+        chave = (str(arq), st.st_mtime_ns, st.st_size)
+        if _BIB_MEMO.get("chave") != chave:
+            _BIB_MEMO.update(chave=chave, ids={str(i["id"]) for i in BIB.acervo_valido(types.SimpleNamespace(dados=dados), "lut")[0]
+                                               if i.get("id") and i.get("chave")})
+        return _BIB_MEMO["ids"]
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def lut_protegido(ident: str, existe=None, pessoa: bool = True) -> str:
+    """O filtro que um caminho AUTOMÁTICO (padrão da linguagem) usa no lugar de `ident`: a versão com a pele protegida quando
+    `ident` reprovou na prova de pele, há pessoa em cena e a protegida existe na biblioteca (`existe(id) -> bool`; sem ele, a
+    biblioteca do servidor). Sem a protegida no servidor, o id de antes (queda: o filme sai como saía)."""
+    if not pessoa:
+        return ident
+    gemea = luts_reprovados_na_pele().get(str(ident))
+    if not gemea:
+        return ident
+    tem = existe if callable(existe) else (lambda i, ids=(_luts_do_servidor() if existe is None else set(existe)): i in ids)
+    try:
+        return gemea if tem(gemea) else ident
+    except Exception:  # noqa: BLE001
+        return ident
+
+
+def acervo_padrao(lg: dict | None, existe=None, pessoa: bool = True) -> dict:
     """{"lut": {id, intensidade} | None, "textura": {id, opacidade} | None} da linguagem (cópia; sem linguagem: {}).
-    Intensidade e opacidade já dentro das faixas (LUT_INTENSIDADE, TEXTURA_OPACIDADE)."""
+    Intensidade e opacidade já dentro das faixas (LUT_INTENSIDADE, TEXTURA_OPACIDADE).
+    16/12 (onda 8): o filtro padrão aponta para a versão com a pele protegida quando ela existe na biblioteca (`lut_protegido`);
+    sem ela, o id de antes. `existe`: função ou conjunto de ids (teste e resolvedor com acervo próprio); None = o servidor."""
     if not lg:
         return {}
     base = lg.get("acervo") if isinstance(lg.get("acervo"), dict) else ACERVO_PADRAO.get(str(lg.get("id") or ""), {})
     out: dict = {}
     lut = base.get("lut")
     if isinstance(lut, dict) and lut.get("id"):
-        out["lut"] = {"id": str(lut["id"]), "intensidade": min(LUT_INTENSIDADE[1], max(
+        out["lut"] = {"id": lut_protegido(str(lut["id"]), existe, pessoa), "intensidade": min(LUT_INTENSIDADE[1], max(
             LUT_INTENSIDADE[0], float(lut.get("intensidade", LUT_INTENSIDADE_PADRAO))))}
     else:
         out["lut"] = None
@@ -143,6 +203,89 @@ def camada_transicao_hf(bloco: str, corte: float, lid: str | None = None, texto:
     if isinstance(reserva, dict) and reserva.get("modelo"):
         props["reserva"] = dict(reserva)                 # dentro de props: o schema da camada não aceita chave nova
     return {"id": f"hftr{n}", "modelo": bloco, "de": round(de, 3), "ate": round(de + dur, 3), "props": props}
+
+
+# 16/12 (onda 8, «ligar no fluxo»): o que o diretor enxerga do HyperFrames: só bloco com prova verde, agrupado pela FUNÇÃO que
+# ele cumpre no filme. Tipo novo no registro (título, dado, terço inferior) aparece aqui sozinho quando ganhar prova.
+HF_FUNCAO = {"legenda": "legenda", "transicao": "transição", "titulo": "título", "dado": "dado", "terco": "terço inferior"}
+HF_CHAVE_LINGUAGEM = {"legenda": "legendas", "transicao": "transicoes"}
+HF_TRANSICOES_MAX = 3                 # por filme: cada bloco é um render à parte (até ~1 s por quadro)
+HF_CONTRASTE_PROPRIO_MIN = 4.5        # o da prova (packages/kit/hyperframes/provar.py): o bloco não troca de cor pelo fundo
+
+
+def hyperframes_por_funcao(lid: str | None = None) -> dict[str, list[dict]]:
+    """{tipo: [{id, nome, linguagens, requer_texto}]} dos blocos HyperFrames com prova verde AGORA, na ordem do registro.
+    `linguagens`: as que aceitam o bloco (tipo sem lista na linguagem vale em todas). Com `lid`, só os dessa linguagem."""
+    from motor.etapas.montagem.overlay import hf_blocos
+    out: dict[str, list[dict]] = {}
+    for bid, rec in hf_blocos().items():
+        tipo = str(rec.get("tipo") or "")
+        chave = HF_CHAVE_LINGUAGEM.get(tipo)
+        lings = [l for l, q in HYPERFRAMES_POR_LINGUAGEM.items() if chave is None or bid in q.get(chave, ())]
+        if not lings or (lid and lid not in lings):
+            continue
+        cp = (rec.get("prova") or {}).get("contraste_proprio")
+        if tipo == "legenda" and not (isinstance(cp, (int, float)) and not isinstance(cp, bool) and cp >= HF_CONTRASTE_PROPRIO_MIN):
+            # 16/12 (fecho da onda 8, achado do revisor): bloco de legenda SEM a medida de contraste próprio não é oferecido
+            # nem aceito pela direção (antes só o medido abaixo de 4,5 saía, e nenhuma das provas de hoje tem a medida: os 11
+            # entravam em filme sem leitura medida; o bloco não troca de cor pelo fundo e a conferência de contraste só
+            # avisa). Volta sozinho quando `packages/kit/hyperframes/provar.py` rodar no servidor e gravar a medida.
+            continue
+        out.setdefault(tipo, []).append({"id": bid, "nome": str(rec.get("nome") or bid), "linguagens": lings,
+                                         "requer_texto": bool(rec.get("requer_texto"))})
+    return out
+
+
+def hf_aceito(bloco: str, lid: str | None, tipo: str) -> bool:
+    """O bloco tem prova verde, é do tipo pedido e a linguagem o aceita (sem linguagem: basta a prova)."""
+    return any(b["id"] == bloco for b in hyperframes_por_funcao(lid).get(tipo, []))
+
+
+def texto_hyperframes(linguagens: bool = True, nomes: bool = True) -> str:
+    """Os blocos HyperFrames para o prompt do diretor, por função, e uma linha com os de cada linguagem. `nomes=False` e
+    `linguagens=False` encurtam (teto de tokens). Sem nenhum bloco com prova: texto vazio (o diretor não promete o que não
+    existe)."""
+    campo = {"legenda": '`acervo.legenda` = {"id"}', "transicao": "`saida_hf` no bloco"}
+    por_funcao = hyperframes_por_funcao()
+    linhas = []
+    for tipo, blocos in por_funcao.items():
+        itens = "; ".join(b["id"] + (" " + b["nome"].split(" (")[0].lower()[:44] if nomes else "")
+                          + (" (pede `texto_tela` no bloco)" if b["requer_texto"] else "") for b in blocos)
+        linhas.append(f"- {HF_FUNCAO.get(tipo, tipo)}, {campo.get(tipo, 'ainda sem campo na direção')}: {itens}.")
+    if linguagens and linhas:
+        curto = lambda b: b.split("_", 2)[-1]   # noqa: E731
+        por_ling = []
+        for l in HYPERFRAMES_POR_LINGUAGEM:
+            partes = [f"{HF_FUNCAO.get(t, t)[:3]} " + ", ".join(curto(b["id"]) for b in bs if l in b["linguagens"])
+                      for t, bs in por_funcao.items() if any(l in b["linguagens"] for b in bs)]
+            if partes:
+                por_ling.append(f"{l}: " + " · ".join(partes))
+        linhas.append("- cada linguagem aceita só os dela (fora disso fica o do kit): " + " | ".join(por_ling) + ".")
+    return "\n".join(linhas)
+
+
+def transicao_hf_no_edl(bloco: str, corte: float, lid: str | None = None, *, texto: str | None = None, n: int = 1,
+                        kit: dict | None = None, fx: str | None = None) -> dict | None:
+    """A camada do EDL para uma transição HyperFrames escolhida pela direção: uma camada `transicao` (o modelo do kit, que a
+    conferência já trata como tela cheia) com `props.hf` = o bloco. O overlay renderiza o bloco pela ponte; se não sair (sem
+    HyperFrames, Node velho, tempo esgotado, bloco sem prova), a MESMA camada volta ao kit com as props de sempre (`kit`: a
+    camada `transicao` que o resolvedor pôs naquele corte) ou some (o corte fica com a transição do vídeo, `fx`). None se o
+    bloco não tem prova, não é da linguagem ou pede texto e não veio."""
+    cam = camada_transicao_hf(bloco, corte, lid, texto, n)
+    if cam is None:
+        return None
+    props = {k: v for k, v in ((kit or {}).get("props") or {}).items() if k not in ("hf", "texto", "kit_de", "kit_ate")}
+    props.update({"hf": bloco, "corte": round(float(corte), 3)})
+    if isinstance(kit, dict) and kit.get("de") is not None and kit.get("ate") is not None:
+        # 16/12 (fecho da onda 8, achado do revisor): o tempo ORIGINAL da transição do kit fica guardado. Se o render do
+        # bloco falhar, a reserva volta com ele (antes herdava o tempo do bloco: o chicote de 0,26 s virava 1 a 2,2 s, fora
+        # de sincronia com o `fx` do vídeo e com a janela sem conferência maior)
+        props["kit_de"], props["kit_ate"] = round(float(kit["de"]), 3), round(float(kit["ate"]), 3)
+    if texto:
+        props["texto"] = texto
+    if fx and "tipo" not in props:
+        props["fx"] = str(fx)                      # só para o aviso: o que continua por baixo se o bloco não sair
+    return {"id": str((kit or {}).get("id") or cam["id"]), "modelo": "transicao", "de": cam["de"], "ate": cam["ate"], "props": props}
 
 
 @lru_cache(maxsize=1)

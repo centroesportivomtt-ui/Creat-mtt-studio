@@ -1,0 +1,188 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://creatmtt.local/schemas/acervo.schema.json",
+ "title": "Acervo por família (GET /v1/acervo)",
+ "description": "16/12 (onda 8). O acervo como o diretor o enxerga: filtros de cor por família, texturas por categoria, estilos de legenda por personalidade e trilhas por clima. Só o que pode entrar num filme agora. A ficha nunca leva chave do armazenamento nem caminho de arquivo.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "tipos",
+  "totais"
+ ],
+ "properties": {
+  "totais": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "tipos": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "tipo",
+     "nome",
+     "agrupa_por",
+     "total",
+     "fora_de_uso",
+     "familias"
+    ],
+    "properties": {
+     "tipo": {
+      "enum": [
+       "lut",
+       "textura",
+       "legenda",
+       "trilha"
+      ]
+     },
+     "nome": {
+      "type": "string"
+     },
+     "agrupa_por": {
+      "enum": [
+       "familia",
+       "categoria",
+       "personalidade",
+       "clima"
+      ]
+     },
+     "total": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "fora_de_uso": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "erro": {
+      "type": "string"
+     },
+     "familias": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "id",
+        "nome",
+        "total",
+        "resumo"
+       ],
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "nome": {
+         "type": "string"
+        },
+        "total": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "resumo": {
+         "type": "object"
+        },
+        "itens": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "id",
+           "titulo",
+           "etiquetas"
+          ],
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "titulo": {
+            "type": "string"
+           },
+           "etiquetas": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           },
+           "descricao": {
+            "type": "string"
+           },
+           "clima": {},
+           "forca": {
+            "enum": [
+             "suave",
+             "media",
+             "forte"
+            ]
+           },
+           "usos": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           },
+           "pele": {
+            "type": [
+             "boolean",
+             "null"
+            ],
+            "description": "true = passou na prova de pele; false = reprovou; nulo = nunca provado"
+           },
+           "intensidade": {},
+           "ambiente": {},
+           "mistura": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "midia": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "modelo": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "fundo": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "contraste": {
+            "type": [
+             "number",
+             "null"
+            ]
+           },
+           "no_filme": {
+            "type": "boolean"
+           },
+           "provado": {
+            "type": "boolean"
+           },
+           "bpm": {},
+           "energia": {},
+           "dur": {},
+           "tom": {}
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

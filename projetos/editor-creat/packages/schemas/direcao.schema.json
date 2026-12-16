@@ -100,14 +100,11 @@
   "acervo": {
    "type": "object",
    "additionalProperties": false,
-   "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para o filme inteiro, por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir).",
+   "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para o filme inteiro, por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir). 16/12 (onda 8): em vez do id, escolha `familia` (+ `forca`) no filtro e `categoria` na textura: o editor sorteia dentro dela e grava o id escolhido aqui mesmo (a direção guardada re-resolve igual).",
    "properties": {
     "lut": {
      "type": "object",
      "additionalProperties": false,
-     "required": [
-      "id"
-     ],
      "properties": {
       "id": {
        "type": "string",
@@ -119,15 +116,26 @@
        "minimum": 0.05,
        "maximum": 1,
        "description": "Força do filtro (0,05 a 1); sem o campo, a da linguagem (~0,3 a 0,5). A pele recebe no máximo a metade."
+      },
+      "familia": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40,
+       "description": "16/12 (onda 8): família de filtro do ACERVO DO SERVIDOR (lista no fim do catálogo). O editor sorteia um filtro dela, com a pele protegida, fora do que os últimos filmes usaram; família que o servidor não tem cai na parente mais próxima, com aviso. Use no lugar de `id`."
+      },
+      "forca": {
+       "enum": [
+        "suave",
+        "media",
+        "forte"
+       ],
+       "description": "16/12 (onda 8): o quanto o filtro aparece dentro da família; sem ela na família, a força vizinha."
       }
      }
     },
     "textura": {
      "type": "object",
      "additionalProperties": false,
-     "required": [
-      "id"
-     ],
      "properties": {
       "id": {
        "type": "string",
@@ -139,6 +147,34 @@
        "minimum": 0.02,
        "maximum": 0.2,
        "description": "Opacidade da textura; o editor usa de 0,04 a 0,12 (fora disso, o valor mais próximo com aviso)."
+      },
+      "categoria": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40,
+       "description": "16/12 (onda 8): categoria de textura do ACERVO DO SERVIDOR (grao, poeira, vhs, vinheta...); o editor sorteia uma dela. Use no lugar de `id`."
+      }
+     }
+    },
+    "legenda": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "16/12 (onda 8): estilo de legenda do ACERVO DO SERVIDOR (tamanho, altura, palavras por página e cor da chave já provados em fundo claro e escuro) ou um bloco HyperFrames `hf_leg_*` com prova, da linguagem. Escolha `personalidade` (+ `clima`) e o editor sorteia, ou `id`. Sem o campo vale a legenda da linguagem; o que não existe ou não tem prova vira aviso e a legenda da linguagem.",
+     "properties": {
+      "id": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 60
+      },
+      "personalidade": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40
+      },
+      "clima": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40
       }
      }
     }
@@ -344,17 +380,20 @@
      },
      "cobertura": {
       "type": "array",
-      "description": "B-roll por momento do catálogo.",
+      "description": "B-roll por momento do catálogo (`m`) ou, 16/12 (onda 8), por frase (`busca`: o editor acha a imagem no material).",
       "items": {
        "type": "object",
        "additionalProperties": false,
-       "required": [
-        "m"
-       ],
        "properties": {
         "m": {
          "type": "string",
          "pattern": "^M[0-9]{2,3}\\.[0-9]+$"
+        },
+        "busca": {
+         "type": "string",
+         "minLength": 3,
+         "maxLength": 80,
+         "description": "16/12 (onda 8): apoio por FRASE, no lugar de `m`: o que a imagem deve mostrar, em poucas palavras concretas (\"mão pegando fruta na gôndola\"). O editor procura no próprio material pela imagem e põe o momento do catálogo que cobre o melhor trecho; sem achado, o item sai com aviso e o bloco segue. Use quando nenhum M.. do catálogo descreve a imagem que a fala pede. Cada item leva `m` OU `busca`."
         },
         "sobre": {
          "type": [
@@ -481,6 +520,11 @@
       ],
       "description": " Shader (01/12): chicote, zoom_blur, luma, pixelize, glitch, pessoa (a pessoa do plano que entra revela o resto). 16/12 (onda 5): com `linguagem`, só as do banco dela (fora vira aviso e a padrão); nunca a mesma do bloco anterior (o editor troca pela próxima). Os nomes em CamelCase são shaders do gl-transitions curados pelas linguagens."
      },
+     "saida_hf": {
+      "type": "string",
+      "pattern": "^hf_tr_[a-z0-9_]{2,30}$",
+      "description": "16/12 (onda 8): transição HyperFrames (bloco `hf_tr_*` com prova, da linguagem; lista no fim do catálogo) por cima do corte de saída do bloco. A `saida` de sempre continua valendo por baixo e fica de reserva: se o bloco não sair, o filme segue com ela. No máximo 3 por filme."
+     },
      "cor": {
       "type": "string",
       "maxLength": 40,
@@ -508,14 +552,11 @@
      "acervo": {
       "type": "object",
       "additionalProperties": false,
-      "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para os planos deste bloco (vence o do filme), por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir).",
+      "description": "16/12 (onda 5b): filtro de cor (LUT .cube) e textura do ACERVO da biblioteca para os planos deste bloco (vence o do filme), por id (o catálogo do acervo no prompt). O filtro entra depois da cor por ambiente, com a pele protegida; a textura por cima da imagem e por baixo de legenda e grafismos. Id que não está no acervo do servidor vira aviso e o filme segue sem ele; {\"id\": \"nenhum\"} desliga. Sem o campo vale o padrão da linguagem (se o item existir). 16/12 (onda 8): em vez do id, escolha `familia` (+ `forca`) no filtro e `categoria` na textura: o editor sorteia dentro dela e grava o id escolhido aqui mesmo (a direção guardada re-resolve igual).",
       "properties": {
        "lut": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-         "id"
-        ],
         "properties": {
          "id": {
           "type": "string",
@@ -527,15 +568,26 @@
           "minimum": 0.05,
           "maximum": 1,
           "description": "Força do filtro (0,05 a 1); sem o campo, a da linguagem (~0,3 a 0,5). A pele recebe no máximo a metade."
+         },
+         "familia": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "16/12 (onda 8): família de filtro do ACERVO DO SERVIDOR (lista no fim do catálogo). O editor sorteia um filtro dela, com a pele protegida, fora do que os últimos filmes usaram; família que o servidor não tem cai na parente mais próxima, com aviso. Use no lugar de `id`."
+         },
+         "forca": {
+          "enum": [
+           "suave",
+           "media",
+           "forte"
+          ],
+          "description": "16/12 (onda 8): o quanto o filtro aparece dentro da família; sem ela na família, a força vizinha."
          }
         }
        },
        "textura": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-         "id"
-        ],
         "properties": {
          "id": {
           "type": "string",
@@ -547,6 +599,12 @@
           "minimum": 0.02,
           "maximum": 0.2,
           "description": "Opacidade da textura; o editor usa de 0,04 a 0,12 (fora disso, o valor mais próximo com aviso)."
+         },
+         "categoria": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "16/12 (onda 8): categoria de textura do ACERVO DO SERVIDOR (grao, poeira, vhs, vinheta...); o editor sorteia uma dela. Use no lugar de `id`."
          }
         }
        }

@@ -24,6 +24,9 @@ vetores ...`), sem importar o pacote `motor`, para rodar também no Python de ou
 Sem nenhum dos dois: `disponivel` é False, nada é indexado e o catálogo sai como antes (nunca quebra o filme).
 
 Uso de ferramenta: cada indexação e cada busca registram uma linha em <dados>/ferramentas_usos.jsonl (custo US$ 0, local).
+
+16/12 (onda 8): o índice também é feito na LEITURA DO MATERIAL e a frase vira plano do filme antes do resolvedor
+(etapas/broll_frase.py), com a nota mínima medida NOTA_APOIO; o achado ganhou `tq` como um tempo só.
 """
 from __future__ import annotations
 
@@ -61,6 +64,14 @@ QUADROS_MAX_CLIPE = 40
 QUADROS_MAX_RODADA = 300                             # teto por indexação (~80 s com 2 threads; o resto entra na próxima)
 CORTE_HIST = 0.35                                    # o mesmo de reframe.CORTE_HIST (distância de Bhattacharyya HSV 16x8)
 NOTA_MIN = 0.02                                      # probabilidade do SigLIP abaixo disto não é "b-roll disponível"
+# 16/12 (onda 8): nota mínima do APOIO POR FRASE (etapas/broll_frase.py: o plano entra no filme sem o diretor ver a imagem).
+# Medido em 16/12 com o modelo ONNX no filme real do Super Kal (v9, 26 quadros-chave, 20 frases em português): as 10 frases de
+# coisa que NÃO está no filme ("praia com coqueiros", "avião decolando"...) ficaram todas em até 0,0018; as que estão e acertam
+# de forma clara ("homem falando dentro do carro" 0,94, "pessoa dirigindo um carro" 0,86, "rua vista da janela do carro" 0,11)
+# ficaram de 0,11 para cima. 0,10 fica 50x acima do maior ausente. Entre 0,02 e 0,10 há acerto fraco e erro misturados
+# ("fachada de supermercado" certa a 0,014; "sacola de compras" errada a 0,033): serve para o diretor olhar (NOTA_MIN, seção
+# do catálogo), não para entrar sozinho.
+NOTA_APOIO = 0.10
 POR_CLIPE_MAX = 2                                    # a mesma busca não devolve mais que 2 planos do mesmo clipe
 # memória livre mínima para abrir o filho. Medido em 16/12 (pico de RSS do filho): ONNX 0,98 GB indexando 123 quadros;
 # torch 3,8 GB (o open_clip carrega o modelo fp32 inteiro, 1,5 GB, mais o torch)
@@ -673,8 +684,11 @@ def indexar_acervo(cfg, arm, *, vetorizador=None, progresso=None) -> dict:
 # ================================================================ busca
 def buscar(cfg, arm, frases: list[str], *, projeto: str | None = None, acervo: bool = True, k: int = 3,
            minimo: float | None = None, vetorizador=None) -> dict[str, list[dict]]:
-    """Para cada frase, os melhores planos: [{"origem", "clipe", "t0", "t1", "tq", "nota", "sim"}], melhor primeiro.
-    Nota = probabilidade do SigLIP (0..1); abaixo de `minimo` (NOTA_MIN) não entra. Sem índice ou sem motor: listas vazias."""
+    """Para cada frase, os melhores planos: [{"origem", "clipe", "t0", "t1", "tq", "tqs", "nota", "sim"}], melhor primeiro.
+    Nota = probabilidade do SigLIP (0..1); abaixo de `minimo` não entra (padrão: NOTA_MIN com o acervo junto, NOTA_APOIO na
+    busca só do projeto). Sem índice ou sem motor: listas vazias.
+    16/12 (onda 8): `tq` é UM tempo, o do quadro-chave que mais parece com a frase (antes era a lista de quadros do plano, e
+    quem fazia float(tq) para achar o momento do catálogo descartava todo achado real); a lista inteira fica em `tqs`."""
     frases = [f for f in dict.fromkeys(str(x).strip() for x in frases) if f]
     out: dict[str, list[dict]] = {f: [] for f in frases}
     if not frases:
@@ -689,7 +703,10 @@ def buscar(cfg, arm, frases: list[str], *, projeto: str | None = None, acervo: b
         return out
     vz = vetorizador or Vetorizador(cfg)
     tv = np.asarray(vz.textos(frases), np.float32)
-    lim = NOTA_MIN if minimo is None else float(minimo)
+    # 16/12 (onda 8): a busca só no material do projeto (`acervo=False`) é a do APOIO POR FRASE (a direção troca a frase por
+    # um plano do filme sem ninguém olhar a imagem): vale a nota mínima do apoio. Com o acervo junto é a seção do catálogo, que
+    # o diretor lê e julga: vale NOTA_MIN. `minimo` explícito manda nos dois casos.
+    lim = float(minimo) if minimo is not None else (NOTA_MIN if acervo else NOTA_APOIO)
     for ind, vet in indices:
         if vet.shape[-1] != tv.shape[-1]:
             log.warning("índice de b-roll com dimensão %s, o texto tem %s: refaça o índice", vet.shape[-1], tv.shape[-1])
@@ -697,11 +714,14 @@ def buscar(cfg, arm, frases: list[str], *, projeto: str | None = None, acervo: b
         sims = _normalizar(vet) @ tv.T                                 # (quadros, frases)
         for j, f in enumerate(frases):
             for p in ind["planos"]:
-                s = float(max(sims[i, j] for i in p["linhas"]))
+                sims_p = [float(sims[i, j]) for i in p["linhas"]]
+                s = max(sims_p)
                 pr = float(nota(s, ind.get("escala", 1.0), ind.get("vies", 0.0)))
                 if pr >= lim:
+                    tqs = list(p["tq"]) if isinstance(p.get("tq"), (list, tuple)) else [p.get("tq")]
+                    tqs = [float(t) for t in tqs if t is not None] or [round((float(p["t0"]) + float(p["t1"])) / 2, 2)]
                     out[f].append({"origem": p.get("origem") or "projeto", "clipe": p["clipe"], "t0": p["t0"], "t1": p["t1"],
-                                   "tq": p["tq"], "nota": round(pr, 4), "sim": round(s, 4)})
+                                   "tq": tqs[min(sims_p.index(s), len(tqs) - 1)], "tqs": tqs, "nota": round(pr, 4), "sim": round(s, 4)})
     for f in frases:
         # 16/12 (fechamento da onda 6, achado do revisor): o corte em k é POR ORIGEM (projeto e acervo, cada um com até k).
         # Antes os dois disputavam as mesmas k vagas e três clipes bons do acervo expulsavam o material do projeto da seção do

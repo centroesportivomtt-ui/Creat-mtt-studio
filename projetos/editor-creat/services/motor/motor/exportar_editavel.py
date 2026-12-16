@@ -17,7 +17,15 @@ Validação: `validar_fcpxml` relê com o parser (xml.etree) e confere versão, 
 sobreposição e tudo dentro da duração. Formato conferido contra o que o auto-editor 31.12 exporta (só como referência).
 EDL antigo (sem fx, blocos, legendas ou trilha) exporta igual: cada parte que falta só some do projeto.
 
-uso: python -m motor.exportar_editavel <projeto> <versao> [--raiz-midia /Volumes/Midia]
+16/12 (onda 8): PACOTE com caminhos relativos. `raiz_midia` sem barra na frente (padrão do pacote: "Midia") faz o FCPXML e o
+XML do Premiere apontarem para `Midia/<arquivo>` (efeitos em `Midia/sfx/`), relativo à pasta onde o projeto está: a pasta
+baixada abre em qualquer máquina sem depender de `/Midia` existir. `midias(edl)` devolve a lista dessa mídia com o mesmo nome
+e a mesma pasta do XML (é o que a rota GET /v1/projetos/{p}/versoes/{v}/editavel entrega). O FCPXML sai em 1.10 (padrão) ou
+1.9 (Resolve mais antigo); `validar_fcpxml` confere também os caminhos (relativos, sem `..`, todos na lista do pacote), a
+ordem dos filhos que o DTD da Apple exige e o trecho de cada clipe dentro da mídia. Nota de marcador nunca leva caminho do
+servidor (só o nome do arquivo). `raiz_midia` absoluta ("/Midia") continua saindo como antes.
+
+uso: python -m motor.exportar_editavel <projeto> <versao> [--raiz-midia /Volumes/Midia] [--pacote] [--fcpxml 1.9]
 """
 from __future__ import annotations
 
@@ -29,10 +37,12 @@ import subprocess
 import unicodedata
 import xml.etree.ElementTree as ET
 from fractions import Fraction
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 PASTA_DROPBOX = "7 - Projeto editável"
 VERSAO_FCPXML = "1.10"
+VERSOES_FCPXML = ("1.9", "1.10")     # 16/12 (onda 8): as duas que o Resolve e o Final Cut leem e que têm <media-rep>
+PASTA_MIDIA = "Midia"                # 16/12 (onda 8): pasta da mídia DENTRO do pacote (caminho relativo ao projeto)
 TICKS_PPRO = 254016000000            # ticks por segundo do Premiere (pproTicksIn/Out)
 SFX_PADRAO_S = 1.0
 TEMPO_RE = re.compile(r"^-?\d+(/\d+)?s$")
@@ -93,6 +103,22 @@ def _faixas(intervalos: list[tuple[int, int]]) -> list[int]:
             fim.append(b)
             out.append(len(fim) - 1)
     return out
+
+
+_RE_CAMINHO = re.compile(r"^(?:(?:/[\w.@~+-]+){2,}/?|[A-Za-z]:\\\S+|"
+                         r"(?:entrada|derivados|saidas|biblioteca|marcas|projetos|acervo_gerado|fila_geracao|cache|tmp)/\S+)$")
+
+
+def _sem_caminho(v):
+    """16/12 (onda 8): o que vai para a nota do marcador nunca leva caminho do servidor nem chave do armazenamento: fica só o
+    nome do arquivo (o editor humano precisa saber QUAL arte era, não onde ela mora no servidor)."""
+    if isinstance(v, dict):
+        return {k: _sem_caminho(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_sem_caminho(x) for x in v]
+    if isinstance(v, str) and _RE_CAMINHO.match(v.strip()):
+        return pathlib.PurePosixPath(v.strip().replace("\\", "/")).name
+    return v
 
 
 def _texto_motion(m: dict) -> str:
@@ -158,14 +184,14 @@ def clipes(edl: dict) -> dict:
         txt = _texto_motion(m)
         marc.append({"t": float(m.get("de", 0)), "ate": float(m.get("ate", m.get("de", 0))),
                      "valor": f"GRAFISMO {modelo or m.get('id')}" + (f": {txt}" if txt else "") + (" (atrás da pessoa)" if m.get("atras") else ""),
-                     "nota": json.dumps({"id": m.get("id"), "modelo": modelo, "de": m.get("de"), "ate": m.get("ate"), "props": m.get("props")},
-                                        ensure_ascii=False)[:900]})
+                     "nota": json.dumps({"id": m.get("id"), "modelo": modelo, "de": m.get("de"), "ate": m.get("ate"),
+                                         "props": _sem_caminho(m.get("props"))}, ensure_ascii=False)[:900]})
     for x in edl.get("fx") or []:
         if x.get("t") is None:
             continue
         marc.append({"t": float(x["t"]), "ate": float(x["t"]) + float(x.get("dur") or 0),
                      "valor": f"TRANSIÇÃO {x.get('tipo')}" + (f" {x['nome']}" if x.get("nome") else ""),
-                     "nota": json.dumps(x, ensure_ascii=False)[:400]})
+                     "nota": json.dumps(_sem_caminho(x), ensure_ascii=False)[:400]})
     for p in edl.get("planos") or []:
         if abs(float(p.get("vel") or 1.0) - 1.0) > 1e-3:
             marc.append({"t": float(p["t0"]), "ate": float(p["t0"]), "valor": f"VELOCIDADE {p.get('id')}: {float(p['vel']):.2f}x",
@@ -177,14 +203,74 @@ def clipes(edl: dict) -> dict:
 
 
 # ------------------------------------------------------------------ FCPXML 1.10
+def relativa(raiz) -> bool:
+    """16/12 (onda 8): a raiz da mídia é relativa ao pacote (sem barra na frente e sem esquema)? "Midia" sim; "/Midia" não."""
+    r = str(raiz or "/Midia").strip()
+    return not r.startswith("/") and "://" not in r and not re.match(r"^[A-Za-z]:", r)
+
+
 def _url(raiz: str, nome: str) -> str:
+    if relativa(raiz):                      # pacote: caminho relativo à pasta do projeto (sem file://, sem barra na frente)
+        return quote(f"{str(raiz).strip().strip('/')}/{nome}")
     raiz = "/" + str(raiz or "/Midia").strip("/")
     return "file://" + quote(f"{raiz}/{nome}")
 
 
+def nomes_fontes(edl: dict) -> dict[str, str]:
+    """Nome de arquivo de cada fonte no projeto. 16/12 (onda 8): duas fontes de chaves diferentes com o MESMO nome de arquivo
+    (trechos em pastas diferentes) ganham o id da fonte na frente; antes as duas apontavam para um arquivo só."""
+    fontes = edl.get("fontes") or {}
+    chave = {fid: str((f or {}).get("chave") or fid) for fid, f in fontes.items()}
+    base = {fid: pathlib.PurePosixPath(ch).name for fid, ch in chave.items()}
+    out = {}
+    for fid, nome in base.items():
+        repetido = len({chave[o] for o, n in base.items() if n == nome}) > 1
+        out[fid] = f"{sem_acento(fid)}_{nome}" if repetido else nome
+    return out
+
+
 def _nome_fonte(edl: dict, fid: str) -> str:
-    ch = str(((edl.get("fontes") or {}).get(fid) or {}).get("chave") or fid)
-    return pathlib.PurePosixPath(ch).name
+    return nomes_fontes(edl).get(fid) or pathlib.PurePosixPath(str(fid)).name
+
+
+def chave_da_fonte(edl: dict, fid: str) -> tuple[str, str]:
+    """16/12 (fecho da onda 8, achado do revisor): a identidade do ARQUIVO de uma fonte. Duas fontes do EDL com a mesma chave
+    (o mesmo arquivo, ids diferentes) são uma mídia só: um asset no FCPXML, um <file> no XML do Premiere, uma linha na lista e
+    uma entrada no zip. Fonte sem chave fica pelo id."""
+    ch = str(((edl.get("fontes") or {}).get(fid) or {}).get("chave") or "")
+    return ("chave", ch) if ch else ("id", str(fid))
+
+
+def midias(edl: dict, *, pasta: str = PASTA_MIDIA) -> list[dict]:
+    """16/12 (onda 8): a mídia que o projeto editável referencia, com o MESMO nome e a mesma pasta que o XML escreve.
+    [{tipo: gravacao | trecho | trilha | efeito, nome, no_pacote, chave (do armazenamento; None no efeito), fonte | som}].
+    `trecho` = pedaço já cortado pelo editor (derivados/), não a gravação do celular. Função pura."""
+    c = clipes(edl)
+    fontes = edl.get("fontes") or {}
+    pasta = str(pasta).strip().strip("/")
+    out: list[dict] = []
+    vistos: set = set()
+    for x in c["planos"] + c["voz"]:
+        fid = x["fonte"]
+        if ("f", chave_da_fonte(edl, fid)) in vistos:       # mesma chave = mesmo arquivo, ainda que com outro id
+            continue
+        vistos.add(("f", chave_da_fonte(edl, fid)))
+        ch = str((fontes.get(fid) or {}).get("chave") or "")
+        nome = _nome_fonte(edl, fid)
+        out.append({"tipo": "trecho" if ch.startswith("derivados/") else "gravacao", "fonte": fid, "nome": nome,
+                    "no_pacote": f"{pasta}/{nome}", "chave": ch or None})
+    for t in c["trilha"]:
+        if ("t", t["chave"]) in vistos:
+            continue
+        vistos.add(("t", t["chave"]))
+        nome = pathlib.PurePosixPath(t["chave"]).name
+        out.append({"tipo": "trilha", "nome": nome, "no_pacote": f"{pasta}/{nome}", "chave": str(t["chave"])})
+    for s in c["sfx"]:
+        if ("s", s["som"]) in vistos:
+            continue
+        vistos.add(("s", s["som"]))
+        out.append({"tipo": "efeito", "som": s["som"], "nome": f"{s['som']}.wav", "no_pacote": f"{pasta}/sfx/{s['som']}.wav", "chave": None})
+    return out
 
 
 def _vol(el, db: float) -> None:
@@ -208,15 +294,18 @@ def _dur_sfx(duracao_de, som: str) -> float:
     return float(d) if d else SFX_PADRAO_S
 
 
-def gerar_fcpxml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=None) -> tuple[str, list[str]]:
-    """(texto do .fcpxml, avisos). duracao_de(tipo, chave) -> segundos ou None (tamanho real da mídia)."""
+def gerar_fcpxml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=None, versao: str = VERSAO_FCPXML) -> tuple[str, list[str]]:
+    """(texto do .fcpxml, avisos). duracao_de(tipo, chave) -> segundos ou None (tamanho real da mídia).
+    16/12 (onda 8): `versao` = "1.10" (padrão) ou "1.9" (a estrutura usada é a mesma nas duas; conferida nos dois DTDs)."""
+    if versao not in VERSOES_FCPXML:
+        raise ValueError(f"FCPXML {versao!r} não é exportado (há: {', '.join(VERSOES_FCPXML)})")
     avisos: list[str] = []
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     r = Relogio(fmt.get("fps", 30))
     c = clipes(edl)
     dur_q = max(1, r.q(c["duracao"]))
-    raiz = ET.Element("fcpxml", version=VERSAO_FCPXML)
+    raiz = ET.Element("fcpxml", version=versao)
     res = ET.SubElement(raiz, "resources")
     fd = r.s(1)
     ET.SubElement(res, "format", id="r1", name=f"FFVideoFormat{W}x{H}p{round(float(r.fps))}", frameDuration=fd, width=str(W), height=str(H),
@@ -224,7 +313,8 @@ def gerar_fcpxml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de
     ids = {"n": 1}
     assets: dict = {}
 
-    def asset(tipo: str, chave: str, nome_arq: str, uso_fim_s: float) -> str:
+    def asset(tipo: str, chave, nome_arq: str, uso_fim_s: float, medir=None) -> str:
+        """`chave` identifica o arquivo (um asset por arquivo); `medir` é o que vai para duracao_de (o id da fonte, no vídeo)."""
         k = (tipo, chave)
         if k in assets:
             a = assets[k]
@@ -234,16 +324,16 @@ def gerar_fcpxml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de
         aid = f"r{ids['n']}"
         real = None
         try:
-            real = duracao_de(tipo, chave) if duracao_de else None
+            real = duracao_de(tipo, chave if medir is None else medir) if duracao_de else None
         except Exception:  # noqa: BLE001 - sem medir, vale o uso
             real = None
         assets[k] = {"id": aid, "tipo": tipo, "nome": nome_arq, "fim": uso_fim_s, "real": real}
         return aid
 
     for p in c["planos"]:
-        p["ref"] = asset("video", p["fonte"], _nome_fonte(edl, p["fonte"]), p["s0"] + (p["t1"] - p["t0"]) * p["vel"])
+        p["ref"] = asset("video", chave_da_fonte(edl, p["fonte"]), _nome_fonte(edl, p["fonte"]), p["s0"] + (p["t1"] - p["t0"]) * p["vel"], p["fonte"])
     for v in c["voz"]:
-        v["ref"] = asset("video", v["fonte"], _nome_fonte(edl, v["fonte"]), v["s0"] + (v["t1"] - v["t0"]) * v["vel"])
+        v["ref"] = asset("video", chave_da_fonte(edl, v["fonte"]), _nome_fonte(edl, v["fonte"]), v["s0"] + (v["t1"] - v["t0"]) * v["vel"], v["fonte"])
     for t in c["trilha"]:
         t["ref"] = asset("audio", t["chave"], pathlib.PurePosixPath(t["chave"]).name, t["s0"] + (t["t1"] - t["t0"]) * t["vel"])
     for s in c["sfx"]:
@@ -313,8 +403,28 @@ def gerar_fcpxml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de
     return txt, avisos
 
 
-def validar_fcpxml(xml) -> list[str]:
-    """Problemas do FCPXML (lista vazia = ok). Aceita texto ou caminho."""
+def problema_caminho(src: str | None) -> str | None:
+    """16/12 (onda 8): o que impede um caminho de mídia de ser relativo ao pacote (None = está certo)."""
+    s = str(src or "")
+    if not s:
+        return "vazio"
+    if "://" in s or s.startswith("file:"):
+        return "tem esquema (file://): é caminho absoluto de uma máquina"
+    if s.startswith("/") or re.match(r"^[A-Za-z]:", s):
+        return "começa na raiz do disco"
+    if "\\" in s:
+        return "usa barra invertida"
+    if any(seg in ("..", ".") for seg in unquote(s).split("/")):
+        return "sai da pasta do pacote (..)"
+    return None
+
+
+def validar_fcpxml(xml, *, relativo: bool | None = None, arquivos=None) -> list[str]:
+    """Problemas do FCPXML (lista vazia = ok). Aceita texto ou caminho.
+    16/12 (onda 8): versão 1.9 ou 1.10; todo asset com <media-rep src>; `relativo=True` exige caminho relativo ao pacote (sem
+    file://, sem raiz, sem ..), `relativo=False` exige file://; `arquivos` (nomes `Midia/...`) exige cada mídia na lista do
+    pacote; a ordem dos filhos que o DTD cobra (timeMap antes do volume; clipes antes dos marcadores) e o trecho de cada clipe
+    dentro da duração da mídia."""
     probs: list[str] = []
     try:
         txt = pathlib.Path(xml).read_text(encoding="utf-8") if isinstance(xml, pathlib.Path) or (isinstance(xml, str) and not xml.lstrip().startswith("<")) else xml
@@ -323,8 +433,8 @@ def validar_fcpxml(xml) -> list[str]:
         return [f"XML não lê: {e}"]
     if raiz.tag != "fcpxml":
         return ["raiz não é fcpxml"]
-    if raiz.get("version") != VERSAO_FCPXML:
-        probs.append(f"versão {raiz.get('version')} (esperada {VERSAO_FCPXML})")
+    if raiz.get("version") not in VERSOES_FCPXML:
+        probs.append(f"versão {raiz.get('version')} (esperada {' ou '.join(VERSOES_FCPXML)})")
     res = raiz.find("resources")
     if res is None:
         return probs + ["sem resources"]
@@ -335,6 +445,26 @@ def validar_fcpxml(xml) -> list[str]:
     if fmt is None or not fmt.get("frameDuration"):
         return probs + ["sem format com frameDuration"]
     quadro = segundos(fmt.get("frameDuration"))
+    lista = None if arquivos is None else {str(a) for a in arquivos}
+    dur_asset: dict = {}
+    for a in res.findall("asset"):
+        rep = a.find("media-rep")
+        src = rep.get("src") if rep is not None else None
+        if not src:
+            probs.append(f"asset {a.get('id')} sem media-rep com src")
+            continue
+        if relativo is True:
+            ruim = problema_caminho(src)
+            if ruim:
+                probs.append(f"mídia {src!r} não é relativa ao pacote: {ruim}")
+        elif relativo is False and not src.startswith("file://"):
+            probs.append(f"mídia {src!r} sem file://")
+        if lista is not None and unquote(src) not in lista:
+            probs.append(f"mídia {unquote(src)!r} não está na lista do pacote")
+        try:
+            dur_asset[a.get("id")] = segundos(a.get("start", "0s")) + segundos(a.get("duration", "0s"))
+        except (ValueError, ZeroDivisionError):
+            pass
     for el in raiz.iter():
         for at in ("offset", "start", "duration", "time", "value", "frameDuration", "tcStart"):
             v = el.get(at)
@@ -356,8 +486,26 @@ def validar_fcpxml(xml) -> list[str]:
     gap = seq.find("./spine/gap")
     if gap is None:
         return probs + ["sem gap na spine"]
+    if segundos(gap.get("duration", "0s")) != dur:
+        probs.append("o vão da história principal não tem a duração do filme")
+    viu_marcador = False
+    for filho in gap:                       # DTD: (anchor_item)* e só depois (marker_item)*
+        if filho.tag in ("marker", "chapter-marker"):
+            viu_marcador = True
+        elif filho.tag == "asset-clip" and viu_marcador:
+            probs.append("clipe depois de marcador dentro do vão (o DTD exige os clipes antes)")
+            break
     por_lane: dict = {}
     for cl in gap.findall("asset-clip"):
+        filhos = [f.tag for f in cl]
+        if "timeMap" in filhos and "adjust-volume" in filhos and filhos.index("timeMap") > filhos.index("adjust-volume"):
+            probs.append(f"clipe {cl.get('name')}: timeMap depois do volume (o DTD exige o tempo antes)")
+        try:                                # sem timeMap o trecho lido é [start, start+duration]: tem de caber na mídia
+            fim_src = segundos(cl.get("start", "0s")) + segundos(cl.get("duration", "0s"))
+            if "timeMap" not in filhos and cl.get("ref") in dur_asset and fim_src > dur_asset[cl.get("ref")]:
+                probs.append(f"clipe {cl.get('name')} lê além do fim da mídia ({float(fim_src):.2f} > {float(dur_asset[cl.get('ref')]):.2f} s)")
+        except (ValueError, ZeroDivisionError):
+            pass
         ln = int(cl.get("lane") or 0)
         if ln == 0:
             probs.append("clipe ligado sem lane")
@@ -409,16 +557,22 @@ def gerar_xmeml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=
     n = {"clip": 0, "file": 0}
     fps = float(r.fps)
 
-    def arquivo(el, chave: str, nome_arq: str, tem_video: bool, sub: str = "") -> None:
-        if chave in arquivos:
-            ET.SubElement(el, "file", id=arquivos[chave])
-            return
-        n["file"] += 1
-        fid = f"file-{n['file']}"
-        arquivos[chave] = fid
-        f = ET.SubElement(el, "file", id=fid)
+    descricao: dict = {}
+
+    def arquivo(el, chave, nome_arq: str, tem_video: bool, sub: str = "") -> None:
+        """Só a referência (<file id>). A descrição completa entra depois, no PRIMEIRO <file> daquele id na ordem do documento
+        (`_descrever_na_primeira`): o Premiere lê o XML de cima para baixo e recusa a referência que vem antes da descrição."""
+        if chave not in arquivos:
+            n["file"] += 1
+            arquivos[chave] = f"file-{n['file']}"
+            descricao[arquivos[chave]] = (nome_arq, tem_video, sub)
+        ET.SubElement(el, "file", id=arquivos[chave])
+
+    def descrever(f, nome_arq: str, tem_video: bool, sub: str) -> None:
         ET.SubElement(f, "name").text = nome_arq
-        ET.SubElement(f, "pathurl").text = "file://localhost" + quote("/" + str(raiz_midia).strip("/") + sub + "/" + nome_arq)
+        # 16/12 (onda 8): no pacote o caminho é relativo à pasta do projeto (o Premiere religa pela pasta Midia ao lado)
+        ET.SubElement(f, "pathurl").text = (quote(str(raiz_midia).strip().strip("/") + sub + "/" + nome_arq) if relativa(raiz_midia)
+                                            else "file://localhost" + quote("/" + str(raiz_midia).strip("/") + sub + "/" + nome_arq))
         _rate(f, r)
         m = ET.SubElement(f, "media")
         if tem_video:
@@ -447,7 +601,7 @@ def gerar_xmeml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=
             ET.SubElement(ci, "pproTicksIn").text = str(round(ini * TICKS_PPRO / fps))
             ET.SubElement(ci, "pproTicksOut").text = str(round(fim * TICKS_PPRO / fps))
             if tipo in ("video", "voz"):
-                arquivo(ci, "f:" + it["fonte"], _nome_fonte(edl, it["fonte"]), True)
+                arquivo(ci, ("f",) + chave_da_fonte(edl, it["fonte"]), _nome_fonte(edl, it["fonte"]), True)
             elif tipo == "trilha":
                 arquivo(ci, "t:" + it["chave"], pathlib.PurePosixPath(it["chave"]).name, False)
             else:
@@ -481,6 +635,16 @@ def gerar_xmeml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=
         t0 = max(0.0, s["t"] - d if s["ancora"] == "fim" else s["t"])
         sfx_itens.append({**s, "t0": t0, "t1": min(c["duracao"], t0 + d), "s0": 0.0, "nome": s["som"]})
     faixa(audio, [s for s in sfx_itens if s["t1"] > s["t0"]], "sfx")
+    # 16/12 (fecho da onda 8, achado do revisor: 7 dos 9 EDLs reais do Super Kal davam 409 em toda rota de download). Os clipes
+    # nascem na ordem do TEMPO, mas o XML é escrito faixa por faixa: o arquivo descrito num clipe da faixa 2 (às 3 s) era
+    # referenciado antes, por um clipe da faixa 1 (às 10 s). A descrição vai agora para o primeiro <file> na ordem do documento.
+    descritos: set = set()
+    for f in list(raiz.iter("file")):
+        fid = f.get("id")
+        if fid in descritos or fid not in descricao:
+            continue
+        descritos.add(fid)
+        descrever(f, *descricao[fid])
     for m in c["marcadores"]:
         mk = ET.SubElement(seq, "marker")
         ET.SubElement(mk, "comment").text = m["nota"][:400]
@@ -491,7 +655,10 @@ def gerar_xmeml(edl: dict, *, nome: str, raiz_midia: str = "/Midia", duracao_de=
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE xmeml>\n" + ET.tostring(raiz, encoding="unicode") + "\n"
 
 
-def validar_xmeml(xml) -> list[str]:
+def validar_xmeml(xml, *, relativo: bool | None = None, arquivos=None) -> list[str]:
+    """Problemas do XML do Premiere (lista vazia = ok). Cada <file> descrito UMA vez, na primeira aparição na ordem do documento,
+    e só referenciado (id, sem filhos) depois. 16/12 (fecho da onda 8): `relativo=True` exige o pathurl relativo ao pacote,
+    `relativo=False` exige file://; `arquivos` (nomes `Midia/...`) exige cada mídia na lista do pacote."""
     probs = []
     try:
         txt = pathlib.Path(xml).read_text(encoding="utf-8") if not str(xml).lstrip().startswith("<") else xml
@@ -500,12 +667,31 @@ def validar_xmeml(xml) -> list[str]:
         return [f"XML não lê: {e}"]
     if raiz.tag != "xmeml":
         return ["raiz não é xmeml"]
+    lista = None if arquivos is None else {str(a) for a in arquivos}
     definidos = set()
     for f in raiz.iter("file"):
-        if f.find("pathurl") is not None:
-            definidos.add(f.get("id"))
-        elif f.get("id") not in definidos:
-            probs.append(f"arquivo {f.get('id')} usado antes de ser descrito")
+        fid = f.get("id")
+        if not fid:
+            probs.append("arquivo sem id")
+            continue
+        pu = f.find("pathurl")
+        if pu is not None:
+            if fid in definidos:
+                probs.append(f"arquivo {fid} descrito mais de uma vez")
+            definidos.add(fid)
+            src = (pu.text or "").strip()
+            if relativo is True:
+                ruim = problema_caminho(src)
+                if ruim:
+                    probs.append(f"mídia {src!r} não é relativa ao pacote: {ruim}")
+            elif relativo is False and not src.startswith("file://"):
+                probs.append(f"mídia {src!r} sem file://")
+            if lista is not None and unquote(src) not in lista:
+                probs.append(f"mídia {unquote(src)!r} não está na lista do pacote")
+        elif fid not in definidos:
+            probs.append(f"arquivo {fid} usado antes de ser descrito")
+        elif len(f):
+            probs.append(f"arquivo {fid} referenciado com descrição incompleta")
     for ci in raiz.iter("clipitem"):
         try:
             if int(ci.findtext("end")) <= int(ci.findtext("start")) or int(ci.findtext("out")) <= int(ci.findtext("in")):
@@ -555,62 +741,95 @@ Faixas: video na faixa de cima; falas, trilha e efeitos sonoros embaixo, nesta o
 Grafismo, transicoes, blocos e velocidade estao como MARCADORES com o texto: o grafismo animado e do motor e nao vem junto.
 Cor, estabilizacao e limpeza de voz sao do render do motor: o app recebe as gravacoes originais.
 
-Midia: os arquivos apontam para {raiz}/<nome do arquivo> (efeitos em {raiz}/sfx). Use "religar midia"
-(Resolve: Relink; Premiere: Link Media) apontando para a pasta com a midia, pelos mesmos nomes:
+{midia}
 {arquivos}
-{nota_trechos}"""
+{nota_trechos}{nota_fora}"""
+MIDIA_ABSOLUTA = ("Midia: os arquivos apontam para {raiz}/<nome do arquivo> (efeitos em {raiz}/sfx). Use \"religar midia\"\n"
+                  "(Resolve: Relink; Premiere: Link Media) apontando para a pasta com a midia, pelos mesmos nomes:")
+# 16/12 (onda 8): pacote com caminhos relativos (a pasta abre em qualquer máquina)
+MIDIA_PACOTE = ("Midia: fica na pasta \"{raiz}\" AO LADO destes arquivos (efeitos em {raiz}/sfx). Os caminhos do projeto sao relativos a\n"
+                "esta pasta: mantenha tudo junto e abra o projeto daqui. Se o app mostrar midia offline (Resolve: Relink; Premiere:\n"
+                "Link Media), aponte para a pasta {raiz}: os nomes sao os mesmos. Arquivos:")
 NOTA_TRECHOS = ("Os arquivos marcados com (trecho) sao pedacos ja cortados pelo editor, nao as gravacoes do celular: os tempos do\n"
                 "projeto valem para esses pedacos. Peca esses arquivos a equipe antes de religar.\n")
+NOTA_FORA = ("Os marcados com (nao vem no pacote) ficam offline no app: sao efeitos sonoros da casa, licenciados so dentro do filme.\n"
+             "Ponha no lugar um efeito da sua biblioteca com o mesmo nome, ou use a faixa de efeitos ja mixada (Stems/sfx).\n")
 
 
-def exportar(edl: dict, destino, *, nome: str | None = None, raiz_midia: str = "/Midia", duracao_de=None) -> dict:
-    """Grava os quatro arquivos em `destino`. Devolve {arquivos: {fcpxml, premiere, srt, leia}, avisos, problemas, contagem}."""
+def exportar(edl: dict, destino, *, nome: str | None = None, raiz_midia: str = "/Midia", duracao_de=None,
+             versao_fcpxml: str = VERSAO_FCPXML, nomes_originais: dict | None = None, fora_do_pacote=()) -> dict:
+    """Grava os quatro arquivos em `destino`. Devolve {arquivos: {fcpxml, premiere, srt, leia}, avisos, problemas, contagem,
+    midias, relativo}.
+    16/12 (onda 8): `raiz_midia` relativa ("Midia") = pacote com caminhos relativos, conferidos pelo validador contra a lista
+    de `midias`; `versao_fcpxml` 1.9 ou 1.10; `nomes_originais` {nome no pacote: nome que o dono subiu} entra no LEIA;
+    `fora_do_pacote` = nomes `Midia/...` que o pacote não traz (efeito da casa), marcados no LEIA."""
     destino = pathlib.Path(destino)
     destino.mkdir(parents=True, exist_ok=True)
     # 16/12 (fechamento da onda 6, achado do revisor): sem o código interno do projeto (regra de nome do Dropbox); quem entrega
     # passa o nome do filme (`nome`)
     nome = sem_acento(nome or "filme - projeto editavel")
-    fcp, avisos = gerar_fcpxml(edl, nome=nome, raiz_midia=raiz_midia, duracao_de=duracao_de)
+    rel = relativa(raiz_midia)
+    pasta = str(raiz_midia).strip().strip("/")
+    fcp, avisos = gerar_fcpxml(edl, nome=nome, raiz_midia=raiz_midia, duracao_de=duracao_de, versao=versao_fcpxml)
     xm = gerar_xmeml(edl, nome=nome, raiz_midia=raiz_midia, duracao_de=duracao_de)
     srt = gerar_srt(edl)
     c = clipes(edl)
-    derivados = {_nome_fonte(edl, x["fonte"]) for x in c["planos"] + c["voz"]
-                 if str(((edl.get("fontes") or {}).get(x["fonte"]) or {}).get("chave") or "").startswith("derivados/")}
-    arqs = sorted({_nome_fonte(edl, x["fonte"]) for x in c["planos"] + c["voz"]} | {pathlib.PurePosixPath(t["chave"]).name for t in c["trilha"]})
+    lista = midias(edl, pasta=pasta)
+    fora = {str(x) for x in fora_do_pacote}
+    orig = nomes_originais or {}
+    linhas = []
+    for m in lista:
+        if m["tipo"] == "efeito" and not rel:
+            continue                         # o LEIA de caminho absoluto lista só gravações e trilha, como antes
+        marca = (" (trecho)" if m["tipo"] == "trecho" else "") + (" (nao vem no pacote)" if m["no_pacote"] in fora else "")
+        de = orig.get(m["nome"])
+        linhas.append(f"  - {m['no_pacote'] if rel else m['nome']}{marca}" + (f"  = {sem_acento(de)}" if de and de != m["nome"] else ""))
     out = {"fcpxml": destino / f"{nome}.fcpxml", "premiere": destino / f"{nome} - premiere.xml", "leia": destino / "LEIA - projeto editavel.txt"}
     out["fcpxml"].write_text(fcp, encoding="utf-8")
     out["premiere"].write_text(xm, encoding="utf-8")
     if srt.strip():
         out["srt"] = destino / f"{nome} - legenda.srt"
         out["srt"].write_text(srt, encoding="utf-8")
+    raiz_txt = pasta if rel else "/" + pasta
     out["leia"].write_text(LEIA.format(nome=nome, versao=(edl.get("origem") or {}).get("versao") or "versao",
-                                       raiz="/" + str(raiz_midia).strip("/"),
-                                       arquivos="\n".join(f"  - {a}" + (" (trecho)" if a in derivados else "") for a in arqs) or "  (nenhum)",
-                                       nota_trechos=NOTA_TRECHOS if derivados else ""),
+                                       midia=(MIDIA_PACOTE if rel else MIDIA_ABSOLUTA).format(raiz=raiz_txt),
+                                       arquivos="\n".join(sorted(linhas) if not rel else linhas) or "  (nenhum)",
+                                       nota_trechos=NOTA_TRECHOS if any(m["tipo"] == "trecho" for m in lista) else "",
+                                       nota_fora=NOTA_FORA if rel and fora else ""),
                            encoding="utf-8")
-    problemas = validar_fcpxml(fcp) + [f"premiere: {p}" for p in validar_xmeml(xm)]
+    nomes_pacote = {m["no_pacote"] for m in lista}
+    problemas = (validar_fcpxml(fcp, relativo=True, arquivos=nomes_pacote) if rel else validar_fcpxml(fcp)) \
+        + [f"premiere: {p}" for p in (validar_xmeml(xm, relativo=True, arquivos=nomes_pacote) if rel else validar_xmeml(xm))]
     return {"arquivos": {k: str(v) for k, v in out.items()}, "avisos": avisos, "problemas": problemas,
             "contagem": {"planos": len(c["planos"]), "voz": len(c["voz"]), "trilha": len(c["trilha"]), "sfx": len(c["sfx"]),
                          "marcadores": len(c["marcadores"]), "capitulos": len(c["capitulos"])},
-            "pasta_dropbox": PASTA_DROPBOX}
+            "pasta_dropbox": PASTA_DROPBOX, "midias": lista, "relativo": rel, "versao_fcpxml": versao_fcpxml}
+
+
+_DUR_MEMO: dict = {}
 
 
 def _ffprobe_dur(arq: pathlib.Path) -> float | None:
     try:
+        st = arq.stat()
+        k = (str(arq), st.st_mtime_ns, st.st_size)       # 16/12 (onda 8): a rota mede a mesma gravação várias vezes; mede uma
+        if k in _DUR_MEMO:
+            return _DUR_MEMO[k]
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(arq)],
                            capture_output=True, text=True, timeout=30, check=False)
-        return float(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+        d = float(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+        if d is not None:
+            if len(_DUR_MEMO) > 2000:
+                _DUR_MEMO.clear()
+            _DUR_MEMO[k] = d
+        return d
     except Exception:  # noqa: BLE001
         return None
 
 
-def exportar_versao(cfg, arm, p: str, v: str, *, nome: str | None = None, raiz_midia: str = "/Midia") -> dict:
-    """Lê saidas/<p>/<v>/edl.json, exporta e guarda em saidas/<p>/<v>/projeto_editavel/. A entrega no Dropbox leva esta pasta
-    para "7 - Projeto editável". A duração real da mídia só é medida quando o arquivo já está no disco (armazenamento local):
-    nunca baixa gravação do R2 só para isto."""
-    import tempfile
-    edl = arm.ler_json(f"saidas/{p}/{v}/edl.json")
-    edl.setdefault("origem", {}).setdefault("versao", v)
+def medidor(arm, edl: dict):
+    """duracao_de(tipo, chave) para `exportar`: a duração real da mídia, só quando o arquivo já está no disco (armazenamento
+    local). Nunca baixa gravação do R2 só para isto (devolve None e o asset cobre o trecho usado)."""
     local = getattr(arm, "nome", "") == "local"
     fontes = edl.get("fontes") or {}
 
@@ -627,8 +846,20 @@ def exportar_versao(cfg, arm, p: str, v: str, *, nome: str | None = None, raiz_m
             pth = arm.caminho_local(chave) if not str(chave).startswith("/") else pathlib.Path(chave)
             return _ffprobe_dur(pth) if pth.is_file() else None
         return None
+    return duracao_de
+
+
+def exportar_versao(cfg, arm, p: str, v: str, *, nome: str | None = None, raiz_midia: str = "/Midia",
+                    versao_fcpxml: str = VERSAO_FCPXML) -> dict:
+    """Lê saidas/<p>/<v>/edl.json, exporta e guarda em saidas/<p>/<v>/projeto_editavel/. A entrega no Dropbox leva esta pasta
+    para "7 - Projeto editável". A duração real da mídia só é medida quando o arquivo já está no disco (armazenamento local):
+    nunca baixa gravação do R2 só para isto. 16/12 (onda 8): `raiz_midia="Midia"` grava a versão de pacote (caminho relativo).
+    Quem chama garante que a versão foi aprovada (a rota da API confere; esta função é a do comando da engenharia)."""
+    import tempfile
+    edl = arm.ler_json(f"saidas/{p}/{v}/edl.json")
+    edl.setdefault("origem", {}).setdefault("versao", v)
     with tempfile.TemporaryDirectory() as d:
-        res = exportar(edl, d, nome=nome, raiz_midia=raiz_midia, duracao_de=duracao_de)
+        res = exportar(edl, d, nome=nome, raiz_midia=raiz_midia, duracao_de=medidor(arm, edl), versao_fcpxml=versao_fcpxml)
         chaves = []
         for arq in res["arquivos"].values():
             ch = f"saidas/{p}/{v}/projeto_editavel/{pathlib.Path(arq).name}"
@@ -644,11 +875,14 @@ def _main(argv=None) -> int:
     ap.add_argument("versao")
     ap.add_argument("--nome")
     ap.add_argument("--raiz-midia", default="/Midia")
+    ap.add_argument("--pacote", action="store_true", help="caminhos relativos: a mídia fica na pasta Midia ao lado do projeto")
+    ap.add_argument("--fcpxml", default=VERSAO_FCPXML, choices=VERSOES_FCPXML)
     a = ap.parse_args(argv)
     from motor import config
     from motor.provedores import armazenamento_de
     cfg = config.carregar()
-    r = exportar_versao(cfg, armazenamento_de(cfg), a.projeto, a.versao, nome=a.nome, raiz_midia=a.raiz_midia)
+    r = exportar_versao(cfg, armazenamento_de(cfg), a.projeto, a.versao, nome=a.nome,
+                        raiz_midia=PASTA_MIDIA if a.pacote else a.raiz_midia, versao_fcpxml=a.fcpxml)
     print(json.dumps({k: r[k] for k in ("chaves", "avisos", "problemas", "contagem", "pasta_dropbox")}, ensure_ascii=False, indent=1))
     return 0
 

@@ -1,6 +1,6 @@
 {
  "versao": 1,
- "atualizado": "2026-12-16 (fechamento da onda 6: checagens iguais aos caminhos da imagem)",
+ "atualizado": "2026-12-16 (onda 8: o roteador perguntado pelo fluxo; fechamento da onda 6: checagens iguais aos caminhos da imagem)",
  "regra_do_dono": "16/12: para cada função, a ferramenta de MELHOR qualidade; entre as de mesmo nível, a mais barata (aberta/local > plataforma com crédito > paga por uso); nunca entrega menos; confere saldo antes de gastar; registra cada uso e custo.",
  "como_ler": {
   "tipo": "local = aberta, roda no servidor sem custo; api = chave no servidor (fal, Higgsfield, Vertex), paga por uso; conector = plataforma do dono atendida FORA do servidor por uma sessão do Claude (Adobe, DaVinci AI, ElevenLabs, ImagineArt, Picsart, vidIQ, Higgsfield app); app_pc = app do PC do dono pela Filmit (Premiere, After Effects, DaVinci Resolve).",
@@ -15,6 +15,55 @@
   "conector": 1,
   "app_pc": 1,
   "api": 2
+ },
+ "no_fluxo": {
+  "desde": "2026-12-16 (onda 8): o roteador é perguntado pelo fluxo do filme, não só por comando (ferramentas_registro.no_fluxo)",
+  "travas_da_paga": "API paga só roda sozinha com EDITOR_FERRAMENTAS_PAGAS=1, saldo conferido e positivo, e custo dentro do que ainda cabe no teto da versão (EDITOR_FERRAMENTAS_TETO_USD, padrão 0.50). Preço não conferido (custo_usd nulo) nunca entra.",
+  "fora_do_servidor": "conector e app_pc nunca são chamados pelo servidor: viram sugestão em <dados>/ferramentas_sugestoes.jsonl e, quando há o que pedir, pedido na fila de geração.",
+  "desligar": "EDITOR_ROTEADOR=0 volta todo ponto à ferramenta fixa de antes; EDITOR_FERRAMENTAS_DESLIGADAS=id1,id2 tira ferramentas da vez.",
+  "pontos": {
+   "transcricao": {
+    "onde": "motor/etapas/analise.py (_instancia) via motor/provedores/__init__.py (transcricao_no_fluxo)",
+    "piso": 8.0,
+    "padrao": "faster_whisper",
+    "obs": "o Parakeet entra de testemunha (uso trecho_com_musica) quando o onnx-asr e o modelo estão no volume"
+   },
+   "batida": {
+    "onde": "motor/ferramentas/batidas.py (medir, ferramenta_da_batida)",
+    "piso": 8.0,
+    "padrao": "detector_atual"
+   },
+   "recorte_pessoa": {
+    "onde": "motor/etapas/pessoa.py (recortador_para, recorte_qualidade, ferramenta_do_recorte)",
+    "piso": 7.5,
+    "padrao": "rvm"
+   },
+   "upscale": {
+    "onde": "motor/etapas/montagem/master.py (etapa_master, ferramenta_do_upscale)",
+    "piso": 5.0,
+    "padrao": "lanczos"
+   },
+   "musica": {
+    "onde": "motor/pipeline.py (apos_etapa, depois da direção) e motor/provedores/musica_lyria.py (uso registrado)",
+    "piso": 6.5,
+    "padrao": "acervo_biblioteca"
+   },
+   "camera_lenta": {
+    "onde": "motor/pipeline.py (apos_etapa, quando o EDL avisa que a fonte não tem quadros para a câmera lenta)",
+    "piso": 4.0,
+    "padrao": "mistura_quadros"
+   },
+   "voz": {
+    "onde": "motor/ferramentas/fila_geracao.py (pedidos_do_filme): só fila, o motor não gera voz",
+    "piso": 7.0,
+    "padrao": null
+   },
+   "broll": {
+    "onde": "motor/etapas/broll_frase.py (índice na leitura e apoio por frase) e fila_geracao.pedidos_do_filme (b-roll por IA, só fila)",
+    "piso": 7.0,
+    "padrao": "catalogo_proprio"
+   }
+  }
  },
  "funcoes": {
   "transcricao": {

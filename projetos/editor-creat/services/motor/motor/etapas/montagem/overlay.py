@@ -148,8 +148,34 @@ def _y_trecho(lg: dict, de: float, ate: float, padrao: float) -> float:
     return padrao
 
 
+# 16/12 (onda 8, «os 40 estilos de legenda entram no filme»): `legendas.acervo` = {id, modelo, props} é um estilo do acervo
+# (biblioteca/legendas) escolhido pela direção. Os props de ESTILO (tamanho, palavras por página, largura, cor e tamanho da
+# chave...) entram por cima dos da casa; o que o overlay mede por página fica com ele: as palavras, a altura (`y`, `y_trechos`,
+# que rostos.py tira de cima do rosto), `base`/`topo` (chip e título no ar), a saída e a cor medida no fundo. Estilo de outro
+# modelo que não o da legenda do filme é ignorado. EDL sem o campo: {} e a legenda sai exatamente como antes.
+ESTILO_FORA = ("palavras", "paginas", "texto", "frases", "ritmo", "inicio", "y", "base", "topo", "saida", "destaqueTrechos")
+
+
+def estilo_do_acervo(edl: dict, modelo: str) -> dict:
+    ac = (edl.get("legendas") or {}).get("acervo")
+    if not isinstance(ac, dict) or not isinstance(ac.get("props"), dict):
+        return {}
+    if ac.get("modelo") and ac["modelo"] != modelo:
+        return {}
+    return {k: v for k, v in ac["props"].items() if k not in ESTILO_FORA}
+
+
+def _por_pagina(est: dict, padrao: int) -> int:
+    try:
+        return max(1, min(8, int(est.get("porPagina") or padrao)))
+    except (TypeError, ValueError):
+        return padrao
+
+
 def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     lg = edl.get("legendas") or {}
+    est = estilo_do_acervo(edl, "legenda_cinetica")
+    por = _por_pagina(est, CINETICA_POR_PAGINA)
     dur = float(edl["duracao"])
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
     # sob o cartão opaco (ou o fecho) a legenda não é desenhada; a palavra que começa a menos de 0,25 s dele também não
@@ -163,7 +189,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     # a página vira quando um cartão entra e quando o título do gancho sai (a de depois volta à altura normal)
     viradas = [a for a, _ in cartoes] + [b for _, b in ganchos]
     paginas, atual = [], []
-    for g in paginas_cineticas(pal):
+    for g in paginas_cineticas(pal, por):
         for w in g:
             if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
                 paginas.append(atual)
@@ -183,11 +209,13 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         antes = ate
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
-        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": CINETICA_POR_PAGINA}
+        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por}
         if lg.get("corChave"):                      # palavra-chave âmbar: filme em ambiente vermelho (camisa/parede), 02/12
             props["corChave"] = lg["corChave"]
         if lg.get("letras"):                                  # chave letra por letra (direção `letras`, kit legenda_cinetica.js)
             props["letras"] = True
+        if est:                                               # 16/12 (onda 8): estilo do acervo por cima (tamanho, cor da chave...)
+            props.update({k: v for k, v in est.items() if k != "porPagina"})
         # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
         # quadros), vale o que fica mais tempo junto da página
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
@@ -197,7 +225,9 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         elif com_gancho > 0:
             lado, lim = limite_gancho(_gancho_mais_junto(ganchos_m, de, ate), W, H)
             props[lado] = lim
-            props["tamanhoChave"] = CINETICA_CHAVE_GANCHO
+            # com o título no ar a chave encolhe para caber; estilo do acervo com chave ainda menor fica com a dele
+            props["tamanhoChave"] = (min(CINETICA_CHAVE_GANCHO, props["tamanhoChave"]) if isinstance(props.get("tamanhoChave"), (int, float))
+                                     else CINETICA_CHAVE_GANCHO)
         camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinetica", "de": round(de, 3), "ate": round(ate, 3), "props": props})
     return camadas
 
@@ -238,6 +268,8 @@ def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA) -> list[list]
 
 def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     lg = edl.get("legendas") or {}
+    est = estilo_do_acervo(edl, "legenda_cinema")
+    por = _por_pagina(est, CINEMA_POR_PAGINA)
     dur = float(edl["duracao"])
     mot = edl.get("motion", []) or []
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") in COBRE_LEGENDA)
@@ -252,7 +284,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     # e virar ali deixava uma página de uma palavra por 0,3 s ("Ruan", sonda de 01/12); a página fica toda abaixo do título
     viradas = [a for a, _ in cartoes]
     paginas = []
-    for g in paginas_cinema(pal):
+    for g in paginas_cinema(pal, por):
         atual = []
         for w in g:
             if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
@@ -274,7 +306,9 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
                     for w in g]
         # corte quando a seguinte emenda (ou o cartão/fecho entra por cima); fade curto quando vem silêncio
         emenda = (n + 1 < len(paginas) and prox - ate < CINEMA_CORTE) or any(abs(ate - a) < 1e-6 for a in corte_cartao) or ate >= dur - 1e-6
-        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.72)), "porPagina": CINEMA_POR_PAGINA, "saida": "corte" if emenda else "fade"}
+        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.72)), "porPagina": por, "saida": "corte" if emenda else "fade"}
+        if est:                                               # 16/12 (onda 8): estilo do acervo por cima
+            props.update({k: v for k, v in est.items() if k != "porPagina"})
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
         bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
         if bases and junto(chips) + junto(series) >= junto(ganchos):
@@ -339,6 +373,8 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     # quando ele entra por cima.
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    est = estilo_do_acervo(edl, str(lg.get("modelo", "legenda")))      # 16/12 (onda 8): estilo do acervo (legenda e adesivo)
+    por = _por_pagina(est, 3)
     grupos, atual = [], []
     for w in pal:
         if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))
@@ -363,10 +399,12 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             txt = str(w[2]).strip()
             if len(w) > 3 and w[3]:
                 txt = f"*{txt}*"
-            palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % 3 == 0})
+            palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % por == 0})
+        props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": por, "tamanho": lg.get("tamanho", 94), "largura": 0.72}
+        if est:
+            props.update({k: v for k, v in est.items() if k != "porPagina"})
         camadas.append({"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3),
-                        "props": {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": 3,
-                                  "tamanho": lg.get("tamanho", 94), "largura": 0.72}})
+                        "props": props})
     return camadas
 
 
@@ -539,16 +577,42 @@ def camadas_legenda_hf(edl: dict, pal: list, bloco: str, rec: dict) -> list[dict
 
 
 def _hf_disponivel() -> str | None:
-    """None se a ponte acha o HyperFrames na versão fixada; senão o motivo (vira aviso)."""
+    """None se a ponte acha o HyperFrames na versão fixada e o Node serve; senão o motivo (vira aviso).
+    16/12 (onda 8): a ponte passou a dizer a versão do Node e o mínimo do registro (22.19.0); Node mais velho é motivo aqui,
+    antes de qualquer render (o relatório da onda 6 prometia essa queda e a ponte não conferia)."""
     try:
         r = subprocess.run(["node", str(HF_DIR / "ponte.cjs"), "--ver"], capture_output=True, text=True, timeout=30, cwd=str(KIT))
     except (OSError, subprocess.SubprocessError) as e:
         return f"node indisponível ({e.__class__.__name__})"
+    if r.returncode == HF_SAIDA_NODE_VELHO:
+        return "Node abaixo do mínimo do HyperFrames" + (f" ({(r.stderr or '').strip()[-80:]})" if (r.stderr or "").strip() else "")
     m = re.search(r"HFVER (\{.*\})", r.stdout or "")
     if r.returncode != 0 or not m:
         return "HyperFrames não está nesta máquina"
     v = json.loads(m.group(1))
+    if v.get("node_ok") is False:
+        return f"Node {v.get('node')} abaixo do mínimo do HyperFrames ({v.get('node_minimo')})"
     return None if v.get("confere") else f"HyperFrames {v.get('versao')} diferente da fixada ({v.get('fixada')})"
+
+
+HF_SAIDA_NODE_VELHO = 7                                    # a ponte sai com 7 quando o Node é mais velho que o mínimo
+HF_ESTADO_S = 300.0                                        # a resposta de `hf_estado` vale 5 min no processo
+_HF_ESTADO: dict = {}
+
+
+def hf_estado(agora: float | None = None) -> str | None:
+    """16/12 (onda 8): `_hf_disponivel()` com cache curto, para quem decide ANTES de montar (a direção só põe bloco hf_ no EDL
+    se o HyperFrames está na máquina; sem ele o filme já nasce com o bloco do kit, e todas as conferências medem o que vai
+    sair). Nunca levanta: erro vira motivo."""
+    t = time.time() if agora is None else float(agora)
+    if _HF_ESTADO and t - _HF_ESTADO.get("t", -1e18) < HF_ESTADO_S:
+        return _HF_ESTADO["motivo"]
+    try:
+        motivo = _hf_disponivel()
+    except Exception as e:  # noqa: BLE001
+        motivo = f"HyperFrames indisponível ({e.__class__.__name__})"
+    _HF_ESTADO.update(t=t, motivo=motivo)
+    return motivo
 
 
 HF_MARCA = re.compile(r"\bcreat(?![a-z])", re.I)          # creat, creat.MTT, Creat Nuvem; não "create", "creative"
@@ -653,7 +717,8 @@ def _hf_render(ped: dict, base: pathlib.Path) -> dict:
         raise RuntimeError(f"{ped['bloco']}: o render passou de {int(float(ped.get('timeout_s') or 900))} s (cancelado)")
     m = re.search(r"HFSTATS (\{.*\})", out or "")
     if proc.returncode != 0 or not m:
-        causa = {3: "HyperFrames não está nesta máquina", 6: "sem escala nativa para o master"}.get(proc.returncode, (err or "").strip()[-300:])
+        causa = {3: "HyperFrames não está nesta máquina", 6: "sem escala nativa para o master",
+                 HF_SAIDA_NODE_VELHO: "Node abaixo do mínimo do HyperFrames"}.get(proc.returncode, (err or "").strip()[-300:])
         raise RuntimeError(f"{ped['bloco']}: {causa}")
     res = {**json.loads(m.group(1)), "dir": str(d)}
     if ped.get("ampliar"):
@@ -692,6 +757,9 @@ def _hf_preparar(edl: dict, cena: dict, base: pathlib.Path, escala: float, worke
                 rs = dict(m["props"]["reserva"])
                 cena["camadas"] = cena["camadas"] + [_fixa_caminhos(rs, None)]
                 avisos.append(f"{m.get('id')}: transição HyperFrames não saiu ({e}); ficou a de sempre ({rs['modelo']})")
+            elif (m.get("props") or {}).get("fx"):
+                # 16/12 (onda 8): o corte já tem a transição do vídeo por baixo (a `saida` do bloco): ela continua
+                avisos.append(f"{m.get('id')}: transição HyperFrames não saiu ({e}); ficou a de sempre ({m['props']['fx']})")
             else:
                 avisos.append(f"{m.get('id')}: transição HyperFrames não saiu ({e}); ficou o corte seco")
     if caiu_leg:
@@ -771,6 +839,28 @@ def _hf_colar(d: pathlib.Path, prontos: list[dict], cena: dict, escala: float, j
         return sum(ex.map(um, sorted(por_quadro.items())))
 
 
+def _hf_da_transicao(m: dict) -> dict:
+    """16/12 (onda 8): a transição HyperFrames escolhida pela direção vem no EDL como camada `transicao` do kit com
+    `props.hf` = o bloco (linguagens.transicao_hf_no_edl): a conferência a trata como a transição de sempre (tela cheia) e a
+    queda é natural. Aqui ela vira o bloco hf_ que a ponte renderiza, com a camada do kit (as mesmas props, sem `hf`) de
+    reserva quando ela tem um `tipo` do kit. Qualquer outra camada passa como veio."""
+    p = m.get("props") or {}
+    if m.get("modelo") != "transicao" or not str(p.get("hf") or "").startswith(HF_PREFIXO):
+        return m
+    props: dict = {k: p[k] for k in ("texto", "variaveis", "fx") if p.get(k)}
+    if p.get("tipo"):
+        # fecho da onda 8: a reserva volta no tempo ORIGINAL da transição do kit (kit_de/kit_ate), não no do bloco
+        rs = {**m, "props": {k: v for k, v in p.items() if k not in ("hf", "texto", "variaveis", "fx", "kit_de", "kit_ate")}}
+        try:
+            kd, ka = float(p["kit_de"]), float(p["kit_ate"])
+            if ka > kd >= 0.0:
+                rs["de"], rs["ate"] = kd, ka
+        except (KeyError, TypeError, ValueError):
+            pass                                           # EDL sem o tempo guardado: a reserva fica como antes
+        props["reserva"] = rs
+    return {"id": m["id"], "modelo": str(p["hf"]), "de": m["de"], "ate": m["ate"], "props": props}
+
+
 def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = None) -> dict:
     """atras=None: todas as camadas; True: só as que vão ATRÁS da pessoa; False: só as da frente (a legenda é sempre da frente)."""
     motion = [dict(m) for m in edl.get("motion", []) if atras is None or bool(m.get("atras")) == atras]
@@ -788,7 +878,7 @@ def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = No
         m.pop("ancora", None)                             # 16/12: rastro da âncora na palavra (resolvedor); o kit não usa
         m["de"] = max(0.0, float(m["de"]))
         m["ate"] = min(float(edl["duracao"]), float(m["ate"]))
-    vivas = [m for m in motion if m["ate"] > m["de"]]
+    vivas = [_hf_da_transicao(m) for m in motion if m["ate"] > m["de"]]
     cena = {"nome": f"overlay-{edl.get('projeto', 'p')}", "formato": edl.get("formato", {"w": 1080, "h": 1920, "fps": 30}),
             "duracao": float(edl["duracao"]), "cor": "transparent",
             "camadas": [m for m in vivas if not str(m["modelo"]).startswith(HF_PREFIXO)]}
@@ -872,10 +962,16 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     escala = float(escala or 1.0)
     # 16/12 (onda 6): blocos HyperFrames saem da cena do kit, renderizam pela ponte e são colados depois; o que falha volta
     # como modelo do kit (legenda) ou corte seco (transição), com aviso no filme. Sem bloco hf_ nada disto roda.
+    hf_pedidos = [str(m.get("modelo")) for m in cena.get("hyperframes") or []]
     cena, hf_prontos, hf_avisos = _hf_preparar(edl, cena, base, escala, workers)
     if hf_avisos:
         avs = edl.setdefault("origem", {}).setdefault("avisos", [])
         avs += [a for a in hf_avisos if a not in avs]
+    if hf_pedidos:
+        # 16/12 (onda 8): o que foi pedido, o que saiu pela ponte e o que caiu para o kit ficam registrados no filme
+        sairam = [str(p["modelo"]) for p in hf_prontos]
+        edl.setdefault("origem", {})["hyperframes"] = {"pedidos": sorted(set(hf_pedidos)), "sairam": sorted(set(sairam)),
+                                                       "cairam": sorted(set(hf_pedidos) - set(sairam)), "avisos": list(hf_avisos)}
     if not cena["camadas"] and not hf_prontos:
         return {"dir": None, "stats": {"quadros": 0}, "cena": cena, "cache": False}
     hf_chave = [["hf", [p["dir"] for p in hf_prontos]]] if hf_prontos else []   # vazio: o mesmo hash de antes da onda 6

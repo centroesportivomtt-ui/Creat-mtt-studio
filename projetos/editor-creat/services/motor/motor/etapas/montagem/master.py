@@ -288,6 +288,25 @@ def _frase(e: BaseException) -> str:
     return c or f"{type(e).__name__}: {str(e)[:200]}"
 
 
+PISO_UPSCALE = 5.0           # 16/12 (onda 8): o lanczos (6,0 sem medição = 5,0 na escolha) é o piso; melhor só entra se rodar AGORA no servidor
+
+
+def ferramenta_do_upscale(cfg, projeto: str | None = None, versao: str | None = None) -> dict:
+    """16/12 (onda 8): o upscale do master pergunta ao roteador (motor/ferramentas_registro.no_fluxo). O render dos planos
+    só sabe ampliar em lanczos: qualquer outra resposta (API paga com saldo e teto, por exemplo) ainda não tem quem a rode
+    aqui, então o master segue em lanczos e a escolha fica no relatório. Conector do dono (DaVinci AI, Higgsfield) nunca é
+    chamado pelo servidor: vira sugestão registrada. Nunca levanta."""
+    try:
+        from motor import ferramentas_registro as R
+        e = R.no_fluxo(cfg, "upscale", PISO_UPSCALE, padrao="lanczos", projeto=projeto, versao=versao)
+        if e.get("usar") != "lanczos":
+            e.setdefault("avisos", []).append(f"{e.get('usar')} ainda não roda no render do master: ficou o lanczos")
+            e["usar"] = "lanczos"
+        return e
+    except Exception as ex:  # noqa: BLE001
+        return {"usar": "lanczos", "padrao": "lanczos", "erro": f"{type(ex).__name__}: {str(ex)[:120]}"}
+
+
 def etapa_master(ctx) -> dict:
     con, arm, p, v = ctx.con, ctx.armazenamento, ctx.projeto, ctx.alvo
     if arm is None:
@@ -321,6 +340,7 @@ def etapa_master(ctx) -> dict:
     if outro:                                   # um master por vez: o segundo volta para a fila (a exceção comum re-tenta)
         raise RuntimeError("outro master 4K está renderizando agora; este volta para a fila")
     marcar(con, p, v, "renderizando")
+    upscale = ferramenta_do_upscale(ctx.cfg, p, v)        # 16/12 (onda 8): pergunta ao roteador; hoje a resposta que roda é o lanczos
     dados_dir = pathlib.Path(ctx.cfg.dados)
     trabalho = dados_dir / "tmp" / "master" / p / v
     cache_planos = PL.pasta_cache(dados_dir) / "_master" / p / v
@@ -348,6 +368,13 @@ def etapa_master(ctx) -> dict:
         shutil.rmtree(trabalho, ignore_errors=True)            # 4K sem perda: nada disso fica no disco
         shutil.rmtree(cache_planos, ignore_errors=True)
     s = rel["saida"]
+    try:                                                   # 16/12 (onda 8): uso registrado com o custo (US$ 0: lanczos do ffmpeg, local)
+        from motor import ferramentas_registro as R
+        R.usou(ctx.cfg, "lanczos", projeto=p, versao=v, custo_usd=0.0, segundos=rel["tempos"]["total"],
+               detalhe=f"master {s['w']}x{s['h']}, {len(rel['subidas'])} fonte(s) ampliada(s)"
+                       + (f"; {upscale['porque']}" if upscale.get("porque") else ""))
+    except Exception:  # noqa: BLE001, S110 - o registro nunca derruba o master
+        pass
     marcar(con, p, v, "pronto", w=s["w"], h=s["h"], tamanho_mb=s["tamanho_mb"], subidas=len(rel["subidas"]),
            s=rel["tempos"]["total"])
     return {"versao": v, "master": chave, "w": s["w"], "h": s["h"], "tamanho_mb": s["tamanho_mb"], "tempos": rel["tempos"]}

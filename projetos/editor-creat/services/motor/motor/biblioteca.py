@@ -808,7 +808,11 @@ PASTA_TIPO = {"trilha": "trilhas", "lut": "luts", "textura": "texturas", "legend
 LICENCAS_MIDIA = ("propria", "pexels", "pixabay", "cc0")
 CATEGORIAS_TEXTURA = {"grao": "overlay", "poeira": "screen", "vazamento_luz": "screen", "arranhado": "screen", "bokeh": "screen",
                       # 16/12 (onda 5, acervo gerado por código): papel/cartão, multiplicado sobre a imagem (fibra escura, branco some)
-                      "papel": "multiply"}
+                      "papel": "multiply",
+                      # 16/12 (onda 8, acervo navegável): o pacote grande trazia fita, tubo, vinheta, degradê e halação dentro de
+                      # "arranhado" e "vazamento_luz" (20 itens numa categoria só: o diretor não achava a vinheta). Cada uma com
+                      # a mistura que o gerador já usa. As 6 de antes continuam valendo (ficha antiga não muda).
+                      "vhs": "overlay", "crt": "overlay", "vinheta": "multiply", "gradiente": "soft_light", "halacao": "screen"}
 MISTURAS = ("screen", "overlay", "soft_light", "multiply", "add")
 EXT_IMAGEM = (".png", ".jpg", ".jpeg", ".webp")
 EXT_VIDEO = (".mp4", ".mov", ".webm", ".m4v")
@@ -1077,10 +1081,12 @@ def _conferir_ficha_tipo(tipo: str, arq: pathlib.Path, f: dict) -> dict:
         if isinstance(inten, bool) or not isinstance(inten, (int, float)) or not 0.05 <= float(inten) <= 1.0:
             raise ValueError("intensidade do filtro vai de 0,05 a 1")
         out["intensidade"] = float(inten)
+        out.update(_meta_lut(f))                 # 16/12 (onda 8): família, força, usos e prova de pele não se perdem mais
         return {k: v for k, v in out.items() if v is not None}
     if tipo == "legenda":
         out = conferir_legenda(arq)
         out.update({k: _texto(f, k, maximo=160 if k == "descricao" else 80, obrigatorio=False) for k in ("clima", "descricao")})
+        out.update(_meta_legenda(f))             # 16/12 (onda 8): em que fundo o estilo lê e o contraste medido
         return {k: v for k, v in out.items() if v is not None}
     if tipo == "textura":
         ext = arq.suffix.lower()
@@ -1138,7 +1144,7 @@ def registrar_midia(cfg, arm, arquivo: pathlib.Path, *, tipo: str, ident: str, t
     prob = problema_licenca_item(tipo, licenca)
     if prob:
         raise ValueError(prob)
-    campos = conferir_ficha(tipo, arquivo, ficha)
+    campos = completar_pelo_pacote(tipo, ident, conferir_ficha(tipo, arquivo, ficha))
     chave = f"biblioteca/{PASTA_TIPO[tipo]}/{ident}{arquivo.suffix.lower()}"
     with _TRAVA:
         itens = ler(cfg, tipo)
@@ -1364,7 +1370,7 @@ def registrar_pacote(cfg, arm, pasta: pathlib.Path, *, so: set[str] | None = Non
     """Confere e registra todo o pacote. Item igual ao que já está (mesmo tipo, id e sha256, ativo e com arquivo) é pulado;
     sha256 novo substitui; item com problema fica de fora com o motivo; item retirado pelo dono fica retirado. Nunca duplica."""
     prontos, fora = conferir_pacote(pasta)
-    res = {"novos": [], "atualizados": [], "iguais": [], "retirados": [], "fora": list(fora)}
+    res = {"novos": [], "atualizados": [], "iguais": [], "retirados": [], "fora": list(fora), "metadados": []}
     for it in prontos:
         tipo, ident, f = it["tipo"], it["id"], it["ficha"]
         if so and ident not in so:
@@ -1377,6 +1383,14 @@ def registrar_pacote(cfg, arm, pasta: pathlib.Path, *, so: set[str] | None = Non
             res["retirados"].append(f"{rot}: retirado pelo dono; o pacote não o põe de volta")
             continue
         if _ja_esta(cfg, arm, tipo, ident, it["sha256"]):
+            # 16/12 (onda 8): arquivo igual, ficha nova. Antes o item era pulado inteiro e a família, a força, os usos, a
+            # prova de pele e a categoria do pacote grande nunca chegavam a quem subiu o pacote com o motor de antes. O
+            # arquivo não é regravado; só a ficha (`metadados` diz quais). Continua contando como "igual".
+            try:
+                if tipo != "trilha" and atualizar_ficha(cfg, tipo, ident, it["arquivo"], f):
+                    res["metadados"].append(rot)
+            except Exception:  # noqa: BLE001 - ficha que não confere não mexe no que já está registrado
+                pass
             res["iguais"].append(rot)
             continue
         existia = any(x.get("id") == ident for x in ler(cfg, tipo))
@@ -1398,3 +1412,435 @@ def registrar_pacote(cfg, arm, pasta: pathlib.Path, *, so: set[str] | None = Non
     res["por_tipo"] = {t: sum(1 for k in ("novos", "atualizados", "iguais") for r in res[k] if r.split(" ", 1)[0] == t)
                        for t in TIPOS_PACOTE}
     return res
+
+
+# ================================================================ acervo navegável por família (onda 8, 16/12/2026)
+# Por quê (ordens do dono de 16/12: «preciso ter um banco de dados bem grande pra ter infinitas possibilidades» e «as edições
+# são sempre no mesmo padrão»): o diretor via só a contagem por tipo (a lista de 8 por tipo nunca cabia na caixa de
+# ferramentas) e o prompt dizia que filtro, textura e legenda não entravam pela direção. Agora ele vê o acervo INTEIRO
+# resumido (filtros por família com as forças, texturas por categoria, legendas por personalidade, trilhas por clima e bpm),
+# escolhe família + intenção, e o motor sorteia um item dentro dela, fora do que os últimos filmes usaram. Família que o
+# servidor não tem cai na parente mais próxima, com registro; nunca quebra.
+# Metadado: o pacote grande traz família, força, usos e a prova de pele na ficha; para o que subiu com o motor de antes (que
+# jogava isso fora), o mesmo dado vem de `motor/ferramentas/acervo_grande.json`, pelo id.
+FORCAS = ("suave", "media", "forte")
+PERSONALIDADE_LEGENDA = {"legenda": "classica", "legenda_adesivo": "adesivo", "legenda_cinetica": "cinetica",
+                         "legenda_cinema": "cinema", "legenda_letra": "letra", "legenda_revelada": "revelada"}
+# modelos que o overlay pagina a partir das palavras ditas e que a régua de texto (montagem/texto_caixas) mede: só estes entram
+# num filme pelo acervo. `legenda_letra` (um bloco só, sem página) e `legenda_revelada` (frase inteira, do formato revelação)
+# continuam sendo dos formatos que já os usam.
+LEGENDA_NO_FILME = ("legenda", "legenda_adesivo", "legenda_cinetica", "legenda_cinema")
+CONTRASTE_LEGENDA_MIN = 4.5                       # o mesmo mínimo da conferência (qa/legenda_contraste) e do kit
+CATEGORIA_MAE = {"vhs": "arranhado", "crt": "arranhado", "vinheta": "vazamento_luz", "gradiente": "vazamento_luz",
+                 "halacao": "vazamento_luz"}       # de onde cada categoria nova saiu (parente mais próxima)
+ARQ_PACOTE = pathlib.Path(__file__).with_name("ferramentas") / "acervo_grande.json"
+CAMPOS_META = {"lut": ("clima", "ambiente", "descricao", "intensidade", "familia", "forca", "usos", "pele", "etiquetas"),
+               "textura": ("categoria", "mistura", "descricao", "clima", "etiquetas"),
+               "legenda": ("clima", "descricao", "fundo", "contraste", "etiquetas"),
+               "broll": ("tema", "lugar", "tags", "clima", "descricao", "etiquetas")}
+_PACOTE_MEMO: dict = {}
+_ESTILO_MEMO: dict = {}
+
+
+def meta_do_pacote() -> dict:
+    """O metadado do pacote grande, pelo id: {"lut": {id: {familia, forca, usos, clima}}, "textura": {id: {categoria}},
+    "reprovados_pele": {id antigo: id protegido | None}, "familias_lut": {id: nome}}. Arquivo ausente ou ilegível: tudo
+    vazio (o acervo segue navegável só com o que a ficha de cada item traz)."""
+    try:
+        st = ARQ_PACOTE.stat()
+        chave = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {"lut": {}, "textura": {}, "reprovados_pele": {}, "familias_lut": {}}
+    if _PACOTE_MEMO.get("chave") == chave:
+        return _PACOTE_MEMO["meta"]
+    try:
+        d = json.loads(ARQ_PACOTE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    lut: dict = {}
+    for ident, m in (d.get("base_meta") or {}).items():
+        if isinstance(m, dict):
+            lut[str(ident)] = {k: m[k] for k in ("familia", "forca", "usos") if m.get(k)}
+    for it in d.get("luts") or []:
+        if isinstance(it, dict) and it.get("id"):
+            lut[str(it["id"])] = {k: it[k] for k in ("familia", "forca", "usos", "clima") if it.get(k)}
+    finas = {str(k): str(v) for k, v in (d.get("categorias_finas") or {}).items() if v in CATEGORIAS_TEXTURA}
+    textura: dict = {}
+    for it in d.get("texturas") or []:
+        if isinstance(it, dict) and it.get("id"):
+            cat = finas.get(str(it["id"])) or it.get("categoria")
+            textura[str(it["id"])] = {"categoria": cat}
+            if it.get("video"):
+                textura[f"{it['id']}-loop"] = {"categoria": cat}      # a versão em vídeo do mesmo item (acervo_gerar)
+    for ident, cat in finas.items():
+        textura.setdefault(ident, {"categoria": cat})
+    meta = {"lut": lut, "textura": textura, "familias_lut": dict(d.get("familias_lut") or {}),
+            "reprovados_pele": {str(k): (str(v) if v else None) for k, v in (d.get("reprovados_pele") or {}).items()}}
+    _PACOTE_MEMO.update(chave=chave, meta=meta)
+    return meta
+
+
+def _estilo_do_kit(ident: str) -> dict:
+    """{fundo, contraste} do estilo de legenda de mesmo id no kit (packages/kit/estilos/legendas/<id>.json); {} sem ele."""
+    if ident in _ESTILO_MEMO:
+        return _ESTILO_MEMO[ident]
+    out: dict = {}
+    try:
+        from motor import config
+        if ID_OK.match(str(ident or "")):
+            d = json.loads((config.KIT / "estilos" / "legendas" / f"{ident}.json").read_text(encoding="utf-8"))
+            out = _meta_legenda(d.get("ficha") or {})
+    except (OSError, ValueError, AttributeError):
+        out = {}
+    _ESTILO_MEMO[ident] = out
+    return out
+
+
+def _meta_lut(f: dict) -> dict:
+    """família, força, usos e prova de pele da ficha de um filtro (opcionais; valor estranho é ignorado, nunca recusa o item)."""
+    out: dict = {}
+    fam = f.get("familia")
+    if isinstance(fam, str) and 1 < len(fam.strip()) <= 40:
+        out["familia"] = fam.strip()
+    if f.get("forca") in FORCAS:
+        out["forca"] = f["forca"]
+    usos = f.get("usos")
+    if isinstance(usos, list):
+        us = list(dict.fromkeys(u.strip() for u in usos if isinstance(u, str) and 0 < len(u.strip()) <= 30))[:8]
+        if us:
+            out["usos"] = us
+    pele = f.get("pele")
+    if isinstance(pele, bool):
+        out["pele"] = {"passa": pele}
+    elif isinstance(pele, dict):
+        # a medida da prova (giro de matiz, croma, luz, estouro) em números curtos; `passa` ausente = passou (o gerador só
+        # põe no pacote o que passou)
+        med = {str(k)[:24]: round(float(v), 3) for k, v in list(pele.items())[:16]
+               if isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)}
+        out["pele"] = {**med, "passa": bool(pele.get("passa", True))}
+    return out
+
+
+def _meta_legenda(f: dict) -> dict:
+    """Em que fundo o estilo lê (`fundo`: qualquer, claro, escuro) e o contraste medido {claro, escuro, minimo}."""
+    out: dict = {}
+    fundo = f.get("fundo")
+    if isinstance(fundo, str) and 0 < len(fundo.strip()) <= 20:
+        out["fundo"] = fundo.strip()
+    ct = f.get("contraste")
+    if isinstance(ct, dict):
+        med = {k: round(float(ct[k]), 2) for k in ("claro", "escuro", "minimo")
+               if isinstance(ct.get(k), (int, float)) and not isinstance(ct.get(k), bool) and np.isfinite(ct[k])}
+        if med:
+            out["contraste"] = med
+    return out
+
+
+def completar_pelo_pacote(tipo: str, ident: str, campos: dict) -> dict:
+    """Os campos de um item com o que o pacote grande sabe dele pelo id e a ficha não trouxe: família, força e usos do filtro;
+    a categoria nova da textura (vhs, crt, vinheta, gradiente, halacao); fundo e contraste do estilo de legenda."""
+    out = dict(campos)
+    meta = meta_do_pacote()
+    if tipo == "lut":
+        m = meta["lut"].get(str(ident)) or {}
+        for k in ("familia", "forca", "usos"):
+            if k not in out and m.get(k):
+                out[k] = m[k]
+    elif tipo == "textura":
+        fina = (meta["textura"].get(str(ident)) or {}).get("categoria")
+        if fina in CATEGORIAS_TEXTURA and CATEGORIA_MAE.get(fina) == out.get("categoria"):
+            out["categoria"] = fina                # o pacote de antes dizia "arranhado"; o item é da categoria nova
+    elif tipo == "legenda":
+        e = _estilo_do_kit(str(ident))
+        for k in ("fundo", "contraste"):
+            if k not in out and e.get(k):
+                out[k] = e[k]
+    return out
+
+
+def atualizar_ficha(cfg, tipo: str, ident: str, arq: pathlib.Path, f: dict) -> bool:
+    """Regrava SÓ a ficha (campos de CAMPOS_META e o título) de um item que já está registrado com o mesmo arquivo. Campo que
+    a ficha nova não traz fica como está (reenviar um pacote antigo nunca apaga dado). Devolve se algo mudou."""
+    if tipo not in CAMPOS_META:
+        return False
+    campos = conferir_ficha(tipo, arq, f)
+    with _TRAVA:
+        itens = ler(cfg, tipo)
+        velho = next((x for x in itens if x.get("id") == ident), None)
+        if velho is None:
+            return False
+        novo = dict(velho)
+        for k in CAMPOS_META[tipo]:
+            if k in campos:
+                novo[k] = campos[k]
+        # o que nem a ficha nova nem o registro têm vem do metadado do pacote, pelo id (nunca por cima do que já está)
+        novo.update(completar_pelo_pacote(tipo, ident, {k: novo[k] for k in CAMPOS_META[tipo] if k in novo}))
+        if isinstance(f.get("titulo"), str) and f["titulo"].strip():
+            novo["titulo"] = f["titulo"].strip()[:80]
+        if novo == velho:
+            return False
+        novo["ficha_atualizada_em"] = _agora()
+        _gravar(cfg, tipo, [novo if x.get("id") == ident else x for x in itens])
+        return True
+
+
+def prova_de_pele(item: dict) -> bool | None:
+    """True = o filtro passou na prova de pele; False = reprovou (os 9 de antes da prova); None = nunca foi provado (filtro
+    que o dono subiu por fora do pacote)."""
+    p = item.get("pele")
+    if isinstance(p, dict) and "passa" in p:
+        return bool(p["passa"])
+    meta = meta_do_pacote()
+    ident = str(item.get("id") or "")
+    if ident in meta["reprovados_pele"]:
+        return False
+    return True if ident in meta["lut"] else None
+
+
+def ficha_navegavel(tipo: str, i: dict) -> dict:
+    """A ficha de um item para a navegação por família (o que a escolha e o sorteio leem)."""
+    ident = str(i.get("id"))
+    out = {"id": ident, "titulo": i.get("titulo") or ident, "etiquetas": list(i.get("etiquetas") or i.get("tags") or [])[:ETIQUETAS_MAX]}
+    if tipo == "lut":
+        c = completar_pelo_pacote("lut", ident, {k: i[k] for k in ("familia", "forca", "usos") if i.get(k)})
+        out.update(familia=c.get("familia") or "outros", forca=c.get("forca") if c.get("forca") in FORCAS else "media",
+                   usos=list(c.get("usos") or []), clima=i.get("clima") or (meta_do_pacote()["lut"].get(ident) or {}).get("clima"),
+                   pele=prova_de_pele(i), intensidade=i.get("intensidade"))
+    elif tipo == "textura":
+        c = completar_pelo_pacote("textura", ident, {"categoria": i.get("categoria")})
+        out.update(categoria=c.get("categoria") or "outras", mistura=i.get("mistura"), midia=i.get("midia") or "imagem")
+    elif tipo == "legenda":
+        c = completar_pelo_pacote("legenda", ident, {k: i[k] for k in ("fundo", "contraste") if i.get(k)})
+        ct = c.get("contraste") or {}
+        pior = min((ct[k] for k in ("claro", "escuro") if k in ct), default=None)
+        provado = c.get("fundo") == "qualquer" and pior is not None and pior >= float(ct.get("minimo") or CONTRASTE_LEGENDA_MIN)
+        out.update(modelo=i.get("modelo"), personalidade=PERSONALIDADE_LEGENDA.get(str(i.get("modelo")), "outras"),
+                   clima=i.get("clima"), fundo=c.get("fundo"), contraste=pior, props=dict(i.get("props") or {}),
+                   no_filme=i.get("modelo") in LEGENDA_NO_FILME, provado=bool(provado))
+    elif tipo == "trilha":
+        out.update(clima=clima_canonico(i.get("clima")) or (str(i.get("clima")).strip().lower()[:24] if i.get("clima") else "sem clima"),
+                   bpm=i.get("bpm"), energia=i.get("energia"))
+    return out
+
+
+TIPOS_NAVEGAVEIS = ("lut", "textura", "legenda", "trilha")
+
+
+def acervo_navegavel(cfg, arm=None, tipos=None) -> dict[str, list[dict]]:
+    """{tipo: [ficha navegável]} do que pode entrar num filme agora (ativo, licença válida, arquivo presente), por id. Tipo
+    ilegível vira lista vazia (a navegação nunca derruba a direção)."""
+    out: dict[str, list[dict]] = {}
+    for tipo in (TIPOS_NAVEGAVEIS if tipos is None else tipos):
+        try:
+            itens = trilhas_validas(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
+            out[tipo] = sorted((ficha_navegavel(tipo, i) for i in itens if i.get("id")), key=lambda x: x["id"])
+        except Exception:  # noqa: BLE001
+            out[tipo] = []
+    return out
+
+
+def _ordem(xs, ordem=()):
+    return sorted(xs, key=lambda x: (ordem.index(x) if x in ordem else len(ordem), str(x)))
+
+
+def texto_navegavel(nav: dict | None, *, usos: bool = True) -> str:
+    """O acervo inteiro em poucas linhas para o prompt do diretor: famílias de filtro com quantos há em cada força (e os usos),
+    texturas por categoria, legendas por personalidade (só as provadas em qualquer fundo, com os climas) e trilhas por clima
+    com a faixa de bpm. Sem id nenhum: o diretor escolhe a família e o motor sorteia. `usos=False` encurta (teto de tokens)."""
+    nav = nav or {}
+    linhas: list[str] = []
+    luts = nav.get("lut") or []
+    if luts:
+        fams: dict[str, list[dict]] = {}
+        for i in luts:
+            fams.setdefault(i["familia"], []).append(i)
+        linhas.append(f"Filtro de cor ({len(luts)}), `acervo.lut` = {{\"familia\", \"forca\"}}:")
+        for fam in sorted(fams):
+            its = fams[fam]
+            forcas = ", ".join(f"{fo} {sum(1 for i in its if i['forca'] == fo)}" for fo in FORCAS if any(i["forca"] == fo for i in its))
+            us = _ordem({u for i in its for u in i.get("usos") or []})
+            linhas.append(f"- {fam}: {forcas}" + (f" · {', '.join(us)}" if usos and us else ""))
+    tex = nav.get("textura") or []
+    if tex:
+        cats: dict[str, int] = {}
+        for i in tex:
+            cats[i["categoria"]] = cats.get(i["categoria"], 0) + 1
+        linhas.append(f"Textura ({len(tex)}), `acervo.textura` = {{\"categoria\"}}: "
+                      + ", ".join(f"{c} {n}" for c, n in sorted(cats.items())) + ".")
+    leg = [i for i in nav.get("legenda") or [] if i.get("no_filme") and i.get("provado")]
+    if leg:
+        pers: dict[str, list[dict]] = {}
+        for i in leg:
+            pers.setdefault(i["personalidade"], []).append(i)
+        linhas.append(f"Legenda ({len(leg)} estilos com contraste medido), `acervo.legenda` = {{\"personalidade\", \"clima\"}}: "
+                      + "; ".join(f"{p} {len(its)}" + (f" ({', '.join(_ordem({str(i['clima']) for i in its if i.get('clima')}))})" if usos else "")
+                                  for p, its in sorted(pers.items())) + ".")
+    tri = nav.get("trilha") or []
+    if tri:
+        climas: dict[str, list[dict]] = {}
+        for i in tri:
+            climas.setdefault(i["clima"], []).append(i)
+
+        def faixa(its):
+            b = sorted(float(i["bpm"]) for i in its if isinstance(i.get("bpm"), (int, float)) and i["bpm"])
+            return f" ({b[0]:.0f}-{b[-1]:.0f} bpm)" if b and b[-1] - b[0] >= 1 else (f" ({b[0]:.0f} bpm)" if b else "")
+        linhas.append(f"Trilhas ({len(tri)}) por clima (`trilha.clima`; o id é o do cabeçalho do catálogo): "
+                      + "; ".join(f"{c} {len(its)}{faixa(its)}" for c, its in sorted(climas.items())) + ".")
+    return "\n".join(linhas)
+
+
+_VIZINHA = {"suave": ("media", "forte"), "media": ("suave", "forte"), "forte": ("media", "suave")}
+PARENTE_MIN = {"lut": 2.5, "textura": 2.0, "legenda": 4.0}
+
+
+def _parentesco(tipo: str, alvo: dict, i: dict) -> float:
+    """Quanto o item `i` parece com o que foi pedido (`alvo`): família/categoria/personalidade pesa mais; depois força, uso,
+    clima e etiqueta. 0 = nada em comum."""
+    s = 0.0
+    if tipo == "lut":
+        # preto e branco só é parente de preto e branco: trocar cor por P&B (ou o contrário) muda o filme, não o varia
+        if alvo.get("familia") and (alvo["familia"] == "pb") != (i.get("familia") == "pb"):
+            return 0.0
+        s += 4.0 if alvo.get("familia") and i.get("familia") == alvo["familia"] else 0.0
+        if alvo.get("forca") in FORCAS:
+            s += 1.0 if i.get("forca") == alvo["forca"] else (0.5 if i.get("forca") == _VIZINHA[alvo["forca"]][0] else 0.0)
+        us, meus = list(alvo.get("usos") or []), set(i.get("usos") or [])
+        if alvo.get("uso") and alvo["uso"] in meus:
+            s += 1.5                                       # o uso do pedido (varejo, evento...) pesa mais que os da família
+        s += min(1.0, 0.5 * len({u for u in us if u != alvo.get("uso")} & meus))
+        s += 1.5 if alvo.get("clima") and i.get("clima") == alvo["clima"] else 0.0
+    elif tipo == "textura":
+        ca, ci = alvo.get("categoria"), i.get("categoria")
+        if ca and ci == ca:
+            s += 4.0
+        elif ca and (CATEGORIA_MAE.get(ca) == ci or CATEGORIA_MAE.get(ci) == ca
+                     or (CATEGORIA_MAE.get(ca) and CATEGORIA_MAE.get(ca) == CATEGORIA_MAE.get(ci))):
+            s += 2.0
+        s += 0.5 if alvo.get("mistura") and i.get("mistura") == alvo["mistura"] else 0.0
+    elif tipo == "legenda":
+        s += 4.0 if alvo.get("personalidade") and i.get("personalidade") == alvo["personalidade"] else 0.0
+        s += 2.0 if alvo.get("clima") and clima_canonico(i.get("clima")) == clima_canonico(alvo["clima"]) else 0.0
+    s += 0.25 * len({str(e).lower() for e in alvo.get("etiquetas") or []} & {str(e).lower() for e in i.get("etiquetas") or []})
+    return s
+
+
+def _alvo_do_pedido(tipo: str, pedido: dict, itens: dict[str, dict]) -> dict:
+    """O que o pedido quer, em campos comparáveis: o que ele escreveu, mais o que o pacote sabe do id pedido (item que ainda
+    não subiu ao servidor) e, no filtro, a família escrita no lugar do id."""
+    alvo = {k: pedido[k] for k in ("familia", "forca", "categoria", "personalidade", "clima", "uso") if pedido.get(k)}
+    pid = str(pedido.get("id") or "")
+    meta = meta_do_pacote()
+    if pid and pid not in itens:
+        if tipo == "lut":
+            m = meta["lut"].get(pid) or ({"familia": pid} if pid in meta["familias_lut"] else {})
+            for k in ("familia", "forca", "usos", "clima"):
+                if k not in alvo and m.get(k):
+                    alvo[k] = m[k]
+        elif tipo == "textura":
+            cat = (meta["textura"].get(pid) or {}).get("categoria") or (pid if pid in CATEGORIAS_TEXTURA else None)
+            if cat and "categoria" not in alvo:
+                alvo["categoria"] = cat
+        elif tipo == "legenda":
+            p = next((v for v in PERSONALIDADE_LEGENDA.values() if pid.startswith(v + "-") or pid == v), None)
+            if p and "personalidade" not in alvo:
+                alvo["personalidade"] = p
+        alvo.setdefault("etiquetas", [t for t in re.split(r"[-_ ]+", pid) if len(t) > 2])
+    if tipo == "lut" and alvo.get("familia"):
+        # o que o pacote sabe da FAMÍLIA pedida (para achar a parente quando o servidor não a tem): os usos e o clima dela
+        da_fam = [m for m in meta["lut"].values() if m.get("familia") == alvo["familia"]]
+        if da_fam and not alvo.get("usos"):
+            alvo["usos"] = sorted({u for m in da_fam for u in m.get("usos") or []})
+        climas = [m["clima"] for m in da_fam if m.get("clima")]
+        if climas and not alvo.get("clima"):
+            alvo["clima"] = max(sorted(set(climas)), key=climas.count)
+    if alvo.get("uso"):
+        alvo["usos"] = [alvo["uso"]] + [u for u in alvo.get("usos") or [] if u != alvo["uso"]]
+    return alvo
+
+
+def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evitar=(), semente: str = "",
+                       pessoa: bool = True) -> tuple[dict | None, str, str]:
+    """(ficha, como, motivo) do item que atende ao pedido da direção para `tipo` (lut, textura, legenda).
+    `pedido`: {"id"} (item pelo nome) e/ou {"familia", "forca", "uso"} (filtro), {"categoria"} (textura),
+    {"personalidade", "clima"} (legenda). `como`:
+      - "id": o item pedido pelo nome, que existe no servidor;
+      - "protegido": o item pedido reprovou na prova de pele e há pessoa em cena: entrou a versão protegida (a gêmea
+        `-pele` ou a mais parecida da mesma família que passou);
+      - "familia": sorteado dentro da família (categoria, personalidade) pedida: força e uso pedidos primeiro, fora do que
+        os últimos filmes usaram (`evitar`), nunca um reprovado na pele quando há outro; o desempate varia com a `semente`;
+      - "parente": o pedido não existe no servidor; entrou o mais parecido que existe;
+      - "nenhum": nada serve (ficha None): o filme segue como se a direção não tivesse escolhido.
+    Legenda só sorteia estilo provado em qualquer fundo e de modelo que o overlay pagina (LEGENDA_NO_FILME)."""
+    pedido = pedido if isinstance(pedido, dict) else {}
+    todos = [i for i in (nav or {}).get(tipo) or [] if isinstance(i, dict) and i.get("id")]
+    if tipo == "legenda":
+        todos = [i for i in todos if i.get("no_filme")]
+    itens = {i["id"]: i for i in todos}
+    if not todos:
+        return None, "nenhum", f"o acervo do servidor não tem {_NOMES_TIPO.get(tipo, tipo).lower()}"
+    evitar = [str(e) for e in (evitar or []) if e]
+    meta = meta_do_pacote()
+    pid = str(pedido.get("id") or "")
+
+    def sorte(cands: list[dict]) -> dict:
+        livres = [i for i in cands if i["id"] not in evitar] or cands
+        return min(livres, key=lambda i: (_sorteio(semente, i["id"]), i["id"]))
+
+    def seguros(cands: list[dict]) -> list[dict]:
+        if tipo == "lut" and pessoa:
+            return [i for i in cands if i.get("pele") is not False] or cands
+        if tipo == "legenda":
+            return [i for i in cands if i.get("provado")]
+        return cands
+
+    if pid and pid in itens:
+        it = itens[pid]
+        if tipo == "lut" and pessoa and it.get("pele") is False:
+            gemea = meta["reprovados_pele"].get(pid)
+            if gemea and gemea in itens and itens[gemea].get("pele") is not False:
+                return itens[gemea], "protegido", f"«{pid}» reprovou na prova de pele; entrou «{gemea}», com a pele protegida"
+            irmaos = [i for i in todos if i["familia"] == it["familia"] and i.get("pele") is True]
+            if irmaos:
+                esc = sorte([i for i in irmaos if i["forca"] == it["forca"]] or irmaos)
+                return esc, "protegido", f"«{pid}» reprovou na prova de pele; entrou «{esc['id']}», da mesma família e com a pele protegida"
+            return it, "id", f"«{pid}» reprovou na prova de pele e o servidor não tem versão protegida da família; ficou ele"
+        if tipo == "legenda" and not it.get("provado"):
+            irmaos = [i for i in todos if i["personalidade"] == it["personalidade"] and i.get("provado")]
+            if not irmaos:
+                return None, "nenhum", f"estilo de legenda «{pid}» não tem contraste medido em qualquer fundo; ficou a legenda da linguagem"
+            esc = sorte(irmaos)
+            return esc, "parente", f"estilo «{pid}» não tem contraste medido em qualquer fundo; entrou «{esc['id']}», da mesma personalidade"
+        return it, "id", ""
+
+    alvo = _alvo_do_pedido(tipo, pedido, itens)
+    campo = {"lut": "familia", "textura": "categoria", "legenda": "personalidade"}[tipo]
+    quer = alvo.get(campo)
+    if not quer and not pid:
+        return None, "nenhum", ""
+    cands = seguros([i for i in todos if quer and i.get(campo) == quer])
+    if cands:
+        if tipo == "lut":
+            fo = alvo.get("forca")
+            if fo in FORCAS:
+                cands = next(([i for i in cands if i["forca"] == f] for f in (fo,) + _VIZINHA[fo]
+                              if any(i["forca"] == f for i in cands)), cands)
+            us = set(alvo.get("usos") or [])
+            cands = [i for i in cands if us & set(i.get("usos") or [])] or cands
+        elif tipo == "legenda" and alvo.get("clima"):
+            cands = [i for i in cands if clima_canonico(i.get("clima")) == clima_canonico(alvo["clima"])
+                     or str(i.get("clima")) == str(alvo["clima"])] or cands
+        esc = sorte(cands)
+        if pid:
+            return esc, "parente", f"«{pid}» não está no acervo do servidor; entrou «{esc['id']}», da mesma {campo} ({quer})"
+        return esc, "familia", ""
+    # a família (categoria, personalidade) pedida não existe no servidor: o mais parecido que existe
+    # parente de verdade: no filtro, pelo menos dois sinais em comum (uso, clima, força); na textura, a categoria de onde a
+    # pedida saiu; na legenda, só a mesma personalidade. Menos que isso não é parente: vale o padrão da linguagem.
+    pont = [(round(_parentesco(tipo, alvo, i), 3), i) for i in seguros(todos)]
+    melhor = max((p for p, _ in pont), default=0.0)
+    if melhor < PARENTE_MIN[tipo]:
+        return None, "nenhum", (f"{campo} «{quer or pid}» não existe no acervo do servidor e nada parecido o bastante foi achado; "
+                                "ficou o padrão da linguagem")
+    esc = sorte([i for p, i in pont if p == melhor])
+    return esc, "parente", (f"{campo} «{quer or pid}» não existe no acervo do servidor; entrou «{esc['id']}» "
+                            f"({esc.get(campo)}), a parente mais próxima")
