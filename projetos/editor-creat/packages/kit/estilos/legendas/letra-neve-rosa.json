@@ -1,0 +1,20 @@
+{
+ "modelo": "legenda_letra",
+ "props": {
+  "cor": "#FFFFFF",
+  "corChave": "#FF5C8A",
+  "tamanho": 96,
+  "y": 0.64
+ },
+ "ficha": {
+  "titulo": "Letra neve e rosa",
+  "etiquetas": [
+   "letra",
+   "moda",
+   "beleza",
+   "leve"
+  ],
+  "clima": "varejo",
+  "descricao": "Branco limpo com chave rosa: moda, beleza, loja de acessórios."
+ }
+}

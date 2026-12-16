@@ -195,6 +195,174 @@
    "wb": 0.4,
    "dessatura": true,
    "desc": "Mesma praça, mais lembrança que presente: um pouco mais quente e menos saturada (blocos de memória do Reel O Mestre)."
+  },
+  "bastidor_quente": {
+   "nome": "Bastidor quente",
+   "lift": [
+    0.004,
+    0.0,
+    0.0
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.03,
+    1.0,
+    0.97
+   ],
+   "con": 0.15,
+   "sat": 1.08,
+   "pele": 0.7,
+   "alvo": 0.46,
+   "wb": 0.6,
+   "desc": "16/12 (linguagem bastidor_vivo): pretos levemente quentes, contraste médio e cor viva; a luz do lugar ainda aparece."
+  },
+  "institucional_limpo": {
+   "nome": "Institucional limpo",
+   "lift": [
+    0.0,
+    0.0,
+    0.002
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.01,
+    1.0,
+    0.99
+   ],
+   "con": 0.1,
+   "sat": 1.03,
+   "pele": 0.75,
+   "alvo": 0.48,
+   "wb": 0.8,
+   "desc": "16/12 (linguagens comunicado_claro e institucional_premium): branco corrigido de verdade, contraste baixo, nada de tinta: parece caro e sério."
+  },
+  "comercial_vivo": {
+   "nome": "Comercial vivo",
+   "lift": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.04,
+    1.0,
+    0.95
+   ],
+   "con": 0.14,
+   "sat": 1.14,
+   "pele": 0.75,
+   "alvo": 0.5,
+   "wb": 0.7,
+   "desc": "16/12 (linguagem oferta_varejo): produto saltando, quente e claro, pele protegida (encarte de supermercado em movimento)."
+  },
+  "treino_contraste": {
+   "nome": "Treino em contraste",
+   "lift": [
+    0.006,
+    0.0,
+    0.0
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.03,
+    1.0,
+    0.97
+   ],
+   "con": 0.26,
+   "sat": 1.0,
+   "pele": 0.7,
+   "alvo": 0.4,
+   "wb": 0.6,
+   "desc": "16/12 (linguagem treino_energia): contraste forte e textura (suor, músculo, ferro), sombras densas sem esmagar."
+  },
+  "cinema_ambar": {
+   "nome": "Cinema âmbar",
+   "lift": [
+    0.0,
+    0.004,
+    0.012
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.05,
+    1.0,
+    0.94
+   ],
+   "con": 0.18,
+   "sat": 1.02,
+   "pele": 0.8,
+   "alvo": 0.42,
+   "wb": 0.45,
+   "desc": "16/12 (linguagem cinema_documental): sombras frias e altas âmbar (separação de cinema), pele protegida, sem lavar a cor."
+  },
+  "tech_frio": {
+   "nome": "Tecnologia fria",
+   "lift": [
+    0.0,
+    0.004,
+    0.014
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    0.99
+   ],
+   "gain": [
+    0.99,
+    1.0,
+    1.03
+   ],
+   "con": 0.14,
+   "sat": 1.02,
+   "pele": 0.8,
+   "alvo": 0.46,
+   "wb": 0.7,
+   "desc": "16/12 (linguagem tech_preciso): branco frio de bancada, azul nas sombras, pele protegida para não esverdear."
+  },
+  "vlog_suave": {
+   "nome": "Vlog suave",
+   "lift": [
+    0.012,
+    0.01,
+    0.008
+   ],
+   "gamma": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "gain": [
+    1.03,
+    1.0,
+    0.97
+   ],
+   "con": 0.08,
+   "sat": 1.05,
+   "pele": 0.7,
+   "alvo": 0.5,
+   "wb": 0.6,
+   "desc": "16/12 (linguagem vlog_leve): pretos levantados de leve, quente e claro, contraste baixo (luz de fim de tarde)."
   }
  }
 }

@@ -50,12 +50,18 @@ import minimapa from "./modelos/minimapa.js";
 import fecho_logo from "./modelos/fecho_logo.js";
 import gps_rota from "./modelos/gps_rota.js";
 import segue_perfil from "./modelos/segue_perfil.js";
+// onda 5 (16/12): blocos de fora reescritos (21st.dev, MIT: corte vertical, marca-texto, contador) e produto na palavra
+import corte_vertical from "./modelos/corte_vertical.js";
+import marca_texto from "./modelos/marca_texto.js";
+import contador from "./modelos/contador.js";
+import produto_palavra from "./modelos/produto_palavra.js";
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
 Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
 Object.assign(modelos, { minimapa });
 Object.assign(modelos, { fecho_logo });
 Object.assign(modelos, { gps_rota, segue_perfil });
+Object.assign(modelos, { corte_vertical, marca_texto, contador, produto_palavra });
 
 async function fontes() {
   await Promise.all([

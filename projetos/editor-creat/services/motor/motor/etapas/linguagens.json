@@ -1,0 +1,1029 @@
+{
+ "versao": "1",
+ "descricao": "16/12 (releitura, onda 5, «cada filme com a sua cara»): as linguagens de vídeo do editor. Cada uma é um sistema fechado: tipografia, paleta, cor da imagem, grafismos do kit permitidos, banco de transições curado (só o que existe no motor), curva de câmera, densidade de texto, mixagem e fecho próprios. Lida por motor/etapas/linguagens.py (registro único) e pelo resolvedor; o texto para o prompt sai de linguagens.texto_para_prompt(). Por quê: até 15/12 os 4 modelos de vídeo dividiam o mesmo gancho, fecho, legenda, trilha e transições, e dois filmes de nichos diferentes saíam iguais (diagnóstico de 15/12, ~100% de semelhança em gancho, fecho e trilha).",
+ "linguagens": {
+  "bastidor_vivo": {
+   "nome": "Bastidor vivo",
+   "tipos_video": [
+    "evento",
+    "bastidor"
+   ],
+   "modelos": [
+    "evento-reel"
+   ],
+   "quando_usar": "Bastidor e evento da casa ou do cliente: a fala para a câmera é a espinha e o dia entra como prova. Energia de quem está lá.",
+   "quando_nao_usar": "Comunicado formal, preço de oferta ou fala reflexiva longa (use comunicado_claro, oferta_varejo ou cinema_documental).",
+   "pulo_do_gato": "a pessoa do plano que entra revela o resto (transição pessoa) e a câmera deriva como quem anda junto, parando só para a frase forte.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 900
+    },
+    "legenda": {
+     "familia": "inter",
+     "peso": 800
+    },
+    "apoio": {
+     "familia": "JetBrains Mono",
+     "peso": 700
+    }
+   },
+   "paleta": {
+    "principal": "#E5231B",
+    "apoio": "#F4EFE4",
+    "fundo": "#0A0D12",
+    "destaque": "#F5B84D"
+   },
+   "cor": {
+    "padrao": "bastidor_quente",
+    "permitidos": [
+     "bastidor_quente",
+     "neutro",
+     "palco",
+     "rua_noite",
+     "rua_dia",
+     "loja"
+    ]
+   },
+   "cor_grafismo": "vermelho",
+   "legenda": {
+    "estilo": "padrao",
+    "estilos": [
+     "padrao",
+     "cinetico"
+    ],
+    "familia": "inter",
+    "familias": [
+     "inter",
+     "inter_cinetica"
+    ],
+    "cor": "vermelho",
+    "cores": [
+     "vermelho",
+     "ambar"
+    ],
+    "peso": "forte",
+    "pesos": [
+     "forte",
+     "regular"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "entrada",
+    "y": 0.42,
+    "cantos": true
+   },
+   "grafismos": [
+    "rotulo",
+    "palavra_tela",
+    "chip",
+    "abas",
+    "carimbo",
+    "minimapa",
+    "cartao_numero",
+    "cartao_tipo",
+    "chip_serie"
+   ],
+   "texto_tela": [
+    "rotulo",
+    "palavra_tela"
+   ],
+   "transicoes": [
+    "pessoa",
+    "chicote",
+    "whip",
+    "mascara",
+    "match",
+    "corte_batida",
+    "DirectionalWarp"
+   ],
+   "camera": {
+    "curva": [
+     "parado",
+     "deriva",
+     "afastar",
+     "parado",
+     "deriva",
+     "troca_eixo"
+    ],
+    "punch_no_auge": true
+   },
+   "fx_pico": "bloom",
+   "densidade": {
+    "texto_por_bloco": 2,
+    "nota": "um rótulo por ideia; nada de texto em cima de texto"
+   },
+   "mix": {
+    "musica_db": -14,
+    "ducking": {
+     "db": 10,
+     "desce": 0.4,
+     "sobe": 0.55
+    }
+   },
+   "trilha": {
+    "climas": [
+     "energia",
+     "pulsante",
+     "urbano"
+    ]
+   },
+   "fecho": {
+    "tipo": "logo",
+    "modelo": "fecho_logo",
+    "dur": 1.8
+   }
+  },
+  "comunicado_claro": {
+   "nome": "Comunicado claro",
+   "tipos_video": [
+    "empresa",
+    "depoimento"
+   ],
+   "modelos": [
+    "empresa-institucional"
+   ],
+   "quando_usar": "Aviso, comunicado, mudança de horário, recado de gestor: a mensagem tem de chegar inteira e sem ruído.",
+   "quando_nao_usar": "Oferta com preço, treino, bastidor de festa: a sobriedade vira tédio.",
+   "pulo_do_gato": "silêncio visual: planos parados que se abrem devagar (afastar) e um único cartão de texto que diz a frase que importa; a cor limpa faz parecer caro.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 800
+    },
+    "legenda": {
+     "familia": "inter",
+     "peso": 700
+    },
+    "apoio": {
+     "familia": "Inter",
+     "peso": 500
+    }
+   },
+   "paleta": {
+    "principal": "#1F3A5F",
+    "apoio": "#F5F5F2",
+    "fundo": "#101418",
+    "destaque": "#F5B84D"
+   },
+   "cor": {
+    "padrao": "institucional_limpo",
+    "permitidos": [
+     "institucional_limpo",
+     "neutro",
+     "rua_dia",
+     "loja"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "padrao",
+    "estilos": [
+     "padrao"
+    ],
+    "familia": "inter",
+    "familias": [
+     "inter"
+    ],
+    "cor": "ambar",
+    "cores": [
+     "ambar"
+    ],
+    "peso": "regular",
+    "pesos": [
+     "regular",
+     "forte"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "quadro0",
+    "y": 0.4,
+    "cantos": false
+   },
+   "grafismos": [
+    "rotulo",
+    "cartao_tipo",
+    "checklist",
+    "chip",
+    "cartao_relogio"
+   ],
+   "texto_tela": [
+    "rotulo"
+   ],
+   "transicoes": [
+    "corte_batida",
+    "fade",
+    "match",
+    "luma",
+    "DuotoneFade"
+   ],
+   "camera": {
+    "curva": [
+     "parado",
+     "afastar",
+     "parado",
+     "parado",
+     "afastar"
+    ],
+    "punch_no_auge": false
+   },
+   "fx_pico": null,
+   "densidade": {
+    "texto_por_bloco": 1,
+    "nota": "no máximo um texto por bloco; o rótulo nomeia, não repete a fala"
+   },
+   "mix": {
+    "musica_db": -19,
+    "ducking": {
+     "db": 12,
+     "desce": 0.6,
+     "sobe": 0.9
+    }
+   },
+   "trilha": {
+    "climas": [
+     "calmo",
+     "corporativo",
+     "suave"
+    ]
+   },
+   "fecho": {
+    "tipo": "texto",
+    "modelo": "cartao_tipo",
+    "dur": 1.8
+   }
+  },
+  "oferta_varejo": {
+   "nome": "Oferta de varejo",
+   "tipos_video": [
+    "anuncio"
+   ],
+   "modelos": [
+    "anuncio-produto"
+   ],
+   "quando_usar": "Supermercado, loja, produto com preço e prazo: o olho tem de achar o produto e o número em 1 segundo.",
+   "quando_nao_usar": "Fala de autoridade, comunicado sério, história emocional.",
+   "pulo_do_gato": "o preço bate no tempo da música (cartão de número na palavra do valor) e o punch só acontece no AUGE, quando a oferta é dita.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Anton",
+     "peso": 400
+    },
+    "legenda": {
+     "familia": "inter_cinetica",
+     "peso": 900
+    },
+    "apoio": {
+     "familia": "Inter",
+     "peso": 800
+    }
+   },
+   "paleta": {
+    "principal": "#E5231B",
+    "apoio": "#FFD23F",
+    "fundo": "#141008",
+    "destaque": "#FFFFFF"
+   },
+   "cor": {
+    "padrao": "comercial_vivo",
+    "permitidos": [
+     "comercial_vivo",
+     "loja",
+     "rua_dia",
+     "neutro"
+    ]
+   },
+   "cor_grafismo": "vermelho",
+   "legenda": {
+    "estilo": "cinetico",
+    "estilos": [
+     "cinetico",
+     "padrao"
+    ],
+    "familia": "inter_cinetica",
+    "familias": [
+     "inter_cinetica",
+     "inter"
+    ],
+    "cor": "vermelho",
+    "cores": [
+     "vermelho",
+     "ambar"
+    ],
+    "peso": "forte",
+    "pesos": [
+     "forte"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "entrada",
+    "y": 0.36,
+    "cantos": true
+   },
+   "grafismos": [
+    "cartao_numero",
+    "palavra_cores",
+    "palavra_tela",
+    "carimbo",
+    "rotulo",
+    "vitrine",
+    "receita"
+   ],
+   "texto_tela": [
+    "palavra_tela",
+    "carimbo",
+    "rotulo"
+   ],
+   "transicoes": [
+    "impacto",
+    "flash",
+    "zoom_blur",
+    "whip",
+    "pixelize",
+    "corte_batida",
+    "CircleOpen"
+   ],
+   "camera": {
+    "curva": [
+     "parado",
+     "punch_auge",
+     "deriva",
+     "parado",
+     "afastar"
+    ],
+    "punch_no_auge": true
+   },
+   "fx_pico": "bloom",
+   "densidade": {
+    "texto_por_bloco": 3,
+    "nota": "produto, preço e prazo podem ir juntos, cada um na palavra que o diz"
+   },
+   "mix": {
+    "musica_db": -13,
+    "ducking": {
+     "db": 9,
+     "desce": 0.3,
+     "sobe": 0.45
+    }
+   },
+   "trilha": {
+    "climas": [
+     "energia",
+     "alegre",
+     "festa"
+    ]
+   },
+   "fecho": {
+    "tipo": "logo",
+    "modelo": "fecho_logo",
+    "dur": 1.5
+   }
+  },
+  "treino_energia": {
+   "nome": "Treino e energia",
+   "tipos_video": [
+    "anuncio",
+    "evento",
+    "daily_vlog"
+   ],
+   "modelos": [
+    "anuncio-produto",
+    "evento-reel"
+   ],
+   "quando_usar": "Academia, esporte, desafio, transformação física: força, suor, contagem e ritmo.",
+   "quando_nao_usar": "Comunicado, produto de prateleira, depoimento calmo.",
+   "pulo_do_gato": "troca de eixo no golpe (o mesmo movimento visto de outro ponto) e glitch só na virada da música; números grandes contam junto com a série.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Anton",
+     "peso": 400
+    },
+    "legenda": {
+     "familia": "inter_cinetica",
+     "peso": 900
+    },
+    "apoio": {
+     "familia": "JetBrains Mono",
+     "peso": 700
+    }
+   },
+   "paleta": {
+    "principal": "#F5B84D",
+    "apoio": "#F4EFE4",
+    "fundo": "#060606",
+    "destaque": "#E5231B"
+   },
+   "cor": {
+    "padrao": "treino_contraste",
+    "permitidos": [
+     "treino_contraste",
+     "academia",
+     "neutro",
+     "palco"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "cinetico",
+    "estilos": [
+     "cinetico"
+    ],
+    "familia": "inter_cinetica",
+    "familias": [
+     "inter_cinetica"
+    ],
+    "cor": "ambar",
+    "cores": [
+     "ambar",
+     "vermelho"
+    ],
+    "peso": "forte",
+    "pesos": [
+     "forte"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "entrada",
+    "y": 0.3,
+    "cantos": false
+   },
+   "grafismos": [
+    "cartao_relogio",
+    "cartao_numero",
+    "palavra_contorno",
+    "stats",
+    "hud",
+    "semana",
+    "palavra_tela"
+   ],
+   "texto_tela": [
+    "palavra_tela",
+    "rotulo"
+   ],
+   "transicoes": [
+    "glitch",
+    "chicote",
+    "impacto",
+    "zoom_blur",
+    "flash",
+    "corte_batida",
+    "GlitchDisplace"
+   ],
+   "camera": {
+    "curva": [
+     "troca_eixo",
+     "parado",
+     "deriva",
+     "afastar",
+     "punch_auge",
+     "parado"
+    ],
+    "punch_no_auge": true
+   },
+   "fx_pico": "bloom",
+   "densidade": {
+    "texto_por_bloco": 2,
+    "nota": "número e palavra de ordem; nada de frase longa na tela"
+   },
+   "mix": {
+    "musica_db": -12,
+    "ducking": {
+     "db": 8,
+     "desce": 0.25,
+     "sobe": 0.4
+    }
+   },
+   "trilha": {
+    "climas": [
+     "energia",
+     "intenso",
+     "pesado"
+    ]
+   },
+   "fecho": {
+    "tipo": "logo",
+    "modelo": "fecho_logo",
+    "dur": 1.6
+   }
+  },
+  "cinema_documental": {
+   "nome": "Cinema documental",
+   "tipos_video": [
+    "depoimento",
+    "bastidor",
+    "empresa"
+   ],
+   "modelos": [
+    "evento-reel",
+    "empresa-institucional"
+   ],
+   "quando_usar": "História, depoimento, Mesa de Negócios, fala reflexiva ou de autoridade: o peso está na frase, não no efeito.",
+   "quando_nao_usar": "Oferta com preço, treino, anúncio rápido.",
+   "pulo_do_gato": "planos longos que respiram (parado, afastar, deriva lenta), a frase-chave em serifa dourada e a pessoa revelando o próximo plano.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 300
+    },
+    "legenda": {
+     "familia": "inter_serifa",
+     "peso": 300
+    },
+    "apoio": {
+     "familia": "Cormorant Garamond",
+     "peso": 500
+    }
+   },
+   "paleta": {
+    "principal": "#D9B45A",
+    "apoio": "#EDE6DE",
+    "fundo": "#0B0E10",
+    "destaque": "#3E6B73"
+   },
+   "cor": {
+    "padrao": "cinema_ambar",
+    "permitidos": [
+     "cinema_ambar",
+     "neutro",
+     "rua_noite",
+     "palco",
+     "matriz_memoria",
+     "matriz_pos_chuva"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "cinema",
+    "estilos": [
+     "cinema"
+    ],
+    "familia": "inter_serifa",
+    "familias": [
+     "inter_serifa"
+    ],
+    "cor": "ambar",
+    "cores": [
+     "ambar"
+    ],
+    "peso": "regular",
+    "pesos": [
+     "regular"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "quadro0",
+    "y": 0.46,
+    "cantos": false
+   },
+   "grafismos": [
+    "chip_serie",
+    "cartao_tipo",
+    "moldura_cartao",
+    "papel",
+    "chip"
+   ],
+   "texto_tela": [
+    "rotulo"
+   ],
+   "transicoes": [
+    "fade",
+    "luma",
+    "pessoa",
+    "match",
+    "corte_batida",
+    "Dreamy",
+    "FilmBurn"
+   ],
+   "camera": {
+    "curva": [
+     "parado",
+     "afastar",
+     "deriva",
+     "parado",
+     "afastar",
+     "parado"
+    ],
+    "punch_no_auge": false
+   },
+   "fx_pico": null,
+   "densidade": {
+    "texto_por_bloco": 1,
+    "nota": "pouco texto; a frase-chave da legenda é o título"
+   },
+   "mix": {
+    "musica_db": -16,
+    "ducking": {
+     "db": 12,
+     "desce": 0.6,
+     "sobe": 0.9
+    }
+   },
+   "trilha": {
+    "climas": [
+     "emocional",
+     "cinematico",
+     "piano"
+    ]
+   },
+   "fecho": {
+    "tipo": "texto",
+    "modelo": "cartao_tipo",
+    "dur": 2.0
+   }
+  },
+  "tech_preciso": {
+   "nome": "Tecnologia precisa",
+   "tipos_video": [
+    "anuncio",
+    "empresa"
+   ],
+   "modelos": [
+    "anuncio-produto",
+    "empresa-institucional"
+   ],
+   "quando_usar": "Loja de informática, assistência técnica, software, peça e especificação: precisão, número e interface.",
+   "quando_nao_usar": "Festa, depoimento emocional, comida.",
+   "pulo_do_gato": "HUD e rótulos que decodificam na palavra técnica, transição em mosaico só onde a imagem troca de assunto e a câmera desliza de lado como quem examina a peça.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 800
+    },
+    "legenda": {
+     "familia": "inter",
+     "peso": 700
+    },
+    "apoio": {
+     "familia": "JetBrains Mono",
+     "peso": 700
+    }
+   },
+   "paleta": {
+    "principal": "#2FA4E7",
+    "apoio": "#E8EEF2",
+    "fundo": "#0A0F14",
+    "destaque": "#F5B84D"
+   },
+   "cor": {
+    "padrao": "tech_frio",
+    "permitidos": [
+     "tech_frio",
+     "neutro",
+     "loja",
+     "rua_noite"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "padrao",
+    "estilos": [
+     "padrao",
+     "cinetico"
+    ],
+    "familia": "inter",
+    "familias": [
+     "inter",
+     "inter_cinetica"
+    ],
+    "cor": "ambar",
+    "cores": [
+     "ambar",
+     "vermelho"
+    ],
+    "peso": "forte",
+    "pesos": [
+     "regular",
+     "forte"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "quadro0",
+    "y": 0.34,
+    "cantos": true
+   },
+   "grafismos": [
+    "hud",
+    "rotulo",
+    "stats",
+    "checklist",
+    "laboratorio",
+    "camadas"
+   ],
+   "texto_tela": [
+    "rotulo",
+    "carimbo"
+   ],
+   "transicoes": [
+    "pixelize",
+    "luma",
+    "match",
+    "glitch",
+    "corte_batida",
+    "Hexagonalize"
+   ],
+   "camera": {
+    "curva": [
+     "deriva",
+     "parado",
+     "afastar",
+     "deriva",
+     "parado"
+    ],
+    "punch_no_auge": true
+   },
+   "fx_pico": null,
+   "densidade": {
+    "texto_por_bloco": 2,
+    "nota": "especificação curta (modelo, número, prazo); nunca parágrafo"
+   },
+   "mix": {
+    "musica_db": -15,
+    "ducking": {
+     "db": 10,
+     "desce": 0.4,
+     "sobe": 0.6
+    }
+   },
+   "trilha": {
+    "climas": [
+     "eletronico",
+     "tecnologia",
+     "minimal"
+    ]
+   },
+   "fecho": {
+    "tipo": "logo",
+    "modelo": "fecho_logo",
+    "dur": 1.7
+   }
+  },
+  "vlog_leve": {
+   "nome": "Vlog leve",
+   "tipos_video": [
+    "daily_vlog",
+    "bastidor"
+   ],
+   "modelos": [
+    "daily-vlog"
+   ],
+   "quando_usar": "Dia a dia, rotina, vlog, receita, passeio: proximidade e humor, como conversa com amigo.",
+   "quando_nao_usar": "Comunicado, oferta de preço, institucional.",
+   "pulo_do_gato": "corte no gesto (match) e a câmera que vai junto de lado; a palavra engraçada ganha cor letra a letra.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 900
+    },
+    "legenda": {
+     "familia": "inter",
+     "peso": 800
+    },
+    "apoio": {
+     "familia": "Inter",
+     "peso": 600
+    }
+   },
+   "paleta": {
+    "principal": "#FF7A59",
+    "apoio": "#FFF4E6",
+    "fundo": "#1A1210",
+    "destaque": "#2EC4B6"
+   },
+   "cor": {
+    "padrao": "vlog_suave",
+    "permitidos": [
+     "vlog_suave",
+     "rua_dia",
+     "neutro",
+     "loja",
+     "rua_noite"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "padrao",
+    "estilos": [
+     "padrao",
+     "cinetico"
+    ],
+    "familia": "inter",
+    "familias": [
+     "inter",
+     "inter_cinetica"
+    ],
+    "cor": "vermelho",
+    "cores": [
+     "vermelho",
+     "ambar"
+    ],
+    "peso": "forte",
+    "pesos": [
+     "forte",
+     "regular"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "entrada",
+    "y": 0.48,
+    "cantos": false
+   },
+   "grafismos": [
+    "palavra_cores",
+    "papel",
+    "semana",
+    "receita",
+    "rotulo",
+    "gps_rota"
+   ],
+   "texto_tela": [
+    "palavra_cores",
+    "rotulo"
+   ],
+   "transicoes": [
+    "match",
+    "whip",
+    "mascara",
+    "flash",
+    "corte_batida",
+    "Directional"
+   ],
+   "camera": {
+    "curva": [
+     "deriva",
+     "parado",
+     "deriva",
+     "afastar",
+     "parado"
+    ],
+    "punch_no_auge": false
+   },
+   "fx_pico": null,
+   "densidade": {
+    "texto_por_bloco": 2,
+    "nota": "palavra de humor ou lugar; o resto é a fala"
+   },
+   "mix": {
+    "musica_db": -15,
+    "ducking": {
+     "db": 10,
+     "desce": 0.4,
+     "sobe": 0.6
+    }
+   },
+   "trilha": {
+    "climas": [
+     "alegre",
+     "leve",
+     "acustico"
+    ]
+   },
+   "fecho": {
+    "tipo": "texto",
+    "modelo": "cartao_tipo",
+    "dur": 1.6
+   }
+  },
+  "institucional_premium": {
+   "nome": "Institucional premium",
+   "tipos_video": [
+    "empresa",
+    "anuncio"
+   ],
+   "modelos": [
+    "empresa-institucional"
+   ],
+   "quando_usar": "Marca, empresa, apresentação de serviço ou espaço: confiança, acabamento e escala.",
+   "quando_nao_usar": "Oferta de preço, vlog, bastidor descontraído.",
+   "pulo_do_gato": "a imagem se abre devagar (afastar) até revelar o lugar inteiro, e a marca entra animada do vetor no fecho, sem selo nem caixa.",
+   "tipografia": {
+    "titulo": {
+     "familia": "Inter",
+     "peso": 700
+    },
+    "legenda": {
+     "familia": "inter_serifa",
+     "peso": 300
+    },
+    "apoio": {
+     "familia": "Inter",
+     "peso": 500
+    }
+   },
+   "paleta": {
+    "principal": "#C9A55C",
+    "apoio": "#F2EEE6",
+    "fundo": "#0E0F11",
+    "destaque": "#5B7C8D"
+   },
+   "cor": {
+    "padrao": "institucional_limpo",
+    "permitidos": [
+     "institucional_limpo",
+     "cinema_ambar",
+     "neutro",
+     "loja",
+     "rua_dia"
+    ]
+   },
+   "cor_grafismo": "ambar",
+   "legenda": {
+    "estilo": "cinema",
+    "estilos": [
+     "cinema",
+     "padrao"
+    ],
+    "familia": "inter_serifa",
+    "familias": [
+     "inter_serifa",
+     "inter"
+    ],
+    "cor": "ambar",
+    "cores": [
+     "ambar"
+    ],
+    "peso": "regular",
+    "pesos": [
+     "regular"
+    ]
+   },
+   "gancho": {
+    "modelo": "gancho",
+    "modo": "quadro0",
+    "y": 0.44,
+    "cantos": true
+   },
+   "grafismos": [
+    "cartao_tipo",
+    "chip",
+    "rotulo",
+    "moldura_cartao",
+    "heroi",
+    "stats"
+   ],
+   "texto_tela": [
+    "rotulo"
+   ],
+   "transicoes": [
+    "luma",
+    "fade",
+    "zoom_blur",
+    "match",
+    "corte_batida",
+    "CrossWarp"
+   ],
+   "camera": {
+    "curva": [
+     "afastar",
+     "parado",
+     "deriva",
+     "afastar",
+     "parado"
+    ],
+    "punch_no_auge": false
+   },
+   "fx_pico": null,
+   "densidade": {
+    "texto_por_bloco": 1,
+    "nota": "um número ou um nome por bloco; a imagem vende"
+   },
+   "mix": {
+    "musica_db": -17,
+    "ducking": {
+     "db": 11,
+     "desce": 0.5,
+     "sobe": 0.8
+    }
+   },
+   "trilha": {
+    "climas": [
+     "corporativo",
+     "inspirador",
+     "cinematico"
+    ]
+   },
+   "fecho": {
+    "tipo": "logo",
+    "modelo": "fecho_logo",
+    "dur": 2.0
+   }
+  }
+ },
+ "padrao_por_modelo": {
+  "evento-reel": "bastidor_vivo",
+  "anuncio-produto": "oferta_varejo",
+  "empresa-institucional": "institucional_premium",
+  "daily-vlog": "vlog_leve"
+ },
+ "padrao_por_modo": {
+  "serio": "comunicado_claro",
+  "clean": "comunicado_claro",
+  "cinema": "cinema_documental"
+ }
+}

@@ -1,0 +1,68 @@
+{
+ "nome": "teste-corte-vertical",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 7.2,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {
+   "id": "fundo",
+   "modelo": "fundo",
+   "de": 0,
+   "ate": 7.2,
+   "props": {
+    "tipo": "grafite",
+    "brilho": "245,184,77",
+    "forca": 0.3,
+    "centro": [
+     0.5,
+     0.42
+    ]
+   }
+  },
+  {
+   "id": "cvA",
+   "modelo": "corte_vertical",
+   "de": 0.3,
+   "ate": 2.6,
+   "props": {
+    "texto": "o seu pedido|manda",
+    "por": "letras"
+   }
+  },
+  {
+   "id": "cvB",
+   "modelo": "corte_vertical",
+   "de": 2.8,
+   "ate": 4.9,
+   "props": {
+    "texto": "uma ideia por vez",
+    "por": "palavras",
+    "fonte": "serif",
+    "cor": "dourado",
+    "de_onde": "centro",
+    "inverso": true,
+    "tamanho": 170
+   }
+  },
+  {
+   "id": "cvC",
+   "modelo": "corte_vertical",
+   "de": 5.0,
+   "ate": 7.2,
+   "props": {
+    "texto": "cada filme com a sua cara e nenhum igual ao outro",
+    "por": "linhas",
+    "fonte": "inter",
+    "de_onde": "ultima",
+    "alinhar": "esquerda",
+    "y": 0.6,
+    "tamanho": 120,
+    "saida": "corte"
+   }
+  }
+ ]
+}

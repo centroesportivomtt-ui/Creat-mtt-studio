@@ -10,6 +10,10 @@
 //     (altura alturaCliente, 430 px) e a logo da creat.MTT vira assinatura pequena embaixo (larguraAssinatura, 230 px).
 //   logo_parceiro: segunda marca (parceria): as duas lado a lado no topo.
 //   veu: escurece o fundo para o CTA ler sobre qualquer plano (padrão: true com logo_cliente)
+// 16/12 (fechamento da onda 5, achado do revisor): o fecho das linguagens tem até 2 s. Com o pouso fixo em 1,25 s e o mínimo
+// de 2 s de CTA, a janela curta deixava o convite pousado ~0,25 s e quebrava a própria regra do kit. Agora, janela menor que
+// 3,25 s (1,25 de pouso + 2 de CTA) encolhe a coreografia na proporção (até 45%): num fecho de 1,5 s o CTA pousa em ~0,56 s
+// e fica parado ~0,9 s. Janela de 3,25 s ou mais: tudo igual a antes.
 import { MARCA_CLARA } from "../marca.js";
 
 export default async function fecho(ctx, c) {
@@ -17,10 +21,12 @@ export default async function fecho(ctx, c) {
   const p = c.props;
   const t0 = c.de;
   const comCliente = !!p.logo_cliente;
+  const k = Math.min(1, Math.max(0.45, (c.ate - c.de) / 3.25));
+  const K = (s) => t0 + s * k;          // instante da coreografia (segundos da janela padrão) na janela desta camada
 
   if (p.veu ?? comCliente) {
     const veu = el("div", "", c.el, { position: "absolute", inset: "0", background: "linear-gradient(180deg, rgba(8,8,10,0.55) 0%, rgba(8,8,10,0.72) 45%, rgba(8,8,10,0.82) 100%)" });
-    tl.fromTo(veu, { opacity: 0 }, { opacity: 1, duration: 0.45, ease: EASE.chegada }, t0);
+    tl.fromTo(veu, { opacity: 0 }, { opacity: 1, duration: 0.45 * k, ease: EASE.chegada }, t0);
   }
   let logo;
   if (comCliente && p.logo_parceiro) {
@@ -33,35 +39,35 @@ export default async function fecho(ctx, c) {
     x.textContent = "×";
     a.src = p.logo_cliente; b.src = p.logo_parceiro;
     await a.decode().catch(() => {}); await b.decode().catch(() => {});
-    tl.fromTo(a, { scale: 0.6, opacity: 0, x: -30 }, { scale: 1, opacity: 1, x: 0, duration: 0.55, ease: EASE.mola }, t0 + 0.05);
-    tl.fromTo(b, { scale: 0.6, opacity: 0, x: 30 }, { scale: 1, opacity: 1, x: 0, duration: 0.55, ease: EASE.mola }, t0 + 0.15);
-    tl.fromTo(x, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.35, ease: EASE.chegada }, t0 + 0.3);
+    tl.fromTo(a, { scale: 0.6, opacity: 0, x: -30 }, { scale: 1, opacity: 1, x: 0, duration: 0.55 * k, ease: EASE.mola }, K(0.05));
+    tl.fromTo(b, { scale: 0.6, opacity: 0, x: 30 }, { scale: 1, opacity: 1, x: 0, duration: 0.55 * k, ease: EASE.mola }, K(0.15));
+    tl.fromTo(x, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.35 * k, ease: EASE.chegada }, K(0.3));
     // logo nunca fica parada (regra do dono, 19/11): respiro leve e alternado depois do pouso
-    tl.to(a, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, t0 + 0.75);
-    tl.to(b, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, t0 + 1.3);
+    tl.to(a, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, K(0.75));
+    tl.to(b, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, K(1.3));
     logo = a;
     const ass = el("img", "", c.el, { position: "absolute", left: "50%", top: H - ZONA.base - 40 + "px", width: (p.larguraAssinatura ?? 230) + "px", transform: "translate(-50%,-50%)", opacity: "0.92" });
     ass.src = p.logo ?? MARCA_CLARA;
     await ass.decode().catch(() => {});
-    tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: EASE.chegada }, t0 + 1.0);
+    tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5 * k, ease: EASE.chegada }, K(1.0));
   } else if (comCliente) {
     const hc = p.alturaCliente ?? 430;
     logo = el("img", "", c.el, { position: "absolute", left: "50%", top: ZONA.topo + 20 + hc / 2 + "px", height: hc + "px", transform: "translate(-50%,-50%)" });
     logo.src = p.logo_cliente;
     await logo.decode().catch(() => {});
-    tl.fromTo(logo, { scale: 0.6, opacity: 0, y: 30 }, { scale: 1, opacity: 1, y: 0, duration: 0.55, ease: EASE.mola }, t0 + 0.05);
-    tl.to(logo, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, t0 + 0.75);
+    tl.fromTo(logo, { scale: 0.6, opacity: 0, y: 30 }, { scale: 1, opacity: 1, y: 0, duration: 0.55 * k, ease: EASE.mola }, K(0.05));
+    tl.to(logo, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, K(0.75));
     const ass = el("img", "", c.el, { position: "absolute", left: "50%", top: H - ZONA.base - 40 + "px", width: (p.larguraAssinatura ?? 230) + "px", transform: "translate(-50%,-50%)", opacity: "0.92" });
     ass.src = p.logo ?? MARCA_CLARA;
     await ass.decode().catch(() => {});
-    tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: EASE.chegada }, t0 + 1.0);
+    tl.fromTo(ass, { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5 * k, ease: EASE.chegada }, K(1.0));
   } else {
     logo = el("img", "", c.el, { position: "absolute", left: "50%", top: H * 0.3 + "px", width: (p.larguraLogo ?? 620) + "px", transform: "translate(-50%,-50%)" });
     logo.src = p.logo ?? MARCA_CLARA;
     await logo.decode().catch(() => {});
-    tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)", y: 18 }, { clipPath: "inset(0% 0% 0% 0%)", y: 0, duration: 0.6, ease: EASE.chegada }, t0 + 0.05);
+    tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)", y: 18 }, { clipPath: "inset(0% 0% 0% 0%)", y: 0, duration: 0.6 * k, ease: EASE.chegada }, K(0.05));
     // marca nunca parada (regra do dono, 02/12/2026): respiro 1,00 <-> 1,02 depois da revelação
-    const r0 = t0 + 0.7, lg = logo;
+    const r0 = K(0.7), lg = logo;
     ctx.aCada((t) => { lg.style.scale = t < r0 ? "1" : (1 + 0.01 * (1 - Math.cos(((t - r0) / 2) * Math.PI * 2))).toFixed(5); });   // `scale` CSS: não briga com o transform do GSAP
   }
 
@@ -82,10 +88,10 @@ export default async function fecho(ctx, c) {
   });
   const cs = cantos(bloco, { arm: 44, esp: 7, folga: 34 });
   spans.forEach((s, i) => {
-    tl.fromTo(s, { opacity: 0, y: 30, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.3, ease: EASE.chegadaForte }, t0 + 0.32 + i * DUR.entrePalavras * 1.5);
+    tl.fromTo(s, { opacity: 0, y: 30, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.3 * k, ease: EASE.chegadaForte }, K(0.32 + i * DUR.entrePalavras * 1.5));
   });
-  tl.fromTo(cs.no, { x: -40, y: -40, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: 0.5, ease: EASE.chegada }, t0 + 0.55);
-  tl.fromTo(cs.se, { x: 40, y: 40, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: 0.5, ease: EASE.chegada }, t0 + 0.58);
+  tl.fromTo(cs.no, { x: -40, y: -40, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: 0.5 * k, ease: EASE.chegada }, K(0.55));
+  tl.fromTo(cs.se, { x: 40, y: 40, opacity: 0 }, { x: 0, y: 0, opacity: 1, duration: 0.5 * k, ease: EASE.chegada }, K(0.58));
 
   let iconeSvg = null;
   if (p.icone ?? !comCliente) {
@@ -106,7 +112,7 @@ export default async function fecho(ctx, c) {
     tracos.forEach((pa, i) => {
       const L = pa.getTotalLength();
       pa.style.strokeDasharray = `${L}`;
-      tl.fromTo(pa, { strokeDashoffset: L }, { strokeDashoffset: 0, duration: 0.4, ease: "power2.inOut" }, t0 + 0.9 + i * 0.15);
+      tl.fromTo(pa, { strokeDashoffset: L }, { strokeDashoffset: 0, duration: 0.4 * k, ease: "power2.inOut" }, K(0.9 + i * 0.15));
     });
   }
 
@@ -116,17 +122,17 @@ export default async function fecho(ctx, c) {
     apoio = el("div", "", c.el, { position: "absolute", left: ZONA.esquerda + "px", width: (W - ZONA.direita - ZONA.esquerda) + "px", top: H * (p.y ?? 0.5) + tam * 1.2 + "px", textAlign: "center", font: "600 32px/1.3 'Inter', sans-serif", letterSpacing: "0.02em", color: "rgba(241,235,226,0.95)" });
     if (iconeSvg) apoio.appendChild(iconeSvg);
     apoio.appendChild(document.createTextNode(p.apoio));
-    tl.fromTo(apoio, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: EASE.chegada }, t0 + 0.85);
+    tl.fromTo(apoio, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4 * k, ease: EASE.chegada }, K(0.85));
   }
   if (p.aba === true) {
     const a = aba(c.el, 84, { left: W - ZONA.direita - 84 - 24 + "px", top: H - ZONA.base - 84 + "px" });
-    tl.fromTo(a, { scale: 0, rotation: -120 }, { scale: 1, rotation: 0, duration: 0.5, ease: EASE.mola }, t0 + 0.95);
+    tl.fromTo(a, { scale: 0, rotation: -120 }, { scale: 1, rotation: 0, duration: 0.5 * k, ease: EASE.mola }, K(0.95));
   }
-  ctx.cue(t0 + 0.05, "logo", -2);
-  ctx.cue(t0 + 0.32, "cta", -6);
+  ctx.cue(K(0.05), "logo", -2);
+  ctx.cue(K(0.32), "cta", -6);
 
-  const pousa = t0 + 1.25;
-  ctx.exigir({ tipo: "cta", alvo: `[data-id="${c.id}"] .mk-palavra`, de: pousa, ate: c.ate, minimo: 2 });
+  const pousa = K(1.25);
+  ctx.exigir({ tipo: "cta", alvo: `[data-id="${c.id}"] .mk-palavra`, de: pousa, ate: c.ate, minimo: Math.min(2, Math.max(0.5, c.ate - pousa - 0.05)) });
   ctx.exigir({ tipo: "parado", alvo: `[data-id="${c.id}"] .mk-display`, de: pousa, ate: c.ate });
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-display`, de: pousa, ate: c.ate });
 }

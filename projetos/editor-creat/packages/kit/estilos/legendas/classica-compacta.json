@@ -1,0 +1,19 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "tamanho": 92,
+  "porPagina": 2,
+  "y": 0.66,
+  "largura": 0.72
+ },
+ "ficha": {
+  "titulo": "Clássica compacta",
+  "etiquetas": [
+   "classica",
+   "fala-rapida",
+   "comunicado"
+  ],
+  "clima": "corporativo",
+  "descricao": "Duas palavras por página, terço de baixo: comunicado, fala rápida, tutorial."
+ }
+}

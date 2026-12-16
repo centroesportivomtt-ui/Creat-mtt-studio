@@ -19,6 +19,7 @@ from motor import musica as MU
 from motor.etapas import audio_vales as AV
 from motor.etapas import camadas as CAM
 from motor.etapas import cor as COR
+from motor.etapas import linguagens as LING
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
 from motor import marca as MARCA
@@ -323,12 +324,21 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 
 
 class Resolvedor:
+    # 16/12 (onda 5): padrões de classe para quem monta o resolvedor sem o __init__ (testes e ferramentas com __new__): sem
+    # linguagem, tudo como antes
+    contrato5 = False
+    ling: dict | None = None
+    _ctx_bloco: str | None = None
+    _cam_ultimo: dict | None = None
+    _cam_i = 0
+
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
                  ambiente: str | None = None, vozes: str | None = None, movimentos: dict | None = None,
                  ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None,
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
-                 formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None):
+                 formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
+                 contrato_linguagem: bool | None = None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
         # 16/12 (onda 4): quem chama com a direção recém-escrita pelo diretor passa exigir_ancora=True (grafismo sem âncora é
         # erro devolvido ao diretor e ao crítico; direcao._resolver_uma(nova=True)). Fechamento da onda (achado do revisor): o
@@ -388,6 +398,107 @@ class Resolvedor:
                 self.d = {**direcao, "fecho": {k: v for k, v in direcao["fecho"].items() if k != "logo_cliente"}}
         elif marca_existe is not None:                       # logo do cliente pelo código (onda 4, D48)
             self.d = _com_logo_cliente(direcao, cliente, marca_existe, self.avisos, self._chaves_logo)
+        # 16/12 (onda 5, «cada filme com a sua cara»): a LINGUAGEM da direção (motor/etapas/linguagens.py). Só liga quando a direção
+        # declara `linguagem` ou quem chama pede (contrato_linguagem=True: direção recém-escrita). Direção guardada sem o campo
+        # re-resolve como foi entregue (zoom alternado, push 1,02 e fecho do modelo, exatamente como antes).
+        self.ling, av_ling = LING.da_direcao(self.d, forcar=contrato_linguagem, modelo=self.m.get("id"), modo=self.m.get("modo"))
+        self.avisos.extend(av_ling)
+        self.contrato5 = self.ling is not None
+        self._cam_i = 0                                     # posição na curva de câmera da linguagem
+        self._cam_ultimo: dict | None = None                # último plano de fala {clipe, kf}: corte do mesmo take não salta
+        self._ctx_bloco: str | None = None                  # bloco do plano em montagem (cor por bloco)
+        if self.contrato5:
+            self._aplicar_linguagem()
+
+    # --- linguagem (16/12, onda 5)
+    def _cliente(self) -> bool:
+        return (self.perfil or {}).get("dona") == MARCA.CLIENTE
+
+    def _aplicar_linguagem(self) -> None:
+        """Cópia do modelo e da direção com a linguagem aplicada (nenhum arquivo muda). Tudo o que a direção pediu fora da
+        linguagem vira aviso e cai no padrão dela; nada quebra.
+        - transição de cada bloco: do banco da linguagem (só o que existe no motor), nunca igual à do bloco anterior;
+        - legenda: família (= modelo do kit), cor da palavra-chave e peso;
+        - gancho, cor dos grafismos, música (volume e ducking) e fecho (logo, só texto ou nenhum; no máximo 2 s)."""
+        from motor.etapas.montagem import gl as GL
+        lg, m = self.ling, json.loads(json.dumps(self.m))
+        d = json.loads(json.dumps(self.d))
+        trans = dict(m.get("transicoes") or {})
+        sem_modo = set()                                     # transição que o modo de edição tirou (o pedido do dono vence)
+        if m.get("modo"):
+            sem_modo = {k for k in ("whip", "mascara", "aba71", "impacto", "match", "flash", "fade", "chicote", "zoom_blur", "luma",
+                                    "pixelize", "glitch", "pessoa") if k not in trans}
+
+        def existe(t: str) -> bool:
+            if t in sem_modo:
+                return False
+            if t in trans:
+                return bool(trans[t])
+            try:
+                return GL.existe(t)
+            except Exception:  # noqa: BLE001 - índice do gl-transitions ilegível: o shader não entra
+                return False
+        banco = LING.transicoes_validas(lg, existe, cliente=self._cliente())
+        anterior = None
+        for b in d.get("blocos") or []:
+            t, av = LING.escolher_transicao(b.get("saida"), banco, anterior, f"bloco {b.get('id')}")
+            if av:
+                self.avisos.append(av)
+            if t not in trans and t != LING.CORTE_SECO:      # shader do gl-transitions curado pela linguagem
+                trans[t] = {"fx": "gl", "nome": t, "dur": GL.dur_padrao(t), "sfx": "whip"}
+                self.avisos.append(f"bloco {b.get('id')}: transição «{t}» é shader do gl-transitions (sem GL na hospedagem vira dissolve)")
+            b["saida"] = t
+            anterior = t
+            look = b.get("cor")
+            if look is not None and not LING.cor_valida(look, lg, lambda x: x in COR.LOOKS):
+                self.avisos.append(f"bloco {b.get('id')}: cor «{look}» fora da linguagem; ficou a da linguagem ({lg['cor']['padrao']})")
+                b.pop("cor", None)
+            cam = b.get("camera")
+            if cam is not None and cam not in LING.CAMERAS:
+                self.avisos.append(f"bloco {b.get('id')}: câmera «{cam}» não existe ({', '.join(LING.CAMERAS)}); vale a curva da linguagem")
+                b.pop("camera", None)
+            n_txt = len(b.get("texto_tela") or [])
+            if n_txt > int((lg.get("densidade") or {}).get("texto_por_bloco", 9)):
+                self.avisos.append(f"bloco {b.get('id')}: {n_txt} textos de tela passam da densidade da linguagem "
+                                   f"({lg['densidade']['texto_por_bloco']} por bloco)")
+            for fd in b.get("falas") or []:
+                if fd.get("camera") is not None and fd["camera"] not in LING.CAMERAS:
+                    self.avisos.append(f"fala {fd.get('id')}: câmera «{fd['camera']}» não existe; vale a curva da linguagem")
+                    fd.pop("camera", None)
+        m["transicoes"] = trans
+        if "fx_pico" in lg and isinstance((m.get("intensidade") or {}).get("5"), dict) and not m.get("modo"):
+            m["intensidade"]["5"]["fx"] = lg["fx_pico"]      # efeito de pico da linguagem (sóbria: nenhum); o modo do dono vence
+        estilo, av = LING.legenda_estilo(lg, d.get("legenda_estilo"), d.get("estilo"))
+        self.avisos.extend(av)
+        self._leg_estilo = estilo
+        if estilo["estilo"] == "padrao":
+            d.pop("estilo", None)
+        else:
+            d["estilo"] = estilo["estilo"]
+        g = lg.get("gancho") or {}
+        m["gancho"] = {**(m.get("gancho") or {}), **{k: v for k, v in g.items() if k in ("modelo", "y")},
+                       "_modo": g.get("modo"), "_cantos": g.get("cantos")}
+        ganho, duck, av = LING.musica(lg, d.get("trilha"))
+        self.avisos.extend(av)
+        mt = dict(m.get("trilha") or {})
+        if not m.get("modo") or (d.get("trilha") or {}).get("volume_db") is not None:
+            mt["ganho_db"] = ganho                           # o modo do pedido (dono) vence a linguagem; a direção vence os dois
+        if not m.get("modo") or (d.get("trilha") or {}).get("ducking_db") is not None:
+            mt["ducking"] = duck
+        m["trilha"] = mt
+        tipo, modelo_fecho, dur, av = LING.fecho(lg, d.get("fecho"))
+        self.avisos.extend(av)
+        self._fecho_tipo = tipo
+        m["fecho"] = {**(m.get("fecho") or {}), "modelo": modelo_fecho, "dur": dur}
+        if tipo == "nenhum":
+            self.avisos.append("fecho: nenhum (decisão da direção); o convite tem de estar na fala do fim")
+        self.m, self.d = m, d
+
+    def _cor_grafismo(self) -> str:
+        """Cor dos grafismos de texto: a do perfil em peça de cliente, senão a da linguagem."""
+        if self._cliente() and self.perfil.get("cor") in ("vermelho", "ambar"):
+            return self.perfil["cor"]
+        return (self.ling or {}).get("cor_grafismo") or "ambar"
 
     def _y(self, y: float) -> float:
         """15/12 (item 11): altura de texto pensada no 9:16 -> a mesma posição relativa na zona segura do formato da peça.
@@ -673,6 +784,15 @@ class Resolvedor:
         fase = trilha.get("fase", 0.0)
         return round(fase + math.ceil((t - fase - 1e-6) / batida) * batida, 4)
 
+    def _vel_da_fala(self, fd: dict, vel: float) -> float:
+        """16/12 (onda 5): a velocidade do trecho (fala.vel, validada em linguagens.velocidade_trecho) ou a do filme."""
+        if fd.get("vel") is None:
+            return vel
+        v, aviso = LING.velocidade_trecho(fd.get("vel"), f"fala {fd.get('id')}")
+        if aviso and aviso not in self.avisos:
+            self.avisos.append(aviso)
+        return float(v) if v is not None else vel
+
     # --- linha do tempo
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
@@ -688,25 +808,29 @@ class Resolvedor:
                 if not rf:
                     continue
                 f0 = t
+                # 16/12 (onda 5, pendência da onda 4): velocidade por trecho. `vel` da fala (1,0 a 1,25) é decisão do diretor
+                # para AQUELE trecho; sem o campo, a velocidade do filme (como antes)
+                vf = self._vel_da_fala(fd, vel)
                 pecas = list(enumerate(zip(rf["pecas"], rf.get("coladas") or [[None, None, None]] * len(rf["pecas"]))))
                 ant = voz[-1] if voz else None
                 if rf.get("junta_anterior") and ant is not None and ant["chaves"][-1] == (b["id"], kf - 1):
                     # junção (01/12): a fala continua a anterior na fonte, sem pausa: a peça anterior segue até o fim da 1a
-                    # peça desta, sem corte interno (o vão da fala anterior some)
+                    # peça desta, sem corte interno (o vão da fala anterior some). A peça é UMA: segue na velocidade dela
                     _, ((s0, s1), col) = pecas[0]
-                    f0 = ant["t0"] + (s0 - ant["s0"]) / vel
+                    va = float(ant.get("vel") or vel)
+                    f0 = ant["t0"] + (s0 - ant["s0"]) / va
                     ant["s1"] = round(max(ant["s1"], s1), 4)
-                    ant["t1"] = round(ant["t0"] + (ant["s1"] - ant["s0"]) / vel, 4)
+                    ant["t1"] = round(ant["t0"] + (ant["s1"] - ant["s0"]) / va, 4)
                     ant["chaves"].append((b["id"], kf))
                     ant["colada"] = bool(ant["colada_ini"] or col[1])
                     ant["fade_fim"] = col[2]
                     t = ant["t1"]
                     pecas = pecas[1:]
                 for k, ((s0, s1), col) in pecas:
-                    t1 = t + (s1 - s0) / vel
+                    t1 = t + (s1 - s0) / vf
                     voz.append({"id": f"{b['id']}.{kf}.{k}", "bloco": b["id"], "fala": fd["id"], "chave": (b["id"], kf), "chaves": [(b["id"], kf)],
                                 "fonte": self.fonte_de(rf["clipe"], s0),
-                                "clipe": rf["clipe"], "s0": round(s0, 4), "s1": round(s1, 4), "t0": round(t, 4), "t1": round(t1, 4), "vel": vel,
+                                "clipe": rf["clipe"], "s0": round(s0, 4), "s1": round(s1, 4), "t0": round(t, 4), "t1": round(t1, 4), "vel": vf,
                                 "imagem": fd.get("imagem", "misto"), "colada": bool(col[0] or col[1]), "colada_ini": bool(col[0]),
                                 "fade_fim": col[2], "fundo_de": fd.get("fundo_de"), "pos": fd.get("pos")})
                     t = t1
@@ -758,6 +882,8 @@ class Resolvedor:
         if not isinstance(edl, dict):
             return edl
         n = len(self.avisos)
+        if self.contrato5:
+            self._linguagem_no_edl(edl)
         for a in CAM.arrumar(edl):
             if a not in self.avisos:
                 self.avisos.append(a)
@@ -768,6 +894,36 @@ class Resolvedor:
         if self._ancoras:
             org["ancoras"] = list(self._ancoras)
         return self._avisos_em_riscos(edl, n)
+
+    def _linguagem_no_edl(self, edl: dict) -> None:
+        """16/12 (onda 5): rastro da linguagem em `origem.linguagem` (a conferência de variedade e o júri leem a assinatura daqui)
+        e a logo conferida no fecho curto: o instante do pouso cabe dentro do fecho de até 2 s (o pouso de 2,2 s do fecho_logo
+        era da janela de 4,3 s; desde 16/12 a coreografia do kit encolhe junto com a janela, fecho_logo.js e fecho.js). Fecho
+        só de texto ou nenhum: nenhuma logo a conferir."""
+        org = edl.setdefault("origem", {})
+        fe = next((m for m in edl.get("motion") or [] if m.get("id") == "fecho"), None)
+        org["linguagem"] = {"id": self.ling["id"], "fecho": getattr(self, "_fecho_tipo", "logo"),
+                            "fecho_dur": round(float(edl.get("duracao") or 0) - float(fe["de"]), 3) if fe else 0.0,
+                            "legenda": dict(getattr(self, "_leg_estilo", {}) or {})}
+        vt = {fd["id"]: LING.velocidade_trecho(fd["vel"], "")[0] for b in self.d.get("blocos") or [] for fd in b.get("falas") or []
+              if fd.get("vel") is not None and LING.velocidade_trecho(fd["vel"], "")[0] is not None}
+        if vt:
+            org["vel_trechos"] = vt
+        qa = edl.setdefault("qa", {})
+        if not fe or fe.get("modelo") == "cartao_tipo" or getattr(self, "_fecho_tipo", "logo") != "logo":
+            qa["logos"] = []
+            return
+        dur_f = max(0.1, float(edl.get("duracao") or 0) - float(fe["de"]))
+        # 16/12 (fechamento da onda 5, achado do revisor): o instante segue o pouso REAL da coreografia do kit encolhida para a
+        # janela (fecho_logo: STUDIO assenta em 1,99 x k, k = janela/4,3 com piso de 1,4 s; fecho: pouso em 1,25 x k, k =
+        # janela/3,25 com piso de 0,45), mais uma folga de 0,15 s; antes 0,85 x janela caía com a última letra chegando.
+        if fe.get("modelo") == "fecho":
+            pouso = 1.25 * min(1.0, max(0.45, dur_f / 3.25))
+        else:
+            pouso = 1.99 * min(1.0, max(1.4, dur_f) / 4.3)
+        t_logo = float(fe["de"]) + min(dur_f - 0.05, pouso + 0.15)
+        for lo in qa.get("logos") or []:
+            lo["t"] = round(min(float(lo["t"]), t_logo), 3)
 
     # --- âncora na palavra (16/12)
     def _palavras_filme(self, L) -> list[list]:
@@ -878,6 +1034,13 @@ class Resolvedor:
         self._variar_sfx(L, sfx)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
+        if self.contrato5:
+            # 16/12 (onda 5): família (o modelo do kit, já decidido pelo estilo), cor da palavra-chave e peso da linguagem ou da
+            # direção. `cor_de` diz quem decidiu: a escolha explícita da direção não deve ser desfeita por conserto automático.
+            est = dict(self._leg_estilo)
+            legendas["corChave"] = est["cor"]
+            legendas["estilo"] = {"familia": est["familia"], "peso": est["peso"], "cor": est["cor"],
+                                  "cor_de": "direcao" if (self.d.get("legenda_estilo") or {}).get("cor") == est["cor"] else "linguagem"}
         if d.get("letras") and legendas.get("modelo") == "legenda_cinetica":   # chave letra por letra (só no cinético)
             legendas["letras"] = True
         elif d.get("letras"):
@@ -1000,6 +1163,17 @@ class Resolvedor:
         return self._cor_da_cena(self._cena(cid, s))
 
     def _cor_da_cena(self, c: dict | None) -> str:
+        if self.contrato5:
+            # 16/12 (onda 5): cor por bloco (`bloco.cor`, já validada contra a linguagem) > pedido do dono (ambiente) > luz que
+            # tem de ser respeitada (noite, palco, sol medidos na cena) > a cor da linguagem. O balanço medido da cena continua.
+            look = (self._bloco_dir(self._ctx_bloco).get("cor") if self._ctx_bloco else None)
+            if look:
+                return look
+            if self.ambiente:
+                return self.ambiente
+            if c and c.get("look") in ("rua_noite", "palco", "rua_dia"):
+                return c["look"]
+            return (self.ling.get("cor") or {}).get("padrao") or "neutro"
         if self.ambiente:
             return self.ambiente
         if c and c.get("look") in COR.LOOKS:
@@ -1128,6 +1302,7 @@ class Resolvedor:
                 self.avisos.append(f"{cid}: a gravação acaba {_br(round(excesso / max(vel, 1e-6), 1))} s antes do fim do plano em "
                                    f"{_br(round(p['t0'], 1))} s; a imagem segura o último quadro")
             s1 = p["s0"] + dur * vel
+            self._ctx_bloco = p.get("bloco")                  # 16/12: a cor refeita é a do bloco do plano
             p["estab"] = self._estab(cid, p["s0"], s1)
             p["desfocar"] = self._desfocar(cid, p["s0"], s1)
             trocas = self._cor_cenas(cid, p["s0"], s1)
@@ -1150,11 +1325,101 @@ class Resolvedor:
                 self.__dict__.setdefault("_ajustes_fonte", []).append(
                     {"clipe": cid, "t0": round(p["t0"], 2), "s0": [round(s_antes, 2), p["s0"]], "vel": [round(v_antes, 3), round(vel, 3)]})
 
-    def _plano(self, pid, bloco, t0, t1, cid, s0, vel=1.0, zoom=1.0, push=1.02, **extra) -> dict:
+    # --- câmera por momento (16/12, onda 5)
+    def _bloco_dir(self, bid) -> dict:
+        return next((b for b in self.d.get("blocos") or [] if b.get("id") == bid), {})
+
+    def _camera_tipo(self, bid, pedida: str | None = None) -> str:
+        """A câmera do momento: a da fala, a do bloco, o `push` do bloco (aproximar, decisão do diretor) ou a próxima da curva
+        da linguagem. punch_auge fora do AUGE marcado vira aviso e a curva; o 1o plano do AUGE ganha o punch quando a linguagem
+        usa punch."""
+        b = self._bloco_dir(bid)
+        auge = LING.bloco_e_auge(self.d, b)
+        pedida = pedida or b.get("camera")
+        if pedida == "punch_auge" and not auge:
+            chave = ("punch_fora", bid)
+            if chave not in self.__dict__.setdefault("_cam_avisos", set()):
+                self._cam_avisos.add(chave)
+                self.avisos.append(f"bloco {bid}: punch só no AUGE marcado (trilha.drop_em); ficou a câmera da linguagem")
+            pedida = None
+        if pedida:
+            return pedida
+        if b.get("push"):
+            return "aproximar"
+        cam = (self.ling or {}).get("camera") or {}
+        feitos = self.__dict__.setdefault("_punch_feito", set())
+        if auge and cam.get("punch_no_auge") and bid not in feitos:
+            feitos.add(bid)
+            return "punch_auge"
+        curva = [c for c in cam.get("curva") or ["parado"] if c != "punch_auge"] or ["parado"]
+        t = curva[self._cam_i % len(curva)]
+        self._cam_i += 1
+        return t
+
+    def _camera_kf(self, cid: str, s0: float, tipo: str, bid=None, dur: float | None = None) -> list:
+        """Quadros-chave da câmera `tipo` no plano. Corte entre dois planos do MESMO take com o mesmo enquadre seria um salto
+        (jump cut): o parado vira o parado fechado (ou aberto) só nesse caso, para o corte se ler como corte."""
+        cx, cy = self._enquadre(cid, s0, 1.0, 1.0)[0][2:4]
+        lado = 1 if self._cam_i % 2 == 0 else -1
+        if tipo == "aproximar":
+            push = float(self._bloco_dir(bid).get("push") or 1.06)
+            kf = [[0, 1.0, cx, cy], [1, round(push, 3), cx, cy]]
+        elif tipo == "troca_eixo":
+            kf = LING.enquadre("parado", cx, cy, lado)
+        else:
+            kf = LING.enquadre(tipo, cx, cy, lado)
+        ult = self._cam_ultimo
+        if ult and ult["clipe"] == cid and abs(kf[0][1] - ult["z"]) < 0.06 and abs(kf[0][2] - ult["x"]) < 0.02:
+            if tipo in ("parado", "troca_eixo"):
+                kf = LING.enquadre("parado_fechado" if ult["z"] < 1.06 else "parado", cx, cy, lado)
+            elif tipo == "afastar":
+                pass                                            # começa em 1,14: já se lê como corte
+        self._cam_ultimo = {"clipe": cid, "z": kf[-1][1], "x": kf[-1][2]}
+        return kf
+
+    def _planos_fala_c5(self, v: dict, base: list, extra: dict, dur: float) -> None:
+        """Planos de uma peça de fala no contrato da linguagem (16/12)."""
+        fala = next((fd for b in self.d.get("blocos") or [] if b.get("id") == v["bloco"] for fd in b.get("falas") or []
+                     if fd.get("id") == v.get("fala")), {})
+        pedida = fala.get("camera")
+        if "_cena_ref" in extra:                               # pessoa dentro da cena: a pessoa inteira na máscara, sem zoom
+            kf = self._camera_kf(v["clipe"], v["s0"], "parado", v["bloco"])
+            base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], kf=kf, **extra))
+            return
+        partes = 1
+        if self.d.get("estilo") == "cinema" and dur > PLANO_MAX_CINEMA:
+            partes = max(2, round(dur / PLANO_ALVO_CINEMA))
+        elif self.d.get("estilo") == "cinetico" and dur > PLANO_MAX_CINETICO:
+            partes = max(2, round(dur / PLANO_ALVO_CINETICO))
+        for k in range(partes):
+            a = v["t0"] + dur * k / partes
+            z = v["t0"] + dur * (k + 1) / partes
+            s0 = v["s0"] + (a - v["t0"]) * v["vel"]
+            tipo = self._camera_tipo(v["bloco"], pedida if k == 0 else None)
+            if tipo == "troca_eixo" and z - a >= LING.EIXO_MIN_S:
+                # troca de eixo: a 2a metade do plano reenquadra fechado e do outro lado do rosto (lê como outro ângulo)
+                meio = (a + z) / 2
+                kf = self._camera_kf(v["clipe"], s0, "parado", v["bloco"])
+                base.append(self._plano(f"P{len(base)}", v["bloco"], a, meio, v["clipe"], s0, v["vel"], kf=kf, **extra))
+                s_m = v["s0"] + (meio - v["t0"]) * v["vel"]
+                cx, cy = self._enquadre(v["clipe"], s_m, 1.0, 1.0)[0][2:4]
+                kf2 = LING.enquadre("eixo_b", cx, cy, -1 if cx > 0.5 else 1)
+                self._cam_ultimo = {"clipe": v["clipe"], "z": kf2[-1][1], "x": kf2[-1][2]}
+                base.append(self._plano(f"P{len(base)}", v["bloco"], meio, z, v["clipe"], s_m, v["vel"], kf=kf2, **extra))
+                continue
+            kf = self._camera_kf(v["clipe"], s0, tipo, v["bloco"], z - a)
+            base.append(self._plano(f"P{len(base)}", v["bloco"], a, z, v["clipe"], s0, v["vel"], kf=kf, **extra))
+
+    def _plano(self, pid, bloco, t0, t1, cid, s0, vel=1.0, zoom=1.0, push=1.02, kf=None, **extra) -> dict:
         vel = self._vel_real(cid, vel)
         s1 = s0 + (t1 - t0) * vel
+        if kf is None and self.contrato5:
+            # 16/12 (onda 5): quem chama sem câmera decidida (caminho sem fala, cobertura) cai na curva da linguagem, nunca no
+            # zoom alternado nem no push de 1,02 de antes
+            kf = self._camera_kf(cid, s0, self._camera_tipo(bloco), bloco)
+        self._ctx_bloco = bloco                                 # cor por bloco (16/12)
         p = {"id": pid, "bloco": bloco, "t0": round(t0, 4), "t1": round(t1, 4), "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": round(vel, 4),
-             "enquadre": self._enquadre(cid, s0, zoom, push), "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0),
+             "enquadre": kf if kf is not None else self._enquadre(cid, s0, zoom, push), "estab": self._estab(cid, s0, s1), "cor": self._cor(cid, s0),
              "som_direto_db": None, "desfocar": self._desfocar(cid, s0, s1), "janela": None, "mblur": False,
              # 03/12 (bloco 6): enquadre automático. Na fonte horizontal o render segue o rosto ao longo do plano (reframe.py);
              # o centro de `enquadre` vira a queda sem rosto nem assunto. Fonte vertical: nada muda
@@ -1168,6 +1433,7 @@ class Resolvedor:
             p["cor_cenas"] = trocas
         p.update(extra)
         p["_clipe"] = cid
+        self._ctx_bloco = None
         return p
 
     def _planos(self, L) -> list:
@@ -1193,6 +1459,12 @@ class Resolvedor:
                     zoom = 1.0
                     extra = {"pessoa": {"pele": PELE_TRATADA}, "_cena_ref": ref}
             dur = v["t1"] - v["t0"]
+            if self.contrato5:
+                # 16/12 (onda 5): sem alternância automática de zoom e sem a aproximação padrão de 1,02. A câmera de cada momento
+                # é a decidida (fala.camera, bloco.camera, bloco.push) ou a curva da linguagem, com planos parados e afastando;
+                # punch só no AUGE marcado. Estilos cinema e cinético continuam partindo a frase longa, cada parte com a sua câmera.
+                self._planos_fala_c5(v, base, extra, dur)
+                continue
             if self.d.get("estilo") == "cinema":
                 # 01/12 (formato cinema): ritmo de cinema, sem corte de escala entre frases. Todo plano de fala empurra devagar
                 # (1,00 -> 1,06); frase de mais de 5 s vira partes de ~4 s sobre a MESMA fala (o recomeço do push é o corte).
@@ -1254,7 +1526,13 @@ class Resolvedor:
                 if p["t0"] < c["t0"]:
                     novos.append(dict(p, t1=c["t0"]))
                 if p["t1"] > c["t1"]:
-                    novos.append(dict(p, t0=c["t1"], s0=round(p["s0"] + (c["t1"] - p["t0"]) * p["vel"], 4)))
+                    depois = dict(p, t0=c["t1"], s0=round(p["s0"] + (c["t1"] - p["t0"]) * p["vel"], 4))
+                    if self.contrato5 and LING.movimento(p.get("enquadre")) in ("punch", "afastar", "aproximar"):
+                        # 16/12 (onda 5): o resto do plano depois do apoio não repete o movimento (dois punches, dois afastar):
+                        # segue parado no enquadre em que o movimento terminou
+                        kz = p["enquadre"][-1]
+                        depois["enquadre"] = [[0, kz[1], kz[2], kz[3]], [1, kz[1], kz[2], kz[3]]]
+                    novos.append(depois)
             novos.append(c)
             planos = sorted(novos, key=lambda p: p["t0"])
         # sem buraco: estende o plano anterior (a fonte continua) até o próximo; o último vai até o fim (fundo do fecho)
@@ -1273,6 +1551,10 @@ class Resolvedor:
                 p["s0"] = round(max(0.0, p["s0"] - p["t0"] * p["vel"]), 4)
                 p["t0"] = 0.0
             out[-1]["t1"] = L["duracao"]
+            if self.contrato5 and LING.movimento(out[-1].get("enquadre")) == "parado":
+                # 16/12 (onda 5): o plano que fica por baixo do fecho nunca parado (fecho de até 2 s, com movimento)
+                k0 = out[-1]["enquadre"][0]
+                out[-1]["enquadre"] = LING.enquadre("afastar", k0[2], k0[3])
         self._cabe_na_fonte(out)
         self._qualidade_planos(out)
         self._ampliados = {}
@@ -1283,7 +1565,9 @@ class Resolvedor:
             p.pop("_clipe", None)
             ref = p.pop("_cena_ref", None)
             if ref is not None:
+                self._ctx_bloco = p.get("bloco")
                 p["cena"] = self._cena_do_plano(ref, p["t0"], p["t1"])
+                self._ctx_bloco = None
             amp = p.pop("_amp", 1.0)
             if amp > 1.0 + 1e-3:
                 self._ampliados[p["id"]] = amp
@@ -1487,6 +1771,40 @@ class Resolvedor:
         ativos = {v for v in (m.get("sfx") or {}).values() if v} | {t["sfx"] for t in (m.get("transicoes") or {}).values() if t and t.get("sfx")}
         evitar = {"abre", "chip", "cta", "embaralha", "impacto", "risco"} - ativos
         SFXV.variar(sfx, auges=auges, semente=str(self.cat.get("projeto") or ""), evitar=evitar)
+        if self.contrato5:
+            self._sem_som_repetido(sfx)
+
+    def _props_texto_tela(self, modelo: str, tx: str, padrao: dict) -> dict:
+        """16/12 (onda 5): props do grafismo de texto de tela escolhido (cada modelo do kit tem o seu contrato)."""
+        cor = self._cor_grafismo()
+        if modelo == "rotulo":
+            return {**padrao, "cor": cor}
+        if modelo == "palavra_tela":
+            return {"texto": tx, "cor": "vermelho" if cor == "vermelho" else "creme"}
+        if modelo == "palavra_cores":
+            return {"texto": tx}
+        if modelo == "carimbo":
+            return {"texto": tx, "selo": "", "y": 990}
+        return padrao
+
+    def _sem_som_repetido(self, sfx: list) -> None:
+        """16/12 (onda 5): nenhum som igual duas vezes seguidas no filme. O 2o troca pelo próximo do mesmo banco da variação
+        (motor/sfx_variado.py), com aviso; som que não está em banco nenhum troca por um whoosh do banco."""
+        from motor import sfx_variado as SFXV
+        ordem = sorted((x for x in sfx if x.get("som")), key=lambda x: float(x["t"]))
+        trocas = 0
+        for a, b in zip(ordem, ordem[1:]):
+            if b["som"] != a["som"]:
+                continue
+            tipo = next((k for k, v in SFXV.BANCO.items() if b["som"] in v), "whoosh")
+            banco = list(SFXV.BANCO[tipo])
+            i = banco.index(b["som"]) if b["som"] in banco else -1
+            prox = next((banco[(i + k) % len(banco)] for k in range(1, len(banco) + 1) if banco[(i + k) % len(banco)] != a["som"]), None)
+            if prox:
+                b["som"] = prox
+                trocas += 1
+        if trocas:
+            self.avisos.append(f"{trocas} som(ns) iguais seguidos trocados pelo próximo do banco (nenhum som igual duas vezes seguidas)")
 
     def _cob(self, cb, b, t0, t1, som, lento) -> dict:
         c, m = self.mom[cb["m"]]
@@ -1529,12 +1847,35 @@ class Resolvedor:
             extra["janela"] = {"x": 0.08, "y": 0.2, "w": 0.84, "h": 0.42, "titulo": m["tipo"].replace("_", " ").upper()}
         if m["tipo"] == "impacto":
             extra["flash"] = [[0.0, 0.12, 0.8]]
-        p = self._plano("C", b["id"], t0, t1, c["id"], s0, vel, zoom, **extra)
-        if ef == "punch":
+        kf = self._camera_cob(c["id"], s0, b, ef, cb) if self.contrato5 else None
+        p = self._plano("C", b["id"], t0, t1, c["id"], s0, vel, zoom, kf=kf, **extra)
+        if ef == "punch" and not self.contrato5:
             p["enquadre"] = [[0, 1.0, p["enquadre"][0][2], p["enquadre"][0][3]], [1, 1.15, p["enquadre"][0][2], p["enquadre"][0][3]]]
         if cb.get("sobre") is None:
             p["som_direto_db"] = som.get(m["tipo"], -20)
         return p
+
+    def _camera_cob(self, cid: str, s0: float, b: dict, ef: str, cb: dict) -> list:
+        """16/12 (onda 5): câmera do apoio. O zoom de impacto (efeito punch) só no AUGE marcado: fora dele vira aviso e um
+        plano parado fechado (o recorte fica, o soco sai). «atras» segura 1,12 parado (camada atrás da pessoa). Sem efeito de
+        câmera: a do bloco ou parado/afastar/deriva em rodízio próprio (o apoio não gasta a curva da fala)."""
+        cx, cy = self._enquadre(cid, s0, 1.0, 1.0)[0][2:4]
+        if ef == "punch":
+            if LING.bloco_e_auge(self.d, b) and (self.ling.get("camera") or {}).get("punch_no_auge"):
+                return LING.enquadre("punch_auge", cx, cy)
+            self.avisos.append(f"zoom de impacto {cb.get('m')} ({b.get('id')}): punch só no AUGE marcado e na linguagem que usa punch; "
+                               "entrou parado fechado")
+            return LING.enquadre("parado_fechado", cx, cy)
+        if ef == "atras":
+            return LING.enquadre("parado_fechado", cx, cy)
+        pedida = b.get("camera")
+        if pedida == "punch_auge" and not LING.bloco_e_auge(self.d, b):
+            pedida = None
+        if pedida in ("troca_eixo", None):
+            k = self.__dict__.get("_cob_i", 0)
+            self._cob_i = k + 1
+            pedida = ("afastar", "parado", "deriva")[k % 3]
+        return LING.enquadre(pedida, cx, cy, 1 if self.__dict__.get("_cob_i", 0) % 2 else -1)
 
     # --- motion, fx, sfx
     def _motion(self, L):
@@ -1545,6 +1886,11 @@ class Resolvedor:
         if g.get("texto_tela"):
             # 15/12 (item 11): a altura do título é pensada no 9:16; fora dele vai para a MESMA posição dentro da zona do formato
             props = {"sobrelinha": m["gancho"].get("sobrelinha"), "linhas": g["texto_tela"], "y": self._y(m["gancho"].get("y", 0.42))}
+            if self.contrato5:                          # 16/12 (onda 5): o gancho com a cara da linguagem (entrada e cantos)
+                if m["gancho"].get("_modo"):
+                    props["modo"] = m["gancho"]["_modo"]
+                if m["gancho"].get("_cantos") is not None:
+                    props["cantos"] = bool(m["gancho"]["_cantos"])
             if g.get("troca") and g["troca"].get("risca"):
                 props["troca"] = {"de": g["troca"]["risca"], "para": g["troca"].get("para", ""), "em": 0.62, "dur": 0.36}
                 sfx.append({"t": 0.62, "som": m["sfx"]["troca"], "g": -8, "pan": 0})
@@ -1607,9 +1953,19 @@ class Resolvedor:
                 else:                                       # contrato antigo: a posição padrão de sempre (a grade recusa a negativa)
                     de = bl["t0"] + 0.2 + k * m["texto_tela"]["dur"]
                     ate = min(de + m["texto_tela"]["dur"], bl["t1"] + 0.5)
-                motion.append({"id": f"texto_{b['id']}_{k}", "modelo": m["texto_tela"]["modelo"], "de": round(de, 3), "ate": round(ate, 3),
-                               "props": {"titulo": tx, "x": m["texto_tela"].get("x", 60), "y": m["texto_tela"].get("y", 330)},
-                               **({"ancora": anc} if anc else {})})
+                modelo_tt, props_tt = m["texto_tela"]["modelo"], {"titulo": tx, "x": m["texto_tela"].get("x", 60), "y": m["texto_tela"].get("y", 330)}
+                if self.contrato5:
+                    # 16/12 (onda 5): o grafismo do texto de tela sai da linguagem (`bloco.grafismo` validado), nunca o mesmo duas
+                    # vezes seguidas; as props são as do modelo escolhido do kit
+                    modelo_tt, av = LING.escolher_grafismo(b.get("grafismo"), self.ling, self.__dict__.get("_tt_ant"), f"texto de tela «{tx}» ({b['id']})")
+                    if av and av not in self.avisos:
+                        self.avisos.append(av)
+                    self._tt_ant = modelo_tt
+                    props_tt = self._props_texto_tela(modelo_tt, tx, props_tt)
+                    if modelo_tt in ("palavra_tela", "palavra_cores"):
+                        ate = min(ate, de + TIPO_DUR["palavra_tela" if modelo_tt == "palavra_tela" else "cores"])
+                motion.append({"id": f"texto_{b['id']}_{k}", "modelo": modelo_tt, "de": round(de, 3), "ate": round(ate, 3),
+                               "props": props_tt, **({"ancora": anc} if anc else {})})
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["texto_tela"], "g": -12, "pan": 0})
             tr = m["transicoes"].get(b["saida"])
             corte = bl["t1"]
@@ -1643,12 +1999,48 @@ class Resolvedor:
         if fe.get("logo_cliente"):
             props["logo_cliente"] = self.chave_logo_cliente(fe["logo_cliente"])     # 09/12: o SVG da marca
         camada_fecho = {"id": "fecho", "modelo": m["fecho"]["modelo"], "de": round(L["fecho_t"], 3), "ate": L["duracao"], "props": props}
-        if self.perfil.get("dona") == MARCA.CLIENTE:
+        tipo_fecho = getattr(self, "_fecho_tipo", "logo") if self.contrato5 else "logo"
+        if tipo_fecho == "logo" and self.contrato5 and props.get("logo_cliente"):
+            # 16/12 (fechamento da onda 5, achado do revisor): peça da casa com parceiro (fecho.logo_cliente, que a onda 4
+            # preenche sozinha). O fecho_logo não desenha logo_cliente: a logo do parceiro sumia do quadro enquanto qa.logos
+            # pedia a conferência dela. O `fecho` desenha as duas (o parceiro protagonista, a creat assinando embaixo).
+            camada_fecho["modelo"] = "fecho"
+        if tipo_fecho == "texto":
+            # 16/12 (onda 5): fecho só de texto (decisão da direção ou da linguagem): cartão tipográfico sem logo nenhuma, as
+            # linhas entrando em sequência ao longo da janela (movimento até o fim); `cta` fica nas props para a conferência
+            # de convite (retencao.convite_no_fim) achar a chamada
+            dur_f = max(0.6, float(L["duracao"]) - float(L["fecho_t"]))
+            if self.perfil.get("dona") == MARCA.CLIENTE:
+                # 16/12 (fechamento, achado do revisor): peça de cliente passa pela MESMA guarda do fecho de cliente (marca.
+                # fecho_de_cliente sem vetor = cartão só de texto): «SEGUE A creat.MTT» vira o nome do cliente (antes ficava
+                # «SEGUE», convite pela metade) e o @ do cliente entra como linha (o cartao_tipo não desenha props.arroba)
+                MARCA.fecho_de_cliente(camada_fecho, self.perfil, None)
+                partes = list(camada_fecho["props"]["partes"])
+                cta_txt = [x for x in partes if not str(x).startswith("@")] or partes
+                cor = camada_fecho["props"].get("cor") or "preto"
+            else:
+                partes = [x for x in linhas if x]
+                if apoio and len(apoio) <= 26:
+                    partes.append(apoio)
+                elif arroba:
+                    partes.append(arroba)                   # apoio longo demais sai; o @ fica (o cartão não desenha props.arroba)
+                cta_txt = linhas
+                cor = "vermelho" if self._cor_grafismo() == "vermelho" else "preto"
+            partes = partes[:4]
+            passo = min(0.35, (dur_f - 0.5) / max(1, len(partes)))
+            camada_fecho.update(modelo="cartao_tipo", props={
+                "partes": partes, "cta": cta_txt,
+                # um tempo por parte (antes a lista de tempos podia ser mais longa que a de partes)
+                "tempos": [round(float(L["fecho_t"]) + 0.05 + i * passo, 3) for i in range(len(partes))],
+                "cor": cor, "saida": "corte"})
+        elif self.perfil.get("dona") == MARCA.CLIENTE:
             # 15/12: a logo VETORIAL do cliente é a protagonista (props.logo, revelação e respiro do kit, sem caixa, sem a
             # assinatura da creat embaixo); sem vetor, cartão só de texto: o `fecho` sem logo desenharia a da creat
             MARCA.fecho_de_cliente(camada_fecho, self.perfil, self.perfil.get("logo"))
-        motion.append(camada_fecho)
-        sfx.append({"t": round(L["fecho_t"] + 0.6, 3), "som": m["sfx"]["cta"], "g": -12, "pan": 0})
+        if tipo_fecho != "nenhum":
+            motion.append(camada_fecho)
+            sfx.append({"t": round(L["fecho_t"] + min(0.6, 0.3 * (float(L["duracao"]) - float(L["fecho_t"]))), 3), "som": m["sfx"]["cta"],
+                        "g": -12, "pan": 0})
         self._formato_cinetico(L, motion, fx, sfx)
         self._formato_tipografico(L, motion, fx, sfx)
         self._minimapa(L, motion, sfx)

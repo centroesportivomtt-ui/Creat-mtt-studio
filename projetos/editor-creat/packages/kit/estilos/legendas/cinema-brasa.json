@@ -1,0 +1,22 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#FF7A3D",
+  "peso": 400,
+  "espaco": "0.12em",
+  "saida": "fade",
+  "acima": 1.1,
+  "abaixo": 1.4
+ },
+ "ficha": {
+  "titulo": "Cinema brasa",
+  "etiquetas": [
+   "cinema",
+   "quente",
+   "gastronomia",
+   "noite"
+  ],
+  "clima": "cinematografico",
+  "descricao": "Chave laranja-brasa com apoio maior embaixo: restaurante, bar, evento à noite."
+ }
+}

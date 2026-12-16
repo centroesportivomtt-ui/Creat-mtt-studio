@@ -29,6 +29,10 @@
 //   y_logo: 0.40 (centro da marca, fração da altura)   y: 0.57 (centro do CTA)   larguraCta: 720
 // Logo sem a estrutura oficial (outro SVG ou PNG): sobe inteira, dá a batida e respira (o QA do motor reprova PNG).
 // Janela menor que 4,3 s: a coreografia encolhe na mesma proporção.
+// 16/12 (fechamento da onda 5, achado do revisor): o fecho das linguagens tem de 1,5 a 2,0 s. Antes a coreografia nunca
+// encolhia abaixo de 2,8 s (Math.max(2.8, ...)) e o CTA só ficava completo em ~1,38 s: num fecho de 1,5 s o convite ficava
+// parado ~0,12 s. Agora encolhe até 1,4 s e, em janela curta (< 2,8 s), o CTA sobe a 30% da janela: completo em ~0,8 s num
+// fecho de 1,5 s (~0,7 s parado e legível) e em ~1,0 s num de 2,0 s. Janelas de 2,8 s ou mais: tudo igual a antes.
 import { lerMarca, svgDaMarca, pontoNaGuia, MARCA_CLARA } from "../marca.js";
 
 const VERM = "255,26,26";
@@ -40,7 +44,8 @@ export default async function fecho_logo(ctx, c) {
   const p = c.props;
   const t0 = c.de;
   const fps = ctx.fps ?? 30, Q = 1 / fps;
-  const dur = Math.max(2.8, c.ate - c.de);
+  const curto = c.ate - c.de < 2.8;
+  const dur = Math.max(1.4, c.ate - c.de);
   const k = Math.min(1, dur / 4.3);
   const T = (s) => t0 + s * k;
   const ez = (n) => gsap.parseEase(n);
@@ -186,7 +191,7 @@ export default async function fecho_logo(ctx, c) {
     background: "radial-gradient(60% 50% at 50% 50%, rgba(5,2,3,0.8) 0%, rgba(5,2,3,0.8) 55%, rgba(5,2,3,0) 100%)",
   });
   c.el.insertBefore(almofada, caixa);
-  const C1 = T(1.55), C2 = C1 + 3 * Q, CA = C1 + 0.15 * k;
+  const C1 = curto ? t0 + 0.3 * dur : T(1.55), C2 = C1 + 3 * Q, CA = C1 + 0.15 * k;
   const DC = 8 * Q;
   tl.fromTo(almofada, { opacity: 0 }, { opacity: 1, duration: DC, ease: "power2.out" }, C1);
   linhaEls.forEach((ln, i) => {

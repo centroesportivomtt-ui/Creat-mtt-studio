@@ -321,9 +321,18 @@ class CerebroGemini:
     def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000) -> tuple[dict, dict]:
         return self._direcao(sistema, catalogo_txt, [pedido_txt], esquema)
 
-    def criticar(self, *, sistema: str, catalogo_txt: str, direcao: dict, pedido_txt: str, esquema: dict, problemas: list[str] | None = None) -> tuple[dict, dict]:
+    # 16/12 (releitura, onda 5): o crítico adversarial vê os quadros-chave do filme proposto (miniaturas da análise)
+    ve_imagens = True
+
+    def criticar(self, *, sistema: str, catalogo_txt: str, direcao: dict, pedido_txt: str, esquema: dict, problemas: list[str] | None = None,
+                 imagens: list[dict] | None = None) -> tuple[dict, dict]:
         from motor.cerebro import prompts_texto
-        cauda = [pedido_txt, "DIREÇÃO PROPOSTA\n" + json.dumps(direcao, ensure_ascii=False) + "\n\nPROBLEMAS DO RESOLVEDOR\n"
+        import base64
+        olhos: list = []
+        for im in (imagens or [])[:6]:
+            olhos += [f"QUADRO-CHAVE ({im.get('papel', '')}, {im.get('t_filme', 0) or 0:.1f} s do filme)",
+                      {"inlineData": {"mimeType": im.get("mime") or "image/jpeg", "data": base64.b64encode(im["dados"]).decode("ascii")}}]
+        cauda = [*olhos, pedido_txt, "DIREÇÃO PROPOSTA\n" + json.dumps(direcao, ensure_ascii=False) + "\n\nPROBLEMAS DO RESOLVEDOR\n"
                  + ("\n".join(f"- {p}" for p in problemas) if problemas else "- nenhum") + "\n\n" + prompts_texto("critico")]
         return self._direcao(sistema, catalogo_txt, cauda, esquema, prazo_s=PRAZO_OPCIONAL_S)   # opcional: não segura o filme
 

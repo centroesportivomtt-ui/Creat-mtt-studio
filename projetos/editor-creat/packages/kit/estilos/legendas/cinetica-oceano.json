@@ -1,0 +1,20 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "corChave": "#4FD1E8",
+  "tamanho": 70,
+  "chaveLargura": 0.58,
+  "porPagina": 4
+ },
+ "ficha": {
+  "titulo": "Cinética oceano",
+  "etiquetas": [
+   "cinetica",
+   "frio",
+   "tecnologia",
+   "saude"
+  ],
+  "clima": "corporativo",
+  "descricao": "Bloco cinético com chave ciano: clínica, tecnologia, serviço limpo."
+ }
+}

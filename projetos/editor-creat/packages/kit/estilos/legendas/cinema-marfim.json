@@ -1,0 +1,22 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#E8DCC0",
+  "peso": 300,
+  "espaco": "0.28em",
+  "veu": true,
+  "tamanho": 40,
+  "tamanhoChave": 170
+ },
+ "ficha": {
+  "titulo": "Cinema marfim",
+  "etiquetas": [
+   "cinema",
+   "elegante",
+   "calmo",
+   "depoimento"
+  ],
+  "clima": "emocional",
+  "descricao": "Linha fina bem espaçada e chave em itálico marfim: documentário, depoimento, marca premium."
+ }
+}

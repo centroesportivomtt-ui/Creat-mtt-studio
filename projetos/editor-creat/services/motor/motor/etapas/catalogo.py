@@ -478,3 +478,229 @@ if etapa is not None:
         h = hash_texto(txt)
         arm.gravar_json(f"projetos/{p}/catalogo.meta.json", {"entrada": chave_in, "hash": h, "tokens": cat["orcamento"]["tokens_estimados"]})
         return {"catalogo": h, "tokens": cat["orcamento"]["tokens_estimados"], "clipes": len(cat["clipes"])}
+
+
+# ================================================================ CAIXA DE FERRAMENTAS (16/12, releitura, onda 5)
+# Por quê: o diretor prometia o que o editor não tem (o diagnóstico de 15/12 achou conceitos que dependiam de recurso inexistente
+# e saídas fora da lista). A caixa é GERADA DO CÓDIGO (registro de linguagens, modelos do kit que existem no disco, câmeras,
+# looks de cor e o acervo por tipo da biblioteca), o mesmo texto para Claude e Gemini: o que cada recurso faz, quando usar e
+# quando não usar. `recursos_inexistentes(direcao)` confere por código os nomes que a direção usou: o que não existe vira
+# problema devolvido ao crítico. O texto cuida do tamanho: acima de CAIXA_MAX caracteres, só as linguagens candidatas do
+# pedido vão inteiras e as outras viram uma linha.
+CAIXA_MAX = 3500
+# os modelos do kit que a direção escolhe pelo campo `grafismo` do bloco (texto de tela); os outros o editor põe sozinho
+GRAFISMO_DESC = {
+    "rotulo": ("rótulo curto ao lado de quem fala (ideia, número, nome de produto)", "a ideia do trecho em 1 a 4 palavras",
+               "frase longa ou texto que repete a legenda"),
+    "palavra_tela": ("UMA palavra grande no meio da tela, no tempo em que é dita", "a palavra-chave do AUGE do trecho",
+                     "em todo bloco (perde a força) ou com outra palavra grande no mesmo bloco"),
+    "palavra_cores": ("a palavra dita trocando de cor no ritmo", "oferta, energia, lista de benefícios",
+                      "comunicado sóbrio, institucional, cinema"),
+    "carimbo": ("selo carimbado com impacto (PROMOÇÃO, NOVO, HOJE)", "oferta com prazo, virada de preço",
+                "fato que o material não prova; peça sóbria"),
+}
+CAMERA_DESC = {
+    "parado": ("plano firme, sem zoom", "fala forte, informação, respiro depois de um trecho agitado", "o filme inteiro (vira foto)"),
+    "afastar": ("abre a cena devagar (1,14 -> 1,00)", "revelar o lugar, começo de bloco, fecho", "plano curto de impacto"),
+    "punch_auge": ("soco de zoom no tempo da palavra", "SÓ no AUGE marcado (trilha.drop_em)", "fora do AUGE (o editor tira e avisa)"),
+    "deriva": ("deriva lateral lenta, como quem anda junto", "bastidor, vlog, cobertura", "comunicado, tela com texto legível"),
+    "troca_eixo": ("a 2a metade do plano reenquadra fechado do outro lado", "fala longa do mesmo take (evita salto)",
+                   "plano com menos de 1,6 s (vira parado)"),
+}
+# 16/12: as mesmas descrições em uma frase, para a caixa resumida (teto do sistema)
+CAMERA_CURTA = {"parado": "firme; fala forte, respiro", "afastar": "abre 1,14->1,00; revelar o lugar", "punch_auge": "soco de zoom, só no AUGE",
+                "deriva": "lateral lenta; bastidor, vlog", "troca_eixo": "reenquadra do outro lado; fala longa do mesmo take"}
+GRAFISMO_CURTO = {"rotulo": "ideia em 1-4 palavras", "palavra_tela": "UMA palavra grande no AUGE", "palavra_cores": "palavra trocando de cor; oferta",
+                  "carimbo": "selo PROMOÇÃO/NOVO; oferta com prazo"}
+# promessas de conceito que o editor não faz hoje (conferência conservadora: só o que certamente não existe no motor)
+PROMESSAS_SEM_RECURSO = (
+    (re.compile(r"\b(3d|tridimensional)\b", re.I), "3D"),
+    (re.compile(r"\b(chroma|tela verde|fundo verde)\b", re.I), "chroma key"),
+    (re.compile(r"\b(lip ?sync|sincronia labial|dublagem)\b", re.I), "dublagem/lip sync"),
+    (re.compile(r"\b(rotoscop\w*)\b", re.I), "rotoscopia"),
+    (re.compile(r"\b(drone|a[eé]rea gerada)\b", re.I), "imagem de drone que o material não tem"),
+)
+
+
+def _modelos_kit() -> set[str]:
+    """Os modelos que existem no kit AGORA (packages/kit/kit/modelos/*.js). Sem o kit no disco: conjunto vazio (nada é cortado)."""
+    try:
+        from motor import config
+        return {p.stem for p in (config.KIT / "kit" / "modelos").glob("*.js")}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _looks() -> set[str]:
+    try:
+        from motor.etapas import cor as COR
+        return set(COR.LOOKS)
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _transicoes_conhecidas() -> set[str]:
+    """Toda transição que algum caminho do motor monta: o banco das linguagens + os apelidos dos modelos de vídeo."""
+    from motor.etapas import linguagens as LING
+    out = {t for lg in LING.todas().values() for t in lg.get("transicoes") or []}
+    try:
+        from motor.memoria.loja import Loja
+        lj = Loja()
+        for n in lj.nomes_modelos():
+            out |= set((lj.modelo(n) or {}).get("transicoes") or {})
+    except Exception:  # noqa: BLE001
+        out |= {"corte_batida", "whip", "mascara", "aba71", "impacto", "match", "flash", "fade"}
+    return out
+
+
+def linguagens_candidatas(pedido: dict | None, n: int = 3) -> list[str]:
+    """As linguagens mais prováveis para o pedido (padrão do modelo/modo, tipo de vídeo e palavras do pedido), na ordem."""
+    from motor.etapas import linguagens as LING
+    p = pedido or {}
+    modelo = {"anuncio": "anuncio-produto", "empresa": "empresa-institucional", "daily_vlog": "daily-vlog"}.get(p.get("tipo_video") or "", "evento-reel")
+    pad = LING.padrao_para(modelo, p.get("modo"))
+    alvo = set(tokens(" ".join(str(p.get(k) or "") for k in ("texto", "tipo_video", "modo"))))
+    pontos = {}
+    for lid, lg in LING.todas().items():
+        s = 3.0 if lid == pad else 0.0
+        s += 2.0 if p.get("tipo_video") in (lg.get("tipos_video") or []) else 0.0
+        s += len(alvo & set(tokens(" ".join([lg.get("nome", ""), lg.get("quando_usar", ""), " ".join(lg.get("tipos_video") or [])]))))
+        pontos[lid] = s
+    return sorted(pontos, key=lambda k: (-pontos[k], LING.ids().index(k)))[:n]
+
+
+def caixa_de_ferramentas(pedido: dict | None = None, *, acervo_txt: str | None = None, resumir: bool | None = None,
+                         minima: bool = False) -> str:
+    """O texto da caixa de ferramentas para o prompt do diretor (e do crítico, que lê o mesmo sistema). `acervo_txt`: o
+    catálogo por tipo da biblioteca (biblioteca.texto_para_diretor), quando há. `resumir=None` resume só se passar do teto.
+    Inteira: todas as linguagens com tudo (o que fazem, quando usar e não usar). Resumida (16/12: o sistema tem teto de 6 000
+    tokens, tests/test_b_memoria): a linguagem candidata do pedido vai inteira, as outras numa linha (quando usar), câmeras e
+    grafismos numa linha cada e o acervo só com a contagem por tipo."""
+    from motor.etapas import linguagens as LING
+    kit = _modelos_kit()
+    graf = [m for m in GRAFISMO_DESC if not kit or m in kit]
+    cab = "## CAIXA DE FERRAMENTAS (gerada do código do editor: só existe o que está aqui; não prometa outra coisa)"
+    aviso_acervo = ("Pela direção só entra a TRILHA (`trilha.id`, a do catálogo); filtros de cor, texturas, estilos de legenda e "
+                    "b-roll do acervo ainda não entram pela direção: não prometa.")
+    partes = [cab]
+    partes.append("### Câmera por momento (`camera` no bloco ou na fala)\n" + "\n".join(
+        f"- {c}: {d[0]}. Use: {d[1]}. Não use: {d[2]}." for c, d in CAMERA_DESC.items() if c in LING.CAMERAS))
+    partes.append("### Texto de tela do bloco (`grafismo`, modelo do kit)\n" + "\n".join(
+        f"- {m}: {GRAFISMO_DESC[m][0]}. Use: {GRAFISMO_DESC[m][1]}. Não use: {GRAFISMO_DESC[m][2]}." for m in graf)
+        + "\n- Os outros grafismos de cada linguagem (chip, minimapa, cartões, abas...) o editor põe pela âncora e pelos campos do "
+          "bloco; nenhum modelo fora da lista da linguagem entra.")
+    if acervo_txt:
+        partes.append("### Acervo por tipo (o que a biblioteca tem agora). " + aviso_acervo + "\n" + acervo_txt.strip())
+    completo = "\n\n".join(partes + [LING.texto_para_prompt()])
+    if not minima and (resumir is False or (resumir is None and len(completo) <= CAIXA_MAX)):
+        return completo
+    cand = linguagens_candidatas(pedido, n=1)
+    todas = LING.todas()
+    r = [cab,
+         "Câmera (`camera` no bloco ou na fala): " + "; ".join(f"{c} ({CAMERA_CURTA[c]})" for c in CAMERA_DESC if c in LING.CAMERAS) + ".",
+         "Texto de tela (`grafismo` do bloco): " + "; ".join(f"{m} ({GRAFISMO_CURTO[m]})" for m in graf)
+         + ". Os outros grafismos da linguagem o editor põe pela âncora."]
+    if acervo_txt:
+        r.append("Acervo: " + "; ".join(x.strip().rstrip(":") for x in acervo_txt.splitlines() if x.strip() and not x.lstrip().startswith("-"))
+                 + ". " + aviso_acervo)
+    r.append("Linguagem (`linguagem`, UMA; o contrato aberto vale dentro dela: `cor`, `grafismo`, `saida`, `camera` por bloco; "
+             "`camera` e `vel` 1,0-1,25 por fala; `legenda_estilo`; `trilha.volume_db`/`ducking_db`; `fecho.tipo` logo|texto|nenhum, "
+             "até 2 s; fora da linguagem vira aviso e o padrão dela; punch só no AUGE; nada igual duas vezes seguidas).")
+    r.append("Candidata deste pedido:\n" + "\n".join(LING.texto_de(i) for i in cand))
+    if minima:
+        # 16/12 (fechamento da onda 5): o sistema do diretor passou do teto (regras do dono crescem a cada reprovação). A caixa
+        # mínima guarda a candidata inteira e só os nomes das outras; quem escolher outra recebe o banco dela pelo resolvedor
+        # (transição fora vira aviso e a padrão da linguagem). As regras do dono nunca são cortadas.
+        r.append("Outras linguagens (o editor aplica o sistema inteiro delas): " + ", ".join(i for i in LING.ids() if i not in cand) + ".")
+        return "\n".join(r)
+    r.append("Outras (o editor aplica o sistema inteiro delas; transições na linha):\n" + "\n".join(
+        f"- {i}: {str(todas[i]['quando_usar']).split(':')[0].split('.')[0][:70]} [{', '.join(todas[i]['transicoes'])}]"
+        for i in LING.ids() if i not in cand))
+    return "\n".join(r)
+
+
+def recursos_inexistentes(direcao: dict | None, trilhas: list[dict] | None = None, modo: str | None = None) -> list[str]:
+    """Conferência por código: todo nome de recurso que a direção usou e o editor não tem. Cada item começa com
+    «recurso inexistente: » (vai ao crítico como problema; o resolvedor, por sua vez, troca pelo padrão da linguagem e avisa)."""
+    from motor.etapas import linguagens as LING
+    d = direcao or {}
+    out: list[str] = []
+    if d.get("linguagem") and d["linguagem"] not in LING.ids():
+        out.append(f"recurso inexistente: linguagem «{d['linguagem']}» (há: {', '.join(LING.ids())})")
+    trans, looks, kit = _transicoes_conhecidas(), _looks(), _modelos_kit()
+    for b in d.get("blocos") or []:
+        bid = b.get("id")
+        if b.get("saida") and b["saida"] not in trans:
+            out.append(f"recurso inexistente: transição «{b['saida']}» no bloco {bid}")
+        g = b.get("grafismo")
+        if g and (g not in LING.TEXTO_TELA_MODELOS or (kit and g not in kit)):
+            out.append(f"recurso inexistente: grafismo «{g}» no bloco {bid} (texto de tela: {', '.join(LING.TEXTO_TELA_MODELOS)})")
+        if b.get("camera") and b["camera"] not in LING.CAMERAS:
+            out.append(f"recurso inexistente: câmera «{b['camera']}» no bloco {bid} (há: {', '.join(LING.CAMERAS)})")
+        if b.get("cor") and looks and b["cor"] not in looks:
+            out.append(f"recurso inexistente: cor «{b['cor']}» no bloco {bid}")
+        for fd in b.get("falas") or []:
+            if fd.get("camera") and fd["camera"] not in LING.CAMERAS:
+                out.append(f"recurso inexistente: câmera «{fd['camera']}» na fala {fd.get('id')}")
+    le = d.get("legenda_estilo") or {}
+    if le.get("familia") and le["familia"] not in LING.LEGENDA_FAMILIA_ESTILO:
+        out.append(f"recurso inexistente: família de legenda «{le['familia']}» (há: {', '.join(LING.LEGENDA_FAMILIA_ESTILO)})")
+    if le.get("cor") and le["cor"] not in LING.LEGENDA_CORES and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(le["cor"])):
+        out.append(f"recurso inexistente: cor de legenda «{le['cor']}»")
+    fe = d.get("fecho") or {}
+    if fe.get("tipo") and fe["tipo"] not in LING.FECHOS:
+        out.append(f"recurso inexistente: fecho «{fe['tipo']}» (há: {', '.join(LING.FECHOS)})")
+    tr = d.get("trilha") or {}
+    if trilhas is not None:
+        ids_t = {t.get("id") for t in trilhas}
+        for t in [tr.get("id")] + list(tr.get("ids") or []):
+            if t and t not in ids_t:
+                out.append(f"recurso inexistente: trilha «{t}» (não está na biblioteca)")
+    txt = " ".join(str(x) for x in [d.get("conceito") or ""] + list(d.get("alem_do_pedido") or []))
+    for rx, nome in PROMESSAS_SEM_RECURSO:
+        if rx.search(txt):
+            out.append(f"recurso inexistente: o conceito promete {nome}, que o editor não faz; reescreva o conceito com o que existe")
+    return list(dict.fromkeys(out))
+
+
+# ================================================================ QUADROS-CHAVE para o crítico (16/12, onda 5)
+def quadros_chave(edl: dict | None, catalogo: dict | None, analises: dict | None, *, n_min: int = 3, n_max: int = 6,
+                  drop_em: str | None = None) -> list[dict]:
+    """3 a 6 miniaturas JÁ EXISTENTES da análise (derivados.quadros_chave) que mostram o filme: o gancho (1o plano), o AUGE
+    (plano do bloco do drop, se houver), planos do meio espaçados e o último antes do fecho. De cada plano, o quadro-chave da
+    fonte mais perto do meio do trecho usado. Devolve [{chave, t, clipe, papel, t_filme}] sem repetir chave."""
+    if not edl or not analises:
+        return []
+    arq_de = {c.get("id"): c.get("arquivo") for c in (catalogo or {}).get("clipes") or []}
+    planos = [p for p in edl.get("planos") or [] if p.get("fonte")]
+    if not planos:
+        return []
+    # 16/12 (fechamento): `drop_em` vem da direção (quem chama passa); o EDL resolvido não guarda o drop
+    drop = drop_em or ((edl.get("trilha") or {}).get("drop_em") or (edl.get("origem") or {}).get("drop_em"))
+    escolha: list[tuple[str, dict]] = [("gancho", planos[0])]
+    auge = next((p for p in planos if drop and p.get("bloco") == drop), None)
+    if auge is not None:
+        escolha.append(("auge", auge))
+    meio = planos[1:-1]
+    k = max(0, n_max - len(escolha) - 1)
+    if meio and k:
+        passo = max(1, len(meio) // (k + 1))
+        escolha += [("meio", p) for p in meio[passo - 1::passo][:k]]
+    if len(planos) > 1:
+        escolha.append(("fim", planos[-1]))
+    out, vistas = [], set()
+    for papel, p in escolha:
+        an = analises.get(arq_de.get(p["fonte"])) or analises.get(p["fonte"])
+        qs = ((an or {}).get("derivados") or {}).get("quadros_chave") or []
+        if not qs:
+            continue
+        dur = float(p.get("t1", 0)) - float(p.get("t0", 0))
+        alvo = float(p.get("s0") or 0) + dur * float(p.get("vel") or 1.0) / 2
+        q = min(qs, key=lambda q: abs(float(q.get("t") or 0) - alvo))
+        if q.get("chave") in vistas:
+            continue
+        vistas.add(q.get("chave"))
+        out.append({"chave": q["chave"], "t": q.get("t"), "clipe": p["fonte"], "papel": papel, "t_filme": p.get("t0")})
+        if len(out) >= n_max:
+            break
+    return out          # menos de n_min só quando o material não tem mais quadros distintos (o crítico vê o que existe)

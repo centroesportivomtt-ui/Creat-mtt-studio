@@ -461,9 +461,19 @@ class CerebroAnthropic:
                                   esforco_correcao=self.cfg.esforco_correcao, catalogo_txt=catalogo_txt)
         return json.loads(texto), uso
 
-    def criticar(self, *, sistema: str, catalogo_txt: str, direcao: dict, pedido_txt: str, esquema: dict, problemas: list[str] | None = None) -> tuple[dict, dict]:
+    # 16/12 (releitura, onda 5): o crítico adversarial vê os quadros-chave do filme proposto (miniaturas da análise)
+    ve_imagens = True
+
+    def criticar(self, *, sistema: str, catalogo_txt: str, direcao: dict, pedido_txt: str, esquema: dict, problemas: list[str] | None = None,
+                 imagens: list[dict] | None = None) -> tuple[dict, dict]:
         from motor.cerebro import prompts_texto
-        cauda = [{"type": "text", "text": pedido_txt},
+        import base64
+        olhos = []
+        for im in (imagens or [])[:6]:
+            olhos += [{"type": "text", "text": f"QUADRO-CHAVE ({im.get('papel', '')}, {im.get('t_filme', 0) or 0:.1f} s do filme)"},
+                      {"type": "image", "source": {"type": "base64", "media_type": im.get("mime") or "image/jpeg",
+                                                   "data": base64.b64encode(im["dados"]).decode("ascii")}}]
+        cauda = [*olhos, {"type": "text", "text": pedido_txt},
                  {"type": "text", "text": "DIREÇÃO PROPOSTA\n" + json.dumps(direcao, ensure_ascii=False)
                   + "\n\nPROBLEMAS DO RESOLVEDOR\n" + ("\n".join(f"- {p}" for p in problemas) if problemas else "- nenhum")
                   + "\n\n" + prompts_texto("critico")},

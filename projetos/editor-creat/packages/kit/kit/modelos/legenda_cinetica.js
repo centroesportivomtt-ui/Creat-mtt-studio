@@ -28,7 +28,7 @@ export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do"
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-import { destaqueDaPagina, luminancia, cssContorno } from "../destaque.js";
+import { destaqueDaPagina, luminancia, cssContorno, corDoNome } from "../destaque.js";
 
 export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
 
@@ -37,7 +37,9 @@ export default async function legenda_cinetica(ctx, c) {
   const p = c.props;
   const tam = p.tamanho ?? 72;
   const tamK = p.tamanhoChave ?? 330;
-  const corK = p.corChave === "ambar" ? "#F5B84D" : "#E5231B";
+  // 16/12 (onda 5, acervo de estilos): corChave aceita também #hex (antes só "ambar"; qualquer outra coisa virava vermelho em
+  // silêncio, e o estilo de legenda do acervo com cor própria aparecia vermelho). "vermelho"/"ambar" seguem iguais.
+  const corK = corDoNome(p.corChave, "#E5231B");
   const porPagina = p.porPagina ?? 5;
   const PAUSA = 0.45;
   const SOCO = 0.17;   // 5 quadros a 30 fps
@@ -255,7 +257,7 @@ export default async function legenda_cinetica(ctx, c) {
   ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate, minimo: 0.5 });
   ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate });
   // chave: âmbar passa no 0.5; o vermelho Aba 71 tem luminância ~0.18 (contraste ~4.6:1 sobre preto), então a régua é 0.15
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: p.corChave === "ambar" ? 0.5 : 0.15 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: luminancia(corK) >= 0.5 ? 0.5 : 0.15 });
   paginas.forEach((pag, n) => {
     const ch = pag.find((w) => w.chave);
     // letra por letra: a regra vale depois que a última letra pousou (a escala 1,3 de uma letra da ponta é recortada na zona)

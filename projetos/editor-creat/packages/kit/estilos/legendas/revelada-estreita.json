@@ -1,0 +1,23 @@
+{
+ "modelo": "legenda_revelada",
+ "props": {
+  "x": 120,
+  "base": 1420,
+  "largura": 760,
+  "tam": 74,
+  "entrada": 0.4,
+  "saida": 0.2,
+  "veu": true
+ },
+ "ficha": {
+  "titulo": "Revelada estreita",
+  "etiquetas": [
+   "serif",
+   "memoria",
+   "historia",
+   "familia"
+  ],
+  "clima": "emocional",
+  "descricao": "Frase inteira em serif, coluna estreita: história de família, homenagem, bastidor."
+ }
+}

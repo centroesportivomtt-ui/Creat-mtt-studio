@@ -790,7 +790,9 @@ TIPOS_PACOTE = ("trilha",) + TIPOS_ACERVO
 CHAVES_INDICE = {"trilhas": "trilha", "luts": "lut", "texturas": "textura", "legendas": "legenda", "brolls": "broll"}
 PASTA_TIPO = {"trilha": "trilhas", "lut": "luts", "textura": "texturas", "legenda": "legendas", "broll": "brolls"}
 LICENCAS_MIDIA = ("propria", "pexels", "pixabay", "cc0")
-CATEGORIAS_TEXTURA = {"grao": "overlay", "poeira": "screen", "vazamento_luz": "screen", "arranhado": "screen", "bokeh": "screen"}
+CATEGORIAS_TEXTURA = {"grao": "overlay", "poeira": "screen", "vazamento_luz": "screen", "arranhado": "screen", "bokeh": "screen",
+                      # 16/12 (onda 5, acervo gerado por código): papel/cartão, multiplicado sobre a imagem (fibra escura, branco some)
+                      "papel": "multiply"}
 MISTURAS = ("screen", "overlay", "soft_light", "multiply", "add")
 EXT_IMAGEM = (".png", ".jpg", ".jpeg", ".webp")
 EXT_VIDEO = (".mp4", ".mov", ".webm", ".m4v")
@@ -948,7 +950,9 @@ def _regra_prop(modelo: str, nome: str) -> tuple:
     if nome == "espaco":
         return ("em",)
     if modelo == "legenda_revelada":
-        return {"x": ("num", 0, 1080), "base": ("num", 0, 1920), "tam": ("num", 24, 260), "largura": ("num", 0.2, 1.0),
+        # 16/12 (onda 5): a legenda revelada mede a largura em PIXELS (padrão 820 em legenda_revelada.js); a faixa antiga
+        # (0,2 a 1) recusava o estilo certo e aceitava um que virava coluna de 1 px
+        return {"x": ("num", 0, 1080), "base": ("num", 0, 1920), "tam": ("num", 24, 260), "largura": ("num", 300, 1000),
                 "entrada": ("num", 0, 5), "saida": ("num", 0, 5)}.get(nome, ("num", 0, 1))
     if nome == "saida":
         return ("escolha", {"corte", "fade"})
@@ -956,7 +960,11 @@ def _regra_prop(modelo: str, nome: str) -> tuple:
         return ("num", 0.0, 1.0)
     if nome in ("acima", "abaixo"):
         return ("num", 0.3, 3.0)
-    if nome in ("tamanho", "tamanhoChave", "tam"):
+    if nome == "tamanhoChave":
+        # 16/12 (onda 5): a chave da legenda cinética tem padrão 330 px (legenda_cinetica.js); o teto antigo de 260 recusava
+        # estilo com a chave no tamanho de sempre
+        return ("num", 24, 420)
+    if nome in ("tamanho", "tam"):
         return ("num", 24, 260)
     if nome == "porPagina":
         return ("num", 1, 8)
@@ -1007,11 +1015,48 @@ def conferir_legenda(arq: pathlib.Path) -> dict:
     return {"modelo": modelo, "props": props}
 
 
+ETIQUETAS_MAX = 12
+
+
+def etiquetas_da_ficha(f: dict) -> list[str]:
+    """16/12 (onda 5): etiquetas de todo tipo do acervo (lista de até 12 palavras curtas, minúsculas, sem repetir). Por quê:
+    o diretor escolhe LUT, textura, estilo de legenda e b-roll pelo prompt; só título e clima não bastavam para ele achar
+    "papel", "noturno" ou "academia". Aceita `etiquetas` ou `tags` (o nome que o b-roll já usava)."""
+    bruto = f.get("etiquetas")
+    if bruto is None:
+        # 16/12 (fechamento da onda 5, achado do revisor): `tags` é o campo ANTIGO (só o b-roll lia). Ficha antiga de LUT,
+        # textura ou legenda com `tags` em outro formato passava antes (o campo era ignorado) e não pode virar recusa agora:
+        # texto vira lista pela vírgula; qualquer outra coisa é ignorada. Só `etiquetas` (o campo novo) é conferido a rigor.
+        bruto = f.get("tags") or []
+        if isinstance(bruto, str):
+            bruto = [t for t in bruto.split(",")]
+        if not isinstance(bruto, list):
+            bruto = []
+        bruto = [t for t in bruto if isinstance(t, str) and len(t) <= 40][:40]
+    if not isinstance(bruto, list) or len(bruto) > 40 or any(not isinstance(t, str) or len(t) > 40 for t in bruto):
+        raise ValueError(f"etiquetas: lista de até 40 palavras curtas (ficam as {ETIQUETAS_MAX} primeiras)")
+    out: list[str] = []
+    for t in bruto:
+        t = " ".join(t.strip().lower().split())
+        if t and t not in out:
+            out.append(t)
+    return out[:ETIQUETAS_MAX]            # b-roll antigo com até 20 tags continua entrando: as 12 primeiras viram etiqueta
+
+
 def conferir_ficha(tipo: str, arq: pathlib.Path, f: dict) -> dict:
-    """Ficha mínima por tipo + medidas do arquivo. Devolve os campos que vão para a biblioteca; erro explica o que falta."""
+    """Ficha mínima por tipo + medidas do arquivo. Devolve os campos que vão para a biblioteca; erro explica o que falta.
+    16/12 (onda 5): todo tipo leva `etiquetas` (opcional; ficha antiga sem etiqueta continua valendo)."""
+    out = _conferir_ficha_tipo(tipo, arq, f)
+    et = etiquetas_da_ficha(f)
+    if et:
+        out["etiquetas"] = et
+    return out
+
+
+def _conferir_ficha_tipo(tipo: str, arq: pathlib.Path, f: dict) -> dict:
     if tipo == "lut":
         out = conferir_lut(arq)
-        out.update({k: _texto(f, k, maximo=80, obrigatorio=False) for k in ("clima", "ambiente", "descricao")})
+        out.update({k: _texto(f, k, maximo=160 if k == "descricao" else 80, obrigatorio=False) for k in ("clima", "ambiente", "descricao")})
         inten = f.get("intensidade", 1.0)
         if isinstance(inten, bool) or not isinstance(inten, (int, float)) or not 0.05 <= float(inten) <= 1.0:
             raise ValueError("intensidade do filtro vai de 0,05 a 1")
@@ -1019,7 +1064,7 @@ def conferir_ficha(tipo: str, arq: pathlib.Path, f: dict) -> dict:
         return {k: v for k, v in out.items() if v is not None}
     if tipo == "legenda":
         out = conferir_legenda(arq)
-        out.update({k: _texto(f, k, maximo=80, obrigatorio=False) for k in ("clima", "descricao")})
+        out.update({k: _texto(f, k, maximo=160 if k == "descricao" else 80, obrigatorio=False) for k in ("clima", "descricao")})
         return {k: v for k, v in out.items() if v is not None}
     if tipo == "textura":
         ext = arq.suffix.lower()
@@ -1039,7 +1084,8 @@ def conferir_ficha(tipo: str, arq: pathlib.Path, f: dict) -> dict:
             raise ValueError("textura em vídeo precisa de pelo menos 1 s")
         return {"categoria": cat, "mistura": mistura, "midia": "video" if video else "imagem", "largura": m["largura"],
                 "altura": m["altura"], **({"dur": m["dur"]} if video else {}),
-                **{k: v for k, v in {"descricao": _texto(f, "descricao", maximo=120, obrigatorio=False)}.items() if v}}
+                **{k: v for k, v in {"descricao": _texto(f, "descricao", maximo=160, obrigatorio=False),
+                                     "clima": _texto(f, "clima", maximo=80, obrigatorio=False)}.items() if v}}
     if tipo == "broll":
         if arq.suffix.lower() not in EXT_VIDEO:
             raise ValueError("b-roll precisa ser vídeo (mp4, mov, webm)")
@@ -1123,6 +1169,68 @@ def listar_acervo(cfg, arm=None) -> dict:
                           "problema": prob})
         out[PASTA_TIPO[tipo]] = lista
     return out
+
+
+# ================================================================ catálogo por tipo para o prompt do diretor (onda 5, 16/12)
+# Por quê (docs/releitura-editor-2026-12-15.md, onda 5: "caixa de ferramentas escrita no prompt... o diretor só promete o que
+# existe"): o acervo cresceu (trilhas, filtros de cor, texturas, estilos de legenda, b-roll) e o diretor não tinha como saber o
+# que há. `catalogo_por_tipo` devolve só o que a montagem PODE usar (ativo, licença válida, arquivo presente quando há
+# armazenamento), em fichas curtas com id, título, etiquetas e o que muda a escolha de cada tipo; `texto_para_diretor` vira
+# isso em linhas para o prompt (o mesmo texto para Claude e Gemini). Ficha antiga sem etiqueta sai com etiqueta vazia.
+TIPOS_LISTA = ("trilha", "lut", "textura", "legenda", "broll")
+_CAMPOS_DIRETOR = {
+    "trilha": ("clima", "energia", "bpm", "dur", "tom"),
+    "lut": ("clima", "ambiente", "intensidade"),
+    "textura": ("categoria", "mistura", "midia", "clima"),
+    "legenda": ("modelo", "clima"),
+    "broll": ("tema", "lugar", "orientacao", "dur", "clima"),
+}
+
+
+def _ficha_diretor(tipo: str, i: dict) -> dict:
+    out = {"id": i.get("id"), "titulo": i.get("titulo") or i.get("id"),
+           "etiquetas": list(i.get("etiquetas") or i.get("tags") or [])[:ETIQUETAS_MAX]}
+    for k in _CAMPOS_DIRETOR[tipo]:
+        if i.get(k) not in (None, "", []):
+            out[k] = i[k]
+    if i.get("descricao"):
+        out["descricao"] = str(i["descricao"])[:160]
+    return out
+
+
+def catalogo_por_tipo(cfg, arm=None, tipos=None) -> dict[str, list[dict]]:
+    """{tipo: [ficha curta]} do que pode entrar num filme agora, para trilha, lut, textura, legenda e broll (ou só `tipos`).
+    Tipo desconhecido é erro (o diretor não pode pedir uma categoria que o motor não sabe montar)."""
+    pedidos = list(TIPOS_LISTA if tipos is None else ([tipos] if isinstance(tipos, str) else tipos))
+    ruins = [t for t in pedidos if t not in TIPOS_LISTA]
+    if ruins:
+        raise ValueError(f"tipo de acervo desconhecido: {', '.join(map(repr, ruins))} (há: {', '.join(TIPOS_LISTA)})")
+    out: dict[str, list[dict]] = {}
+    for tipo in pedidos:
+        itens = trilhas_validas(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
+        out[tipo] = sorted((_ficha_diretor(tipo, i) for i in itens), key=lambda x: str(x["id"]))
+    return out
+
+
+_NOMES_TIPO = {"trilha": "Trilhas", "lut": "Filtros de cor (LUT)", "textura": "Texturas", "legenda": "Estilos de legenda",
+               "broll": "B-roll"}
+
+
+def texto_para_diretor(cfg, arm=None, tipos=None, *, max_por_tipo: int = 8) -> str:
+    """O catálogo em linhas curtas para o prompt: «- id: título [etiquetas] (campo valor; ...)». Tipo vazio diz que está vazio
+    (o diretor não inventa um item que não existe). 16/12 (fechamento): padrão de 8 por tipo (era 40: até ~22 mil caracteres
+    nos 5 tipos); o prompt do diretor ainda passa pela caixa de ferramentas, que resume dentro do teto."""
+    cat = catalogo_por_tipo(cfg, arm, tipos)
+    linhas = []
+    for tipo, itens in cat.items():
+        linhas.append(f"{_NOMES_TIPO[tipo]} ({len(itens)}):" if itens else f"{_NOMES_TIPO[tipo]}: nenhum no acervo (não prometa).")
+        for i in itens[:max_por_tipo]:
+            extra = "; ".join(f"{k} {i[k]}" for k in _CAMPOS_DIRETOR[tipo] if k in i)
+            et = f" [{', '.join(i['etiquetas'])}]" if i["etiquetas"] else ""
+            linhas.append(f"- {i['id']}: {i['titulo']}{et}" + (f" ({extra})" if extra else ""))
+        if len(itens) > max_por_tipo:
+            linhas.append(f"- ... e mais {len(itens) - max_por_tipo}")
+    return "\n".join(linhas)
 
 
 # ---------------------------------------------------------------- pacote (zip com indice.json)

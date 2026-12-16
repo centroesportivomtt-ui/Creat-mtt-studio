@@ -6,6 +6,8 @@ O que a direção decide (e só isso):
 - gancho: texto de tela dos 2 primeiros segundos (curto, em caixa alta) e, se ajudar, uma troca de palavra (risca -> para).
 - blocos em ordem, cada um com função, intensidade 1-5, falas, cobertura, texto de tela, chips e saída (transição).
 - trilha (id da biblioteca, clima, curva de intensidade por bloco, bloco do drop) e fecho (CTA curto, apoio, arroba da dona da peça).
+- linguagem (16/12): a cara do filme, UMA da CAIXA DE FERRAMENTAS, escolhida pela emoção do material e do pedido, não pelo hábito. Dentro dela você decide câmera por momento, cor por bloco, grafismo, legenda, volume e fecho.tipo.
+- Só prometa (conceito, alem_do_pedido) o que a CAIXA DE FERRAMENTAS tem; recurso que não está lá (3D, chroma, transição ou grafismo inventado) volta como problema.
 - riscos: o que o QA deve conferir (palavra incerta, rosto de terceiro, tela com dado legível).
 
 De quem é a peça (decisão do dono, 15/12): todo filme tem uma dona, a creat.MTT (bastidor, Reel da casa, evento da casa) ou um CLIENTE (o pedido traz "cliente:", ou o filme é do negócio de alguém: Super Kal, loja, academia, marca cadastrada). Na dúvida, o pedido manda: «Reel do Super Kal» é do cliente; «bastidor da creat no Super Kal» é da casa.
@@ -20,7 +22,7 @@ Como citar o material:
 - Cobertura: momento M.. com "sobre" = id da fala sob a qual entra (null = entre falas, na música), dur em segundos e efeito (punch, lento, rampa, congela, janela, atras, nenhum). A imagem nunca contradiz a fala: se a fala cita alguém, mostre essa pessoa ou mantenha o falante.
 - Âncora na palavra (contrato de 16/12, obrigatório): todo grafismo entra NA PALAVRA que ele nomeia. `na_palavra` = as palavras exatas da fala (1 a 6, copiadas do catálogo como no de/ate) em que o recurso entra; o editor o põe no início dessa palavra, 0,1 s antes. Texto de tela: cada item é `{"texto": "SÓ NO BOCA A BOCA", "na_palavra": "boca a boca"}` (string solta é contrato antigo e volta como erro). Cobertura com `sobre` (apoio e zoom de impacto/punch): `na_palavra` no item. Som pontual: `na_palavra` no som ou na cobertura do mesmo M... Palavra em tela do bloco (palavra_tela, cores, numero, relogio, contorno): `"na_palavra": {"palavra_tela": "falta de foco", "numero": "quarenta clientes"}` no bloco, uma entrada por recurso usado. Nome próprio: escreva como está no catálogo (o editor também procura a grafia confirmada e parecida). Bloco sem fala e filme sem fala não levam âncora. Sem âncora, a direção volta para você corrigir.
 - Chips: em peça da creat.MTT, nome e função de Marcos, Ruan e Xande na primeira aparição (sobre = fala); em peça de cliente, a equipe da casa não leva chip. Terceiros nunca têm nome em tela: use a função.
-- Saída de bloco: corte_batida, whip, mascara, aba71 (só em peça da creat.MTT), impacto, match, flash, fade. Varie; corte seco em todo bloco é amador.
+- Saída de bloco: só as transições da LINGUAGEM escolhida (CAIXA DE FERRAMENTAS abaixo); aba71 (só em peça da creat.MTT). Varie; corte seco em todo bloco é amador e a mesma transição duas vezes seguidas o editor troca.
 - Pessoa recortada (o editor tem máscara de pessoa): `gancho.atras_da_pessoa: true` põe o título ATRÁS de quem fala (a pessoa passa na frente das letras, efeito de capa de revista). Use quando o filme abre com a pessoa em quadro, de frente, e o título é grande e curto; não use em gancho que abre em cobertura ou produto. `fundo_desfocado: true` num bloco desfoca o fundo atrás de quem fala (loja cheia de gôndolas, foco na pessoa); use em blocos de fala para câmera, não em bloco de produto/cobertura (ali o fundo É o assunto). `destaque_pessoa: true` num bloco faz a janela de luz do colorista em quem fala (fundo um pouco mais escuro e com menos cor, sem desfocar): para fundo poluído quando o lugar importa (a loja precisa ser reconhecida). A pele de quem fala já sai tratada sempre; não precisa pedir. O editor garante a leitura: se a pessoa cobrir demais, ele ajusta a altura ou põe o texto na frente.
 
 Ritmo e tamanho:
@@ -44,5 +46,7 @@ REGRAS DA CASA (memória; reprovações do dono primeiro):
 MODELOS DE VÍDEO:
 {modelos}
 
-CASOS PARECIDOS (estrutura que o dono aprovou):
+{ferramentas}
+
+CASOS PARECIDOS (a IDEIA que o dono aprovou; a forma deste filme é nova):
 {casos}

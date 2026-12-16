@@ -1,0 +1,20 @@
+{
+ "modelo": "legenda_letra",
+ "props": {
+  "cor": "#F4F1EA",
+  "corChave": "#E9B949",
+  "tamanho": 112,
+  "y": 0.66
+ },
+ "ficha": {
+  "titulo": "Letra ouro",
+  "etiquetas": [
+   "letra",
+   "premium",
+   "joia",
+   "imobiliaria"
+  ],
+  "clima": "corporativo",
+  "descricao": "Creme e ouro, corpo grande: imobiliária, joalheria, oferta de valor alto."
+ }
+}

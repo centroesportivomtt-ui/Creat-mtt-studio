@@ -1,0 +1,76 @@
+{
+ "nome": "teste-marca-texto",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 8.8,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {
+   "id": "fundo",
+   "modelo": "fundo",
+   "de": 0,
+   "ate": 8.8,
+   "props": {
+    "tipo": "grafite",
+    "brilho": "245,184,77",
+    "forca": 0.3,
+    "centro": [
+     0.5,
+     0.42
+    ]
+   }
+  },
+  {
+   "id": "mtA",
+   "modelo": "marca_texto",
+   "de": 0.3,
+   "ate": 2.3,
+   "props": {
+    "texto": "o filme tem *a sua cara*",
+    "estilo": "pincel"
+   }
+  },
+  {
+   "id": "mtB",
+   "modelo": "marca_texto",
+   "de": 2.5,
+   "ate": 4.3,
+   "props": {
+    "texto": "preço de *fábrica*",
+    "estilo": "sublinhado",
+    "fonte": "anton",
+    "cor": "vermelho",
+    "tamanho": 150,
+    "y": 0.5
+   }
+  },
+  {
+   "id": "mtC",
+   "modelo": "marca_texto",
+   "de": 4.5,
+   "ate": 6.5,
+   "props": {
+    "texto": "uma ideia *por vez*",
+    "estilo": "fundo",
+    "fonte": "serif",
+    "cor": "ambar",
+    "tamanho": 140
+   }
+  },
+  {
+   "id": "mtD",
+   "modelo": "marca_texto",
+   "de": 6.6,
+   "ate": 8.8,
+   "props": {
+    "texto": "isso aqui é *muito* mais que um *vídeo bonito* para a sua loja",
+    "estilo": "pincel",
+    "cor": "ciano",
+    "quando": 7.0
+   }
+  }
+ ]
+}

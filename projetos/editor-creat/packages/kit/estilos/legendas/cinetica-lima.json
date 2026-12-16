@@ -1,0 +1,20 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "corChave": "#C6F432",
+  "letras": true,
+  "tamanho": 76,
+  "tamanhoChave": 300
+ },
+ "ficha": {
+  "titulo": "Cinética lima letra a letra",
+  "etiquetas": [
+   "cinetica",
+   "energia",
+   "academia",
+   "jovem"
+  ],
+  "clima": "energetico",
+  "descricao": "Chave verde-lima entrando letra por letra: academia, esporte, público jovem."
+ }
+}

@@ -1,0 +1,19 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "tamanho": 112,
+  "porPagina": 2,
+  "y": 0.6
+ },
+ "ficha": {
+  "titulo": "Adesivo grande",
+  "etiquetas": [
+   "adesivo",
+   "divertido",
+   "oferta",
+   "supermercado"
+  ],
+  "clima": "varejo",
+  "descricao": "Adesivo de marca com corpo grande: oferta de supermercado, produto divertido."
+ }
+}

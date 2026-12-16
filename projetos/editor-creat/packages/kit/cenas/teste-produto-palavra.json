@@ -1,0 +1,76 @@
+{
+ "nome": "teste-produto-palavra",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 9.8,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {
+   "id": "fundo",
+   "modelo": "fundo",
+   "de": 0,
+   "ate": 9.8,
+   "props": {
+    "tipo": "grafite",
+    "brilho": "230,120,40",
+    "forca": 0.3,
+    "centro": [
+     0.5,
+     0.42
+    ]
+   }
+  },
+  {
+   "id": "ppA",
+   "modelo": "produto_palavra",
+   "de": 0.3,
+   "ate": 3.0,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "nome": "suco de laranja 1 l",
+    "preco": "R$ 9,90"
+   }
+  },
+  {
+   "id": "ppB",
+   "modelo": "produto_palavra",
+   "de": 3.2,
+   "ate": 5.6,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "entrada": "queda",
+    "nome": "direto do pomar",
+    "x": 0.5,
+    "y": 0.42
+   }
+  },
+  {
+   "id": "ppC",
+   "modelo": "produto_palavra",
+   "de": 5.8,
+   "ate": 7.6,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "entrada": "giro",
+    "largura": 0.5,
+    "altura": 0.45
+   }
+  },
+  {
+   "id": "ppD",
+   "modelo": "produto_palavra",
+   "de": 7.8,
+   "ate": 9.8,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "entrada": "lateral",
+    "preco": "2 por R$ 15",
+    "corPreco": "vermelho",
+    "y": 0.38
+   }
+  }
+ ]
+}

@@ -58,6 +58,45 @@
    "default": "padrao",
    "description": "Linguagem da legenda. 'cinetico' = tipografia cinética em cena: palavras pequenas em minúsculas que nascem uma a uma e se acumulam em degraus, e UMA palavra-chave gigante por página (vermelho Aba 71), escolhida pelo editor. 'cinema' = podcast dentro do cinema: linha comum em caixa alta fina e espaçada, pequena, que aparece inteira; de vez em quando (no máximo a cada 3 s) a frase-chave em três tamanhos com a palavra forte em serifa itálica dourada; planos de fala de 3 a 5 s com push-in lento (1,00 a 1,06), sem corte de escala; combina com 'serie'. Para fala reflexiva, de autoridade (Mesa de Negócios, depoimento). Nunca trecho de filme nem música de terceiro. Sem o campo, a legenda padrão."
   },
+  "linguagem": {
+   "enum": [
+    "bastidor_vivo",
+    "comunicado_claro",
+    "oferta_varejo",
+    "treino_energia",
+    "cinema_documental",
+    "tech_preciso",
+    "vlog_leve",
+    "institucional_premium"
+   ],
+   "description": "16/12 (onda 5): a linguagem do filme (motor/etapas/linguagens.py: tipografia, paleta, cor, grafismos, transições, curva de câmera, densidade, mixagem e fecho próprios). Com o campo, o contrato aberto vale: tudo o que for pedido fora da linguagem vira aviso e cai no padrão dela. Sem o campo (direção guardada), o filme re-resolve como foi entregue."
+  },
+  "legenda_estilo": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "16/12 (onda 5): família, cor e peso da legenda, validados contra a linguagem. familia escolhe o modelo do kit (inter = legenda, inter_cinetica = legenda_cinetica, inter_serifa = legenda_cinema); cor = cor da palavra-chave; peso fica gravado para o overlay.",
+   "properties": {
+    "familia": {
+     "enum": [
+      "inter",
+      "inter_cinetica",
+      "inter_serifa"
+     ]
+    },
+    "cor": {
+     "enum": [
+      "vermelho",
+      "ambar"
+     ]
+    },
+    "peso": {
+     "enum": [
+      "regular",
+      "forte"
+     ]
+    }
+   }
+  },
   "serie": {
    "type": "string",
    "minLength": 1,
@@ -236,6 +275,22 @@
          ],
          "default": "centro",
          "description": "Com fundo_de: onde a pessoa fica na cena (esquerda, direita ou centro). Ocupa ~70% da altura."
+        },
+        "camera": {
+         "enum": [
+          "parado",
+          "afastar",
+          "punch_auge",
+          "deriva",
+          "troca_eixo"
+         ],
+         "description": "16/12 (onda 5): câmera deste momento (vence a do bloco)."
+        },
+        "vel": {
+         "type": "number",
+         "minimum": 1.0,
+         "maximum": 1.25,
+         "description": "16/12 (onda 5): velocidade só deste trecho (decisão de direção, com motivo); sem o campo, a do filme (1,0)."
         }
        }
       }
@@ -366,9 +421,42 @@
        "luma",
        "pixelize",
        "glitch",
-       "pessoa"
+       "pessoa",
+       "CircleOpen",
+       "CrossWarp",
+       "Directional",
+       "DirectionalWarp",
+       "Dreamy",
+       "DuotoneFade",
+       "FilmBurn",
+       "GlitchDisplace",
+       "Hexagonalize"
       ],
-      "description": " Shader (01/12): chicote, zoom_blur, luma, pixelize, glitch, pessoa (a pessoa do plano que entra revela o resto)."
+      "description": " Shader (01/12): chicote, zoom_blur, luma, pixelize, glitch, pessoa (a pessoa do plano que entra revela o resto). 16/12 (onda 5): com `linguagem`, só as do banco dela (fora vira aviso e a padrão); nunca a mesma do bloco anterior (o editor troca pela próxima). Os nomes em CamelCase são shaders do gl-transitions curados pelas linguagens."
+     },
+     "cor": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "16/12 (onda 5): look da biblioteca de cor (etapas/cor_looks.json) para os planos deste bloco; só os que a linguagem permite (fora vira aviso e a cor da linguagem)."
+     },
+     "grafismo": {
+      "enum": [
+       "rotulo",
+       "palavra_tela",
+       "palavra_cores",
+       "carimbo"
+      ],
+      "description": "16/12 (onda 5): modelo do kit que desenha o texto de tela do bloco; só os da linguagem; nunca o mesmo do texto de tela anterior."
+     },
+     "camera": {
+      "enum": [
+       "parado",
+       "afastar",
+       "punch_auge",
+       "deriva",
+       "troca_eixo"
+      ],
+      "description": "16/12 (onda 5): câmera dos planos do bloco: parado, afastar (abre 1,14 -> 1,00), punch_auge (só no AUGE marcado), deriva (lateral lenta), troca_eixo (a 2a metade reenquadra do outro lado). Sem o campo, a curva da linguagem."
      },
      "fundo_desfocado": {
       "type": "boolean",
@@ -664,6 +752,18 @@
       "type": "string"
      },
      "description": "Opcional: id do bloco em que cada música seguinte assume (sem isso, o filme se divide por igual)."
+    },
+    "volume_db": {
+     "type": "number",
+     "minimum": -30,
+     "maximum": -6,
+     "description": "16/12 (onda 5): volume da música (dB antes do ducking); fora de -26 a -8 vira aviso e o da linguagem."
+    },
+    "ducking_db": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 18,
+     "description": "16/12 (onda 5): quanto a música desce sob a fala (dB)."
     }
    }
   },
@@ -697,6 +797,14 @@
       "null"
      ],
      "description": "Chave da marca em memoria/marcas (nunca logo de baixa resolução)."
+    },
+    "tipo": {
+     "enum": [
+      "logo",
+      "texto",
+      "nenhum"
+     ],
+     "description": "16/12 (onda 5): fecho com logo (animada do vetor), só texto ou nenhum (o convite fica na fala). Sempre até 2 s, com movimento. Sem o campo, o da linguagem."
     }
    }
   },

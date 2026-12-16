@@ -21,6 +21,7 @@ from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
 from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
+from motor.memoria import variedade as MEM
 from motor.memoria.loja import Loja
 
 
@@ -46,11 +47,41 @@ def _referencias_txt() -> str:
     return ("\n- ESTUDOS DE CASO do dono (inspire-se no ritmo e no gancho, sem copiar):\n" + t) if t else ""
 
 
-def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict | None = None) -> tuple[str, str, str]:
-    """Devolve (sistema, catalogo_txt, pedido_txt). Sistema e catálogo são estáveis (cache); o pedido vem por último."""
+def _casos_txt(loja, pedido: dict | None, tipo: str) -> str:
+    """16/12 (onda 5): os casos aprovados escolhidos por semelhança com o pedido e diversidade entre si, só com a IDEIA
+    (memoria/variedade.exemplos_para_prompt); a «estrutura» com as saídas de cada bloco (a receita de transições que fazia o
+    filme novo copiar o velho) não vai mais. Loja sem `casos` (dublê antigo): o texto de antes."""
+    try:
+        return MEM.exemplos_para_prompt(loja.casos(None, n=1000), pedido)
+    except Exception:  # noqa: BLE001
+        return loja.casos_para_prompt(tipo) if hasattr(loja, "casos_para_prompt") else ""
+
+
+TETO_SISTEMA = 5600          # 16/12: fichas do sistema do diretor (o teste guarda 6 000; a folga é para a regra nova do dono)
+
+
+def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict | None = None, acervo_txt: str | None = None,
+                  memoria_txt: str | None = None) -> tuple[str, str, str]:
+    """Devolve (sistema, catalogo_txt, pedido_txt). O sistema muda por tipo de vídeo e pelo TEXTO do pedido (a linguagem
+    candidata vai inteira e os casos são escolhidos por semelhança, 16/12): o cache do prefixo vale dentro de um filme
+    (diretor, rivais e crítico usam o mesmo sistema), não entre filmes. O catálogo vem depois; o pedido por último.
+    16/12 (onda 5): o sistema leva a CAIXA DE FERRAMENTAS gerada do código (etapas/catalogo.caixa_de_ferramentas: linguagens,
+    modelos do kit, câmeras e acervo), a mesma para Claude e Gemini; a memória contra repetição (`memoria_txt`, famílias
+    proibidas dos últimos filmes) vai no pedido, que muda a cada filme e não quebra o cache do prefixo."""
+    from motor.etapas import catalogo as CAT
     tipo = (pedido or {}).get("tipo_video") or "auto"
-    sistema = (prompts_texto("diretor").replace("{regras}", loja.regras_para_prompt(tipo)).replace("{modelos}", loja.modelos_para_prompt())
-               .replace("{casos}", (loja.casos_para_prompt(tipo) or "- nenhum ainda") + _referencias_txt()))
+    base = prompts_texto("diretor").replace("{regras}", loja.regras_para_prompt(tipo)).replace("{modelos}", loja.modelos_para_prompt())
+    casos = (_casos_txt(loja, pedido, tipo) or "- nenhum ainda") + _referencias_txt()
+    sistema = base.replace("{ferramentas}", CAT.caixa_de_ferramentas(pedido, acervo_txt=acervo_txt)).replace("{casos}", casos)
+    # 16/12 (fechamento da onda 5, achado do revisor): teto do sistema em tempo de execução. O acervo da biblioteca entra em
+    # produção e as regras do dono crescem a cada reprovação; sem teto, o prompt crescia sem controle e passava das 6 000
+    # fichas. Ordem do corte: caixa mínima (candidata inteira, as outras só pelo nome) e depois os casos aprovados. As regras
+    # do dono nunca são cortadas (passou do teto só com elas: segue inteiro, é a regra que vale).
+    if orcamento.estimar_tokens(sistema) > TETO_SISTEMA:
+        sistema = base.replace("{ferramentas}", CAT.caixa_de_ferramentas(pedido, acervo_txt=acervo_txt, minima=True)).replace("{casos}", casos)
+    if orcamento.estimar_tokens(sistema) > TETO_SISTEMA:
+        sistema = base.replace("{ferramentas}", CAT.caixa_de_ferramentas(pedido, acervo_txt=acervo_txt, minima=True)).replace(
+            "{casos}", "- (cortados para caber no teto do prompt)")
     p = pedido or {}
     linhas = [f"PEDIDO: {p.get('texto', '').strip()}"]
     for campo, rotulo in (("tipo_video", "tipo"), ("duracao_alvo", "duração alvo (s)"), ("destino", "destino"), ("formato", "formato"),
@@ -124,6 +155,8 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
                 linhas.append("DIREÇÃO ANTERIOR (referência, não molde; o pedido manda e o que ele pede tem de mudar): " + d_txt)
             else:
                 linhas.append("DIREÇÃO ANTERIOR (corrija o que a conferência apontou; o que o dono pediu e foi atendido fica): " + d_txt)
+    if memoria_txt:
+        linhas.append(memoria_txt)
     return sistema, catalogo_txt, "\n".join(linhas)
 
 
@@ -561,16 +594,199 @@ def nomes_no_pedido(pedido: dict | None) -> set:
     return {n for n, ap in {"MARCOS": {"marcos"}, "RUAN": {"ruan", "juan"}, "XANDE": {"xande", "alexandre"}}.items() if ap & ditas}
 
 
+# ================================================================ JÚRI, MEMÓRIA E OLHOS DO CRÍTICO (16/12, releitura, onda 5)
+# Por quê: até 15/12 os 3 diretores do ULTRA eram ordenados por «resolveu / menos problemas / menos avisos»: ganhava a direção
+# mais conservadora, não a melhor. O júri dá nota por CRITÉRIO (gancho, retenção, aderência ao pedido, novidade frente à
+# memória, verdade), calculada por código onde dá e, se o cérebro tem um juiz (`julgar`), também pelo juiz; o aviso técnico do
+# resolvedor só desempata. A memória (memoria/variedade.py) recusa a família de gancho, fecho, legenda e trilha dos últimos
+# filmes; a recusa e o recurso inexistente (etapas/catalogo.recursos_inexistentes) viram problemas do crítico. O crítico vê
+# 3 a 6 quadros-chave reais quando o cérebro enxerga imagem (`ve_imagens`).
+CRITERIOS = ("gancho", "retencao", "aderencia", "novidade", "verdade")
+QUADROS_MIN, QUADROS_MAX = 3, 6
+
+
+def _mime(chave: str) -> str:
+    c = str(chave).lower()
+    return "image/png" if c.endswith(".png") else "image/webp" if c.endswith(".webp") else "image/jpeg"
+
+
+def imagens_do_critico(edl: dict | None, catalogo: dict | None, analises: dict | None, ler_quadro, direcao: dict | None = None) -> list[dict]:
+    """Os quadros-chave (miniaturas já existentes da análise) que o crítico vê: [{mime, dados, papel, t_filme}]. Quadro que
+    não lê fica de fora; sem leitor ou sem quadros, lista vazia (o crítico segue só com o texto)."""
+    if ler_quadro is None or not edl:
+        return []
+    from motor.etapas import catalogo as CAT
+    out = []
+    # 16/12 (fechamento da onda 5, achado do revisor): o AUGE (trilha.drop_em) só existe na DIREÇÃO; o EDL resolvido não o
+    # guarda (edl.trilha não tem o campo). Sem passar a direção, o quadro do AUGE prometido ao crítico nunca era escolhido.
+    drop = ((direcao or {}).get("trilha") or {}).get("drop_em") if isinstance(direcao, dict) else None
+    for q in CAT.quadros_chave(edl, catalogo, analises, n_min=QUADROS_MIN, n_max=QUADROS_MAX, drop_em=drop):
+        try:
+            dados = ler_quadro(q["chave"])
+        except Exception:  # noqa: BLE001, S112 - miniatura sumiu do disco: o crítico vê as outras
+            continue
+        if dados:
+            out.append({"mime": _mime(q["chave"]), "dados": dados, "papel": q["papel"], "t_filme": q.get("t_filme")})
+    return out
+
+
+def _palavras(s) -> list[str]:
+    return [w for w in re.split(r"\s+", str(s or "").strip()) if w]
+
+
+def _texto_direcao(d: dict) -> str:
+    from motor.etapas.catalogo import norm
+    return norm(json.dumps(d or {}, ensure_ascii=False))
+
+
+def notas_do_juri(d: dict | None, edl: dict | None, problemas: list | None, *, pedido: dict | None = None,
+                  proib: dict | None = None, pendencias: list | None = None) -> dict:
+    """Função pura: nota 0..10 por critério e a média. Por código:
+    - gancho: texto de tela curto (até 5 palavras vale 10), troca de palavra ou título atrás da pessoa somam;
+    - retenção: maior intervalo sem novidade (corte, grafismo, transição) até o fecho: até 4 s vale 10, cada segundo a mais tira 2;
+    - aderência: obrigatórios do pedido citados na direção, proibidos ausentes, duração dentro de 10% do alvo;
+    - novidade: famílias que fogem da memória (memoria/variedade.novidade);
+    - verdade: problemas do resolvedor (palavra que não está no catálogo, id inventado), recurso inexistente e a creat.MTT
+      dentro de peça de cliente."""
+    d = d or {}
+    p = pedido or {}
+    n = {}
+    g = d.get("gancho") or {}
+    pal = _palavras(" ".join(map(str, g.get("texto_tela") or [])))
+    base = 0 if not pal else 10 if len(pal) <= 5 else 8 if len(pal) <= 7 else 5 if len(pal) <= 10 else 3
+    n["gancho"] = float(min(10, base + (1 if pal and ((g.get("troca") or {}).get("risca") or g.get("atras_da_pessoa")) else 0)))
+    if edl:
+        dur = float(edl.get("duracao") or 0)
+        fe = next((m for m in edl.get("motion") or [] if m.get("id") == "fecho"), None)
+        fim = float(fe["de"]) if fe else dur
+        ts = sorted({0.0, fim} | {round(float(x.get("t0", 0)), 2) for x in edl.get("planos") or []}
+                    | {round(float(m.get("de", 0)), 2) for m in edl.get("motion") or [] if not str(m.get("modelo", "")).startswith("legenda")}
+                    | {round(float(x.get("t", 0)), 2) for x in edl.get("fx") or [] if x.get("t") is not None})
+        ts = [t for t in ts if t <= fim + 1e-6]
+        gap = max((b - a for a, b in zip(ts, ts[1:])), default=fim)
+        n["retencao"] = round(max(0.0, 10.0 - 2.0 * max(0.0, gap - 4.0)), 1)
+    else:
+        n["retencao"] = 0.0
+    txt = _texto_direcao(d)
+    from motor.etapas.catalogo import tokens
+    obr = [o for o in (p.get("obrigatorio") or []) if str(o).strip()]
+    achou = sum(1 for o in obr if all(t in txt for t in tokens(str(o)) if len(t) > 3) and any(len(t) > 3 for t in tokens(str(o))))
+    ader = 10.0 * (achou / len(obr)) if obr else 10.0
+    ader -= 3.0 * sum(1 for o in (p.get("proibido") or []) if tokens(str(o)) and " ".join(tokens(str(o))) in txt)
+    alvo = p.get("duracao_alvo") or d.get("duracao_alvo")
+    if edl and alvo:
+        try:
+            if abs(float(edl.get("duracao") or 0) - float(alvo)) / float(alvo) > 0.10:
+                ader -= 2.0
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
+    n["aderencia"] = round(max(0.0, min(10.0, ader)), 1)
+    n["novidade"] = MEM.novidade(edl, proib or {}) if edl else 5.0
+    inex = [x for x in (pendencias or []) if str(x).startswith("recurso inexistente")]
+    ver = 10.0 - 2.0 * len(problemas or []) - 2.0 * len(inex)
+    # 16/12 (fechamento da onda 5, achado do revisor): a peça é de cliente também quando a dona vem do pedido (marca.
+    # dona_pelo_pedido: «Reel do Super Kal» sem o campo cliente), e a marca da casa é procurada pela regra da marca (RE_CASA),
+    # não pela substring «creat» (que tirava 4 pontos de «creative», «creatina»).
+    from motor import marca as MARCA
+    try:
+        de_cliente = MARCA.dona_pelo_pedido(cliente=p.get("cliente"), pedido=p)[0] == MARCA.CLIENTE if p else False
+    except Exception:  # noqa: BLE001 - sem leitura da dona, vale o campo cliente
+        de_cliente = bool(p.get("cliente"))
+    if de_cliente:
+        tela = " ".join(map(str, [g.get("texto_tela"), (d.get("fecho") or {}).get("cta"), (d.get("fecho") or {}).get("arroba"),
+                                  (d.get("fecho") or {}).get("apoio")]
+                            + [b.get("texto_tela") for b in d.get("blocos") or []] + [b.get("chips") for b in d.get("blocos") or []]))
+        if MARCA._tem_casa(tela):
+            ver -= 4.0
+    n["verdade"] = round(max(0.0, min(10.0, ver)), 1)
+    n["total"] = round(sum(n[c] for c in CRITERIOS) / len(CRITERIOS), 2)
+    return n
+
+
+def julgar_candidatos(cands: list, *, cerebro=None, pedido: dict | None = None, proib: dict | None = None, pend=None,
+                      usos: list | None = None, ao_usar=None) -> list[dict]:
+    """Nota de cada candidato (direção, edl, problemas). Se o cérebro tem `julgar(candidatos=..., criterios=...)`, o juiz
+    também dá nota (0..10 por critério) e cada critério vira a média das duas; juiz que falha não muda nada. Devolve, na
+    ordem dos candidatos, {notas, por, avisos}."""
+    out = []
+    for d_, e_, p_ in cands:
+        out.append({"notas": notas_do_juri(d_, e_, p_, pedido=pedido, proib=proib, pendencias=pend(d_, e_) if pend else None),
+                    "por": "código", "avisos": len((e_ or {}).get("origem", {}).get("avisos") or [])})
+    if cerebro is not None and hasattr(cerebro, "julgar") and len(cands) > 1:
+        try:
+            resumo = [{"i": i, "conceito": d_.get("conceito"), "linguagem": d_.get("linguagem"), "gancho": d_.get("gancho"),
+                       "resolveu": e_ is not None, "notas_do_codigo": out[i]["notas"]} for i, (d_, e_, _p) in enumerate(cands)]
+            notas_j, u = cerebro.julgar(candidatos=resumo, criterios=list(CRITERIOS), pedido=pedido or {})
+            if isinstance(u, dict) and usos is not None:
+                usos.append(dict(u, chamada="juri"))
+                if ao_usar:
+                    ao_usar(usos[-1], len(usos) - 1)
+            for i, nj in enumerate(notas_j or []):
+                if i >= len(out) or not isinstance(nj, dict):
+                    continue
+                for c in CRITERIOS:
+                    try:
+                        v = max(0.0, min(10.0, float(nj[c])))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    out[i]["notas"][c] = round((out[i]["notas"][c] + v) / 2, 2)
+                out[i]["notas"]["total"] = round(sum(out[i]["notas"][c] for c in CRITERIOS) / len(CRITERIOS), 2)
+                out[i]["por"] = "código e juiz"
+        except Exception:  # noqa: BLE001 - o juiz é opinião a mais; sem ele, vale a nota do código
+            pass
+    return out
+
+
+def _cliente_edl(edl: dict) -> str:
+    from motor.etapas.qa import variedade as QAV
+    return QAV.cliente_do_edl(edl)
+
+
+def memoria_da_peca(historico: list | None, pedido: dict | None, correcao: dict | None, n_trilhas: int | None,
+                    nome_projeto: str | None = None, cliente: str | None = None) -> dict[str, list[str]]:
+    """As famílias proibidas para esta peça. «Igual ao anterior» no pedido (ou no ajuste) libera; o que o dono mandou manter
+    não conta. Sem `cliente` (antes do EDL), a dona vem do pedido (motor/marca.dona_pelo_pedido)."""
+    if not historico:
+        return {}
+    p = pedido or {}
+    c = correcao or {}
+    if c and (leitura_do_ajuste(c) or {}).get("classe") != "recriacao":
+        # 16/12 (fechamento da onda 5, achado do revisor): correção de um filme já entregue (ajuste pontual, conserto do QA)
+        # não passa pela memória contra repetição. O filme entregue é o "último" da memória: comparar contra ele mandava o
+        # diretor e o crítico trocarem gancho, fecho e legenda num pedido «troca a palavra ABA por ABAS», contra a regra de
+        # que o que o dono pediu e foi atendido fica. Só a recriação pedida pelo dono (filme novo) volta a variar.
+        return {}
+    if MEM.pede_igual(p.get("texto"), p.get("transcricao"), c.get("reprovacao")):
+        return {}
+    if cliente is None:
+        try:
+            from motor import marca as MARCA
+            _dona, slug, _por = MARCA.dona_pelo_pedido(cliente=p.get("cliente"), pedido=p, nome_projeto=nome_projeto)
+            cliente = slug or MARCA.SLUG_CASA
+        except Exception:  # noqa: BLE001
+            cliente = "creat"
+    manter = (leitura_do_ajuste(c) or {}).get("manter") or []
+    return MEM.proibidas(cliente, historico, manter=manter, n_trilhas=n_trilhas)
+
+
 def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str, pedido: dict, analises: dict, trilhas: list[dict],
                        energias: dict | None = None, correcao: dict | None = None, criticar: bool = True, cfg=None,
                        movimentos: dict | None = None, ao_usar=None, ouvinte=None, marca_existe=None, ouvido=None,
-                       nome_projeto: str | None = None) -> dict:
-    """Núcleo testável sem banco: devolve {direcao, edl, usos, prompt_tokens, direcao_tokens, avisos, critica}.
+                       nome_projeto: str | None = None, historico: list | None = None, ler_quadro=None,
+                       acervo_txt: str | None = None) -> dict:
+    """Núcleo testável sem banco: devolve {direcao, edl, usos, prompt_tokens, direcao_tokens, avisos, critica, juri, memoria}.
     Mesa ao vivo: diretor, resolvedor e crítico viram passos (sem job, não emitem nada). `ao_usar(uso, i)` é chamado logo
-    depois de cada chamada ao cérebro, para o gasto entrar no livro (e no passo certo) na hora."""
+    depois de cada chamada ao cérebro, para o gasto entrar no livro (e no passo certo) na hora.
+    16/12 (onda 5): `historico` (memoria/variedade.carregar) liga a memória contra repetição; `ler_quadro(chave) -> bytes`
+    deixa o crítico ver os quadros-chave quando o cérebro enxerga imagem; `acervo_txt` entra na caixa de ferramentas."""
     import validar
+    from motor.etapas import catalogo as CAT
+    from motor.etapas import linguagens as LING
     esquema = validar.esquema("direcao")
-    sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao)
+    n_trilhas = len(trilhas) if trilhas is not None else None
+    proib = memoria_da_peca(historico, pedido, correcao, n_trilhas, nome_projeto)
+    sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao, acervo_txt=acervo_txt,
+                                                 memoria_txt=MEM.texto_proibidas(proib))
     prompt_tokens = orcamento.estimar_tokens(sistema + cat_txt + pedido_txt)
     usos = []
     # 15/12 (releitura): recriação pedida pelo dono num projeto ULTRA volta a ter os 3 diretores (antes nenhum ajuste tinha)
@@ -601,12 +817,40 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         # sai igual ao entregue. Grafismo sem âncora é problema para o crítico corrigir (exigir).
         if isinstance(d, dict) and vel_decidida(d) is None:
             d["vel_fala"] = PADRAO_VEL_FALA
+        if isinstance(d, dict) and not d.get("linguagem") and ling_herdada:
+            # 16/12 (fechamento da onda 5, achado do revisor): correção de filme que JÁ está no contrato das linguagens e o
+            # diretor devolveu sem o campo (opcional no schema): herda a linguagem da direção entregue. Antes caía na padrão
+            # do modelo e um ajuste pontual trocava a cara inteira do filme (tipografia, paleta, transições, câmera, fecho).
+            d["linguagem"] = ling_herdada
+        if isinstance(d, dict) and not d.get("linguagem") and forcar_ling:
+            # 16/12 (onda 5): direção nova sem linguagem recebe a padrão do modelo/modo e ela fica GRAVADA na direção (como a
+            # velocidade acima): o contrato aberto vale para todo filme novo e a direção guardada re-resolve como foi entregue
+            d["linguagem"] = LING.padrao_para(d.get("modelo"), (pedido or {}).get("modo"), d.get("estilo"))
         return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                              movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
                              nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir)
 
+    # 16/12 (onda 5): a correção de um filme entregue ANTES das linguagens (direção anterior sem `linguagem`) continua no
+    # contrato dele: o diretor que devolve a mesma direção devolve o mesmo filme (versão igual não monta) e o ajuste não troca
+    # a cara inteira. Recriação pedida pelo dono e filme novo entram no contrato das linguagens.
+    _ant = (correcao or {}).get("direcao_anterior")
+    forcar_ling = not (isinstance(_ant, dict) and not _ant.get("linguagem")
+                       and (leitura_do_ajuste(correcao) or {}).get("classe") != "recriacao")
+    ling_herdada = (_ant.get("linguagem") if isinstance(_ant, dict) and _ant.get("linguagem")
+                    and (leitura_do_ajuste(correcao) or {}).get("classe") != "recriacao" else None)
+
+    def pend(d, e) -> list[str]:
+        """16/12 (onda 5): o que o crítico precisa consertar além dos problemas do resolvedor: nome de recurso que não existe
+        e a família repetida dos últimos filmes (a recusa da memória, com as proibidas). Nunca segura o filme sozinho."""
+        out = CAT.recursos_inexistentes(d, trilhas, (pedido or {}).get("modo"))
+        if e is not None and historico:
+            pr = memoria_da_peca(historico, pedido, correcao, n_trilhas, nome_projeto, cliente=_cliente_edl(e)) or {}
+            out += MEM.conferir(e, pr)
+        return out
+
     edl, problemas = tentar(direcao)
     rivais: list = []
+    juri: list = []
     if ultra:
         # 09/12 (barra ULTRA no editor): mais 2 diretores com outros ângulos; fica a direção que resolve com menos problemas e
         # menos avisos, e as outras vão ao crítico como ideias para enxertar
@@ -638,22 +882,37 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)
                 continue
-        def pontos(c):
-            d_, e_, p_ = c
-            return (e_ is not None, -len(p_ or []), -len((e_ or {}).get("origem", {}).get("avisos") or []))
-        cands.sort(key=pontos, reverse=True)
+        # 16/12 (onda 5): o júri por critério escolhe (gancho, retenção, aderência, novidade, verdade); quem resolve vem
+        # antes de quem não resolve, e o aviso técnico do resolvedor só desempata (antes ele decidia junto com os problemas)
+        notas = julgar_candidatos(cands, cerebro=cerebro, pedido=pedido, proib=proib, pend=pend, usos=usos, ao_usar=ao_usar)
+        ordem = sorted(range(len(cands)), key=lambda i: (cands[i][1] is not None, notas[i]["notas"]["total"], -notas[i]["avisos"]),
+                       reverse=True)
+        juri = [dict(notas[i], diretor=i + 1, conceito=(cands[i][0] or {}).get("conceito"), resolveu=cands[i][1] is not None,
+                     escolhido=(k == 0)) for k, i in enumerate(ordem)]
+        cands = [cands[i] for i in ordem]
         direcao, edl, problemas = cands[0]
         rivais = [c[0] for c in cands[1:]]
+        passos.achou("Júri: " + " | ".join(f"diretor {j['diretor']} {j['notas']['total']:.1f}" + (" (escolhido)" if j["escolhido"] else "")
+                                           for j in juri))
     critica = "não rodou"
     rev_so_ancora = None                    # 16/12: revisão do crítico que só não resolveu por âncora (fica para o último recurso)
     if criticar:
         avisos = list(problemas or (edl["origem"]["avisos"] if edl else []))
+        avisos += [x for x in pend(direcao, edl) if x not in avisos]      # 16/12: recurso inexistente e recusa da memória
         for k, r in enumerate(rivais[:2], start=1):   # modo ultra: as ideias dos outros diretores entram como pontos a considerar
             avisos.append(f"ideia do diretor rival {k} (enxerte se melhorar o filme): conceito «{r.get('conceito')}», gancho "
                           f"{json.dumps(r.get('gancho'), ensure_ascii=False)[:300]}")
         with passos.passo("direcao.critico", ferramenta=_ferramenta_cerebro(cerebro), avisos=len(avisos)) as pc:
             try:
-                revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema, problemas=avisos)
+                kw_img = {}
+                if getattr(cerebro, "ve_imagens", False):
+                    # 16/12 (onda 5): o crítico adversarial vê 3 a 6 quadros-chave reais (miniaturas da análise) do filme proposto
+                    imgs = imagens_do_critico(edl, catalogo, analises, ler_quadro, direcao)
+                    if imgs:
+                        kw_img["imagens"] = imgs
+                        pc.anotar(quadros=len(imgs))
+                revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema,
+                                                problemas=avisos, **kw_img)
             except Exception as e:  # noqa: BLE001
                 from motor.cerebro.sessao import AguardandoDiretor
                 pago = getattr(e, "uso_pago", None)             # revisão de 09/12: chamada cobrada antes da falha entra no livro
@@ -713,16 +972,54 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             problemas = problemas2
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(problemas[:6]))
+    sobra = pend(direcao, edl)
+    if sobra:
+        # 16/12 (onda 5): o que o crítico não conseguiu variar ou trocar segue como aviso (a conferência e o dono veem); a
+        # memória nunca prende o filme num laço sem saída
+        av = edl.setdefault("origem", {}).setdefault("avisos", [])
+        av.extend(x for x in sobra if x not in av)
+    if not juri:
+        juri = [{"notas": notas_do_juri(direcao, edl, problemas, pedido=pedido, proib=proib, pendencias=sobra), "por": "código",
+                 "avisos": len(edl["origem"].get("avisos") or []), "diretor": 1, "conceito": direcao.get("conceito"),
+                 "resolveu": True, "escolhido": True}]
     validar.validar("edl", edl)
     return {"direcao": direcao, "edl": edl, "usos": usos, "prompt_tokens": prompt_tokens, "direcao_tokens": orcamento.tokens_json(direcao),
-            "avisos": edl["origem"]["avisos"], "critica": critica}
+            "avisos": edl["origem"]["avisos"], "critica": critica, "juri": juri, "memoria": proib}
+
+
+def _historico(arm, ctx) -> list:
+    """16/12 (onda 5): os últimos filmes guardados de outros projetos, para a memória contra repetição (nunca levanta)."""
+    try:
+        return MEM.carregar(arm, ctx.con, ctx.projeto)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _ler_quadro(arm):
+    """16/12 (onda 5): lê a miniatura de um quadro-chave da análise (o crítico vê o filme proposto)."""
+    def ler(chave: str) -> bytes | None:
+        try:
+            return arm.caminho(chave).read_bytes()
+        except Exception:  # noqa: BLE001
+            return None
+    return ler
+
+
+def _acervo_txt(ctx) -> str | None:
+    """16/12 (onda 5): o acervo por tipo da biblioteca (motor/biblioteca.texto_para_diretor), curto, para a caixa de ferramentas."""
+    try:
+        from motor import biblioteca
+        return biblioteca.texto_para_diretor(ctx.cfg, max_por_tipo=8)
+    except Exception:  # noqa: BLE001 - sem biblioteca, a caixa vai sem o acervo (as trilhas já estão no catálogo)
+        return None
 
 
 def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=None, nome_projeto=None):
     return dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
                               trilhas=armazem_b.trilhas(ctx.cfg), energias=_energias(arm, analises), correcao=correcao, cfg=ctx.cfg,
                               movimentos=_movimentos(arm, analises), ao_usar=ao_usar, ouvinte=ouvinte(arm, analises),
-                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg), nome_projeto=nome_projeto)
+                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg), nome_projeto=nome_projeto,
+                              historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm), acervo_txt=_acervo_txt(ctx))
 
 
 @etapa("direcao")
@@ -869,7 +1166,8 @@ def rodar(ctx) -> dict:
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": r["usos"], "total": total, "prompt_tokens_estimados": r["prompt_tokens"],
-                                                    "direcao_tokens_estimados": r["direcao_tokens"], "checagens_edl": loja.avaliar_edl(r["edl"])})
+                                                    "direcao_tokens_estimados": r["direcao_tokens"], "checagens_edl": loja.avaliar_edl(r["edl"]),
+                                                    "juri": r.get("juri"), "memoria": r.get("memoria")})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", r["edl"])
     anotar_trilha(ctx.cfg, p, v, r["edl"])          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.anotar(versao=v, dur=round(float(r["edl"]["duracao"])), falas=len(r["edl"]["voz"]))
