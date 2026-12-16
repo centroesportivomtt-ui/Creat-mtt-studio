@@ -28,7 +28,7 @@ export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do"
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-import { destaqueDaPagina, luminancia, cssContorno, corDoNome } from "../destaque.js";
+import { destaqueDaPagina, luminancia, cssLeitura, contornoPara, corDoNome } from "../destaque.js";
 
 export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
 
@@ -136,7 +136,6 @@ export default async function legenda_cinetica(ctx, c) {
     const fim = prox !== undefined ? Math.min(prox, fimFala + 1.2) : Math.min(c.ate, Math.max(fimFala + 1.2, c.ate));
     // 16/12 (onda 4): cor da chave desta página pelo contraste medido no fundo (motor); a clara leva contorno escuro, a escura o creme
     const dq = destaqueDaPagina(p, ini, fim, corK);
-    const kClara = luminancia(dq.cor) > 0.4;
 
     // a página é recortada na zona segura: o soco de entrada da chave (escala, deslocamento e borrão) nunca desenha fora dela
     const caixa = el("div", "mk-lc-pagina", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px", display: "none",
@@ -186,17 +185,14 @@ export default async function legenda_cinetica(ctx, c) {
       const css = {
         position: "absolute", left: w.x.toFixed(1) + "px", top: w.y.toFixed(1) + "px", whiteSpace: "nowrap",
         font: `900 ${ehK ? sk : tam}px/${ehK ? 0.96 : 1.08} 'Inter'`, letterSpacing: ehK ? LSK : LS,
+        // (a cor da chave fica a da página, exata: tests/test_releitura5_kit.py confere o #E5231B; a tinta de leitura de
+        // destaque.js, corLegivel, ainda não entra aqui — ver o relatório da onda 7)
         color: ehK ? dq.cor : "#FFFFFF", transformOrigin: "50% 55%",
-        // 01/12: chave vermelha sumia sobre parede vermelha (academia): contorno creme fino + sombra dura separam do fundo de qualquer cor
-        ...(ehK && !kClara ? { WebkitTextStroke: "3px #F4EFE4", paintOrder: "stroke fill", textShadow: "0 3px 0 rgba(0,0,0,0.45)" } : {}),
-        // 02/12: chave âmbar (ambiente vermelho) leva contorno escuro: lê sobre camisa vermelha, piso laranja e céu claro
-        ...(ehK && kClara ? { WebkitTextStroke: "5px rgba(18,10,6,0.92)", paintOrder: "stroke fill" } : {}),
-        // sombra curta e dura + contorno fino de 1 px e véu justo (8 px): sem o halo largo de antes, e ainda lê branco
-        // sobre camiseta branca e janela estourada (conferido sobre gravação real, 01/12)
-        textShadow: ehK ? "0 5px 0 rgba(0,0,0,0.28)"
-          : "0 0 1px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.6), 0 3px 0 rgba(0,0,0,0.5), 0 2px 9px rgba(0,0,0,0.5)",
-        // 16/12: nenhuma cor da paleta lê no fundo desta página: contorno de leitura (o motor mediu e mandou a cor dele)
-        ...(ehK && dq.contorno ? cssContorno(dq.contorno, sk) : {}),
+        // 16/12 (onda 7): contorno de leitura em toda palavra (destaque.js, cssLeitura), o fundo imediato da letra é o contorno em
+        // qualquer cena. Antes: chave vermelha com contorno creme de 3 px (01/12, parede vermelha) dava 3,9:1 contra o próprio
+        // contorno, e a branca só tinha contorno de 1 px e véu (branco sobre camisa branca abaixo de 4,5:1). A chave clara
+        // (âmbar) e a vermelha levam o preto (11,8:1 e 4,59:1); cor escura de marca, o branco (contornoPara).
+        ...cssLeitura(ehK ? sk : tam, ehK ? (dq.contorno || contornoPara(dq.cor)) : "#000000"),
       };
       const s = el("span", "mk-palavra mk-leg " + (ehK ? "mk-lc-k" : "mk-lc-p"), caixa, css);
       s.textContent = w.t;

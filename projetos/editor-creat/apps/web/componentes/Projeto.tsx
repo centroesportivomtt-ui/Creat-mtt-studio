@@ -22,7 +22,7 @@ import { useConversa } from './conversa/useConversa';
 import { useFioAoVivo } from '@/lib/fio';
 import { irEntrar } from '@/lib/pendentes';
 import { baterClaquete } from '@/lib/som';
-import { estadoDoProjeto, ETAPAS_GERUNDIO, type ProjetoParaEstado } from '@/lib/estadoUnico';
+import { estadoDoProjeto, ETAPAS_GERUNDIO, versoesVisiveis, type ProjetoParaEstado } from '@/lib/estadoUnico';
 import { anunciarNoTopo } from '@/lib/noTopo';
 import Cabeca from './projeto/Cabeca';
 import Lata from './projeto/Lata';
@@ -423,7 +423,8 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     ir();
   };
 
-  const versoes: VersaoTela[] = [...(p.versoes ?? [])].reverse()
+  // 16/12 (onda 7): tentativa interna do editor (dados.internas, 'tentativa_reprovada') nunca aparece na tela
+  const versoes: VersaoTela[] = [...versoesVisiveis(p.versoes ?? [], p.dados as Record<string, unknown> | undefined)].reverse()
     .map((v) => ({ ...v, ...extras[v.id], ...(entregas[v.id] ? { entregas: entregas[v.id] } : {}) }));
   // Regra do dono: nunca mostrar versão com erro conhecido. Só a versão ENTREGUE (QA aprovado) toca e baixa.
   const assistir = versoes.find((v) => v.estado === 'entregue' && v.video) ?? null;

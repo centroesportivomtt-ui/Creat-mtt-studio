@@ -27,6 +27,7 @@
         }
       }
     },
+    "portao": { "type": "boolean", "description": "16/12 (onda 7): relatório do PORTÃO (antes do render: só o áudio montado e as checagens de áudio da conferência, pelas mesmas funções). Grava o qa.json da tentativa interna que o portão segurou; o filme não chegou a ser montado." },
     "tempo_s": { "type": "number" }
   }
 }

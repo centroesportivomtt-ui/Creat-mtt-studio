@@ -9,6 +9,8 @@
 //   texto: "FALTA DE FOCO"     1 a 2 linhas ("|" força a quebra: "FALTA DE|FOCO")
 //   cor: "creme" (padrão) | "vermelho" | "#hex"
 //   y: centro do bloco em fração da altura (0.70)       altura: alvo da altura das letras em fração da tela (0.09)
+import { cssLeitura, contornoPara, corLegivel } from "../destaque.js";
+
 const CREME = "#F4EFE4", VERMELHO = "#E5231B";
 const LUM = { creme: 0.5, vermelho: 0.15 };
 const ENTRA = 1.08;   // escala do 1º quadro
@@ -60,17 +62,24 @@ export default function palavra_tela(ctx, c) {
   topo = Math.max(ZONA.topo + 16, Math.min(topo, H - ZONA.base - 16 - alt - Math.round(px * 0.06)));   // a sombra também fica dentro
   const bloco = el("div", "mk-pt-bloco", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px",
     transformOrigin: `${cx}px ${topo + alt / 2}px` });
-  // contorno de 1 px + sombra dura + véu justo: creme lê até sobre camiseta branca (receita da legenda cinética, 01/12)
-  const sombra = `0 0 1px rgba(11,11,11,0.95), 0 0 2px rgba(11,11,11,0.6), 0 ${Math.round(px * 0.05)}px 0 rgba(11,11,11,0.92), 0 2px 12px rgba(11,11,11,0.45)`;
-  const extra = cor === CREME ? {} : { WebkitTextStroke: "3px #F4EFE4", paintOrder: "stroke fill" };
+  // 16/12 (fecho da onda 7; revisão: o aviso de contraste da v9 não sumia): o vermelho com contorno creme de 3 px media 1,04:1
+  // no quadro real de 38,8 s (camada real "NA SACOLA: ABRAÇO", vermelho) e 1,81:1 sobre camisa clara: o creme fino some na luz
+  // e o vermelho fica direto na cena. Agora o contorno de LEITURA da legenda (destaque.js, cssLeitura: traço por baixo + brilho
+  // denso da mesma cor) em toda cor: preto para o creme, o vermelho e o âmbar (contornoPara), branco para cor escura de marca;
+  // e a tinta que chega a 4,8:1 contra ele (corLegivel: o vermelho #E5231B vira #EC241C, mesmo tom). A sombra dura fica por baixo.
+  const contorno = contornoPara(/^#[0-9a-f]{6}$/i.test(cor) ? cor : CREME);
+  const tinta = corLegivel(cor, contorno);
+  const leitura = cssLeitura(px, contorno);
+  const sombra = `${leitura.textShadow}, 0 ${Math.round(px * 0.05)}px 0 rgba(11,11,11,0.92)`;
+  const extra = { WebkitTextStroke: leitura.WebkitTextStroke, paintOrder: leitura.paintOrder };
   let y = topo;
   ms.forEach((m, i) => {
     const bo = (px - (m.fa + m.fd)) / 2 + m.fa;
     const x = Math.round(cx - m.w / 2);
     const ln = el("div", "mk-display mk-pt-linha", bloco, { position: "absolute", left: (x - pd) + "px", top: (y - pd) + "px",
-      width: (m.w + 2 * pd) + "px", height: (m.asc + m.desc + 2 * pd) + "px", color: cor });
+      width: (m.w + 2 * pd) + "px", height: (m.asc + m.desc + 2 * pd) + "px", color: tinta });
     el("span", "", ln, { position: "absolute", left: pd + "px", top: (pd + m.asc - bo) + "px", fontFamily: "Anton", fontSize: px + "px",
-      lineHeight: "1", letterSpacing: "0.005em", color: cor, textShadow: sombra, whiteSpace: "nowrap", ...extra }).textContent = linhas[i];
+      lineHeight: "1", letterSpacing: "0.005em", color: tinta, textShadow: sombra, whiteSpace: "nowrap", ...extra }).textContent = linhas[i];
     ln.dataset.i = c.de + i * 0.001; ln.dataset.f = c.ate;
     y += m.asc + m.desc + vao;
   });

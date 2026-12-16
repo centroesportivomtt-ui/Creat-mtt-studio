@@ -119,7 +119,66 @@ def conectar_leitura(caminho) -> sqlite3.Connection:
 
 
 # ---------------- eventos (status ao vivo) ----------------
+# 16/12 (onda 7, fecho; ordem do dono: "sai a versão e depois olham os quadros para ver o defeito... um dos piores erros"). A
+# tentativa interna (projetos.dados["internas"]: ainda não passou em tudo que bloqueia) não aparece na mesa do dono com número de
+# versão. Os eventos saem de muitos lugares (direção, conserto, montagem, conferência, passos, avisos) e a mesa do site rotula a
+# linha pelo `alvo` ("V2", "V3"...): o único ponto por onde todos passam é aqui. Evento de tentativa interna: o `alvo` vai para
+# dados.versao_tecnica (a engenharia continua sabendo) e "V8"/"versão v8" no texto vira "tentativa interna". A versão que a
+# DIREÇÃO acabou de criar ('montando', antes de o pipeline marcar) já conta como interna: "Direção pronta" e a decisão do
+# diretor saem sem número. Quando a conferência completa aprova (pipeline.liberar_interna), a versão aparece normalmente.
+_RE_VER = __import__("re").compile(r"^v[0-9]{1,4}$")
+_RE_VTXT = __import__("re").compile(r"(?:\b[Vv]ers[ãa]o\s+)?\b[Vv]([0-9]{1,4})\b")
+TIPOS_DADOS_FECHADOS = ("passo", "decisao")
+
+
+def _internas(con, projeto: str) -> set[str]:
+    try:
+        r = con.execute("SELECT json_extract(dados, '$.internas') AS i FROM projetos WHERE id=?", (projeto,)).fetchone()
+        return set(json.loads(r["i"])) if r and r["i"] else set()
+    except Exception:  # noqa: BLE001 - sem JSON1 (ou dados ilegíveis): lê o JSON inteiro; na dúvida, nada é escondido
+        try:
+            r = con.execute("SELECT dados FROM projetos WHERE id=?", (projeto,)).fetchone()
+            return set((json.loads(r["dados"] or "{}") if r else {}).get("internas") or [])
+        except Exception:  # noqa: BLE001
+            return set()
+
+
+def sem_tentativa_interna(con, projeto: str, etapa, alvo, mensagem, dados, tipo: str | None = None):
+    """(alvo, mensagem, dados) do evento sem o número de versão de tentativa interna (ver o bloco acima)."""
+    internas = _internas(con, projeto)
+    if etapa == "direcao" and alvo and _RE_VER.match(str(alvo)) and alvo not in internas:
+        try:
+            r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (projeto, alvo)).fetchone()
+            if r is None or r["estado"] == "montando":    # nascendo nesta direção (a decisão sai antes do INSERT da versão)
+                internas.add(str(alvo))
+        except Exception:  # noqa: BLE001
+            pass
+    if not internas:
+        return alvo, mensagem, dados
+    if alvo in internas:
+        # passo e decisão têm dados de schema fechado (conversa.schema.json): só o alvo sai
+        if tipo not in TIPOS_DADOS_FECHADOS and (dados is None or isinstance(dados, dict)):
+            dados = {**(dados or {}), "versao_tecnica": alvo}
+        alvo = None
+    if mensagem:
+        mensagem = _sem_numero(str(mensagem), internas)
+    if isinstance(dados, dict) and isinstance(dados.get("achado"), str):     # o achado do passo também vai à mesa (Bastidores)
+        dados = {**dados, "achado": _sem_numero(dados["achado"], internas)}
+    return alvo, mensagem, dados
+
+
+def _sem_numero(txt: str, internas: set[str]) -> str:
+    def troca(m):
+        return ("versão" if m.group(0).lower().startswith("vers") else "tentativa interna") if f"v{m.group(1)}" in internas else m.group(0)
+    novo = _RE_VTXT.sub(troca, txt)
+    return (novo[:1].upper() + novo[1:]) if novo != txt and txt[:1].isupper() else novo
+
+
 def emitir(con, projeto: str, tipo: str, *, etapa=None, alvo=None, progresso=None, estado=None, mensagem=None, dados=None) -> int:
+    achado = dados.get("achado") if isinstance(dados, dict) else None
+    if projeto and ((alvo and _RE_VER.match(str(alvo))) or (mensagem and _RE_VTXT.search(str(mensagem)))
+                    or (isinstance(achado, str) and _RE_VTXT.search(achado))):
+        alvo, mensagem, dados = sem_tentativa_interna(con, projeto, etapa, alvo, mensagem, dados, tipo)
     cur = con.execute(
         "INSERT INTO eventos (projeto, ts, tipo, etapa, alvo, progresso, estado, mensagem, dados) VALUES (?,?,?,?,?,?,?,?,?)",
         (projeto, agora_iso(), tipo, etapa, alvo, progresso, estado, mensagem, json.dumps(dados) if dados is not None else None),
@@ -207,6 +266,7 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
         args = [*args, *sem]
     con.execute("BEGIN IMMEDIATE")
     try:
+        # 16/12 (onda 7): o portão do áudio (transcreve e mixa como a conferência) entra na mesma exclusividade.
         # 01/12: montagem e conferência do MESMO projeto nunca rodam juntas (dois workers): a conferência de uma versão quebrava
         # ("overlay indisponível", stems sem abrir, transcritor indisponível) enquanto outra versão do projeto montava.
         # etapas de fundo que sobem para o Cloudflare rodam UMA de cada vez (cada uma com a sua): duas entregas juntas
@@ -216,8 +276,8 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
                 AND tentativas < max_tentativas {filtro}
                 AND NOT (etapa IN ({','.join('?' * len(UMA_POR_VEZ))}) AND EXISTS (
                     SELECT 1 FROM jobs j2 WHERE j2.etapa=jobs.etapa AND j2.id<>jobs.id AND j2.estado NOT IN ('feito','falhou') AND j2.aluguel_ate >= ?))
-                AND NOT (etapa IN ('montagem','qa') AND EXISTS (
-                    SELECT 1 FROM jobs j3 WHERE j3.projeto=jobs.projeto AND j3.id<>jobs.id AND j3.etapa IN ('montagem','qa')
+                AND NOT (etapa IN ('portao','montagem','qa') AND EXISTS (
+                    SELECT 1 FROM jobs j3 WHERE j3.projeto=jobs.projeto AND j3.id<>jobs.id AND j3.etapa IN ('portao','montagem','qa')
                     AND j3.estado NOT IN ('feito','falhou') AND j3.aluguel_ate >= ?))
                 ORDER BY prioridade, criado LIMIT 1""",
             [t, t, *args, *UMA_POR_VEZ, t, t],

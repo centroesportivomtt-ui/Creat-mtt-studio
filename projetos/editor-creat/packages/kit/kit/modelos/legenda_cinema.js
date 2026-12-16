@@ -53,7 +53,7 @@ export function paginar(ws, porPagina = 6) {
   return out;
 }
 
-import { destaqueDaPagina, cssContorno } from "../destaque.js";
+import { destaqueDaPagina, cssLeitura, contornoPara, corLegivel } from "../destaque.js";
 
 export default function legenda_cinema(ctx, c) {
   const { el, tl, W, H, ZONA } = ctx;
@@ -127,8 +127,6 @@ export default function legenda_cinema(ctx, c) {
     });
   }
 
-  const SOMBRA_L = "0 0 1px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.55), 0 2px 0 rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.5)";
-  const SOMBRA_K = "0 2px 0 rgba(0,0,0,0.4), 0 4px 14px rgba(0,0,0,0.5)";
   const cuesK = [];
   const regrasK = [];
 
@@ -209,9 +207,10 @@ export default function legenda_cinema(ctx, c) {
         position: "absolute", left: xDe(it.w).toFixed(1) + "px", top: (it.base - it.v.fa).toFixed(1) + "px", whiteSpace: "pre",
         font: it.font, lineHeight: lh.toFixed(2) + "px", transformOrigin: "50% 60%",
         ...(ehK
-          ? { color: dq.cor, WebkitTextStroke: "2px rgba(28,20,6,0.92)", paintOrder: "stroke fill", textShadow: SOMBRA_K,
-              ...(dq.contorno ? cssContorno(dq.contorno, tamK) : {}) }
-          : { color: "#FFFFFF", letterSpacing: ls, textShadow: SOMBRA_L }),
+          // 16/12 (onda 7): contorno de leitura garantido (destaque.js, cssLeitura) na chave e na linha branca. Antes a branca só
+          // tinha o contorno de 1 px e a chave um traço de 2 px (1 px para fora): abaixo de 4,5:1 em camisa clara
+          ? { color: corLegivel(dq.cor, dq.contorno || contornoPara(dq.cor)), ...cssLeitura(lh, dq.contorno || contornoPara(dq.cor)) }
+          : { color: "#FFFFFF", letterSpacing: ls, ...cssLeitura(lh) }),
       };
       const s = el("div", "mk-leg " + (ehK ? "mk-lcn-k" : "mk-lcn-l"), caixa, css);
       s.textContent = it.txt;

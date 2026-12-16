@@ -627,6 +627,34 @@ def conferir(final, edl: dict, cfg, *, mix=None, stems=None, overlay_dir=None, e
     return rel
 
 
+# 16/12 (onda 7, ordem do dono: "sai a versão e depois olham os quadros para ver o defeito"): as checagens que bloqueiam e só
+# precisam do ÁUDIO (mix e stems da montagem, fontes e EDL), nunca do vídeo pronto. O portão (motor/etapas/prevoo.py) monta só o
+# áudio e roda ESTAS checagens, pelas MESMAS funções da conferência (_rodar -> checar), antes de gastar o render do vídeo.
+CHECAGENS_AUDIO: tuple[str, ...] = ("legenda_x_fala", "fala_cortada", "voz_externa", "tom_sala_sem_voz")
+
+
+def conferir_audio(edl: dict, cfg, *, mix, stems: dict | None, fontes=None, evidencias=None, so: tuple[str, ...] | list[str] | None = None,
+                   contexto: dict | None = None) -> list[dict]:
+    """16/12 (onda 7): as checagens de áudio da conferência como função reusável, sem o filme pronto. Mesma `Conferencia`, mesmo
+    `_rodar` e mesma ordem de CHECAGENS (legenda_x_fala antes de fala_cortada: a transcrição do mix vem do mesmo cache). O vídeo
+    não existe ainda: o caminho do final aponta para o mix (nenhuma destas checagens lê o vídeo; `fala_cortada` e `legenda_x_fala`
+    usam `c.mix` quando ele existe). Devolve os itens no formato do relatório ({id, ok, bloqueia, valor?, detalhe, evidencia?}).
+    Checagem que quebra reprova (o `_rodar` de sempre)."""
+    nomes = [n for n in CHECAGENS if n in (so or CHECAGENS_AUDIO) and n in CHECAGENS_AUDIO]
+    evid = pathlib.Path(evidencias) if evidencias else pathlib.Path(mix).parent / "portao"
+    c = Conferencia(pathlib.Path(mix), edl, cfg, mix=mix, stems=stems, evidencias=evid, fontes=fontes, contexto=contexto)
+    itens = []
+    try:
+        with contextlib.suppress(Exception):
+            c.antecipar(nomes)
+        for nome in nomes:
+            c.ja_reprovou = any((not x["ok"]) and x["bloqueia"] for x in itens)
+            itens.append(_rodar(nome, c))
+    finally:
+        c.encerrar()
+    return itens
+
+
 def _resumo_no_passo(rel: dict) -> None:
     """'Passou em 20 de 21 conferências' no passo raiz do QA (mesa ao vivo)."""
     from motor.etapas import passos
@@ -769,12 +797,35 @@ def _externo(edl: dict) -> dict:
 __all__ = ["conferir", "Conferencia", "normalizar", "resumo", "CHECAGENS", "hash_obj", "gravar_json"]
 
 
+# 16/12 (onda 7, fecho; Super Kal p_89aa45e10e: `tom_sala_sem_voz` segurou a V8 e a V9 com "modulação do envelope 6,8 dB (tem
+# modulação de fala)"; o conserto trocou o trecho de origem e o número não mexeu: 6,88 -> 6,84 dB). A régua media o desvio do
+# envelope de 50 ms do stem INTEIRO, em banda cheia. Reconstruído do EDL da V9 e da fonte C01 (a001.wav), com a curva de nível
+# da cama que a montagem relatou: a modulação não era fala. Era (1) a automação da cama, que segue o fundo de cada trecho de
+# fala (-60 a -36 dB, degraus nas emendas: 6,84 dB, o número exato da V9) e (2) o ronco grave do carro em C01 (abaixo de
+# 120 Hz, banda estreita: o envelope balança devagar), que parado media 2,71 dB. Nenhum dos dois é sílaba. Agora a régua mede o
+# que é fala: o envelope de 50 ms na BANDA DE FALA (250 a 4000 Hz, onde mora a sílaba) menos o nível lento (mediana móvel de
+# 1 s: o degrau da cama e o "respiro" do lugar saem; a sílaba, 4 a 8 por segundo, fica). Medido (régua antiga -> nova, limite
+# 2,5): tom C01 parado 2,71 -> 0,37; cama da V9 6,84 -> 0,38; fala real C03 5,51 -> 5,34, C04 5,67 -> 6,28, C01 3,45 -> 8,04;
+# fala real 12 dB ABAIXO do tom, misturada nele, 2,55 -> 3,24 (a régua nova ouve mais fala, não menos).
+BANDA_FALA_HZ = (250.0, 4000.0)
+NIVEL_LENTO_S = 1.0
+
+
 def modulacao_db(arq) -> float:
-    """Desvio padrão (dB) do envelope de 50 ms, sem os 2 s das pontas. Fala tem sílabas (>= 5-6 dB);
-    o tom de sala difuso (espectro médio + fase aleatória) fica perto de 1 dB. Usado para provar 'sem voz por construção'."""
-    import numpy as np
+    """Desvio padrão (dB) da modulação de SÍLABA: envelope de 50 ms na banda de fala (BANDA_FALA_HZ) menos o nível lento (mediana
+    móvel de NIVEL_LENTO_S), sem os 2 s das pontas. Fala tem sílabas (>= 3-5 dB); o tom de sala difuso (espectro médio + fase
+    aleatória), com ou sem a automação de nível da cama, fica abaixo de 1 dB. Usado para provar 'sem voz por construção'."""
     import soundfile as sf
     x, sr = sf.read(str(arq), dtype="float32")
+    return modulacao_silaba(x, sr)
+
+
+def modulacao_silaba(x, sr: int) -> float:
+    """`modulacao_db` num array (mono ou estéreo)."""
+    import numpy as np
+    from scipy.ndimage import median_filter
+    from scipy.signal import butter, sosfiltfilt
+    x = np.asarray(x, np.float64)
     if x.ndim > 1:
         x = x.mean(1)
     x = x[2 * sr:-2 * sr] if len(x) > 6 * sr else x
@@ -782,5 +833,9 @@ def modulacao_db(arq) -> float:
     n = len(x) // h
     if n < 10:
         return 99.0
-    rms = np.sqrt(np.mean(x[:n * h].reshape(n, h) ** 2, axis=1)) + 1e-9
-    return float(np.std(20 * np.log10(rms)))
+    if len(x) > 64:
+        hi = min(BANDA_FALA_HZ[1], sr / 2 * 0.95)
+        x = sosfiltfilt(butter(4, [BANDA_FALA_HZ[0], hi], btype="band", fs=sr, output="sos"), x)
+    env = 20 * np.log10(np.sqrt(np.mean(x[:n * h].reshape(n, h) ** 2, axis=1)) + 1e-9)
+    k = max(3, int(round(NIVEL_LENTO_S / 0.05)) | 1)
+    return float(np.std(env - median_filter(env, size=k, mode="nearest")))

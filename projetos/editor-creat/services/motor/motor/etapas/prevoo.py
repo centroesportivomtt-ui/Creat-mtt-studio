@@ -15,10 +15,17 @@ funções da montagem e da conferência (nada de cópia):
   que cairiam sob camada que cobre a legenda (`overlay.COBRE_LEGENDA`).
 
 Fonte cujo áudio não dá para ler vai em `nao_verificado` (e `ok` fica falso: o que não foi ouvido não é dado como certo).
-Função pura sobre o EDL: não grava nada, não cria versão nem job."""
+`conferir` é função pura sobre o EDL: não grava nada, não cria versão nem job.
+
+16/12 (onda 7): aqui mora também o PORTÃO (`portao`, etapa "portao" da fila, entre a direção e a montagem): monta só o áudio e
+roda as checagens de áudio da conferência pelas mesmas funções antes do render do vídeo. Ver o bloco no fim do arquivo."""
 from __future__ import annotations
 
 import copy
+import os
+import pathlib
+import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 TOL_PLANO = 0.02           # s: menos que um quadro a 30 fps; a montagem arredonda a 4 casas
@@ -234,3 +241,242 @@ def resumo(cortes: list, linha: list, leg: dict, nao: list) -> str:
     if nao:
         partes.append(f"{len(nao)} fonte(s) sem verificar ({', '.join(x['fonte'] for x in nao)})")
     return "; ".join(partes) if partes else "nada que a montagem mexa nem que a conferência reprove nestas réguas"
+
+
+# ================================================================== 16/12 (onda 7): o portão antes do render
+# Ordem do dono (16/12, "um dos piores erros que tem"): "Quando os vídeos saem, acontecem essas versões de erros, tipo V8, V9: sai a
+# versão e depois olham os quadros para ver o defeito depois que já saiu." Super Kal 15-12 (p_89aa45e10e): v1, v4, v7, v8 e v9
+# reprovaram pelos MESMOS bloqueios (fala_cortada, voz_externa, tom_sala_sem_voz), todos de ÁUDIO, e cada uma gastou o render do
+# vídeo (planos e composição: ~127 s dos 128 s da montagem da v9; o áudio levou ~19 s) e a conferência inteira antes de reprovar.
+#
+# O portão: depois da direção (ou do conserto) e ANTES do render do vídeo, monta SÓ o áudio, pelos mesmos passos e funções da
+# montagem (cortes pelo som, voz sobreposta separada, sincronia das câmeras; voz, trilha, efeitos, sons reais do cache e mix), e
+# roda nele as checagens de áudio da conferência pelas MESMAS funções (`qa.conferir_audio`: legenda_x_fala, fala_cortada,
+# voz_externa, tom_sala_sem_voz), mais o preto sem plano do EDL (`qa.quadros_pretos.buracos_sem_plano`, a mesma função com que a
+# conferência diz qual preto é buraco do EDL). Reprovou: a versão não vai para a montagem e volta ao conserto com o motivo exato
+# (o pipeline decide; nada aparece para o dono). Passou: a montagem segue e a conferência completa ainda julga o filme pronto.
+# O portão que quebra (fonte que não se lê, ffmpeg) não segura nada: a montagem segue e a conferência completa julga (como antes).
+
+PORTAO_PRETO_MIN_QUADROS = 3       # a conferência usa blackdetect com d = 3 quadros (qa/quadros_pretos.py)
+
+
+def portao_ligado() -> bool:
+    """EDITOR_PORTAO=0 desliga (volta ao caminho antigo: direção -> montagem -> conferência)."""
+    return (os.environ.get("EDITOR_PORTAO") or "1").strip() != "0"
+
+
+def portao_registrado() -> bool:
+    """A etapa está no registro que o worker usa agora (`registrar` roda no import deste módulo; o worker importa no início)."""
+    from motor import etapas
+    return "portao" in etapas._REGISTRO
+
+
+def preparar_edl(edl: dict, fontes, cfg=None) -> tuple[dict, list[str]]:
+    """O EDL como a montagem vai usá-lo no ÁUDIO: uma cópia com os passos da etapa de montagem que mexem na voz e no som direto, na
+    mesma ordem e pelas mesmas funções (`cortes.ajustar_edl`, `cortes.separar_sobrepostas`, `montagem._sincronizar`). Os passos
+    de imagem (fatos, que chama serviço pago; limpeza de imagem; texto fora do rosto) não mudam o som e ficam de fora. A marca
+    `origem.cortes_audio` faz a montagem não mexer de novo no que já está ajustado: o resultado aqui é o mesmo de lá."""
+    from motor.etapas import montagem as M
+    from motor.etapas.montagem import cortes as C
+    e = copy.deepcopy(edl)
+    notas = []
+    rel = C.ajustar_edl(e, fontes, cfg)
+    if rel.get("mexidas") or rel.get("juntadas"):
+        notas.append(f"cortes pelo som: {rel.get('mexidas') or 0} ponta(s) mexida(s), {rel.get('juntadas') or 0} junção(ões)")
+    sb = C.separar_sobrepostas(e)
+    if sb.get("sobrepostas"):
+        notas.append(f"{len(sb['sobrepostas'])} voz(es) sobreposta(s) separada(s)")
+    M._sincronizar(e, fontes, cfg)
+    return e, notas
+
+
+def montar_audio(edl: dict, fontes, cfg, pasta) -> dict:
+    """Só o áudio do filme, pela mesma sequência de `montagem._montar.audio()` (16/12; enquanto a montagem não expõe a função, a
+    sequência fica espelhada aqui, chamando as MESMAS funções com os mesmos argumentos): voz (`voz.montar_voz`), trilha e faixas
+    (`trilha.montar_trilha`), efeitos (`trilha.montar_sfx`), sons reais só do cache (`sons_reais.carregar` + `reais.pista`) e o mix
+    (`mix.mixar`, que grava mix.wav e os stems). -> {"mix", "stems", "s"}."""
+    from motor import biblioteca as BIB
+    from motor.etapas import ErroDefinitivo
+    from motor.etapas.montagem import mix as MIX
+    from motor.etapas.montagem import reais as REAIS
+    from motor.etapas.montagem import trilha as TR
+    from motor.etapas.montagem import voz as VZ
+    from motor.etapas.montagem.comum import SR
+    t0 = time.time()
+    pasta = pathlib.Path(pasta)
+    voz, _ = VZ.montar_voz(edl, fontes, pasta / "tmp_audio", cfg)
+    chave_tr = (edl.get("trilha") or {}).get("chave")
+    arq_tr = fontes.arquivo_qualquer(chave_tr) if chave_tr else None
+    if arq_tr is not None and not pathlib.Path(arq_tr).exists():
+        raise ErroDefinitivo(f"trilha não encontrada: {chave_tr}")
+    arquivos = {}
+    for f in (edl.get("trilha") or {}).get("faixas") or []:
+        a = fontes.arquivo_qualquer(f["chave"])
+        if not pathlib.Path(a).exists():
+            raise ErroDefinitivo(f"trilha não encontrada: {f['chave']}")
+        arquivos[f["chave"]] = a
+    trilha, _ = TR.montar_trilha(edl, arq_tr, arquivos)
+    sfx, _ = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)))
+    pista = None
+    if edl.get("sons_reais"):
+        from motor import sons_reais as SONS
+        try:
+            carregados = SONS.carregar(edl, cfg)
+        except Exception:  # noqa: BLE001 - a montagem também segue sem os sons reais quando o cache não se lê
+            carregados = []
+        if carregados:
+            try:
+                pista, _ = REAIS.pista(edl, carregados, int(round(edl["duracao"] * SR)))
+            except Exception:  # noqa: BLE001 - idem
+                pista = None
+    rel = MIX.mixar(edl, voz, trilha, sfx, fontes, pasta / "audio", cfg, reais=pista)
+    shutil.rmtree(pasta / "tmp_audio", ignore_errors=True)
+    return {"mix": rel["mix"], "stems": rel["stems"], "s": round(time.time() - t0, 1)}
+
+
+def pretos_do_edl(edl: dict) -> dict:
+    """Item `quadros_pretos` do portão: trecho do filme sem NENHUM plano (`qa.quadros_pretos.buracos_sem_plano`, a função com que
+    a conferência separa o buraco do EDL do preto de cena), de 3 quadros ou mais (o d do blackdetect da conferência), fora do preto
+    de propósito (`fx.janelas_escuras`: fade, íris) e fora de camada de tela cheia (`zona_segura.TELA_CHEIA`). O valor tem o
+    formato da conferência ({pretos, sem_plano}), então o conserto (`conserto_local.cobrir_buracos`) age igual."""
+    from motor.etapas.montagem.fx import janelas_escuras
+    from motor.etapas.qa.quadros_pretos import buracos_sem_plano
+    from motor.etapas.qa.zona_segura import TELA_CHEIA
+    fps = float((edl.get("formato") or {}).get("fps") or 30)
+    ok_jan = janelas_escuras(edl.get("fx", []) or [])
+    cheias = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if m.get("modelo") in TELA_CHEIA]
+    voz = edl.get("voz") or []
+    ruins = []
+    for a, b in buracos_sem_plano(edl, minimo=PORTAO_PRETO_MIN_QUADROS / fps - 1e-6):
+        if any(a >= x - 0.05 and b <= y + 0.05 for x, y in ok_jan) or any(a >= x - 0.02 and b <= y + 0.02 for x, y in cheias):
+            continue
+        falando = any(min(b, float(v["t1"])) - max(a, float(v["t0"])) > 0.05 for v in voz)
+        ruins.append({"t": [round(a, 2), round(b, 2)], "voz_por_baixo": falando})
+    if not ruins:
+        return {"id": "quadros_pretos", "ok": True, "bloqueia": True, "valor": [], "detalhe": "nenhum trecho sem plano no EDL"}
+    inicio = [r for r in ruins if r["t"][0] < 0.05]
+    det = (f"{len(ruins)} trecho(s) sem plano no EDL (tela preta): " + ", ".join(f"{r['t'][0]:.2f}-{r['t'][1]:.2f} s" for r in ruins[:5])
+           + ("; o filme abre no preto" if inicio else "")
+           + ("; com a voz falando por baixo" if any(r["voz_por_baixo"] for r in ruins) else ""))
+    return {"id": "quadros_pretos", "ok": False, "bloqueia": True,
+            "valor": {"pretos": [r["t"] for r in ruins], "sem_plano": ruins}, "detalhe": det}
+
+
+def portao(edl: dict, fontes, cfg, pasta, *, preparado: bool = False) -> dict:
+    """O portão inteiro, sem gravar nada fora de `pasta` (apagada no fim por quem chama). -> {"aprovado", "checagens" (todas, no
+    formato do relatório da conferência), "notas", "audio_s", "tempo_s"}. `preparado=True`: o EDL já passou por `preparar_edl`."""
+    from motor.etapas import qa as QA
+    t0 = time.time()
+    pasta = pathlib.Path(pasta)
+    shutil.rmtree(pasta, ignore_errors=True)
+    pasta.mkdir(parents=True, exist_ok=True)
+    e, notas = (edl, []) if preparado else preparar_edl(edl, fontes, cfg)
+    itens = [pretos_do_edl(e)]
+    au = montar_audio(e, fontes, cfg, pasta)
+    itens += QA.conferir_audio(e, cfg, mix=au["mix"], stems=au["stems"], fontes=fontes, evidencias=pasta / "evid")
+    sem_corte = anotar_reprovaveis(itens, ((e.get("origem") or {}).get("cortes_vale") or {}).get("reprovaveis") or [])
+    return {"aprovado": not any(not x["ok"] and x["bloqueia"] for x in itens), "checagens": itens, "notas": notas,
+            "audio_s": au["s"], "tempo_s": round(time.time() - t0, 1), **({"trechos_sem_corte": sem_corte} if sem_corte else {})}
+
+
+def anotar_reprovaveis(itens: list[dict], reprovaveis: list[dict]) -> list[dict]:
+    """16/12 (onda 7, fecho; revisão: "`reprovaveis` é saída que ninguém lê"): o resolvedor grava em `origem.cortes_vale.
+    reprovaveis` a ponta que ficou colada porque NENHUM ponto perto dela passa nas réguas da conferência (a busca dele vai até
+    1,2 s de cada lado). Quando a fala cortada do portão segura a MESMA ponta (mesma fonte, mesma ponta, a até 0,3 s), o problema
+    leva `medido_antes` e o detalhe diz que o trecho não tem corte limpo: é o que chega ao diretor na correção (o relatório vai no
+    prompt dele, direcao._prompt), para ele trocar o trecho em vez de escolher o mesmo. -> os trechos anotados."""
+    fc = next((x for x in itens if x.get("id") == "fala_cortada" and not x.get("ok")), None)
+    if fc is None or not reprovaveis or not isinstance(fc.get("valor"), dict):
+        return []
+    out = []
+    for pr in fc["valor"].get("problemas") or []:
+        if not isinstance(pr, dict):
+            continue
+        try:
+            s = float(pr.get("s"))
+        except (TypeError, ValueError):
+            continue
+        r = next((r for r in reprovaveis if isinstance(r, dict) and r.get("fonte") == pr.get("fonte") and r.get("ponta") == pr.get("onde")
+                  and abs(float(r.get("s") or -99) - s) <= 0.3), None)
+        if r is not None:
+            pr["medido_antes"] = str(r.get("motivo") or "")[:300]
+            out.append({"fonte": pr.get("fonte"), "s": round(s, 2), "ponta": pr.get("onde"), "palavra": pr.get("palavra")})
+    if out:
+        fc["detalhe"] = (fc.get("detalhe") or "") + "; medido antes de montar (resolvedor): " + ", ".join(
+            f"{t['fonte']} {t['s']:.0f} s («{t['palavra']}», {t['ponta']})" for t in out) + \
+            " não tem ponto de corte que passe nas réguas da conferência: troque o trecho em vez de mexer no corte"
+    return out
+
+
+def relatorio_portao(projeto: str, v: str, rel: dict) -> dict:
+    """O relatório do portão no formato do qa.schema.json (marcado `portao`): gravado como qa.json da tentativa que o portão
+    segurou, para o conserto ler o relatório COMPLETO (valor de cada checagem) como lê o da conferência."""
+    return {"versao": "1", "projeto": projeto, "video": f"saidas/{projeto}/{v} (portão: só o áudio, sem vídeo montado)",
+            "aprovado": bool(rel["aprovado"]), "portao": True,
+            "checagens": [{k: x[k] for k in ("id", "ok", "bloqueia", "valor", "detalhe", "evidencia") if k in x} for x in rel["checagens"]],
+            "tempo_s": rel.get("tempo_s")}
+
+
+def etapa_portao(ctx) -> dict:
+    """Etapa `portao` (fila do motor, entre a direção e a montagem). Grava saidas/<p>/<v>/portao.json (histórico técnico de toda
+    tentativa) e, quando segura, o qa.json da tentativa (relatório completo para o conserto). Nunca muda o estado da versão: quem
+    decide é o pipeline."""
+    import io
+    import json
+
+    from motor.etapas import ainda_e_minha
+    from motor.etapas.conserto_local import veio_de_fora
+    from motor.etapas.montagem.comum import Fontes
+    p, v = ctx.projeto, ctx.alvo or "v1"
+    arm = ctx.armazenamento
+    base = f"saidas/{p}/{v}"
+    edl = json.loads(pathlib.Path(arm.caminho_local(f"{base}/edl.json")).read_text(encoding="utf-8"))
+    ext = {"edl_externo": veio_de_fora(edl)} if veio_de_fora(edl) else {}
+    if not portao_ligado():
+        return {"aprovado": True, "portao": True, "desligado": True, **ext}
+    trabalho = pathlib.Path(ctx.cfg.dados) / "tmp" / "portao" / p / v
+    ctx.progresso(0.05, "Conferindo o áudio antes de montar o vídeo")
+    try:
+        rel = portao(edl, Fontes(edl, arm, ctx.cfg.dados), ctx.cfg, trabalho)
+    except Exception as e:  # noqa: BLE001 - o portão nunca segura sozinho por defeito dele: a montagem e a conferência completa seguem
+        rel = {"aprovado": True, "checagens": [], "nao_rodou": f"{type(e).__name__}: {str(e)[:300]}"}
+    finally:
+        shutil.rmtree(trabalho, ignore_errors=True)
+    ainda_e_minha(ctx)
+    arm.gravar(f"{base}/portao.json", io.BytesIO(json.dumps(rel, ensure_ascii=False, indent=1).encode()))
+    falhas = [{"id": x["id"], "ok": False, "bloqueia": True, "detalhe": x.get("detalhe", ""), "valor": x.get("valor")}
+              for x in rel["checagens"] if not x["ok"] and x["bloqueia"]]
+    if falhas:
+        arm.gravar(f"{base}/qa.json", io.BytesIO(json.dumps(relatorio_portao(p, v, rel), ensure_ascii=False, indent=1).encode()))
+    resumo_txt = ("aprovado no portão" if not falhas else "segurado no portão — " + " | ".join(f"{f['id']}: {f['detalhe']}" for f in falhas))
+    sem_estrategia = sem_estrategia_nova(edl, falhas)
+    return {"aprovado": not falhas, "portao": True, "resumo": resumo_txt[:2000], "checagens": falhas, "tempo_s": rel.get("tempo_s"),
+            "audio_s": rel.get("audio_s"), **({"nao_rodou": rel["nao_rodou"]} if rel.get("nao_rodou") else {}),
+            **({"sem_estrategia": sem_estrategia} if sem_estrategia else {}),
+            **({"trechos_sem_corte": rel["trechos_sem_corte"]} if rel.get("trechos_sem_corte") else {}), **ext}
+
+
+def sem_estrategia_nova(edl: dict, falhas: list[dict]) -> list[str]:
+    """Os alvos que barram agora, quando TODOS já tentaram toda a ESCALADA na memória da linhagem (`origem.memoria_conserto.tentou`,
+    que desde o fecho de 16/12 inclui o passo do diretor: conserto_local.herdar_memoria): mais uma volta daria o mesmo filme (e
+    chamaria o diretor pago de novo para o mesmo trecho). Vazio quando algum alvo ainda tem saída ou quando barra uma checagem
+    sem escalada (o diretor ainda pode resolver).
+    Escolha de projeto (assumida em 16/12): a fala cortada só fica sem saída DEPOIS de o diretor ter tido a chance de trocar o
+    trecho; aí o editor para e pergunta ao dono ("tiro esse trecho?") em vez de pagar outra direção que devolveria o mesmo."""
+    from motor.etapas import conserto_local as CL
+    o = edl.get("origem") or {}
+    tentou = CL._tentou(o.get(CL.MEMORIA) if isinstance(o.get(CL.MEMORIA), dict) else {})
+    alvos = [(f["id"], a) for f in falhas for a in CL.alvos_da_checagem(f["id"], f)]
+    if not alvos or any(cid not in CL.ESCALADA for cid, _ in alvos):
+        return []
+    sem = [a for cid, a in alvos if not CL.restam(cid, tentou.get(a))]
+    return sorted(set(sem)) if len(sem) == len(alvos) else []
+
+
+def registrar() -> None:
+    """`portao` não está em etapas.ORDEM/FUNDO (outro escritor): o registro é direto, como o do master 4K."""
+    from motor.etapas import _REGISTRO
+    _REGISTRO["portao"] = etapa_portao
+
+
+registrar()

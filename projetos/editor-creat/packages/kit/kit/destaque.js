@@ -33,6 +33,59 @@ export function destaqueDaPagina(props, ini, fim, corPadrao) {
   return { cor: corPadrao, contorno: null, medido: false };
 }
 
+// LEITURA GARANTIDA (16/12, onda 7 "nada sai errado"). Super Kal v9: legenda_contraste mediu 13 de 24 amostras abaixo de 3:1.
+// Causa, conferida renderizando este kit sobre os quadros reais da v9: o motor mandava "vermelho COM contorno preto" para a
+// página, mas o contorno só entrava na palavra-chave; a palavra FALADA (qualquer uma) também ganha a cor do destaque e saía
+// vermelha sem contorno ("UMA" sobre a camisa azul-clara: 1,3:1; "MEU" sobre a camisa: 1,1:1). E a palavra branca só tinha a
+// sombra larga (branco sobre camisa branca, ~1,3:1 no lado sem sombra). O fundo do vídeo não chega ao kit (o overlay é
+// renderizado à parte, transparente), então a garantia não pode depender de medir: toda palavra de legenda leva o contorno de
+// leitura. O fundo imediato da letra passa a ser o contorno, em qualquer cena: branco 21:1, âmbar 11,8:1, vermelho #E5231B
+// 4,59:1 (a cor da paleta mais escura; toda cor da paleta passa de 4,5:1 contra o preto ou contra o branco).
+// O traço é desenhado por baixo do preenchimento (paint-order), então a letra não afina; metade dele fica para fora.
+export function cssLeitura(px, cor = "#000000") {
+  const t = Math.max(4, Math.round(px * 0.055));          // 104 px -> 6 px de traço (3 px para fora da letra)
+  const h = Math.max(2, Math.round(t * 0.5));
+  return {
+    WebkitTextStroke: `${t}px ${cor}`, paintOrder: "stroke fill",
+    // brilho justo e denso da mesma cor (fecha o anel de 1 a 4 px em volta da letra) + a sombra suave de sempre por baixo
+    // (empilhado: o vermelho da casa só tem 4,59:1 contra o preto PURO, então o anel inteiro tem de ser preto pleno)
+    textShadow: `0 0 ${h}px ${cor}, 0 0 ${h}px ${cor}, 0 0 ${h}px ${cor}, 0 0 ${t}px ${cor}, 0 0 ${t}px ${cor}, 0 4px 18px rgba(0, 0, 0, 0.45)`,
+  };
+}
+
+// A TINTA DE LEITURA (16/12, onda 7): o vermelho da casa #E5231B tem 4,59:1 contra o preto PURO, e o filme é H.264 4:2:0: o
+// croma do vermelho vaza no contorno e o anel vira (12, 2, 3). Medido: letra vermelha com contorno preto de 3 px sobre o quadro
+// real da v9 dá 4,59:1 no PNG e 4,47:1 depois do H.264 (crf 16). Sem folga nenhuma, o vermelho nunca passaria de 4,5:1 no filme.
+// Então a cor do destaque, quando não chega a ALVO_LEITURA contra o próprio contorno, sobe (ou desce, no contorno branco) na
+// MESMA proporção nos três canais (o tom não muda): #E5231B -> #EC241C (4,87:1 contra o preto; ~4,77:1 depois do H.264). Cor que já passa não muda.
+export const ALVO_LEITURA = 4.8;
+
+function razaoHex(a, b) {
+  const la = luminancia(a), lb = luminancia(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+export function corLegivel(cor, contorno = "#000000", alvo = ALVO_LEITURA) {
+  if (!/^#[0-9a-f]{6}$/i.test(cor ?? "")) return cor;
+  const rgb = [1, 3, 5].map((i) => parseInt(cor.slice(i, i + 2), 16));
+  const hex = (v) => "#" + v.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0")).join("").toUpperCase();
+  const claro = contorno.toUpperCase() === "#000000";
+  let k = 1, h = cor;
+  for (let n = 0; n < 60 && razaoHex(h, contorno) < alvo; n++) {
+    k = claro ? k * 1.01 : k / 1.01;
+    h = hex(rgb.map((x) => (claro ? Math.max(x, 1) : x) * k));
+  }
+  return h;
+}
+
+// a cor do contorno de leitura que separa `cor` (#RRGGBB) do fundo: preto, a não ser que a cor seja escura demais para ele
+// (razão < 4,5 contra o preto e maior contra o branco)
+export function contornoPara(cor) {
+  const l = luminancia(cor);
+  const preto = (l + 0.05) / 0.05, branco = 1.05 / (l + 0.05);
+  return preto >= 4.5 || preto >= branco ? "#000000" : "#FFFFFF";
+}
+
 // CSS do contorno de leitura: traço grosso + brilho justo da mesma cor (o fundo imediato da letra passa a ser o contorno)
 export function cssContorno(contorno, px) {
   const t = Math.max(4, Math.round(px * 0.035));

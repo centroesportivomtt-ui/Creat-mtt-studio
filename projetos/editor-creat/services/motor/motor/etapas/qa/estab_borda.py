@@ -85,7 +85,13 @@ def _excluir(c, p) -> list[tuple[float, float]]:
             t = float(e.get("t", 0))
             fora.append((t - 0.3, t + 0.3))
     fora += [(float(m["de"]), float(m["ate"])) for m in c.edl.get("motion") or [] if m.get("modelo") in TELA_CHEIA]
+    return fora + tremor_do_plano(p)
+
+
+def tremor_do_plano(p) -> list[tuple[float, float]]:
+    """As janelas (tempo do filme) do tremor de impacto do próprio plano (`p.tremor`), que não entram na medida."""
     t0, t1 = float(p["t0"]), float(p["t1"])
+    fora = []
     for u, du, *_ in p.get("tremor") or []:
         a = t0 + float(u) * (t1 - t0)
         fora.append((a - 0.05, a + float(du) + 0.05))
@@ -94,9 +100,15 @@ def _excluir(c, p) -> list[tuple[float, float]]:
 
 def _janela(c, p) -> tuple[float, float] | None:
     """O maior trecho limpo do plano (sem pontas e sem os excluídos), cortado em JANELA_MAX em torno do meio."""
+    return janela_do_plano(p, c.FPS, _excluir(c, p))
+
+
+def janela_do_plano(p, fps: float, fora: list) -> tuple[float, float] | None:
+    """16/12 (fecho da onda 7): o trecho que a conferência mede, como função pura (a montagem mede a saída do plano no MESMO
+    trecho: planos.medir_saida). `fora` = intervalos excluídos (tempo do filme)."""
     a, b = float(p["t0"]) + PONTA, float(p["t1"]) - PONTA
     livres = [(a, b)]
-    for x, y in sorted(_excluir(c, p)):
+    for x, y in sorted(fora):
         nov = []
         for u, v in livres:
             if y <= u or x >= v:
@@ -107,7 +119,7 @@ def _janela(c, p) -> tuple[float, float] | None:
             if y < v:
                 nov.append((y, v))
         livres = nov
-    livres = [(u, v) for u, v in livres if v - u >= 2.0 / c.FPS]
+    livres = [(u, v) for u, v in livres if v - u >= 2.0 / fps]
     if not livres:
         return None
     u, v = max(livres, key=lambda j: j[1] - j[0])
@@ -136,6 +148,82 @@ def _corrida(b: np.ndarray) -> tuple[int, int]:
     return int(fim[j] - ini[j]), int(ini[j])
 
 
+# 16/12 (onda 7): a faixa PRETA do preenchimento é geométrica (a beira do quadro estabilizado: uma reta, inclinada se houver giro,
+# e rasa: a folga do zoom da estabilização é de no máximo ~7% de cada lado, e a montagem recusa qualquer preenchimento). Objeto
+# escuro de cena colado na beira (banco preto do carro, camisa preta) entra fundo no quadro e tem contorno torto. Super Kal v9:
+# "borda preta na base" em P01 (2,9 s) e P02 (6,4 s) era o banco do carro: no quadro 10 da janela de P01 o preto ocupa 160 px
+# da base (de 540) e a profundidade dele vai de 8 px a mais de 40 px (a metade das colunas passa de 40 px), contorno do encosto;
+# o preenchimento nunca tem essa forma. Num quadro (53) o encosto fica reto, mas em diagonal: 73 px de fundo numa ponta e 8 na
+# outra em 136 px (inclinação 0,48); a cunha do giro que sobra tem no máximo ~0,03. Antes contava como borda (a calibragem de 15/12 já tinha visto o banco do carro: 0 de 2).
+# 16/12 (fecho da onda 7; revisão: "a régua da borda foi afrouxada além do caso do banco"): a 1a versão descartava a faixa
+# INTEIRA quando um objeto escuro encostava no mesmo lado (o ajuste de UMA reta em todas as colunas), quando a faixa passava de
+# 8% do lado ou quando a cunha passava de ~3°: banco + faixa reta de 6 px na esquerda inteira, faixa de 80 px na base e cunha de
+# 4° deixavam de ser vistas. Agora a reta é ROBUSTA (RANSAC determinístico): conta como preenchimento o maior trecho CONTÍNUO de
+# colunas que cai numa reta rasa e quase paralela à beira, se ele cobrir >= COBRE do lado; as colunas do objeto (fundas, de
+# contorno torto, ou que passam do fim da janela medida) ficam fora da reta e não derrubam a faixa que existe ao lado delas.
+# O banco sozinho (contorno de 8 a 40+ px, ou reto mas a 0,48 de inclinação) não tem 25% do lado numa reta: continua fora.
+PRETO_FUNDO = 0.15       # fração do lado até onde se mede a profundidade do preto (a folga do zoom da estabilização é < 9%)
+RETA_PX = 1.5            # desvio (px deste quadro) do contorno do preto para a reta: acima disso é contorno de objeto
+INCLINA_MAX = 0.12       # inclinação máxima da reta (~7°): a cunha do giro que sobra; o encosto do banco em diagonal (0,48) passa disso
+RANSAC_N = 240           # pares de colunas sorteados (semente fixa: a mesma resposta sempre)
+
+
+def faixa_reta(prof: np.ndarray, fundo: int, preto: np.ndarray) -> tuple[int, int, int, float, float]:
+    """(colunas na reta, primeira, última, inclinação, intercepto) da melhor reta rasa (inclinação <= INCLINA_MAX, o preto acabando
+    antes do fim da janela `fundo`) no perfil de profundidade `prof` (uma coluna por posição ao longo do lado), contando só as
+    colunas pretas (`preto`). Sem reta: (0, -1, -1, 0, 0)."""
+    prof = np.asarray(prof, np.float64)
+    x = np.arange(len(prof), dtype=np.float64)
+    ok = np.asarray(preto, bool) & (prof < fundo * 0.9)    # a faixa acaba dentro da janela medida
+    idx = np.flatnonzero(ok)
+    if len(idx) < 2:
+        return 0, -1, -1, 0.0, 0.0
+    cands = [(0.0, float(np.median(prof[ok])))]
+    a, b = np.polyfit(x[ok], prof[ok], 1)
+    cands.append((float(a), float(b)))
+    rng = np.random.default_rng(0)
+    for _ in range(RANSAC_N):
+        i, j = rng.choice(idx, 2, replace=False)
+        a = (prof[j] - prof[i]) / (j - i)
+        cands.append((float(a), float(prof[i] - a * i)))
+    melhor = (0, -1, -1, 0.0, 0.0)
+    for a, b in cands:
+        if abs(a) > INCLINA_MAX:
+            continue
+        reta = a * x + b
+        na = np.flatnonzero(ok & (np.abs(prof - reta) <= np.maximum(RETA_PX, 0.1 * np.abs(reta))))
+        if len(na) > melhor[0]:
+            melhor = (len(na), int(na[0]), int(na[-1]), a, b)
+    return melhor
+
+
+def preenchimento(s: np.ndarray, k: int) -> bool:
+    """`s` (comprimento do LADO inteiro, profundidade medida), coluna 0 = a beira; `k` = profundidade mínima da faixa. True quando
+    o preto tem a forma do preenchimento da estabilização: >= COBRE do lado numa reta rasa e quase paralela à beira
+    (`faixa_reta`), e a reta ou atravessa o lado (o deslocamento: a faixa vai de canto a canto, mesmo com um objeto escuro no
+    meio dela) ou afina até sumir no fim que fica dentro do lado (a cunha do giro). Faixa reta que acaba de repente no meio do
+    lado, funda, é a beirada de um objeto (o encosto do banco, uma camisa preta)."""
+    L = len(s)
+    if L < 3:
+        return True
+    claro = s > PRETO
+    prof = np.where(claro.any(1), claro.argmax(1), s.shape[1]).astype(np.float64)
+    n, ini, fim, a, b = faixa_reta(prof, s.shape[1], prof >= k)
+    if n < COBRE * L:
+        return False
+    if fim - ini + 1 >= 0.9 * L:
+        return True
+    rasa, canto = 3 * k, 0.02 * L
+
+    def segue(i: int, passo: int) -> bool:
+        """A faixa continua por baixo de um objeto escuro além desta ponta (as colunas seguintes são pretas e mais fundas que a
+        reta): o banco escondendo o começo da faixa no canto."""
+        viz = [c for c in range(i + passo, i + passo * 4, passo) if 0 <= c < L]
+        return bool(viz) and all(prof[c] >= k and prof[c] > a * c + b + RETA_PX for c in viz)
+    return ((ini <= canto or a * ini + b <= rasa or segue(ini, -1))
+            and (fim >= L - 1 - canto or a * fim + b <= rasa or segue(fim, 1)))
+
+
 def bordas(g: np.ndarray, k: int) -> dict | None:
     """Faixas de borda num quadro cinza: {lado: {"tipo": "preta"|"esticada", "cobre": fração}}. None = miolo escuro (não mede).
     k = profundidade mínima da faixa em px deste quadro."""
@@ -143,15 +231,17 @@ def bordas(g: np.ndarray, k: int) -> dict | None:
     if float(np.median(g[h // 4: 3 * h // 4, w // 4: 3 * w // 4])) < MIOLO_ESCURO:
         return None
     ke = 2 * k                                          # esticada: o dobro da profundidade (textura que cruza a borda engana menos)
-    lados = {"esquerda": g[:, : ke + 1], "direita": g[:, ::-1][:, : ke + 1], "topo": g[: ke + 1, :].T, "base": g[::-1, :][: ke + 1, :].T}
+    fundo_h, fundo_w = max(ke + 1, int(PRETO_FUNDO * h)), max(ke + 1, int(PRETO_FUNDO * w))
+    lados = {"esquerda": g[:, :fundo_w], "direita": g[:, ::-1][:, :fundo_w], "topo": g[:fundo_h, :].T, "base": g[::-1, :][:fundo_h, :].T}
     out = {}
-    for lado, s in lados.items():                       # s: (comprimento do lado, profundidade k+1), coluna 0 = a borda
+    for lado, s in lados.items():                       # s: (comprimento do lado, profundidade), coluna 0 = a borda
         s = s.astype(np.int16)
         preto = (s[:, :k] <= PRETO).all(1)
-        n, _ = _corrida(preto)
-        if n >= COBRE * len(preto):
+        n, i0 = _corrida(preto)
+        if n >= COBRE * len(preto) and preenchimento(s, k):
             out[lado] = {"tipo": "preta", "cobre": round(n / len(preto), 2)}
             continue
+        s = s[:, : ke + 1]
         # esticada: a mesma cor repetida para dentro (diferença <= 2 em toda a profundidade) com textura AO LONGO da borda
         const = (np.abs(np.diff(s[:, : ke + 1], axis=1)).max(1) <= 2) & ~preto
         n, i0 = _corrida(const)

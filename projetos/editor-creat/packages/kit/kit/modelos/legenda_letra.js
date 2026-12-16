@@ -7,6 +7,10 @@
 //   y: centro do bloco em fração da altura (0.62)     tamanho: px da letra (104)     cor: "#F4F1EA"   corChave: "#F5B84D"
 //
 // Contrato: o split acontece UMA vez, na montagem; o seek só move a timeline pausada (mesmo quadro no preview e no render).
+// 16/12 (onda 7): contorno de leitura garantido no bloco (herdado por cada letra do split): antes só a sombra larga, e o creme
+// sobre camisa clara ficava abaixo de 4,5:1
+import { cssLeitura, contornoPara, corLegivel } from "../destaque.js";
+
 export default async function legenda_letra(ctx, c) {
   const { el, tl, W, H, ZONA, DUR, EASE } = ctx;
   const p = c.props;
@@ -23,11 +27,16 @@ export default async function legenda_letra(ctx, c) {
   const bloco = el("div", "mk-letra-bloco", c.el, {
     position: "absolute", left: L + "px", width: R - L + "px", top: Math.round(H * (p.y ?? 0.62)) + "px",
     transform: "translateY(-50%)", textAlign: "center", font: `400 ${tam}px Anton`, lineHeight: "1.02",
-    color: p.cor ?? "#F4F1EA", textShadow: "0 4px 18px rgba(0,0,0,.55)",
+    color: p.cor ?? "#F4F1EA", ...cssLeitura(tam),
   });
+  const corK = p.corChave ?? "#F5B84D";
   const spans = ws.map((w, n) => {
     if (n) bloco.appendChild(document.createTextNode(" "));
-    const s = el("span", "mk-leg mk-letra-palavra", bloco, { display: "inline-block", color: w.chave ? (p.corChave ?? "#F5B84D") : "" });
+    // 16/12 (fecho; revisão: "contorno de leitura sempre preto, sem olhar corChave"): a chave leva o contorno que separa a cor
+    // DELA (contornoPara: branco para cor escura de marca) e a tinta que chega a 4,8:1 contra ele (corLegivel)
+    const ctK = w.chave ? contornoPara(/^#[0-9a-f]{6}$/i.test(corK) ? corK : "#F5B84D") : null;
+    const s = el("span", "mk-leg mk-letra-palavra", bloco, { display: "inline-block",
+      ...(w.chave ? { color: corLegivel(corK, ctK), ...cssLeitura(tam, ctK) } : { color: "" }) });
     s.textContent = w.t;
     s.dataset.i = String(w.i);
     s.dataset.f = String(ws[n + 1]?.i ?? c.ate);   // ativa até a próxima nascer (regra legenda-clara do checar)

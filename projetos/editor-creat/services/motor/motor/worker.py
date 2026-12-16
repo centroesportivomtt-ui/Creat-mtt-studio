@@ -17,6 +17,7 @@ import traceback
 
 from motor import banco, config, disco, pipeline
 from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
+from motor.etapas import prevoo as _prevoo  # noqa: F401  16/12 (onda 7): registra a etapa "portao" (fora de etapas.ORDEM)
 from motor.provedores import armazenamento_de
 
 
@@ -139,6 +140,8 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     # mesa ao vivo (onda 2): o início diz quem começou (vídeo pelo número do envio, nunca pelo nome do arquivo), e um passo
     # raiz por job leva o tempo e o custo somado; os erros saem numa frase em pt-BR com o detalhe técnico em dados.detalhe
     nums = passos.numeros_do_job(con, job)
+    if nums.get("versao") and _tentativa_interna(con, proj, nums["versao"]):
+        nums.pop("versao")           # 16/12 (onda 7): tentativa interna não leva número de versão para a mesa do dono
     banco.emitir(con, proj, "etapa_inicio", etapa=et, alvo=alvo_ev, mensagem=passos.mensagem_inicio(et, nums.get("n"), nums.get("versao")))
     t0 = time.time()
     try:
@@ -194,6 +197,16 @@ def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     finally:
         passos.soltar()
     return True
+
+
+def _tentativa_interna(con, projeto: str, versao: str) -> bool:
+    """16/12 (onda 7): a versão ainda é tentativa interna (projetos.dados["internas"]): a mesa diz "a versão", sem o número."""
+    try:
+        import json
+        r = con.execute("SELECT dados FROM projetos WHERE id=?", (projeto,)).fetchone()
+        return pipeline.versao_interna(json.loads((r["dados"] if r else None) or "{}"), versao)
+    except Exception:  # noqa: BLE001 - na dúvida, a mensagem sai como sempre
+        return False
 
 
 def _foi_cancelado(con, job: dict, et: str, alvo_ev, t0: float) -> bool:

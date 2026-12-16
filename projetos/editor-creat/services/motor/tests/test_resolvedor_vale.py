@@ -52,8 +52,11 @@ def test_regua_da_cauda_no_envelope_bate_com_a_conferencia(material):
     from motor.etapas.montagem.comum import ler_audio
     x = ler_audio(material["wav"], sr=FC.SR_FALA)
     env = _env(material)
+    # 16/12 (onda 7): a conferência passa o piso da fonte inteira à régua 2 (fala_cortada.checar); o envelope também (piso_r2)
+    pf = FC.piso_da_fonte(FC.envelope_db(np.asarray(x, np.float32), FC.SR_FALA))
+    assert AV.piso_r2(env) == pytest.approx(pf, abs=1e-6)
     diferentes = [k for k in range(50, int(VS.DUR * 100) - 70)
-                  if AV.medir_corte(env, k / 100) != FC.medir_fim(x, FC.SR_FALA, k / 100)]
+                  if AV.medir_corte(env, k / 100) != FC.medir_fim(x, FC.SR_FALA, k / 100, pf)]
     assert diferentes == []
 
 
@@ -214,11 +217,12 @@ def _dialogo(material, monkeypatch, iguais: bool, blocos):
 
 
 def test_dialogo_outra_voz_nao_estende(material, monkeypatch):
-    """vozes "varias" e a fala colada é de OUTRA voz (assinatura com cosseno 0): o fim fica antes de «aqui», marcado colado."""
+    """vozes "varias" e a fala colada é de OUTRA voz (assinatura com cosseno 0): o fim fica antes de «aqui».
+    16/12 (onda 7): o resolvedor conhece a régua do diálogo da conferência (audio_vales._vale_do_dialogo): o fim vai para o vale
+    que a conferência aceita e a peça sai SEM colada (test_onda7_audio: a conferência de verdade aprova este mesmo corte)."""
     edl = _dialogo(material, monkeypatch, False, [["F01.3"]])
     v = edl["voz"][0]
-    assert v["s1"] <= 6.99 and "aqui" not in v["texto"].split() and v.get("colada"), v
-    assert any("outra pessoa" in a for a in edl["origem"]["avisos"])
+    assert v["s1"] <= 6.99 and "aqui" not in v["texto"].split() and not v.get("colada"), v
 
 
 def test_dialogo_mesma_pessoa_estende(material, monkeypatch, tmp_path, dados):

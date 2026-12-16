@@ -159,20 +159,48 @@ def envelope_db(x: np.ndarray, sr: int) -> np.ndarray:
     return (10 * np.log10((q * q).mean(axis=1) + 1e-12)).astype(np.float32)
 
 
-def medir_corte(env: np.ndarray, i_corte: int) -> dict:
-    """env: envelope em dB (10 ms); i_corte: índice do corte. Diz se a voz estava ativa no corte e em quanto tempo morre."""
+# 16/12 (onda 7, fecho; Super Kal p_89aa45e10e, o MESMO fim «muito» de C03 reprovou V1, V4, V7, V8 e V9): a régua 2 dizia "voz
+# ativa no corte" numa pausa só com o barulho da loja. Medido na fonte real (a003.wav, C03, «muito» acaba em 44,28 s e «e é o
+# primo» começa em 44,87 s): no corte em 44,46 s não há F0 nenhum de 44,22 a 44,62 s (sem voz), o nível é o da loja (-30 a
+# -35 dBFS), mas a janela de 1,6 s tem só 8,4 dB de contraste (pico -25,6, p10 -33,7): fala baixa num lugar barulhento. Sem
+# contraste a régua supunha "fala corrida, sem pausa" e chamava de ativo tudo acima de -35 dBFS (no corte: -30,1 dBFS, -4,5 dB do
+# pico = o "-4,5" do qa_v9). O piso da FONTE inteira (p10 do mesmo envelope de 10 ms no arquivo todo) é -37,1 dBFS: o lugar tem
+# contraste, a janela é que é curta. Agora: sem contraste na janela e COM contraste na fonte, o piso é o da fonte (só nesse
+# caso; com contraste na janela nada muda), e o corte só é calmo se os 150 ms seguintes também ficarem abaixo do limiar (a fala
+# que continua logo depois do corte, a sílaba cortada no meio, segue ativa). C03 44,46 s: limiar -29,1 dBFS, no corte -30,1, os
+# 150 ms seguintes -32,5 (mediana) -> calmo. Quem corta (audio_vales.medir_corte) passa o mesmo piso do arquivo: a mesma régua.
+CONTRASTE_DB = 10.0
+DEPOIS_CALMO_S = 0.15
+
+
+def piso_da_fonte(env_arquivo: np.ndarray) -> float | None:
+    """p10 do envelope da régua 2 (`envelope_db`, 10 ms) no ARQUIVO inteiro da fonte: o ruído do lugar."""
+    e = np.asarray(env_arquivo, np.float64)
+    return float(np.percentile(e, 10)) if len(e) >= 50 else None
+
+
+def medir_corte(env: np.ndarray, i_corte: int, piso_fonte: float | None = None) -> dict:
+    """env: envelope em dB (10 ms); i_corte: índice do corte. Diz se a voz estava ativa no corte e em quanto tempo morre.
+    `piso_fonte` (16/12): o p10 do envelope no arquivo inteiro (`piso_da_fonte`); vale só quando a janela não tem contraste."""
     antes = env[max(0, i_corte - int(ANTES / PASSO)):i_corte]
     if len(antes) < 8:
         return {"ativo": False, "cauda_ms": None, "motivo": "trecho curto demais para medir"}
     ref = float(np.percentile(antes, 90))
     piso = float(np.percentile(env, 10))
-    contraste = ref - piso > 10.0
+    contraste = ref - piso > CONTRASTE_DB
+    emprestado = False
+    if not contraste and piso_fonte is not None and ref - float(piso_fonte) > CONTRASTE_DB:
+        piso, contraste, emprestado = float(piso_fonte), True, True
     lim_ativo = max(ref - 14.0, piso + 8.0) if contraste else ref - 14.0
     lim_calmo = min(max(ref - 24.0, piso + 4.0), lim_ativo - 4.0) if contraste else ref - 24.0
     ult = antes[-3:]
     no_corte = float(10 * np.log10(np.mean(10 ** (ult / 10))))
     # sem contraste voz/sala na janela (fala corrida, sem pausa) só vale se o nível for mesmo de voz (acima de -35 dBFS)
     ativo = no_corte > lim_ativo and (contraste or ref > -35.0)
+    if emprestado and not ativo:
+        seg = env[i_corte:i_corte + int(round(DEPOIS_CALMO_S / PASSO))]
+        if len(seg) >= 5 and float(np.median(seg)) > lim_ativo:
+            ativo = True                # a fala segue logo depois do corte: não é pausa
     cauda = None
     if ativo:
         depois = env[i_corte:]
@@ -180,15 +208,18 @@ def medir_corte(env: np.ndarray, i_corte: int) -> dict:
             if np.all(depois[k:k + 3] < lim_calmo):
                 cauda = int(round(k * PASSO * 1000))
                 break
-    return {"ativo": bool(ativo), "cauda_ms": cauda, "no_corte_db": round(no_corte - ref, 1)}
+    out = {"ativo": bool(ativo), "cauda_ms": cauda, "no_corte_db": round(no_corte - ref, 1)}
+    if emprestado:
+        out["piso_fonte_db"] = round(float(piso_fonte), 1)
+    return out
 
 
-def medir_fim(x: np.ndarray, sr: int, fim_arq: float) -> dict:
+def medir_fim(x: np.ndarray, sr: int, fim_arq: float, piso_fonte: float | None = None) -> dict:
     """Régua 2 no áudio do arquivo inteiro: janela [fim - ANTES, fim + DEPOIS] (tempos do arquivo) e `medir_corte`."""
     a = max(0.0, fim_arq - ANTES)
     i, j = int(round(a * sr)), int(round((fim_arq + DEPOIS) * sr))
     env = envelope_db(np.asarray(x[i:j], np.float32).reshape(-1), sr)
-    return medir_corte(env, min(len(env), int(round((fim_arq - a) / PASSO))))
+    return medir_corte(env, min(len(env), int(round((fim_arq - a) / PASSO))), piso_fonte)
 
 
 # ------------------------------------------------------------------ diálogo: fala colada de outra pessoa (varias, onda 4)
@@ -409,6 +440,7 @@ def checar(c):
     ouvidas = c.palavras(tr) if tr and not tr.get("erro") else None
     sem_fim, _ = emendas(voz)
     fins, obs = [], []
+    pisos: dict = {}
     for v in voz:
         if v["id"] in sem_fim or v["id"] in surdas_ids:
             continue
@@ -421,7 +453,9 @@ def checar(c):
             ouvida = any(_parecida(ultima, o) for o in perto) or _parecida(ultima, "".join(perto[-2:]))
             item["ultima_palavra"], item["ouvida_no_mix"] = ultima, ouvida
         x, off = c.audio_fonte(v["fonte"], SR_FALA)
-        m = medir_fim(x, SR_FALA, fim - off)
+        if v["fonte"] not in pisos:             # 16/12 (onda 7): o piso da fonte inteira (régua 2 sem contraste na janela)
+            pisos[v["fonte"]] = piso_da_fonte(envelope_db(np.asarray(x, np.float32).reshape(-1), SR_FALA))
+        m = medir_fim(x, SR_FALA, fim - off, pisos[v["fonte"]])
         item.update(m)
         if v["fonte"] not in pal_cache:
             pal_cache[v["fonte"]] = _palavras_fonte(c, v["fonte"])

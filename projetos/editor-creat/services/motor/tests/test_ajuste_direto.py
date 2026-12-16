@@ -415,7 +415,8 @@ def test_etapa_ajuste_direto_nao_chama_o_diretor(etapa):
     assert all(len(m) <= 110 for m in msgs if m.startswith("Ajuste direto"))
     k = con()
     try:
-        assert [r["etapa"] for r in k.execute("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", (pid,))] == ["montagem"]
+        # 16/12 (onda 7): a versão do ajuste vai ao portão do áudio antes do render (e é tentativa interna até passar)
+        assert [r["etapa"] for r in k.execute("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", (pid,))] == ["portao"]
         assert k.execute("SELECT estado FROM versoes WHERE projeto=? AND id='v2'", (pid,)).fetchone()["estado"] == "montando"
     finally:
         k.close()

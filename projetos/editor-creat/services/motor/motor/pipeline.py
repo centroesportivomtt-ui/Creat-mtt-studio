@@ -4,6 +4,13 @@ Fluxo (ARQUITETURA.md §3):
   arquivo registrado -> ingest(arquivo) -> analise(arquivo)
   [todas as análises prontas + envio fechado + pedido] -> catalogo -> direcao -> montagem(versao) -> qa(versao)
   qa aprovado -> entrega(versao)      qa reprovado -> direcao de novo com o relatório (até 2 vezes) -> senão 'reprovado_qa'
+
+16/12 (onda 7, ordem do dono: "sai a versão e depois olham os quadros para ver o defeito"): direcao -> PORTAO(versao) -> montagem.
+O portão (etapas/prevoo.py) monta só o áudio e roda as checagens de áudio da conferência antes do render do vídeo. Toda versão
+nascida de direção ou conserto é uma TENTATIVA INTERNA (projetos.dados["internas"]) até a conferência completa aprovar: a tela e a
+lista de versões não a mostram; a tentativa que o portão ou a conferência seguram vira 'tentativa_reprovada' (histórico técnico em
+projetos.dados["tentativas"]) e volta ao conserto com o motivo exato. No máximo MAX_TENTATIVAS_INTERNAS por pedido: no fim, o
+projeto fica "precisa de você" com UMA frase do que falta (projetos.dados["precisa_de_voce"]), sem mostrar nem entregar a versão.
 """
 from __future__ import annotations
 
@@ -11,7 +18,9 @@ import json
 
 from motor import avisos_push, banco
 
-MAX_CORRECOES_AUTOMATICAS = 2
+MAX_TENTATIVAS_INTERNAS = 3            # 16/12 (onda 7): tentativas internas por pedido (a direção + 2 consertos), portão ou conferência
+MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o contador correcoes_auto conta as voltas depois da 1a
+INTERNAS = "internas"                  # projetos.dados["internas"]: versões que ainda não passaram em tudo que bloqueia
 
 
 def _dados(con, projeto: str) -> dict:
@@ -60,7 +69,7 @@ def _superada(con, projeto: str, versao) -> bool:
     n = int(str(versao)[1:])
     # só conta versão mais nova que está NA ESTEIRA agora (montando ou conferindo): remontar uma versão antiga a pedido do dono segue valendo
     ativas = [r["alvo"] for r in con.execute(
-        "SELECT alvo FROM jobs WHERE projeto=? AND etapa IN ('montagem','qa') AND estado IN ('pendente','rodando')", (projeto,))]
+        "SELECT alvo FROM jobs WHERE projeto=? AND etapa IN ('portao','montagem','qa') AND estado IN ('pendente','rodando')", (projeto,))]
     if not any(re.match(r"^v[0-9]{1,4}\Z", str(a or "")) and int(str(a)[1:]) > n for a in ativas):
         return False
     banco.emitir(con, projeto, "etapa_progresso", etapa="montagem", alvo=versao,
@@ -87,6 +96,19 @@ def depois(con, job: dict, saida: dict | None) -> None:
             d = _dados(con, projeto)
             d["cerebro_ultimo"] = saida["cerebro"]
             con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        if saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
+            # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
+            # tentativa tem defeito e não é mostrada). Para antes de gastar mais, com a frase do que falta da última tentativa.
+            d = _dados(con, projeto)
+            con.execute("UPDATE versoes SET estado='reprovada_qa' WHERE projeto=? AND id=? AND estado='tentativa_reprovada'", (projeto, saida["de"]))
+            falta = (d.get("laco") or {}).get("falta") or "a correção automática não achou outro caminho: quer que eu tente outro?"
+            msg = f"Parei antes de gastar mais (a correção automática não mudaria o filme): {falta}"
+            d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": saida["de"], "em": banco.agora_iso(),
+                                    "motivo": str(saida.get("motivo") or "")[:300]}
+            con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+            banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"precisa_de_voce": True, "sem_versao": True})
+            avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa")
+            return
         if saida.get("sem_versao"):
             # 15/12 (releitura): a direção não gerou versão (igual à anterior, ou a correção desfaria um pedido do dono): nada monta
             # e o projeto volta ao dono com o porquê
@@ -96,8 +118,23 @@ def depois(con, job: dict, saida: dict | None) -> None:
             if est == "reprovado_qa":
                 avisos_push.avisar(None, projeto, "precisa", versao=saida.get("de"), estado=est)
             return
-        banco.enfileirar(con, "montagem", projeto, versao, prioridade=2)
-        banco.mudar_estado(con, projeto, "montando", f"Direção pronta. Montando a versão {versao}.")
+        # 16/12 (onda 7): toda versão de direção ou conserto nasce TENTATIVA INTERNA (some da tela até passar em tudo que bloqueia)
+        marcar_interna(con, projeto, versao)
+        from motor.etapas import prevoo
+        if prevoo.portao_ligado() and prevoo.portao_registrado():
+            banco.enfileirar(con, "portao", projeto, versao, prioridade=2)
+            banco.mudar_estado(con, projeto, "montando", "Direção pronta. Conferindo o áudio antes de montar o vídeo.")
+        else:
+            banco.enfileirar(con, "montagem", projeto, versao, prioridade=2)
+            banco.mudar_estado(con, projeto, "montando", "Direção pronta. Montando o filme.")
+    elif etapa == "portao":
+        if _superada(con, projeto, alvo):
+            return
+        if saida.get("aprovado"):
+            banco.enfileirar(con, "montagem", projeto, alvo, prioridade=2)
+            banco.mudar_estado(con, projeto, "montando", "Áudio conferido. Montando o vídeo.")
+        else:
+            reprovou(con, job, saida, onde="portao")
     elif etapa == "montagem":
         if _superada(con, projeto, alvo):
             return
@@ -105,55 +142,146 @@ def depois(con, job: dict, saida: dict | None) -> None:
         banco.mudar_estado(con, projeto, "conferindo", "Conferência automática (áudio, logo, legendas, zona segura).")
     elif etapa == "qa":
         if saida.get("aprovado"):
+            liberar_interna(con, projeto, alvo)          # 16/12: passou em tudo que bloqueia: agora a versão aparece
             banco.enfileirar(con, "entrega", projeto, alvo, prioridade=1)
         else:
-            if _superada(con, projeto, alvo):
-                return
-            if saida.get("edl_externo"):
-                _parar_externo(con, projeto, alvo, saida)
-                return
-            d = _dados(con, projeto)
-            n = int(d.get("correcoes_auto", 0))
-            # 15/12 (releitura, item 16): teto real do laço. Cada volta automática (conserto rápido ou diretor) conta nas 2, e a
-            # mesma checagem barrando no mesmo ponto duas vezes seguidas para o laço já (mais uma volta daria o mesmo filme).
-            laco = registrar_tentativa(d, alvo, saida, nova_rodada=n == 0)
-            repetida = laco.get("repetida") or []
-            if _cerebro_fixo(d):
-                n = MAX_CORRECOES_AUTOMATICAS   # fixture devolve a mesma direção: refazer gastaria 2 renders à toa
-            if n < MAX_CORRECOES_AUTOMATICAS and not repetida:
-                d["correcoes_auto"] = n + 1
-                con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
-                banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
-                # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
-                from motor.api.motivos_qa import nome_curto
-                falhou = ", ".join(nome_curto(c.get("id", "?")) for c in (saida.get("checagens") or []) if not c.get("ok"))[:120] or "conferência"
-                banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
-                             mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
-                # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
-                banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
-                                   f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
-            else:
-                melhor = melhor_tentativa(laco)
-                d["melhor_versao"] = melhor
-                con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
-                if _cerebro_fixo(d):
-                    msg = "A conferência reprovou (cérebro fixture não corrige sozinho). Precisa de olho humano."
-                else:
-                    from motor.api.motivos_qa import nome_curto
-                    porque = (f"a conferência barrou de novo no mesmo ponto ({', '.join(nome_curto(x) for x in repetida[:3])})" if repetida
-                              else "o ajuste automático não resolveu em 2 voltas")
-                    msg = f"A conferência reprovou e {porque}. Precisa de olho humano."
-                if melhor:
-                    barram = ", ".join(nome_curto_seguro(x) for x in melhor["barram"][:4]) or "nada"
-                    msg += f" A melhor versão é a {str(melhor['versao']).upper()} (segura só em: {barram}): ficou marcada para você."
-                banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"melhor_versao": melhor} if melhor else None)
-                avisos_push.avisar(None, projeto, "precisa", versao=(melhor or {}).get("versao") or alvo, estado="reprovado_qa")     # aviso no celular do dono
+            reprovou(con, job, saida, onde="qa")
     elif etapa == "entrega":
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
         if (_dados(con, projeto).get("dropbox") or {}).get("pedido"):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
             banco.enfileirar(con, "dropbox", projeto, alvo, prioridade=6)
         avisos_push.avisar(None, projeto, "pronta", versao=alvo, estado="entregue")             # aviso no celular do dono
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
+
+
+def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
+    """O portão (onde="portao") ou a conferência completa (onde="qa") segurou a versão `alvo`.
+
+    16/12 (onda 7): tentativa interna (projetos.dados["internas"]) que falha NÃO vira versão na tela: vira 'tentativa_reprovada'
+    (o histórico técnico fica em projetos.dados["tentativas"] e em saidas/<p>/<v>/portao.json|qa.json) e volta ao conserto com o
+    motivo exato. Cada volta conta nas MAX_TENTATIVAS_INTERNAS do pedido; o mesmo bloqueio no mesmo trecho da tentativa anterior
+    conta como falha do conserto (laco["falhas_do_conserto"]) e o conserto troca de estratégia (conserto_local.ESCALADA). No
+    teto, para ANTES de gastar mais: "precisa de você" com uma frase do que falta e do que o editor vai fazer.
+    Versão antiga (de antes da onda 7, fora de "internas") segue o caminho de sempre: fica 'reprovada_qa' na tela."""
+    projeto, alvo = job["projeto"], job.get("alvo")
+    if _superada(con, projeto, alvo):
+        return
+    if saida.get("edl_externo"):
+        _parar_externo(con, projeto, alvo, saida, onde=onde)
+        return
+    d = _dados(con, projeto)
+    n = int(d.get("correcoes_auto", 0))
+    interna = alvo in (d.get(INTERNAS) or [])
+    # 15/12 (releitura, item 16): teto real do laço. Cada volta automática (conserto rápido ou diretor) conta.
+    laco = registrar_tentativa(d, alvo, saida, nova_rodada=n == 0, onde=onde)
+    repetida = laco.get("repetida") or []
+    if _cerebro_fixo(d):
+        n = MAX_CORRECOES_AUTOMATICAS   # fixture devolve a mesma direção: refazer gastaria 2 renders à toa
+    from motor.api.motivos_qa import frase_do_que_falta, nome_curto
+    laco["falta"] = frase_do_que_falta(saida.get("checagens") or [])     # 16/12: a frase do dono, se a rodada parar aqui
+    falhou = ", ".join(nome_curto(c.get("id", "?")) for c in (saida.get("checagens") or []) if not c.get("ok"))[:120] or "conferência"
+    # 16/12 (onda 7): a interna sem volta pela frente continua 'reprovada_qa' (escondida): é a base que a conversa e o
+    # "Consertar" do dono usam para a próxima rodada. A que tem volta vira 'tentativa_reprovada' (só histórico técnico).
+    # sem estratégia nova para nenhum alvo que barra (o portão leu a memória do conserto): para já, antes de gastar mais
+    vai_voltar = n < MAX_CORRECOES_AUTOMATICAS and (interna or not repetida) and not (interna and saida.get("sem_estrategia"))
+    if interna:
+        con.execute("UPDATE versoes SET estado=? WHERE projeto=? AND id=? AND estado IN ('montando','montada','reprovada_qa','aprovada_qa')",
+                    ("tentativa_reprovada" if vai_voltar else "reprovada_qa", projeto, alvo))
+    if vai_voltar:
+        # 15/12: versão antiga (visível) com o mesmo ponto barrando duas vezes para já. 16/12: a interna segue (o conserto troca de
+        # estratégia: ESCALADA), e o teto de tentativas segura.
+        d["correcoes_auto"] = n + 1
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
+        if interna:
+            # nada de "V8 não passou" na mesa: a tentativa é interna (sem alvo, sem número de versão). O técnico (o que barrou, a
+            # versão técnica) vai em dados.tecnico, para a engenharia; a mesa do site mostra só a frase.
+            banco.emitir(con, projeto, "qa_reprovado", etapa=onde,
+                         mensagem=f"Ajuste interno antes de mostrar ({falhou}). Nenhuma versão com defeito sai daqui.",
+                         dados={"tentativa_interna": True, "onde": onde, "tentativa": n + 1, "de": MAX_TENTATIVAS_INTERNAS,
+                                "repetiu": repetida, "tecnico": {"versao": alvo, "resumo": str(saida.get("resumo") or "")[:600],
+                                                                  "checagens": [c.get("id") for c in saida.get("checagens") or []]}})
+            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar (tentativa {n + 2} de "
+                               f"{MAX_TENTATIVAS_INTERNAS}): {falhou}.")
+        else:
+            # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
+            banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
+                         mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
+            # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
+            banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
+                               f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
+        return
+    if interna:
+        _precisa_de_voce(con, projeto, alvo, saida, d, laco)
+        return
+    melhor = melhor_tentativa(laco)
+    d["melhor_versao"] = melhor
+    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+    if _cerebro_fixo(d):
+        msg = "A conferência reprovou (cérebro fixture não corrige sozinho). Precisa de olho humano."
+    else:
+        porque = (f"a conferência barrou de novo no mesmo ponto ({', '.join(nome_curto(x) for x in repetida[:3])})" if repetida
+                  else "o ajuste automático não resolveu em 2 voltas")
+        msg = f"A conferência reprovou e {porque}. Precisa de olho humano."
+    if melhor:
+        barram = ", ".join(nome_curto_seguro(x) for x in melhor["barram"][:4]) or "nada"
+        msg += f" A melhor versão é a {str(melhor['versao']).upper()} (segura só em: {barram}): ficou marcada para você."
+    banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"melhor_versao": melhor} if melhor else None)
+    avisos_push.avisar(None, projeto, "precisa", versao=(melhor or {}).get("versao") or alvo, estado="reprovado_qa")     # aviso no celular do dono
+
+
+# ------------------------------------------------------------------ 16/12 (onda 7): tentativa interna
+def marcar_interna(con, projeto: str, versao) -> None:
+    """A versão nasce tentativa interna: fica em projetos.dados["internas"] até a conferência completa aprovar."""
+    if not versao:
+        return
+
+    def mexer(d):
+        lst = [x for x in d.get(INTERNAS) or [] if x != versao] + [versao]
+        d[INTERNAS] = lst[-200:]
+        d.pop("precisa_de_voce", None)          # rodada andando: a pergunta antiga ao dono não vale mais
+    _mexer_dados(con, projeto, mexer)
+
+
+def liberar_interna(con, projeto: str, versao) -> None:
+    """Passou em tudo que bloqueia: sai de "internas" (aparece na tela) e a rodada de tentativas fecha no histórico técnico."""
+    def mexer(d):
+        if versao in (d.get(INTERNAS) or []):
+            d[INTERNAS] = [x for x in d[INTERNAS] if x != versao]
+        tent = d.get("tentativas") if isinstance(d.get("tentativas"), list) else []
+        tent.append({"versao": versao, "onde": "qa", "aprovada": True, "em": banco.agora_iso()})
+        d["tentativas"] = tent[-60:]
+        d.pop("precisa_de_voce", None)
+    _mexer_dados(con, projeto, mexer)
+
+
+def _mexer_dados(con, projeto: str, mexer) -> dict:
+    """Lê, muda e grava projetos.dados DENTRO da transação de quem chama (o `depois` roda na transação do worker; a
+    banco.atualizar_dados abre a própria e não pode ser chamada daqui)."""
+    d = _dados(con, projeto)
+    mexer(d)
+    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+    return d
+
+
+def versao_interna(dados: dict, versao) -> bool:
+    return versao in ((dados or {}).get(INTERNAS) or [])
+
+
+def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) -> None:
+    """Teto de tentativas internas (ou cérebro fixture): para ANTES de gastar mais. O projeto fica 'reprovado_qa' ("precisa de
+    você") com UMA frase do que falta e do que o editor vai fazer; a tentativa fica escondida ('reprovada_qa' em "internas": não
+    toca, não baixa, não é entregue; é só a base da próxima rodada que o dono pedir) e nenhuma "melhor versão" é oferecida."""
+    from motor.api.motivos_qa import frase_do_que_falta
+    falta = frase_do_que_falta(saida.get("checagens") or [])
+    n_tent = len([t for t in laco.get("tentativas") or [] if isinstance(t, dict)])
+    msg = f"Parei antes de gastar mais ({n_tent} tentativa{'s' if n_tent != 1 else ''} interna{'s' if n_tent != 1 else ''}, nenhuma mostrada): {falta}"
+    d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": alvo, "em": banco.agora_iso(),
+                            "barram": [c.get("id") for c in saida.get("checagens") or [] if not c.get("ok")]}
+    d.pop("melhor_versao", None)
+    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+    banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"precisa_de_voce": True, "tentativas_internas": n_tent})
+    avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa")     # aviso no celular do dono, sem número de versão
 
 
 MESMO_PONTO_S = 1.0           # 15/12: a mesma checagem a menos de 1 s do ponto da volta anterior é "o mesmo ponto"
@@ -201,17 +329,24 @@ def mesmo_ponto(antes: list[dict], agora: list[dict]) -> list[str]:
     return rep
 
 
-def registrar_tentativa(d: dict, alvo, saida: dict, *, nova_rodada: bool) -> dict:
+def registrar_tentativa(d: dict, alvo, saida: dict, *, nova_rodada: bool, onde: str = "qa") -> dict:
     """15/12: guarda em projetos.dados["laco"] o que barrou cada versão desta rodada de correção (a rodada começa quando o
     contador está zerado: pedido do dono, consertar, direção manual). Marca em laco["repetida"] o que barrou no mesmo ponto
-    da volta anterior. Mexe em `d` no lugar (quem chama grava)."""
+    da volta anterior. Mexe em `d` no lugar (quem chama grava).
+    16/12 (onda 7): cada tentativa diz onde foi segurada (`onde`: "portao" ou "qa"); o mesmo bloqueio no mesmo ponto da tentativa
+    anterior conta como falha do conserto (laco["falhas_do_conserto"]); e o histórico técnico de toda tentativa fica em
+    projetos.dados["tentativas"] (as últimas 60, de todas as rodadas), para a engenharia."""
     laco = d.get("laco") if isinstance(d.get("laco"), dict) and not nova_rodada else {}
     tent = [t for t in laco.get("tentativas") or [] if isinstance(t, dict)]
     agora = falhas_da_conferencia(saida)
     rep = mesmo_ponto(tent[-1].get("falhas") or [], agora) if tent and tent[-1].get("versao") != alvo else []
-    tent = [t for t in tent if t.get("versao") != alvo] + [{"versao": alvo, "falhas": agora}]
-    laco = {"tentativas": tent[-12:], "repetida": rep}
+    tent = [t for t in tent if t.get("versao") != alvo] + [{"versao": alvo, "falhas": agora, "onde": onde}]
+    falhas_conserto = int(laco.get("falhas_do_conserto") or 0) + len(rep)
+    laco = {"tentativas": tent[-12:], "repetida": rep, "falhas_do_conserto": falhas_conserto}
     d["laco"] = laco
+    hist = d.get("tentativas") if isinstance(d.get("tentativas"), list) else []
+    hist.append({"versao": alvo, "onde": onde, "barrou": [f["id"] for f in agora], "repetiu": rep, "nova_rodada": bool(nova_rodada)})
+    d["tentativas"] = hist[-60:]
     return laco
 
 
@@ -233,14 +368,37 @@ def nome_curto_seguro(ident: str) -> str:
         return str(ident)
 
 
-def _parar_externo(con, projeto: str, alvo, saida: dict) -> None:
+def _parar_externo(con, projeto: str, alvo, saida: dict, onde: str = "qa") -> None:
     """02/12: a versão reprovada veio de um EDL mandado de fora (POST .../edl). Sem laço de conserto local (em 02/12 ele queimou
     10 montagens seguidas num EDL externo): para na 1a reprovação, a versão fica `reprovada_qa` (a conferência já gravou) e o
     projeto fica `reprovado_qa` com o motivo. Quem mandou o EDL conserta com o pré-voo e manda de novo."""
     falhas = [f"{c.get('id')}: {str(c.get('detalhe') or '')[:160]}" for c in saida.get("checagens") or []]
     motivo = " | ".join(falhas) or str(saida.get("resumo") or "reprovado")
     de = (saida.get("edl_externo") or {}).get("de")
-    msg = (f"A conferência reprovou a {str(alvo).upper()} (EDL mandado de fora" + (f", a partir da {str(de).upper()}" if de else "") +
+    quem = "O portão do áudio segurou" if onde == "portao" else "A conferência reprovou"   # 16/12: o portão para antes do render
+    if onde == "portao":                # a conferência não rodou (nada montado): a versão fica segurada como a da conferência
+        con.execute("UPDATE versoes SET estado='reprovada_qa' WHERE projeto=? AND id=? AND estado IN ('montando','montada')", (projeto, alvo))
+    d = _dados(con, projeto)
+    if versao_interna(d, alvo):
+        # 16/12 (onda 7, fecho): o EDL de fora nasce tentativa interna (api/direcao.versao_de_edl). Reprovado, fica ESCONDIDO
+        # ('reprovada_qa' em "internas": não toca, não compara, não é entregue) e a mesa não leva número de versão; quem mandou
+        # tem o número na resposta do POST e lê saidas/<p>/<v>/portao.json|qa.json.
+        de_txt = f", a partir da {str(de).upper()}" if de and not versao_interna(d, de) else ""
+        msg = (f"{quem} o EDL mandado de fora{de_txt}: {motivo[:600]}. Nenhuma versão com defeito foi mostrada; sem conserto "
+               "automático: confira com o pré-voo e mande o EDL de novo.")
+        falta = None
+        try:
+            from motor.api.motivos_qa import frase_do_que_falta
+            falta = frase_do_que_falta(saida.get("checagens") or [])
+        except Exception:  # noqa: BLE001 - a frase é só para a tela
+            pass
+        d["precisa_de_voce"] = {"frase": msg, "falta": falta or msg, "versao_tecnica": alvo, "em": banco.agora_iso(), "edl_externo": True}
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        banco.emitir(con, projeto, "qa_reprovado", etapa=onde, mensagem=msg,
+                     dados={"tentativa_interna": True, "edl_externo": True, "tecnico": {"versao": alvo, "motivo": motivo[:1000]}})
+        banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"motivo": motivo[:1000], "edl_externo": True, "precisa_de_voce": True})
+        return
+    msg = (f"{quem} a {str(alvo).upper()} (EDL mandado de fora" + (f", a partir da {str(de).upper()}" if de else "") +
            f"): {motivo[:600]}. Sem conserto automático: confira com o pré-voo e mande o EDL de novo.")
     banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo, mensagem=msg, dados=saida)
     banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"versao": alvo, "motivo": motivo[:1000], "edl_externo": True})

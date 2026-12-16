@@ -98,3 +98,52 @@ def motivos(qa: dict | None, duracao: float | None = None) -> list[dict]:
     if not isinstance(qa, dict):
         return []
     return [frase(c, duracao) for c in qa.get("checagens") or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)]
+
+
+# ------------------------------------------------------------------ 16/12 (onda 7): "precisa de você" numa frase só
+def _s(x) -> str:
+    """Segundos para a frase do dono: 44,46 -> "44 s"."""
+    try:
+        return f"{int(float(x))} s"
+    except (TypeError, ValueError):
+        return "?"
+
+
+def frase_do_que_falta(checagens: list[dict]) -> str:
+    """UMA frase do que ainda segura a tentativa e do que o editor vai fazer se o dono disser sim (a pergunta fecha a frase).
+    Usa o `valor` que a própria checagem grava (portão ou conferência). Ex.: «o trecho C03 44 s não tem pausa para cortar
+    "muito" sem cortar a fala: tiro esse trecho?». Ordem: a primeira checagem que segura, na ordem da conferência."""
+    seguram = [c for c in checagens or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)]
+    if not seguram:
+        return "a conferência ainda segura o filme: quer que eu tente outro caminho?"
+    c = seguram[0]
+    cid, val = str(c.get("id") or ""), c.get("valor") if isinstance(c.get("valor"), dict) else {}
+    extra = f" (e mais {len(seguram) - 1} ponto{'s' if len(seguram) > 2 else ''})" if len(seguram) > 1 else ""
+    if cid == "fala_cortada":
+        pr = next((x for x in val.get("problemas") or [] if isinstance(x, dict)), None)
+        if pr:
+            onde = f"o trecho {pr.get('fonte', '?')} {_s(pr.get('s'))}"
+            if pr.get("onde") == "inicio":
+                return f"{onde} começa colado em outra fala, antes de «{pr.get('palavra', '?')}»: tiro esse trecho{extra}?"
+            return f"{onde} não tem pausa para cortar «{pr.get('palavra', '?')}» sem cortar a fala: tiro esse trecho{extra}?"
+    if cid == "voz_externa":
+        ach = [x for x in val.get("achados") or [] if isinstance(x, dict)]
+        planos = sorted({str(x.get("id")) for x in ach if x.get("tipo") == "som_direto"})
+        if planos:
+            t = next((x.get("t") for x in ach if x.get("tipo") == "som_direto"), None)
+            quando_ = f" em {_s(t[0] if isinstance(t, list) and t else t)}" if t is not None else ""
+            return (f"o som do lugar no apoio {', '.join(planos[:3])}{quando_} tem conversa de fundo: deixo "
+                    f"{'esse apoio mudo' if len(planos) == 1 else 'esses apoios mudos'}{extra}?")
+        if ach:
+            return f"tem uma voz de fora dentro da fala em {_s((ach[0].get('t') or [None])[0] if isinstance(ach[0].get('t'), list) else ach[0].get('t'))}: tiro esse trecho{extra}?"
+    if cid == "tom_sala_sem_voz":
+        return f"o som de fundo da sala ainda soa como gente falando: tiro esse fundo e deixo só o ruído do lugar{extra}?"
+    if cid == "quadros_pretos":
+        sp = val.get("sem_plano") if isinstance(val, dict) else None
+        if sp and isinstance(sp, list) and isinstance(sp[0], dict) and isinstance(sp[0].get("t"), list):
+            a, b = sp[0]["t"][:2]
+            return f"fica tela preta de {a:.1f} a {b:.1f} s sem imagem para cobrir: estico o plano vizinho{extra}?".replace(".", ",", 2)
+    if cid == "legenda_x_fala":
+        return f"a legenda não bate com o que foi dito: refaço a legenda pela fala{extra}?"
+    titulo = TABELA.get(cid, (cid.replace("_", " "),))[0]
+    return f"a conferência ainda segura «{titulo.lower()}»: quer que eu tente outro caminho{extra}?"

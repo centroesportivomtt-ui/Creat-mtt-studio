@@ -15,6 +15,11 @@ GET  /v1/entregas/clientes?projeto=<pid>        -> clientes para escolher antes 
 GET  /v1/projetos/{pid}/versoes/{v}/segurada    -> versão segurada pela conferência: motivos em frase do dono + endereço do vídeo
 GET|HEAD /v1/projetos/{pid}/versoes/{v}/segurada/video -> o filme segurado, só para assistir na tela (onda 4, D50)
 
+16/12 (onda 7, ordem do dono: "sai a versão e depois olham os quadros para ver o defeito... um dos piores erros"): tentativa
+interna (projetos.dados["internas"], ou estado 'tentativa_reprovada') não aparece na lista, não toca como segurada e não compara:
+a tela só mostra versão que passou em tudo que bloqueia. O histórico técnico das tentativas fica em projetos.dados["tentativas"]
+e em saidas/<p>/<v>/portao.json|qa.json, para a engenharia. Versão reprovada antiga (de antes da onda 7) continua como estava.
+
 Regra do dono: versão não entregue nunca sai do editor: não baixa, não tem link e não vai para o cliente. A segurada pela
 conferência pode ser assistida só aqui, na tela do projeto, marcada como não entregue. Por isso a rota da segurada responde só
 com a sessão do site (o proxy exige), só para `reprovada_qa`, com `no-store` e `inline`, e nunca redireciona para o R2
@@ -36,6 +41,21 @@ from motor import banco, config, entregas_r2
 
 rotas = APIRouter(tags=["versoes"])
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ESTADO_TENTATIVA = "tentativa_reprovada"      # 16/12 (onda 7): tentativa interna que o portão ou a conferência segurou e foi superada
+NAO_MOSTRA = "esta versão é uma tentativa interna do editor: não é mostrada (só versão que passou em tudo que bloqueia aparece)"
+
+
+def interna(dados_p: dict | None, versao: str, estado: str | None = None) -> bool:
+    """16/12 (onda 7): a versão é tentativa interna (ainda não passou em tudo que bloqueia) e não vai para a tela."""
+    return estado == ESTADO_TENTATIVA or versao in ((dados_p or {}).get("internas") or [])
+
+
+def _dados_projeto(con, pid: str) -> dict:
+    r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
+    try:
+        return json.loads((r["dados"] if r else None) or "{}")
+    except ValueError:
+        return {}
 
 
 @contextmanager
@@ -74,6 +94,8 @@ def listar(pid: str):
         ent_r2 = (dados_p.get("entregas") or {}) if entregas_r2.ligado() else {}
         for r in con.execute("SELECT * FROM versoes WHERE projeto=? ORDER BY criado", (pid,)):
             d = dict(r)
+            if interna(dados_p, d["id"], d.get("estado")):
+                continue                     # 16/12 (onda 7): tentativa interna não vai para a tela
             base = f"saidas/{pid}/{d['id']}"
             qa = _ler(arm, f"{base}/qa.json")
             ent = _ler(arm, f"{base}/entrega.json")
@@ -99,6 +121,10 @@ def listar(pid: str):
                                    else None)
             out.append(d)
         _origens(arm, pid, out, _linhagem(con, pid, out))
+        for d in out:                        # 16/12 (onda 7): "veio da V8" não aponta para uma tentativa interna que a tela não mostra
+            o = d.get("origem") if isinstance(d.get("origem"), dict) else None
+            if o and o.get("de") and interna(dados_p, str(o["de"])):
+                o["de"], o["depois_de_tentativas_internas"] = None, True
         return {"projeto": pid, "versoes": out}
 
 
@@ -334,6 +360,8 @@ def _comparar(con, arm, pid: str, v: str) -> str:
     r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
     if r is None:
         raise HTTPException(404, "versão não encontrada")
+    if interna(_dados_projeto(con, pid), v, r["estado"]):
+        raise HTTPException(409, NAO_MOSTRA)
     if r["estado"] not in COMPARAVEIS:
         raise HTTPException(409, "esta versão ainda não tem filme para comparar")
     chave = f"saidas/{pid}/{v}/final.mp4"
@@ -509,6 +537,8 @@ def _segurada(con, arm, pid: str, v: str) -> str:
     r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
     if r is None:
         raise HTTPException(404, "versão não encontrada")
+    if interna(_dados_projeto(con, pid), v, r["estado"]):
+        raise HTTPException(409, NAO_MOSTRA)          # 16/12 (onda 7): a tentativa com defeito nunca toca na tela
     if r["estado"] != "reprovada_qa":
         raise HTTPException(409, "esta versão não está segurada pela conferência")
     chave = f"saidas/{pid}/{v}/final.mp4"

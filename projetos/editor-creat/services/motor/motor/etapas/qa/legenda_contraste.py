@@ -10,7 +10,19 @@ Como mede, numa amostra das legendas (até 24 instantes, de 0,5 em 0,5 s no mín
 4. Contraste no padrão WCAG 2.x: (L1 + 0,05) / (L2 + 0,05), L = luminância relativa sRGB da mediana da tinta (no PNG, com alfa
    > 200 é a cor que vai à tela) e da mediana do anel (no quadro final).
    A amostra vale o pior contraste entre as tintas.
-Mínimo 3:1 (WCAG AA para texto grande; legenda de Reels é texto grande). Abaixo disso: aviso com o instante e a palavra.
+Mínimo 4,5:1 (16/12, onda 7, regra do dono: a legenda lê em TODO quadro; era 3:1, o AA de texto grande). Abaixo disso: aviso
+com o instante e a palavra.
+
+16/12 (onda 7), o que a régua mediu no Super Kal v9 (13 de 24 abaixo de 3:1), conferido renderizando o kit sobre os quadros reais:
+- o defeito é real: a palavra FALADA ganha a cor do destaque (vermelho #E5231B) e saía sem contorno (o contorno medido pelo motor
+  só entrava na chave). Vermelho sobre camisa azul-clara ou branca não passa de ~2,3:1 no lado sem sombra; corrigido na raiz no
+  kit (destaque.js, cssLeitura: todo modelo de legenda leva contorno de leitura);
+- o NÚMERO (1,1 a 1,3:1) é a mediana de um anel que mistura a sombra escura e a cena clara: uma cor que não existe em volta da
+  letra. O veredito não muda (os dois lados ficam abaixo de 4,5:1), por isso a mediana fica;
+- com contorno opaco, o primeiro pixel em volta da tinta é a mistura da letra com o contorno (antisserrilhado, alfa 255) e puxava
+  a mediana: agora sai do anel quando o contorno tem 2 px ou mais (ver contraste_no_quadro);
+- 9,2 s e 20,2 s não eram a legenda: era o palavra_tela (o mesmo texto em letra gigante, na faixa da legenda). Continua medido
+  (texto na tela tem de ler), mas o aviso diz qual camada estava junto.
 """
 from __future__ import annotations
 
@@ -26,7 +38,7 @@ import numpy as np
 # ainda não foi calibrado contra "ilegível de verdade", por isso não liga o bloqueio.
 BLOQUEIO_LIGADO = False
 ID, BLOQUEIA = "legenda_contraste", BLOQUEIO_LIGADO
-MINIMO = 3.0
+MINIMO = 4.5
 AMOSTRAS = 24
 PASSO_MIN = 0.5
 MODELOS_LEGENDA = {"legenda", "legenda_cinetica", "legenda_cinema", "legenda_revelada", "legenda_adesivo", "legenda_letra"}
@@ -78,24 +90,73 @@ def contraste_no_quadro(ov: np.ndarray, q: np.ndarray, faixa: tuple[int, int] | 
     if not tintas:
         return None
     perto = [(np.abs(cores - cor).max(2) <= 40) & G for cor in tintas]
+    perto = sem_contornos(perto)
     todas = np.zeros_like(G)
     for m in perto:
         todas |= m
     k9 = np.ones((9, 9), np.uint8)
+    k3 = np.ones((3, 3), np.uint8)
     borda_aa = (a > 0) & (a <= 200)                       # antisserrilhado da própria letra: nem letra nem fundo
+    opaco = a > 200
     pior = None
-    for cor, F in zip(tintas, perto):
-        if F.sum() < 150:
+    kp = np.ones((5, PALAVRA_PX), np.uint8)
+    for cor, F0 in zip(tintas, perto):
+        if F0.sum() < 150:
             continue
-        anel = (cv2.dilate(F.astype(np.uint8), k9) > 0) & ~todas & ~(borda_aa & (np.abs(cores - cor).max(2) <= 40))
-        if anel.sum() < 100:
-            continue
-        letra = np.median(ov[:, :, :3][F], axis=0)       # a tinta desenhada (o quadro final pode estar a 1 quadro do PNG)
-        fundo = np.median(q[anel], axis=0)
-        r = razao(letra, fundo)
-        if pior is None or r < pior["razao"]:
-            pior = {"razao": round(r, 2), "letra": [int(x) for x in letra[::-1]], "fundo": [int(x) for x in fundo[::-1]]}
+        # 16/12 (fecho da onda 7; revisão: "a mediana da tinta branca fica dominada pelas outras palavras"): a régua mede PALAVRA
+        # a palavra (as letras da mesma tinta a até PALAVRA_PX na horizontal são uma palavra) e a amostra vale a pior. Antes, uma
+        # tinta = um anel só: a chave branca com contorno branco (ilegível, 1,54:1 isolada) sumia na mediana das outras palavras
+        # brancas de contorno preto e o quadro dava 8,13:1.
+        n_p, lab = cv2.connectedComponents((cv2.dilate(F0.astype(np.uint8), kp) > 0).astype(np.uint8))
+        for g in range(1, n_p):
+            F = F0 & (lab == g)
+            if F.sum() < 150:
+                continue
+            anel = (cv2.dilate(F.astype(np.uint8), k9) > 0) & ~todas & ~(borda_aa & (np.abs(cores - cor).max(2) <= 40))
+            # 16/12 (onda 7): com contorno OPACO de 2 px ou mais, o primeiro pixel em volta da tinta é a mistura da própria letra com
+            # o próprio contorno (antisserrilhado entre duas tintas do overlay, alfa 255), não o fundo. Prova (kit renderizado sobre
+            # os quadros reais da v9, contorno preto de 3 px): esse pixel puxava a mediana do anel do vermelho com contorno para
+            # (26, 8, 7) e dava 4,24:1 onde o contorno é preto puro (6, 1, 1: 4,53:1). Contorno de 1 px continua contando inteiro.
+            f1 = (cv2.dilate(F.astype(np.uint8), k3) > 0) & ~F
+            f2 = (cv2.dilate(f1.astype(np.uint8), k3) > 0) & ~f1 & ~F
+            if f1.any() and (opaco[f1].mean() > 0.9) and (opaco[f2].mean() > 0.9 if f2.any() else False):
+                anel &= ~f1
+            if anel.sum() < 100:
+                continue
+            letra = np.median(ov[:, :, :3][F], axis=0)       # a tinta desenhada (o quadro final pode estar a 1 quadro do PNG)
+            fundo = np.median(q[anel], axis=0)
+            r = razao(letra, fundo)
+            if pior is None or r < pior["razao"]:
+                pior = {"razao": round(r, 2), "letra": [int(x) for x in letra[::-1]], "fundo": [int(x) for x in fundo[::-1]]}
     return pior
+
+
+# 16/12 (fecho da onda 7): o contorno de leitura CLARO (cor escura de marca com contorno branco, destaque.contornoPara) é tinta
+# opaca branca em volta da letra. A régua o contava como LETRA branca e media o anel dele contra a cena clara: kit renderizado
+# com a chave #1A1A40 de contorno branco sobre camisa clara deu 2,04:1 na "tinta branca" (o traço), com a letra lendo a ~15:1
+# contra o próprio contorno. Componente de uma tinta que está inteira colada em OUTRA tinta (>= 90% dos pixels a até
+# CONTORNO_PX dela) é o contorno dela: sai das tintas medidas e vira o fundo imediato da letra que ele envolve.
+CONTORNO_PX = 12
+PALAVRA_PX = 31          # letras da mesma tinta a até ~30 px na horizontal são a mesma palavra (o vão entre palavras é maior)
+
+
+def sem_contornos(perto: list) -> list:
+    """As máscaras de cada tinta sem os componentes que são contorno de outra tinta (ver o bloco acima)."""
+    import cv2
+    if len(perto) < 2:
+        return perto
+    dist = [cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 3) for m in perto]
+    out = []
+    for i, m in enumerate(perto):
+        n, lab = cv2.connectedComponents(m.astype(np.uint8))
+        limpo = m.copy()
+        for k in range(1, n):
+            comp = lab == k
+            if any(j != i and float((dist[j][comp] <= CONTORNO_PX).mean()) >= 0.9 and perto[j].sum() >= 0.2 * comp.sum()
+                   for j in range(len(perto))):
+                limpo &= ~comp
+        out.append(limpo)
+    return out
 
 
 def _amostra(c, leg) -> list[float]:
@@ -108,6 +169,12 @@ def _amostra(c, leg) -> list[float]:
     if len(ts) > AMOSTRAS:
         ts = [ts[int(i * len(ts) / AMOSTRAS)] for i in range(AMOSTRAS)]
     return ts
+
+
+def _outras(c, t) -> list[str]:
+    """Os modelos de texto que não são legenda no ar no instante t (o aviso diz que a letra medida pode ser deles)."""
+    return sorted({str(m.get("modelo")) for m in c.edl.get("motion") or []
+                   if float(m["de"]) <= t < float(m["ate"]) and m.get("modelo") not in MODELOS_LEGENDA})
 
 
 def _faixa(c, t) -> tuple[int, int] | None:
@@ -167,7 +234,8 @@ def checar(c):
             continue
         m = contraste_no_quadro(ov, q, fx)
         if m is not None:
-            medidas.append({"t": round(t, 2), **m, "texto": _texto(leg, t)})
+            outras = _outras(c, t) if fx is not None else []
+            medidas.append({"t": round(t, 2), **m, "texto": _texto(leg, t), **({"junto": outras} if outras else {})})
     if not medidas:
         return {"ok": True, "detalhe": "não achei letra de legenda nos quadros amostrados (não medido)"}
     baixas = [m for m in medidas if m["razao"] < MINIMO]
@@ -175,14 +243,15 @@ def checar(c):
     val = {"amostras": len(medidas), "minimo": MINIMO, "pior": pior, "baixas": baixas[:10]}
     if not baixas:
         return {"ok": True, "valor": val,
-                "detalhe": f"{len(medidas)} legenda(s) medida(s), contraste mínimo {_br(pior['razao'])}:1 (pede {MINIMO:.0f}:1)"}
+                "detalhe": f"{len(medidas)} legenda(s) medida(s), contraste mínimo {_br(pior['razao'])}:1 (pede {_br(MINIMO)}:1)"}
     evid = []
     q = c.quadro(pior["t"])
     if q is not None:
         evid.append(c.salvar_quadro(q, f"contraste_{pior['t']:.1f}.jpg"))
-    lista = ", ".join(f"{str(round(m['t'], 1)).replace('.', ',')} s «{m['texto'][:24]}» {_br(m['razao'])}:1" for m in baixas[:4])
+    lista = ", ".join(f"{str(round(m['t'], 1)).replace('.', ',')} s «{m['texto'][:24]}» {_br(m['razao'])}:1"
+                      + (f" (com {'/'.join(m['junto'])} na faixa)" if m.get("junto") else "") for m in baixas[:4])
     return {"ok": False, "valor": val, "evidencia": evid,
-            "detalhe": f"legenda com pouco contraste em {len(baixas)} de {len(medidas)} amostra(s) (pede {MINIMO:.0f}:1): {lista}"}
+            "detalhe": f"legenda com pouco contraste em {len(baixas)} de {len(medidas)} amostra(s) (pede {_br(MINIMO)}:1): {lista}"}
 
 
 def _br(x: float) -> str:

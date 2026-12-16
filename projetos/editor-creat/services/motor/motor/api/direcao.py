@@ -191,7 +191,7 @@ def consertar_versao(pid: str, versao: str):
             raise HTTPException(404, "versão não encontrada")
         if v["estado"] != "reprovada_qa":
             raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
-        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
         try:
@@ -322,7 +322,7 @@ def revisao(pid: str, corpo: dict | None = None):
     import threading
     with _con() as (cfg, con):
         _projeto(con, pid)
-        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('catalogo','direcao','montagem','qa','entrega','analise','ingest') AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('catalogo','direcao','portao','montagem','qa','entrega','analise','ingest') AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar (ou use /parar)")
         from motor.cerebro import gemini_vertex
         if not gemini_vertex.disponivel():
@@ -406,7 +406,7 @@ def direcao_manual(pid: str, corpo: dict):
     giro = {str(k): int(v) for k, v in ((corpo or {}).get("giro") or {}).items() if int(v) in (0, 90, 180, 270)}
     with _con() as (cfg, con):
         _projeto(con, pid)
-        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
         dd = _projeto(con, pid)["dados"]
@@ -437,7 +437,7 @@ def versao_de_edl(pid: str, versao: str, corpo: dict):
         _projeto(con, pid)
         if con.execute("SELECT 1 FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone() is None:
             raise HTTPException(404, "versão não encontrada")
-        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
         arm = _armazem(cfg)
@@ -461,10 +461,19 @@ def versao_de_edl(pid: str, versao: str, corpo: dict):
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
-        B.enfileirar(con, "montagem", pid, v, prioridade=1)
-        B.mudar_estado(con, pid, "montando", f"Conserto da {versao.upper()} pronto. Montando a versão {v}.")
+        # 16/12 (onda 7, fecho; revisão: "continua existindo um caminho em que uma versão sai com bloqueio e aparece na tela"): o
+        # EDL mandado de fora também nasce TENTATIVA INTERNA (some da tela até a conferência completa aprovar) e passa pelo portão
+        # do áudio antes do render, como toda versão de direção ou conserto. Reprovou: _parar_externo para na 1a vez (sem laço)
+        # e a tentativa fica escondida; quem mandou lê saidas/<p>/<v>/portao.json|qa.json (a resposta leva o número).
+        from motor import pipeline
+        from motor.etapas import prevoo
+        pipeline.marcar_interna(con, pid, v)
+        portao = prevoo.portao_ligado() and prevoo.portao_registrado()
+        B.enfileirar(con, "portao" if portao else "montagem", pid, v, prioridade=1)
+        B.mudar_estado(con, pid, "montando", "Conserto recebido (EDL de fora): " + ("conferindo o áudio antes de montar o vídeo."
+                                                                                   if portao else "montando o filme."))
 
-        return {"versao": v, "de": versao}
+        return {"versao": v, "de": versao, "tentativa_interna": True}
 
 
 def _fontes_seguras(cfg, edl: dict) -> None:
@@ -549,12 +558,12 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
             raise HTTPException(404, "versão não encontrada")
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa='direcao' AND estado='rodando'", (pid,)).fetchone():
             raise HTTPException(409, "a direção já está refazendo este projeto; espere a nova versão")
-        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND alvo=? AND etapa IN ('montagem','qa','entrega') AND estado='rodando'",
+        if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND alvo=? AND etapa IN ('portao','montagem','qa','entrega') AND estado='rodando'",
                        (pid, versao)).fetchone():
             raise HTTPException(409, f"a versão {versao} está sendo montada/conferida agora; reprove quando ela terminar")
         # o que ainda estava na fila para esta versão não roda mais (senão a versão reprovada seria entregue depois)
         con.execute("UPDATE jobs SET estado='cancelado', erro='versão reprovada pelo dono', atualizado=? "
-                    "WHERE projeto=? AND alvo=? AND etapa IN ('montagem','qa','entrega') AND estado='pendente'",
+                    "WHERE projeto=? AND alvo=? AND etapa IN ('portao','montagem','qa','entrega') AND estado='pendente'",
                     (__import__("time").time(), pid, versao))
         cerebro = None
         try:

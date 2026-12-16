@@ -113,9 +113,10 @@ def test_troca_de_musica_sem_cerebro(app_conversa, trilhas, monkeypatch):
         assert not [x for x in linhas if x["o_que"] in ("direcao", "critico")]
         vs = {r["id"]: r["estado"] for r in _sql("SELECT id, estado FROM versoes WHERE projeto=?", pid)}
         assert vs == {"v1": "entregue", "v2": "montando"}
-        assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["montagem"]
+        # 16/12 (onda 7): a versão nova vai ao portão do áudio antes do render, e é tentativa interna até passar (sem número na mesa)
+        assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["portao"]
         prog = [e["mensagem"] for e in eventos(pid, "etapa_progresso") if e["etapa"] == "direcao"]
-        assert prog[-1] == f"Música trocada (v2, {v2['duracao']:.0f} s). Custo da direção: US$ 0,00."
+        assert prog[-1] == f"Música trocada ({v2['duracao']:.0f} s). Custo da direção: US$ 0,00."
         # a mesma troca de novo devolve a mesma versão (idempotente pela chave da entrada)
         k = con()
         banco.enfileirar(k, "direcao", pid, entrada={"trocar_trilha": {"de": "v1", "trilha": "feira"}})

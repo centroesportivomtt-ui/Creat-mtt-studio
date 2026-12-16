@@ -661,6 +661,9 @@ _FALA_MUSICA = re.compile(r"m[uú]sic|trilha|som de fundo")
 def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, so_volume: bool = False) -> dict:
     """Versão nova de qualquer caminho (diretor, conserto pela conferência, troca de música) herda o volume e a ausência de
     música que o dono pediu antes. Se o pedido novo fala de música, quem decide é a direção nova (nada é herdado)."""
+    if ((edl_ant or {}).get("origem") or {}).get("estab_onda7") and isinstance(edl_novo, dict):
+        # 16/12 (fecho da onda 7): o contrato da estabilização nova segue a linhagem (o re-resolve de um ajuste não volta à antiga)
+        edl_novo.setdefault("origem", {})["estab_onda7"] = True
     aj = _ajustes(edl_ant)
     if not aj or (pedido and _FALA_MUSICA.search(str(pedido).lower())):
         return edl_novo

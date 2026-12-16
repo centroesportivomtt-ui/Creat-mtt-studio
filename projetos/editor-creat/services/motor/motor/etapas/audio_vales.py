@@ -160,17 +160,53 @@ def medir_corte(env: dict, x: float) -> dict:
     c = int(round(x / PASSO))
     a = max(0, c - int(round(FC.ANTES / PASSO)))
     janela = np.asarray(e[a:c + int(round(FC.DEPOIS / PASSO))], np.float32)
-    return FC.medir_corte(janela, min(len(janela), c - a))
+    return FC.medir_corte(janela, min(len(janela), c - a), piso_r2(env))
 
 
-def fim_passa(env: dict, x: float, pal: list | None = None, off: float = 0.0) -> tuple[bool, str]:
-    """O fim em `x` (tempo do ARQUIVO) passa nas réguas 1, 2 e 3 da conferência? `pal` em tempo da fonte (x + off)."""
+def piso_r2(env: dict) -> float | None:
+    """16/12 (onda 7): o piso da fonte da régua 2 (`fala_cortada.piso_da_fonte`, p10 do `db_cheio` do arquivo inteiro), o mesmo
+    que a conferência passa à `medir_corte` quando a janela não tem contraste. Guardado no próprio envelope (`piso_r2`)."""
+    from motor.etapas.qa import fala_cortada as FC
+    if "piso_r2" not in env:
+        env["piso_r2"] = FC.piso_da_fonte(env["db_cheio"]) if len(env.get("db_cheio", [])) else None
+    return env["piso_r2"]
+
+
+# 16/12 (onda 7, Super Kal p_89aa45e10e, v1/v4/v7/v8/v9 reprovadas pelo MESMO fim «muito» de C03): a régua 4 da conferência
+# reprova o fim quando a voz está ATIVA no corte (régua 2, `medir_corte`) E o Whisper não reconhece a última palavra no mix.
+# Quem corta não tem o mix (ele nasce depois), e chamava `reguas_do_fim` com ouvida=None: a régua 4 nunca disparava deste lado,
+# o corte em 44,37 s (voz ativa, -6,7 dB do pico) saía "ok" e a versão nascia condenada a uma moeda. Na V9, 7 das 10 últimas
+# palavras NÃO foram reconhecidas no mix (música por cima). Aqui a régua 4 vale com a hipótese que a conferência tem de
+# aceitar como provável: a palavra não será ouvida. Fim com a voz ativa no corte não passa; quem corta procura o vale, estende
+# ou devolve a ponta marcada `colada` (e o portão segura antes de montar). Mesma função, mesmo envelope: se a régua 2 da
+# conferência mudar, este lado muda junto.
+OUVIDA_NO_MIX = False
+
+
+def fim_passa(env: dict, x: float, pal: list | None = None, off: float = 0.0, ouvida: bool | None = OUVIDA_NO_MIX) -> tuple[bool, str]:
+    """O fim em `x` (tempo do ARQUIVO) passa nas réguas 1, 2, 3 e 4 da conferência? `pal` em tempo da fonte (x + off).
+    `ouvida`: a última palavra será ouvida no mix? Padrão (16/12): não (régua 4 pessimista); None desliga a régua 4 (antes)."""
     from motor.etapas.qa import fala_cortada as FC
     ok, motivo = AF.corte_final_ok(env, x)
     if not ok:
         return False, motivo
-    motivos, _ = FC.reguas_do_fim({"id": "-"}, x + off, medir_corte(env, x), pal, None, None)
+    motivos, _ = FC.reguas_do_fim({"id": "-"}, x + off, medir_corte(env, x), pal, ouvida, None)
     return (not motivos), "; ".join(motivos)
+
+
+def motivos_do_fim(env: dict, x: float, pal: list | None = None, off: float = 0.0) -> list[dict]:
+    """16/12 (onda 7): por que o fim em `x` (tempo do arquivo) seria reprovado pela conferência, régua a régua:
+    [{"regua": "audio_fala" | "cauda" | "palavras_fonte" | "mix", "motivo"}]. Vazio = passa. Os nomes são os de
+    `qa.fala_cortada.checar` (o portão compara com a conferência sem traduzir)."""
+    from motor.etapas.qa import fala_cortada as FC
+    out = []
+    ok, motivo = AF.corte_final_ok(env, x)
+    if not ok:
+        out.append({"regua": "audio_fala", "motivo": motivo})
+    motivos, _ = FC.reguas_do_fim({"id": "-"}, x + off, medir_corte(env, x), pal, OUVIDA_NO_MIX, None)
+    for mot in motivos:
+        out.append({"regua": "cauda" if "sílaba" in mot else ("palavras_fonte" if "dentro da palavra" in mot else "mix"), "motivo": mot})
+    return out
 
 
 def inicio_passa(env: dict, x: float) -> tuple[bool, str]:
@@ -237,7 +273,7 @@ def _cauda(env: dict, x0: float, lo: float, hi: float, pal: list | None, off: fl
         return round(min(x0, hi), 2)
     ks = range(int(math.ceil(a / PASSO - 1e-6)), int(math.floor(hi / PASSO + 1e-6)) + 1)
     fora = [k for k in ks if 0 <= k < len(e) and not _dentro_de_palavra(pal, k * PASSO + off)]
-    bons = [k for k in fora if not FC.reguas_do_fim({"id": "-"}, k * PASSO + off, medir_corte(env, k * PASSO), pal, None, None)[0]]
+    bons = [k for k in fora if not FC.reguas_do_fim({"id": "-"}, k * PASSO + off, medir_corte(env, k * PASSO), pal, OUVIDA_NO_MIX, None)[0]]
     pool = bons or fora
     if not pool:
         return round(a, 2)
@@ -245,7 +281,8 @@ def _cauda(env: dict, x0: float, lo: float, hi: float, pal: list | None, off: fl
 
 
 def ajustar_fim(env: dict, x: float, piso: float | None = None, pal: list | None = None, off: float = 0.0,
-                teto: float | None = None, estender=True, prox: float | None = None) -> dict:
+                teto: float | None = None, estender=True, prox: float | None = None, dialogo=None,
+                ini_peca: float | None = None) -> dict:
     """Fim novo (tempo do arquivo) para o corte em `x`.
 
     `piso`: não corta antes daqui (fim da última palavra da peça menos PALAVRA_DENTRO); `teto`: não passa daqui (outra fala da
@@ -253,7 +290,9 @@ def ajustar_fim(env: dict, x: float, piso: float | None = None, pal: list | None
     corte NUNCA passa dela (v173: o vale caía dentro de «bastidores» e «Trazer»); só a extensão até o fim de uma palavra com
     vale passa, e aí a peça leva a palavra. `estender`: True/False ou função (lado, x, s) -> bool (diálogo: só a mesma pessoa).
     Sem vale nem extensão: o ponto mais baixo logo depois da cauda (`_cauda`), com fade de FADE_CAUDA.
-    Devolve {"s", "como": "ok" | "vale" | "estendido" | "colada", "nota"[, "fade"]}."""
+    `dialogo` (16/12): função (lado, corte) -> bool "a fala colada é de OUTRA pessoa, medida"; com ela, antes da cauda, a ponta
+    vai para o vale que a régua do diálogo da conferência aceita ("dialogo"). `ini_peca`: começo da peça (tempo do arquivo).
+    Devolve {"s", "como": "ok" | "vale" | "estendido" | "dialogo" | "colada", "nota"[, "fade"]}."""
     dur = len(env["db"]) * PASSO
     teto = min(dur - PASSO, teto) if teto is not None else dur - PASSO
     lim = min(teto, prox) if prox is not None else teto          # sem estender, nunca depois do começo da próxima palavra
@@ -275,6 +314,11 @@ def ajustar_fim(env: dict, x: float, piso: float | None = None, pal: list | None
         s = _procurar(passa, ini, ini, min(teto, x0 + ESTENDER_MAX), "fim")
         if s is not None and s > prox and _quer_estender(estender, "fim", x, s):
             return {"s": s, "como": "estendido", "nota": f"sem pausa depois da palavra: a frase segue até a pausa, +{s - x:.2f} s"}
+    if dialogo is not None:                                       # 16/12 (onda 7): a régua do diálogo da conferência
+        # nunca depois do começo da próxima palavra (a palavra da outra pessoa não entra na peça): o mesmo `lim` do vale
+        s = _vale_do_dialogo(env, "fim", x0, lo, min(lim, x0 + FORA), pal, off, ini_peca)
+        if s is not None and dialogo("fim", s):
+            return {"s": s, "como": "dialogo", "nota": f"colada na fala de outra pessoa: fim no vale do diálogo ({s - x:+.2f} s)"}
     s = _cauda(env, x0, lo, min(lim, x0 + FORA), pal, off)
     return {"s": s, "como": "colada", "fade": FADE_CAUDA,
             "nota": f"sem pausa limpa depois da palavra (até {ESTENDER_MAX:.1f} s): corte no ponto mais baixo depois da cauda, com fade"}
@@ -298,8 +342,32 @@ def _depois_do_vale(env: dict, a: float, hi: float) -> float:
     return round(k * PASSO, 2)
 
 
+def _vale_do_dialogo(env: dict, lado: str, x0: float, lo: float, hi: float, pal: list | None, off: float,
+                     ini_peca: float | None) -> float | None:
+    """16/12 (onda 7): a ponta colada na fala de OUTRA pessoa que a conferência aceita (`qa.fala_cortada.colada_em_outra`): corte
+    no vale (`corte_no_vale`, ±30 ms, 6 dB abaixo do pico do lado da peça) e a palavra inteira do lado da peça
+    (`palavra_dentro`); no fim, as réguas 2, 3 e 4 continuam valendo (a conferência as aplica a todo fim). Quem confere que a
+    outra fala é de outra pessoa é quem chama (`dialogo`, a assinatura e a altura da voz da conferência). Antes o resolvedor
+    não conhecia esta régua: a ponta caía "logo depois do vale" (C03 41,50 s, 130 ms fora do vale do diálogo) e voltava
+    colada. Ponto da grade mais perto de `x0` em [lo, hi] (tempo do arquivo), ou None."""
+    from motor.etapas.qa import fala_cortada as FC
+    if pal is None or hi < lo:
+        return None
+
+    def passa(t: float) -> bool:
+        if not FC.corte_no_vale(env, t, lado)[0]:
+            return False
+        if lado == "inicio":
+            return FC.palavra_dentro(pal, t + off, t + off, "inicio")[0]
+        s0 = (ini_peca if ini_peca is not None else t - 1.0) + off
+        if not FC.palavra_dentro(pal, t + off, s0, "fim")[0]:
+            return False
+        return not FC.reguas_do_fim({"id": "-"}, t + off, medir_corte(env, t), pal, OUVIDA_NO_MIX, None)[0]
+    return _procurar(passa, x0, lo, hi, lado)
+
+
 def ajustar_inicio(env: dict, x: float, teto: float | None = None, piso: float | None = None, pal: list | None = None,
-                   off: float = 0.0, estender=True, ant: float | None = None) -> dict:
+                   off: float = 0.0, estender=True, ant: float | None = None, dialogo=None) -> dict:
     """Começo novo (tempo do arquivo) para o corte em `x`. `teto`: não começa depois daqui (começo da primeira palavra da peça
     mais PALAVRA_DENTRO); `piso`: não volta antes daqui (outra fala da direção); `ant` (tempo do arquivo): fim da palavra
     transcrita anterior, que a peça não leva: sem estender, o começo nunca volta para antes dela. `pal` (tempo da fonte): o
@@ -323,6 +391,12 @@ def ajustar_inicio(env: dict, x: float, teto: float | None = None, piso: float |
         s = _procurar(passa, fim_ext, max(piso, x0 - ESTENDER_MAX), fim_ext, "inicio")
         if s is not None and s < ant and _quer_estender(estender, "inicio", x, s):
             return {"s": s, "como": "estendido", "nota": f"sem pausa antes da palavra: a frase volta até a pausa, -{x - s:.2f} s"}
+    if dialogo is not None:                                       # 16/12 (onda 7): a régua do diálogo da conferência
+        # nunca antes do fim da palavra anterior (`base`): a palavra da outra pessoa não entra na peça (C03: sem este piso o
+        # vale do diálogo voltava a 41,01 s e levava «já baixa», da outra pessoa)
+        s = _vale_do_dialogo(env, "inicio", x0, max(base, x0 - FORA), hi, pal, off, None)
+        if s is not None and dialogo("inicio", s):
+            return {"s": s, "como": "dialogo", "nota": f"colada na fala de outra pessoa: começo no vale do diálogo ({s - x:+.2f} s)"}
     s = _depois_do_vale(env, max(base, x0 - FORA), hi)
     return {"s": s, "como": "colada", "nota": f"fala colada sem pausa por mais de {ESTENDER_MAX:.1f} s antes do corte: começo logo depois do vale"}
 
@@ -341,3 +415,20 @@ def mesma_pessoa(env: dict, x: np.ndarray, lado: str, corte: float, peca: tuple[
     a0, a1 = (max(a0, a1 - FC.TRECHO_MAX_S), a1) if lado == "fim" else (a0, min(a1, a0 + FC.TRECHO_MAX_S))
     eh, quem = FC.outra_pessoa(VE._trecho(x, SR, a0, a1), VE._trecho(x, SR, viz[0], viz[1]), SR, assinador)
     return eh is not True, quem
+
+
+# ------------------------------------------------------------------ som direto de apoio: a régua 1b da conferência, antes de montar
+def piso_f0(x: np.ndarray, sr: int = SR) -> float:
+    """O piso da fonte da régua 1b (`qa.voz_externa._piso_fonte`): percentil 10 do nível do F0 do arquivo INTEIRO."""
+    lv = AF.f0_serie(x, sr)[2]
+    return float(np.percentile(lv, 10)) if len(lv) else -90.0
+
+
+def conversa_no_som_direto(x: np.ndarray, piso: float, s0_arq: float, dur: float, sr: int = SR) -> list[tuple[float, float]]:
+    """16/12 (onda 7, Super Kal v8 e v9: P00, P05, P11 e P16 reprovados em `voz_externa` pela conversa no som direto de apoio).
+    Trechos [(a, b)] (segundos desde o começo do plano, no tempo da fonte) com voz contínua no som direto, com a MESMA conta da
+    conferência (`qa.voz_externa.checar`, régua 1b): `audio_fala.f0_serie` do trecho [s0, s0 + dur) e `voz_externa.voz_continua`
+    acima do piso do arquivo + 6 dB por >= 0,4 s. Vazio = o som direto passa."""
+    from motor.etapas.qa import voz_externa as VE
+    ts, f, lv = AF.f0_serie(VE._trecho(x, sr, s0_arq, s0_arq + dur), sr)
+    return VE.voz_continua(ts, f, lv, piso)

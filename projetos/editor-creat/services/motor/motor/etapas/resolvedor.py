@@ -655,10 +655,22 @@ class Resolvedor:
             prox = pal[idx[-1] + 1][0] - off if idx and idx[-1] + 1 < len(pal) else None
             ant = pal[idx[0] - 1][1] - off if idx and idx[0] > 0 else None
             estender = self._estender(env, off, chave, a, b, notas)
+            dialogo = self._dialogo(env, off, chave, a, b)
             ri = AV.ajustar_inicio(env, a - off, teto=w_ini - off + AV.PALAVRA_DENTRO, pal=pal, off=off,
-                                   piso=(piso - off) if piso is not None else None, estender=estender, ant=ant)
+                                   piso=(piso - off) if piso is not None else None, estender=estender, ant=ant, dialogo=dialogo)
             rf = AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
-                                teto=(teto - off) if teto is not None else None, estender=estender, prox=prox)
+                                teto=(teto - off) if teto is not None else None, estender=estender, prox=prox,
+                                dialogo=dialogo, ini_peca=a - off)
+            # 16/12 (onda 7): a ponta que volta colada vai com o motivo da conferência (a régua que vai reprovar): o portão
+            # segura ANTES de montar, em vez de a versão nascer e a conferência descobrir depois.
+            if ri["como"] == "colada":
+                ok_i, mot_i = AV.inicio_passa(env, ri["s"])
+                if not ok_i:
+                    ri["nota"] += f" [a conferência reprova: {mot_i}]"
+            if rf["como"] == "colada":
+                mots = AV.motivos_do_fim(env, rf["s"], pal, off)
+                if mots:
+                    rf["nota"] += " [a conferência reprova: " + "; ".join(f"{m['regua']}: {m['motivo']}" for m in mots) + "]"
             a2, b2 = round(ri["s"] + off, 4), round(rf["s"] + off, 4)
             if b2 <= a2 + 0.05:                              # nada que se ouça entre as pontas novas: fica como estava
                 out.append([a, b, None, None, None])
@@ -697,6 +709,23 @@ class Resolvedor:
                 notas.append(f"diálogo: a fala colada {'depois' if lado == 'fim' else 'antes'} é de outra pessoa ({quem}): sem extensão")
             return ok
         return pode
+
+    def _dialogo(self, env: dict, off: float, chave: str, a: float, b: float):
+        """16/12 (onda 7): no diálogo (vozes "varias"), `(lado, corte) -> bool`: a fala colada do outro lado do corte é de OUTRA
+        pessoa, MEDIDA (assinatura ou altura da voz, `AV.mesma_pessoa`, as funções da conferência)? É a última condição da régua do
+        diálogo (`qa.fala_cortada.colada_em_outra`); o vale e a palavra inteira o `audio_vales` confere. Fora do diálogo: None."""
+        if self.vozes != "varias":
+            return None
+        audio = getattr(self.ouvido, "audio", None)
+        assinador = getattr(self.ouvido, "assinador", None)
+
+        def outra(lado: str, corte: float) -> bool:
+            xa = audio(chave) if audio else None
+            if xa is None:
+                return False
+            # mesma_pessoa devolve False só com OUTRA voz medida; sem fala colada ou sem como medir, não é diálogo
+            return not AV.mesma_pessoa(env, xa, lado, corte, (a - off, b - off), assinador() if assinador else None)[0]
+        return outra
 
     def _energia(self, aid, s0, s1, w0, w1):
         serie = self.energias.get(aid)
@@ -878,7 +907,7 @@ class Resolvedor:
 
     def resolver(self) -> dict:
         if SF.ativo(self.d):                                # filme sem fala (M3): a trilha é a espinha, não a voz
-            return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(SF.resolver(self)))))
+            return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._sem_fala_sem_conversa(SF.resolver(self))))))
         return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._resolver_com_fala()))))
 
     def _grade(self, edl: dict) -> dict:
@@ -1213,7 +1242,8 @@ class Resolvedor:
                        **({"ampliacao": ampliados} if ampliados else {}),
                        **({"sons_reais": self._sons_reais} if sons is not None else {}),
                        **({"tom_sala": self._tom_info} if self._tom_info is not None else {}),
-                       **({"cortes_vale": dict(self._vales)} if self.ouvido is not None else {})},
+                       **({"cortes_vale": dict(self._vales)} if self.ouvido is not None else {}),
+                       **({"som_direto_mudo": self._som_mudo} if getattr(self, "_som_mudo", None) else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,
             "blocos": L["blocos"],
@@ -1271,12 +1301,19 @@ class Resolvedor:
                     ra["coladas"][-1][1] = rb["coladas"][0][0] = ra["coladas"][-1][2] = None
                     self._vales["juncoes"] += 1
         for rf in resolvidas.values():
-            for ini, fim, _fade in rf.get("coladas") or []:
-                for nota in (ini, fim):
+            for k, (ini, fim, _fade) in enumerate(rf.get("coladas") or []):
+                for lado, nota in (("inicio", ini), ("fim", fim)):
                     if nota:
                         self._vales["coladas"] += 1
                         self.avisos.append(f"fala {rf.get('id')}: {nota}; a peça vai com colada:true (ouvir: a direção ou o jurado "
                                            "decide se troca o trecho)")
+                        if "[a conferência reprova:" in nota:
+                            # 16/12 (onda 7): a lista que o portão lê (origem.cortes_vale.reprovaveis): a ponta que a conferência
+                            # vai reprovar, no tempo da fonte, com a régua. Medida aqui, antes de existir versão.
+                            pa, pb = rf["pecas"][k]
+                            self._vales.setdefault("reprovaveis", []).append(
+                                {"fala": rf.get("id"), "ponta": lado, "fonte": self.fonte_de(rf["clipe"], pa),
+                                 "s": round(pa if lado == "inicio" else pb, 3), "motivo": nota})
 
     # --- imagem
     def _enquadre(self, cid: str, s: float, zoom: float, push: float = 1.02) -> list:
@@ -1479,6 +1516,65 @@ class Resolvedor:
             if abs(p["s0"] - s_antes) > 1e-3 or abs(vel - v_antes) > 1e-3:
                 self.__dict__.setdefault("_ajustes_fonte", []).append(
                     {"clipe": cid, "t0": round(p["t0"], 2), "s0": [round(s_antes, 2), p["s0"]], "vel": [round(v_antes, 3), round(vel, 3)]})
+
+    def _som_direto_sem_conversa(self, planos: list) -> None:
+        """16/12 (onda 7): apoio com conversa no som direto entra MUDO, decidido aqui, antes de montar, com a régua 1b da conferência
+        (`audio_vales.conversa_no_som_direto`, a conta de `qa.voz_externa`). O lugar continua soando pela cama (tom de sala difuso,
+        sem palavra possível): sai só a banda com gente falando.
+
+        Por que existe (Super Kal p_89aa45e10e): o pedido diz "apoio com conversa entra mudo", a direção pôs `som_direto_db=-20` em
+        P00, P04, P05, P06, P11 e P16 (v8 e v9 iguais) e a conferência reprovou P00, P05, P11 e P16 nas duas; o conserto, pela
+        regra de 15/12, não silencia o som do lugar, e a mesma reprovação voltou. Agora a conversa nunca chega à montagem.
+        Sem ouvido (testes antigos, ferramentas) ou sem áudio da fonte, nada muda (a conferência continua sendo a régua).
+        16/12 (fecho; revisão): a exceção `qa.vozes_confirmadas` saiu daqui: a direção não tem "qa" (direcao.schema.json,
+        additionalProperties false) e o EDL que este resolvedor monta não leva vozes_confirmadas; ela só existe em EDL escrito à
+        mão (POST .../edl), que não passa pelo resolvedor. No diálogo ("varias") nada é silenciado aqui (ver o corpo)."""
+        audio = getattr(self.ouvido, "audio", None) if getattr(self, "ouvido", None) is not None else None
+        if audio is None:
+            return
+        if getattr(self, "vozes", None) == "varias":
+            # 16/12 (fecho; revisão): no diálogo a conferência aceita o som direto da PRÓPRIA cena (voz_externa.
+            # cena_do_som_direto, com a sincronia que a montagem só mede depois): silenciar aqui tiraria o som da cena. O portão
+            # e a conferência julgam; se o apoio com conversa voltar, o conserto deixa o apoio mudo (ESCALADA "mutar_apoio").
+            return
+        memo: dict = {}
+        mudos = []
+        for p in planos:
+            if p.get("som_direto_db") is None:
+                continue
+            fid = p.get("fonte")
+            try:
+                info = self._fontes({fid})[fid]
+            except Exception:  # noqa: BLE001 - fonte sem cadastro: a conferência diz NÃO VERIFICADO
+                continue
+            chave = info.get("audio") or info.get("chave")
+            if chave not in memo:
+                x = audio(chave) if chave else None
+                memo[chave] = (x, AV.piso_f0(x)) if x is not None and len(x) else None
+            if memo[chave] is None:
+                continue
+            x, piso = memo[chave]
+            vel = float(p.get("vel") or 1.0)
+            dur = (float(p["t1"]) - float(p["t0"])) * vel
+            voz = AV.conversa_no_som_direto(x, piso, float(p["s0"]) - float(info.get("offset") or 0.0), dur)
+            if voz:
+                p["som_direto_db"] = None
+                mudos.append({"t0": round(float(p["t0"]), 2), "fonte": fid, "s0": round(float(p["s0"]), 2),
+                              "voz": [[round(float(p["s0"]) + a, 2), round(float(p["s0"]) + b, 2)] for a, b in voz[:4]]})
+        if mudos:
+            self._som_mudo = mudos
+            self.avisos.append(f"apoio com conversa no som direto entra mudo em {len(mudos)} plano(s) ("
+                               + ", ".join(f"{m['fonte']} {_br(m['s0'])} s" for m in mudos[:6]) + "): a cama do lugar fica por baixo")
+
+    def _sem_fala_sem_conversa(self, edl: dict) -> dict:
+        """16/12 (onda 7, fecho; revisão: "o conserto de raiz de voz_externa só roda no caminho com fala"): o filme sem fala
+        (sem_fala.resolver põe som direto em todo plano com áudio) passa pela mesma régua 1b antes de montar."""
+        if isinstance(edl, dict) and edl.get("planos"):
+            self._som_mudo = None
+            self._som_direto_sem_conversa(edl["planos"])
+            if getattr(self, "_som_mudo", None):           # o aviso já entra em origem.avisos (a lista é a mesma: R.avisos)
+                edl.setdefault("origem", {})["som_direto_mudo"] = self._som_mudo
+        return edl
 
     # --- câmera por momento (16/12, onda 5)
     def _bloco_dir(self, bid) -> dict:
@@ -1727,6 +1823,7 @@ class Resolvedor:
             if amp > 1.0 + 1e-3:
                 self._ampliados[p["id"]] = amp
             p["t0"], p["t1"] = round(p["t0"], 4), round(p["t1"], 4)
+        self._som_direto_sem_conversa(out)              # 16/12 (onda 7): depois dos ids finais (qa.vozes_confirmadas usa o id)
         # Aviso só pela ampliação do FORMATO (fonte horizontal recortada para 9:16, fonte menor que a saída): o zoom
         # criativo do enquadre (intensidade, punch) é escolha da direção, fica só em origem.ampliacao. Senão todo filme
         # sairia com aviso, e os avisos vão para o crítico (chamada paga) e para as 5 vagas do evento da etapa.

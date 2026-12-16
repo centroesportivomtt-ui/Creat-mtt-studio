@@ -69,7 +69,12 @@ def test_a2_1_todo_job_tem_passo_raiz_inicio_e_fim_e_nada_fica_aberto(dados, mon
     ini = [e for e in evs if e["tipo"] == "etapa_inicio"]
     assert ini and all(e["mensagem"] for e in ini)
     assert any(e["mensagem"] == "Trilho começou a receber o vídeo 1." for e in ini)
-    assert any(e["mensagem"] == "Lupa começou a conferir a V1." for e in ini)
+    # 16/12 (onda 7): a V1 ainda é tentativa interna enquanto a conferência roda (só aparece quando passa em tudo que bloqueia):
+    # a mesa não leva o número dela
+    assert any(e["mensagem"] == "Lupa começou a conferir a versão." for e in ini)
+    assert not any("V1" in (e["mensagem"] or "") for e in evs
+                   if e["tipo"] in ("etapa_inicio", "etapa_progresso") and e["etapa"] in ("direcao", "montagem", "qa"))
+    assert any(e["mensagem"] == "Trilho começou a entregar a V1." for e in ini)    # passou em tudo: agora aparece
 
 
 def test_a2_3_soma_dos_passos_e_o_livro_e_nenhum_gasto_fora_de_passo(dados, monkeypatch, caplog):
@@ -184,7 +189,8 @@ def test_a2_2_diretor_e_critico_tem_modelo_e_custo_e_sai_a_decisao(dados):
     livro = sum(d["custo_usd"] for d in gastos.ler(cfg) if d.get("projeto") == "p1")
     assert abs(raiz["custo_total_usd"] - livro) <= 0.001
     dec = [e for e in banco.eventos_desde(con, "p1", 0, 500) if e["tipo"] == "decisao"]
-    assert len(dec) == 1 and dec[0]["alvo"] == "v1" and dec[0]["etapa"] == "direcao"
+    # 16/12 (onda 7): a versão que a direção acaba de criar é tentativa interna: a decisão sai sem o número (banco.emitir)
+    assert len(dec) == 1 and dec[0]["alvo"] is None and dec[0]["etapa"] == "direcao"
     dd = dec[0]["dados"]
     assert dd["conceito"] == "teste revisado" and "NÃO É SÓ FILMAR." in dd["gancho"] and dd["critica"] == "aplicada"
     assert [b["id"] for b in dd["blocos"]] == ["B1", "B2", "B3"] and dd["trilha"] == {"clima": "energia", "drop_em": "B2"}

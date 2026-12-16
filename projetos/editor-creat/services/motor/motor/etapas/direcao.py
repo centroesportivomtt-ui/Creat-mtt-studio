@@ -512,6 +512,9 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
             r[0].setdefault("origem", {})["ritmo_onda4"] = True
         if isinstance(r[0], dict) and vad_nova:
             r[0].setdefault("origem", {})["ouvido_onda6"] = True     # audio_fala.contrato_onda6
+        if isinstance(r[0], dict) and nova:
+            # 16/12 (fecho da onda 7): a estabilização nova (janela com folga, escala, medida da saída) só no EDL novo
+            r[0].setdefault("origem", {})["estab_onda7"] = True      # montagem/planos.contrato_estab7
 
         if isinstance(r[0], dict) and decidida is not None and decidida > PADRAO_VEL_FALA + 1e-3:
             r[0].setdefault("origem", {})["vel_diretor"] = decidida     # decisão do diretor: qa/taxa_fala libera até ela
@@ -1168,6 +1171,16 @@ def rodar(ctx) -> dict:
     n, v = antes_de_gravar(ctx, arm, p, n)          # 10/12: parada a pedido não grava; número tomado por outro caminho troca
     r["edl"]["origem"].update({"versao": v, "cerebro": cerebro.nome, "critica": r["critica"]})
     marcar_pedido(r["edl"]["origem"], correcao)
+    if correcao and correcao.get("corrigir_qa") and edl_ant is not None:
+        # 16/12 (onda 7, fecho; revisão: "a memória só sobrevive em cadeia de conserto_local"): a memória de tentativa atravessa
+        # o diretor pago, com o passo dele anotado nos alvos que barravam (conserto_local.herdar_memoria). Se ele devolver o mesmo
+        # trecho, a próxima volta fica sem estratégia e o pipeline para e pergunta ao dono em vez de pagar outra direção.
+        from motor.etapas import conserto_local
+        try:
+            qa_ant = arm.ler_json(f"saidas/{p}/{correcao['versao_anterior']}/qa.json")
+        except (FileNotFoundError, ValueError, KeyError):
+            qa_ant = correcao.get("corrigir_qa")
+        conserto_local.herdar_memoria(r["edl"], edl_ant, qa_ant if isinstance(qa_ant, dict) else None)
     if usos_leitor:
         r["usos"] = usos_leitor + r["usos"]
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
@@ -1317,6 +1330,23 @@ def marca_das_entradas(pedido: dict | None, loja, cat_txt: str) -> str:
     return _hash(pedido or {}, voc, armazem_b_hash(cat_txt or ""))
 
 
+def _interna(ctx, p: str, v) -> bool:
+    """16/12 (onda 7, fecho): `v` é tentativa interna do editor (projetos.dados["internas"]): a mesa do dono não leva o número."""
+    try:
+        from motor import pipeline
+        r = ctx.con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        return pipeline.versao_interna(json.loads((r["dados"] if r else None) or "{}"), str(v or ""))
+    except Exception:  # noqa: BLE001 - na dúvida, a mensagem sai como sempre (o banco.emitir ainda esconde o número)
+        return False
+
+
+def _rotulo(ctx, p: str, n_ant, prep: str = "a") -> str:
+    """"a V8" para versão que o dono vê; "a tentativa anterior" para tentativa interna (16/12, onda 7)."""
+    if _interna(ctx, p, f"v{n_ant}"):
+        return {"a": "a tentativa anterior", "na": "na tentativa anterior"}.get(prep, "a tentativa anterior")
+    return f"{prep} V{n_ant}"
+
+
 def sem_versao(ctx, p: str, correcao: dict | None, motivo: str, cerebro_nome: str | None) -> dict:
     """15/12: a rodada termina SEM versão (nada monta) e volta ao dono com o porquê. Pedido do dono: a versão anterior volta ao
     estado que tinha antes da reprovação (o dono pode pedir de novo sobre ela). A etapa seguinte é decidida no pipeline."""
@@ -1334,6 +1364,11 @@ def sem_versao(ctx, p: str, correcao: dict | None, motivo: str, cerebro_nome: st
         msg = (f"Nada montado: {motivo}. A {v_ant.upper()} continua como estava. Diga o que mudar (gancho, música, legenda, um "
                "trecho) ou peça «do zero» para um filme novo.")
         est = "entregue" if estado_antes == "entregue" else "reprovado_qa"
+    elif _interna(ctx, p, v_ant):
+        # 16/12 (onda 7, fecho): a anterior é tentativa interna (tem defeito e não é mostrada): nada de "a V8 fica para você
+        # olhar". O pipeline para antes de gastar mais e pergunta ao dono numa frase (pipeline.depois, sem_versao interna).
+        msg = f"Nada montado: {motivo}."
+        est = "reprovado_qa"
     else:
         msg = f"Nada montado: {motivo}. A {v_ant.upper()} fica para você olhar."
         est = "reprovado_qa"
@@ -1512,7 +1547,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
         return None
     if not feitos:
-        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve a V{n_ant}; o diretor assume.",
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve {_rotulo(ctx, p, n_ant)}; o diretor assume.",
                      dados={"detalhe": f"restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}"})
         return None
     # 15/12 (releitura, item 3): o conserto rápido não desfaz o que o dono pediu e já foi atendido ("marcos 71": o @ voltou).
@@ -1521,7 +1556,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     feitos = list(feitos) + aplicar_restricoes(novo, vivos)
     desf = PED.desfeitos(vivos, novo)
     if desf:
-        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido desfaria o seu pedido na V{n_ant}; o diretor assume.",
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido desfaria o seu pedido ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
                      dados={"detalhe": "desfaria: " + ", ".join(str(i.get("texto")) for i in desf[:4])})
         return None
     # 15/12 (p_03f1398673, v14→v15→v16): o conserto "fez" algo mas o filme saiu IGUAL e a conferência reprovou o mesmo corte três
@@ -1529,7 +1564,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
     so_remontar = any(str(f).startswith("pico real") for f in feitos)
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
-        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada na V{n_ant}; o diretor assume.",
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
                      dados={"detalhe": f"feitos sem efeito: {'; '.join(feitos)[:400]}"})
         return None
     n, v = antes_de_gravar(ctx, arm, p, int(indice.get("ultima", 0)) + 1)     # parada a pedido não grava; número tomado troca
@@ -1551,7 +1586,9 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     indice["ultima"] = n
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
     ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
-    resumo = f"V{n}: conserto rápido do que falhou na V{n_ant} ({len(feitos)} ajuste(s))"
+    # 16/12 (onda 7, fecho): toda versão nova é tentativa interna até a conferência completa aprovar: a mesa não leva o número
+    resumo = (f"Conserto rápido do que falhou {_rotulo(ctx, p, n_ant, 'na')} ({len(feitos)} ajuste(s))" if _interna(ctx, p, f"v{n_ant}")
+              else f"V{n}: conserto rápido do que falhou na V{n_ant} ({len(feitos)} ajuste(s))")
     detalhe = resumo + (f"; sem conserto local: {', '.join(restantes)}" if restantes else "")
     if conserto_local.DIAGNOSTICO:
         detalhe += " (" + "; ".join(f"{k}: {v}" for k, v in conserto_local.DIAGNOSTICO.items()) + ")"
@@ -1739,7 +1776,7 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     arm.gravar_json(f"projetos/{p}/direcoes.json", indice)
     ctx.con.execute("INSERT OR REPLACE INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, p, "montando", banco.agora_iso()))
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=v, progresso=1.0,
-                 mensagem=f"Música trocada ({v}, {edl['duracao']:.0f} s). Custo da direção: US$ 0,00.", dados={"tokens": total})
+                 mensagem=f"Música trocada ({edl['duracao']:.0f} s). Custo da direção: US$ 0,00.", dados={"tokens": total})   # 16/12: sem o número (tentativa interna até passar)
     return {"versao": v, "duracao": edl["duracao"], "tokens_saida": 0, "custo_usd": 0.0, "cerebro": "sem_cerebro"}
 
 

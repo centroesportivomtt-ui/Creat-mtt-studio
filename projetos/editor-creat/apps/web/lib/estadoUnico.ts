@@ -84,6 +84,16 @@ export type ProjetoParaEstado = {
   dados?: { envio_fechado?: boolean; pedido?: { texto?: string } | null; aprovadas?: Record<string, { em: string; nota?: string | null }> } & Record<string, unknown>;
 };
 
+/**
+ * 16/12 (onda 7, ordem do dono: "sai a versão e depois olham os quadros para ver o defeito"): tentativa interna do editor não
+ * aparece. O motor marca em `dados.internas` as versões que ainda não passaram em tudo que bloqueia e põe 'tentativa_reprovada' na
+ * que o portão ou a conferência segurou. Versão reprovada antiga (sem a marca) continua aparecendo como antes.
+ */
+export function versoesVisiveis<T extends { id: string; estado: string }>(versoes: T[] | undefined, dados?: Record<string, unknown> | null): T[] {
+  const internas = Array.isArray(dados?.internas) ? (dados?.internas as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+  return (versoes ?? []).filter((v) => v.estado !== 'tentativa_reprovada' && !internas.includes(v.id));
+}
+
 const ms = (iso: string | null | undefined) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : null; };
 const V = (id: string | null | undefined) => (id ? id.toUpperCase() : '');
 const CREDITO = /cr[ée]dito|saldo insuficiente|insufficient[_ ]?(credit|balance|funds|quota)|quota[_ ]?exceeded|payment required|\b402\b/i;
@@ -106,7 +116,7 @@ export function estadoDoProjeto(p: ProjetoParaEstado, eventos: Evento[] = [], ag
   const ultimo = evs.length ? evs[evs.length - 1] : null;
   const ultimoMs = ultimo ? ms(ultimo.ts) : null;
   const nArquivos = Array.isArray(p.arquivos) ? p.arquivos.filter((a) => a.estado !== 'falhou').length : (p.arquivos ?? 0);
-  const versoes = p.versoes ?? [];
+  const versoes = versoesVisiveis(p.versoes, p.dados);
   const aprovadas = p.dados?.aprovadas ?? {};
 
   // ---------- início desta rodada de edição: a última passagem de "parado" (recebendo, entregue, erro) para "editando"
@@ -142,6 +152,12 @@ export function estadoDoProjeto(p: ProjetoParaEstado, eventos: Evento[] = [], ag
 
   // ---------- a conferência segurou e espera decisão
   if (p.estado === 'reprovado_qa') {
+    // 16/12 (onda 7): o editor parou antes de gastar mais e pergunta em UMA frase (nenhuma versão com defeito é mostrada)
+    const pv = p.dados?.precisa_de_voce as { falta?: string } | undefined;
+    if (pv && typeof pv.falta === 'string' && pv.falta) {
+      const f = pv.falta.charAt(0).toUpperCase() + pv.falta.slice(1);
+      return base('precisa', 4, f, { tipo: 'responder', rotulo: 'Responder' }, { agente: 'Lupa' });
+    }
     const v = [...versoes].reverse().find((x) => x.estado === 'reprovada_qa');
     return base('precisa', 4, v ? `A conferência segurou a ${V(v.id)}` : 'A conferência segurou a versão', { tipo: 'ver-segurou', rotulo: 'Ver o que segurou' },
       { versao: v ? V(v.id) : undefined, agente: 'Lupa' });

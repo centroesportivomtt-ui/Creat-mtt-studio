@@ -8,7 +8,7 @@
 //   palavras: [{ p: "CADA", i: 2.60, f: 2.85 }, ...]  tempos absolutos (ex.: transcrição do faster-whisper)
 //   porPagina: máximo de palavras por página quando não há "|" (3)
 //   y: centro da legenda em fração da altura (0.60)   tamanho: px (104)   largura: fração útil (0.78)
-import { destaqueDaPagina, cssContorno } from "../destaque.js";
+import { destaqueDaPagina, cssLeitura, contornoPara, corLegivel, luminancia } from "../destaque.js";
 
 export default function legenda(ctx, c) {
   const { el, tl, EASE, DUR, W, H } = ctx;
@@ -59,13 +59,26 @@ export default function legenda(ctx, c) {
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
     // 16/12 (onda 4): cor de destaque desta página pelo contraste medido no fundo (motor); sem medida, o âmbar de sempre
     const dq = destaqueDaPagina(p, ini, fim, "#F5B84D");
+    // 16/12 (onda 7): contorno de leitura em TODA palavra (destaque.js, cssLeitura). O da cor do destaque é o que o motor mediu
+    // ou o que separa a cor (preto para toda a paleta da casa); o da palavra branca é sempre o preto.
+    const ctDestaque = dq.contorno || contornoPara(dq.cor);
+    // contorno escuro (o preto da paleta da casa): a palavra falada ganha a cor do destaque sobre o mesmo contorno da branca
+    const falaColore = luminancia(ctDestaque) < 0.18;
+    const corDq = corLegivel(dq.cor, ctDestaque);          // a tinta que chega a 4,8:1 contra o contorno (folga do H.264)
+    // 16/12 (fecho da onda 7; revisão: "palavra-chave branca com traço branco e brilho branco até ser falada: um borrão"): com
+    // contorno CLARO (cor escura de marca, contornoPara -> branco, ou o branco que o motor mandou) a chave nasce JÁ na cor dela
+    // (escura sobre o contorno branco), nunca branca sobre branco; e a palavra falada que não é chave (contorno preto) ganha o
+    // âmbar da casa (11,8:1 contra o preto) no lugar da cor escura, que sumiria no contorno preto.
+    const chaveNasce = falaColore ? "#FFFFFF" : corDq;
+    const corFala = falaColore ? corDq : "#F5B84D";
     tl.set(caixa, { display: "none" }, c.de);
     tl.set(caixa, { display: "block" }, ini);
     tl.set(caixa, { display: "none" }, fim);
     gsap_inicial(caixa);
 
     pag.forEach((w, k) => {
-      const s = el("span", "mk-palavra", caixa, { margin: "0 0.12em", fontSize: w.chave ? "1.22em" : "1em", color: "#FFFFFF" });
+      const s = el("span", "mk-palavra", caixa, { margin: "0 0.12em", fontSize: w.chave ? "1.22em" : "1em", color: w.chave ? chaveNasce : "#FFFFFF",
+        ...cssLeitura(tam * (w.chave ? 1.22 : 1), w.chave ? ctDestaque : "#000000") });
       s.textContent = w.t;
       if (w.cru) s.style.textTransform = "none";
       s.dataset.i = w.i; s.dataset.f = k < pag.length - 1 ? pag[k + 1].i : fim;
@@ -77,8 +90,9 @@ export default function legenda(ctx, c) {
       tl.set(s, { opacity: 1 }, ini);
       tl.fromTo(s, { scale: 1.12, y: 8 }, { scale: 1, y: 0, duration: DUR.palavra, ease: EASE.chegadaForte, immediateRender: false }, w.i);
       // ativa: âmbar enquanto é a palavra falada; depois volta a branco (palavra-chave continua âmbar)
-      tl.set(s, { color: dq.cor }, w.i);
-      if (dq.contorno && w.chave) Object.assign(s.style, cssContorno(dq.contorno, tam));
+      // 16/12 (onda 7): antes o contorno medido pelo motor só entrava na chave, e a palavra falada ficava na cor do destaque SEM
+      // contorno (Super Kal v9: "UMA" vermelha sobre camisa azul-clara, 1,3:1). Agora toda palavra já nasce com o contorno.
+      tl.set(s, { color: w.chave ? corDq : corFala }, w.i);
       const sai = k < pag.length - 1 ? pag[k + 1].i : null;
       if (sai !== null && !w.chave) tl.to(s, { color: "#FFFFFF", duration: 0.1, ease: "none", immediateRender: false }, sai);
       s.classList.add("mk-leg");

@@ -22,7 +22,7 @@ import statistics
 
 from motor import banco
 
-ETAPAS_EDICAO = ("catalogo", "direcao", "montagem", "qa", "entrega")
+ETAPAS_EDICAO = ("catalogo", "direcao", "portao", "montagem", "qa", "entrega")   # 16/12 (onda 7): o portão do áudio é edição
 RE_VERSAO = re.compile(r"^v([0-9]{1,3})$")
 CUSTO_PADRAO_USD = 0.40
 MINUTOS_PADRAO = 10

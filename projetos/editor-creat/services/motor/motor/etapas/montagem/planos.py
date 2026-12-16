@@ -47,6 +47,9 @@ from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes,
 # p7 (15/12, releitura onda 3): guarda da estabilização (sem borda esticada/preta, sem ondular) e giro de pele medido no rosto
 # mudam a imagem do plano estabilizado e do plano de pele fora da faixa: o cache p6 é refeito uma vez.
 VERSAO = "p7"
+# e8 (16/12, onda 7): a janela estabilizada fica no meio da janela do enquadre (a folga do zoom dos dois lados, nunca colada na
+# beira da fonte) e o LK corrige também a respiração de escala. Entra na chave dos planos com estab "sim" (16 de 17 na v9).
+ESTAB_VERSAO = "e8"
 
 # ganho r,g,b; gama; contraste em S; saturação; ponto preto  (V2 calibrado em 17/11 + equivalentes dos looks do V1)
 COR = {
@@ -715,6 +718,32 @@ def guarda_lk(c: np.ndarray, sel: np.ndarray, bw: float, bh: float, zmin: float,
             "notas": notas}
 
 
+# 16/12 (onda 7, "nada sai errado"): a janela presa na beira da fonte comia a margem da estabilização. Super Kal v9, P01 (C01
+# a 1,06 s, fonte vertical 2160x3840, enquadre zoom 1,0 com o rosto em x = 0,22): a janela de zoom 1 já cobre a largura inteira;
+# com o zoom da estabilização (x1,10) ela ficava menor e o centro era preso pela janela MENOR, então ia colada na beira esquerda
+# (x = 0). A correção para a esquerda era cortada pelo `min/max` (o tremor daquele lado voltava inteiro) e o giro amostrava
+# 10,1 px fora da imagem em TODO zoom (1,05: 10,6; 1,10: 10,1; 1,16: 9,6), então a guarda tirava o giro do plano ("só
+# translação") e sobravam 6,78 px de tremor (a régua da conferência na saída refeita da fonte real: 11,3 px; na v9, 8,0 px).
+# A mesma nota "só translação: o giro amostrava 5 a 11 px fora" está em P00, P03, P07, P08 e P12 da v8/v9.
+# Depois (mesma fonte, mesma régua): zoom 1,16 com o giro inteiro, tremor previsto 1,85 px, na saída 11,32 -> 3,44 px. P03 (C01
+# a 28,6 s): 16,69 -> 9,43 px (o resto é a cena andando pelas janelas do carro e o motor do carro; a montagem agora avisa).
+# Agora o centro é preso pela janela do enquadre SEM o zoom da estabilização: a folga do zoom extra fica dos dois lados, para a
+# correção (que é limitada a 92% dela) e para o giro. Sem estabilização (mult 1) a conta é a mesma de antes.
+def contrato_estab7(edl: dict | None) -> bool:
+    """16/12 (fecho da onda 7): o EDL nasceu da direção nova da onda 7 (origem.estab_onda7, posto em direcao.py e levado adiante
+    pelo conserto e por ajuste_direto.herdar). Só ele usa a estabilização nova; o EDL de antes monta como sempre montou."""
+    return bool(((edl or {}).get("origem") or {}).get("estab_onda7"))
+
+
+def centro_da_janela(cx: float, cy: float, ww0: float, wh0: float, mult: float, fw: float, fh: float) -> tuple:
+    """(centro x, centro y, largura, altura) da janela na fonte fw x fh. `cx`, `cy` = centro pedido (fração da fonte); `ww0`,
+    `wh0` = a janela do enquadre (zoom do plano, sem a estabilização); `mult` = o zoom extra da estabilização. O centro fica
+    onde a janela do ENQUADRE cabe inteira, e a janela estabilizada (menor) fica no meio dela, com a folga dos dois lados."""
+    ww, wh = ww0 / mult, wh0 / mult
+    mx, my = min(max(ww0, ww), fw) / 2, min(max(wh0, wh), fh) / 2
+    return min(max(cx * fw, mx), fw - mx), min(max(cy * fh, my), fh - my), ww, wh
+
+
 def tremor_giro(rot: np.ndarray, meia_diag: float) -> float:
     """15/12: o tremor de GIRO que sobra (px no canto da saída): RMS do desvio do ângulo para a média móvel de 0,5 s (a mesma
     janela de `jitter`) vezes a meia diagonal da saída."""
@@ -740,19 +769,122 @@ def jitter(c: np.ndarray, escala: float) -> float:
 def passo_lk(cv2, prev, g) -> tuple[float, float, float]:
     """Movimento global entre dois quadros cinza (dx, dy em px do cinza, rotação em rad): LK em cantos + afim parcial RANSAC.
     Sem pontos suficientes: (0, 0, 0)."""
+    return passo_lk_escala(cv2, prev, g)[:3]
+
+
+def passo_lk_escala(cv2, prev, g, centro: tuple | None = None) -> tuple[float, float, float, float]:
+    """O mesmo passo de `passo_lk` com o log da escala (16/12: a respiração de escala da fonte também é corrigida).
+    `centro` (x, y em px do cinza) = o ponto onde o deslocamento é medido (padrão: o meio do cinza). Com escala e giro, cada
+    ponto anda diferente: o deslocamento que a janela corrige é o do MEIO DA JANELA, não o da região lida (16/12: com a janela
+    na beira da região, o meio da região andava outra coisa e a diferença virava tremor). Sem pontos suficientes: (0, 0, 0, 0)."""
     gh, gw = g.shape[:2]
     pts = cv2.goodFeaturesToTrack(prev, 400, 0.006, 8)
     if pts is None or len(pts) < 12:
-        return 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, 0.0
     q, st, _ = cv2.calcOpticalFlowPyrLK(prev, g, pts, None)
     ok = st.ravel() == 1
     if ok.sum() < 8:
-        return 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, 0.0
     M, _ = cv2.estimateAffinePartial2D(pts[ok], q[ok], method=cv2.RANSAC, ransacReprojThreshold=1.5)
     if M is None:
-        return 0.0, 0.0, 0.0
-    c = M @ np.array([gw / 2, gh / 2, 1.0])
-    return float(c[0] - gw / 2), float(c[1] - gh / 2), math.atan2(M[1, 0], M[0, 0])
+        return 0.0, 0.0, 0.0, 0.0
+    px, py = centro if centro is not None else (gw / 2, gh / 2)
+    c = M @ np.array([px, py, 1.0])
+    return (float(c[0] - px), float(c[1] - py), math.atan2(M[1, 0], M[0, 0]),
+            math.log(max(1e-6, math.hypot(M[0, 0], M[1, 0]))))
+
+
+# 16/12 (onda 7): a respiração de ESCALA da fonte (o celular indo e voltando na direção da cena, foco que respira) passava
+# inteira: o LK e o vidstab só corrigem deslocamento e giro. Super Kal v9, P01: a conferência mediu 22,5 px de escala na borda
+# (limite 3 px), e a mesma medida na fonte crua dá 28,4 px; não era o estabilizador, era a fonte. Agora o LK também suaviza a
+# escala (o caminho do log da escala, com a mesma suavização da translação) e a janela cresce ou encolhe o que falta, dentro da
+# folga do zoom da estabilização (a guarda confere o transbordo com a escala junto; não cabe: metade, um quarto, nada).
+ESCALA_MAX = 0.04          # correção de escala máxima (log, ~4%): mais que isso é zoom de verdade, não respiração
+SIG_ESCALA = 12.0          # suavização do caminho da escala (quadros), a mesma da translação
+
+
+def correcao_escala(cs: np.ndarray, sig: float = SIG_ESCALA, lim: float = ESCALA_MAX) -> np.ndarray:
+    """ds = caminho suave - real do log da escala acumulada `cs`, limitado a `lim`. A janela do quadro k é multiplicada por
+    exp(-ds[k]): conteúdo maior que o suave (câmera chegou perto) pede janela maior, e vice-versa."""
+    cs = np.asarray(cs, np.float64)
+    if len(cs) < 3:
+        return np.zeros_like(cs)
+    tgt = _sm(cs, sig)
+    for _ in range(5):
+        tgt = _sm(cs + np.clip(tgt - cs, -lim, lim), sig)
+    return np.clip(tgt - cs, -lim, lim)
+
+
+def _guarda_escala(esc_lk: list, sel: np.ndarray, d, mult: float, ds_escala: list, transbordo, fps: float,
+                   meia_altura_px: float) -> dict:
+    """16/12: liga a correção de escala do LK (em `ds_escala[0]`) quando a respiração medida passa de ESCALA_GUARDA_PX e cabe
+    sem transbordo (inteira, metade ou um quarto). Devolve o relatório {antes_px, depois_px, corrigida}."""
+    ls = np.asarray(esc_lk, np.float64).copy()
+    ls[np.abs(ls) > 0.08] = 0.0                            # salto de 8% num quadro é corte/varrida, não respiração
+    cs = np.cumsum(ls)
+    sel = np.clip(np.asarray(sel, int), 0, len(cs) - 1)
+    antes = respiracao_caminho(cs[sel], fps, meia_altura_px)
+    if antes <= ESCALA_GUARDA_PX:
+        return {"antes_px": antes, "corrigida": 0.0}
+    ds = correcao_escala(cs)
+    for f in (1.0, 0.5, 0.25):
+        ds_escala[0] = ds * f
+        if transbordo(d, mult) <= TRANSBORDO_MAX_PX:
+            return {"antes_px": antes, "depois_px": respiracao_caminho((cs + ds * f)[sel], fps, meia_altura_px), "corrigida": f}
+    ds_escala[0] = None
+    return {"antes_px": antes, "corrigida": 0.0, "nota": "a correção de escala não coube na folga do zoom"}
+
+
+def nota_onda(m: dict) -> float:
+    """Quanto a medida passa do limite da conferência (1,0 = no limite): o pior entre tremor e escala."""
+    return max(float(m["tremor_px"]) / ONDA_GUARDA_PX, float(m["escala_px"]) / ESCALA_GUARDA_PX)
+
+
+def medir_saida(cv2, quadro_de, afim_de, nf: int, W: int, H: int, p: dict, fps: float) -> dict | None:
+    """16/12 (onda 7): a ondulação da SAÍDA do plano com a régua da conferência (qa/estab_borda: cinza 540x960 por área, metade
+    disso, cantos + LK + afim parcial, zoom do enquadre descontado, sem 0,2 s de cada ponta). `quadro_de(k)` = quadro da região
+    lida para o quadro k de saída; `afim_de(k)` = (A, b, sc) da janela dele. Prévia sem cor nem nitidez: só o movimento.
+    None = plano curto demais para medir."""
+    from motor.etapas.qa import estab_borda as EB
+    # 16/12 (fecho; revisão: "a régua da montagem e a da conferência medem trechos diferentes": P03 no plano inteiro 16,67 ->
+    # 9,47 px, no miolo que a conferência lê 10,21 -> 10,53): o MESMO trecho da conferência (estab_borda.janela_do_plano: no
+    # máximo 2,5 s do miolo, sem as pontas e sem o tremor de impacto do plano). Os efeitos do EDL (fx, tela cheia) a montagem
+    # do plano não vê: ali o trecho pode diferir.
+    t0 = float(p["t0"])
+    jan = EB.janela_do_plano(p, fps, EB.tremor_do_plano(p))
+    if jan is None:
+        return None
+    ks = [k for k in range(int(round((jan[0] - t0) * fps)), int(round((jan[1] - t0) * fps))) if 0 <= k < nf]
+    if len(ks) < 12:
+        return None
+    w5, h5 = 540, int(round(540 * H / W)) // 2 * 2
+    qs = []
+    for k in ks:
+        A, b, _ = afim_de(k)
+        A5 = np.asarray(A, np.float64) * (W / w5)                   # px da prévia 540 -> px da região lida
+        f = min(1.0, 1.0 / max(1e-6, math.hypot(A5[0, 0], A5[1, 0])))
+        fr = quadro_de(k)
+        if f < 0.999:                                              # reduz por área antes (como o scale=area da conferência)
+            fr = cv2.resize(fr, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+        M = np.hstack([A5 * f, (np.asarray(b, np.float64) * f)[:, None]])
+        g = cv2.warpAffine(fr, M, (w5, h5), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+        qs.append(cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)[::2, ::2])
+    qs = np.stack(qs)
+    pa = EB.passos_afim(qs)
+    if len(pa):
+        pa[:, 2] -= EB.zoom_planejado(p, t0 + ks[0] / fps, len(qs), fps)
+    return EB.ondulacao(pa, fps, escala_px=1080.0 / qs.shape[2], meia_altura_px=H / 2 * 1080.0 / W)
+
+
+def respiracao_caminho(cs: np.ndarray, fps: float, meia_altura_px: float) -> float:
+    """Respiração de escala (px na borda) de um caminho de log da escala: RMS do desvio para a média móvel de 1 s, vezes a
+    meia altura. A mesma régua da conferência (qa/estab_borda.ondulacao), para a montagem saber antes o que ela vai medir."""
+    cs = np.asarray(cs, np.float64)
+    k = max(3, min(round(fps) | 1, len(cs) // 2 * 2 - 1))
+    if len(cs) <= k // 2:
+        return 0.0
+    sm = np.convolve(np.pad(cs, (k // 2, k // 2), mode="reflect", reflect_type="odd"), np.ones(k) / k, "valid")
+    return round(float(np.sqrt(np.mean((cs - sm) ** 2))) * meia_altura_px, 2)
 
 
 # ---------------------------------------------------------------- estabilização vidstab (01/12, estudo da casa)
@@ -1263,6 +1395,9 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     temporário se o plano for grande) até a correção ficar pronta. Turbo item 3.
     27/11: JPEG do buffer em 4:4:4 q95; o tmp leva pid e sorteio no nome (dois processos nunca escrevem o mesmo arquivo).
     """
+    # 16/12 (fecho da onda 7; revisão: "o filme antigo muda no conserto"): a janela com folga dos dois lados, a correção de escala
+    # e a medida da saída valem só para o EDL do contrato da onda 7 (a montagem põe `estab_v` no plano: contrato_estab7)
+    estab7 = p.get("estab_v") == ESTAB_VERSAO
     cv2 = _cv2()
     t_ini = time.time()
     W, H, FPS = int(fmt.get("w", W_PADRAO)), int(fmt.get("h", H_PADRAO)), float(fmt.get("fps", FPS_PADRAO))
@@ -1312,7 +1447,9 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         if cxs is not None:
             k = int(round(u * (nf - 1))) if k is None else k
             cx, cy = cxs[k], cys[k]
-        z *= mult
+        if estab7:
+            return centro_da_janela(cx, cy, bw / z, bh / z, mult, m.w, m.h)
+        z *= mult                                          # EDL de antes da onda 7: a conta de sempre (o filme não muda)
         ww, wh = bw / z, bh / z
         return min(max(cx * m.w, ww / 2), m.w - ww / 2), min(max(cy * m.h, wh / 2), m.h - wh / 2), ww, wh
 
@@ -1363,6 +1500,9 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     gh = max(2, int(round(gw * wh / ww)) // 2 * 2)
     gsx, gsy = (ww / gw) / fzx, (wh / gh) / fzy
     tr = [(0.0, 0.0, 0.0)]
+    esc_lk = [0.0]                                          # 16/12: log da escala de cada passo (respiração da fonte)
+    jm = janela(0.5, 1.0)                                   # 16/12: o deslocamento é medido no meio da janela (no cinza)
+    centro_g = ((jm[0] - rx0) * fzx * gw / ww, (jm[1] - ry0) * fzy * gh / wh)
     prev = None
     ult_idx = a0 - 1
     for j, fr in enumerate(ler(arq, m, a0, b0 - a0 + 1, vf, ww, wh, 3, nice=nice)):
@@ -1371,8 +1511,9 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         if medir:
             g = cv2.resize(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY), (gw, gh), interpolation=cv2.INTER_AREA)
             if prev is not None:
-                dx, dy, rot = passo_lk(cv2, prev, g)
+                dx, dy, rot, ls = passo_lk_escala(cv2, prev, g, centro_g if estab7 else None)
                 tr.append((dx * gsx, dy * gsy, rot))
+                esc_lk.append(ls)
             prev = g
         if n in precisa:
             buf[n] = fr
@@ -1390,11 +1531,15 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             cx = min(max(cx - dd[0], ww_ / 2), m.w - ww_ / 2)
             cy = min(max(cy - dd[1], wh_ / 2), m.h - wh_ / 2)
             th = -dd[2]
+            if ds_escala[0] is not None:                   # 16/12: a janela cresce/encolhe o que falta para a escala suave
+                ww_ *= math.exp(-float(ds_escala[0][int(np.clip(n_ - a0, 0, len(ds_escala[0]) - 1))]))
         sc = ww_ / W                                       # px de fonte por px de saída
         co, si = math.cos(th), math.sin(th)
         A = np.array([[co * sc * fzx, -si * sc * fzx], [si * sc * fzy, co * sc * fzy]])
         b = np.array([(cx - rx0) * fzx, (cy - ry0) * fzy]) - A @ np.array([W / 2 + ox, H / 2 + oy])
         return A, b, sc
+
+    ds_escala: list = [None]                                # 16/12: correção de escala do LK (None = sem)
 
     def transbordo(d_, mult_) -> float:
         return max(transbordo_px(*afim(k, d_, mult_)[:2], ww, wh, W, H) for k in range(nf))
@@ -1459,6 +1604,30 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                     info["aviso_estab"] = f"vidstab falhou ({type(e).__name__}: {str(e)[:200]}); foi pelo LK"
             if not info["estab"] and d is not None:
                 info.update(estab=True, estab_metodo="lk", zoom_x=mult, jit_depois=jit_lk)
+                if estab7:
+                    guarda["escala"] = _guarda_escala(esc_lk, sel, d, mult, ds_escala, transbordo, m.fps, H / 2 * 1080.0 / W)
+            if info["estab"] and estab7:
+                # 16/12 (onda 7): a MESMA régua da conferência (qa/estab_borda) medida na saída do plano antes de gravar, numa
+                # prévia pequena das janelas (sem cor). Com a correção de escala ligada, mede com e sem e fica a melhor.
+                try:
+                    def med():
+                        return medir_saida(cv2, lambda k: buf[int(idx[k])], lambda k: afim(k, d, mult), nf, W, H, p, FPS)
+                    ms = med()
+                    if ds_escala[0] is not None and ms is not None:
+                        salvo, ds_escala[0] = ds_escala[0], None
+                        sem = med()
+                        if sem is not None and nota_onda(sem) <= nota_onda(ms):
+                            guarda["escala"].update(corrigida=0.0, nota="medida na saída, a escala corrigida ficou pior")
+                            ms = sem
+                        else:
+                            ds_escala[0] = salvo
+                    if ms is not None:
+                        guarda["medido_saida"] = ms
+                        if nota_onda(ms) > 1.0:
+                            info["aviso_estab"] = ((info.get("aviso_estab") + "; ") if info.get("aviso_estab") else "") + (
+                                f"na saída ainda ondula: tremor {ms['tremor_px']} px, escala {ms['escala_px']} px".replace(".", ","))
+                except Exception as e:  # noqa: BLE001 - a medida nunca derruba o plano
+                    guarda["medido_saida"] = {"erro": f"{type(e).__name__}: {str(e)[:120]}"}
             if info["estab"]:
                 info["estab_guarda"] = guarda
 
@@ -1661,6 +1830,8 @@ def chave_plano(p: dict, assinatura: list, fmt: dict) -> str:
     q.pop("t0", None)
     if isinstance(q.get("limpeza"), dict):                  # 09/12: só o que muda a imagem (de onde veio a luz, não)
         q["limpeza"] = [q["limpeza"].get("algo"), q["limpeza"].get("forca")]
+    # 16/12 (fecho da onda 7): a estabilização nova entra na chave pelo próprio plano (`estab_v`, posto pela montagem só no EDL
+    # do contrato da onda 7, origem.estab_onda7): o EDL de antes (e o conserto dele) fica com a chave e o filme de sempre.
     cor = p.get("cor", "neutro")
     # 03/12: as cenas seguintes do plano (cor_cenas) já entram pelo `q`; a definição dos looks delas também. Sem cor_cenas, a
     # chave fica a mesma de antes (o cache dos planos que não atravessam cena não é refeito)
@@ -1922,6 +2093,8 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
                 lz = None
         if lz:
             p = {**p, "limpeza": lz}
+        if contrato_estab7(edl) and p.get("estab") in ("sim", "auto"):
+            p = {**p, "estab_v": ESTAB_VERSAO}              # 16/12 (onda 7): estabilização nova; entra na chave do cache
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
