@@ -30,7 +30,18 @@ do vale, vale raso ou palavra passando do corte: reprova como sempre.
 
 Dispensa: `edl.qa.cortes_confirmados` (ids que o diretor ouviu e manteve de propósito), sempre listados no detalhe. NÃO VERIFICADO (reprova e bloqueia, sem dispensa): conferência sem as fontes, áudio
 da fonte que não se lê, e peça sem fala que se ouça na fonte (áudio mudo, só ruído ou mais curto que a peça: o envelope sem
-fala diria "a fala já tinha terminado" e aprovaria calado)."""
+fala diria "a fala já tinha terminado" e aprovaria calado).
+
+Emenda pedida pelo dono (16/12, Super Kal p_89aa45e10e v13: "cortar 'rapaziada' e emendar 'dá um abraço' em 'a todo mundo'"):
+na fala corrida, tirar uma palavra do meio da frase SEMPRE "continua depois do corte" e "começa no meio de um som". A ponta que
+está em `edl.origem.cortes_pedidos` (gravado pelo gancho `etapas/corte_pedido.py`) só vale quando o `pedido` dela é um pedido do
+dono que vale AGORA, lido pela própria conferência do banco do motor pelo projeto do JOB (`pedidos_do_dono`, contexto
+"projeto"; aberto ou o da rodada atual; nunca do EDL; sem o projeto do job, nenhuma marca vale), e BATE com as peças (ids consecutivos no filme, mesma fonte, vão de até 4 s, o fim e o
+começo nos tempos da marca e dentro da janela das palavras da fonte: no máximo 30 ms dentro da palavra mantida; as palavras
+tiradas no pedido; `corte_pedido.marcas_validas`). Essa ponta não reprova por aquelas duas frases da régua 1 e passa por uma régua própria, no áudio
+da fonte (envelope de 10 ms em passos de 5 ms, banda da fala): a energia no ponto do corte fica pelo menos 12 dB abaixo do p90
+dos 250 ms em volta (corte no vale entre palavras, não no meio da vogal) e o ruído do lugar (p10 de 1 s de cada lado) não salta
+mais que 10 dB na emenda. As réguas 2, 3 e 4 continuam valendo nessas pontas; toda outra ponta segue a régua de sempre."""
 from __future__ import annotations
 
 import json
@@ -382,6 +393,96 @@ def reguas_do_fim(v: dict, fim: float, m: dict | None, pal: list | None, ouvida:
     return motivos, obs
 
 
+# ------------------------------------------------------------------ emenda pedida pelo dono (16/12)
+# Números medidos na fonte real (a004.wav, C04 do Super Kal p_89aa45e10e): o corte escolhido no fim de «abraço» (37,055 s) fica
+# 34,7 dB abaixo do p90 dos 250 ms em volta; o começo em «a» (38,035 s, «e a» colados) fica 17,7 dB abaixo. O mesmo corte
+# deslocado 80 a 120 ms para dentro de uma sílaba (para trás ou para frente, nos dois lados) fica entre +0,6 e -7,3 dB. O limite
+# de 12 dB fica no meio dos dois grupos (5,7 dB de folga para o começo real, 4,7 dB para o pior deslocado). O ruído do lugar nos
+# dois lados da emenda real: p10 de -49,4 dBFS (1 s antes do fim) e -53,0 dBFS (1 s depois do começo), salto de 3,6 dB.
+EMENDA_JANELA_S = 0.010       # janela do envelope fino (RMS)
+EMENDA_PASSO_S = 0.005        # passo do envelope fino
+EMENDA_VIZ_S = 0.25           # vizinhança: p90 do envelope em [corte - 0,25; corte + 0,25]
+EMENDA_LIMITE_DB = 12.0       # o corte fica pelo menos 12 dB abaixo do p90 da vizinhança
+EMENDA_PISO_S = 1.0           # ruído do lugar: p10 do envelope em 1 s antes do fim e 1 s depois do começo
+EMENDA_SALTO_DB = 10.0        # salto do ruído do lugar na emenda acima disto se ouve
+_PAD_FILTRO_S = 0.10          # o filtro passa-banda assenta antes da janela medida
+
+
+def envelope_fino(x: np.ndarray, sr: int, a: float, b: float) -> tuple[np.ndarray, np.ndarray]:
+    """(tempos do arquivo, dB) do envelope fino na banda da fala (200-7500 Hz): RMS de 10 ms a cada 5 ms, centros em [a, b]."""
+    from scipy.signal import butter, sosfilt
+    x = np.asarray(x, np.float32).reshape(-1)
+    i0, i1 = max(0, round((a - _PAD_FILTRO_S) * sr)), min(len(x), round((b + _PAD_FILTRO_S) * sr))
+    w, h = max(1, round(EMENDA_JANELA_S * sr)), max(1, round(EMENDA_PASSO_S * sr))
+    if i1 - i0 < w:
+        return np.zeros(0), np.zeros(0)
+    y = sosfilt(butter(2, [200, min(7500, sr / 2 - 100)], "bp", fs=sr, output="sos"), x[i0:i1].astype(np.float64))
+    n = (len(y) - w) // h + 1
+    idx = np.arange(n) * h
+    ts = (i0 + idx + w / 2) / sr
+    q = np.lib.stride_tricks.sliding_window_view(y, w)[::h][:n]
+    db = 10 * np.log10((q * q).mean(axis=1) + 1e-12)
+    m = (ts >= a - 1e-9) & (ts <= b + 1e-9)
+    return ts[m], db[m]
+
+
+def energia_no_corte(x: np.ndarray, sr: int, s_arq: float) -> dict:
+    """Função pura: energia no ponto do corte contra a vizinhança -> {"no_corte_db", "vizinhanca_db", "rel_db"} (rel = no corte
+    menos o p90 dos EMENDA_VIZ_S em volta; quanto mais negativo, mais no vale)."""
+    ts, db = envelope_fino(x, sr, s_arq - EMENDA_VIZ_S, s_arq + EMENDA_VIZ_S)
+    if len(db) < 5:
+        return {"no_corte_db": None, "vizinhanca_db": None, "rel_db": None}
+    i = int(np.argmin(np.abs(ts - s_arq)))
+    viz = float(np.percentile(db, 90))
+    return {"no_corte_db": round(float(db[i]), 1), "vizinhanca_db": round(viz, 1), "rel_db": round(float(db[i]) - viz, 1)}
+
+
+def piso_do_lado(x: np.ndarray, sr: int, a: float, b: float) -> float | None:
+    """p10 do envelope fino em [a, b] (tempos do arquivo): o ruído do lugar daquele lado da emenda."""
+    _, db = envelope_fino(x, sr, a, b)
+    return round(float(np.percentile(db, 10)), 1) if len(db) >= 20 else None
+
+
+def conferir_emenda(x: np.ndarray, sr: int, s_fim_arq: float, s_inicio_arq: float) -> tuple[list[tuple[str, str]], dict]:
+    """Função pura: a emenda pedida pelo dono (fim da peça de antes em `s_fim_arq`, começo da de depois em `s_inicio_arq`, tempos do
+    arquivo da MESMA fonte) -> ([(ponta "fim"|"inicio", motivo)], medidas). Vazio = o corte está num ponto bom."""
+    fim, ini = energia_no_corte(x, sr, s_fim_arq), energia_no_corte(x, sr, s_inicio_arq)
+    pa = piso_do_lado(x, sr, s_fim_arq - EMENDA_PISO_S, s_fim_arq)
+    pb = piso_do_lado(x, sr, s_inicio_arq, s_inicio_arq + EMENDA_PISO_S)
+    med = {"fim": fim, "inicio": ini, "piso_antes_db": pa, "piso_depois_db": pb,
+           "salto_piso_db": round(abs(pa - pb), 1) if pa is not None and pb is not None else None}
+    motivos = []
+    for onde, m in (("fim", fim), ("inicio", ini)):
+        if m["rel_db"] is None:
+            motivos.append((onde, "sem áudio da fonte em volta do corte para medir a emenda"))
+        elif m["rel_db"] > -EMENDA_LIMITE_DB:
+            motivos.append((onde, (f"emenda pedida pelo dono, mas o corte cai em som forte: {m['rel_db']:+.1f} dB contra a vizinhança "
+                                   f"(precisa ficar {EMENDA_LIMITE_DB:.0f} dB abaixo; corte no meio da sílaba)")))
+    if med["salto_piso_db"] is not None and med["salto_piso_db"] > EMENDA_SALTO_DB:
+        motivos.append(("fim", (f"emenda pedida pelo dono, mas o ruído do lugar salta {med['salto_piso_db']:.1f} dB na emenda "
+                                f"({pa:.1f} -> {pb:.1f} dBFS; acima de {EMENDA_SALTO_DB:.0f} dB se ouve)")))
+    return motivos, med
+
+
+def conferir_pedaco(x: np.ndarray, sr: int, s_arq: float, borda_arq: float) -> tuple[str | None, dict]:
+    """Função pura (rodada 3, N3): o pedaço da palavra MANTIDA entre o corte (`s_arq`) e a borda dela (`borda_arq`: fim da última
+    palavra mantida, ou começo da primeira) tem de ficar EMENDA_LIMITE_DB abaixo do p90 da vizinhança do corte; senão o corte come
+    som que se ouve (C01 «muito»: o «o» final). -> (motivo ou None, {"ms", "rel_db"})."""
+    a, b = sorted((float(s_arq), float(borda_arq)))
+    med = {"ms": round((b - a) * 1000), "rel_db": None}
+    if b - a < EMENDA_PASSO_S:
+        return None, med
+    ref = energia_no_corte(x, sr, s_arq)["vizinhanca_db"]
+    _, db = envelope_fino(x, sr, a, b)
+    if ref is None or len(db) == 0:
+        return "sem áudio da fonte para medir o pedaço da palavra mantida", med
+    med["rel_db"] = round(float(db.max()) - ref, 1)
+    if med["rel_db"] > -EMENDA_LIMITE_DB:
+        return (f"o corte come {med['ms']} ms da palavra mantida com som de {med['rel_db']:+.1f} dB contra a vizinhança "
+                f"(precisa ficar {EMENDA_LIMITE_DB:.0f} dB abaixo)"), med
+    return None, med
+
+
 def _linha(p: dict) -> str:
     if p["onde"] == "fim":
         return f"{p['id']} corta o fim em {p['t']:.2f} s do filme (fonte {p['fonte']} {p['s']:.2f} s, «{p['palavra']}»): {p['motivo']}"
@@ -421,12 +522,21 @@ def checar(c):
     surdas_ids = {p["id"] for p in surdas}
     probs = [p for p in conferir_pecas(voz, envs, offs) if p["id"] not in surdas_ids]
     pal_cache: dict = {}
+    # 16/12: a emenda que o DONO pediu (origem.cortes_pedidos, conferida contra as peças e as palavras da fonte) sai da régua 1
+    # nas duas pontas da emenda e passa pela régua da emenda (energia no corte e salto do ruído do lugar). Marca que não bate: ignorada.
+    pedidas, ignoradas, emendas_med = _emendas_pedidas(c, voz, pal_cache, surdas_ids)
+    pontas_pedidas = {(m["de"], "fim") for m in pedidas} | {(m["para"], "inicio") for m in pedidas}
+    probs = [p for p in probs if (p["id"], p["onde"]) not in pontas_pedidas]
+    probs += [p for e in emendas_med for p in e.pop("_probs")]
     dialogo = []
     if str((c.edl.get("origem") or {}).get("vozes") or "auto") == "varias" and probs:                   # diálogo: fala colada de outra pessoa com o corte no vale
         vid = {v["id"]: v for v in voz}
         resto = []
         for p in probs:
             v = vid[p["id"]]
+            if p.get("regua") == "emenda_pedida":           # a régua da emenda pedida não vira diálogo colado
+                resto.append(p)
+                continue
             if v["fonte"] not in pal_cache:
                 pal_cache[v["fonte"]] = _palavras_fonte(c, v["fonte"])
             ok, nota = colada_em_outra(c, v, p["onde"], envs[v["fonte"]], offs[v["fonte"]], pal_cache[v["fonte"]])
@@ -479,6 +589,14 @@ def checar(c):
         det.append(f"{len({p['id'] for p in falhas})} peça(s) com a fala cortada: " + "; ".join(_linha(p) for p in falhas))
     elif not surdas:
         det.append(f"{len(fins)} fim(ns) de fala conferido(s): nenhum corte antes da última sílaba")
+    if emendas_med:
+        det.append(f"emenda pedida pelo dono: {len(emendas_med)} (" + "; ".join(
+            f"{e['de']} -> {e['para']}, fonte {e['fonte']} {e['s_fim']:.2f}-{e['s_inicio']:.2f} s, «{e['palavras']}» tirado: "
+            + ("reprovada pela régua da emenda" if e["reprova"] else "corte no vale")
+            + f" (fim {_db(e['medidas']['fim']['rel_db'])}, começo {_db(e['medidas']['inicio']['rel_db'])} contra a vizinhança"
+            + f"; ruído do lugar {_db(e['medidas']['salto_piso_db'], sinal=False)} de salto)" for e in emendas_med) + ")")
+    if ignoradas:
+        det.append("marca de emenda pedida ignorada (não bate com as peças): " + "; ".join(f"{m['de']} -> {m['para']}: {m['motivo']}" for m in ignoradas[:5]))
     if dialogo:
         det.append(f"{len(dialogo)} ponta(s) aceita(s) no diálogo (várias pessoas falam): "
                    + "; ".join(f"{p['id']} ({p['onde']}, {p['t']:.2f} s do filme): {p['motivo']}" for p in dialogo[:5]))
@@ -489,5 +607,77 @@ def checar(c):
     return {"ok": not falhas and not surdas, "bloqueia": True,
             "valor": {"pecas": len(voz), "reprovadas": sorted({p["id"] for p in falhas}), "problemas": falhas[:30],
                       "confirmadas": sorted({p["id"] for p in dispensados}), "nao_verificadas": surdas[:30], "fins": fins[:60],
-                      "dialogo": dialogo[:30]},
+                      "dialogo": dialogo[:30], "emendas_pedidas": emendas_med[:10], "marcas_ignoradas": ignoradas[:10]},
             "detalhe": "; ".join(det)}
+
+
+def _db(v, sinal: bool = True) -> str:
+    return "—" if v is None else (f"{v:+.1f} dB" if sinal else f"{v:.1f} dB")
+
+
+def pedidos_do_dono(c) -> list[str] | None:
+    """Os pedidos do dono que valem agora (`corte_pedido.textos_do_projeto`), lidos pela PRÓPRIA conferência da fonte de verdade.
+    O projeto vem SÓ do job (`c.contexto["projeto"]`: `qa.contexto_da_etapa` e o portão passam), nunca do EDL (rodada 3, N1: um
+    EDL de fora com o projeto de outro projeto fazia a emenda passar). Com o projeto: projetos.dados no banco do motor (só
+    leitura; vale também o pedido do formulário, com a lista viva vazia); sem banco, a lista viva do mesmo contexto. Sem o
+    projeto do job: None, e nenhuma marca de emenda vale (a régua de sempre)."""
+    import sqlite3
+
+    from motor.etapas import corte_pedido as CP
+    ctx = getattr(c, "contexto", None) or {}
+    pid = str(ctx.get("projeto") or "")
+    if not pid:
+        return None
+    try:
+        arq = pathlib.Path(c.cfg.banco) if c.cfg is not None and getattr(c.cfg, "banco", None) else None
+    except Exception:  # noqa: BLE001 - cfg sem banco: tenta a lista do contexto
+        arq = None
+    if arq is not None and arq.exists():
+        try:
+            con = sqlite3.connect(f"file:{arq}?mode=ro", uri=True, timeout=5)
+            try:
+                r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
+            finally:
+                con.close()
+            if r is not None:
+                return CP.textos_do_projeto(json.loads(r[0] or "{}"))
+        except Exception:  # noqa: BLE001, S110 - banco que não se lê: tenta a lista do contexto
+            pass
+    if isinstance(ctx.get("pedidos"), list):
+        return CP.textos_que_valem(ctx["pedidos"])
+    return None
+
+
+def _emendas_pedidas(c, voz: list[dict], pal_cache: dict, surdas_ids: set) -> tuple[list[dict], list[dict], list[dict]]:
+    """(marcas válidas, marcas ignoradas, medidas de cada emenda com os problemas em "_probs"). As válidas vêm de
+    `corte_pedido.marcas_validas` (ids consecutivos, mesma fonte, vão, tempos e palavras tiradas no pedido do dono)."""
+    from motor.etapas import corte_pedido as CP
+    if not isinstance((c.edl.get("origem") or {}).get("cortes_pedidos"), list):
+        return [], [], []
+
+    def palavras_de(fid):
+        if fid not in pal_cache:
+            pal_cache[fid] = _palavras_fonte(c, fid)
+        return pal_cache[fid]
+    validas, ignoradas = CP.marcas_validas(c.edl, voz, palavras_de, pedidos_do_dono(c))
+    validas = [m for m in validas if m["de"] not in surdas_ids and m["para"] not in surdas_ids]
+    vid = {v["id"]: v for v in voz}
+    meds = []
+    for m in validas:
+        x, off = c.audio_fonte(m["fonte"], SR_FALA)
+        motivos, med = conferir_emenda(x, SR_FALA, float(m["s_fim"]) - off, float(m["s_inicio"]) - off)
+        for onde, s_m, borda in (("fim", m["s_fim"], m.get("borda_fim")), ("inicio", m["s_inicio"], m.get("borda_inicio"))):
+            dentro = borda is not None and ((onde == "fim" and float(s_m) < float(borda)) or (onde == "inicio" and float(s_m) > float(borda)))
+            mot, pd = conferir_pedaco(x, SR_FALA, float(s_m) - off, float(borda) - off) if dentro else (None, None)
+            med["pedaco_" + onde] = pd
+            if mot:
+                motivos.append((onde, "emenda pedida pelo dono, mas " + mot))
+        probs = []
+        for onde, mot in motivos:
+            v = vid[m["de"] if onde == "fim" else m["para"]]
+            probs.append({"id": v["id"], "onde": onde, "t": round(float(v["t1"] if onde == "fim" else v["t0"]), 2), "fonte": v["fonte"],
+                          "s": round(float(m["s_fim"] if onde == "fim" else m["s_inicio"]), 2),
+                          "palavra": _palavra(v.get("texto"), ultima=onde == "fim"), "motivo": mot, "regua": "emenda_pedida"})
+        meds.append({"de": m["de"], "para": m["para"], "fonte": m["fonte"], "s_fim": float(m["s_fim"]), "s_inicio": float(m["s_inicio"]),
+                     "palavras": m.get("tiradas") or "", "medidas": med, "reprova": bool(probs), "_probs": probs})
+    return validas, ignoradas, meds
