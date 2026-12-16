@@ -27,7 +27,8 @@ const ROTA_AVISOS = 'avisos\\/(chave|assinatura|assinaturas|teste)';
 const ROTA_ACERVO = 'biblioteca\\/acervo\\/envio\\/(iniciar|a_[0-9a-f]{16}(\\/(partes|concluir))?)';
 const PERMITIDAS = new RegExp(String.raw`^v1\/(saude|${ROTA_AVISOS}|cerebro\/escolha|atualizacoes|atualizacoes\/buscar|atualizacoes\/r_auto_[0-9]{8}_[0-9]{1,4}\/desfazer|conversa|${ROTA_MARCAS}|memoria|memoria\/(regras\/r_dono_|checagens\/c_dono_|vocabulario\/v_)[0-9a-f]{8}\/apagar|referencias|backup|backup\/config|backup\/rodar|gastos|entregas\/clientes|clientes|clientes\/lc_[a-f0-9]{12}\/(revogar|tratar)|biblioteca|biblioteca\/(trilha|sfx|lut|textura|legenda|broll)\/[a-z0-9_-]{2,41}\/retirar|${ROTA_ACERVO}|projetos|projetos\/p_[a-z0-9]{4,40}(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*|arquivos(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+)$`);
 // onda 5: o botão "Testar agora" da tela Sistema (pergunta curta a cada cérebro). Só leitura: GET, nunca POST/PUT/DELETE.
-const SO_GET = /^v1\/cerebro\/teste$/;
+// 16/12 (onda 8): as telas novas leem o acervo por família, o painel de ferramentas e a fila de geração. Também só GET.
+const SO_GET = /^v1\/(cerebro\/teste|acervo|ferramentas|geracao\/fila)$/;
 const ENTRA = ['content-type', 'range', 'if-range', 'last-event-id', 'accept'];
 const SAI = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'last-modified', 'etag', 'content-disposition',
   'x-content-type-options', 'x-robots-tag', 'content-security-policy', 'referrer-policy'];
@@ -63,6 +64,7 @@ async function repassar(req: Request, ctx: Ctx): Promise<Response> {
   const { rota } = await ctx.params;
   const caminho = rota.join('/');
   const soLeitura = SO_GET.test(caminho);
+  if (soLeitura && req.method !== 'GET') return NextResponse.json({ detail: 'rota só de leitura' }, { status: 405 });
   if (!rota.length || rota.some((p) => !p || p.startsWith('.') || /[\/\\%\s]/.test(p)) || !(PERMITIDAS.test(caminho) || soLeitura)) {
     return NextResponse.json({ detail: 'rota do motor não permitida' }, { status: 404 });
   }
