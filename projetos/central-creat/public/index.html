@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Central · creat.MTT</title>
+<meta name="description" content="Área da equipe creat.MTT: checklists por cliente, evento e visita, e os produtos da casa.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap">
+<link rel="preload" href="marca/logo_creatMTT_studio_claro.svg" as="fetch" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="topo" class="topo" hidden>
+  <div class="logo-topo" id="logoTopo" aria-label="creat.MTT"></div>
+  <div class="quem"><span id="quemNome"></span><button id="sair" class="link" type="button">Sair</button></div>
+</header>
+<main id="app" class="app" aria-live="polite"></main>
+<nav id="abas" class="abas" aria-label="Seções" hidden></nav>
+<div id="folha" class="folha" hidden></div>
+<div id="aviso" class="aviso" role="status" aria-live="polite" hidden></div>
+<noscript><p class="nojs">A Central precisa de JavaScript.</p></noscript>
+<script src="modelos.js"></script>
+<script src="logo.js"></script>
+<script src="equipe.js"></script>
+<script src="agentes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

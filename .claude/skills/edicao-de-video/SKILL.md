@@ -101,6 +101,26 @@ Um quadro forte do próprio vídeo, tratado, com tipografia da casa. Mesmo nome 
 - Formato novo que funcionou vira item na biblioteca de referências (`docs/referencias/README.md`).
 - Serviço pago (geração de vídeo, voz, música): rota da economia primeiro (crédito grátis, modelo mais barato com a mesma qualidade); custo novo só com o "pode" do dono; Higgsfield sempre com `POST /estimate` antes e download na mesma rodada (arquivo some em 7 dias).
 
+## Portões obrigatórios (lição de 01/12/2026, depois de uma entrega reprovada)
+
+A entrega de 01/12 foi reprovada pelo dono: fala interpretada errado, respiro sem corte, sem colorgrade, efeito sonoro feito em código, cena aleatória e assunto vencido. Daqui em diante, nada sai sem passar por estes portões, nesta ordem:
+
+1. **Portão da pauta.** Antes de cortar: o assunto ainda vale no dia em que vai ao ar? Promoção, data, "hoje", "amanhã", horário e evento passado saem pela palavra (corte pelo tempo da palavra) ou mudam o ângulo do vídeo.
+2. **Ouvir tudo de verdade.** Transcrição palavra por palavra com modelo grande (Whisper large-v3-turbo local, ou Scribe quando houver crédito), com probabilidade por palavra. Retomadas: escolher a melhor tomada de cada frase. Palavra duvidosa sai da legenda ou vai para o dono confirmar; nunca é deduzida.
+3. **Entender cada cena.** Folha de quadros com o tempo de cada quadro, olhada antes de usar. Quem aparece e por quê. Bastidor, direção de gravação e pessoas da equipe na câmera não entram em vídeo de cliente.
+4. **Direção antes da montagem.** O Diretor Criativo entrega o roteiro em JSON com cada corte alinhado a início e fim de palavra, pausas acima de 0,3 s removidas, motivo de cada corte, transição, efeito e texto de tela.
+5. **Voz limpa por IA.** DeepFilterNet 3 local (ou o isolador do ElevenLabs quando houver crédito) em toda fala antes da mixagem, depois EQ de presença, de-esser e compressor.
+6. **Cor por ato.** Look testado lado a lado em quadro real antes de aplicar (vermelho de camisa sem estourar, pele protegida, céu recuperado); um look por ato da história.
+7. **Som de verdade.** Efeitos reais de biblioteca licenciada (Epidemic Sound pelo conector do Higgsfield, uma licença de download por vídeo) e música com licença comercial. Nunca som sintetizado em código.
+8. **Portão final.** Folha de quadros a cada 2 s, volume -14 LUFS com pico abaixo de -1 dB, transcrição do vídeo final comparada com a legenda e cartelas conferidas (nada sobreposto, nada cortado na largura).
+9. **Portão da marca (lição de 09/12/2026: logo de cliente vetorizada a partir de estampa borrada no vídeo, reprovada pelo dono como "horrível"; regra dele: "jamais me entregue um material nesse nível").**
+   - A logo do cliente só entra de duas formas: pelo arquivo oficial (vetor, PDF ou PNG grande de quem criou a marca) ou por um redesenho à mão em vetor, com curvas limpas e proporções medidas, feito sobre a melhor fonte que o dono mandar.
+   - Nunca vetorizar automaticamente (potrace ou traçado de contorno) uma estampa de vídeo, uma foto torta ou uma impressão borrada. O vetor herda cada defeito da imagem.
+   - Antes de usar, sobrepor o vetor à referência a 100% e conferir forma, espessura e cor. Olhar a logo sozinha, grande, sobre fundo neutro, e perguntar: "o designer da marca assinaria isto?". Se a resposta não for um sim sem esforço, a logo não entra. O dono recebe a pergunta ("tem o arquivo original?"), nunca o material.
+   - A revisão adversarial julga também o desenho da marca, não só a animação em volta dela.
+
+O motor de montagem que cumpre os portões 4 a 8 lê o JSON do Diretor Criativo (ver `docs` da rodada); arquivos de trabalho ficam no scratchpad, nunca no repositório.
+
 ## O que nunca fazer
 
 - Baixar vídeo para o computador do dono ou mandar vídeo como anexo.
@@ -108,3 +128,6 @@ Um quadro forte do próprio vídeo, tratado, com tipografia da casa. Mesmo nome 
 - Subir criativo com fala sem o portão de áudio.
 - Usar fala do painel de objeções como depoimento, ou número do painel como promessa.
 - Pôr gravação, transcrição, nome de cliente ou gasto no repositório.
+- Entregar vídeo sem passar pelos 9 portões acima, mesmo com pressa.
+- Entregar qualquer material abaixo do nível premium. Um elemento fraco (logo, capa, legenda, cartela) reprova a entrega inteira, mesmo com todo o resto certo (regra do dono, 09/12).
+- Gerar música ou efeito sonoro por código.
