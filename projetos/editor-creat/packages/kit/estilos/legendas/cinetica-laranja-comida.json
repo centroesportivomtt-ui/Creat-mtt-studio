@@ -1,0 +1,41 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "corChave": "#FF9F43",
+  "tamanho": 74,
+  "tamanhoChave": 330,
+  "porPagina": 4,
+  "y": 0.62
+ },
+ "ficha": {
+  "titulo": "Cinética laranja de comida",
+  "clima": "varejo",
+  "etiquetas": [
+   "cinetica",
+   "comida",
+   "delivery",
+   "receita",
+   "qualquer fundo"
+  ],
+  "descricao": "Chave laranja de apetite: delivery, hamburgueria, receita rápida.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter",
+   "arquivos": [
+    "static_InterBlack.ttf"
+   ],
+   "caixa": "baixa",
+   "chave": "gigante; chave clara leva traço escuro de 5 px, chave escura traço creme de 3 px",
+   "peso": 900
+  },
+  "contraste": {
+   "claro": 10.29,
+   "escuro": 10.29,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

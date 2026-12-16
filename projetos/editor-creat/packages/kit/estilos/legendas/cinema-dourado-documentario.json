@@ -1,0 +1,46 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#D9B45A",
+  "peso": 400,
+  "espaco": "0.22em",
+  "veu": true,
+  "tamanho": 44,
+  "tamanhoChave": 165
+ },
+ "ficha": {
+  "titulo": "Cinema dourado de documentário",
+  "clima": "cinematografico",
+  "etiquetas": [
+   "cinema",
+   "documentario",
+   "historia",
+   "dono",
+   "qualquer fundo"
+  ],
+  "descricao": "Linha fina espaçada e chave em itálico dourado: história de dono, documentário de marca.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter Fino",
+   "arquivos": [
+    "Inter-Regular.otf"
+   ],
+   "caixa": "alta",
+   "chave_familia": "Instrument Serif",
+   "chave_arquivos": [
+    "InstrumentSerif-Italic.ttf"
+   ],
+   "chave": "itálico grande com traço de 2 px escuro",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 10.63,
+   "escuro": 10.63,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

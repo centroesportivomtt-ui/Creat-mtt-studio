@@ -1,0 +1,41 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "corChave": "#F5B84D",
+  "tamanho": 64,
+  "tamanhoChave": 280,
+  "porPagina": 5,
+  "y": 0.66
+ },
+ "ficha": {
+  "titulo": "Cinética âmbar de podcast",
+  "clima": "corporativo",
+  "etiquetas": [
+   "cinetica",
+   "podcast",
+   "entrevista",
+   "corte",
+   "qualquer fundo"
+  ],
+  "descricao": "Corte de podcast com chave âmbar contornada: entrevista, mesa redonda, opinião.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter",
+   "arquivos": [
+    "static_InterBlack.ttf"
+   ],
+   "caixa": "baixa",
+   "chave": "gigante; chave clara leva traço escuro de 5 px, chave escura traço creme de 3 px",
+   "peso": 900
+  },
+  "contraste": {
+   "claro": 11.85,
+   "escuro": 11.85,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

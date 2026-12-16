@@ -1,0 +1,41 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "tamanho": 116,
+  "porPagina": 2,
+  "y": 0.5,
+  "largura": 0.82
+ },
+ "ficha": {
+  "titulo": "Adesivo no centro",
+  "clima": "varejo",
+  "etiquetas": [
+   "adesivo",
+   "centro",
+   "gancho",
+   "tiktok",
+   "qualquer fundo"
+  ],
+  "descricao": "Duas palavras no meio da tela: gancho de abertura, trend, produto na mão.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Lilita One",
+   "arquivos": [
+    "LilitaOne-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "contorno": "traço de 0,16 em #241612 + sombra dura",
+   "chave": "amarelo #FFD23F com fita vermelha",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 7.13,
+   "escuro": 9.86,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

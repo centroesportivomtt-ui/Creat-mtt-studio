@@ -1,0 +1,42 @@
+{
+ "modelo": "legenda_revelada",
+ "props": {
+  "cor": "#1B1410",
+  "x": 110,
+  "base": 1440,
+  "largura": 800,
+  "tam": 76,
+  "veu": false
+ },
+ "ficha": {
+  "titulo": "Revelada tinta sobre claro",
+  "clima": "emocional",
+  "etiquetas": [
+   "serif",
+   "fundo claro",
+   "carta",
+   "convite"
+  ],
+  "descricao": "Frase inteira em serif escura, para cena clara: carta, convite, papel, parede branca.",
+  "fundo": "claro",
+  "tipografia": {
+   "familia": "Instrument Serif",
+   "arquivos": [
+    "InstrumentSerif-Regular.ttf",
+    "InstrumentSerif-Italic.ttf"
+   ],
+   "caixa": "normal",
+   "chave": "itálico na mesma cor",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 9.5,
+   "escuro": 0.0,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

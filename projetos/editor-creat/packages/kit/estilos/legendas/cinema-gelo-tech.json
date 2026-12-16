@@ -1,0 +1,47 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#BFE8FF",
+  "peso": 400,
+  "espaco": "0.2em",
+  "veu": true,
+  "tamanho": 42,
+  "tamanhoChave": 160,
+  "porPagina": 5
+ },
+ "ficha": {
+  "titulo": "Cinema gelo",
+  "clima": "corporativo",
+  "etiquetas": [
+   "cinema",
+   "tecnologia",
+   "saude",
+   "institucional",
+   "qualquer fundo"
+  ],
+  "descricao": "Chave azul-gelo em itálico: clínica, tecnologia, institucional sereno.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter Fino",
+   "arquivos": [
+    "Inter-Regular.otf"
+   ],
+   "caixa": "alta",
+   "chave_familia": "Instrument Serif",
+   "chave_arquivos": [
+    "InstrumentSerif-Italic.ttf"
+   ],
+   "chave": "itálico grande com traço de 2 px escuro",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 16.2,
+   "escuro": 16.2,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

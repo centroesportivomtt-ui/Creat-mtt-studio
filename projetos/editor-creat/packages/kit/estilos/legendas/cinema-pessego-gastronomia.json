@@ -1,0 +1,47 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#FFB38A",
+  "peso": 400,
+  "espaco": "0.18em",
+  "veu": true,
+  "tamanho": 44,
+  "tamanhoChave": 170,
+  "porPagina": 5
+ },
+ "ficha": {
+  "titulo": "Cinema pêssego de gastronomia",
+  "clima": "cinematografico",
+  "etiquetas": [
+   "cinema",
+   "gastronomia",
+   "chef",
+   "restaurante",
+   "qualquer fundo"
+  ],
+  "descricao": "Chave pêssego em itálico: chef, restaurante, prato sendo montado.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter Fino",
+   "arquivos": [
+    "Inter-Regular.otf"
+   ],
+   "caixa": "alta",
+   "chave_familia": "Instrument Serif",
+   "chave_arquivos": [
+    "InstrumentSerif-Italic.ttf"
+   ],
+   "chave": "itálico grande com traço de 2 px escuro",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 12.07,
+   "escuro": 12.07,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "tamanho": 88,
+  "porPagina": 3,
+  "y": 0.3,
+  "largura": 0.76
+ },
+ "ficha": {
+  "titulo": "Adesivo no alto",
+  "clima": "varejo",
+  "etiquetas": [
+   "adesivo",
+   "alto",
+   "produto embaixo",
+   "unboxing",
+   "qualquer fundo"
+  ],
+  "descricao": "Legenda no alto da tela, para o produto ou a mão aparecerem embaixo: unboxing, receita.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Lilita One",
+   "arquivos": [
+    "LilitaOne-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "contorno": "traço de 0,16 em #241612 + sombra dura",
+   "chave": "amarelo #FFD23F com fita vermelha",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 6.03,
+   "escuro": 10.41,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

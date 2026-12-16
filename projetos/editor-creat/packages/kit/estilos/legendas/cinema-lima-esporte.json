@@ -1,0 +1,46 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "corChave": "#D7F75B",
+  "peso": 400,
+  "espaco": "0.14em",
+  "tamanho": 48,
+  "tamanhoChave": 185,
+  "saida": "corte"
+ },
+ "ficha": {
+  "titulo": "Cinema lima de esporte",
+  "clima": "energetico",
+  "etiquetas": [
+   "cinema",
+   "esporte",
+   "corrida",
+   "superacao",
+   "qualquer fundo"
+  ],
+  "descricao": "Chave verde-lima em itálico e saída seca: corrida, superação, esporte com história.",
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Inter Fino",
+   "arquivos": [
+    "Inter-Regular.otf"
+   ],
+   "caixa": "alta",
+   "chave_familia": "Instrument Serif",
+   "chave_arquivos": [
+    "InstrumentSerif-Italic.ttf"
+   ],
+   "chave": "itálico grande com traço de 2 px escuro",
+   "peso": 400
+  },
+  "contraste": {
+   "claro": 17.34,
+   "escuro": 17.34,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-16",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}
