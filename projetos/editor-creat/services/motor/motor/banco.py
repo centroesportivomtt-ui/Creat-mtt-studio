@@ -167,11 +167,84 @@ def sem_tentativa_interna(con, projeto: str, etapa, alvo, mensagem, dados, tipo:
     return alvo, mensagem, dados
 
 
-def _sem_numero(txt: str, internas: set[str]) -> str:
+def _sem_numero(txt: str, internas: set[str], numeros: dict[str, int] | None = None) -> str:
+    """Número de tentativa interna sai ("tentativa interna"); com `numeros` (17/12, onda 10), o número técnico de versão que o
+    dono vê vira o número dele ("V29" -> "V20"). Só para texto gravado com o número TÉCNICO: nunca rodar duas vezes no mesmo texto."""
     def troca(m):
-        return ("versão" if m.group(0).lower().startswith("vers") else "tentativa interna") if f"v{m.group(1)}" in internas else m.group(0)
+        tec = f"v{m.group(1)}"
+        if tec in internas:
+            return "versão" if m.group(0).lower().startswith("vers") else "tentativa interna"
+        if numeros and tec in numeros:
+            s, i = m.group(0), m.start(1) - m.start(0)
+            return s[:i] + str(numeros[tec]) + s[i + len(m.group(1)):]
+        return m.group(0)
     novo = _RE_VTXT.sub(troca, txt)
     return (novo[:1].upper() + novo[1:]) if novo != txt and txt[:1].isupper() else novo
+
+
+# ---------------- 17/12 (onda 10): o número que o dono vê ----------------
+# Regra do dono: "não ter essas repetições de V1, V2, V3... V26, V28, não existe isso". O id técnico (vN: pasta saidas/<p>/vN,
+# linha da tabela versoes, jobs) continua contando toda tentativa interna; o dono vê só as versões que passaram, numeradas sem
+# buraco (V1, V2, V3...) na ordem em que apareceram. O número fica gravado em projetos.dados["numeros_mostrados"] quando a versão
+# aparece (pipeline.liberar_interna): versão vista nunca muda de número. Versão de antes da onda 10 (sem número gravado) é
+# numerada pela posição entre as visíveis, e o primeiro liberar_interna grava o mapa inteiro.
+NUMEROS = "numeros_mostrados"
+
+
+def _num_tecnico(v) -> int:
+    s = str(v or "")
+    return int(s[1:]) if _RE_VER.match(s) else 10 ** 6
+
+
+def numeros_mostrados(dados: dict | None, linhas: Iterable[dict]) -> dict[str, int]:
+    """{id técnico: número que o dono vê} das versões que a tela mostra (regra: `motor.api.versoes.interna`). Pura."""
+    from motor.api.versoes import interna
+    dados = dados if isinstance(dados, dict) else {}
+    vis = [dict(l) for l in linhas if not interna(dados, str(l["id"]), l.get("estado"))]
+    vis.sort(key=lambda l: (_num_tecnico(l["id"]), str(l.get("criado") or "")))
+    ids = {str(l["id"]) for l in vis}
+    gravados = dados.get(NUMEROS) if isinstance(dados.get(NUMEROS), dict) else {}
+    out: dict[str, int] = {}
+    for k, n in gravados.items():
+        if k in ids and isinstance(n, int) and not isinstance(n, bool) and n > 0 and n not in out.values():
+            out[k] = n
+    prox = max(out.values(), default=0)
+    for l in vis:
+        if str(l["id"]) not in out:
+            prox += 1
+            out[str(l["id"])] = prox
+    return out
+
+
+def numeros_do_projeto(con, projeto: str, dados: dict | None = None) -> dict[str, int]:
+    """O mapa de `numeros_mostrados` lido do banco (vazio se o projeto não existe ou o banco falha)."""
+    try:
+        if dados is None:
+            r = con.execute("SELECT dados FROM projetos WHERE id=?", (projeto,)).fetchone()
+            if r is None:
+                return {}
+            dados = json.loads(r["dados"] or "{}")
+        linhas = [dict(r) for r in con.execute("SELECT id, estado, criado FROM versoes WHERE projeto=?", (projeto,))]
+        return numeros_mostrados(dados, linhas)
+    except Exception:  # noqa: BLE001 - sem o mapa, o texto sai como estava (nunca derruba a leitura)
+        return {}
+
+
+def rotulo(numeros: dict[str, int], versao) -> str | None:
+    """"V20" (o número que o dono vê) da versão técnica; None se a tela não a mostra."""
+    n = numeros.get(str(versao or ""))
+    return f"V{n}" if n else None
+
+
+def rotulo_do_projeto(con, projeto: str, versao) -> str | None:
+    return rotulo(numeros_do_projeto(con, projeto), versao)
+
+
+def para_o_dono(txt, internas: set[str], numeros: dict[str, int] | None):
+    """Texto gravado com número técnico, pronto para o dono: sem tentativa interna e com o número que ele vê."""
+    if not isinstance(txt, str) or not (internas or numeros):
+        return txt
+    return _sem_numero(txt, internas, numeros)
 
 
 def emitir(con, projeto: str, tipo: str, *, etapa=None, alvo=None, progresso=None, estado=None, mensagem=None, dados=None) -> int:
@@ -195,9 +268,23 @@ def eventos_desde(con, projeto: str, depois_de: int = 0, limite: int = 200, sem:
     else:
         linhas = con.execute("SELECT * FROM eventos WHERE projeto=? AND id>? ORDER BY id LIMIT ?", (projeto, depois_de, limite)).fetchall()
     out = []
+    mapa = None                     # 17/12 (onda 10): lido só se algum evento leva número de versão
     for r in linhas:
         d = dict(r)
         d["dados"] = json.loads(d["dados"]) if d["dados"] else None
+        achado = d["dados"].get("achado") if isinstance(d["dados"], dict) else None
+        if ((d.get("alvo") and _RE_VER.match(str(d["alvo"]))) or (d.get("mensagem") and _RE_VTXT.search(str(d["mensagem"])))
+                or (isinstance(achado, str) and _RE_VTXT.search(achado))):
+            if mapa is None:
+                mapa = (_internas(con, projeto), numeros_do_projeto(con, projeto))
+            internas, numeros = mapa
+            # o texto foi gravado com o número técnico: sai com o número que o dono vê (V29 -> V20); o `alvo` continua técnico
+            # (o site abre a versão por ele) e o número do dono vai ao lado, em `numero_mostrado`
+            d["mensagem"] = para_o_dono(d.get("mensagem"), internas, numeros)
+            if isinstance(achado, str):
+                d["dados"] = {**d["dados"], "achado": para_o_dono(achado, internas, numeros)}
+            if d.get("alvo") in numeros:
+                d["numero_mostrado"] = numeros[d["alvo"]]
         out.append(d)
     return out
 

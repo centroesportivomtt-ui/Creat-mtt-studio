@@ -237,10 +237,14 @@ def test_dialogo_mesma_pessoa_estende(material, monkeypatch, tmp_path, dados):
 
 
 # ------------------------------------------------------------------ v173 (Bastidor 27-11, direção manual no servidor)
-def test_v173_1_fim_nunca_passa_do_comeco_da_proxima_palavra(material, tmp_path, dados):
+def test_v173_1_fim_nunca_passa_do_comeco_da_proxima_palavra(material, tmp_path, dados, monkeypatch):
     """F01.8 «... receio» com «bastidores» colada (20 ms) e um buraco de 60 ms DENTRO de «bastidores» (o vale mais fundo da janela).
     Sem extensão possível, o corte fica antes do começo de «bastidores» (16,92 s), nunca dentro dela; a régua 3 da conferência
-    não acusa "dentro da palavra"."""
+    não acusa "dentro da palavra". (17/12, onda 10: com a raiz da fala colada a peça seguiria até a pausa real em 18,6 s, ver
+    test_onda10_raiz_fala; aqui a raiz fica desligada para provar a guarda de antes.)"""
+    from motor.etapas import raiz_fala as RZ
+    for nome in ("estender_fim", "recuar_fim", "estender_inicio", "avancar_inicio"):
+        monkeypatch.setattr(RZ, nome, lambda *a, **k: None)
     edl = _resolver(material, [["F01.8"]])
     v = edl["voz"][0]
     assert v["s1"] <= 16.92 and v["texto"].endswith("receio") and v.get("colada"), v

@@ -71,7 +71,8 @@ def test_versoes_trazem_origem_mudancas_e_quem_dirigiu(app_conversa):
         assert o3["mudancas"] == ["Ficou 3,2 s mais curto (42 → 38,8 s)", "Saiu a fala «aqui é o corredor do fundo»",
                                   "Música trocada: «energia 01» → «calma 03»"]
         o4 = vs["v4"]["origem"]
-        assert o4 == {"de": "v3", "pedido": None, "cerebro": "conserto_local", "modelo": None, "quem": "Conserto rápido, sem custo",
+        # 17/12 (onda 10): `de_rotulo` é o número que o dono vê
+        assert o4 == {"de": "v3", "de_rotulo": "V3", "pedido": None, "cerebro": "conserto_local", "modelo": None, "quem": "Conserto rápido, sem custo",
                       "mudancas": ["legendas: sobem de 0,62 para 0,55 (texto fora da zona segura)"]}
         # comparar: reprovada e entregue têm filme na tela; a que está montando, não
         assert vs["v2"]["comparar_video"] == f"/v1/projetos/{pid}/versoes/v2/comparar/video"

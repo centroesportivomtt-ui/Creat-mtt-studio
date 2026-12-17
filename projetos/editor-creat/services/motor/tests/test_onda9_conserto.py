@@ -277,7 +277,7 @@ def test_teto_total_de_6_tentativas_e_de_3_montagens(dados, monkeypatch):
     e.rodar(monkeypatch, cfg, con)
     est, d = _estado(con)
     assert len(e.direcoes) == 5 and e.montagens == ["v3", "v4", "v5"] and est == "reprovado_qa"
-    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (5 tentativas internas, nenhuma mostrada): ")
+    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais: ")     # 17/12 (onda 10): sem contar tentativas
     assert pipeline.PORTAO_AUTO not in d                                          # a rodada parou: a próxima tem a cota inteira
     assert set(_versoes(con).values()) == {"tentativa_reprovada", "reprovada_qa"}
     assert pipeline.cota_da_volta(0, 4) is True and pipeline.cota_da_volta(0, 5) is False      # a 7a tentativa não existe
@@ -295,7 +295,7 @@ def test_seis_barradas_no_portao_param_no_teto_total(dados, monkeypatch):
     e.rodar(monkeypatch, cfg, con)
     est, d = _estado(con)
     assert len(e.direcoes) == pipeline.MAX_TENTATIVAS_TOTAL == 6 and e.montagens == [] and est == "reprovado_qa"
-    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (6 tentativas internas")
+    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais: ")   # 17/12 (onda 10): sem contar tentativas
 
 
 def _reprovar(con, alvo: str, checagens: list[dict], onde: str):

@@ -155,18 +155,18 @@ def separar_versoes(dados: dict | None, linhas: list[dict]) -> tuple[list[dict],
 CAMPOS_TECNICOS = ("laco", "tentativas")      # histórico das tentativas internas: engenharia, nunca texto para o dono
 
 
-def _limpo(x, internas: set[str]):
-    """Todo texto (em qualquer nível) sem o número de tentativa interna."""
+def _limpo(x, internas: set[str], numeros: dict[str, int] | None = None):
+    """Todo texto (em qualquer nível) sem o número de tentativa interna e (17/12, onda 10) com o número que o dono vê."""
     if isinstance(x, str):
-        return banco._sem_numero(x, internas) if internas else x
+        return banco.para_o_dono(x, internas, numeros)
     if isinstance(x, list):
-        return [_limpo(i, internas) for i in x]
+        return [_limpo(i, internas, numeros) for i in x]
     if isinstance(x, dict):
-        return {k: _limpo(i, internas) for k, i in x.items()}
+        return {k: _limpo(i, internas, numeros) for k, i in x.items()}
     return x
 
 
-def _texto_do_dono(p: dict, internas: set[str]) -> None:
+def _texto_do_dono(p: dict, internas: set[str], numeros: dict[str, int] | None = None) -> None:
     """16/12 (fecho da onda 8, achado do revisor): `dados.laco` e `dados.tentativas` (o que barrou cada tentativa interna, com o
     número dela) saem de `dados` e ficam só em `tentativas_tecnicas` (cada tentativa ganha as falhas do laço). Todo campo de
     texto de `precisa_de_voce` sai sem número de tentativa interna (antes só frase e falta); o número continua, estruturado,
@@ -181,7 +181,7 @@ def _texto_do_dono(p: dict, internas: set[str]) -> None:
         dados.pop(k, None)
     pv = dados.get("precisa_de_voce")
     if isinstance(pv, dict):
-        dados["precisa_de_voce"] = {k: (x if k == "versao_tecnica" else _limpo(x, internas)) for k, x in pv.items()}
+        dados["precisa_de_voce"] = {k: (x if k == "versao_tecnica" else _limpo(x, internas, numeros)) for k, x in pv.items()}
 
 
 @rotas.get("/projetos/{pid}")
@@ -195,15 +195,22 @@ def ver_projeto(pid: str):
         p["arquivos"] = [dict(r) for r in con.execute("SELECT id, nome, chave, bytes, estado, criado FROM arquivos WHERE projeto=? ORDER BY id", (pid,))]
         linhas = [dict(r) for r in con.execute("SELECT id, estado, video, qa, link, reprovacao, criado FROM versoes WHERE projeto=? ORDER BY criado", (pid,))]
         p["versoes"], p["tentativas_tecnicas"], internas = separar_versoes(p["dados"], linhas)
+        # 17/12 (onda 10, regra do dono: "não existe V26, V28"): cada versão leva o número que o dono vê (V1, V2... sem buraco,
+        # sem contar tentativa interna); o `id` continua técnico (pastas, rotas, banco)
+        numeros = banco.numeros_mostrados(p["dados"], linhas)
+        for v in p["versoes"]:
+            v["numero_mostrado"], v["rotulo"] = numeros.get(v["id"]), banco.rotulo(numeros, v["id"])
+        mv = p["dados"].get("melhor_versao") if isinstance(p.get("dados"), dict) else None
+        if isinstance(mv, dict) and mv.get("versao"):
+            mv["rotulo"] = banco.rotulo(numeros, mv["versao"])
         p["jobs"] = banco.jobs_do_projeto(con, pid)
         for j in p["jobs"]:
             j["erro"] = (j["erro"] or "").strip().splitlines()[-1][:300] if j["erro"] else None
-            if internas:
-                if j.get("alvo") in internas:
-                    j["versao_tecnica"], j["alvo"] = j["alvo"], None
-                if j["erro"]:
-                    j["erro"] = banco._sem_numero(j["erro"], internas)
-        _texto_do_dono(p, internas)
+            if internas and j.get("alvo") in internas:
+                j["versao_tecnica"], j["alvo"] = j["alvo"], None
+            if j["erro"]:
+                j["erro"] = banco.para_o_dono(j["erro"], internas, numeros)
+        _texto_do_dono(p, internas, numeros)
         from motor.etapas import espelho
         nuvem = espelho.resumo(con, pid)
         if nuvem is not None:             # só com o espelho ligado (EDITOR_ESPELHO=1): desligado, nada aparece na tela

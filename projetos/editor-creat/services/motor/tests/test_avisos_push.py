@@ -321,7 +321,9 @@ def _esperar(cond, seg=5.0):
 
 
 def test_avisar_nao_bloqueia_e_manda_o_texto_certo(cfg, monkeypatch):
-    _projeto(cfg)
+    con = _projeto(cfg)
+    for v in ("v1", "v2"):                     # 17/12 (onda 10): o aviso leva o número que o dono vê; a versão existe e aparece
+        con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, "p1", "entregue", f"2026-12-17T10:0{v[1]}:00Z"))
     _, pub, auth = _navegador()
     A.salvar(cfg, FCM, _b64(pub), _b64(auth))
     enviados = []

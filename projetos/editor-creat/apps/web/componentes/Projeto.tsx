@@ -30,7 +30,7 @@ import * as Acoes from '@/lib/acoes';
 import {
   bytesLegiveis, classeEstado, ESTADOS, ETAPA_DO_ESTADO, EXPLICA_ESTADO, ROTULO_ESTADO, rotuloTipo,
   type Evento, type Projeto as TProjeto, type Versao, MODOS, rotuloModo, perguntasDoModo, PERGUNTAS, traduzirMensagem,
-  type ClientesEntregas, type Entregas, type ResumoNuvem, nomeCliente } from '@/lib/estados';
+  type ClientesEntregas, type Entregas, type ResumoNuvem, nomeCliente, nomeVersao } from '@/lib/estados';
 
 type EstadoImportar = { indo: boolean; pendente: boolean };
 // 09/12 ("não sei se o vídeo foi mesmo corrigido"): o motor diz em GET /versoes de qual versão cada uma veio, o ajuste que
@@ -623,7 +623,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     // a confirmação do Aprovar aparece onde o polegar está (o selo "Corta!" da versão fica fora da tela, abaixo do filme)
     comando = (
       <p className="barra-comando__status barra-comando__corta" role="status" data-teste="corta-barra">
-        <strong><span className="claquete claquete--bateu" aria-hidden="true" />Corta! {assistir.id.toUpperCase()} aprovada</strong>
+        <strong><span className="claquete claquete--bateu" aria-hidden="true" />Corta! {nomeVersao(assistir)} aprovada</strong>
         <span>{clientesEnt && mandarEnt ? 'subindo para a página de entregas' : 'agora é mandar para o cliente'}</span>
       </p>
     );
@@ -632,7 +632,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
       <>
         <button className="botao botao--vez barra-comando__principal" type="button" data-teste="aprovar" disabled={batendo}
           onClick={() => void aprovar(assistir.id)}>
-          <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : `Aprovar a ${assistir.id.toUpperCase()}`}
+          <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : `Aprovar a ${nomeVersao(assistir)}`}
         </button>
         <button className="botao botao--secundario barra-comando__secundario" type="button"
           data-teste="pedir-ajuste-barra" onClick={() => setAjusteDe(assistir.id)}>
@@ -824,7 +824,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   const qaAssistir = assistir ? lerQa(assistir.qa) : null;
   const blocoFilme = (versoes.length > 0 || !aberto) ? (
     <section key="filme" className={`pj-filme${assistir ? ' palco' : ''}`} aria-labelledby="t-filme" data-tem-filme={assistir ? 'sim' : undefined}>
-      <h2 className="so-leitor" id="t-filme">{assistir ? `Filme pronto: ${assistir.id.toUpperCase()}` : 'Filme'}</h2>
+      <h2 className="so-leitor" id="t-filme">{assistir ? `Filme pronto: ${nomeVersao(assistir)}` : 'Filme'}</h2>
       {/* A segurada aberta vem ANTES do filme entregue: no fluxo de ajuste (V1 entregue, V2 segurada) o dono pede para assistir a V2
           e ela tem de aparecer, sem tirar a V1 da tela. Sem versão entregue, o convite para assistir ocupa o lugar do player. */}
       {seguradaNaTela && (seguradaAberta || !assistir) && (
@@ -835,7 +835,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
           <div className="pj-dobra__tela">
             {comparacao && naTela && (
               <p className="pj-comparando" aria-live="polite" data-teste="comparando-na-tela">
-                Na tela: {naTela.id.toUpperCase()} ({naTela.id === comparacao.antes ? 'antes' : 'depois'}, {ROTULO_VERSAO[naTela.estado] ?? naTela.estado})
+                Na tela: {nomeVersao(naTela)} ({naTela.id === comparacao.antes ? 'antes' : 'depois'}, {ROTULO_VERSAO[naTela.estado] ?? naTela.estado})
               </p>
             )}
             <video ref={playerRef} className="player pj-player" controls playsInline preload="metadata" data-teste="player" data-versao={naTela?.id ?? assistir.id}
@@ -870,9 +870,9 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
         </div>
       ) : seguradaNaTela ? null : (
         <div className="player-vazio pj-sem-filme"><p>{
-          emProducao?.estado === 'reprovada_qa' ? `A conferência segurou a ${emProducao.id.toUpperCase()}: ela não foi entregue. O motivo está em "Como foi feito".`
-            : emProducao?.estado === 'erro' ? `A ${emProducao.id.toUpperCase()} parou. O motivo está em "Como foi feito".`
-            : emProducao ? `A ${emProducao.id.toUpperCase()} está sendo feita. Ela aparece aqui quando passar na conferência.`
+          emProducao?.estado === 'reprovada_qa' ? `A conferência segurou a ${nomeVersao(emProducao)}: ela não foi entregue. O motivo está em "Como foi feito".`
+            : emProducao?.estado === 'erro' ? `A ${nomeVersao(emProducao)} parou. O motivo está em "Como foi feito".`
+            : emProducao ? `A ${nomeVersao(emProducao)} está sendo feita. Ela aparece aqui quando passar na conferência.`
             : 'O filme aparece aqui quando passar na conferência.'}</p></div>
       )}
     </section>
@@ -1379,7 +1379,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
   return (
     <li className="versao" data-versao={v.id}>
       <div className="versao__linha">
-        <span className="versao__nome">{v.id.toUpperCase()}</span>
+        <span className="versao__nome">{nomeVersao(v)}</span>
         <span className={estado} data-estado-versao={v.estado}>{entregue && aprovada ? 'aprovada' : ROTULO_VERSAO[v.estado] ?? v.estado}</span>
       </div>
       {entregue && v.video && !aprovada && clientes && (
@@ -1417,7 +1417,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
       <div className="linha-acoes versao__acoes" style={{ marginTop: 0 }}>
         {temMais && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="mais-versao" aria-haspopup="dialog" onClick={aoAbrirMais}>
-            Mais da {v.id.toUpperCase()}
+            Mais da {nomeVersao(v)}
           </button>
         )}
         {comparar && (
@@ -1428,7 +1428,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
         )}
         {v.estado === 'reprovada_qa' && v.video && !seguradaNaTela && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="assistir-segurada-linha" onClick={aoAssistirSegurada}>
-            Assistir a {v.id.toUpperCase()} segurada
+            Assistir a {nomeVersao(v)} segurada
           </button>
         )}
         {entregue && !aprovada && !naBarra && (
@@ -1446,7 +1446,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
 
 // 09/12: o cartão que responde "foi corrigido? o que mudou? quem fez?" em cada versão.
 function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) {
-  const nome = v.id.toUpperCase();
+  const nome = nomeVersao(v);
   const de = origem.de ? origem.de.toUpperCase() : null;
   const resumo = origem.resumo?.trim() || '';
   // com o resumo do ajuste direto, ele é a linha do que mudou; a lista inteira fica em "Mais N mudanças"

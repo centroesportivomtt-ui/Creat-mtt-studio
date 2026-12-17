@@ -128,7 +128,8 @@ def _enviar(ctx, s3, v: str) -> dict:
         return _sair_da_pagina(con, s3, b, p, v, (e.get("video_k"), e.get("capa_k")), mais_nova)
     pasta = e["pasta"] if e.get("pasta") and e.get("cliente") == cliente and e.get("pasta", "").startswith(R.slug(cliente) + "/") \
         and e.get("video_k") else _pasta(s3, b, p, cliente, data, nome)
-    vk, ck = R.chaves_da_versao(pasta, nome, v)
+    # 17/12 (onda 10): o nome na página do cliente leva o número que o dono viu (V20), nunca o id técnico (v29)
+    vk, ck = R.chaves_da_versao(pasta, nome, (banco.rotulo(banco.numeros_do_projeto(con, p, d), v) or v).lower())
     pasta_velha = e.get("pasta") if e.get("video_k") else None
     antigas = [k for k in (e.get("video_k"), e.get("capa_k")) if k and k not in (vk, ck)]   # troca de cliente: cópia velha
     _gravar(con, p, v, estado="enviando", cliente=cliente, pasta=pasta)

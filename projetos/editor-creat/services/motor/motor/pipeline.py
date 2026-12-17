@@ -28,6 +28,7 @@ MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o con
 MAX_TENTATIVAS_TOTAL = 6
 PORTAO_AUTO = "barradas_portao"        # projetos.dados[PORTAO_AUTO]: voltas da rodada que nasceram de uma barrada no portão
 INTERNAS = "internas"                  # projetos.dados["internas"]: versões que ainda não passaram em tudo que bloqueia
+ESTRATEGIAS = "estrategias"            # 17/12 (onda 10): projetos.dados["estrategias"][versao] = o caminho que a fez (saida.cerebro)
 
 
 def _dados(con, projeto: str) -> dict:
@@ -104,6 +105,10 @@ def depois(con, job: dict, saida: dict | None) -> None:
         if saida.get("cerebro"):
             d = _dados(con, projeto)
             d["cerebro_ultimo"] = saida["cerebro"]
+            if saida.get("versao"):             # 17/12 (onda 10): de que caminho saiu cada tentativa (a trava de `reprovou` lê)
+                est = d.get(ESTRATEGIAS) if isinstance(d.get(ESTRATEGIAS), dict) else {}
+                est[str(saida["versao"])] = str(saida["cerebro"])
+                d[ESTRATEGIAS] = dict(list(est.items())[-60:])
             con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
         if saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
             # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
@@ -332,11 +337,17 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
     # mesmo apoio no mesmo ponto da volta anterior = o conserto não conseguiu calar; mais um render seria igual) e nunca com o
     # cérebro fixture (a guarda de `_cerebro_fixo` vale para ela também).
     so_fixa = so_fixa and not (set(fixas) & set(repetida)) and not _cerebro_fixo(d)
+    # 17/12 (onda 10, frente C; regra do dono: "não ter essas repetições"): a mesma checagem barrando no MESMO ponto em
+    # MAX_MESMO_PONTO tentativas seguidas para a rodada. A 2a já teve de ser estratégia diferente (memória do conserto, tirar o
+    # trecho, a trava do diretor em direcao._conserto_local); se nem ela resolveu, mais uma volta seria repetição.
+    travou = travadas(laco) if interna else []
+    if travou:
+        laco["travou"] = travou
     # a barrada no portão só fica fora do teto de montagens na tentativa interna e com cérebro de verdade (o fixture devolve a mesma
     # direção: cada volta seria a mesma barrada)
     onde_cota = onde if interna and not _cerebro_fixo(d) else "qa"
     vai_voltar = (cota_da_volta(n, nb, onde=onde_cota, so_regra_fixa=so_fixa) and (interna or not repetida)
-                  and not (interna and saida.get("sem_estrategia")))
+                  and not (interna and saida.get("sem_estrategia")) and not travou)
     # 16/12: a frase do dono, se a rodada parar aqui. Fecho da onda 9: a frase depende de o editor seguir ou parar (a regra fixa só
     # se promete quando a volta acontece); `falta_parado` é a de quando a rodada para depois (a direção sem versão nova)
     laco["falta"] = frase_do_que_falta(saida.get("checagens") or [], parou=not vai_voltar)
@@ -352,7 +363,9 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         else:
             d["correcoes_auto"] = n + 1
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
-        banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo}, prioridade=1)
+        # 17/12 (onda 10): o que voltou no mesmo ponto vai junto; a direção não paga o mesmo caminho duas vezes (direcao._conserto_local)
+        banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo,
+                                                           **({"repetiu": repetida} if repetida and interna else {})}, prioridade=1)
         if interna:
             # nada de "V8 não passou" na mesa: a tentativa é interna (sem alvo, sem número de versão). O técnico (o que barrou, a
             # versão técnica) vai em dados.tecnico, para a engenharia; a mesa do site mostra só a frase.
@@ -363,15 +376,14 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
                                 **({"regra_fixa": fixas} if fixas else {}),
                                 "tecnico": {"versao": alvo, "resumo": str(saida.get("resumo") or "")[:600],
                                             "checagens": [c.get("id") for c in saida.get("checagens") or []]}})
-            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar (tentativa {n + nb + 2} de "
-                               f"{MAX_TENTATIVAS_TOTAL}): {falhou}.")
+            # 17/12 (onda 10): nada de "tentativa 3 de 6" para o dono; o contador vai estruturado no evento acima
+            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar: {falhou}.")
         else:
             # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
             banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
                          mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
             # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
-            banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
-                               f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
+            banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()}: {falhou}.")   # 17/12: sem "tentativa N de M"
         return
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): a rodada parou; a próxima começa com a cota inteira
     if interna:
@@ -465,7 +477,17 @@ def liberar_interna(con, projeto: str, versao) -> None:
         d["tentativas"] = tent[-60:]
         d.pop("precisa_de_voce", None)
         _fechar_rodada(d)                       # 16/12: versão aprovada fecha a rodada; o próximo pedido tem as 3 tentativas dele
+        fixar_numeros(con, projeto, d)          # 17/12 (onda 10): a versão aparece com o número seguinte ao que o dono viu
     _mexer_dados(con, projeto, mexer)
+
+
+def fixar_numeros(con, projeto: str, d: dict) -> dict[str, int]:
+    """17/12 (onda 10, regra do dono: "não existe V26, V28"): grava em dados["numeros_mostrados"] o número que o dono vê de cada
+    versão visível (sem buraco, sem contar tentativa interna). Versão já numerada nunca muda; a de antes da onda 10 entra pela
+    posição entre as visíveis."""
+    linhas = [dict(r) for r in con.execute("SELECT id, estado, criado FROM versoes WHERE projeto=?", (projeto,))]
+    d[banco.NUMEROS] = banco.numeros_mostrados(d, linhas)
+    return d[banco.NUMEROS]
 
 
 def _fechar_rodada(d: dict) -> None:
@@ -524,7 +546,8 @@ def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) 
     from motor.api.motivos_qa import frase_do_que_falta
     falta = frase_do_que_falta(saida.get("checagens") or [], parou=True)     # fecho da onda 9: o editor parou aqui
     n_tent = len([t for t in laco.get("tentativas") or [] if isinstance(t, dict)])
-    msg = f"Parei antes de gastar mais ({n_tent} tentativa{'s' if n_tent != 1 else ''} interna{'s' if n_tent != 1 else ''}, nenhuma mostrada): {falta}"
+    # 17/12 (onda 10, regra do dono): a frase diz só o que falta; quantas tentativas internas houve é engenharia (vai em dados)
+    msg = f"Parei antes de gastar mais: {falta}"
     d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": alvo, "em": banco.agora_iso(),
                             "barram": [c.get("id") for c in saida.get("checagens") or [] if not c.get("ok")]}
     d.pop("melhor_versao", None)
@@ -534,6 +557,13 @@ def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) 
 
 
 MESMO_PONTO_S = 1.0           # 15/12: a mesma checagem a menos de 1 s do ponto da volta anterior é "o mesmo ponto"
+MAX_MESMO_PONTO = 3           # 17/12 (onda 10): a 3a tentativa seguida barrada no mesmo ponto para a rodada (2 estratégias falharam)
+
+
+def travadas(laco: dict) -> list[str]:
+    """17/12 (onda 10, frente C): as checagens que barraram no mesmo ponto em MAX_MESMO_PONTO tentativas seguidas desta rodada."""
+    seg = (laco or {}).get("seguidas") if isinstance((laco or {}).get("seguidas"), dict) else {}
+    return sorted(k for k, n in seg.items() if int(n or 0) >= MAX_MESMO_PONTO)
 
 
 def _tempos(v, fundo: int = 0) -> list[float]:
@@ -591,7 +621,13 @@ def registrar_tentativa(d: dict, alvo, saida: dict, *, nova_rodada: bool, onde: 
     rep = mesmo_ponto(tent[-1].get("falhas") or [], agora) if tent and tent[-1].get("versao") != alvo else []
     tent = [t for t in tent if t.get("versao") != alvo] + [{"versao": alvo, "falhas": agora, "onde": onde}]
     falhas_conserto = int(laco.get("falhas_do_conserto") or 0) + len(rep)
-    laco = {"tentativas": tent[-12:], "repetida": rep, "falhas_do_conserto": falhas_conserto}
+    # 17/12 (onda 10, frente C): quantas tentativas SEGUIDAS cada checagem barrou no mesmo ponto (a trava de `reprovou`)
+    # Só conta a tentativa cujo caminho é conhecido (dados["estrategias"], gravado na direção): sem saber como ela foi feita, não
+    # dá para dizer que repetiu a anterior (versão de antes da onda 10).
+    seg_ant = laco.get("seguidas") if isinstance(laco.get("seguidas"), dict) else {}
+    conhecida = bool((d.get(ESTRATEGIAS) or {}).get(str(alvo))) if isinstance(d.get(ESTRATEGIAS), dict) else False
+    seguidas = {f["id"]: (int(seg_ant.get(f["id"]) or 0) + 1 if f["id"] in rep else 1) for f in agora} if conhecida else {}
+    laco = {"tentativas": tent[-12:], "repetida": rep, "falhas_do_conserto": falhas_conserto, "seguidas": seguidas}
     d["laco"] = laco
     hist = d.get("tentativas") if isinstance(d.get("tentativas"), list) else []
     hist.append({"versao": alvo, "onde": onde, "barrou": [f["id"] for f in agora], "repetiu": rep, "nova_rodada": bool(nova_rodada)})

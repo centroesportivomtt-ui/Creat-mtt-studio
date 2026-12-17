@@ -1021,6 +1021,19 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                         break
                     if achou:
                         continue
+                    if not manual and v is not None and not diretor_ja and SAIDA_TIRAR not in tent:
+                        # 17/12 (onda 10, frente C; p_03f1398673 v26-v28): toda saída local desta ponta já foi tentada (nesta volta
+                        # ou na anterior, `repetidos`) e o defeito sobrou. Repetir não adianta e o diretor pago tende a devolver o
+                        # mesmo trecho (C03 ~126 s «gestão»: v27 igual à v26): a PRÓXIMA saída, tirar a peça e emendar na fala
+                        # seguinte, entra NESTA volta quando o roteiro fecha sem ela (`pode_tirar`; a retirada vai em qa.riscos).
+                        # Sem poder tirar (gancho, fecho, bloco forte...), o diretor ainda tem a vez, como antes.
+                        ok_t, porque = pode_tirar(novo, v)
+                        if ok_t:
+                            usados.setdefault(a, []).append(SAIDA_TIRAR)
+                            if v["id"] not in tirar:
+                                tirar.append(v["id"])
+                            continue
+                        nao_tira[a] = porque
                     if manual or v is None:
                         sem_ponto.append(a)
                     elif not diretor_ja:
@@ -1042,7 +1055,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                 if fora or sem_ponto or ao_diretor:
                     DIAGNOSTICO["fala_cortada_regua"] = "; ".join(
                         fora[:6] + [f"{a}: sem ponto que passe em todas as réguas da conferência (nem na pausa, nem recuando, nem "
-                                    "estendendo, nem em outra tomada): o diretor troca o trecho" for a in ao_diretor[:6]]
+                                    "estendendo, nem em outra tomada)" + (f"; não dá para tirar: {nao_tira[a]}" if a in nao_tira else "")
+                                    + ": o diretor troca o trecho" for a in ao_diretor[:6]]
                         + [f"{a}: sem saída que não dependa do dono" + (f" (não dá para tirar: {nao_tira[a]})" if a in nao_tira else
                                                                           " (o diretor já trocou e o trecho voltou)") for a in sem_ponto[:6]])
                 if ao_diretor:
@@ -1472,7 +1486,7 @@ def casar_tom_sala(edl: dict, valor: dict, fontes=None) -> tuple[list[str], str 
 #     chega antes do diretor: trecho sem saída local cede a volta inteira ao diretor em vez de gastar a tentativa.
 SAIDAS_LOCAIS = ("pausa", "recuo_limpo", "estender_limpo", "outra_fala")   # sem custo e sem perder roteiro: todas na MESMA volta
 SAIDA_DIRETOR = "trocar_trecho_diretor"
-SAIDA_TIRAR = "tirar_trecho"               # só depois de o diretor ter tido a chance de trocar o trecho
+SAIDA_TIRAR = "tirar_trecho"               # 17/12 (onda 10): na mesma volta em que as saídas locais falham (antes do diretor), se pode_tirar
 ESTENDER_LIMPO_MAX_S = 6.0                 # a fala anda no máximo isto até o próximo fim de frase limpo
 OUTRA_FALA_MIN = 0.85                      # semelhança mínima do texto da outra tomada
 TIRAR_MAX_FRACAO = 0.25                    # o trecho tirado não passa de um quarto do filme

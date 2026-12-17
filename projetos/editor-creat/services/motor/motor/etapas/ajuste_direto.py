@@ -339,6 +339,72 @@ def ler_pedido(pedido: str, resumo: str) -> tuple[dict, dict]:
     return obj, uso
 
 
+# ---------------- 17/12 (onda 10, frente C): leitor LOCAL, sem custo ----------------
+# Regra do dono (17/12): "teve alguma correção, faz a correção pontual ali no ajuste". O pedido pontual que não deixa dúvida
+# (tirar ou abaixar a música, fala mais rápida, tirar "essa fala" com o player parado nela) vira operação aqui, por regra fixa,
+# sem o leitor pago e sem a chave do Gemini (antes, sem EDITOR_VERTEX_KEY ou com cérebro sessão/Claude, ia ao diretor pago). O
+# aplicador é o mesmo (`tentar`). Qualquer palavra que sobre fora das frases conhecidas: None (o caminho de antes decide).
+_L_TIRAR_TRILHA = re.compile(r"\b(?:tira|tirar|tire|remove|remover|corta|cortar|desliga|desligar|sem)\s+(?:a\s+|o\s+)?(?:musica|trilha)"
+                             r"(?:\s+de\s+fundo)?\b")
+_L_VOL = re.compile(r"\b(?:(?:o\s+)?volume\s+d[ao]\s+)?(?:musica|trilha)(?:\s+de\s+fundo)?\s+(?:(?:um\s+pouco|bem|muito)\s+)?(?:mais\s+)?"
+                    r"(?P<a>baixa|baixinha|baixo|alta|alto)\b|\b(?P<b>abaixa|abaixar|abaixe|diminui|diminuir|diminua|baixa|baixar|baixe|"
+                    r"aumenta|aumentar|aumente|sobe|subir|suba)\s+(?:(?:um\s+pouco|bem|muito)\s+)?(?:o\s+volume\s+)?(?:d?[ao]\s+)?"
+                    r"(?:musica|trilha)(?:\s+de\s+fundo)?\b")
+_L_VEL = re.compile(r"\bfala\s+(?:(?:um\s+pouco|bem|muito)\s+)?(?:mais\s+)?(?P<a>rapida|acelerada|devagar|lenta)\b|"
+                    r"\b(?P<b>acelera|acelerar|acelere|desacelera|desacelerar)\s+(?:(?:um\s+pouco|bem|muito)\s+)?(?:a\s+)?fala\b")
+# revisão da onda 10: o substantivo é obrigatório. «tira isso» com o player parado pode ser o texto, a logo ou o b-roll na tela,
+# não a fala: sem «fala/trecho/frase...», o leitor de sempre decide (antes, a regra fixa tirava a fala inteira)
+_L_TIRAR_FALA = re.compile(r"\b(?:tira|tirar|tire|remove|remover|corta|cortar|corte|apaga|apagar)\s+(?:essa|esta|esse|este)"
+                          r"\s+(?:fala|parte|trecho|pedaco|frase)(?:\s+(?:aqui|daqui))?\b")
+_L_SOBRA = {"por", "favor", "ai", "ok", "pode", "so", "a", "o", "e", "de", "da", "do", "um", "uma", "pouco", "mais", "bem", "aqui",
+            "isso", "ta", "pra", "para", "voce", "vc", "agora", "tambem", "ja", "no", "na", "video", "filme", "que", "eu", "quero",
+            "acho", "melhor", "fica", "ficar", "deixa", "deixar", "ne", "obrigado", "valeu", "muito"}
+
+
+def ler_local(pedido: str, *, direcao_ant: dict, edl_ant: dict, catalogo: dict, t_player: float | None = None) -> dict | None:
+    """A leitura do pedido sem LLM, no formato de `ler_pedido` (confiança 1), ou None quando não é um pedido pontual conhecido
+    inteiro. Texto entre aspas (o dono ditando legenda, gancho ou convite) fica para o leitor de sempre."""
+    from motor.etapas.catalogo import norm
+    if not str(pedido or "").strip() or _ASPAS.search(str(pedido)) or vago(pedido):
+        return None
+    txt = " " + norm(str(pedido)) + " "
+    ops: list[dict] = []
+    forte = bool(re.search(r"\b(?:bem|muito)\b", txt))
+    m = _L_TIRAR_TRILHA.search(txt)
+    if m:
+        ops.append({"op": "tirar_trilha"})
+        txt = txt.replace(m.group(0), " ")
+    m = _L_VOL.search(txt)
+    if m:
+        w = m.group("a") or m.group("b")
+        desce = w.startswith(("baix", "abaix", "dimin"))
+        ops.append({"op": "trilha_volume", "db": (-1 if desce else 1) * (DB_MAX_OP if forte else DB_PASSO)})
+        txt = txt.replace(m.group(0), " ")
+    m = _L_VEL.search(txt)
+    if m:
+        w = m.group("a") or m.group("b")
+        mais = w in ("rapida", "acelerada", "acelera", "acelerar", "acelere")
+        ops.append({"op": "vel_fala", "passos": (1 if mais else -1) * (2 if forte else 1)})
+        txt = txt.replace(m.group(0), " ")
+    m = _L_TIRAR_FALA.search(txt)
+    if m:
+        if t_player is None:
+            return None                       # "tira isso" sem o player parado num ponto: o leitor de sempre decide
+        try:
+            i = instante(direcao_ant, edl_ant, catalogo, float(t_player))
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not i.get("fala") or i.get("perto"):
+            return None                       # o player não está em cima de uma fala: dúvida
+        ops.append({"op": "remover_fala", "fala": i["fala"], **({"bloco": i["bloco"]} if i.get("bloco") else {})})
+        txt = txt.replace(m.group(0), " ")
+    if not ops or len(ops) > MAX_OPS or {o["op"] for o in ops} >= {"tirar_trilha", "trilha_volume"}:
+        return None
+    if any(w not in _L_SOBRA for w in txt.split()):
+        return None                           # sobrou intenção que a regra não conhece
+    return {"direto": True, "confianca": 1.0, "ops": ops, "porque": "pedido pontual lido pela regra fixa do editor (sem custo)"}
+
+
 def decidir(leitura: dict, limiar: float = LIMIAR) -> str | None:
     """None = segue direto; senão o motivo de ir ao diretor. O limiar de 0,8: abaixo disso o próprio leitor admite dúvida
     relevante (e o diretor custa minutos, não um filme errado)."""

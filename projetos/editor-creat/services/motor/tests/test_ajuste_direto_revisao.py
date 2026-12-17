@@ -30,6 +30,7 @@ def test_achado2_ajuste_que_cai_no_diretor_leva_o_ponto(etapa, monkeypatch):
     from motor.etapas import direcao as DIR
     pid, rodar, diretor, leitor, estado, _ = etapa
     estado["leitura"] = {"direto": False, "confianca": 0.4, "ops": [], "porque": "não sei qual trecho"}
+    monkeypatch.setattr(AD, "ler_local", lambda *a, **k: None)     # 17/12 (onda 10): o caminho do leitor pago que cai no diretor
     prompts = []
     real = DIR.montar_prompt
     monkeypatch.setattr(DIR, "montar_prompt", lambda *a, **k: (lambda r: prompts.append(r[2]) or r)(real(*a, **k)))

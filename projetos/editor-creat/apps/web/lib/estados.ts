@@ -115,7 +115,9 @@ export type Entregas = {
   estado: EstadoEntregas | string; cliente?: string | null; nome_cliente?: string | null; painel?: string | null; video_url?: string | null;
   capa_url?: string | null; motivo?: string | null; proxima?: string | null; substituida_por?: string | null; em?: string | null;
 };
-export type Versao = { id: string; estado: string; video: string | null; qa: unknown; link: string | null; reprovacao: string | null; criado: string; entregas?: Entregas };
+export type Versao = { id: string; numero_mostrado?: number | null; rotulo?: string | null; estado: string; video: string | null; qa: unknown; link: string | null; reprovacao: string | null; criado: string; entregas?: Entregas };
+/** O nome da versão para o dono: V1, V2... (o motor numera só o que ele viu); sem o campo, o id. */
+export const nomeVersao = (v: { id: string; rotulo?: string | null }) => (v.rotulo || v.id).toUpperCase();
 // Lista do "Vai para as entregas de:" (GET /entregas/clientes?projeto=). ligado=false: nada de entregas aparece na tela.
 export type ClientesEntregas = { ligado: boolean; clientes: { slug: string; nome: string }[]; padrao: string; sugerido?: string };
 // O motor escreve o nome do cliente como a página de entregas ("Creat Mtt"); na tela do dono vale a grafia da marca.

@@ -1554,7 +1554,7 @@ def rodar(ctx) -> dict:
         raise ErroDefinitivo("catálogo ainda não foi montado") from e
     pedido = arm.pedido(p) or {"versao": "1", "projeto": p, "texto": ""}
     entrada = ctx.job.get("entrada") or {}
-    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player") if k in entrada} or None
+    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -1605,6 +1605,13 @@ def rodar(ctx) -> dict:
         if protegida:
             raise ErroDefinitivo("o conserto local não achou mais o que consertar sozinho; o corte escrito à mão foi preservado "
                                  "(não chamo o diretor para não trocar o filme): a versão fica segurada para olhar")
+        repetido = diretor_repetiria(arm, p, correcao)
+        if repetido:
+            # 17/12 (onda 10, frente C; regra do dono: "não ter essas repetições"): o diretor pago já fez a tentativa anterior e ela
+            # voltou a barrar no MESMO ponto, e o conserto local não tem saída nova. Outra direção paga seria a mesma tentativa
+            # (p_03f1398673: v27 devolveu o trecho da v26). Nada monta; o pipeline para e pergunta ao dono numa frase.
+            return sem_versao(ctx, p, correcao, f"o diretor já tentou {repetido} e voltou no mesmo ponto; repetir daria o mesmo filme",
+                              "conserto_local")
     if (ctx.job.get("entrada") or {}).get("direcao_manual"):
         return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido_res, ctx.job["entrada"], nome_projeto=nome)
     from motor.cerebro import edl_fixo
@@ -1952,7 +1959,15 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     from motor.etapas import ajuste_direto as AD
     vale, _ = AD.aplicavel(ctx.cfg, getattr(cerebro, "nome", None))
     d_ant = correcao.get("direcao_anterior")
-    if not vale or not isinstance(d_ant, dict) or not isinstance(edl_ant, dict):
+    if not isinstance(d_ant, dict) or not isinstance(edl_ant, dict):
+        return None, []
+    # 17/12 (onda 10, frente C): o pedido pontual que a regra fixa lê inteiro vai direto, sem leitor pago e sem a chave do Gemini
+    try:
+        local = AD.ler_local(correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo,
+                             t_player=correcao.get("t_player")) if getattr(ctx.cfg, "ajuste_direto", True) else None
+    except Exception:  # noqa: BLE001 - a leitura local que quebra só devolve o pedido ao caminho de sempre
+        local = None
+    if not vale and local is None:
         return None, []
     p = ctx.projeto
     usos: list = []
@@ -1970,9 +1985,18 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
                                  movimentos=movimentos, vocabulario=voc, ouvinte=ouv, marca_existe=existe, ouvido=ouvido,
                                  ferramenta="resolvedor do editor (ajuste direto, sem nova direção)", nome_projeto=nome_projeto)
         consertos = consertos_da_linhagem(arm.ler_json, p, edl_ant)
-        r = AD.tentar(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
-                      t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou,
-                      consertos=consertos, vetor=getattr(existe, "chave_logo", None))
+        kw = dict(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
+                  t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou,
+                  consertos=consertos, vetor=getattr(existe, "chave_logo", None))
+        r = None
+        if local is not None:
+            try:
+                r = AD.tentar(**kw, ler=lambda _p, _r: (local, None))
+            except Exception:  # noqa: BLE001 - a leitura local que não fecha passa ao leitor de sempre (quando há); sem ele, ao diretor
+                if not vale:
+                    raise
+        if r is None:
+            r = AD.tentar(**kw)
     except Exception as e:  # noqa: BLE001 - NaoDireto ou qualquer falha aqui: o pedido segue para o diretor, nunca se perde
         motivo = e.motivo if isinstance(e, AD.NaoDireto) else f"{type(e).__name__}: {str(e)[:300]}"
         try:
@@ -2017,6 +2041,29 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
 # automáticas do pipeline (MAX_CORRECOES_AUTOMATICAS); as 8 só valem somando os "Consertar" que o dono toca
 MAX_CONSERTOS_SEGUIDOS = 8
 MAX_CONSERTOS_MANUAL = 8      # corte escrito à mão (29/11): só conserto local, quantas vezes precisar; o diretor nunca troca o filme
+
+
+CEREBROS_SEM_DIRETOR = ("conserto_local", "ajuste_direto", "direcao_manual", "edl_externo")
+
+
+def diretor_repetiria(arm, projeto: str, correcao: dict | None) -> str:
+    """17/12 (onda 10, frente C): a trava contra pagar o diretor duas vezes pelo mesmo defeito. Devolve o que se repetiria (texto
+    curto) quando a versão anterior veio do DIRETOR (origem.cerebro fora de CEREBROS_SEM_DIRETOR) e o pipeline marcou que ela
+    voltou a barrar no mesmo ponto da tentativa de antes (`correcao["repetiu"]`, pipeline.reprovou); senão ""."""
+    rep = [str(x) for x in (correcao or {}).get("repetiu") or [] if x]
+    if not rep or not (correcao or {}).get("corrigir_qa"):
+        return ""
+    try:
+        o = arm.ler_json(f"saidas/{projeto}/{correcao['versao_anterior']}/edl.json").get("origem") or {}
+    except Exception:  # noqa: BLE001 - sem ler a versão anterior, segue como antes (o teto do pipeline segura)
+        return ""
+    if o.get("manual") or str(o.get("cerebro") or "") in CEREBROS_SEM_DIRETOR or not o.get("cerebro"):
+        return ""
+    try:
+        from motor.api.motivos_qa import nome_curto
+        return ", ".join(nome_curto(x) for x in rep[:3])
+    except Exception:  # noqa: BLE001 - o nome curto é só para a frase
+        return ", ".join(rep[:3])
 
 
 def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:

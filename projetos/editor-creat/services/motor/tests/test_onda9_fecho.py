@@ -169,7 +169,7 @@ def test_terceira_montagem_reprovada_para_mesmo_com_portao_antes(dados, monkeypa
     e.rodar(monkeypatch, cfg, con)
     est, d = _estado(con)
     assert e.montagens == ["v1", "v2", "v4"] and est == "reprovado_qa"
-    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (4 tentativas internas")
+    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais: ")   # 17/12 (onda 10): sem contar tentativas
 
 
 def test_regra_fixa_ganha_uma_montagem_a_mais_e_so_uma(dados):

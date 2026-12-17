@@ -395,9 +395,10 @@ def etapa(app_conversa, monkeypatch, tmp_path):
     c.__exit__(None, None, None)
 
 
-def test_etapa_ajuste_direto_nao_chama_o_diretor(etapa):
+def test_etapa_ajuste_direto_nao_chama_o_diretor(etapa, monkeypatch):
     from motor.cerebro import gastos
     pid, rodar, diretor, leitor, _, cfg = etapa
+    monkeypatch.setattr(AD, "ler_local", lambda *a, **k: None)     # 17/12 (onda 10): este teste é do leitor pago (Gemini)
     arm = rodar()
     assert diretor == [] and len(leitor) == 1
     assert "INSTANTE DO PLAYER: 0:05; na fala F01.2 do bloco B2" in leitor[0] and "tira esse trecho" in leitor[0]

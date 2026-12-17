@@ -30,9 +30,10 @@ def sem_acento(texto: str, limite: int = 80) -> str:
     return t[:limite].rstrip(" .-")
 
 
-def nomes(dados: dict, nome_projeto: str, versao: str) -> tuple[str, str]:
+def nomes(dados: dict, nome_projeto: str, versao: str, numero: int | None = None) -> tuple[str, str]:
+    """17/12 (onda 10): `numero` é o que o dono vê (V1, V2... sem tentativa interna); o arquivo nunca leva o id técnico (v29)."""
     base = sem_acento((dados.get("dropbox") or {}).get("nome") or nome_projeto) or "Filme"
-    n = versao[1:] if re.match(r"^v[0-9]+\Z", versao) else versao
+    n = str(numero) if numero else (versao[1:] if re.match(r"^v[0-9]+\Z", versao) else versao)
     return f"{base} - versao {n}.mp4", f"{base} - versao {n} capa.jpg"
 
 
@@ -59,7 +60,7 @@ def etapa_dropbox(ctx) -> dict:
     est = ctx.con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (p, v)).fetchone()
     if est is None or est["estado"] != "entregue":
         raise ErroDefinitivo(f"a {v.upper()} não está entregue (estado {est['estado'] if est else 'nenhum'}): não vai ao Dropbox")
-    n_video, n_capa = nomes(dados, r["nome"], v)
+    n_video, n_capa = nomes(dados, r["nome"], v, banco.numeros_do_projeto(ctx.con, p, dados).get(v))
     tmp = pathlib.Path(ctx.cfg.dados) / "tmp" / "dropbox" / p / v
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)

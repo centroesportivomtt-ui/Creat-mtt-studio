@@ -160,7 +160,7 @@ def test_teto_de_tentativas_para_antes_de_gastar_e_pergunta_numa_frase(dados, mo
     est, d = _estado(con)
     assert est == "reprovado_qa"
     assert d["precisa_de_voce"]["falta"] == FRASE_B6
-    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais (6 tentativas internas, nenhuma mostrada): ")
+    assert d["precisa_de_voce"]["frase"].startswith("Parei antes de gastar mais: ")     # 17/12 (onda 10): sem contar tentativas
     assert "melhor_versao" not in d                                   # nada de "a melhor versão ficou marcada para você"
     assert d["laco"]["falhas_do_conserto"] == 5 and d["laco"]["repetida"] == ["fala_cortada"]
     assert _versoes(con) == {**{f"v{i}": "tentativa_reprovada" for i in range(1, 6)}, "v6": "reprovada_qa"}
