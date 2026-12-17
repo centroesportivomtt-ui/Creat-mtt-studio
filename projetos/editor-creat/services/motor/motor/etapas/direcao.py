@@ -29,6 +29,92 @@ from motor.memoria.loja import Loja
 log = logging.getLogger("motor.direcao")
 
 
+# ---------------------------------------------------------------- tempo da direção (17/12, frente de tempo)
+# Medido nas provas do filme 1 (p_03f1398673, ULTRA de 90 s): 22, 22 e 37 min do pedido à primeira montagem, quase tudo na
+# direção. O tempo de cada sub-etapa fica gravado em uso_<n>.json («tempos») e no EDL (origem.tempos_direcao), para a medida
+# de tempo da onda 11 ler onde o minuto foi. Nunca derruba nada: é só relógio.
+class Relogio:
+    """Soma segundos por sub-etapa (`medir(nome)` pode repetir: soma e conta). `dados()` devolve {nome: s, nome_n: vezes}."""
+
+    def __init__(self):
+        self.t0 = time.monotonic()
+        self.s: dict[str, float] = {}
+        self.n: dict[str, int] = {}
+
+    def somar(self, nome: str, s: float) -> None:
+        self.s[nome] = self.s.get(nome, 0.0) + max(0.0, float(s or 0.0))
+        self.n[nome] = self.n.get(nome, 0) + 1
+
+    def medir(self, nome: str):
+        import contextlib
+
+        @contextlib.contextmanager
+        def _cm():
+            t = time.monotonic()
+            try:
+                yield
+            finally:
+                self.somar(nome, time.monotonic() - t)
+        return _cm()
+
+    def dados(self) -> dict:
+        out = {k: round(v, 2) for k, v in self.s.items()}
+        out.update({f"{k}_n": v for k, v in self.n.items() if v > 1})
+        out["total"] = round(time.monotonic() - self.t0, 2)
+        return out
+
+
+def _env_float(nome: str, padrao: float) -> float:
+    import os
+    try:
+        return float(os.environ.get(nome, "") or padrao)
+    except ValueError:
+        return padrao
+
+
+def dirigir_em_paralelo(cerebro) -> bool:
+    """17/12: no ULTRA os 3 diretores pensam AO MESMO TEMPO quando o cérebro aguenta chamadas simultâneas (Claude e Gemini
+    marcam `paralelo = True`). Mesmo modelo, mesmo esforço, mesmo prompt: só o relógio muda (antes: um depois do outro,
+    ~3x o tempo de um diretor). EDITOR_ULTRA_PARALELO=0 volta ao sequencial sem deploy."""
+    import os
+    return bool(getattr(cerebro, "paralelo", False)) and os.environ.get("EDITOR_ULTRA_PARALELO", "1") != "0"
+
+
+def _chamar_diretor(cer, kw: dict, atraso: float, **chamada):
+    """Roda numa thread do ULTRA: espera `atraso` (o prefixo do diretor 1 entra no cache antes; o rival do mesmo modelo lê o
+    cache em vez de escrevê-lo de novo) e chama o cérebro. Devolve (direção, uso)."""
+    if atraso > 0:
+        time.sleep(atraso)
+    return cer.dirigir(**chamada, **kw)
+
+
+def _abandonar_rivais(futuros: dict, ao_usar, base: int) -> None:
+    """O diretor 1 falhou com os rivais já no ar: o que eles gastarem ainda entra no livro quando terminarem (nunca some)."""
+    if not ao_usar:
+        return
+    for k, (_cer, fut) in enumerate(futuros.values()):
+        def cb(f, idx=base + k):
+            try:
+                e = f.exception()
+                u = getattr(e, "uso_pago", None) if e is not None else (f.result() or (None, None))[1]
+                if isinstance(u, dict):
+                    ao_usar(dict(u, chamada="diretor", abandonado=True), idx)
+            except Exception:  # noqa: BLE001 - livro é janela; nunca levanta numa thread solta
+                pass
+        fut.add_done_callback(cb)
+
+
+def critico_agrega(avisos: list, *, ultra: bool) -> bool:
+    """17/12: o crítico (uma chamada inteira do modelo forte, 3 a 6 min) roda SEMPRE por padrão, como antes. Revisão
+    adversarial de 17/12: ele não conserta só os problemas do resolvedor; confere também de quem é a peça, retenção, pedido
+    e os quadros-chave (prompts/critico.md, itens 2 a 5). Dispensá-lo numa direção «sem aviso» baixava a qualidade. Só com
+    EDITOR_CRITICO=quando_precisa ele fica restrito a quando há problema, aviso, pendência ou ideia de diretor rival."""
+    import os
+    if os.environ.get("EDITOR_CRITICO", "").strip().lower() != "quando_precisa":
+        return True
+    return bool(ultra or avisos)
+
+
 # Modos de edição (estilo): o mesmo material pode virar filmes bem diferentes. O dono escolhe no pedido; "auto" deixa o diretor decidir.
 MODOS = {
     "criativo": "criativo: ritmo vivo, tipografia cinética, transições motivadas pela fala, humor e surpresa na medida",
@@ -1243,6 +1329,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
     import validar
     from motor.etapas import catalogo as CAT
     from motor.etapas import linguagens as LING
+    rel = Relogio()
     esquema = validar.esquema("direcao")
     n_trilhas = len(trilhas) if trilhas is not None else None
     proib = memoria_da_peca(historico, pedido, correcao, n_trilhas, nome_projeto)
@@ -1261,29 +1348,60 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
             log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)
             acervo, usado, acervo_nav_txt = None, {}, None   # sem o bloco o diretor não vê família: vale o padrão da linguagem
-    sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao, acervo_txt=acervo_txt,
-                                                 memoria_txt=memoria_txt, acervo_nav=acervo_nav_txt)
+    with rel.medir("prompt"):
+        sistema, cat_txt, pedido_txt = montar_prompt(loja, catalogo_txt, pedido, correcao=correcao, acervo_txt=acervo_txt,
+                                                     memoria_txt=memoria_txt, acervo_nav=acervo_nav_txt)
     prompt_tokens = orcamento.estimar_tokens(sistema + cat_txt + pedido_txt)
     usos = []
     # 15/12 (releitura): recriação pedida pelo dono num projeto ULTRA volta a ter os 3 diretores (antes nenhum ajuste tinha)
     ultra = (pedido or {}).get("modo") == "ultra" and (not correcao or (leitura_do_ajuste(correcao) or {}).get("classe") == "recriacao")
-    with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as ps:
-        direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + (ANGULOS_ULTRA[0] if ultra else ""),
-                                     esquema=esquema, maximo_saida=getattr(cfg, "orcamento_saida", 4000))
-        usos.append(dict(u, chamada="diretor"))
-        direcao = proteger(direcao, correcao)
-        ps.modelo = ps.modelo or _modelo_do_uso(u)
-        if ao_usar:
-            ao_usar(usos[-1], len(usos) - 1)
-        ps.anotar(blocos=len(direcao.get("blocos") or []) if isinstance(direcao, dict) else 0)
-        if isinstance(direcao, dict) and direcao.get("conceito"):
-            ps.achou(f"Conceito: {direcao['conceito']}")
+    # cérebro "sessao" (direção escrita por uma pessoa ou por outra conversa): um pedido só; rival deixaria pedido órfão
+    angulos_rivais = ANGULOS_ULTRA[1:] if ultra and getattr(cerebro, "nome", "") != "sessao" else ()
+    maximo = getattr(cfg, "orcamento_saida", 4000)
+    futuros: dict = {}
+    pool = None
+    t_diretores = time.monotonic()
+    if angulos_rivais and dirigir_em_paralelo(cerebro):
+        # 17/12: os rivais saem JUNTO com o diretor 1 (antes: depois dele, um de cada vez). O rival do mesmo modelo espera
+        # alguns segundos para o prefixo (sistema + catálogo) do diretor 1 já estar no cache e ser lido, não escrito de novo.
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=len(angulos_rivais), thread_name_prefix="diretor_rival")
+        escalonar = _env_float("EDITOR_ULTRA_ESCALONAR_S", 8.0)
+        for i, ang in enumerate(angulos_rivais, start=2):
+            try:
+                cer_i, kw_i = cerebro_rival(cerebro, cfg, i)
+                mesmo_prefixo = cer_i is cerebro and kw_i.get("modelo", getattr(cfg, "modelo_direcao", None)) == getattr(cfg, "modelo_direcao", None)
+                futuros[i] = (cer_i, pool.submit(_chamar_diretor, cer_i, kw_i, escalonar if mesmo_prefixo else 0.0, sistema=sistema,
+                                                 catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema, maximo_saida=maximo))
+            except Exception as e:  # noqa: BLE001 - rival que nem sai do lugar fica para o caminho sequencial abaixo
+                log.warning("diretor %d não saiu em paralelo (%s: %s)", i, type(e).__name__, e)
+        pool.shutdown(wait=False)
+    try:
+        with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cerebro)) as ps:
+            t_d = time.monotonic()
+            direcao, u = cerebro.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + (ANGULOS_ULTRA[0] if ultra else ""),
+                                         esquema=esquema, maximo_saida=maximo)
+            rel.somar("diretor_1", time.monotonic() - t_d)
+            usos.append(dict(u, chamada="diretor"))
+            direcao = proteger(direcao, correcao)
+            ps.modelo = ps.modelo or _modelo_do_uso(u)
+            if ao_usar:
+                ao_usar(usos[-1], len(usos) - 1)
+            ps.anotar(blocos=len(direcao.get("blocos") or []) if isinstance(direcao, dict) else 0)
+            if isinstance(direcao, dict) and direcao.get("conceito"):
+                ps.achou(f"Conceito: {direcao['conceito']}")
+    except BaseException:
+        _abandonar_rivais(futuros, ao_usar, len(usos))
+        raise
+    if not ultra:
+        rel.somar("diretores", time.monotonic() - t_diretores)
     if isinstance(direcao, dict) and isinstance(direcao.get("riscos"), list):
         # 27/11 (V10/V11 dos Bastidores): o diretor mandou riscos a mais e a direção inteira (já paga) morria. Riscos são notas:
         # ficam os 6 primeiros, cada um com até 200 caracteres. O resto do contrato continua exigido como sempre.
         direcao["riscos"] = [str(r)[:200] for r in direcao["riscos"]][:6]
     erros = validar.erros("direcao", direcao)
     if erros:
+        _abandonar_rivais(futuros, ao_usar, len(usos))
         raise ErroDefinitivo("direção fora do schema: " + "; ".join(erros[:5]))
     voc = loja.vocabulario()
 
@@ -1319,10 +1437,12 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                            "motivo": f"a escolha no acervo falhou ({type(e).__name__}); ficou o padrão da linguagem"}]
             if rastro:
                 rastros.append((d, rastro))
+        t_res = time.monotonic()
         r = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                           movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
                           nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir, buscar_broll=buscar_broll,
                           acervo_nav=acervo, hf_estado=hf_estado, sem_hf=sem_hf)
+        rel.somar("resolvedor", time.monotonic() - t_res)
         feito = [x for dd, rs in rastros if dd is d for x in rs]
         if isinstance(r[0], dict) and (correcao or {}).get("fala_travada"):
             r[0].setdefault("origem", {})["fala_travada"] = {"direcao": True, "notas": trav}
@@ -1355,21 +1475,34 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             out += MEM.conferir(e, pr)
         return out
 
-    edl, problemas = tentar(direcao)
+    try:
+        edl, problemas = tentar(direcao)
+    except BaseException:
+        _abandonar_rivais(futuros, ao_usar, len(usos))    # revisão 17/12: o resolvedor caiu com os rivais no ar: o gasto deles não some
+        raise
     rivais: list = []
     juri: list = []
     if ultra:
         # 09/12 (barra ULTRA no editor): mais 2 diretores com outros ângulos; fica a direção que resolve com menos problemas e
         # menos avisos, e as outras vão ao crítico como ideias para enxertar
         cands = [(direcao, edl, problemas)]
-        # cérebro "sessao" (direção escrita por uma pessoa ou por outra conversa): um pedido só; rival deixaria pedido órfão
-        angulos_rivais = ANGULOS_ULTRA[1:] if getattr(cerebro, "nome", "") != "sessao" else ()
         for i, ang in enumerate(angulos_rivais, start=2):
             try:
-                cer_i, kw_i = cerebro_rival(cerebro, cfg, i)
+                if i in futuros:                                # 17/12: já está pensando desde o início (paralelo)
+                    cer_i, fut = futuros[i]
+                else:
+                    cer_i, kw_i = cerebro_rival(cerebro, cfg, i)
+                    fut = None
                 with passos.passo("direcao.diretor", ferramenta=_ferramenta_cerebro(cer_i)) as px:
-                    d2, u3 = cer_i.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
-                                           maximo_saida=getattr(cfg, "orcamento_saida", 4000), **kw_i)
+                    t_r = time.monotonic()
+                    if fut is not None:
+                        d2, u3 = fut.result()
+                        rel.somar("espera_rivais", time.monotonic() - t_r)
+                    else:
+                        d2, u3 = cer_i.dirigir(sistema=sistema, catalogo_txt=cat_txt, pedido_txt=pedido_txt + ang, esquema=esquema,
+                                               maximo_saida=maximo, **kw_i)
+                    rel.somar(f"diretor_{i}", float(u3.get("s") or 0.0) if fut is not None and isinstance(u3, dict) and u3.get("s")
+                              else time.monotonic() - t_r)
                     usos.append(dict(u3, chamada="diretor"))
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)
@@ -1389,9 +1522,11 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)
                 continue
+        rel.somar("diretores", time.monotonic() - t_diretores)
         # 16/12 (onda 5): o júri por critério escolhe (gancho, retenção, aderência, novidade, verdade); quem resolve vem
         # antes de quem não resolve, e o aviso técnico do resolvedor só desempata (antes ele decidia junto com os problemas)
-        notas = julgar_candidatos(cands, cerebro=cerebro, pedido=pedido, proib=proib, pend=pend, usos=usos, ao_usar=ao_usar)
+        with rel.medir("juri"):
+            notas = julgar_candidatos(cands, cerebro=cerebro, pedido=pedido, proib=proib, pend=pend, usos=usos, ao_usar=ao_usar)
         ordem = sorted(range(len(cands)), key=lambda i: (cands[i][1] is not None, notas[i]["notas"]["total"], -notas[i]["avisos"]),
                        reverse=True)
         juri = [dict(notas[i], diretor=i + 1, conceito=(cands[i][0] or {}).get("conceito"), resolveu=cands[i][1] is not None,
@@ -1403,12 +1538,19 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                                            for j in juri))
     critica = "não rodou"
     rev_so_ancora = None                    # 16/12: revisão do crítico que só não resolveu por âncora (fica para o último recurso)
+    avisos = []
     if criticar:
         avisos = list(problemas or (edl["origem"]["avisos"] if edl else []))
         avisos += [x for x in pend(direcao, edl) if x not in avisos]      # 16/12: recurso inexistente e recusa da memória
         for k, r in enumerate(rivais[:2], start=1):   # modo ultra: as ideias dos outros diretores entram como pontos a considerar
             avisos.append(f"ideia do diretor rival {k} (enxerte se melhorar o filme): conceito «{r.get('conceito')}», gancho "
                           f"{json.dumps(r.get('gancho'), ensure_ascii=False)[:300]}")
+        if edl is not None and not critico_agrega(avisos, ultra=bool(rivais)):
+            # 17/12: a direção resolveu sem nenhum ponto para olhar: a segunda volta do modelo forte não teria o que mudar
+            criticar = False
+            critica = "não precisou (a direção resolveu sem nenhum ponto para olhar)"
+            passos.achou("Crítico dispensado: a direção resolveu sem problema, aviso ou pendência")
+    if criticar:
         with passos.passo("direcao.critico", ferramenta=_ferramenta_cerebro(cerebro), avisos=len(avisos)) as pc:
             try:
                 kw_img = {}
@@ -1418,8 +1560,9 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     if imgs:
                         kw_img["imagens"] = imgs
                         pc.anotar(quadros=len(imgs))
-                revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt, esquema=esquema,
-                                                problemas=avisos, **kw_img)
+                with rel.medir("critico"):
+                    revisada, u2 = cerebro.criticar(sistema=sistema, catalogo_txt=cat_txt, direcao=direcao, pedido_txt=pedido_txt,
+                                                    esquema=esquema, problemas=avisos, **kw_img)
             except Exception as e:  # noqa: BLE001
                 from motor.cerebro.sessao import AguardandoDiretor
                 pago = getattr(e, "uso_pago", None)             # revisão de 09/12: chamada cobrada antes da falha entra no livro
@@ -1491,7 +1634,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                  "resolveu": True, "escolhido": True}]
     validar.validar("edl", edl)
     return {"direcao": direcao, "edl": edl, "usos": usos, "prompt_tokens": prompt_tokens, "direcao_tokens": orcamento.tokens_json(direcao),
-            "avisos": edl["origem"]["avisos"], "critica": critica, "juri": juri, "memoria": proib}
+            "avisos": edl["origem"]["avisos"], "critica": critica, "juri": juri, "memoria": proib, "tempos": rel.dados()}
 
 
 def _historico(arm, ctx) -> list:
@@ -1545,19 +1688,96 @@ def _buscador_broll(arm, ctx):
 
 
 def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, correcao, ao_usar=None, nome_projeto=None):
+    t0 = time.monotonic()
     nav = _acervo_nav(ctx)
-    return dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
-                              trilhas=armazem_b.trilhas(ctx.cfg), energias=_energias(arm, analises), correcao=correcao, cfg=ctx.cfg,
-                              movimentos=_movimentos(arm, analises), ao_usar=ao_usar, ouvinte=ouvinte(arm, analises),
-                              marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg), nome_projeto=nome_projeto,
-                              historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm),
-                              acervo_txt=None if nav is not None else _acervo_txt(ctx), acervo=nav,
-                              buscar_broll=_buscador_broll(arm, ctx))
+    pre = _preparo_do_projeto(arm, ctx.projeto, analises)          # 17/12: energia e movimento lidos uma vez por projeto
+    insumos = dict(trilhas=armazem_b.trilhas(ctx.cfg), energias=pre["energias"], movimentos=pre["movimentos"],
+                   ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
+                   historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm),
+                   acervo_txt=None if nav is not None else _acervo_txt(ctx), acervo=nav, buscar_broll=_buscador_broll(arm, ctx))
+    t_ins = time.monotonic() - t0
+    r = dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
+                           correcao=correcao, cfg=ctx.cfg, ao_usar=ao_usar, nome_projeto=nome_projeto, **insumos)
+    r.setdefault("tempos", {})["insumos"] = round(t_ins, 2)
+    return r
+
+
+# 17/12 (frente de tempo): o que não muda entre direções do mesmo projeto fica na memória do processo. A chave é a lista das
+# análises com o tamanho de cada arquivo (análise refeita muda o tamanho e invalida); vale por PREPARO_TTL_S.
+PREPARO_TTL_S = 1800
+_PREPARO: dict = {}
+
+
+def _assinatura_analises(arm, projeto: str, chaves: list[str]) -> tuple | None:
+    """(raiz, projeto, ((chave, tamanho/mtime), ...)) ou None quando algum arquivo não deu assinatura (aí não há cache: ler
+    de novo é o seguro). R2: tamanho (o mesmo critério do cache de disco do provedor); disco local: tamanho e mtime."""
+    out = []
+    prov = getattr(arm, "provedor", None)
+    for k in sorted(chaves):
+        try:
+            if prov is not None and getattr(prov, "s3", None) is not None:
+                tam = (int(prov.tamanho(k)),)
+            else:
+                try:
+                    st = arm.caminho(k).stat()
+                    tam = (int(st.st_size), int(st.st_mtime_ns))
+                except FileNotFoundError:           # disco local: ausente é resposta certa (o leitor também não acha)
+                    tam = ("ausente",)
+        except Exception:  # noqa: BLE001 - sem assinatura não há cache
+            return None
+        out.append((k, tam))
+    return (str(getattr(arm, "raiz", id(arm))), projeto, tuple(out))
+
+
+def ler_analises(arm, projeto: str) -> dict:
+    """{arquivo_id: análise} do projeto, do cache do processo quando as análises não mudaram (mesma lista, mesmos tamanhos)."""
+    chaves = [k for k in arm.listar(f"derivados/{projeto}/") if k.endswith("/analise.json")]
+    assin = _assinatura_analises(arm, projeto, chaves)
+    ent = _PREPARO.get(("analises", assin)) if assin is not None else None
+    if ent and time.monotonic() - ent["t"] < PREPARO_TTL_S:
+        import copy
+        return copy.deepcopy(ent["v"])          # quem chama pode anotar na análise: o cache fica intacto
+    analises = {}
+    for k in chaves:
+        a = arm.ler_json(k)
+        analises[a["arquivo"]["id"]] = a
+    import copy
+    if assin is not None:
+        _guardar_preparo(("analises", assin), copy.deepcopy(analises))
+    return analises
+
+
+def _guardar_preparo(chave, valor) -> None:
+    try:
+        if len(_PREPARO) > 16:                # poucos projetos ao mesmo tempo: o mais velho sai
+            del _PREPARO[min(_PREPARO, key=lambda k: _PREPARO[k]["t"])]
+    except (KeyError, ValueError, RuntimeError):  # outra thread mexeu junto: só não poda desta vez
+        pass
+    _PREPARO[chave] = {"t": time.monotonic(), "v": valor}
+
+
+def _preparo_do_projeto(arm, projeto: str, analises: dict) -> dict:
+    """energias (séries .npy) e movimentos (JSON) do projeto, lidos uma vez e reusados nas direções seguintes.
+    Revisão 17/12: a chave leva o TAMANHO de cada arquivo de sinal (análise refeita regrava a série no mesmo caminho: só o
+    nome não invalidava) e quem recebe ganha uma cópia (o resolvedor nunca altera o que fica guardado)."""
+    import copy
+    chaves = sorted({c for a in analises.values() for c in (((a.get("sinais") or {}).get("energia") or {}).get("chave"),
+                                                           ((a.get("sinais") or {}).get("movimento") or {}).get("chave")) if c})
+    assin = _assinatura_analises(arm, projeto, chaves)
+    k = ("preparo", tuple(sorted(analises)), assin)
+    ent = _PREPARO.get(k) if assin is not None else None
+    if ent and time.monotonic() - ent["t"] < PREPARO_TTL_S:
+        return copy.deepcopy(ent["v"])
+    v = {"energias": _energias(arm, analises), "movimentos": _movimentos(arm, analises)}
+    if assin is not None:
+        _guardar_preparo(k, copy.deepcopy(v))
+    return v
 
 
 @etapa("direcao")
 def rodar(ctx) -> dict:
     from motor.provedores import provedor
+    t_etapa = time.monotonic()
     arm = armazem_b.Armazem(ctx)
     p = ctx.projeto
     try:
@@ -1635,11 +1855,9 @@ def rodar(ctx) -> dict:
     if ctx.cfg.cerebro == "fixture" and edl_fixo.ativo():
         return _dirigir_com_edl_fixo(ctx, arm, indice, chave, correcao)
     loja = Loja()
-    analises = {}
-    for k in arm.listar(f"derivados/{p}/"):
-        if k.endswith("/analise.json"):
-            a = arm.ler_json(k)
-            analises[a["arquivo"]["id"]] = a
+    t_leitura = time.monotonic()
+    analises = ler_analises(arm, p)                        # 17/12: do cache do processo quando nada mudou
+    t_leitura = time.monotonic() - t_leitura
     ctx.progresso(0.1, "Direção: o diretor está lendo o catálogo.")
     cerebro = provedor("cerebro", ctx.cfg)
     from motor.cerebro.sessao import AguardandoDiretor
@@ -1742,12 +1960,14 @@ def rodar(ctx) -> dict:
             r["edl"]["origem"]["regra_fixa"] = notas_fixa
     if usos_leitor:
         r["usos"] = usos_leitor + r["usos"]
+    tempos = dict(r.get("tempos") or {}, leitura_analises=round(t_leitura, 2), etapa=round(time.monotonic() - t_etapa, 2))
+    r["edl"]["origem"]["tempos_direcao"] = tempos     # 17/12: onde foi cada minuto da direção (medida de tempo da onda 11)
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": r["usos"], "total": total, "prompt_tokens_estimados": r["prompt_tokens"],
                                                     "direcao_tokens_estimados": r["direcao_tokens"], "checagens_edl": loja.avaliar_edl(r["edl"]),
-                                                    "juri": r.get("juri"), "memoria": r.get("memoria")})
+                                                    "juri": r.get("juri"), "memoria": r.get("memoria"), "tempos": tempos})
     arm.gravar_json(f"saidas/{p}/{v}/edl.json", r["edl"])
     anotar_trilha(ctx.cfg, p, v, r["edl"])          # 15/12 (onda 2): o livro de uso das trilhas (não repetir)
     passos.anotar(versao=v, dur=round(float(r["edl"]["duracao"])), falas=len(r["edl"]["voz"]))

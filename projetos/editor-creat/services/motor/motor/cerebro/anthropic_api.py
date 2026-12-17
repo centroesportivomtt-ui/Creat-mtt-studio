@@ -193,6 +193,7 @@ def esquema_para_api(s):
 
 class CerebroAnthropic:
     nome = "anthropic"
+    paralelo = True          # 17/12: o cliente HTTP aguenta chamadas simultâneas (diretores do ULTRA ao mesmo tempo)
 
     def __init__(self, cfg=None):
         self.cfg = cfg or config.carregar()

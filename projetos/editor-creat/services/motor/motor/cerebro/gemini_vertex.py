@@ -131,6 +131,7 @@ def _json(t: str) -> str:
 
 class CerebroGemini:
     nome = "gemini"
+    paralelo = True          # 17/12: chamadas HTTP independentes; no ULTRA pensa junto com os outros diretores
 
     def __init__(self, cfg=None):
         self.chave = os.environ.get("EDITOR_VERTEX_KEY", "").strip()

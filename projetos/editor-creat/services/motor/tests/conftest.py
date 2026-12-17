@@ -25,6 +25,16 @@ def _sem_nuvem_real(monkeypatch):
     # bloco 3 (03/12): o padrão da visão virou "auto" (Gemini quando há EDITOR_VERTEX_KEY). Uma chave real nesta máquina nunca
     # faz a suíte gastar: todo teste começa na visão local, e quem testa o Gemini liga no próprio teste (com _gerar falso).
     monkeypatch.setenv("EDITOR_VISAO", "local")
+    # 17/12 (frente de tempo): os caches do processo (análises do projeto, busca de b-roll por frase, «existe» do acervo no R2)
+    # nunca passam de um teste para o outro (nomes de projeto e de balde se repetem entre testes)
+    try:
+        from motor import biblioteca
+        from motor.etapas import broll_frase, direcao
+        monkeypatch.setattr(biblioteca, "_EXISTE", {})
+        monkeypatch.setattr(broll_frase, "_MEMO", {})
+        monkeypatch.setattr(direcao, "_PREPARO", {})
+    except Exception:  # noqa: BLE001
+        pass
     # 09/12: o descanso por cota (429) do Gemini vale para o processo todo; um teste não deixa modelo "descansando" para o outro
     try:
         from motor.cerebro import gemini_vertex

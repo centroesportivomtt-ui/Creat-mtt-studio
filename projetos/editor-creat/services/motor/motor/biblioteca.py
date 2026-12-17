@@ -79,9 +79,37 @@ def problema_licenca(lic: dict | None) -> str | None:
     return None
 
 
+# 17/12 (frente de tempo): no R2 cada `existe` é um HEAD (~0,1 s); a lista de trilhas e do acervo é conferida várias vezes
+# por direção (trilhas do resolvedor, caixa de ferramentas, troca de música). O SIM fica guardado por EXISTE_TTL_S; o NÃO é
+# sempre perguntado de novo (arquivo que acabou de subir entra na hora). Armazenamento local não usa o cache (stat é barato).
+EXISTE_TTL_S = 600
+_EXISTE: dict = {}
+
+
+def _remoto(arm) -> str | None:
+    for o in (arm, getattr(arm, "provedor", None)):
+        if o is not None and getattr(o, "s3", None) is not None:
+            return str(getattr(o, "bucket", "") or id(o))
+    return None
+
+
 def _audio_ok(arm, item: dict) -> bool:
     try:
-        return bool(item.get("chave")) and arm is not None and arm.existe(item["chave"])
+        if not item.get("chave") or arm is None:
+            return False
+        rem = _remoto(arm)
+        if rem is None:
+            return arm.existe(item["chave"])
+        k = (rem, item["chave"])
+        t = _EXISTE.get(k)
+        if t is not None and time.monotonic() - t < EXISTE_TTL_S:
+            return True
+        ok = arm.existe(item["chave"])
+        if ok:
+            if len(_EXISTE) > 5000:
+                _EXISTE.clear()
+            _EXISTE[k] = time.monotonic()
+        return ok
     except Exception:  # noqa: BLE001
         return False
 

@@ -124,6 +124,40 @@ def indexar_na_leitura(cfg, arm, projeto: str, *, analises: list[dict] | None = 
 
 
 # ================================================================ 2. apoio por frase, antes do resolvedor
+# 17/12 (frente de tempo): cada busca nova sobe um processo filho com o SigLIP (segundos a dezenas de segundos). No ULTRA a
+# mesma frase era buscada pelo resolvedor de cada diretor, do crítico e da direção seguinte do mesmo projeto. A resposta crua
+# (antes da nota mínima, que é aplicada sempre na saída) fica na memória do processo por MEMO_TTL_S.
+MEMO_TTL_S = 3600
+MEMO_MAX = 2000
+_MEMO: dict = {}
+
+
+def _guardar_memo(chave, achados: list) -> None:
+    if len(_MEMO) >= MEMO_MAX:
+        for k in sorted(_MEMO, key=lambda k: _MEMO[k][0])[: MEMO_MAX // 4]:
+            del _MEMO[k]
+    _MEMO[chave] = (time.monotonic(), [dict(h) for h in achados if isinstance(h, dict)])
+
+
+def _assin_indices(arm, p: str, acervo: bool, BR) -> tuple:
+    """Revisão 17/12: assinatura dos índices que a busca lê (vetores do projeto e, com `acervo`, do acervo). Fonte nova
+    indexada ou acervo que cresceu mudam o arquivo de vetores, a chave da memória muda e a frase é buscada de novo (antes a
+    memória de 1 h devolvia a busca velha, sem os planos da fonte nova)."""
+    prov = getattr(arm, "provedor", None)
+    out = []
+    for pref in [BR.prefixo_projeto(p)] + ([BR.CHAVE_ACERVO] if acervo else []):
+        k = f"{pref}/vetores.npy"
+        try:
+            if prov is not None and getattr(prov, "s3", None) is not None:
+                out.append((k, int(prov.tamanho(k))))
+            else:
+                st = arm.caminho(k).stat()
+                out.append((k, int(st.st_size), int(st.st_mtime_ns)))
+        except Exception:  # noqa: BLE001 - índice ainda não existe (ou não leu): vale como «ausente»
+            out.append((k, None))
+    return tuple(out)
+
+
 def buscador(arm, ctx, *, acervo: bool = True, vetorizador=None):
     """`buscar(frases) -> {frase: [achados]}` para o apoio por frase, ou None sem o modelo nesta máquina. Achado abaixo da
     nota mínima do apoio não volta. Frase que a etapa do catálogo já buscou (projetos/<p>/broll.json) não roda o modelo de
@@ -144,9 +178,20 @@ def buscador(arm, ctx, *, acervo: bool = True, vetorizador=None):
         except Exception:  # noqa: BLE001
             feito = {}
         out = {f: list(feito[f]) for f in frases if isinstance(feito.get(f), list) and feito[f]}
+        agora = time.monotonic()
+        assin = _assin_indices(arm, p, acervo, BR) if vetorizador is None and [f for f in frases if f not in out] else None
+        for f in frases:                    # 17/12: frase já buscada neste projeto (outro diretor, o crítico, a direção anterior)
+            ent = _MEMO.get((p, acervo, assin, f)) if f not in out and assin is not None else None
+            if ent and agora - ent[0] < MEMO_TTL_S:
+                out[f] = [dict(h) for h in ent[1]]
         novas = [f for f in frases if f not in out]
         if novas:
-            out.update(BR.buscar(cfg, arm, novas, projeto=p, acervo=acervo, vetorizador=vetorizador))
+            achou = BR.buscar(cfg, arm, novas, projeto=p, acervo=acervo, vetorizador=vetorizador)
+            out.update(achou)
+            if vetorizador is None and assin is not None:   # vetorizador de fora (testes, bancada) não entra na memória
+                for f in novas:
+                    if isinstance(achou.get(f), list):
+                        _guardar_memo((p, acervo, assin, f), achou[f])
         return {f: [h for h in out.get(f) or [] if isinstance(h, dict) and float(h.get("nota") or 0.0) >= piso] for f in frases}
     return buscar
 
