@@ -37,12 +37,13 @@ class Visiveis:
     def __init__(self, con):
         self.con = con
         self._memo: dict[str, tuple[str | None, set[str], dict[str, str]]] = {}
+        self._numeros: dict[str, dict[str, int]] = {}     # 17/12 (onda 10): id técnico -> número que o dono vê
 
     def _ler(self, pid: str | None) -> tuple[str | None, set[str], dict[str, str]]:
         pid = str(pid or "")
         if pid in self._memo:
             return self._memo[pid]
-        nome, internas, estados = None, set(), {}
+        nome, internas, estados, numeros = None, set(), {}, {}
         if ID.match(pid):
             try:
                 from motor.api import versoes as V
@@ -53,15 +54,23 @@ class Visiveis:
                         dados = json.loads(r["dados"] or "{}")
                     except ValueError:
                         dados = {}
-                    for v in self.con.execute("SELECT id, estado FROM versoes WHERE projeto=?", (pid,)):
+                    linhas = [dict(v) for v in self.con.execute("SELECT id, estado, criado FROM versoes WHERE projeto=?", (pid,))]
+                    for v in linhas:
                         estados[v["id"]] = v["estado"]
                         if V.interna(dados, v["id"], v["estado"]):
                             internas.add(v["id"])
                     internas |= {str(x) for x in (dados.get("internas") or []) if isinstance(x, str)}
+                    numeros = banco.numeros_mostrados(dados, linhas)
             except Exception:  # noqa: BLE001 - banco ilegível: na dúvida nada é mostrado (sem nome, sem versão)
-                nome, internas, estados = None, set(), {}
+                nome, internas, estados, numeros = None, set(), {}, {}
         self._memo[pid] = (nome, internas, estados)
+        self._numeros[pid] = numeros
         return self._memo[pid]
+
+    def rotulo(self, pid: str | None, v) -> str | None:
+        """17/12 (onda 10): "V20", o número que o dono vê (sem buraco, sem tentativa interna); None se a tela não a mostra."""
+        self._ler(pid)
+        return banco.rotulo(self._numeros.get(str(pid or "")) or {}, self.versao(pid, v))
 
     def nome(self, pid: str | None) -> str | None:
         return self._ler(pid)[0]
@@ -80,8 +89,9 @@ class Visiveis:
         return banco._sem_numero(txt, internas) if internas else txt
 
     def texto(self, pid: str | None, txt):
-        """Frase para a tela: sem número de tentativa interna e sem caminho do servidor."""
+        """Frase para a tela (escrita pelo sistema, com o número técnico): sem número de tentativa interna, com o número que o dono
+        vê (17/12, onda 10) e sem caminho do servidor."""
         if not isinstance(txt, str):
             return txt
         internas = self._ler(pid)[1]
-        return sem_caminho(banco._sem_numero(txt, internas) if internas else txt)
+        return sem_caminho(banco.para_o_dono(txt, internas, self._numeros.get(str(pid or ""))))

@@ -152,8 +152,16 @@ def _ficha(cfg, con, pid: str, n: int) -> str:
             linhas.append("; ".join(map(str, extra)))
     vs = acoes.versoes(con, pid)
     if vs:
-        aprov = acoes._dados(con, pid).get("aprovadas") or {}
-        linhas.append("Versões: " + ", ".join(f"{v['id']} {v['estado']}{' (aprovada)' if v['id'] in aprov else ''}" for v in vs))
+        dados = acoes._dados(con, pid)
+        aprov = dados.get("aprovadas") or {}
+        # 17/12 (onda 10, regra do dono: "não existe V26, V28"): o Marcos só vê as versões que passaram, numeradas sem buraco. A
+        # ficha mostra só essas, com o número dele; o id técnico vai entre parênteses para as ferramentas (campo versao)
+        num = banco.numeros_do_projeto(con, pid, dados)
+        vis = [v for v in vs if v["id"] in num]
+        if vis:
+            linhas.append("Versões que o Marcos vê (fale com ele SÓ pelo número dele, V1, V2...; nas ferramentas use o id técnico "
+                          "entre parênteses): " + ", ".join(f"V{num[v['id']]} (id {v['id']}) {v['estado']}"
+                                                            f"{' (aprovada)' if v['id'] in aprov else ''}" for v in vis))
     falas = repo.falas_recentes(con, pid, 5)
     if falas:
         linhas.append("Últimas falas do fio:")
@@ -167,6 +175,18 @@ def _seg(t: float) -> str:
     return f"{t:.2f}".rstrip("0").rstrip(".")
 
 
+def _rotulo_aberta(cfg, pid: str, contexto: dict | None) -> str | None:
+    """17/12 (onda 10): o número que o Marcos vê ("V20") da versão aberta no player (o site manda o id técnico)."""
+    v = (contexto or {}).get("versao")
+    if not v:
+        return None
+    try:
+        with _Con(cfg) as con:
+            return banco.rotulo_do_projeto(con, pid, v)
+    except Exception:  # noqa: BLE001 - sem o número, a mensagem vai com o id técnico como antes
+        return None
+
+
 def _renderizar(texto: str, contexto: dict | None) -> str:
     if not contexto:
         return texto
@@ -174,7 +194,9 @@ def _renderizar(texto: str, contexto: dict | None) -> str:
     if contexto.get("tela"):
         partes.append(f"tela: {contexto['tela']}")
     if contexto.get("versao"):
-        partes.append(f"versão aberta: {contexto['versao']}")
+        rot = contexto.get("versao_rotulo")
+        diferente = rot and str(rot).lower() != str(contexto["versao"]).lower()     # V1 = v1: sem o id repetido
+        partes.append(f"versão aberta: {rot} (id {contexto['versao']})" if diferente else f"versão aberta: {contexto['versao']}")
     if contexto.get("t_player") is not None:
         # 09/12 (achado 8): m:ss TRUNCADO (o que o player mostra ao dono) e os segundos com as casas decimais (o que vai em
         # tempo_s); arredondar para o segundo inteiro trocava a fala apontada perto da borda entre duas falas
@@ -451,7 +473,8 @@ class Mesa:
                 raise ErroConversa(503, "a conversa está desligada")
             if self.gasto_hoje(cfg) >= teto.teto_usd_dia(cfg) - 1e-9:
                 raise ErroConversa(429, f"chegou no teto de hoje (US$ {teto.teto_usd_dia(cfg):.2f}); a conversa volta à meia-noite".replace(".", ",", 1))
-            conteudo_txt = _renderizar(texto, contexto)
+            rot = await asyncio.to_thread(_rotulo_aberta, cfg, pid, contexto)
+            conteudo_txt = _renderizar(texto, {**contexto, "versao_rotulo": rot} if rot else contexto)
             dados = {"texto": texto, "via": via, **({"contexto": contexto} if contexto else {})}
             if self.rodando(pid):
                 turno = self.turno_de[pid]

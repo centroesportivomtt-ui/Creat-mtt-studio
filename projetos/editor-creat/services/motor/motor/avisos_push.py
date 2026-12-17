@@ -583,6 +583,20 @@ def _estado_gravado(cfg, pid: str) -> tuple[str | None, str | None]:
         con.close()
 
 
+def _rotulo(cfg, pid: str, versao) -> str | None:
+    """17/12 (onda 10): o número que o dono vê ("V20") da versão técnica (v29); None se a tela não a mostra (tentativa interna)."""
+    caminho = pathlib.Path(cfg.banco)
+    if not versao or str(versao) == "-" or not caminho.is_file():
+        return None
+    from motor import banco
+    con = sqlite3.connect(f"{caminho.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+    con.row_factory = sqlite3.Row
+    try:
+        return banco.rotulo_do_projeto(con, pid, versao)
+    finally:
+        con.close()
+
+
 def _dono(cfg, pid: str) -> str | None:
     """Quem criou o projeto (projetos.dados.usuario, gravado pelo cabeçalho x-editor-usuario do site). None = sem dono."""
     caminho = pathlib.Path(cfg.banco)
@@ -625,7 +639,11 @@ def _processar(item: dict) -> None:
         dono = _dono(cfg, pid)
     except sqlite3.Error:
         dono = None
-    r = enviar_todos(cfg, montar(item["tipo"], pid, nome, item.get("versao"), item.get("motivo")), _topico(f"projeto:{pid}"),
+    try:                                           # 17/12 (onda 10): o aviso leva o número que o dono vê, nunca o técnico
+        versao = _rotulo(cfg, pid, item.get("versao"))
+    except sqlite3.Error:
+        versao = None
+    r = enviar_todos(cfg, montar(item["tipo"], pid, nome, versao, item.get("motivo")), _topico(f"projeto:{pid}"),
                      dono=dono, casa=True)         # o dono da creat.MTT também recebe o aviso dos projetos da equipe
     log.info("avisos: %s enviado(s), %s falha(s) (%s)", r["enviados"], r["falhas"], item["tipo"])
 

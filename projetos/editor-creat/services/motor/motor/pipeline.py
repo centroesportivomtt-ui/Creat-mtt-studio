@@ -363,15 +363,14 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
                                 **({"regra_fixa": fixas} if fixas else {}),
                                 "tecnico": {"versao": alvo, "resumo": str(saida.get("resumo") or "")[:600],
                                             "checagens": [c.get("id") for c in saida.get("checagens") or []]}})
-            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar (tentativa {n + nb + 2} de "
-                               f"{MAX_TENTATIVAS_TOTAL}): {falhou}.")
+            # 17/12 (onda 10): nada de "tentativa 3 de 6" para o dono; o contador vai estruturado no evento acima
+            banco.mudar_estado(con, projeto, "dirigindo", f"Ajustando sozinho antes de mostrar: {falhou}.")
         else:
             # 09/12 (teste no ar): a faixa dizia "voz_externa, logo_100". O dono lê o nome da conferência, não o código.
             banco.emitir(con, projeto, "qa_reprovado", etapa="qa", alvo=alvo,
                          mensagem=f"{str(alvo).upper()} não passou ({falhou}); corrigindo sozinho.", dados=saida)
             # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
-            banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()} (tentativa {n + 1} de "
-                               f"{MAX_CORRECOES_AUTOMATICAS}): {falhou}.")
+            banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()}: {falhou}.")   # 17/12: sem "tentativa N de M"
         return
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): a rodada parou; a próxima começa com a cota inteira
     if interna:
@@ -465,7 +464,17 @@ def liberar_interna(con, projeto: str, versao) -> None:
         d["tentativas"] = tent[-60:]
         d.pop("precisa_de_voce", None)
         _fechar_rodada(d)                       # 16/12: versão aprovada fecha a rodada; o próximo pedido tem as 3 tentativas dele
+        fixar_numeros(con, projeto, d)          # 17/12 (onda 10): a versão aparece com o número seguinte ao que o dono viu
     _mexer_dados(con, projeto, mexer)
+
+
+def fixar_numeros(con, projeto: str, d: dict) -> dict[str, int]:
+    """17/12 (onda 10, regra do dono: "não existe V26, V28"): grava em dados["numeros_mostrados"] o número que o dono vê de cada
+    versão visível (sem buraco, sem contar tentativa interna). Versão já numerada nunca muda; a de antes da onda 10 entra pela
+    posição entre as visíveis."""
+    linhas = [dict(r) for r in con.execute("SELECT id, estado, criado FROM versoes WHERE projeto=?", (projeto,))]
+    d[banco.NUMEROS] = banco.numeros_mostrados(d, linhas)
+    return d[banco.NUMEROS]
 
 
 def _fechar_rodada(d: dict) -> None:
@@ -524,7 +533,8 @@ def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) 
     from motor.api.motivos_qa import frase_do_que_falta
     falta = frase_do_que_falta(saida.get("checagens") or [], parou=True)     # fecho da onda 9: o editor parou aqui
     n_tent = len([t for t in laco.get("tentativas") or [] if isinstance(t, dict)])
-    msg = f"Parei antes de gastar mais ({n_tent} tentativa{'s' if n_tent != 1 else ''} interna{'s' if n_tent != 1 else ''}, nenhuma mostrada): {falta}"
+    # 17/12 (onda 10, regra do dono): a frase diz só o que falta; quantas tentativas internas houve é engenharia (vai em dados)
+    msg = f"Parei antes de gastar mais: {falta}"
     d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": alvo, "em": banco.agora_iso(),
                             "barram": [c.get("id") for c in saida.get("checagens") or [] if not c.get("ok")]}
     d.pop("melhor_versao", None)

@@ -124,6 +124,18 @@
       ],
       "description": "só versão que a tela mostra"
      },
+     "rotulo": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^V[0-9]{1,4}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "17/12 (onda 10): o número que o dono vê (V1, V2... sem buraco, sem tentativa interna); `versao` continua o id técnico"
+     },
      "versao_tecnica": {
       "type": "string",
       "description": "engenharia: tentativa interna (a tela não mostra)"

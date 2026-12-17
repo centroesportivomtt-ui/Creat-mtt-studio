@@ -125,7 +125,8 @@ def test_v3_tira_a_v2_da_pagina(ligado, s3, amb):
     _mandar(con, "v3")
     _rodar(cfg, con, arm, "v3")
     ks = [i["k"].rsplit("/", 1)[1] for i in _indice(s3)["itens"]]
-    assert ks == ["Cerveja_Lavinia_capa_v3.jpg", "Cerveja_Lavinia_v3.mp4"]
+    # 17/12 (onda 10): o nome leva o número que o dono viu (v2 e v3 técnicas são a V1 e a V2 dele), nunca o id técnico
+    assert ks == ["Cerveja_Lavinia_capa_v2.jpg", "Cerveja_Lavinia_v2.mp4"]
     assert _ent(con, "v2")["estado"] == "substituida" and _ent(con, "v2")["substituida_por"] == "v3"
     # a v2 atrasada na fila (aprovada antes) não volta para a página por cima da v3
     banco.atualizar_dados(con, "p1", lambda d: d["entregas"]["v2"].update(estado="pendente"))

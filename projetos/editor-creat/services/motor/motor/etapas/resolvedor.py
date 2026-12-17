@@ -644,12 +644,14 @@ class Resolvedor:
             depois = [a for k, c, a, _ in usos if k != ch and c == rf["clipe"] and a > w1 - 1e-6]
             antes = [b for k, c, _, b in usos if k != ch and c == rf["clipe"] and b < w0 + 1e-6]
             self._fala_no_vale = rf.get("id")          # 16/12 (onda 8): a marca da outra pessoa medida leva o id da fala
+            self._raiz_perdeu = set()                   # 17/12 (onda 10): pontas em que a raiz da fala colada tirou uma palavra
             pecas, coladas, notas = self._no_vale(rf["clipe"], rf["pecas"], pal, ws, we,
                                                   teto=min(depois) if depois else None, piso=max(antes) if antes else None)
             self._fala_no_vale = None
             s0, s1 = pecas[0][0], pecas[-1][1]
             dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1]
-            i0, i1 = min([ws] + dentro), max([we] + dentro)
+            i0 = min(dentro) if dentro and "inicio" in self._raiz_perdeu else min([ws] + dentro)
+            i1 = max(dentro) if dentro and "fim" in self._raiz_perdeu else max([we] + dentro)
             if (i0, i1) != (ws, we):
                 rf["palavras"] = aplicar_corrigir(pal[i0:i1 + 1], rf["corrigir"])
             rf.update(pecas=pecas, coladas=coladas, s0=s0, s1=s1, i0=i0, i1=i1)
@@ -664,7 +666,7 @@ class Resolvedor:
         nunca volta para antes do fim da anterior (v173). Devolve (peças, coladas, notas); coladas[k] = [nota do começo colado
         ou None, nota do fim colado ou None, fade do fim (s) ou None]."""
         out, notas = [], []
-        for a, b in pecas:
+        for kp, (a, b) in enumerate(pecas):
             fid = self.fonte_de(cid, a)
             ev = self._env(fid)
             if ev is None:
@@ -683,6 +685,13 @@ class Resolvedor:
             rf = AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
                                 teto=(teto - off) if teto is not None else None, estender=estender, prox=prox,
                                 dialogo=dialogo, ini_peca=a - off)
+            # 17/12 (onda 10, frente B): a ponta que cai em fala que CONTINUA colada (palavra seguinte sem pausa) se resolve aqui,
+            # na raiz: estende até a pausa real (curto) ou perde uma palavra; sem nenhum dos dois, o passo 3 (tirar a peça) roda
+            # depois de o EDL existir (`_raiz_tirar`). Nada disso gasta tentativa nem pergunta ao dono.
+            ri, rf = self._raiz(env, off, pal, idx, a, b, ri, rf, estender, kp == 0, kp == len(pecas) - 1, teto, piso)
+            if rf["como"] == "fora":
+                notas.append(rf["nota"])
+                continue
             # 16/12 (onda 7): a ponta que volta colada vai com o motivo da conferência (a régua que vai reprovar): o portão
             # segura ANTES de montar, em vez de a versão nascer e a conferência descobrir depois.
             if ri["como"] == "colada":
@@ -702,6 +711,8 @@ class Resolvedor:
                 if r["como"] == "estendido":
                     self._vales["estendidos"] += 1
                     notas.append(r["nota"])
+                elif r["como"] == "raiz":
+                    notas.append(r["nota"])
             out.append([a2, b2, ri["nota"] if ri["como"] == "colada" else None, rf["nota"] if rf["como"] == "colada" else None,
                         rf.get("fade")])
         juntas = [out[0]]
@@ -712,6 +723,92 @@ class Resolvedor:
             else:
                 juntas.append(q2)
         return [(q[0], q[1]) for q in juntas], [[q[2], q[3], q[4]] for q in juntas], notas
+
+    def _raiz(self, env: dict, off: float, pal: list, idx: list, a: float, b: float, ri: dict, rf: dict, estender,
+              primeira: bool, ultima: bool, teto: float | None, piso: float | None) -> tuple[dict, dict]:
+        """17/12 (onda 10, frente B; p_03f1398673 v26-v28, «gestão» em C03 ~126 s): a ponta da fala (começo da 1a peça, fim da
+        última) que voltou `colada` com a fala CONTINUANDO colada (a palavra transcrita vizinha sem pausa) e que a conferência
+        reprova é resolvida aqui, antes de montar: 1) estende até a próxima pausa real, no máximo `raiz_estender_max` do ritmo
+        (padrão `raiz_fala.ESTENDER_MAX_S`), sem entrar em palavra de outra fala da direção; 2) senão perde UMA palavra e corta na
+        pausa. Sem os dois, a ponta segue colada como antes e o passo 3 (tirar a peça) roda em `_raiz_tirar`. A palavra vizinha
+        que é de OUTRA fala da direção fica de fora (a junção resolve). `a`, `b`, `teto`, `piso` em tempo da fonte."""
+        from motor.etapas import raiz_fala as RZ
+        if not idx:
+            return ri, rf
+        lim = float(self.r.get("raiz_estender_max", RZ.ESTENDER_MAX_S))
+        if ultima and rf["como"] == "colada" and idx[-1] + 1 < len(pal):
+            w = pal[idx[-1] + 1]
+            prox = float(w[0]) - off
+            if not (teto is not None and teto <= float(w[0]) + 1e-3) and RZ.continua_colada(prox, rf["s"]) \
+                    and AV.motivos_do_fim(env, rf["s"], pal, off):
+                r = RZ.estender_fim(env, b - off, pal, off, prox, (teto - off) if teto is not None else None, lim, estender) \
+                    or RZ.recuar_fim(env, pal, off, idx, a - off)
+                if r is None and len(idx) == 1 and not primeira:
+                    # a última peça é UMA palavra depois de uma pausa (o aperto de pausa já cortou ali): perder a palavra é perder
+                    # a peça; a peça anterior da mesma fala já termina na pausa
+                    r = {"s": None, "palavra": str(pal[idx[0]][2]), "como": "fora",
+                         "nota": f"fala colada sem pausa depois de «{pal[idx[0]][2]}»: a palavra sai e a fala termina na pausa antes "
+                                 "dela (raiz, antes de montar)"}
+                if r:
+                    if r.get("palavra"):
+                        self.__dict__.setdefault("_raiz_perdeu", set()).add("fim")
+                    self._vales["raiz"] = self._vales.get("raiz", 0) + 1
+                    rf = {"s": r["s"], "como": r.get("como", "raiz"), "nota": r["nota"]}
+        if primeira and ri["como"] == "colada" and idx[0] > 0:
+            w = pal[idx[0] - 1]
+            ant = float(w[1]) - off
+            if not (piso is not None and piso >= float(w[1]) - 1e-3) and RZ.continua_colada(ant, ri["s"]) \
+                    and not AV.inicio_passa(env, ri["s"])[0]:
+                r = RZ.estender_inicio(env, a - off, pal, off, ant, (piso - off) if piso is not None else None, lim, estender) \
+                    or RZ.avancar_inicio(env, pal, off, idx, b - off)
+                if r:
+                    if r.get("palavra"):
+                        self.__dict__.setdefault("_raiz_perdeu", set()).add("inicio")
+                    self._vales["raiz"] = self._vales.get("raiz", 0) + 1
+                    ri = {"s": r["s"], "como": "raiz", "nota": r["nota"]}
+        return ri, rf
+
+    def _raiz_tirar(self, edl: dict) -> None:
+        """17/12 (onda 10, frente B, passo 3): a ponta que ficou colada e que a conferência reprova (`cortes_vale.reprovaveis`),
+        sem pausa perto nem palavra a perder, sai do filme AQUI, antes de montar: a peça sai e o filme emenda na fala seguinte
+        (`conserto_local.pode_tirar` + `tirar_trecho`, as mesmas do conserto), com registro em qa.riscos. Antes a versão nascia,
+        o portão barrava e o conserto gastava 3 tentativas para chegar na mesma pergunta ao dono. Peça que o roteiro não dispensa
+        (gancho, fecho, bloco de função que não sai, trecho grande, camada de tela cheia ou logo) fica e o portão segura como antes."""
+        rep = self._vales.get("reprovaveis") or []
+        if not rep or not edl.get("voz"):
+            return
+        from motor.etapas import conserto_local as CL
+        from motor.etapas import raiz_fala as RZ
+        fica, tirados = [], []
+        for r in rep:
+            v = next((x for x in edl["voz"] if x.get("fala") == r.get("fala") and x.get("fonte") == r.get("fonte")
+                      and abs(float(x["s1" if r.get("ponta") == "fim" else "s0"]) - float(r.get("s") or 0)) < 0.06), None)
+            if v is None:
+                if not any(t.get("fala") == r.get("fala") for t in tirados):
+                    fica.append(r)
+                continue
+            ok, motivo = CL.pode_tirar(edl, v)
+            if not ok:
+                fica.append(dict(r, raiz=f"não sai sozinha: {motivo}"))
+                continue
+            d = float(v["t1"]) - float(v["t0"])
+            CL.tirar_trecho(edl, v)
+            tirados.append({"fala": r.get("fala"), "id": v["id"], "ponta": r.get("ponta"), "fonte": r.get("fonte"), "s": r.get("s"),
+                            "texto": v.get("texto")})
+            aviso = (f"fala {r.get('fala')}: «{str(v.get('texto') or '')[:50]}» saiu do filme antes de montar: a fala segue colada "
+                     f"sem pausa ({r.get('ponta')} em {_br(float(r.get('s') or 0))} s), não há pausa a até "
+                     f"{_br(float(self.r.get('raiz_estender_max', RZ.ESTENDER_MAX_S)))} s nem palavra a perder, e o roteiro fecha sem ela "
+                     f"({_br(d)} s de fala a menos; o filme emenda na fala seguinte)")
+            self.avisos.append(aviso)
+            riscos = edl.setdefault("qa", {}).setdefault("riscos", [])
+            if aviso not in riscos:
+                riscos.append(aviso)
+        if fica == rep and not tirados:
+            return
+        self._vales["reprovaveis"] = fica
+        if tirados:
+            self._vales["tirados_raiz"] = self._vales.get("tirados_raiz", []) + tirados
+        edl.setdefault("origem", {})["cortes_vale"] = dict(self._vales)
 
     def _estender(self, env: dict, off: float, chave: str, a: float, b: float, notas: list):
         """Pode estender a peça pela fala colada? Fora do diálogo, sim. No diálogo (vozes "varias"), só quando a continuação é da
@@ -1306,6 +1403,7 @@ class Resolvedor:
         except Exception as e:  # noqa: BLE001 - a guarda nova nunca derruba a resolução: o portão mede de novo antes de montar
             self.avisos.append(f"a régua da fala alheia na borda não rodou ({type(e).__name__}); o portão mede antes de montar")
         self._sem_voz_sobreposta(edl)
+        self._raiz_tirar(edl)                     # 17/12 (onda 10): passo 3 da raiz da fala colada, antes de montar
         return edl
 
     def _bordas_alheias(self, edl: dict, voz_l: list[dict]) -> None:

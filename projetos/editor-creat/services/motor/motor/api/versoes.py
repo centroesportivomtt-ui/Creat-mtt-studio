@@ -92,10 +92,13 @@ def listar(pid: str):
         out = []
         dados_p = json.loads(con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()["dados"] or "{}")
         ent_r2 = (dados_p.get("entregas") or {}) if entregas_r2.ligado() else {}
-        for r in con.execute("SELECT * FROM versoes WHERE projeto=? ORDER BY criado", (pid,)):
-            d = dict(r)
+        linhas = [dict(r) for r in con.execute("SELECT * FROM versoes WHERE projeto=? ORDER BY criado", (pid,))]
+        numeros = banco.numeros_mostrados(dados_p, linhas)      # 17/12 (onda 10): V1, V2... sem buraco, só das que o dono viu
+        internas_ids = {d["id"] for d in linhas if interna(dados_p, d["id"], d.get("estado"))}
+        for d in linhas:
             if interna(dados_p, d["id"], d.get("estado")):
                 continue                     # 16/12 (onda 7): tentativa interna não vai para a tela
+            d["numero_mostrado"], d["rotulo"] = numeros.get(d["id"]), banco.rotulo(numeros, d["id"])
             base = f"saidas/{pid}/{d['id']}"
             qa = _ler(arm, f"{base}/qa.json")
             ent = _ler(arm, f"{base}/entrega.json")
@@ -125,6 +128,11 @@ def listar(pid: str):
             o = d.get("origem") if isinstance(d.get("origem"), dict) else None
             if o and o.get("de") and interna(dados_p, str(o["de"])):
                 o["de"], o["depois_de_tentativas_internas"] = None, True
+            if o:                            # 17/12 (onda 10): "veio da V19" no número que o dono vê; `de` continua técnico
+                if o.get("de"):
+                    o["de_rotulo"] = banco.rotulo(numeros, o["de"])
+                if isinstance(o.get("mudancas"), list):
+                    o["mudancas"] = [banco.para_o_dono(x, internas_ids, numeros) for x in o["mudancas"]]
         return {"projeto": pid, "versoes": out}
 
 

@@ -20,7 +20,9 @@ export type Palco = { nome: string; estado: string; rotuloEstado: string; classe
 const NIMBUS = quem('Nimbus');
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
-export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco; arquivos: string[] }) {
+// 17/12 (tela nova): `semGastoZerado` esconde a linha "Conversa hoje: US$ 0,00 de US$ 0,00" quando o teto do dia é zero (sem
+// teto não há o que mostrar). Sem a opção (tela atual), fica como sempre foi.
+export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Conversa; palco: Palco; arquivos: string[]; semGastoZerado?: boolean }) {
   const { montado, fio } = c;
   const rascunho = fio.rascunho;
   const rodando = montado.rodando;
@@ -266,7 +268,7 @@ export default function Fio({ c, palco, arquivos }: { c: Conversa; palco: Palco;
           <span className="fio__vivo-texto">{fio.semSinal ? 'sem sinal · reconectando…' : fio.conectado ? 'ao vivo' : 'reconectando…'}</span>
         </span>
       </header>
-      {gasto && (
+      {gasto && !(semGastoZerado && !(gasto.teto > 0)) && (
         <p className="fio__gasto" data-teste="fio-gasto" data-perto={perto80}>
           Conversa hoje: <b>{usd(gasto.gasto)}</b> de {usd(gasto.teto)}{perto80 && gasto.gasto < gasto.teto ? ' · perto do teto do dia' : ''}
         </p>

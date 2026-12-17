@@ -173,7 +173,7 @@ def _uso_publico(R, vis: Visiveis, u: dict) -> dict:
     v = vis.versao(pid, u.get("versao"))
     out = {"quando": u.get("quando"), "funcao": u.get("funcao"), "ferramenta": u.get("ferramenta"),
            "ferramenta_nome": _ferramenta(R, u.get("ferramenta")).get("nome") or u.get("ferramenta"),
-           "projeto": pid if vis.nome(pid) else None, "projeto_nome": vis.nome(pid), "versao": v,
+           "projeto": pid if vis.nome(pid) else None, "projeto_nome": vis.nome(pid), "versao": v, "rotulo": vis.rotulo(pid, v),
            "custo_usd": round(float(_num(u.get("custo_usd")) or 0.0), 5), "estimado": bool(u.get("estimado")),
            "porque": vis.texto(pid, u.get("porque")), "detalhe": vis.texto(pid, u.get("detalhe"))}
     if u.get("versao") and v is None:
@@ -240,6 +240,7 @@ def _pedido_publico(vis: Visiveis, p: dict, agora: str) -> dict:
     out["projeto_nome"] = vis.nome(pid)
     tecnica = p.get("versao_tecnica") or p.get("versao")
     out["versao"] = vis.versao(pid, p.get("versao"))                 # só a versão que a tela mostra
+    out["rotulo"] = vis.rotulo(pid, out["versao"])                   # 17/12 (onda 10): o número que o dono vê ("V20")
     if tecnica and out["versao"] is None:
         out["versao_tecnica"] = tecnica
     for k in TEXTOS_PEDIDO:
