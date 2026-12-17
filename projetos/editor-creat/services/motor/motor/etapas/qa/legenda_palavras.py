@@ -361,6 +361,12 @@ def problemas(edl: dict, palavras_por_fonte: dict, *, nomes: set | None = None, 
     return out
 
 
+def _norm_txt(t) -> str:
+    import unicodedata as _u
+    t = _u.normalize("NFKD", str(t or "").lower())
+    return "".join(c for c in t if c.isalnum())
+
+
 def corrigir_legenda(edl: dict, probs: list[dict]) -> tuple[dict, list[str]]:
     """O conserto na raiz (puro): cada palavra duvidosa sai de `legendas.palavras` (ou vira a `forma` confirmada), achada pelo
     índice E pelo tempo e texto (o índice velho não apaga a palavra errada). Nenhuma outra palavra muda de tempo.
@@ -373,11 +379,15 @@ def corrigir_legenda(edl: dict, probs: list[dict]) -> tuple[dict, list[str]]:
     notas, tirar = [], set()
     for pr in probs:
         i = pr.get("i")
-        ok = isinstance(i, int) and 0 <= i < len(pal) and str(pal[i][2]) == str(pr.get("texto")) \
-            and abs(float(pal[i][0]) - float(pr.get("t0", pal[i][0]))) < 1e-3
+        # 17/12 (prova 4 do filme 1, v41): a conferência arredonda o tempo (65,679 x 65,68 no EDL) e a tolerância de 1 ms deixava
+        # a palavra sem achar; o conserto não mudava nada, a volta ia ao diretor e o editor parava perguntando. Agora: mesmo texto
+        # (sem pontuação nem caixa) a até 60 ms; senão o mais perto a até 0,5 s.
+        alvo_txt = _norm_txt(pr.get("texto"))
+        t_pr = float(pr.get("t0", -9))
+        ok = isinstance(i, int) and 0 <= i < len(pal) and _norm_txt(pal[i][2]) == alvo_txt and abs(float(pal[i][0]) - t_pr) < 0.06
         if not ok:
-            i = next((k for k, w in enumerate(pal) if str(w[2]) == str(pr.get("texto"))
-                      and abs(float(w[0]) - float(pr.get("t0", -9))) < 1e-3), None)
+            cand = [(abs(float(w[0]) - t_pr), k) for k, w in enumerate(pal) if _norm_txt(w[2]) == alvo_txt and abs(float(w[0]) - t_pr) < 0.5]
+            i = min(cand)[1] if cand else None
         if i is None:
             continue
         onde = f"{float(pal[i][0]):.2f} s".replace(".", ",")
