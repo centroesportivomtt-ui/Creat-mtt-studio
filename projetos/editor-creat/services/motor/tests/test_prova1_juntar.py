@@ -34,3 +34,13 @@ def test_frase_tese_nunca_sai_sozinha():
     z = next(x for x in e["voz"] if x["id"] == "Z")
     ok, motivo = CL.pode_tirar(e, z)
     assert not ok and "mostra" in motivo
+
+
+def test_fim_medido_pela_conferencia():
+    e = _edl()
+    e["voz"] = [x for x in e["voz"] if x["id"] != "B4.0.3"]
+    v = next(x for x in e["voz"] if x["id"] == "B4.0.2")
+    prob = {"onde": "fim", "motivo": "a fala continua depois do corte em 126.81 s, até 127.18 s (não é diálogo colado: a mesma pessoa continuando)"}
+    assert CL.fim_medido(e, v, prob) == 127.3
+    assert CL.fim_medido(e, v, dict(prob, motivo="a fala continua até 127.18 s (outra pessoa)")) is None
+    assert CL.fim_medido(e, v, dict(prob, motivo="... até 129.9 s ... mesma pessoa continuando")) is None

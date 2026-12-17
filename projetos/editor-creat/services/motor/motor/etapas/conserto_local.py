@@ -986,7 +986,9 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                     elif a in mem["repetidos"] and not diretor_ja:
                         # 17/12: o que já foi tentado não repete; a saída que ainda não rodou nesta linhagem (juntar com a vizinha da
                         # mesma gravação, nova na prova do filme 1) ainda tem a vez antes do diretor e da pergunta ao dono
-                        locais = [e for e in locais if e == "juntar_vizinha" and e not in (mem.get("tentou") or {}).get(a, [])]
+                        locais = [e for e in locais if e in ("juntar_vizinha", "fim_medido") and e not in (mem.get("tentou") or {}).get(a, [])]
+                    if "fim_medido" in locais and (v is None or fim_medido(novo, v, x) is None):
+                        locais = [e for e in locais if e != "fim_medido"]
                     if "juntar_vizinha" in locais and (v is None or "mesma pessoa continuando" not in str(x.get("motivo") or "")
                                                        or vizinha_da_mesma_fonte(novo, v, lado) is None):
                         locais = [e for e in locais if e != "juntar_vizinha"]   # sem vizinha da mesma gravação: nem conta como tentada
@@ -1004,6 +1006,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                                 aparar.append((v["id"], lado, round(c + off, 3)))
                                 achou = True
                                 break
+                        elif est == "fim_medido" and lado == "s1":
+                            novo_s1 = fim_medido(novo, v, x)
+                            if novo_s1 is not None:
+                                ponto = {"s1": novo_s1}
                         elif est == "juntar_vizinha":
                             viz = vizinha_da_mesma_fonte(novo, v, lado)
                             if viz is not None:
@@ -1683,7 +1689,11 @@ def casar_tom_sala(edl: dict, valor: dict, fontes=None) -> tuple[list[str], str 
 # MESMA gravação com 0,7 s entre elas; a fala segue até 127,18 s (som que a transcrição não pegou) e nenhuma régua de pausa acha
 # corte. Juntar as duas (a ponta vai até a peça vizinha da mesma fonte) tira o corte de dentro da fala, sem perder roteiro.
 JUNTAR_MAX_S = 1.2
-SAIDAS_LOCAIS = ("pausa", "recuo_limpo", "estender_limpo", "outra_fala", "juntar_vizinha")   # sem custo e sem perder roteiro: todas na MESMA volta
+# 17/12 (prova 3 do filme 1, v39): a direção nova terminou o bloco em «gestão» (sem peça vizinha para juntar). O portão MEDE onde a
+# fala acaba ("a fala continua depois do corte em 126.81 s, até 127.18 s"): o fim vai até lá + FIM_MEDIDO_FOLGA_S, se for perto.
+FIM_MEDIDO_MAX_S = 1.0
+FIM_MEDIDO_FOLGA_S = 0.12
+SAIDAS_LOCAIS = ("pausa", "recuo_limpo", "estender_limpo", "outra_fala", "juntar_vizinha", "fim_medido")   # sem custo e sem perder roteiro: todas na MESMA volta
 SAIDA_DIRETOR = "trocar_trecho_diretor"
 SAIDA_TIRAR = "tirar_trecho"               # 17/12 (onda 10): na mesma volta em que as saídas locais falham (antes do diretor), se pode_tirar
 ESTENDER_LIMPO_MAX_S = 6.0                 # a fala anda no máximo isto até o próximo fim de frase limpo
@@ -1940,6 +1950,26 @@ def _mesma_voz(peca, cont, sr: int, assinador=None) -> tuple[bool, str]:
             return cos >= FC.OUTRA_COS, f"assinatura {cos:.2f}"
     eh, quem = FC.outra_pessoa(peca, cont, sr, None)
     return eh is not True, quem
+
+
+def fim_medido(edl: dict, v: dict, problema: dict) -> float | None:
+    """O fim da peça pode ir até onde a conferência MEDIU que a fala acaba ("... até 127.18 s")? Só quando é perto
+    (FIM_MEDIDO_MAX_S), a mesma pessoa continua (o motivo diz) e não entra na peça seguinte da mesma fonte. -> novo s1 ou None."""
+    import re as _re
+    mot = str(problema.get("motivo") or "")
+    if problema.get("onde") != "fim" or "mesma pessoa continuando" not in mot:
+        return None
+    m = _re.search(r"até (\d+(?:\.\d+)?) s", mot)
+    if not m:
+        return None
+    fim = float(m.group(1)) + FIM_MEDIDO_FOLGA_S
+    s1 = float(v["s1"])
+    if not (s1 < fim <= s1 + FIM_MEDIDO_MAX_S):
+        return None
+    for q in edl.get("voz") or []:
+        if q is not v and q.get("fonte") == v.get("fonte") and float(q["s0"]) > float(v["s0"]) and float(q["s0"]) < fim + 0.05:
+            return None
+    return round(fim, 3)
 
 
 def vizinha_da_mesma_fonte(edl: dict, v: dict, lado: str) -> float | None:
