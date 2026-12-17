@@ -321,7 +321,8 @@ def test_conserto_real_v8_v9_mira_com_a_regua_da_conferencia_e_escala(tmp_path):
     v10, feitos10, rest10 = CL.consertar(e9, _real_json("qa_v9.json"), fontes=Fontes(e9, None, None), cfg=cfg)
     antes = {p["id"]: p.get("som_direto_db") for p in e9["planos"]}
     mudos = sorted(p["id"] for p in v10["planos"] if p.get("som_direto_db") is None and antes.get(p["id"]) is not None)
-    assert mudos == ["P00", "P05", "P11", "P16"] and rest10 == [] and len(feitos10) == 1
+    # 17/12 (onda 12): os avisos de imagem e som de fundo do mesmo relatório entram na mesma volta (nota_de_imagem)
+    assert mudos == ["P00", "P05", "P11", "P16"] and rest10 == [] and len([f for f in feitos10 if not CL.nota_de_imagem(f)]) == 1
     assert v10["origem"][CL.MEMORIA]["tentou"]["voz_externa:P00"] == ["mutar_apoio"]
     assert next(v for v in v10["voz"] if v["id"] == "B6.0.0")["s1"] == 44.46          # o fim que a régua de hoje aprova fica
     assert PV.sem_estrategia_nova(v10, [FALA_B6]) == []

@@ -234,6 +234,12 @@ def montar_master(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, fin
     prog(0.6, f"Master 4K: composição e a única codificação (H.264 High, CRF {crf()}, {preset()})")
     t = time.time()
     video = trabalho / "video_4k.mp4"
+    if any(e.get("tipo") == "janela_tela" and not e.get("quad") for e in edl4.get("efeitos") or []):
+        try:                                                 # 18/12: a mesma região do filme (a visão já está no cache)
+            from motor.etapas.montagem import janela_visao as JV
+            JV.completar_regioes(edl4, res_pl, cfg)
+        except Exception:  # noqa: BLE001, S110 - sem região, o trecho sai como gravado (como no filme)
+            pass
     res_comp = COMP.compor(edl4, res_pl, res_ov.get("dir"), None, video, partes=1, crf=crf(), preset=preset(),
                            threads=max(2, nucleos() // 2), nice=nice, so_video=True, dir_overlay_atras=res_at.get("dir"),
                            recortador=PESSOA.recortador_para(edl4, cfg),

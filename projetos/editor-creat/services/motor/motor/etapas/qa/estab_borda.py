@@ -72,6 +72,13 @@ def _planos_estab(c) -> tuple[list[dict], int, set]:
     return out, sem_registro, {p["id"] for p in out}
 
 
+def ids_sem_registro(c) -> list[str]:
+    """17/12 (onda 12): os planos "auto" que vieram do cache sem registro de estabilização (não medidos). Vão no relatório para o
+    conserto saber quais são (a montagem desta onda refaz e mede o clipe sem registro; ver montagem/planos.refazer_sem_registro)."""
+    reg = ((getattr(c, "montagem", None) or {}).get("planos") or {})
+    return [p["id"] for p in c.edl.get("planos") or [] if p.get("estab", "auto") == "auto" and "estab" not in (reg.get(p.get("id")) or {})]
+
+
 def _excluir(c, p) -> list[tuple[float, float]]:
     """Intervalos (tempo do filme) que não entram na medida: efeitos do EDL, tela cheia e tremor de impacto do plano."""
     from motor.etapas.montagem import fx as FX
@@ -375,7 +382,8 @@ def checar(c):
     planos, sem_registro, estab_ids = _planos_estab(c)
     nota_cache = f"; {sem_registro} plano(s) vindo(s) do cache sem registro de estabilização (não medidos)" if sem_registro else ""
     if not planos:
-        return {"ok": True, "detalhe": "nenhum plano estabilizado: não se aplica" + nota_cache}
+        return {"ok": True, "detalhe": "nenhum plano estabilizado: não se aplica" + nota_cache,
+                **({"valor": {"planos": [], "sem_registro": ids_sem_registro(c)[:40]}} if sem_registro else {})}
     planos = sorted(planos, key=lambda p: float(p["t1"]) - float(p["t0"]), reverse=True)[:MAX_PLANOS]
     w2, h2 = max(2, c.W // 2 // 2 * 2), max(2, c.H // 2 // 2 * 2)
     k = max(2, math.ceil(BORDA_PX * w2 / 1080.0))
@@ -447,5 +455,6 @@ def checar(c):
                       + ", ".join(f"{t:.1f} s ({max(o['tremor_px'], o['escala_px']):.1f} px)".replace(".", ",") for t, _, o in ondas[:5]))
     ok = not partes
     det = "; ".join(partes) if partes else f"{medidos} plano(s) estabilizado(s) conferido(s): sem borda e sem ondular"
-    return {"ok": ok, "valor": {"planos": val, "limiares": {"onda_px": ONDA_PX, "escala_px": ESCALA_PX, "borda_px": BORDA_PX}},
+    return {"ok": ok, "valor": {"planos": val, "limiares": {"onda_px": ONDA_PX, "escala_px": ESCALA_PX, "borda_px": BORDA_PX},
+                                **({"sem_registro": ids_sem_registro(c)[:40]} if sem_registro else {})},
             "detalhe": det + nota_cache, "evidencia": evid}

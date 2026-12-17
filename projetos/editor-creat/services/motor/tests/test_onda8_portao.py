@@ -384,9 +384,13 @@ def test_conserto_real_da_v9_so_age_no_que_a_regua_de_hoje_confirma(tmp_path):
     assert med["voz_externa"]["confirma"] is True and med["voz_externa"]["apoios"] == ["P00", "P05", "P11", "P16"]
     v10, feitos, rest = CL.consertar(e9, q9, fontes=Fontes(e9, None, None), cfg=config.carregar())
     b6 = next(v for v in v10["voz"] if v["id"] == "B6.0.0")
-    assert b6["s1"] == 44.46 and v10["tom_sala"] == e9["tom_sala"] and v10["duracao"] == e9["duracao"]
+    # 17/12 (onda 12): o trecho do tom de sala fica (a régua de hoje não confirma o tom_sala_sem_voz); o NÍVEL da cama pode subir
+    # pelo aviso voz_natural do mesmo relatório, consertado na mesma volta (nota_de_imagem)
+    so = lambda ts: {k: ts.get(k) for k in ("fonte", "s0", "s1", "difuso")}   # noqa: E731
+    assert b6["s1"] == 44.46 and so(v10["tom_sala"]) == so(e9["tom_sala"]) and v10["duracao"] == e9["duracao"]
     mudos = sorted(p["id"] for p in v10["planos"] if p.get("som_direto_db") is None and next(q for q in e9["planos"] if q["id"] == p["id"]).get("som_direto_db") is not None)
-    assert mudos == ["P00", "P05", "P11", "P16"] and rest == [] and len(feitos) == 1 and feitos[0].startswith("apoio P00, P05, P11, P16 entra mudo")
+    fala = [f for f in feitos if not CL.nota_de_imagem(f)]
+    assert mudos == ["P00", "P05", "P11", "P16"] and rest == [] and len(fala) == 1 and fala[0].startswith("apoio P00, P05, P11, P16 entra mudo")
     assert v10["origem"][CL.MEMORIA]["tentou"]["voz_externa:P00"] == ["mutar_apoio"]
     assert v10["origem"]["conserto_regua"][CL.RECONFERIDO] == ["fala_cortada", "tom_sala_sem_voz"]
     assert "B6.0.0 fim em 44.46 s" in CL.DIAGNOSTICO["regua_atual"]

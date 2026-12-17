@@ -150,6 +150,11 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
                 linhas.append(f"A CONFERÊNCIA AUTOMÁTICA reprovou a versão {correcao.get('versao_anterior')}: {resumo}. Corrija na direção.")
             if avisos:
                 linhas.append(f"A conferência também AVISOU (não segura a entrega; não mude a direção só por causa disto): {_txt(avisos)}.")
+            if correcao.get("fala_travada"):
+                # 17/12 (onda 12): o que barrou é só imagem, legenda, cor ou som de fundo; as falas são as da direção anterior
+                linhas.append("A FALA ESTÁ TRAVADA: o que barrou é só imagem, legenda, cor ou som de fundo. Repita EXATAMENTE as mesmas "
+                              "falas de cada bloco da direção anterior (id, de, ate) e a mesma vel_fala; mude só a imagem e o texto na "
+                              "tela. O editor recoloca as falas da direção anterior se vierem diferentes.")
         vivos_txt = PED.para_prompt(correcao.get("pedidos") or [])
         if vivos_txt:
             # 15/12 (releitura, item 3): a correção automática e o diretor de um pedido novo veem o que o dono já pediu neste projeto
@@ -1283,6 +1288,12 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
     voc = loja.vocabulario()
 
     def tentar(d, exigir: bool = True):
+        # 17/12 (onda 12): fala travada (só imagem, legenda, cor ou som de fundo barraram a tentativa anterior): as falas e a
+        # velocidade voltam às da direção anterior ANTES de resolver; o resolvedor resolve as mesmas peças de voz
+        trav = []
+        if (correcao or {}).get("fala_travada") and isinstance(d, dict) and isinstance(_ant, dict):
+            from motor.etapas import conserto_local as _CL
+            trav = _CL.travar_falas(d, _ant)
         # 16/12 (fechamento da onda 4): direção recém-escrita. A fala sem `vel_fala` decidida fica gravada a 1,0 NA direção (que é
         # a guardada): o ajuste direto («fala mais devagar») e a troca de música leem a velocidade dali, e o filme re-resolvido
         # sai igual ao entregue. Grafismo sem âncora é problema para o crítico corrigir (exigir).
@@ -1313,6 +1324,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                           nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir, buscar_broll=buscar_broll,
                           acervo_nav=acervo, hf_estado=hf_estado, sem_hf=sem_hf)
         feito = [x for dd, rs in rastros if dd is d for x in rs]
+        if isinstance(r[0], dict) and (correcao or {}).get("fala_travada"):
+            r[0].setdefault("origem", {})["fala_travada"] = {"direcao": True, "notas": trav}
         if isinstance(r[0], dict) and feito:
             o8 = r[0].setdefault("origem", {})
             o8["acervo_onda8"] = {**(o8.get("acervo_onda8") or {}), "escolhas": feito}
@@ -1598,6 +1611,10 @@ def rodar(ctx) -> dict:
             correcao["leitura"] = PED.ler(correcao["reprovacao"], t_player=correcao.get("t_player"), n_trilhas=n_trilhas)
     classe = (leitura_do_ajuste(correcao) or {}).get("classe")
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
+        # 17/12 (onda 12): só imagem, legenda, cor ou som de fundo barraram: nenhuma volta troca a lista de voz (o conserto local
+        # age sem diretor; se o diretor for inevitável, ele recebe a fala travada). Lida do relatório completo da versão.
+        if fala_travada_da_correcao(arm, p, correcao):
+            correcao["fala_travada"] = True
         protegida = _direcao_protegida(arm, p, correcao["versao_anterior"])
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
         if feito_local is not None:                                           # 28/11: só o ponto que falhou, sem refazer a direção
@@ -1673,6 +1690,20 @@ def rodar(ctx) -> dict:
             return sem_versao(ctx, p, correcao, "a correção automática desfaria o que você pediu (" + ", ".join(
                 str(i.get("texto")) for i in desf[:3]) + ")", cerebro.nome)
     r["edl"].setdefault("origem", {})["entradas"] = marca_das_entradas(pedido, loja, cat_txt)
+    if correcao and correcao.get("corrigir_qa") and edl_ant is not None:
+        # 17/12 (onda 12, filme 1 v37: a direção nova voltou ao corte em «gestão» que o conserto tinha juntado): as pontas de voz
+        # consertadas e os trechos tirados na linhagem valem também na direção nova do mesmo pedido
+        from motor.etapas import conserto_local as _CL
+        try:
+            notas_fala = _CL.herdar_consertos_de_fala(r["edl"], edl_ant, _fontes_da_direcao(arm, r["edl"], ctx.cfg), ctx.cfg,
+                                                      evitar=_CL.pontas_acusadas(_qa_da_versao(arm, p, correcao)))
+        except Exception as e:  # noqa: BLE001 - a herança nunca derruba a direção: o portão mede a fala
+            notas_fala = [f"os consertos de fala da linhagem não foram reaplicados ({type(e).__name__}: {str(e)[:120]})"]
+        if notas_fala:
+            r["edl"]["origem"]["consertos_de_fala"] = notas_fala[:12]
+        if correcao.get("fala_travada") and _CL.sequencia_de_falas(r["edl"]) != _CL.sequencia_de_falas(edl_ant):
+            return sem_versao(ctx, p, correcao, "a direção nova trocaria a fala, e o que barrou era só imagem, legenda, cor ou som de "
+                              "fundo (a fala já resolvida fica)", cerebro.nome)
     if edl_ant is not None and igual_ao_anterior(r["edl"], edl_ant, r["direcao"], (correcao or {}).get("direcao_anterior")):
         # 15/12 (releitura, item 1; comunicado da loja de motos, v5 = v4): versão igual à anterior não monta
         return sem_versao(ctx, p, correcao, f"a direção nova saiu igual à {str(correcao.get('versao_anterior')).upper()}", cerebro.nome)
@@ -2066,6 +2097,32 @@ def diretor_repetiria(arm, projeto: str, correcao: dict | None) -> str:
         return ", ".join(rep[:3])
 
 
+def fala_travada_da_correcao(arm, projeto: str, correcao: dict) -> bool:
+    """17/12 (onda 12): o relatório completo da versão anterior (qa.json; sem ele, o resumo do job) só barra por imagem, legenda,
+    cor ou som de fundo? (conserto_local.fala_travada)"""
+    from motor.etapas import conserto_local
+    return conserto_local.fala_travada_do_relatorio(_qa_da_versao(arm, projeto, correcao))
+
+
+def _qa_da_versao(arm, projeto: str, correcao: dict) -> dict:
+    """O relatório completo da versão anterior (qa.json); sem ele, o resumo do job."""
+    qa = correcao.get("corrigir_qa") if isinstance(correcao.get("corrigir_qa"), dict) else {}
+    try:
+        qa = arm.ler_json(f"saidas/{projeto}/{correcao['versao_anterior']}/qa.json")
+    except Exception:  # noqa: BLE001 - sem o relatório completo, vale o resumo do job
+        pass
+    return qa if isinstance(qa, dict) else {}
+
+
+def _fontes_da_direcao(arm, edl: dict, cfg):
+    """As fontes do EDL pelo armazém da direção (o mesmo arranjo do conserto local)."""
+    from motor.etapas.montagem.comum import Fontes
+
+    class _ArmLocal:
+        caminho_local = staticmethod(lambda chave: arm.caminho(chave))
+    return Fontes(edl, _ArmLocal(), cfg.dados)
+
+
 def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:
     """A versão anterior nasceu de direção manual (ou de conserto local dela): o diretor não pode refazer o filme."""
     try:
@@ -2130,7 +2187,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     # 15/12 (p_03f1398673, v14→v15→v16): o conserto "fez" algo mas o filme saiu IGUAL e a conferência reprovou o mesmo corte três
     # vezes, cada volta uma montagem inteira. EDL igual ao anterior (fora a origem) não vira versão: o diretor assume.
     # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
-    so_remontar = any(str(f).startswith("pico real") for f in feitos)
+    so_remontar = any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f) for f in feitos)   # 17/12: medir de novo
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
                      dados={"detalhe": f"feitos sem efeito: {'; '.join(feitos)[:400]}"})

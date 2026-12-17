@@ -89,6 +89,15 @@ def itens_do_pedido(direcao: dict, rastro: list[dict] | None) -> list[dict]:
         ef, bloco = d.get("efeito"), d.get("bloco")
         reg = None
         if ef in TIPOS_EFEITO:
+            # 18/12: o efeito que o resolvedor COMPLETOU a partir deste item liga a ele primeiro (o bloco do item pode não
+            # existir e o efeito ter caído no primeiro bloco com fala)
+            marca = {d.get("id"), str(d.get("descricao") or "")[:40]} - {None, ""}
+            for i, r in enumerate(rastro):
+                if i not in usados and r.get("completado_do_item") in marca and r.get("tipo") == ef:
+                    reg = r
+                    usados.add(i)
+                    break
+        if ef in TIPOS_EFEITO and reg is None:
             for i, r in enumerate(rastro):
                 if i in usados or r.get("tipo") != ef or (bloco and r.get("bloco") != bloco):
                     continue

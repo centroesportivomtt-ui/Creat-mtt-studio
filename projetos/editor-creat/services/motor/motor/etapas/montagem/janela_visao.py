@@ -1,0 +1,209 @@
+"""Reserva da janela_tela (18/12): quando o detector de cor/borda não acha a janela no plano, o olho de IA (Claude ou Gemini,
+os mesmos provedores da conferência) diz os 4 cantos UMA vez por fonte e tempo. Custo previsto antes, teto por pergunta
+(EDITOR_JANELA_TETO_USD, padrão US$ 0,02), gasto registrado no livro, resposta guardada em `dados/cache/olho/janela_*.json`
+(a próxima versão do mesmo plano não paga de novo; o "não tem janela" também fica guardado).
+
+`completar_regioes(edl, planos_res, cfg)` roda na montagem, DEPOIS dos planos e ANTES da composição: para cada janela_tela
+sem região, tira 3 quadros do clipe do plano anfitrião, tenta o detector estável e, só se ele falhar, pergunta à visão. A
+região achada pela visão entra no efeito (`quad`, `regiao_origem`), e a composição usa como se a direção tivesse dado.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+
+import numpy as np
+
+from motor.etapas.montagem import efeitos as EFE
+
+VERSAO = "jv1"
+LARGURA = 512
+
+SISTEMA = ("Você localiza, num quadro de vídeo vertical, a JANELA, monitor, TV, quadro ou painel retangular que fica ATRÁS da "
+           "pessoa (no fundo da cena), para trocar o que aparece nela por outra imagem. Responda com os 4 cantos da região "
+           "visível do vidro/tela, em frações da largura e da altura do quadro (0 a 1, origem no canto superior esquerdo), "
+           "na ordem: superior esquerdo, superior direito, inferior direito, inferior esquerdo. Se a pessoa cobre parte da "
+           "janela, dê os cantos da janela inteira (por trás dela). Se não houver janela/tela retangular no fundo, achou=false.")
+
+ESQUEMA = {"type": "object", "additionalProperties": False, "required": ["achou", "cantos", "confianca"],
+           "properties": {"achou": {"type": "boolean"},
+                          "cantos": {"type": "array", "maxItems": 4,
+                                     "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+                          "confianca": {"type": "number"}}}
+
+
+def _cache(cfg, chave: str) -> pathlib.Path:
+    return pathlib.Path(cfg.dados) / "cache" / "olho" / f"janela_{chave}.{VERSAO}.json"
+
+
+def chave_de(fonte: str | None, t_fonte: float) -> str:
+    """Uma pergunta por fonte e tempo (décimo de segundo): o mesmo plano em outra versão reaproveita a resposta."""
+    return hashlib.sha256(f"{fonte}|{round(float(t_fonte), 1)}".encode()).hexdigest()[:24]
+
+
+def _perguntar_anthropic(cfg, jpg: bytes, texto: str) -> tuple[dict, dict]:
+    import base64
+
+    from motor.cerebro.anthropic_api import CerebroAnthropic
+    from motor.etapas.qa import olho_ia
+    cer = CerebroAnthropic(cfg)
+    cer.cli = cer.cli.with_options(timeout=90, max_retries=1)
+    cer._sem_gramatica = False
+    corpo = {"system": [{"type": "text", "text": SISTEMA}],
+             "messages": [{"role": "user", "content": [
+                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.standard_b64encode(jpg).decode()}},
+                 {"type": "text", "text": texto}]}]}
+    modelo = olho_ia.modelo_de(cfg, "anthropic")
+    bruto, uso = cer._chamar(modelo, "low", corpo, ESQUEMA, 1500)
+    return cer._conserta(modelo, "low", corpo, ESQUEMA, bruto, uso, tentativas=1)
+
+
+def _perguntar_gemini(cfg, jpg: bytes, texto: str) -> tuple[dict, dict]:
+    import base64
+
+    import jsonschema
+
+    from motor.cerebro import gemini_vertex as _G
+    from motor.cerebro.anthropic_api import contrato_texto
+    g = _G.CerebroGemini(cfg)
+    partes = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.standard_b64encode(jpg).decode()}}, texto,
+              "Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(ESQUEMA)]
+    bruto, uso = g._gerar(SISTEMA, partes, max_saida=1500, prazo_s=_G.PRAZO_OPCIONAL_S)
+    obj = json.loads(_G._json(bruto))
+    jsonschema.validate(obj, ESQUEMA)
+    return obj, uso
+
+
+def perguntar(provedor: str, cfg, jpg: bytes, texto: str) -> tuple[dict, dict]:
+    """A chamada de visão (o teste troca por um provedor falso)."""
+    return (_perguntar_gemini if provedor == "gemini" else _perguntar_anthropic)(cfg, jpg, texto)
+
+
+def cantos_janela(cfg, img: np.ndarray, chave: str, *, projeto: str | None = None) -> tuple[np.ndarray | None, dict]:
+    """(quad px ou None, info). Uma pergunta por chave; resposta (inclusive "sem janela") guardada."""
+    import cv2
+
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+    H, W = img.shape[:2]
+    info: dict = {"chave": chave}
+    arq = _cache(cfg, chave)
+    resp = None
+    if arq.exists():
+        try:
+            resp = json.loads(arq.read_text(encoding="utf-8"))
+            info["reaproveitado"] = True
+        except ValueError:
+            resp = None
+    if resp is None:
+        if os.environ.get("EDITOR_JANELA_VISAO", "1").strip() == "0":
+            info["motivo"] = "visão da janela desligada"
+            return None, info
+        revs = olho_ia.revisores(cfg)
+        if not revs:
+            info["motivo"] = "sem Claude e sem Gemini neste motor"
+            return None, info
+        peq = cv2.resize(img, (LARGURA, int(H * LARGURA / W)), interpolation=cv2.INTER_AREA) if W > LARGURA else img
+        jpg = olho_ia._jpg(peq, 85)
+        teto = float(os.environ.get("EDITOR_JANELA_TETO_USD", "0.02") or 0.02)
+        from motor.cerebro import orcamento
+        entrada = olho_ia.tokens_imagem(peq) + orcamento.estimar_tokens(SISTEMA) + 60
+        falhas = []
+        for prov in revs:
+            modelo = olho_ia.modelo_de(cfg, prov)
+            previsto = olho_ia.custo_previsto(prov, modelo, entrada, 300)
+            if previsto > teto:
+                falhas.append(f"{prov}: custo previsto US$ {previsto:.3f} acima do teto US$ {teto:.3f}")
+                continue
+            try:
+                obj, uso = perguntar(prov, cfg, jpg, "Onde está a janela/tela atrás da pessoa neste quadro?")
+            except Exception as e:  # noqa: BLE001 - visão fora: a janela fica sem região (o trecho sai como gravado)
+                if olho_ia._foi_cobrado(e):
+                    gastos.registrar(cfg, "janela_visao_falhou", {"modelo": modelo, "custo_usd": previsto, "estimado": True},
+                                     projeto=projeto, servico=olho_ia.SERVICO[prov])
+                    falhas.append(f"{prov}: falhou depois de cobrar ({type(e).__name__})")
+                    break
+                falhas.append(f"{prov}: falhou sem cobrar ({type(e).__name__})")
+                continue
+            uso = {k: (uso or {}).get(k) for k in ("modelo", "entrada", "saida", "custo_usd")}
+            uso.update(provedor=prov, modelo=uso.get("modelo") or modelo)
+            gastos.registrar(cfg, "janela_visao", uso, projeto=projeto, servico=olho_ia.SERVICO[prov])
+            resp = {"resposta": obj, "uso": uso}
+            break
+        if resp is None:
+            info["motivo"] = "; ".join(falhas)[:200] or "sem resposta da visão"
+            return None, info
+        try:
+            arq.parent.mkdir(parents=True, exist_ok=True)
+            arq.write_text(json.dumps(resp, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    info["uso"] = resp.get("uso")
+    r = resp.get("resposta") or {}
+    cantos = r.get("cantos") or []
+    if not r.get("achou") or len(cantos) != 4:
+        info["motivo"] = "a visão não viu janela/tela no fundo"
+        return None, info
+    q = EFE.quad_px(np.clip(np.asarray(cantos, np.float32), -0.2, 1.2), W, H)
+    if not EFE.quad_valido(q, W, H):
+        info["motivo"] = "os cantos da visão não formam um quadrilátero válido"
+        return None, info
+    info["confianca"] = r.get("confianca")
+    return q, info
+
+
+def _quadro(arq: str, t: float, W: int, H: int) -> np.ndarray | None:
+    import cv2
+    cap = cv2.VideoCapture(arq)
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
+        ok, fr = cap.read()
+    finally:
+        cap.release()
+    if not ok or fr is None:
+        return None
+    if fr.shape[1] != W or fr.shape[0] != H:
+        fr = cv2.resize(fr, (W, H), interpolation=cv2.INTER_AREA)
+    return fr
+
+
+def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[dict]:
+    """Para cada janela_tela sem região: detector estável nos quadros do plano; falhou, a visão diz os cantos (uma vez por
+    fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela)."""
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w") or fmt.get("largura") or 1080), int(fmt.get("h") or fmt.get("altura") or 1920)
+    ler = quadro or _quadro
+    planos = sorted(edl.get("planos") or [], key=lambda p: p["t0"])
+    out = []
+    for e in edl.get("efeitos") or []:
+        if e.get("tipo") != "janela_tela" or e.get("quad"):
+            continue
+        rel = {"id": e.get("id")}
+        out.append(rel)
+        p = next((x for x in planos if x.get("id") == e.get("plano") and x["t0"] - 1e-3 <= float(e["de"]) < x["t1"]), None) \
+            or next((x for x in planos if x["t0"] - 1e-3 <= float(e["de"]) < x["t1"]), None)
+        arq = (planos_res.get(p["id"]) or {}).get("arquivo") if p else None
+        if not arq or not os.path.exists(arq):
+            rel["decisao"] = "sem o clipe do plano"
+            continue
+        a, b = float(e["de"]) - p["t0"], min(float(e["ate"]), p["t1"]) - p["t0"]
+        amostras = [q for q in (ler(arq, t, W, H) for t in (a + 0.02, (a + b) / 2, max(a, b - 0.1))) if q is not None]
+        if not amostras:
+            rel["decisao"] = "o clipe do plano não leu"
+            continue
+        q, det = EFE.detectar_janela_estavel(amostras)
+        if q is not None:
+            rel.update(decisao="o detector acha a janela (a composição refaz o mesmo)", deteccao=det)
+            continue
+        t_fonte = float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0)
+        q, inf = cantos_janela(cfg, amostras[0], chave_de(p.get("fonte"), t_fonte), projeto=edl.get("projeto"))
+        rel["visao"] = inf
+        if q is None:
+            rel["decisao"] = f"nem o detector nem a visão acharam a janela ({inf.get('motivo')})"
+            continue
+        e["quad"] = [[round(float(x) / W, 4), round(float(y) / H, 4)] for x, y in q]
+        e["regiao_origem"] = "cantos pela visão (IA), o detector não achou"
+        rel["decisao"] = "região pela visão"
+    return out

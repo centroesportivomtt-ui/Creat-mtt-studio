@@ -287,6 +287,16 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
                                              fontes=fontes))
         th_escuta = threading.Thread(target=_escutar, name="escuta-adiantada", daemon=True)
         th_escuta.start()
+    regioes_janela = []
+    h_edl = hash_obj(edl)                                    # o hash do EDL como veio (a região achada abaixo não o muda)
+    if any(e.get("tipo") == "janela_tela" and not e.get("quad") for e in edl.get("efeitos") or []):
+        # 18/12: janela_tela sem região: o detector estável nos quadros do plano; se falhar, a visão diz os cantos (uma vez
+        # por fonte e tempo, com custo registrado). Nunca derruba a montagem: sem região, o trecho sai como gravado.
+        try:
+            from motor.etapas.montagem import janela_visao as JV
+            regioes_janela = JV.completar_regioes(edl, res_pl, cfg)
+        except Exception as ex:  # noqa: BLE001
+            regioes_janela = [{"decisao": f"busca da região falhou ({type(ex).__name__})"}]
     prog(0.65, "Composição e encode (vídeo + áudio numa passada)")
     nome = "final.mp4" if not janela else f"trecho_{janela[0]:g}_{janela[1]:g}.mp4"
     Q = round(float(edl.get("duracao") or 0) * float((edl.get("formato") or {}).get("fps") or 30)) if isinstance(edl.get("formato"), dict) else None
@@ -320,7 +330,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     recursos = {**(vigia.relatorio() or {}), **extra_rec} or None
     st = res_ov.get("stats") or {}
     rel = {
-        "versao": VERSAO, "edl_hash": hash_obj(edl), "kit": OV._versao_kit(), "janela": list(janela) if janela else None,
+        "versao": VERSAO, "edl_hash": h_edl, "kit": OV._versao_kit(), "janela": list(janela) if janela else None,
         "final": res_comp["final"], "mix": res_au["mix"], "stems": res_au["stems"], "overlay_dir": res_ov.get("dir"),
         "overlay": {"quadros": st.get("quadros"), "ms_quadro_worker": st.get("ms_quadro"), "ms_quadro_efetivo": st.get("ms_efetivo"),
                     "workers": st.get("workers"), "repetidos": st.get("repetidos"), "captura": st.get("captura"), "cache": res_ov.get("cache")},
@@ -351,6 +361,8 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     }
     if edl.get("sons_reais"):
         rel["sons_reais"] = _sons_no_relatorio(edl, sons_reais, res_au.get("reais"))
+    if regioes_janela:
+        rel["regioes_janela"] = regioes_janela               # 18/12: detector ou visão (com custo) por janela_tela
     gravar_json(trabalho / "montagem.json", rel)
     (trabalho / "recursos_inicio.json").unlink(missing_ok=True)   # terminou: a próxima tentativa não herda esta base
     prog(1.0, "Montagem pronta")

@@ -143,9 +143,12 @@ def test_aviso_falso_de_borda_e_de_voz_nao_mexe_no_edl_quando_outra_checagem_bar
     zona = {"id": "zona_segura", "ok": False, "bloqueia": True, "valor": {}}
     edl = _edl_planos()
     novo, feitos, _ = CL.consertar(edl, {"checagens": [zona, estab, voz]})
-    assert all("estab_zoom" not in p and p["estab"] == "auto" for p in novo["planos"])
-    assert novo["tom_sala"]["db"] == -48
-    assert not any("reestabilizado" in f or "tom de sala" in f for f in feitos)
+    # 17/12 (onda 12, regra do dono: "defeito conhecido se resolve no próprio filme, sem rodadas"): o aviso entra na MESMA volta
+    # do que barra. Contra o alarme falso, como aviso o recorte é o mínimo (1,04, não o 1,10 de antes) e só o take acusado
+    pl = {p["id"]: p for p in novo["planos"]}
+    assert pl["P2"]["estab_zoom"] == CL.ESTAB_ZOOM_AVISO_MIN and pl["P1"]["estab_zoom"] == CL.ESTAB_ZOOM_AVISO_MIN   # mesmo take
+    assert "estab_zoom" not in pl["P3"] and pl["P3"]["estab"] == "auto"
+    assert novo["tom_sala"]["db"] > -48 and any("tom de sala sobe" in f for f in feitos)
 
 
 # ================================================================ (3) cama de ambiente com o fundo local

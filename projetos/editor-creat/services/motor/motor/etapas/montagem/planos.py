@@ -1339,6 +1339,28 @@ def colorizador(cor: str, bal: dict | None):
     return lambda img: grade(img, cor)
 
 
+SAT_COMP_MAX = 1.4
+
+
+def com_sat_comp(fn, s):
+    """17/12 (onda 12): o plano que a conferência cor_medida mediu mais pálido que a fonte (sem a direção pedir) ganha no EDL
+    `sat_comp` (conserto_local.compensar_saturacao): a saturação sobe esse fator DEPOIS do look, com o mesmo peso de luma do
+    nó de saturação (a luz do quadro não muda). Sem o campo (ou 1,0), a função de cor fica a mesma e o cache também."""
+    try:
+        s = float(s or 1.0)
+    except (TypeError, ValueError):
+        return fn
+    if s <= 1.0 + 1e-3:
+        return fn
+    s = min(SAT_COMP_MAX, s)
+    wv = np.array([0.0722, 0.7152, 0.2126])
+    M = ((1 - s) * np.tile(wv, (3, 1)) + s * np.eye(3)).astype(np.float32)
+
+    def aplicar(img):
+        return _cv2().transform(fn(img), M)
+    return aplicar
+
+
 def histograma_cena(cv2, img):
     """O mesmo histograma HSV da detecção de cena da análise (visao_local), num quadro reduzido."""
     h, w = img.shape[:2]
@@ -1641,7 +1663,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     # 03/12 (bloco 4): cada cena da fonte dentro do plano leva a correção dela (`cor_cenas`), trocada no corte de verdade
     trocas = sorted(p.get("cor_cenas") or [], key=lambda t: float(t["s"]))
     segs = [(p.get("cor", "neutro"), p.get("balanco"))] + [(t.get("cor", "neutro"), t.get("balanco")) for t in trocas]
-    cores_seg = [colorizador(c, b) for c, b in segs]
+    cores_seg = [com_sat_comp(colorizador(c, b), p.get("sat_comp")) for c, b in segs]   # 17/12 (onda 12): compensação medida
     pesos: list = []                                        # preenchido depois do buffer (o corte é achado nos quadros)
 
     def colorir(img, k):
@@ -2067,6 +2089,7 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
     fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
     res, tarefas = {}, []
     lista = []
+    medir_estab = {str(x) for x in ((edl.get("origem") or {}).get("medir_estab") or [])}   # 17/12 (onda 12)
     for p in edl["planos"]:
         if ids and p["id"] not in ids:
             continue
@@ -2106,7 +2129,11 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
-        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": None, **({"reframe": estado_rf} if estado_rf else {}),
+        reg = ler_registro_estab(destino) if pronto else None
+        if pronto and reg is None and refazer_sem_registro(p, medir_estab):
+            pronto = False                                  # 17/12 (onda 12): cache sem registro de estabilização é refeito e medido
+        res[p["id"]] = {"arquivo": str(destino), "cache": pronto, "info": ({"id": p["id"], **reg} if reg else None),
+                        **({"reframe": estado_rf} if estado_rf else {}),
                         **({"limpeza": {k: lz[k] for k in ("luz", "forca", "fonte") if k in lz}} if lz else {})}
         if pronto:
             if tocar:
@@ -2190,6 +2217,51 @@ def _aceitar(res: dict, info: dict) -> None:
     r["info"] = info
     if info.get("arquivo"):
         r["arquivo"] = info["arquivo"]
+    gravar_registro_estab(r["arquivo"], info)
+
+
+# 17/12 (onda 12, prova do filme 1 v36: "29 plano(s) vindo(s) do cache sem registro de estabilização (não medidos)"): o registro
+# da estabilização (estab, método, tremor depois, zoom) ia só no info do plano renderizado agora. O clipe que voltava do cache
+# chegava sem ele e a conferência estab_borda não media o plano "auto". Agora o registro fica num sidecar ao lado do clipe
+# (`<base>.estab.json`) e volta junto do cache; o clipe "auto" do cache SEM o sidecar (cache de antes desta onda) que o conserto
+# mandou medir (`origem.medir_estab`) é refeito uma vez, estabilizado e medido, em vez de passar sem medir
+# (EDITOR_ESTAB_SEM_REGISTRO=0 volta ao de antes).
+CAMPOS_REGISTRO_ESTAB = ("estab", "estab_metodo", "jit_antes", "jit_depois", "zoom_x", "jit_vidstab", "aviso_estab", "estab_guarda")
+
+
+def _sidecar_estab(arquivo: str) -> pathlib.Path:
+    return pathlib.Path(f"{base_clipe(arquivo)}.estab.json")
+
+
+def gravar_registro_estab(arquivo, info: dict) -> None:
+    if not arquivo or not isinstance(info, dict) or "estab" not in info:
+        return
+    try:
+        import json
+        reg = {k: info[k] for k in CAMPOS_REGISTRO_ESTAB if k in info}
+        j = _sidecar_estab(str(arquivo))
+        tmp = j.with_name(j.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, j)
+    except Exception:  # noqa: BLE001 - o sidecar é registro; nunca derruba a montagem
+        pass
+
+
+def ler_registro_estab(arquivo) -> dict | None:
+    try:
+        import json
+        j = _sidecar_estab(str(arquivo))
+        return json.loads(j.read_text(encoding="utf-8")) if j.exists() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refazer_sem_registro(p: dict, medir: set | None = None) -> bool:
+    """O clipe do cache sem registro de estabilização é refeito (e medido)? Só o plano "auto" (o "sim" a conferência mede pelo EDL)
+    que o conserto mandou medir (`origem.medir_estab`, a lista que a conferência estab_borda deu como "sem registro"): o resto do
+    cache vale como sempre (refazer tudo o que veio de antes desta onda custaria a montagem inteira de novo)."""
+    return (p.get("estab", "auto") == "auto" and p.get("id") in (medir or set())
+            and os.environ.get("EDITOR_ESTAB_SEM_REGISTRO", "1") != "0")
 
 
 def _disco_cheio(tarefas: list, cheios: list):
@@ -2223,7 +2295,7 @@ def limpar_cache(cache: pathlib.Path, limite_mb: int) -> int:
         s = p.stat().st_size
         p.unlink(missing_ok=True)
         if not any(p.with_suffix(x).exists() for x in (".mp4", ".mkv")):   # o outro formato da mesma chave usa os mesmos
-            for extra in (".antes.jpg", ".depois.jpg", ".cor.json", ".truncado"):
+            for extra in (".antes.jpg", ".depois.jpg", ".cor.json", ".truncado", ".estab.json"):
                 p.with_name(p.stem + extra).unlink(missing_ok=True)
         total -= s
         apagado += s

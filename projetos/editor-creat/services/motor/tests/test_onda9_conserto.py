@@ -98,7 +98,8 @@ def test_v16_boca_fora_de_sincronia_conserto_local_sem_diretor(tmp_path):
     assert sorted(r["id"] for r in antes) == ["P24", "P31", "P38"]
 
     novo, feitos, rest = CL.consertar(edl, qa, fontes=Fontes(edl, None, None), cfg=cfg)
-    assert rest == [] and len(feitos) == 3, (feitos, rest, CL.DIAGNOSTICO)
+    # 17/12 (onda 12): os avisos de imagem e som de fundo do mesmo relatório entram na mesma volta (nota_de_imagem)
+    assert rest == [] and len([f for f in feitos if not CL.nota_de_imagem(f)]) == 3, (feitos, rest, CL.DIAGNOSTICO)
     assert "cede_ao_diretor" not in CL.DIAGNOSTICO
     p38, p31 = _plano(novo, "P38"), _plano(novo, "P31")
     assert (p38["fonte"], p38["s0"]) == ("C04", 41.8742)                         # -0,62 s -> a boca na voz B6.0.0
@@ -118,7 +119,9 @@ def test_v16_boca_fora_de_sincronia_conserto_local_sem_diretor(tmp_path):
     assert CS.decidir(novo["planos"], novo["voz"], fracao_novo, seguidas, fala_tela=fala_tela) == []
     import validar
     assert validar.erros("edl", novo) == []
-    assert novo["duracao"] == edl["duracao"] and novo["voz"] == edl["voz"]       # a fala e a duração não mudam
+    sem_lz = lambda vs: [{k: x for k, x in v.items() if k != "limpeza"} for v in vs]   # noqa: E731
+    # a fala e a duração não mudam (17/12, onda 12: a limpeza da voz numa emenda com salto de fundo pode subir: voz_natural)
+    assert novo["duracao"] == edl["duracao"] and sem_lz(novo["voz"]) == sem_lz(edl["voz"])
 
 
 def test_tirar_plano_e_a_ultima_saida_e_quem_fala_volta_a_tela():

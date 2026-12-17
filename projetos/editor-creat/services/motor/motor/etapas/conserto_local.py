@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import math
 import re
 
 from motor.api.motivos_qa import REGRAS_FIXAS, so_regra_fixa  # noqa: F401 (onda 9)
@@ -69,7 +70,12 @@ from motor.etapas.qa import cobertura_sintonia as CS
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
 IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
                     "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras",
-                    "pedido_atendido")   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
+                    "pedido_atendido",   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
+                    "cor_medida", "legenda_contraste", "legenda_sobre_rosto")   # 17/12 (onda 12): conserto local, nunca o diretor
+# 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
+CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
+MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
+NOTA_MEDIR_ESTAB = "estabilização medida de novo"
 # 15/12: só avisam; consertados junto quando algo reprovou. cor_medida não tem conserto no EDL: a pele é girada na montagem
 # (planos.decidir_pele). estab_borda e voz_natural ficam SÓ em IDS_CONSERTAVEIS (agem quando a própria checagem barra, isto é,
 # depois que o BLOQUEIO_LIGADO delas for ligado com >= 90% no gabarito). Fechamento da onda 3 (15/12): como aviso pegando carona
@@ -846,6 +852,9 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         DIAGNOSTICO["regua_atual"] = "medido de novo com a régua de hoje, não se confirma e fica como está: " + "; ".join(fora_regua[:8])
         novo.setdefault("origem", {})["conserto_regua"] = {"fora": fora_regua[:12], RECONFERIDO: sorted(ja_reconf | set(nao_confirma))}
     restantes = [i for i in restantes if i in barram]
+    travada = fala_travada(barram)         # 17/12 (onda 12): só imagem, legenda, cor ou som de fundo barram: a fala não muda
+    if travada:
+        DIAGNOSTICO["fala_travada"] = "só barram imagem, legenda, cor ou som de fundo: nenhuma volta troca a lista de voz"
     mem = memoria_de(edl, barram)          # 16/12 (onda 7): o que cada alvo já tentou na linhagem e a estratégia desta volta
     usados: dict[str, list[str] | str] = {}
     if mem["repetidos"]:
@@ -1091,6 +1100,7 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             DIAGNOSTICO["fala_cortada"] = "sem as fontes"
         if forcar:
             from motor.etapas.montagem import cortes as C
+            antes_pontas = {q["id"]: (q.get("fonte"), float(q["s0"]), float(q["s1"])) for q in novo.get("voz") or [] if q.get("id") in forcar}
             try:
                 for vid, (tipo, r) in pos:
                     if tipo == "tomada":
@@ -1101,6 +1111,11 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             if rel.get("estado") == "ajustado":
                 _limpar_legenda(novo)
                 como = {vid: tipo for vid, (tipo, _) in pos}
+                for vid, pts in forcar.items():              # 17/12 (onda 12): a ponta consertada vale para a próxima direção
+                    if vid in antes_pontas:
+                        f0, a0, a1 = antes_pontas[vid]
+                        for lado, sx in pts.items():
+                            registrar_ponta(novo, f0, a0, a1, lado, sx, como.get(vid) or "conserto")
                 lex_leg = None
                 if pos:
                     from motor.etapas.qa import legenda_palavras as _LP
@@ -1130,10 +1145,14 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             if "fala_cortada" not in com_o_dono:
                 fc_outro_resto = True
         for vid, lado, ponto_s in aparar:                     # item b: a ponta sai de cima da fala de outra pessoa
+            va = next((q for q in novo.get("voz") or [] if q.get("id") == vid), None)
+            antes_a = (va.get("fonte"), float(va["s0"]), float(va["s1"])) if va else None
             try:
                 tirou = aparar_ponta(novo, vid, lado, ponto_s)
             except StopIteration:
                 tirou = 0.0
+            if tirou > 0 and antes_a:
+                registrar_ponta(novo, *antes_a, lado, ponto_s, "firme")
             if tirou > 0:
                 feitos.append((f"{vid}: {'começo' if lado == 's0' else 'fim'} em {ponto_s:.2f} s, fora da fala de outra pessoa "
                                f"({tirou:.2f} s a menos; ponto que passa na régua da conferência)").replace(".", ",").replace(f"{vid.replace('.', ',')}:", f"{vid}:"))
@@ -1143,6 +1162,7 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         for vid in tirar:                                     # depois dos cortes: o trecho sem saída sai (o roteiro fecha sem ele)
             vn = next((q for q in novo.get("voz") or [] if q.get("id") == vid), None)
             if vn is not None and pode_tirar(novo, vn)[0]:
+                registrar_tirado(novo, vn)                    # 17/12 (onda 12): a próxima direção não devolve o trecho tirado
                 nota = tirar_trecho(novo, vn)
                 feitos.append(nota)
                 # fecho da onda 8 (achado do revisor): a retirada fica dita onde o dono e a conferência leem (riscos da versão)
@@ -1207,36 +1227,41 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             restantes.append("quadros_pretos")
             DIAGNOSTICO["quadros_pretos"] = (f"buraco sem plano que o plano vizinho não cobre: {falta}" if falta
                                              else "preto com plano por cima (cena escura ou render): vai para o diretor")
-    # 15/12: avisos das regras do dono com conserto, no mesmo passo (só quando alguma checagem reprovou e o conserto roda).
-    # 15/12 (revisão): e só quando algo que BARRA foi consertado. Sem isso, um aviso bastava para virar versão nova com a mesma
-    # reprovação (gastava uma volta e um número de versão, e mexia no corte escrito à mão sem motivo que barre)
-    avisos = {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("id") in AVISOS_CONSERTAVEIS}
-    if not feitos and avisos:
-        DIAGNOSTICO["avisos"] = "avisos de legenda ficam para quando algo que barra for consertado: " + ", ".join(sorted(avisos))
-        avisos = {}
-    if "legenda_sobre_rosto" in avisos:
-        notas, motivo = afastar_legenda_do_rosto(novo, avisos["legenda_sobre_rosto"].get("valor") or [])
-        feitos += notas
-        if motivo:
-            DIAGNOSTICO["legenda_sobre_rosto"] = motivo
-    if "legenda_contraste" in avisos:
-        notas, motivo = ajustar_contraste(novo, avisos["legenda_contraste"].get("valor") or {})
-        feitos += notas
-        if motivo:
-            DIAGNOSTICO["legenda_contraste"] = motivo
-    # 15/12 (onda 3): as regras do dono de estabilização e voz natural, só quando a PRÓPRIA checagem barra (fechamento da onda:
-    # como aviso de carona agiam em alarme falso; ver AVISOS_CONSERTAVEIS)
-    for cid, fn in (("estab_borda", lambda c: reestabilizar(novo, c.get("valor") or {})),
+    # 17/12 (onda 12, prova do filme 1 v36; regra do dono: "defeito conhecido se resolve no próprio filme, sem rodadas"): as
+    # falhas de imagem, legenda, cor e som de fundo (CONSERTOS_IMAGEM) são consertadas TODAS na mesma volta, barrando ou só
+    # avisando, desde que o conserto rode (algo barrou) e o que barra fora delas tenha sido consertado aqui. Antes: estabilização
+    # e voz natural só agiam quando a própria checagem barrava, a legenda só pegava carona e cor_medida não tinha conserto (ia ao
+    # diretor pago, que escolheu outro corte de fala e desfez o conserto da fala: v37). Sobrando o que barra sem conserto local,
+    # a versão não sai (o diretor assume com a fala travada) e os avisos ficam para a volta em que a versão sair.
+    falhas_img = {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("id") in CONSERTOS_IMAGEM}
+    dono_ja = com_o_dono - ({"fala_cortada"} if fc_outro_resto else set())
+    sobra_que_barra = set() if manual else (set(restantes) - set(CONSERTOS_IMAGEM)) - dono_ja
+    if falhas_img and (not barram or sobra_que_barra):
+        DIAGNOSTICO["avisos"] = ("falhas de imagem e som de fundo ficam para a volta em que a versão sair: " + ", ".join(sorted(falhas_img))
+                                 + (f" (ainda barra sem conserto local: {', '.join(sorted(sobra_que_barra))})" if sobra_que_barra else ""))
+        restantes += [k for k in falhas_img if k in barram]
+        falhas_img = {}
+    for cid, fn in (("estab_borda", lambda c: reestabilizar(novo, c.get("valor") or {}, aviso=not c.get("bloqueia"))),
+                    ("legenda_contraste", lambda c: ajustar_contraste(novo, c.get("valor") or {})),
+                    ("legenda_sobre_rosto", lambda c: afastar_legenda_do_rosto(novo, c.get("valor") or [])),
+                    ("cor_medida", lambda c: compensar_saturacao(novo, c.get("valor") or [])),
                     ("voz_natural", lambda c: casar_tom_sala(novo, c.get("valor") or {}, fontes))):
-        ch = barram.get(cid)
+        ch = falhas_img.get(cid)
         if not ch:
             continue
-        notas, motivo = fn(ch)
+        try:
+            notas, motivo = fn(ch)
+        except Exception as e:  # noqa: BLE001 - um conserto de imagem que quebra não derruba os outros
+            notas, motivo = [], f"o conserto quebrou ({type(e).__name__}: {str(e)[:120]})"
         feitos += notas
         if motivo:
             DIAGNOSTICO[cid] = motivo
         if cid in barram and not notas:
             restantes.append(cid)
+    if travada and feitos:
+        # a lista de voz desta volta é a da tentativa anterior (nenhum conserto de imagem mexe nela): fica dito na linhagem, e a
+        # direção, se ainda for chamada, recebe a fala travada (direcao.rodar)
+        novo.setdefault("origem", {})["fala_travada"] = {"de": sorted(barram), "voz": assinatura_voz(edl)}
     # 09/12: o texto sai de cima do rosto por medida, a cada montagem (montagem/rostos.py); descer a legenda às cegas aqui brigava com
     # ele. 15/12: o que sobra DEPOIS da montagem (medido no filme pronto) vira y_trechos do plano, que rostos.py mantém
     restantes = sorted(set(restantes))
@@ -1359,22 +1384,85 @@ def _schema_legenda_aceita(campo: str) -> bool:
         return False
 
 
+# 17/12 (onda 12, filme 1 v36: palavra-chave vermelha [255,26,26] sobre fundo claro, 1,4 a 3,5:1): nem o vermelho nem o âmbar
+# chegam a 4,5:1 em fundo claro. A palavra-chave ganha uma cor ESCURA da casa (vinho, grafite) que a montagem usa só nas páginas
+# em que a cor do filme não lê (`origem.paleta_destaque`: montagem/rostos.decidir_destaque escolhe por página, no fundo medido).
+PALETA_CONTRASTE = (("vermelho", "#E5231B"), ("ambar", "#F5B84D"), ("vinho", "#7A0F0B"), ("grafite", "#1C1C1C"))
+Y_ACIMA_DO_CHIP = 0.46        # centro do bloco da legenda tirado de cima do chip (a placa do chip fica de ~0,68 para baixo)
+
+
+def _hex_rgb(hx: str) -> tuple[int, int, int]:
+    h = str(hx).lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def cor_que_le(fundos_rgb: list, minimo: float | None = None) -> tuple[str, str, float]:
+    """(nome, #hex, pior razão) da primeira cor de PALETA_CONTRASTE que lê em TODOS os fundos medidos (RGB) com `minimo`
+    (o da conferência); nenhuma: a de maior pior razão."""
+    from motor.etapas.qa.legenda_contraste import MINIMO, razao
+    minimo = MINIMO if minimo is None else minimo
+    pior = {nome: min(razao(list(_hex_rgb(hx))[::-1], list(f)[::-1]) for f in fundos_rgb) for nome, hx in PALETA_CONTRASTE}
+    for nome, hx in PALETA_CONTRASTE:
+        if pior[nome] >= minimo:
+            return nome, hx, round(pior[nome], 2)
+    nome, hx = max(PALETA_CONTRASTE, key=lambda c: pior[c[0]])
+    return nome, hx, round(pior[nome], 2)
+
+
+def tirar_legenda_do_chip(edl: dict, baixas: list) -> list[str]:
+    """17/12 (onda 12): a amostra de pouco contraste "com chip na faixa" (a placa do chip dentro da faixa da legenda): a legenda
+    sobe para cima do chip SÓ enquanto ele está no ar (`legendas.y_trechos`), o chip fica onde está. -> notas."""
+    leg = edl.get("legendas") or {}
+    if leg.get("modelo") not in ("legenda_cinetica", "legenda_cinema"):
+        return []
+    ts = [float(b["t"]) for b in baixas if isinstance(b, dict) and b.get("t") is not None
+          and any("chip" in str(j) for j in b.get("junto") or [])]
+    if not ts:
+        return []
+    chips = [m for m in edl.get("motion") or [] if "chip" in str(m.get("modelo") or "")
+             and any(float(m["de"]) <= t < float(m["ate"]) for t in ts)]
+    trechos = [list(x) for x in leg.get("y_trechos") or []]
+    y_base = float(leg.get("y", 0.62 if leg.get("modelo") != "legenda_cinema" else 0.72))
+    notas = []
+    for m in chips:
+        a, b = round(float(m["de"]), 3), round(float(m["ate"]), 3)
+        y_ant = next((float(x[2]) for x in trechos if float(x[0]) <= (a + b) / 2 < float(x[1])), y_base)
+        if y_ant <= Y_ACIMA_DO_CHIP:
+            continue
+        trechos = [x for x in trechos if not (float(x[0]) < b and float(x[1]) > a)] + [[a, b, Y_ACIMA_DO_CHIP]]
+        notas.append(f"legenda sobe para cima do chip enquanto ele está no ar ({a:.2f}-{b:.2f} s): altura {y_ant:.2f} -> "
+                     f"{Y_ACIMA_DO_CHIP:.2f}".replace(".", ","))
+    if notas:
+        leg["y_trechos"] = sorted(trechos)
+        edl["legendas"] = leg
+    return notas
+
+
 def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
     """Legenda com pouco contraste (legenda_contraste, com a cor da letra e do fundo de cada amostra baixa), sem apagar nada:
     1. a tinta que falha é a palavra-chave (vermelho ou âmbar) e a outra cor da chave lê melhor no MESMO fundo medido: troca
        `legendas.corChave` (só a cinética tem as duas cores);
-    2. a letra que falha é a branca (ou a troca não resolve): contorno escuro (`legendas.contorno`), quando o contrato da
+    2. 17/12 (onda 12): a chave que ainda fica abaixo de 4,5:1 ganha a cor escura da casa que lê em todos os fundos medidos
+       (`origem.paleta_destaque` = [a cor do filme, a escura]: a montagem escolhe por página, no fundo de cada uma);
+    3. 17/12 (onda 12): a amostra "com chip na faixa" tira a legenda de cima do chip enquanto ele está no ar (`tirar_legenda_do_chip`);
+    4. a letra que falha é a branca (ou a troca não resolve): contorno escuro (`legendas.contorno`), quando o contrato da
        legenda tiver o campo; sem ele, o motivo diz o que falta. -> (notas, motivo do que ficou)."""
     from motor.etapas.qa.legenda_contraste import MINIMO, razao
     leg = edl.get("legendas") or {}
-    baixas = [b for b in (valor or {}).get("baixas") or [] if isinstance(b, dict) and b.get("letra") and b.get("fundo")]
-    if not baixas:
+    baixas_todas = [b for b in (valor or {}).get("baixas") or [] if isinstance(b, dict)]
+    baixas = [b for b in baixas_todas if b.get("letra") and b.get("fundo")]
+    if not baixas and not baixas_todas:
         return [], "sem as amostras baixas no relatório"
     bgr = lambda rgb: list(rgb)[::-1]                                    # noqa: E731 - razao() recebe BGR
     eh = lambda letra, cor: max(abs(int(x) - int(y)) for x, y in zip(letra, cor)) <= 40   # noqa: E731
     chave = [b for b in baixas if eh(b["letra"], VERMELHO_CHAVE) or eh(b["letra"], AMBAR_CHAVE)]
-    resto = [b for b in baixas if b not in chave]
+    no_chip = [b for b in baixas_todas if any("chip" in str(j) for j in b.get("junto") or [])]
+    resto = [b for b in baixas if b not in chave and b not in no_chip]
     notas, motivos = [], []
+    notas += tirar_legenda_do_chip(edl, no_chip)
+    leg = edl.get("legendas") or leg
+    if no_chip and not notas:
+        resto += [b for b in no_chip if b in baixas and b not in chave]
     if chave and leg.get("modelo") == "legenda_cinetica":
         atual = "ambar" if leg.get("corChave") == "ambar" else "vermelho"
         outra = "vermelho" if atual == "ambar" else "ambar"
@@ -1391,6 +1479,25 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
             resto += chave
     elif chave:
         resto += chave
+    if chave:
+        # 2. a cor escura que lê em todos os fundos medidos da chave, usada pela montagem só onde a do filme não lê
+        filme = (leg.get("corChave") if leg.get("modelo") == "legenda_cinetica" else None) or "vermelho"
+        hx_filme = dict(PALETA_CONTRASTE).get(filme, "#E5231B")
+        piores = min(razao(bgr(_hex_rgb(hx_filme)), bgr(b["fundo"])) for b in chave)
+        if piores < MINIMO:
+            nome, hx, pior = cor_que_le([b["fundo"] for b in chave])
+            if hx != hx_filme and pior > piores + 0.2:
+                o = edl.setdefault("origem", {})
+                # revisão da onda 12: a paleta da peça continua inteira (a do modelo, com o âmbar que lê no fundo escuro, ou a
+                # marca do cliente), e a escura entra no FIM: a montagem só chega nela na página em que nenhuma outra lê
+                from motor.etapas.montagem import rostos as _RO
+                pal = [c for c in o.get("paleta_destaque") or [] if isinstance(c, str)] or [h for _n, h in _RO.paleta_destaque(edl)]
+                if hx not in pal:
+                    o["paleta_destaque"] = pal + [hx]
+                    notas.append(f"palavra-chave ganha {nome} ({hx}) nas páginas em que {filme} não lê: pior contraste {piores:.1f}:1 -> "
+                                 f"{pior:.1f}:1 nos fundos medidos".replace(".", ","))
+                    if pior >= MINIMO:
+                        resto = [b for b in resto if b not in chave]
     if resto:
         if _schema_legenda_aceita("contorno"):
             leg["contorno"] = True
@@ -1421,7 +1528,11 @@ def _cadeia_do_take(planos: list[dict], alvo: dict) -> list[dict]:
     return pl[ini:fim + 1]
 
 
-def reestabilizar(edl: dict, valor: dict) -> tuple[list[str], str | None]:
+ONDA_AVISO_PX = 8.0          # 17/12 (onda 12): como aviso (a checagem não barra), só a ondulação que passa disto (a régua mede
+ESTAB_ZOOM_AVISO_MIN = 1.04  # também quem se mexe em cena) e com o recorte mínimo que esconde o tremor medido, a partir de 1,04
+
+
+def reestabilizar(edl: dict, valor: dict, aviso: bool = False) -> tuple[list[str], str | None]:
     """Plano que a conferência estab_borda acusou (borda que não é da fonte, ou ondulação acima do limiar) vai pela
     estabilização guardada: `estab: "sim"` e `estab_zoom` fixo (vai pelo LK, com a guarda de montagem/planos.guarda_lk: suavização
     mais forte se ainda ondula e só translação se o giro amostraria fora da imagem, nunca borda). Sem zoom fixo, ESTAB_ZOOM_CONSERTO;
@@ -1435,6 +1546,8 @@ def reestabilizar(edl: dict, valor: dict) -> tuple[list[str], str | None]:
         on = it.get("ondulacao") or {}
         borda = it.get("borda")
         ondula = float(on.get("tremor_px") or 0) > onda or float(on.get("escala_px") or 0) > escala
+        if aviso and not borda and max(float(on.get("tremor_px") or 0), float(on.get("escala_px") or 0)) < ONDA_AVISO_PX:
+            ondula = False
         if not borda and not ondula:
             continue
         p = por_id.get(it.get("plano"))
@@ -1442,17 +1555,36 @@ def reestabilizar(edl: dict, valor: dict) -> tuple[list[str], str | None]:
             continue
         atual = p.get("estab_zoom")
         novo = ESTAB_ZOOM_CONSERTO if not atual else round(min(ESTAB_ZOOM_MAX, float(atual) + ESTAB_ZOOM_PASSO), 2)
+        if aviso and not atual:
+            novo = ESTAB_ZOOM_AVISO_MIN               # aviso: o recorte mínimo (a borda de 4 px pede ~1,01; o tremor medido, o dele)
+        # 17/12 (onda 12, filme 1 v36: ondulando 30,6 a 71,8 px): o recorte mínimo que ESCONDE o tremor medido (a correção anda
+        # até o tremor para cada lado: 1 + 2 x px / 1080), arredondado para cima; o passo fixo de antes ficava aquém do tremor
+        # grande e a volta seguinte barrava de novo. O take contínuo inteiro leva o maior zoom pedido entre os planos dele.
+        px = max(float(on.get("tremor_px") or 0), float(on.get("escala_px") or 0)) if ondula else 0.0
+        precisa = math.ceil((1.0 + 2.0 * px / 1080.0) * 100 - 1e-6) / 100 if px else 0.0
+        novo = round(min(ESTAB_ZOOM_MAX, max(novo, precisa)), 2)
         if atual and novo <= float(atual) + 1e-6:
             sem.append(p["id"])
             continue
         cadeia = _cadeia_do_take(list(por_id.values()), p)
+        novo = round(max([novo] + [float(q.get("estab_zoom") or 0) for q in cadeia if q["id"] in feitos]), 2)
         for q in cadeia:
             q["estab"], q["estab_zoom"] = "sim", novo
             feitos.add(q["id"])
-        porque = ("borda " + "/".join(borda.get("lados") or [])) if borda else (
-            f"ondulando {max(float(on.get('tremor_px') or 0), float(on.get('escala_px') or 0)):.1f} px")
+        porque = ("borda " + "/".join(borda.get("lados") or [])) if borda else f"ondulando {px:.1f} px"
+        if precisa > ESTAB_ZOOM_MAX:
+            porque += f"; o tremor pediria {precisa:.2f}, fica no máximo da estabilização"
         ids = ", ".join(q["id"] for q in cadeia)
         notas.append(f"{ids}: reestabilizado com recorte mínimo e guarda (zoom fixo {novo:.2f}; {porque})".replace(".", ","))
+    sem_reg = [i for i in valor.get("sem_registro") or [] if i in por_id and i not in feitos
+               and por_id[i].get("estab", "auto") == "auto"]
+    if sem_reg:
+        # 17/12 (onda 12): plano do cache sem registro de estabilização não passa mais sem medir: a montagem refaz o clipe
+        # "auto" listado em `origem.medir_estab` (montagem/planos.refazer_sem_registro), grava o registro e a conferência mede
+        o = edl.setdefault("origem", {})
+        o[MEDIR_ESTAB] = sorted(set(o.get(MEDIR_ESTAB) or []) | set(sem_reg))[:60]
+        notas.append(f"{NOTA_MEDIR_ESTAB} em {len(sem_reg)} plano(s) do cache sem registro ({', '.join(sem_reg[:6])}): a montagem "
+                     "refaz, estabiliza e a conferência mede")
     motivo = (f"já no zoom máximo da estabilização ({ESTAB_ZOOM_MAX:.2f}) sem sair do aviso: {', '.join(sem)}" if sem else None)
     return notas, motivo
 
@@ -1471,32 +1603,71 @@ def _buscar_tom_sala(edl: dict, fontes, dur: float = 2.0) -> dict | None:
     return {**achado, "difuso": True} if achado else None
 
 
+MISTURA_EMENDA_PASSO = 0.15     # 17/12 (onda 12): quanto a limpeza da peça mais ruidosa sobe numa emenda com salto de fundo
+MISTURA_EMENDA_MAX = 0.95       # revisão: limpeza moderada (regra do dono), nunca a voz 100% processada
+
+
+def casar_emendas(edl: dict, saltos: list) -> list[str]:
+    """17/12 (onda 12, filme 1 v36: "fundo muda de nível entre trechos em 3 pontos: 23,5 s (10 dB), 26,5 s (12 dB), 31,2 s
+    (9 dB)"): nível casado nas emendas. Em cada salto, a peça de fundo MAIS ALTO (o `de` é a peça que acaba, o `para` a que
+    começa) ganha mais limpeza de voz (mistura fixa, sem a escolha automática por fonte): o fundo dela desce até perto do da
+    vizinha, e a cama constante de tom de sala (`casar_tom_sala`) cobre o resto. Nenhuma peça muda de tempo. -> notas."""
+    vozes = sorted(edl.get("voz") or [], key=lambda v: float(v["t0"]))
+    notas, feitas = [], set()
+    for sx in saltos:
+        try:
+            t, de, para = float(sx["t"]), float(sx["de"]), float(sx["para"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        q = next((v for v in vozes if abs(float(v["t0"]) - t) <= 0.06), None)
+        if q is None:
+            continue
+        p_ = next((v for v in reversed(vozes) if float(v["t1"]) <= float(q["t0"]) + 0.06 and v is not q), None)
+        alvo = q if para > de else p_
+        if alvo is None or alvo.get("id") in feitas:
+            continue
+        lz = dict(alvo.get("limpeza") or {})
+        atual = float(lz.get("mistura", 0.8) or 0.8)
+        novo = round(min(MISTURA_EMENDA_MAX, atual + MISTURA_EMENDA_PASSO), 2)
+        if novo <= atual + 1e-6:
+            continue
+        lz.update(mistura=novo, auto=False)
+        alvo["limpeza"] = lz
+        feitas.add(alvo.get("id"))
+        notas.append(f"{alvo['id']}: limpeza da voz sobe de {atual:.2f} para {novo:.2f} na emenda de {t:.1f} s (o fundo dela estava "
+                     f"{abs(para - de):.0f} dB acima do da vizinha)".replace(".", ","))
+    return notas
+
+
 def casar_tom_sala(edl: dict, valor: dict, fontes=None) -> tuple[list[str], str | None]:
     """voz_natural acusou o fundo sumindo entre os trechos (buraco) ou mudando de nível (salto): a cama de tom de sala sobe a
     diferença medida (a conta é em dB relativos: vale em qualquer ganho do master), até TETO_TOM_SALA_DB. Sem tom de sala no EDL,
     procura um trecho sem fala nas fontes (`_buscar_tom_sala`). A montagem já casa a cama com o fundo da voz a cada mix
-    (montagem/mix.casar_cama); isto é o passo a mais quando a conferência ainda ouve o buraco. -> (notas, motivo)."""
+    (montagem/mix.casar_cama); isto é o passo a mais quando a conferência ainda ouve o buraco. 17/12 (onda 12): e, nos saltos,
+    o nível casado nas emendas (`casar_emendas`), na mesma volta. -> (notas, motivo)."""
     buracos = [b for b in valor.get("buracos") or [] if b.get("piso_db") is not None and b.get("vao_db") is not None]
     saltos = [s for s in valor.get("saltos") or [] if s.get("de") is not None and s.get("para") is not None]
     if not buracos and not saltos and not valor.get("silencio_digital"):
         return [], "o aviso não é de fundo que some ou salta (bombeamento é da limpeza da voz, não da cama)"
+    emendas = casar_emendas(edl, saltos) if saltos else []
     falta = max([float(b["piso_db"]) - float(b["vao_db"]) for b in buracos] + [abs(float(s["para"]) - float(s["de"])) - 3.0 for s in saltos]
                 + [0.0])
     ts = edl.get("tom_sala")
     if not ts:
         novo = _buscar_tom_sala(edl, fontes)
         if not novo:
-            return [], "sem tom de sala no EDL e nenhum trecho sem fala nas fontes: a montagem faz a cama do fundo da própria voz"
+            return emendas, (None if emendas else
+                             "sem tom de sala no EDL e nenhum trecho sem fala nas fontes: a montagem faz a cama do fundo da própria voz")
         edl["tom_sala"] = novo
         return [f"tom de sala novo de {novo['fonte']} {novo['s0']:.2f}-{novo['s1']:.2f} s, difuso (o fundo não some entre os trechos)"
-                .replace(".", ",")], None
+                .replace(".", ",")] + emendas, None
     db = float(ts.get("db", -48))
     alvo = round(min(TETO_TOM_SALA_DB, db + falta), 1)
     if alvo <= db + 0.5:
-        return [], (f"o tom de sala já está no teto ({TETO_TOM_SALA_DB:.0f} dB)" if db >= TETO_TOM_SALA_DB - 0.5
-                    else "a diferença medida é menor que 0,5 dB")
+        return emendas, (None if emendas else (f"o tom de sala já está no teto ({TETO_TOM_SALA_DB:.0f} dB)" if db >= TETO_TOM_SALA_DB - 0.5
+                                               else "a diferença medida é menor que 0,5 dB"))
     ts["db"] = alvo
-    return [f"tom de sala sobe de {db:.1f} para {alvo:.1f} dB (o fundo caía {falta:.1f} dB entre os trechos)".replace(".", ",")], None
+    return [f"tom de sala sobe de {db:.1f} para {alvo:.1f} dB (o fundo caía {falta:.1f} dB entre os trechos)".replace(".", ",")] + emendas, None
 
 
 # ================================================================== 16/12 (onda 8): as sobras do portão e do áudio da onda 7
@@ -2579,3 +2750,262 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], li
                          + ("(a tela da janela precisa do diretor: outro plano ou outro momento)" if tipo == "janela_tela"
                             else "(nenhum plano de fala com espaço)"))
     return notas, falta
+
+
+# ================================================================== 17/12 (onda 12): a fala travada e os consertos de imagem
+# Prova real do filme 1 (p_03f1398673): a v35 juntou «gestão» com a peça seguinte (mesma gravação) e o portão passou; a v36 montou e
+# a conferência segurou por imagem, legenda, cor e som de fundo (estab_borda, legenda_contraste, voz_natural, cor_medida, legenda
+# sobre o rosto e os efeitos pedidos). cor_medida não tinha conserto local: a volta foi ao diretor pago (v37), que escolheu de novo
+# o corte em «gestão» (desfez o conserto da fala) e o editor parou. Regra do dono: defeito conhecido se resolve no próprio filme,
+# sem rodadas; nunca uma volta desfaz o que já foi resolvido. Daqui para a frente:
+# - quando o que barra é só imagem, legenda, cor ou som de fundo (CHECAGENS_SEM_FALA), a lista de voz fica TRAVADA: o conserto
+#   local age sem diretor; se o diretor for inevitável, ele recebe as falas da direção anterior (`travar_falas`, o resolvedor
+#   resolve as mesmas peças) e só muda imagem e texto;
+# - as pontas de voz consertadas (juntadas, recuadas, firmes) e os trechos tirados ficam na linhagem (`origem.pontas_consertadas`,
+#   `origem.trechos_tirados`) e são reaplicados na direção seguinte do mesmo pedido (`herdar_consertos_de_fala`);
+# - cor_medida tem conserto local (`compensar_saturacao`: `sat_comp` no plano, aplicado pela montagem depois do look).
+CHECAGENS_SEM_FALA = frozenset({
+    "estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural",        # as cinco da prova do filme 1
+    "zona_segura", "logo_100", "logo_animada", "marca_da_peca", "quadros_pretos", "telas_desfocadas",   # imagem
+    "legenda_palavras",                                                                             # texto da legenda
+    "true_peak", "lufs", "tom_sala_sem_voz",                                                        # som de fundo e master
+    "cobertura_sintonia",                                                                           # a imagem sobre a fala
+    "pedido_atendido", "variedade",
+})
+ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava
+SAT_COMP_MAX = 1.4
+
+
+def fala_travada(barram: dict) -> bool:
+    """O que barra é só imagem, legenda, cor ou som de fundo (nenhuma checagem de fala)? `barram` = {id: checagem}. O pedido do
+    dono só trava quando nenhum item não atendido mexe na fala (gancho novo, fala mais rápida ou natural)."""
+    ids = set(barram or {})
+    if not ids or not ids <= CHECAGENS_SEM_FALA:
+        return False
+    pa = (barram or {}).get("pedido_atendido") if isinstance(barram, dict) else None
+    val = pa.get("valor") if isinstance(pa, dict) and isinstance(pa.get("valor"), dict) else {}
+    return not any(isinstance(x, dict) and x.get("estado") == "nao_atendido" and x.get("item") in ITENS_DE_FALA
+                   for x in val.get("itens") or [])
+
+
+def fala_travada_do_relatorio(qa: dict | None) -> bool:
+    return fala_travada(checagens_que_barram(qa or {}))
+
+
+def assinatura_voz(edl: dict) -> list:
+    """A lista de voz em ordem do filme: [fonte, fala, s0, s1] por peça (o que a fala travada não deixa mudar)."""
+    def n(x):
+        try:
+            return round(float(x), 3)
+        except (TypeError, ValueError):
+            return None
+    return [[v.get("fonte"), v.get("fala"), n(v.get("s0")), n(v.get("s1"))]
+            for v in sorted(((edl or {}).get("voz") or []), key=lambda v: float(v.get("t0") or 0.0))]
+
+
+def sequencia_de_falas(edl: dict) -> list:
+    """[fonte, fala] por peça, em ordem: igual quando a direção resolveu as mesmas falas (as pontas podem ter andado)."""
+    return [x[:2] for x in assinatura_voz(edl)]
+
+
+def travar_falas(d: dict, d_ant: dict | None) -> list[str]:
+    """A direção nova recebe as falas da anterior (o resolvedor resolve as mesmas peças) e a velocidade da fala; imagem, cobertura,
+    grafismo, legenda e cor ficam os da direção nova. Blocos em número diferente: os blocos da anterior inteiros (a cobertura
+    deles junto), o resto da direção nova fica. -> notas (vazio = já eram as mesmas)."""
+    if not isinstance(d, dict) or not isinstance(d_ant, dict) or not d_ant.get("blocos"):
+        return []
+    ba, bn = d_ant.get("blocos") or [], d.get("blocos") or []
+    sig = lambda bs: [[(f.get("id"), f.get("de"), f.get("ate")) for f in b.get("falas") or []] for b in bs]   # noqa: E731
+    notas = []
+    if sig(ba) != sig(bn):
+        if len(ba) == len(bn):
+            for b, b_ant in zip(bn, ba):
+                b["falas"] = copy.deepcopy(b_ant.get("falas") or [])
+            notas.append("fala travada: as falas de cada bloco voltaram às da direção anterior (só imagem e texto mudam)")
+        else:
+            d["blocos"] = copy.deepcopy(ba)
+            notas.append("fala travada: os blocos da direção anterior voltaram inteiros (a nova mudava o número de blocos)")
+    # revisão da onda 12: direção anterior sem o campo = 1,0 (o padrão do contrato); a nova não acelera a fala travada
+    if float(d.get("vel_fala") or 1.0) != float(d_ant.get("vel_fala") or 1.0):
+        if d_ant.get("vel_fala") is None:
+            d.pop("vel_fala", None)
+        else:
+            d["vel_fala"] = d_ant["vel_fala"]
+        notas.append("fala travada: a velocidade da fala é a da direção anterior")
+    return notas
+
+
+def registrar_ponta(edl: dict, fonte, s0: float, s1: float, ponta: str, s: float, como: str) -> None:
+    """A ponta consertada fica na linhagem pelo TRECHO DA FONTE (a direção nova renumera as peças): fonte e o trecho da peça
+    antes do conserto, a ponta e o ponto novo. `herdar_consertos_de_fala` reaplica na direção seguinte."""
+    o = edl.setdefault("origem", {})
+    lista = [x for x in o.get("pontas_consertadas") or [] if isinstance(x, dict)
+             and not (x.get("fonte") == fonte and x.get("ponta") == ponta and abs(float(x.get("s1" if ponta == "s1" else "s0", -99)) - float(s1 if ponta == "s1" else s0)) < 0.05)]
+    lista.append({"fonte": fonte, "s0": round(float(s0), 3), "s1": round(float(s1), 3), "ponta": ponta, "s": round(float(s), 3), "como": como})
+    o["pontas_consertadas"] = lista[-40:]
+
+
+def registrar_tirado(edl: dict, v: dict) -> None:
+    o = edl.setdefault("origem", {})
+    lista = [x for x in o.get("trechos_tirados") or [] if isinstance(x, dict)]
+    lista.append({"fonte": v.get("fonte"), "s0": round(float(v["s0"]), 3), "s1": round(float(v["s1"]), 3),
+                  "texto": str(v.get("texto") or "")[:60]})
+    o["trechos_tirados"] = lista[-20:]
+
+
+def _peca_do_trecho(edl: dict, x: dict, ponta: str | None = None, tol: float = 1.0) -> dict | None:
+    """A peça da direção nova que é o mesmo trecho da fonte (mesma fonte, metade do trecho em comum; com `ponta`, a ponta perto
+    da ponta de antes do conserto)."""
+    try:
+        a, b = float(x["s0"]), float(x["s1"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    melhor, nota = None, 0.0
+    for v in edl.get("voz") or []:
+        if v.get("fonte") != x.get("fonte"):
+            continue
+        comum = min(b, float(v["s1"])) - max(a, float(v["s0"]))
+        if comum <= 0.5 * min(b - a, float(v["s1"]) - float(v["s0"])):
+            continue
+        if ponta and abs(float(v[ponta]) - float(x[ponta])) > tol and abs(float(v[ponta]) - float(x["s"])) > 0.02:
+            continue
+        if comum > nota:
+            melhor, nota = v, comum
+    return melhor
+
+
+PONTA_ACUSADA_TOL = 0.35   # s: a ponta acusada pela fala_cortada (s medido na fonte) bate com a consertada
+
+
+def pontas_acusadas(qa: dict | None) -> list[tuple]:
+    """[(fonte, s)] das pontas que a fala_cortada do relatório acusou (problemas e não verificadas)."""
+    out = []
+    for c in (qa or {}).get("checagens") or []:
+        if c.get("id") != "fala_cortada" or c.get("ok"):
+            continue
+        val = c.get("valor") if isinstance(c.get("valor"), dict) else {}
+        for it in (val.get("problemas") or []) + (val.get("nao_verificadas") or []):
+            if isinstance(it, dict) and it.get("fonte") and isinstance(it.get("s"), (int, float)):
+                out.append((it["fonte"], float(it["s"])))
+    return out
+
+
+def herdar_consertos_de_fala(novo: dict, ant: dict | None, fontes=None, cfg=None, evitar=None) -> list[str]:
+    """Na direção nova de uma correção: as pontas consertadas na linhagem (`origem.pontas_consertadas` e as firmes da anterior) e
+    os trechos tirados voltam a valer. O trecho tirado que a direção devolveu sai de novo (quando o roteiro fecha sem ele); a
+    ponta que voltou ao corte de antes do conserto vai ao ponto consertado pelo ajuste dos cortes (`cortes.ajustar_edl` com
+    `forcar`: o resto do filme anda no mapa de tempo). Sem as fontes, a lista fica na linhagem e o motivo vai nas notas.
+    Revisão da onda 12: `evitar` = [(fonte, s)] das pontas que a conferência da versão anterior acusou (fala_cortada): a ponta
+    consertada ali NÃO estava resolvida, e reaplicá-la desfaria o que a direção nova escolheu para consertar."""
+    o_ant = (ant or {}).get("origem") or {}
+    pontas = [dict(x) for x in o_ant.get("pontas_consertadas") or [] if isinstance(x, dict)]
+    vz_ant = {v.get("id"): v for v in (ant or {}).get("voz") or []}
+    for x in o_ant.get("pontas_firmes") or []:
+        v = vz_ant.get((x or {}).get("id"))
+        if v is not None and x.get("ponta") in ("s0", "s1"):
+            if not any(p.get("fonte") == v.get("fonte") and p.get("ponta") == x["ponta"] and abs(float(p["s"]) - float(x["s"])) < 0.02
+                       for p in pontas):
+                pontas.append({"fonte": v.get("fonte"), "s0": float(v["s0"]), "s1": float(v["s1"]), "ponta": x["ponta"],
+                               "s": float(x["s"]), "como": "firme"})
+    tirados = [dict(x) for x in o_ant.get("trechos_tirados") or [] if isinstance(x, dict)]
+    notas = []
+    ruins = [(f, float(sx)) for f, sx in (evitar or []) if sx is not None]
+    acusadas = [x for x in pontas if any(f == x.get("fonte") and abs(sx - float(x.get("s", -99))) <= PONTA_ACUSADA_TOL for f, sx in ruins)]
+    for x in acusadas:                                       # sai da linhagem: a próxima direção também não a reaplica
+        notas.append(f"a ponta consertada em {float(x['s']):.2f} s ({x.get('fonte')}) foi acusada pela conferência: fica a da "
+                     "direção nova".replace(".", ",", 1))
+    pontas = [x for x in pontas if x not in acusadas]
+    o = novo.setdefault("origem", {})
+    if pontas:
+        o["pontas_consertadas"] = pontas[-40:]
+    else:
+        o.pop("pontas_consertadas", None)
+    if tirados:
+        o["trechos_tirados"] = tirados[-20:]
+    for t in tirados:
+        v = _peca_do_trecho(novo, t)
+        if v is None:
+            continue
+        voz = sorted(novo.get("voz") or [], key=lambda q: float(q["t0"]))
+        if voz and voz[-1] is v:
+            continue                                         # a última peça não sai por aqui (tirar_trecho emenda na seguinte)
+        ok, porque = pode_tirar(novo, v)
+        if ok:
+            notas.append("trecho tirado no conserto continua fora: " + tirar_trecho(novo, v))
+        else:
+            notas.append(f"o trecho tirado no conserto («{t.get('texto') or ''}») voltou na direção e não sai de novo: {porque}")
+    forcar = {}
+    for x in pontas:
+        lado = x.get("ponta")
+        if lado not in ("s0", "s1"):
+            continue
+        v = _peca_do_trecho(novo, x, lado)
+        if v is not None and abs(float(v[lado]) - float(x["s"])) > 0.02:
+            forcar.setdefault(v["id"], {})[lado] = float(x["s"])
+    if not forcar:
+        return notas
+    if fontes is None:
+        return notas + [f"{len(forcar)} ponta(s) consertada(s) na linhagem voltaram ao corte antigo e ficam para o portão (sem as fontes)"]
+    try:
+        from motor.etapas.montagem import cortes as C
+        rel = C.ajustar_edl(novo, fontes, cfg, forcar_marca=True, forcar=forcar)
+    except Exception as e:  # noqa: BLE001 - sem o ajuste, a direção segue e o portão mede a ponta
+        return notas + [f"as pontas consertadas não foram reaplicadas ({type(e).__name__}: {str(e)[:120]}); o portão mede"]
+    if rel.get("estado") != "ajustado":
+        return notas + [f"as pontas consertadas não foram reaplicadas ({rel.get('estado')}); o portão mede"]
+    _limpar_legenda(novo)
+    firmes = {(x.get("fonte"), x.get("ponta"), round(float(x["s"]), 3)) for x in pontas if x.get("como") == "firme"}
+    vz = {v["id"]: v for v in novo.get("voz") or []}
+    for vid, pts in forcar.items():
+        for lado, sx in pts.items():
+            if vid in vz and (vz[vid].get("fonte"), lado, round(sx, 3)) in firmes:
+                firmar_ponta(novo, vid, lado, sx)
+    return notas + [(f"{vid}: " + " e ".join(("fim" if k == "s1" else "começo") + f" em {sx:.2f} s" for k, sx in sorted(pts.items()))
+                     + " (ponta consertada antes; a direção nova não desfaz)").replace(".", ",") for vid, pts in sorted(forcar.items())]
+
+
+def compensar_saturacao(edl: dict, valor) -> tuple[list[str], str | None]:
+    """cor_medida acusou o plano mais pálido que a fonte sem a direção ter pedido (`sat` [antes, depois], look sem `dessatura`):
+    o plano ganha `sat_comp` = antes / depois (com 2% de folga, até SAT_COMP_MAX), que a montagem aplica depois do look
+    (montagem/planos.com_sat_comp). Altas estouradas, pretos esmagados e pele não têm conserto no EDL (a pele é da montagem:
+    planos.decidir_pele). -> (notas, motivo do que ficou)."""
+    from motor.etapas import cor as CR
+    itens = valor if isinstance(valor, list) else []
+    por_id = {p["id"]: p for p in edl.get("planos") or []}
+    notas, sem, outros = [], [], 0
+    for it in itens:
+        if not isinstance(it, dict):
+            continue
+        sat = it.get("sat")
+        if not (isinstance(sat, (list, tuple)) and len(sat) == 2 and sat[0] is not None and sat[1] is not None):
+            outros += 1
+            continue
+        a, d = float(sat[0]), float(sat[1])
+        if a < 0.03 or d >= a * CR.SAT_TOLERANCIA or CR.dessatura(it.get("look") or "neutro"):
+            continue
+        p = por_id.get(it.get("plano"))
+        if p is None:
+            sem.append(str(it.get("plano")))
+            continue
+        atual = float(p.get("sat_comp") or 1.0)
+        novo = round(min(SAT_COMP_MAX, atual * (a / max(d, 1e-3)) * 1.02), 3)
+        if novo <= atual + 0.005:
+            sem.append(p["id"])
+            continue
+        p["sat_comp"] = novo
+        notas.append(f"{p['id']}: cor volta à saturação da fonte ({d:.2f} -> {a:.2f}; compensação {novo:.2f} depois do look)".replace(".", ","))
+    motivo = None
+    if sem:
+        motivo = f"sem compensação possível (plano fora do EDL ou já no máximo de {SAT_COMP_MAX:.1f}): {', '.join(sem[:6])}".replace(".", ",")
+    elif not notas:
+        motivo = "o aviso de cor não é de saturação (altas, pretos ou pele: a montagem trata)"
+    return notas, motivo
+
+
+MARCAS_NOTA_IMAGEM = ("reestabilizado", NOTA_MEDIR_ESTAB, "palavra-chave", "contorno escuro", "legenda sobe para cima do chip",
+                      "legenda sai de cima do rosto", "cor volta à saturação", "tom de sala sobe", "tom de sala novo", "limpeza da voz sobe")
+
+
+def nota_de_imagem(f) -> bool:
+    """17/12 (onda 12): a nota é de um conserto de imagem, legenda, cor ou som de fundo (CONSERTOS_IMAGEM)?"""
+    return any(m in str(f) for m in MARCAS_NOTA_IMAGEM)
