@@ -98,7 +98,7 @@ def test_ponta_sem_saida_local_sai_na_mesma_volta_sem_diretor_e_fica_nos_riscos(
     assert [x["id"] for x in novo["voz"]] == ["V1", "V3", "V4", "V5"] and novo["duracao"] < edl["duracao"]
     assert any(r.startswith("um trecho de fala saiu do filme no conserto («fala V2»") for r in novo["qa"]["riscos"])
     tentou = novo["origem"][CL.MEMORIA]["tentou"]["fala_cortada:A@17:fim"]
-    assert tentou[-1] == CL.SAIDA_TIRAR and set(CL.SAIDAS_LOCAIS) <= set(tentou)       # todas as locais, depois tirar, numa volta só
+    assert tentou[-1] == CL.SAIDA_TIRAR and set(CL.SAIDAS_LOCAIS) - {"juntar_vizinha"} <= set(tentou)       # todas as locais, depois tirar, numa volta só
     assert all(n == 1 for n in sem_saida_local.values())                             # cada saída local tentada UMA vez
     assert [x["id"] for x in edl["voz"]] == ["V1", "V2", "V3", "V4", "V5"]             # o EDL de entrada não muda
 

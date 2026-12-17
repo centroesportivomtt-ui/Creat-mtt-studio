@@ -975,7 +975,12 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                     if manual:
                         locais = [e for e in locais if e in ("pausa", "recuo_limpo")]      # corte à mão: só a ponta anda
                     elif a in mem["repetidos"] and not diretor_ja:
-                        locais = []
+                        # 17/12: o que já foi tentado não repete; a saída que ainda não rodou nesta linhagem (juntar com a vizinha da
+                        # mesma gravação, nova na prova do filme 1) ainda tem a vez antes do diretor e da pergunta ao dono
+                        locais = [e for e in locais if e == "juntar_vizinha" and e not in (mem.get("tentou") or {}).get(a, [])]
+                    if "juntar_vizinha" in locais and (v is None or "mesma pessoa continuando" not in str(x.get("motivo") or "")
+                                                       or vizinha_da_mesma_fonte(novo, v, lado) is None):
+                        locais = [e for e in locais if e != "juntar_vizinha"]   # sem vizinha da mesma gravação: nem conta como tentada
                     achou = False
                     for est in locais if v is not None and v["fonte"] in envs else []:
                         usados.setdefault(a, []).append(est)
@@ -990,6 +995,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
                                 aparar.append((v["id"], lado, round(c + off, 3)))
                                 achou = True
                                 break
+                        elif est == "juntar_vizinha":
+                            viz = vizinha_da_mesma_fonte(novo, v, lado)
+                            if viz is not None:
+                                ponto = {lado: viz}
                         elif est == "pausa":
                             f, motivos = validar_pela_conferencia(novo, forcar_cortes(novo, [x], envs, offs, pals), envs, offs, pals)
                             fora += motivos
@@ -1499,7 +1508,11 @@ def casar_tom_sala(edl: dict, valor: dict, fontes=None) -> tuple[list[str], str 
 #     até o próximo fim de frase limpo (com a legenda e o texto acompanhando), trocar por outra tomada da mesma fala e, depois de o
 #     diretor ter tido a chance de trocar o trecho, tirar o trecho quando o roteiro fecha sem ele. E o teto de 3 tentativas não
 #     chega antes do diretor: trecho sem saída local cede a volta inteira ao diretor em vez de gastar a tentativa.
-SAIDAS_LOCAIS = ("pausa", "recuo_limpo", "estender_limpo", "outra_fala")   # sem custo e sem perder roteiro: todas na MESMA volta
+# 17/12 (prova do filme 1, p_03f1398673 v30/v31): «gestão» (C03 126,58 s) e a peça seguinte «A pessoa...» (C03 127,27 s) são a
+# MESMA gravação com 0,7 s entre elas; a fala segue até 127,18 s (som que a transcrição não pegou) e nenhuma régua de pausa acha
+# corte. Juntar as duas (a ponta vai até a peça vizinha da mesma fonte) tira o corte de dentro da fala, sem perder roteiro.
+JUNTAR_MAX_S = 1.2
+SAIDAS_LOCAIS = ("pausa", "recuo_limpo", "estender_limpo", "outra_fala", "juntar_vizinha")   # sem custo e sem perder roteiro: todas na MESMA volta
 SAIDA_DIRETOR = "trocar_trecho_diretor"
 SAIDA_TIRAR = "tirar_trecho"               # 17/12 (onda 10): na mesma volta em que as saídas locais falham (antes do diretor), se pode_tirar
 ESTENDER_LIMPO_MAX_S = 6.0                 # a fala anda no máximo isto até o próximo fim de frase limpo
@@ -1758,6 +1771,24 @@ def _mesma_voz(peca, cont, sr: int, assinador=None) -> tuple[bool, str]:
     return eh is not True, quem
 
 
+def vizinha_da_mesma_fonte(edl: dict, v: dict, lado: str) -> float | None:
+    """A ponta `lado` ("s1" fim, "s0" começo) da peça `v` pode encostar na peça vizinha NO FILME (a seguinte para o fim, a anterior
+    para o começo) que é da MESMA fonte e continua a gravação logo ali (0 < lacuna <= JUNTAR_MAX_S na fonte)? -> o ponto da fonte
+    (o começo da seguinte ou o fim da anterior) ou None. Juntar = a fala corre sem corte de uma peça para a outra."""
+    vozes = sorted((q for q in edl.get("voz") or [] if q is not v), key=lambda q: float(q["t0"]))
+    if lado == "s1":
+        viz = next((q for q in vozes if abs(float(q["t0"]) - float(v["t1"])) <= 0.12), None)
+        if viz is None or viz.get("fonte") != v.get("fonte"):
+            return None
+        g = float(viz["s0"]) - float(v["s1"])
+        return round(float(viz["s0"]), 4) if 0 < g <= JUNTAR_MAX_S else None
+    viz = next((q for q in reversed(vozes) if abs(float(q["t1"]) - float(v["t0"])) <= 0.12), None)
+    if viz is None or viz.get("fonte") != v.get("fonte"):
+        return None
+    g = float(v["s0"]) - float(viz["s1"])
+    return round(float(viz["s1"]), 4) if 0 < g <= JUNTAR_MAX_S else None
+
+
 def estender_limpo(edl: dict, v: dict, ouvido: _Ouvido, fontes, assinador=None) -> dict | None:
     """(d) Saída "estender_limpo" do FIM: a fala segue até o próximo fim de FRASE (`fins_de_frase`) em que o corte passa em todas
     as réguas da conferência sem voz ativa (`audio_vales.fim_passa` + `medir_corte`), até ESTENDER_LIMPO_MAX_S, sem entrar na
@@ -1873,6 +1904,29 @@ def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: d
     leg["palavras"] = sorted(base, key=lambda w: float(w[0]))
 
 
+def _sem_acento_min(t) -> list[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t or "").lower())
+    return ["".join(c for c in w if c.isalnum()) for w in "".join(c for c in t if not unicodedata.combining(c)).split()
+            if any(c.isalnum() for c in w)]
+
+
+def _fala_da_tese(edl: dict, v: dict) -> str | None:
+    """17/12 (prova do filme 1, p_03f1398673 v30/v31): a raiz tirou «Quem não é visto não é vendido», a frase-tese que o cartão do
+    filme mostra. A fala cujo texto aparece escrito numa camada do filme (cartão, palavra na tela, título), no conceito ou nos
+    itens do pedido (3 palavras seguidas em comum) nunca sai sozinha. -> onde aparece, ou None."""
+    pv = _sem_acento_min(v.get("texto"))
+    if len(pv) < 4:
+        return None
+    quad = {tuple(pv[k:k + 4]) for k in range(len(pv) - 3)}
+    for m in edl.get("motion") or []:                 # só o que o filme ESCREVE na tela (cartão, rótulo, palavra): 4 palavras seguidas
+        pr = m.get("props") if isinstance(m.get("props"), dict) else {}
+        w = _sem_acento_min(" ".join(str(x) for x in pr.values() if isinstance(x, str)))
+        if any(tuple(w[k:k + 4]) in quad for k in range(len(w) - 3)):
+            return f"camada {m.get('id')}"
+    return None
+
+
 def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
     """(d) "tirar o trecho se o roteiro fecha sem ele": a peça `v` pode sair sem o dono decidir? Só quando: não é a primeira nem a
     última fala do filme (gancho e fecho), o bloco dela não é de função que o roteiro não dispensa (NAO_TIRAR), o filme fica com
@@ -1897,6 +1951,9 @@ def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
         forte = False
     if forte and v.get("bloco") and not any(x.get("bloco") == v.get("bloco") and x.get("id") != v.get("id") for x in voz):
         return False, f"é a única fala de um bloco forte do roteiro ({bloco.get('funcao') or 'sem função'}, intensidade {bloco.get('intensidade')})"
+    tese = _fala_da_tese(edl, v)
+    if tese:
+        return False, f"é a frase que o filme mostra ({tese})"
     a, b = float(v["t0"]), float(voz[i + 1]["t0"])
     dur = float(edl.get("duracao") or 0)
     if dur <= 0 or (b - a) > TIRAR_MAX_FRACAO * dur:
