@@ -88,6 +88,11 @@ def _superada(con, projeto: str, versao) -> bool:
 def depois(con, job: dict, saida: dict | None) -> None:
     etapa, projeto, alvo = job["etapa"], job["projeto"], job.get("alvo")
     saida = saida or {}
+    if etapa not in FUNDO:              # 17/12 (onda 11): relógio do pedido (do primeiro job da rodada até a entrega)
+        try:
+            _mexer_dados(con, projeto, lambda d: marcar_relogio(d, job))
+        except Exception:  # noqa: BLE001, S110 - medir nunca derruba o encadeamento
+            pass
     if etapa == "ingest":
         con.execute("UPDATE arquivos SET estado='ingerido' WHERE projeto=? AND id=?", (projeto, alvo))
         banco.enfileirar(con, "analise", projeto, alvo, prioridade=4)
@@ -119,22 +124,32 @@ def depois(con, job: dict, saida: dict | None) -> None:
             # 16/12 (fecho da onda 9): a frase de quando o editor PAROU (a regra fixa não vai ser aplicada sozinha: nada de «eu confiro
             # de novo sozinho» numa rodada que parou)
             lc = d.get("laco") or {}
-            falta = lc.get("falta_parado") or lc.get("falta") or "a correção automática não achou outro caminho: quer que eu tente outro?"
+            falta = lc.get("falta_parado") or lc.get("falta") or _falta_sem_checagem(saida)
             msg = f"Parei antes de gastar mais (a correção automática não mudaria o filme): {falta}"
+            perg = lc.get("pergunta_parado") if isinstance(lc.get("pergunta_parado"), dict) else _pergunta_simples(falta)
             d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": saida["de"], "em": banco.agora_iso(),
-                                    "motivo": str(saida.get("motivo") or "")[:300]}
+                                    "motivo": str(saida.get("motivo") or "")[:300], "pergunta": perg}
+            parar_relogio(d)
             con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
             banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"precisa_de_voce": True, "sem_versao": True})
-            avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa")
+            avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa", motivo=falta)
             return
         if saida.get("sem_versao"):
             # 15/12 (releitura): a direção não gerou versão (igual à anterior, ou a correção desfaria um pedido do dono): nada monta
             # e o projeto volta ao dono com o porquê
             est = saida.get("estado_projeto") if saida.get("estado_projeto") in ("entregue", "reprovado_qa") else "reprovado_qa"
-            banco.mudar_estado(con, projeto, est, saida.get("mensagem") or "A direção nova não mudou o filme; nada foi montado.",
+            frase_sv = saida.get("mensagem") or _falta_sem_checagem(saida, visivel=True)
+            if est == "reprovado_qa":
+                # 17/12 (onda 11, vender sem medo): a parada leva a pergunta com opções curtas, como as outras
+                def _pv(d, frase_sv=frase_sv):
+                    d["precisa_de_voce"] = {"frase": frase_sv, "falta": frase_sv, "em": banco.agora_iso(),
+                                            "versao_tecnica": saida.get("de"), "pergunta": _pergunta_simples(frase_sv)}
+                    parar_relogio(d)
+                _mexer_dados(con, projeto, _pv)
+            banco.mudar_estado(con, projeto, est, frase_sv,
                                dados={"sem_versao": True, "de": saida.get("de"), "motivo": str(saida.get("motivo") or "")[:300]})
             if est == "reprovado_qa":
-                avisos_push.avisar(None, projeto, "precisa", versao=saida.get("de"), estado=est)
+                avisos_push.avisar(None, projeto, "precisa", versao=saida.get("de"), estado=est, motivo=frase_sv)
             return
         # 16/12 (onda 7): toda versão de direção ou conserto nasce TENTATIVA INTERNA (some da tela até passar em tudo que bloqueia)
         marcar_interna(con, projeto, versao)
@@ -165,6 +180,7 @@ def depois(con, job: dict, saida: dict | None) -> None:
         else:
             reprovou(con, job, saida, onde="qa")
     elif etapa == "entrega":
+        _mexer_dados(con, projeto, lambda d: fechar_relogio(d, projeto, alvo))      # 17/12 (onda 11): tempo e custo do filme
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
         if (_dados(con, projeto).get("dropbox") or {}).get("pedido"):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
             banco.enfileirar(con, "dropbox", projeto, alvo, prioridade=6)
@@ -352,6 +368,7 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
     # se promete quando a volta acontece); `falta_parado` é a de quando a rodada para depois (a direção sem versão nova)
     laco["falta"] = frase_do_que_falta(saida.get("checagens") or [], parou=not vai_voltar)
     laco["falta_parado"] = frase_do_que_falta(saida.get("checagens") or [], parou=True)
+    laco["pergunta_parado"] = _pergunta(saida.get("checagens") or [])
     if interna:
         con.execute("UPDATE versoes SET estado=? WHERE projeto=? AND id=? AND estado IN ('montando','montada','reprovada_qa','aprovada_qa')",
                     ("tentativa_reprovada" if vai_voltar else "reprovada_qa", projeto, alvo))
@@ -391,18 +408,24 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         return
     melhor = melhor_tentativa(laco)
     d["melhor_versao"] = melhor
-    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
     if _cerebro_fixo(d):
         msg = "A conferência reprovou (cérebro fixture não corrige sozinho). Precisa de olho humano."
     else:
         porque = (f"a conferência barrou de novo no mesmo ponto ({', '.join(nome_curto(x) for x in repetida[:3])})" if repetida
                   else "o ajuste automático não resolveu em 2 voltas")
         msg = f"A conferência reprovou e {porque}. Precisa de olho humano."
+    # 17/12 (onda 11, vender sem medo): "olho humano" sozinho é vago; a frase diz o que falta e o que o editor recomenda
+    msg += f" O que falta: {laco['falta_parado']}"
     if melhor:
         barram = ", ".join(nome_curto_seguro(x) for x in melhor["barram"][:4]) or "nada"
         msg += f" A melhor versão é a {str(melhor['versao']).upper()} (segura só em: {barram}): ficou marcada para você."
+    d["precisa_de_voce"] = {"frase": msg, "falta": laco["falta_parado"], "versao_tecnica": alvo, "em": banco.agora_iso(),
+                            "pergunta": laco["pergunta_parado"]}
+    parar_relogio(d)
+    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
     banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"melhor_versao": melhor} if melhor else None)
-    avisos_push.avisar(None, projeto, "precisa", versao=(melhor or {}).get("versao") or alvo, estado="reprovado_qa")     # aviso no celular do dono
+    avisos_push.avisar(None, projeto, "precisa", versao=(melhor or {}).get("versao") or alvo, estado="reprovado_qa",
+                       motivo=laco["falta_parado"])     # aviso no celular do dono
 
 
 # ------------------------------------------------------------------ 16/12: emenda pedida pelo dono
@@ -549,11 +572,133 @@ def _precisa_de_voce(con, projeto: str, alvo, saida: dict, d: dict, laco: dict) 
     # 17/12 (onda 10, regra do dono): a frase diz só o que falta; quantas tentativas internas houve é engenharia (vai em dados)
     msg = f"Parei antes de gastar mais: {falta}"
     d["precisa_de_voce"] = {"frase": msg, "falta": falta, "versao_tecnica": alvo, "em": banco.agora_iso(),
-                            "barram": [c.get("id") for c in saida.get("checagens") or [] if not c.get("ok")]}
+                            "barram": [c.get("id") for c in saida.get("checagens") or [] if not c.get("ok")],
+                            "pergunta": _pergunta(saida.get("checagens") or [])}     # 17/12 (onda 11): opções curtas
     d.pop("melhor_versao", None)
+    parar_relogio(d)
     con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
     banco.mudar_estado(con, projeto, "reprovado_qa", msg, dados={"precisa_de_voce": True, "tentativas_internas": n_tent})
-    avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa")     # aviso no celular do dono, sem número de versão
+    avisos_push.avisar(None, projeto, "precisa", estado="reprovado_qa", motivo=falta)     # aviso no celular do dono, sem número de versão
+
+
+# ------------------------------------------------------------------ 17/12 (onda 11, vender sem medo): pergunta e relógio
+def _pergunta(checagens: list[dict], *, externo: bool = False) -> dict | None:
+    """A pergunta com opções curtas de uma parada (`motivos_qa.pergunta_do_que_falta`). Nunca levanta (a frase segue sem ela)."""
+    try:
+        from motor.api.motivos_qa import pergunta_do_que_falta
+        return pergunta_do_que_falta(checagens, parou=True, externo=externo)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pergunta_simples(frase: str) -> dict | None:
+    try:
+        from motor.api.motivos_qa import pergunta_simples
+        return pergunta_simples(frase)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _falta_sem_checagem(saida: dict, *, visivel: bool = False) -> str:
+    """A frase de uma parada sem checagem para apontar (a direção não gerou versão nova). Diz o porquê (o motivo da direção, sem
+    código) e o que o editor recomenda, nunca só «quer que eu tente outro?»."""
+    motivo = str((saida or {}).get("motivo") or "").strip().splitlines()[0][:160] if (saida or {}).get("motivo") else ""
+    porque = f" ({motivo})" if motivo else ""
+    if visivel:
+        return (f"A direção nova saiu igual à versão anterior{porque}, então nada foi montado. "
+                "Recomendo eu tentar outro caminho; se preferir, diga na conversa o que mudar.")
+    return (f"a correção automática daria o mesmo filme{porque}: recomendo eu tentar outro caminho "
+            "(ou diga na conversa o que mudar)?")
+
+
+RELOGIO = "relogio"           # projetos.dados["relogio"]: a rodada em medição (início, pausas, segundos por etapa)
+MEDIDAS = "medidas"           # projetos.dados["medidas"][versao]: tempo de relógio e custo de cada versão entregue
+
+
+def marcar_relogio(d: dict, job: dict, agora: float | None = None) -> dict:
+    """Soma o tempo de relógio da etapa que terminou (da entrada na fila ao fim: inclui a espera, é o que o dono sente).
+    A rodada começa no primeiro job depois da última entrega; o tempo parado esperando o dono (`parar_relogio`) vira pausa e
+    não conta. Mexe em `d` no lugar."""
+    import time as _t
+    agora = float(agora if agora is not None else _t.time())
+    try:
+        t_ini = float(job.get("atualizado") or agora)
+    except (TypeError, ValueError):
+        t_ini = agora
+    t_ini = min(t_ini, agora)
+    r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
+    if not r or r.get("fechado"):
+        r = {"inicio": t_ini, "pausa_s": 0.0, "etapas": {}}
+    if r.get("parado_em"):
+        r["pausa_s"] = round(float(r.get("pausa_s") or 0) + max(0.0, t_ini - float(r["parado_em"])), 2)
+        r.pop("parado_em", None)
+    r["inicio"] = min(float(r.get("inicio") or t_ini), t_ini)
+    e = r.setdefault("etapas", {}).setdefault(str(job.get("etapa")), {"s": 0.0, "vezes": 0})
+    e["s"] = round(float(e.get("s") or 0) + (agora - t_ini), 2)
+    e["vezes"] = int(e.get("vezes") or 0) + 1
+    r["ultimo"] = agora
+    d[RELOGIO] = r
+    return r
+
+
+def parar_relogio(d: dict, agora: float | None = None) -> None:
+    """A rodada parou esperando o dono (precisa de você, erro): o tempo até ele voltar não entra no tempo do filme."""
+    import time as _t
+    r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
+    if r and not r.get("fechado") and not r.get("parado_em"):
+        r["parado_em"] = float(agora if agora is not None else _t.time())
+
+
+def custo_da_rodada(cfg, projeto: str, inicio: float, fim: float) -> dict:
+    """US$ gastos pelo editor neste projeto entre `inicio` e `fim` (livro cerebro/gastos.py). Gasto fora do editor (ElevenLabs,
+    Higgsfield pelas sessões de trabalho) não entra: vai dito em `fora`."""
+    import time as _t
+    from motor.cerebro import gastos
+    ini = _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(inicio - 1))
+    fi = _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(fim + 1))
+    linhas = [x for x in gastos.ler(cfg) if x.get("projeto") == projeto and ini <= str(x.get("quando") or "") <= fi]
+    por: dict[str, float] = {}
+    for x in linhas:
+        por[str(x.get("o_que") or "?")] = round(por.get(str(x.get("o_que") or "?"), 0.0) + float(x.get("custo_usd") or 0), 5)
+    return {"custo_usd": round(sum(por.values()), 4), "chamadas": len(linhas), "por_tipo": por,
+            "estimado": any(x.get("estimado") for x in linhas),
+            "fora": "ElevenLabs e Higgsfield usados fora do editor não entram nesta conta"}
+
+
+def fechar_relogio(d: dict, projeto: str, versao, cfg=None, agora: float | None = None) -> dict | None:
+    """A versão foi entregue: grava em dados["medidas"][versao] o tempo de relógio do pedido até a entrega (sem as pausas
+    esperando o dono), o tempo por etapa e o custo da rodada. Fecha a rodada. Nunca levanta."""
+    import time as _t
+    try:
+        agora = float(agora if agora is not None else _t.time())
+        r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
+        if not r or r.get("fechado") or not versao:
+            return None
+        if r.get("parado_em"):
+            r["pausa_s"] = round(float(r.get("pausa_s") or 0) + max(0.0, agora - float(r["parado_em"])), 2)
+            r.pop("parado_em", None)
+        inicio = float(r.get("inicio") or agora)
+        total = max(0.0, agora - inicio - float(r.get("pausa_s") or 0))
+        med = {"tempo_s": round(total, 1), "tempo_min": round(total / 60.0, 1), "pausa_s": round(float(r.get("pausa_s") or 0), 1),
+               "etapas": {k: {"s": round(float(v.get("s") or 0), 1), "vezes": int(v.get("vezes") or 0)}
+                          for k, v in (r.get("etapas") or {}).items()},
+               "inicio": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(inicio)),
+               "entregue": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(agora))}
+        try:
+            if cfg is None:
+                from motor import config
+                cfg = config.carregar()
+            med.update(custo_da_rodada(cfg, projeto, inicio, agora))
+        except Exception as e:  # noqa: BLE001 - sem o livro, o tempo vale sozinho
+            med.update(custo_usd=None, custo_erro=f"{type(e).__name__}")
+        m = d.get(MEDIDAS) if isinstance(d.get(MEDIDAS), dict) else {}
+        m[str(versao)] = med
+        d[MEDIDAS] = dict(list(m.items())[-60:])
+        r["fechado"] = True
+        d[RELOGIO] = r
+        return med
+    except Exception:  # noqa: BLE001
+        return None
 
 
 MESMO_PONTO_S = 1.0           # 15/12: a mesma checagem a menos de 1 s do ponto da volta anterior é "o mesmo ponto"
@@ -677,7 +822,8 @@ def _parar_externo(con, projeto: str, alvo, saida: dict, onde: str = "qa") -> No
             falta = frase_do_que_falta(saida.get("checagens") or [], externo=True)   # fecho da onda 9: sem conserto automático
         except Exception:  # noqa: BLE001 - a frase é só para a tela
             pass
-        d["precisa_de_voce"] = {"frase": msg, "falta": falta or msg, "versao_tecnica": alvo, "em": banco.agora_iso(), "edl_externo": True}
+        d["precisa_de_voce"] = {"frase": msg, "falta": falta or msg, "versao_tecnica": alvo, "em": banco.agora_iso(), "edl_externo": True,
+                                "pergunta": _pergunta(saida.get("checagens") or [], externo=True)}
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
         banco.emitir(con, projeto, "qa_reprovado", etapa=onde, mensagem=msg,
                      dados={"tentativa_interna": True, "edl_externo": True, "tecnico": {"versao": alvo, "motivo": motivo[:1000]}})
@@ -803,6 +949,10 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
     if str(msg).startswith(disco.MSG):
         base = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), definitivo=True)[:-1]
         frase = f"{base}: {msg}. Libere espaço (apague versões antigas) e peça para refazer."
+    try:
+        _mexer_dados(con, projeto, parar_relogio)          # 17/12 (onda 11): a espera pelo dono não entra no tempo do filme
+    except Exception:  # noqa: BLE001, S110
+        pass
     banco.mudar_estado(con, projeto, "erro", frase, dados={"detalhe": msg})
     avisos_push.avisar(None, projeto, "erro", motivo=frase, estado="erro")                      # aviso no celular do dono
 

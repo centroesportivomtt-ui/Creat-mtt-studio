@@ -128,4 +128,20 @@ def etapa_entrega(ctx) -> dict:
     rel = entregar(ctx.armazenamento, ctx.cfg, p, v, publicar_em=(ctx.job.get("entrada") or {}).get("publicar_em") if isinstance(ctx.job.get("entrada"), dict) else None)
     ainda_e_minha(ctx)
     ctx.con.execute("UPDATE versoes SET estado='entregue', link=? WHERE projeto=? AND id=?", (rel["link"], p, v))
+    _anotar_trilha_entregue(ctx, p, v)
     return {"versao": v, "link": rel["link"], "capa": rel["capa"], "legenda_post": rel["legenda_post"]}
+
+
+def _anotar_trilha_entregue(ctx, p: str, v: str) -> None:
+    """17/12 (onda 11, trilha repetida): a trilha do filme entregue vai ao livro com a data da entrega. A escolha da trilha dos
+    próximos filmes (de qualquer cliente) não repete sozinha a que tocou em filme entregue nos últimos 30 dias. Falha aqui
+    nunca segura a entrega."""
+    try:
+        from motor import biblioteca
+        from motor.etapas import armazem_b
+        from motor.marca import SLUG_CASA
+        edl = json.loads(pathlib.Path(ctx.armazenamento.caminho_local(f"saidas/{p}/{v}/edl.json")).read_text(encoding="utf-8"))
+        cliente = ((edl.get("origem") or {}).get("marca") or {}).get("slug") or SLUG_CASA
+        biblioteca.anotar_entrega(ctx.cfg, projeto=p, versao=v, edl=edl, trilhas=armazem_b.trilhas(ctx.cfg), cliente=cliente)
+    except Exception:  # noqa: BLE001, S110 - o livro é ajuda para não repetir; a entrega vale sem ele
+        pass

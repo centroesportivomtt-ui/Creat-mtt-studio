@@ -2076,6 +2076,14 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
         lista.append({k: v for k, v in p.items() if k != "cena"} if "cena" in p else p)
         if fundo is not None:                               # pessoa dentro da cena: o fundo é renderizado como mais um plano
             lista.append(fundo)
+    from motor.etapas.montagem import efeitos as EFE
+    for e in edl.get("efeitos") or []:                      # 17/12 (onda 11): o que passa DENTRO da janela_tela, plano comum
+        q = EFE.plano_da_janela(e)
+        if q is None or (ids and q["id"] not in ids and e.get("plano") not in ids):
+            continue
+        if janela and (q["t1"] <= janela[0] or q["t0"] >= janela[1]):
+            continue
+        lista.append(q)
     for p in lista:
         arq = str(fontes.video(p["fonte"]))
         giro = fontes.giro(p["fonte"]) if hasattr(fontes, "giro") else 0

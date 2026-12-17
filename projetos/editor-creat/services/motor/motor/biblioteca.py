@@ -325,6 +325,13 @@ CAMPOS_FICHA = ("energia", "energia_alvo", "energia_medida", "lufs", "pico_dbtp"
 CAMPOS_MEDIDOS = ("bpm", "fase", "virada", "secoes", "tom", "tom_origem", "bpm_ouvido")
 ALVO_LUFS, TETO_DBTP = -14.0, -1.0
 JANELA_RECENTES = 3                      # últimos filmes do mesmo cliente que a escolha não repete (prova da onda 2)
+JANELA_MES_DIAS = 30                     # 17/12 (onda 11): trilha de filme entregue de outro projeto nestes dias não volta sozinha
+
+
+def _dia(iso: str | None) -> str:
+    """'2026-12-03T14:00:00Z' -> '03/12' (texto do aviso); sem data, 'data desconhecida'."""
+    s = str(iso or "")
+    return f"{s[8:10]}/{s[5:7]}" if len(s) >= 10 and s[4] == "-" else "data desconhecida"
 
 
 def _sem_acento(s: str) -> str:
@@ -567,7 +574,8 @@ def _sorteio(semente: str, tid: str) -> float:
 
 
 def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | None = None, energia: int | None = None,
-             recentes: list[str] | tuple = (), semente: str = "", respeitar_pedida: bool = False) -> tuple[dict | None, list[str]]:
+             recentes: list[str] | tuple = (), semente: str = "", respeitar_pedida: bool = False,
+             mes: dict[str, str] | None = None) -> tuple[dict | None, list[str]]:
     """(trilha, avisos). Regras de 15/12:
     - `pedida` que existe e não tocou nos últimos filmes do cliente: é ela.
     - `pedida` que existe mas tocou nos últimos filmes: troca pela melhor do mesmo clima, COM aviso; só fica se `respeitar_pedida`
@@ -575,20 +583,27 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
     - `pedida` que não existe: aviso com o nome pedido e o que entrou no lugar (nunca a primeira da lista em silêncio).
     - sem pedida: a de clima canônico igual, energia mais perto e fora de `recentes`; o desempate varia com a `semente`
       (o projeto), para dois filmes do mesmo clima não saírem sempre com a mesma.
-    `recentes`: ids das trilhas dos últimos filmes do mesmo cliente, do mais novo ao mais velho."""
+    `recentes`: ids das trilhas dos últimos filmes do mesmo cliente, do mais novo ao mais velho.
+    `mes` (17/12, onda 11): {id: data ISO} das trilhas que tocaram em filme ENTREGUE de outro projeto nos últimos 30 dias (de
+    qualquer cliente; «70 Abas» em 4 de 5 filmes do mês). Ficam de fora como as `recentes`; toda troca por causa delas vira aviso
+    (vai para qa.riscos). Sem alternativa no acervo, repete a entregue há mais tempo, com aviso: nunca segura o filme."""
     avisos: list[str] = []
     if not trilhas:
         if pedida:
             avisos.append(f"trilha {pedida} pedida, mas o acervo está vazio: o filme sai sem música")
         return None, avisos
     rec = [r for r in (recentes or []) if r]
+    mes = {k: str(d or "") for k, d in (mes or {}).items() if k and k not in rec}
     por_id = {t.get("id"): t for t in trilhas}
     c_alvo = clima_canonico(clima)
     if pedida and pedida in por_id:
         t = por_id[pedida]
-        if pedida not in rec or respeitar_pedida:
+        if (pedida not in rec and pedida not in mes) or respeitar_pedida:
             if pedida in rec:
                 avisos.append(f"trilha {pedida} já tocou num dos últimos filmes deste cliente; mantida porque foi pedida pelo nome")
+            elif pedida in mes:
+                avisos.append(f"trilha {pedida} tocou num filme entregue em {_dia(mes[pedida])} (outro projeto, últimos "
+                              f"{JANELA_MES_DIAS} dias); mantida porque foi pedida pelo nome")
             return t, avisos
         c_alvo = c_alvo or clima_canonico(t.get("clima"))
         energia = energia or t.get("energia")
@@ -601,12 +616,25 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
             c += 0.6 * abs(int(e) - int(energia))
         return c + 0.35 * _sorteio(semente, str(t.get("id")))
 
-    livres = [t for t in trilhas if t.get("id") not in rec]
-    # 15/12 (revisão da onda 2): trilha sem ficha (sem clima e sem energia, como a 70-abas de antes do acervo) só toca quando
-    # pedida pelo nome. Na escolha automática ela vencia por estar sozinha e o filme refeito saía com a mesma música de sempre.
-    # Se o acervo inteiro é sem ficha (bancada, testes), vale como antes.
-    com_ficha = [t for t in livres if t.get("clima") or t.get("energia")]
-    livres = com_ficha or livres
+    def _livres(fora: set) -> list[dict]:
+        # 15/12 (revisão da onda 2): trilha sem ficha (sem clima e sem energia, como a 70-abas de antes do acervo) só toca quando
+        # pedida pelo nome. Na escolha automática ela vencia por estar sozinha e o filme refeito saía com a mesma música de
+        # sempre. Se o acervo inteiro é sem ficha (bancada, testes), vale como antes.
+        lv = [t for t in trilhas if t.get("id") not in fora]
+        return [t for t in lv if t.get("clima") or t.get("energia")] or lv
+
+    livres = _livres(set(rec) | set(mes))
+    if not livres and mes:
+        # 17/12 (onda 11): todas as livres tocaram em filme entregue no mês. Repete a entregue há MAIS tempo (aviso, não bloqueio)
+        so_cli = _livres(set(rec))
+        if so_cli:
+            escolha = min(so_cli, key=lambda t: (mes.get(t.get("id"), ""), custo(t)))
+            avisos.append(f"todas as trilhas livres do acervo tocaram em filmes entregues nos últimos {JANELA_MES_DIAS} dias; "
+                          f"repeti a usada há mais tempo ({escolha.get('id')}, entregue em {_dia(mes.get(escolha.get('id')))}). "
+                          "Mande trilhas novas com licença para o acervo")
+            if pedida and pedida not in por_id:
+                avisos.insert(0, f"trilha {pedida} não está no acervo; usei {escolha.get('id')}")
+            return escolha, avisos
     if not livres:
         # todas tocaram nos últimos filmes: repete a que tocou há mais tempo (a última da lista de recentes)
         idade = {tid: i for i, tid in enumerate(rec)}
@@ -618,19 +646,43 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
     escolha = min(livres, key=custo)
     if c_alvo and clima_canonico(escolha.get("clima")) != c_alvo:
         avisos.append(f"não há trilha de clima {c_alvo} livre no acervo; usei {escolha.get('id')} ({escolha.get('clima') or 'sem clima'})")
-    if pedida and pedida in por_id:
+    if pedida and pedida in rec:
         avisos.append(f"trilha {pedida} tocou num dos últimos filmes deste cliente; troquei por {escolha.get('id')}, do mesmo clima")
-    elif pedida:
+    elif pedida and pedida in mes:
+        avisos.append(f"trilha {pedida} tocou num filme entregue em {_dia(mes[pedida])} (outro projeto, últimos {JANELA_MES_DIAS} "
+                      f"dias); troquei sozinho por {escolha.get('id')} ({escolha.get('clima') or 'sem clima'}, energia "
+                      f"{escolha.get('energia') or '?'}), do mesmo clima e energia parecida")
+    elif not pedida and mes:
+        # a escolha sem o filtro do mês: se ela era uma das entregues no mês, a troca fica registrada (vai para qa.riscos)
+        ideal = min(_livres(set(rec)) or livres, key=custo)
+        if ideal.get("id") in mes and ideal.get("id") != escolha.get("id"):
+            avisos.append(f"trilha {ideal.get('id')} tocou num filme entregue em {_dia(mes[ideal.get('id')])} (outro projeto, "
+                          f"últimos {JANELA_MES_DIAS} dias); troquei sozinho por {escolha.get('id')} "
+                          f"({escolha.get('clima') or 'sem clima'}, energia {escolha.get('energia') or '?'})")
+    if pedida and pedida not in por_id:
         avisos.insert(0, f"trilha {pedida} não está no acervo; usei {escolha.get('id')} pelo clima {c_alvo or 'pedido'}")
     return escolha, avisos
 
 
 def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | None = None, projeto: str | None = None,
-                        recentes: list[str] | None = None, respeitar_pedida: bool = False, cfg=None) -> tuple[dict | None, list[str]]:
+                        recentes: list[str] | None = None, respeitar_pedida: bool = False, cfg=None,
+                        mes: dict[str, str] | None = None) -> tuple[dict | None, list[str]]:
     """O que o resolvedor chama (no lugar de `_trilha`): lê `trilha.id`/`ids`, `clima` e `curva` da direção e devolve
-    (trilha, avisos). `recentes` None: lê o livro de uso do cliente (`recentes`), fora o projeto atual."""
+    (trilha, avisos). `recentes` None: lê o livro de uso do cliente (`recentes`), fora o projeto atual. `mes` None (17/12,
+    onda 11): lê do livro as trilhas de filmes ENTREGUES de outros projetos nos últimos 30 dias (`usadas_em_entregas`)."""
     dt = dt or {}
     pedida = dt.get("id") or (dt.get("ids") or [None])[0]
+    if mes is None and recentes is not None:
+        mes = {}                                     # chamada de bancada com recentes à mão: sem ler o livro
+    if mes is None:
+        try:
+            from motor import config
+            c = cfg or config.carregar()
+            mes = usadas_em_entregas(c, fora_projeto=projeto, entregues=entregues_do_banco(c))
+            if pedida and pedida == trilha_do_projeto(c, projeto):   # a trilha que o próprio projeto já toca continua
+                mes.pop(pedida, None)
+        except Exception:  # noqa: BLE001 - sem o livro, só a regra do cliente
+            mes = {}
     if recentes is None:
         recentes = []
         if cliente:
@@ -646,7 +698,7 @@ def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | 
             except Exception:  # noqa: BLE001 - sem o livro, escolhe só por clima e energia
                 recentes = []
     return escolher(trilhas, pedida=pedida, clima=dt.get("clima"), energia=_energia_alvo(dt), recentes=recentes,
-                    semente=str(projeto or ""), respeitar_pedida=respeitar_pedida)
+                    semente=str(projeto or ""), respeitar_pedida=respeitar_pedida, mes=mes)
 
 
 def sugerir_troca(trilhas: list[dict], atual: str | None, *, clima: str | None = None, energia: int | None = None,
@@ -668,8 +720,11 @@ def _arq_uso(cfg) -> pathlib.Path:
     return _raiz(cfg) / "uso_trilhas.json"
 
 
-def anotar_uso(cfg, *, cliente: str | None, projeto: str, versao: str, trilha: str | None) -> None:
-    """Registra a trilha de uma versão (chamar quando o EDL da versão é gravado). Mesmo projeto+versão substitui."""
+def anotar_uso(cfg, *, cliente: str | None, projeto: str, versao: str, trilha: str | None, entregue: bool = False,
+               em: str | None = None) -> None:
+    """Registra a trilha de uma versão (chamar quando o EDL da versão é gravado). Mesmo projeto+versão substitui.
+    17/12 (onda 11): `entregue=True` (etapa de entrega) grava também `entregue_em`; é o que a regra do mês lê
+    (`usadas_em_entregas`). Uma anotação nova da mesma versão sem `entregue` não apaga a marca de entregue."""
     if not trilha or not projeto:
         return
     from motor.entregas_r2 import slug
@@ -679,8 +734,15 @@ def anotar_uso(cfg, *, cliente: str | None, projeto: str, versao: str, trilha: s
             itens = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             itens = []
+        antes = next((i for i in itens if i.get("projeto") == projeto and i.get("versao") == versao), None)
         itens = [i for i in itens if not (i.get("projeto") == projeto and i.get("versao") == versao)]
-        itens.append({"cliente": slug(cliente) if cliente else None, "projeto": projeto, "versao": versao, "trilha": trilha, "em": _agora()})
+        novo = {"cliente": slug(cliente) if cliente else None, "projeto": projeto, "versao": versao, "trilha": trilha,
+                "em": em or _agora()}
+        if entregue:
+            novo["entregue_em"] = em or _agora()
+        elif antes and antes.get("entregue_em") and antes.get("trilha") == trilha:
+            novo["entregue_em"] = antes["entregue_em"]
+        itens.append(novo)
         arq.parent.mkdir(parents=True, exist_ok=True)
         tmp = arq.with_name(arq.name + f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(itens[-5000:], ensure_ascii=False, indent=0), encoding="utf-8")
@@ -709,6 +771,62 @@ def recentes_do_cliente(cfg, cliente: str | None, *, fora_projeto: str | None = 
         if len(filmes) >= n:
             break
     return list(dict.fromkeys(ultima[p] for p in filmes if ultima.get(p)))
+
+
+def entregues_do_banco(cfg) -> set[tuple[str, str]]:
+    """Revisão da onda 11: (projeto, versão) já ENTREGUES segundo o banco. O livro só ganha `entregue_em` nas entregas feitas
+    depois desta onda; os filmes do mês que já saíram («70 Abas» em 4 de 5) estão no livro só com a data de gravação. Com isto
+    eles contam na regra dos 30 dias desde já, sem rodar ferramenta à mão. Sem banco: vazio (a regra vale só para as novas)."""
+    try:
+        from motor import banco
+        if not pathlib.Path(cfg.banco).exists():          # nunca cria um banco vazio só para ler
+            return set()
+        con = banco.conectar_leitura(cfg.banco)
+        try:
+            return {(r["projeto"], r["id"]) for r in con.execute("SELECT projeto, id FROM versoes WHERE estado='entregue'")}
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def usadas_em_entregas(cfg, *, fora_projeto: str | None = None, dias: int = JANELA_MES_DIAS, agora: float | None = None,
+                       entregues: set | None = None) -> dict[str, str]:
+    """17/12 (onda 11): {trilha: data da entrega mais nova} dos filmes ENTREGUES de outros projetos (qualquer cliente) nos
+    últimos `dias`. Versão só gravada (não entregue) não conta: o dono nunca viu aquela música no ar. `entregues`: pares
+    (projeto, versão) que o banco diz entregues; a anotação antiga sem `entregue_em` conta pela data dela (`em`)."""
+    import calendar
+    try:
+        itens = json.loads(_arq_uso(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    limite = (agora if agora is not None else time.time()) - dias * 86400
+    out: dict[str, str] = {}
+    for i in itens:
+        quando, tid = i.get("entregue_em"), i.get("trilha")
+        if not quando and entregues and (i.get("projeto"), i.get("versao")) in entregues:
+            quando = i.get("em")
+        if not quando or not tid or (fora_projeto and i.get("projeto") == fora_projeto):
+            continue
+        try:
+            ts = calendar.timegm(time.strptime(str(quando), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        if ts >= limite and str(quando) > out.get(tid, ""):
+            out[tid] = str(quando)
+    return out
+
+
+def anotar_entrega(cfg, *, projeto: str, versao: str, edl: dict, trilhas: list[dict], cliente: str | None = None) -> str | None:
+    """17/12 (onda 11): a etapa de entrega marca a trilha da versão como ENTREGUE no livro (a regra dos 30 dias lê isso)."""
+    chave = ((edl or {}).get("trilha") or {}).get("chave")
+    if not chave:
+        return None
+    tid = next((t.get("id") for t in trilhas if t.get("chave") == chave), None) or pathlib.PurePosixPath(str(chave)).stem
+    if cliente is None:
+        cliente = ((edl.get("origem") or {}).get("marca") or {}).get("slug")
+    anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=tid, entregue=True)
+    return tid
 
 
 def trilha_do_projeto(cfg, projeto: str | None) -> str | None:

@@ -833,7 +833,8 @@ def contexto_da_etapa(con, arm, p: str, v: str, edl: dict) -> dict:
     - atendidos_antes: os itens de mudança já atendidos numa versão anterior (pedido_atendido.atendidos_antes);
     - direcao: a direção que gerou a versão (direcao_<n>.json; a do conserto rápido é a da versão de origem, `origem.de`);
     - historico: os últimos filmes de outros projetos (variedade.carregar_historico)."""
-    out: dict = {"projeto": p}             # 16/12 (corte pedido): o projeto do JOB; a fala_cortada lê os pedidos do dono por ele
+    out: dict = {"projeto": p, "versao": v}             # 16/12 (corte pedido): o projeto do JOB; a fala_cortada lê os pedidos do dono por ele
+    # 17/12 (onda 11, A2): a versão vai no livro de gastos do olho do pedido_atendido (custo por filme e por versão)
     try:
         from motor import pedido as PED
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()

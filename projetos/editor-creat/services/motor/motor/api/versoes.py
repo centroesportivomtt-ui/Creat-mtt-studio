@@ -602,6 +602,7 @@ class DropboxProjeto(BaseModel):
     pedido: Optional[str] = Field(default=None, max_length=120)
     nome: Optional[str] = Field(default=None, max_length=80)        # nome do filme no arquivo (sem acento é aplicado na hora)
     remetente: Optional[str] = Field(default=None, max_length=40)   # o Dropbox põe este nome na frente do arquivo
+    empresa: Optional[str] = Field(default=None, max_length=40)     # 17/12 (onda 11): a dona da peça no nome; vazio = marca do EDL
 
 
 @rotas.put("/projetos/{pid}/dropbox")
@@ -619,17 +620,42 @@ def configurar_dropbox(pid: str, corpo: DropboxProjeto):
         def mexer(d):
             db = d.setdefault("dropbox", {})
             if url:
-                db.update(pedido=url, nome=(corpo.nome or "").strip() or db.get("nome"), remetente=(corpo.remetente or "").strip() or db.get("remetente"))
+                db.update(pedido=url, nome=(corpo.nome or "").strip() or db.get("nome"), remetente=(corpo.remetente or "").strip() or db.get("remetente"),
+                          empresa=(corpo.empresa or "").strip() or db.get("empresa"))
             else:
                 db.pop("pedido", None)
         d = banco.atualizar_dados(con, pid, mexer)
-        db = d.get("dropbox") or {}
-        return {"ligado": bool(db.get("pedido")), "nome": db.get("nome"), "remetente": db.get("remetente"), "enviados": db.get("enviados") or {}}
+        return _resumo_dropbox(d.get("dropbox") or {})
+
+
+def _resumo_dropbox(db: dict) -> dict:
+    return {"ligado": bool(db.get("pedido")), "nome": db.get("nome"), "remetente": db.get("remetente"), "empresa": db.get("empresa"),
+            "enviados": db.get("enviados") or {}, "mover_para_antigas": db.get("mover_para_antigas") or []}
+
+
+@rotas.post("/projetos/{pid}/dropbox/antigas/feito")
+def antigas_movidas(pid: str, versao: Optional[str] = None):
+    """17/12 (onda 11): quem moveu pelo conector a versão antiga para "9 - Versões antigas" tira o item da lista (sem `versao`:
+    todos)."""
+    _valida(pid)
+    with _ctx() as (cfg, con, arm):
+        if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
+            raise HTTPException(404, "projeto não encontrado")
+
+        def mexer(d):
+            db = d.setdefault("dropbox", {})
+            fila = [i for i in db.get("mover_para_antigas") or [] if versao and i.get("versao") != versao]
+            if fila:
+                db["mover_para_antigas"] = fila
+            else:
+                db.pop("mover_para_antigas", None)
+        return _resumo_dropbox(banco.atualizar_dados(con, pid, mexer).get("dropbox") or {})
 
 
 @rotas.post("/projetos/{pid}/versoes/{v}/dropbox", status_code=202)
-def mandar_dropbox(pid: str, v: str):
-    """Manda (de novo) ao Dropbox uma versão já entregue: a etapa de fundo cuida do envio e avisa na mesa."""
+def mandar_dropbox(pid: str, v: str, forcar: bool = False):
+    """Manda (de novo) ao Dropbox uma versão já entregue: a etapa de fundo cuida do envio e avisa na mesa. 17/12 (onda 11): o
+    mesmo arquivo (mesmo sha256) já enviado não sobe de novo, a não ser com `forcar=true` (ex.: o dono apagou o arquivo lá)."""
     _valida(pid, v)
     with _ctx() as (cfg, con, arm):
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
@@ -640,5 +666,5 @@ def mandar_dropbox(pid: str, v: str):
         est = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
         if est is None or est["estado"] != "entregue":
             raise HTTPException(409, "só versão entregue (aprovada na conferência) vai ao Dropbox")
-        jid = banco.enfileirar(con, "dropbox", pid, v, entrada={"de_novo": True}, prioridade=6)
+        jid = banco.enfileirar(con, "dropbox", pid, v, entrada={"de_novo": True, "forcar": bool(forcar)}, prioridade=6)
         return {"job": jid, "versao": v}

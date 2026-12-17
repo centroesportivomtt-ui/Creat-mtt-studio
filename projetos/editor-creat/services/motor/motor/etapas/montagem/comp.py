@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from motor.etapas import pessoa as PESSOA
+from motor.etapas.montagem import efeitos as EFE
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import maos as MAOS
 from motor.etapas.montagem.comum import CODEC_AUDIO, _sem_recurso, quadro
@@ -1164,6 +1165,9 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     guardadas: dict[int, np.ndarray] = {}
     estado_fim: dict[int, tuple[int, list]] = {}
     pessoa["janelas_atras"] = []
+    # 17/12 (onda 11): efeitos-assinatura (janela que vira tela, palavras que saem/entram num objeto). Sem `efeitos`: vazio,
+    # e nada abaixo muda (o filme de antes)
+    efs = EFE.Efeitos(edl, planos_res, W, H, FPS, lambda arq, s: leitor(arq, W, H, s))
     pessoa["avisos"] = []                                    # 16/12: título que não coube atrás da pessoa (foi para a frente)
     if rec is not None and dir_overlay_atras:
         ks = ov_atras.presentes(k for k in range(fa, fb) if k in plano_de)
@@ -1314,6 +1318,9 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                 fr = reserva()
             ult = fr
             img = fr.copy()
+            m_tela = None
+            if efs:
+                img, m_tela = efs.aplicar_janelas(img, k)  # a janela vira tela ANTES da pessoa (ela continua na frente)
             if rd2 is not None:
                 q2 = next(rd2, None)
                 if q2 is not None:
@@ -1328,7 +1335,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             else:
                 atras_frente = None
                 atras_val = posicionar_atras(atras_val, d_at, W, H)   # 16/12: altura e escala da passada prévia
-            if rec is not None and (desf > 0 or dest > 0 or pele > 0 or atras_val is not None or na_cena):
+            if rec is not None and (desf > 0 or dest > 0 or pele > 0 or atras_val is not None or na_cena or m_tela is not None):
                 tm = time.time()
                 if k in estado_fim and estado_fim[k][0] == i:   # saiu da janela guardada: o modelo segue quente, sem pulo
                     rec._estado = estado_fim.pop(k)[1]
@@ -1339,6 +1346,9 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     a = rec.alfa(fr)
                     pessoa["quadros_mascara"] += 1
                 t_masc += time.time() - tm
+                if m_tela is not None:                       # quem está na frente da janela continua na frente da tela
+                    am = (a * m_tela)[..., None]
+                    img = np.clip(img.astype(np.float32) * (1 - am) + fr.astype(np.float32) * am, 0, 255).astype(np.uint8)
                 if pele > 0:
                     img = suavizar_pele(img, a, pele)
                     pessoa["pele_quadros"] += 1
@@ -1370,6 +1380,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
                     hist.pop(0)
             if atras_frente is not None:
                 img = Overlay.aplicar(img, atras_frente)
+            if efs:
+                img = efs.aplicar_textos(img, k)             # palavras que saem do microfone / entram no fone
             frente_val = ov.pegar(k)
             if a is not None and mao > 0 and frente_val is not None:   # máscara já calculada neste quadro: sem custo extra
                 caixa = MAOS.peso_maos_caixa(base_pessoa, a, mao)     # 27/11: antes do texto, e só a caixa da mão é guardada
@@ -1405,6 +1417,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     if enc.wait() != 0:
         raise RuntimeError(f"composição falhou: {err[-800:]}")
     os.replace(tmp, saida)
+    efs.fechar()
     dt = time.time() - t0
     if pessoa["atras_quadros"]:
         pessoa["atras_oculto_medio"] = round(oculto_soma / pessoa["atras_quadros"], 3)
@@ -1413,6 +1426,8 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
          "ms_quadro": round(dt * 1000 / max(1, escritos), 1), "janela": [fa / FPS, fb / FPS]}
     if acv is not None:
         r["acervo"] = acv.relatorio()
+    if efs:
+        r["efeitos"] = efs.relatorio()
     return r
 
 
@@ -1544,6 +1559,11 @@ def escolher_cortes(edl: dict, planos_res: dict, fa: int, fb: int, n: int, *, ma
         a, b = FX.janela(e)
         k0 = max(fa, int(np.floor(a * FPS)) - FOLGA_FX)
         k1 = min(fb, int(np.ceil(b * FPS)) + FOLGA_FX)
+        if k1 >= k0:
+            bloq[k0 - fa:k1 - fa + 1] = True
+    for e in edl.get("efeitos") or []:                   # 17/12 (onda 11): o rastreio do efeito é do trecho inteiro dele
+        k0 = max(fa, int(np.floor(float(e["de"]) * FPS)) - 1)
+        k1 = min(fb, int(np.ceil(float(e["ate"]) * FPS)) + 1)
         if k1 >= k0:
             bloq[k0 - fa:k1 - fa + 1] = True
 
@@ -1680,7 +1700,7 @@ def _impressao_codigo() -> str:
     import hashlib
     h = hashlib.sha256()
     aqui = pathlib.Path(__file__).resolve().parent
-    arqs = [aqui / n for n in ("comp.py", "fx.py", "gl.py", "maos.py", "comum.py")]
+    arqs = [aqui / n for n in ("comp.py", "fx.py", "gl.py", "maos.py", "comum.py", "efeitos.py")]
     # 16/12 (fechamento da 5b, achado do revisor): cor.py decide pixels da composição desde a 5b (cube_misturado: proteção da
     # pele, recuos, reamostragem); mudar a mistura do filtro precisa refazer as partes guardadas
     arqs.append(aqui.parent / "cor.py")
@@ -1776,7 +1796,10 @@ def chaves_partes(edl: dict, planos_res: dict, dir_overlay: str | None, dir_over
                _id_arquivo(planos_res.get(id_cena(planos[i]["id"]), {}).get("arquivo"))] for i in idx]
         t_a, t_b = (a - FOLGA_FX) / FPS, (b + FOLGA_FX) / FPS
         fx = [e for e in efeitos if FX.janela(e)[1] >= t_a and FX.janela(e)[0] <= t_b]
-        h = hashlib.sha256(json.dumps([base, [a, b], pl, fx], sort_keys=True, ensure_ascii=False, default=str).encode())
+        ef = [[e, _id_arquivo(planos_res.get(EFE.id_janela(e["id"]), {}).get("arquivo"))] for e in (edl.get("efeitos") or [])
+              if float(e["ate"]) >= t_a and float(e["de"]) <= t_b]
+        h = hashlib.sha256(json.dumps([base, [a, b], pl, fx] + ([ef] if ef else []), sort_keys=True, ensure_ascii=False,
+                                      default=str).encode())
         h.update("".join(frente[a - fa:b - fa]).encode())
         h.update(b"|")
         h.update("".join(atras[a - fa:b - fa]).encode())
@@ -2005,4 +2028,5 @@ def _compor_partes(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav
                        for k, ((a, b), x) in enumerate(zip(trechos, res))],
             "partes_reaproveitadas": sum(1 for x in res if x.get("reaproveitada")),
             "s_partes": round(t_comp, 1), "s_juncao": round(dt - t_comp, 1), "s_chaves": round(s_chaves, 2), "threads_parte": th,
-            "processos": n, **({"acervo": _juntar_acervo(res)} if any(isinstance(x.get("acervo"), dict) for x in res) else {})}
+            "processos": n, **({"acervo": _juntar_acervo(res)} if any(isinstance(x.get("acervo"), dict) for x in res) else {}),
+            **({"efeitos": EFE.juntar_relatorios([x.get("efeitos") for x in res])} if any(x.get("efeitos") for x in res) else {})}

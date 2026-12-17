@@ -195,7 +195,9 @@ def test_api_projeto_e_versoes_mostram_v20_e_nunca_v29(cli):
 def test_dropbox_e_aviso_levam_o_numero_do_dono(dados):
     from motor import avisos_push
     from motor.etapas.dropbox import nomes
-    assert nomes({}, "A linha que vira filme", "v29", 5) == ("A linha que vira filme - versao 5.mp4", "A linha que vira filme - versao 5 capa.jpg")
+    # 17/12 (onda 11): padrão da casa "Empresa - nome do vídeo - V<n>" (o número do dono continua)
+    assert nomes({}, "A linha que vira filme", "v29", 5) == ("creat.MTT - A linha que vira filme - V5.mp4",
+                                                              "creat.MTT - A linha que vira filme - V5 capa.jpg")
     con = _con()
     try:
         _semear(con, visiveis=["v19"], internas=INTERNAS, nova="v29")

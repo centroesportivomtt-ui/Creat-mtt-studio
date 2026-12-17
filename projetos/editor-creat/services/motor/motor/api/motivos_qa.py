@@ -187,5 +187,105 @@ def frase_do_que_falta(checagens: list[dict], *, parou: bool = False, externo: b
             return f"fica tela preta de {a:.1f} a {b:.1f} s sem imagem para cobrir: estico o plano vizinho{extra}?".replace(".", ",", 2)
     if cid == "legenda_x_fala":
         return f"a legenda não bate com o que foi dito: refaço a legenda pela fala{extra}?"
-    titulo = TABELA.get(cid, (cid.replace("_", " "),))[0]
-    return f"a conferência ainda segura «{titulo.lower()}»: quer que eu tente outro caminho{extra}?"
+    if cid == "pedido_atendido":
+        it = next((x for x in val.get("itens") or [] if isinstance(x, dict) and x.get("estado") == "nao_atendido"), None)
+        if it:
+            return f"o item «{str(it.get('texto') or it.get('item') or '?')[:80]}» do seu pedido não está no filme: refaço a versão para cumprir esse item{extra}?"
+    # 17/12 (onda 11, vender sem medo): nada de «quer que eu tente outro caminho?» genérico. A frase diz O QUE aparece no filme (a
+    # frase da TABELA), ONDE (o primeiro instante que a checagem gravou) e O QUE o editor recomenda fazer (ACOES).
+    return f"{_o_que(cid)}{_onde(c)}: {acao_recomendada(cid)}{extra}?"
+
+
+# ------------------------------------------------------------------ 17/12 (onda 11): pergunta com opções curtas
+# Ordem do dono ("vender e usar sem medo"): toda parada que pede o dono diz o que falta, o que o editor recomenda e dá botões curtos.
+# checagem: (o que o editor faz se o dono disser sim, rótulo curto do botão)
+ACOES: dict[str, tuple[str, str]] = {
+    "fala_cortada": ("tiro esse trecho", "Tire esse trecho"),
+    "voz_externa": ("tiro esse trecho", "Tire esse trecho"),
+    "cobertura_sintonia": ("tiro o apoio que fica fora de sincronia", "Tire esse apoio"),
+    "frase_repetida": ("tiro a frase que se repete", "Tire a repetição"),
+    "tom_sala_sem_voz": ("tiro esse fundo e deixo só o ruído do lugar", "Tire o fundo"),
+    "legenda_x_fala": ("refaço a legenda pela fala", "Refaça a legenda"),
+    "formato": ("gero o arquivo de novo no formato de entrega", "Gere de novo"),
+    "duracao": ("monto o arquivo de novo com a duração certa", "Monte de novo"),
+    "sincronia": ("monto o arquivo de novo com som e imagem juntos", "Monte de novo"),
+    "lufs": ("ajusto o volume geral para o padrão das redes", "Ajuste o volume"),
+    "true_peak": ("baixo o pico do som", "Baixe o pico"),
+    "quadros_pretos": ("cubro a tela preta com o plano vizinho", "Cubra a tela preta"),
+    "zona_segura": ("subo o texto para dentro da área segura", "Suba o texto"),
+    "logo_100": ("troco a logo pelo vetor (SVG) inteiro e nítido", "Troque a logo"),
+    "legenda_sobre_rosto": ("mudo a legenda de lugar para não cobrir o rosto", "Mude a legenda"),
+    "telas_desfocadas": ("desfoco essa tela", "Desfoque a tela"),
+    "regra_memoria": ("aplico a regra que você ensinou", "Aplique a regra"),
+    "cor_medida": ("acerto a cor desse plano", "Acerte a cor"),
+    "fatos": ("tiro esse número da tela até ser conferido", "Tire o número"),
+    "estab_borda": ("refaço a estabilização com um corte um pouco maior", "Refaça a estabilização"),
+    "voz_natural": ("deixo o fundo da voz constante entre os trechos", "Acerte o fundo"),
+    "legenda_contraste": ("reforço o contraste da legenda", "Reforce a legenda"),
+    "logo_animada": ("ponho a logo com animação de entrada", "Anime a logo"),
+    "sons_reais": ("troco esse efeito sonoro por outro do banco", "Troque o efeito"),
+    "pedido_atendido": ("refaço a versão para cumprir esse item", "Refaça com o item"),
+    "retencao": ("corto o trecho parado", "Corte o trecho parado"),
+    "variedade": ("troco o que está repetido dos últimos filmes", "Troque o repetido"),
+    "taxa_fala": ("volto a fala para a velocidade natural", "Volte a velocidade"),
+    "legenda_palavras": ("tiro a palavra duvidosa da legenda", "Tire a palavra"),
+    "olho_ia": ("corrijo o defeito que a revisão achou", "Corrija o defeito"),
+}
+ACAO_PADRAO = ("refaço esse ponto por outro caminho", "Refaça esse ponto")
+OPCAO_OUTRO = {"id": "outro_caminho", "rotulo": "Tente outro caminho"}
+OPCAO_EU = {"id": "eu_olho", "rotulo": "Eu olho e decido"}
+
+
+def acao_recomendada(cid: str) -> str:
+    return ACOES.get(str(cid), ACAO_PADRAO)[0]
+
+
+def _o_que(cid: str) -> str:
+    """O que aparece no filme, em minúscula ("um texto fica embaixo dos botões..."); checagem sem nome: o nome do código."""
+    t = TABELA.get(str(cid))
+    if not t:
+        return f"a conferência «{str(cid).replace('_', ' ')}» ainda segura o filme"
+    return t[1][0].lower() + t[1][1:]
+
+
+def _onde(c: dict) -> str:
+    q = quando((c or {}).get("valor"))
+    return f" (em {_s(q[0])})" if q else ""
+
+
+def pergunta_do_que_falta(checagens: list[dict], *, parou: bool = True, externo: bool = False) -> dict:
+    """17/12 (onda 11): a pergunta inteira de uma parada: {"frase", "opcoes": [{id, rotulo}], "recomendo": id, "checagem"}.
+    `frase` é a mesma de `frase_do_que_falta` (o que falta + o que o editor recomenda); as opções são curtas, a primeira é a
+    recomendada. EDL mandado de fora: sem conserto automático, a única opção é mandar o EDL corrigido."""
+    seguram = [c for c in checagens or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)]
+    frase_ = frase_do_que_falta(checagens, parou=parou, externo=externo)
+    if externo:
+        return _para_tela({"frase": frase_, "opcoes": [{"id": "mandar_edl", "rotulo": "Mando o EDL corrigido"}], "recomendo": "mandar_edl",
+                           "checagem": str((seguram[0] if seguram else {}).get("id") or "") or None})
+    c = next((x for x in seguram if not so_regra_fixa(x)), None)
+    if c is None and seguram:                       # só regra fixa do dono: o sim é aplicar a regra
+        sim = {"id": "sim", "rotulo": "Monte com o apoio mudo"}
+        cid = str(seguram[0].get("id") or "")
+    elif c is None:
+        sim = {"id": "sim", "rotulo": "Tente outro caminho"}
+        return _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_EU], "recomendo": "sim", "checagem": None})
+    else:
+        cid = str(c.get("id") or "")
+        sim = {"id": "sim", "rotulo": ACOES.get(cid, ACAO_PADRAO)[1]}
+    return _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_OUTRO, OPCAO_EU], "recomendo": "sim", "checagem": cid or None})
+
+
+def pergunta_simples(frase_: str, rotulo_sim: str = "Tente outro caminho") -> dict:
+    """Parada sem checagem para apontar (a direção não gerou versão nova, cérebro fixture): a frase do motivo e as opções curtas."""
+    return _para_tela({"frase": frase_, "opcoes": [{"id": "sim", "rotulo": rotulo_sim}, OPCAO_EU], "recomendo": "sim", "checagem": None})
+
+
+def _para_tela(p: dict) -> dict:
+    """Revisão da onda 11: a tela nova (apps/web, ProjetoNovo) já lê `precisa_de_voce.pergunta.pergunta` (o texto) e
+    `.sim` (o rótulo do botão que responde na conversa). Sem estas duas chaves a pergunta com opções nunca aparecia e o botão
+    ficava no genérico «Pode tentar outro caminho»."""
+    p["pergunta"] = p.get("frase")
+    rec = next((o for o in p.get("opcoes") or [] if o.get("id") == p.get("recomendo")), None)
+    if rec and rec.get("id") != "mandar_edl":
+        p["sim"] = rec.get("rotulo")
+    return p

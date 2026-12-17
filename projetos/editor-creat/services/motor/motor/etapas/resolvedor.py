@@ -23,6 +23,7 @@ from motor.etapas import linguagens as LING
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
 from motor import marca as MARCA
+from motor import itens_pedido as PA_ITENS
 from motor.etapas.montagem import formatos as FMT
 from motor.etapas.catalogo import EQUIPE, norm, tokens
 
@@ -1351,6 +1352,8 @@ class Resolvedor:
         planos = self._planos(L)
         sons = SONS.resolver_seguro(self, L, planos)              # som real pedido pela direção (M6); sem pedido: None, EDL igual
         motion, fx, sfx = self._motion(L)
+        efeitos = self._efeitos(L, planos, motion)            # 17/12 (onda 11): o pulo do gato que vira imagem
+        itens_ped = PA_ITENS.itens_do_pedido(d, getattr(self, "_efeitos_rastro", None))   # 17/12 (onda 11, A2): o que a conferência cobra
         self._casar_transicoes(planos, fx, sfx)
         self._variar_sfx(L, sfx)
         ampliados = getattr(self, "_ampliados", {})
@@ -1367,6 +1370,7 @@ class Resolvedor:
         elif d.get("letras"):
             self.avisos.append("letras ficou de fora: a chave letra por letra só existe no estilo cinetico")
         usadas = {v["fonte"] for v in L["voz"]} | {p["fonte"] for p in planos} | {p["cena"]["fundo"]["fonte"] for p in planos if p.get("cena")}
+        usadas |= {e["conteudo"]["fonte"] for e in efeitos if e.get("conteudo")}
         tom = self._tom_sala(L)
         if tom:
             usadas.add(tom["fonte"])
@@ -1375,6 +1379,8 @@ class Resolvedor:
             "origem": {"direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
                        "catalogo": self.cat.get("projeto"), "modelo": self.m["id"], "vel_aplicada": vel, "avisos": self.avisos,
                        "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []),
+                       **({"efeitos_assinatura": self._efeitos_rastro} if getattr(self, "_efeitos_rastro", None) else {}),
+                       **({"itens_pedido": itens_ped} if itens_ped else {}),
                        **({"vozes": self.vozes} if getattr(self, "vozes", None) else {}),
                        **({"ampliacao": ampliados} if ampliados else {}),
                        **({"sons_reais": self._sons_reais} if sons is not None else {}),
@@ -1391,7 +1397,7 @@ class Resolvedor:
             "voz": [{k: v[k] for k in ("id", "bloco", "fala", "fonte", "s0", "s1", "t0", "t1", "vel")} | {"ganho_db": 0, "limpeza": {"atenuacao_db": 15, "mistura": 0.8, "auto": True},
                      "texto": None} | ({"colada": True} if v.get("colada") else {}) | ({"fade_fim": v["fade_fim"]} if v.get("fade_fim") else {})
                     for v in L["voz"]],
-            "planos": planos, "motion": motion, "legendas": legendas, "fx": fx,
+            "planos": planos, "motion": motion, "legendas": legendas, "fx": fx, **({"efeitos": efeitos} if efeitos else {}),
             "trilha": self._trilha_edl(trilha, L), "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": tom,
             "master": {"lufs": -14, "tp": -1.0, "crf": 17},
             "qa": {"logos": self._logos_conferidas(L["fecho_t"]),
@@ -2321,6 +2327,107 @@ class Resolvedor:
             self._cob_i = k + 1
             pedida = ("afastar", "parado", "deriva")[k % 3]
         return LING.enquadre(pedida, cx, cy, 1 if self.__dict__.get("_cob_i", 0) % 2 else -1)
+
+    # --- efeitos-assinatura (17/12, onda 11)
+    EFEITO_DUR = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
+    EFEITO_MIN = 1.2
+
+    def _efeitos(self, L, planos: list, motion: list) -> list:
+        """`blocos[].efeitos` da direção -> `efeitos[]` do EDL (janela_tela, texto_objeto) ou camada do kit atrás da pessoa
+        (texto_atras, em `motion`). O efeito fica DENTRO do plano da fala `sobre` (padrão: a 1a fala do bloco), começa na
+        palavra pedida (ou no começo da fala) e dura o pedido, cortado no fim do plano. O que não dá (fala sem plano, momento
+        que não existe, menos de 1,2 s de plano) sai com aviso; tudo fica em `origem.efeitos_assinatura` para a conferência
+        "pedido atendido" saber o que foi prometido e o que entrou."""
+        out: list = []
+        rastro: list = []
+        self._efeitos_rastro = rastro
+        for b in self.d.get("blocos") or []:
+            for k, ef in enumerate(b.get("efeitos") or []):
+                tipo = ef.get("tipo")
+                quem = f"efeito {tipo} do bloco {b.get('id')}"
+                reg = {"bloco": b.get("id"), "tipo": tipo, "entrou": False, "spec": dict(ef)}   # spec: o conserto refaz o efeito (A2)
+                rastro.append(reg)
+
+                def sai(motivo: str) -> None:
+                    reg["motivo"] = motivo
+                    self.avisos.append(f"{quem} ficou de fora: {motivo}")
+                falas = [fd["id"] for fd in b.get("falas") or []]
+                fid = ef.get("sobre") or (falas[0] if falas else None)
+                vozes = [v for v in L["voz"] if v["fala"] == fid]
+                if not vozes:
+                    sai("a fala onde ele acontece não está no filme")
+                    continue
+                v0 = min(vozes, key=lambda v: v["t0"])
+                t = v0["t0"]
+                anc = None
+                if ef.get("na_palavra"):
+                    t, anc = self._ancorar(ef["na_palavra"], quem, L, v0["t0"], (v0["t0"], max(v["t1"] for v in vozes)))
+                host = None
+                for p in sorted(planos, key=lambda p: p["t0"]):
+                    if p["t0"] - 1e-3 <= t < p["t1"] - self.EFEITO_MIN and (p["fonte"] == v0["fonte"] or host is None):
+                        host = p
+                        if p["fonte"] == v0["fonte"]:
+                            break
+                if host is None:
+                    sai(f"nenhum plano com {self.EFEITO_MIN:g} s livres a partir de {_br(t)} s")
+                    continue
+                de = round(max(t, host["t0"]), 3)
+                ate = round(min(de + float(ef.get("dur") or self.EFEITO_DUR.get(tipo, 2.5)), host["t1"], L["duracao"]), 3)
+                if ate - de < self.EFEITO_MIN:
+                    sai(f"o plano tem só {_br(ate - de)} s a partir da palavra")
+                    continue
+                eid = f"ef_{b.get('id')}_{k}"
+                if tipo == "texto_atras":
+                    txt = str(ef.get("texto") or "").strip()
+                    if not txt:
+                        sai("sem texto")
+                        continue
+                    pal = txt.upper().split()
+                    meio = (len(pal) + 1) // 2
+                    linhas = [" ".join(pal[:meio]), " ".join(pal[meio:])] if len(pal) > 3 else [" ".join(pal)]
+                    camada = {"id": eid, "modelo": self.m["gancho"]["modelo"], "de": de, "ate": ate, "atras": True,
+                              "props": {"sobrelinha": None, "linhas": [x for x in linhas if x], "y": self._y(self.m["gancho"].get("y_atras", Y_ATRAS))}}
+                    if anc:
+                        camada["ancora"] = anc
+                    motion.append(camada)
+                    reg.update(entrou=True, de=de, ate=ate, plano=host["id"], texto=txt, id=eid)
+                    continue
+                e = {"id": eid, "tipo": tipo, "bloco": b.get("id"), "de": de, "ate": ate, "plano": host["id"], "rastrear": True}
+                if tipo == "janela_tela":
+                    mid = ef.get("momento")
+                    if not mid or mid not in self.mom:
+                        sai(f"o momento «{mid}» não está no catálogo" if mid else "sem o momento que passa na tela")
+                        continue
+                    c, m = self.mom[mid]
+                    dur = ate - de
+                    s0 = m["t0"] + 0.15 if m["t1"] - m["t0"] > dur + 0.3 else m["t0"]
+                    s1 = s0 + dur
+                    cid = c["id"]
+                    e["conteudo"] = {"momento": mid, "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": 1.0,
+                                     "enquadre": self._enquadre(cid, s0, 1.0, 1.04), "estab": self._estab(cid, s0, s1),
+                                     "cor": self._cor(cid, s0)}
+                    if m["t1"] - s0 < dur - 0.05:
+                        self.avisos.append(f"{quem}: o momento {mid} ({_br(m['t1'] - m['t0'], 1)} s) é mais curto que a tela "
+                                           f"({_br(dur, 1)} s); segue o clipe depois do fim do momento")
+                    self._mom_usados.add(mid)
+                    e["quad"] = ef.get("regiao") or None
+                elif tipo == "texto_objeto":
+                    txt = str(ef.get("texto") or "").strip()
+                    if not txt:
+                        sai("sem texto")
+                        continue
+                    e.update(texto=txt, sentido=ef.get("sentido") or "sai", ancora=ef.get("ancora") or "boca",
+                             ponto=ef.get("ponto") or None)
+                    if e["ancora"] == "ponto" and not e["ponto"]:
+                        e["ponto"] = [0.5, 0.5]
+                    dest = self._y(0.22 if e["sentido"] == "sai" else 0.16)
+                    e["destino"] = [0.5, round(dest, 3)]
+                else:
+                    sai(f"tipo «{tipo}» não existe")
+                    continue
+                out.append(e)
+                reg.update(entrou=True, de=de, ate=ate, plano=host["id"], id=eid)
+        return out
 
     # --- motion, fx, sfx
     def _motion(self, L):

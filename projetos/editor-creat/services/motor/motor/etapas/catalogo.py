@@ -636,6 +636,19 @@ CAMERA_CURTA = {"parado": "firme; fala forte, respiro", "afastar": "abre 1,14->1
                 "deriva": "lateral lenta; bastidor, vlog", "troca_eixo": "reenquadra do outro lado; fala longa do mesmo take"}
 GRAFISMO_CURTO = {"rotulo": "ideia em 1-4 palavras", "palavra_tela": "UMA palavra grande no AUGE", "palavra_cores": "palavra trocando de cor; oferta",
                   "carimbo": "selo PROMOÇÃO/NOVO; oferta com prazo"}
+# 17/12 (onda 11): efeitos-assinatura (`blocos[].efeitos`), o pulo do gato que a montagem executa de verdade
+EFEITOS_DESC = {
+    "janela_tela": ("a janela, monitor ou parede clara ATRÁS de quem fala vira uma TELA passando o `momento` (a loja, o produto); "
+                    "a pessoa continua na frente; o editor acha a janela sozinho e acompanha a câmera",
+                    "conceito de 'o mundo do cliente entra na sala', bastidor com janela ou monitor atrás",
+                    "plano sem janela/área clara atrás (o efeito sai com aviso) ou em cobertura"),
+    "texto_objeto": ("as palavras do `texto` SAEM de um ponto (sentido sai, ancora boca = microfone: o que é dito vira título) ou "
+                     "ENTRAM nele (sentido entra, ancora orelha_esq/orelha_dir = concha do fone: o que é ouvido some lá dentro); "
+                     "o ponto acompanha a pessoa", "fala com microfone ou fone em quadro, frase-chave curta (até 8 palavras)",
+                     "texto longo ou em todo bloco"),
+    "texto_atras": ("o `texto` como título ATRÁS de quem fala (a pessoa passa na frente das letras)",
+                    "virada de bloco com a pessoa de frente em quadro, título de 1 a 4 palavras", "em cobertura ou produto"),
+}
 # promessas de conceito que o editor não faz hoje (conferência conservadora: só o que certamente não existe no motor)
 PROMESSAS_SEM_RECURSO = (
     (re.compile(r"\b(3d|tridimensional)\b", re.I), "3D"),
@@ -713,6 +726,8 @@ def caixa_de_ferramentas(pedido: dict | None = None, *, acervo_txt: str | None =
         f"- {m}: {GRAFISMO_DESC[m][0]}. Use: {GRAFISMO_DESC[m][1]}. Não use: {GRAFISMO_DESC[m][2]}." for m in graf)
         + "\n- Os outros grafismos de cada linguagem (chip, minimapa, cartões, abas...) o editor põe pela âncora e pelos campos do "
           "bloco; nenhum modelo fora da lista da linguagem entra.")
+    partes.append("### Efeitos-assinatura (`efeitos` no bloco, até 3, 1,5 a 6 s, na fala `sobre` e na palavra `na_palavra`)\n" + "\n".join(
+        f"- {t}: {d[0]}. Use: {d[1]}. Não use: {d[2]}." for t, d in EFEITOS_DESC.items()))
     if acervo_txt:
         partes.append("### Acervo por tipo (o que a biblioteca tem agora). " + aviso_acervo + "\n" + acervo_txt.strip())
     completo = "\n\n".join(partes + [LING.texto_para_prompt()])
@@ -724,6 +739,7 @@ def caixa_de_ferramentas(pedido: dict | None = None, *, acervo_txt: str | None =
          "Câmera (`camera` no bloco ou na fala): " + "; ".join(f"{c} ({CAMERA_CURTA[c]})" for c in CAMERA_DESC if c in LING.CAMERAS) + ".",
          "Texto de tela (`grafismo` do bloco): " + "; ".join(f"{m} ({GRAFISMO_CURTO[m]})" for m in graf)
          + ". Os outros grafismos da linguagem o editor põe pela âncora."]
+    # 17/12 (onda 11): a caixa resumida está no teto (CAIXA_MAX); os efeitos vão na linha fixa do prompt do diretor
     if acervo_txt:
         r.append("Acervo: " + "; ".join(x.strip().rstrip(":") for x in acervo_txt.splitlines() if x.strip() and not x.lstrip().startswith("-"))
                  + ". " + aviso_acervo)
@@ -763,6 +779,13 @@ def recursos_inexistentes(direcao: dict | None, trilhas: list[dict] | None = Non
             out.append(f"recurso inexistente: câmera «{b['camera']}» no bloco {bid} (há: {', '.join(LING.CAMERAS)})")
         if b.get("cor") and looks and b["cor"] not in looks:
             out.append(f"recurso inexistente: cor «{b['cor']}» no bloco {bid}")
+        for ef in b.get("efeitos") or []:                 # 17/12 (onda 11)
+            if ef.get("tipo") not in EFEITOS_DESC:
+                out.append(f"recurso inexistente: efeito «{ef.get('tipo')}» no bloco {bid} (há: {', '.join(EFEITOS_DESC)})")
+            elif ef["tipo"] == "janela_tela" and not ef.get("momento"):
+                out.append(f"recurso inexistente: janela_tela sem `momento` no bloco {bid} (a tela precisa de um momento do catálogo)")
+            elif ef["tipo"] != "janela_tela" and not str(ef.get("texto") or "").strip():
+                out.append(f"recurso inexistente: {ef['tipo']} sem `texto` no bloco {bid}")
         for fd in b.get("falas") or []:
             if fd.get("camera") and fd["camera"] not in LING.CAMERAS:
                 out.append(f"recurso inexistente: câmera «{fd['camera']}» na fala {fd.get('id')}")

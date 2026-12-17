@@ -6,6 +6,17 @@ pelo conector do Dropbox para a pasta certa, ex.: `.../0 - Para aprovar/Vídeos`
 filme e a capa com nome claro e SEM ACENTO (nome com acento é descartado em silêncio pela solicitação) e envia pelo mesmo
 navegador do backup. Falha volta à fila (3 tentativas) e, no fim, vira um aviso: o filme continua pronto no editor e o
 projeto nunca vai a "erro" por causa do Dropbox.
+
+17/12 (onda 11, padrão da casa):
+- nome `Empresa - nome do vídeo - V<n>` (n = o número que o dono vê, onda 10; capa termina em "capa"). Empresa é a dona da peça:
+  `dados.dropbox.empresa`, senão a marca do EDL (`origem.marca.nome`: o cliente na peça de cliente, creat.MTT na da casa),
+  senão o remetente, senão creat.MTT. O remetente padrão passa a ser a Empresa (antes era sempre "creat.MTT", também na peça
+  do Super Kal). Tudo transliterado para ASCII antes do envio, remetente incluído (acento no nome é descartado em silêncio).
+- sem duplicar: o sha256 do filme enviado fica em `enviados[v]`; o mesmo arquivo (mesmo sha) não sobe de novo, nem pelo botão
+  "mandar de novo" (só com `forcar`). A versão nova não repete o nome da anterior (V2, V3...), então o Dropbox nunca cria "(1)".
+- versão nova substitui: a solicitação de arquivos só aceita envio (não move nada), então as versões anteriores enviadas vão
+  para `dados.dropbox.mover_para_antigas` (destino "9 - Versões antigas", com os nomes) e a mesa avisa; quem tem o conector do
+  Dropbox faz o `move` e tira o item da lista (`POST /projetos/{pid}/dropbox/antigas/feito`).
 """
 from __future__ import annotations
 
@@ -30,11 +41,85 @@ def sem_acento(texto: str, limite: int = 80) -> str:
     return t[:limite].rstrip(" .-")
 
 
-def nomes(dados: dict, nome_projeto: str, versao: str, numero: int | None = None) -> tuple[str, str]:
-    """17/12 (onda 10): `numero` é o que o dono vê (V1, V2... sem tentativa interna); o arquivo nunca leva o id técnico (v29)."""
+PASTA_ANTIGAS = "9 - Versoes antigas"          # sem acento: é o nome que a pasta tem no Dropbox do dono (renomeada pelo conector)
+
+
+def _chave(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", sem_acento(s).lower())
+
+
+_CASA = {"creatmtt", "creat", "mtt", "creatmttstudio", "editorcreatmtt", "creatnuvem"}
+
+
+def eh_casa(nome: str | None) -> bool:
+    """Nome da casa (creat.MTT, Creat Nuvem, o remetente padrão do editor)."""
+    return _chave(nome or "") in _CASA
+
+
+def peca_de_cliente(edl: dict | None) -> bool:
+    return ((((edl or {}).get("origem") or {}).get("marca") or {}).get("dona")) == "cliente"
+
+
+def empresa(dados: dict, edl: dict | None = None) -> str:
+    """A dona da peça, para o nome do arquivo e o remetente (ver o topo do arquivo). Revisão da onda 11: na peça de cliente
+    (`origem.marca.dona == "cliente"`) um nome da casa gravado no projeto (empresa ou remetente "creat.MTT" de antes) nunca
+    entra: vale a marca do cliente (regra "marca da casa nunca em filme de cliente")."""
+    db = dados.get("dropbox") or {}
+    marca = (((edl or {}).get("origem") or {}).get("marca") or {}).get("nome")
+    cands = [db.get("empresa"), marca, db.get("remetente")]
+    if peca_de_cliente(edl):
+        cands = [c for c in cands if c and not eh_casa(c)]
+    return sem_acento(next((c for c in cands if c), None) or REMETENTE_PADRAO, 40) or REMETENTE_PADRAO
+
+
+def remetente_do_envio(dados: dict, edl: dict | None = None) -> str:
+    """O nome que o Dropbox põe no arquivo: o remetente do projeto, a não ser que seja da casa numa peça de cliente."""
+    rem = (dados.get("dropbox") or {}).get("remetente")
+    if not rem or (peca_de_cliente(edl) and eh_casa(rem)):
+        rem = empresa(dados, edl)
+    return sem_acento(rem, 40) or REMETENTE_PADRAO
+
+
+def nomes(dados: dict, nome_projeto: str, versao: str, numero: int | None = None, *, edl: dict | None = None) -> tuple[str, str]:
+    """`Empresa - nome do vídeo - V<n>.mp4` e `... capa.jpg`, sem acento. 17/12 (onda 10): `numero` é o que o dono vê (V1,
+    V2... sem tentativa interna); o arquivo nunca leva o id técnico (v29). Nome que já começa pela empresa não a repete."""
+    emp = empresa(dados, edl)
     base = sem_acento((dados.get("dropbox") or {}).get("nome") or nome_projeto) or "Filme"
+    m = re.match(r"^(.+?)\s+-\s+(.+)$", base)
+    if m and (_chave(m.group(1)) == _chave(emp) or (peca_de_cliente(edl) and eh_casa(m.group(1)))):
+        base = m.group(2)
+    base = re.sub(r"\s*-?\s*\bversao\s+[0-9]+\s*$", "", base, flags=re.I).strip(" .-") or "Filme"
     n = str(numero) if numero else (versao[1:] if re.match(r"^v[0-9]+\Z", versao) else versao)
-    return f"{base} - versao {n}.mp4", f"{base} - versao {n} capa.jpg"
+    raiz = sem_acento(f"{emp} - {base} - V{n}", 120)
+    return f"{raiz}.mp4", f"{raiz} capa.jpg"
+
+
+def _sha_do_filme(arm, base: str) -> str:
+    """O sha256 do final.mp4: o da entrega.json (já medido na entrega) ou medido agora."""
+    import hashlib
+    import json
+    try:
+        if arm.existe(f"{base}/entrega.json"):
+            sha = json.loads(pathlib.Path(arm.caminho_local(f"{base}/entrega.json")).read_text(encoding="utf-8")).get("sha256")
+            if sha:
+                return str(sha)
+    except (OSError, ValueError):
+        pass
+    h = hashlib.sha256()
+    with open(arm.caminho_local(f"{base}/final.mp4"), "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _edl(arm, base: str) -> dict | None:
+    import json
+    try:
+        if arm.existe(f"{base}/edl.json"):
+            return json.loads(pathlib.Path(arm.caminho_local(f"{base}/edl.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 @etapa("dropbox")
@@ -60,7 +145,16 @@ def etapa_dropbox(ctx) -> dict:
     est = ctx.con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (p, v)).fetchone()
     if est is None or est["estado"] != "entregue":
         raise ErroDefinitivo(f"a {v.upper()} não está entregue (estado {est['estado'] if est else 'nenhum'}): não vai ao Dropbox")
-    n_video, n_capa = nomes(dados, r["nome"], v, banco.numeros_do_projeto(ctx.con, p, dados).get(v))
+    entrada = ctx.job.get("entrada") if isinstance(ctx.job.get("entrada"), dict) else {}
+    sha = _sha_do_filme(arm, base)
+    if not entrada.get("forcar"):
+        igual = next((x for x, e in (cfg_db.get("enviados") or {}).items() if isinstance(e, dict) and e.get("sha256") == sha), None)
+        if igual:
+            return {"pulado": f"o mesmo arquivo já está no Dropbox (enviado como {igual.upper()}): não subo de novo"}
+    edl = _edl(arm, base)
+    numeros = banco.numeros_do_projeto(ctx.con, p, dados)
+    n_video, n_capa = nomes(dados, r["nome"], v, numeros.get(v), edl=edl)
+    remetente = remetente_do_envio(dados, edl)
     tmp = pathlib.Path(ctx.cfg.dados) / "tmp" / "dropbox" / p / v
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
@@ -77,17 +171,40 @@ def etapa_dropbox(ctx) -> dict:
                 shutil.copyfile(origem, destino)
             arquivos.append(str(destino))
         ainda_e_minha(ctx)
-        ok, linha = backup.enviar(ctx.cfg, arquivos, url, remetente=sem_acento(cfg_db.get("remetente") or REMETENTE_PADRAO, 40))
+        ok, linha = backup.enviar(ctx.cfg, arquivos, url, remetente=remetente)
         if not ok:
             raise RuntimeError(f"envio ao Dropbox falhou: {linha[-300:]}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     quando = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
+    nomes_env = [pathlib.Path(a).name for a in arquivos]
+    antigas: list[dict] = []
+
     def mexer(d):
         db = d.setdefault("dropbox", {})
-        db.setdefault("enviados", {})[v] = {"em": quando, "arquivos": [pathlib.Path(a).name for a in arquivos]}
+        env = db.setdefault("enviados", {})
+        fila = db.setdefault("mover_para_antigas", [])
+        ja = {(i.get("versao"), tuple(i.get("arquivos") or ())) for i in fila}
+        for x, e in env.items():                    # versão anterior enviada (outra versão) vai para "9 - Versões antigas"
+            if x == v or not isinstance(e, dict) or e.get("antiga"):
+                continue
+            arqs = [a for a in (e.get("arquivos") or []) if a not in nomes_env]
+            if arqs and (x, tuple(arqs)) not in ja:
+                item = {"versao": x, "rotulo": banco.rotulo(numeros, x) or x.upper(), "arquivos": arqs, "para": PASTA_ANTIGAS,
+                        "porque": f"substituída pela {banco.rotulo(numeros, v) or v.upper()}", "em": quando}
+                fila.append(item)
+                antigas.append(item)
+            e["antiga"] = True
+        env[v] = {"em": quando, "arquivos": nomes_env, "sha256": sha, "remetente": remetente}
+        if not fila:
+            db.pop("mover_para_antigas", None)
     banco.atualizar_dados(ctx.con, p, mexer)
-    banco.emitir(ctx.con, p, "aviso", alvo=v, mensagem=f"A {v.upper()} foi enviada ao Dropbox ({n_video}).",
-                 dados={"dropbox": True, "arquivos": [pathlib.Path(a).name for a in arquivos]})
-    return {"versao": v, "arquivos": [pathlib.Path(a).name for a in arquivos]}
+    rot = banco.rotulo(numeros, v) or v.upper()
+    msg = f"A {rot} foi enviada ao Dropbox ({n_video})."
+    if antigas:
+        msg += (" " + ", ".join(i["rotulo"] for i in antigas) + (" ficam marcadas" if len(antigas) > 1 else " fica marcada")
+                + f" para ir à pasta \"{PASTA_ANTIGAS}\".")
+    banco.emitir(ctx.con, p, "aviso", alvo=v, mensagem=msg,
+                 dados={"dropbox": True, "arquivos": nomes_env, "mover_para_antigas": antigas})
+    return {"versao": v, "arquivos": nomes_env, "sha256": sha, "mover_para_antigas": antigas}

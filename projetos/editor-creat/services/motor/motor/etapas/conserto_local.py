@@ -68,7 +68,8 @@ from motor.etapas.qa import cobertura_sintonia as CS
 
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
 IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
-                    "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras")
+                    "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras",
+                    "pedido_atendido")   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
 # 15/12: só avisam; consertados junto quando algo reprovou. cor_medida não tem conserto no EDL: a pele é girada na montagem
 # (planos.decidir_pele). estab_borda e voz_natural ficam SÓ em IDS_CONSERTAVEIS (agem quando a própria checagem barra, isto é,
 # depois que o BLOQUEIO_LIGADO delas for ligado com >= 90% no gabarito). Fechamento da onda 3 (15/12): como aviso pegando carona
@@ -1175,6 +1176,20 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         else:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
+    pa = barram.get("pedido_atendido")
+    if pa:
+        # 17/12 (onda 11, A2): item do conceito do pedido que não está no filme (a janela que vira tela, as palavras do microfone):
+        # o conserto põe o efeito que falta num plano de fala ou reforça o que o olho não viu, antes de voltar ao diretor. Os itens
+        # do pedido antigo (logo, @, música, formato) seguem indo ao diretor, como antes.
+        val = pa.get("valor") if isinstance(pa.get("valor"), dict) else {}
+        velhos = [x for x in val.get("itens") or [] if isinstance(x, dict) and x.get("estado") == "nao_atendido"]
+        notas, falta = consertar_itens_pedido(novo, val.get("conceito") or [])
+        feitos += notas
+        if velhos or falta or not notas:
+            restantes.append("pedido_atendido")
+            partes = ([f"itens do pedido que só o diretor refaz: {', '.join(str(x.get('texto') or x.get('item')) for x in velhos[:4])}"]
+                      if velhos else []) + falta[:4]
+            DIAGNOSTICO["pedido_atendido"] = "; ".join(partes) or "nenhum item do conceito com conserto local"
     qp = barram.get("quadros_pretos")
     if qp:
         notas, falta = cobrir_buracos(novo)
@@ -2383,3 +2398,127 @@ def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual:
         else:
             sem.append(pid)
     return notas, sem, porque
+
+
+# ------------------------------------------------------------------ 17/12 (onda 11, A2): o conceito do pedido
+REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma vez; na segunda, o diretor
+EFEITO_MIN_S = 1.2
+EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
+MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
+
+
+def _plano_de(edl: dict, pid) -> dict | None:
+    return next((p for p in edl.get("planos") or [] if p.get("id") == pid), None)
+
+
+def _reforcar(edl: dict, e: dict, tipo: str) -> str:
+    """O efeito existe mas o olho não o reconheceu: mais tempo no ar (até o fim do plano) e mais presença."""
+    p = _plano_de(edl, e.get("plano"))
+    fim = float(p["t1"]) if p else float(e["ate"])
+    de = float(e["de"])
+    e["ate"] = round(max(float(e["ate"]), min(fim, de + max(3.5, 1.5 * (float(e["ate"]) - de)))), 3)   # +50%, até o fim do plano
+    if tipo == "texto_objeto":
+        e["tamanho"] = round(min(0.16, float(e.get("tamanho") or 0.075) * 1.35), 3)
+    elif tipo == "janela_tela":
+        e["brilho"] = round(min(1.0, float(e.get("brilho", 0.55)) + 0.25), 2)
+        e["reflexo"] = round(max(0.0, float(e.get("reflexo", 0.12)) - 0.06), 2)
+    return f"{de:.1f}-{e['ate']:.1f} s".replace(".", ",")
+
+
+def _anfitriao(edl: dict, it: dict) -> tuple[dict, float, float] | None:
+    """Plano de fala para o efeito que ficou de fora: o mais longo com voz da mesma fonte por cima, do bloco do item primeiro."""
+    spec = it.get("spec") or {}
+    dur = float(spec.get("dur") or EFEITO_DUR_PADRAO.get(it.get("efeito"), 2.5))
+    cands = []
+    for p in edl.get("planos") or []:
+        if "~" in str(p.get("id")):
+            continue
+        for v in edl.get("voz") or []:
+            if v.get("fonte") != p.get("fonte"):
+                continue
+            a, b = max(float(p["t0"]), float(v["t0"])), min(float(p["t1"]), float(v["t1"]))
+            if b - a < EFEITO_MIN_S:
+                continue
+            prefer = (v.get("fala") == spec.get("sobre")) * 2 + (v.get("bloco") == it.get("bloco"))
+            cands.append((prefer, b - a, p, a, min(a + dur, b)))
+    if not cands:
+        return None
+    _, _, p, de, ate = max(cands, key=lambda c: (c[0], c[1]))
+    return p, round(de, 3), round(ate, 3)
+
+
+def _inserir_efeito(edl: dict, it: dict) -> str | None:
+    tipo, spec = it.get("efeito"), it.get("spec") or {}
+    txt = str(spec.get("texto") or "").strip()
+    if tipo not in ("texto_objeto", "texto_atras") or not txt:
+        return None
+    lugar = _anfitriao(edl, it)
+    if lugar is None:
+        return None
+    p, de, ate = lugar
+    ids = {e.get("id") for e in edl.get("efeitos") or []} | {m.get("id") for m in edl.get("motion") or []}
+    k = 0
+    while (eid := f"ef_{it.get('bloco') or 'x'}_c{k}") in ids:
+        k += 1
+    if tipo == "texto_objeto":
+        sentido = spec.get("sentido") or "sai"
+        e = {"id": eid, "tipo": "texto_objeto", "bloco": it.get("bloco"), "de": de, "ate": ate, "plano": p["id"], "rastrear": True,
+             "texto": txt[:80], "sentido": sentido, "ancora": spec.get("ancora") or "boca", "ponto": spec.get("ponto") or None,
+             "destino": [0.5, 0.22 if sentido == "sai" else 0.16]}
+        if e["ancora"] == "ponto" and not e["ponto"]:
+            e["ponto"] = [0.5, 0.5]
+        edl.setdefault("efeitos", []).append(e)
+    else:
+        modelo_de = next((m for m in edl.get("motion") or [] if m.get("atras")), None) or \
+            next((m for m in edl.get("motion") or [] if m.get("id") == "gancho"), None)
+        if modelo_de is None:
+            return None
+        pal = txt.upper().split()
+        meio = (len(pal) + 1) // 2
+        linhas = [" ".join(pal[:meio]), " ".join(pal[meio:])] if len(pal) > 3 else [" ".join(pal)]
+        y = ((modelo_de.get("props") or {}).get("y") if modelo_de.get("atras") else None) or 0.30
+        edl.setdefault("motion", []).append({"id": eid, "modelo": modelo_de["modelo"], "de": de, "ate": ate, "atras": True,
+                                             "props": {"sobrelinha": None, "linhas": [x for x in linhas if x], "y": y}})
+    it.update(ref=eid, quando=[de, ate], entrou=True, plano=p["id"])
+    it.pop("motivo", None)
+    return f"{de:.1f}-{ate:.1f} s no plano {p['id']}".replace(".", ",")
+
+
+def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], list[str]]:
+    """(o que foi consertado, o que fica para o diretor). Mexe no `edl` no lugar (o chamador passa a cópia)."""
+    from motor.etapas.qa import pedido_atendido as PA
+    notas, falta = [], []
+    o = edl.setdefault("origem", {})
+    itens = {i.get("id"): i for i in o.get("itens_pedido") or [] if isinstance(i, dict)}
+    for y in linhas or []:
+        if not isinstance(y, dict) or y.get("estado") != "nao_atendido":
+            continue
+        it = itens.get(y.get("id"))
+        desc = str(y.get("descricao") or y.get("id"))
+        if it is None:
+            falta.append(f"«{desc}»: item fora da lista desta versão")
+            continue
+        tipo = it.get("efeito")
+        e = PA._efeito_no_edl(edl, it)
+        if e is not None and y.get("por") == "olho":
+            mem = o.setdefault(MEMORIA_PEDIDO, {})
+            n = int(mem.get(e["id"], 0))
+            if n >= REFORCO_PEDIDO_MAX:
+                falta.append(f"«{desc}»: reforçado e o olho ainda não vê ({y.get('justificativa') or 'sem justificativa'})")
+                continue
+            onde = _reforcar(edl, e, tipo)
+            mem[e["id"]] = n + 1
+            it["quando"] = [e["de"], e["ate"]]
+            notas.append(f"pedido «{desc}»: efeito reforçado ({onde}, mais tempo no ar e mais presença)")
+            continue
+        if e is not None:
+            falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não saiu'} (o diretor escolhe outro plano ou passa a região)")
+            continue
+        onde = _inserir_efeito(edl, it)
+        if onde:
+            notas.append(f"pedido «{desc}»: efeito posto de novo ({onde})")
+        else:
+            falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não entrou'}; sem conserto local "
+                         + ("(a tela da janela precisa do diretor: outro plano ou outro momento)" if tipo == "janela_tela"
+                            else "(nenhum plano de fala com espaço)"))
+    return notas, falta

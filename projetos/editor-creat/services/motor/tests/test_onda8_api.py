@@ -186,7 +186,8 @@ def test_projeto_antigo_sem_internas_fica_igual(cli):
     p = cli.get(f"/v1/projetos/{pid}").json()
     assert [(v["id"], v["estado"]) for v in p["versoes"]] == [("v1", "reprovada_qa"), ("v2", "entregue")]   # reprovada antiga segue visível
     assert set(p["versoes"][0]) == {"id", "estado", "video", "qa", "link", "reprovacao", "criado",
-                                    "numero_mostrado", "rotulo"}                  # 17/12 (onda 10): o número que o dono vê
+                                    "numero_mostrado", "rotulo",                  # 17/12 (onda 10): o número que o dono vê
+                                    "medida"}                                     # 17/12 (onda 11): tempo e custo da versão
     assert p["tentativas_tecnicas"] == [] and p["jobs"][0]["alvo"] == "v2" and "versao_tecnica" not in p["jobs"][0]
 
 

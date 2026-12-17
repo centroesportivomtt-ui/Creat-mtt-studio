@@ -1787,7 +1787,7 @@ def marcar_pedidos(ctx, p: str, edl: dict, v: str) -> list[dict]:
 
 
 # o que não muda o filme: texto de rastreio da direção (o conceito e os riscos não aparecem na tela)
-_SO_TEXTO = ("conceito", "riscos", "alem_do_pedido", "tese_serie")
+_SO_TEXTO = ("conceito", "riscos", "alem_do_pedido", "tese_serie", "itens_pedido")   # 17/12: itens_pedido só muda a conferência
 
 
 def igual_ao_anterior(edl: dict, edl_ant: dict, d_nova: dict | None = None, d_ant: dict | None = None) -> bool:

@@ -184,6 +184,320 @@ def _quadros(c, linhas) -> list[str]:
     return evid
 
 
+# ------------------------------------------------------------------ 17/12 (onda 11, frente A2): o conceito do pedido
+# A direção grava em `origem.itens_pedido` (motor/itens_pedido.py) o que o pedido exige ver: a janela que vira tela, as palavras
+# que saem do microfone, o título atrás da pessoa. Cada item é conferido em duas camadas:
+#   1. EDL: o efeito que realiza o item existe, cai no tempo do item e a montagem o fez (montagem.json, composicao.efeitos[]).
+#      Faltou = NÃO atendido, sem gastar nada.
+#   2. Olho de IA: quadros do filme final dentro do tempo do item, uma chamada só para todos os itens, sim/não por item com
+#      justificativa curta (o mesmo provedor de visão do olho_ia: Claude ou Gemini). "Não" com confiança >= 0,7 = NÃO atendido.
+#      Sem provedor, desligado, acima do teto ou versão que já reprovou: o item fica "visto só no EDL" (não segura).
+# Item NÃO atendido SEGURA a entrega com o motivo em linguagem simples; o conserto local tenta pôr o efeito antes do diretor.
+CONFIANCA_MIN = 0.7
+QUADROS_POR_ITEM = 2
+LARGURA_QUADRO = 540
+VERSAO_OLHO = "pa1"
+NOME_EFEITO = {"janela_tela": "janela que vira tela", "texto_objeto": "palavras no microfone/fone", "texto_atras": "título atrás da pessoa"}
+
+SISTEMA_ITENS = (
+    "Você confere se um filme vertical cumpre o que o cliente pediu. Para cada ITEM você recebe a descrição, o que se vê no quadro "
+    "quando ele está atendido e os quadros do filme no tempo em que ele deve aparecer (etiquetados com o id do item). Responda, "
+    "para cada item, se ele aparece DE VERDADE nos quadros (atendido true/false), com uma justificativa curta do que você vê "
+    "(até 30 palavras, em português do Brasil) e sua confiança de 0 a 1. Seja rigoroso: efeito que mal aparece, aparece em outro "
+    "lugar do quadro ou não dá para reconhecer conta como não atendido. Não invente o que não está nos quadros.")
+ESQUEMA_ITENS = {
+    "type": "object", "additionalProperties": False, "required": ["itens"],
+    "properties": {"itens": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["id", "atendido", "confianca", "justificativa"],
+        "properties": {"id": {"type": "string"}, "atendido": {"type": "boolean"}, "confianca": {"type": "number"},
+                       "justificativa": {"type": "string"}}}}},
+}
+
+
+def itens_pedido(edl: dict) -> list[dict]:
+    return [i for i in (edl.get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict) and i.get("id")]
+
+
+def _efeito_no_edl(edl: dict, it: dict) -> dict | None:
+    ref = it.get("ref")
+    if not ref:
+        return None
+    if it.get("efeito") == "texto_atras":
+        return next((m for m in edl.get("motion") or [] if m.get("id") == ref and m.get("atras")), None)
+    return next((e for e in edl.get("efeitos") or [] if e.get("id") == ref), None)
+
+
+def _rel_montagem(montagem: dict | None) -> dict | None:
+    """{id do efeito: relatório da composição} ou None quando a montagem não deixou relatório de efeitos."""
+    comp = (montagem or {}).get("composicao") if isinstance(montagem, dict) else None
+    efs = comp.get("efeitos") if isinstance(comp, dict) else None
+    if not isinstance(efs, list):
+        return None
+    return {r.get("id"): r for r in efs if isinstance(r, dict)}
+
+
+def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
+    """Camada 1 (pura, sem custo): cada item de `origem.itens_pedido` contra o EDL e o relatório da montagem.
+    estado: "no_edl" (o efeito está lá, no tempo, e a montagem não disse que falhou), "nao_atendido" (com `motivo` em frase
+    simples) ou "so_quadro" (item sem efeito ligado: só o olho de IA confere)."""
+    rel = _rel_montagem(montagem)
+    out = []
+    for it in itens_pedido(edl):
+        linha = {"id": it["id"], "descricao": str(it.get("descricao") or it["id"])[:200], "efeito": it.get("efeito"),
+                 "bloco": it.get("bloco"), "ref": it.get("ref"), "quando": it.get("quando"),
+                 "verificar": str(it.get("verificar") or "")[:240]}
+        if not it.get("efeito"):
+            linha["estado"] = "so_quadro"
+        elif it.get("entrou") is False or not it.get("ref"):
+            linha.update(estado="nao_atendido", motivo=f"o efeito não entrou no filme: {it.get('motivo') or 'ficou de fora na direção'}")
+        else:
+            e = _efeito_no_edl(edl, it)
+            q = it.get("quando") or [None, None]
+            if e is None:
+                linha.update(estado="nao_atendido", motivo="o efeito sumiu do filme (não está mais no EDL desta versão)")
+            elif q[0] is not None and (float(e.get("ate") or 0) <= float(q[0]) + 0.3 or float(e.get("de") or 0) >= float(q[1]) - 0.3):
+                linha.update(estado="nao_atendido", motivo=f"o efeito está fora do tempo pedido ({_br(q[0])} a {_br(q[1])} s)")
+            elif (rel is not None and e.get("id") in rel and rel[e["id"]].get("feito") is False
+                  and rel[e["id"]].get("decisao") != "fora do trecho composto"):   # trecho de prévia: não é falha do efeito
+                dec = str(rel[e["id"]].get("decisao") or rel[e["id"]].get("motivo") or "a montagem não conseguiu fazer")
+                linha.update(estado="nao_atendido", motivo=f"a montagem não fez o efeito: {dec[:160]}")
+            else:
+                linha.update(estado="no_edl", quando=[e.get("de"), e.get("ate")])
+        out.append(linha)
+    return out
+
+
+def _br(x) -> str:
+    try:
+        return f"{float(x):.1f}".replace(".", ",")
+    except (TypeError, ValueError):
+        return "?"
+
+
+def tempos_do_item(linha: dict, duracao: float, n: int = QUADROS_POR_ITEM) -> list[float]:
+    q = linha.get("quando")
+    if q and q[0] is not None and q[1] is not None and float(q[1]) > float(q[0]):
+        a, b = float(q[0]), float(q[1])
+        return [round(a + (b - a) * f, 3) for f in ((0.4, 0.75) if n == 2 else [(k + 1) / (n + 1) for k in range(n)])]
+    d = max(float(duracao or 0), 1.0)              # item sem tempo (só no quadro): espalhado pelo filme, fora do fecho
+    return [round(d * f, 3) for f in (0.15, 0.4, 0.65)]
+
+
+def revisores_visao(cfg) -> list[str]:
+    from motor.etapas.qa import olho_ia
+    return olho_ia.revisores(cfg)
+
+
+def _perguntar_anthropic(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
+    import base64
+
+    from motor.cerebro.anthropic_api import CerebroAnthropic
+    from motor.etapas.qa import olho_ia
+    cer = CerebroAnthropic(cfg)
+    cer.cli = cer.cli.with_options(timeout=180, max_retries=1)
+    cer._sem_gramatica = False
+    conteudo = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.standard_b64encode(b).decode()}}
+                for b in imagens]
+    conteudo.append({"type": "text", "text": texto})
+    corpo = {"system": [{"type": "text", "text": SISTEMA_ITENS}], "messages": [{"role": "user", "content": conteudo}]}
+    modelo = olho_ia.modelo_de(cfg, "anthropic")
+    bruto, uso = cer._chamar(modelo, "low", corpo, ESQUEMA_ITENS, 6000)
+    return cer._conserta(modelo, "low", corpo, ESQUEMA_ITENS, bruto, uso, tentativas=1)
+
+
+def _perguntar_gemini(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
+    import base64
+    import json
+
+    import jsonschema
+
+    from motor.cerebro import gemini_vertex as _G
+    from motor.cerebro.anthropic_api import contrato_texto
+    g = _G.CerebroGemini(cfg)
+    partes = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.standard_b64encode(b).decode()}} for b in imagens]
+    partes += [texto, "Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(ESQUEMA_ITENS)]
+    bruto, uso = g._gerar(SISTEMA_ITENS, partes, max_saida=6000, prazo_s=_G.PRAZO_OPCIONAL_S)
+    obj = json.loads(_G._json(bruto))
+    jsonschema.validate(obj, ESQUEMA_ITENS)
+    return obj, uso
+
+
+def perguntar_itens(provedor: str, cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict]:
+    """A chamada de visão (o teste troca por um provedor falso)."""
+    return (_perguntar_gemini if provedor == "gemini" else _perguntar_anthropic)(cfg, imagens, texto)
+
+
+def _cache_olho(cfg, chave: str):
+    import pathlib
+    return pathlib.Path(cfg.dados) / "cache" / "olho" / f"pedido_{chave}.{VERSAO_OLHO}.json"
+
+
+def olhar_itens(c, linhas: list[dict]) -> dict:
+    """Camada 2: o olho de IA nos itens que passaram no EDL (ou que só o quadro confere). Devolve
+    {"respostas": {id: {atendido, confianca, justificativa}}, "uso": {...}|None, "nao_visto": motivo|None, "evidencia": [...]}."""
+    import hashlib
+    import json
+    import os
+
+    from motor.cerebro import gastos
+    from motor.etapas.qa import olho_ia
+    alvo = [x for x in linhas if x["estado"] in ("no_edl", "so_quadro")]
+    out: dict = {"respostas": {}, "uso": None, "nao_visto": None, "evidencia": []}
+    if not alvo:
+        return out
+    if os.environ.get("EDITOR_REVISAO_IA", "1").strip() == "0" or os.environ.get("EDITOR_PEDIDO_OLHO", "1").strip() == "0":
+        out["nao_visto"] = "olho de IA desligado"
+        return out
+    if getattr(c, "ja_reprovou", False):
+        out["nao_visto"] = "a versão já reprovou em outra conferência (não gasta em versão que vai ser refeita)"
+        return out
+    try:
+        if c.final is None or not c.final.exists():
+            out["nao_visto"] = "sem o filme final"
+            return out
+    except Exception:  # noqa: BLE001
+        out["nao_visto"] = "sem o filme final"
+        return out
+    revs = revisores_visao(c.cfg)
+    if not revs:
+        out["nao_visto"] = "este motor está sem Claude e sem Gemini"
+        return out
+    try:
+        from motor.etapas.montagem.comum import sha256_arquivo
+        sha = sha256_arquivo(c.final)
+    except Exception:  # noqa: BLE001
+        sha = None
+    chave = None
+    if sha:
+        assin = json.dumps([[x["id"], x.get("quando"), x.get("verificar")] for x in alvo], sort_keys=True, ensure_ascii=False)
+        chave = hashlib.sha256((sha + assin).encode()).hexdigest()[:32]
+        arq = _cache_olho(c.cfg, chave)
+        if arq.exists():
+            try:
+                g = json.loads(arq.read_text(encoding="utf-8"))
+                out.update(respostas=g["respostas"], uso=dict(g.get("uso") or {}, reaproveitado=True))
+                return out
+            except (ValueError, KeyError):
+                pass
+    import cv2
+    dur = float(c.edl.get("duracao") or 0)
+    imagens, linhas_txt, rotulos = [], [], []
+    for x in alvo:
+        ts = tempos_do_item(x, dur)
+        linhas_txt.append(f"- ITEM {x['id']}: {x['descricao']} · ver: {x.get('verificar') or '-'} · quadros aos "
+                          + ", ".join(f"{t:.1f} s" for t in ts))
+        for k, t in enumerate(ts):
+            try:
+                q = c.quadro(t)
+            except Exception:  # noqa: BLE001
+                q = None
+            if q is None:
+                continue
+            h, w = q.shape[:2]
+            if w > LARGURA_QUADRO:
+                q = cv2.resize(q, (LARGURA_QUADRO, int(h * LARGURA_QUADRO / w)), interpolation=cv2.INTER_AREA)
+            q = olho_ia._etiqueta(q.copy(), f"{x['id']} {t:.1f}s")
+            imagens.append(q)
+            rotulos.append(f"{x['id']}_{k}")
+    if not imagens:
+        out["nao_visto"] = "não consegui tirar quadros do filme final"
+        return out
+    texto = (f"Filme de {dur:.1f} s. {len(imagens)} quadro(s), na ordem dos itens abaixo (a etiqueta no canto diz o item e o "
+             "segundo):\n" + "\n".join(linhas_txt))
+    teto = float(os.environ.get("EDITOR_PEDIDO_TETO_USD", "0.15") or 0.15)
+    from motor.cerebro import orcamento
+    entrada = sum(olho_ia.tokens_imagem(q) for q in imagens) + orcamento.estimar_tokens(SISTEMA_ITENS + texto)
+    falhas = []
+    resp = uso = None
+    for prov in revs:
+        modelo = olho_ia.modelo_de(c.cfg, prov)
+        previsto = olho_ia.custo_previsto(prov, modelo, entrada, 1500)
+        if previsto > teto:
+            falhas.append(f"custo previsto US$ {previsto:.2f} acima do teto de US$ {teto:.2f}")
+            continue
+        try:
+            resp, uso = perguntar_itens(prov, c.cfg, [olho_ia._jpg(q, 84) for q in imagens], texto)
+        except Exception as e:  # noqa: BLE001 - API fora ou contrato: o item fica visto só no EDL
+            if olho_ia._foi_cobrado(e):
+                gastos.registrar(c.cfg, "pedido_atendido_olho_falhou", {"modelo": modelo, "custo_usd": previsto, "estimado": True},
+                                 projeto=c.edl.get("projeto"), versao=_versao(c), servico=olho_ia.SERVICO[prov])
+                falhas.append(f"a chamada falhou depois de cobrar ({type(e).__name__})")
+                break
+            falhas.append(f"a chamada falhou sem cobrar ({type(e).__name__})")
+            continue
+        uso = {k: (uso or {}).get(k) for k in ("modelo", "entrada", "saida", "custo_usd")}
+        uso.update(provedor=prov, quadros=len(imagens), modelo=uso.get("modelo") or modelo)
+        gastos.registrar(c.cfg, "pedido_atendido_olho", uso, projeto=c.edl.get("projeto"), versao=_versao(c),
+                         servico=olho_ia.SERVICO[prov])
+        break
+    if resp is None:
+        out["nao_visto"] = "; ".join(falhas)[:200] or "sem resposta do olho de IA"
+        return out
+    ids = {x["id"] for x in alvo}
+    for r in resp.get("itens") or []:
+        if isinstance(r, dict) and r.get("id") in ids:
+            out["respostas"][r["id"]] = {"atendido": bool(r.get("atendido")), "confianca": round(float(r.get("confianca") or 0), 2),
+                                         "justificativa": str(r.get("justificativa") or "")[:240]}
+    out["uso"] = uso
+    for q, rot in zip(imagens, rotulos, strict=False):         # prova dos itens que o olho reprovou
+        iid = rot.rsplit("_", 1)[0]
+        r = out["respostas"].get(iid)
+        if r and not r["atendido"] and rot.endswith("_0"):
+            try:
+                out["evidencia"].append(c.salvar_quadro(q, f"pedido_item_{iid}.jpg"))
+            except Exception:  # noqa: BLE001, S110
+                pass
+    if chave:
+        try:
+            arq = _cache_olho(c.cfg, chave)
+            arq.parent.mkdir(parents=True, exist_ok=True)
+            arq.write_text(json.dumps({"respostas": out["respostas"], "uso": uso}, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    return out
+
+
+def _versao(c) -> str | None:
+    v = (getattr(c, "contexto", None) or {}).get("versao")
+    return str(v) if v else None
+
+
+def julgar_itens(linhas: list[dict], olho: dict) -> list[dict]:
+    """Junta as duas camadas. estado final: atendido (EDL e olho), nao_atendido (segura), visto_no_edl (sem olho; não segura),
+    duvida (olho disse não com pouca confiança; não segura) e nao_conferido (item só de quadro sem olho; não segura)."""
+    out = []
+    for x in linhas:
+        y = dict(x)
+        r = (olho.get("respostas") or {}).get(x["id"])
+        if x["estado"] == "nao_atendido":
+            y["por"] = "edl"
+        elif r is None:
+            y["estado"] = "visto_no_edl" if x["estado"] == "no_edl" else "nao_conferido"
+            y["por"] = "edl" if x["estado"] == "no_edl" else None
+            if olho.get("nao_visto"):
+                y["motivo"] = f"não visto pela IA: {olho['nao_visto']}"
+        elif r["atendido"]:
+            y.update(estado="atendido", por="olho", justificativa=r["justificativa"], confianca=r["confianca"])
+        elif x["estado"] == "so_quadro":
+            # revisão da onda 11: item sem efeito ligado é olhado em 3 instantes espalhados pelo filme; "não vi" nesses 3 quadros
+            # não prova que falta (pode estar em outro segundo). Fica dúvida no relatório e NÃO segura: segurar aqui prendia o
+            # filme num laço que nem o conserto nem o diretor resolvem.
+            y.update(estado="duvida", por="olho", justificativa=r["justificativa"], confianca=r["confianca"],
+                     motivo="não vi nos quadros olhados (item sem tempo marcado: não segura)")
+        elif r["confianca"] >= CONFIANCA_MIN:
+            y.update(estado="nao_atendido", por="olho", justificativa=r["justificativa"], confianca=r["confianca"],
+                     motivo=f"não aparece no filme: {r['justificativa']}" if r["justificativa"] else "não aparece no filme")
+        else:
+            y.update(estado="duvida", por="olho", justificativa=r["justificativa"], confianca=r["confianca"])
+        out.append(y)
+    return out
+
+
+def frase_item(y: dict) -> str:
+    onde = f" (aos {_br(y['quando'][0])} s)" if y.get("quando") and y["quando"][0] is not None else ""
+    return f"«{y['descricao']}»{onde}: {y.get('motivo') or y['estado']}"
+
+
 def checar(c):
     ctx = getattr(c, "contexto", None) or {}
     pedidos = ctx.get("pedidos")
@@ -194,6 +508,28 @@ def checar(c):
     r.setdefault("valor", {})["fonte"] = fonte
     linhas = [x for x in r["valor"].get("itens") or [] if x["estado"] in ("atendido", "nao_atendido")]
     ev = _quadros(c, linhas) if linhas else []
+    # 17/12 (onda 11, A2): o conceito do pedido, item a item (EDL e olho de IA)
+    cl = conferir_itens_edl(c.edl, getattr(c, "montagem", None))
+    if cl:
+        olho = olhar_itens(c, cl)
+        jl = julgar_itens(cl, olho)
+        r["valor"]["conceito"] = jl
+        if olho.get("uso"):
+            r["valor"]["olho_conceito"] = olho["uso"]
+        ev += olho.get("evidencia") or []
+        faltam = [y for y in jl if y["estado"] == "nao_atendido"]
+        ok = [y for y in jl if y["estado"] == "atendido"]
+        so_edl = [y for y in jl if y["estado"] in ("visto_no_edl", "duvida", "nao_conferido")]
+        det = f"conceito do pedido: {len(ok) + len([y for y in so_edl if y['estado'] == 'visto_no_edl'])} de {len(jl)} item(ns) no filme"
+        if faltam:
+            det += "; NÃO atendido: " + "; ".join(frase_item(y) for y in faltam[:4])
+        if so_edl:
+            det += "; sem confirmação no quadro: " + ", ".join(f"«{y['descricao']}»" for y in so_edl[:4])
+        r["detalhe"] = (r.get("detalhe") or "") + " · " + det if r.get("detalhe") else det
+        if faltam:
+            r["ok"], r["bloqueia"] = False, True
+        elif so_edl and r.get("ok"):
+            r["ok"], r["bloqueia"] = False, False           # aparece no relatório, não segura
     if ev:
         r["evidencia"] = ev
     return r

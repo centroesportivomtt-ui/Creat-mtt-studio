@@ -62,6 +62,8 @@ def validar_edl(edl: dict) -> None:
         if v["fonte"] not in edl["fontes"]:
             raise ErroDefinitivo(f"EDL inválido: voz {v['id']} usa fonte '{v['fonte']}' que não está em fontes")
     pr = FX.problemas(edl)                                   # revela/salto: o que quebraria calado no render
+    from motor.etapas.montagem import efeitos as EFE
+    pr = pr + EFE.problemas(edl)                             # 17/12 (onda 11): efeitos-assinatura
     if pr:
         raise ErroDefinitivo("EDL inválido: " + "; ".join(pr[:5]))
 

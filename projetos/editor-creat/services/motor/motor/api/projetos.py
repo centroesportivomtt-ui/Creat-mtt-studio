@@ -198,8 +198,12 @@ def ver_projeto(pid: str):
         # 17/12 (onda 10, regra do dono: "não existe V26, V28"): cada versão leva o número que o dono vê (V1, V2... sem buraco,
         # sem contar tentativa interna); o `id` continua técnico (pastas, rotas, banco)
         numeros = banco.numeros_mostrados(p["dados"], linhas)
+        dd = p["dados"] if isinstance(p.get("dados"), dict) else {}
+        medidas = dd.get("medidas") if isinstance(dd.get("medidas"), dict) else {}
         for v in p["versoes"]:
             v["numero_mostrado"], v["rotulo"] = numeros.get(v["id"]), banco.rotulo(numeros, v["id"])
+            # 17/12 (onda 11, vender sem medo): tempo de relógio (do pedido até entregue, por etapa) e custo da rodada da versão
+            v["medida"] = medidas.get(v["id"]) if isinstance(medidas.get(v["id"]), dict) else None
         mv = p["dados"].get("melhor_versao") if isinstance(p.get("dados"), dict) else None
         if isinstance(mv, dict) and mv.get("versao"):
             mv["rotulo"] = banco.rotulo(numeros, mv["versao"])
