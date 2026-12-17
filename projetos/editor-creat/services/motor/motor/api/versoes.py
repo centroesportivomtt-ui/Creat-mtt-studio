@@ -668,3 +668,26 @@ def mandar_dropbox(pid: str, v: str, forcar: bool = False):
             raise HTTPException(409, "só versão entregue (aprovada na conferência) vai ao Dropbox")
         jid = banco.enfileirar(con, "dropbox", pid, v, entrada={"de_novo": True, "forcar": bool(forcar)}, prioridade=6)
         return {"job": jid, "versao": v}
+
+
+@rotas.get("/projetos/{pid}/versoes/{v}/diagnostico")
+def diagnostico(pid: str, v: str):
+    """17/12 (engenharia, prova do filme 1): o porquê de uma tentativa, INCLUSIVE interna, só em JSON resumido, sem vídeo, sem
+    áudio e sem endereço de arquivo (nada que deixe a versão com defeito sair do editor). Serve para achar a causa de uma
+    barrada no portão sem abrir a tentativa ao cliente: as checagens que barraram (id, detalhe, valor) e, do EDL, as peças de
+    voz (fonte, s0, s1, t0, t1, texto) e as notas da raiz e dos vales."""
+    _valida(pid, v)
+    with _ctx() as (cfg, con, arm):
+        r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
+        if r is None:
+            raise HTTPException(404, "versão não encontrada")
+        qa = _ler(arm, f"saidas/{pid}/{v}/qa.json") or {}
+        edl = _ler(arm, f"saidas/{pid}/{v}/edl.json") or {}
+    barram = [{k: c.get(k) for k in ("id", "detalhe", "valor")} for c in (qa.get("checagens") or [])
+              if isinstance(c, dict) and not c.get("ok", True)]
+    voz = [{k: p.get(k) for k in ("id", "fonte", "s0", "s1", "t0", "t1", "vel", "texto")} for p in edl.get("voz") or []
+           if isinstance(p, dict)]
+    o = edl.get("origem") or {}
+    return {"versao": v, "estado": r["estado"], "portao": bool(qa.get("portao")), "aprovado": qa.get("aprovado"),
+            "barram": barram, "voz": voz, "riscos": (edl.get("qa") or {}).get("riscos"),
+            "cortes_vale": o.get("cortes_vale")}
