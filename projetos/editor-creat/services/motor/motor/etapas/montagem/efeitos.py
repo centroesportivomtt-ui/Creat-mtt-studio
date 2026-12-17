@@ -26,7 +26,7 @@ import pathlib
 import numpy as np
 
 TIPOS = ("janela_tela", "texto_objeto")
-ANCORAS = ("orelha_esq", "orelha_dir", "boca", "ponto")
+ANCORAS = ("orelha_esq", "orelha_dir", "orelha", "boca", "ponto")
 SENTIDOS = ("sai", "entra")
 SUFIXO_JANELA = "~janela"
 VERSAO = "ef1"
@@ -38,8 +38,16 @@ SIGMA_SUAVE = 1.5             # suavização gaussiana (quadros) do caminho rast
 MIN_PONTOS = 6
 # janela automática
 AREA_MIN, AREA_MAX = 0.03, 0.55   # fração do quadro
+SAT_MIN = 90                      # saturação (0..255) a partir da qual a cor conta como "cor forte" (janela azul, tela acesa)
+MATIZ_TOL = 10                    # meia largura (unidades de matiz do OpenCV, 0..180) de uma cor uniforme
+MARGEM_TELA = 0.04                # a tela achada sozinha cresce isto (fração) a partir do centro: cobre a fresta do caixilho
+REDETECTA_A_CADA = 3              # quadros entre uma nova detecção da janela e outra (correção do rastreio)
+REDETECTA_IOU = 0.45              # a detecção só corrige quando concorda com o rastreio
+REDETECTA_PUXA = 0.35             # fração do caminho até a detecção a cada correção (sem pulo)
+ANG_BORDA = 25                    # graus: a borda reta que ajusta um lado da janela pode girar até isto (o lado achado pela cor
+                                  # sai torto quando um canto está coberto)
 # fallback das âncoras sem detector de rosto (fração do quadro 9:16 com a pessoa no centro)
-ANCORA_PADRAO = {"orelha_esq": (0.36, 0.33), "orelha_dir": (0.64, 0.33), "boca": (0.5, 0.47)}
+ANCORA_PADRAO = {"orelha_esq": (0.36, 0.33), "orelha_dir": (0.64, 0.33), "orelha": (0.64, 0.33), "boca": (0.5, 0.47)}
 DESTINO_PADRAO = {"sai": (0.5, 0.22), "entra": (0.5, 0.16)}
 
 
@@ -122,50 +130,239 @@ def quad_valido(q: np.ndarray, W: int, H: int) -> bool:
     return bool(cv2.isContourConvex(q.reshape(-1, 1, 2).astype(np.float32)))
 
 
-def detectar_janela(img: np.ndarray, mascara_pessoa: np.ndarray | None = None) -> np.ndarray | None:
-    """A janela/monitor atrás da pessoa: a maior região clara (luz de fora) de quatro lados, entre 3% e 55% do quadro.
-    `mascara_pessoa` (0..1) tira a pessoa da busca (a pessoa na frente parte a janela em duas; o casco convexo junta).
-    Devolve o quadrilátero em px (ordenado) ou None."""
+def _mascaras_candidatas(peq: np.ndarray) -> list[tuple[str, np.ndarray]]:
+    """Máscaras (nome, uint8 0/255) das regiões de cor UNIFORME que podem ser janela/tela no quadro reduzido: a parte clara
+    (luz de fora, parede clara, monitor branco) e, para cada matiz forte do quadro, a parte saturada daquela cor (céu azul
+    pela janela, tela acesa colorida, vidro filmado). 18/12: a janela do filme 1 é um retângulo AZUL saturado (não é clara):
+    o detector só de claridade não a achava."""
+    cv2 = _cv2()
+    lum = cv2.cvtColor(peq, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lim = max(float(np.percentile(lum, 82)), float(lum.mean() + 0.6 * lum.std()), 120.0)
+    out = [("clara", (lum >= lim).astype(np.uint8) * 255)]
+    hsv = cv2.cvtColor(peq, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0].astype(np.int32), hsv[..., 1], hsv[..., 2]
+    sat = (s >= SAT_MIN) & (v >= 50)
+    tot = float(peq.shape[0] * peq.shape[1])
+    if sat.sum() < AREA_MIN * tot:
+        return out
+    hist = np.bincount(h[sat].ravel(), minlength=180).astype(np.float64)
+    hist = np.convolve(np.concatenate([hist[-6:], hist, hist[:6]]), np.ones(7) / 7, "same")[6:-6]   # matiz é circular
+    usados: list[int] = []
+    for _ in range(3):                                   # até 3 cores fortes (a maior primeiro)
+        pico = int(np.argmax(hist))
+        if hist[pico] * 7 < AREA_MIN * tot * 0.5:
+            break
+        dist = np.minimum(np.abs(h - pico), 180 - np.abs(h - pico))
+        out.append((f"cor_h{pico}", (sat & (dist <= MATIZ_TOL)).astype(np.uint8) * 255))
+        usados.append(pico)
+        for d in range(-MATIZ_TOL * 2, MATIZ_TOL * 2 + 1):
+            hist[(pico + d) % 180] = 0
+    return out
+
+
+def _ajustar_por_bordas(cinza: np.ndarray, q: np.ndarray) -> tuple[np.ndarray, int]:
+    """Tenta com bordas fortes e com bordas fracas (fundo fora de foco) e fica com a que pôs mais lados numa borda reta
+    (empate: a de bordas fortes)."""
+    a = _ajustar_por_bordas_lim(cinza, q, 40, 120)
+    b = _ajustar_por_bordas_lim(cinza, q, 15, 45)
+    return b if b[1] > a[1] else a
+
+
+def _ajustar_por_bordas_lim(cinza: np.ndarray, q: np.ndarray, lo: int, hi: int) -> tuple[np.ndarray, int]:
+    """Cada lado do quadrilátero achado pela COR vai para a borda reta de verdade mais próxima (segmento de Hough paralelo,
+    perto e cobrindo boa parte do lado): a cor da janela tem buracos (um objeto escuro do lado de fora do vidro, um título
+    por cima, a cabeça da pessoa), mas a borda do vidro/caixilho é uma reta inteira. Lado sem borda boa fica como estava.
+    Devolve (quad, quantos lados foram ajustados)."""
+    cv2 = _cv2()
+    bordas = cv2.Canny(cv2.GaussianBlur(cinza, (3, 3), 0), lo, hi)
+    lados = [float(np.linalg.norm(q[(i + 1) % 4] - q[i])) for i in range(4)]
+    seg = cv2.HoughLinesP(bordas, 1, np.pi / 180, 18, minLineLength=max(8, int(0.2 * min(lados))), maxLineGap=4)
+    if seg is None:
+        return q, 0
+    seg = seg.reshape(-1, 4).astype(np.float64)
+    centro = q.mean(0).astype(np.float64)
+    retas, ajust = [], 0
+    for i in range(4):
+        p0, p1 = q[i].astype(np.float64), q[(i + 1) % 4].astype(np.float64)
+        d = p1 - p0
+        L = float(np.linalg.norm(d)) or 1.0
+        u = d / L
+        n = np.array([-u[1], u[0]])
+        if np.dot(centro - p0, n) > 0:
+            n = -n                                       # normal para FORA da janela
+        prof = min(lados[(i + 1) % 4], lados[(i + 3) % 4])   # a "altura" da janela vista deste lado
+        melhor, nota_m = None, 0.0
+        for x1, y1, x2, y2 in seg:
+            a, b = np.array([x1, y1]), np.array([x2, y2])
+            v = b - a
+            lv = float(np.linalg.norm(v)) or 1.0
+            if abs(float(np.dot(v / lv, u))) < math.cos(math.radians(ANG_BORDA)):
+                continue
+            dist = float(np.dot((a + b) / 2 - p0, n))      # + = para fora
+            if not (-0.18 * prof <= dist <= 0.3 * prof):
+                continue
+            t = sorted([float(np.dot(a - p0, u)), float(np.dot(b - p0, u))])
+            cobre = max(0.0, min(t[1], L) - max(t[0], 0.0))
+            if cobre < 0.3 * L:
+                continue
+            nota = cobre / (1.0 + abs(dist) / max(2.0, 0.04 * prof))
+            if nota > nota_m:
+                melhor, nota_m = (a, v / lv), nota
+        if melhor is None:
+            retas.append((p0, u))
+        else:
+            retas.append(melhor)
+            ajust += 1
+    if not ajust:
+        return q, 0
+    novos = []
+    for j in range(4):
+        (a, da), (b, db) = retas[j - 1], retas[j]          # canto j = encontro do lado j-1 com o lado j
+        M = np.array([da, -db]).T
+        if abs(np.linalg.det(M)) < 1e-6:
+            return q, 0
+        t = np.linalg.solve(M, b - a)
+        novos.append(a + t[0] * da)
+    r = ordenar_quad(np.array(novos, np.float32))
+    if not cv2.isContourConvex(r.reshape(-1, 1, 2)) or not (0.85 <= area_quad(r) / max(1.0, area_quad(q)) <= 1.45):
+        return q, 0
+    if float(np.max(np.linalg.norm(r - q, axis=1))) > 0.35 * max(lados):
+        return q, 0
+    return r, ajust
+
+
+def _avaliar_regiao(c, peq_lab: np.ndarray, shape) -> tuple[float, np.ndarray | None, dict]:
+    """Nota de um contorno como janela: área no intervalo, quadrilátero que ele enche (retangularidade), bordas RETAS (os
+    pontos do contorno sem o entalhe da pessoa caem nos lados do quadrilátero), cor uniforme por dentro e lugar de FUNDO
+    (não encosta em dois lados do quadro, como teto/chão/camiseta; não nasce no pé do quadro). 0 = não é janela."""
+    cv2 = _cv2()
+    hh, ww = shape
+    tot = float(hh * ww)
+    a = cv2.contourArea(c)
+    if not (AREA_MIN * tot <= a <= AREA_MAX * tot):
+        return 0.0, None, {}
+    casco = cv2.convexHull(c)
+    per = cv2.arcLength(casco, True)
+    aprox = cv2.approxPolyDP(casco, 0.04 * per, True)
+    q = aprox.reshape(4, 2).astype(np.float32) if len(aprox) == 4 else cv2.boxPoints(cv2.minAreaRect(casco)).astype(np.float32)
+    q = ordenar_quad(q)
+    aq = area_quad(q)
+    retang = a / max(1.0, aq)
+    if retang < 0.6 or not cv2.isContourConvex(q.reshape(-1, 1, 2)):
+        return 0.0, None, {}
+    # bordas retas: fração dos pontos do contorno a menos de 2,5% da diagonal de um lado do quadrilátero
+    pts = c.reshape(-1, 2).astype(np.float32)
+    tol = 0.025 * math.hypot(float(np.ptp(q[:, 0])), float(np.ptp(q[:, 1])))
+    dmin = np.full(len(pts), np.inf)
+    for i in range(4):
+        p0, p1 = q[i], q[(i + 1) % 4]
+        d = p1 - p0
+        L2 = float(d @ d) or 1.0
+        u = np.clip(((pts - p0) @ d) / L2, 0, 1)
+        dmin = np.minimum(dmin, np.linalg.norm(pts - (p0 + u[:, None] * d), axis=1))
+    reta = float((dmin <= tol).mean())
+    if reta < 0.55:
+        return 0.0, None, {}
+    # lados do quadro tocados (2 px de folga no quadro reduzido)
+    x, y, w, h = cv2.boundingRect(c)
+    toca = int(x <= 2) + int(y <= 2) + int(x + w >= ww - 2) + int(y + h >= hh - 2)
+    if toca >= 2 or y + h >= hh - 2:
+        return 0.0, None, {}
+    # uniformidade da cor por dentro (desvio no Lab da região)
+    m = np.zeros((hh, ww), np.uint8)
+    cv2.drawContours(m, [c], -1, 255, -1)
+    m = cv2.erode(m, np.ones((3, 3), np.uint8))
+    desvio = float(np.mean([cv2.meanStdDev(peq_lab[..., k], mask=m)[1][0][0] for k in range(3)])) if m.any() else 99.0
+    unif = 1.0 / (1.0 + max(0.0, desvio - 6.0) / 10.0)
+    cy = (y + h / 2) / hh
+    fundo = 1.0 if cy < 0.55 else 0.6 if cy < 0.7 else 0.3
+    nota = a * retang * reta * unif * fundo * (0.85 if toca else 1.0)
+    return nota, q, {"retang": round(retang, 3), "reta": round(reta, 3), "desvio": round(desvio, 1), "fundo": fundo,
+                     "area": round(a / tot, 4)}
+
+
+def detectar_janela(img: np.ndarray, mascara_pessoa: np.ndarray | None = None, *, info: bool = False):
+    """A janela/monitor/tela atrás da pessoa: a melhor região de cor UNIFORME (clara OU saturada, ex. o azul de uma janela)
+    de quatro lados com bordas retas, entre 3% e 55% do quadro, no fundo. `mascara_pessoa` (0..1) tira a pessoa da busca (a
+    pessoa na frente parte a janela em duas; o casco convexo junta). Devolve o quadrilátero em px (ordenado) ou None; com
+    `info=True`, (quad, dict com a máscara vencedora e as medidas)."""
     cv2 = _cv2()
     H, W = img.shape[:2]
     s = 0.25
     peq = cv2.resize(img, (max(8, int(W * s)), max(8, int(H * s))), interpolation=cv2.INTER_AREA)
-    lum = cv2.cvtColor(peq, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    lim = max(float(np.percentile(lum, 82)), float(lum.mean() + 0.6 * lum.std()), 120.0)
-    clara = (lum >= lim).astype(np.uint8) * 255
+    lab = cv2.cvtColor(peq, cv2.COLOR_BGR2LAB)
+    pessoa = None
     if mascara_pessoa is not None:
         mp = cv2.resize(mascara_pessoa.astype(np.float32), (peq.shape[1], peq.shape[0]), interpolation=cv2.INTER_AREA)
         pessoa = (mp > 0.5).astype(np.uint8)
-        # a pessoa na frente da janela conta como janela (fecha o buraco), desde que encoste na região clara
-        viz = cv2.dilate(clara, np.ones((7, 7), np.uint8))
-        clara = np.where((pessoa > 0) & (viz > 0), 255, clara).astype(np.uint8)
     k = np.ones((5, 5), np.uint8)
-    clara = cv2.morphologyEx(clara, cv2.MORPH_CLOSE, k, iterations=2)
-    clara = cv2.morphologyEx(clara, cv2.MORPH_OPEN, k, iterations=1)
-    cont, _ = cv2.findContours(clara, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    area_tot = float(peq.shape[0] * peq.shape[1])
-    melhor, nota_m = None, 0.0
-    for c in cont:
-        a = cv2.contourArea(c)
-        if not (AREA_MIN * area_tot <= a <= AREA_MAX * area_tot):
+    # fechamento forte: a travessa/caixilho claro (ou o reflexo de uma barra no vidro) parte a janela em pedaços; ~3% da
+    # largura junta os pedaços sem engolir a parede
+    kf = max(5, round(0.03 * peq.shape[1]) | 1)
+    melhor, nota_m, info_m = None, 0.0, {}
+    for nome, msk0 in _mascaras_candidatas(peq):
+        if pessoa is not None:
+            # a pessoa na frente da janela conta como janela (fecha o buraco), desde que encoste na região
+            viz = cv2.dilate(msk0, np.ones((7, 7), np.uint8))
+            msk0 = np.where((pessoa > 0) & (viz > 0), 255, msk0).astype(np.uint8)
+        for forte in (False, True):
+            msk = cv2.morphologyEx(msk0, cv2.MORPH_CLOSE, np.ones((kf, kf), np.uint8) if forte else k, iterations=2)
+            msk = cv2.morphologyEx(msk, cv2.MORPH_OPEN, k, iterations=1)
+            cont, _ = cv2.findContours(msk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in cont:
+                nota, q, med = _avaliar_regiao(c, lab, peq.shape[:2])
+                if nota > nota_m:
+                    melhor, nota_m, info_m = q, nota, {"mascara": nome + ("+junta" if forte else ""), **med}
+    q = None
+    if melhor is not None:
+        melhor, nb = _ajustar_por_bordas(cv2.cvtColor(peq, cv2.COLOR_BGR2GRAY), melhor)
+        info_m["lados_na_borda"] = nb
+        q = ordenar_quad(melhor / s)
+        if not quad_valido(q, W, H):
+            q, info_m = None, {**info_m, "invalido": True}
+    return (q, info_m) if info else q
+
+
+def iou_quads(a: np.ndarray, b: np.ndarray, W: int, H: int) -> float:
+    """Interseção sobre união de dois quadriláteros (px), medida numa grade reduzida."""
+    s = 0.25
+    ma = mascara_quad(a * s, max(8, int(W * s)), max(8, int(H * s)), pena=0) > 0.5
+    mb = mascara_quad(b * s, max(8, int(W * s)), max(8, int(H * s)), pena=0) > 0.5
+    u = float((ma | mb).sum())
+    return float((ma & mb).sum()) / u if u else 0.0
+
+
+def detectar_janela_estavel(amostras: list[np.ndarray], *, iou_min: float = 0.6) -> tuple[np.ndarray | None, dict]:
+    """A janela que FICA ao longo do plano: detecta em cada amostra (começo, meio, fim do trecho) e escolhe a detecção que
+    mais concorda com as outras (IoU >= `iou_min`). Amostra em que nada foi achado (a pessoa passou na frente) não vota contra.
+    Um achado só, sem nenhuma outra amostra que confirme e com outra que viu coisa diferente, é recusado (era luz passageira)."""
+    if not amostras:
+        return None, {"amostras": 0}
+    H, W = amostras[0].shape[:2]
+    achados = []
+    for img in amostras:
+        q, inf = detectar_janela(img, info=True)
+        achados.append((q, inf))
+    validos = [(i, q, inf) for i, (q, inf) in enumerate(achados) if q is not None]
+    rel = {"amostras": len(amostras), "achadas": len(validos)}
+    if not validos:
+        return None, rel
+    melhor, apoio_m = None, -1.0
+    for i, q, inf in validos:
+        ious = [iou_quads(q, q2, W, H) for j, q2, _ in validos if j != i]
+        apoio = sum(1 for x in ious if x >= iou_min)
+        contra = sum(1 for x in ious if x < iou_min)
+        if ious and apoio == 0 and contra:
             continue
-        casco = cv2.convexHull(c)
-        per = cv2.arcLength(casco, True)
-        aprox = cv2.approxPolyDP(casco, 0.04 * per, True)
-        if len(aprox) == 4:
-            q = aprox.reshape(4, 2).astype(np.float32)
-        else:
-            q = cv2.boxPoints(cv2.minAreaRect(casco)).astype(np.float32)
-        retang = a / max(1.0, area_quad(q))         # quanto o contorno enche o quadrilátero (janela = ~1)
-        if retang < 0.6:
-            continue
-        nota = a * retang
-        if nota > nota_m:
-            melhor, nota_m = q, nota
+        nota = apoio - 0.5 * contra + (0.1 if i == 0 else 0.0)
+        if nota > apoio_m:
+            melhor, apoio_m = (i, q, inf, apoio, contra), nota
     if melhor is None:
-        return None
-    q = ordenar_quad(melhor / s)
-    return q if quad_valido(q, W, H) else None
+        rel["decisao"] = "as amostras viram regiões diferentes (nenhuma estável)"
+        return None, rel
+    i, q, inf, apoio, contra = melhor
+    rel.update(amostra=i, confirmada_por=apoio, discordam=contra, **{k: v for k, v in inf.items()})
+    return q, rel
 
 
 # ---------------------------------------------------------------- rastreio (Lucas-Kanade + homografia)
@@ -206,11 +403,16 @@ def _lk(a: np.ndarray, b: np.ndarray, p: np.ndarray):
     return p[ok].reshape(-1, 2), q[ok].reshape(-1, 2)
 
 
-def rastrear_quad(quadros, quad0: np.ndarray, *, escala: float = ESCALA_RASTREIO) -> tuple[list[np.ndarray], dict]:
+def rastrear_quad(quadros, quad0: np.ndarray, *, escala: float = ESCALA_RASTREIO,
+                  redetectar: bool = False, margem: float = 0.0) -> tuple[list[np.ndarray], dict]:
     """Caminho do quadrilátero `quad0` (px, no 1o quadro) ao longo de `quadros` (iterável de BGR). Passo a passo: pontos LK
     no anel em volta da região (a parede em volta anda com a janela; a pessoa na frente é rejeitada pelo RANSAC), homografia
     do quadro anterior para o atual, acumulada. Câmera parada (mediana < PARADO_PX) = o passo é a identidade, para o quadro
     fixo não tremer pelo ruído do rastreio. Passo sem pontos suficientes segura o anterior. No fim, suavização gaussiana.
+    18/12: `redetectar` puxa o caminho para a janela achada de novo a cada REDETECTA_A_CADA quadros (parede lisa e fora de
+    foco quase não tem ponto; os pontos caem na cabeça que mexe e o rastreio escorrega junto). Só puxa quando a detecção
+    concorda com o rastreio (IoU), e só uma fração (sem pulo nem tremor). `margem`: a detecção nova cresce o mesmo que a
+    região inicial cresceu (sem isto as correções encolhiam a tela de volta e a fresta do caixilho reaparecia).
     Devolve ([quad px por quadro], info)."""
     cv2 = _cv2()
     q0 = ordenar_quad(quad0).astype(np.float64)
@@ -218,6 +420,8 @@ def rastrear_quad(quadros, quad0: np.ndarray, *, escala: float = ESCALA_RASTREIO
     Hac = np.eye(3)
     ant = None
     info = {"quadros": 0, "parados": 0, "segurados": 0, "andou_px": 0.0}
+    if redetectar:
+        info["corrigidos"] = 0
     for i, fr in enumerate(quadros):
         c = _cinza_peq(fr, escala)
         if ant is None:
@@ -258,6 +462,18 @@ def rastrear_quad(quadros, quad0: np.ndarray, *, escala: float = ESCALA_RASTREIO
             Hac = Hn
         else:
             info["segurados"] += 1
+        if redetectar and i % REDETECTA_A_CADA == 0:
+            atual = cv2.perspectiveTransform(q0.reshape(1, -1, 2), Hac).reshape(4, 2)
+            qd = detectar_janela(fr)
+            if qd is not None and margem:
+                cd = qd.mean(0)
+                qd = (cd + (qd - cd) * (1.0 + margem)).astype(np.float32)
+            if qd is not None and iou_quads(qd, atual.astype(np.float32), W_, H_) >= REDETECTA_IOU:
+                alvo = atual + REDETECTA_PUXA * (qd.astype(np.float64) - atual)
+                Hc = cv2.getPerspectiveTransform(q0.astype(np.float32), alvo.astype(np.float32)).astype(np.float64)
+                if quad_valido(alvo.astype(np.float32), W_, H_):
+                    Hac = Hc
+                    info["corrigidos"] += 1
         caminho.append(cv2.perspectiveTransform(q0.reshape(1, -1, 2), Hac).reshape(4, 2))
         ant = c
     arr = _suavizar(np.asarray(caminho, np.float64))
@@ -330,12 +546,18 @@ def _detector_rosto(W: int, H: int):
 
 def ancora_do_rosto(face, ancora: str) -> tuple[float, float]:
     """Ponto da âncora a partir de uma linha do YuNet [x, y, w, h, olho_d(x,y), olho_e(x,y), nariz, boca_d, boca_e, nota].
-    `orelha_esq`/`orelha_dir` = lado esquerdo/direito do QUADRO: o olho daquele lado empurrado para fora do rosto;
+    `orelha_esq`/`orelha_dir` = lado esquerdo/direito do QUADRO: o olho daquele lado empurrado para fora do rosto; `orelha` = a que
+    aparece (pelo lado para onde o rosto vira);
     `boca` = um pouco abaixo do meio da boca (onde fica o microfone)."""
     x, y, w, h = (float(v) for v in face[:4])
     olhos = sorted([(float(face[4]), float(face[5])), (float(face[6]), float(face[7]))])
     bx = (float(face[10]) + float(face[12])) / 2
     by = (float(face[11]) + float(face[13])) / 2
+    if ancora == "orelha":
+        # 18/12: a orelha que APARECE (a concha do fone à vista): rosto virado para a esquerda do quadro (nariz à esquerda
+        # do meio dos olhos) mostra a orelha da direita, e vice-versa; de frente, a da direita
+        meio = (olhos[0][0] + olhos[1][0]) / 2
+        ancora = "orelha_esq" if float(face[8]) > meio + 0.04 * w else "orelha_dir"
     if ancora == "orelha_esq":
         return (min(olhos[0][0], x + 0.15 * w) - 0.42 * w, olhos[0][1] + 0.12 * h)
     if ancora == "orelha_dir":
@@ -698,10 +920,18 @@ class Efeitos:
         if e["tipo"] == "janela_tela":
             if e.get("quad"):
                 q0 = quad_px(e["quad"], self.W, self.H)
-                origem = "região da direção"
+                origem = e.get("regiao_origem") or "região da direção"
+                auto = bool(e.get("regiao_origem"))      # região da direção é o que ela pediu: o detector não a corrige
             else:
-                q0 = detectar_janela(primeiro)
-                origem = "região achada sozinha (a área clara de quatro lados)"
+                # 18/12: a janela que FICA no plano (começo, meio e fim do trecho), clara ou de cor forte (o azul do filme 1)
+                amostras = [primeiro] + self._amostras(arq, off, n)
+                q0, det = detectar_janela_estavel(amostras)
+                if q0 is not None:                       # cobre o caixilho: sem fresta da cor de antes na borda da tela
+                    c0 = q0.mean(0)
+                    q0 = (c0 + (q0 - c0) * (1.0 + MARGEM_TELA)).astype(np.float32)
+                origem = "região achada sozinha (cor uniforme de quatro lados, bordas retas, estável no plano)"
+                auto = True
+                rel["deteccao"] = det
             arq_c = (self.res.get(id_janela(eid)) or {}).get("arquivo")
             falta = ("nenhuma janela/tela achada no quadro" if q0 is None or not quad_valido(q0, self.W, self.H)
                      else "sem o clipe do conteúdo da tela" if not arq_c or not os.path.exists(arq_c) else None)
@@ -711,7 +941,8 @@ class Efeitos:
                 self.prep[eid] = None
                 return None
             if e.get("rastrear", True):
-                caminho, inf = rastrear_quad(quadros, q0)
+                caminho, inf = rastrear_quad(quadros, q0, redetectar=e.get("redetectar", auto),
+                                             margem=MARGEM_TELA if not e.get("quad") else 0.0)
             else:
                 _encerrar(quadros, rd)
                 caminho, inf = [q0], {"quadros": 1, "parados": 0, "segurados": 0, "andou_px": 0.0}
@@ -734,6 +965,23 @@ class Efeitos:
         rel["quadros"] = 0
         self.prep[eid] = prep
         return prep
+
+    def _amostras(self, arq: str, off: int, n: int) -> list[np.ndarray]:
+        """Quadros do meio e do fim do trecho do efeito (para a janela ser a que fica no plano, não um reflexo de passagem)."""
+        out = []
+        for j in (n // 2, max(0, n - 2)):
+            if j <= 2:
+                continue
+            try:
+                rd = self.ler(arq, (off + j - 0.5) / self.FPS)
+                q = next(iter(rd), None)
+                if hasattr(rd, "close"):
+                    rd.close()
+            except Exception:  # noqa: BLE001 - amostra que não lê não vota
+                q = None
+            if q is not None:
+                out.append(q)
+        return out
 
     def _conteudo(self, e: dict, j: int, arq: str):
         """Quadro j (dentro do efeito) do clipe do conteúdo, lido em sequência; salto reabre o leitor."""

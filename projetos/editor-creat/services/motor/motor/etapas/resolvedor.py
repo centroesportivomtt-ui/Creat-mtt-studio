@@ -2331,102 +2331,241 @@ class Resolvedor:
     # --- efeitos-assinatura (17/12, onda 11)
     EFEITO_DUR = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
     EFEITO_MIN = 1.2
+    EFEITO_MIN_CURTO = {"texto_objeto": 0.9, "texto_atras": 1.0}   # 18/12: encurtado para caber (o voo cabe em 0,9 s)
+    EFEITO_PROCURA_S = 8.0                                         # até onde procura outro plano depois do momento pedido
+
+    def _host_efeito(self, tipo: str, t: float, fonte_voz: str | None, planos: list, dur: float, bloco, duracao: float):
+        """18/12: o plano onde o efeito cabe, sem barrar o efeito por falta de "1,2 s livres". Em ordem: (1) o plano que
+        contém o momento pedido, começando no momento; (2) o mesmo plano, deslocado para trás dentro dele (o efeito começa
+        mais cedo para caber); (3) encurtado até o mínimo do tipo; (4) o primeiro plano com rosto (da fonte de quem fala,
+        `seguir: rosto` ou `pessoa`) depois do momento, no mesmo bloco ou até EFEITO_PROCURA_S; (5) o último antes dele no
+        bloco. Devolve (plano, de, ate, ajuste|None) ou (None, motivo)."""
+        minimo = self.EFEITO_MIN
+        curto = self.EFEITO_MIN_CURTO.get(tipo, minimo)
+        ords = sorted(planos, key=lambda p: p["t0"])
+
+        def com_rosto(p) -> bool:
+            return p.get("fonte") == fonte_voz or p.get("seguir") == "rosto" or bool(p.get("pessoa"))
+
+        def encaixe(p, t_ini: float, m: float):
+            de = max(t_ini, p["t0"])
+            ate = min(de + dur, p["t1"], duracao)
+            if ate - de >= m - 1e-6:
+                return round(de, 3), round(ate, 3)
+            de2 = max(p["t0"], min(de, p["t1"] - dur))       # desloca para trás dentro do plano
+            ate2 = min(de2 + dur, p["t1"], duracao)
+            if ate2 - de2 >= m - 1e-6:
+                return round(de2, 3), round(ate2, 3)
+            return None
+        dentro = [p for p in ords if p["t0"] - 1e-3 <= t < p["t1"]]
+        dentro.sort(key=lambda p: (p.get("fonte") != fonte_voz,))
+
+        def no_momento(cands):
+            for m, rot in ((minimo, None), (curto, "encurtado")):
+                for p in cands:
+                    r = encaixe(p, t, m)
+                    if r:
+                        aj = rot or (None if abs(r[0] - max(t, p["t0"])) < 1e-3 else "deslocado para trás no plano")
+                        return p, r[0], r[1], aj
+            return None
+        # o efeito se ancora em quem fala (boca, fone, janela atrás dela): plano COM rosto primeiro; apoio sem rosto por último
+        achado = no_momento([p for p in dentro if com_rosto(p)])
+        if achado:
+            return achado
+        mesmo_bloco = (lambda p: p.get("bloco") == bloco) if bloco else (lambda p: True)
+        depois = [p for p in ords if p["t0"] >= t - 1e-3 and p["t0"] <= t + self.EFEITO_PROCURA_S and mesmo_bloco(p)]
+        antes = [p for p in reversed(ords) if p["t1"] <= t + 1e-3 and mesmo_bloco(p)]
+        for grupo, rot in ((depois, "no plano seguinte com rosto"), (antes, "no plano anterior com rosto")):
+            for m in (minimo, curto):
+                for p in grupo:
+                    r = encaixe(p, p["t0"], m) if com_rosto(p) else None
+                    if r:
+                        return p, r[0], r[1], rot + ("" if m == minimo else ", encurtado")
+        achado = no_momento([p for p in dentro if not com_rosto(p)])
+        if achado:
+            return achado[0], achado[1], achado[2], (achado[3] + ", " if achado[3] else "") + "num plano sem rosto (posição padrão)"
+        return None, f"nenhum plano com rosto e {_br(curto, 1)} s livres perto de {_br(t)} s", None, None
+
+    def _efeitos_dos_itens(self) -> list[tuple[dict, dict]]:
+        """18/12: item do conceito (`itens_pedido` com `efeito`) que a direção NÃO pôs em `blocos[].efeitos` vira efeito
+        completado aqui, a partir do próprio item (efeito + bloco + quando + texto/momento quando dados). Devolve
+        [(bloco, spec)], com spec["_do_item"] = id do item. Casa como `itens_pedido.itens_do_pedido`: mesmo tipo e, se o item
+        dá bloco, mesmo bloco; o primeiro livre."""
+        blocos = self.d.get("blocos") or []
+        livres = [(b, ef) for b in blocos for ef in b.get("efeitos") or []]
+        usados: set[int] = set()
+        out = []
+        for it in self.d.get("itens_pedido") or []:
+            if not isinstance(it, dict):
+                continue
+            tipo = it.get("efeito")
+            if tipo not in ("janela_tela", "texto_objeto", "texto_atras"):
+                continue
+            achou = False
+            for i, (b, ef) in enumerate(livres):
+                if i in usados or ef.get("tipo") != tipo or (it.get("bloco") and b.get("id") != it["bloco"]):
+                    continue
+                usados.add(i)
+                achou = True
+                break
+            if achou:
+                continue
+            b = next((x for x in blocos if x.get("id") == it.get("bloco")), None)
+            if b is None:
+                b = next((x for x in blocos if x.get("falas")), blocos[0] if blocos else None)
+            if b is None:
+                continue
+            desc = str(it.get("descricao") or "")
+            low = desc.lower()
+            spec: dict = {"tipo": tipo, "_do_item": it.get("id") or desc[:40]}
+            q = it.get("quando")
+            if isinstance(q, str) and q.strip():
+                spec["na_palavra"] = q.strip()
+            elif isinstance(q, (int, float)):
+                spec["_t"] = float(q)
+            if it.get("dur"):
+                spec["dur"] = it["dur"]
+            if tipo == "janela_tela":
+                spec["momento"] = it.get("momento") or self._momento_para_tela(desc)
+                if it.get("regiao"):
+                    spec["regiao"] = it["regiao"]
+            else:
+                if it.get("texto"):
+                    spec["texto"] = it["texto"]
+                if tipo == "texto_objeto":
+                    entra = any(k in low for k in ("entra", "ouvid", "ouve", "no fone", "na concha", "orelha"))
+                    sai = any(k in low for k in ("sai", "fala", "dit", "microfone", "título", "titulo"))
+                    spec["sentido"] = it.get("sentido") or ("entra" if entra and not sai else "sai")
+                    spec["ancora"] = it.get("ancora") or ("orelha" if spec["sentido"] == "entra" else "boca")
+            out.append((b, spec))
+        return out
+
+    def _momento_para_tela(self, desc: str) -> str | None:
+        """O momento do catálogo que passa na janela quando o item não diz: o de melhor nota que ainda não entrou, que não
+        é da fonte de quem fala e tem pelo menos 2 s; palavra do item na descrição do momento conta a favor."""
+        fontes_voz = {"C" + str(fd.get("id", "F"))[1:].split(".")[0] for b in self.d.get("blocos") or [] for fd in b.get("falas") or []}
+        palavras = {w for w in re.findall(r"[a-zà-ú]{4,}", desc.lower())}
+        melhor, nota_m = None, -1e9
+        for mid, (c, m) in self.mom.items():
+            if mid in self._mom_usados or m["t1"] - m["t0"] < 2.0:
+                continue
+            txt = " ".join(str(m.get(k) or "") for k in ("desc", "descricao", "rotulo", "o_que", "tipo")).lower()
+            nota = float(m.get("nota") or 0) + 2.0 * sum(1 for w in palavras if w in txt) - (3.0 if c.get("id") in fontes_voz else 0.0)
+            if nota > nota_m:
+                melhor, nota_m = mid, nota
+        return melhor
+
+    def _texto_da_fala(self, L, t: float, n: int = 4) -> str:
+        """As primeiras palavras ditas a partir de t (texto_objeto sem texto: o que é dito vira o título)."""
+        pal = [w for w in self._palavras_filme(L) if w[0] >= t - 0.15][:n]
+        return " ".join(re.sub(r"[^\wÀ-ú-]", "", str(w[2])) for w in pal).strip().upper()
 
     def _efeitos(self, L, planos: list, motion: list) -> list:
         """`blocos[].efeitos` da direção -> `efeitos[]` do EDL (janela_tela, texto_objeto) ou camada do kit atrás da pessoa
-        (texto_atras, em `motion`). O efeito fica DENTRO do plano da fala `sobre` (padrão: a 1a fala do bloco), começa na
-        palavra pedida (ou no começo da fala) e dura o pedido, cortado no fim do plano. O que não dá (fala sem plano, momento
-        que não existe, menos de 1,2 s de plano) sai com aviso; tudo fica em `origem.efeitos_assinatura` para a conferência
+        (texto_atras, em `motion`). O efeito fica no plano da fala `sobre` (padrão: a 1a fala do bloco), começa na palavra
+        pedida (ou no começo da fala) e dura o pedido, cortado no fim do plano; sem espaço, `_host_efeito` desloca, encurta
+        ou usa o plano com rosto mais perto (18/12). Item do conceito com efeito que a direção esqueceu de pôr no bloco é
+        completado a partir do item (`_efeitos_dos_itens`). Tudo fica em `origem.efeitos_assinatura` para a conferência
         "pedido atendido" saber o que foi prometido e o que entrou."""
         out: list = []
         rastro: list = []
         self._efeitos_rastro = rastro
-        for b in self.d.get("blocos") or []:
-            for k, ef in enumerate(b.get("efeitos") or []):
-                tipo = ef.get("tipo")
-                quem = f"efeito {tipo} do bloco {b.get('id')}"
-                reg = {"bloco": b.get("id"), "tipo": tipo, "entrou": False, "spec": dict(ef)}   # spec: o conserto refaz o efeito (A2)
-                rastro.append(reg)
+        fila = [(b, k, ef) for b in self.d.get("blocos") or [] for k, ef in enumerate(b.get("efeitos") or [])]
+        n_bloco = {b.get("id"): len(b.get("efeitos") or []) for b in self.d.get("blocos") or []}
+        for b, spec in self._efeitos_dos_itens():
+            k = n_bloco.get(b.get("id"), 0)
+            n_bloco[b.get("id")] = k + 1
+            fila.append((b, k, spec))
+        for b, k, ef in fila:
+            tipo = ef.get("tipo")
+            quem = f"efeito {tipo} do bloco {b.get('id')}"
+            reg = {"bloco": b.get("id"), "tipo": tipo, "entrou": False,
+                   "spec": {kk: v for kk, v in ef.items() if not kk.startswith("_")}}   # spec: o conserto refaz o efeito (A2)
+            if ef.get("_do_item"):
+                reg["completado_do_item"] = ef["_do_item"]
+                self.avisos.append(f"{quem}: a direção pediu no item «{ef['_do_item']}» e não pôs no bloco; completado pelo item")
+            rastro.append(reg)
 
-                def sai(motivo: str) -> None:
-                    reg["motivo"] = motivo
-                    self.avisos.append(f"{quem} ficou de fora: {motivo}")
-                falas = [fd["id"] for fd in b.get("falas") or []]
-                fid = ef.get("sobre") or (falas[0] if falas else None)
-                vozes = [v for v in L["voz"] if v["fala"] == fid]
-                if not vozes:
-                    sai("a fala onde ele acontece não está no filme")
+            def sai(motivo: str) -> None:
+                reg["motivo"] = motivo
+                self.avisos.append(f"{quem} ficou de fora: {motivo}")
+            falas = [fd["id"] for fd in b.get("falas") or []]
+            fid = ef.get("sobre") or (falas[0] if falas else None)
+            vozes = [v for v in L["voz"] if v["fala"] == fid]
+            if not vozes and ef.get("_do_item"):
+                vozes = [v for v in L["voz"] if v.get("bloco") == b.get("id")]
+            if not vozes:
+                sai("a fala onde ele acontece não está no filme")
+                continue
+            v0 = min(vozes, key=lambda v: v["t0"])
+            t = v0["t0"]
+            if ef.get("_t") is not None:
+                t = min(max(float(ef["_t"]), 0.0), L["duracao"] - 0.5)
+            anc = None
+            if ef.get("na_palavra"):
+                t, anc = self._ancorar(ef["na_palavra"], quem, L, v0["t0"], (v0["t0"], max(v["t1"] for v in vozes)))
+            dur_ped = float(ef.get("dur") or self.EFEITO_DUR.get(tipo, 2.5))
+            host, de, ate, ajuste = self._host_efeito(tipo, t, v0["fonte"], planos, dur_ped, b.get("id"), L["duracao"])
+            if host is None:
+                sai(de)
+                continue
+            if ajuste:
+                reg["ajuste"] = ajuste
+                self.avisos.append(f"{quem}: {ajuste} ({_br(de)} a {_br(ate)} s, plano {host['id']})")
+            eid = f"ef_{b.get('id')}_{k}"
+            if tipo == "texto_atras":
+                txt = str(ef.get("texto") or "").strip() or self._texto_da_fala(L, de)
+                if not txt:
+                    sai("sem texto")
                     continue
-                v0 = min(vozes, key=lambda v: v["t0"])
-                t = v0["t0"]
-                anc = None
-                if ef.get("na_palavra"):
-                    t, anc = self._ancorar(ef["na_palavra"], quem, L, v0["t0"], (v0["t0"], max(v["t1"] for v in vozes)))
-                host = None
-                for p in sorted(planos, key=lambda p: p["t0"]):
-                    if p["t0"] - 1e-3 <= t < p["t1"] - self.EFEITO_MIN and (p["fonte"] == v0["fonte"] or host is None):
-                        host = p
-                        if p["fonte"] == v0["fonte"]:
-                            break
-                if host is None:
-                    sai(f"nenhum plano com {self.EFEITO_MIN:g} s livres a partir de {_br(t)} s")
+                pal = txt.upper().split()
+                meio = (len(pal) + 1) // 2
+                linhas = [" ".join(pal[:meio]), " ".join(pal[meio:])] if len(pal) > 3 else [" ".join(pal)]
+                camada = {"id": eid, "modelo": self.m["gancho"]["modelo"], "de": de, "ate": ate, "atras": True,
+                          "props": {"sobrelinha": None, "linhas": [x for x in linhas if x], "y": self._y(self.m["gancho"].get("y_atras", Y_ATRAS))}}
+                if anc:
+                    camada["ancora"] = anc
+                motion.append(camada)
+                reg.update(entrou=True, de=de, ate=ate, plano=host["id"], texto=txt, id=eid)
+                continue
+            e = {"id": eid, "tipo": tipo, "bloco": b.get("id"), "de": de, "ate": ate, "plano": host["id"], "rastrear": True}
+            if tipo == "janela_tela":
+                mid = ef.get("momento")
+                if not mid or mid not in self.mom:
+                    sai(f"o momento «{mid}» não está no catálogo" if mid else "sem o momento que passa na tela")
                     continue
-                de = round(max(t, host["t0"]), 3)
-                ate = round(min(de + float(ef.get("dur") or self.EFEITO_DUR.get(tipo, 2.5)), host["t1"], L["duracao"]), 3)
-                if ate - de < self.EFEITO_MIN:
-                    sai(f"o plano tem só {_br(ate - de)} s a partir da palavra")
+                c, m = self.mom[mid]
+                dur = ate - de
+                s0 = m["t0"] + 0.15 if m["t1"] - m["t0"] > dur + 0.3 else m["t0"]
+                s1 = s0 + dur
+                cid = c["id"]
+                e["conteudo"] = {"momento": mid, "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": 1.0,
+                                 "enquadre": self._enquadre(cid, s0, 1.0, 1.04), "estab": self._estab(cid, s0, s1),
+                                 "cor": self._cor(cid, s0)}
+                if m["t1"] - s0 < dur - 0.05:
+                    self.avisos.append(f"{quem}: o momento {mid} ({_br(m['t1'] - m['t0'], 1)} s) é mais curto que a tela "
+                                       f"({_br(dur, 1)} s); segue o clipe depois do fim do momento")
+                self._mom_usados.add(mid)
+                e["quad"] = ef.get("regiao") or None
+                reg["spec"]["momento"] = mid
+            elif tipo == "texto_objeto":
+                txt = str(ef.get("texto") or "").strip() or self._texto_da_fala(L, de)
+                if not txt:
+                    sai("sem texto")
                     continue
-                eid = f"ef_{b.get('id')}_{k}"
-                if tipo == "texto_atras":
-                    txt = str(ef.get("texto") or "").strip()
-                    if not txt:
-                        sai("sem texto")
-                        continue
-                    pal = txt.upper().split()
-                    meio = (len(pal) + 1) // 2
-                    linhas = [" ".join(pal[:meio]), " ".join(pal[meio:])] if len(pal) > 3 else [" ".join(pal)]
-                    camada = {"id": eid, "modelo": self.m["gancho"]["modelo"], "de": de, "ate": ate, "atras": True,
-                              "props": {"sobrelinha": None, "linhas": [x for x in linhas if x], "y": self._y(self.m["gancho"].get("y_atras", Y_ATRAS))}}
-                    if anc:
-                        camada["ancora"] = anc
-                    motion.append(camada)
-                    reg.update(entrou=True, de=de, ate=ate, plano=host["id"], texto=txt, id=eid)
-                    continue
-                e = {"id": eid, "tipo": tipo, "bloco": b.get("id"), "de": de, "ate": ate, "plano": host["id"], "rastrear": True}
-                if tipo == "janela_tela":
-                    mid = ef.get("momento")
-                    if not mid or mid not in self.mom:
-                        sai(f"o momento «{mid}» não está no catálogo" if mid else "sem o momento que passa na tela")
-                        continue
-                    c, m = self.mom[mid]
-                    dur = ate - de
-                    s0 = m["t0"] + 0.15 if m["t1"] - m["t0"] > dur + 0.3 else m["t0"]
-                    s1 = s0 + dur
-                    cid = c["id"]
-                    e["conteudo"] = {"momento": mid, "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": 1.0,
-                                     "enquadre": self._enquadre(cid, s0, 1.0, 1.04), "estab": self._estab(cid, s0, s1),
-                                     "cor": self._cor(cid, s0)}
-                    if m["t1"] - s0 < dur - 0.05:
-                        self.avisos.append(f"{quem}: o momento {mid} ({_br(m['t1'] - m['t0'], 1)} s) é mais curto que a tela "
-                                           f"({_br(dur, 1)} s); segue o clipe depois do fim do momento")
-                    self._mom_usados.add(mid)
-                    e["quad"] = ef.get("regiao") or None
-                elif tipo == "texto_objeto":
-                    txt = str(ef.get("texto") or "").strip()
-                    if not txt:
-                        sai("sem texto")
-                        continue
-                    e.update(texto=txt, sentido=ef.get("sentido") or "sai", ancora=ef.get("ancora") or "boca",
-                             ponto=ef.get("ponto") or None)
-                    if e["ancora"] == "ponto" and not e["ponto"]:
-                        e["ponto"] = [0.5, 0.5]
-                    dest = self._y(0.22 if e["sentido"] == "sai" else 0.16)
-                    e["destino"] = [0.5, round(dest, 3)]
-                else:
-                    sai(f"tipo «{tipo}» não existe")
-                    continue
-                out.append(e)
-                reg.update(entrou=True, de=de, ate=ate, plano=host["id"], id=eid)
+                sentido = ef.get("sentido") or "sai"
+                ancora = ef.get("ancora") or ("orelha" if sentido == "entra" else "boca")
+                e.update(texto=txt, sentido=sentido, ancora=ancora, ponto=ef.get("ponto") or None)
+                if e["ancora"] == "ponto" and not e["ponto"]:
+                    e["ponto"] = [0.5, 0.5]
+                dest = self._y(0.22 if e["sentido"] == "sai" else 0.16)
+                e["destino"] = [0.5, round(dest, 3)]
+                reg["spec"].setdefault("texto", txt)
+            else:
+                sai(f"tipo «{tipo}» não existe")
+                continue
+            out.append(e)
+            reg.update(entrou=True, de=de, ate=ate, plano=host["id"], id=eid)
         return out
 
     # --- motion, fx, sfx
