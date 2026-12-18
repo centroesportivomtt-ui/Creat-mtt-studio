@@ -429,6 +429,7 @@ PASSO_DO_DIRETOR = {"fala_cortada": "trocar_trecho_diretor", "voz_externa": "dir
 def herdar_memoria(novo: dict, edl_ant: dict | None, qa: dict | None) -> dict:
     """Leva `origem.memoria_conserto` do EDL anterior para o EDL que o diretor acabou de fazer e anota o passo do diretor nos alvos
     que barravam no relatório `qa` (o da tentativa anterior). Mexe em `novo`; devolve a memória gravada."""
+    herdar_pedido_ao_diretor(novo, edl_ant, qa)       # 18/12 (prova 7): o efeito do conceito que o diretor já tentou
     mem_ant = ((edl_ant or {}).get("origem") or {}).get(MEMORIA)
     tentou = _tentou(mem_ant if isinstance(mem_ant, dict) else {})
     alvos = []
@@ -2675,6 +2676,45 @@ REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma
 EFEITO_MIN_S = 1.2
 EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
 MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
+# 18/12 (prova 7, p_8edfdec0d1 v7->v8->v9): item do conceito sem saída local cedia a volta INTEIRA ao diretor, os consertos de
+# imagem ficavam "para a volta em que a versão sair", o diretor refazia o filme com os mesmos defeitos e o item de novo fora:
+# um laço pago de ~25 min por volta que nunca entrega. Regra da produção ("uma frase a menos é melhor que um filme travado"):
+# o diretor tenta o item UMA vez; voltando a falhar sem conserto local, o item sai da conta (`desistido`, com o porquê na
+# conferência, não segura) e o conserto de imagem segue no próprio filme.
+PEDIDO_AO_DIRETOR = "pedido_ao_diretor"   # edl.origem[PEDIDO_AO_DIRETOR] = [chave do item que o diretor já tentou]
+
+
+def chave_item_pedido(y: dict) -> str:
+    """O diretor renumera os itens a cada direção: a chave é o tipo do efeito (ou "quadro", para item sem efeito ligado)."""
+    return str((y or {}).get("efeito") or "quadro")
+
+
+def herdar_pedido_ao_diretor(novo: dict, edl_ant: dict | None, qa: dict | None) -> list[str]:
+    """Na direção de correção: anota no EDL novo os itens do conceito que barravam no relatório anterior (o diretor tentou-os
+    agora) somados aos que a linhagem já anotava. -> a lista gravada."""
+    antes = ((edl_ant or {}).get("origem") or {}).get(PEDIDO_AO_DIRETOR) or []
+    chaves = {str(x) for x in antes if isinstance(x, str)}
+    pa = checagens_que_barram(qa or {}).get("pedido_atendido")
+    val = pa.get("valor") if isinstance(pa, dict) and isinstance(pa.get("valor"), dict) else {}
+    chaves |= {chave_item_pedido(y) for y in val.get("conceito") or [] if isinstance(y, dict) and y.get("estado") == "nao_atendido"}
+    if chaves:
+        novo.setdefault("origem", {})[PEDIDO_AO_DIRETOR] = sorted(chaves)
+    return sorted(chaves)
+
+
+def desistir_do_item(edl: dict, it: dict, desc: str, motivo: str) -> str:
+    """O item sai da conta da conferência (fica no relatório como desistido) e o efeito que caiu fora do lugar sai do filme."""
+    e = None
+    try:
+        from motor.etapas.qa import pedido_atendido as PA
+        e = PA._efeito_no_edl(edl, it)
+    except Exception:  # noqa: BLE001
+        e = None
+    if e is not None:
+        chave = "motion" if it.get("efeito") == "texto_atras" else "efeitos"
+        edl[chave] = [x for x in edl.get(chave) or [] if x is not e]
+    it["desistido"] = motivo[:240]
+    return f"pedido «{desc}»: sai do filme ({motivo[:160]}; o diretor já tentou e não coube)"
 
 
 def _plano_de(edl: dict, pid) -> dict | None:
@@ -2756,10 +2796,10 @@ def _inserir_efeito(edl: dict, it: dict) -> str | None:
 
 def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], list[str]]:
     """(o que foi consertado, o que fica para o diretor). Mexe no `edl` no lugar (o chamador passa a cópia)."""
-    from motor.etapas.qa import pedido_atendido as PA
     notas, falta = [], []
     o = edl.setdefault("origem", {})
     itens = {i.get("id"): i for i in o.get("itens_pedido") or [] if isinstance(i, dict)}
+    ja_diretor = {str(x) for x in o.get(PEDIDO_AO_DIRETOR) or []}
     for y in linhas or []:
         if not isinstance(y, dict) or y.get("estado") != "nao_atendido":
             continue
@@ -2768,30 +2808,40 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], li
         if it is None:
             falta.append(f"«{desc}»: item fora da lista desta versão")
             continue
-        tipo = it.get("efeito")
-        e = PA._efeito_no_edl(edl, it)
-        if e is not None and y.get("por") == "olho":
-            mem = o.setdefault(MEMORIA_PEDIDO, {})
-            n = int(mem.get(e["id"], 0))
-            if n >= REFORCO_PEDIDO_MAX:
-                falta.append(f"«{desc}»: reforçado e o olho ainda não vê ({y.get('justificativa') or 'sem justificativa'})")
-                continue
-            onde = _reforcar(edl, e, tipo)
-            mem[e["id"]] = n + 1
-            it["quando"] = [e["de"], e["ate"]]
-            notas.append(f"pedido «{desc}»: efeito reforçado ({onde}, mais tempo no ar e mais presença)")
-            continue
-        if e is not None:
-            falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não saiu'} (o diretor escolhe outro plano ou passa a região)")
-            continue
-        onde = _inserir_efeito(edl, it)
-        if onde:
-            notas.append(f"pedido «{desc}»: efeito posto de novo ({onde})")
-        else:
-            falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não entrou'}; sem conserto local "
-                         + ("(a tela da janela precisa do diretor: outro plano ou outro momento)" if tipo == "janela_tela"
-                            else "(nenhum plano de fala com espaço)"))
+        n_antes = len(falta)
+        _um_item(edl, o, it, y, desc, notas, falta)
+        if len(falta) > n_antes and chave_item_pedido(it) in ja_diretor:
+            motivo = falta.pop().split(": ", 1)[-1]
+            notas.append(desistir_do_item(edl, it, desc, motivo))
     return notas, falta
+
+
+def _um_item(edl: dict, o: dict, it: dict, y: dict, desc: str, notas: list, falta: list) -> None:
+    """Um item do conceito não atendido: reforça, põe de novo ou anota em `falta` o que fica para o diretor."""
+    from motor.etapas.qa import pedido_atendido as PA
+    tipo = it.get("efeito")
+    e = PA._efeito_no_edl(edl, it)
+    if e is not None and y.get("por") == "olho":
+        mem = o.setdefault(MEMORIA_PEDIDO, {})
+        n = int(mem.get(e["id"], 0))
+        if n >= REFORCO_PEDIDO_MAX:
+            falta.append(f"«{desc}»: reforçado e o olho ainda não vê ({y.get('justificativa') or 'sem justificativa'})")
+            return
+        onde = _reforcar(edl, e, tipo)
+        mem[e["id"]] = n + 1
+        it["quando"] = [e["de"], e["ate"]]
+        notas.append(f"pedido «{desc}»: efeito reforçado ({onde}, mais tempo no ar e mais presença)")
+        return
+    if e is not None:
+        falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não saiu'} (o diretor escolhe outro plano ou passa a região)")
+        return
+    onde = _inserir_efeito(edl, it)
+    if onde:
+        notas.append(f"pedido «{desc}»: efeito posto de novo ({onde})")
+    else:
+        falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não entrou'}; sem conserto local "
+                     + ("(a tela da janela precisa do diretor: outro plano ou outro momento)" if tipo == "janela_tela"
+                        else "(nenhum plano de fala com espaço)"))
 
 
 # ================================================================== 17/12 (onda 12): a fala travada e os consertos de imagem

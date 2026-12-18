@@ -246,7 +246,9 @@ def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
         linha = {"id": it["id"], "descricao": str(it.get("descricao") or it["id"])[:200], "efeito": it.get("efeito"),
                  "bloco": it.get("bloco"), "ref": it.get("ref"), "quando": it.get("quando"),
                  "verificar": str(it.get("verificar") or "")[:240]}
-        if not it.get("efeito"):
+        if it.get("desistido"):           # 18/12 (prova 7): o diretor tentou, não coube; sai da conta (não segura)
+            linha.update(estado="desistido", motivo=f"sai do filme: {it['desistido']}")
+        elif not it.get("efeito"):
             linha["estado"] = "so_quadro"
         elif it.get("entrou") is False or not it.get("ref"):
             linha.update(estado="nao_atendido", motivo=f"o efeito não entrou no filme: {it.get('motivo') or 'ficou de fora na direção'}")
@@ -471,6 +473,8 @@ def julgar_itens(linhas: list[dict], olho: dict) -> list[dict]:
         r = (olho.get("respostas") or {}).get(x["id"])
         if x["estado"] == "nao_atendido":
             y["por"] = "edl"
+        elif x["estado"] == "desistido":
+            y["por"] = "conserto"
         elif r is None:
             y["estado"] = "visto_no_edl" if x["estado"] == "no_edl" else "nao_conferido"
             y["por"] = "edl" if x["estado"] == "no_edl" else None
@@ -520,11 +524,15 @@ def checar(c):
         faltam = [y for y in jl if y["estado"] == "nao_atendido"]
         ok = [y for y in jl if y["estado"] == "atendido"]
         so_edl = [y for y in jl if y["estado"] in ("visto_no_edl", "duvida", "nao_conferido")]
-        det = f"conceito do pedido: {len(ok) + len([y for y in so_edl if y['estado'] == 'visto_no_edl'])} de {len(jl)} item(ns) no filme"
+        n_conta = len([y for y in jl if y["estado"] != "desistido"])
+        det = f"conceito do pedido: {len(ok) + len([y for y in so_edl if y['estado'] == 'visto_no_edl'])} de {n_conta} item(ns) no filme"
         if faltam:
             det += "; NÃO atendido: " + "; ".join(frase_item(y) for y in faltam[:4])
         if so_edl:
             det += "; sem confirmação no quadro: " + ", ".join(f"«{y['descricao']}»" for y in so_edl[:4])
+        fora = [y for y in jl if y["estado"] == "desistido"]
+        if fora:
+            det += "; fora do filme (o diretor tentou e não coube): " + ", ".join(f"«{y['descricao']}»" for y in fora[:4])
         r["detalhe"] = (r.get("detalhe") or "") + " · " + det if r.get("detalhe") else det
         if faltam:
             r["ok"], r["bloqueia"] = False, True
