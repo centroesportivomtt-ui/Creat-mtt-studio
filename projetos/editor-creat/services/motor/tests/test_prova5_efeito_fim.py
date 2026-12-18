@@ -22,3 +22,10 @@ def test_tirar_trecho_move_os_efeitos():
     CL._tirar_janela(edl, 10.0, 12.0)
     assert [(e["id"], e["de"], e["ate"]) for e in edl["efeitos"]] == [("e1", 18.0, 20.0), ("e2", 5.0, 6.0)]
     assert edl["duracao"] == 28.0
+
+
+def test_tirar_trecho_move_o_tempo_dos_itens_do_pedido():
+    edl = {"duracao": 90.0, "planos": [], "voz": [], "efeitos": [{"id": "e", "de": 63.0, "ate": 65.0}],
+           "origem": {"itens_pedido": [{"id": "janela", "quando": [63.0, 65.0]}]}}
+    CL._tirar_janela(edl, 10.0, 12.4)
+    assert edl["origem"]["itens_pedido"][0]["quando"] == [60.6, 62.6] and edl["efeitos"][0]["de"] == 60.6

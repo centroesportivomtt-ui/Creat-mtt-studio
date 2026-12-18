@@ -2221,6 +2221,9 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
             motion.append(m)
     if "motion" in edl:
         edl["motion"] = motion
+    for it in (edl.get("origem") or {}).get("itens_pedido") or []:   # 18/12 (prova 7): o tempo pedido anda junto com o efeito
+        if isinstance(it, dict) and isinstance(it.get("quando"), list) and len(it["quando"]) == 2:
+            it["quando"] = [f(it["quando"][0]), f(it["quando"][1])]
     if edl.get("efeitos"):                                    # 17/12 (prova 5): os efeitos-assinatura andam com o filme
         efs = []
         for ef in edl["efeitos"]:
