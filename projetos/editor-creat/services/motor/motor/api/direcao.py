@@ -137,6 +137,7 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
         dados = json.loads(r["dados"] or "{}")
         dados["pedido"] = {"texto": texto[:200], "tipo_video": tipo, "modo": corpo.modo, **({"cliente": corpo.cliente} if corpo.cliente else {})}
+        dados.pop("precisa_de_voce", None)   # 18/12 (prova 8): pedido novo, a pergunta da rodada anterior não vale mais
         # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
         # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
         leitura = ler_pedido(cfg, texto, formato=corpo.formato)
