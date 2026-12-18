@@ -342,7 +342,7 @@ def test_modelos_de_legenda_poem_o_contorno_em_toda_palavra():
     mod = KIT / "kit" / "modelos"
     leg = (mod / "legenda.js").read_text(encoding="utf-8")
     assert "if (dq.contorno && w.chave)" not in leg                 # o defeito da v9: contorno só na chave
-    assert "...cssLeitura(tam * (w.chave ? 1.22 : 1)" in leg
+    assert "...cssLeitura(tamPag * (w.chave ? 1.22 : 1)" in leg   # 18/12: o corpo da página (encolhe para caber)
     for f in ("legenda_cinetica.js", "legenda_cinema.js", "legenda_letra.js"):
         assert "cssLeitura(" in (mod / f).read_text(encoding="utf-8"), f
 
