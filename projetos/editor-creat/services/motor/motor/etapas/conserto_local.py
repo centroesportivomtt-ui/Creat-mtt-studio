@@ -2800,6 +2800,9 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], li
     o = edl.setdefault("origem", {})
     itens = {i.get("id"): i for i in o.get("itens_pedido") or [] if isinstance(i, dict)}
     ja_diretor = {str(x) for x in o.get(PEDIDO_AO_DIRETOR) or []}
+    # a própria versão é uma direção de CORREÇÃO (nasceu de outra pelo diretor pago): o que falha nela o diretor já tentou,
+    # mesmo numa linhagem gravada antes da anotação existir
+    dir_correcao = bool(o.get("de")) and not o.get("manual") and o.get("cerebro") not in (None, "conserto_local", "direcao_manual")
     for y in linhas or []:
         if not isinstance(y, dict) or y.get("estado") != "nao_atendido":
             continue
@@ -2810,7 +2813,7 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], li
             continue
         n_antes = len(falta)
         _um_item(edl, o, it, y, desc, notas, falta)
-        if len(falta) > n_antes and chave_item_pedido(it) in ja_diretor:
+        if len(falta) > n_antes and (dir_correcao or chave_item_pedido(it) in ja_diretor):
             motivo = falta.pop().split(": ", 1)[-1]
             notas.append(desistir_do_item(edl, it, desc, motivo))
     return notas, falta

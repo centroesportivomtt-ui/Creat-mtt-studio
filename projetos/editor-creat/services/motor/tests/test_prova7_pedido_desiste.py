@@ -65,3 +65,14 @@ def test_imagem_segue_no_mesmo_conserto_quando_o_item_sai():
     _, feitos, rest = CL.consertar(edl, qa)
     assert "pedido_atendido" not in rest
     assert "falhas de imagem e som de fundo ficam para a volta" not in str(CL.DIAGNOSTICO.get("avisos") or "")
+
+
+def test_versao_que_ja_e_correcao_do_diretor_conta_como_tentativa():
+    """Linhagem gravada antes da anotação (a prova 7 no ar): a versão nasceu do diretor pago corrigindo outra (origem.de)."""
+    edl = _so_janela(_edl_base())
+    edl["origem"].update(de="v9", cerebro="gemini")
+    _, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
+    assert rest == [] and any("sai do filme" in f for f in feitos)
+    edl["origem"].update(cerebro="conserto_local")             # conserto em cadeia sem a anotação: ainda cede uma vez
+    _, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
+    assert rest == ["pedido_atendido"]
