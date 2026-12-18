@@ -161,5 +161,22 @@ def test_olho_ve_o_texto_do_fone_durante_o_voo():
     sai = PA.tempos_do_item({"efeito": "texto_objeto", "sentido": "sai", "quando": [39.0, 41.4]}, 90)
     entra = PA.tempos_do_item({"efeito": "texto_objeto", "sentido": "entra", "quando": [0.2, 2.8]}, 90)
     assert len(sai) == 3 and sai[0] < 39.0 + 0.8 and sai[1] < 39.0 + 0.8
-    assert len(entra) == 3 and all(0.2 + 0.35 <= t <= 0.2 + 1.15 for t in entra)
+    assert len(entra) == 3 and all(0.2 + 0.35 <= t <= 0.2 + 1.55 for t in entra)
     assert PA.tempos_do_item({"efeito": "janela_tela", "quando": [10.0, 14.0]}, 90) == [11.6, 13.0]
+
+
+def test_palavra_que_entra_vai_direto_ao_fone_sem_subir_para_fora(monkeypatch):
+    """18/12 (prova 10): o arco subia acima do título e a palavra «sumia para cima»; agora ela desce para o ponto e chega legível."""
+    import numpy as np
+    from motor.etapas.montagem import efeitos as EFE
+    pos = []
+    monkeypatch.setattr(EFE, "colar_rgba", lambda img, rgba, x, y, esc, al: pos.append((x, y, esc, al)) or img)
+    monkeypatch.setattr(EFE, "pulso", lambda img, P, f, tam: img)
+    img = np.zeros((1920, 1080, 3), np.uint8)
+    e = {"de": 0.0, "ate": 2.6, "texto": "GENTE", "sentido": "entra", "destino": [0.5, 0.16]}
+    P = (800.0, 700.0)                                          # a orelha à direita, abaixo do título
+    for k in range(27):
+        EFE.desenhar_texto_objeto(img, e, k * 0.1, P)
+    assert pos and min(y for _, y, _, _ in pos) >= 0.16 * 1920 - 5       # nunca acima do título
+    perto = [p for p in pos if abs(p[0] - P[0]) < 120 and abs(p[1] - P[1]) < 120]
+    assert perto and max(esc for _, _, esc, al in perto if al > 0.2) >= 0.25   # chega ao fone ainda legível

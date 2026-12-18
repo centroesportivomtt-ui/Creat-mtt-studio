@@ -283,7 +283,7 @@ def _br(x) -> str:
 # 18/12 (prova 9): o texto_objeto voa só no começo do efeito (montagem/efeitos.desenhar_texto_objeto: a palavra sai da boca e
 # pousa no título em ~0,7 s, ou entra no fone e some). Aos 40% e 75% o olho via o título parado ou nada e dizia «legenda estática,
 # sem o efeito». Os quadros desse efeito caem DURANTE o voo, e o olho é avisado de que são uma sequência no tempo.
-FRACOES_VOO = {"sai": (0.12, 0.26, 0.6), "entra": (0.18, 0.3, 0.42)}
+FRACOES_VOO = {"sai": (0.12, 0.26, 0.6), "entra": (0.22, 0.38, 0.52)}   # entra: o voo vai até ~0,6 da duração (efeitos.py)
 
 
 def tempos_do_item(linha: dict, duracao: float, n: int = QUADROS_POR_ITEM) -> list[float]:

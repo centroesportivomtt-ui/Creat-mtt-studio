@@ -778,7 +778,9 @@ def desenhar_texto_objeto(img: np.ndarray, e: dict, t: float, ponto) -> np.ndarr
     slots = layout_titulo(palavras, tam, W, destino)
     P = np.asarray(ponto, np.float64)
     n = len(palavras)
-    voo = min(0.7, 0.45 * dur)                       # tempo de voo de cada palavra
+    # 18/12 (prova 10: o olho via «GENTE surge no topo e sobe», nunca entrando no fone): a palavra que ENTRA voa mais devagar
+    # (até 1,2 s) e direto para o ponto, curvando para o lado da orelha, nunca para cima e para fora do quadro
+    voo = min(1.2, 0.6 * dur) if sentido == "entra" else min(0.7, 0.45 * dur)
     janela_voo = max(0.0, min(dur - voo - 0.73, 0.4 * dur))   # o título inteiro fica no ar pelo menos ~0,45 s antes de sumir
     passo = janela_voo / max(1, n - 1) if n > 1 else 0.0
     fim = 0.28
@@ -787,7 +789,11 @@ def desenhar_texto_objeto(img: np.ndarray, e: dict, t: float, ponto) -> np.ndarr
         S = np.asarray(slots[i], np.float64)
         rgba = palavra_rgba(p.upper(), tam, cor)
         t0 = 0.1 + i * passo
-        meio = (P + S) / 2 + np.array([0.0, -0.18 * H * (1 if S[1] < P[1] else -1)]) + np.array([(i - (n - 1) / 2) * 0.03 * W, 0])
+        if sentido == "entra":
+            lado = 1.0 if P[0] >= W / 2 else -1.0
+            meio = (P + S) / 2 + np.array([lado * 0.12 * W, 0.0]) + np.array([(i - (n - 1) / 2) * 0.03 * W, 0])
+        else:
+            meio = (P + S) / 2 + np.array([0.0, -0.18 * H * (1 if S[1] < P[1] else -1)]) + np.array([(i - (n - 1) / 2) * 0.03 * W, 0])
         if sentido == "sai":
             u = (t - t0) / voo
             if u < 0:
@@ -806,10 +812,10 @@ def desenhar_texto_objeto(img: np.ndarray, e: dict, t: float, ponto) -> np.ndarr
                 continue
             v = _suave(max(0.0, u))
             pos = _bezier(S, meio, P, v)
-            esc = 1.0 - 0.9 * v
-            al = min(1.0, max(0.0, t - i * 0.05) * 5) * (1 - _suave((u - 0.7) / 0.3) if u > 0.7 else 1.0)
-            if 0.85 <= u < 1:
-                pulsos.append(1 - (u - 0.85) / 0.15)
+            esc = 1.0 - 0.75 * v                      # 18/12: chega ainda legível (25%) e some DENTRO do ponto
+            al = min(1.0, max(0.0, t - i * 0.05) * 5) * (1 - _suave((u - 0.85) / 0.15) if u > 0.85 else 1.0)
+            if 0.7 <= u < 1:
+                pulsos.append(1 - (u - 0.7) / 0.3)
         img = colar_rgba(img, rgba, pos[0], pos[1], esc, al)
     if pulsos:
         img = pulso(img, P, max(pulsos), tam)
