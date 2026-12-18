@@ -154,3 +154,12 @@ def test_efeito_um_segundo_depois_do_pedido_nao_barra_mas_outra_frase_barra():
     assert PA.conferir_itens_edl(edl)[0]["estado"] == "no_edl"
     edl["efeitos"][0].update(de=7.0, ate=8.0)                  # 2 s depois: outra frase
     assert "fora do tempo" in PA.conferir_itens_edl(edl)[0]["motivo"]
+
+
+def test_olho_ve_o_texto_do_fone_durante_o_voo():
+    """18/12 (prova 9): aos 40% e 75% a palavra já tinha pousado (ou entrado no fone): o olho via «legenda estática»."""
+    sai = PA.tempos_do_item({"efeito": "texto_objeto", "sentido": "sai", "quando": [39.0, 41.4]}, 90)
+    entra = PA.tempos_do_item({"efeito": "texto_objeto", "sentido": "entra", "quando": [0.2, 2.8]}, 90)
+    assert len(sai) == 3 and sai[0] < 39.0 + 0.8 and sai[1] < 39.0 + 0.8
+    assert len(entra) == 3 and all(0.2 + 0.35 <= t <= 0.2 + 1.15 for t in entra)
+    assert PA.tempos_do_item({"efeito": "janela_tela", "quando": [10.0, 14.0]}, 90) == [11.6, 13.0]

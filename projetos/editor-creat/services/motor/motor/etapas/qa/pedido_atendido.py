@@ -248,7 +248,7 @@ def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
     for it in itens_pedido(edl):
         linha = {"id": it["id"], "descricao": str(it.get("descricao") or it["id"])[:200], "efeito": it.get("efeito"),
                  "bloco": it.get("bloco"), "ref": it.get("ref"), "quando": it.get("quando"),
-                 "verificar": str(it.get("verificar") or "")[:240]}
+                 "verificar": str(it.get("verificar") or "")[:240], "sentido": (it.get("spec") or {}).get("sentido")}
         if it.get("desistido"):           # 18/12 (prova 7): o diretor tentou, não coube; sai da conta (não segura)
             linha.update(estado="desistido", motivo=f"sai do filme: {it['desistido']}")
         elif not it.get("efeito"):
@@ -268,7 +268,7 @@ def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
                 dec = str(rel[e["id"]].get("decisao") or rel[e["id"]].get("motivo") or "a montagem não conseguiu fazer")
                 linha.update(estado="nao_atendido", motivo=f"a montagem não fez o efeito: {dec[:160]}")
             else:
-                linha.update(estado="no_edl", quando=[e.get("de"), e.get("ate")])
+                linha.update(estado="no_edl", quando=[e.get("de"), e.get("ate")], sentido=e.get("sentido") or linha.get("sentido"))
         out.append(linha)
     return out
 
@@ -280,8 +280,18 @@ def _br(x) -> str:
         return "?"
 
 
+# 18/12 (prova 9): o texto_objeto voa só no começo do efeito (montagem/efeitos.desenhar_texto_objeto: a palavra sai da boca e
+# pousa no título em ~0,7 s, ou entra no fone e some). Aos 40% e 75% o olho via o título parado ou nada e dizia «legenda estática,
+# sem o efeito». Os quadros desse efeito caem DURANTE o voo, e o olho é avisado de que são uma sequência no tempo.
+FRACOES_VOO = {"sai": (0.12, 0.26, 0.6), "entra": (0.18, 0.3, 0.42)}
+
+
 def tempos_do_item(linha: dict, duracao: float, n: int = QUADROS_POR_ITEM) -> list[float]:
     q = linha.get("quando")
+    if q and q[0] is not None and q[1] is not None and float(q[1]) > float(q[0]) and linha.get("efeito") == "texto_objeto":
+        a, b = float(q[0]), float(q[1])
+        fr = FRACOES_VOO["entra" if linha.get("sentido") == "entra" else "sai"]
+        return [round(a + (b - a) * f, 3) for f in fr]
     if q and q[0] is not None and q[1] is not None and float(q[1]) > float(q[0]):
         a, b = float(q[0]), float(q[1])
         return [round(a + (b - a) * f, 3) for f in ((0.4, 0.75) if n == 2 else [(k + 1) / (n + 1) for k in range(n)])]
@@ -390,8 +400,10 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
     imagens, linhas_txt, rotulos = [], [], []
     for x in alvo:
         ts = tempos_do_item(x, dur)
+        seq = (" (sequência no tempo: as palavras estão EM MOVIMENTO entre um quadro e o outro; julgue o trajeto, não um quadro só)"
+               if x.get("efeito") == "texto_objeto" else "")
         linhas_txt.append(f"- ITEM {x['id']}: {x['descricao']} · ver: {x.get('verificar') or '-'} · quadros aos "
-                          + ", ".join(f"{t:.1f} s" for t in ts))
+                          + ", ".join(f"{t:.2f} s" for t in ts) + seq)
         for k, t in enumerate(ts):
             try:
                 q = c.quadro(t)
