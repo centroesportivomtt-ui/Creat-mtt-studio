@@ -49,11 +49,17 @@ export default function legenda(ctx, c) {
     else ult.push(w);
   }
 
-  const larg = W * (p.largura ?? 0.78);
+  // 18/12 (prova 8, «ECOSSISTEMA» a 140 px estourou a margem direita do Reels): a caixa centrada nunca passa da zona segura
+  // (120 px de cada lado, a margem do lado dos botões) e a palavra que não quebra encolhe a página até caber. A largura de uma
+  // palavra em caixa alta na fonte da casa é ~0,62 em por letra (medido: 11 letras a 140 px = 956 px); 0,66 dá folga.
+  const larg = Math.min(W * (p.largura ?? 0.78), W - 2 * Math.round(W * 0.111));
+  const LETRA_EM = 0.66;
   paginas.forEach((pag, n) => {
+    const maior = Math.max(...pag.map((w) => (w.t.length + (w.ponto ? 0.4 : 0) + 0.24) * LETRA_EM * (w.chave ? 1.22 : 1)));
+    const tamPag = maior * tam > larg ? Math.floor(larg / maior) : tam;
     const caixa = el("div", "mk-display mk-sombra", c.el, {
       position: "absolute", left: "50%", top: yc + "px", width: larg + "px", marginLeft: -larg / 2 + "px",
-      textAlign: "center", whiteSpace: "normal", fontSize: tam + "px", lineHeight: "1.0", transform: "translateY(-50%)",
+      textAlign: "center", whiteSpace: "normal", fontSize: tamPag + "px", lineHeight: "1.0", transform: "translateY(-50%)",
     });
     const ini = pag[0].i;
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
@@ -78,7 +84,7 @@ export default function legenda(ctx, c) {
 
     pag.forEach((w, k) => {
       const s = el("span", "mk-palavra", caixa, { margin: "0 0.12em", fontSize: w.chave ? "1.22em" : "1em", color: w.chave ? chaveNasce : "#FFFFFF",
-        ...cssLeitura(tam * (w.chave ? 1.22 : 1), w.chave ? ctDestaque : "#000000") });
+        ...cssLeitura(tamPag * (w.chave ? 1.22 : 1), w.chave ? ctDestaque : "#000000") });
       s.textContent = w.t;
       if (w.cru) s.style.textTransform = "none";
       s.dataset.i = w.i; s.dataset.f = k < pag.length - 1 ? pag[k + 1].i : fim;

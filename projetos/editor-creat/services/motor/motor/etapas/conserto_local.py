@@ -679,6 +679,19 @@ def consertar_zona_segura(edl: dict, valor) -> list[str]:
                 return feitos
     ativos = [m for m in edl.get("motion") or [] if float(m.get("de", 0)) <= t < float(m.get("ate", 0))
               and m.get("modelo") not in TELA_CHEIA and not str(m.get("modelo", "")).startswith("legenda")]
+    ac = leg.get("acervo") if isinstance(leg.get("acervo"), dict) else None
+    if leg_no_ar and lado in ("esquerda", "direita") and not ativos and ac and isinstance(ac.get("props"), dict):
+        # 18/12 (prova 8): a legenda do acervo (uma palavra por página a 140 px) estourou de lado: a letra encolhe na medida
+        pr = ac["props"]
+        tam = float(pr.get("tamanho") or 104)
+        larg_cx = max(1.0, float(bb[2] - bb[0]))
+        novo_tam = int(max(56, min(tam - 6, tam * (W - 2 * Z["direita"] - 16) / larg_cx)))
+        if novo_tam < tam:
+            pr["tamanho"] = novo_tam
+            edl["legendas"] = leg
+            feitos.append(f"legenda: a letra encolhe de {tam:.0f} para {novo_tam} px (texto {lados[lado]:.0f} px fora da zona segura, "
+                          f"lado {lado}, em {t:.2f} s)".replace(".", ","))
+            return feitos
     if not ativos:
         return feitos
     # a camada que sai é a cuja caixa (texto_caixas, a mesma conta da grade) cruza o texto medido; sem caixa conhecida de nenhuma,

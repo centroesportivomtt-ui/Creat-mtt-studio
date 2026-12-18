@@ -279,7 +279,7 @@ def layout_bloco(props: dict, modelo: str, W: int = W_PADRAO, H: int = H_PADRAO)
         y_pad = 0.72
     else:
         tam = float(props.get("tamanho") or 94)
-        larg = W * float(props.get("largura") or 0.72)
+        larg = min(W * float(props.get("largura") or 0.72), W - 2 * round(W * 0.111))   # 18/12: o mesmo teto do legenda.js
         por = int(props.get("porPagina") or 3)
         alt = tam * 1.12 * max(1, min(2, -(-len(ws) // por)))
         meia = larg / 2
