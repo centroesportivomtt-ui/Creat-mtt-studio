@@ -1219,7 +1219,7 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         # do pedido antigo (logo, @, música, formato) seguem indo ao diretor, como antes.
         val = pa.get("valor") if isinstance(pa.get("valor"), dict) else {}
         velhos = [x for x in val.get("itens") or [] if isinstance(x, dict) and x.get("estado") == "nao_atendido"]
-        notas, falta = consertar_itens_pedido(novo, val.get("conceito") or [])
+        notas, falta = consertar_itens_pedido(novo, val.get("conceito") or [], fontes)
         feitos += notas
         if velhos or falta or not notas:
             restantes.append("pedido_atendido")
@@ -2794,7 +2794,96 @@ def _inserir_efeito(edl: dict, it: dict) -> str | None:
     return f"{de:.1f}-{ate:.1f} s no plano {p['id']}".replace(".", ",")
 
 
-def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], list[str]]:
+# 18/12 (decisão da produção, prova 7): o NÚCLEO do conceito não sai calado. A janela que vira tela é obrigatória e ao menos um
+# texto ligado ao fone ou ao microfone (texto_objeto / texto_atras) também. Antes de desistir da janela, o conserto procura no
+# próprio material um plano do filme em que a janela aparece de verdade (o detector da montagem nos quadros da fonte) e muda o
+# efeito para lá. Núcleo que ainda assim não cabe é entregue com o motivo bem à vista (riscos da versão) e a produção decide.
+NUCLEO_TEXTO = ("texto_objeto", "texto_atras")
+JANELA_PLANOS_MAX = 10            # planos do filme olhados (3 quadros cada) antes de desistir da janela
+JANELA_DUR_MIN = 1.5
+
+
+def _quadro_da_fonte(arq: str, s: float, p: dict):
+    """Um quadro da fonte no segundo `s`, no recorte 9:16 do plano (zoom e centro do 1o `enquadre`), em 540x960. None se não ler."""
+    try:
+        import cv2
+        cap = cv2.VideoCapture(str(arq))
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, s) * 1000.0)
+        ok, img = cap.read()
+        cap.release()
+        if not ok or img is None:
+            return None
+        h, w = img.shape[:2]
+        k = (p.get("enquadre") or [[0, 1.0, 0.5, 0.5]])[0]
+        zoom, cx, cy = (float(k[1]), float(k[2]), float(k[3])) if len(k) >= 4 else (1.0, 0.5, 0.5)
+        ch = h / max(zoom, 1.0)
+        cw = min(w, ch * 9 / 16)
+        ch = cw * 16 / 9 if cw < ch * 9 / 16 else ch
+        x0 = int(min(max(cx * w - cw / 2, 0), w - cw))
+        y0 = int(min(max(cy * h - ch / 2, 0), h - ch))
+        return cv2.resize(img[y0:y0 + int(ch), x0:x0 + int(cw)], (540, 960))
+    except Exception:  # noqa: BLE001 - quadro que não lê só tira o plano da lista
+        return None
+
+
+def mudar_janela(edl: dict, it: dict, e: dict, fontes, detectar=None, ler=None) -> str | None:
+    """A janela_tela que a montagem não fez (sem janela no quadro) ou que caiu fora do tempo vai para o plano do filme mais perto
+    do tempo pedido em que a janela aparece nos quadros da fonte. -> a nota, ou None (nenhum plano com janela)."""
+    if fontes is None or e is None:
+        return None
+    if detectar is None:
+        from motor.etapas.montagem import efeitos as EFE
+        detectar = EFE.detectar_janela_estavel
+    ler = ler or _quadro_da_fonte
+    q = it.get("quando") or [e.get("de"), e.get("ate")]
+    alvo = float(q[0] if q and q[0] is not None else e.get("de") or 0.0)
+    dur = max(JANELA_DUR_MIN, min(float(e.get("ate") or 0) - float(e.get("de") or 0), 4.0))
+    cands = [p for p in edl.get("planos") or [] if p.get("id") != e.get("plano") and p.get("fonte")
+             and float(p["t1"]) - float(p["t0"]) >= JANELA_DUR_MIN + 0.2]
+    def dist(p):
+        a, b = float(p["t0"]), float(p["t1"])
+        return 0.0 if a <= alvo <= b else min(abs(a - alvo), abs(b - alvo))
+    for p in sorted(cands, key=dist)[:JANELA_PLANOS_MAX]:
+        try:
+            arq = fontes.video(p["fonte"])
+        except Exception:  # noqa: BLE001, S112
+            continue
+        a, b = float(p["t0"]), float(p["t1"])
+        s0, vel = float(p.get("s0") or 0.0), float(p.get("vel") or 1.0)
+        amostras = [x for x in (ler(str(arq), s0 + f * (b - a) * vel, p) for f in (0.1, 0.5, 0.9)) if x is not None]
+        if len(amostras) < 2:
+            continue
+        quad, _ = detectar(amostras)
+        if quad is None:
+            continue
+        de = round(min(max(a + 0.1, alvo), b - JANELA_DUR_MIN), 3)
+        ate = round(min(b - 0.05, de + dur), 3)
+        e.update(de=de, ate=ate, plano=p["id"], quad=None)
+        it.update(quando=[de, ate], plano=p["id"], entrou=True)
+        it.pop("motivo", None)
+        return f"{de:.1f}-{ate:.1f} s no plano {p['id']} (a janela aparece nos quadros da fonte)".replace(".", ",")
+    return None
+
+
+def marcar_nucleo(edl: dict) -> list[str]:
+    """Itens do núcleo que saíram do filme viram risco da versão, em frase simples (a produção decide). -> os riscos novos."""
+    itens = [i for i in (edl.get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict)]
+    fora = [i for i in itens if i.get("desistido") and i.get("efeito") == "janela_tela"]
+    textos = [i for i in itens if i.get("efeito") in NUCLEO_TEXTO]
+    if textos and all(i.get("desistido") for i in textos):
+        fora += textos
+    novos = []
+    for i in fora:
+        i["nucleo"] = True
+        novos.append(f"NÚCLEO DO CONCEITO FORA DO FILME: «{str(i.get('descricao') or i.get('id'))[:120]}»: {i['desistido']}"
+                     " (entregue assim para a produção decidir)")
+    if novos:
+        qa = edl.setdefault("qa", {})
+        qa["riscos"] = [r for r in qa.get("riscos") or [] if not str(r).startswith("NÚCLEO DO CONCEITO")] + novos
+    return novos
+
+
+def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[list[str], list[str]]:
     """(o que foi consertado, o que fica para o diretor). Mexe no `edl` no lugar (o chamador passa a cópia)."""
     notas, falta = [], []
     o = edl.setdefault("origem", {})
@@ -2813,9 +2902,17 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict]) -> tuple[list[str], li
             continue
         n_antes = len(falta)
         _um_item(edl, o, it, y, desc, notas, falta)
+        if len(falta) > n_antes and it.get("efeito") == "janela_tela":
+            from motor.etapas.qa import pedido_atendido as PA
+            onde = mudar_janela(edl, it, PA._efeito_no_edl(edl, it), fontes)
+            if onde:
+                falta.pop()
+                notas.append(f"pedido «{desc}»: a janela vai para outro plano ({onde})")
+                continue
         if len(falta) > n_antes and (dir_correcao or chave_item_pedido(it) in ja_diretor):
             motivo = falta.pop().split(": ", 1)[-1]
             notas.append(desistir_do_item(edl, it, desc, motivo))
+    marcar_nucleo(edl)
     return notas, falta
 
 

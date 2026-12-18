@@ -76,3 +76,57 @@ def test_versao_que_ja_e_correcao_do_diretor_conta_como_tentativa():
     edl["origem"].update(cerebro="conserto_local")             # conserto em cadeia sem a anotação: ainda cede uma vez
     _, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
     assert rest == ["pedido_atendido"]
+
+
+# ------------------------------------------------------------------ decisão da produção: o núcleo não sai calado
+class _FontesFalsas:
+    def video(self, fid):
+        return f"/falso/{fid}.mp4"
+
+
+def _det_so_em(fonte_com_janela):
+    import numpy as np
+
+    def detectar(amostras):
+        return (np.zeros((4, 2)), {}) if all(a == fonte_com_janela for a in amostras) else (None, {})
+
+    def ler(arq, s, p):
+        return p["fonte"]
+    return detectar, ler
+
+
+def test_janela_sem_janela_no_plano_vai_para_o_plano_onde_a_janela_aparece():
+    edl = _so_janela(_edl_base())
+    det, ler = _det_so_em("a")
+    e = edl["efeitos"][0]
+    e["plano"] = "P2"                                          # o diretor pôs a janela num plano da fonte b (sem janela)
+    it = edl["origem"]["itens_pedido"][0]
+    onde = CL.mudar_janela(edl, it, e, _FontesFalsas(), detectar=det, ler=ler)
+    assert onde and e["plano"] in ("P1", "P3") and e["quad"] is None
+    assert it["quando"] == [e["de"], e["ate"]] and e["ate"] - e["de"] >= CL.JANELA_DUR_MIN - 1e-6
+
+
+def test_sem_plano_com_janela_nao_muda():
+    edl = _so_janela(_edl_base())
+    det, ler = _det_so_em("zzz")
+    assert CL.mudar_janela(edl, edl["origem"]["itens_pedido"][0], edl["efeitos"][0], _FontesFalsas(), detectar=det, ler=ler) is None
+    assert CL.mudar_janela(edl, edl["origem"]["itens_pedido"][0], edl["efeitos"][0], None) is None
+
+
+def test_janela_desistida_vira_risco_de_nucleo_a_vista():
+    edl = _so_janela(_edl_base())
+    edl["origem"][CL.PEDIDO_AO_DIRETOR] = ["janela_tela"]
+    novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
+    assert rest == []
+    assert any(r.startswith("NÚCLEO DO CONCEITO FORA DO FILME") for r in novo["qa"]["riscos"])
+    assert novo["origem"]["itens_pedido"][0]["nucleo"] is True
+
+
+def test_texto_do_nucleo_so_e_nucleo_quando_todos_os_textos_sairam():
+    edl = _edl_base()
+    its = edl["origem"]["itens_pedido"]
+    its[1]["desistido"] = "sem plano"
+    its.append({"id": "t2", "descricao": "título atrás", "efeito": "texto_atras"})
+    assert CL.marcar_nucleo(edl) == []
+    its[2]["desistido"] = "sem plano"
+    assert len(CL.marcar_nucleo(edl)) == 2

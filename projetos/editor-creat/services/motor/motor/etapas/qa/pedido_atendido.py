@@ -531,8 +531,12 @@ def checar(c):
         if so_edl:
             det += "; sem confirmação no quadro: " + ", ".join(f"«{y['descricao']}»" for y in so_edl[:4])
         fora = [y for y in jl if y["estado"] == "desistido"]
-        if fora:
-            det += "; fora do filme (o diretor tentou e não coube): " + ", ".join(f"«{y['descricao']}»" for y in fora[:4])
+        nuc = {i.get("id") for i in itens_pedido(c.edl) if i.get("nucleo")}
+        if [y for y in fora if y["id"] in nuc]:
+            det += "; NÚCLEO DO CONCEITO FORA DO FILME (a produção decide): " + ", ".join(
+                f"«{y['descricao']}» ({y.get('motivo')})" for y in fora if y["id"] in nuc)
+        if [y for y in fora if y["id"] not in nuc]:
+            det += "; fora do filme (o diretor tentou e não coube): " + ", ".join(f"«{y['descricao']}»" for y in fora if y["id"] not in nuc)
         r["detalhe"] = (r.get("detalhe") or "") + " · " + det if r.get("detalhe") else det
         if faltam:
             r["ok"], r["bloqueia"] = False, True
