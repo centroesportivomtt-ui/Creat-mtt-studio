@@ -93,7 +93,8 @@ def _gravar(k, d: dict) -> None:
 
 
 def test_teto_da_tentativa_interna_grava_pergunta_e_avisa_com_a_frase(con, avisos):
-    _gravar(con, {"internas": ["v3"], "correcoes_auto": 2, pipeline.PORTAO_AUTO: 4})
+    # 18/12 (prova 9): a volta final grátis já foi usada nesta rodada; sem ela, a rodada para e pergunta
+    _gravar(con, {"internas": ["v3"], "correcoes_auto": 2, pipeline.PORTAO_AUTO: 4, pipeline.VOLTA_FINAL: "v2"})
     con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v3','p1','montada',?)", (banco.agora_iso(),))
     pipeline.reprovou(con, {"projeto": "p1", "alvo": "v3"}, {"checagens": [ZONA]}, onde="qa")
     d = _dados(con)
@@ -216,3 +217,14 @@ def test_pergunta_leva_as_chaves_que_a_tela_nova_le():
     assert "sim" not in e and e["pergunta"] == e["frase"]
     s = MQ.pergunta_simples("a direção saiu igual")
     assert s["sim"] == "Tente outro caminho"
+
+
+def test_no_teto_a_primeira_parada_sem_fala_vira_volta_final_gratis(con, avisos):
+    """18/12 (prova 9): antes de perguntar, uma volta final só com o conserto grátis."""
+    _gravar(con, {"internas": ["v3"], "correcoes_auto": 2, pipeline.PORTAO_AUTO: 4})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v3','p1','montada',?)", (banco.agora_iso(),))
+    pipeline.reprovou(con, {"projeto": "p1", "alvo": "v3"}, {"checagens": [ZONA]}, onde="qa")
+    d = _dados(con)
+    assert "precisa_de_voce" not in d and d[pipeline.VOLTA_FINAL] == "v3"
+    job = con.execute("SELECT entrada FROM jobs WHERE projeto='p1' AND etapa='direcao' ORDER BY rowid DESC LIMIT 1").fetchone()
+    assert job is not None and '"volta_final": true' in job[0]
