@@ -194,6 +194,9 @@ def _quadros(c, linhas) -> list[str]:
 #      Sem provedor, desligado, acima do teto ou versão que já reprovou: o item fica "visto só no EDL" (não segura).
 # Item NÃO atendido SEGURA a entrega com o motivo em linguagem simples; o conserto local tenta pôr o efeito antes do diretor.
 CONFIANCA_MIN = 0.7
+# 18/12 (nota do diretor de produção, prova 8): o tempo pedido de um efeito é intenção de direção, não sincronia de lábio. Só é
+# "fora do tempo pedido" o efeito que fica a mais de 1,5 s da janela pedida (cai em outra frase); 1 s de folga não barra o filme.
+TOLERANCIA_TEMPO_S = 1.5
 QUADROS_POR_ITEM = 2
 LARGURA_QUADRO = 540
 VERSAO_OLHO = "pa1"
@@ -257,7 +260,8 @@ def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
             q = it.get("quando") or [None, None]
             if e is None:
                 linha.update(estado="nao_atendido", motivo="o efeito sumiu do filme (não está mais no EDL desta versão)")
-            elif q[0] is not None and (float(e.get("ate") or 0) <= float(q[0]) + 0.3 or float(e.get("de") or 0) >= float(q[1]) - 0.3):
+            elif q[0] is not None and (float(e.get("ate") or 0) < float(q[0]) - TOLERANCIA_TEMPO_S
+                                       or float(e.get("de") or 0) > float(q[1]) + TOLERANCIA_TEMPO_S):
                 linha.update(estado="nao_atendido", motivo=f"o efeito está fora do tempo pedido ({_br(q[0])} a {_br(q[1])} s)")
             elif (rel is not None and e.get("id") in rel and rel[e["id"]].get("feito") is False
                   and rel[e["id"]].get("decisao") != "fora do trecho composto"):   # trecho de prévia: não é falha do efeito

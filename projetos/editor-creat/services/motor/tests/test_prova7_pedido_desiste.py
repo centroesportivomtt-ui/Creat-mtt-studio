@@ -145,3 +145,12 @@ def test_pedir_ajuste_apaga_a_pergunta_antiga():
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("motor/api/direcao.py").read_text()
     assert 'd.pop("precisa_de_voce", None)' in src
+
+
+def test_efeito_um_segundo_depois_do_pedido_nao_barra_mas_outra_frase_barra():
+    """Nota do diretor de produção (prova 8): o tempo pedido é intenção, não sincronia de lábio (folga de 1,5 s)."""
+    edl = _so_janela(_edl_base())
+    edl["efeitos"][0].update(de=5.9, ate=7.3)                  # pedido 1-5 s; o efeito começa 0,9 s depois do fim pedido
+    assert PA.conferir_itens_edl(edl)[0]["estado"] == "no_edl"
+    edl["efeitos"][0].update(de=7.0, ate=8.0)                  # 2 s depois: outra frase
+    assert "fora do tempo" in PA.conferir_itens_edl(edl)[0]["motivo"]
