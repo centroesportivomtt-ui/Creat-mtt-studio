@@ -359,3 +359,21 @@ def test_aplicar_leva_os_efeitos_junto():
     novo, _rel, _av = C.aplicar(edl, vz)
     b = next(v for v in novo["voz"] if v["id"] == "B")
     assert b["t0"] == pytest.approx(3.5) and novo["efeitos"][0]["de"] == pytest.approx(4.0) and novo["efeitos"][0]["ate"] == pytest.approx(5.0)
+
+
+def test_aplicar_leva_o_tempo_pedido_do_item_junto():
+    """18/12 (prova 8): o efeito andava com o filme e o `quando` do item não; o fecho caía «fora do tempo pedido»."""
+    from motor.etapas.montagem import cortes as C
+    edl = {"duracao": 10.0, "planos": [], "voz": [
+        {"id": "A", "fonte": "C01", "s0": 0.0, "s1": 2.0, "t0": 0.0, "t1": 2.0, "vel": 1.0},
+        {"id": "B", "fonte": "C01", "s0": 5.0, "s1": 7.0, "t0": 3.0, "t1": 5.0, "vel": 1.0}],
+        "efeitos": [{"id": "E1", "de": 3.5, "ate": 4.5}],
+        "origem": {"itens_pedido": [{"id": "fecho", "efeito": "texto_objeto", "ref": "E1", "quando": [3.5, 4.5]},
+                                    {"id": "so_quadro", "quando": None}]}}
+    vz = [dict(v, _s0=v["s0"], _s1=v["s1"], _mexeu=set(), _nota=[]) for v in edl["voz"]]
+    vz[0]["_s1"], vz[0]["_mexeu"] = 2.5, {"fim"}
+    novo, _rel, _av = C.aplicar(edl, vz)
+    it = novo["origem"]["itens_pedido"][0]
+    assert it["quando"] == pytest.approx([novo["efeitos"][0]["de"], novo["efeitos"][0]["ate"]])
+    assert novo["origem"]["itens_pedido"][1]["quando"] is None
+    assert edl["origem"]["itens_pedido"][0]["quando"] == [3.5, 4.5]          # a entrada não muda
