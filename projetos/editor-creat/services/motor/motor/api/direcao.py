@@ -603,6 +603,7 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         d = _projeto(con, pid)["dados"]
         d["correcoes_auto"] = 0            # nova rodada pedida pelo dono: o auto-ajuste do QA volta a ter as 2 tentativas
         d.pop("barradas_portao", None)     # 16/12 (fecho da onda 9): a cota do portão também é por pedido
+        d.pop("precisa_de_voce", None)     # 18/12 (prova 7): respondida a pergunta, a tela não mostra mais "precisa de você"
         novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         avisar_leitura(con, pid, leitura, versao=versao)

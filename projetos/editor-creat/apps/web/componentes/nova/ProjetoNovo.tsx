@@ -726,6 +726,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
       : et.pergunta === 'conversa' ? (espera === 'confirmacao' ? 'A equipe precisa de uma confirmação sua para seguir.' : 'A equipe tem uma pergunta para você. Ela está na conversa.')
       : fraseDaFalta(str(pv.falta) ?? str(pv.frase)) || 'A conferência segurou a nova versão. Me diga como seguir.';
     const sim = temPergunta && str(pg.sim) ? String(pg.sim) : null;
+    const textoSim = temPergunta && str(pg.texto_sim) ? String(pg.texto_sim) : null;   // 18/12: o pedido inteiro, sem a conversa perguntar qual item
     corpoSemPalco = (
       <div className="nv-pergunta" data-teste="pergunta-nova">
         {temPergunta && str(pg.fala) && (
@@ -751,7 +752,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
           ) : (
             <>
               <button type="button" className="nv-botao nv-botao--vez nv-botao--largo" data-teste="pergunta-sim"
-                onClick={() => escreverNaConversa(sim ? `${sim}.` : 'Pode tentar outro caminho.')}>{sim ?? 'Pode tentar outro caminho'}</button>
+                onClick={() => escreverNaConversa(textoSim ?? (sim ? `${sim}.` : 'Pode tentar outro caminho.'))}>{sim ?? 'Pode tentar outro caminho'}</button>
               <button type="button" className="nv-botao nv-botao--sec nv-botao--largo" onClick={() => escreverNaConversa('')} data-teste="pergunta-outra">
                 {microfone}{temPergunta ? 'Prefiro outra saída' : 'Prefiro explicar'}
               </button>

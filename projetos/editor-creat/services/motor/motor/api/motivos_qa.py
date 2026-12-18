@@ -272,7 +272,19 @@ def pergunta_do_que_falta(checagens: list[dict], *, parou: bool = True, externo:
     else:
         cid = str(c.get("id") or "")
         sim = {"id": "sim", "rotulo": ACOES.get(cid, ACAO_PADRAO)[1]}
-    return _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_OUTRO, OPCAO_EU], "recomendo": "sim", "checagem": cid or None})
+    p = _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_OUTRO, OPCAO_EU], "recomendo": "sim", "checagem": cid or None})
+    if c is not None and cid == "pedido_atendido":
+        # 18/12 (prova 7): «Refaça com o item.» fazia a conversa perguntar QUAL item antes do cartão (3 toques). O botão já
+        # leva o pedido inteiro, com os itens que faltaram pelo nome.
+        val = c.get("valor") if isinstance(c.get("valor"), dict) else {}
+        faltam = [str(y.get("descricao") or y.get("texto") or "").strip()
+                  for y in list(val.get("conceito") or []) + list(val.get("itens") or [])
+                  if isinstance(y, dict) and y.get("estado") == "nao_atendido"]
+        faltam = [x for x in faltam if x][:6]
+        if faltam:
+            p["texto_sim"] = ("Refaça cumprindo os itens do pedido que faltaram: " + "; ".join(f"«{x[:140]}»" for x in faltam)
+                              + ". O resto fica como está.")
+    return p
 
 
 def pergunta_simples(frase_: str, rotulo_sim: str = "Tente outro caminho") -> dict:

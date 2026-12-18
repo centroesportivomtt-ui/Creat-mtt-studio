@@ -130,3 +130,18 @@ def test_texto_do_nucleo_so_e_nucleo_quando_todos_os_textos_sairam():
     assert CL.marcar_nucleo(edl) == []
     its[2]["desistido"] = "sem plano"
     assert len(CL.marcar_nucleo(edl)) == 2
+
+
+def test_pergunta_do_item_que_falta_leva_o_pedido_inteiro_no_botao():
+    from motor.api import motivos_qa as MQ
+    ch = [{"id": "pedido_atendido", "ok": False, "bloqueia": True, "detalhe": "x",
+           "valor": {"itens": [], "conceito": [{"id": "j", "estado": "nao_atendido", "descricao": "a janela vira tela"},
+                                               {"id": "k", "estado": "atendido", "descricao": "ok"}]}}]
+    p = MQ.pergunta_do_que_falta(ch)
+    assert "«a janela vira tela»" in p["texto_sim"] and "«ok»" not in p["texto_sim"]
+
+
+def test_pedir_ajuste_apaga_a_pergunta_antiga():
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("motor/api/direcao.py").read_text()
+    assert 'd.pop("precisa_de_voce", None)' in src
