@@ -78,6 +78,30 @@ def plano_da_janela(e: dict) -> dict | None:
     return {**q, "id": id_janela(e["id"]), "t0": float(e["de"]), "t1": float(e["ate"])}
 
 
+EFEITO_MIN_S = 0.5
+
+
+def caber_no_filme(edl: dict) -> list[str]:
+    """17/12 (prova 5, p_8edfdec0d1 v2): o conserto encurtou o filme (69,83 s) e o efeito ef_B08_0 ficou em 69,24..73,09: a
+    montagem recusava o EDL inteiro ("fora do filme") e o projeto parava em erro. O efeito passa a CABER no filme antes de
+    validar: o fim vira a duração; o que ficar com menos de EFEITO_MIN_S (ou começar depois do fim) sai. NO LUGAR. -> notas."""
+    dur = float(edl.get("duracao") or 0)
+    if dur <= 0 or not edl.get("efeitos"):
+        return []
+    notas, fica = [], []
+    for e in edl.get("efeitos") or []:
+        de, ate = max(0.0, float(e["de"])), min(float(e["ate"]), dur)
+        if ate - de < EFEITO_MIN_S:
+            notas.append(f"efeito {e.get('id')} saiu: ficava fora do filme depois do conserto ({float(e['de']):.2f}..{float(e['ate']):.2f} s, filme de {dur:.2f} s)")
+            continue
+        if (de, ate) != (float(e["de"]), float(e["ate"])):
+            notas.append(f"efeito {e.get('id')} ajustado ao fim do filme ({de:.2f}..{ate:.2f} s)")
+            e["de"], e["ate"] = round(de, 4), round(ate, 4)
+        fica.append(e)
+    edl["efeitos"] = fica
+    return notas
+
+
 def problemas(edl: dict) -> list[str]:
     """O que quebraria calado na composição: efeito fora do filme ou conteúdo com fonte que não está em `fontes`. Plano
     anfitrião que sumiu ou ficou mais curto (um conserto mexeu nos planos) NÃO é erro: a composição usa o plano que está no

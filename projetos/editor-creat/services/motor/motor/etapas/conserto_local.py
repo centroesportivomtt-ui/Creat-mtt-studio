@@ -2221,6 +2221,15 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
             motion.append(m)
     if "motion" in edl:
         edl["motion"] = motion
+    if edl.get("efeitos"):                                    # 17/12 (prova 5): os efeitos-assinatura andam com o filme
+        efs = []
+        for ef in edl["efeitos"]:
+            if a <= float(ef["de"]) and float(ef["ate"]) <= b:
+                continue
+            ef["de"], ef["ate"] = f(ef["de"]), f(ef["ate"])
+            if ef["ate"] - ef["de"] > 0.3:
+                efs.append(ef)
+        edl["efeitos"] = efs
     for lista in ("fx", "sfx"):
         if lista in edl:
             edl[lista] = [dict(x, t=f(x["t"])) for x in edl[lista] or [] if not (a <= float(x["t"]) < b)]
