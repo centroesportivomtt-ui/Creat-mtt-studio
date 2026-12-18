@@ -1,0 +1,37 @@
+"""18/12 (prova 9): a rodada parava e perguntava ao dono com só o conceito e a imagem barrando. Antes de parar, UMA volta final
+grátis: o conserto tira da conta o item que não cabe (núcleo à vista) e conserta a imagem; nunca o diretor pago."""
+import pathlib
+
+from motor import pipeline as PL
+
+
+def _saida(*ids):
+    return {"checagens": [{"id": i, "ok": False, "bloqueia": True} for i in ids]}
+
+
+def test_volta_final_cabe_so_sem_fala_e_uma_vez_por_pedido():
+    assert PL.volta_final_cabe({}, _saida("pedido_atendido", "estab_borda", "cor_medida"))
+    assert not PL.volta_final_cabe({}, _saida("pedido_atendido", "fala_cortada"))
+    assert not PL.volta_final_cabe({PL.VOLTA_FINAL: "v22"}, _saida("pedido_atendido"))
+    assert not PL.volta_final_cabe({}, {"checagens": []})
+    d = {PL.VOLTA_FINAL: "v22", "correcoes_auto": 3}
+    PL._fechar_rodada(d)
+    assert PL.VOLTA_FINAL not in d
+
+
+def test_volta_final_nunca_chama_o_diretor_pago():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "motor/etapas/direcao.py").read_text()
+    i = src.index('if correcao.get("volta_final"):\n            # 18/12 (prova 9): a volta final é só o conserto grátis')
+    j = src.index("repetido = diretor_repetiria(arm, p, correcao)")
+    assert i < j and "return sem_versao(" in src[i:j]
+    assert 'if seguidos >= teto and not correcao.get("volta_final")' in src
+
+
+def test_volta_final_tira_o_item_que_ainda_falha():
+    from motor.etapas import conserto_local as CL
+    from test_onda11_pedido_atendido import _edl_base, _qa, _so_janela
+    from test_prova7_pedido_desiste import _linhas
+    edl = _so_janela(_edl_base())
+    edl["origem"][CL.PEDIDO_AO_DIRETOR] = ["janela_tela", "texto_objeto", "texto_atras", "quadro"]   # o que a volta final grava
+    novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
+    assert rest == [] and any("sai do filme" in f for f in feitos)

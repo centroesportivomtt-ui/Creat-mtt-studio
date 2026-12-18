@@ -1839,6 +1839,9 @@ def rodar(ctx) -> dict:
         feito_local = _conserto_local(ctx, arm, indice, chave, correcao, teto=MAX_CONSERTOS_MANUAL if protegida else MAX_CONSERTOS_SEGUIDOS)
         if feito_local is not None:                                           # 28/11: só o ponto que falhou, sem refazer a direção
             return feito_local
+        if correcao.get("volta_final"):
+            # 18/12 (prova 9): a volta final é só o conserto grátis (tira o item que não cabe, conserta imagem); nunca o diretor pago
+            return sem_versao(ctx, p, correcao, "a volta final do conserto não achou o que consertar sozinho", "conserto_local")
         if protegida:
             raise ErroDefinitivo("o conserto local não achou mais o que consertar sozinho; o corte escrito à mão foi preservado "
                                  "(não chamo o diretor para não trocar o filme): a versão fica segurada para olhar")
@@ -2379,12 +2382,18 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         if not qa.get("checagens"):
             return None
     seguidos = int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
-    if seguidos >= teto:
+    if seguidos >= teto and not correcao.get("volta_final"):
         return None
     try:
         class _ArmLocal:                                    # Fontes pede caminho_local; o Armazem da direção tem caminho
             caminho_local = staticmethod(lambda chave: arm.caminho(chave))
         # 09/12 (teste no ar): logo só em PNG numa versão antiga troca pelo vetor aqui, sem chamar o diretor
+        if correcao.get("volta_final"):          # 18/12 (prova 9): o item do conceito que ainda falha sai da conta nesta volta
+            edl_ant = copy.deepcopy(edl_ant)
+            o_ = edl_ant.setdefault("origem", {})
+            o_[conserto_local.PEDIDO_AO_DIRETOR] = sorted(set(o_.get(conserto_local.PEDIDO_AO_DIRETOR) or [])
+                                                      | {"janela_tela", "texto_objeto", "texto_atras", "quadro"})
+            seguidos = 0
         novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
                                                            vetor=getattr(marca_existe(arm), "chave_logo", None))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume

@@ -26,6 +26,17 @@ MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o con
 # tentativas no total, portão incluso (`barradas_portao` conta as voltas depois de uma barrada no portão). Super Kal 16/12: v14 e
 # v15 barradas no portão gastaram 2 das 3 tentativas e a v16, a 1a montagem da rodada, já era a última.
 MAX_TENTATIVAS_TOTAL = 6
+VOLTA_FINAL = "volta_final_de"           # 18/12 (prova 9): dados[VOLTA_FINAL] = a tentativa que já ganhou a volta final grátis
+
+
+def volta_final_cabe(d: dict, saida: dict) -> bool:
+    """A rodada ia parar: cabe UMA volta final grátis quando tudo que segura é imagem, legenda, cor, som de fundo ou o conceito do
+    pedido (nada de fala) e esta rodada ainda não a teve."""
+    from motor.etapas import conserto_local as CL
+    if d.get(VOLTA_FINAL):
+        return False
+    barram = {c.get("id"): c for c in saida.get("checagens") or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)}
+    return bool(barram) and CL.fala_travada(barram)
 PORTAO_AUTO = "barradas_portao"        # projetos.dados[PORTAO_AUTO]: voltas da rodada que nasceram de uma barrada no portão
 INTERNAS = "internas"                  # projetos.dados["internas"]: versões que ainda não passaram em tudo que bloqueia
 ESTRATEGIAS = "estrategias"            # 17/12 (onda 10): projetos.dados["estrategias"][versao] = o caminho que a fez (saida.cerebro)
@@ -402,6 +413,17 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
             # 09/12 (dono: "não sei se está sendo corrigido"): a faixa do projeto diz que está corrigindo, não "conferindo"
             banco.mudar_estado(con, projeto, "dirigindo", f"Corrigindo sozinho a {str(alvo).upper()}: {falhou}.")   # 17/12: sem "tentativa N de M"
         return
+    if interna and volta_final_cabe(d, saida) and not _cerebro_fixo(d):
+        # 18/12 (prova 9; regra da produção "uma frase a menos é melhor que um filme travado"): antes de parar e perguntar, UMA volta
+        # final só com o conserto grátis: o item do conceito que não cabe sai da conta (núcleo fica à vista nos riscos) e imagem,
+        # legenda, cor e som de fundo são consertados no próprio filme. Nunca o diretor pago (direcao: volta_final).
+        d[VOLTA_FINAL] = alvo
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        con.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=? AND id=? AND estado IN ('montando','montada','reprovada_qa','aprovada_qa')",
+                    (projeto, alvo))
+        banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": saida, "versao_anterior": alvo, "volta_final": True}, prioridade=1)
+        banco.mudar_estado(con, projeto, "dirigindo", "Última volta, sem custo: consertando no próprio filme o que ainda segura.")
+        return
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): a rodada parou; a próxima começa com a cota inteira
     if interna:
         _precisa_de_voce(con, projeto, alvo, saida, d, laco)
@@ -520,6 +542,7 @@ def _fechar_rodada(d: dict) -> None:
     d["correcoes_auto"] = 0
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): as barradas no portão também são por pedido
     d.pop("laco", None)
+    d.pop(VOLTA_FINAL, None)                    # 18/12 (prova 9): a volta final grátis é por pedido
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:
