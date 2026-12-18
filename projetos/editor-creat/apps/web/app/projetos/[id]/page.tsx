@@ -43,7 +43,8 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
   // pedido): nesse estado, mesmo com a chave, abre a tela atual. ?tela=envio abre a tela atual sem mexer na preferência.
   if (busca.tela === 'envio') return <Projeto inicial={r.dados} parteMB={parteMB} usuario={u ? USUARIOS[u] : undefined} />;
   const pedida = busca.tela === 'nova' ? 'nova' : busca.tela === 'atual' ? 'atual' : null;
-  const salva = (await cookies()).get(COOKIE_TELA)?.value === 'nova';
+  // 18/12 (dono: "já deveria estar no ar com layout novo"): a tela nova é o padrão; ?tela=atual (cookie ec_tela=atual) volta à antiga
+  const salva = (await cookies()).get(COOKIE_TELA)?.value !== 'atual';
   const recebendo = r.dados.estado === 'recebendo' && !(r.dados.dados?.envio_fechado && r.dados.dados?.pedido?.texto);
   if ((pedida === 'nova' || (pedida === null && salva)) && !recebendo) {
     return <>{pedida && <ChaveTela valor="nova" />}<ProjetoNovo inicial={r.dados} usuario={u ? USUARIOS[u] : undefined} /></>;

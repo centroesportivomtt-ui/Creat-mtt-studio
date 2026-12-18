@@ -291,23 +291,33 @@ function PainelFeito({ d }: { d: Dentro }) {
 }
 
 function PainelVersoes({ d }: { d: Dentro }) {
+  // 18/12 (dono: "esse histórico era para ser retirado"): na gaveta fica só a versão de agora; as antigas ficam guardadas,
+  // fechadas, num toque (nada é apagado)
+  const linha = (v: Dentro['versoes'][number]) => (
+    <li key={v.id} className="nv-linha nv-linha--versao" data-atual={v.atual ? 'sim' : undefined}>
+      <span className="nv-versao__n">{v.numero}{v.atual && <Circulo className="nv-versao__circulo" />}</span>
+      <div>
+        <p className="nv-selo-mono">{v.selo}</p>
+        {v.frases.map((f, k) => <p key={k} className="nv-apoio">{f}</p>)}
+      </div>
+    </li>
+  );
+  const atual = d.versoes.filter((v) => v.atual);
+  const agora = atual.length ? atual : d.versoes.slice(0, 1);
+  const antigas = d.versoes.filter((v) => !agora.includes(v));
   return (
     <>
       <h2 className="nv-painel__titulo">Versões</h2>
       <JuriTexto d={d} />
-      <Secao titulo="TODAS">
-        <ul className="nv-lista">
-          {d.versoes.map((v) => (
-            <li key={v.id} className="nv-linha nv-linha--versao" data-atual={v.atual ? 'sim' : undefined}>
-              <span className="nv-versao__n">{v.numero}{v.atual && <Circulo className="nv-versao__circulo" />}</span>
-              <div>
-                <p className="nv-selo-mono">{v.selo}</p>
-                {v.frases.map((f, k) => <p key={k} className="nv-apoio">{f}</p>)}
-              </div>
-            </li>
-          ))}
-        </ul>
+      <Secao titulo="AGORA">
+        <ul className="nv-lista">{agora.map(linha)}</ul>
       </Secao>
+      {antigas.length > 0 && (
+        <details className="nv-antigas">
+          <summary className="nv-selo-mono">VERSÕES ANTIGAS ({antigas.length})</summary>
+          <ul className="nv-lista">{antigas.map(linha)}</ul>
+        </details>
+      )}
       <p className="nv-apoio">{d.semBuraco ? 'Só ganha número a versão que passou em tudo. Tentativa que não passou não aparece.'
         : 'Aqui aparece só a versão que passou em tudo. Tentativa que não passou fica de fora, por isso a contagem pode pular números.'}</p>
     </>
