@@ -671,11 +671,14 @@ def mandar_dropbox(pid: str, v: str, forcar: bool = False):
 
 
 @rotas.get("/projetos/{pid}/versoes/{v}/diagnostico")
-def diagnostico(pid: str, v: str):
+def diagnostico(pid: str, v: str, completo: bool = False):
     """17/12 (engenharia, prova do filme 1): o porquê de uma tentativa, INCLUSIVE interna, só em JSON resumido, sem vídeo, sem
     áudio e sem endereço de arquivo (nada que deixe a versão com defeito sair do editor). Serve para achar a causa de uma
     barrada no portão sem abrir a tentativa ao cliente: as checagens que barraram (id, detalhe, valor) e, do EDL, as peças de
-    voz (fonte, s0, s1, t0, t1, texto) e as notas da raiz e dos vales."""
+    voz (fonte, s0, s1, t0, t1, texto) e as notas da raiz e dos vales.
+    18/12: `?completo=1` devolve também o EDL inteiro, para a engenharia reproduzir a barrada no portão do servidor
+    (POST /projetos/{pid}/prevoo {"edl": ...}). Continua só JSON: nenhum vídeo, áudio ou link (todo texto http(s) do EDL sai,
+    `_sem_links`); as chaves internas das fontes ficam, porque são o que o pré-voo do servidor lê."""
     _valida(pid, v)
     with _ctx() as (cfg, con, arm):
         r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
@@ -690,4 +693,16 @@ def diagnostico(pid: str, v: str):
     o = edl.get("origem") or {}
     return {"versao": v, "estado": r["estado"], "portao": bool(qa.get("portao")), "aprovado": qa.get("aprovado"),
             "barram": barram, "voz": voz, "riscos": (edl.get("qa") or {}).get("riscos"),
-            "cortes_vale": o.get("cortes_vale")}
+            "cortes_vale": o.get("cortes_vale"), "regua_portao": o.get("regua_portao"),
+            **({"edl": _sem_links(edl)} if completo else {})}
+
+
+def _sem_links(x):
+    """Cópia do JSON sem endereço de rede: todo texto que começa com http:// ou https:// vira None (o diagnóstico nunca leva link)."""
+    if isinstance(x, dict):
+        return {k: _sem_links(y) for k, y in x.items()}
+    if isinstance(x, list):
+        return [_sem_links(y) for y in x]
+    if isinstance(x, str) and x.strip().lower().startswith(("http://", "https://")):
+        return None
+    return x

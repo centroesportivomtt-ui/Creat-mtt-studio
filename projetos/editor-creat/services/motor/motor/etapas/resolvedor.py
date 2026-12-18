@@ -1414,7 +1414,77 @@ class Resolvedor:
             self.avisos.append(f"a régua da fala alheia na borda não rodou ({type(e).__name__}); o portão mede antes de montar")
         self._sem_voz_sobreposta(edl)
         self._raiz_tirar(edl)                     # 17/12 (onda 10): passo 3 da raiz da fala colada, antes de montar
+        self._regua_do_portao(edl)                # 18/12: a régua do PORTÃO no EDL resolvido, antes de gravar a tentativa
         return edl
+
+    def _regua_do_portao(self, edl: dict) -> None:
+        """18/12 (p_03f1398673, 6 provas: «gestão» em C03 126,81 s, o portão via a fala continuando até 127,18 s e a régua daqui,
+        pela transcrição, não via nada): no EDL resolvido roda a MESMA régua de fala do portão (`regua_portao`: os cortes pelo som
+        da montagem e a fala cortada pelas funções da conferência, sobre os envelopes das fontes que o `ouvido` já leu) e cada
+        ponta reprovada sobe a escada determinística (juntar com a vizinha, vale medido, recuo sem frase pendurada, tirar a peça),
+        re-medindo depois de cada degrau. Sem diretor, sem tentativa, sem ler a memória da linhagem. EDITOR_REGUA_PORTAO=0 desliga."""
+        import os
+        if self.ouvido is None or not edl.get("voz") or (os.environ.get("EDITOR_REGUA_PORTAO") or "1").strip() == "0":
+            return
+        from motor.etapas import regua_portao as RP
+        try:
+            envs, offs, pals = {}, {}, {}
+            for fid in sorted({v["fonte"] for v in edl["voz"]}):
+                ev = self._env(fid)
+                if ev is None:
+                    continue
+                envs[fid], offs[fid] = ev[0], ev[1]
+                pals[fid] = self.pal(fid.partition("_")[0])
+            if not envs:
+                return
+            rel = RP.fechar(edl, envs, offs, pals, aceita=self._aceita_dialogo(envs, offs, pals), varias=self.vozes == "varias")
+        except Exception as e:  # noqa: BLE001 - a régua a mais nunca derruba a resolução: o portão mede de novo antes de montar
+            self.avisos.append(f"a régua do portão no resolvedor não rodou ({type(e).__name__}); o portão mede antes de montar")
+            return
+        if not rel["acoes"] and not rel["restam"]:
+            return
+        o = edl.setdefault("origem", {})
+        o[RP.ORIGEM] = rel
+        for a in rel["acoes"]:
+            nota = f"voz {a['id']} ({a['ponta']}): {a['nota']} (régua do portão, antes de montar)"
+            self.avisos.append(nota)
+            if a["degrau"] == "tirar":
+                self._vales["tirados_raiz"] = self._vales.get("tirados_raiz", []) + [
+                    {"fala": a.get("fala"), "id": a["id"], "ponta": a["ponta"], "fonte": a.get("fonte"), "regua": "portao"}]
+        if self.ouvido is not None:
+            self._vales["reprovaveis"] = RP.para_reprovaveis(edl, rel)
+            self._vales["regua_portao"] = len(rel["acoes"])
+            o["cortes_vale"] = dict(self._vales)
+        o["avisos"] = self.avisos
+
+    def _aceita_dialogo(self, envs: dict, offs: dict, pals: dict):
+        """No diálogo (vozes "varias"), a régua do diálogo do portão (`qa.fala_cortada.colada_em_outra`: corte no vale, palavra
+        inteira e a fala colada de OUTRA pessoa pela assinatura ou altura da voz), com o áudio do `ouvido`. Fora dele: None."""
+        if self.vozes != "varias":
+            return None
+        from motor.etapas.qa import fala_cortada as FC
+        audio = getattr(self.ouvido, "audio", None)
+        assinador = getattr(self.ouvido, "assinador", None)
+        res = self
+
+        class _Conf:                                          # o mínimo da Conferência que `colada_em_outra` lê
+            cfg = None
+            _assinador = assinador() if assinador else None
+
+            def audio_fonte(self, fid, sr):
+                ev = res._env(fid)
+                x = audio(ev[2]) if audio and ev is not None else None
+                if x is None:
+                    raise FileNotFoundError(fid)
+                return x, ev[1]
+        conf = _Conf()
+
+        def aceita(v: dict, onde: str):
+            try:
+                return FC.colada_em_outra(conf, v, onde, envs[v["fonte"]], float(offs.get(v["fonte"], 0.0)), pals.get(v["fonte"]))
+            except Exception as e:  # noqa: BLE001 - sem medir a voz, a ponta fica reprovada (o portão mede de novo)
+                return False, f"sem medir a voz ({type(e).__name__})"
+        return aceita
 
     def _bordas_alheias(self, edl: dict, voz_l: list[dict]) -> None:
         """16/12 (onda 8, item b; Super Kal v8/v9: a B10.0.1 saiu do resolvedor terminando em «não foi, meu irmão, que», de outra

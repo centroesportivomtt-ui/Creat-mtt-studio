@@ -417,6 +417,9 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             if isinstance(it, dict) and "t" in it:
                 it["t"] = f(it["t"])
         remapear_tempos_props(m.get("props") or {}, f)
+    for ef in novo.get("efeitos") or []:                 # 18/12: os efeitos-assinatura (onda 11) andam com o filme, como em
+        if isinstance(ef, dict) and "de" in ef and "ate" in ef:   # `conserto_local._tirar_janela`
+            ef["de"], ef["ate"] = f(ef["de"]), f(ef["ate"])
     for lista in ("fx", "sfx"):
         for x in novo.get(lista, []):
             x["t"] = f(x["t"])
