@@ -35,3 +35,20 @@ def test_volta_final_tira_o_item_que_ainda_falha():
     edl["origem"][CL.PEDIDO_AO_DIRETOR] = ["janela_tela", "texto_objeto", "texto_atras", "quadro"]   # o que a volta final grava
     novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": _linhas(edl)}))
     assert rest == [] and any("sai do filme" in f for f in feitos)
+
+
+def test_na_volta_final_o_item_visto_pelo_olho_sai_em_vez_de_reforcar():
+    from motor.etapas import conserto_local as CL
+    from motor.etapas.qa import pedido_atendido as PA
+    from test_onda11_pedido_atendido import _edl_base, _qa, _so_janela
+    edl = _edl_base()
+    edl["origem"]["itens_pedido"] = [edl["origem"]["itens_pedido"][1]]
+    it = edl["origem"]["itens_pedido"][0]
+    it.update(ref="ef_t", entrou=True, quando=[9.0, 11.0])
+    edl["efeitos"].append({"id": "ef_t", "tipo": "texto_objeto", "de": 9.0, "ate": 11.0, "plano": "P3", "texto": "vira filme", "sentido": "sai"})
+    olho = {"respostas": {"microfone": {"atendido": False, "confianca": 0.9, "justificativa": "título parado"}}}
+    linhas = PA.julgar_itens(PA.conferir_itens_edl(edl), olho)
+    edl["origem"][CL.VOLTA_FINAL_ORIGEM] = True
+    novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": linhas}))
+    assert rest == [] and any("sai do filme" in f for f in feitos) and not any("reforçado" in f for f in feitos)
+    assert any(r.startswith("NÚCLEO DO CONCEITO") for r in novo["qa"]["riscos"])

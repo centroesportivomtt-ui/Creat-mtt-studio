@@ -2393,6 +2393,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
             o_ = edl_ant.setdefault("origem", {})
             o_[conserto_local.PEDIDO_AO_DIRETOR] = sorted(set(o_.get(conserto_local.PEDIDO_AO_DIRETOR) or [])
                                                       | {"janela_tela", "texto_objeto", "texto_atras", "quadro"})
+            o_[conserto_local.VOLTA_FINAL_ORIGEM] = True
             seguidos = 0
         novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
                                                            vetor=getattr(marca_existe(arm), "chave_logo", None))
@@ -2400,6 +2401,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
         return None
+    (novo.get("origem") or {}).pop(conserto_local.VOLTA_FINAL_ORIGEM, None)
     if not feitos:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não resolve {_rotulo(ctx, p, n_ant)}; o diretor assume.",
                      dados={"detalhe": f"restantes: {', '.join(restantes) or 'nenhum'}; {conserto_local.DIAGNOSTICO or 'sem diagnóstico'}"})

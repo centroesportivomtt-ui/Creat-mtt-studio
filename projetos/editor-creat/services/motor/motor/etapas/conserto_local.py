@@ -2695,6 +2695,7 @@ MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito
 # o diretor tenta o item UMA vez; voltando a falhar sem conserto local, o item sai da conta (`desistido`, com o porquê na
 # conferência, não segura) e o conserto de imagem segue no próprio filme.
 PEDIDO_AO_DIRETOR = "pedido_ao_diretor"   # edl.origem[PEDIDO_AO_DIRETOR] = [chave do item que o diretor já tentou]
+VOLTA_FINAL_ORIGEM = "volta_final"       # edl.origem[VOLTA_FINAL_ORIGEM] = True só durante o conserto da volta final (direcao)
 
 
 def chave_item_pedido(y: dict) -> str:
@@ -2914,6 +2915,10 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
             falta.append(f"«{desc}»: item fora da lista desta versão")
             continue
         n_antes = len(falta)
+        if o.get(VOLTA_FINAL_ORIGEM) and it.get("efeito") != "janela_tela":
+            # 18/12 (prova 10): na volta final não há mais reforço nem nova tentativa: o item que ainda falha sai da conta
+            notas.append(desistir_do_item(edl, it, desc, str(y.get("motivo") or y.get("justificativa") or "não apareceu no filme")))
+            continue
         _um_item(edl, o, it, y, desc, notas, falta)
         if len(falta) > n_antes and it.get("efeito") == "janela_tela":
             from motor.etapas.qa import pedido_atendido as PA
