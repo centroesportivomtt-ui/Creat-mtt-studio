@@ -2180,6 +2180,9 @@ def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
     for m in edl.get("motion") or []:
         if float(m["de"]) < b and float(m["ate"]) > a:
             pr = m.get("props") if isinstance(m.get("props"), dict) else {}
+            # 19/12 (prova 12): a transição gráfica não segura o trecho: ao tirar, ela encolhe e fica na emenda nova (_tirar_janela)
+            if m.get("modelo") == "transicao":
+                continue
             if m.get("modelo") in TELA_CHEIA or any(pr.get(k) for k in ("logo_cliente", "logo_parceiro", "logo")):
                 return False, f"a camada {m.get('id')} ({m.get('modelo')}) mora nesse trecho"
     for p in edl.get("planos") or []:

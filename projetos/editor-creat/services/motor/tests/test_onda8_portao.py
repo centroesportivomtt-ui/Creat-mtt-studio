@@ -564,6 +564,11 @@ def test_pode_tirar_so_o_que_o_roteiro_dispensa_e_tirar_fecha_a_linha_do_tempo()
     assert CL.pode_tirar(edl, vz["V4"]) == (False, "é o bloco de convite do roteiro")
     assert CL.pode_tirar(edl, vz["V2"]) == (True, "") and CL.pode_tirar(edl, vz["V3"]) == (True, "")
     assert CL.pode_tirar({**edl, "duracao": 12.0}, vz["V2"])[1] == "o trecho é mais de 25% do filme"
+    # 19/12 (prova 12): a transição gráfica no trecho não segura; o fecho de tela cheia continua segurando
+    com_trans = {**edl, "motion": edl["motion"] + [{"id": "trans_B2", "modelo": "transicao", "de": 6.9, "ate": 7.5, "props": {}}]}
+    assert CL.pode_tirar(com_trans, vz["V2"]) == (True, "")
+    com_fecho = {**edl, "motion": edl["motion"] + [{"id": "f", "modelo": "fecho", "de": 6.9, "ate": 7.5, "props": {}}]}
+    assert CL.pode_tirar(com_fecho, vz["V2"])[0] is False
     assert CL.pode_tirar({**edl, "voz": [vz["V1"], vz["V2"], vz["V5"]]}, vz["V2"])[1] == "o filme ficaria com menos de 3 falas"
     com_logo = {**edl, "motion": [{"id": "fecho", "modelo": "rotulo", "de": 5.0, "ate": 6.0, "props": {"logo_cliente": "marcas/x/logo.svg"}}]}
     assert CL.pode_tirar(com_logo, vz["V2"])[1] == "a camada fecho (rotulo) mora nesse trecho"
