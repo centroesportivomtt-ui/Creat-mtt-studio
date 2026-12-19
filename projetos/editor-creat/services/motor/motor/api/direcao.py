@@ -140,6 +140,7 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         dados.pop("precisa_de_voce", None)   # 18/12 (prova 8): pedido novo, a pergunta da rodada anterior não vale mais
         dados.pop("volta_final_de", None)
         dados.pop("volta_mecanica_de", None)
+        dados.pop("voltas_pagas", None)
         # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
         # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
         leitura = ler_pedido(cfg, texto, formato=corpo.formato)
@@ -384,6 +385,31 @@ def parar(pid: str):
         return {"parado": True, "cancelados": cur.rowcount}
 
 
+@rotas.post("/projetos/{pid}/pedidos/{pedido_id}/revogar")
+def revogar_pedido(pid: str, pedido_id: str):
+    """19/12 (prova 12): tira um pedido da lista viva sem apagar o histórico (estado 'revogado': a direção, o conserto e a
+    conferência deixam de cobrá-lo). Só com o projeto parado (nada na fila nem rodando dele)."""
+    import re as _re
+    if not _re.fullmatch(r"pd[0-9]{1,4}", pedido_id):
+        raise HTTPException(422, "pedido inválido")
+    with _con() as (cfg, con):
+        d = _projeto(con, pid)["dados"]
+        ocupado = con.execute("SELECT COUNT(*) FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando')", (pid,)).fetchone()[0]
+        if ocupado:
+            raise HTTPException(409, "o projeto está trabalhando agora: revogue com ele parado")
+        lista = d.get("pedidos") if isinstance(d.get("pedidos"), list) else []
+        alvo = next((x for x in lista if isinstance(x, dict) and x.get("id") == pedido_id), None)
+        if alvo is None:
+            raise HTTPException(404, "pedido não encontrado")
+        alvo["estado"] = "revogado"
+        alvo["revogado_em"] = banco.agora_iso()
+        for it in alvo.get("itens") or []:
+            if isinstance(it, dict):
+                it["estado"] = "revogado"
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+        return {"revogado": pedido_id, "vivos": [x.get("id") for x in PED.vivos(d)]}
+
+
 @rotas.get("/projetos/{pid}/catalogo")
 def ler_catalogo(pid: str):
     """29/11: o catálogo do projeto (o que o diretor lê: falas F.., momentos M.., trechos por fonte) para quem escreve a direção."""
@@ -609,6 +635,7 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         d.pop("precisa_de_voce", None)     # 18/12 (prova 7): respondida a pergunta, a tela não mostra mais "precisa de você"
         d.pop("volta_final_de", None)      # 18/12 (prova 9): pedido novo, a volta final grátis volta a valer
         d.pop("volta_mecanica_de", None)
+        d.pop("voltas_pagas", None)
         novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         avisar_leitura(con, pid, leitura, versao=versao)

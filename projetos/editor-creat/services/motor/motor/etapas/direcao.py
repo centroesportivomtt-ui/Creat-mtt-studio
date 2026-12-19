@@ -1852,6 +1852,14 @@ def rodar(ctx) -> dict:
             # (p_03f1398673: v27 devolveu o trecho da v26). Nada monta; o pipeline para e pergunta ao dono numa frase.
             return sem_versao(ctx, p, correcao, f"o diretor já tentou {repetido} e voltou no mesmo ponto; repetir daria o mesmo filme",
                               "conserto_local")
+        from motor import pipeline as _PL
+        teto = _PL.teto_do_filme(ctx.cfg, ctx.con, p)
+        if teto:
+            # 19/12 (prova 12, teto por filme): nada de diretor pago a mais; o pipeline troca pela volta final grátis ou para
+            r = sem_versao(ctx, p, correcao, teto, "conserto_local")
+            r["teto"] = True
+            r["corrigir_qa"] = correcao.get("corrigir_qa")
+            return r
     if (ctx.job.get("entrada") or {}).get("direcao_manual"):
         return _direcao_manual(ctx, arm, indice, chave, catalogo, pedido_res, ctx.job["entrada"], nome_projeto=nome)
     from motor.cerebro import edl_fixo

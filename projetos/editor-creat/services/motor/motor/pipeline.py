@@ -33,6 +33,47 @@ VOLTA_MECANICA = "volta_mecanica_de"     # 19/12 (prova 12): dados[VOLTA_MECANIC
 # a menos é melhor que um filme travado".
 MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 
+# 19/12 (prova 12, pedido da produção: «a meta tem que ser garantida pelo sistema»): teto duro por filme. Depois da direção inicial
+# o diretor pago volta no máximo MAX_VOLTAS_PAGAS vez(es); e com o filme em TETO_USD_FILME ou mais, nada pago a mais. No teto a
+# correção vira a volta final grátis (o item do conceito que não cabe sai e fica nos riscos; imagem, legenda, cor e som de fundo
+# são consertados no filme). O que ainda segurar depois dela para e pergunta, sem gastar. Versão reprovada nunca é entregue
+# (regra do dono de 17/11, etapas/entrega.py).
+VOLTAS_PAGAS = "voltas_pagas"            # dados[VOLTAS_PAGAS] = direções pagas de correção nesta rodada
+MAX_VOLTAS_PAGAS = 1
+TETO_USD_FILME = 4.0
+
+
+def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | None:
+    """O motivo, numa frase, quando a correção não pode mais chamar o diretor pago; None quando pode."""
+    import time as _t
+    d = _dados(con, projeto)
+    if _cerebro_fixo(d):
+        return None
+    if int(d.get(VOLTAS_PAGAS) or 0) >= MAX_VOLTAS_PAGAS:
+        return f"o diretor pago já voltou {MAX_VOLTAS_PAGAS} vez neste filme (teto por filme)"
+    r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
+    if r and r.get("inicio") and not r.get("fechado"):
+        try:
+            c = float(custo_da_rodada(cfg, projeto, float(r["inicio"]), float(agora if agora is not None else _t.time()))["custo_usd"])
+        except Exception:  # noqa: BLE001 - sem o livro de gastos, vale só o teto de voltas
+            c = 0.0
+        if c >= TETO_USD_FILME:
+            return f"o filme já gastou US$ {c:.2f} (teto de US$ {TETO_USD_FILME:.0f} por filme)".replace(".", ",")
+    return None
+
+
+def contar_volta_paga(d: dict, job: dict, saida: dict) -> bool:
+    """Depois da direção: a correção automática que saiu do diretor pago (custo > 0) conta no teto da rodada."""
+    ent = job.get("entrada") if isinstance(job.get("entrada"), dict) else {}
+    try:
+        pago = float(saida.get("custo_usd") or 0) > 0
+    except (TypeError, ValueError):
+        pago = False
+    if saida.get("versao") and not saida.get("sem_versao") and "corrigir_qa" in ent and pago:
+        d[VOLTAS_PAGAS] = int(d.get(VOLTAS_PAGAS) or 0) + 1
+        return True
+    return False
+
 
 def volta_final_cabe(d: dict, saida: dict) -> bool:
     """A rodada ia parar: cabe UMA volta final grátis quando tudo que segura é imagem, legenda, cor, som de fundo ou o conceito do
@@ -134,6 +175,19 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 est[str(saida["versao"])] = str(saida["cerebro"])
                 d[ESTRATEGIAS] = dict(list(est.items())[-60:])
             con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        if saida.get("versao") and not saida.get("sem_versao"):
+            _mexer_dados(con, projeto, lambda d: contar_volta_paga(d, job, saida))
+        if saida.get("teto") and saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
+            d = _dados(con, projeto)
+            cq = saida.get("corrigir_qa") if isinstance(saida.get("corrigir_qa"), dict) else {}
+            if volta_final_cabe(d, cq) and not _cerebro_fixo(d):
+                # 19/12 (teto por filme): no lugar do diretor pago, a volta final grátis
+                d[VOLTA_MECANICA if d.get(VOLTA_FINAL) else VOLTA_FINAL] = saida["de"]
+                con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+                banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": cq, "versao_anterior": saida["de"], "volta_final": True},
+                                 prioridade=1)
+                banco.mudar_estado(con, projeto, "dirigindo", "Teto do filme: sem gastar mais, consertando no próprio filme o que ainda segura.")
+                return
         if saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
             # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
             # tentativa tem defeito e não é mostrada). Para antes de gastar mais, com a frase do que falta da última tentativa.
@@ -552,6 +606,7 @@ def _fechar_rodada(d: dict) -> None:
     d.pop("laco", None)
     d.pop(VOLTA_FINAL, None)                    # 18/12 (prova 9): a volta final grátis é por pedido
     d.pop(VOLTA_MECANICA, None)
+    d.pop(VOLTAS_PAGAS, None)                   # 19/12: o teto de voltas pagas é por pedido
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:
