@@ -139,6 +139,7 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         dados["pedido"] = {"texto": texto[:200], "tipo_video": tipo, "modo": corpo.modo, **({"cliente": corpo.cliente} if corpo.cliente else {})}
         dados.pop("precisa_de_voce", None)   # 18/12 (prova 8): pedido novo, a pergunta da rodada anterior não vale mais
         dados.pop("volta_final_de", None)
+        dados.pop("volta_mecanica_de", None)
         # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
         # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
         leitura = ler_pedido(cfg, texto, formato=corpo.formato)
@@ -607,6 +608,7 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         d.pop("barradas_portao", None)     # 16/12 (fecho da onda 9): a cota do portão também é por pedido
         d.pop("precisa_de_voce", None)     # 18/12 (prova 7): respondida a pergunta, a tela não mostra mais "precisa de você"
         d.pop("volta_final_de", None)      # 18/12 (prova 9): pedido novo, a volta final grátis volta a valer
+        d.pop("volta_mecanica_de", None)
         novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         avisar_leitura(con, pid, leitura, versao=versao)

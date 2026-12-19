@@ -27,16 +27,24 @@ MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o con
 # v15 barradas no portão gastaram 2 das 3 tentativas e a v16, a 1a montagem da rodada, já era a última.
 MAX_TENTATIVAS_TOTAL = 6
 VOLTA_FINAL = "volta_final_de"           # 18/12 (prova 9): dados[VOLTA_FINAL] = a tentativa que já ganhou a volta final grátis
+VOLTA_MECANICA = "volta_mecanica_de"     # 19/12 (prova 12): dados[VOLTA_MECANICA] = a tentativa que ganhou a volta mecânica
+# 19/12 (prova 12, v38): o que a volta final ainda deixa e o conserto resolve sem decidir nada (a palavra duvidosa SAI da legenda,
+# a própria checagem diz isso). Parar e perguntar "tiro a palavra?" travou o filme por 2 palavras; a regra da produção é "uma frase
+# a menos é melhor que um filme travado".
+MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 
 
 def volta_final_cabe(d: dict, saida: dict) -> bool:
     """A rodada ia parar: cabe UMA volta final grátis quando tudo que segura é imagem, legenda, cor, som de fundo ou o conceito do
-    pedido (nada de fala) e esta rodada ainda não a teve."""
+    pedido (nada de fala) e esta rodada ainda não a teve. Depois dela, cabe mais UMA (a mecânica) só quando o que segura é
+    conserto sem escolha (MECANICAS_FINAIS)."""
     from motor.etapas import conserto_local as CL
-    if d.get(VOLTA_FINAL):
-        return False
     barram = {c.get("id"): c for c in saida.get("checagens") or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)}
-    return bool(barram) and CL.fala_travada(barram)
+    if not barram or not CL.fala_travada(barram):
+        return False
+    if not d.get(VOLTA_FINAL):
+        return True
+    return set(barram) <= MECANICAS_FINAIS and not d.get(VOLTA_MECANICA)
 PORTAO_AUTO = "barradas_portao"        # projetos.dados[PORTAO_AUTO]: voltas da rodada que nasceram de uma barrada no portão
 INTERNAS = "internas"                  # projetos.dados["internas"]: versões que ainda não passaram em tudo que bloqueia
 ESTRATEGIAS = "estrategias"            # 17/12 (onda 10): projetos.dados["estrategias"][versao] = o caminho que a fez (saida.cerebro)
@@ -417,7 +425,7 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         # 18/12 (prova 9; regra da produção "uma frase a menos é melhor que um filme travado"): antes de parar e perguntar, UMA volta
         # final só com o conserto grátis: o item do conceito que não cabe sai da conta (núcleo fica à vista nos riscos) e imagem,
         # legenda, cor e som de fundo são consertados no próprio filme. Nunca o diretor pago (direcao: volta_final).
-        d[VOLTA_FINAL] = alvo
+        d[VOLTA_MECANICA if d.get(VOLTA_FINAL) else VOLTA_FINAL] = alvo
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
         con.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=? AND id=? AND estado IN ('montando','montada','reprovada_qa','aprovada_qa')",
                     (projeto, alvo))
@@ -543,6 +551,7 @@ def _fechar_rodada(d: dict) -> None:
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): as barradas no portão também são por pedido
     d.pop("laco", None)
     d.pop(VOLTA_FINAL, None)                    # 18/12 (prova 9): a volta final grátis é por pedido
+    d.pop(VOLTA_MECANICA, None)
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:

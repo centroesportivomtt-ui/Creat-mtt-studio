@@ -52,3 +52,11 @@ def test_na_volta_final_o_item_visto_pelo_olho_sai_em_vez_de_reforcar():
     novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": linhas}))
     assert rest == [] and any("sai do filme" in f for f in feitos) and not any("reforçado" in f for f in feitos)
     assert any(r.startswith("NÚCLEO DO CONCEITO") for r in novo["qa"]["riscos"])
+
+
+def test_depois_da_volta_final_a_palavra_duvidosa_ganha_a_volta_mecanica_uma_vez():
+    # 19/12 (prova 12, v38): a volta final deixou só 2 palavras duvidosas na legenda e o editor parou para perguntar
+    d = {PL.VOLTA_FINAL: "v37"}
+    assert PL.volta_final_cabe(d, _saida("legenda_palavras"))
+    assert not PL.volta_final_cabe(d, _saida("legenda_palavras", "estab_borda"))
+    assert not PL.volta_final_cabe({PL.VOLTA_FINAL: "v37", PL.VOLTA_MECANICA: "v38"}, _saida("legenda_palavras"))
