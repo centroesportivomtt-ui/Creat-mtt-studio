@@ -265,7 +265,7 @@ def test_registro_so_entra_quando_o_contrato_aceita_e_roda_no_portao(monkeypatch
     está na lista do portão (só áudio e análises, sem o vídeo)."""
     assert "legenda_palavras" in QA.CHECAGENS_AUDIO and "legenda_palavras" in QA.NOVAS_ONDA9
     com = QA.registradas(QA._BASE, QA.NOVAS_ONDA3 + QA.NOVAS_ONDA9, (QA.ids_do_schema() or set()) | {"legenda_palavras"})
-    assert com[-2:] == ("legenda_palavras", "olho_ia")
+    assert com[-3:] == ("legenda_palavras", "duracao_pedida", "olho_ia")   # 19/12: duracao_pedida (prova 11)
     sem = QA.registradas(QA._BASE, QA.NOVAS_ONDA3 + QA.NOVAS_ONDA9, (QA.ids_do_schema() or set()) - {"legenda_palavras"})
     assert "legenda_palavras" not in sem
     chamadas = []

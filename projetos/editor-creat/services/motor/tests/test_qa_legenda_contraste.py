@@ -44,8 +44,11 @@ def _edl(legenda=True, motion=None):
 def _rodar(final, edl, ov):
     from motor.etapas import qa
     rel = qa.conferir(final, edl, config.carregar(), overlay_dir=str(ov), so=["legenda_contraste"])
-    assert rel["aprovado"], "legenda_contraste é aviso: nunca reprova a versão"
-    return rel["checagens"][0]
+    c = rel["checagens"][0]
+    # 19/12 (prova 11): abaixo de 3:1 segura a entrega (vai ao conserto grátis); entre 3 e 4,5:1 segue aviso
+    pior = ((c.get("valor") or {}).get("pior") or {}).get("razao")
+    assert rel["aprovado"] is not (pior is not None and pior < 3.0), c.get("detalhe")
+    return c
 
 
 def test_razao_wcag():
@@ -63,7 +66,8 @@ def test_razao_wcag():
 def test_contraste_da_legenda(tmp_path, dados, fundo, contorno, passa):
     final, ov = _cena(tmp_path, fundo, contorno)
     c = _rodar(final, _edl(), ov)
-    assert c["ok"] is passa and not c["bloqueia"], c["detalhe"]
+    pior = ((c.get("valor") or {}).get("pior") or {}).get("razao")
+    assert c["ok"] is passa and c["bloqueia"] is (pior is not None and pior < 3.0), c["detalhe"]   # 19/12: segura abaixo de 3:1
     pior = c["valor"]["pior"]["razao"]
     assert (pior >= 3.0) is passa, pior
     if not passa:

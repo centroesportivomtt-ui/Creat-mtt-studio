@@ -36,7 +36,7 @@ def test_legenda_cinema_nunca_fina_pequena_ou_espacada():
 
 def test_contraste_abaixo_de_3_segura():
     from motor.etapas.qa import legenda_contraste as LC
-    assert LC.MINIMO_BLOQUEIO == 3.0 and LC.BLOQUEIA is True
+    assert LC.MINIMO_BLOQUEIO == 3.0
 
 
 # 3) etiqueta de crédito

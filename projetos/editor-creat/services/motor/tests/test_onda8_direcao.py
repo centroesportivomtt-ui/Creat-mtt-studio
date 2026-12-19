@@ -696,7 +696,8 @@ def test_estilo_sem_prova_sumido_ou_de_modelo_nao_paginado_fica_a_legenda_da_lin
     # estilo de OUTRO modelo que não o da legenda do EDL é ignorado pelo overlay (EDL mexido à mão não mistura estilos)
     e2 = _edl_de_fala("legenda_cinema")
     e2["legendas"]["acervo"] = {"id": "x", "modelo": "legenda_cinetica", "props": {"tamanho": 200}}
-    assert OV.estilo_do_acervo(e2, "legenda_cinema") == {} and "tamanho" not in OV.camadas_legenda(e2)[0]["props"]
+    # 19/12 (prova 11): a legenda_cinema tem o piso de leitura (60 px), nunca o 200 de outro modelo
+    assert OV.estilo_do_acervo(e2, "legenda_cinema") == {} and OV.camadas_legenda(e2)[0]["props"]["tamanho"] == OV.CINEMA_PISO_TAMANHO
 
 
 def test_direcao_escolhe_legenda_por_personalidade_e_o_filme_resolve(nav):
@@ -782,7 +783,7 @@ def test_direcao_antiga_resolve_igual_e_sem_rastro_da_onda8(dados):
 
 
 def test_legenda_sem_estilo_do_acervo_sai_como_antes():
-    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida"}, 6),
+    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida", "tamanho", "peso", "espaco", "veu"}, 6),   # 19/12: piso de leitura
                                 ("legenda", {"palavras", "y", "porPagina", "tamanho", "largura"}, 3)):
         edl = _edl_de_fala(modelo)
         cams = OV.camadas_legenda(edl)
