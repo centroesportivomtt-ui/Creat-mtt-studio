@@ -156,6 +156,34 @@ def _y_trecho(lg: dict, de: float, ate: float, padrao: float) -> float:
 ESTILO_FORA = ("palavras", "paginas", "texto", "frases", "ritmo", "inicio", "y", "base", "topo", "saida", "destaqueTrechos")
 
 
+# 19/12 (prova 11, diretor de produção: "letra fina, caixa alta espaçada, pequena, branca sobre a camisa branca"; o acervo
+# «cinema-gelo-tech» pedia 42 px, peso 400 e 0,2em). O padrão da casa é peso forte e corpo que lê no celular: a linha comum da
+# legenda_cinema nunca fica abaixo de 60 px nem de peso 700, o espaçamento não passa de 0,05em e o véu escuro fica ligado.
+CINEMA_PISO_TAMANHO = 60
+CINEMA_PISO_PESO = 700
+CINEMA_TETO_ESPACO_EM = 0.05
+
+
+def piso_leitura_cinema(props: dict) -> dict:
+    try:
+        props["tamanho"] = max(CINEMA_PISO_TAMANHO, int(float(props.get("tamanho") or 0)))
+    except (TypeError, ValueError):
+        props["tamanho"] = CINEMA_PISO_TAMANHO
+    try:
+        props["peso"] = max(CINEMA_PISO_PESO, int(float(props.get("peso") or 0)))
+    except (TypeError, ValueError):
+        props["peso"] = CINEMA_PISO_PESO
+    esp = str(props.get("espaco") or "")
+    try:
+        em = float(esp[:-2]) if esp.endswith("em") else None
+    except ValueError:
+        em = None
+    if em is None or em > CINEMA_TETO_ESPACO_EM:
+        props["espaco"] = f"{CINEMA_TETO_ESPACO_EM}em"
+    props["veu"] = True
+    return props
+
+
 def estilo_do_acervo(edl: dict, modelo: str) -> dict:
     ac = (edl.get("legendas") or {}).get("acervo")
     if not isinstance(ac, dict) or not isinstance(ac.get("props"), dict):
@@ -309,6 +337,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.72)), "porPagina": por, "saida": "corte" if emenda else "fade"}
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima
             props.update({k: v for k, v in est.items() if k != "porPagina"})
+        piso_leitura_cinema(props)                            # 19/12 (prova 11): nunca letra fina, pequena e espaçada
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
         bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
         if bases and junto(chips) + junto(series) >= junto(ganchos):

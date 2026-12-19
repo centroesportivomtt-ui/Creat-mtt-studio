@@ -20,6 +20,8 @@ de EDL), as restrições vivas que a direção grava no EDL (`origem.restricoes`
 """
 from __future__ import annotations
 
+import re
+
 from motor import pedido as PED
 
 ID, BLOQUEIA = "pedido_atendido", True
@@ -402,6 +404,8 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
         ts = tempos_do_item(x, dur)
         seq = (" (sequência no tempo: as palavras estão EM MOVIMENTO entre um quadro e o outro; julgue o trajeto, não um quadro só)"
                if x.get("efeito") == "texto_objeto" else "")
+        if re.search(r"\b(?:fone|headset|concha)\b", str(x.get("descricao") or "").lower()):   # 19/12 (prova 11): palavra no ouvido de quem não usa fone não vale
+            seq += " ATENÇÃO: só vale se a pessoa do quadro estiver de fone/headset visível e a palavra entrar nele."
         linhas_txt.append(f"- ITEM {x['id']}: {x['descricao']} · ver: {x.get('verificar') or '-'} · quadros aos "
                           + ", ".join(f"{t:.2f} s" for t in ts) + seq)
         for k, t in enumerate(ts):

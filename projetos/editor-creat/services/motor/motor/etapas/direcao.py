@@ -1965,6 +1965,8 @@ def rodar(ctx) -> dict:
         r["usos"] = usos_leitor + r["usos"]
     tempos = dict(r.get("tempos") or {}, leitura_analises=round(t_leitura, 2), etapa=round(time.monotonic() - t_etapa, 2))
     r["edl"]["origem"]["tempos_direcao"] = tempos     # 17/12: onde foi cada minuto da direção (medida de tempo da onda 11)
+    from motor.etapas import duracao_pedida as DPED
+    DPED.marcar(r["edl"], pedido, r.get("direcao"))     # 19/12 (prova 11): pedido 90 s e filme 61 s não passa calado
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])

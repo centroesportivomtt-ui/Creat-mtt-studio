@@ -37,8 +37,11 @@ import numpy as np
 # no olho, 3 dos 4 ainda se leem pelo tamanho (330 px, sombra dura). A régua mede certo; o limite de 3:1 para a chave gigante
 # ainda não foi calibrado contra "ilegível de verdade", por isso não liga o bloqueio.
 BLOQUEIO_LIGADO = False
-ID, BLOQUEIA = "legenda_contraste", BLOQUEIO_LIGADO
+ID, BLOQUEIA = "legenda_contraste", True
 MINIMO = 4.5
+# 19/12 (prova 11, diretor de produção: "o 2,0:1 tem que BARRAR e ir para o conserto grátis"): abaixo de 3:1 a legenda segura
+# a entrega (o conserto engrossa, contorna, troca a cor da chave ou sai do chip); entre 3 e 4,5:1 continua aviso.
+MINIMO_BLOQUEIO = 3.0
 AMOSTRAS = 24
 PASSO_MIN = 0.5
 MODELOS_LEGENDA = {"legenda", "legenda_cinetica", "legenda_cinema", "legenda_revelada", "legenda_adesivo", "legenda_letra"}
@@ -250,7 +253,7 @@ def checar(c):
         evid.append(c.salvar_quadro(q, f"contraste_{pior['t']:.1f}.jpg"))
     lista = ", ".join(f"{str(round(m['t'], 1)).replace('.', ',')} s «{m['texto'][:24]}» {_br(m['razao'])}:1"
                       + (f" (com {'/'.join(m['junto'])} na faixa)" if m.get("junto") else "") for m in baixas[:4])
-    return {"ok": False, "valor": val, "evidencia": evid,
+    return {"ok": False, "valor": val, "evidencia": evid, "bloqueia": pior["razao"] < MINIMO_BLOQUEIO,
             "detalhe": f"legenda com pouco contraste em {len(baixas)} de {len(medidas)} amostra(s) (pede {_br(MINIMO)}:1): {lista}"}
 
 

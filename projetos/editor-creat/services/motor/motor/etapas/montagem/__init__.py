@@ -63,6 +63,8 @@ def validar_edl(edl: dict) -> None:
             raise ErroDefinitivo(f"EDL inválido: voz {v['id']} usa fonte '{v['fonte']}' que não está em fontes")
     from motor.etapas.montagem import efeitos as EFE
     EFE.caber_no_filme(edl)                                  # 17/12 (prova 5): efeito que o conserto deixou além do fim cabe ou sai
+    from motor.etapas import credito_selo
+    credito_selo.aplicar(edl)                                # 19/12 (prova 11): etiqueta de crédito nunca vira título gigante
     pr = FX.problemas(edl)                                   # revela/salto: o que quebraria calado no render
     pr = pr + EFE.problemas(edl)                             # 17/12 (onda 11): efeitos-assinatura
     if pr:

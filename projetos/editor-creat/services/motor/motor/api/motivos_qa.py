@@ -36,6 +36,7 @@ TABELA: dict[str, tuple[str, str]] = {
     "pedido_atendido": ("Seu pedido", "Um item do que você pediu não está no filme"),
     "retencao": ("Ar morto", "Um trecho fica parado e sem fala, sem nada novo para o olho ou o ouvido"),
     "variedade": ("Mesmice", "O filme repete a música, o gancho ou o fecho dos últimos filmes"),
+    "duracao_pedida": ("Duração", "O filme ficou longe da duração que você pediu"),
     "taxa_fala": ("Fala acelerada", "A fala foi acelerada além de 1,1x sem decisão da direção"),
     # 16/12 (onda 9): regra nova da produção, "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai"
     "legenda_palavras": ("Palavra duvidosa na legenda", "A legenda tem palavra que não existe ou que a transcrição não ouviu com certeza"),
@@ -227,6 +228,7 @@ ACOES: dict[str, tuple[str, str]] = {
     "pedido_atendido": ("refaço a versão para cumprir esse item", "Refaça com o item"),
     "retencao": ("corto o trecho parado", "Corte o trecho parado"),
     "variedade": ("troco o que está repetido dos últimos filmes", "Troque o repetido"),
+    "duracao_pedida": ("refaço buscando mais material para chegar na duração pedida", "Refaça no tempo pedido"),
     "taxa_fala": ("volto a fala para a velocidade natural", "Volte a velocidade"),
     "legenda_palavras": ("tiro a palavra duvidosa da legenda", "Tire a palavra"),
     "olho_ia": ("corrijo o defeito que a revisão achou", "Corrija o defeito"),

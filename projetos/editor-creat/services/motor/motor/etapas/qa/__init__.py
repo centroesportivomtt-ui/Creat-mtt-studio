@@ -45,7 +45,7 @@ NOVAS_ONDA3 = ("pedido_atendido", "retencao", "variedade", "taxa_fala")
 # 16/12 (onda 9, regra nova da produção: "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai"):
 # legenda_palavras (bloqueia). Entra pela mesma porta das da onda 3: só quando o qa.schema.json aceita o id (o schema é de outro
 # escritor; o patch está em /tmp/claude-0/onda9/qa_schema_legenda_palavras.patch). Roda também no portão (CHECAGENS_AUDIO).
-NOVAS_ONDA9 = ("legenda_palavras",)
+NOVAS_ONDA9 = ("legenda_palavras", "duracao_pedida")   # 19/12: duracao_pedida (avisa com o porquê; etapas/duracao_pedida.py)
 
 
 def ids_do_schema() -> set[str] | None:

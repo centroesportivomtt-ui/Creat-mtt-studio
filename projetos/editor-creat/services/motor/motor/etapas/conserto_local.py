@@ -2749,9 +2749,59 @@ def _reforcar(edl: dict, e: dict, tipo: str) -> str:
     return f"{de:.1f}-{e['ate']:.1f} s".replace(".", ",")
 
 
-def _anfitriao(edl: dict, it: dict) -> tuple[dict, float, float] | None:
-    """Plano de fala para o efeito que ficou de fora: o mais longo com voz da mesma fonte por cima, do bloco do item primeiro."""
+ANCORAS_FONE = ("orelha", "orelha_esq", "orelha_dir")
+
+
+def e_do_fone(it: dict) -> bool:
     spec = it.get("spec") or {}
+    return spec.get("ancora") in ANCORAS_FONE or bool(re.search(r"\b(?:fone|headset|concha)\b", str(it.get("descricao") or "").lower()))
+
+
+def fonte_do_fone(edl: dict, sem: str | None = None) -> str | None:
+    """19/12 (prova 11: «GENTE» entrou no ouvido do anfitrião, sem fone). A câmera de quem usa o fone é a dos outros efeitos do
+    conceito (a janela que vira tela, a palavra que sai do microfone do headset): a fonte com mais efeitos, fora o próprio item."""
+    planos = {p.get("id"): p for p in edl.get("planos") or []}
+    conta: dict[str, int] = {}
+    for e in edl.get("efeitos") or []:
+        if e.get("id") == sem or e.get("tipo") not in ("janela_tela", "texto_objeto"):
+            continue
+        if e.get("tipo") == "texto_objeto" and e.get("ancora") in ANCORAS_FONE:
+            continue
+        p = planos.get(e.get("plano"))
+        if p and p.get("fonte"):
+            conta[p["fonte"]] = conta.get(p["fonte"], 0) + 1
+    return max(conta, key=conta.get) if conta else None
+
+
+def _plano_do_fone(edl: dict, it: dict, fonte: str, dur: float, sem: str | None = None) -> tuple[dict, float, float] | None:
+    """O plano da câmera do fone mais perto do tempo pedido (ou do bloco), com folga para o efeito."""
+    q = it.get("quando") or []
+    blocos = {b.get("id"): b for b in edl.get("blocos") or []}
+    b = blocos.get(it.get("bloco")) or {}
+    alvo = float(q[0]) if q and q[0] is not None else float(b.get("t0") or 0.0)
+    cands = [p for p in edl.get("planos") or [] if p.get("fonte") == fonte and "~" not in str(p.get("id"))
+             and float(p["t1"]) - float(p["t0"]) >= EFEITO_MIN_S + 0.1]
+    if not cands:
+        return None
+    def dist(p):
+        a, bb = float(p["t0"]), float(p["t1"])
+        return 0.0 if a <= alvo <= bb else min(abs(a - alvo), abs(bb - alvo))
+    p = min(cands, key=dist)
+    a, bb = float(p["t0"]), float(p["t1"])
+    de = min(max(a + 0.1, alvo), bb - EFEITO_MIN_S)
+    return p, round(de, 3), round(min(bb - 0.05, de + dur), 3)
+
+
+def _anfitriao(edl: dict, it: dict) -> tuple[dict, float, float] | None:
+    """Plano de fala para o efeito que ficou de fora: o mais longo com voz da mesma fonte por cima, do bloco do item primeiro.
+    19/12: a palavra que ENTRA no fone vai para a câmera de quem usa o fone (`fonte_do_fone`), não para quem fala."""
+    spec = it.get("spec") or {}
+    if e_do_fone(it):
+        f = fonte_do_fone(edl)
+        if f:
+            lugar = _plano_do_fone(edl, it, f, float(spec.get("dur") or EFEITO_DUR_PADRAO.get(it.get("efeito"), 2.5)))
+            if lugar:
+                return lugar
     dur = float(spec.get("dur") or EFEITO_DUR_PADRAO.get(it.get("efeito"), 2.5))
     cands = []
     for p in edl.get("planos") or []:
@@ -2939,6 +2989,22 @@ def _um_item(edl: dict, o: dict, it: dict, y: dict, desc: str, notas: list, falt
     from motor.etapas.qa import pedido_atendido as PA
     tipo = it.get("efeito")
     e = PA._efeito_no_edl(edl, it)
+    if e is not None and tipo == "texto_objeto" and e_do_fone(it):
+        # 19/12 (prova 11): a palavra do fone sobre quem não usa fone vai para a câmera do fone (uma vez por item)
+        f = fonte_do_fone(edl, sem=e.get("id"))
+        planos = {p.get("id"): p for p in edl.get("planos") or []}
+        atual = (planos.get(e.get("plano")) or {}).get("fonte")
+        mem = o.setdefault(MEMORIA_PEDIDO, {})
+        if f and atual != f and not mem.get("fone:" + str(e.get("id"))):
+            lugar = _plano_do_fone(edl, it, f, max(EFEITO_MIN_S, float(e["ate"]) - float(e["de"])))
+            if lugar:
+                p, de, ate = lugar
+                e.update(de=de, ate=ate, plano=p["id"])
+                it.update(quando=[de, ate], plano=p["id"])
+                mem["fone:" + str(e.get("id"))] = 1
+                notas.append(f"pedido «{desc}»: a palavra vai para a câmera de quem usa o fone ({de:.1f}-{ate:.1f} s no plano {p['id']})"
+                             .replace(".", ",", 2))
+                return
     if e is not None and y.get("por") == "olho":
         mem = o.setdefault(MEMORIA_PEDIDO, {})
         n = int(mem.get(e["id"], 0))
