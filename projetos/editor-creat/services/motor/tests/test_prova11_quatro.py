@@ -82,3 +82,37 @@ def test_palavra_do_fone_vai_para_a_camera_do_fone():
                                                           "valor": {"itens": [], "conceito": linhas}, "detalhe": "x"}]})
     e = next(x for x in novo["efeitos"] if x["id"] == "ef_B1_c0")
     assert e["plano"] == "P02" and any("câmera de quem usa o fone" in f for f in feitos)
+
+
+# prova 12: o fecho sem logo (cartão de texto) ganha a logo da marca da peça sem diretor
+def _edl_fecho():
+    return {"duracao": 87.5, "motion": [{"id": "fecho", "modelo": "cartao_tipo", "de": 85.7, "ate": 87.5,
+                                          "props": {"partes": ["Tá na linha?", "*Chama a creat.MTT.*", "@creat.mtt"], "cor": "vermelho"}}],
+            "origem": {"marca": {"dona": "creat", "nome": "creat.MTT", "logo": "assets/marca/logo_creatMTT_studio_claro.svg", "arroba": "@creat.mtt"}}}
+
+
+def test_fecho_de_texto_vira_fecho_com_logo_e_arroba():
+    from motor import pedido as PED
+    edl = _edl_fecho()
+    notas = CL.logo_no_fecho(edl)
+    f = edl["motion"][0]
+    assert notas and f["modelo"] == "fecho_logo" and f["props"]["logo"].endswith(".svg") and f["props"]["arroba"] == "@creat.mtt"
+    assert f["props"]["cta"] == ["TÁ NA LINHA?", "*CHAMA A CREAT.MTT.*"]
+    assert PED.atende({"id": "com_logo"}, edl) is True
+    assert CL.logo_no_fecho(edl) == []                          # já está certo: não mexe de novo
+
+
+def test_peca_sem_logo_vetor_nao_ganha_logo_inventada():
+    edl = _edl_fecho()
+    edl["origem"]["marca"]["logo"] = "marcas/x/logo.png"
+    assert CL.logo_no_fecho(edl) == []
+
+
+def test_conserto_resolve_regra_do_arroba_e_pedido_da_logo_sem_diretor():
+    edl = _edl_fecho()
+    qa = {"checagens": [
+        {"id": "regra_memoria", "ok": False, "bloqueia": True, "valor": {"falhas": ["c_arroba_fecho"]}, "detalhe": "x"},
+        {"id": "pedido_atendido", "ok": False, "bloqueia": True, "detalhe": "x",
+         "valor": {"itens": [{"item": "com_logo", "texto": "Voltar a logo", "estado": "nao_atendido"}], "conceito": []}}]}
+    novo, feitos, rest = CL.consertar(edl, qa)
+    assert rest == [] and any("logo animada" in f for f in feitos) and novo["motion"][0]["modelo"] == "fecho_logo"

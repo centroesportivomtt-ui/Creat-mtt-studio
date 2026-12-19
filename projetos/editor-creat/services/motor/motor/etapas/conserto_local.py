@@ -71,7 +71,8 @@ MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo tre
 IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
                     "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras",
                     "pedido_atendido",   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
-                    "cor_medida", "legenda_contraste", "legenda_sobre_rosto")   # 17/12 (onda 12): conserto local, nunca o diretor
+                    "cor_medida", "legenda_contraste", "legenda_sobre_rosto",   # 17/12 (onda 12): conserto local, nunca o diretor
+                    "regra_memoria")     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
 # 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
 CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
 MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
@@ -724,6 +725,35 @@ def consertar_zona_segura(edl: dict, valor) -> list[str]:
     return feitos
 
 
+def logo_no_fecho(edl: dict) -> list[str]:
+    """19/12 (prova 12: o diretor fez o fecho como `cartao_tipo` só de texto; o pedido «Voltar a logo» e a regra do @ no fecho
+    barraram e a volta foi ao diretor pago). O fecho vira `fecho_logo` da marca DA PEÇA (origem.marca: logo em vetor e @), com o
+    mesmo convite que já estava escrito. Peça sem logo de marca gravada não ganha logo inventada. -> notas."""
+    marca = (edl.get("origem") or {}).get("marca") or {}
+    logo, arroba = marca.get("logo"), marca.get("arroba")
+    if not logo or not str(logo).lower().endswith((".svg", ".pdf")):
+        return []
+    motion = edl.get("motion") or []
+    dur = float(edl.get("duracao") or 0)
+    fecho = next((m for m in motion if m.get("id") == "fecho" or str(m.get("modelo") or "").startswith("fecho")), None)
+    if fecho is None:
+        fecho = max((m for m in motion if float(m.get("ate") or 0) >= dur - 0.3), key=lambda m: float(m.get("de") or 0), default=None)
+    if fecho is None:
+        return []
+    pr = fecho.get("props") if isinstance(fecho.get("props"), dict) else {}
+    if fecho.get("modelo") == "fecho_logo" and pr.get("logo") and (pr.get("arroba") or not arroba):
+        return []
+    textos = [str(x) for x in (pr.get("cta") or pr.get("partes") or pr.get("linhas") or []) if x and "@" not in str(x)]
+    cta = [t.upper() if not t.startswith("*") else "*" + t.strip("*").upper() + "*" for t in textos[:2]] or ["CHAMA", f"*A {str(marca.get('nome') or '').upper()}*"]
+    antes = fecho.get("modelo")
+    fecho["modelo"] = "fecho_logo"
+    fecho["props"] = {"cta": cta, "apoio": f"{marca.get('nome') or ''} · {arroba}".strip(" ·") if arroba else (marca.get("nome") or ""),
+                      **({"arroba": arroba} if arroba else {}), "logo": logo}
+    fecho["id"] = fecho.get("id") or "fecho"
+    return [f"fecho: {antes} vira fecho com a logo animada da marca em vetor e o @ ({float(fecho['de']):.1f}-{float(fecho['ate']):.1f} s)"
+            .replace(".", ",", 2)]
+
+
 def consertar_logo(edl: dict, vetor=None, apagar: bool = False) -> list[str]:
     """09/12 (teste no ar): versão dirigida antes da logo em vetor guarda `marcas/<cliente>/logo.png` no fecho e a conferência
     reprova ("não é vetor"). Não é caso de diretor: a chave troca para o SVG da mesma marca (`vetor(slug)` vetoriza na hora, uma
@@ -1225,6 +1255,17 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         else:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
+    rm = barram.get("regra_memoria")
+    if rm:
+        falhas = set(((rm.get("valor") or {}) if isinstance(rm.get("valor"), dict) else {}).get("falhas") or [])
+        if falhas and falhas <= {"c_arroba_fecho"}:
+            nl = logo_no_fecho(novo)
+            feitos += nl
+            if not nl and not any("@" in str((m.get("props") or {})) for m in novo.get("motion") or [] if m.get("id") == "fecho"):
+                restantes.append("regra_memoria")
+        else:
+            restantes.append("regra_memoria")
+            DIAGNOSTICO["regra_memoria"] = f"regras da memória que só o diretor refaz: {', '.join(sorted(falhas)) or 'sem detalhe'}"
     pa = barram.get("pedido_atendido")
     if pa:
         # 17/12 (onda 11, A2): item do conceito do pedido que não está no filme (a janela que vira tela, as palavras do microfone):
@@ -1232,9 +1273,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         # do pedido antigo (logo, @, música, formato) seguem indo ao diretor, como antes.
         val = pa.get("valor") if isinstance(pa.get("valor"), dict) else {}
         velhos = [x for x in val.get("itens") or [] if isinstance(x, dict) and x.get("estado") == "nao_atendido"]
+        if any(x.get("item") in ("com_logo", "com_arroba") for x in velhos):
+            feitos += logo_no_fecho(novo)            # 19/12 (prova 12): logo e @ no fecho sem diretor
+            from motor import pedido as PED
+            velhos = [x for x in velhos if not (x.get("item") in ("com_logo", "com_arroba")
+                                                and PED.atende({"id": x.get("item")}, novo) is True)]
         notas, falta = consertar_itens_pedido(novo, val.get("conceito") or [], fontes)
         feitos += notas
-        if velhos or falta or not notas:
+        conceito_falhou = any(isinstance(y, dict) and y.get("estado") == "nao_atendido" for y in val.get("conceito") or [])
+        if velhos or falta or (conceito_falhou and not notas):
             restantes.append("pedido_atendido")
             partes = ([f"itens do pedido que só o diretor refaz: {', '.join(str(x.get('texto') or x.get('item')) for x in velhos[:4])}"]
                       if velhos else []) + falta[:4]
@@ -3049,7 +3096,7 @@ CHECAGENS_SEM_FALA = frozenset({
     "legenda_palavras",                                                                             # texto da legenda
     "true_peak", "lufs", "tom_sala_sem_voz",                                                        # som de fundo e master
     "cobertura_sintonia",                                                                           # a imagem sobre a fala
-    "pedido_atendido", "variedade",
+    "pedido_atendido", "variedade", "regra_memoria",
 })
 ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava
 SAT_COMP_MAX = 1.4
