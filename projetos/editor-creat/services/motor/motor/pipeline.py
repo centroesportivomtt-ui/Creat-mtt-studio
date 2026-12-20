@@ -163,7 +163,7 @@ def depois(con, job: dict, saida: dict | None) -> None:
         tentar_dirigir(con, projeto)
     elif etapa == "catalogo":
         # 16/12: catálogo novo = pedido novo (primeira direção, pedido com ajustes de uma versão, "refazer do catálogo"): rodada nova
-        _mexer_dados(con, projeto, _fechar_rodada)
+        _mexer_dados(con, projeto, lambda d: _rodada_nova(d, job))
         banco.enfileirar(con, "direcao", projeto, entrada=saida, prioridade=2)
     elif etapa == "direcao":
         versao = saida.get("versao") or "v1"
@@ -607,6 +607,17 @@ def _fechar_rodada(d: dict) -> None:
     d.pop(VOLTA_FINAL, None)                    # 18/12 (prova 9): a volta final grátis é por pedido
     d.pop(VOLTA_MECANICA, None)
     d.pop(VOLTAS_PAGAS, None)                   # 19/12: o teto de voltas pagas é por pedido
+
+
+def _rodada_nova(d: dict, job: dict) -> None:
+    """19/12 (prova 13): pedido novo pelo catálogo. Fecha a rodada e, se a anterior parou esperando o dono (relógio parado, sem
+    entrega), o relógio recomeça neste job: sem isto o filme novo herdava o tempo e o custo da rodada parada (prova 12: US$ 8,73)
+    e o teto por filme travava a primeira correção."""
+    _fechar_rodada(d)
+    r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
+    if r and not r.get("fechado") and r.get("parado_em"):
+        d.pop(RELOGIO, None)
+        marcar_relogio(d, job)
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:

@@ -112,6 +112,19 @@ def _transcrever_pedido(cfg, arm, chave: str) -> str:
     return " ".join(s["texto"].strip() for s in r.get("segmentos", [])).strip()
 
 
+@rotas.get("/projetos/{pid}/pedido")
+def ler_pedido_gravado(pid: str):
+    """19/12 (prova 13): o pedido gravado do projeto, inteiro (dados.pedido guarda só 200 caracteres), para repetir o mesmo
+    pedido sem mudar nada."""
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        arm = _armazem(cfg)
+        try:
+            return arm.ler_json(f"projetos/{pid}/pedido.json")
+        except FileNotFoundError:
+            raise HTTPException(404, "o projeto ainda não tem pedido") from None
+
+
 @rotas.post("/projetos/{pid}/pedido", status_code=201)
 def gravar_pedido(pid: str, corpo: PedidoEntrada):
     import validar

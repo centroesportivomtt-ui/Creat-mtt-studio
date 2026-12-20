@@ -86,3 +86,23 @@ def test_rota_revoga_o_pedido_sem_apagar_o_historico(app_conversa):
         finally:
             k.close()
         assert d["pedidos"][0]["estado"] == "revogado" and PED.vivos(d) == [] and PED.restricoes(PED.vivos(d)) == []
+
+
+def test_pedido_novo_pelo_catalogo_recomeca_o_relogio_da_rodada_parada():
+    d = {"relogio": {"inicio": 1000.0, "pausa_s": 0, "etapas": {}, "parado_em": 5000.0}, PL.VOLTAS_PAGAS: 1}
+    PL._rodada_nova(d, {"etapa": "catalogo", "atualizado": 9000.0})
+    assert d["relogio"]["inicio"] >= 9000.0 and PL.VOLTAS_PAGAS not in d
+    vivo = {"relogio": {"inicio": 1000.0, "pausa_s": 0, "etapas": {}}}
+    PL._rodada_nova(vivo, {"etapa": "catalogo", "atualizado": 9000.0})
+    assert vivo["relogio"]["inicio"] == 1000.0           # rodada andando (sem parada): o relógio segue
+
+
+def test_rota_le_o_pedido_gravado_inteiro(app_conversa):
+    from conversa_util import novo_projeto
+    with app_conversa() as c:
+        pid = novo_projeto(c)
+        assert c.get(f"/v1/projetos/{pid}/pedido").status_code == 404
+        texto = "PROVA " + "x" * 600
+        assert c.post(f"/v1/projetos/{pid}/pedido", json={"texto": texto, "duracao_alvo": 90, "modo": "ultra"}).status_code == 201
+        r = c.get(f"/v1/projetos/{pid}/pedido")
+        assert r.status_code == 200 and r.json()["texto"] == texto and r.json()["duracao_alvo"] == 90
