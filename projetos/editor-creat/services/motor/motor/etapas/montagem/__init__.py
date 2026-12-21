@@ -91,7 +91,8 @@ def validar_edl(edl: dict) -> None:
     EFE.caber_no_filme(edl)                                  # 17/12 (prova 5): efeito que o conserto deixou além do fim cabe ou sai
     from motor.etapas import credito_selo
     credito_selo.aplicar(edl)                                # 19/12 (prova 11): etiqueta de crédito nunca vira título gigante
-    engolir_planos_minimos(edl)                              # 21/12 (prova 15): plano menor que um quadro não derruba a montagem
+    from motor.etapas.montagem import invariantes as _INV
+    _INV.consertar(edl)                                      # 21/12: as invariantes do render (o mesmo conserto da etapa)
     pr = FX.problemas(edl)                                   # revela/salto: o que quebraria calado no render
     pr = pr + EFE.problemas(edl)                             # 17/12 (onda 11): efeitos-assinatura
     if pr:
@@ -730,7 +731,12 @@ def etapa_montagem(ctx) -> dict:
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
-    engolir_planos_minimos(edl)                              # 21/12 (prova 15): gravado no EDL que a conferência lê
+    from motor.etapas.montagem import invariantes as INV    # 21/12 (varredura de 206 EDLs): as invariantes do render, gravadas
+    notas_inv, probs_inv = INV.consertar(edl)                # no EDL que a conferência lê (plano mínimo, pisca preto, camadas fora)
+    if notas_inv:
+        edl.setdefault("origem", {})["invariantes"] = notas_inv[:20]
+    if probs_inv:
+        raise ErroDefinitivo("EDL inválido para o render: " + "; ".join(probs_inv[:5]))
     with passos.passo("montagem.fatos", ferramenta="Claude com busca na web (fonte oficial) e leitura do rótulo nos quadros") as ps_ft:
         rel_ft = fatos.revisar(edl, ctx.cfg, Fontes(edl, arm, ctx.cfg.dados), contexto=_contexto(ctx, arm, p), projeto=p, trabalho=trabalho / "fatos")
         _achado_fatos(ps_ft, rel_ft or {})
