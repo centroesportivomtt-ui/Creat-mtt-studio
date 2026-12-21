@@ -2188,9 +2188,13 @@ def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: d
     if sai:
         riscos = edl.setdefault("qa", {}).setdefault("riscos", [])
         riscos += [a for a in LP.avisos(sai, v.get("fonte")) if a not in riscos]
+    from motor.etapas import revisao_legenda as RL
     for w in palavras:
         a, b = t0 + (float(w[0]) - float(v["s0"])) / vel, t0 + (float(w[1]) - float(v["s0"])) / vel
         txt = _palavra_limpa(w[2])
+        rev = RL.reaplicar(edl, v.get("fonte"), w)     # 21/12: a palavra que a revisão da legenda corrigiu não volta errada
+        if rev is not None:
+            txt = _palavra_limpa(rev) if rev else ""
         if txt and b > t0 - 0.05 and a < t1 + 0.05:
             base.append([round(max(t0, a), 3), round(min(t1, max(b, a + 0.04)), 3), txt] + ([0] * (n - 3) if n > 3 else []))
     leg["palavras"] = sorted(base, key=lambda w: float(w[0]))

@@ -2008,6 +2008,7 @@ def rodar(ctx) -> dict:
     tempos = dict(r.get("tempos") or {}, leitura_analises=round(t_leitura, 2), etapa=round(time.monotonic() - t_etapa, 2))
     r["edl"]["origem"]["tempos_direcao"] = tempos     # 17/12: onde foi cada minuto da direção (medida de tempo da onda 11)
     DPED.marcar(r["edl"], pedido_res, r.get("direcao"))     # 19/12 (prova 11): pedido 90 s e filme 61 s não passa calado
+    _revisar_legenda(ctx, arm, r["edl"], pedido_res, v, cerebro)
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
@@ -2312,6 +2313,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
         edl["origem"]["t_player"] = round(float(correcao["t_player"]), 2)
     marcar_pedido(edl["origem"], correcao)
     aplicar_restricoes(edl, correcao.get("pedidos") or [], r["direcao"])        # 15/12: o que o dono restringiu vale aqui também
+    _revisar_legenda(ctx, arm, edl, pedido, v)
     total = orcamento.somar(usos) if usos else {"entrada": 0, "saida": 0, "custo_usd": 0.0}
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": usos, "total": total, "cerebro": "ajuste_direto",
@@ -2387,6 +2389,18 @@ def _fontes_da_direcao(arm, edl: dict, cfg):
     class _ArmLocal:
         caminho_local = staticmethod(lambda chave: arm.caminho(chave))
     return Fontes(edl, _ArmLocal(), cfg.dados)
+
+
+def _revisar_legenda(ctx, arm, edl: dict, pedido, versao: str, cerebro=None, herdar_de: str | None = None) -> None:
+    """21/12: a revisão da legenda pelo cérebro (etapas/revisao_legenda.py) antes de gravar a versão. Nunca derruba a direção.
+    `cerebro=False` + `herdar_de` (troca de música): sem cérebro, valem o cache e as trocas da versão de origem."""
+    from motor.etapas import revisao_legenda
+    try:
+        ant = arm.ler_json(herdar_de) if herdar_de else None
+    except (FileNotFoundError, ValueError):
+        ant = None
+    revisao_legenda.no_edl(ctx, edl, fontes=lambda: _fontes_da_direcao(arm, edl, ctx.cfg), pedido=pedido, cerebro=cerebro, versao=versao,
+                           edl_ant=ant)
 
 
 def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:
@@ -2699,6 +2713,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
     edl["origem"].update({"versao": v, "cerebro": "direcao_manual", "manual": True})
+    _revisar_legenda(ctx, arm, edl, pedido, v)
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", d)
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
                                                     "cerebro": "direcao_manual"})
@@ -2767,6 +2782,7 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     n = int(indice.get("ultima", 0)) + 1
     v = f"v{n}"
     edl["origem"].update({"versao": v, "cerebro": "sem_cerebro", "critica": "troca de música, sem crítica", "trocou_trilha_de": de})
+    _revisar_legenda(ctx, arm, edl, pedido, v, cerebro=False, herdar_de=f"saidas/{p}/{de}/edl.json")
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", d)
     passos.emitir_decisao(v, d, f"troca de música da {de}, sem nova direção")
     total = {"entrada": 0, "saida": 0, "custo_usd": 0.0}
