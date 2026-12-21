@@ -734,17 +734,23 @@ def _bezier(p0, p1, p2, u: float):
     return ((1 - u) ** 2) * p0 + 2 * (1 - u) * u * p1 + (u ** 2) * p2
 
 
+ESPACO_TITULO = 0.3          # espaço entre palavras do título, em frações do tamanho da letra
+
+
 def layout_titulo(palavras: list[str], tam: int, W: int, destino) -> list[tuple[float, float]]:
     """Centros (px) das palavras do título em até 2 linhas, centradas no destino."""
     larg = [palavra_rgba(p.upper(), tam).shape[1] * 0.92 for p in palavras]
+    # 21/12 (açougue do Super Kal, v10: o olho de IA leu «PEGAmarido»): as palavras da mesma linha ficavam coladas, sem o espaço
+    # entre elas. Agora há um espaço de palavra (ESPACO_TITULO x o tamanho) entre vizinhas, contado na largura da linha
+    esp = ESPACO_TITULO * tam
     linhas, atual, soma = [], [], 0.0
     lim = 0.86 * W
     for i, lw in enumerate(larg):
-        if atual and soma + lw > lim:
+        if atual and soma + esp + lw > lim:
             linhas.append(atual)
             atual, soma = [], 0.0
+        soma += (esp if atual else 0.0) + lw
         atual.append(i)
-        soma += lw
     if atual:
         linhas.append(atual)
     alt = tam * 1.12
@@ -752,11 +758,11 @@ def layout_titulo(palavras: list[str], tam: int, W: int, destino) -> list[tuple[
     y_ini = cy - (len(linhas) - 1) * alt / 2
     out: list = [None] * len(palavras)
     for li, idx in enumerate(linhas):
-        tot = sum(larg[i] for i in idx)
+        tot = sum(larg[i] for i in idx) + esp * (len(idx) - 1)
         x = cx - tot / 2
         for i in idx:
             out[i] = (x + larg[i] / 2, y_ini + li * alt)
-            x += larg[i]
+            x += larg[i] + esp
     return out
 
 

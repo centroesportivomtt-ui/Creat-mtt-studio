@@ -379,3 +379,22 @@ def test_caixa_de_ferramentas_descreve_os_efeitos_e_confere_por_codigo():
     d["blocos"][0]["efeitos"] = [{"tipo": "janela_tela"}, {"tipo": "texto_objeto"}]
     prob = catalogo.recursos_inexistentes(d)
     assert any("janela_tela sem `momento`" in x for x in prob) and any("texto_objeto sem `texto`" in x for x in prob)
+
+
+def test_titulo_do_texto_objeto_tem_espaco_entre_as_palavras():
+    """21/12 (açougue do Super Kal, v10): o olho de IA leu «PEGAmarido»: as palavras da mesma linha ficavam coladas."""
+    from motor.etapas.montagem import efeitos as EF
+    tam, W = 144, 1080
+    larg = [EF.palavra_rgba(p, tam).shape[1] * 0.92 for p in ("PEGA", "MARIDO")]
+    a, b = EF.layout_titulo(["pega", "marido"], tam, W, (540.0, 420.0))
+    if a[1] == b[1]:                                                       # na mesma linha: o vão entre elas é o espaço de palavra
+        vao = (b[0] - larg[1] / 2) - (a[0] + larg[0] / 2)
+        assert vao == pytest.approx(EF.ESPACO_TITULO * tam, abs=0.5)
+        assert (a[0] - larg[0] / 2 + b[0] + larg[1] / 2) / 2 == pytest.approx(540.0, abs=0.5)      # a linha continua centrada
+    tres = EF.layout_titulo(["a", "b", "c"], 60, W, (540.0, 400.0))
+    ls = [EF.palavra_rgba(p, 60).shape[1] * 0.92 for p in ("A", "B", "C")]
+    assert tres[0][1] == tres[1][1] == tres[2][1]
+    for i in (0, 1):
+        assert (tres[i + 1][0] - ls[i + 1] / 2) - (tres[i][0] + ls[i] / 2) == pytest.approx(EF.ESPACO_TITULO * 60, abs=0.5)
+    um = EF.layout_titulo(["sozinha"], 60, W, (540.0, 400.0))
+    assert um[0] == (540.0, 400.0)
