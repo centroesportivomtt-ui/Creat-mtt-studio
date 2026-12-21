@@ -2232,12 +2232,22 @@ def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
                 continue
             if m.get("modelo") in TELA_CHEIA or any(pr.get(k) for k in ("logo_cliente", "logo_parceiro", "logo")):
                 return False, f"a camada {m.get('id')} ({m.get('modelo')}) mora nesse trecho"
-    for p in edl.get("planos") or []:
-        cruza = float(p["t0"]) < b and float(p["t1"]) > a
-        dentro = float(p["t0"]) >= a - 1e-6 and float(p["t1"]) <= b + 1e-6
-        if cruza and not dentro and (p.get("rampa") or p.get("janela")):
-            return False, f"o plano {p['id']} (rampa ou janela) seria cortado ao meio"
+    # 20/12 (prova 13, P34): o plano com rampa ou janela cortado ao meio não segura mais o trecho: ao tirar, a rampa vira a
+    # velocidade média dela (_achatar_rampa) e a janela fica com o pedaço que sobra
     return True, ""
+
+
+def _achatar_rampa(p: dict) -> None:
+    """A rampa de velocidade do plano (keyframes [u, vel] em 0..1) vira a velocidade média constante: o plano aparado não deforma
+    a curva nem desloca a fonte."""
+    r = sorted((x for x in p.get("rampa") or [] if isinstance(x, (list, tuple)) and len(x) >= 2), key=lambda x: float(x[0]))
+    if not r:
+        p.pop("rampa", None)
+        return
+    pts = [(0.0, float(r[0][1]))] + [(min(1.0, max(0.0, float(u))), float(v)) for u, v, *_ in r] + [(1.0, float(r[-1][1]))]
+    area = sum((u1 - u0) * (v0 + v1) / 2 for (u0, v0), (u1, v1) in zip(pts, pts[1:]))
+    p["vel"] = round(max(0.1, area), 4)
+    p.pop("rampa", None)
 
 
 def _tirar_janela(edl: dict, a: float, b: float) -> float:
@@ -2254,6 +2264,8 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     planos = []
     for p in edl.get("planos") or []:
         t0, t1 = float(p["t0"]), float(p["t1"])
+        if p.get("rampa") and t0 < b and t1 > a and not (t0 >= a - 1e-6 and t1 <= b + 1e-6):
+            _achatar_rampa(p)                                  # 20/12 (prova 13): cortado ao meio, a rampa vira a média
         if a - TOL_JANELA <= t0 < b and t1 > b:                # começa dentro e segue: o que ficou na janela sai da fonte também
             # 16/12 (fecho da onda 8, achado do revisor): o plano em sincronia nasce milésimos ANTES da peça (arredondamento a
             # 4 casas; edl_v3 real: plano em 21,7450 e voz em 21,7454). Na comparação exata ele não era reconhecido, não andava

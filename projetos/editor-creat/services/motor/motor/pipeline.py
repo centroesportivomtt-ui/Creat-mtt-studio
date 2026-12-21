@@ -150,7 +150,7 @@ def depois(con, job: dict, saida: dict | None) -> None:
     saida = saida or {}
     if etapa not in FUNDO:              # 17/12 (onda 11): relógio do pedido (do primeiro job da rodada até a entrega)
         try:
-            _mexer_dados(con, projeto, lambda d: marcar_relogio(d, job))
+            _mexer_dados(con, projeto, lambda d: (_relogio_novo_se_parado(d) if etapa == "catalogo" else None, marcar_relogio(d, job)))
         except Exception:  # noqa: BLE001, S110 - medir nunca derruba o encadeamento
             pass
     if etapa == "ingest":
@@ -609,15 +609,18 @@ def _fechar_rodada(d: dict) -> None:
     d.pop(VOLTAS_PAGAS, None)                   # 19/12: o teto de voltas pagas é por pedido
 
 
-def _rodada_nova(d: dict, job: dict) -> None:
-    """19/12 (prova 13): pedido novo pelo catálogo. Fecha a rodada e, se a anterior parou esperando o dono (relógio parado, sem
-    entrega), o relógio recomeça neste job: sem isto o filme novo herdava o tempo e o custo da rodada parada (prova 12: US$ 8,73)
-    e o teto por filme travava a primeira correção."""
-    _fechar_rodada(d)
+def _relogio_novo_se_parado(d: dict) -> None:
+    """19/12 (prova 13): pedido novo pelo catálogo depois de uma rodada que parou esperando o dono (relógio parado, sem entrega):
+    o relógio recomeça. Sem isto o filme novo herdava o tempo e o custo da rodada parada (prova 13 leu US$ 11,11 e o teto travou
+    a primeira correção). Roda ANTES de `marcar_relogio`, que transforma a parada em pausa."""
     r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
     if r and not r.get("fechado") and r.get("parado_em"):
         d.pop(RELOGIO, None)
-        marcar_relogio(d, job)
+
+
+def _rodada_nova(d: dict, job: dict) -> None:
+    """Pedido novo pelo catálogo: fecha a rodada (o relógio já recomeçou no topo de `depois`, se a anterior tinha parado)."""
+    _fechar_rodada(d)
 
 
 def _mexer_dados(con, projeto: str, mexer) -> dict:

@@ -88,13 +88,31 @@ def test_rota_revoga_o_pedido_sem_apagar_o_historico(app_conversa):
         assert d["pedidos"][0]["estado"] == "revogado" and PED.vivos(d) == [] and PED.restricoes(PED.vivos(d)) == []
 
 
-def test_pedido_novo_pelo_catalogo_recomeca_o_relogio_da_rodada_parada():
-    d = {"relogio": {"inicio": 1000.0, "pausa_s": 0, "etapas": {}, "parado_em": 5000.0}, PL.VOLTAS_PAGAS: 1}
-    PL._rodada_nova(d, {"etapa": "catalogo", "atualizado": 9000.0})
-    assert d["relogio"]["inicio"] >= 9000.0 and PL.VOLTAS_PAGAS not in d
-    vivo = {"relogio": {"inicio": 1000.0, "pausa_s": 0, "etapas": {}}}
-    PL._rodada_nova(vivo, {"etapa": "catalogo", "atualizado": 9000.0})
-    assert vivo["relogio"]["inicio"] == 1000.0           # rodada andando (sem parada): o relógio segue
+def test_pedido_novo_pelo_catalogo_recomeca_o_relogio_da_rodada_parada(dados):
+    # 20/12 (prova 13): o recomeço tem de rodar ANTES de marcar_relogio (que transforma a parada em pausa); a prova 13 leu US$ 11,11
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    _projeto(con, relogio={"inicio": 1000.0, "pausa_s": 0, "etapas": {}, "parado_em": 5000.0}, voltas_pagas=1)
+    agora = time.time()
+    PL.depois(con, {"etapa": "catalogo", "projeto": "p1", "alvo": None, "atualizado": agora - 60, "entrada": {}}, {})
+    _, d = _estado(con)
+    assert d["relogio"]["inicio"] >= agora - 61 and d["relogio"].get("pausa_s") == 0 and PL.VOLTAS_PAGAS not in d
+    _projeto(con, pid="p2", relogio={"inicio": 1000.0, "pausa_s": 0, "etapas": {}})
+    PL.depois(con, {"etapa": "catalogo", "projeto": "p2", "alvo": None, "atualizado": agora - 60, "entrada": {}}, {})
+    _, d2 = _estado(con, "p2")
+    assert d2["relogio"]["inicio"] == 1000.0           # rodada andando (sem parada): o relógio segue
+
+
+def test_tirar_trecho_com_plano_de_rampa_cortado_ao_meio():
+    from motor.etapas import conserto_local as CL
+    edl = {"duracao": 60.0, "voz": [{"id": f"B{i}", "t0": i * 6.0, "t1": i * 6.0 + 5.5, "bloco": "b1", "texto": "x"} for i in range(10)],
+           "blocos": [{"id": "b1", "t0": 0, "t1": 60, "funcao": "desenvolvimento", "intensidade": 1}],
+           "planos": [{"id": "P1", "t0": 10.0, "t1": 20.0, "s0": 0.0, "fonte": "C1", "rampa": [[0, 1.0], [1, 2.0]]}], "motion": []}
+    ok, porque = CL.pode_tirar(edl, edl["voz"][3])
+    assert ok, porque
+    CL.tirar_trecho(edl, edl["voz"][3])
+    p = edl["planos"][0]
+    assert "rampa" not in p and abs(p["vel"] - 1.5) < 1e-6 and abs((p["t1"] - p["t0"]) - 8.0) < 1e-3
 
 
 def test_rota_le_o_pedido_gravado_inteiro(app_conversa):
