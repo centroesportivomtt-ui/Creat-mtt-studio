@@ -119,6 +119,7 @@ SAIDA_DIRECAO = 64000
 SAIDA_RESERVA = 32000        # modelo que recusa 64000 (400 citando maxOutputTokens) refaz com este teto
 TEMPO_CHAMADA_PENSANDO_S = 540   # chamada que pensa no máximo e escreve uma direção inteira leva mais que uma comum
 PRAZO_DIRECAO_S = 900        # direção: o teto da chamada inteira cabe uma chamada pensando e uma troca de modelo
+RESTO_MIN_S = 90             # sobra mínima do prazo para ainda valer outra chamada (refazer um nível abaixo, remendar o contrato)
 PRAZO_CRITICO_S = 600        # 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava
 
 
@@ -435,14 +436,21 @@ class CerebroGemini:
     def _gerar_pensando(self, sistema: str | None, partes: list, **kw) -> tuple[str, dict]:
         """O raciocínio no máximo; se o modelo parar em MAX_TOKENS, refaz UMA vez um nível abaixo e soma as duas chamadas no uso.
         Se a segunda também falhar, a exceção dela leva `uso_pago` com o gasto das duas (nada some do livro)."""
+        # 21/12 (batida de loja: a direção de correção passou de 12 minutos sem resposta): `prazo_s` é o teto da OPERAÇÃO. A
+        # segunda chamada só ganha o que sobrou do prazo (antes ela ganhava o prazo inteiro de novo)
+        fim = time.monotonic() + float(kw.get("prazo_s") or PRAZO_PADRAO_S)
         try:
             return self._gerar(sistema, partes, pensar=True, **kw)
         except EstouroGemini as e1:
             if not e1.nivel or e1.nivel == NIVEIS[0]:
                 raise
+            resta = fim - time.monotonic()
+            if resta < RESTO_MIN_S:
+                log.warning("Gemini: %s estourou a saída pensando em %s e não sobra prazo para refazer", e1.modelo, e1.nivel)
+                raise
             log.warning("Gemini: %s estourou a saída pensando em %s; refaz um nível abaixo", e1.modelo, e1.nivel)
             try:
-                t, u2 = self._gerar(sistema, partes, pensar=True, rebaixar=1, **kw)
+                t, u2 = self._gerar(sistema, partes, pensar=True, rebaixar=1, **{**kw, "prazo_s": resta})
             except Exception as e2:  # noqa: BLE001 - o custo das duas chamadas viaja na exceção
                 e2.uso_pago = juntar_usos([e1.uso_pago, getattr(e2, "uso_pago", None)], falhou=True)
                 raise
@@ -454,6 +462,9 @@ class CerebroGemini:
         partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES, COBERTURA,
                   "Responda APENAS com um objeto JSON da direção que cumpra este contrato:\n" + contrato_texto(esquema)]
         usos = []
+        # 21/12: o prazo é da direção INTEIRA (1ª resposta + remendos). Antes cada remendo ganhava o prazo todo de novo: no pior
+        # caso a direção levava 3 x 900 s e o crítico 3 x 600 s, e o filme ficava parado em «o diretor está lendo o catálogo»
+        fim = time.monotonic() + float(prazo_s or PRAZO_PADRAO_S)
         texto, u = self._gerar_pensando(sistema, partes, max_saida=SAIDA_DIRECAO, prazo_s=prazo_s)
         usos.append(u)
 
@@ -470,10 +481,14 @@ class CerebroGemini:
                 return obj, total()
             if volta == REMENDOS:
                 break
+            resta = fim - time.monotonic()
+            if resta < RESTO_MIN_S:                     # sem prazo para outro remendo: vale o que veio, com os erros ditos
+                log.warning("Gemini: a direção gastou o prazo (%s erro(s) de contrato sem remendo)", len(erros))
+                break
             try:
                 texto, u = self._gerar_pensando(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
                                                           "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."],
-                                                max_saida=SAIDA_DIRECAO, prazo_s=prazo_s)
+                                                max_saida=SAIDA_DIRECAO, prazo_s=resta)
             except Exception as e:  # noqa: BLE001 - 09/12 (revisão): as chamadas anteriores já foram cobradas; o custo viaja na exceção
                 if isinstance(getattr(e, "uso_pago", None), dict):      # 21/12: e o remendo que estourou também foi cobrado
                     usos.append(e.uso_pago)

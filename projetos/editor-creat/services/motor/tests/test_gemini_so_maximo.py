@@ -426,3 +426,45 @@ def test_olho_de_ia_nao_tenta_o_claude_marcado_sem_credito(monkeypatch, tmp_path
     assert olho_ia.revisores(cfg) == ["anthropic", "gemini"]
     escolha.marcar_claude_sem_credito()
     assert olho_ia.revisores(cfg) == ["gemini"]
+
+
+# ---------------------------------------------------------------- 21/12: o prazo é da direção inteira (remendos incluídos)
+def test_prazo_da_direcao_vale_para_a_operacao_inteira(monkeypatch):
+    """Batida de loja do Super Kal: a direção de correção passou de 12 minutos. Cada remendo ganhava o prazo inteiro de novo."""
+    g = _cerebro(monkeypatch, fila=("gemini-3.1-pro-preview",))
+    relogio = [1000.0]
+    monkeypatch.setattr(G.time, "monotonic", lambda: relogio[0])
+    prazos, chamadas = [], []
+    gerar = G.CerebroGemini._gerar
+
+    def espia(self, sistema, partes, **kw):
+        prazos.append(round(float(kw.get("prazo_s") or 0)))
+        return gerar(self, sistema, partes, **kw)
+    monkeypatch.setattr(G.CerebroGemini, "_gerar", espia)
+
+    def abrir(rq, timeout=0):
+        chamadas.append(1)
+        relogio[0] += 400.0                                   # cada resposta leva 400 s
+        return _ok('{"conceito": 1}', saida=900, pensou=20000)       # fora do contrato (conceito tem de ser texto): pede remendo
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    esquema = {"type": "object", "properties": {"conceito": {"type": "string"}}, "required": ["conceito"]}
+    d, uso = g.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema=esquema)
+    # 900 s de teto: a 1ª chamada (400 s) e um remendo com os 500 s que sobraram (mais 400 s); o 2º remendo não cabe (sobram 100 s... e menos que isso depois)
+    assert prazos[0] == G.PRAZO_DIRECAO_S and prazos[1] == G.PRAZO_DIRECAO_S - 400
+    assert len(chamadas) <= 3 and all(p <= G.PRAZO_DIRECAO_S for p in prazos)
+    assert sum(1 for _ in chamadas) * 400 <= G.PRAZO_DIRECAO_S + 400      # nunca três prazos inteiros
+    assert uso.get("erros_finais") and uso["correcoes"] == len(chamadas) - 1
+
+
+def test_refazer_um_nivel_abaixo_so_com_o_que_sobrou_do_prazo(monkeypatch):
+    g = _cerebro(monkeypatch, fila=("gemini-4-neon",))
+    relogio = [0.0]
+    monkeypatch.setattr(G.time, "monotonic", lambda: relogio[0])
+
+    def abrir(rq, timeout=0):
+        relogio[0] += 850.0                                   # a 1ª chamada comeu quase o prazo todo e estourou a saída
+        return _ok("", fim="MAX_TOKENS", saida=10, pensou=63990)
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    with pytest.raises(G.EstouroGemini):
+        g.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema={"type": "object"})
+    assert relogio[0] == 850.0                                # não refez: sobravam 50 s (< RESTO_MIN_S)
