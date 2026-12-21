@@ -27,3 +27,24 @@ def test_idempotente_e_sem_plano_barra():
     e = _edl([{"id": "A", "t0": 0.0, "t1": 10.0, "s0": 0}])
     assert INV.consertar(e) == ([], [])
     assert INV.consertar(_edl([]))[1] == ["filme sem nenhum plano de imagem"]
+
+
+def test_pool_travado_nao_segura_a_saida():
+    import concurrent.futures as cf
+    import threading
+    import time
+    from motor.etapas.montagem import _Pool
+    trava = threading.Event()
+    t0 = time.monotonic()
+    try:
+        with _Pool(max_workers=1) as ex:
+            f = ex.submit(trava.wait, 30)
+            try:
+                f.result(timeout=0.2)
+            except cf.TimeoutError:
+                ex.travou = True
+                raise RuntimeError("travou")
+    except RuntimeError:
+        pass
+    assert time.monotonic() - t0 < 5
+    trava.set()

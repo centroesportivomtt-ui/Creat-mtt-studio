@@ -47,6 +47,16 @@ VERSAO = "m3"   # m3 (03/12): uma só codificação do vídeo (planos sem perda,
 STEMS_PRIVADOS = ("reais",)          # nunca vão para o armazenamento (licença dos sons do banco)
 
 
+class _Pool(cf.ThreadPoolExecutor):
+    """O pool da montagem: com uma parte travada (`travou`), a saída do `with` não espera por ela (senão o job seguia preso)."""
+    travou = False
+
+    def __exit__(self, *a):
+        self.shutdown(wait=not self.travou, cancel_futures=self.travou)
+        return False
+
+
+ESPERA_VOZ_S = 900             # 21/12 (prova 16): a voz de um filme de 90 s fica pronta em 1 a 3 min; 15 min é travamento
 PLANO_MINIMO_S = 1.5 / 30.0     # 21/12 (prova 15, v46: P50 de 0,029 s -> "plano P50 sem quadros" nas 3 tentativas da montagem)
 
 
@@ -249,7 +259,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
     # mesa ao vivo: as quatro mãos trabalham ao mesmo tempo; os passos abrem e fecham daqui (a thread do job), com o tempo
     # medido de cada parte pelo cronômetro. Fora de job (testes), nada é emitido.
     n_voz, n_pl, n_mo = len(edl.get("voz") or []), len(edl.get("planos") or []), len(edl.get("motion") or [])
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+    with _Pool(max_workers=2) as ex:
         tem_atras = any(m.get("atras") for m in edl.get("motion", []))
         w_at = max(1, workers_ov // 3) if tem_atras else 0     # a camada de trás é curta (o gancho): poucos navegadores para ela
         ps_ov = passos.inicio("montagem.overlay", ferramenta="Chromium + kit de motion da casa, quadro a quadro", n=n_mo)
@@ -289,7 +299,13 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
             f"{n_mo} camadas de legenda e motion" + (f" em {st_ov['quadros']} quadros" if st_ov.get("quadros") else "")
             + (f". {enc['resumo']}" if enc.get("mudou") and enc.get("resumo") else ""))
         passos.fim(ps_ov, s=round(tempos.get("overlay", 0) + tempos.get("overlay_atras", 0), 2) or None)
-        res_au = f_au.result()
+        try:
+            res_au = f_au.result(timeout=ESPERA_VOZ_S)
+        except cf.TimeoutError:
+            ex.travou = True
+            # 21/12 (prova 16): a voz travada não segura o job para sempre (o aluguel é renovado enquanto ele roda); o erro é
+            # transitório e o worker tenta de novo
+            raise RuntimeError(f"a montagem da voz passou de {ESPERA_VOZ_S} s sem terminar (timeout): tento de novo") from None
         lz = resumo_limpeza(res_au.get("voz"))
         res_au["limpeza_ia"] = lz
         if lz["total"]:
