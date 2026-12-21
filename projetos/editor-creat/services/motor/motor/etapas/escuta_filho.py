@@ -39,10 +39,10 @@ def main(argv: list[str]) -> int:
         return 3
     import numpy as np
     from motor.ferramentas import retranscrever as R
-    from motor.provedores.transcricao_fw import ler_16k
+    from motor.provedores.transcricao_fw import abrir_modelo, ler_16k
     t0 = time.monotonic()
     try:
-        m = WhisperModel(str(tarefa["modelo"]), device="cpu", compute_type="int8", cpu_threads=int(tarefa.get("threads") or 1))
+        m = abrir_modelo(WhisperModel, str(tarefa["modelo"]), device="cpu", compute_type="int8", cpu_threads=int(tarefa.get("threads") or 1))
     except Exception as e:  # noqa: BLE001 - modelo que não baixa ou não cabe no disco: o pai fica com a transcrição rápida
         print(f"modelo não carregou: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
         return 5
@@ -71,7 +71,7 @@ def alinhar(tarefa: dict) -> int:
         print("sem onnxruntime", file=sys.stderr)
         return 3
     from motor.etapas import alinhar as AL
-    from motor.provedores.transcricao_fw import ler_16k
+    from motor.provedores.transcricao_fw import abrir_modelo, ler_16k
     t0 = time.monotonic()
     try:
         al = AL.Alinhador.da_pasta(tarefa["pasta"], int(tarefa.get("threads") or 1))

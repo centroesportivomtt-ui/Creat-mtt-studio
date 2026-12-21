@@ -642,6 +642,6 @@ def test_worker_chama_os_ganchos_depois_da_etapa():
     import inspect
 
     from motor import worker
-    fonte = inspect.getsource(worker.rodar_um)
+    fonte = inspect.getsource(worker.executar)
     assert "pipeline.apos_etapa(ctx_job, et, saida)" in fonte
     assert fonte.index("pipeline.apos_etapa(") < fonte.index("_transacao(con, fechar)")

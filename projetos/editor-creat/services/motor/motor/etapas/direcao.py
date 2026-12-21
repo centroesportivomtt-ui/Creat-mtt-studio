@@ -102,6 +102,18 @@ def _abandonar_rivais(futuros: dict, ao_usar, base: int) -> None:
             except Exception:  # noqa: BLE001 - livro é janela; nunca levanta numa thread solta
                 pass
         fut.add_done_callback(cb)
+        _ABANDONADOS.append(fut)
+
+
+_ABANDONADOS: list = []
+
+
+def esperar_abandonados(prazo_s: float = 600.0) -> None:
+    """21/12: o processo do job espera as chamadas já pagas dos rivais terminarem: o gasto delas entra no livro antes de ele sair."""
+    from concurrent.futures import wait
+    if _ABANDONADOS:
+        wait(_ABANDONADOS, timeout=prazo_s)
+        _ABANDONADOS.clear()
 
 
 def critico_agrega(avisos: list, *, ultra: bool) -> bool:

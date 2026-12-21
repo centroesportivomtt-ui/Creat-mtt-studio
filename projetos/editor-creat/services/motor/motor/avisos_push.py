@@ -667,6 +667,14 @@ def _garantir_thread() -> None:
             _THREAD.start()
 
 
+def esvaziar(prazo_s: float = 45.0) -> bool:
+    """21/12: o processo de um job espera os avisos dele saírem antes de encerrar (a thread de fundo morre com o processo)."""
+    fim = time.monotonic() + prazo_s
+    while _FILA.unfinished_tasks and time.monotonic() < fim:
+        time.sleep(0.05)
+    return not _FILA.unfinished_tasks
+
+
 def avisar(cfg, pid: str, tipo: str, *, versao=None, nome=None, motivo=None, estado: str | None = None) -> bool:
     """Enfileira um aviso e volta na hora. `tipo`: 'pronta', 'precisa' ou 'erro' (qualquer outro é ignorado: estados
     intermediários não viram aviso). `estado`: se vier, o aviso só sai quando o projeto estiver gravado nesse estado.

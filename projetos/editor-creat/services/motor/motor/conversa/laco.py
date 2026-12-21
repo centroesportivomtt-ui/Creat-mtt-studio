@@ -30,7 +30,7 @@ from motor.conversa import acoes, ferramentas, preferencia, repo, teto
 
 log = logging.getLogger("motor.conversa")
 
-PROMPT_VERSAO = "nimbus-2"          # onda 3: capítulo 2 com 13 ferramentas (anotar, onde_esta, propor_refazer, propor_trilha, ver_regras, ver_trilhas)
+PROMPT_VERSAO = "nimbus-3"          # onda 3: capítulo 2 com 13 ferramentas (anotar, onde_esta, propor_refazer, propor_trilha, ver_regras, ver_trilhas)
 MAX_VOLTAS = 8
 MAX_TURNOS_PROCESSO = 3
 CAPITULO_MAX_TOKENS = 60000

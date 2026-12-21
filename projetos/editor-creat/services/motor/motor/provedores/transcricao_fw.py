@@ -129,6 +129,15 @@ def ler_16k(wav: pathlib.Path, max_s: float | None = None):
     return np.frombuffer(r.stdout, dtype=np.float32)
 
 
+def abrir_modelo(classe, nome: str, **k):
+    """21/12: do disco quando o modelo já está nele, sem perguntar ao Hugging Face a cada abertura (cada job agora é um processo:
+    a leitura não pode depender da internet nem do limite de pedidos deles). Só baixa na primeira vez."""
+    try:
+        return classe(nome, local_files_only=True, **k)
+    except Exception:  # noqa: BLE001 - ainda não baixado (ou versão antiga sem o parâmetro): caminho normal
+        return classe(nome, **k)
+
+
 class FasterWhisper:
     nome = "faster-whisper"
     concorrente = True      # transcrever() pode ser chamado de várias threads (CTranslate2 com num_workers = trabalhadores)
@@ -147,7 +156,7 @@ class FasterWhisper:
         with _TRAVA:
             if chave not in _MODELOS:
                 from faster_whisper import WhisperModel   # import pesado: só quando vai transcrever
-                _MODELOS[chave] = WhisperModel(self.modelo, device="cpu", compute_type="int8", cpu_threads=self.threads,
+                _MODELOS[chave] = abrir_modelo(WhisperModel, self.modelo, device="cpu", compute_type="int8", cpu_threads=self.threads,
                                                num_workers=self.trabalhadores)
             return _MODELOS[chave]
 

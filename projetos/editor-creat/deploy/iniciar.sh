@@ -23,11 +23,17 @@ cd /app/projetos/editor-creat/services/motor
 # A memória da casa (regras que o dono ensinou, casos aprovados, estudos de caso) mora no volume e sobrevive a cada deploy.
 # A do git (imagem) é juntada a cada boot. Se a junção falhar, o motor sobe com a memória do git e avisa no log.
 export EDITOR_MEMORIA="${EDITOR_MEMORIA:-$DADOS/memoria}"
-# 27/11: threads do BLAS/OpenMP iguais ao EDITOR_THREADS (o teto de 1000 processos/threads do contêiner estourava com um
-# pool por núcleo visível em cada Python); quem precisa de mais (escuta, conversa) passa o número explícito no filho.
-# O Dockerfile deixa 2 de base; aqui segue o EDITOR_THREADS da hospedagem (ou EDITOR_BLAS_THREADS, se definido).
-BLAS_T="${EDITOR_BLAS_THREADS:-${EDITOR_THREADS:-2}}"
-export OPENBLAS_NUM_THREADS="$BLAS_T" OMP_NUM_THREADS="$BLAS_T" MKL_NUM_THREADS="$BLAS_T"
+# Threads do BLAS/OpenMP: UMA por processo (21/12). Com o EDITOR_THREADS (8) aqui, o OpenBLAS pedia 8 threads em cada Python, o
+# contêiner (teto de 1000 processos/threads) recusava e a limpeza de voz travava para sempre. Whisper, onnxruntime e a escuta
+# passam o número delas explicitamente.
+BLAS_T="${EDITOR_BLAS_THREADS:-1}"
+export OPENBLAS_NUM_THREADS="$BLAS_T" OMP_NUM_THREADS="$BLAS_T" NUMEXPR_NUM_THREADS="$BLAS_T"
+# O MKL é só do Whisper (CTranslate2), e o número de threads dele vem DAQUI, não do cpu_threads: com 1 a transcrição ficava 2x mais lenta.
+export MKL_NUM_THREADS="${EDITOR_THREADS:-2}"
+# Thread de OpenMP que espera dorme em vez de girar: com a cota de CPU do contêiner, girar gasta a cota de quem trabalha.
+export OMP_WAIT_POLICY="${OMP_WAIT_POLICY:-passive}"
+# Cada job num processo próprio, com vigia de travamento e reserva de tarefas (motor/isolado.py, 21/12).
+export EDITOR_JOB_ISOLADO="${EDITOR_JOB_ISOLADO:-1}"
 python -m motor.memoria.semear || { echo "AVISO: não consegui juntar a memória no volume; usando a do repositório nesta subida" >&2; unset EDITOR_MEMORIA; }
 (python -m motor.modelos || echo "AVISO: modelos locais não baixaram agora; o editor tenta de novo no primeiro filme" >&2) & disown   # recorte de pessoa e voz; disown: o "wait -n" do fim não pode contar este (ele termina e derrubaria o contêiner)
 EDITOR_BACKUP_AGENDAR=1 uvicorn motor.api.app:criar --factory --host 127.0.0.1 --port "$MOTOR_PORTA" --no-access-log &   # sem log de acesso: o caminho do link do cliente leva o token

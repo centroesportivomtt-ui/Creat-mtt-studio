@@ -320,7 +320,8 @@ def _preparar_pasta_drive(ctx: Contexto, direto: str, pasta: Path) -> tuple[str,
         raise importar.ErroImportacao(importar.MSG_PASTA_SEM_MIDIA)
     ja = importar.importados_drive(con, p)
     meu = next((d for d, x in ja.items() if x == a), None)            # repetição da tarefa: o 1º já foi escolhido
-    novos = [i for i in lista["itens"] if i["id"] not in ja]
+    no_projeto = importar.ja_no_projeto(con, p, lista["itens"])
+    novos = [i for i in lista["itens"] if i["id"] not in no_projeto]
     if meu is None and not novos:
         raise importar.ErroImportacao(importar.msg_pasta_ja_importada(len(lista["itens"])))
     tam = importar.tamanhos_drive([i["id"] for i in novos])

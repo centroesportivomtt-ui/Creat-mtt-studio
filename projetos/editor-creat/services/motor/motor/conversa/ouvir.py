@@ -49,7 +49,7 @@ def comando(arquivo: pathlib.Path) -> list[str]:
 _SEGREDO = ("KEY", "TOKEN", "SECRET", "SENHA", "PASSWORD", "SEGREDO", "CREDENTIAL", "AUTH")
 # lista permitida (o filho só transcreve): sistema, Python, caches de modelo e as configurações do editor/whisper
 _PERMITIDAS = {"PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP", "USER", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV",
-               "PYTHONIOENCODING", "PYTHONUNBUFFERED", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "LD_LIBRARY_PATH", "SSL_CERT_FILE"}
+               "PYTHONIOENCODING", "PYTHONUNBUFFERED", "OMP_NUM_THREADS", "OMP_WAIT_POLICY", "MKL_NUM_THREADS", "LD_LIBRARY_PATH", "SSL_CERT_FILE"}
 _PREFIXOS = ("EDITOR_", "LC_", "HF_", "CT2_", "XDG_", "TRANSFORMERS_", "TORCH_", "WHISPER_")
 
 

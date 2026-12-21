@@ -480,11 +480,11 @@ def test_capitulo_2_com_13_ferramentas(app_conversa):
         mandar(c, pid, "e agora?")
         esperar_fim(pid)
         caps = _sql("SELECT capitulo, ferramentas_versao, prompt_versao, tools_json, fechado FROM conversa_capitulos WHERE projeto=? ORDER BY capitulo", pid)
-        assert [(x["capitulo"], x["ferramentas_versao"], x["prompt_versao"]) for x in caps] == [(1, "1", "nimbus-1"), (2, ferramentas.FERRAMENTAS_VERSAO, "nimbus-2")]
+        assert [(x["capitulo"], x["ferramentas_versao"], x["prompt_versao"]) for x in caps] == [(1, "1", "nimbus-1"), (2, ferramentas.FERRAMENTAS_VERSAO, "nimbus-3")]
         assert caps[0]["fechado"] is not None
         tools = json.loads(caps[1]["tools_json"])
-        assert [t["name"] for t in tools] == sorted(ferramentas.ESQUEMAS) and len(tools) == 13
-        assert [t["name"] for t in tools] == ["anotar", "mostrar", "onde_esta", "perguntar", "propor_ajuste", "propor_pedido", "propor_refazer",
+        assert [t["name"] for t in tools] == sorted(ferramentas.ESQUEMAS) and len(tools) == 14
+        assert [t["name"] for t in tools] == ["anotar", "importar_link", "mostrar", "onde_esta", "perguntar", "propor_ajuste", "propor_pedido", "propor_refazer",
                                                "propor_trilha", "ver_material", "ver_passo", "ver_projeto", "ver_regras", "ver_trilhas"]
         corpo = f.pedidos[0]
         assert not (_chaves(corpo["tools"]) & set(LIMITES)) and "tool_choice" not in corpo

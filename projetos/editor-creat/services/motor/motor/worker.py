@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 
-from motor import banco, config, disco, pipeline
+from motor import banco, config, disco, isolado, pipeline
 from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
 from motor.etapas import prevoo as _prevoo  # noqa: F401  16/12 (onda 7): registra a etapa "portao" (fora de etapas.ORDEM)
 from motor.provedores import armazenamento_de
@@ -128,11 +128,84 @@ def _talvez_periodicas(con) -> None:
         limpezas(con)
 
 
+def teto_tarefas() -> int | None:
+    """Teto de processos + threads do contêiner (pids.max). Sem cgroup legível, None: a fila não limita."""
+    try:
+        from motor.etapas.montagem.comum import ler_cgroup
+        return (ler_cgroup() or {}).get("pids_max") or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def rodar_um(con, cfg, arm, dono: str, etapas=None, sem=None) -> bool:
     recolher_mortos(con)
-    job = banco.pegar(con, dono, etapas, sem=sem)
+    if not isolado.ligado():
+        job = banco.pegar(con, dono, etapas, sem=sem)
+        return executar(con, cfg, arm, job) if job else False
+    job = banco.pegar(con, dono, etapas, sem=sem, teto_tarefas=teto_tarefas())
     if not job:
         return False
+    try:
+        morte = isolado.rodar(con, job)
+    except (OSError, MemoryError) as e:   # o servidor recusou abrir o processo (teto, memória): o worker nunca cai por isso
+        traceback.print_exc()
+        _devolver(con, job, e)
+        time.sleep(ESPERA_RECUSA_S)
+        return True
+    except Exception as e:  # noqa: BLE001 - defeito do próprio vigia: conta a tentativa, senão repetiria para sempre
+        traceback.print_exc()
+        morte = f"{type(e).__name__}: {str(e)[:300]}"
+    _fechar_morto(con, job, morte)
+    return True
+
+
+ESPERA_RECUSA_S = 5.0
+
+
+def _devolver(con, job: dict, e: Exception) -> None:
+    """O job nem começou: volta à fila sem gastar a tentativa."""
+    _sair_de_transacao(con)
+    try:
+        con.execute("UPDATE jobs SET estado='pendente', dono=NULL, aluguel_ate=NULL, tentativas=MAX(0, tentativas-1), erro=?, atualizado=? "
+                    "WHERE id=? AND dono=? AND estado='rodando'", (f"{type(e).__name__}: {str(e)[:300]}", time.time(), job["id"], job["dono"]))
+        banco.soltar(con, job)
+    except Exception:  # noqa: BLE001 - banco ocupado: o aluguel vence sozinho em 2 min
+        traceback.print_exc()
+
+
+def _fechar_morto(con, job: dict, morte: str | None) -> None:
+    """21/12: o filho do job acabou. Se ele fechou a própria linha (o normal), nada a fazer. Se morreu no meio (vigia, falta de
+    memória), a linha ainda é dele: volta à fila na hora, contando a tentativa, ou vai a 'falhou' com o projeto no estado certo."""
+    et, proj = job["etapa"], job["projeto"]
+    alvo_ev = None if job.get("alvo") == "-" else job.get("alvo")
+    motivo = morte or "o processo saiu sem fechar o job"
+
+    def fazer():
+        if not banco.ainda_meu(con, job):
+            r = con.execute("SELECT estado FROM jobs WHERE id=? AND dono=?", (job["id"], job["dono"])).fetchone()
+            banco.soltar(con, job)
+            if morte and r is not None and r["estado"] in ("cancelado", "pendente") and et not in FUNDO:   # parado a pedido e morto antes de se despedir
+                passos.fechar_abertos(con, proj, etapa=et, alvo=alvo_ev, so_sem_job_rodando=False)
+                banco.emitir(con, proj, "etapa_fim", etapa=et, alvo=alvo_ev, mensagem="Parado a pedido: o resultado desta etapa foi descartado.",
+                             dados={"cancelado": True})
+            return
+        estado = banco.falhar(con, job["id"], motivo)
+        if et not in FUNDO:
+            nums = passos.numeros_do_job(con, job)
+            if nums.get("versao") and _tentativa_interna(con, proj, nums["versao"]):
+                nums.pop("versao")
+            passos.fechar_abertos(con, proj, etapa=et, alvo=alvo_ev, so_sem_job_rodando=False)
+            banco.emitir(con, proj, "etapa_erro", etapa=et, alvo=alvo_ev,
+                         mensagem=passos.frase_erro(et, n=nums.get("n"), versao=nums.get("versao"), e=motivo, vai_tentar=estado == "pendente"),
+                         dados={"detalhe": motivo[:300], "vai_tentar": estado == "pendente"})
+        if estado == "falhou":
+            pipeline.falha_definitiva(con, job, motivo)
+    _sair_de_transacao(con)
+    _transacao(con, fazer)
+
+
+def executar(con, cfg, arm, job: dict) -> bool:
+    """Roda um job já pego, neste processo, e fecha a linha dele (feito, de volta à fila ou falhou)."""
     proj, et, alvo = job["projeto"], job["etapa"], job.get("alvo")
     alvo_ev = None if alvo == "-" else alvo
     if et in FUNDO:
@@ -290,13 +363,36 @@ def _sair_de_transacao(con) -> None:
             pass
 
 
+def _filho() -> int:
+    """O processo de UM job (isolado.py): lê a linha pega pelo pai na entrada padrão, roda e sai."""
+    import json
+    import sys
+    job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    isolado.preparar_filho(job["etapa"])
+    cfg = config.carregar()
+    con = banco.conectar(cfg.banco)
+    carregar_todas()
+    executar(con, cfg, armazenamento_de(cfg), job)
+    from motor import avisos_push
+    if job["etapa"] == "direcao":
+        from motor.etapas import direcao
+        direcao.esperar_abandonados()
+    avisos_push.esvaziar()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)          # thread presa numa biblioteca não segura a saída: o job já está fechado no banco
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--job", action="store_true", help="processo filho de um job só (uso do próprio worker)")
     ap.add_argument("--ate-ocioso", action="store_true")
     ap.add_argument("--etapas", default="")
     ap.add_argument("--sem", default="")
     ap.add_argument("--espera", type=float, default=1.0)
     a = ap.parse_args(argv)
+    if a.job:
+        return _filho()
     cfg = config.carregar()
     if cfg.nice:
         try:

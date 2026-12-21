@@ -337,8 +337,38 @@ def recolher_mortos(con) -> list[dict]:
 UMA_POR_VEZ = ("entregas", "espelho", "montagem", "dropbox")   # dropbox: um Chromium de envio por vez
 
 
+# 21/12: quantas tarefas (processos + threads) cada etapa pode abrir, com folga, medido no contêiner de produção (teto de 1000).
+# A montagem se ajusta sozinha ao que sobra (montagem.teto_pids), até esta reserva.
+RESERVA_TAREFAS = {"ingest": 90, "analise": 140, "catalogo": 120, "direcao": 60, "portao": 200, "montagem": 600, "master": 200, "qa": 300}
+RESERVA_PADRAO, RESERVA_BASE = 40, 130          # base: site, API e os workers parados
+
+
+def cabe_no_teto(etapa: str, rodando: Iterable[str], teto: int | None) -> bool:
+    """Função pura: a etapa entra se a soma das reservas cabe no teto de tarefas do contêiner. Sozinha, entra sempre."""
+    rodando = list(rodando)
+    if not teto or not rodando:
+        return True
+    return RESERVA_BASE + sum(RESERVA_TAREFAS.get(e, RESERVA_PADRAO) for e in [etapa, *rodando]) <= int(teto)
+
+
+def escolher_que_cabe(etapas: list[str], rodando: Iterable[str], teto: int | None) -> int | None:
+    """Função pura: qual candidato (na ordem da fila) sai agora. O primeiro, se couber. Se não couber, um menor passa na frente só
+    quando cabe agora E não atrasa o primeiro: quando o maior dos que rodam terminar, o primeiro ainda entra junto com ele."""
+    if not etapas:
+        return None
+    rodando = list(rodando)
+    if cabe_no_teto(etapas[0], rodando, teto):
+        return 0
+    custo = lambda e: RESERVA_TAREFAS.get(e, RESERVA_PADRAO)          # noqa: E731
+    depois = sorted(rodando, key=custo)[:-1]
+    for i, e in enumerate(etapas[1:], 1):
+        if cabe_no_teto(e, rodando, teto) and cabe_no_teto(etapas[0], [*depois, e], teto):
+            return i
+    return None
+
+
 def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float = ALUGUEL_S,
-          sem: Iterable[str] | None = None) -> dict | None:
+          sem: Iterable[str] | None = None, teto_tarefas: int | None = None) -> dict | None:
     """Pega o próximo job disponível (pendente, ou rodando com aluguel vencido) de forma atômica.
     `etapas`: só estas; `sem`: todas menos estas (o worker da edição não pega o espelho quando há um worker só para ele)."""
     t = time.time()
@@ -366,9 +396,17 @@ def pegar(con, dono: str, etapas: Iterable[str] | None = None, aluguel_s: float 
                 AND NOT (etapa IN ('portao','montagem','qa') AND EXISTS (
                     SELECT 1 FROM jobs j3 WHERE j3.projeto=jobs.projeto AND j3.id<>jobs.id AND j3.etapa IN ('portao','montagem','qa')
                     AND j3.estado NOT IN ('feito','falhou') AND j3.aluguel_ate >= ?))
-                ORDER BY prioridade, criado LIMIT 1""",
+                ORDER BY prioridade, criado LIMIT 40""",
             [t, t, *args, *UMA_POR_VEZ, t, t],
-        ).fetchone()
+        ).fetchall()
+        if r and teto_tarefas:
+            # quem ocupa lugar: todo job com processo vivo (aluguel em dia), também o cancelado ou pedido de novo cujo processo segue
+            vivos = [x["etapa"] for x in con.execute("SELECT etapa FROM jobs WHERE estado NOT IN ('feito','falhou') AND aluguel_ate >= ? "
+                                                     "AND COALESCE(dono,'') NOT IN ('','esperando-espaco')", (t,))]
+            i = escolher_que_cabe([x["etapa"] for x in r], vivos, teto_tarefas)
+            r = None if i is None else r[i]
+        else:
+            r = r[0] if r else None
         if r is None:
             con.execute("COMMIT")
             return None

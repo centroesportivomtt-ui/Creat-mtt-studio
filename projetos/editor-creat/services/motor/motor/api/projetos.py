@@ -289,7 +289,7 @@ def importar_link(pid: str, corpo: Importacao):
             raise HTTPException(409, "o projeto já está em direção/montagem")
         extra: dict = {}
         if pasta is not None:
-            ja = importar.importados_drive(con, pid)
+            ja = importar.ja_no_projeto(con, pid, pasta["itens"])
             novos = [i for i in pasta["itens"] if i["id"] not in ja]
             if not novos:
                 raise HTTPException(422, importar.msg_pasta_ja_importada(len(pasta["itens"])))

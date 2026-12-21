@@ -137,6 +137,12 @@ def criar():
         except OSError:
             out["disco"] = None
         out["trabalho"] = _trabalho_agora(cfg)                # 09/12: o que o worker está fazendo agora e quantos na fila
+        try:                                                # 21/12: processos + threads do contêiner contra o teto (1000 em produção)
+            from motor.etapas.montagem.comum import ler_cgroup
+            cg = ler_cgroup() or {}
+            out["tarefas"] = {"agora": cg.get("pids"), "pico": cg.get("pids_peak"), "teto": cg.get("pids_max")}
+        except Exception:  # noqa: BLE001
+            pass
         from motor import entregas_r2 as _ent
         out["entregas"] = _ent.estado_saude(cfg, provar=entregas)    # ?entregas=1 prova a permissão do token (list MaxKeys=1)
         try:                                                # 09/12: aviso no celular (Web Push); só lê o disco, nunca gera chave

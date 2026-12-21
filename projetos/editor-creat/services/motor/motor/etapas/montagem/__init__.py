@@ -188,7 +188,8 @@ def _pids_livres() -> int | None:
     except Exception:  # noqa: BLE001
         return None
     if cg.get("pids_max") and cg.get("pids") is not None:
-        return max(0, int(cg["pids_max"]) - int(cg["pids"]))
+        from motor.banco import RESERVA_TAREFAS         # 21/12: nunca mais que a reserva dela: outro job pode entrar depois
+        return min(max(0, int(cg["pids_max"]) - int(cg["pids"])), RESERVA_TAREFAS["montagem"] + PIDS_FOLGA_MONTAGEM)
     return None
 
 

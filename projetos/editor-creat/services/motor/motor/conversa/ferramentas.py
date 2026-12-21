@@ -1,4 +1,4 @@
-"""As 13 ferramentas do Nimbus no capítulo 2 (onda 3, seção 3; o capítulo 1 tinha 7). FERRAMENTAS_VERSAO muda => capítulo novo.
+"""As 14 ferramentas do Nimbus no capítulo 2 (onda 3, seção 3; o capítulo 1 tinha 7). FERRAMENTAS_VERSAO muda => capítulo novo.
 
 Regras (plano 3.1):
 - Esquema COMPLETO aqui (com maxLength, maxItems, pattern...). À API vai esquema_para_api(...), sem esses limites
@@ -19,7 +19,7 @@ from motor import banco
 from motor.cerebro.anthropic_api import esquema_para_api
 from motor.conversa import acoes
 
-FERRAMENTAS_VERSAO = "5"   # 09/12: propor_ajuste ganhou "tempo_s" (o ponto do player vai estruturado até o ajuste direto); 5: tempo_s com as casas decimais e só da versão aberta
+FERRAMENTAS_VERSAO = "6"   # 6 (21/12): importar_link; 09/12: propor_ajuste ganhou "tempo_s" (o ponto do player vai estruturado até o ajuste direto); 5: tempo_s com as casas decimais e só da versão aberta
 LIMITE_DE_FORA = 600
 POR_PAGINA = 12
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
@@ -42,6 +42,12 @@ def _obj(props: dict, req: list | None = None) -> dict:
 
 
 ESQUEMAS = {
+    "importar_link": {
+        "description": "Põe no projeto os vídeos de um link do Google Drive (arquivo ou pasta) ou do Dropbox que o Marcos mandou nesta "
+                       "conversa. Roda na hora, sem cartão. Use sempre que ele mandar um link de material ou disser que faltou vídeo de uma "
+                       "pasta: vídeo que já está no projeto não entra de novo. url é o link como ele mandou. Só cabe antes de a edição "
+                       "começar; o resultado diz quantos entraram ou por que não deu.",
+        "input_schema": _obj({"url": {"type": "string", "minLength": 12, "maxLength": 2000}}, ["url"])},
     "mostrar": {
         "description": "Abre o player do Marcos num ponto: uma versão entregue (versao) ou um vídeo do material (arquivo_id), no tempo "
                        "tempo_s. Use quando ele perguntar 'onde' ou quando apontar um trecho ajuda a decidir.",
@@ -139,7 +145,7 @@ ESQUEMAS.update({
                        "versão mais nova usa agora. Título e clima vêm como de_fora.",
         "input_schema": _obj({"busca": {"type": "string", "maxLength": 40}, "pagina": {"type": "integer", "minimum": 1, "maximum": 20}})},
 })
-RISCO = {"mostrar": LIVRE, "perguntar": PERGUNTA, "propor_ajuste": CONFIRMA, "propor_pedido": CONFIRMA,
+RISCO = {"importar_link": LIVRE, "mostrar": LIVRE, "perguntar": PERGUNTA, "propor_ajuste": CONFIRMA, "propor_pedido": CONFIRMA,
          "ver_material": LIVRE, "ver_passo": LIVRE, "ver_projeto": LIVRE,
          "anotar": CONFIRMA, "propor_refazer": CONFIRMA, "propor_trilha": CONFIRMA,
          "onde_esta": LIVRE, "ver_regras": LIVRE, "ver_trilhas": LIVRE}
@@ -619,7 +625,45 @@ def f_ver_trilhas(ctx: Ctx, con, e: dict) -> tuple[dict, str, None]:
     return res, f"Viu {len(out)} trilhas", None
 
 
-EXECUTORES = {"mostrar": f_mostrar, "ver_material": f_ver_material, "ver_passo": f_ver_passo, "ver_projeto": f_ver_projeto,
+def _links_do_dono(con, pid: str) -> set[str]:
+    """Endereço direto de cada link que o Marcos escreveu neste projeto (na conversa)."""
+    from motor import importar
+    out = set()
+    for r in con.execute("SELECT dados FROM eventos WHERE projeto=? AND tipo='fala_dono' ORDER BY id DESC LIMIT 50", (pid,)):
+        try:
+            txt = str((json.loads(r["dados"] or "{}") or {}).get("texto") or "")
+        except ValueError:
+            continue
+        for u in re.findall(r"https://[^\s<>\"']+", txt):
+            try:
+                out.add(importar.link_direto(u.rstrip(".,;:!?)]"))[0])
+            except importar.ErroImportacao:
+                continue
+    return out
+
+
+def f_importar_link(ctx: Ctx, con, e: dict) -> tuple[dict, str, None]:
+    """21/12 (Super Kal do dia): ele colou uma segunda pasta do Drive, com 12 vídeos novos, e a conversa respondia que não sabia
+    abrir link. O mesmo caminho do botão de importar; só vale link que o próprio Marcos escreveu (nunca um vindo do material)."""
+    from fastapi import HTTPException
+    from motor import importar
+    from motor.api import projetos as rota
+    try:
+        direto = importar.link_direto(e["url"])[0]
+    except importar.ErroImportacao as x:
+        return {"ok": False, "motivo": str(x)}, "Não importou: link não aceito", None
+    if direto not in _links_do_dono(con, ctx.pid):
+        return {"ok": False, "motivo": "este link não está em nenhuma mensagem do Marcos; peça o link a ele"}, "Não importou: link que não veio do Marcos", None
+    try:
+        r = rota.importar_link(ctx.pid, rota.Importacao(url=e["url"]))
+    except HTTPException as x:
+        return {"ok": False, "motivo": de_fora(x.detail)}, "Não importou o link", None
+    n = (r.get("pasta") or {}).get("videos") or 1
+    res = {"ok": True, "entraram": n, "mensagem": de_fora(r.get("detalhe") or r.get("mensagem"))}
+    return res, f"Colocou {n} vídeo{'s' if n != 1 else ''} na fila", None
+
+
+EXECUTORES = {"importar_link": f_importar_link, "mostrar": f_mostrar, "ver_material": f_ver_material, "ver_passo": f_ver_passo, "ver_projeto": f_ver_projeto,
               "onde_esta": f_onde_esta, "ver_regras": f_ver_regras, "ver_trilhas": f_ver_trilhas}
 
 

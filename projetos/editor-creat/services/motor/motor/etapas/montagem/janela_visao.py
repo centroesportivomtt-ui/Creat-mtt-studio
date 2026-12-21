@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import pathlib
+import time
 
 import numpy as np
 
@@ -176,7 +177,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
     W, H = int(fmt.get("w") or fmt.get("largura") or 1080), int(fmt.get("h") or fmt.get("altura") or 1920)
     ler = quadro or _quadro
     planos = sorted(edl.get("planos") or [], key=lambda p: p["t0"])
-    out = []
+    out, desistiu = [], False
     for e in edl.get("efeitos") or []:
         if e.get("tipo") != "janela_tela" or e.get("quad"):
             continue
@@ -198,10 +199,15 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
             rel.update(decisao="o detector acha a janela (a composição refaz o mesmo)", deteccao=det)
             continue
         t_fonte = float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0)
+        if desistiu:
+            rel["decisao"] = "a visão não respondeu na janela anterior: o trecho sai como gravado"
+            continue
+        t_ia = time.monotonic()
         q, inf = cantos_janela(cfg, amostras[0], chave_de(p.get("fonte"), t_fonte), projeto=edl.get("projeto"))
         rel["visao"] = inf
         if q is None:
             rel["decisao"] = f"nem o detector nem a visão acharam a janela ({inf.get('motivo')})"
+            desistiu = time.monotonic() - t_ia > 60.0       # IA fora do ar: não espera o mesmo prazo em cada janela do filme
             continue
         e["quad"] = [[round(float(x) / W, 4), round(float(y) / H, 4)] for x, y in q]
         e["regiao_origem"] = "cantos pela visão (IA), o detector não achou"

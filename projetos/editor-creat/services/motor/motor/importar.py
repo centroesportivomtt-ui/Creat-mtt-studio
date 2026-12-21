@@ -476,6 +476,18 @@ def importados_drive(con, projeto: str) -> dict[str, str]:
     return {k: v for k, v in mapa.items() if v in vivos}
 
 
+def ja_no_projeto(con, projeto: str, itens: list[dict], **kw) -> set[str]:
+    """Ids do Drive (dos `itens` de uma pasta) que já estão no projeto: o mesmo id, ou uma cópia (mesmo nome e mesmo tamanho).
+    21/12: a segunda pasta do Super Kal tinha os 11 vídeos já lidos (outros ids) e 12 novos."""
+    ids = set(importados_drive(con, projeto))
+    tem = {(str(r["nome"]).rsplit("/", 1)[-1].lower(), int(r["bytes"] or 0))
+           for r in con.execute("SELECT nome, bytes FROM arquivos WHERE projeto=?", (projeto,)) if r["bytes"]}
+    nomes = {n for n, _b in tem}
+    duvida = [i for i in itens if i["id"] not in ids and str(i["nome"]).lower() in nomes]
+    tam = tamanhos_drive([i["id"] for i in duvida], **kw) if duvida else {}
+    return {i["id"] for i in itens if i["id"] in ids} | {i["id"] for i in duvida if (str(i["nome"]).lower(), int(tam.get(i["id"]) or 0)) in tem}
+
+
 def marcar_importado_drive(con, projeto: str, drive_id: str, aid: str | None) -> None:
     """Grava (ou tira, com aid=None) o par em projetos.dados.importados_drive, numa transação (outras rotas mexem nos dados)."""
     def mexer(d):
