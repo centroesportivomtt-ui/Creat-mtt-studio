@@ -66,6 +66,23 @@ class ArmazenamentoR2:
             self.s3.upload_fileobj(origem, self.bucket, chave)
         return chave
 
+    def copiar(self, origem: str, destino: str) -> str:
+        """21/12 (série de filmes): cópia feita dentro do próprio R2 (nada baixa nem sobe; em partes quando passa de 5 GB). O que já está no
+        cache local vai junto por hardlink, com a mesma data: o índice de b-roll vale e nada é baixado de novo."""
+        validar_chave(origem), validar_chave(destino)
+        self.s3.copy({"Bucket": self.bucket, "Key": origem}, self.bucket, destino)
+        o, d = self.cache / origem, self.cache / destino
+        if o.is_file():
+            d.parent.mkdir(parents=True, exist_ok=True)
+            tmp = d.with_name(f".{d.name}.{uuid.uuid4().hex[:6]}.tmp")
+            try:
+                os.link(o, tmp)
+                os.replace(tmp, d)
+                tmp.unlink(missing_ok=True)               # rename entre dois links do mesmo arquivo não faz nada
+            except OSError:
+                tmp.unlink(missing_ok=True)               # cache é conforto: sem ele, baixa quando precisar
+        return destino
+
     def gravar_bytes(self, chave: str, dados: bytes) -> str:
         import io
         return self.gravar(chave, io.BytesIO(dados))

@@ -77,10 +77,22 @@ def guarda_ajuste(con, pid: str, versao: str, *, tool_use_id: str | None = None)
     return None
 
 
-def guarda_pedido(con, pid: str, *, tool_use_id: str | None = None) -> str | None:
+def _abre_serie(con, pid: str, estado: str, entrada: dict | None) -> bool:
+    """21/12: num projeto que já parou (entregue, segurado, com erro ou parado), o pedido de VÁRIOS filmes não é ajuste da versão pronta: abre um
+    projeto por filme com o material já lido, sem apagar nada. Só com a fila do projeto vazia e se ele ainda não é de uma série."""
+    from motor import pipeline, serie
+    if estado not in pipeline.ESTADOS_FINAIS + ("parado",) or _dados(con, pid).get("serie") or serie.serie_do_pedido((entrada or {}).get("texto")) is None:
+        return False
+    q = ",".join("?" * len(ETAPAS_EDICAO))
+    return con.execute(f"SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ({q}) AND estado IN ('pendente','rodando') LIMIT 1", (pid, *ETAPAS_EDICAO)).fetchone() is None
+
+
+def guarda_pedido(con, pid: str, *, tool_use_id: str | None = None, entrada: dict | None = None) -> str | None:
     r = con.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()
     if r is None:
         return "projeto não encontrado"
+    if _abre_serie(con, pid, r["estado"], entrada):
+        return "já existe outro cartão esperando o seu toque" if _outra_confirmacao(con, pid, tool_use_id) else None
     if r["estado"] not in ("recebendo", "lendo"):
         return "a edição já começou; para mudar agora, peça um ajuste da versão pronta"
     if con.execute("SELECT 1 FROM versoes WHERE projeto=? LIMIT 1", (pid,)).fetchone():
@@ -116,6 +128,9 @@ def pode(con, pid: str, cfg=None) -> dict:
                (f"trocar a música: {trilha}" if trilha else None), (f"nota: {nota}" if nota else None),
                (None if out["refazer"] else ("refazer: já existe outro cartão esperando o seu toque" if outra
                                               else "refazer: nada falhou que dê para refazer agora"))]
+    if pedido and _abre_serie(con, pid, con.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"], {"texto": "quero vários vídeos"}):
+        motivos.append("exceção: se ele quer VÁRIOS filmes separados deste material, propor_pedido com o pedido dele por inteiro cabe agora "
+                       "(abre um projeto por filme, sem apagar nada)")
     porque = [p for p in motivos if p]
     if porque:
         out["porque"] = "; ".join(porque)
@@ -324,7 +339,7 @@ def _com_atencao(c: dict, con, pid: str, texto: str, ja_lidos) -> dict:
     pedido), não só para o ajuste. Uma fala de vídeo com instrução escondida não vira nota nem pedido sem o dono ver."""
     trecho = repete_de_fora(texto, textos_de_fora(con, pid, ja_lidos))
     if trecho is not None:
-        c["atencao"] = ATENCAO_DE_FORA.format(trecho=trecho)
+        c["atencao"] = " ".join(x for x in (ATENCAO_DE_FORA.format(trecho=trecho), c.get("atencao")) if x)
     return c
 
 
@@ -356,7 +371,7 @@ CARTOES = {
         _cartao_ajuste, _exec_ajuste),
     "propor_pedido": Cartao(
         lambda cfg, con, pid, e: normalizar_pedido(e),
-        lambda cfg, con, pid, e, tool_use_id=None: guarda_pedido(con, pid, tool_use_id=tool_use_id),
+        lambda cfg, con, pid, e, tool_use_id=None: guarda_pedido(con, pid, tool_use_id=tool_use_id, entrada=e),
         _cartao_pedido, _exec_pedido),
     "propor_refazer": Cartao(lambda cfg, con, pid, e: normalizar_refazer(con, pid, e), guarda_refazer, _com_ids(_cartao_refazer), _exec_refazer),
     "propor_trilha": Cartao(lambda cfg, con, pid, e: {"versao": e["versao"], "trilha": e["trilha"]}, guarda_trilha,
@@ -537,7 +552,11 @@ def cartao_pedido(cfg, con, pid: str, entrada: dict, *, turno: str, tool_use_id:
                     (pid,)).fetchone()
     comeca = bool(d.get("envio_fechado")) and (r["pendentes"] or 0) == 0 and (r["lidos"] or 0) > 0
     custo, minutos = custo_e_minutos(cfg, con)
+    from motor import serie
+    varios = serie.serie_do_pedido(entrada.get("texto") or atual) if not d.get("serie") else None
     return {"turno": turno, "tool_use_id": tool_use_id, "acao": "pedido", "titulo": "Trocar o pedido",
+            **({"atencao": f"Isto pede vários filmes: o editor abre um projeto para cada um (até {serie.MAX_FILMES}), um depois do outro. O custo e o tempo "
+                           "deste cartão são de UM filme."} if varios else {}),
             "texto_exato": entrada.get("texto", atual.get("texto", "")), "mudancas": mudancas,
             "refaz": ["direcao", "montagem", "qa"] if comeca else [], "comeca_agora": comeca,
             "custo_usd_est": custo if comeca else 0.0, "minutos_est": minutos if comeca else 0.0, "vira_regra": False,
@@ -567,6 +586,9 @@ def executar_pedido(cfg, pid: str, entrada: dict) -> dict:
     atual = _pedido_atual(cfg, pid)
     base = {k: atual.get(k) for k in ("tipo_video", "modo", "ambiente", "vozes", "duracao_alvo", "destino", "formato", "cliente",
                                       "obrigatorio", "proibido", "ajustes_de") if atual.get(k) is not None}
+    from motor import serie
+    if serie.serie_do_pedido(entrada.get("texto")) is not None:
+        base.pop("ajustes_de", None)            # 21/12: pedido de vários filmes não é ajuste da versão pronta
     corpo = direcao.PedidoEntrada(**{**base, **entrada})
     r = direcao.gravar_pedido(pid, corpo)
     return {"feito": True, "dirigindo": bool(r.get("dirigindo"))}

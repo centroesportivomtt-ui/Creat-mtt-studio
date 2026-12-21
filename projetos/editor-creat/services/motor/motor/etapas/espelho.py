@@ -133,6 +133,8 @@ def volta(con, agora: float | None = None) -> int:
         return n
     antigos = con.execute("""SELECT a.projeto, a.id, a.bytes FROM arquivos a LEFT JOIN nuvem n ON n.chave=a.chave
                              WHERE n.chave IS NULL AND a.estado IN ('ingerido','analisado') AND a.chave LIKE 'entrada/%'
+                               AND NOT EXISTS (SELECT 1 FROM projetos p WHERE p.id=a.projeto AND json_valid(p.dados)
+                                               AND json_extract(p.dados,'$.serie.n') > 1)    -- filme de série: o original já guardou a gravação
                                AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.etapa='espelho' AND j.projeto=a.projeto AND j.alvo=a.id
                                                AND j.estado IN ('pendente','rodando'))
                              ORDER BY a.criado DESC LIMIT ?""", (POR_VOLTA,)).fetchall()

@@ -109,7 +109,7 @@ def limpezas(con, agora: float | None = None) -> dict:
     """Onda 3, a cada 15 min junto das periódicas: o prazo de guarda das conversas (conversa/retencao.py) e a varredura
     dos projetos apagados (apagar.py). Cada uma no seu try: nunca derruba o worker e a conexão sai sem transação."""
     out = {}
-    for nome, fn in (("retencao", "motor.conversa.retencao:volta"), ("apagar", "motor.apagar:varrer")):
+    for nome, fn in (("retencao", "motor.conversa.retencao:volta"), ("apagar", "motor.apagar:varrer"), ("serie", "motor.serie:varrer")):
         try:
             import importlib
             mod, f = fn.split(":")

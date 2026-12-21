@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 
 from motor import avisos_push, banco
+from motor import serie as SERIE
 
 MAX_TENTATIVAS_INTERNAS = 3            # 16/12 (onda 7): tentativas internas por pedido (a direção + 2 consertos), portão ou conferência
 MAX_CORRECOES_AUTOMATICAS = MAX_TENTATIVAS_INTERNAS - 1     # compatível: o contador correcoes_auto conta as voltas depois da 1a
@@ -41,7 +42,7 @@ MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 VOLTAS_PAGAS = "voltas_pagas"            # dados[VOLTAS_PAGAS] = direções pagas de correção nesta rodada
 MAX_VOLTAS_PAGAS = 1
 TETO_USD_FILME = 4.0
-FORA_DO_TETO = ("visao_leve", "conversa")   # gastos do projeto que não são direção nem conserto do filme
+FORA_DO_TETO = ("visao_leve", "conversa", "pauta")   # gastos do projeto que não são direção nem conserto do filme
 
 
 def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | None:
@@ -116,7 +117,8 @@ FUNDO = ("entregas", "espelho", "master", "dropbox")   # etapas de fundo: fora d
 ESTADOS_FINAIS = ("entregue", "erro", "reprovado_qa")
 # 10/12: o que o reinício não reabre sozinho. "parado" não é final (o dono volta com consertar, direção manual ou refazer),
 # mas nada começa sozinho nele.
-ESTADOS_PARADOS = ESTADOS_FINAIS + ("parado",)
+# 21/12: "esperando" = filme de uma série que só começa quando o anterior for entregue (motor/serie.py)
+ESTADOS_PARADOS = ESTADOS_FINAIS + ("parado", SERIE.ESPERANDO)
 
 
 def _cerebro_fixo(d: dict) -> bool:
@@ -136,6 +138,9 @@ def pronto_para_dirigir(con, projeto: str) -> bool:
 
 
 def tentar_dirigir(con, projeto: str) -> bool:
+    r = con.execute("SELECT estado FROM projetos WHERE id=?", (projeto,)).fetchone()
+    if r is not None and r["estado"] == SERIE.ESPERANDO:
+        return False                    # 21/12: nem o pedido regravado fura a fila da série
     if pronto_para_dirigir(con, projeto):
         banco.enfileirar(con, "catalogo", projeto, prioridade=3)
         banco.mudar_estado(con, projeto, "dirigindo", "Material lido. Ouvindo as falas de novo e montando o catálogo.")
@@ -270,6 +275,11 @@ def depois(con, job: dict, saida: dict | None) -> None:
     elif etapa == "entrega":
         _mexer_dados(con, projeto, lambda d: fechar_relogio(d, projeto, alvo))      # 17/12 (onda 11): tempo e custo do filme
         banco.mudar_estado(con, projeto, "entregue", "Vídeo pronto.")
+        try:
+            SERIE.entregue(con, projeto, alvo)           # 21/12: o próximo filme da série só entra na direção (paga) agora
+        except Exception:  # noqa: BLE001 - a entrega nunca cai por causa do próximo filme; a varredura do worker solta depois
+            import logging
+            logging.getLogger("motor.serie").exception("não soltei o próximo filme depois de %s", projeto)
         if (_dados(con, projeto).get("dropbox") or {}).get("pedido"):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
             banco.enfileirar(con, "dropbox", projeto, alvo, prioridade=6)
         avisos_push.avisar(None, projeto, "pronta", versao=alvo, estado="entregue")             # aviso no celular do dono

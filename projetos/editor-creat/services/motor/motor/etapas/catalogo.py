@@ -566,6 +566,8 @@ if etapa is not None:
         from motor.etapas import passos
         _ouvido_fino(ctx, arm, p, analises, pedido)
         _alinhamento(ctx, arm, p, analises)
+        from motor import serie
+        pedido, analises = serie.preparar(ctx, arm, analises, pedido)      # 21/12: pedido de vários filmes = um projeto por filme
         falas = sum(len((a.get("transcricao") or {}).get("segmentos") or []) for a in analises)
         momentos = sum(len((a.get("visao") or {}).get("momentos") or []) for a in analises)
         passos.anotar(falas=falas, momentos=momentos, videos=len(analises))

@@ -122,11 +122,39 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
         linhas = con.execute(
             f"""SELECT p.id, p.nome, p.estado, p.tipo_video, p.criado, p.atualizado,
                       (SELECT COUNT(*) FROM arquivos a WHERE a.projeto=p.id) AS arquivos,
-                      ce.tipo AS espera, COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') AS usuario
+                      ce.tipo AS espera, COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') AS usuario,
+                      json_extract(p.dados, '$.serie') AS serie
                FROM projetos p LEFT JOIN conversa_espera ce ON ce.projeto=p.id
                {filtro}
                ORDER BY p.atualizado DESC LIMIT ?""", (*args, limite)).fetchall()
-        return [dict(r) for r in linhas]
+        out = [dict(r) for r in linhas]
+        for p in out:                    # 21/12: {id, n, de, titulo, foco} do filme na série (None no projeto comum) e de quem ele espera
+            s = json.loads(p["serie"]) if p["serie"] else None
+            p["serie"] = _serie(con, p["id"], p["estado"], s)
+        return out
+
+
+def _serie(con, pid: str, estado: str, s: dict | None) -> dict | None:
+    from motor import serie
+    r = serie.resumo(s)
+    if r is None:
+        return None
+    esp = serie.espera(con, pid, estado, s)
+    return {**r, "duracao": s.get("duracao"), "espera": esp}
+
+
+@rotas.post("/projetos/{pid}/serie/soltar", status_code=202)
+def soltar_da_serie(pid: str):
+    """21/12: começa à mão o próximo filme da série que está esperando (ou ESTE, se é ele que espera), sem aguardar o anterior ficar pronto."""
+    from motor import serie
+    with _con() as con:
+        p = _projeto(con, pid)
+        if serie.resumo(p["dados"].get("serie")) is None:
+            raise HTTPException(409, "este projeto não faz parte de uma série de filmes")
+        r = serie.soltar(con, pid)
+        if r is None:
+            raise HTTPException(409, "nenhum filme desta série está esperando")
+        return r
 
 
 def separar_versoes(dados: dict | None, linhas: list[dict]) -> tuple[list[dict], list[dict], set[str]]:
@@ -193,6 +221,13 @@ def ver_projeto(pid: str):
     with _con() as con:
         p = _projeto(con, pid)
         p["arquivos"] = [dict(r) for r in con.execute("SELECT id, nome, chave, bytes, estado, criado FROM arquivos WHERE projeto=? ORDER BY id", (pid,))]
+        s = p["dados"].get("serie")
+        p["serie"] = _serie(con, pid, p["estado"], s)
+        if p["serie"] is not None:      # 21/12: os outros filmes do mesmo pedido, o que ficou de fora e o custo previsto da série
+            from motor import serie
+            p["serie"].update(filmes=serie.irmaos(con, s), fora=s.get("fora") or [], custo_previsto_usd=s.get("custo_previsto_usd"))
+            for a in p["arquivos"]:
+                a["neste_filme"] = a["id"] in (s.get("arquivos") or [])
         linhas = [dict(r) for r in con.execute("SELECT id, estado, video, qa, link, reprovacao, criado FROM versoes WHERE projeto=? ORDER BY criado", (pid,))]
         p["versoes"], p["tentativas_tecnicas"], internas = separar_versoes(p["dados"], linhas)
         # 17/12 (onda 10, regra do dono: "não existe V26, V28"): cada versão leva o número que o dono vê (V1, V2... sem buraco,

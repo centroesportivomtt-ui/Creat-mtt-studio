@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import sys
 
 from motor import config
@@ -61,6 +62,24 @@ class Armazem:
         tmp.write_bytes(dados)
         os.replace(tmp, destino)
         return chave
+
+    def copiar(self, origem: str, destino: str) -> str:
+        """21/12: a mesma mídia noutra chave (série de filmes), sem gastar disco."""
+        if self.provedor is not None:
+            return self.provedor.copiar(origem, destino)
+        o, d = self.raiz / origem, self.raiz / destino
+        d.parent.mkdir(parents=True, exist_ok=True)
+        tmp = d.with_name(d.name + ".tmp")
+        tmp.unlink(missing_ok=True)
+        shutil.copy2(o, tmp)
+        os.replace(tmp, d)
+        return destino
+
+    def apagar(self, chave: str) -> None:
+        if self.provedor is not None:
+            self.provedor.apagar(chave)
+        else:
+            (self.raiz / chave).unlink(missing_ok=True)
 
     def gravar_texto(self, chave: str, texto: str) -> str:
         return self.gravar_bytes(chave, texto.encode("utf-8"))

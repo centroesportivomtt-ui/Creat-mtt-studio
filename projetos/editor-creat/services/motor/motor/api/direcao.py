@@ -143,6 +143,8 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         pedido = {"versao": "1", "projeto": pid, "texto": texto, "audio": corpo.audio_chave, "tipo_video": tipo, "modo": corpo.modo, "ambiente": corpo.ambiente, "vozes": corpo.vozes, "cliente": corpo.cliente,
                   "destino": corpo.destino, "formato": corpo.formato, "duracao_alvo": corpo.duracao_alvo, "obrigatorio": corpo.obrigatorio,
                   "proibido": corpo.proibido, "referencias": [], "ajustes_de": corpo.ajustes_de, "criado_em": banco.agora_iso()}
+        from motor import serie
+        pedido = serie.no_pedido(pedido, proj["dados"].get("serie"))      # 21/12: filme de uma série continua sendo só o filme dele
         erros = validar.erros("pedido", pedido)
         if erros:
             raise HTTPException(422, "pedido inválido: " + "; ".join(erros[:3]))
@@ -359,6 +361,9 @@ def _revisar_visao(pid: str, forcar: bool = False) -> None:
         arm = _armazem(cfg)
         vis = VisaoVertex(cfg)
         chaves = sorted(k for k in arm.listar(f"derivados/{pid}/") if k.endswith("/analise.json"))
+        so = (_projeto(con, pid)["dados"].get("serie") or {}).get("arquivos")
+        if so:                              # 21/12: num filme da série, só os vídeos dele são vistos (e pagos) de novo
+            chaves = [k for k in chaves if k.split("/")[-2] in so]
         for i, k in enumerate(chaves, 1):
             try:
                 a = arm.ler_json(k)

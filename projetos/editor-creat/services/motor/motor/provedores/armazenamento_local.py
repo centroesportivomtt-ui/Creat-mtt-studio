@@ -73,6 +73,23 @@ class ArmazenamentoLocal:
         os.replace(tmp, dest)
         return chave
 
+    def copiar(self, origem: str, destino: str) -> str:
+        """21/12 (série de filmes): o mesmo conteúdo noutra chave sem gastar disco (hardlink). Toda gravação aqui troca o arquivo inteiro
+        (tmp + rename), então regravar ou apagar uma chave nunca mexe na outra. Disco sem hardlink: copia."""
+        o, d = self._p(origem), self._p(destino)
+        if d.exists() and os.path.samefile(o, d):
+            return destino
+        d.parent.mkdir(parents=True, exist_ok=True)
+        tmp = d.with_name(f".{d.name}.{uuid.uuid4().hex[:6]}.tmp")
+        try:
+            os.link(o, tmp)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            shutil.copy2(o, tmp)
+        os.replace(tmp, d)
+        return destino
+
     def gravar_bytes(self, chave: str, dados: bytes) -> str:
         import io
         return self.gravar(chave, io.BytesIO(dados))

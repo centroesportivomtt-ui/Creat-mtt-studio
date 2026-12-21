@@ -19,9 +19,11 @@ import time
 from motor import audio_fala
 from motor import banco
 from motor import pedido as PED
+from motor import serie as SERIE
 from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
+from motor.etapas import duracao_pedida as DPED
 from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
 from motor.memoria import variedade as MEM
 from motor.memoria.loja import Loja
@@ -197,6 +199,9 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
         v = p.get(campo)
         if v not in (None, "", [], "auto"):
             linhas.append(f"{rotulo}: {', '.join(map(str, v)) if isinstance(v, list) else v}")
+    if p.get("duracao_alvo"):
+        linhas.append(DPED.linha_do_prompt(float(p["duracao_alvo"])))
+    linhas += SERIE.para_prompt(p)                        # 21/12: este projeto é um dos filmes de um pedido só (motor/serie.py)
     modo = MODOS.get(p.get("modo") or "auto")
     if modo:
         linhas.append(f"modo de edição: {modo}")
@@ -455,7 +460,7 @@ def nome_do_projeto(con, p: str) -> str | None:
         return None
 
 
-def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None) -> dict:
+def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovacao: str | None = None) -> dict:
     """15/12 (revisão da onda 2, item 11): o pedido que TODO caminho que resolve recebe (diretor, ajuste direto, troca de
     música, direção manual), com o formato da peça já decidido num ponto só: o pedido vivo mais novo de formato manda; sem ele,
     o do formulário (PED.formato_da_peca). Antes a troca de música e o ajuste direto liam só o formulário e voltavam para 9:16
@@ -466,6 +471,13 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None) -> dict:
     f = PED.formato_da_peca(base, vivos)
     if f != FMT.PADRAO or base.get("formato"):
         base["formato"] = f
+    if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
+        # 21/12: o alvo escrito no texto («1 minuto», «vídeos grandes») chega ao prompt, ao júri e à conferência como se fosse o campo. Ajuste
+        # do dono que fala de duração vale mais que o pedido do começo e que a duração que a série deu ao filme.
+        ajustes = [reprovacao] + [p.get("texto") for p in reversed(vivos or []) if p.get("de")]
+        alvo = DPED.alvo_do_pedido(base, [str(t) for t in ajustes if t])
+        if alvo or base.get("duracao_alvo"):
+            base["duracao_alvo"] = alvo
     return base
 
 
@@ -1429,6 +1441,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         # sai igual ao entregue. Grafismo sem âncora é problema para o crítico corrigir (exigir).
         if isinstance(d, dict) and vel_decidida(d) is None:
             d["vel_fala"] = PADRAO_VEL_FALA
+        if alvo_dono and isinstance(d, dict) and abs(float(d.get("duracao_alvo") or 0) - alvo_dono) > 0.1 * alvo_dono:
+            d["duracao_alvo"] = alvo_dono        # 21/12: o alvo é do dono; o diretor não troca 90 s por 36 s calado
         if isinstance(d, dict) and not d.get("linguagem") and ling_herdada:
             # 16/12 (fechamento da onda 5, achado do revisor): correção de filme que JÁ está no contrato das linguagens e o
             # diretor devolveu sem o campo (opcional no schema): herda a linguagem da direção entregue. Antes caía na padrão
@@ -1465,6 +1479,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             av.extend(f"acervo ({x['onde']}): {x['motivo']}" for x in feito if x.get("motivo") and f"acervo ({x['onde']}): {x['motivo']}" not in av)
         return r
 
+    # 21/12: em filme novo (primeira direção ou recriação) a duração pedida é regra; no conserto de um filme, vale a da direção dele
+    alvo_dono = float((pedido or {}).get("duracao_alvo") or 0) if not correcao or (leitura_do_ajuste(correcao) or {}).get("classe") == "recriacao" else 0.0
     rastros: list = []
     pessoa = pessoa_no_material(catalogo)
     recriacao = (leitura_do_ajuste(correcao) or {}).get("classe") == "recriacao"
@@ -1553,6 +1569,9 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
     avisos = []
     if criticar:
         avisos = list(problemas or (edl["origem"]["avisos"] if edl else []))
+        curto = DPED.aviso_ao_critico(edl, alvo_dono)
+        if curto:                                                         # 21/12: primeiro ponto do crítico: a duração que o dono pediu
+            avisos.insert(0, curto)
         avisos += [x for x in pend(direcao, edl) if x not in avisos]      # 16/12: recurso inexistente e recusa da memória
         for k, r in enumerate(rivais[:2], start=1):   # modo ultra: as ideias dos outros diretores entram como pontos a considerar
             avisos.append(f"ideia do diretor rival {k} (enxerte se melhorar o filme): conceito «{r.get('conceito')}», gancho "
@@ -1815,7 +1834,7 @@ def rodar(ctx) -> dict:
     # o perfil de marca valerem também na troca de música e no ajuste direto. A chave já foi calculada com o pedido original.
     vivos = pedidos_vivos(ctx.con, p)
     nome = nome_do_projeto(ctx.con, p)
-    pedido_res = pedido_para_resolver(pedido, vivos)
+    pedido_res = pedido_para_resolver(pedido, vivos, (correcao or {}).get("reprovacao"))
     parar_sem_logo(pedido_res, nome, marca_existe(arm))     # decisão do dono (15/12): peça de cliente sem vetor não monta
     if correcao and correcao.get("trocar_trilha"):          # onda 3 (D25): troca só a música, sem chamar o cérebro
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
@@ -1989,8 +2008,7 @@ def rodar(ctx) -> dict:
         r["usos"] = usos_leitor + r["usos"]
     tempos = dict(r.get("tempos") or {}, leitura_analises=round(t_leitura, 2), etapa=round(time.monotonic() - t_etapa, 2))
     r["edl"]["origem"]["tempos_direcao"] = tempos     # 17/12: onde foi cada minuto da direção (medida de tempo da onda 11)
-    from motor.etapas import duracao_pedida as DPED
-    DPED.marcar(r["edl"], pedido, r.get("direcao"))     # 19/12 (prova 11): pedido 90 s e filme 61 s não passa calado
+    DPED.marcar(r["edl"], pedido_res, r.get("direcao"))     # 19/12 (prova 11): pedido 90 s e filme 61 s não passa calado
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])

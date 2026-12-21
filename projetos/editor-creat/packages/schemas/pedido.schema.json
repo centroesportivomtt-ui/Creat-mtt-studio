@@ -122,6 +122,48 @@
       ],
       "description": "Id da versão anterior quando o pedido é uma correção (o motor usa o EDL anterior como base e só muda o pedido)."
     },
+    "serie": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "21/12: este projeto é um dos filmes de um pedido só (motor/serie.py). Preenchido pelo editor: qual filme é, o foco dele e os títulos dos outros.",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "n",
+        "de",
+        "titulo",
+        "foco"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "de": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "titulo": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "foco": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "outros": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "criado_em": {
       "type": "string",
       "format": "date-time"

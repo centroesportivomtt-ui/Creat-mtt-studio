@@ -71,3 +71,14 @@ Projeção para 62 min de material: ~13 min de leitura com 2 workers, sobreposta
 - Identificação de falante (MARCOS/RUAN/XANDE): `falante` sai `null` no local; o Scribe (pago) separa F0/F1.
 - `proxy_480` não é gerado (decodificar o 4K inteiro custa ~90 ms/quadro); fica para GPU/Fase 2.
 - Parakeet e Scribe/Gemini/Claude-leve não foram exercitados de verdade aqui (sem pacote carregável / sem chave e sem autorização).
+
+## Um pedido, vários filmes (21/12, `motor/serie.py`)
+
+«Quero vários vídeos», «um por setor», «um do açougue e outro da padaria»: a etapa `catalogo` divide o material lido em até 5 filmes
+(cérebro leve; sem ele, por código) e abre um projeto por filme com tudo já lido (hardlink no disco, cópia no próprio R2). O original vira o
+filme 1. Um de cada vez: o irmão fica em `esperando` e entra na fila quando o anterior é entregue; anterior com defeito segura os seguintes.
+
+- `dados.serie = {id, n, de, titulo, foco, duracao, arquivos, trechos, titulos, original, fora, custo_previsto_usd}` (e `irmaos` no original,
+  `entregue` quando fica pronto). A pauta fica em `projetos/<p>/pauta.json`.
+- `GET /v1/projetos` e `GET /v1/projetos/{pid}` trazem `serie` (`null` no projeto comum), com `serie.espera.frase` para o filme que aguarda.
+- `POST /v1/projetos/{pid}/serie/soltar`: começa já o próximo que espera (ou este, se é ele). 409 quando ninguém espera.

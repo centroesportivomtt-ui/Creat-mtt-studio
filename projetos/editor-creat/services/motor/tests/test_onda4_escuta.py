@@ -428,3 +428,23 @@ def test_segunda_passada_nao_reaplica_a_crua_sobre_a_alinhada(projeto, monkeypat
     ans3 = [arm.ler_json(f"derivados/p/{a}/analise.json") for a in ("a001", "a002")]
     r3 = ESC.ouvir(arm, "p", ans3, pedido, cfg)
     assert r3["mudou"] == 2 and "alinhamento" not in arm.ler_json("derivados/p/a002/analise.json")["transcricao"]
+
+
+def test_filme_irmao_nao_ouve_de_novo(projeto):
+    """21/12 (motor/serie.py): o material copiado para o projeto irmão traz o ouvido fino pronto; o catálogo dele não chama o Whisper."""
+    from motor import serie
+    from motor.etapas import Contexto, catalogo
+    _rodar(projeto)
+    con, arm, antes = projeto["con"], projeto["arm"], projeto["registro"].read_text()
+    linhas = [{"id": a, "chave": f"entrada/p/{a}.mov", "projeto": "p"} for a in ("a001", "a002")]
+    for r in linhas:
+        arm.gravar_bytes(r["chave"], b"x")
+    serie.copiar_material(arm, "p", "p_irmao", linhas)
+    ped = arm.ler_json("projetos/p/pedido.json")
+    s = {"id": "s1", "n": 2, "de": 2, "titulo": "Outro", "foco": "f", "duracao": 60, "arquivos": ["a001", "a002"], "titulos": ["Um", "Outro"]}
+    arm.gravar_json("projetos/p_irmao/pedido.json", serie.no_pedido({**ped, "projeto": "p_irmao"}, s))
+    con.execute("INSERT INTO projetos (id, nome, estado, criado, atualizado, dados) VALUES ('p_irmao','t','dirigindo','a','a',?)",
+                (json.dumps({"dicas": ["Sisal"], "serie": s}),))
+    r = catalogo.rodar(Contexto(con=con, cfg=config.carregar(), job={"id": "j2", "etapa": "catalogo", "projeto": "p_irmao", "alvo": None}, armazenamento=arm))
+    assert r["clipes"] == 2 and projeto["registro"].read_text() == antes
+    assert "Jacuípe" in arm.caminho_local("projetos/p_irmao/catalogo.txt").read_text()

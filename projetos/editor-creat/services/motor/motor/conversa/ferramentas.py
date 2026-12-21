@@ -433,6 +433,21 @@ def _qa(ctx: Ctx, versao: str) -> dict | None:
     return {"aprovado": bool(q.get("aprovado")), "falhas": falhas}
 
 
+def _serie(con, pid: str, estado: str, s: dict | None) -> dict | None:
+    """21/12: este projeto é um dos filmes de um pedido só. Os títulos nasceram das falas do material: vão como de_fora."""
+    from motor import serie
+    if serie.resumo(s) is None:
+        return None
+    esp = serie.espera(con, pid, estado, s)
+    return {"filme": s["n"], "de": s["de"], "titulo": de_fora(s["titulo"]), "foco": de_fora(s["foco"]), "duracao_s": s.get("duracao"),
+            "videos_deste_filme": s.get("arquivos"), "custo_previsto_usd": s.get("custo_previsto_usd"),
+            "filmes": [{"filme": f["n"], "titulo": de_fora(f["titulo"]), "estado": f["estado"], "este": f["projeto"] == pid} for f in serie.irmaos(con, s)],
+            **({"fora": [{"titulo": de_fora(x.get("titulo")), "motivo": de_fora(x.get("motivo"))} for x in s["fora"]]} if s.get("fora") else {}),
+            **({"esperando": f"o filme {esp['filme']} ficar pronto" if esp["filme"] else "a vez dele", "anterior": esp["estado"]} if esp else {}),
+            "como_funciona": "O pedido do Marcos pediu vários filmes: cada um tem projeto e conversa próprios, e um começa quando o anterior fica pronto. "
+                             "Aqui se fala só deste filme."}
+
+
 def f_ver_projeto(ctx: Ctx, con, e: dict) -> tuple[dict, str, None]:
     from motor.cerebro import gastos
     p = dict(con.execute("SELECT * FROM projetos WHERE id=?", (ctx.pid,)).fetchone())
@@ -478,7 +493,8 @@ def f_ver_projeto(ctx: Ctx, con, e: dict) -> tuple[dict, str, None]:
         d = json.loads(r["dados"] or "{}")
         cliente.append({"versao": r["alvo"], "acao": d.get("resposta") or d.get("acao") or "evento", "texto": de_fora(r["mensagem"] or "")})
     gasto = round(sum(float(d.get("custo_usd") or 0) for d in gastos.ler(ctx.cfg) if d.get("projeto") == ctx.pid), 4)
-    out = {"estado": p["estado"], "etapa_atual": rodando,
+    serie_ = _serie(con, ctx.pid, p["estado"], dados.get("serie"))
+    out = {"estado": p["estado"], "etapa_atual": rodando, **({"serie": serie_} if serie_ else {}),
            "pedido": {k: pedido.get(k) for k in ("texto", "formato", "destino", "duracao_alvo", "obrigatorio", "proibido", "vozes", "ambiente")}
            if pedido else None,
            "envio_fechado": bool(dados.get("envio_fechado")), "arquivos": arquivos, "versoes": versoes,
