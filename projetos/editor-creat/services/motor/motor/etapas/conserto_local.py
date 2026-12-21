@@ -72,7 +72,8 @@ IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sa
                     "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras",
                     "pedido_atendido",   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
                     "cor_medida", "legenda_contraste", "legenda_sobre_rosto",   # 17/12 (onda 12): conserto local, nunca o diretor
-                    "regra_memoria")     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
+                    "regra_memoria",     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
+                    "olho_ia")           # 21/12: só o recorte da pessoa que falhou (`consertar_recorte`); o resto vai ao diretor
 # 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
 CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
 MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
@@ -625,6 +626,62 @@ def _y_legenda_em(leg: dict, t: float) -> tuple[float, int | None]:
         if len(tr) >= 3 and float(tr[0]) <= t < float(tr[1]):
             y, idx = float(tr[2]), i
     return y, idx
+
+
+NOTA_RECORTE = "recorte da pessoa"
+FX_COM_RECORTE = ("mascara", "pessoa")      # transições que usam a máscara da pessoa (fx.tipo, ou fx.nome no «gl»)
+
+
+def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
+    """21/12 (batida de loja do Super Kal, filme 1 v7: «um buraco no maxilar revela o número do texto de fundo através da pele» com o
+    título atrás da pessoa, e «o topo da cabeça some na prateleira» num plano com o fundo tratado): o olho de IA reprovou o RECORTE da
+    pessoa e a volta era uma direção nova inteira. O conserto tira do ponto reprovado o que depende da máscara, sem mexer em fala nem
+    em corte: o texto «atrás» passa para a frente, o tratamento do fundo sai do take inteiro (sem pulo de look no meio dele) e a
+    transição com máscara vira corte seco. -> (notas, motivo do que ficou sem conserto local)."""
+    defeitos = [d for d in (valor or {}).get("defeitos") or [] if isinstance(d, dict) and d.get("gravidade", "bloqueia") == "bloqueia"]
+    if not defeitos:
+        return [], "sem os defeitos no relatório do olho de IA"
+    notas, sem = [], []
+    planos = [p for p in edl.get("planos") or [] if isinstance(p, dict)]
+    for d in defeitos:
+        try:
+            t = float(d.get("t"))
+        except (TypeError, ValueError):
+            t = None
+        if d.get("tipo") != "rosto_manchado_transicao" or t is None:
+            sem.append(d)
+            continue
+        fez = False
+        for m in edl.get("motion") or []:
+            if m.get("atras") and float(m.get("de") or 0) - 0.3 <= t <= float(m.get("ate") or 0) + 0.3:
+                m["atras"] = False
+                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» sai de trás da pessoa e passa para a frente".replace(".", ","))
+                fez = True
+        for p in planos:
+            fd = p.get("fundo")
+            if isinstance(fd, dict) and (fd.get("destaque") or fd.get("desfoque")) and float(p["t0"]) - 0.35 <= t <= float(p["t1"]) + 0.35:
+                cadeia = [x for x in _cadeia_do_take(planos, p) if isinstance(x.get("fundo"), dict)]
+                for x in cadeia:
+                    x.pop("fundo", None)
+                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o tratamento do fundo sai de {', '.join(str(x.get('id')) for x in cadeia)}".replace(".", ","))
+                fez = True
+        for fx in list(edl.get("fx") or []):
+            com = fx.get("tipo") in FX_COM_RECORTE or (fx.get("tipo") == "gl" and fx.get("nome") in FX_COM_RECORTE)
+            if com and abs(float(fx.get("t") or 0) - t) <= max(0.5, float(fx.get("dur") or 0)):
+                edl["fx"] = [x for x in edl["fx"] if x is not fx]
+                tirados = [m for m in edl.get("motion") or [] if m.get("modelo") == "transicao"
+                           and float(m.get("de") or 0) - 0.1 <= float(fx.get("t") or 0) <= float(m.get("ate") or 0) + 0.1]
+                if tirados:
+                    edl["motion"] = [m for m in edl["motion"] if not any(m is x for x in tirados)]
+                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: a transição com máscara vira corte seco".replace(".", ","))
+                fez = True
+        if not fez:
+            sem.append(d)
+    motivo = None
+    if sem:
+        motivo = (f"{len(sem)} defeito(s) do olho de IA sem conserto local ("
+                  + "; ".join(f"{d.get('tipo')} aos {d.get('t')} s" for d in sem[:4]) + ")")
+    return notas, motivo
 
 
 def consertar_zona_segura(edl: dict, valor) -> list[str]:
@@ -1269,6 +1326,12 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             feitos.extend(nota_zs)
         else:
             restantes.append("zona_segura")
+    if "olho_ia" in barram:                                  # 21/12: o recorte da pessoa falhou (título atrás, fundo, transição)
+        notas_oi, motivo_oi = consertar_recorte(novo, barram["olho_ia"].get("valor"))
+        feitos.extend(notas_oi)
+        if motivo_oi:
+            DIAGNOSTICO["olho_ia"] = motivo_oi
+            restantes.append("olho_ia")
     tp = barram.get("true_peak")
     if tp:
         # 01/12 (Bastidor 27-11 V168/V172, +0,70 dBTP com o mix em -1,8): o estouro nascia no codec, não no EDL. A montagem nova
@@ -3498,7 +3561,7 @@ def compensar_saturacao(edl: dict, valor) -> tuple[list[str], str | None]:
     return notas, motivo
 
 
-MARCAS_NOTA_IMAGEM = ("reestabilizado", NOTA_MEDIR_ESTAB, "palavra-chave", "contorno escuro", "legenda sobe para cima do chip",
+MARCAS_NOTA_IMAGEM = ("reestabilizado", NOTA_MEDIR_ESTAB, "palavra-chave", "contorno escuro", "legenda sobe para cima do chip", NOTA_RECORTE,
                       "legenda sai de cima do rosto", "cor volta à saturação", "tom de sala sobe", "tom de sala novo", "limpeza da voz sobe")
 
 
