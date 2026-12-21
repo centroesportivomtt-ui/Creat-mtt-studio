@@ -256,6 +256,11 @@ def aplicar_corrigir(pal: list[list], pares: list[dict]) -> list[list]:
 
 
 def _limpa(w: str) -> str:
+    if re.fullmatch(r"\W*R\$\W*", w or "", flags=re.I):          # 21/12: «R$» fica «R$» (a legenda mostrava «R 39,99»)
+        return "R$"
+    m = re.fullmatch(r"\W*R\$\s?(\d[\d.,]*\d|\d)\W*", w or "", flags=re.I)
+    if m:
+        return "R$ " + m.group(1)
     return re.sub(rf"^[^{LETRA}0-9@#]+|[^{LETRA}0-9]+$", "", w, flags=re.I)
 
 

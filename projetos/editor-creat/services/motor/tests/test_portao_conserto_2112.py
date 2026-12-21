@@ -199,3 +199,10 @@ def test_efeito_repetido_e_transicao_com_texto_cortado_saem():
     assert C.tirar_repetidos(e) == ["b", "h1"]
     assert [x["id"] for x in e["efeitos"]] == ["a", "c"] and [m["id"] for m in e["motion"]] == ["t", "h2", "h3"]
     assert C.tirar_repetidos(e) == [] and [i["id"] for i in e["origem"]["itens_pedido"]] == ["i1"]
+
+
+def test_cifrao_fica_na_legenda():
+    from motor.etapas.resolvedor import _limpa
+    assert _limpa("R$") == "R$" and _limpa("R$,") == "R$" and _limpa("R$39,99.") == "R$ 39,99" and _limpa("r$ 5") == "R$ 5"
+    assert _limpa("«Reais»,") == "Reais" and _limpa("R") == "R" and _limpa("39,99.") == "39,99"
+    assert CL._palavra_limpa("R$,") == "R$" and CL._palavra_limpa("casa.") == "casa"

@@ -2165,7 +2165,9 @@ def outra_tomada(edl: dict, v: dict, ouvido: _Ouvido) -> dict | None:
 
 
 def _palavra_limpa(w) -> str:
-    return str(w).strip().strip(".,;:!?…\"'“”«»()")
+    from motor.etapas.resolvedor import _limpa
+    t = str(w).strip()
+    return _limpa(t) if "$" in t else t.strip(".,;:!?…\"'“”«»()")
 
 
 def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: dict | None = None) -> None:
