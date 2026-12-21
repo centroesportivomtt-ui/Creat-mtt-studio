@@ -318,3 +318,32 @@ def test_efeito_fora_do_trecho_composto_nao_e_falha():
                                         "quando": [2.0, 4.0], "entrou": True}]}}
     mont = {"composicao": {"efeitos": [{"id": "ef_b1_0", "feito": False, "decisao": "fora do trecho composto"}]}}
     assert PA.conferir_itens_edl(edl, mont)[0]["estado"] == "no_edl"
+
+
+def test_item_reprovado_e_lido_3_vezes_e_vale_a_maioria(tmp_path, visao, monkeypatch):
+    # 21/12 (prova 16): o olho deu 5/5, 2/5 e 3/5 com o mesmo EDL; o «não» passa por mais 2 leituras e vale a maioria
+    edl = _so_janela(_edl_base())
+    seq = iter([False, True, True])
+
+    def perguntar(prov, cfg, imagens, texto):
+        visao["chamadas"] += 1
+        return ({"itens": [{"id": "janela", "atendido": next(seq), "confianca": 0.9, "justificativa": "x"}]},
+                {"modelo": "m", "entrada": 1, "saida": 1, "custo_usd": 0.01})
+    monkeypatch.setattr(PA, "perguntar_itens", perguntar)
+    r = PA.checar(_conf(tmp_path, edl))
+    assert visao["chamadas"] == 3 and r["valor"]["conceito"][0]["estado"] == "atendido"
+
+
+def test_trecho_igual_herda_o_veredito_sem_chamar_o_olho(tmp_path, visao):
+    edl = _so_janela(_edl_base())
+    visao["respostas"] = {"janela": {"atendido": True, "confianca": 0.92, "justificativa": "a janela mostra a loja"}}
+    PA.checar(_conf(tmp_path, edl))
+    assert visao["chamadas"] == 1
+    edl["origem"]["outra_coisa"] = 1                     # o filme final muda (outro arquivo), o trecho do item não
+    edl["motion"][0]["props"]["linhas"] = ["OUTRO"]
+    r = PA.checar(_conf(tmp_path, edl))
+    assert visao["chamadas"] == 1 and r["valor"]["conceito"][0]["estado"] == "atendido"
+    edl["efeitos"][0]["de"] = 1.5                        # o efeito mudou: o olho olha de novo
+    edl["origem"]["itens_pedido"][0]["quando"] = [1.5, 5.0]
+    PA.checar(_conf(tmp_path, edl))
+    assert visao["chamadas"] == 2

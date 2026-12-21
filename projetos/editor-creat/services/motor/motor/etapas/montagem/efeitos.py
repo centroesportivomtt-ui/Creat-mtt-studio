@@ -1027,8 +1027,38 @@ class Efeitos:
         st["j"] = j + 1
         return st["ult"]
 
+    def _cabeca(self, img: np.ndarray) -> np.ndarray | None:
+        """21/12 (prova 16, v49-v51: a cena da loja por cima da testa e do cabelo do Marcos): máscara 0..1 da cabeça e do
+        cabelo de quem está no quadro (a caixa do rosto do YuNet crescida para cima e para os lados, borda suave). A janela
+        nunca pinta por cima dela, com ou sem o modelo de recorte de pessoa (que às vezes deixa o cabelo de fora)."""
+        cv2 = _cv2()
+        H, W = img.shape[:2]
+        s = 0.5 if W > 720 else 1.0
+        w2, h2 = max(16, int(W * s)), max(16, int(H * s))
+        if getattr(self, "_det_cabeca", None) is None:
+            self._det_cabeca = _detector_rosto(w2, h2) or False
+        det = self._det_cabeca
+        if not det:
+            return None
+        try:
+            det.setInputSize((w2, h2))
+            _, faces = det.detect(cv2.resize(img, (w2, h2), interpolation=cv2.INTER_AREA) if s != 1.0 else img)
+        except Exception:  # noqa: BLE001
+            return None
+        if faces is None or not len(faces):
+            return None
+        m = np.zeros((H, W), np.float32)
+        for f in faces:
+            x, y, w, h = (float(v) / s for v in f[:4])
+            x0, x1 = int(max(0, x - 0.3 * w)), int(min(W, x + 1.3 * w))
+            y0, y1 = int(max(0, y - 0.75 * h)), int(min(H, y + 1.25 * h))
+            if x1 > x0 and y1 > y0:
+                m[y0:y1, x0:x1] = 1.0
+        return np.clip(cv2.GaussianBlur(m, (0, 0), max(2.0, 0.01 * W)), 0, 1)
+
     def aplicar_janelas(self, img: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray | None]:
         """As janelas ativas no quadro k. Devolve (imagem, máscara somada das telas ou None)."""
+        orig = img
         mt = None
         for e in self.ativos(k):
             if e["tipo"] != "janela_tela":
@@ -1044,6 +1074,12 @@ class Efeitos:
             img, m = aplicar_janela(img, c, q, brilho=float(e.get("brilho", 0.55)), reflexo=float(e.get("reflexo", 0.12)))
             mt = m if mt is None else np.maximum(mt, m)
             self.rel[e["id"]]["quadros"] += 1
+        if mt is not None:
+            hm = self._cabeca(orig)
+            if hm is not None:                               # a cabeça volta para a frente da tela (o resto da janela fica)
+                am = (hm * mt)[..., None]
+                img = np.clip(img.astype(np.float32) * (1 - am) + orig.astype(np.float32) * am, 0, 255).astype(np.uint8)
+                mt = mt * (1 - hm)
         return img, mt
 
     def aplicar_textos(self, img: np.ndarray, k: int) -> np.ndarray:

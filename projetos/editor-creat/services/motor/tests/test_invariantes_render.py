@@ -48,3 +48,17 @@ def test_pool_travado_nao_segura_a_saida():
         pass
     assert time.monotonic() - t0 < 5
     trava.set()
+
+
+def test_janela_nao_pinta_por_cima_da_cabeca(monkeypatch):
+    # 21/12 (prova 16): a cena da loja ia por cima da testa e do cabelo
+    import numpy as np
+    from motor.etapas.montagem import efeitos as EF
+
+    class Det:
+        def setInputSize(self, s): pass
+        def detect(self, img): return 1, np.array([[200.0, 300.0, 100.0, 120.0] + [0.0] * 11], np.float32)
+    monkeypatch.setattr(EF, "_detector_rosto", lambda w, h: Det())
+    obj = EF.Efeitos.__new__(EF.Efeitos)
+    m = obj._cabeca(np.zeros((640, 480, 3), np.uint8))
+    assert m is not None and m[330, 250] > 0.9 and m[600, 50] < 0.01 and m[250, 250] > 0.5   # rosto e cabelo acima

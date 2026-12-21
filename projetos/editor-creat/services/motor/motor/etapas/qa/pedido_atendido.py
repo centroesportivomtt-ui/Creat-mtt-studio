@@ -350,6 +350,43 @@ def _cache_olho(cfg, chave: str):
     return pathlib.Path(cfg.dados) / "cache" / "olho" / f"pedido_{chave}.{VERSAO_OLHO}.json"
 
 
+LEITURAS_MAIORIA = 3        # 21/12 (prova 16): o item que o olho reprova é lido 3 vezes e vale a maioria
+
+
+def chave_item(edl: dict, x: dict) -> str:
+    """21/12 (prova 16, produção: «juiz que muda de nota sem o filme mudar gera volta inútil»): a impressão do que o olho vê de UM
+    item: o item (o que verificar e quando), o efeito ligado no EDL e os planos debaixo dele. Igual = o mesmo trecho: o veredito
+    da versão anterior vale de novo, sem chamar o olho (v48 5/5, v49 2/5, v50 3/5 com os mesmos efeitos)."""
+    import hashlib
+    import json
+    q = x.get("quando") or [0, 0]
+    try:
+        a, b = float(q[0]), float(q[1])
+    except (TypeError, ValueError, IndexError):
+        a, b = 0.0, 0.0
+    e = _efeito_no_edl(edl, x) if x.get("ref") else None
+    pl = [{k: p.get(k) for k in ("fonte", "s0", "vel", "rampa", "enquadre", "estab", "estab_zoom", "cor", "janela")}
+          for p in edl.get("planos") or [] if float(p.get("t0") or 0) < b and float(p.get("t1") or 0) > a]
+    corpo = json.dumps([x.get("id"), x.get("verificar"), x.get("descricao"), [round(a, 2), round(b, 2)], e, pl],
+                       sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(corpo.encode()).hexdigest()[:32]
+
+
+def _cache_item(cfg, chave: str):
+    import pathlib
+    return pathlib.Path(cfg.dados) / "cache" / "olho" / f"item_{chave}.{VERSAO_OLHO}.json"
+
+
+def maioria(leituras: list[dict]) -> dict:
+    """As leituras de um item -> o veredito da maioria, com a confiança média dela e a justificativa da mais confiante."""
+    sim = [r for r in leituras if r.get("atendido")]
+    nao = [r for r in leituras if not r.get("atendido")]
+    lado = sim if len(sim) > len(nao) else nao
+    melhor = max(lado, key=lambda r: float(r.get("confianca") or 0))
+    return {"atendido": lado is sim, "confianca": round(sum(float(r.get("confianca") or 0) for r in lado) / len(lado), 2),
+            "justificativa": melhor.get("justificativa", ""), "leituras": len(leituras), "votos": f"{len(sim)} sim, {len(nao)} não"}
+
+
 def olhar_itens(c, linhas: list[dict]) -> dict:
     """Camada 2: o olho de IA nos itens que passaram no EDL (ou que só o quadro confere). Devolve
     {"respostas": {id: {atendido, confianca, justificativa}}, "uso": {...}|None, "nao_visto": motivo|None, "evidencia": [...]}."""
@@ -380,6 +417,24 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
     if not revs:
         out["nao_visto"] = "este motor está sem Claude e sem Gemini"
         return out
+    # 21/12 (prova 16): o item cujo trecho não mudou herda o veredito guardado; só o resto vai ao olho
+    chaves_item = {}
+    for x in list(alvo):
+        try:
+            ck = chave_item(c.edl, x)
+        except Exception:  # noqa: BLE001 - sem impressão, o item é olhado como sempre
+            continue
+        chaves_item[x["id"]] = ck
+        arq_i = _cache_item(c.cfg, ck)
+        if arq_i.exists():
+            try:
+                out["respostas"][x["id"]] = dict(json.loads(arq_i.read_text(encoding="utf-8")), herdado=True)
+                alvo.remove(x)
+            except (ValueError, OSError):
+                pass
+    if not alvo:
+        out["uso"] = {"reaproveitado": True, "herdados": len(out["respostas"])}
+        return out
     try:
         from motor.etapas.montagem.comum import sha256_arquivo
         sha = sha256_arquivo(c.final)
@@ -393,7 +448,8 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
         if arq.exists():
             try:
                 g = json.loads(arq.read_text(encoding="utf-8"))
-                out.update(respostas=g["respostas"], uso=dict(g.get("uso") or {}, reaproveitado=True))
+                out["respostas"].update(g["respostas"])
+                out["uso"] = dict(g.get("uso") or {}, reaproveitado=True)
                 return out
             except (ValueError, KeyError):
                 pass
@@ -460,6 +516,37 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
         if isinstance(r, dict) and r.get("id") in ids:
             out["respostas"][r["id"]] = {"atendido": bool(r.get("atendido")), "confianca": round(float(r.get("confianca") or 0), 2),
                                          "justificativa": str(r.get("justificativa") or "")[:240]}
+    # 21/12 (prova 16): o item reprovado é lido mais vezes, só com os quadros dele (barato), e vale a maioria
+    reprov = [iid for iid in ids if (out["respostas"].get(iid) or {}).get("atendido") is False]
+    if reprov and LEITURAS_MAIORIA > 1 and prov:
+        idx = [k for k, rot in enumerate(rotulos) if rot.rsplit("_", 1)[0] in reprov]
+        sub_img = [olho_ia._jpg(imagens[k], 84) for k in idx]
+        sub_txt = (f"Filme de {dur:.1f} s. {len(sub_img)} quadro(s), na ordem dos itens abaixo (a etiqueta no canto diz o item e o "
+                   "segundo):\n" + "\n".join(t for t in linhas_txt if any(f"ITEM {i}:" in t for i in reprov)))
+        leituras = {i: [out["respostas"][i]] for i in reprov}
+        for _ in range(LEITURAS_MAIORIA - 1):
+            try:
+                r2, u2 = perguntar_itens(prov, c.cfg, sub_img, sub_txt)
+            except Exception:  # noqa: BLE001 - sem a segunda leitura, vale a primeira
+                break
+            u2 = {k: (u2 or {}).get(k) for k in ("modelo", "entrada", "saida", "custo_usd")}
+            gastos.registrar(c.cfg, "pedido_atendido_olho", dict(u2, provedor=prov, quadros=len(sub_img), maioria=True),
+                             projeto=c.edl.get("projeto"), versao=_versao(c), servico=olho_ia.SERVICO[prov])
+            for r in r2.get("itens") or []:
+                if isinstance(r, dict) and r.get("id") in leituras:
+                    leituras[r["id"]].append({"atendido": bool(r.get("atendido")), "confianca": round(float(r.get("confianca") or 0), 2),
+                                              "justificativa": str(r.get("justificativa") or "")[:240]})
+        for i, ls in leituras.items():
+            out["respostas"][i] = maioria(ls)
+    for iid in ids:                                            # o veredito fica guardado pelo trecho (a próxima versão herda)
+        ck = chaves_item.get(iid)
+        if ck and iid in out["respostas"]:
+            try:
+                arq_i = _cache_item(c.cfg, ck)
+                arq_i.parent.mkdir(parents=True, exist_ok=True)
+                arq_i.write_text(json.dumps(out["respostas"][iid], ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
     out["uso"] = uso
     for q, rot in zip(imagens, rotulos, strict=False):         # prova dos itens que o olho reprovou
         iid = rot.rsplit("_", 1)[0]
