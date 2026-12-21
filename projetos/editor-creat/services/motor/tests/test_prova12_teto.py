@@ -135,3 +135,12 @@ def test_trecho_que_tira_a_legenda_do_chip_sobrevive_ao_alinhamento():
            "legendas": {"modelo": "legenda_cinema", "y": 0.74, "y_trechos": [[7.474, 10.074, 0.46]], "palavras": []}}
     RO._alinhar_no_edl(edl, None, 1080, 1920)
     assert edl["legendas"]["y_trechos"][0] == [7.474, 10.074, 0.46]
+
+
+def test_trecho_estreito_no_meio_do_chip_nao_conta_como_resolvido():
+    from motor.etapas import conserto_local as CL
+    edl = {"motion": [{"id": "chip_B1_0", "modelo": "chip", "de": 2.4, "ate": 5.0, "props": {}}],
+           "legendas": {"modelo": "legenda_cinema", "y": 0.74, "y_trechos": [[3.338, 4.022, 0.46]]}}
+    notas = CL.tirar_legenda_do_chip(edl, [{"t": 4.2, "junto": ["chip_B1_0"]}])
+    assert notas and [2.4, 5.0, CL.Y_ACIMA_DO_CHIP] in edl["legendas"]["y_trechos"]
+    assert CL.tirar_legenda_do_chip(edl, [{"t": 4.2, "junto": ["chip_B1_0"]}]) == []

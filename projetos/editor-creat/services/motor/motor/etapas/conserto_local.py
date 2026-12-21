@@ -1494,7 +1494,9 @@ def tirar_legenda_do_chip(edl: dict, baixas: list) -> list[str]:
     for m in chips:
         a, b = round(float(m["de"]), 3), round(float(m["ate"]), 3)
         y_ant = next((float(x[2]) for x in trechos if float(x[0]) <= (a + b) / 2 < float(x[1])), y_base)
-        if y_ant <= Y_ACIMA_DO_CHIP:
+        # 21/12 (prova 14): só está resolvido quando um trecho acima do chip cobre o chip INTEIRO; um trecho estreito no meio dele
+        # (o alinhamento aos cortes encolheu o 2,40-5,00 para 3,34-4,02) deixava a legenda em cima do chip nas pontas
+        if any(float(x[0]) <= a + 0.06 and float(x[1]) >= b - 0.06 and float(x[2]) <= Y_ACIMA_DO_CHIP for x in trechos):
             continue
         trechos = [x for x in trechos if not (float(x[0]) < b and float(x[1]) > a)] + [[a, b, Y_ACIMA_DO_CHIP]]
         notas.append(f"legenda sobe para cima do chip enquanto ele está no ar ({a:.2f}-{b:.2f} s): altura {y_ant:.2f} -> "
