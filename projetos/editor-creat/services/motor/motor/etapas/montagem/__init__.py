@@ -700,6 +700,9 @@ def etapa_montagem(ctx) -> dict:
     trabalho = pathlib.Path(ctx.cfg.dados) / "tmp" / "montagem" / p / v
     # verificação de fatos (regra do dono): número errado na fala sai CERTO na tela; relatório em edl.qa.fatos
     antes = hash_obj(edl)
+    # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
+    from motor.etapas import numero_sem_fonte
+    numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
     with passos.passo("montagem.fatos", ferramenta="Claude com busca na web (fonte oficial) e leitura do rótulo nos quadros") as ps_ft:
         rel_ft = fatos.revisar(edl, ctx.cfg, Fontes(edl, arm, ctx.cfg.dados), contexto=_contexto(ctx, arm, p), projeto=p, trabalho=trabalho / "fatos")
         _achado_fatos(ps_ft, rel_ft or {})
