@@ -51,7 +51,7 @@ def _limpar(txt: str, ditos: set[float]) -> tuple[str, list[str]]:
     return novo, tirados
 
 
-_PRECO_PARTIDO = re.compile(r"(?<![\d,.])(\d{1,4})\s*(?:reais|real)?\s*(?:e|com|v[ií]rgula)?\s+[,.]?(\d{2})(?![\d,.])", re.I)
+_PRECO_PARTIDO = re.compile(r"(?<![\d,.])(\d{1,4})\s*(?:reais|real)?\s*(?:e|com|v[ií]rgula)?\s+[,.]?(\d{2})(?!\d|[,.]\d)", re.I)
 _SO_LIGACAO = frozenset(("o", "a", "os", "as", "de", "do", "da", "por", "kg", "quilo", "quilos", "reais", "real", "cada", "un", "unidade", "so",
                          "apenas", "em", "no", "na", "e", "l", "g", "ml", "litro", "litros", "r", "ou", "com", "ao"))
 
@@ -79,6 +79,42 @@ def _precos_ditos(texto: str) -> set[float]:
     return out
 
 
+_INTEIRO_DE_PRECO = re.compile(r"(R\$\s*)?(?<![\d,.])(\d{1,4})(?!\d|[,.]\d)(\s*(?:reais|real)\b)?", re.I)
+
+
+def _precos_cortados(texto: str) -> dict[int, str]:
+    """21/12 (batida de loja do Super Kal: a fala diz «61 99» e o cartão saiu «SÓ 61 REAIS», um preço menor que o da loja): o inteiro que a
+    fala SEMPRE diz com os mesmos centavos -> o preço completo («61,99»). Inteiro dito também sozinho, ou com centavos diferentes, fica fora."""
+    t = F._sem_acento(texto or "")
+    cent: dict[int, set[str]] = {}
+    for a, b in _PRECO_PARTIDO.findall(t) + re.findall(r"(?<![\d,.])(\d{1,4}),(\d{2})(?!\d|[,.]\d)", t):
+        cent.setdefault(int(a), set()).add(b)
+    out = {}
+    for a, bs in cent.items():
+        b = next(iter(bs))
+        if len(bs) != 1 or b == "00":
+            continue
+        todas = len(re.findall(rf"(?<![\d,.]){a}(?!\d)", t))
+        com = len(re.findall(rf"(?<![\d,.]){a}(?:\s*(?:reais|real))?(?:\s*(?:e|com|virgula))?\s*[,.]?\s*{b}(?!\d|[,.]\d)", t))
+        if todas and todas == com:
+            out[a] = f"{a},{b}"
+    return out
+
+
+def _completar(txt: str, cortados: dict[int, str]) -> tuple[str, list[str]]:
+    """O preço inteiro da tela («R$ 61», «61 REAIS») ganha os centavos que a fala diz. Só com marca de preço (R$ ou «reais»)."""
+    feitos = []
+
+    def troca(m):
+        rs, num, reais = m.group(1), m.group(2), m.group(3)
+        cheio = cortados.get(int(num))
+        if not cheio or not (rs or reais):
+            return m.group(0)
+        feitos.append(f"{num} -> {cheio}")
+        return f"{rs or ''}{cheio}{reais or ''}"
+    return (_INTEIRO_DE_PRECO.sub(troca, txt), feitos) if cortados else (txt, feitos)
+
+
 def _diz_algo(texto: str) -> bool:
     """O que sobrou depois de tirar o número ainda diz alguma coisa? «O KG», «POR», «CADA» não dizem."""
     return any(w not in _SO_LIGACAO for w in re.findall(r"[a-z0-9]+", F._sem_acento(texto or "").lower()))
@@ -97,7 +133,8 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
             ditos.add(v)
     ditos |= _precos_ditos(" ".join(str(v.get("texto") or "") for v in edl.get("voz") or []))
     ditos |= _precos_ditos(pedido)
-    notas, vazias = [], []
+    cortados = _precos_cortados(" ".join(str(v.get("texto") or "") for v in edl.get("voz") or []))
+    notas, vazias, completos = [], [], []
     camadas = [("motion", m, m.get("props") if isinstance(m.get("props"), dict) else None) for m in edl.get("motion") or []]
     camadas += [("efeitos", e, e.get("props") if isinstance(e.get("props"), dict) else e) for e in edl.get("efeitos") or []]
     for lista, m, pr in camadas:
@@ -108,6 +145,10 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
         for k in CHAVES_TEXTO:
             v = pr.get(k)
             if isinstance(v, str) and v.strip():
+                v2, comp = _completar(v, cortados)
+                if comp:
+                    completos.append(f"{m.get('id')}: «{v}» -> «{v2}» (a fala diz o preço com os centavos)")
+                    pr[k] = v = v2
                 novo, tir = _limpar(v, ditos)
                 if tir and not _diz_algo(novo):
                     novo = ""                              # «R$ 34,99 O KG» sem o preço seria «O KG»: a camada sai inteira
@@ -120,6 +161,10 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
                 nl = []
                 for x in v:
                     if isinstance(x, str):
+                        x2, comp = _completar(x, cortados)
+                        if comp:
+                            completos.append(f"{m.get('id')}: «{x}» -> «{x2}» (a fala diz o preço com os centavos)")
+                            x = x2
                         novo, tir = _limpar(x, ditos)
                         if tir and not _diz_algo(novo):
                             novo = ""
@@ -143,4 +188,6 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
         q = edl.setdefault("qa", {})
         riscos = q.get("riscos") if isinstance(q.get("riscos"), list) else []
         q["riscos"] = riscos + [f"NÚMERO SEM FONTE TIRADO DA TELA: {n}" for n in notas[:6]]
-    return notas
+    if completos:
+        edl.setdefault("origem", {})["preco_completado"] = completos[:12]
+    return notas + completos

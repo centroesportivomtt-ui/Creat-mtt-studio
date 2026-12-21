@@ -59,3 +59,33 @@ def test_preco_falado_partido_pela_transcricao_fica_na_tela():
     e = _edl("PERU SADIA 12 KG", fala="é o peru")
     N.aplicar(e)
     assert e["motion"][0]["props"]["titulo"] == "PERU SADIA KG"                      # ainda diz o produto: fica
+
+
+def test_preco_cortado_na_tela_ganha_os_centavos_da_fala():
+    """21/12 (batida de loja do Super Kal): a fala diz «ela tá ali de 61 99» e o cartão saiu «SÓ 61 REAIS» (preço menor que o da loja)."""
+    fala = "Império é o seguinte ela tá ali de 61 99 só que ela é a garrafa grande ela não é uns 275 ml não"
+    e = _edl("SÓ 61 REAIS", fala=fala)
+    notas = N.aplicar(e)
+    assert e["motion"][0]["props"]["titulo"] == "SÓ 61,99 REAIS" and len(notas) == 1 and "centavos" in notas[0]
+    assert e["origem"]["preco_completado"] and "numero_sem_fonte" not in e["origem"]
+    for tela, sai in (("R$ 61", "R$ 61,99"), ("POR R$ 61 A CAIXA", "POR R$ 61,99 A CAIXA"), ("61 reais", "61,99 reais")):
+        e = _edl(tela, fala=fala)
+        N.aplicar(e)
+        assert e["motion"][0]["props"]["titulo"] == sai, tela
+    for tela in ("R$ 61,99", "SÓ 61,99", "275 ML"):                       # já completo, ou não é preço: fica como está
+        e = _edl(tela, fala=fala)
+        assert N.aplicar(e) == [] and e["motion"][0]["props"]["titulo"] == tela, tela
+    e = _edl("61 GARRAFAS", fala=fala)                                    # sem marca de preço não vira preço
+    N.aplicar(e)
+    assert e["motion"][0]["props"]["titulo"] == "61 GARRAFAS"
+
+
+def test_inteiro_dito_sozinho_ou_com_centavos_diferentes_nao_e_completado():
+    assert N._precos_cortados("custa 61 99 a caixa") == {61: "61,99"}
+    assert N._precos_cortados("custa 61 99 e são 61 garrafas") == {}       # o inteiro também é dito sozinho
+    assert N._precos_cortados("era 61 99 e agora 61 49") == {}             # centavos diferentes: não dá para saber qual
+    assert N._precos_cortados("sai por 34 reais e 99, só 34,99") == {34: "34,99"}
+    assert N._precos_cortados("por 10 00") == {}
+    e = _edl("R$ 61", fala="custa 61 99 e são 61 garrafas")
+    N.aplicar(e)
+    assert e["motion"][0]["props"]["titulo"] == "R$ 61"
