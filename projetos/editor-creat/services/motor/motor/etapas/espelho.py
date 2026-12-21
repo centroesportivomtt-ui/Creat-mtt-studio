@@ -133,8 +133,10 @@ def volta(con, agora: float | None = None) -> int:
         return n
     antigos = con.execute("""SELECT a.projeto, a.id, a.bytes FROM arquivos a LEFT JOIN nuvem n ON n.chave=a.chave
                              WHERE n.chave IS NULL AND a.estado IN ('ingerido','analisado') AND a.chave LIKE 'entrada/%'
-                               AND NOT EXISTS (SELECT 1 FROM projetos p WHERE p.id=a.projeto AND json_valid(p.dados)
-                                               AND json_extract(p.dados,'$.serie.n') > 1)    -- filme de série: o original já guardou a gravação
+                               -- filme de série: a gravação sobe uma vez só, pelo original. Original apagado, ou sem cópia possível: sobe por aqui
+                               AND NOT EXISTS (SELECT 1 FROM projetos p JOIN arquivos ao ON ao.projeto=json_extract(p.dados,'$.serie.original') AND ao.id=a.id
+                                               LEFT JOIN nuvem no ON no.chave=ao.chave WHERE p.id=a.projeto AND json_valid(p.dados)
+                                               AND json_extract(p.dados,'$.serie.n') > 1 AND COALESCE(no.estado,'') NOT IN ('fora_do_teto','sem_original'))
                                AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.etapa='espelho' AND j.projeto=a.projeto AND j.alvo=a.id
                                                AND j.estado IN ('pendente','rodando'))
                              ORDER BY a.criado DESC LIMIT ?""", (POR_VOLTA,)).fetchall()
@@ -154,6 +156,12 @@ def resumo(con, projeto: str) -> dict | None:
     total = con.execute("SELECT COUNT(*) n FROM arquivos WHERE projeto=? AND chave LIKE 'entrada/%'", (projeto,)).fetchone()["n"]
     g = {r["estado"]: (r["n"], r["b"]) for r in con.execute(
         "SELECT estado, COUNT(*) n, COALESCE(SUM(bytes),0) b FROM nuvem WHERE projeto=? GROUP BY estado", (projeto,))}
+    # 21/12: num filme de série, a cópia guardada pelo projeto original vale para a mesma gravação aqui
+    o = con.execute("""SELECT COUNT(*) n, COALESCE(SUM(no.bytes),0) b FROM projetos p JOIN arquivos a ON a.projeto=p.id
+                       JOIN arquivos ao ON ao.projeto=json_extract(p.dados,'$.serie.original') AND ao.id=a.id AND ao.projeto<>p.id
+                       JOIN nuvem no ON no.chave=ao.chave AND no.estado='guardado' LEFT JOIN nuvem n ON n.chave=a.chave AND n.estado='guardado'
+                       WHERE p.id=? AND json_valid(p.dados) AND n.chave IS NULL""", (projeto,)).fetchone()
+    g["guardado"] = (g.get("guardado", (0, 0))[0] + o["n"], g.get("guardado", (0, 0))[1] + o["b"])
     return {"guardados": g.get("guardado", (0, 0))[0], "total": total, "bytes": g.get("guardado", (0, 0))[1],
             "pendentes": g.get("pendente", (0, 0))[0], "fora_do_teto": g.get("fora_do_teto", (0, 0))[0],
             "teto_gb": round(teto_bytes() / (1 << 30), 1)}

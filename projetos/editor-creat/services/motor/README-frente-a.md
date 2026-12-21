@@ -80,5 +80,7 @@ filme 1. Um de cada vez: o irmão fica em `esperando` e entra na fila quando o a
 
 - `dados.serie = {id, n, de, titulo, foco, duracao, arquivos, trechos, titulos, original, fora, custo_previsto_usd}` (e `irmaos` no original,
   `entregue` quando fica pronto). A pauta fica em `projetos/<p>/pauta.json`.
-- `GET /v1/projetos` e `GET /v1/projetos/{pid}` trazem `serie` (`null` no projeto comum), com `serie.espera.frase` para o filme que aguarda.
-- `POST /v1/projetos/{pid}/serie/soltar`: começa já o próximo que espera (ou este, se é ele). 409 quando ninguém espera.
+- `GET /v1/projetos` e `GET /v1/projetos/{pid}` trazem `serie` (`null` no projeto comum). O filme que aguarda tem `estado: "esperando"`,
+  `serie.espera.frase` (de quem ele espera) e `serie.pode_soltar: true` (também quando foi parado antes de começar).
+- `POST /v1/projetos/{pid}/serie/soltar`: começa este filme, se `pode_soltar`; num filme que já entrou na edição, começa o próximo que espera.
+  409 quando não há o que soltar.

@@ -654,3 +654,237 @@ def test_copia_local_e_independente(dados):
     arm.gravar_bytes("derivados/p_a/a001/x.bin", b"dois")                 # regravar um não muda o outro
     assert pathlib.Path(arm.caminho_local("derivados/p_b/a001/x.bin")).read_bytes() == b"um"
     assert list(arm.listar("derivados/p_b/")) == ["derivados/p_b/a001/x.bin"]
+
+
+# ================================================================ revisão independente de 21/12 (11 achados)
+@pytest.mark.parametrize("texto, alvo", [
+    ("reel vertical 9:16 do evento", None), ("reels pro cliente, 9:16", None), ("reel 9:16", None), ("quero em 16:9 e 4:5", None), ("em 1:1", None),
+    ("quero vídeos grandes em 9:16 para postar vários", 90), ("a loja abre 7:30 da manhã", None), ("promoção até 10:00", None),
+    ("filmado das 7:30 às 9:00", None), ("aberto de 8:00 a 9:30", None), ("vídeo de 1:30", 90), ("quero um reel com 1:15", 75), ("duração 2:00", 120),
+    ("Não muda: 1:30, cliente só pela voz", 90), ("vídeo de até 1:30", 90), ("reel 9:16 de 40 segundos", 40)])
+def test_proporcao_e_horario_nao_sao_duracao(texto, alvo):
+    assert DP.do_pedido({"texto": texto}) == alvo
+
+
+def test_9_16_no_pedido_real_abre_a_serie(dados, monkeypatch):
+    t = "quero vídeos grandes em 9:16 para postar vários"
+    assert DP.faixa({"texto": t}) == (60, 90)
+    e = Editor(monkeypatch, pedido=t)
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar(ate=lambda: e.dirigidos)
+    assert len(e.filmes()) >= 2
+
+
+TRECHOS = ("tira os 10 segundos do começo", "corta 10 segundos do começo", "tira os 15 segundos finais", "acrescenta 15 segundos de b-roll", "aumenta 10 segundos",
+           "refaz do zero, os 10 segundos do começo estão fracos", "põe a logo por 10 segundos", "tira do vídeo 10 segundos", "deixa a logo 10 segundos no fim",
+           "quero mais 10 segundos", "em 30 segundos a legenda some", "a música tá alta nos primeiros 15 segundos", "o corte em 23 segundos está seco", "a fala entra 10 segundos depois", "corta a cena de 1:10")
+
+
+@pytest.mark.parametrize("texto", TRECHOS)
+def test_segundos_de_um_trecho_nao_sao_a_duracao_do_filme(texto):
+    assert DP.do_pedido({"texto": texto}) is None
+    assert DP.alvo_do_pedido({"texto": "reel de 60 segundos"}, [texto]) == 60                    # o ajuste não mexe no alvo do pedido
+    assert DP.alvo_do_pedido({"texto": "reel do mercado"}, ["troca a música", texto]) is None
+    assert DP.alvo_do_pedido({"texto": "reel do mercado"}, [texto, "deixa com 40 segundos"]) == 40
+
+
+@pytest.mark.parametrize("texto, alvo", [
+    ("começa com 10 segundos do drone e depois a fala", None), ("abre com 10 segundos da fachada", None), ("me entrega em 5 minutos", None),
+    ("reel de 45 segundos do açougue", 45), ("um reels de 1 minuto com música animada", 60), ("evento de abril com 45 segundos", 45), ("reel de no máximo 30s", 30), ("faz um comercial de 30 segundos", 30), ("reel do evento de sábado com 45 segundos", 45), ("90 s, vertical", 90),
+    ("um vídeo de 60 segundos, começa com 10 segundos do drone", 60), ("começa com 10 segundos do drone, vídeo de 60 segundos no total", 60)])
+def test_duracao_no_pedido_do_comeco_ignora_o_trecho(texto, alvo):
+    assert DP.do_pedido({"texto": texto}) == alvo
+
+
+@pytest.mark.parametrize("texto, alvo", [
+    ("deixa com 40 segundos", 40), ("tira a música e deixa com 40 segundos", 40), ("corta para 30 segundos", 30), ("quero um vídeo de 50 segundos", 50), ("40 segundos", 40),
+    ("mais curto", None), ("ficou curto demais, quero maior", None), ("o vídeo está longo", None), ("aumenta a duração", None), ("tira a música e deixa mais curto", None),
+    ("a letra está maior que a tela", 90), ("durante a fala tira a música", 90), ("a legenda do vídeo ficou maior", 90), ("deixa o texto mais curto", 90), ("troca a música", 90)])
+def test_o_que_no_ajuste_fala_da_duracao_do_filme(texto, alvo):
+    assert DP.alvo_do_pedido({"texto": PEDIDO_REAL}, [texto]) == alvo
+
+
+UM_FILME = (
+    "faz um reel com o passeio, vou postar varios essa semana", "edita 8 videos num reel", "quero um reel para a minha série", "quero um video igual aos outros 3 videos que voce fez",
+    "faz o vídeo 3 de uma série de 5 vídeos", "quero um filme com esses videos, vou postar 2 por semana", "faz um vídeo unindo 5 posts", "edite os vídeos separados que mandei",
+    "vou postar varios essa semana, capricha", "eu posto um video por dia, faz esse mais engraçado", "tira 2 videos do final", "corta 3 videos que ficaram ruins",
+    "8 videos do passeio no mercado", "não quero um vídeo só de fala", "faz um pra loja, estilo reels", "um reel com cada pessoa segurando um video", "quero um vídeo e 3 cortes",
+    "faz um reel pra minha serie de receitas", "já fiz um vídeo por setor, agora faz do mercado todo", "faz parecido com aqueles 3 reels", "já postei vários reels, faz um diferente",
+    "quero que apareçam vários vídeos no fundo", "quero mostrar varios videos de clientes no reel", "quero 2 versões do vídeo", "tem uns 5 videos bons ai", "coloca 3 posts do instagram na tela",
+    "monta um reel com cenas de vários vídeos", "gravei 12 vídeos pro cliente, capricha", "reel pra divulgar uma série de ofertas")
+
+
+@pytest.mark.parametrize("texto", UM_FILME)
+def test_na_duvida_e_um_filme(texto):
+    assert serie.serie_do_pedido(texto) is None
+
+
+@pytest.mark.parametrize("texto", ["transforme um vídeo longo em 3 reels", "corta esse vídeo em 5 reels", "tira 3 reels disso", "quero um video por dia", "divide esse material em 4 vídeos",
+                                    "quero transformar isso em varios videos", "faça vários vídeos grandes com esses arquivos", "quero vários vídeos, não um só", "me faz uns 4 videos"])
+def test_pedido_claro_continua_abrindo(texto):
+    assert serie.serie_do_pedido(texto) is not None
+
+
+def test_pedido_de_um_reel_paga_uma_direcao(dados, monkeypatch):
+    e = Editor(monkeypatch, pedido="faz um reel com o passeio, vou postar varios essa semana")
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar()
+    assert len(e.projetos()) == 1 and e.dirigidos == [e.pid]
+
+
+def test_ajuste_antigo_nao_manda_no_pedido_novo(cli, monkeypatch):
+    """O caso real: 36 s entregues, «ficou curto demais, quero maior» e depois o pedido de vários."""
+    velho = [{"id": "pd1", "texto": "ficou curto demais, quero maior", "de": "v1", "em": "2026-12-21T10:00:00Z", "itens": []},
+             {"id": "pd2", "texto": "deixa com 40 segundos", "de": "v1", "em": "2026-12-21T10:05:00Z", "itens": []}]
+    e = Editor(monkeypatch, pedido="faz um reel", estado="entregue", dados_={"pedidos": velho})
+    assert cli.post(f"/v1/projetos/{e.pid}/pedido", json={"texto": PEDIDO_REAL}).status_code == 201
+    e.rodar(ate=lambda: e.dirigidos)
+    assert len(e.filmes()) >= 2
+    for f in e.filmes():
+        ped = e.pedido(f["id"])
+        assert direcao.pedido_para_resolver(ped, velho)["duracao_alvo"] == ped["duracao_alvo"] >= 60
+        novo = {"texto": "deixa com 50 segundos", "de": "v2", "em": "2999-01-01T00:00:00Z"}
+        assert direcao.pedido_para_resolver(ped, [*velho, novo])["duracao_alvo"] == 50              # o ajuste feito DEPOIS do pedido manda
+    # sem data (projeto antigo), como antes
+    assert direcao.pedido_para_resolver({"texto": PEDIDO_REAL, "criado_em": "2026-12-21T10:01:00Z"}, [{"texto": "com 40 segundos", "de": "v1"}])["duracao_alvo"] == 40
+
+
+def test_filme_parado_na_espera_sai_por_soltar(cli, monkeypatch):
+    e = Editor(monkeypatch, pedido=PEDIDO_TRES)
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar(ate=lambda: e.dirigidos)
+    um, dois, tres = (f["id"] for f in e.filmes())
+    assert cli.post(f"/v1/projetos/{dois}/parar").status_code == 200
+    v = cli.get(f"/v1/projetos/{dois}").json()
+    assert v["estado"] == "parado" and v["serie"]["pode_soltar"] is True and "Parado antes de começar" in v["serie"]["espera"]["frase"]
+    e.rodar()
+    assert [f["estado"] for f in e.filmes()] == ["entregue", "parado", "esperando"]                    # quem o dono parou não começa sozinho
+    r = cli.post(f"/v1/projetos/{dois}/serie/soltar")
+    assert r.status_code == 202 and r.json()["solto"] == dois
+    assert e.filmes()[2]["estado"] == "esperando"
+    e.rodar()
+    assert [f["estado"] for f in e.filmes()] == ["entregue"] * 3 and e.dirigidos == [um, dois, tres]
+
+
+def test_soltar_nunca_comeca_outro_filme_calado(tres):
+    ed = tres
+    ed.rodar(ate=lambda: ed.dirigidos)
+    ed.con.execute("UPDATE projetos SET estado='recebendo' WHERE id=?", (ed.filmes()[1]["id"],))      # estado em que nem espera nem entrou na edição
+    assert serie.soltar(ed.con, ed.filmes()[1]["id"]) is None
+    assert ed.filmes()[2]["estado"] == "esperando"
+
+
+def test_api_entrega_a_espera_e_se_da_para_soltar(cli, monkeypatch):
+    e = Editor(monkeypatch, pedido=PEDIDO_TRES)
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar(ate=lambda: e.dirigidos)
+    um, dois, _ = (f["id"] for f in e.filmes())
+    lista = {p["id"]: p for p in cli.get("/v1/projetos").json()}
+    assert (lista[dois]["estado"], lista[dois]["serie"]["pode_soltar"], lista[dois]["serie"]["espera"]["frase"]) == ("esperando", True, "Esperando o filme 1 ficar pronto.")
+    assert lista[um]["serie"]["pode_soltar"] is False and lista[um]["serie"]["espera"] is None
+
+
+@pytest.mark.parametrize("quando", ["ouvido", "pauta"])
+def test_pedido_novo_no_meio_do_catalogo_nao_e_apagado(cli, monkeypatch, quando):
+    from motor.api import direcao as rota
+    e = Editor(monkeypatch, pedido=PEDIDO_TRES)
+    novo = "quero só UM filme sóbrio do açougue, sem música"
+
+    def dono_troca(antes):
+        def f(*a, **k):
+            if e.pedido(e.pid)["texto"] != novo:
+                rota.gravar_pedido(e.pid, rota.PedidoEntrada(texto=novo))
+            return antes(*a, **k)
+        return f
+    if quando == "ouvido":
+        monkeypatch.setattr(catalogo, "_alinhamento", dono_troca(catalogo._alinhamento))
+    else:
+        monkeypatch.setattr(serie, "copiar_material", dono_troca(serie.copiar_material))
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar()
+    assert e.pedido(e.pid)["texto"] == novo and len(e.projetos()) == 1 and set(e.dirigidos) == {e.pid}
+    assert "serie" not in e.projetos()[e.pid]["dados"] and [k for k in e.arm.listar("entrada/") if f"/{e.pid}/" not in k] == []
+
+
+def test_pedido_regravado_com_duracao_por_palavra(cli, monkeypatch):
+    e = Editor(monkeypatch, pedido=PEDIDO_TRES)
+    banco.enfileirar(e.con, "catalogo", e.pid, prioridade=3)
+    e.rodar(ate=lambda: e.dirigidos)
+    dois, pauta = e.filmes()[1]["id"], e.filmes()[1]["dados"]["serie"]["duracao"]
+
+    def manda(texto, **k):
+        return cli.post(f"/v1/projetos/{dois}/pedido", json={"texto": texto, **k}).json()["pedido"]["duracao_alvo"]
+    assert manda(PEDIDO_TRES) == pauta and manda("faz um vídeo curtinho") == 25 and manda("faz do açougue") == pauta and manda("um vídeo curtinho", duracao_alvo=33) == 33
+
+
+def test_apagar_o_original_devolve_os_irmaos_ao_espelho(tres, monkeypatch):
+    from motor.etapas import espelho
+    ed = tres
+    ed.rodar(ate=lambda: ed.dirigidos)
+    monkeypatch.setattr(espelho, "ligado", lambda: True)
+    monkeypatch.setenv("EDITOR_ESPELHO_TETO_GB", "4")
+    dois = ed.filmes()[1]
+    fila = lambda: {r["projeto"] for r in ed.con.execute("SELECT projeto FROM jobs WHERE etapa='espelho'")}      # noqa: E731
+    espelho.volta(ed.con), espelho.volta(ed.con)
+    assert fila() == {ed.pid}                                                      # a gravação sobe uma vez só, pelo original
+    ed.con.execute("DELETE FROM jobs WHERE etapa='espelho'")
+    for r in ed.con.execute("SELECT chave, bytes FROM arquivos WHERE projeto=?", (ed.pid,)).fetchall():
+        espelho._gravar(ed.con, r["chave"], ed.pid, r["bytes"], "guardado")
+    assert espelho.volta(ed.con) == 0
+    n = len(dois["dados"]["serie"]["arquivos"])
+    assert (espelho.resumo(ed.con, dois["id"])["guardados"], espelho.resumo(ed.con, dois["id"])["total"]) == (n, n)
+    for t in ("nuvem", "jobs", "arquivos"):
+        ed.con.execute(f"DELETE FROM {t} WHERE projeto=?", (ed.pid,))
+    ed.con.execute("DELETE FROM projetos WHERE id=?", (ed.pid,))
+    assert espelho.volta(ed.con) > 0 and fila() <= {f["id"] for f in ed.filmes()} and espelho.resumo(ed.con, dois["id"])["guardados"] == 0
+
+
+def _morre_na_copia(ed, monkeypatch):
+    """Como um SIGKILL depois da cópia: nem o finally limpa, nem o banco sabe do irmão."""
+    copiar = serie.copiar_material
+
+    def morre(*a):
+        copiar(*a)
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr(serie, "copiar_material", morre)
+        m.setattr(serie, "_limpar", lambda *a: None)
+        with pytest.raises(KeyboardInterrupt):
+            worker.rodar_um(ed.con, ed.cfg, ed.arm, "w")
+    ed.con.execute("UPDATE jobs SET estado='cancelado', aluguel_ate=NULL")
+    sobras = {k.split("/")[1] for k in ed.arm.listar("entrada/")} - {ed.pid}
+    assert len(sobras) == 1 and len(ed.projetos()) == 1
+    return sobras.pop()
+
+
+def test_sobra_de_irmao_que_nao_nasceu_sai_ao_apagar(tres, monkeypatch):
+    ed = tres
+    sobra = _morre_na_copia(ed, monkeypatch)
+    apagar.apagar(ed.cfg, ed.pid, "Super Kal do dia", limpar_agora=False)
+    apagar.limpar_arquivos(ed.cfg, ed.pid)
+    assert [k for p in ("entrada", "derivados", "projetos") for k in ed.arm.listar(f"{p}/") if sobra in k or ed.pid in k] == []
+
+
+def test_sobra_de_irmao_que_nao_nasceu_sai_ao_trocar_o_pedido(tres, monkeypatch):
+    ed = tres
+    sobra = _morre_na_copia(ed, monkeypatch)
+    ed.arm.gravar_json(f"projetos/{ed.pid}/pedido.json", {**ed.pedido(ed.pid), "texto": "quero 2 videos grandes"})
+    banco.enfileirar(ed.con, "catalogo", ed.pid, prioridade=3)
+    ed.rodar(ate=lambda: ed.dirigidos)
+    assert len(ed.filmes()) == 2 and list(ed.arm.listar(f"entrada/{sobra}/")) == []
+
+
+def test_previa_de_apagar_conta_o_que_os_outros_filmes_usam(tres):
+    ed = tres
+    ed.reprova.add(ed.pid)
+    ed.rodar()
+    fs = ed.filmes()
+    usados = sum(len(f["dados"]["serie"]["arquivos"]) for f in fs[1:])
+    p = apagar.previa(ed.con, ed.pid)
+    assert any(f"{usados} gravações que os outros filmes deste pedido usam continuam com eles" in x for x in p["fica"])
+    assert p["vai_apagar"]["videos"] == 8 and p["vai_apagar"]["bytes"] == (8 - usados) * 10          # no disco local só volta o que não é dividido
+    for f in fs[1:]:
+        ed.con.execute("DELETE FROM arquivos WHERE projeto=?", (f["id"],))
+        ed.con.execute("DELETE FROM projetos WHERE id=?", (f["id"],))
+    p = apagar.previa(ed.con, ed.pid)
+    assert p["fica"] == apagar.FICA and p["vai_apagar"]["bytes"] == 80

@@ -52,19 +52,27 @@ _ADJ = {"outros", "outras", "mais", "novos", "novas", "bons", "boas", "grandes",
 _PEDE = {"quero", "queria", "quer", "queremos", "preciso", "precisa", "precisamos", "gostaria", "faz", "faca", "facam", "fazer", "faze", "fazendo",
          "fassa", "crie", "cria", "criar", "gere", "gera", "gerar", "edite", "edita", "editar", "monta", "montar", "produza", "produz", "produzir",
          "transforme", "transforma", "transformar", "vire", "vira", "virar", "renda", "rende", "render", "sair", "saia", "saiam", "sai", "postar",
-         "posto", "poste", "publicar", "publique", "lancar", "soltar", "entregue", "entregar", "entrega", "pedi", "peco", "tire", "tira", "tirar",
+         "poste", "publicar", "publique", "lancar", "soltar", "entregue", "entregar", "entrega", "pedi", "peco", "tire", "tira", "tirar",
          "extraia", "extrair", "divida", "divide", "dividir", "dividido", "separe", "separa", "separar", "corte", "corta", "cortar", "desenvolva",
-         "programar", "manda", "mande", "bora", "vamos"}
+         "programar", "manda", "mande", "bora"}
+# 21/12 (revisão): estes só contam com a forma que não deixa dúvida: «transforme EM 3 reels», «tira 3 reels DISSO»; «tira 2 vídeos do final» é corte
+_DIVIDE = {"transforme", "transforma", "transformar", "divida", "divide", "dividir", "dividido", "separe", "separa", "separar", "corte", "corta", "cortar"}
+_TIRA = {"tire", "tira", "tirar", "extraia", "extrair"}
+_DISSO = re.compile(r"(?: \S+){0,2} (?:disso|daqui|dai|desse|deste|dessa|desta|dele|dela|do material|da gravacao)\b")
+_HABITO = re.compile(r"\b(?:posto|postei|postamos|posta|faco|fiz|fizemos|costumo|sempre|ja)(?: [a-z]+){0,2} \Z")
 _MATERIAL = {"esses", "estes", "essas", "estas", "os", "as", "dos", "das", "nos", "nas", "meus", "seus", "desses", "destes", "nesses", "nestes",
              "com", "junte", "junta", "juntar", "juntando", "una", "unir", "mandei", "mandamos", "enviei", "enviamos", "gravei", "gravamos",
              "subi", "coloquei", "anexei", "tem", "tenho", "temos", "sao", "usando", "usar", "use", "usa", "pegue", "pega", "pegar", "mescle",
              "misture", "combine", "entre", "importei", "filmei", "filmamos", "recebi", "segue", "seguem", "aqui", "ver", "veja", "assista",
-             "assistir", "mostrando", "mostra", "mostre", "passando", "ha", "sobre", "tinha", "vieram", "chegaram"}
+             "assistir", "mostrando", "mostra", "mostre", "passando", "ha", "sobre", "aos", "as", "igual", "iguais", "como", "parecido", "aqueles", "desses",
+             "aparecer", "apareca", "aparecam", "aparecendo", "mostrar", "colocar", "coloca", "coloque", "bota", "poe", "ponha", "inclua", "incluir",
+             "unindo", "reunindo", "somando", "misturando", "reuna", "usei", "fiz", "fizemos", "tinha", "vieram", "chegaram"}
 _ENTROU = {"mandei", "enviei", "gravei", "subi", "coloquei", "anexei", "tenho", "gravamos", "filmei", "filmamos", "mandamos"}
 _ARTIGOS = {"os", "as"}
-_POTE = {"pacote", "lote", "conjunto", "kit", "combo", "leva", "sequencia", "total", "campanha", "serie", "monte", "bocado", "punhado"}
+_POTE = {"pacote", "lote", "conjunto", "kit", "combo", "leva", "sequencia", "total", "campanha", "monte", "bocado", "punhado"}
 _LISTA = (r"(?:setor|setores|secao|sessao|corredor|produto|assunto|tema|topico|loja|pessoa|parte|categoria|departamento|area|ambiente|cliente|"
           r"item|oferta|marca|receita|dica|lugar|local|arquivo|gravacao|take|etapa|pergunta|convidado|personagem|dia|semana|bloco|espaco)")
+_LISTA_COISA = _LISTA.replace("dia|semana|", "")
 _DEPOIS_DE_VARIOS = {"e", "pra", "para", "pro", "no", "na", "nos", "nas", "diferentes", "durante", "por", "ao", "essa", "esta", "nessa", "nesta",
                      "mas", "ok", "hoje", "amanha", "separados", "separado", "deles", "nao", "que", "ja", "ai", "assim", "porque", "pq", "dai",
                      "ta", "tb", "tambem", "obrigado", "valeu", "sobre"}
@@ -147,12 +155,14 @@ _SO_UM = re.compile(
     rf"\b(?:num|em um|em 1|dentro de um|numa) (?:so|unico|mesmo|{_NOME} so)\b|\bso (?:um|1)\b(?: {_NOME}\b|{_FIM})|"
     rf"\b(?:um|1) so\b{_FIM}|\b(?:apenas|somente) (?:um|1)\b(?: {_NOME}\b|{_FIM})|\bunico {_NOME}\b|\b{_NOME} unico\b|"
     rf"\b{_NOME} em (?:um|1)\b(?:{_FIM}| {_NOME})|\btudo junto\b|\btudo (?:num|em um|em 1)\b")
-_NAO_SO_UM = re.compile(rf"\b(?:nao|nunca|nada de|em vez de|ao inves de)\b(?: [a-z0-9]+){{0,4}}? (?:(?:um|1) (?:{_NOME} )?(?:so|unico)|(?:so|apenas|somente) (?:um|1))\b(?: {_NOME}\b)?")
+_NAO_SO_UM = re.compile(rf"\b(?:nao|nunca|nada de|em vez de|ao inves de)\b(?: [a-z0-9]+){{0,4}}? (?:(?:um|1) (?:{_NOME} )?(?:so|unico)|(?:so|apenas|somente) (?:um|1))\b(?: {_NOME}\b)?(?! (?:de|d[oa]s?|com|falando|sobre|n[oa]s?)\b)")
+# o pedido fala de UM filme («um reel», «num vídeo»): qualquer outra quantidade no texto é material, referência ou assunto de depois
+_UM_FILME = re.compile(rf"(?<!mais de )\b(?:um|1|uma|num|numa) (?:unic[oa] |bom |super |mega |belo |outro |novo )?{_NOME}\b")
 _ADJS = r"(?: (?:so|separado|diferente|proprio|curto|curtinho|longo|grande|pequeno|completo|novo|rapido|bom|legal))*"
 _UM_POR = (
     re.compile(rf"\b(?:um|1|uma) {_NOME}{_ADJS} (?:(?:por|para|pra|pro|de|em) cada\b(?: (?P<a>{_LISTA})\b)?|por (?P<b>{_LISTA})\b)"),
-    re.compile(rf"\b(?:um|1) (?:(?:por|para|pra) (?P<a>{_LISTA})|(?:por|para|pra|de) cada (?P<b>{_LISTA}))\b"),
-    re.compile(rf"\bcada (?P<a>{_LISTA}|um|uma) (?:(?:e|em|vira|vire|virar|ganha|ganhe|com|tem|ter|seja|ser|faz) )*(?:um|1|num|seu) {_NOME}\b"),
+    re.compile(rf"\b(?:um|1) (?:por (?P<a>{_LISTA_COISA})|(?:por|para|pra|de) cada (?P<b>{_LISTA_COISA}))\b"),
+    re.compile(rf"\bcada (?P<a>{_LISTA}|um|uma) (?:(?:e|em|vira|vire|virar|ganha|ganhe|seja|ser) )*(?:um|1|num|seu) {_NOME}\b"),
 )
 _SEPARA_POR = re.compile(rf"\b(?:separ|divid|repart)\w* (?:[a-z0-9]+ ){{0,4}}?por (?:cada )?(?P<a>{_LISTA})\b")
 _NEGADO = re.compile(r"\b(?:nao|nem|sem|nunca|nada de)(?: [a-z0-9]+){0,3} ?\Z")
@@ -165,9 +175,11 @@ def _da_serie(ts: list[str]) -> dict | None:
             continue
         ant, dep = ts[max(0, i - 3):i], ts[i + 1:i + 5]
         if any(x in ("nao", "nem", "nada", "estilo", "tipo", "igual", "parece", "parecendo", "cara", "clima", "pegada", "jeito", "abertura",
-                     "numero", "fora", "visual", "vibe") for x in ant):
+                     "numero", "fora", "visual", "vibe", "fiz", "fizemos", "gravei", "ja") for x in ant):
             continue
         if "netflix" in dep or (dep and dep[0] in ("a", "b", "c", "d") and (len(dep) == 1 or dep[1] in _FIM_FRASE)):
+            continue
+        if any(x in ("de", "da", "para", "pra", "minha", "sua", "nossa") for x in ant[-2:]):
             continue
         if dep[:1] in (["de"], ["com"]):
             q = _quantidade(ts, i + 2) if i + 2 < len(ts) else None
@@ -177,7 +189,9 @@ def _da_serie(ts: list[str]) -> dict | None:
             if k < len(ts) and _nome(ts[k]):
                 return {"quantos": q[0] if q else None, "trecho": " ".join(ts[max(0, i - 1):k + 1])}
             continue
-        if ant and (ant[-1] in ("uma", "numa", "mini", "nova", "minha", "1", "em") or ant[-1] in _PEDE):
+        # «o vídeo 3 DE uma série», «um reel PARA a minha série»: a série já existe; aqui é um filme dela
+        antes = ts[i - 2] if ant and ant[-1] in ("uma", "numa", "nova", "mini") and i >= 2 else ""
+        if ant and (ant[-1] in _PEDE or (ant[-1] in ("uma", "numa", "nova", "mini") and antes not in ("de", "da", "do", "para", "pra", "pro", "na", "numa", "minha", "sua"))):
             return {"quantos": None, "trecho": " ".join(ts[max(0, i - 1):i + 1])}
     return None
 
@@ -260,6 +274,12 @@ def _junto(texto) -> tuple[list[str], str]:
     return ts, " ".join("." if t == "\n" else t for t in ts)
 
 
+def _claro_no_comeco(ts: list[str], i: int, k: int, resto: str) -> bool:
+    """O texto abre com a quantidade («3 reels», «uns 5 vídeos», «vários vídeos curtos»): é pedido quando o que se conta só existe pronto (reel, story), quando
+    vem «uns», um tamanho, ou nada depois. «8 vídeos do passeio» descreve o material."""
+    return not re.match(r"(?:v|f)", ts[k]) or ts[i] in ("uns", "umas") or k > i + 1 or not resto.strip() or ts[k + 1] in _FIM_FRASE or ts[k + 1] in (",", ":", "sobre", "pra", "para")
+
+
 def _quer_serie(texto) -> dict | None:
     ts, s = _junto(texto)
     tem_nome = any(_nome(t) for t in ts)
@@ -269,17 +289,17 @@ def _quer_serie(texto) -> dict | None:
     if tem_nome:
         for rx in _UM_POR:                                   # «um vídeo por setor», «um pra cada corredor», «cada setor um reels»
             for m in rx.finditer(s):
-                if not _NEGADO.search(s[:m.start()]):
+                if not _NEGADO.search(s[:m.start()]) and not _HABITO.search(s[:m.start()]):
                     g = m.groupdict()
                     por = g.get("a") or g.get("b")
                     return achou(None, None if por in ("um", "uma") else por, m.group(0))
     s_sem, contraste = _NAO_SO_UM.subn(" , ", s)             # «não quero um vídeo só» é o contrário de «um vídeo só»
     if _SO_UM.search(s_sem):
         return None
-    r = _da_serie(ts)
+    um_so = bool(_UM_FILME.search(s_sem))
+    r = None if um_so else _da_serie(ts)
     if r:
         return achou(r["quantos"], None, r["trecho"])
-    um_so = re.search(rf"\b(?:um|1|uma) (?:unic[oa] |bom |super |mega )?{_NOME}\b", s_sem)
     material_dito = any(t in _ENTROU for t in ts)
     i = 0
     while i < len(ts):
@@ -293,16 +313,19 @@ def _quer_serie(texto) -> dict | None:
             k += 1
         if k < len(ts) and _nome(ts[k]):
             resto, quem = " " + " ".join(ts[k + 1:k + 9]), _quem(ts, i)
-            if not _DO_MATERIAL_DEPOIS.match(resto) and not _JUNTOS_DEPOIS.match(resto) and \
-                    (quem == "pede" or (quem == "comeco" and not um_so and not material_dito)):
+            atras = set(ts[max(0, i - 8):i])
+            em_partes = bool(atras & _DIVIDE) and "em" in ts[max(0, i - 2):i]                # «corta esse vídeo em 5 reels»: claro, mesmo citando um vídeo
+            claro = em_partes or (not um_so and (_claro_no_comeco(ts, i, k, resto) and not material_dito if quem == "comeco" else
+                                                 quem == "pede" and not atras & _DIVIDE and (not atras & _TIRA or bool(_DISSO.match(resto)))))
+            if claro and not atras & {"vou", "ja", "postei", "posto", "fiz", "fizemos", "postamos", "costumo"} and not _DO_MATERIAL_DEPOIS.match(resto) and not _JUNTOS_DEPOIS.match(resto):
                 return achou(n, None, " ".join(ts[i:k + 1]))
-        elif (tem_nome or ts[max(0, i - 1)] in ("postar", "publicar", "poste", "publique")) and ts[i] not in _POTE:
+        elif not um_so and (tem_nome or ts[max(0, i - 1)] in ("postar", "publicar", "poste", "publique")) and ts[i] not in _POTE:
             # «postar vários», «faz uns 5»: a quantidade solta, logo depois de quem pede, sem outra coisa contada em seguida
             a = i - 1
             while a >= 0 and ts[a] in _ENCHE:
                 a -= 1
             solta = j >= len(ts) or ts[j] in _FIM_FRASE or ts[j] == "," or ts[j] in _DEPOIS_DE_VARIOS
-            if solta and a >= 0 and ts[a] in _PEDE and (n is None or n <= 12) and "nao" not in ts[max(0, a - 2):a] \
+            if solta and a >= 0 and ts[a] in _PEDE and (n is None or n <= 12) and not {"nao", "vou", "vamos"} & set(ts[max(0, a - 3):a]) \
                     and (n is not None or _varios(ts[j - 1]) or ts[i] == "mais"):
                 return achou(n, None, " ".join(ts[a:j]))
         i = max(i + 1, j)
@@ -318,7 +341,7 @@ def _quer_serie(texto) -> dict | None:
         if um_so or not (quem == "pede" or (quem == "comeco" and not material_dito)):
             continue
         resto = " " + " ".join(ts[i + 1:i + 10])
-        if re.match(r"(?: [a-z]+){0,2} separad[oa]s?\b", resto):
+        if re.match(r"(?: [a-z]+){0,2} separad[oa]s?\b", resto) and not _DO_MATERIAL_DEPOIS.match(resto):
             return achou(None, None, ts[i] + " separados")
         if ts[i] not in ("reels", "rels") and re.match(r"(?: [a-z]+){0,3} (?:postar|publicar|soltar)(?: [a-z]+){0,2} (?:todo dia|todos os dias|a semana|semana|por dia|cada dia)\b", resto):
             return achou(None, None, ts[i] + " para postar todo dia")
@@ -751,6 +774,22 @@ def _limpar(arm, pid: str) -> None:
             log.warning("não limpei %s/%s: %s", pref, pid, e)
 
 
+def limpar_nao_nascidos(con, arm, pid: str, pauta: dict | None = None) -> int:
+    """21/12 (revisão): processo morto entre a cópia e o commit deixa gravações de um irmão que o banco não conhece. A pauta guarda o id de cada irmão ANTES da
+    cópia: quem está nela e não existe no banco sai. Chamado ao trocar de pauta e ao apagar o original (apagar.limpar_arquivos)."""
+    from motor import apagar
+    if pauta is None:
+        chave = f"projetos/{pid}/pauta.json"
+        pauta = arm.ler_json(chave) if arm.existe(chave) else {}
+    n = 0
+    for f in (pauta or {}).get("filmes") or []:
+        irmao = f.get("projeto")
+        if apagar.pid_valido(irmao) and irmao != pid and con.execute("SELECT 1 FROM projetos WHERE id=?", (irmao,)).fetchone() is None:
+            _limpar(arm, irmao)
+            n += 1
+    return n
+
+
 def _lista(titulos: list[str]) -> str:
     ts = [f"«{t}»" for t in titulos]
     return ts[0] if len(ts) == 1 else ", ".join(ts[:-1]) + " e " + ts[-1]
@@ -805,6 +844,7 @@ def _pauta(ctx, arm, analises, pedido, quer) -> dict:
     guardada = arm.ler_json(chave) if arm.existe(chave) else {}
     if guardada.get("entrada") == entrada:
         return guardada
+    limpar_nao_nascidos(ctx.con, arm, p, guardada)
     ctx.progresso(0.17, "Seu pedido fala em mais de um filme: dividindo o material por assunto.")
     pl = {**planejar(analises, pedido, quer, _perguntador(ctx, p)), "entrada": entrada, "quer": quer,
           "id": "s_" + hashlib.sha256(f"{p}|{entrada}".encode()).hexdigest()[:10]}
@@ -815,6 +855,14 @@ def _pauta(ctx, arm, analises, pedido, quer) -> dict:
         f["projeto"] = p if k == 1 else "p_" + hashlib.sha256(f"{pl['id']}|{k}".encode()).hexdigest()[:10]
     arm.gravar_json(chave, pl)
     return pl
+
+
+class _PedidoMudou(Exception):
+    """O dono mandou outro pedido enquanto a série abria: vale o novo."""
+
+
+def _mesmo(a: dict | None, b: dict | None) -> bool:
+    return all((a or {}).get(k) == (b or {}).get(k) for k in ("texto", "criado_em", "duracao_alvo", "ajustes_de"))
 
 
 def _abrir(ctx, arm, analises, pedido, quer) -> dict | None:
@@ -848,6 +896,9 @@ def _abrir(ctx, arm, analises, pedido, quer) -> dict | None:
             if ctx.job.get("id") and not banco.ainda_meu(con, ctx.job):      # o dono mandou parar enquanto a pauta saía
                 con.execute("ROLLBACK")
                 return None
+            if not _mesmo(arm.pedido(p), pedido):
+                con.execute("ROLLBACK")
+                raise _PedidoMudou
             agora = banco.agora_iso()
             for f, s in novos:
                 pid, nome = f["projeto"], _limpo(f"{s['titulo']} · {proj['nome']}", 118)
@@ -895,6 +946,9 @@ def preparar(ctx, arm, analises: list[dict], pedido: dict | None) -> tuple[dict 
     """Chamada pela etapa `catalogo`: abre a série quando o pedido quer vários filmes e devolve (pedido, análises) DESTE filme. Projeto comum:
     devolve o que recebeu. Falha ao abrir volta à fila com o job; na última tentativa segue com um filme só e avisa."""
     p = ctx.projeto
+    # 21/12 (revisão): o pedido desta etapa foi lido antes do ouvido fino e do alinhamento (minutos). Relê agora, confere de novo na transação que abre a
+    # série e regrava sempre sobre o que está no disco: o pedido que o dono mandou no meio nunca é apagado pelo antigo.
+    pedido = arm.pedido(p) or pedido
     s = _dados(ctx.con, p).get("serie")
     if not s:
         quer = serie_do_pedido(pedido)
@@ -902,6 +956,8 @@ def preparar(ctx, arm, analises: list[dict], pedido: dict | None) -> tuple[dict 
             return pedido, analises
         try:
             s = _abrir(ctx, arm, analises, pedido, quer)
+        except _PedidoMudou:
+            return preparar(ctx, arm, analises, None)
         except Exception as e:  # noqa: BLE001
             if int(ctx.job.get("tentativas") or 0) < int(ctx.job.get("max_tentativas") or 3):
                 raise
@@ -910,6 +966,7 @@ def preparar(ctx, arm, analises: list[dict], pedido: dict | None) -> tuple[dict 
                          dados={"detalhe": f"{type(e).__name__}: {str(e)[:200]}"})
         if not s:
             return pedido, analises
+    pedido = arm.pedido(p) or pedido
     novo = no_pedido(pedido or {}, s)
     if novo != (pedido or {}):
         arm.gravar_json(f"projetos/{p}/pedido.json", novo)
@@ -931,8 +988,19 @@ def irmaos(con, serie: dict | None) -> list[dict]:
     return sorted(out, key=lambda x: x["n"])
 
 
+def _nunca_comecou(con, pid: str) -> bool:
+    return con.execute("SELECT (SELECT COUNT(*) FROM versoes WHERE projeto=?) + (SELECT COUNT(*) FROM jobs WHERE projeto=? AND etapa<>'espelho')", (pid, pid)).fetchone()[0] == 0
+
+
+def pode_soltar(con, pid: str, estado: str, serie: dict | None) -> bool:
+    """ESTE filme pode começar já, à mão: está esperando a vez, ou o dono o parou antes de ele começar."""
+    return bool(resumo(serie)) and (estado == ESPERANDO or (estado == "parado" and _nunca_comecou(con, pid)))
+
+
 def espera(con, pid: str, estado: str, serie: dict | None) -> dict | None:
     """Do filme que ainda não começou: {filme, projeto, estado, frase} de quem ele espera. None se ele não está esperando."""
+    if estado == "parado" and pode_soltar(con, pid, estado, serie):
+        return {"filme": None, "projeto": None, "estado": None, "frase": "Parado antes de começar. Libere quando quiser a edição dele."}
     if estado != ESPERANDO or not resumo(serie):
         return None
     ant = [f for f in irmaos(con, serie) if f["n"] < int(serie["n"])]
@@ -944,9 +1012,10 @@ def espera(con, pid: str, estado: str, serie: dict | None) -> dict | None:
             "frase": f"Esperando o filme {a['n']} ficar pronto" + (f": ele parou e precisa de você («{a['titulo']}»)." if parou else ".")}
 
 
-def _comecar(con, pid: str, porque: str) -> bool:
-    """O filme que esperava entra na fila (dentro da transação de quem chama). False se ele já não está esperando."""
-    if con.execute("UPDATE projetos SET estado='dirigindo' WHERE id=? AND estado=?", (pid, ESPERANDO)).rowcount != 1:
+def _comecar(con, pid: str, porque: str, *, parado: bool = False) -> bool:
+    """O filme que esperava entra na fila (dentro da transação de quem chama). False se ele já não está esperando. `parado`: vale também para o que o dono
+    parou antes de começar (só à mão)."""
+    if con.execute("UPDATE projetos SET estado='dirigindo' WHERE id=? AND estado IN (?,?)", (pid, ESPERANDO, "parado" if parado else ESPERANDO)).rowcount != 1:
         return False
     s = _dados(con, pid).get("serie") or {}
     banco.enfileirar(con, "catalogo", pid, prioridade=3)
@@ -988,13 +1057,18 @@ def varrer(con, agora: float | None = None) -> dict:
 
 
 def soltar(con, pid: str) -> dict | None:
-    """À mão (rota POST /projetos/{pid}/serie/soltar): começa ESTE filme, se ele está esperando, ou o próximo da série que espera, sem aguardar o
-    anterior. None quando ninguém está esperando."""
+    """À mão (rota POST /projetos/{pid}/serie/soltar): começa ESTE filme, se ele espera a vez ou foi parado antes de começar. Pedido num filme que já entrou na
+    edição, começa o próximo que espera. None quando não há o que soltar (nunca começa outro calado)."""
     con.execute("BEGIN IMMEDIATE")
     try:
-        fs = [f for f in irmaos(con, _dados(con, pid).get("serie")) if f["estado"] == ESPERANDO]
-        f = next((x for x in fs if x["projeto"] == pid), fs[0] if fs else None)
-        ok = f is not None and _comecar(con, f["projeto"], "Você liberou este filme sem esperar o anterior: a edição começou.")
+        s, f = _dados(con, pid).get("serie"), None
+        fs = irmaos(con, s)
+        este = next((x for x in fs if x["projeto"] == pid), None)
+        if este and pode_soltar(con, pid, este["estado"], s):
+            f = este
+        elif este and not _nunca_comecou(con, pid):
+            f = next((x for x in fs if x["estado"] == ESPERANDO), None)
+        ok = f is not None and _comecar(con, f["projeto"], "Você liberou este filme sem esperar o anterior: a edição começou.", parado=f is este)
         con.execute("COMMIT")
         return {"solto": f["projeto"], "n": f["n"], "titulo": f["titulo"]} if ok else None
     except BaseException:

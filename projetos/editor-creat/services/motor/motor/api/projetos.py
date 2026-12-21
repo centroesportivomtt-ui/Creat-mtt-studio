@@ -140,12 +140,13 @@ def _serie(con, pid: str, estado: str, s: dict | None) -> dict | None:
     if r is None:
         return None
     esp = serie.espera(con, pid, estado, s)
-    return {**r, "duracao": s.get("duracao"), "espera": esp}
+    return {**r, "duracao": s.get("duracao"), "espera": esp, "pode_soltar": serie.pode_soltar(con, pid, estado, s)}
 
 
 @rotas.post("/projetos/{pid}/serie/soltar", status_code=202)
 def soltar_da_serie(pid: str):
-    """21/12: começa à mão o próximo filme da série que está esperando (ou ESTE, se é ele que espera), sem aguardar o anterior ficar pronto."""
+    """21/12: começa à mão ESTE filme, se ele espera a vez ou foi parado antes de começar; pedido num filme que já entrou na edição, começa o próximo que
+    espera. 409 quando não há o que soltar."""
     from motor import serie
     with _con() as con:
         p = _projeto(con, pid)
@@ -153,7 +154,7 @@ def soltar_da_serie(pid: str):
             raise HTTPException(409, "este projeto não faz parte de uma série de filmes")
         r = serie.soltar(con, pid)
         if r is None:
-            raise HTTPException(409, "nenhum filme desta série está esperando")
+            raise HTTPException(409, "não há filme para soltar agora: este não está esperando e nenhum outro espera por ele")
         return r
 
 

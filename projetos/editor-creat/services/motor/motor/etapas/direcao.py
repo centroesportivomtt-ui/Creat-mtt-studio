@@ -474,7 +474,9 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovac
     if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
         # 21/12: o alvo escrito no texto («1 minuto», «vídeos grandes») chega ao prompt, ao júri e à conferência como se fosse o campo. Ajuste
         # do dono que fala de duração vale mais que o pedido do começo e que a duração que a série deu ao filme.
-        ajustes = [reprovacao] + [p.get("texto") for p in reversed(vivos or []) if p.get("de")]
+        # 21/12 (revisão): ajuste de ANTES deste pedido não manda nele («ficou curto demais» do filme velho apagava os 90 s da série).
+        desde = str(base.get("criado_em") or "")
+        ajustes = [reprovacao] + [p.get("texto") for p in reversed(vivos or []) if p.get("de") and (not desde or not p.get("em") or str(p["em"]) >= desde)]
         alvo = DPED.alvo_do_pedido(base, [str(t) for t in ajustes if t])
         if alvo or base.get("duracao_alvo"):
             base["duracao_alvo"] = alvo

@@ -145,6 +145,12 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
                   "proibido": corpo.proibido, "referencias": [], "ajustes_de": corpo.ajustes_de, "criado_em": banco.agora_iso()}
         from motor import serie
         pedido = serie.no_pedido(pedido, proj["dados"].get("serie"))      # 21/12: filme de uma série continua sendo só o filme dele
+        if pedido.get("serie") and corpo.duracao_alvo is None:
+            # 21/12 (revisão): «faz um vídeo curtinho» regravado num filme da série vale mais que a duração que a pauta deu
+            from motor.etapas import duracao_pedida
+            palavra = duracao_pedida.por_palavra(texto)
+            if palavra and not duracao_pedida.em_numero(pedido) and texto != (arm.pedido(pid) or {}).get("texto"):
+                pedido["duracao_alvo"] = palavra
         erros = validar.erros("pedido", pedido)
         if erros:
             raise HTTPException(422, "pedido inválido: " + "; ".join(erros[:3]))

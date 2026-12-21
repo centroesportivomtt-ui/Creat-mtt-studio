@@ -134,6 +134,17 @@ def _contar(con, pid: str) -> dict:
     return out
 
 
+def _dividido(con, pid: str) -> dict:
+    """{n, bytes} das gravações deste projeto que outro filme VIVO da mesma série também usa (motor/serie.py: o mesmo id de arquivo)."""
+    from motor import serie
+    outros = [f["projeto"] for f in serie.irmaos(con, _dados(con, pid).get("serie")) if f["projeto"] != pid]
+    if not outros:
+        return {"n": 0, "bytes": 0}
+    r = con.execute(f"SELECT COUNT(*) n, COALESCE(SUM(bytes),0) b FROM arquivos a WHERE projeto=? AND EXISTS "
+                    f"(SELECT 1 FROM arquivos o WHERE o.id=a.id AND o.projeto IN ({','.join('?' * len(outros))}))", (pid, *outros)).fetchone()
+    return {"n": int(r["n"]), "bytes": int(r["b"])}
+
+
 def previa(con, pid: str, *, conversa_rodando: bool = False) -> dict:
     """R13: o que vai, o que fica e se pode agora (pode=false traz a frase da recusa)."""
     r = con.execute("SELECT nome FROM projetos WHERE id=?", (pid,)).fetchone()
@@ -147,6 +158,14 @@ def previa(con, pid: str, *, conversa_rodando: bool = False) -> dict:
     if porque:
         out["porque"] = porque
     pagina = entregas_na_pagina(d)
+    dividido = _dividido(con, pid)
+    if dividido["n"]:                    # 21/12 (série de filmes): a gravação que outro filme do mesmo pedido usa não some com este
+        s = "s" if dividido["n"] > 1 else ""
+        out["fica"].append(f"{dividido['n']} gravaç{'ões' if s else 'ão'} que os outros filmes deste pedido usam continua{'m' if s else ''} com eles (o espaço só volta quando esses "
+                           "filmes também saírem).")
+        cfg = config.carregar()
+        if cfg.provedor_efetivo("armazenamento") == "local":
+            out["vai_apagar"]["bytes"] -= dividido["bytes"]
     restos: dict = {}
     if entregas_r2.ligado():
         out["na_pagina"] = pagina
@@ -414,6 +433,11 @@ def limpar_arquivos(cfg, pid: str, con=None) -> dict:
         _limpar_caches(cfg, pid, rel)            # antes de saidas/ sair: é por ela que se acha o que o projeto pôs nos caches
         _limpar_casos(pid, rel)
         if arm is not None:
+            try:                                  # 21/12: antes de projetos/<pid>/ (a pauta) sair: os irmãos de série que não chegaram a nascer
+                from motor import serie
+                rel["apagados"] += serie.limpar_nao_nascidos(con, arm, pid)
+            except Exception as e:  # noqa: BLE001
+                rel["restos"].append(f"serie: {type(e).__name__}")
             for pref in PREFIXOS:
                 prefixo = f"{pref}{pid}/"
                 try:
