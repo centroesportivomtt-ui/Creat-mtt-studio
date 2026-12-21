@@ -1480,7 +1480,7 @@ def tirar_legenda_do_chip(edl: dict, baixas: list) -> list[str]:
     """17/12 (onda 12): a amostra de pouco contraste "com chip na faixa" (a placa do chip dentro da faixa da legenda): a legenda
     sobe para cima do chip SÓ enquanto ele está no ar (`legendas.y_trechos`), o chip fica onde está. -> notas."""
     leg = edl.get("legendas") or {}
-    if leg.get("modelo") not in ("legenda_cinetica", "legenda_cinema"):
+    if not str(leg.get("modelo") or "legenda").startswith("legenda"):      # 21/12 (prova 18): a adesivo e a padrão também
         return []
     ts = [float(b["t"]) for b in baixas if isinstance(b, dict) and b.get("t") is not None
           and any("chip" in str(j) for j in b.get("junto") or [])]

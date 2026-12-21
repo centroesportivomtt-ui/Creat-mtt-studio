@@ -159,3 +159,12 @@ def test_volta_final_chega_na_correcao():
     import pathlib
     s = pathlib.Path(__file__).parents[1].joinpath("motor/etapas/direcao.py").read_text(encoding="utf-8")
     assert '"repetiu",\n                                         "volta_final")' in s
+
+
+def test_legenda_adesivo_segue_a_altura_por_trecho():
+    # 21/12 (prova 18): a adesivo ignorava y_trechos (o conserto do chip e o fora-do-rosto não mudavam nada na tela)
+    from motor.etapas.montagem import overlay as OV
+    edl = {"duracao": 10.0, "motion": [], "legendas": {"modelo": "legenda_adesivo", "y": 0.66, "y_trechos": [[2.4, 5.0, 0.46]],
+                                                       "palavras": [[3.0, 3.4, "você"], [3.4, 3.8, "tem"], [7.0, 7.5, "depois"]]}}
+    camadas = OV._camadas_legenda(edl)
+    assert camadas[0]["props"]["y"] == 0.46 and camadas[-1]["props"]["y"] == 0.66

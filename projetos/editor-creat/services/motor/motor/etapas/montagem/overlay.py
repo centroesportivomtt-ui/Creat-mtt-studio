@@ -429,7 +429,10 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             if len(w) > 3 and w[3]:
                 txt = f"*{txt}*"
             palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % por == 0})
-        props = {"palavras": palavras, "y": lg.get("y", 0.62), "porPagina": por, "tamanho": lg.get("tamanho", 94), "largura": 0.72}
+        # 21/12 (prova 18, legenda_adesivo): a legenda padrão e a adesivo também seguem `y_trechos` (fora do rosto, de cima do
+        # chip); antes só a cinética e a cinema seguiam e o conserto mudava a altura sem nada mudar na tela
+        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por, "tamanho": lg.get("tamanho", 94),
+                 "largura": 0.72}
         if est:
             props.update({k: v for k, v in est.items() if k != "porPagina"})
         camadas.append({"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3),
