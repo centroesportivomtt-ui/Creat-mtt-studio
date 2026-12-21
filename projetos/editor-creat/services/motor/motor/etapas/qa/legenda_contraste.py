@@ -162,6 +162,43 @@ def sem_contornos(perto: list) -> list:
     return out
 
 
+# 21/12 (açougue do Super Kal, v8 e v9: «O tempero aqui é o» deu 2,0 e 2,9:1 com a chave lendo a 16:1 no próprio contorno). Provado
+# renderizando a legenda real no kit: no quadro da amostra o overlay tem a chave com contorno preto (16,39:1). A amostra caiu no
+# 1º quadro da página (palavra de 60 ms + a chave entrando em escala 1,18 -> 1) e o quadro FINAL lido pode estar a 1 quadro do PNG:
+# a letra vinha de um quadro e o «fundo» do vizinho, que ainda não tinha a legenda (a cena crua) ou a tinha em outro tamanho.
+# A régua mede a leitura com a legenda PARADA: a amostra anda até o 1º quadro em que o overlay é igual ao anterior e ao seguinte.
+REGUA = "2026-12-21-legenda-parada"
+PARADO_MAX = 8            # quadros que a amostra pode andar (0,27 s a 30 qps: o soco da chave dura 0,12 a 0,17 s)
+PARADO_TOL = 0.01         # fração da letra que pode mudar entre quadros vizinhos (antisserrilhado)
+
+
+def quadro_parado(d: str, n: int) -> int:
+    """O 1º quadro >= n (até PARADO_MAX adiante) em que a máscara da letra do overlay é igual à do quadro anterior e à do seguinte.
+    Sem vizinho para comparar, ou sem quadro parado no alcance, devolve `n` (mede como antes)."""
+    import cv2
+    cache: dict[int, np.ndarray | None] = {}
+
+    def mascara(k: int):
+        if k not in cache:
+            p = os.path.join(d, f"quadro_{k:05d}.png")
+            ov = cv2.imread(p, cv2.IMREAD_UNCHANGED) if k >= 0 and os.path.exists(p) else None
+            cache[k] = (ov[:, :, 3] > 200) if ov is not None and ov.ndim == 3 and ov.shape[2] == 4 else None
+        return cache[k]
+    for k in range(n, n + PARADO_MAX + 1):
+        m = mascara(k)
+        if m is None:
+            break
+        tam = int(m.sum())
+        if tam < 300:
+            continue                                   # ainda sem letra: a página está nascendo
+        a, b = mascara(k - 1), mascara(k + 1)
+        if a is None or b is None:
+            break
+        if int((m ^ a).sum()) <= PARADO_TOL * tam and int((m ^ b).sum()) <= PARADO_TOL * tam:
+            return k
+    return n
+
+
 def _amostra(c, leg) -> list[float]:
     ts, ult = [], -1e9
     for w in leg:
@@ -216,7 +253,7 @@ def checar(c):
         return {"ok": True, "detalhe": "sem o overlay da legenda para medir o contraste (não medido)"}
     pedidos = []
     for t in _amostra(c, leg):
-        n = round(t * c.FPS)
+        n = quadro_parado(d, round(t * c.FPS))
         p = os.path.join(d, f"quadro_{n:05d}.png")
         fx = _faixa(c, n / c.FPS)
         if os.path.exists(p) and fx != (-1, -1):

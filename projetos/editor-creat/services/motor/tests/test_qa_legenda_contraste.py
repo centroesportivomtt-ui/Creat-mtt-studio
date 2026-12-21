@@ -102,3 +102,58 @@ def test_tela_cheia_por_cima_nao_mede(tmp_path, dados):
     final, ov = _cena(tmp_path, 235, False)
     c = _rodar(final, _edl(motion=[{"id": "f", "modelo": "fecho", "de": 0.0, "ate": 1.0, "props": {}}]), ov)
     assert c["ok"] and "não medido" in c["detalhe"], c
+
+
+def _cena_com_entrada(tmp_path, atraso: int = 1):
+    """Overlay com a palavra ENTRANDO (sem letra até o quadro 2, crescendo nos quadros 3 a 6, parada do 7 em diante) sobre fundo claro,
+    e o filme final 1 quadro atrás do PNG (o caso medido no açougue do Super Kal: letra de um quadro, «fundo» do vizinho)."""
+    import cv2
+    d = tmp_path / "overlay"
+    d.mkdir()
+    org = (60, int(0.62 * H))
+    ovs = []
+    for n in range(int(DUR * FPS)):
+        ov = np.zeros((H, W, 4), np.uint8)
+        if n >= 3:
+            esc = 1.9 * (1.18 - 0.045 * min(n - 3, 4))                 # 1,18 -> 1,00 em 4 quadros
+            cv2.putText(ov, "OFERTA HOJE", org, cv2.FONT_HERSHEY_DUPLEX, esc, (0, 0, 0, 255), 14, cv2.LINE_AA)
+            cv2.putText(ov, "OFERTA HOJE", org, cv2.FONT_HERSHEY_DUPLEX, esc, (50, 244, 198, 255), 5, cv2.LINE_AA)
+        cv2.imwrite(str(d / f"quadro_{n:05d}.png"), ov)
+        ovs.append(ov)
+    rng = np.random.default_rng(1)
+    quadros = []
+    for n in range(len(ovs)):
+        ov = ovs[max(0, n - atraso)]
+        bg = np.clip(215 + rng.normal(0, 3, (H, W, 1)), 0, 255).repeat(3, 2).astype(np.float32)
+        a = ov[:, :, 3:4].astype(np.float32) / 255
+        quadros.append((bg * (1 - a) + ov[:, :, :3].astype(np.float32) * a).astype(np.uint8))
+    out = tmp_path / "final.mp4"
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE)
+    p.communicate(b"".join(q.tobytes() for q in quadros))
+    assert p.returncode == 0
+    return out, d
+
+
+def test_amostra_na_entrada_da_palavra_mede_com_a_legenda_parada(tmp_path, dados):
+    """21/12 (açougue do Super Kal, v8 e v9): a chave com contorno preto lê a 16:1, mas a amostra caía no 1º quadro da página e o
+    quadro final lido era o vizinho, ainda sem a legenda. A régua anda até o overlay parar."""
+    from motor.etapas.qa import legenda_contraste as LC
+    final, ov = _cena_com_entrada(tmp_path)
+    assert LC.quadro_parado(str(ov), 3) == 8 and LC.quadro_parado(str(ov), 4) == 8      # do 7 em diante o PNG é igual; o 8 tem os dois vizinhos iguais
+    assert LC.quadro_parado(str(ov), 12) == 12                                          # parado fica onde está
+    assert LC.quadro_parado(str(tmp_path / "nao_existe"), 5) == 5                       # sem overlay para comparar, mede como antes
+    edl = _edl()
+    t3 = 3 / FPS
+    edl["legendas"]["palavras"] = [[t3, t3 + 0.06, "OFERTA", 1], [t3 + 0.5, t3 + 0.8, "HOJE", 0]]     # a amostra cai no quadro da entrada
+    c = _rodar(final, edl, ov)
+    assert c["ok"], c.get("detalhe")
+    assert c["valor"]["pior"]["razao"] >= 4.5
+
+
+def test_regua_da_checagem_entra_na_chave_da_conferencia(monkeypatch):
+    from motor.etapas import qa
+    from motor.etapas.qa import legenda_contraste as LC
+    a = qa.chave_conferencia("sha", {"x": 1})
+    monkeypatch.setattr(LC, "REGUA", "outra")
+    assert qa.chave_conferencia("sha", {"x": 1}) != a          # medida nova: o relatório guardado não vale e dá para conferir de novo

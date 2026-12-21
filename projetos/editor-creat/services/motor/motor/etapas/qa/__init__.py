@@ -709,7 +709,19 @@ def chave_conferencia(sha: str, edl: dict) -> str:
         regras = Loja().checagens()
     except Exception:  # noqa: BLE001 - sem memória, a chave muda quando ela voltar (e o QA roda de novo)
         regras = None
-    return hash_obj(sha, list(CHECAGENS), list(EM_OBSERVACAO), edl, regras)
+    return hash_obj(sha, list(CHECAGENS), list(EM_OBSERVACAO), edl, regras, reguas_das_checagens())
+
+
+def reguas_das_checagens() -> dict:
+    """21/12: a régua de uma checagem que mudou a MEDIDA também invalida o relatório guardado (o «Conferir de novo» aparece e o
+    relatório antigo não é reaproveitado). Só entra aqui a checagem que declara `REGUA`."""
+    out = {}
+    try:
+        from motor.etapas.qa import legenda_contraste
+        out["legenda_contraste"] = legenda_contraste.REGUA
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def pode_reaproveitar(ant: dict, chave_ant: str | None, chave: str) -> bool:
