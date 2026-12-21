@@ -702,6 +702,14 @@ def alinhar_trechos(planos: list[dict], trechos: list, y_padrao: float, custo=No
     return out
 
 
+def trechos_do_chip(edl: dict, trs: list) -> list[list[float]]:
+    """Os `y_trechos` cujas bordas são as de um chip no ar (até 0,06 s) e a altura acima da faixa dele: a legenda saindo de cima do
+    chip (conserto_local.tirar_legenda_do_chip)."""
+    chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if "chip" in str(m.get("modelo") or "")]
+    return [list(map(float, tr)) for tr in trs
+            if any(abs(float(tr[0]) - a) <= 0.06 and abs(float(tr[1]) - b) <= 0.06 for a, b in chips) and float(tr[2]) <= 0.5]
+
+
 def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list | None = None, avisos: list | None = None) -> list | None:
     """Alinha `legendas.y_trechos` aos cortes NO LUGAR. Devolve os trechos novos (lista, pode ser vazia) ou None se nada mudou.
     16/12: trecho decidido que some no alinhamento (a altura padrão era estritamente melhor no plano) vira frase em `avisos`."""
@@ -721,7 +729,12 @@ def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list |
 
     def custo(p, y):
         return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H) + _fora_da_zona(pg, y, H) for pg in por_plano.get(p["id"]) or [])
-    novos = alinhar_trechos(edl["planos"], trs, y_pad, custo)
+    # 21/12 (prova 14, v41-v43): o trecho que tira a legenda de cima do chip (conserto_local.tirar_legenda_do_chip: as bordas são as
+    # do chip) vale do jeito que está, por cima do alinhamento e na frente da lista (o overlay usa o primeiro trecho que cobre a
+    # página). Alinhado ao plano ele sumia quando o plano era maior que o chip, e a legenda seguia em cima do chip a cada volta.
+    fixos = trechos_do_chip(edl, trs)
+    novos = alinhar_trechos(edl["planos"], [tr for tr in trs if tr not in fixos], y_pad, custo)
+    novos = [[round(a, 3), round(b, 3), round(y, 3)] for a, b, y in fixos] + novos
     if [[round(x, 3) for x in tr] for tr in trs] == novos:
         return None
     if avisos is not None:

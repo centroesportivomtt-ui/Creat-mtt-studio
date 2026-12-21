@@ -124,3 +124,14 @@ def test_rota_le_o_pedido_gravado_inteiro(app_conversa):
         assert c.post(f"/v1/projetos/{pid}/pedido", json={"texto": texto, "duracao_alvo": 90, "modo": "ultra"}).status_code == 201
         r = c.get(f"/v1/projetos/{pid}/pedido")
         assert r.status_code == 200 and r.json()["texto"] == texto and r.json()["duracao_alvo"] == 90
+
+
+def test_trecho_que_tira_a_legenda_do_chip_sobrevive_ao_alinhamento():
+    # 21/12 (prova 14, v41-v43): o plano maior que o chip engolia o trecho e a legenda seguia em cima do chip a cada volta
+    from motor.etapas.montagem import rostos as RO
+    edl = {"duracao": 20.0, "planos": [{"id": "P1", "t0": 0.0, "t1": 12.0, "fonte": "C1", "s0": 0.0},
+                                       {"id": "P2", "t0": 12.0, "t1": 20.0, "fonte": "C1", "s0": 12.0}],
+           "motion": [{"id": "chip_B2_0", "modelo": "chip", "de": 7.474, "ate": 10.074, "props": {"nome": "CLIENTE", "cargo": "fora de quadro"}}],
+           "legendas": {"modelo": "legenda_cinema", "y": 0.74, "y_trechos": [[7.474, 10.074, 0.46]], "palavras": []}}
+    RO._alinhar_no_edl(edl, None, 1080, 1920)
+    assert edl["legendas"]["y_trechos"][0] == [7.474, 10.074, 0.46]

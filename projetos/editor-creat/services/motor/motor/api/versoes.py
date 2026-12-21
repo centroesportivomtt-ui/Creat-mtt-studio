@@ -686,7 +686,7 @@ def diagnostico(pid: str, v: str, completo: bool = False):
             raise HTTPException(404, "versão não encontrada")
         qa = _ler(arm, f"saidas/{pid}/{v}/qa.json") or {}
         edl = _ler(arm, f"saidas/{pid}/{v}/edl.json") or {}
-    barram = [{k: c.get(k) for k in ("id", "detalhe", "valor")} for c in (qa.get("checagens") or [])
+    barram = [{k: c.get(k) for k in ("id", "detalhe", "valor", "bloqueia")} for c in (qa.get("checagens") or [])
               if isinstance(c, dict) and not c.get("ok", True)]
     voz = [{k: p.get(k) for k in ("id", "fonte", "s0", "s1", "t0", "t1", "vel", "texto")} for p in edl.get("voz") or []
            if isinstance(p, dict)]
