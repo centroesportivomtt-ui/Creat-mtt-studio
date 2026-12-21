@@ -191,6 +191,22 @@ def nomes_do_projeto(edl: dict | None = None, vocabulario: list | None = None, e
     return out
 
 
+PARECIDA_MIN = 0.75
+
+
+def escrevivel(txt, lex: dict | None, nomes: set | None = None, no_lugar_de: str = "") -> bool:
+    """21/12 (Super Kal do dia: «creme» ia virar «crâmica»): para ESCREVER outra palavra no lugar não basta a segunda transcrição ter
+    certeza. A palavra precisa existir (comum, nome do projeto ou ouvida com certeza na análise) ou ser quase a mesma («rapaziara» ->
+    «rapaziada», «ossas» -> «nossas»). Senão a duvidosa só sai."""
+    from difflib import SequenceMatcher
+    fs = fichas(txt)
+    if not fs:
+        return False
+    if all(f in COMUNS or f in (nomes or set()) or ouvida_com_certeza(f, lex) for f in fs):
+        return True
+    return SequenceMatcher(None, " ".join(fs), " ".join(fichas(no_lugar_de)), autojunk=False).ratio() >= PARECIDA_MIN
+
+
 def julgar(txt, conf, *, fonte=None, s: float | None = None, lex: dict | None = None, nomes: set | None = None) -> tuple[bool, str]:
     """(fica, por quê). A régua inteira, para o resolvedor, o conserto e a conferência."""
     fs = fichas(txt)
@@ -330,7 +346,7 @@ def problemas(edl: dict, palavras_por_fonte: dict, *, nomes: set | None = None, 
                       and (float(o[3]) if len(o) > 3 and o[3] is not None else 0.0) >= CONF_CERTA and fichas(o[2])]
             if not certas or any(fichas(o[2]) == fichas(it["texto"]) for o in certas):
                 continue
-            boas = [o for o in certas if julgar(o[2], o[3], fonte=it["fonte"], s=float(o[0]), lex=lex, nomes=nomes)[0]]
+            boas = [o for o in certas if escrevivel(o[2], lex, nomes, it["texto"])]
             melhor = max(boas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s)) if boas else None
             forma = re.sub(r"^[^\w]+|[^\w]+$", "", str(melhor[2])) if melhor is not None else None
             outra = re.sub(r"^[^\w]+|[^\w]+$", "", str(max(certas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s))[2]))
@@ -350,8 +366,7 @@ def problemas(edl: dict, palavras_por_fonte: dict, *, nomes: set | None = None, 
             certas = [o for o in perto if (float(o[3]) if len(o) > 3 and o[3] is not None else 0.0) >= CONF_CERTA]
             if any(fichas(o[2]) == fichas(it["texto"]) for o in certas):
                 continue                                   # a segunda transcrição ouviu a mesma palavra com certeza
-            boas = [o for o in certas if julgar(o[2], o[3], fonte=it["fonte"], s=float(o[0]), lex=lex, nomes=nomes)[0]
-                    and fichas(o[2])]
+            boas = [o for o in certas if escrevivel(o[2], lex, nomes, it["texto"])]
             if boas:
                 melhor = max(boas, key=lambda o: min(float(o[1]), e) - max(float(o[0]), s))
                 forma = re.sub(r"^[^\w]+|[^\w]+$", "", str(melhor[2]))

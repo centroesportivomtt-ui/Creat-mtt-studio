@@ -236,6 +236,17 @@ def longe_no_dialogo(c, v: dict, achado: dict) -> tuple[bool, str]:
     return False, f"só {frac:.0%} do trecho com palavras da transcrição que estão no texto da peça (precisa {DIALOGO_COBRE_MIN:.0%}): murmúrio"
 
 
+MESMA_VOZ_TOM = 0.12           # ±12% do tom da própria fala (a régua geral de "mesma pessoa" é ±25%)
+MESMA_VOZ_MAX_S = 0.6          # um fim de palavra ou palavra curta; mais que isso continua sendo ouvido como outra pessoa
+
+
+def mesma_pessoa_mais_baixo(achado: dict) -> bool:
+    """O trecho longe do microfone é curto e tem o tom da própria fala da peça? (a palavra no texto e a assinatura são conferidas por
+    quem chama)."""
+    r = achado.get("razao_tom")
+    return bool(r) and abs(float(r) - 1.0) <= MESMA_VOZ_TOM and float(achado["s"][1]) - float(achado["s"][0]) <= MESMA_VOZ_MAX_S
+
+
 def _db(x) -> float:
     x = np.asarray(x, np.float64)
     return float(20 * np.log10(np.sqrt(np.mean(x * x)) + 1e-9)) if len(x) else -120.0
@@ -349,6 +360,8 @@ def checar(c):
         a = {"id": v["id"], "tipo": "voz", "fonte": v["fonte"], "regua": regua,
              "t": [round(v["t0"] + r["a"] / vel, 2), round(v["t0"] + r["b"] / vel, 2)],
              "s": [round(v["s0"] + r["a"], 2), round(v["s0"] + r["b"], 2)], "motivo": motivo, "medida": medida}
+        if r.get("f0") and r.get("f0_fala"):
+            a["razao_tom"] = round(float(r["f0"]) / float(r["f0_fala"]), 3)
         (permitidos if de_tom and not tom_reprova else achados).append(a)
 
     def ja_tem(vid, r):
@@ -426,6 +439,18 @@ def checar(c):
                         "motivo": "outra voz pela assinatura", "texto": str(v.get("texto") or "")[:40],
                         "medida": f"semelhança {prox:.2f} com a voz principal ({ass['resumo']})"}
                 (achados if ass["reprova"] else permitidos).append(item)
+    # 21/12 (Super Kal do dia, v1): 0,3 s em que a MESMA pessoa fala mais baixo («mais barato você») barrava o filme como voz de fora
+    if ass is not None and ass["pecas"]:
+        de_fora = {v["id"] for v, _d, _p in ass["fora"]}
+        vid = {v["id"]: v for v in ouvidas}
+        resto = []
+        for a in achados:
+            if a.get("motivo") == "longe do microfone" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_mais_baixo(a) \
+                    and longe_no_dialogo(c, vid[a["id"]], a)[0]:
+                permitidos.append({**a, "motivo": "a mesma pessoa falando mais baixo"})
+            else:
+                resto.append(a)
+        achados = resto
     # diálogo (varias): a segunda pessoa longe do microfone com palavras no texto e o som direto da própria cena são aceitos
     dialogo = []
     if modo == "varias":

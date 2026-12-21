@@ -41,6 +41,7 @@ MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 VOLTAS_PAGAS = "voltas_pagas"            # dados[VOLTAS_PAGAS] = direções pagas de correção nesta rodada
 MAX_VOLTAS_PAGAS = 1
 TETO_USD_FILME = 4.0
+FORA_DO_TETO = ("visao_leve", "conversa")   # gastos do projeto que não são direção nem conserto do filme
 
 
 def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | None:
@@ -54,7 +55,10 @@ def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | N
     r = d.get(RELOGIO) if isinstance(d.get(RELOGIO), dict) else None
     if r and r.get("inicio") and not r.get("fechado"):
         try:
-            c = float(custo_da_rodada(cfg, projeto, float(r["inicio"]), float(agora if agora is not None else _t.time()))["custo_usd"])
+            m = custo_da_rodada(cfg, projeto, float(r["inicio"]), float(agora if agora is not None else _t.time()))
+            # 21/12 (Super Kal do dia, 23 vídeos): a LEITURA do material (US$ 4,33) e a conversa não são o filme. Contadas, um material
+            # grande nascia acima do teto e o primeiro conserto já era barrado.
+            c = float(m["custo_usd"]) - sum(float(v or 0) for k, v in (m.get("por_tipo") or {}).items() if k in FORA_DO_TETO)
         except Exception:  # noqa: BLE001 - sem o livro de gastos, vale só o teto de voltas
             c = 0.0
         if c >= TETO_USD_FILME:
@@ -75,13 +79,24 @@ def contar_volta_paga(d: dict, job: dict, saida: dict) -> bool:
     return False
 
 
+def _so_na_fala(checagem: dict) -> bool:
+    """O achado é numa fala (que pode sair do filme), não no som direto de um apoio (que tem regra fixa própria)?"""
+    val = checagem.get("valor") if isinstance(checagem.get("valor"), dict) else {}
+    ach = [a for a in val.get("achados") or [] if isinstance(a, dict)]
+    return bool(ach) and all(a.get("tipo") == "voz" for a in ach) and not val.get("nao_verificados")
+
+
 def volta_final_cabe(d: dict, saida: dict) -> bool:
     """A rodada ia parar: cabe UMA volta final grátis quando tudo que segura é imagem, legenda, cor, som de fundo ou o conceito do
     pedido (nada de fala) e esta rodada ainda não a teve. Depois dela, cabe mais UMA (a mecânica) só quando o que segura é
     conserto sem escolha (MECANICAS_FINAIS)."""
     from motor.etapas import conserto_local as CL
     barram = {c.get("id"): c for c in saida.get("checagens") or [] if isinstance(c, dict) and not c.get("ok") and c.get("bloqueia", True)}
-    if not barram or not CL.fala_travada(barram):
+    if not barram:
+        return False
+    # 21/12: fala com defeito também tem volta final: o trecho SAI (a mesma resposta que o editor recomendava e parava para perguntar)
+    sem_fala = {k: v for k, v in barram.items() if not (k in CL.FALA_QUE_SAI and _so_na_fala(v))}
+    if sem_fala and not CL.fala_travada(sem_fala):
         return False
     if not d.get(VOLTA_FINAL):
         return True

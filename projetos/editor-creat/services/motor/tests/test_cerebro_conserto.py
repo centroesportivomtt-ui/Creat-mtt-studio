@@ -201,7 +201,7 @@ def test_remendo_que_falha_cai_no_conserto_completo_em_medium(monkeypatch):
     _ligar(monkeypatch, f)
     obj, uso = _cerebro()._conserta("claude-opus-5-5", "high", CORPO, ESQ, json.dumps(d), _uso0())
     assert [p["esforco"] for p in f.pedidos] == ["medium", "medium"] and f.pedidos[1]["contrato"]
-    assert f.pedidos[1]["max_tokens"] == 32000 and obj == bom and uso["correcoes"] == 2
+    assert f.pedidos[1]["max_tokens"] == 64000 and obj == bom and uso["correcoes"] == 2
     assert [x["caminho"] for x in uso["detalhe"]] == ["principal", "remendo", "completo"]
 
 
@@ -234,7 +234,7 @@ def test_ultima_tentativa_usa_o_esforco_da_direcao(monkeypatch):
     f = Falso([json.dumps(d), json.dumps(_direcao())])
     _ligar(monkeypatch, f)
     obj, _ = _cerebro()._conserta("claude-opus-5-5", "max", CORPO, ESQ, json.dumps(d), _uso0())
-    assert [p["esforco"] for p in f.pedidos] == ["medium", "max"] and [p["max_tokens"] for p in f.pedidos] == [32000, 64000]
+    assert [p["esforco"] for p in f.pedidos] == ["medium", "max"] and [p["max_tokens"] for p in f.pedidos] == [64000, 64000]
     assert not validar.erros("direcao", obj)
 
 
@@ -279,7 +279,7 @@ def _resposta_valida(monkeypatch):
     return f
 
 
-@pytest.mark.parametrize("esf,teto", [("high", 32000), ("xhigh", 64000), ("max", 64000)])
+@pytest.mark.parametrize("esf,teto", [("low", 32000), ("high", 64000), ("xhigh", 64000), ("max", 64000)])
 def test_dirigir_no_esforco_configurado_com_teto_certo(monkeypatch, esf, teto):
     f = _resposta_valida(monkeypatch)
     c = _cerebro(direcao=esf)

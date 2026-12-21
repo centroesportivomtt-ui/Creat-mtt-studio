@@ -968,7 +968,22 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         if resto_diretos:
             DIAGNOSTICO["voz_externa"] = (f"conversa de fundo no som direto de {', '.join(sorted(resto_diretos))}: o conserto não silencia o som "
                                           "do lugar na 1a vez; o diretor escolhe outro trecho (se voltar, o apoio entra mudo)")
-        if resto_diretos or outros or nv_outros or not (curtos or mudos):
+        tirados = []
+        if outros and not manual and (novo.get("origem") or {}).get(VOLTA_FINAL_ORIGEM):
+            # 21/12: última volta e ainda há voz de fora numa fala: a fala sai, se o roteiro fecha sem ela ("uma frase a menos é
+            # melhor que um filme travado"); fica dito nos riscos. Antes o editor parava e perguntava «tiro esse trecho?».
+            for vid in dict.fromkeys(str(a.get("id")) for a in outros):
+                v = next((x for x in novo.get("voz") or [] if x.get("id") == vid), None)
+                ok_t, porque_t = pode_tirar(novo, v) if v is not None else (False, "a fala não está mais no filme")
+                if not ok_t:
+                    DIAGNOSTICO["voz_externa"] = f"{vid}: voz de fora e a fala não pode sair ({porque_t})"
+                    continue
+                nota = re.sub(r" saiu do filme:.*? \(", " saiu do filme: tinha voz de outra pessoa junto (", tirar_trecho(novo, v), flags=re.S)
+                novo.setdefault("qa", {}).setdefault("riscos", []).append(nota[:200])
+                tirados.append(vid)
+                feitos.append(nota)
+            outros = [a for a in outros if a.get("id") not in tirados]
+        if resto_diretos or outros or nv_outros or not (curtos or mudos or tirados):
             restantes.append("voz_externa")
     lg = barram.get("logo_100")
     if lg:
@@ -3134,6 +3149,7 @@ CHECAGENS_SEM_FALA = frozenset({
     "cobertura_sintonia",                                                                           # a imagem sobre a fala
     "pedido_atendido", "variedade", "regra_memoria",
 })
+FALA_QUE_SAI = frozenset({"voz_externa"})      # 21/12: na volta final, a fala com voz de fora sai do filme (pode_tirar); a cortada já sai antes
 ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava
 SAT_COMP_MAX = 1.4
 
