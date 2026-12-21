@@ -300,10 +300,21 @@ def test_criticar_usa_o_esforco_do_critico(monkeypatch):
 
 
 def test_estouro_na_chamada_principal_continua_derrubando(monkeypatch):
-    f = Falso([A._Estourou("a direção estourou max_tokens", {})])
+    """21/12: tenta mais uma vez pensando menos; estourando de novo, cai, com o gasto das duas no erro (para o livro)."""
+    u = {"custo_usd": 0.8, "saida": 64000}
+    f = Falso([A._Estourou("a direção estourou max_tokens", dict(u)), A._Estourou("a direção estourou max_tokens", dict(u))])
     _ligar(monkeypatch, f)
-    with pytest.raises(RuntimeError, match="max_tokens"):
+    with pytest.raises(RuntimeError, match="max_tokens") as e:
         _cerebro().dirigir(sistema="s", catalogo_txt=CATALOGO, pedido_txt="p", esquema=ESQ)
+    assert e.value.uso_pago["custo_usd"] == 1.6 and e.value.uso_pago["saida"] == 128000
+
+
+def test_estouro_refaz_no_mesmo_cerebro_e_soma_o_gasto(monkeypatch):
+    f = Falso([A._Estourou("a direção estourou max_tokens", {"custo_usd": 0.8, "saida": 64000}), json.dumps(_direcao())])
+    _ligar(monkeypatch, f)
+    obj, uso = _cerebro().dirigir(sistema="s", catalogo_txt=CATALOGO, pedido_txt="p", esquema=ESQ)
+    assert not validar.erros("direcao", obj) and [p["esforco"] for p in f.pedidos] == ["high", "medium"]
+    assert uso["estourou_antes"] and uso["custo_usd"] > 0.8
 
 
 def test_esforcos_do_ambiente_validados(monkeypatch):
@@ -319,7 +330,7 @@ def test_esforcos_do_ambiente_validados(monkeypatch):
 
 
 def test_teto_saida():
-    assert [A.teto_saida(e) for e in config.ESFORCOS] == [32000, 32000, 32000, 64000, 64000]
+    assert [A.teto_saida(e) for e in config.ESFORCOS] == [32000, 64000, 64000, 64000, 64000]
 
 
 def test_mesa_mostra_xhigh_e_max():

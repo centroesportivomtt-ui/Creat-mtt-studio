@@ -1916,6 +1916,8 @@ def rodar(ctx) -> dict:
             tecnico = f"{passos.causa(e) or type(e).__name__}: {str(e)[:400]}"
             passos.achou(msg + " | " + tecnico)
             banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg, dados={"detalhe": tecnico})
+            if isinstance(getattr(e, "uso_pago", None), dict):       # 21/12: a direção paga que se perdeu também entra no livro
+                gastos.registrar(ctx.cfg, "direcao", e.uso_pago, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#perdida")
             cerebro = outro
             r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao, ao_usar=ao_usar, nome_projeto=nome)
     except AguardandoDiretor as e:

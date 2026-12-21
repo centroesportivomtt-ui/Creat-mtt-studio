@@ -93,8 +93,10 @@ def _maior(a: str, b: str) -> str:
 
 def teto_saida(esforco: str) -> int:
     """27/11: em xhigh e max o pensamento cresce; com 32 000 a direção estoura max_tokens e se perde (skill claude-api:
-    64 000 no mínimo nesses esforços). Streaming já está ligado."""
-    return 64000 if esforco in ("xhigh", "max") else 32000
+    64 000 no mínimo nesses esforços). Streaming já está ligado.
+    21/12 (Super Kal do dia, 23 vídeos): em high também estourou 32 000 e a direção já paga foi para o lixo. O teto não custa
+    nada quando não é usado: só o low fica com o menor."""
+    return 32000 if esforco == "low" else 64000
 
 
 class _Estourou(RuntimeError):
@@ -102,7 +104,7 @@ class _Estourou(RuntimeError):
 
     def __init__(self, msg: str, uso: dict):
         super().__init__(msg)
-        self.uso = uso
+        self.uso = self.uso_pago = uso          # uso_pago: o nome que o livro de gastos lê quando uma chamada falha
 
 
 def _ponteiro(caminho) -> str:
@@ -262,6 +264,29 @@ class CerebroAnthropic:
             raise _Estourou("a direção estourou max_tokens", uso)
         texto = _json_do_texto(next((b.text for b in msg.content if getattr(b, "type", "") == "text"), ""))
         return texto, uso
+
+    def _chamar_com_folga(self, modelo: str, esforco: str, corpo: dict, esquema: dict) -> tuple[str, dict]:
+        """Resposta que não coube no teto: mais uma vez no MESMO cérebro, pensando menos (medium), antes de trocar de cérebro.
+        O gasto das duas soma no uso; se nem assim couber, vai junto do erro para o livro."""
+        try:
+            return self._chamar(modelo, esforco, corpo, esquema, teto_saida(esforco))
+        except _Estourou as ex:
+            primeiro = ex.uso or {}
+        esf = _menor(esforco, "medium")
+        log.warning("resposta não coube no teto em %s: refazendo em %s", esforco, esf)
+        try:
+            texto, uso = self._chamar(modelo, esf, corpo, esquema, teto_saida(esf))
+        except _Estourou as ex:
+            raise _Estourou(str(ex), self._juntar(ex.uso or {}, primeiro)) from None
+        return texto, self._juntar(uso, primeiro)
+
+    @staticmethod
+    def _juntar(uso: dict, antes: dict) -> dict:
+        out = dict(uso, estourou_antes=True)
+        for k in ("custo_usd", "entrada", "saida", "entrada_cache", "cache_escrito", "s"):
+            if isinstance(antes.get(k), (int, float)):
+                out[k] = round((out.get(k) or 0) + antes[k], 5)
+        return out
 
     def contar(self, *, sistema: str, catalogo_txt: str, pedido_txt: str) -> int:
         """Confirma o orçamento com a contagem oficial (uma vez por projeto)."""
@@ -456,7 +481,7 @@ class CerebroAnthropic:
         corpo = self._base(sistema, catalogo_txt, [{"type": "text", "text": pedido_txt}, {"type": "text", "text": LIMITES_DIRECAO}])
         esf = self.cfg.esforco_direcao          # 27/11: a direção fica no esforço que o dono escolheu; só as correções ficam leves
         mod = modelo or self.cfg.modelo_direcao  # 10/12: diretor rival do ULTRA pode vir com outro modelo
-        texto, uso = self._chamar(mod, esf, corpo, esquema, teto_saida(esf))
+        texto, uso = self._chamar_com_folga(mod, esf, corpo, esquema)
         if self._sem_gramatica:
             return self._conserta(mod, esf, corpo, esquema, texto, uso,
                                   esforco_correcao=self.cfg.esforco_correcao, catalogo_txt=catalogo_txt)
@@ -482,7 +507,7 @@ class CerebroAnthropic:
         corpo = self._base(sistema, catalogo_txt, cauda)
         esf = self.cfg.esforco_critico          # 27/11: EDITOR_ESFORCO_CRITICO (medium, como antes)
         mod = getattr(self.cfg, "modelo_critico", "") or self.cfg.modelo_direcao   # 10/12: olhar independente do diretor
-        texto, uso = self._chamar(mod, esf, corpo, esquema, teto_saida(esf))
+        texto, uso = self._chamar_com_folga(mod, esf, corpo, esquema)
         if self._sem_gramatica:
             return self._conserta(mod, esf, corpo, esquema, texto, uso,
                                   esforco_correcao=self.cfg.esforco_correcao, catalogo_txt=catalogo_txt)
