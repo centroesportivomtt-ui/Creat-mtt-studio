@@ -27,3 +27,16 @@ def test_camada_que_fica_sem_texto_sai():
     e = _edl("300%")
     N.aplicar(e)
     assert [m["id"] for m in e["motion"]] == ["c1"]
+
+
+def test_plano_menor_que_um_quadro_e_engolido_pelo_vizinho():
+    # 21/12 (prova 15, v46): P50 de 0,029 s derrubou a montagem 3 vezes ("plano P50 sem quadros")
+    from motor.etapas.montagem import engolir_planos_minimos
+    edl = {"planos": [{"id": "P49", "t0": 80.0, "t1": 86.4168, "s0": 10.0, "vel": 1.1},
+                      {"id": "P50", "t0": 86.4168, "t1": 86.4454, "s0": 1063.8, "vel": 1.1},
+                      {"id": "P51", "t0": 86.4454, "t1": 88.4628, "s0": 370.34, "vel": 1.0}]}
+    assert engolir_planos_minimos(edl)
+    assert [p["id"] for p in edl["planos"]] == ["P49", "P51"] and edl["planos"][0]["t1"] == 86.4454
+    primeiro = {"planos": [{"id": "A", "t0": 0.0, "t1": 0.02, "s0": 5.0}, {"id": "B", "t0": 0.02, "t1": 3.0, "s0": 7.0, "vel": 1.0}]}
+    engolir_planos_minimos(primeiro)
+    assert primeiro["planos"] == [{"id": "B", "t0": 0.0, "t1": 3.0, "s0": 6.98, "vel": 1.0}]

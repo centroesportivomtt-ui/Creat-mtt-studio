@@ -47,6 +47,32 @@ VERSAO = "m3"   # m3 (03/12): uma só codificação do vídeo (planos sem perda,
 STEMS_PRIVADOS = ("reais",)          # nunca vão para o armazenamento (licença dos sons do banco)
 
 
+PLANO_MINIMO_S = 1.5 / 30.0     # 21/12 (prova 15, v46: P50 de 0,029 s -> "plano P50 sem quadros" nas 3 tentativas da montagem)
+
+
+def engolir_planos_minimos(edl: dict) -> list[str]:
+    """Plano mais curto que um quadro e meio sai e o vizinho cobre o tempo dele: o anterior estica até o fim dele (a fonte segue
+    sem salto); sendo o primeiro, o seguinte começa mais cedo na fonte. -> notas."""
+    pl = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
+    notas, fica = [], []
+    for i, p in enumerate(pl):
+        d = float(p["t1"]) - float(p["t0"])
+        if d >= PLANO_MINIMO_S or len(pl) == 1:
+            fica.append(p)
+            continue
+        if fica:
+            fica[-1]["t1"] = p["t1"]
+        elif i + 1 < len(pl):
+            nx = pl[i + 1]
+            nx["s0"] = round(max(0.0, float(nx.get("s0") or 0) - d * float(nx.get("vel", 1.0) or 1.0)), 4)
+            nx["t0"] = p["t0"]
+        notas.append(f"{p['id']} ({d * 1000:.0f} ms, menos de um quadro) saiu; o vizinho cobre o tempo dele")
+    if notas:
+        edl["planos"] = fica
+        edl.setdefault("origem", {})["planos_minimos"] = notas[:10]
+    return notas
+
+
 def validar_edl(edl: dict) -> None:
     from validar import erros
     e = erros("edl", edl)
@@ -65,6 +91,7 @@ def validar_edl(edl: dict) -> None:
     EFE.caber_no_filme(edl)                                  # 17/12 (prova 5): efeito que o conserto deixou além do fim cabe ou sai
     from motor.etapas import credito_selo
     credito_selo.aplicar(edl)                                # 19/12 (prova 11): etiqueta de crédito nunca vira título gigante
+    engolir_planos_minimos(edl)                              # 21/12 (prova 15): plano menor que um quadro não derruba a montagem
     pr = FX.problemas(edl)                                   # revela/salto: o que quebraria calado no render
     pr = pr + EFE.problemas(edl)                             # 17/12 (onda 11): efeitos-assinatura
     if pr:
@@ -703,6 +730,7 @@ def etapa_montagem(ctx) -> dict:
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
+    engolir_planos_minimos(edl)                              # 21/12 (prova 15): gravado no EDL que a conferência lê
     with passos.passo("montagem.fatos", ferramenta="Claude com busca na web (fonte oficial) e leitura do rótulo nos quadros") as ps_ft:
         rel_ft = fatos.revisar(edl, ctx.cfg, Fontes(edl, arm, ctx.cfg.dados), contexto=_contexto(ctx, arm, p), projeto=p, trabalho=trabalho / "fatos")
         _achado_fatos(ps_ft, rel_ft or {})
