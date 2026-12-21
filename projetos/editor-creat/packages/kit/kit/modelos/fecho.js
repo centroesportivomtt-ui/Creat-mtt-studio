@@ -55,7 +55,7 @@ export default async function fecho(ctx, c) {
     logo = el("img", "", c.el, { position: "absolute", left: "50%", top: ZONA.topo + 20 + hc / 2 + "px", height: hc + "px", transform: "translate(-50%,-50%)" });
     logo.src = p.logo_cliente;
     await logo.decode().catch(() => {});
-    tl.fromTo(logo, { scale: 0.6, opacity: 0, y: 30 }, { scale: 1, opacity: 1, y: 0, duration: 0.55 * k, ease: EASE.mola }, K(0.05));
+    tl.fromTo(logo, { scale: 0.6, opacity: 0, y: 30 }, { scale: 1, opacity: 1, y: 0, duration: Math.max(0.5, 0.55 * k), ease: EASE.mola }, K(0.05));
     tl.to(logo, { scale: 1.035, duration: 1.1, ease: "sine.inOut", yoyo: true, repeat: 3 }, K(0.75));
     const ass = el("img", "", c.el, { position: "absolute", left: "50%", top: H - ZONA.base - 40 + "px", width: (p.larguraAssinatura ?? 230) + "px", transform: "translate(-50%,-50%)", opacity: "0.92" });
     ass.src = p.logo ?? MARCA_CLARA;
@@ -65,10 +65,13 @@ export default async function fecho(ctx, c) {
     logo = el("img", "", c.el, { position: "absolute", left: "50%", top: H * 0.3 + "px", width: (p.larguraLogo ?? 620) + "px", transform: "translate(-50%,-50%)" });
     logo.src = p.logo ?? MARCA_CLARA;
     await logo.decode().catch(() => {});
-    tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)", y: 18 }, { clipPath: "inset(0% 0% 0% 0%)", y: 0, duration: 0.6 * k, ease: EASE.chegada }, K(0.05));
-    // marca nunca parada (regra do dono, 02/12/2026): respiro 1,00 <-> 1,02 depois da revelação
-    const r0 = K(0.7), lg = logo;
-    ctx.aCada((t) => { lg.style.scale = t < r0 ? "1" : (1 + 0.01 * (1 - Math.cos(((t - r0) / 2) * Math.PI * 2))).toFixed(5); });   // `scale` CSS: não briga com o transform do GSAP
+    // 21/12 (Super Kal do açougue: a conferência mediu a logo "parada"): no fecho curto a revelação com cauda longa cabia em 4 quadros
+    // e o respiro de 2% não se via. A logo agora se revela em pelo menos 0,5 s, em ritmo constante, e respira 1,00 <-> 1,04
+    const dRev = Math.max(0.5, 0.6 * k);
+    tl.fromTo(logo, { clipPath: "inset(0% 100% 0% 0%)", y: 18 }, { clipPath: "inset(0% 0% 0% 0%)", y: 0, duration: dRev, ease: "power1.out" }, K(0.05));
+    // marca nunca parada (regra do dono, 02/12/2026): respiro depois da revelação
+    const r0 = K(0.05) + dRev, lg = logo;
+    ctx.aCada((t) => { lg.style.scale = t < r0 ? "1" : (1 + 0.02 * (1 - Math.cos(((t - r0) / 1.6) * Math.PI * 2))).toFixed(5); });   // `scale` CSS: não briga com o transform do GSAP
   }
 
   const bloco = el("div", "", c.el, { position: "absolute", left: "50%", top: H * (p.y ?? 0.5) + "px", transform: "translate(-50%,-50%)", textAlign: "center" });
