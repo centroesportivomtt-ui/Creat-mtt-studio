@@ -141,3 +141,19 @@ def test_nome_de_cor_nao_vira_texto_na_tela():
     assert nome_de_ajuste("vermelho", ["eu indicaria contra filé"]) and nome_de_ajuste("Vermelha", []) and nome_de_ajuste("#FF2A00", [])
     assert not nome_de_ajuste("vermelho", ["o carro vermelho chegou"])
     assert not nome_de_ajuste("CARNE VERMELHA", []) and not nome_de_ajuste("PARRILLA", []) and not nome_de_ajuste("", []) and not nome_de_ajuste("71", [])
+
+
+def test_a_mesma_fala_no_gancho_e_no_corpo_marca_so_a_ponta_medida():
+    e = _edl()
+    e["voz"].append({**e["voz"][1], "id": "B5.1.0", "fala": "F03.11", "s0": 78.2, "s1": 79.0, "t0": 5.3, "t1": 6.0})
+    e["origem"]["cortes_vale"] = {"outras": [{"fala": "F03.11", "ponta": "inicio", "s": 79.6}]}
+    assert CL.pontas_firmes(e) == {"B1.0.0": {"s0": 79.7}}
+
+
+def test_contraste_nao_mede_a_palavra_grande_no_lugar_da_legenda():
+    from types import SimpleNamespace as N
+    from motor.etapas.qa import legenda_contraste as LC
+    edl = {"legendas": {"y": 0.74, "palavras": [[6.5, 6.9, "mercado"]]},
+           "motion": [{"id": "x", "modelo": "palavra_cores", "de": 6.26, "ate": 7.56}, {"id": "r", "modelo": "rotulo", "de": 9.0, "ate": 10.0}]}
+    c = N(edl=edl, H=1920)
+    assert LC._faixa(c, 7.27) == (-1, -1) and LC._faixa(c, 8.0) is None and LC._faixa(c, 9.5) != (-1, -1)

@@ -904,6 +904,22 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
     if mem["repetidos"]:
         DIAGNOSTICO["memoria"] = (f"voltaram depois do conserto anterior (falha do conserto, troca de estratégia): {', '.join(mem['repetidos'][:8])}"
                                   + (f"; sem estratégia nova: {', '.join(mem['esgotados'][:8])}" if mem["esgotados"] else ""))
+    lp = barram.get("legenda_palavras")
+    if lp:
+        # 21/12: vem PRIMEIRO. Os tempos do relatório são os deste filme; depois de um corte de fala a legenda anda e a palavra não
+        # era mais achada (Super Kal do açougue: «99kg» só sobrou por causa da ordem, e o diretor pago foi chamado por isso)
+        # 16/12 (onda 9): palavra da legenda que não existe ou sem certeza da transcrição (Super Kal v22: «ervam», «copo»). O
+        # conserto na raiz é o da própria checagem: a palavra sai da lista (ou vira a forma que a segunda transcrição ouviu com
+        # certeza), sem mexer no tempo de nenhuma outra. Nunca vai ao diretor por isso.
+        from motor.etapas.qa import legenda_palavras as LP
+        probs = (lp.get("valor") or {}).get("problemas") or [] if isinstance(lp.get("valor"), dict) else []
+        corr, notas = LP.corrigir_legenda(novo, probs)
+        if notas:
+            novo["legendas"] = corr["legendas"]
+            feitos += notas
+        else:
+            restantes.append("legenda_palavras")
+            DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
     cs = barram.get("cobertura_sintonia")
     if cs:
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)
@@ -1256,20 +1272,6 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             _limpar_legenda(novo)
             feitos += [f"voz {x['depois']} separada de {x['antes']} ({x['s']:.2f} s por cima; sairia em dobro)".replace(".", ",")
                        for x in sb["sobrepostas"]]
-    lp = barram.get("legenda_palavras")
-    if lp:
-        # 16/12 (onda 9): palavra da legenda que não existe ou sem certeza da transcrição (Super Kal v22: «ervam», «copo»). O
-        # conserto na raiz é o da própria checagem: a palavra sai da lista (ou vira a forma que a segunda transcrição ouviu com
-        # certeza), sem mexer no tempo de nenhuma outra. Nunca vai ao diretor por isso.
-        from motor.etapas.qa import legenda_palavras as LP
-        probs = (lp.get("valor") or {}).get("problemas") or [] if isinstance(lp.get("valor"), dict) else []
-        corr, notas = LP.corrigir_legenda(novo, probs)
-        if notas:
-            novo["legendas"] = corr["legendas"]
-            feitos += notas
-        else:
-            restantes.append("legenda_palavras")
-            DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
     rm = barram.get("regra_memoria")
     if rm:
         falhas = set(((rm.get("valor") or {}) if isinstance(rm.get("valor"), dict) else {}).get("falhas") or [])
@@ -2430,13 +2432,12 @@ def _pontas_da_outra_pessoa(edl: dict) -> dict:
     for m in ((edl.get("origem") or {}).get("cortes_vale") or {}).get("outras") or []:
         if not isinstance(m, dict) or m.get("ponta") not in ("inicio", "fim"):
             continue
-        dela = [v for v in voz if v["fala"] == m.get("fala")]
-        lado = "s0" if m["ponta"] == "inicio" else "s1"
-        if not dela or not isinstance(m.get("s"), (int, float)):
+        if not isinstance(m.get("s"), (int, float)):
             continue
-        v = min(dela, key=lambda x: float(x["s0"])) if lado == "s0" else max(dela, key=lambda x: float(x["s1"]))
-        if abs(float(v[lado]) - float(m["s"])) <= PONTA_MARCADA_S:
-            out.setdefault(v["id"], {})[lado] = float(v[lado])
+        lado = "s0" if m["ponta"] == "inicio" else "s1"
+        for v in voz:                         # a mesma fala pode estar em mais de uma peça (gancho e corpo): vale a ponta que é a medida
+            if v["fala"] == m.get("fala") and abs(float(v[lado]) - float(m["s"])) <= PONTA_MARCADA_S:
+                out.setdefault(v["id"], {})[lado] = float(v[lado])
     return out
 
 

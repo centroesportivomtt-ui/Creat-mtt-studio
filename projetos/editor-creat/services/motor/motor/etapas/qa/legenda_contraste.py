@@ -184,7 +184,10 @@ def _faixa(c, t) -> tuple[int, int] | None:
     """Faixa de altura da legenda quando há outra camada de texto no ar; None = o quadro inteiro é legenda."""
     from motor.etapas.qa.zona_segura import TELA_CHEIA
     ativos = [m for m in c.edl.get("motion") or [] if float(m["de"]) <= t < float(m["ate"])]
-    if any(m.get("modelo") in TELA_CHEIA for m in ativos):
+    # 21/12 (Super Kal do açougue): com palavra grande na tela a legenda não é desenhada (overlay.COBRE_LEGENDA). A régua media a
+    # letra da palavra como se fosse a legenda (1,1:1) e o editor parava perguntando ao dono por um defeito que não existia
+    from motor.etapas.montagem.overlay import COBRE_LEGENDA
+    if any(m.get("modelo") in TELA_CHEIA or m.get("modelo") in COBRE_LEGENDA for m in ativos):
         return (-1, -1)
     outros = [m for m in ativos if m.get("modelo") not in MODELOS_LEGENDA]
     if not outros:
