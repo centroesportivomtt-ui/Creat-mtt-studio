@@ -2171,7 +2171,7 @@ def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: d
     from motor.etapas.qa import legenda_palavras as LP
     # fecho da onda 9: com o MESMO léxico da conferência (`lex`: as análises das fontes da voz) e os nomes que o resolvedor
     # gravou no EDL (origem.legenda_nomes); sem isso o conserto tirava o que a conferência e o resolvedor aceitam
-    palavras, sai = LP.filtrar_peca(list(palavras), fonte=v.get("fonte"), lex=lex, nomes=LP.nomes_do_projeto(edl))
+    palavras, sai = LP.filtrar_peca(LP.juntar_numeros(list(palavras)), fonte=v.get("fonte"), lex=lex, nomes=LP.nomes_do_projeto(edl))
     if sai:
         riscos = edl.setdefault("qa", {}).setdefault("riscos", [])
         riscos += [a for a in LP.avisos(sai, v.get("fonte")) if a not in riscos]
@@ -2392,8 +2392,9 @@ def pontas_firmes(edl: dict) -> dict:
     mede a fala alheia de novo e segura se ela voltou."""
     o = edl.get("origem") or {}
     lista = [x for x in o.get("pontas_firmes") or [] if isinstance(x, dict)]
+    medidas = _pontas_da_outra_pessoa(edl)
     if not lista:
-        return {}
+        return medidas
     vz = {v.get("id"): v for v in edl.get("voz") or []}
     out, ficam = {}, []
     for x in lista:
@@ -2410,7 +2411,51 @@ def pontas_firmes(edl: dict) -> dict:
         edl.setdefault("origem", {})["pontas_firmes"] = ficam
     else:
         edl.setdefault("origem", {}).pop("pontas_firmes", None)
+    for vid, pts in medidas.items():
+        for lado, s in pts.items():
+            out.setdefault(vid, {}).setdefault(lado, s)
     return out
+
+
+PONTA_MARCADA_S = 0.6                 # a ponta da peça está no corte que o resolvedor mediu (ele ainda procura o vale ali perto)
+
+
+def _pontas_da_outra_pessoa(edl: dict) -> dict:
+    """21/12 (Super Kal do açougue): as pontas em que o resolvedor MEDIU outra pessoa falando colada (`cortes_vale.outras`: «sem
+    extensão») são firmes desde o primeiro filme. O ajuste pelo som não sabe de quem é a voz: levou o começo da primeira fala de
+    79,70 para 78,11 s, por cima de «timiture, então pega marido», de outra pessoa, e o portão segurou o próprio ajuste.
+    -> {id da peça: {"s0"|"s1": ponto atual}}."""
+    out: dict = {}
+    voz = [v for v in edl.get("voz") or [] if v.get("fala")]
+    for m in ((edl.get("origem") or {}).get("cortes_vale") or {}).get("outras") or []:
+        if not isinstance(m, dict) or m.get("ponta") not in ("inicio", "fim"):
+            continue
+        dela = [v for v in voz if v["fala"] == m.get("fala")]
+        lado = "s0" if m["ponta"] == "inicio" else "s1"
+        if not dela or not isinstance(m.get("s"), (int, float)):
+            continue
+        v = min(dela, key=lambda x: float(x["s0"])) if lado == "s0" else max(dela, key=lambda x: float(x["s1"]))
+        if abs(float(v[lado]) - float(m["s"])) <= PONTA_MARCADA_S:
+            out.setdefault(v["id"], {})[lado] = float(v[lado])
+    return out
+
+
+def como_o_portao_ouviu(edl: dict, fontes, cfg=None) -> dict:
+    """21/12 (Super Kal do açougue): o relatório do portão fala do filme DEPOIS do ajuste dos cortes pelo som; o conserto recebia
+    a edição de antes. Os tempos não batiam («as palavras do relatório não estão mais na legenda», «preto com plano por cima») e o
+    diretor pago era chamado para o que se conserta de graça. Aqui a edição passa pela mesma função do portão e da montagem
+    (`montagem.audio.preparar_som`). Já ajustada, sem fala ou sem as fontes: a mesma edição. Não mexe na que recebeu."""
+    import copy
+    from motor.etapas.montagem import audio as AUDIO
+    from motor.etapas.montagem import cortes as CORTES
+    if fontes is None or not edl.get("voz") or CORTES.ja_ajustado(edl):
+        return edl
+    e = copy.deepcopy(edl)
+    try:
+        AUDIO.preparar_som(e, fontes, cfg)
+    except Exception:  # noqa: BLE001 - sem ouvir as fontes o conserto segue com a edição como veio
+        return edl
+    return e
 
 
 def ponta_firme_andou(edl: dict, firmes: dict) -> list[str]:

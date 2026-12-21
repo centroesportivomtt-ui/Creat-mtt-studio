@@ -381,6 +381,11 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             return round(float(news_a[-1] + (tt - olds_a[-1])), 4)
         return round(float(np.interp(tt, olds_a, news_a)), 4)
 
+    def ini(tt: float) -> float:
+        """21/12 (Super Kal do açougue: 1,39 s de tela preta na abertura): o que começa no quadro 0 continua no quadro 0. A primeira
+        fala que volta até a pausa empurrava o filme inteiro, inclusive o primeiro plano, e a abertura ficava sem imagem."""
+        return 0.0 if tt <= 1e-3 else f(tt)
+
     novo = copy.deepcopy(edl)
 
     def grupo_sinc(pl):
@@ -395,9 +400,11 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
         return melhor
     for pl in novo["planos"]:
         g = grupo_sinc(pl)
-        t0n, t1n = f(pl["t0"]), f(pl["t1"])
+        t0n, t1n = ini(pl["t0"]), f(pl["t1"])
         if g is not None:
-            pl["s0"] = round(g["_s0"] + (t0n - g["_t0"]) * g["vel"], 4)
+            pl["s0"] = round(max(0.0, g["_s0"] + (t0n - g["_t0"]) * g["vel"]), 4)
+        elif t0n < f(pl["t0"]) - 1e-3 and not pl.get("rampa"):          # abertura esticada para trás: o take anda junto
+            pl["s0"] = round(max(0.0, pl["s0"] - (f(pl["t0"]) - t0n) * float(pl.get("vel", 1.0) or 1.0)), 4)
         pl["t0"], pl["t1"] = t0n, t1n
     novo["planos"] = [p for p in novo["planos"] if p["t1"] - p["t0"] > 0.02]
     if (edl.get("legendas") or {}).get("modelo") == "legenda_cinetica":
@@ -410,25 +417,25 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
         v.update(s0=g["_s0"], s1=g["_s1"], t0=g["_t0"], t1=g["_t1"])
         novo["voz"].append(v)
     for b in novo.get("blocos", []):
-        b["t0"], b["t1"] = f(b["t0"]), f(b["t1"])
+        b["t0"], b["t1"] = ini(b["t0"]), f(b["t1"])
     for m in novo.get("motion", []):
-        m["de"], m["ate"] = f(m["de"]), f(m["ate"])
+        m["de"], m["ate"] = ini(m["de"]), f(m["ate"])
         for it in (m.get("props") or {}).get("itens", []) or []:
             if isinstance(it, dict) and "t" in it:
                 it["t"] = f(it["t"])
         remapear_tempos_props(m.get("props") or {}, f)
     for ef in novo.get("efeitos") or []:                 # 18/12: os efeitos-assinatura (onda 11) andam com o filme, como em
         if isinstance(ef, dict) and "de" in ef and "ate" in ef:   # `conserto_local._tirar_janela`
-            ef["de"], ef["ate"] = f(ef["de"]), f(ef["ate"])
+            ef["de"], ef["ate"] = ini(ef["de"]), f(ef["ate"])
     for it in (novo.get("origem") or {}).get("itens_pedido") or []:   # 18/12 (prova 8): o tempo pedido anda junto (o efeito
         if isinstance(it, dict) and isinstance(it.get("quando"), list) and len(it["quando"]) == 2 \
                 and all(isinstance(x, (int, float)) for x in it["quando"]):   # andava ~1 s e o item caía "fora do tempo pedido")
-            it["quando"] = [f(it["quando"][0]), f(it["quando"][1])]
+            it["quando"] = [ini(it["quando"][0]), f(it["quando"][1])]
     for lista in ("fx", "sfx"):
         for x in novo.get(lista, []):
-            x["t"] = f(x["t"])
+            x["t"] = ini(x["t"])
     for s in novo.get("sons_reais") or []:
-        s["t0"], s["t1"] = f(s["t0"]), f(s["t1"])
+        s["t0"], s["t1"] = ini(s["t0"]), f(s["t1"])
     leg = novo.get("legendas") or {}
     if "palavras" in leg:
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg.get("palavras", [])]
@@ -440,11 +447,11 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
     if tr.get("acorde_final"):
         tr["acorde_final"] = f(tr["acorde_final"])
     for fx_ in tr.get("faixas") or []:
-        fx_["entra_em"] = max(0.0, f(fx_["entra_em"]))
+        fx_["entra_em"] = max(0.0, ini(fx_["entra_em"]))
         if isinstance(fx_.get("troca_em"), (int, float)):
             fx_["troca_em"] = f(fx_["troca_em"])
     if tr.get("emendas"):
-        tr["emendas"] = [[f(e[0]), *e[1:]] for e in tr["emendas"]]
+        tr["emendas"] = [[ini(e[0]), *e[1:]] for e in tr["emendas"]]
         delta = novo["duracao"] - antigo_dur
         if len(tr["emendas"]) == 1 and abs(delta) > 1e-3:
             e = tr["emendas"][0]

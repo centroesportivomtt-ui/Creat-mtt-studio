@@ -3136,7 +3136,7 @@ class Resolvedor:
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
-            pal_v = _palavras_da_peca(v, resolvidas)
+            pal_v = LP.juntar_numeros(_palavras_da_peca(v, resolvidas))
             fora = desmentidas([p[2] for p in pal_v])          # "Juan Carlos" não vira "Ruan Carlos"
             for k, p in enumerate(pal_v):
                 corrigida = p[2] if k in fora else ortografia_da_casa(aplicar_vocabulario(p[2], self.voc))

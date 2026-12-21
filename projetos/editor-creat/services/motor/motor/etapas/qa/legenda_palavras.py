@@ -376,6 +376,35 @@ def problemas(edl: dict, palavras_por_fonte: dict, *, nomes: set | None = None, 
     return out
 
 
+_CENTAVOS = re.compile(r"^[,.](\d{1,3})\s*(kg|g|l|ml|cm|m|%)?[^\w%]*$", re.I)
+_INTEIRO = re.compile(r"^\W*(?:r\$\s*)?\d{1,4}$", re.I)
+_CENTAVOS_SOLTOS = re.compile(r"^(\d{2})(kg|g|l|ml)?$", re.I)
+JUNTA_NUMERO_S = 0.6
+
+
+def _numero_inteiro(a: str, dec: str, un: str | None) -> str:
+    """«34» + «99» + «kg» -> «34,99/kg» (preço por quilo); «2» + «5» + «kg» -> «2,5kg» (peso)."""
+    return f"{a.strip()},{dec}" + ((f"/{un}" if len(dec) == 2 and un.lower() in ("kg", "l") else un) if un else "")
+
+
+def juntar_numeros(pal: list) -> list:
+    """21/12 (Super Kal do açougue: «por 34» e depois «99kg»): a transcrição parte o número falado em «34» e «,99kg». Na legenda
+    cada pedaço virava uma palavra, a conferência tirava o segundo e sobrava preço errado na tela. Aqui os pedaços viram uma
+    palavra só, com o tempo dos dois e a menor confiança. O resto da lista não muda."""
+    out: list = []
+    for p in pal or []:
+        m = _CENTAVOS.match(str(p[2]).strip()) if len(p) > 2 else None
+        if m and out and _INTEIRO.match(str(out[-1][2]).strip()) and float(p[0]) - float(out[-1][1]) <= JUNTA_NUMERO_S:
+            a = list(out[-1])
+            a[1], a[2] = p[1], _numero_inteiro(str(a[2]), m.group(1), m.group(2))
+            if len(a) > 3 and len(p) > 3 and a[3] is not None and p[3] is not None:
+                a[3] = min(float(a[3]), float(p[3]))
+            out[-1] = a
+        else:
+            out.append(p)
+    return out
+
+
 def _norm_txt(t) -> str:
     import unicodedata as _u
     t = _u.normalize("NFKD", str(t or "").lower())
@@ -406,7 +435,15 @@ def corrigir_legenda(edl: dict, probs: list[dict]) -> tuple[dict, list[str]]:
         if i is None:
             continue
         onde = f"{float(pal[i][0]):.2f} s".replace(".", ",")
-        if pr.get("forma"):
+        # 21/12: metade de um número nunca sai sozinha («por 34» no lugar de «por 34,99/kg» é preço errado na tela)
+        cent = _CENTAVOS_SOLTOS.match(str(pal[i][2]).strip())
+        if cent and i > 0 and i - 1 not in tirar and _INTEIRO.match(str(pal[i - 1][2]).strip()) \
+                and float(pal[i][0]) - float(pal[i - 1][1]) <= JUNTA_NUMERO_S:
+            junto = _numero_inteiro(str(pal[i - 1][2]), cent.group(1), cent.group(2))
+            notas.append(f"legenda: «{pal[i - 1][2]}» e «{pr['texto']}» em {onde} viraram «{junto}» (é um número só)")
+            pal[i - 1] = [pal[i - 1][0], pal[i][1], junto] + list(pal[i - 1][3:])
+            tirar.add(i)
+        elif pr.get("forma"):
             pal[i] = [pal[i][0], pal[i][1], pr["forma"]] + list(pal[i][3:])
             notas.append(f"legenda: «{pr['texto']}» em {onde} virou «{pr['forma']}» (a segunda transcrição ouviu com certeza)")
         else:

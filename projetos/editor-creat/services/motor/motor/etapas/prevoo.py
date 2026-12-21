@@ -661,6 +661,7 @@ def _conserto_tem_saida(edl: dict, falhas: list[dict], fontes, cfg) -> bool:
         # conserto, o filme muda (EDL igual não vira versão: direcao._conserto_local) e o EDL novo é válido. Antes qualquer
         # «feito» contava (um apoio mudo, com o trecho esgotado ainda sem saída) e o diretor pago rodava de novo para o mesmo
         # trecho até o teto. O pedido do dono desfeito só o caminho real confere (precisa dos pedidos vivos).
+        edl = CL.como_o_portao_ouviu(edl, fontes, cfg)
         novo, feitos, restantes = CL.consertar(edl, {"regua": _regua(), "checagens": [dict(f, ok=False, bloqueia=True) for f in falhas]},
                                                fontes=fontes, cfg=cfg)
         if not feitos or set(restantes) & {f.get("id") for f in falhas}:

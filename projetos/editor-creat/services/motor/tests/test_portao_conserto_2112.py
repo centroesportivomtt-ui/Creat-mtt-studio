@@ -1,0 +1,118 @@
+"""21/12 (Super Kal do açougue, p_a670382674 v1): o portão segurou a v1 por quatro pontos e o conserto grátis não resolveu nenhum.
+Três raízes: (1) o ajuste pelo som voltou o começo da primeira fala por cima de outra pessoa; (2) esse ajuste empurrou o primeiro
+plano e abriu 1,39 s de preto; (3) o conserto recebia a edição de antes do ajuste e o preço falado saía partido em «34» e «99kg»."""
+import copy
+
+import pytest
+
+from motor.etapas import conserto_local as CL
+from motor.etapas.montagem import cortes as C
+from motor.etapas.qa import legenda_palavras as LP
+from motor.etapas.qa.quadros_pretos import buracos_sem_plano
+
+
+def _edl():
+    return {"duracao": 6.0, "origem": {"vozes": "varias"}, "legendas": {"modelo": "legenda", "palavras": [[0.2, 0.5, "Pega", 0], [2.0, 2.4, "Pra", 0]]},
+            "voz": [{"id": "B1.0.0", "bloco": "B1", "fala": "F03.11", "fonte": "C03", "s0": 79.7, "s1": 81.33, "t0": 0.2, "t1": 1.83, "vel": 1.0, "texto": "Pega marido"},
+                    {"id": "B1.1.0", "bloco": "B1", "fala": "F03.13", "fonte": "C03", "s0": 83.2, "s1": 86.5, "t0": 1.93, "t1": 5.23, "vel": 1.0, "texto": "Pra fazer"}],
+            "blocos": [{"id": "B1", "t0": 0.0, "t1": 6.0}],
+            "planos": [{"id": "P00", "t0": 0.0, "t1": 1.93, "fonte": "C03", "s0": 79.5, "vel": 1.0},
+                       {"id": "P01", "t0": 1.93, "t1": 6.0, "fonte": "C03", "s0": 83.2, "vel": 1.0}],
+            "motion": [{"id": "m1", "modelo": "x", "de": 0.0, "ate": 1.0, "props": {}}], "fx": [], "sfx": [{"t": 0.0}, {"t": 2.0}],
+            "trilha": {"chave": "k", "faixas": [{"entra_em": 0.0}]}}
+
+
+def _aplicar(edl, novos):
+    vz = sorted(copy.deepcopy(edl["voz"]), key=lambda v: v["t0"])
+    for v in vz:
+        v["_s0"], v["_s1"], v["_nota"], v["_mexeu"] = novos.get(v["id"], v["s0"]), v["s1"], [], set()
+    return C.aplicar(edl, vz)[0]
+
+
+def test_abertura_nunca_fica_preta_quando_a_primeira_fala_volta():
+    e = _edl()
+    n = _aplicar(e, {"B1.0.0": 78.11})
+    assert not buracos_sem_plano(n)
+    p, v = n["planos"][0], n["voz"][0]
+    assert p["t0"] == 0.0 and v["t0"] == 0.0
+    assert p["s0"] == pytest.approx(v["s0"], abs=0.01)                       # boca e som continuam juntos
+    assert n["motion"][0]["de"] == 0.0 and n["sfx"][0]["t"] == 0.0 and n["trilha"]["faixas"][0]["entra_em"] == 0.0
+    assert n["sfx"][1]["t"] > 3.0 and n["legendas"]["palavras"][0][0] == pytest.approx(1.59, abs=0.02)   # a legenda anda com a fala
+
+
+def test_plano_de_cobertura_na_abertura_estica_o_take_para_tras():
+    e = _edl()
+    e["planos"][0].update(fonte="C09", s0=10.0)
+    n = _aplicar(e, {"B1.0.0": 78.11})
+    assert n["planos"][0]["t0"] == 0.0 and n["planos"][0]["s0"] == pytest.approx(10.0 - 1.39, abs=0.02)
+    e["planos"][0]["s0"] = 0.4
+    assert _aplicar(e, {"B1.0.0": 78.11})["planos"][0]["s0"] == 0.0
+
+
+def test_sem_mudanca_na_ponta_nada_anda():
+    e = _edl()
+    n = _aplicar(e, {})
+    assert n["planos"] == e["planos"] and n["voz"][0]["t0"] == e["voz"][0]["t0"] and n["legendas"] == e["legendas"]
+
+
+def test_ponta_medida_como_de_outra_pessoa_ja_nasce_firme():
+    e = _edl()
+    e["origem"]["cortes_vale"] = {"outras": [{"fala": "F03.11", "ponta": "inicio", "s": 79.6}, {"fala": "F03.13", "ponta": "fim", "s": 90.0}]}
+    assert CL.pontas_firmes(e) == {"B1.0.0": {"s0": 79.7}}                   # a segunda está longe do corte medido: não vale
+    CL.firmar_ponta(e, "B1.1.0", "s1", 86.5)
+    assert CL.pontas_firmes(e) == {"B1.0.0": {"s0": 79.7}, "B1.1.0": {"s1": 86.5}}
+
+
+def test_preparar_som_nao_leva_a_ponta_por_cima_da_outra_pessoa(monkeypatch):
+    from motor.etapas.montagem import audio as AUDIO
+    e = _edl()
+    e["origem"]["cortes_vale"] = {"outras": [{"fala": "F03.11", "ponta": "inicio", "s": 79.6}]}
+    pedidos = []
+
+    def ajustar(edl, fontes, cfg=None, *, forcar=None, **k):
+        pedidos.append(forcar)
+        if not forcar:
+            novo = _aplicar(edl, {"B1.0.0": 78.11})
+            edl.clear()
+            edl.update(novo)
+        return {"mexidas": 1}
+    monkeypatch.setattr(AUDIO.CORTES, "ajustar_edl", ajustar)
+    AUDIO.preparar_som(e, None, None, sincronizar=lambda *a: None)
+    assert e["voz"][0]["s0"] == 79.7 and pedidos == [None, {"B1.0.0": {"s0": 79.7}}]
+
+
+def test_conserto_parte_da_edicao_que_o_portao_ouviu(monkeypatch):
+    from motor.etapas.montagem import audio as AUDIO
+    e = _edl()
+    antes = copy.deepcopy(e)
+
+    def som(edl, fontes, cfg=None, **k):
+        edl["duracao"] = 7.39
+    monkeypatch.setattr(AUDIO, "preparar_som", som)
+    assert CL.como_o_portao_ouviu(e, object())["duracao"] == 7.39 and e == antes
+    assert CL.como_o_portao_ouviu(e, None) is e
+    e["origem"]["cortes_audio"] = {"algo": C.ALGO, "voz": C.hash_voz(e["voz"])}
+    assert CL.como_o_portao_ouviu(e, object()) is e                          # já ajustada: a mesma
+
+
+@pytest.mark.parametrize("pal,quer", [
+    ([[1.0, 1.4, "por", 0.9], [1.5, 2.0, "34", 0.9], [2.0, 2.8, ",99kg", 0.63]], ["por", "34,99/kg"]),
+    ([[1.0, 1.4, "leva", 0.9], [1.5, 2.0, "2", 0.9], [2.0, 2.8, ",5kg.", 0.7]], ["leva", "2,5kg"]),
+    ([[1.5, 2.0, "R$34", 0.9], [2.0, 2.8, ",99", 0.7]], ["R$34,99"]),
+    ([[1.5, 2.0, "34", 0.9], [2.0, 2.8, "99kg", 0.7]], ["34", "99kg"]),       # sem a vírgula da transcrição não adivinha aqui
+    ([[1.5, 2.0, "34", 0.9], [4.0, 4.8, ",99kg", 0.7]], ["34", ",99kg"]),     # longe demais: não é o mesmo número
+    ([[1.5, 2.0, "34", 0.9], [2.0, 2.2, ",e", 0.7]], ["34", ",e"]),
+])
+def test_numero_partido_vira_um_so(pal, quer):
+    copia = copy.deepcopy(pal)
+    r = LP.juntar_numeros(pal)
+    assert [p[2] for p in r] == quer and pal == copia
+    if len(r) < len(pal):
+        assert r[-1][1] == pal[-1][1] and r[-1][3] == min(pal[-1][3], pal[-2][3])
+
+
+def test_conserto_nunca_deixa_meio_preco_na_legenda():
+    e = {"legendas": {"palavras": [[22.0, 22.2, "por", 0], [22.329, 22.921, "34", 1], [22.921, 23.763, "99kg", 0], [24.1, 24.3, "Para", 0]]}}
+    n, notas = LP.corrigir_legenda(e, [{"i": 2, "t0": 22.92, "texto": "99kg", "forma": None}])
+    assert [w[2] for w in n["legendas"]["palavras"]] == ["por", "34,99/kg", "Para"] and "um número só" in notas[0]
+    assert n["legendas"]["palavras"][1][:2] == [22.329, 23.763]

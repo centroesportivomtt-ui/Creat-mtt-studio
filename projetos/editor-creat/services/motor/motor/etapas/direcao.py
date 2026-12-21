@@ -2439,7 +2439,10 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
                                                       | {"janela_tela", "texto_objeto", "texto_atras", "quadro"})
             o_[conserto_local.VOLTA_FINAL_ORIGEM] = True
             seguidos = 0
-        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
+        fontes = Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados)
+        if qa.get("portao"):                    # o relatório é do filme já com os cortes pelo som: o conserto parte dele
+            edl_ant = conserto_local.como_o_portao_ouviu(edl_ant, fontes, ctx.cfg)
+        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=fontes, cfg=ctx.cfg,
                                                            vetor=getattr(marca_existe(arm), "chave_logo", None))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
