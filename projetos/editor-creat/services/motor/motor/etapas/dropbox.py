@@ -126,6 +126,35 @@ def _edl(arm, base: str) -> dict | None:
     return None
 
 
+_SEM_ESPACO = re.compile(r"quota|over_?quota|insufficient|out of space|not enough space|storage|is full|cheio|sem espa[cç]o|espa[cç]o insuficiente|armazenamento", re.I)
+
+
+def frase_da_falha(linha: str) -> str:
+    """21/12 (o Dropbox do dono encheu e a entrega falhava sem ninguém entender): o que a tela diz, em português simples."""
+    if _SEM_ESPACO.search(linha or ""):
+        return ("O filme está pronto aqui no editor, mas não coube no Dropbox: ele está cheio. Libere espaço lá e mande de novo "
+                "(o filme continua guardado aqui).")
+    return ("O filme está pronto aqui no editor, mas não chegou ao Dropbox. Se o Dropbox estiver cheio, libere espaço e mande de novo; "
+            "o filme continua guardado aqui.")
+
+
+def avisar_falha(ctx, p: str, v: str, linha: str) -> None:
+    """Uma vez por versão (as novas tentativas do job não repetem o aviso)."""
+    ja = []
+
+    def mexer(d):
+        falhas = d.setdefault("dropbox", {}).setdefault("falhas_avisadas", [])
+        if v in falhas:
+            ja.append(v)
+        else:
+            falhas.append(v)
+            del falhas[:-20]
+    banco.atualizar_dados(ctx.con, p, mexer)
+    if not ja:
+        banco.emitir(ctx.con, p, "aviso", alvo=v, mensagem=frase_da_falha(linha),
+                     dados={"dropbox": False, "sem_espaco": bool(_SEM_ESPACO.search(linha or ""))})
+
+
 @etapa("dropbox")
 def etapa_dropbox(ctx) -> dict:
     p, v = ctx.projeto, ctx.alvo
@@ -177,6 +206,7 @@ def etapa_dropbox(ctx) -> dict:
         ainda_e_minha(ctx)
         ok, linha = backup.enviar(ctx.cfg, arquivos, url, remetente=remetente)
         if not ok:
+            avisar_falha(ctx, p, v, linha)
             raise RuntimeError(f"envio ao Dropbox falhou: {linha[-300:]}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

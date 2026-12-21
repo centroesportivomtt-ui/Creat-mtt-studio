@@ -141,3 +141,20 @@ def test_rotas_validam_endereco_e_versao(dados):
     r = c.put("/v1/projetos/p1/dropbox", json={"pedido": URL, "nome": "creat.MTT - Na Linha"}, headers=h)
     assert r.status_code == 200 and r.json()["ligado"] is True and "pedido" not in r.json()
     assert c.post("/v1/projetos/p1/versoes/v19/dropbox", headers=h).status_code == 202
+
+
+def test_falha_do_envio_avisa_em_portugues_simples_uma_vez(con, dados, tmp_path, monkeypatch):
+    """21/12: o Dropbox do dono encheu e a entrega falhava sem ninguém entender. A tela diz o que houve, uma vez por versão."""
+    from motor.etapas import dropbox as DB
+    _projeto(con, {"dropbox": {"pedido": URL}})
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+    monkeypatch.setattr(backup, "enviar", lambda *a, **k: (False, "Error: over_quota: the folder owner is out of space"))
+    ctx = _ctx(con, tmp_path)
+    for _ in range(2):                                                    # o job tenta de novo: o aviso não se repete
+        with pytest.raises(RuntimeError):
+            obter("dropbox")(ctx)
+    avisos = [e for e in banco.eventos_desde(con, "p1") if e["tipo"] == "aviso"]
+    assert len(avisos) == 1 and "está cheio" in avisos[0]["mensagem"] and "continua guardado aqui" in avisos[0]["mensagem"]
+    assert "cheio" in DB.frase_da_falha("quota") and "Se o Dropbox estiver cheio" in DB.frase_da_falha("tempo esgotado")
+    d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
+    assert d["dropbox"]["falhas_avisadas"] == ["v19"] and not d["dropbox"].get("enviados")
