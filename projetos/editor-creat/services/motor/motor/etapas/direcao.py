@@ -2402,6 +2402,30 @@ def _direcao_protegida(arm, projeto: str, versao_anterior) -> bool:
         return False
 
 
+PASSOU_HOJE = "conferido de novo com a régua de hoje: o que segurava não segura mais"
+
+
+def _portao_de_hoje(ctx, edl: dict, qa: dict, fontes) -> tuple[dict, bool]:
+    """21/12 (Super Kal do açougue): o relatório do portão guardado pode ser de uma régua antiga, com os tempos e as pontas que ela
+    calculava. Consertar por ele procura o defeito no lugar errado («as palavras do relatório não estão mais na legenda») e para o
+    filme. Relatório de outra régua: o portão ouve de novo, de graça, e o conserto parte do que ele diz hoje. -> (relatório, refeito?)."""
+    import pathlib
+    import shutil
+    from motor.etapas import prevoo
+    if qa.get("regua") == prevoo._regua() or not prevoo.portao_ligado():
+        return qa, False
+    trabalho = pathlib.Path(ctx.cfg.dados) / "tmp" / "portao" / ctx.projeto / "de_hoje"
+    try:
+        rel = prevoo.portao(edl, fontes, ctx.cfg, trabalho, contexto_qa={"projeto": ctx.projeto})
+        return prevoo.relatorio_portao(ctx.projeto, str(qa.get("versao") or ""), rel), True
+    except Exception as e:  # noqa: BLE001 - sem ouvir de novo vale o relatório guardado, como antes
+        banco.emitir(ctx.con, ctx.projeto, "etapa_progresso", etapa="direcao", mensagem="Não consegui conferir de novo; sigo com a conferência guardada.",
+                     dados={"detalhe": f"{type(e).__name__}: {str(e)[:300]}"})
+        return qa, False
+    finally:
+        shutil.rmtree(trabalho, ignore_errors=True)
+
+
 def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: int = MAX_CONSERTOS_SEGUIDOS) -> dict | None:
     """Pedido do Marcos (28/11): a conferência reprovou, então conserta SÓ o que falhou no EDL da versão anterior e monta a
     seguinte, sem chamar o diretor (a direção inteira de novo custa 2,5 a 4 min e dinheiro, e o que estava certo podia mudar).
@@ -2442,10 +2466,15 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
             o_[conserto_local.VOLTA_FINAL_ORIGEM] = True
             seguidos = 0
         fontes = Fontes(edl_ant, _ArmLocal(), ctx.cfg.dados)
+        reconferida = False
         if qa.get("portao"):                    # o relatório é do filme já com os cortes pelo som: o conserto parte dele
+            qa, reconferida = _portao_de_hoje(ctx, edl_ant, qa, fontes)
             edl_ant = conserto_local.como_o_portao_ouviu(edl_ant, fontes, ctx.cfg)
-        novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=fontes, cfg=ctx.cfg,
-                                                           vetor=getattr(marca_existe(arm), "chave_logo", None))
+        if reconferida and qa.get("aprovado"):
+            novo, feitos, restantes = copy.deepcopy(edl_ant), [PASSOU_HOJE], []
+        else:
+            novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=fontes, cfg=ctx.cfg,
+                                                               vetor=getattr(marca_existe(arm), "chave_logo", None))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
@@ -2467,7 +2496,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     # 15/12 (p_03f1398673, v14→v15→v16): o conserto "fez" algo mas o filme saiu IGUAL e a conferência reprovou o mesmo corte três
     # vezes, cada volta uma montagem inteira. EDL igual ao anterior (fora a origem) não vira versão: o diretor assume.
     # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
-    so_remontar = any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f) for f in feitos)   # 17/12: medir de novo
+    so_remontar = PASSOU_HOJE in feitos or any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f) for f in feitos)   # 17/12: medir de novo
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
                      dados={"detalhe": f"feitos sem efeito: {'; '.join(feitos)[:400]}"})

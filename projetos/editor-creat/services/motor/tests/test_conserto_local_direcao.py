@@ -122,3 +122,55 @@ def test_rota_edl_cria_versao_nova_e_vai_direto_para_a_montagem(app_conversa):
         assert arm.ler_json(f"projetos/{pid}/uso_2.json")["total"]["custo_usd"] == 0
         assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["montagem"]
         assert c.post(f"/v1/projetos/{pid}/versoes/v1/edl", json={"edl": edl}).status_code == 409   # já está montando
+
+
+def test_relatorio_do_portao_de_regua_antiga_e_conferido_de_novo_antes_do_conserto(app_conversa, monkeypatch):
+    """21/12 (açougue): a tentativa segurada por uma régua antiga é ouvida de novo; o conserto age no relatório de hoje."""
+    from motor.etapas import conserto_local as CL
+    from motor.etapas import direcao as DIR
+    from motor.etapas import prevoo
+    vistos, ouvidas = [], []
+    rel = {"aprovado": False, "checagens": [{"id": "quadros_pretos", "ok": False, "bloqueia": True, "detalhe": "de hoje"}], "notas": [], "tempo_s": 1}
+    monkeypatch.setattr(prevoo, "portao", lambda edl, *a, **k: ouvidas.append(1) or rel)
+    monkeypatch.setattr(CL, "como_o_portao_ouviu", lambda edl, *a: edl)
+
+    def consertar(edl, qa, **k):
+        import copy
+        vistos.append([x["detalhe"] for x in qa["checagens"]])
+        n = copy.deepcopy(edl)
+        n["duracao"] = round(n["duracao"] - 0.001, 4)
+        return n, ["preto coberto"], []
+    monkeypatch.setattr(CL, "consertar", consertar)
+    with app_conversa() as c:
+        pid, edl = _projeto_reprovado(c)
+        k = con()
+        k.execute("DELETE FROM jobs WHERE projeto=?", (pid,))
+        k.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=?", (pid,))
+        k.commit()
+        k.close()
+        arm = _arm()
+        antiga = {**_dado("bastidor21_v12_qa.json"), "portao": True, "regua": "2026-12-16-onda8"}
+        arm.gravar_json(f"saidas/{pid}/v1/qa.json", antiga)
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 202
+        assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+        assert ouvidas == [1] and vistos == [["de hoje"]]
+        assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["conserto_local"]["feitos"] == ["preto coberto"]
+        # relatório da régua de hoje: não ouve de novo
+        assert DIR._portao_de_hoje(None, {}, {"portao": True, "regua": prevoo._regua()}, None)[1] is False
+
+
+def test_tentativa_que_passa_na_regua_de_hoje_segue_para_a_montagem(app_conversa, monkeypatch):
+    from motor.etapas import conserto_local as CL
+    from motor.etapas import direcao as DIR
+    from motor.etapas import prevoo
+    monkeypatch.setattr(prevoo, "portao", lambda edl, *a, **k: {"aprovado": True, "checagens": [], "notas": [], "tempo_s": 1})
+    monkeypatch.setattr(CL, "como_o_portao_ouviu", lambda edl, *a: edl)
+    monkeypatch.setattr(CL, "consertar", lambda *a, **k: (_ for _ in ()).throw(AssertionError("nada a consertar")))
+    with app_conversa() as c:
+        pid, edl = _projeto_reprovado(c)
+        arm = _arm()
+        qa = {**_dado("bastidor21_v12_qa.json"), "portao": True, "regua": "antiga"}
+        arm.gravar_json(f"saidas/{pid}/v1/qa.json", qa)
+        assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+        v2 = arm.ler_json(f"saidas/{pid}/v2/edl.json")
+        assert v2["origem"]["conserto_local"]["feitos"] == [DIR.PASSOU_HOJE] and v2["voz"] == edl["voz"]

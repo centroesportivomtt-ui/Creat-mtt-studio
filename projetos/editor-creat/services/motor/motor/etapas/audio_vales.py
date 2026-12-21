@@ -47,7 +47,7 @@ VERSAO_CACHE = 1
 # 16/12 (fecho da onda 8): o carimbo das réguas de áudio (fala cortada, voz de fora, tom de sala, fala alheia na borda). Vai no
 # relatório do portão e da conferência (qa.json `regua`); o conserto só desmente com a medida de agora o relatório SEM este
 # carimbo (régua antiga). TROCAR o valor sempre que uma dessas réguas mudar de limiar ou de regra.
-REGUA_AUDIO = "2026-12-16-onda8"
+REGUA_AUDIO = "2026-12-21-ponta-firme"
 
 
 # ------------------------------------------------------------------ envelope (o mesmo da conferência)
