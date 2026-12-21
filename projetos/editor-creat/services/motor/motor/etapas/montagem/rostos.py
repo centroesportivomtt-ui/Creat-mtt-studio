@@ -241,7 +241,10 @@ def marca(edl: dict) -> str:
     lg = edl.get("legendas") or {}
     pl = [{k: p.get(k) for k in ("fonte", "t0", "t1", "s0", "vel", "rampa", "enquadre", "seguir", "trajeto", "estab_zoom")}
           for p in edl.get("planos") or []]
-    return hash_obj(ALGO, mot, {k: lg.get(k) for k in ("modelo", "y", "y_trechos", "palavras")}, pl, edl.get("fontes"))
+    # 21/12 (revisão): a paleta do destaque e a régua da escolha também decidem a cor escrita. Sem elas na marca, o conserto que
+    # só trocava a paleta (ou pedia a régua nova) remontava e o passo pulava («já encaixado»): o filme saía igual
+    return hash_obj(ALGO, mot, {k: lg.get(k) for k in ("modelo", "y", "y_trechos", "palavras")}, pl, edl.get("fontes"),
+                    (edl.get("origem") or {}).get("paleta_destaque"), REGUA_DESTAQUE)
 
 
 def mascara_pessoa_no_disco(cfg) -> bool:

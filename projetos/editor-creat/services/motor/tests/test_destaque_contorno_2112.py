@@ -110,3 +110,32 @@ def test_direcao_remonta_com_a_nota_da_cor():
 
     from motor.etapas import direcao as D
     assert "NOTA_COR_DESTAQUE" in inspect.getsource(D._conserto_local)
+
+
+def test_sem_os_trechos_da_montagem_o_conserto_antigo_continua_valendo():
+    """A bateria pegou: vermelho SEM contorno em fundo claro (Super Kal v6, filme 1 v36) é do conserto antigo (troca a cor da chave ou
+    acrescenta a cor escura), não deste."""
+    edl = {"legendas": {"modelo": "legenda_cinetica", "corChave": "vermelho"}, "origem": {}}
+    baixas = [{"t": 12.3, "razao": 1.23, "letra": [229, 35, 27], "fundo": [161, 124, 115]}]
+    assert CL.trocar_cor_fraca(edl, baixas) == ([], None) and "destaque_remontado" not in edl["origem"]
+
+
+def test_a_montagem_nao_pula_o_filme_que_o_conserto_mandou_remontar():
+    """Revisão de 21/12: `encaixar` pulava («já encaixado») porque a marca não via a paleta nem a régua; a remontagem saía igual."""
+    edl = {"formato": {"w": 1080, "h": 1920}, "planos": [], "fontes": [], "legendas": {"modelo": "legenda_cinetica"},
+           "origem": {"paleta_destaque": ["#E5231B"]}}
+    m0 = RO.marca(edl)
+    edl["origem"]["paleta_destaque"] = ["#E5231B", "#F5B84D"]
+    assert RO.marca(edl) != m0                                            # a paleta entra na marca
+    antiga = RO.hash_obj(RO.ALGO, [], {k: edl["legendas"].get(k) for k in ("modelo", "y", "y_trechos", "palavras")}, [], edl.get("fontes"))
+    assert RO.marca({**edl, "origem": {}}) != antiga                      # filme montado com a régua antiga decide a cor de novo
+
+
+def test_amostra_no_chip_ainda_pede_contorno_quando_a_cor_fraca_tambem_agiu(monkeypatch):
+    """Revisão de 21/12: a nota do passo 0 não pode esconder a amostra «com chip na faixa» que ficou sem conserto."""
+    monkeypatch.setattr(CL, "tirar_legenda_do_chip", lambda edl, no_chip: [])
+    monkeypatch.setattr(CL, "_schema_legenda_aceita", lambda campo: False)
+    edl = _edl_v8()
+    valor = {"baixas": BAIXAS_V8["baixas"] + [{"t": 20.0, "razao": 2.0, "letra": [250, 250, 250], "fundo": [200, 200, 200], "junto": ["chip"]}]}
+    notas, motivo = CL.ajustar_contraste(edl, valor)
+    assert any(CL.NOTA_COR_DESTAQUE in n for n in notas) and motivo and "1 amostra" in motivo

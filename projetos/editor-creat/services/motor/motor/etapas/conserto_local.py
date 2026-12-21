@@ -1559,9 +1559,7 @@ def trocar_cor_fraca(edl: dict, baixas: list[dict]) -> tuple[list[dict], str | N
         hx = next((h for h in fracas if perto(b["letra"], h)), None)
         if not hx:
             return False
-        if not trechos:
-            return True                                   # relatório antigo sem os trechos: a cor fraca já é o indício
-        t = float(b.get("t") or 0.0)
+        t = float(b.get("t") or 0.0)                      # sem os trechos da montagem não há prova do contorno: não é deste conserto
         return any(float(de) - 0.15 <= t <= float(ate) + 0.15 and str(cor).upper() == hx.upper() and cont
                    for de, ate, cor, cont in (x[:4] for x in trechos))
     troca = [b for b in baixas if b.get("letra") and com_contorno(b)]
@@ -1612,9 +1610,10 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
         chave = [b for b in chave if b not in troca]
         no_chip = [b for b in no_chip if b not in troca]
         resto = [b for b in resto if b not in troca]
+    n_antes = len(notas)
     notas += tirar_legenda_do_chip(edl, no_chip)
     leg = edl.get("legendas") or leg
-    if no_chip and not notas:
+    if no_chip and len(notas) == n_antes:
         resto += [b for b in no_chip if b in baixas and b not in chave]
     if chave and leg.get("modelo") == "legenda_cinetica":
         atual = "ambar" if leg.get("corChave") == "ambar" else "vermelho"

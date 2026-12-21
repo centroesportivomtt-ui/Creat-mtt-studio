@@ -423,11 +423,19 @@ def _perguntador(ctx, cerebro=None, versao: str | None = None):
         return None
     p = getattr(ctx, "projeto", None)
 
-    def perguntar(instr, texto, esquema):
-        r, uso = cer.leve(tarefa=instr, texto=texto, esquema=esquema)
+    def no_livro(uso, marca=""):
         gastos.registrar(ctx.cfg, "legenda_revisao", uso or {}, projeto=p, versao=versao,
                          servico="google" if getattr(cer, "nome", "") == "gemini" else "anthropic",
-                         ref=f"saidas/{p}/{versao or '?'}/edl.json#legenda_revisao")
+                         ref=f"saidas/{p}/{versao or '?'}/edl.json#legenda_revisao{marca}")
+
+    def perguntar(instr, texto, esquema):
+        try:
+            r, uso = cer.leve(tarefa=instr, texto=texto, esquema=esquema)
+        except Exception as e:
+            if isinstance(getattr(e, "uso_pago", None), dict):      # 21/12 (revisão): a chamada cobrada que estourou entra no livro
+                no_livro(e.uso_pago, "-perdida")
+            raise
+        no_livro(uso)
         return r
     return perguntar
 
