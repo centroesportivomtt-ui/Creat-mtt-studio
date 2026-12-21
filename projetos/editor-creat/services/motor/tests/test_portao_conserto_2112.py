@@ -206,3 +206,30 @@ def test_cifrao_fica_na_legenda():
     assert _limpa("R$") == "R$" and _limpa("R$,") == "R$" and _limpa("R$39,99.") == "R$ 39,99" and _limpa("r$ 5") == "R$ 5"
     assert _limpa("«Reais»,") == "Reais" and _limpa("R") == "R" and _limpa("39,99.") == "39,99"
     assert CL._palavra_limpa("R$,") == "R$" and CL._palavra_limpa("casa.") == "casa"
+
+
+# ---------------------------------------------------------------- 21/12: preço inteiro na legenda (batida de loja, filme 1)
+def test_preco_partido_e_r_solto_viram_o_preco_inteiro_na_legenda():
+    from motor.etapas.qa import legenda_palavras as LP
+    pal = [[9.4, 9.7, "hoje", 0], [14.67, 15.41, "R", 0], [15.41, 15.72, "49,00", 1], [16.0, 16.3, "Chega", 0],
+           [19.2, 19.35, "R", 0], [19.35, 19.9, "2,99", 1], [34.0, 34.5, "Fugini", 0],
+           [35.09, 35.32, "2", 1], [35.80, 36.83, "99", 0], [36.9, 37.2, "reais", 0]]
+    out = LP.acertar_precos(pal)
+    assert [p[2] for p in out] == ["hoje", "R$ 49,00", "Chega", "R$ 2,99", "Fugini", "2,99", "reais"]
+    assert out[1][:2] == [14.67, 15.72] and out[5][:2] == [35.09, 36.83] and out[5][3] == 1      # o tempo cobre os dois pedaços
+    assert pal[1][2] == "R"                                                                       # a lista de entrada não muda
+    e = {"legendas": {"palavras": [list(p) for p in pal]}}
+    notas = LP.acertar_precos_no_edl(e)
+    assert len(notas) == 3 and "R$ 49,00" in notas[0] and len(e["legendas"]["palavras"]) == 7
+    assert LP.acertar_precos_no_edl(e) == []                                                      # de novo: nada a fazer
+
+
+def test_numeros_que_nao_sao_preco_ficam_como_estao():
+    from motor.etapas.qa import legenda_palavras as LP
+    for pal in ([[1.0, 1.2, "10", 0], [1.3, 1.5, "30", 0], [1.6, 1.9, "pessoas", 0]],            # sem marca de preço nem centavos de etiqueta
+                [[1.0, 1.2, "2", 0], [3.0, 3.2, "99", 0], [3.3, 3.6, "reais", 0]],                # longe no tempo
+                [[1.0, 1.2, "R", 0], [3.0, 3.2, "49,00", 0]],                                     # «R» longe do preço
+                [[1.0, 1.2, "em", 0], [1.3, 1.5, "2024", 0], [1.6, 1.8, "15", 0]],
+                [[1.0, 1.3, "R$ 34,99/kg", 1]]):
+        assert [p[2] for p in LP.acertar_precos(pal)] == [p[2] for p in pal], pal
+    assert [p[2] for p in LP.acertar_precos([[1.0, 1.2, "12", 0], [1.25, 1.5, "99", 0]])] == ["12,99"]      # centavos de etiqueta

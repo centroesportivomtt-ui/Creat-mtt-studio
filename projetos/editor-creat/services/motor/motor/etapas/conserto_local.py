@@ -986,6 +986,11 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         else:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
+    try:        # 21/12 (batida de loja, filme 1): «R» solto e preço partido entre duas peças («2» + «99 reais») viram o preço inteiro
+        from motor.etapas.qa import legenda_palavras as _LPp
+        feitos += _LPp.acertar_precos_no_edl(novo)
+    except Exception:  # noqa: BLE001 - a legenda fica como veio
+        pass
     cs = barram.get("cobertura_sintonia")
     if cs:
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)

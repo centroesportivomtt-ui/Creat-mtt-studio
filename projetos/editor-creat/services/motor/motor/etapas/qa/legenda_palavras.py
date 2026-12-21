@@ -405,6 +405,73 @@ def juntar_numeros(pal: list) -> list:
     return out
 
 
+_R_SOLTO = re.compile(r"^r\$?$", re.I)
+_PRECO_PRONTO = re.compile(r"^\d{1,4}(?:[.,]\d{2})?(?:/(?:kg|l))?\W*$", re.I)
+_REAIS = re.compile(r"^rea(?:l|is)\b", re.I)
+CENTAVOS_DE_PRECO = frozenset(("99", "98", "95", "90", "89", "79", "69", "59", "50", "49", "39", "29", "19"))
+
+
+def acertar_precos(pal: list) -> list:
+    """21/12 (batida de loja do Super Kal, filme 1: a legenda saiu «R» sozinho numa página, «R 2,99» e «2 99 reais», que se lê 99
+    reais num milho de R$ 2,99). Sobre a legenda INTEIRA do filme ([t0, t1, texto, chave]), porque o preço às vezes cai partido
+    entre duas peças de voz:
+    1. inteiro + dois algarismos colados no tempo viram o preço («2» + «99» -> «2,99»), só com marca de preço: «reais» depois,
+       «R»/«R$» antes ou centavos de etiqueta (99, 90, 49...);
+    2. «R» ou «R$» solto antes do preço entra nele («R» + «49,00» -> «R$ 49,00»).
+    O resto da lista não muda. Devolve uma lista nova."""
+    seq = [list(p) for p in pal or []]
+    out: list = []
+    i = 0
+    while i < len(seq):
+        p = seq[i]
+        txt = str(p[2]).strip() if len(p) > 2 else ""
+        nx = seq[i + 1] if i + 1 < len(seq) else None
+        m = _CENTAVOS_SOLTOS.match(str(nx[2]).strip()) if nx is not None and len(nx) > 2 else None
+        if m and _INTEIRO.match(txt) and float(nx[0]) - float(p[1]) <= JUNTA_NUMERO_S:
+            depois = seq[i + 2] if i + 2 < len(seq) else None
+            antes = out[-1] if out else None
+            marca = ((depois is not None and _REAIS.match(str(depois[2]).strip())) or (antes is not None and _R_SOLTO.match(str(antes[2]).strip()))
+                     or txt.lower().startswith("r$") or m.group(1) in CENTAVOS_DE_PRECO)
+            if marca:
+                a = list(p)
+                a[1], a[2] = nx[1], _numero_inteiro(txt, m.group(1), m.group(2))
+                if len(a) > 3 and len(nx) > 3:
+                    a[3] = max(int(bool(a[3])), int(bool(nx[3])))
+                out.append(a)
+                i += 2
+                continue
+        out.append(p)
+        i += 1
+    fim: list = []
+    for p in out:
+        ant = fim[-1] if fim else None
+        if (ant is not None and _R_SOLTO.match(str(ant[2]).strip()) and _PRECO_PRONTO.match(str(p[2]).strip())
+                and float(p[0]) - float(ant[1]) <= JUNTA_NUMERO_S):
+            a = list(p)
+            a[0], a[2] = ant[0], "R$ " + str(p[2]).strip()
+            if len(a) > 3 and len(ant) > 3:
+                a[3] = max(int(bool(a[3])), int(bool(ant[3])))
+            fim[-1] = a
+        else:
+            fim.append(p)
+    return fim
+
+
+def acertar_precos_no_edl(edl: dict) -> list[str]:
+    """A mesma regra na legenda já gravada (o conserto parte de edições de antes dela). NO LUGAR. -> notas."""
+    lg = edl.get("legendas") or {}
+    pal = lg.get("palavras")
+    if not isinstance(pal, list) or not pal:
+        return []
+    novo = acertar_precos(pal)
+    if len(novo) == len(pal) and all(list(a) == list(b) for a, b in zip(novo, pal)):
+        return []
+    antes = {(round(float(p[0]), 3), str(p[2])) for p in pal}
+    mudou = [p for p in novo if (round(float(p[0]), 3), str(p[2])) not in antes]
+    lg["palavras"] = novo
+    return [f"legenda: preço escrito inteiro «{p[2]}» em {float(p[0]):.1f} s".replace(".", ",") for p in mudou[:8]]
+
+
 _FIM_FRASE = re.compile(r"[.,!?;:…]\W*$")
 GRUDADA_S = 0.12
 SEGUE_S = 0.4
