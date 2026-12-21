@@ -51,6 +51,39 @@ def _limpar(txt: str, ditos: set[float]) -> tuple[str, list[str]]:
     return novo, tirados
 
 
+_PRECO_PARTIDO = re.compile(r"(?<![\d,.])(\d{1,4})\s*(?:reais|real)?\s*(?:e|com|v[ií]rgula)?\s+[,.]?(\d{2})(?![\d,.])", re.I)
+_SO_LIGACAO = frozenset(("o", "a", "os", "as", "de", "do", "da", "por", "kg", "quilo", "quilos", "reais", "real", "cada", "un", "unidade", "so",
+                         "apenas", "em", "no", "na", "e", "l", "g", "ml", "litro", "litros", "r", "ou", "com", "ao"))
+
+
+def _precos_ditos(texto: str) -> set[float]:
+    """21/12 (Super Kal do açougue: o cartão «R$ 34,99 O KG» virou «O KG»): o preço falado chega da transcrição partido («por 34 99kg»,
+    «34 e 99», «trinta e quatro e noventa e nove»). O inteiro seguido de dois algarismos também vale como o preço com centavos."""
+    out: set[float] = set()
+    t = F._sem_acento(texto or "")
+    for a, b in _PRECO_PARTIDO.findall(t):
+        out.add(round(float(f"{int(a)}.{b}"), 4))
+    toks = [(w, 0.0) for w in re.findall(r"[\w,.]+", t)]
+    try:
+        seq = F._numeros(toks)
+    except Exception:  # noqa: BLE001 - sem ler os números por extenso, valem os algarismos
+        seq = []
+    for i, (tipo, v, _t, dec) in enumerate(seq):
+        if tipo != "num" or dec or v != int(v) or v <= 0:
+            continue
+        j = i + 1
+        if j < len(seq) and seq[j][0] in ("e", "com", "reais", "real", "virgula"):
+            j += 1
+        if j < len(seq) and seq[j][0] == "num" and not seq[j][3] and seq[j][1] == int(seq[j][1]) and 0 < seq[j][1] < 100:
+            out.add(round(v + seq[j][1] / 100.0, 4))
+    return out
+
+
+def _diz_algo(texto: str) -> bool:
+    """O que sobrou depois de tirar o número ainda diz alguma coisa? «O KG», «POR», «CADA» não dizem."""
+    return any(w not in _SO_LIGACAO for w in re.findall(r"[a-z0-9]+", F._sem_acento(texto or "").lower()))
+
+
 def aplicar(edl: dict, pedido: str = "") -> list[str]:
     ditos = _valores_de_texto(" ".join(str(v.get("texto") or "") for v in edl.get("voz") or []))
     ditos |= _valores_de_texto(pedido)
@@ -62,6 +95,8 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
         v = _valor(t)
         if v is not None:
             ditos.add(v)
+    ditos |= _precos_ditos(" ".join(str(v.get("texto") or "") for v in edl.get("voz") or []))
+    ditos |= _precos_ditos(pedido)
     notas, vazias = [], []
     camadas = [("motion", m, m.get("props") if isinstance(m.get("props"), dict) else None) for m in edl.get("motion") or []]
     camadas += [("efeitos", e, e.get("props") if isinstance(e.get("props"), dict) else e) for e in edl.get("efeitos") or []]
@@ -74,6 +109,8 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
             v = pr.get(k)
             if isinstance(v, str) and v.strip():
                 novo, tir = _limpar(v, ditos)
+                if tir and not _diz_algo(novo):
+                    novo = ""                              # «R$ 34,99 O KG» sem o preço seria «O KG»: a camada sai inteira
                 if tir:
                     pr[k] = novo
                     mexeu = True
@@ -84,6 +121,8 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
                 for x in v:
                     if isinstance(x, str):
                         novo, tir = _limpar(x, ditos)
+                        if tir and not _diz_algo(novo):
+                            novo = ""
                         if tir:
                             mexeu = True
                             notas.append(f"{m.get('id')}: «{x}» -> «{novo}» (número que a fala e o pedido não dizem: {', '.join(tir)})")

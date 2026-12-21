@@ -40,3 +40,22 @@ def test_plano_menor_que_um_quadro_e_engolido_pelo_vizinho():
     primeiro = {"planos": [{"id": "A", "t0": 0.0, "t1": 0.02, "s0": 5.0}, {"id": "B", "t0": 0.02, "t1": 3.0, "s0": 7.0, "vel": 1.0}]}
     engolir_planos_minimos(primeiro)
     assert primeiro["planos"] == [{"id": "B", "t0": 0.0, "t1": 3.0, "s0": 6.98, "vel": 1.0}]
+
+
+def test_preco_falado_partido_pela_transcricao_fica_na_tela():
+    """21/12 (Super Kal do açougue): a fala «por 34 99kg» é o preço R$ 34,99; o cartão «R$ 34,99 O KG» tinha virado «O KG»."""
+    import pytest
+    for fala in ("aqui você vai encontrar ele por 34 99kg", "sai por 34 e 99", "por trinta e quatro e noventa e nove o quilo",
+                 "por 34,99 o quilo", "34 reais e 99"):
+        e = _edl("R$ 34,99 O KG", fala=fala)
+        assert N.aplicar(e) == [], fala
+        assert e["motion"][0]["props"]["titulo"] == "R$ 34,99 O KG"
+    assert N._precos_ditos("levei 2 em 2024 e paguei 15") == set() or 2.2 not in N._precos_ditos("levei 2 em 2024 e paguei 15")
+    e = _edl("R$ 39,99 O KG", fala="aqui você vai encontrar ele por 34 99kg")       # outro preço: não é o que foi dito
+    assert N.aplicar(e) and [m["id"] for m in e["motion"]] == ["c1"]                 # «O KG» sozinho não fica: a camada sai
+    e = _edl("SÓ R$ 5 CADA", fala="é barato")
+    N.aplicar(e)
+    assert [m["id"] for m in e["motion"]] == ["c1"]
+    e = _edl("PERU SADIA 12 KG", fala="é o peru")
+    N.aplicar(e)
+    assert e["motion"][0]["props"]["titulo"] == "PERU SADIA KG"                      # ainda diz o produto: fica
