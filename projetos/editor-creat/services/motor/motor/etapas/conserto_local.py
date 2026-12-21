@@ -3029,8 +3029,10 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
             falta.append(f"«{desc}»: item fora da lista desta versão")
             continue
         n_antes = len(falta)
-        if o.get(VOLTA_FINAL_ORIGEM) and it.get("efeito") != "janela_tela":
-            # 18/12 (prova 10): na volta final não há mais reforço nem nova tentativa: o item que ainda falha sai da conta
+        if o.get(VOLTA_FINAL_ORIGEM):
+            # 18/12 (prova 10): na volta final não há mais reforço nem nova tentativa: o item que ainda falha sai da conta.
+            # 21/12 (prova 16, v51): a janela também (regra da produção: «o núcleo nunca some calado; se o material não deixar,
+            # entrega com aviso visível»): o efeito torto sai do filme e `marcar_nucleo` põe o NÚCLEO FORA DO FILME nos riscos
             notas.append(desistir_do_item(edl, it, desc, str(y.get("motivo") or y.get("justificativa") or "não apareceu no filme")))
             continue
         _um_item(edl, o, it, y, desc, notas, falta)

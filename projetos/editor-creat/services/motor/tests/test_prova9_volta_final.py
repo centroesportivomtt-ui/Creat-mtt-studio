@@ -60,3 +60,17 @@ def test_depois_da_volta_final_a_palavra_duvidosa_ganha_a_volta_mecanica_uma_vez
     assert PL.volta_final_cabe(d, _saida("legenda_palavras"))
     assert not PL.volta_final_cabe(d, _saida("legenda_palavras", "estab_borda"))
     assert not PL.volta_final_cabe({PL.VOLTA_FINAL: "v37", PL.VOLTA_MECANICA: "v38"}, _saida("legenda_palavras"))
+
+
+def test_na_volta_final_a_janela_torta_sai_e_vira_nucleo_fora_do_filme():
+    # 21/12 (prova 16, v51): a janela desalinhada sobre a testa travava a volta final; agora sai com o aviso do núcleo
+    from motor.etapas import conserto_local as CL
+    from motor.etapas.qa import pedido_atendido as PA
+    from test_onda11_pedido_atendido import _edl_base, _qa, _so_janela
+    edl = _so_janela(_edl_base())
+    olho = {"respostas": {"janela": {"atendido": False, "confianca": 0.92, "justificativa": "a cena sobrepõe a testa"}}}
+    linhas = PA.julgar_itens(PA.conferir_itens_edl(edl), olho)
+    edl["origem"][CL.VOLTA_FINAL_ORIGEM] = True
+    novo, feitos, rest = CL.consertar(edl, _qa({"itens": [], "conceito": linhas}))
+    assert rest == [] and not [e for e in novo["efeitos"] if e["id"] == "ef_B1_0"]
+    assert any(r.startswith("NÚCLEO DO CONCEITO FORA DO FILME") for r in novo["qa"]["riscos"])
