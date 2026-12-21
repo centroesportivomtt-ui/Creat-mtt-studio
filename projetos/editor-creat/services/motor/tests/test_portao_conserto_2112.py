@@ -157,3 +157,44 @@ def test_contraste_nao_mede_a_palavra_grande_no_lugar_da_legenda():
            "motion": [{"id": "x", "modelo": "palavra_cores", "de": 6.26, "ate": 7.56}, {"id": "r", "modelo": "rotulo", "de": 9.0, "ate": 10.0}]}
     c = N(edl=edl, H=1920)
     assert LC._faixa(c, 7.27) == (-1, -1) and LC._faixa(c, 8.0) is None and LC._faixa(c, 9.5) != (-1, -1)
+
+
+FONTE_C05 = [[46.75, 46.99, "contra", 0.79], [47.04, 47.31, "filé.", 0.98], [47.34, 47.57, "Contra", 0.9], [47.57, 47.76, "filé", 1.0], [47.76, 47.8, "é", 0.97],
+             [55.14, 55.35, "Free", 0.27], [55.35, 55.61, "Boy,", 0.36], [55.61, 55.93, "a", 0.91], [55.93, 56.09, "linha", 0.78],
+             [57.84, 58.09, "linha", 0.98], [58.58, 59.02, "top,", 0.83], [58.78, 59.1, "uma", 0.24], [59.38, 59.65, "linha", 0.97]]
+
+
+def _t(pal):
+    return [p[2] for p in pal]
+
+
+def test_sobra_da_frase_vizinha_nao_vai_para_a_legenda():
+    f = FONTE_C05
+    assert _t(LP.sem_sobra_da_ponta(f[1:5], f)) == ["Contra", "filé", "é"]
+    assert _t(LP.sem_sobra_da_ponta(f[6:9], f)) == ["a", "linha"]
+    assert _t(LP.sem_sobra_da_ponta(f[9:12], f)) == ["linha", "top,"]
+    assert _t(LP.sem_sobra_da_ponta(f[10:12], f)) == ["top,", "uma"]                    # peça curta: não mexe
+    g = [[1.0, 1.4, "acabou.", 0.9], [1.45, 1.8, "Então,", 0.9], [1.9, 2.1, "vem", 0.9], [2.1, 2.4, "cá", 0.9], [3.5, 3.9, "Depois", 0.9]]
+    assert LP.sem_sobra_da_ponta(g[1:4], g) == g[1:4]                                   # começo de frase de verdade fica
+    assert LP.sem_sobra_da_ponta(g[1:4], []) == g[1:4]
+
+
+def test_limpar_sobras_na_legenda_gravada():
+    e = {"voz": [{"id": "B4.2.0", "fonte": "C05", "s0": 55.35, "s1": 56.2, "t0": 32.36, "t1": 33.21, "vel": 1.0}],
+         "legendas": {"palavras": [[20.0, 20.3, "Boy", 0], [32.36, 32.62, "Boy", 0], [32.62, 32.94, "a", 0], [32.94, 33.1, "linha", 0]]}}
+    assert len(LP.limpar_sobras(e, {"C05": FONTE_C05})) == 1
+    assert [w[:1] + w[2:3] for w in e["legendas"]["palavras"]] == [[20.0, "Boy"], [32.62, "a"], [32.94, "linha"]]
+    assert LP.limpar_sobras(e, {"C05": FONTE_C05}) == []
+
+
+def test_efeito_repetido_e_transicao_com_texto_cortado_saem():
+    e = {"efeitos": [{"id": "a", "tipo": "texto_objeto", "texto": "PEGA MARIDO", "de": 0.1, "ate": 1.93}, {"id": "b", "tipo": "texto_objeto", "texto": "Pega Marido", "de": 0.1, "ate": 1.9},
+                     {"id": "c", "tipo": "texto_objeto", "texto": "PEGA MARIDO", "de": 40.0, "ate": 42.0}],
+         "origem": {"itens_pedido": [{"id": "i1", "ref": "a"}, {"id": "i2", "ref": "b"}]},
+         "motion": [{"id": "t", "modelo": "palavra_tela", "de": 1, "ate": 2, "props": {"texto": "SÓ AQUI NO SMART SUPER KAL"}},
+                    {"id": "h1", "modelo": "transicao", "de": 1, "ate": 2, "props": {"hf": "x", "texto": "SÓ AQUI NO SMART SUPER K"}},
+                    {"id": "h2", "modelo": "transicao", "de": 1, "ate": 2, "props": {"hf": "x", "texto": "SÓ AQUI"}},
+                    {"id": "h3", "modelo": "transicao", "de": 1, "ate": 2, "props": {"tipo": "whip"}}]}
+    assert C.tirar_repetidos(e) == ["b", "h1"]
+    assert [x["id"] for x in e["efeitos"]] == ["a", "c"] and [m["id"] for m in e["motion"]] == ["t", "h2", "h3"]
+    assert C.tirar_repetidos(e) == [] and [i["id"] for i in e["origem"]["itens_pedido"]] == ["i1"]

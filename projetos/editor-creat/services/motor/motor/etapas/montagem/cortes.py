@@ -327,6 +327,36 @@ def remapear_tempos_props(props: dict, f) -> None:
                 props[k] = [f(x) if _n(x) else x for x in props[k]]
 
 
+def tirar_repetidos(edl: dict) -> list[str]:
+    """21/12 (Super Kal do açougue): o que sairia errado na tela em edições gravadas antes da correção na raiz. O mesmo efeito com o
+    mesmo texto no mesmo instante fica um só; a transição com o texto cortado no meio da palavra («SÓ AQUI NO SMART SUPER K») sai, e o
+    corte fica com a transição do vídeo. NO LUGAR. -> ids tirados."""
+    fora, vistos = [], []
+    for e in edl.get("efeitos") or []:
+        if not isinstance(e, dict) or not e.get("texto") or not _n(e.get("de")) or not _n(e.get("ate")):
+            continue
+        chave = (e.get("tipo"), str(e["texto"]).strip().upper())
+        if any(c == chave and float(e["de"]) < b and a < float(e["ate"]) for c, a, b in vistos):
+            fora.append(str(e.get("id")))
+        else:
+            vistos.append((chave, float(e["de"]), float(e["ate"])))
+    if fora:
+        edl["efeitos"] = [e for e in edl["efeitos"] if not (isinstance(e, dict) and str(e.get("id")) in fora)]
+        o = edl.get("origem") or {}
+        if o.get("itens_pedido"):                  # o item do repetido sai junto: senão a conferência cobraria um efeito que já está no filme
+            o["itens_pedido"] = [i for i in o["itens_pedido"] if not (isinstance(i, dict) and str(i.get("ref")) in fora)]
+    textos = [str(p.get("texto") or p.get("titulo") or "").strip() for m in edl.get("motion") or [] if m.get("modelo") != "transicao"
+              for p in [m.get("props") or {}]]
+    cortadas = [m for m in edl.get("motion") or [] if m.get("modelo") == "transicao" and (m.get("props") or {}).get("hf")
+                and any(t.startswith(x) and t[len(x):len(x) + 1].isalnum() for x in [str((m.get("props") or {}).get("texto") or "").strip()] if x
+                        for t in textos)]
+    if cortadas:
+        ids = {id(m) for m in cortadas}
+        edl["motion"] = [m for m in edl["motion"] if id(m) not in ids]
+        fora += [str(m.get("id")) for m in cortadas]
+    return fora
+
+
 def acertar_transicoes(edl: dict) -> list[str]:
     """21/12: a transição cujo `corte` ficou fora da própria camada (edições gravadas antes de `corte` andar com o filme) volta para
     o corte de plano que está dentro dela, ou para o meio. NO LUGAR. -> ids acertados."""

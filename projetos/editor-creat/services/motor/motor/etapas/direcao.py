@@ -953,7 +953,7 @@ def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=Non
                                if isinstance(f, dict) and abs(float(f.get("t", -9)) - corte) < 0.06), None)
                     tt = next((str(x.get("texto") if isinstance(x, dict) else x).strip() for x in b.get("texto_tela") or []
                                if (x.get("texto") if isinstance(x, dict) else x)), None)
-                    cam = LING.transicao_hf_no_edl(bloco_hf, corte, lid, texto=tt[:24] if tt else None, n=len(postas) + 1, kit=kit, fx=fx)
+                    cam = LING.transicao_hf_no_edl(bloco_hf, corte, lid, texto=tt if tt and len(tt) <= 24 else None, n=len(postas) + 1, kit=kit, fx=fx)
                     if cam is None:
                         motivo = "sem prova em quadro, fora da linguagem ou pede um `texto_tela` que o bloco não tem"
             if cam is None:

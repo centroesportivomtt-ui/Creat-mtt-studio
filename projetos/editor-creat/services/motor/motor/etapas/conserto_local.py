@@ -904,6 +904,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
     if mem["repetidos"]:
         DIAGNOSTICO["memoria"] = (f"voltaram depois do conserto anterior (falha do conserto, troca de estratégia): {', '.join(mem['repetidos'][:8])}"
                                   + (f"; sem estratégia nova: {', '.join(mem['esgotados'][:8])}" if mem["esgotados"] else ""))
+    if ouvido is not None and not manual:
+        from motor.etapas.qa import legenda_palavras as _LP
+        try:
+            sobras = _LP.limpar_sobras(novo, _LP.palavras_das_fontes(novo, fontes))
+        except Exception:  # noqa: BLE001 - sem a análise das fontes a legenda fica como veio
+            sobras = []
+        if sobras:
+            avs = novo.setdefault("origem", {}).setdefault("avisos", [])
+            avs += [s for s in sobras if s not in avs]
     lp = barram.get("legenda_palavras")
     if lp:
         # 21/12: vem PRIMEIRO. Os tempos do relatório são os deste filme; depois de um corte de fala a legenda anda e a palavra não

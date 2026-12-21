@@ -66,6 +66,7 @@ def preparar_som(edl: dict, fontes, cfg=None, *, passo_cortes=None, sincronizar=
                 pass
         # 01/12: nenhuma peça de voz por cima de outra no filme (somaria a voz em dobro); a que nasceu sobreposta é empurrada
         rel_sb = CORTES.separar_sobrepostas(edl)
+        CORTES.tirar_repetidos(edl)
         CORTES.acertar_transicoes(edl)
         if ps is not None:
             ps.anotar(mexidas=rel_ct.get("mexidas"), juntadas=rel_ct.get("juntadas"),

@@ -405,6 +405,53 @@ def juntar_numeros(pal: list) -> list:
     return out
 
 
+_FIM_FRASE = re.compile(r"[.,!?;:…]\W*$")
+GRUDADA_S = 0.12
+SEGUE_S = 0.4
+
+
+def sem_sobra_da_ponta(pal: list, fonte: list) -> list:
+    """21/12 (Super Kal do açougue: legenda «filé», «Boy» e «uma» soltos): o corte procura a pausa e às vezes leva o rabo da frase
+    de antes («contra | filé. Contra filé é...») ou a cabeça da de depois («top, uma | linha que...»). A palavra de sobra não vai para a
+    legenda. `pal`: as palavras da peça; `fonte`: todas as da fonte. Só a ponta, uma palavra de cada lado, e a peça fica com duas ou mais."""
+    out = list(pal or [])
+    if len(out) < 3 or not fonte:
+        return out
+    seq = sorted((w for w in fonte if len(w) > 2 and str(w[2]).strip()), key=lambda w: float(w[0]))
+    a, z = out[0], out[-1]
+    antes = next((w for w in reversed(seq) if float(w[0]) < float(a[0]) - 1e-3), None)
+    depois = next((w for w in seq if float(w[0]) > float(z[0]) + 1e-3), None)
+    if antes is not None and _FIM_FRASE.search(str(a[2])) and not _FIM_FRASE.search(str(antes[2])) \
+            and float(a[0]) - float(antes[1]) <= GRUDADA_S:
+        out = out[1:]
+    if len(out) >= 3 and depois is not None and _FIM_FRASE.search(str(out[-2][2])) and not _FIM_FRASE.search(str(z[2])) \
+            and float(depois[0]) - float(z[1]) <= SEGUE_S:
+        out = out[:-1]
+    return out
+
+
+def limpar_sobras(edl: dict, palavras_por_fonte: dict) -> list[str]:
+    """A mesma regra na legenda já gravada (o conserto parte de edições de antes dela). NO LUGAR. -> notas."""
+    pal = (edl.get("legendas") or {}).get("palavras")
+    if not isinstance(pal, list):
+        return []
+    notas = []
+    for v in edl.get("voz") or []:
+        fonte = palavras_por_fonte.get(v.get("fonte")) or []
+        s0, s1, vel = float(v["s0"]), float(v["s1"]), float(v.get("vel", 1.0) or 1.0)
+        dela = [w for w in fonte if s0 <= (float(w[0]) + float(w[1])) / 2 < s1]
+        ficam = {id(w) for w in sem_sobra_da_ponta(dela, fonte)}
+        for w in dela:
+            if id(w) in ficam:
+                continue
+            m = float(v["t0"]) + ((float(w[0]) + float(w[1])) / 2 - s0) / vel
+            i = next((k for k, x in enumerate(pal) if _norm_txt(x[2]) == _norm_txt(w[2]) and float(x[0]) - 0.08 <= m <= float(x[1]) + 0.08), None)
+            if i is not None:
+                notas.append(f"legenda: «{pal[i][2]}» em {float(pal[i][0]):.2f} s saiu (sobra da frase vizinha)".replace(".", ",", 1))
+                del pal[i]
+    return notas
+
+
 def _norm_txt(t) -> str:
     import unicodedata as _u
     t = _u.normalize("NFKD", str(t or "").lower())

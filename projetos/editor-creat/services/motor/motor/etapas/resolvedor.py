@@ -2577,7 +2577,9 @@ class Resolvedor:
                 self.avisos.append(f"{quem} ficou de fora: {motivo}")
             falas = [fd["id"] for fd in b.get("falas") or []]
             fid = ef.get("sobre") or (falas[0] if falas else None)
-            vozes = [v for v in L["voz"] if v["fala"] == fid]
+            # 21/12: a mesma fala pode estar em dois blocos (gancho e corpo). Vale a do bloco do efeito; antes os dois efeitos nasciam
+            # na primeira, um por cima do outro («PEGA MARIDO» duas vezes no mesmo lugar, Super Kal do açougue)
+            vozes = [v for v in L["voz"] if v["fala"] == fid and v.get("bloco") == b.get("id")] or [v for v in L["voz"] if v["fala"] == fid]
             if not vozes and ef.get("_do_item"):
                 vozes = [v for v in L["voz"] if v.get("bloco") == b.get("id")]
             if not vozes:
@@ -3159,7 +3161,7 @@ class Resolvedor:
         enfase = {norm(w) for w in lm.get("enfase", [])}
         out = []
         for v in L["voz"]:
-            pal_v = LP.juntar_numeros(_palavras_da_peca(v, resolvidas))
+            pal_v = LP.sem_sobra_da_ponta(LP.juntar_numeros(_palavras_da_peca(v, resolvidas)), pp.get(v["fonte"]) or [])
             fora = desmentidas([p[2] for p in pal_v])          # "Juan Carlos" não vira "Ruan Carlos"
             for k, p in enumerate(pal_v):
                 corrigida = p[2] if k in fora else ortografia_da_casa(aplicar_vocabulario(p[2], self.voc))
