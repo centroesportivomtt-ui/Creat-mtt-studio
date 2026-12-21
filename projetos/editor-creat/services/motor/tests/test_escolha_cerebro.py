@@ -141,7 +141,7 @@ def test_modelo_especializado_nao_entra_na_fila_do_cerebro(tmp_path, monkeypatch
     class Cfg:
         dados = str(tmp_path)
     fila = G.modelos(Cfg())
-    assert fila[0] == "gemini-5-pro" and "gemini-3.5-transcribe" not in fila
+    assert "gemini-5-pro" in fila and "gemini-3.5-transcribe" not in fila
 
 
 def test_modelo_que_recusa_o_pedido_passa_para_o_proximo(monkeypatch):
@@ -424,7 +424,9 @@ def test_modelo_rapido_instalado_nao_passa_na_frente_dos_fortes(tmp_path):
     class Cfg:
         dados = str(tmp_path)
     fila = G.modelos(Cfg())
-    assert fila[0] == "gemini-5-pro" and fila[1] == "gemini-4-carbon"
+    # 21/12 (revisão): nenhum instalado passa na frente dos fortes conhecidos; o que não é da linha rápida vem antes do rápido
+    k = G.MODELOS.index("gemini-3.8-flash")
+    assert fila[:k] == G.MODELOS[:k] and fila[k] == "gemini-5-pro"
     assert fila.index("gemini-3.1-pro-preview") < fila.index("gemini-omni-1.2-flash") < fila.index("gemini-3.8-flash")
     assert fila.index("gemini-4.5-flash") < fila.index("gemini-3.8-flash") and len(set(fila)) == len(fila) == len(G.MODELOS) + 3
     assert G.ordenar_fila([]) == G.MODELOS

@@ -809,7 +809,7 @@ def _dados_do_irmao(d: dict, pedido: dict, s: dict) -> dict:
 def _perguntador(ctx, p: str):
     """O cérebro leve em uso (e o outro, se ele não responder), com o gasto no livro. None sem cérebro de verdade."""
     from motor.cerebro import gastos
-    from motor.etapas.direcao import _outro_cerebro
+    from motor.etapas.direcao import com_reserva
     from motor.provedores import provedor
     try:
         cer = provedor("cerebro", ctx.cfg)
@@ -825,13 +825,13 @@ def _perguntador(ctx, p: str):
         return r
 
     def perguntar(instr, texto, esquema):
-        try:
-            return uma(cer, instr, texto, esquema)
-        except Exception:
-            outro = _outro_cerebro(cer, ctx.cfg)
-            if outro is None:
-                raise
-            return uma(outro, instr, texto, esquema)
+        # 21/12 (log da série: «a pauta do cérebro falhou (BadRequestError: 400 Your credit balance is too low...)»): a mesma
+        # reserva da direção (com_reserva): o erro que vale é o do primeiro cérebro, o Claude sem crédito fica marcado e não é
+        # tentado de novo, e a chamada cobrada que estourou entra no livro
+        def perdido(uso, marca):
+            gastos.registrar(ctx.cfg, "pauta", uso, projeto=p, ref=f"projetos/{p}/pauta.json#{getattr(cer, 'nome', '')}-{marca}")
+        r, _ = com_reserva(cer, ctx.cfg, lambda c: uma(c, instr, texto, esquema), ao_perder=perdido)
+        return r
     return perguntar
 
 

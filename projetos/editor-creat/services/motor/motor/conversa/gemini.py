@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import secrets
+import time
 
 import anthropic
 import httpx2
@@ -40,7 +41,8 @@ BASE = gemini_vertex.BASE
 HOST = "gemini.local"                         # base_url de mentira do SDK (nada sai para este host)
 PREFIXO_SIG = "gsig1:"
 SEM_ASSINATURA = "skip_thought_signature_validator"
-NIVEL = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH", "xhigh": "HIGH", "max": "HIGH"}
+# effort da Messages API -> thinkingLevel pedido; cada modelo recebe no máximo o que aceita (gemini_vertex.limitar_nivel, 21/12)
+NIVEL = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH", "xhigh": "XHIGH", "max": "XHIGH"}
 RECUSA = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "LANGUAGE"}
 TIPOS_ERRO = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error", 404: "not_found_error",
               413: "request_too_large", 429: "rate_limit_error", 529: "overloaded_error"}
@@ -362,10 +364,12 @@ def cliente_vertex() -> httpx2.AsyncClient:
 
 
 class TransporteGemini(httpx2.AsyncBaseTransport):
-    """Servidor da Messages API que responde com o Gemini. A fila de modelos é a do cérebro (gemini_vertex.modelos): 404 ou
-    400 "unsupported" passa ao próximo; o primeiro que responde fica guardado para o processo (a não ser com modelo fixo)."""
+    """Servidor da Messages API que responde com o Gemini. A fila de modelos é a do cérebro (gemini_vertex.modelos), do mais forte
+    ao mais fraco, e o descanso é o MESMO da direção (CerebroGemini._descanso e _fora_do_ar): o que está morto para um está para
+    o outro. 404, 400 "unsupported", 429 e 5xx passam ao próximo (21/12: antes 429 e 5xx derrubavam o turno no primeiro da fila,
+    e o processo ficava preso no último modelo que tinha respondido). Modelo fixo vai primeiro; sem resposta dele, a fila assume."""
 
-    _melhor: str | None = None
+    _melhor: str | None = None                 # informativo: o último que respondeu (a ordem é sempre a da fila)
 
     def __init__(self, cfg=None, *, chave: str | None = None, fila=None, fixo: str | None = None, cliente=None):
         self.chave = (os.environ.get("EDITOR_VERTEX_KEY", "") if chave is None else chave).strip()
@@ -374,11 +378,32 @@ class TransporteGemini(httpx2.AsyncBaseTransport):
         self._http = cliente or cliente_vertex()
 
     def candidatos(self) -> list[str]:
-        if self.fixo:
-            return [self.fixo]
+        G = gemini_vertex.CerebroGemini
+        agora = time.monotonic()
         fila = list(self.fila)
-        m = type(self)._melhor
-        return fila[fila.index(m):] if m in fila else fila
+        base = [m for m in fila if G._fora_do_ar.get(m, 0.0) <= agora] or fila
+        vivos = [m for m in base if G._descanso.get(m, 0.0) <= agora]
+        ordem = vivos + sorted((m for m in base if m not in vivos), key=lambda m: G._descanso.get(m, 0.0))
+        if not self.fixo:
+            return ordem
+        resto = [m for m in ordem if m != self.fixo]
+        return resto + [self.fixo] if G._descanso.get(self.fixo, 0.0) > agora and resto else [self.fixo] + resto
+
+    @staticmethod
+    def _corpo_para(g: dict, modelo: str, pedido: str | None) -> dict:
+        """O corpo deste modelo: o nível de raciocínio pedido, sem passar do que ele aceita (fora da tabela: sem o campo)."""
+        tc = g["generationConfig"].get("thinkingConfig")
+        if tc is None:
+            return g
+        nivel = gemini_vertex.limitar_nivel(modelo, pedido)
+        if tc.get("thinkingLevel") == nivel or (nivel is None and "thinkingLevel" not in tc):
+            return g
+        g = copy.deepcopy(g)
+        if nivel:
+            g["generationConfig"]["thinkingConfig"]["thinkingLevel"] = nivel
+        else:
+            g["generationConfig"]["thinkingConfig"].pop("thinkingLevel", None)
+        return g
 
     async def _abrir(self, modelo: str, g: dict) -> httpx2.Response:
         req = self._http.build_request("POST", f"{BASE}{modelo}:streamGenerateContent", params={"alt": "sse"},
@@ -398,14 +423,19 @@ class TransporteGemini(httpx2.AsyncBaseTransport):
             corpo = json.loads(await request.aread())
         except ValueError:
             return _erro(400, "corpo inválido")
-        g = traduzir_pedido(corpo)
+        g0 = traduzir_pedido(corpo)
+        pedido = (g0["generationConfig"].get("thinkingConfig") or {}).get("thinkingLevel")
+        G = gemini_vertex.CerebroGemini
         ultimo: tuple[int, str] | None = None
         for modelo in self.candidatos():
             for _ in range(2):
+                g = self._corpo_para(g0, modelo, pedido)
                 resp = await self._abrir(modelo, g)
                 if resp.status_code == 200:
                     if not self.fixo:
                         type(self)._melhor = modelo
+                    G._descanso.pop(modelo, None)
+                    G._fora_do_ar.pop(modelo, None)
                     return httpx2.Response(200, headers={"content-type": "text/event-stream", "x-cerebro": "gemini"},
                                            stream=_Fluxo(resp, modelo))
                 texto = self._limpo((await resp.aread()).decode(errors="replace"))
@@ -413,14 +443,19 @@ class TransporteGemini(httpx2.AsyncBaseTransport):
                 baixo = texto.lower()
                 tc = g["generationConfig"].get("thinkingConfig") or {}
                 if resp.status_code == 400 and "thinking" in baixo and "thinkingLevel" in tc:
-                    g = copy.deepcopy(g)                 # o modelo não aceita este nível: vai sem nível (o padrão dele)
-                    g["generationConfig"]["thinkingConfig"].pop("thinkingLevel", None)
+                    G._sem_pensar.add(modelo)            # o modelo não aceita este nível: vai sem nível (o padrão dele), e fica lembrado
                     continue
                 break
             ultimo = (resp.status_code, texto)
-            pula = resp.status_code == 404 or (resp.status_code == 400 and ("unsupported" in baixo or "not supported" in baixo))
-            if pula and not self.fixo:
-                log.info("conversa no Gemini: %s indisponível (HTTP %s); tentando o próximo", modelo, resp.status_code)
+            st = resp.status_code
+            fora = st == 404 or (st == 400 and ("unsupported" in baixo or "not supported" in baixo))
+            if fora or st == 429 or st in (500, 502, 503, 504):
+                agora = time.monotonic()
+                if st == 429:
+                    G._descanso[modelo] = agora + gemini_vertex.COOLDOWN_429_S
+                elif fora and modelo != self.fixo:
+                    G._fora_do_ar[modelo] = agora + gemini_vertex.COOLDOWN_FORA_S
+                log.info("conversa no Gemini: %s indisponível (HTTP %s); tentando o próximo", modelo, st)
                 if type(self)._melhor == modelo:
                     type(self)._melhor = None
                 continue
@@ -444,8 +479,7 @@ def cliente(cfg=None, *, transporte: httpx2.AsyncBaseTransport | None = None):
 # ---------------- Claude com reserva no Gemini ----------------
 def sem_credito(status: int, texto: str) -> bool:
     """A resposta do Claude é de falta de crédito (402, ou 400/403 com a mensagem de saldo/cobrança)?"""
-    baixo = (texto or "").lower()
-    return status == 402 or (status in (400, 403) and any(x in baixo for x in ("credit balance", "billing", "purchase credits")))
+    return escolha.sem_credito(status, texto)
 
 
 class ClienteClaudeComReserva(anthropic.DefaultAsyncHttpxClient):

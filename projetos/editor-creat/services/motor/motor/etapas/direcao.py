@@ -1604,6 +1604,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                     pc.modelo = pc.modelo or _modelo_do_uso(pago)
                     if ao_usar:
                         ao_usar(usos[-1], len(usos) - 1)
+                        e.uso_no_livro = True              # 21/12: quem pega a exceção lá em cima não registra de novo
                 so_ancora = edl is None and bool(problemas) and all(str(x).startswith("âncora: ") for x in problemas)
                 if isinstance(e, AguardandoDiretor) or (edl is None and not so_ancora):
                     raise                                      # sem direção que resolva, o crítico era a única saída
@@ -1923,24 +1924,20 @@ def rodar(ctx) -> dict:
                                             loja=loja, cerebro=cerebro, n=n, v=v, edl_ant=edl_ant, nome_projeto=nome)
         if feito is not None:
             return feito
+    nomes_cer = {"gemini": "Gemini", "anthropic": "Claude"}
+
+    def _trocar(de, para, e):
+        msg = f"O {nomes_cer.get(de.nome, de.nome)} não respondeu; o {nomes_cer.get(para.nome, para.nome)} assume a direção."
+        tecnico = f"{passos.causa(e) or type(e).__name__}: {str(e)[:400]}"
+        passos.achou(msg + " | " + tecnico)
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg, dados={"detalhe": tecnico})
+
+    def _perdido(uso, marca):                  # 21/12: a direção paga que se perdeu também entra no livro
+        gastos.registrar(ctx.cfg, "direcao", uso, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#{marca}")
     try:
-        try:
-            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao, ao_usar=ao_usar, nome_projeto=nome)
-        except AguardandoDiretor:
-            raise
-        except Exception as e:  # noqa: BLE001 - o outro cérebro (Claude <-> Gemini) assume: crédito acabado, serviço fora, direção fora do contrato
-            outro = _outro_cerebro(cerebro, ctx.cfg)
-            if outro is None:
-                raise
-            nomes = {"gemini": "Gemini", "anthropic": "Claude"}
-            msg = f"O {nomes.get(cerebro.nome, cerebro.nome)} não respondeu; o {nomes.get(outro.nome, outro.nome)} assume a direção."
-            tecnico = f"{passos.causa(e) or type(e).__name__}: {str(e)[:400]}"
-            passos.achou(msg + " | " + tecnico)
-            banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=msg, dados={"detalhe": tecnico})
-            if isinstance(getattr(e, "uso_pago", None), dict):       # 21/12: a direção paga que se perdeu também entra no livro
-                gastos.registrar(ctx.cfg, "direcao", e.uso_pago, projeto=p, versao=v, ref=f"projetos/{p}/uso_{n}.json#perdida")
-            cerebro = outro
-            r = _dirigir(cerebro, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao, ao_usar=ao_usar, nome_projeto=nome)
+        r, cerebro = com_reserva(cerebro, ctx.cfg, lambda c: _dirigir(c, loja, catalogo, cat_txt, pedido_res, analises, arm, ctx, correcao,
+                                                                      ao_usar=ao_usar, nome_projeto=nome),
+                                 ao_trocar=_trocar, ao_perder=_perdido)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
     if edl_ant is not None and classe != "recriacao":
@@ -2559,13 +2556,68 @@ def girar_enquadres(edl: dict, fid: str, g: int) -> None:
         p["enquadre"] = novos
 
 
+def com_reserva(cerebro, cfg, fazer, *, ao_trocar=None, ao_perder=None):
+    """`fazer(cerebro)` e, se falhar, o outro cérebro (Claude <-> Gemini) assume: crédito acabado, serviço fora, direção fora do
+    contrato. Devolve (resultado, cérebro que fez).
+    21/12 (o editor rodando só com o Gemini e o Claude sem crédito): o Claude que responde "sem crédito" fica marcado
+    (escolha.marcar_claude_sem_credito) e não é tentado de novo; se a reserva também falha, o erro que sobe é o do PRIMEIRO
+    cérebro (antes o dono era mandado recarregar o Claude quando o problema era do Gemini). Falha que se repete igual vira
+    ErroDefinitivo (_definitivo). O gasto que se perdeu vai para `ao_perder(uso, marca)`."""
+    from motor.cerebro import escolha
+    from motor.cerebro.sessao import AguardandoDiretor
+    try:
+        return fazer(cerebro), cerebro
+    except AguardandoDiretor:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if ao_perder and isinstance(getattr(e, "uso_pago", None), dict) and not getattr(e, "uso_no_livro", False):
+            ao_perder(e.uso_pago, "perdida")
+        if getattr(cerebro, "nome", "") == "anthropic":
+            escolha.marcar_se_sem_credito(e)
+        outro = _outro_cerebro(cerebro, cfg)
+        if outro is None:
+            d = _definitivo(e)
+            if d is e:
+                raise
+            raise d from e
+        if ao_trocar:
+            ao_trocar(cerebro, outro, e)
+        try:
+            return fazer(outro), outro
+        except AguardandoDiretor:
+            raise
+        except Exception as e2:  # noqa: BLE001 - a reserva também falhou: o dono vê a causa do primeiro
+            if outro.nome == "anthropic":
+                escolha.marcar_se_sem_credito(e2)
+            nome = {"gemini": "Gemini", "anthropic": "Claude"}.get(outro.nome, outro.nome)
+            passos.achou(f"A reserva ({nome}) também falhou: {passos.causa(e2) or type(e2).__name__}: {str(e2)[:300]}")
+            if ao_perder and isinstance(getattr(e2, "uso_pago", None), dict) and not getattr(e2, "uso_no_livro", False):
+                ao_perder(e2.uso_pago, "perdida2")
+            raise _definitivo(e) from e2
+
+
+def _definitivo(e: Exception) -> Exception:
+    """21/12: falha que se repete igual (o Gemini estourou a saída de novo depois de refazer um nível abaixo) vira ErroDefinitivo:
+    o worker não paga outra direção igual. O resto sobe como veio (a fila repete o que é passageiro)."""
+    if isinstance(e, ErroDefinitivo) or not getattr(e, "definitivo", False):
+        return e
+    novo = ErroDefinitivo(str(e))
+    if isinstance(getattr(e, "uso_pago", None), dict):
+        novo.uso_pago = e.uso_pago
+    return novo
+
+
 def _outro_cerebro(atual, cfg):
-    """Claude <-> Gemini: o que não está em uso, se tiver chave. Nunca o mesmo duas vezes."""
+    """Claude <-> Gemini: o que não está em uso, se tiver chave. Nunca o mesmo duas vezes.
+    21/12: o Claude que respondeu "sem crédito" há pouco (escolha.claude_sem_credito) não é reserva: tentar de novo só troca o
+    erro verdadeiro do Gemini pelo de crédito."""
     import os
-    from motor.cerebro import gemini_vertex
+    from motor.cerebro import escolha, gemini_vertex
     try:
         if atual.nome == "anthropic" and gemini_vertex.disponivel():
             return gemini_vertex.CerebroGemini(cfg)
+        if atual.nome == "gemini" and escolha.claude_sem_credito():
+            return None
         if atual.nome == "gemini" and (os.environ.get("EDITOR_ANTHROPIC_KEY") or os.environ.get("ANTHROPIC_API_KEY")):
             from motor.cerebro.anthropic_api import CerebroAnthropic
             return CerebroAnthropic(cfg)

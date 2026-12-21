@@ -294,6 +294,15 @@ def atualizacoes_buscar():
     return {"buscando": True}
 
 
+@rotas.post("/atualizacoes/modelo/{mid}/remover")
+def atualizacoes_remover_modelo(mid: str):
+    """21/12: tira da fila do cérebro um modelo que a aba Atualizações instalou."""
+    from motor import novidades
+    if not novidades.remover_modelo(config.carregar(), mid):
+        raise HTTPException(404, "esse modelo não está na lista dos instalados pela aba")
+    return {"removido": mid}
+
+
 @rotas.post("/atualizacoes/{ident}/desfazer")
 def atualizacoes_desfazer(ident: str):
     from motor import novidades

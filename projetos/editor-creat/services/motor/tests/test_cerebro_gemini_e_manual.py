@@ -36,7 +36,9 @@ def test_gemini_dirige_valida_e_remenda(monkeypatch):
     monkeypatch.setattr(G.urllib.request, "urlopen", lambda rq, timeout=0: chamadas.append(rq) or next(respostas))
     d, uso = G.CerebroGemini().dirigir(sistema="s", catalogo_txt="cat", pedido_txt="p", esquema=ESQUEMA)
     assert d == {"conceito": "curto"} and uso["correcoes"] == 1 and uso["cerebro"] == "gemini" and uso["custo_usd"] > 0
-    assert "key=AQ.teste" in chamadas[0].full_url and G.MODELOS[0] in chamadas[0].full_url
+    # 21/12: a chave vai só no cabeçalho (nunca na URL, que pode aparecer em log de erro)
+    assert chamadas[0].get_header("X-goog-api-key") == "AQ.teste" and "AQ.teste" not in chamadas[0].full_url
+    assert G.MODELOS[0] in chamadas[0].full_url
 
 
 def test_gemini_sem_chave_nao_liga(monkeypatch):

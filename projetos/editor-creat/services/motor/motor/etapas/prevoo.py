@@ -327,7 +327,7 @@ def fatos_do_cache(edl: dict, cfg, contexto: str | None) -> str | None:
     import json
     try:
         from motor.etapas import fatos
-        if os.environ.get("EDITOR_FATOS", "1").strip() == "0" or cfg.provedor_efetivo("cerebro") != "anthropic":
+        if os.environ.get("EDITOR_FATOS", "1").strip() == "0" or not fatos.provedores(cfg):   # 21/12: Claude ou Gemini
             return None
         alegs = fatos.alegacoes(edl)
         if not alegs:

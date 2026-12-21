@@ -130,6 +130,30 @@ def claude_sem_credito() -> bool:
     return bool(_claude_sem_credito_em) and time.time() - _claude_sem_credito_em < SEM_CREDITO_VALE_S
 
 
+def sem_credito(status: int | None, texto: str) -> bool:
+    """A resposta do Claude é de falta de crédito (402, ou 400/403 com a mensagem de saldo/cobrança)?"""
+    baixo = (texto or "").lower()
+    if status is None:
+        return "credit balance" in baixo or "purchase credits" in baixo
+    return status == 402 or (status in (400, 403) and any(x in baixo for x in ("credit balance", "billing", "purchase credits")))
+
+
+def erro_sem_credito(e: BaseException) -> bool:
+    """A exceção (do SDK da Anthropic ou embrulhada) diz que o Claude está sem crédito?"""
+    status = getattr(e, "status_code", None)
+    if status is None:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+    return sem_credito(status if isinstance(status, int) else None, str(e))
+
+
+def marcar_se_sem_credito(e: BaseException) -> bool:
+    """21/12: quem viu o Claude responder "sem crédito" marca o processo; ninguém tenta o Claude de novo por SEM_CREDITO_VALE_S."""
+    if erro_sem_credito(e):
+        marcar_claude_sem_credito()
+        return True
+    return False
+
+
 def cerebro_conversa(cfg) -> str:
     """Quem responde na conversa: "falso" (testes), "gemini" ou "anthropic".
     Gemini quando: EDITOR_CONVERSA_CEREBRO=gemini, EDITOR_MODELO_CONVERSA=gemini-..., a tela Sistema escolheu o Gemini, falta a
@@ -141,7 +165,8 @@ def cerebro_conversa(cfg) -> str:
         return "anthropic"
     if pedido == "gemini" or (os.environ.get("EDITOR_MODELO_CONVERSA") or "").strip().startswith("gemini-"):
         return "gemini"
-    if cerebro_efetivo(cfg) == "gemini" or not tem_chave("anthropic") or claude_sem_credito():
+    # 21/12: sem arquivo da tela, vale o cérebro do servidor (EDITOR_CEREBRO=gemini também manda a conversa direto ao Gemini)
+    if (cerebro_efetivo(cfg) or str(getattr(cfg, "cerebro", "") or "")) == "gemini" or not tem_chave("anthropic") or claude_sem_credito():
         return "gemini"
     return "anthropic"
 

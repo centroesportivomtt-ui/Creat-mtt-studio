@@ -124,30 +124,63 @@ def desfazer_regra(ident: str) -> bool:
             fcntl.flock(trava, fcntl.LOCK_UN)
 
 
+TESTE_MODELO = {"type": "object", "required": ["ok", "tipo"], "additionalProperties": False,
+                "properties": {"ok": {"const": True}, "tipo": {"enum": ["evento", "empresa", "anuncio"]}}}
+SAIDA_TESTE_MODELO = 4096    # 21/12: com 200 tokens o modelo que pensa estourava e só o rápido sem raciocínio passava
+
+
+def _arq_modelos(cfg) -> pathlib.Path:
+    return pathlib.Path(cfg.dados) / "config" / "modelos_extra.json"
+
+
+def _gravar_modelos(cfg, lista: list[str]) -> None:
+    p = _arq_modelos(cfg)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(lista), encoding="utf-8")
+    os.replace(tmp, p)                                   # 21/12: escrita atômica (nunca um arquivo pela metade)
+
+
+def _ler_modelos(cfg) -> list[str]:
+    try:
+        d = json.loads(_arq_modelos(cfg).read_text(encoding="utf-8"))
+        return [m for m in d if isinstance(m, str)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 def _aplicar_modelo(cfg, item: dict) -> bool:
-    """Testa o modelo Gemini novo (uma palavra); se responde, entra na frente da fila do cérebro."""
+    """Testa o modelo Gemini novo com um contrato pequeno, validado, e folga para o raciocínio; se cumpre, entra na fila do
+    cérebro LOGO DEPOIS dos fortes conhecidos (gemini_vertex.ordenar_fila), nunca na frente: o teste prova que ele responde no
+    formato, não que dirige melhor nem quanto custa."""
     mid = str(item.get("modelo_id") or "").strip()
     from motor.cerebro import gemini_vertex
     if not gemini_vertex.serve_de_cerebro(mid):
         return False
-    if mid in gemini_vertex.modelos():
+    if mid in gemini_vertex.modelos(cfg):
         return False
     try:
+        import jsonschema
+
+        from motor.cerebro.anthropic_api import contrato_texto
         g = gemini_vertex.CerebroGemini(cfg)
-        g.fixo, g.modelo = True, mid
-        t, _ = g._gerar(None, ['Responda em JSON: {"ok": true}'], max_saida=200, json_saida=True)   # a direção pede JSON
-        if json.loads(gemini_vertex._json(t)).get("ok") is not True:
-            return False
-    except Exception:  # noqa: BLE001 - a conta não alcança: fica listado, não instala
+        g.modelo = mid
+        t, _ = g._gerar(None, ["Classifique o pedido «vídeo da inauguração da loja com o dono falando» e responda em JSON.\n"
+                               "Contrato:\n" + contrato_texto(TESTE_MODELO)], max_saida=SAIDA_TESTE_MODELO, json_saida=True,
+                        pensar=True, modelo=mid)
+        jsonschema.validate(json.loads(gemini_vertex._json(t)), TESTE_MODELO)
+    except Exception:  # noqa: BLE001 - a conta não alcança ou não cumpre o contrato: fica listado, não instala
         return False
-    p = pathlib.Path(cfg.dados) / "config" / "modelos_extra.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    atuais = []
-    try:
-        atuais = json.loads(p.read_text())
-    except (OSError, ValueError):
-        pass
-    p.write_text(json.dumps([mid] + [m for m in atuais if m != mid]))
+    _gravar_modelos(cfg, [mid] + [m for m in _ler_modelos(cfg) if m != mid])
+    return True
+
+
+def remover_modelo(cfg, mid: str) -> bool:
+    """Tira da fila do cérebro um modelo que a aba Atualizações instalou (o desfazer do modelo, como o da regra)."""
+    atuais = _ler_modelos(cfg)
+    if mid not in atuais:
+        return False
+    _gravar_modelos(cfg, [m for m in atuais if m != mid])
     return True
 
 
@@ -157,7 +190,7 @@ def rodar(cfg) -> dict:
     texto, uso = g._gerar(SISTEMA, [PEDIDO.format(pilha=PILHA, cats="|".join(CATEGORIAS))], max_saida=12000, json_saida=False,
                           ferramentas=[{"googleSearch": {}}])
     try:
-        gastos.registrar(cfg, "atualizações da semana (pesquisa)", uso, servico="gemini")
+        gastos.registrar(cfg, "atualizações da semana (pesquisa)", uso, servico="google")
     except Exception:  # noqa: BLE001
         pass
     d = _json_do_texto(texto)

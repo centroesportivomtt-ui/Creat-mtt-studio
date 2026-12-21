@@ -334,7 +334,7 @@ def _perguntar_gemini(cfg, imagens: list[bytes], texto: str) -> tuple[dict, dict
     g = _G.CerebroGemini(cfg)
     partes = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.standard_b64encode(b).decode()}} for b in imagens]
     partes += [texto, "Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(ESQUEMA_ITENS)]
-    bruto, uso = g._gerar(SISTEMA_ITENS, partes, max_saida=6000, prazo_s=_G.PRAZO_OPCIONAL_S)
+    bruto, uso = g._gerar(SISTEMA_ITENS, partes, max_saida=16000, prazo_s=_G.PRAZO_OPCIONAL_S)   # 21/12: folga para o raciocínio
     obj = json.loads(_G._json(bruto))
     jsonschema.validate(obj, ESQUEMA_ITENS)
     return obj, uso

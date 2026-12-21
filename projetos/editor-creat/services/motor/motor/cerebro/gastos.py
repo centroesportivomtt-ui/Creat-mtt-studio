@@ -28,10 +28,18 @@ def _arq(cfg) -> pathlib.Path:
     return pathlib.Path(cfg.dados) / "gastos.jsonl"
 
 
-def registrar(cfg, o_que: str, uso: dict, *, projeto: str | None = None, versao: str | None = None, servico: str = "anthropic",
+def servico_de(uso: dict) -> str:
+    """De quem é a conta: 'google' quando foi o Gemini (o mesmo nome do olho de IA), 'anthropic' no resto."""
+    if str(uso.get("cerebro") or "") == "gemini" or str(uso.get("modelo") or "").startswith("gemini-"):
+        return "google"
+    return "anthropic"
+
+
+def registrar(cfg, o_que: str, uso: dict, *, projeto: str | None = None, versao: str | None = None, servico: str | None = None,
               ref: str | None = None, quando: str | None = None) -> bool:
-    """True se a linha entrou no livro."""
+    """True se a linha entrou no livro. Sem `servico`, ele sai do uso (21/12: o gasto do Gemini entrava como 'anthropic')."""
     try:
+        servico = servico or servico_de(uso or {})
         custo = round(float(uso.get("custo_usd", 0) or 0), 5)
         if custo <= 0 and not uso.get("estimado"):
             return False                                 # cérebro fixture/sessão: nada a registrar

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import re
 import os
 import time
@@ -16,6 +17,8 @@ import urllib.error
 import urllib.request
 
 from motor.cerebro import orcamento
+
+log = logging.getLogger("motor.cerebro.gemini")
 
 MODELO_PADRAO = "gemini-3.1-pro-preview"
 # Do mais potente para o menos (pedido do dono, 29/11: sempre o mais forte, o crédito é do Google). O que a conta ainda não libera dá 404 e
@@ -99,9 +102,70 @@ COOLDOWN_429_S = 90          # modelo que respondeu 429 (sem cota) descansa isto
 COOLDOWN_FORA_S = 3600       # modelo fora do ar (404) ou que recusa o pedido (400 unsupported) sai da fila por 1 h e depois é tentado de novo
 RODADAS_429 = 3              # voltas na fila inteira com todo mundo em 429 antes de desistir
 PRAZO_PADRAO_S = 600         # teto de uma chamada inteira (tentativas + esperas); precisa ser >= TEMPO_CHAMADA_S
-PRAZO_OPCIONAL_S = 150       # crítico e olho de IA: se não vier nisso, o filme segue sem eles
+PRAZO_OPCIONAL_S = 150       # olho de IA e checagens pequenas: se não vier nisso, o filme segue sem eles
 LEVE_SAIDA = 24000           # saída da chamada leve (pauta, tipo, regra): o raciocínio do modelo conta dentro deste teto
-PRAZO_LEVE_S = 240
+PRAZO_LEVE_S = 300
+
+# 21/12 (pedido do dono: o editor roda só com o Gemini, no nível MÁXIMO de inteligência, sem dar erro). O raciocínio é pedido
+# por modelo, no máximo que cada um aceita (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thinking, lida em
+# 21/12/2026: 3.1 Pro, Carbon e Argon vão até HIGH; Neon e Hydrogen até XHIGH). Modelo fora da tabela (os extras da aba
+# Atualizações, os flash) vai sem o campo: vale o padrão dele. EDITOR_GEMINI_PENSAR baixa o nível sem deploy:
+# max (padrão) | alto | medio | padrao (não envia o campo).
+NIVEIS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
+PENSAR_MAX = {"gemini-3.1-pro-preview": "HIGH", "gemini-4-carbon": "HIGH", "gemini-4-argon": "HIGH",
+              "gemini-4-neon": "XHIGH", "gemini-4-hydrogen": "XHIGH"}
+# O raciocínio conta dentro de maxOutputTokens: a direção e o crítico pensam no máximo e ainda escrevem o JSON inteiro.
+SAIDA_DIRECAO = 64000
+SAIDA_RESERVA = 32000        # modelo que recusa 64000 (400 citando maxOutputTokens) refaz com este teto
+TEMPO_CHAMADA_PENSANDO_S = 540   # chamada que pensa no máximo e escreve uma direção inteira leva mais que uma comum
+PRAZO_DIRECAO_S = 900        # direção: o teto da chamada inteira cabe uma chamada pensando e uma troca de modelo
+PRAZO_CRITICO_S = 600        # 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava
+
+
+def nivel_pensar(modelo: str, rebaixar: int = 0) -> str | None:
+    """O thinkingLevel que vai para este modelo (None = não enviar o campo). `rebaixar` desce n níveis (refazer depois de
+    estourar a saída)."""
+    teto = PENSAR_MAX.get(modelo or "")
+    if not teto or modelo in CerebroGemini._sem_pensar:
+        return None
+    pedido = (os.environ.get("EDITOR_GEMINI_PENSAR") or "max").strip().lower()
+    if pedido in ("padrao", "padrão", "0", "nao", "não", "off"):
+        return None
+    i = NIVEIS.index(teto)
+    if pedido == "alto":
+        i = min(i, NIVEIS.index("HIGH"))
+    elif pedido in ("medio", "médio"):
+        i = min(i, NIVEIS.index("MEDIUM"))
+    return NIVEIS[max(0, i - max(0, int(rebaixar or 0)))]
+
+
+def limitar_nivel(modelo: str, pedido: str | None) -> str | None:
+    """Para a conversa: o nível que ela pediu, sem passar do que o modelo aceita (fora da tabela ou que recusou: None)."""
+    teto = nivel_pensar(modelo)
+    if not teto or str(pedido or "").upper() not in NIVEIS:
+        return None
+    return NIVEIS[min(NIVEIS.index(str(pedido).upper()), NIVEIS.index(teto))]
+
+
+class EstouroGemini(RuntimeError):
+    """O modelo parou em MAX_TOKENS (o raciocínio comeu a saída). A chamada foi cobrada: o custo viaja em `uso_pago`.
+    `definitivo`: repetir o mesmo pedido estoura de novo (quem roda o job não paga outra vez à toa)."""
+    definitivo = True
+
+    def __init__(self, msg: str, *, uso: dict, nivel: str | None):
+        super().__init__(msg)
+        self.uso_pago = uso
+        self.nivel = nivel
+        self.modelo = uso.get("modelo")
+
+
+def juntar_usos(usos: list[dict], **extra) -> dict:
+    """Várias chamadas pagas numa linha só do livro (o modelo e os campos da última, as somas de todas)."""
+    usos = [u for u in usos if isinstance(u, dict)]
+    if not usos:
+        return dict(extra)
+    tot = orcamento.somar(usos)
+    return dict(usos[-1], entrada=tot["entrada"], saida=tot["saida"], custo_usd=tot["custo_usd"], **extra)
 
 
 def modelos(cfg=None) -> tuple:
@@ -123,12 +187,13 @@ _LEVE = re.compile(r"flash|omni|(?<!ge)mini|fast|turbo")     # «gemini» tem «
 
 def ordenar_fila(extra) -> tuple:
     """21/12 (Super Kal do açougue: o «gemini-omni-1.2-flash», instalado pela aba Atualizações, ficou NA FRENTE do Carbon e do 3.1 Pro
-    e dirigiu o filme): modelo novo só entra na frente quando não é da linha rápida. O rápido entra junto dos rápidos, antes do
-    primeiro flash da lista fixa: a direção é sempre do mais forte que responde."""
+    e dirigiu o filme): modelo novo nunca passa na frente dos fortes conhecidos. O teste da aba só prova que ele responde, não
+    que dirige melhor nem quanto custa: ele entra logo depois dos fortes da lista fixa (o que não é da linha rápida antes do que
+    é) e antes do primeiro flash. Para pô-lo na frente, alguém escolhe de propósito (EDITOR_VERTEX_MODELO)."""
     fortes = [m for m in extra if not _LEVE.search(m)]
     leves = [m for m in extra if _LEVE.search(m)]
     k = next((i for i, m in enumerate(MODELOS) if _LEVE.search(m)), len(MODELOS))
-    return tuple(fortes) + MODELOS[:k] + tuple(leves) + MODELOS[k:]
+    return MODELOS[:k] + tuple(fortes) + tuple(leves) + MODELOS[k:]
 
 
 def disponivel() -> bool:
@@ -144,6 +209,8 @@ def _json(t: str) -> str:
     return t[a:b + 1] if a >= 0 and b > a else t
 
 
+
+
 class CerebroGemini:
     nome = "gemini"
     paralelo = True          # 17/12: chamadas HTTP independentes; no ULTRA pensa junto com os outros diretores
@@ -155,6 +222,7 @@ class CerebroGemini:
         from motor.cerebro import escolha
         fixo = escolha.modelo_gemini(cfg)                    # variável do servidor ou a escolha da tela Sistema
         self.fixo = bool(fixo)
+        self._escolhido = fixo or None                       # nunca muda depois daqui (a instância é dividida entre threads)
         self._fila = modelos(cfg)
         self.modelo = fixo or type(self)._melhor or self._fila[0]
 
@@ -164,73 +232,112 @@ class CerebroGemini:
     _melhor: str | None = None              # último modelo que respondeu (vale para o processo todo)
     _descanso: dict = {}                    # modelo -> instante (monotonic) até quando descansa por 429 (vale para o processo todo)
     _fora_do_ar: dict = {}                  # modelo -> instante (monotonic) até quando fica fora da fila por 404/400 unsupported
+    _sem_pensar: set = set()                # 21/12: modelo que respondeu 400 ao thinkingLevel: vai sem o campo (processo todo)
 
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
     def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True,
-               ferramentas: list | None = None, prazo_s: float | None = None) -> tuple[str, dict]:
+               ferramentas: list | None = None, prazo_s: float | None = None, pensar: bool = False, rebaixar: int = 0,
+               modelo: str | None = None) -> tuple[str, dict]:
         """`prazo_s`: teto da chamada inteira, com todas as tentativas e esperas (padrão PRAZO_PADRAO_S). Quem é opcional
-        (crítico, olho de IA, teste da tela Sistema) passa um teto curto para não segurar o filme."""
-        corpo = {"contents": [{"role": "user", "parts": [({"text": t} if isinstance(t, str) else t) for t in partes]}],
-                 "generationConfig": {"maxOutputTokens": max_saida, **({"responseMimeType": "application/json"} if json_saida else {})}}
+        (olho de IA, teste da tela Sistema) passa um teto curto para não segurar o filme.
+        `pensar`: pede o raciocínio no máximo que cada modelo aceita (nivel_pensar), `rebaixar` níveis abaixo.
+        `modelo`: só este modelo, sem fila (o teste de modelo novo da aba Atualizações).
+
+        21/12 (ULTRA com só Gemini: os 3 diretores dividem esta instância em threads): o modelo da vez é uma variável LOCAL.
+        `self.modelo` só espelha, depois da resposta, o último que respondeu (para a tela); nada aqui decide por ele."""
+        base = {"contents": [{"role": "user", "parts": [({"text": t} if isinstance(t, str) else t) for t in partes]}]}
         if ferramentas:                                  # ex.: [{"googleSearch": {}}] (busca na web; não combina com JSON forçado)
-            corpo["tools"] = ferramentas
+            base["tools"] = ferramentas
         if sistema:
-            corpo["systemInstruction"] = {"parts": [{"text": sistema}]}
+            base["systemInstruction"] = {"parts": [{"text": sistema}]}
+        saida_max = int(max_saida)
+
+        def corpo_de(m: str) -> tuple[dict, str | None]:
+            gc: dict = {"maxOutputTokens": saida_max, **({"responseMimeType": "application/json"} if json_saida else {})}
+            nv = nivel_pensar(m, rebaixar) if pensar else None
+            if nv:
+                gc["thinkingConfig"] = {"thinkingLevel": nv}
+            return {**base, "generationConfig": gc}, nv
         ultimo: Exception | None = None
         cls = type(self)
-        fixo = self.fixo                 # 21/12: vira False quando o modelo escolhido fica sem cota e a fila assume (ver o 429)
         fila = list(getattr(self, "_fila", MODELOS))
+        if modelo:
+            fixo, escolhido = True, modelo
+        elif self.fixo:
+            if getattr(self, "_escolhido", None) is None:     # instância montada à mão (testes): o modelo dela é o escolhido
+                self._escolhido = self.modelo
+            fixo, escolhido = True, self._escolhido
+        else:
+            fixo, escolhido = False, None
         prazo = float(prazo_s or PRAZO_PADRAO_S)
         fim = time.monotonic() + prazo
+        tempo_chamada = TEMPO_CHAMADA_PENSANDO_S if pensar else TEMPO_CHAMADA_S
 
         def ordem(fora=()) -> list:
             """Quem tentar agora: a fila manda (do mais forte ao mais fraco). Modelo fora do ar (404/400) fica de fora enquanto
             durar o prazo (a não ser que não sobre ninguém); modelo em descanso por cota (429) vai para o fim."""
             if fixo:
-                return [self.modelo]
+                return [escolhido]
             agora = time.monotonic()
-            base = [m for m in fila if m not in fora] or [self.modelo]
-            base = [m for m in base if cls._fora_do_ar.get(m, 0.0) <= agora] or base
-            vivos = [m for m in base if cls._descanso.get(m, 0.0) <= agora]
-            return vivos + sorted((m for m in base if m not in vivos), key=lambda m: cls._descanso.get(m, 0.0))
-        if fixo:
-            # o escolhido na tela vale a cada chamada (a anterior pode ter passado a vez); descansando por cota, a fila começa já
-            self.modelo = getattr(self, "_escolhido", None) or self.modelo
-            if cls._descanso.get(self.modelo, 0.0) > time.monotonic() and any(m != self.modelo for m in fila):
+            base_f = [m for m in fila if m not in fora] or [fila[0] if fila else MODELO_PADRAO]
+            base_f = [m for m in base_f if cls._fora_do_ar.get(m, 0.0) <= agora] or base_f
+            vivos = [m for m in base_f if cls._descanso.get(m, 0.0) <= agora]
+            return vivos + sorted((m for m in base_f if m not in vivos), key=lambda m: cls._descanso.get(m, 0.0))
+        if fixo and not modelo:
+            # o escolhido na tela vale a cada chamada; descansando por cota, a fila começa já (e ele volta quando o descanso acabar)
+            if cls._descanso.get(escolhido, 0.0) > time.monotonic() and any(m != escolhido for m in fila):
                 fixo = False
         candidatos = ordem()
         tentados: set = set()
         falhas_rede = sobrecarga = quedas = voltas_cota = 0
-        for tentativa in range(6 + 3 * len(fila)):
+        atual = candidatos[0] if candidatos else MODELO_PADRAO
+        nivel = None
+        t0 = time.monotonic()
+        for tentativa in range(8 + 3 * len(fila)):
             if not candidatos:
                 raise RuntimeError(f"Gemini não respondeu: {ultimo}")
             resta = fim - time.monotonic()
             if resta <= 1 and ultimo is not None:               # o teto da chamada inteira (tentativas + esperas) acabou
                 raise RuntimeError(f"Gemini não respondeu em {int(prazo)} s: {ultimo}")
-            self.modelo = candidatos[0]
-            url = f"{BASE}{self.modelo}:generateContent?key={self.chave}"
+            atual = candidatos[0]
+            corpo, nivel = corpo_de(atual)
+            # a chave vai só no cabeçalho (nunca na URL, que pode aparecer em log de erro)
+            url = f"{BASE}{atual}:generateContent"
             t0 = time.monotonic()
             try:
-                rq = urllib.request.Request(url, data=json.dumps(corpo).encode(), headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(rq, timeout=max(5, min(TEMPO_CHAMADA_S, resta))) as f:
+                rq = urllib.request.Request(url, data=json.dumps(corpo).encode(),
+                                            headers={"Content-Type": "application/json", "x-goog-api-key": self.chave})
+                with urllib.request.urlopen(rq, timeout=max(5, min(tempo_chamada, resta))) as f:
                     d = json.loads(f.read())
                 if not fixo:
-                    cls._melhor = self.modelo                     # informativo (tela Sistema); a ordem continua sendo a da fila
-                    cls._descanso.pop(self.modelo, None)
-                    cls._fora_do_ar.pop(self.modelo, None)
+                    cls._melhor = atual                           # informativo (tela Sistema); a ordem continua sendo a da fila
+                    cls._descanso.pop(atual, None)
+                    cls._fora_do_ar.pop(atual, None)
                 break
             except urllib.error.HTTPError as e:
-                ultimo = RuntimeError(f"Gemini HTTP {e.code} ({self.modelo}): {e.read().decode()[:300]}")
-                corpo_erro = str(ultimo).lower()
+                bruto = e.read().decode(errors="replace")
+                if self.chave:
+                    bruto = bruto.replace(self.chave, "***")
+                ultimo = RuntimeError(f"Gemini HTTP {e.code} ({atual}): {bruto[:300]}")
+                corpo_erro = bruto.lower()
+                if e.code == 400 and nivel and "thinking" in corpo_erro:
+                    # 21/12: o modelo não aceita este nível de raciocínio: a MESMA chamada vai sem o campo, e o processo lembra
+                    cls._sem_pensar.add(atual)
+                    log.warning("Gemini: %s recusou o nível de raciocínio %s; segue sem o campo", atual, nivel)
+                    continue
+                if e.code == 400 and saida_max > SAIDA_RESERVA and ("maxoutputtokens" in corpo_erro or "max_output_tokens" in corpo_erro):
+                    saida_max = SAIDA_RESERVA                    # o modelo não aceita o teto grande: o mesmo pedido com o menor
+                    continue
                 recusou = e.code == 400 and ("unsupported" in corpo_erro or "not supported" in corpo_erro) and not fixo
                 if e.code == 404 or recusou:                    # fora do ar, não liberado ou não faz este tipo de pedido: o próximo
                     cls._melhor = None                          # 04/12: o guardado saiu do ar e o editor travava nele
                     if not fixo:                           # 09/12: sai da fila por tempo (antes só saía se o _melhor fosse zerado)
-                        cls._fora_do_ar[self.modelo] = time.monotonic() + COOLDOWN_FORA_S
+                        cls._fora_do_ar[atual] = time.monotonic() + COOLDOWN_FORA_S
                     feito = candidatos.pop(0)
-                    if not candidatos:
-                        candidatos = [m for m in fila if m != feito and m not in tentados]
                     tentados.add(feito)
+                    if not candidatos and not modelo:          # o escolhido na tela saiu do ar: a fila assume (sem dar erro)
+                        fixo = False
+                        candidatos = [m for m in ordem() if m not in tentados]
                     if candidatos:
                         continue
                 if e.code not in (429, 500, 502, 503, 504):
@@ -239,8 +346,8 @@ class CerebroGemini:
                     # 09/12 (teste no ar): 429 é cota do modelo, não soluço. Insistir 3 vezes em cada um gastava 3 min e a fila
                     # nunca chegava nos modelos com cota (crítico e olho de IA ficaram sem resposta). Agora o modelo descansa
                     # COOLDOWN_429_S (as chamadas seguintes já pulam ele) e o próximo da fila assume na hora.
-                    cls._descanso[self.modelo] = time.monotonic() + COOLDOWN_429_S
-                    if cls._melhor == self.modelo:
+                    cls._descanso[atual] = time.monotonic() + COOLDOWN_429_S
+                    if cls._melhor == atual:
                         cls._melhor = None
                     tentados.add(candidatos.pop(0))
                     if candidatos:
@@ -260,10 +367,10 @@ class CerebroGemini:
                     voltas_cota += 1
                     espera = min(ESPERA_MAX_S, 10 * voltas_cota)
                     if voltas_cota >= RODADAS_429 or time.monotonic() + espera >= fim:
+                        if modelo:                               # teste de um modelo só: sem cota é a resposta
+                            raise RuntimeError(f"Gemini sem cota agora no modelo testado ({atual}): {ultimo}") from None
                         # 21/12 (pedido do dono: "sem dar erro"): o modelo escolhido na tela sem cota não derruba o filme. A fila
                         # assume, do mais forte ao mais fraco, e a próxima chamada tenta o escolhido de novo
-                        escolhido = self.modelo
-                        self._escolhido = escolhido
                         cls._descanso[escolhido] = time.monotonic() + COOLDOWN_429_S
                         fixo = False
                         tentados.add(escolhido)
@@ -291,32 +398,55 @@ class CerebroGemini:
                 if pendurou:                                    # 09/12: a chamada pendurada não segura o projeto por horas
                     falhas_rede += 1
                     if falhas_rede >= MAX_FALHAS_REDE:
-                        raise RuntimeError(f"Gemini não respondeu ({self.modelo}, {falhas_rede} tentativas): {e}") from None
-                    outros = [m for m in fila if m != self.modelo and m not in tentados]
+                        raise RuntimeError(f"Gemini não respondeu ({atual}, {falhas_rede} tentativas): {e}") from None
+                    outros = [m for m in fila if m != atual and m not in tentados]
                     if outros and not fixo:                # modelo lento: o próximo da fila assume, como na sobrecarga
                         cls._melhor = None
-                        tentados.add(self.modelo)
+                        tentados.add(atual)
                         candidatos = outros
                         continue
                 else:                                           # queda rápida (DNS, conexão recusada): mais fôlego, espera curta
                     quedas += 1
                     if quedas >= MAX_QUEDAS_REDE:
-                        raise RuntimeError(f"Gemini fora de alcance ({self.modelo}, {quedas} tentativas): {e}") from None
+                        raise RuntimeError(f"Gemini fora de alcance ({atual}, {quedas} tentativas): {e}") from None
                     time.sleep(min(ESPERA_MAX_S, 2 * (2 ** (quedas - 1))))
                     continue
             time.sleep(max(0.0, min(ESPERA_MAX_S, 2 * (2 ** min(tentativa, 5)), fim - time.monotonic())))
         else:
             raise RuntimeError(f"Gemini não respondeu: {ultimo}")
+        self.modelo = atual                                   # só para a tela (o último que respondeu nesta instância)
         c = (d.get("candidates") or [{}])[0]
         texto = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
-        if c.get("finishReason") == "MAX_TOKENS":
-            raise RuntimeError("o Gemini estourou o limite de saída")
         m = d.get("usageMetadata") or {}
         entrada, saida = int(m.get("promptTokenCount", 0) or 0), int((m.get("candidatesTokenCount", 0) or 0) + (m.get("thoughtsTokenCount", 0) or 0))
-        pe, ps = precos(self.modelo)
-        uso = {"modelo": self.modelo, "entrada": entrada, "entrada_cache": 0, "cache_escrito": 0, "saida": saida,
+        pe, ps = precos(atual)
+        uso = {"modelo": atual, "entrada": entrada, "entrada_cache": 0, "cache_escrito": 0, "saida": saida,
                "custo_usd": round((entrada * pe + saida * ps) / 1e6, 5), "estimado": True, "cerebro": "gemini", "s": round(time.monotonic() - t0, 1)}
+        if nivel:
+            uso["pensar"] = nivel
+        buscas = (c.get("groundingMetadata") or {}).get("webSearchQueries") or []
+        if buscas:
+            uso["buscas"] = len(buscas)
+        if c.get("finishReason") == "MAX_TOKENS":
+            # 21/12: a chamada foi cobrada; o custo viaja na exceção (antes sumia do livro)
+            raise EstouroGemini(f"o Gemini estourou o limite de saída ({atual}, raciocínio {nivel or 'padrão'})", uso=uso, nivel=nivel)
         return texto, uso
+
+    def _gerar_pensando(self, sistema: str | None, partes: list, **kw) -> tuple[str, dict]:
+        """O raciocínio no máximo; se o modelo parar em MAX_TOKENS, refaz UMA vez um nível abaixo e soma as duas chamadas no uso.
+        Se a segunda também falhar, a exceção dela leva `uso_pago` com o gasto das duas (nada some do livro)."""
+        try:
+            return self._gerar(sistema, partes, pensar=True, **kw)
+        except EstouroGemini as e1:
+            if not e1.nivel or e1.nivel == NIVEIS[0]:
+                raise
+            log.warning("Gemini: %s estourou a saída pensando em %s; refaz um nível abaixo", e1.modelo, e1.nivel)
+            try:
+                t, u2 = self._gerar(sistema, partes, pensar=True, rebaixar=1, **kw)
+            except Exception as e2:  # noqa: BLE001 - o custo das duas chamadas viaja na exceção
+                e2.uso_pago = juntar_usos([e1.uso_pago, getattr(e2, "uso_pago", None)], falhou=True)
+                raise
+            return t, juntar_usos([e1.uso_pago, u2], refeito_por_limite=True)
 
     def _direcao(self, sistema: str, catalogo_txt: str, cauda: list[str], esquema: dict, prazo_s: float | None = None) -> tuple[dict, dict]:
         from motor.cerebro.anthropic_api import contrato_texto
@@ -324,7 +454,7 @@ class CerebroGemini:
         partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES, COBERTURA,
                   "Responda APENAS com um objeto JSON da direção que cumpra este contrato:\n" + contrato_texto(esquema)]
         usos = []
-        texto, u = self._gerar(sistema, partes, prazo_s=prazo_s)
+        texto, u = self._gerar_pensando(sistema, partes, max_saida=SAIDA_DIRECAO, prazo_s=prazo_s)
         usos.append(u)
 
         def total(**extra) -> dict:
@@ -341,10 +471,12 @@ class CerebroGemini:
             if volta == REMENDOS:
                 break
             try:
-                texto, u = self._gerar(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
-                                                 "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."],
-                                       prazo_s=prazo_s)
+                texto, u = self._gerar_pensando(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
+                                                          "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."],
+                                                max_saida=SAIDA_DIRECAO, prazo_s=prazo_s)
             except Exception as e:  # noqa: BLE001 - 09/12 (revisão): as chamadas anteriores já foram cobradas; o custo viaja na exceção
+                if isinstance(getattr(e, "uso_pago", None), dict):      # 21/12: e o remendo que estourou também foi cobrado
+                    usos.append(e.uso_pago)
                 e.uso_pago = total(falhou=True)
                 raise
             usos.append(u)
@@ -352,7 +484,7 @@ class CerebroGemini:
 
     # --- interface do cérebro
     def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000) -> tuple[dict, dict]:
-        return self._direcao(sistema, catalogo_txt, [pedido_txt], esquema)
+        return self._direcao(sistema, catalogo_txt, [pedido_txt], esquema, prazo_s=PRAZO_DIRECAO_S)
 
     # 16/12 (releitura, onda 5): o crítico adversarial vê os quadros-chave do filme proposto (miniaturas da análise)
     ve_imagens = True
@@ -367,18 +499,19 @@ class CerebroGemini:
                       {"inlineData": {"mimeType": im.get("mime") or "image/jpeg", "data": base64.b64encode(im["dados"]).decode("ascii")}}]
         cauda = [*olhos, pedido_txt, "DIREÇÃO PROPOSTA\n" + json.dumps(direcao, ensure_ascii=False) + "\n\nPROBLEMAS DO RESOLVEDOR\n"
                  + ("\n".join(f"- {p}" for p in problemas) if problemas else "- nenhum") + "\n\n" + prompts_texto("critico")]
-        return self._direcao(sistema, catalogo_txt, cauda, esquema, prazo_s=PRAZO_OPCIONAL_S)   # opcional: não segura o filme
+        # 21/12: o crítico reescreve a direção inteira pensando no máximo; o prazo é o dele (com 150 s ele quase nunca chegava)
+        return self._direcao(sistema, catalogo_txt, cauda, esquema, prazo_s=PRAZO_CRITICO_S)
 
     def leve(self, *, tarefa: str, texto: str, esquema: dict | None = None) -> tuple[dict | str, dict]:
         instr = {"reprovacao": "O dono da creat.MTT reprovou uma versão com o motivo abaixo. Transforme em UMA regra de direção curta e UMA checagem verificável.",
                  "tipo_video": "Classifique o pedido em um tipo: evento, empresa, daily_vlog, anuncio, depoimento, bastidor. Responda só o tipo.",
                  "legenda_post": "Escreva a legenda do post do Instagram em português do Brasil, até 300 caracteres, terminando com @creat.mtt."}.get(tarefa, tarefa)
         # 21/12 (série da batida de loja: a pauta caiu na divisão por palavras): o modelo que pensa gasta a saída com o raciocínio
-        # e 4000 não cabia (o Gemini «estourava o limite» e a reserva era o Claude sem crédito). Folga de sobra, e o contrato vai
-        # escrito no pedido: o Gemini não recebe o esquema por fora como o Claude
+        # e 4000 não cabia (o Gemini «estourava o limite» e a reserva era o Claude sem crédito). Folga de sobra, o raciocínio no
+        # máximo, e o contrato vai escrito no pedido: o Gemini não recebe o esquema por fora como o Claude
         partes = [f"{instr}\n\n{texto}"]
         if esquema:
             from motor.cerebro.anthropic_api import contrato_texto
             partes.append("Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(esquema))
-        t, u = self._gerar(None, partes, max_saida=LEVE_SAIDA, json_saida=bool(esquema), prazo_s=PRAZO_LEVE_S)
+        t, u = self._gerar_pensando(None, partes, max_saida=LEVE_SAIDA, json_saida=bool(esquema), prazo_s=PRAZO_LEVE_S)
         return (json.loads(_json(t)) if esquema else t.strip()), u

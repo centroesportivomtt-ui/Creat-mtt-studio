@@ -6,14 +6,16 @@ porque a pessoa pode ter falado errado, mas na legenda você corrige."
 Roda no começo da montagem, antes de renderizar:
 1. `alegacoes(edl)`: todo número com unidade (ml, litro, kcal, g, %, R$, graus…) que vai para a tela, na legenda ou num
    cartão do motion, vira uma alegação com o trecho, o tempo e onde está.
-2. `conferir(...)`: uma chamada ao cérebro com busca na web (web_search, fonte oficial primeiro: fabricante, rótulo;
+2. `conferir(...)`: uma chamada ao cérebro com busca na web (Claude: web_search; Gemini: busca do Google; fonte oficial primeiro: fabricante, rótulo;
    varejista grande só como reserva) e os quadros do vídeo no momento de cada alegação (o rótulo visível é lido pela visão
    do modelo, o "OCR"). Volta, por alegação: confirmado / corrigido / sem_fonte, com o valor certo, a URL e a data.
 3. `aplicar(...)`: corrige o número na legenda e nos cartões (a fala fica como foi dita; só a tela muda).
 4. O relatório vai em edl.qa.fatos; a checagem de QA `fatos` segura a entrega se sobrar número sem fonte.
 
 Custo: uma chamada por conjunto de alegações (cache pelo conteúdo: refazer a versão não paga de novo), no livro de gastos.
-Desliga com EDITOR_FATOS=0. Sem a chave do cérebro, nada é conferido e o QA avisa (não inventa fonte).
+Desliga com EDITOR_FATOS=0. Sem Claude e sem Gemini, nada é conferido e o QA avisa (não inventa fonte).
+21/12 (o editor passou a rodar só com o Gemini): quem confere segue a escolha da tela Sistema (provedores); o Gemini pergunta com
+a busca do Google (googleSearch) e o gasto entra no livro como 'google'.
 """
 from __future__ import annotations
 
@@ -187,6 +189,65 @@ def perguntar(cfg, alegs: list[dict], contexto: str, quadros: dict[str, bytes]) 
     return _json(texto), uso
 
 
+PRECO_BUSCA_GOOGLE_USD = 0.035    # por consulta da busca do Google no Gemini: NÃO conferido hoje; o maior valor conhecido (o livro erra para cima)
+PRAZO_GEMINI_S = 300
+
+
+def perguntar_gemini(cfg, alegs: list[dict], contexto: str, quadros: dict[str, bytes]) -> tuple[dict, dict]:
+    """A mesma conferência pelo Gemini (EDITOR_VERTEX_KEY), com a busca do Google e os quadros. (resposta, uso em US$)."""
+    import base64
+
+    from motor.cerebro import gemini_vertex as G
+    g = G.CerebroGemini(cfg)
+    partes: list = []
+    for aid, jpg in quadros.items():
+        partes += [f"Quadro do vídeo no momento de {aid}:",
+                   {"inlineData": {"mimeType": "image/jpeg", "data": base64.standard_b64encode(jpg).decode()}}]
+    linhas = [f"Contexto do vídeo: {contexto or '(sem descrição)'}", f"Data de hoje: {time.strftime('%d/%m/%Y')}", "Alegações:"]
+    linhas += [f"- {a['id']} · {a['onde']} aos {a['de']:.1f} s · trecho \"{a['trecho']}\" · frase: \"{a['texto']}\"" for a in alegs]
+    partes.append("\n".join(linhas))
+    # a busca do Google não combina com o JSON forçado: o JSON vem no texto e é lido daqui
+    texto, uso = g._gerar(SISTEMA, partes, max_saida=16000, json_saida=False, ferramentas=[{"googleSearch": {}}],
+                          prazo_s=PRAZO_GEMINI_S)
+    buscas = int(uso.get("buscas", 0) or 0)
+    uso = dict(uso, buscas=buscas, custo_usd=round(float(uso.get("custo_usd") or 0) + buscas * PRECO_BUSCA_GOOGLE_USD, 4))
+    return json.loads(G._json(texto)), uso
+
+
+PROVEDORES = ("anthropic", "gemini")
+SERVICO = {"anthropic": "anthropic", "gemini": "google"}
+ROTULO = {"anthropic": "Claude com busca na web", "gemini": "Gemini com a busca do Google"}
+
+
+def provedores(cfg) -> list[str]:
+    """Quem confere, na ordem: o cérebro escolhido na tela Sistema (ou o do servidor) primeiro, depois o outro, só os que
+    têm chave. O Claude que respondeu "sem crédito" há pouco fica de fora (não é tentado de novo a cada versão)."""
+    from motor.cerebro import escolha
+    try:
+        primeiro = escolha.cerebro_efetivo(cfg) or cfg.provedor_efetivo("cerebro")
+    except Exception:  # noqa: BLE001
+        return []
+    if primeiro not in PROVEDORES:
+        return []                                       # fixture, sessão, local: nada pago roda aqui
+    out = [primeiro] + [x for x in PROVEDORES if x != primeiro and escolha.tem_chave(x)]
+    if escolha.claude_sem_credito():
+        out = [x for x in out if x != "anthropic"]
+    return out
+
+
+def rotulo(cfg) -> str:
+    """O nome da ferramenta para o passo da mesa (quem vai conferir de verdade)."""
+    ps = provedores(cfg)
+    if not ps:
+        return "sem conferência: o motor não tem Claude nem Gemini disponíveis"
+    return ROTULO[ps[0]] + " (fonte oficial) e leitura do rótulo nos quadros"
+
+
+def perguntador(provedor: str):
+    """A função que pergunta a este provedor (lida no módulo na hora: o teste troca uma ou outra)."""
+    return globals()["perguntar_gemini" if provedor == "gemini" else "perguntar"]
+
+
 # ---------------- 3. correção na tela ----------------
 def _numero(s: str) -> str | None:
     m = _SO_NUM.search(s or "")
@@ -283,9 +344,13 @@ def revisar(edl: dict, cfg, fontes=None, *, contexto: str = "", projeto: str | N
     if ja.get("versao") == VERSAO and ja.get("estado") == "conferido" and _chave_cache(alegs, contexto) in (ja.get("chave"), ja.get("chave_saida")):
         return ja                                   # o EDL já foi conferido (e corrigido) nesta mesma forma: não paga de novo
     rel.update(alegacoes=[{k: a[k] for k in ("id", "onde", "de", "ate", "trecho", "texto")} for a in alegs])
-    if cfg.provedor_efetivo("cerebro") != "anthropic":
+    quem = provedores(cfg)
+    if not quem:
+        from motor.cerebro import escolha
         rel["estado"] = "nao_conferido"
-        rel["motivo"] = "este motor está sem a chave do cérebro: os números não foram conferidos"
+        rel["motivo"] = ("o Claude está sem crédito e este motor não tem o Gemini: os números não foram conferidos"
+                         if escolha.claude_sem_credito() else
+                         "este motor está sem Claude e sem Gemini: os números não foram conferidos")
         return _guardar(edl, rel)
     chave = _chave_cache(alegs, contexto)
     arq = pathlib.Path(cfg.dados) / "cache" / "fatos" / f"{chave}.json"
@@ -312,14 +377,27 @@ def revisar(edl: dict, cfg, fontes=None, *, contexto: str = "", projeto: str | N
                     quadros[a["id"]] = jpg
                 elif _tem_plano(edl, t):
                     guardar = False                   # o quadro devia existir e falhou: não congela a resposta no cache
-        from motor.cerebro import gastos
-        try:
-            resp, uso = perguntar(cfg, alegs, contexto, quadros)
-        except Exception as e:  # noqa: BLE001 - API fora, recusa ou JSON inválido: o QA segura, nada é inventado
+        from motor.cerebro import escolha, gastos
+        erro: Exception | None = None
+        for prov in quem:
+            try:
+                resp, uso = perguntador(prov)(cfg, alegs, contexto, quadros)
+            except Exception as e:  # noqa: BLE001 - API fora, recusa ou JSON inválido: o QA segura, nada é inventado
+                if isinstance(getattr(e, "uso_pago", None), dict):      # cobrada e perdida (o Gemini estourou a saída): entra no livro
+                    gastos.registrar(cfg, "fatos", e.uso_pago, projeto=projeto, servico=SERVICO[prov])
+                if prov == "anthropic" and escolha.marcar_se_sem_credito(e):
+                    erro = erro or e
+                    continue                                 # sem crédito não cobra: o próximo confere
+                erro = e                                     # a falha de verdade é a que o dono vê (21/12)
+                break
+            gastos.registrar(cfg, "fatos", {k: uso.get(k) for k in ("modelo", "entrada", "entrada_cache", "saida", "buscas", "custo_usd", "estimado")},
+                             projeto=projeto, servico=SERVICO[prov])
+            break
+        if resp is None:
+            e = erro or RuntimeError("ninguém respondeu")
             rel["estado"] = "falhou"
             rel["motivo"] = f"a conferência falhou ({type(e).__name__}: {str(e)[:160]})"
             return _guardar(edl, rel)
-        gastos.registrar(cfg, "fatos", {k: uso.get(k) for k in ("modelo", "entrada", "entrada_cache", "saida", "buscas", "custo_usd")}, projeto=projeto)
     validos = {a["id"] for a in alegs}
     itens = [it for it in (resp.get("itens") or []) if isinstance(it, dict) and it.get("id") in validos]
     vistos = {it["id"] for it in itens}

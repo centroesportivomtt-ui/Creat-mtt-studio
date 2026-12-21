@@ -21,7 +21,7 @@ def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch, tmp_path):
     monkeypatch.setenv("EDITOR_MEMORIA", str(mem))
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "falsa")
     monkeypatch.setattr(gemini_vertex.CerebroGemini, "_melhor", None)
-    chamadas = []
+    chamadas, testes = [], []
 
     def falso(self, sistema, partes, **k):
         chamadas.append((self.modelo, k.get("ferramentas")))
@@ -35,7 +35,8 @@ def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch, tmp_path):
                  "modelo_id": "gemini-4.5-argon"},
                 {"titulo": "Upscale X", "categoria": "imagem", "o_que_e": "upscale", "ganho": "nitidez", "custo": "US$ 1",
                  "fonte": "https://ex.com/c", "data": "2026-12-02", "aplicacao": "construir"}])
-        return ('{"ok": true}' if k.get("json_saida") else "ok"), {"modelo": self.modelo, "custo_usd": 0.0}
+        testes.append(k)
+        return ('{"ok": true, "tipo": "evento"}' if k.get("json_saida") else "ok"), {"modelo": self.modelo, "custo_usd": 0.0}
     monkeypatch.setattr(gemini_vertex.CerebroGemini, "_gerar", falso)
     cfg = config.carregar()
     assert novidades.precisa_rodar(cfg)
@@ -45,7 +46,13 @@ def test_pesquisa_instala_regra_e_modelo_e_desfaz(dados, monkeypatch, tmp_path):
     assert regra["instalado"].startswith("r_auto_") and modelo["instalado"] == "modelo" and construir["instalado"] is None
     from motor.memoria.loja import Loja
     assert any(r["id"] == regra["instalado"] for r in Loja().regras())
-    assert gemini_vertex.modelos(cfg)[0] == "gemini-4.5-argon"
+    # 21/12: instalado entra depois dos fortes conhecidos (nunca na frente) e o teste dá folga ao raciocínio, só no modelo novo
+    fila = gemini_vertex.modelos(cfg)
+    assert "gemini-4.5-argon" in fila and fila.index("gemini-4.5-argon") > fila.index("gemini-3.1-pro-preview")
+    assert testes and testes[0]["max_saida"] >= 2048 and testes[0]["modelo"] == "gemini-4.5-argon" and testes[0]["pensar"] is True
+    assert json.loads((cfg.dados / "config" / "modelos_extra.json").read_text()) == ["gemini-4.5-argon"]
+    assert novidades.remover_modelo(cfg, "gemini-4.5-argon") and "gemini-4.5-argon" not in gemini_vertex.modelos(cfg)
+    assert not novidades.remover_modelo(cfg, "gemini-4.5-argon")
     assert not novidades.precisa_rodar(cfg)
     assert novidades.desfazer_regra(regra["instalado"]) and not any(r["id"] == regra["instalado"] for r in Loja().regras())
     assert not novidades.desfazer_regra("r_retencao")                 # regra da casa não se desfaz por aqui

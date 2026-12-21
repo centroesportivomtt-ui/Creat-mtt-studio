@@ -754,7 +754,7 @@ def etapa_montagem(ctx) -> dict:
         edl.setdefault("origem", {})["invariantes"] = notas_inv[:20]
     if probs_inv:
         raise ErroDefinitivo("EDL inválido para o render: " + "; ".join(probs_inv[:5]))
-    with passos.passo("montagem.fatos", ferramenta="Claude com busca na web (fonte oficial) e leitura do rótulo nos quadros") as ps_ft:
+    with passos.passo("montagem.fatos", ferramenta=fatos.rotulo(ctx.cfg)) as ps_ft:
         rel_ft = fatos.revisar(edl, ctx.cfg, Fontes(edl, arm, ctx.cfg.dados), contexto=_contexto(ctx, arm, p), projeto=p, trabalho=trabalho / "fatos")
         _achado_fatos(ps_ft, rel_ft or {})
     # corte de fala pelo som (onda 4, D44): só a ponta que a conferência reprovaria muda; a marca em origem.cortes_audio faz a

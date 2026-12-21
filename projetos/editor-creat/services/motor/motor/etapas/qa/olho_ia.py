@@ -427,6 +427,8 @@ def revisores(cfg) -> list[str]:
     from motor.cerebro import escolha                         # 03/12: o cérebro escolhido na tela Sistema olha primeiro
     efetivo = escolha.cerebro_efetivo(cfg) or cfg.provedor_efetivo("cerebro")
     primeiro = fixo if fixo in PROVEDORES else (efetivo if efetivo in PROVEDORES else "anthropic")
+    if escolha.claude_sem_credito():              # 21/12: o Claude respondeu "sem crédito" há pouco; não é tentado de novo
+        tem["anthropic"] = False
     return [x for x in (primeiro, *(y for y in PROVEDORES if y != primeiro)) if tem[x]]
 
 
@@ -576,6 +578,10 @@ def checar(c):
             return (tokens_imagem(geral) + sum(tokens_imagem(q) + (tokens_imagem(z) if z is not None else 0) for _, _, q, z in rs)
                     + orcamento.estimar_tokens(SISTEMA) + 60 * (len(rs) + 2))
         falhas, todos = [], list(riscos)
+        from motor.cerebro import escolha as _esc
+        from motor import config as _C
+        if "anthropic" not in revs and _esc.claude_sem_credito() and _C.chave_anthropic():
+            falhas.append("anthropic: sem crédito (credit balance) há pouco; não foi tentado de novo")   # 21/12: o dono sabe por quê
         for prov in revs:
             modelo = modelo_de(c.cfg, prov)
             riscos, cortados = list(todos), 0
@@ -603,6 +609,13 @@ def checar(c):
             try:
                 resp, uso = perguntador(prov)(c.cfg, imagens, "\n".join(linhas))
             except Exception as e:  # noqa: BLE001 - API fora, recusa, contrato: vira aviso; as outras checagens seguem valendo
+                if prov == "anthropic":
+                    from motor.cerebro import escolha as _esc
+                    _esc.marcar_se_sem_credito(e)
+                if isinstance(getattr(e, "uso_pago", None), dict):      # 21/12: o Gemini que estourou a saída diz quanto custou
+                    gastos.registrar(c.cfg, "olho_ia_falhou", e.uso_pago, projeto=c.edl.get("projeto"), servico=SERVICO[prov])
+                    falhas.append(f"{prov}: a chamada falhou depois de cobrada ({type(e).__name__}: {str(e)[:140]})")
+                    break
                 if _foi_cobrado(e):
                     # estouro de tokens, recusa ou contrato inválido chegam DEPOIS de a API cobrar: o livro registra o previsto
                     gastos.registrar(c.cfg, "olho_ia_falhou", {"modelo": modelo, "custo_usd": previsto, "estimado": True},

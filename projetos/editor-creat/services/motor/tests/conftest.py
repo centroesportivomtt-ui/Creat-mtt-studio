@@ -25,6 +25,7 @@ def _sem_nuvem_real(monkeypatch):
     # bloco 3 (03/12): o padrão da visão virou "auto" (Gemini quando há EDITOR_VERTEX_KEY). Uma chave real nesta máquina nunca
     # faz a suíte gastar: todo teste começa na visão local, e quem testa o Gemini liga no próprio teste (com _gerar falso).
     monkeypatch.setenv("EDITOR_VISAO", "local")
+    monkeypatch.delenv("EDITOR_GEMINI_PENSAR", raising=False)     # 21/12: o nível de raciocínio do servidor não vaza para o teste
     # 17/12 (frente de tempo): os caches do processo (análises do projeto, busca de b-roll por frase, «existe» do acervo no R2)
     # nunca passam de um teste para o outro (nomes de projeto e de balde se repetem entre testes)
     try:
@@ -40,7 +41,14 @@ def _sem_nuvem_real(monkeypatch):
         from motor.cerebro import gemini_vertex
         monkeypatch.setattr(gemini_vertex.CerebroGemini, "_descanso", {})
         monkeypatch.setattr(gemini_vertex.CerebroGemini, "_fora_do_ar", {})
+        monkeypatch.setattr(gemini_vertex.CerebroGemini, "_sem_pensar", set())
     except Exception:  # noqa: BLE001 - sem o módulo, nada a isolar
+        pass
+    # 21/12: o «Claude sem crédito» vale para o processo; um teste não deixa o Claude marcado para o outro
+    try:
+        from motor.cerebro import escolha
+        monkeypatch.setattr(escolha, "_claude_sem_credito_em", 0.0)
+    except Exception:  # noqa: BLE001
         pass
 
 
