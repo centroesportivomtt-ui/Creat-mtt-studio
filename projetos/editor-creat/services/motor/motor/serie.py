@@ -835,18 +835,26 @@ def _perguntador(ctx, p: str):
     return perguntar
 
 
-def _pauta(ctx, arm, analises, pedido, quer) -> dict:
-    """A pauta guardada desta mesma entrada, ou uma nova (paga uma vez só). O id da série e o dos irmãos saem dela."""
+def _entrada(con, p: str, analises, pedido, quer) -> str:
+    """A assinatura do que a pauta leu. A rodada (`dados.serie_rodada`, só depois de um «dividir de novo») entra na conta: os irmãos novos
+    nunca reusam o id dos que foram apagados (a limpeza deles corre em segundo plano)."""
+    base = [sorted(a["arquivo"]["id"] for a in analises), (pedido or {}).get("texto"), (pedido or {}).get("duracao_alvo"), quer]
+    rodada = int(_dados(con, p).get("serie_rodada") or 0)
+    return hashlib.sha256(json.dumps(base + ([rodada] if rodada else []), ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _pauta(ctx, arm, analises, pedido, quer, pronta: dict | None = None) -> dict:
+    """A pauta guardada desta mesma entrada, ou uma nova (paga uma vez só). O id da série e o dos irmãos saem dela. `pronta`: a pauta que o
+    «dividir de novo» já pagou (não pergunta de novo)."""
     p = ctx.projeto
-    entrada = hashlib.sha256(json.dumps([sorted(a["arquivo"]["id"] for a in analises), (pedido or {}).get("texto"), (pedido or {}).get("duracao_alvo"), quer],
-                                        ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    entrada = _entrada(ctx.con, p, analises, pedido, quer)
     chave = f"projetos/{p}/pauta.json"
     guardada = arm.ler_json(chave) if arm.existe(chave) else {}
     if guardada.get("entrada") == entrada:
         return guardada
     limpar_nao_nascidos(ctx.con, arm, p, guardada)
     ctx.progresso(0.17, "Seu pedido fala em mais de um filme: dividindo o material por assunto.")
-    pl = {**planejar(analises, pedido, quer, _perguntador(ctx, p)), "entrada": entrada, "quer": quer,
+    pl = {**(pronta or planejar(analises, pedido, quer, _perguntador(ctx, p))), "entrada": entrada, "quer": quer,
           "id": "s_" + hashlib.sha256(f"{p}|{entrada}".encode()).hexdigest()[:10]}
     if not pl["filmes"]:
         porque = "".join(f" «{x['titulo']}»: {x['motivo']}." for x in pl["fora"][:MAX_FILMES])
@@ -865,10 +873,10 @@ def _mesmo(a: dict | None, b: dict | None) -> bool:
     return all((a or {}).get(k) == (b or {}).get(k) for k in ("texto", "criado_em", "duracao_alvo", "ajustes_de"))
 
 
-def _abrir(ctx, arm, analises, pedido, quer) -> dict | None:
+def _abrir(ctx, arm, analises, pedido, quer, pronta: dict | None = None) -> dict | None:
     from motor.conversa import acoes
     con, p = ctx.con, ctx.projeto
-    pl = _pauta(ctx, arm, analises, pedido, quer)
+    pl = _pauta(ctx, arm, analises, pedido, quer, pronta)
     filmes = pl["filmes"]
     if not filmes:
         return None
@@ -949,13 +957,17 @@ def preparar(ctx, arm, analises: list[dict], pedido: dict | None) -> tuple[dict 
     # 21/12 (revisão): o pedido desta etapa foi lido antes do ouvido fino e do alinhamento (minutos). Relê agora, confere de novo na transação que abre a
     # série e regrava sempre sobre o que está no disco: o pedido que o dono mandou no meio nunca é apagado pelo antigo.
     pedido = arm.pedido(p) or pedido
-    s = _dados(ctx.con, p).get("serie")
+    d0 = _dados(ctx.con, p)
+    s = d0.get("serie")
+    if s and d0.get("serie_refazer"):
+        s = _redividir(ctx, arm, analises, pedido, s)
+        pedido = arm.pedido(p) or pedido
     if not s:
         quer = serie_do_pedido(pedido)
         if quer is None:
             return pedido, analises
         try:
-            s = _abrir(ctx, arm, analises, pedido, quer)
+            s = _abrir(ctx, arm, analises, pedido, quer, _PRONTA.pop(p, None))
         except _PedidoMudou:
             return preparar(ctx, arm, analises, None)
         except Exception as e:  # noqa: BLE001
@@ -971,6 +983,118 @@ def preparar(ctx, arm, analises: list[dict], pedido: dict | None) -> tuple[dict 
     if novo != (pedido or {}):
         arm.gravar_json(f"projetos/{p}/pedido.json", novo)
     return novo, do_filme(analises, s)
+
+
+# ================================================================ 4b. dividir de novo
+# 21/12 (batida de loja do Super Kal): o cérebro leve falhou na hora da pauta e a divisão caiu no código, que juntou assunto por palavra
+# («Tiktok e carne», «Árvore e animado»). Quem tem `dados.serie` nunca abria série de novo, então os cinco filmes ficariam assim para
+# sempre. «Dividir de novo» (POST /projetos/{pid}/serie/refazer) pergunta outra vez ao cérebro e, SÓ se ele responder com uma pauta que
+# fica de pé, troca a série: os irmãos que nunca começaram saem e nascem os novos. Sem resposta boa, nada muda.
+def recusa_refazer(con, pid: str, *, meu_job: bool = False) -> str | None:
+    """Por que a divisão desta série NÃO pode ser refeita agora (None = pode): só pelo filme 1, antes da entrega dele e com os outros ainda
+    sem começar. `meu_job`: quem pergunta é o próprio job do catálogo deste projeto."""
+    s = _dados(con, pid).get("serie")
+    if not resumo(s):
+        return "este projeto não faz parte de uma série de filmes"
+    if int(s.get("n") or 0) != 1:
+        return "a divisão se refaz pelo filme 1 da série"
+    if s.get("entregue"):
+        return "o filme 1 já foi entregue; a divisão fica como está"
+    if not meu_job and con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa<>'espelho' AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+        return "o editor ainda está trabalhando neste projeto; espere terminar (ou pare)"
+    for f in irmaos(con, s):
+        if f["projeto"] != pid and not (f["estado"] in (ESPERANDO, "parado") and _nunca_comecou(con, f["projeto"])):
+            return f"o filme {f['n']} («{f['titulo']}») já começou; a divisão fica como está"
+    return None
+
+
+def pedir_refazer(con, pid: str) -> str | None:
+    """A rota: marca o pedido de dividir de novo e põe o catálogo na fila. Devolve a recusa, ou None quando marcou."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        porque = recusa_refazer(con, pid)
+        if porque is None:
+            d = _dados(con, pid)
+            d["serie_refazer"] = True
+            for k in ("precisa_de_voce", "volta_final_de", "volta_mecanica_de", "voltas_pagas", "barradas_portao"):   # como um pedido novo:
+                d.pop(k, None)                                                                             # as cotas da rodada antiga não valem
+            d["correcoes_auto"] = 0
+            con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+            banco.enfileirar(con, "catalogo", pid, prioridade=3)
+            banco.mudar_estado(con, pid, "catalogando", "Dividindo o material de novo por assunto.")
+        con.execute("COMMIT")
+        return porque
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def sem_serie(pedido: dict | None, serie: dict | None) -> dict:
+    """O pedido do dono como era antes de a série escrever nele (`serie` e a duração que ela preencheu)."""
+    from motor.etapas import duracao_pedida as DP
+    p = pedido or {}
+    out = {k: v for k, v in p.items() if k != "serie"}
+    if isinstance(p.get("serie"), dict) and (serie or {}).get("duracao") and DP._em_segundos(p.get("texto")) is None:
+        try:
+            if float(p.get("duracao_alvo") or 0) == float(serie["duracao"]):
+                out.pop("duracao_alvo", None)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def _desmarcar(con, p: str, **novos) -> None:
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        d = _dados(con, p)
+        d.pop("serie_refazer", None)
+        for k, v in novos.items():
+            if v is None:
+                d.pop(k, None)
+            else:
+                d[k] = v
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), p))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def _redividir(ctx, arm, analises, pedido, s: dict) -> dict | None:
+    """Dentro do catálogo do filme 1. Devolve a série que vale: a mesma (nada mudou) ou None (a antiga saiu; `preparar` abre a nova com a
+    pauta já paga, guardada em `ctx` por `_PRONTA`)."""
+    from motor import apagar
+    con, p = ctx.con, ctx.projeto
+
+    def fica(frase: str) -> dict:
+        _desmarcar(con, p)
+        banco.emitir(con, p, "aviso", mensagem=frase)
+        return s
+    porque = recusa_refazer(con, p, meu_job=True)
+    if porque:
+        return fica(f"Não dividi de novo: {porque}.")
+    limpo = sem_serie(pedido, s)
+    quer = serie_do_pedido(limpo)
+    perguntar = _perguntador(ctx, p)
+    if quer is None or perguntar is None:
+        return fica("Não dividi de novo: o cérebro não está disponível agora. A divisão continua a mesma.")
+    ctx.progresso(0.17, "Dividindo o material de novo por assunto, com o cérebro.")
+    pl = planejar(analises, limpo, quer, perguntar)
+    if pl.get("por") != "ia" or len(pl.get("filmes") or []) < MIN_FILMES:
+        return fica("Tentei dividir de novo e o cérebro não devolveu uma divisão melhor. A divisão continua a mesma.")
+    velhos = [f for f in irmaos(con, s) if f["projeto"] != p]
+    for f in velhos:
+        try:
+            apagar.apagar(ctx.cfg, f["projeto"], f["nome"])
+        except apagar.Recusa as e:
+            return fica(f"Não dividi de novo: o filme {f['n']} não pôde sair ({e}). A divisão continua a mesma.")
+    _desmarcar(con, p, serie=None, serie_rodada=int(_dados(con, p).get("serie_rodada") or 0) + 1)
+    arm.gravar_json(f"projetos/{p}/pedido.json", limpo)
+    _PRONTA[p] = pl
+    return None
+
+
+_PRONTA: dict[str, dict] = {}     # a pauta paga pelo «dividir de novo», entre `_redividir` e `_abrir` do mesmo job (cai o processo: paga de novo, uma vez)
 
 
 # ================================================================ 5. um de cada vez

@@ -162,6 +162,19 @@ def soltar_da_serie(pid: str):
         return r
 
 
+@rotas.post("/projetos/{pid}/serie/refazer", status_code=202)
+def refazer_a_serie(pid: str):
+    """21/12: divide o material de novo com o cérebro (a primeira divisão saiu por código, sem ele). Só pelo filme 1, antes da entrega dele e
+    com os outros filmes ainda sem começar; se o cérebro não devolver uma divisão que fique de pé, nada muda. 409 com o motivo."""
+    from motor import serie
+    with _con() as con:
+        _projeto(con, pid)
+        porque = serie.pedir_refazer(con, pid)
+        if porque:
+            raise HTTPException(409, porque)
+        return {"refazendo": True}
+
+
 def separar_versoes(dados: dict | None, linhas: list[dict]) -> tuple[list[dict], list[dict], set[str]]:
     """16/12 (onda 8): (versões que a tela mostra, tentativas técnicas, ids internos). A regra é a MESMA da lista de versões
     (`motor.api.versoes.interna`): tentativa interna (projetos.dados["internas"]) ou 'tentativa_reprovada' não é versão para o

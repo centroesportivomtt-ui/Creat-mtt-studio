@@ -888,3 +888,76 @@ def test_previa_de_apagar_conta_o_que_os_outros_filmes_usam(tres):
         ed.con.execute("DELETE FROM projetos WHERE id=?", (f["id"],))
     p = apagar.previa(ed.con, ed.pid)
     assert p["fica"] == apagar.FICA and p["vai_apagar"]["bytes"] == 80
+
+
+# ================================================================ 21/12: dividir de novo (a primeira pauta saiu por código, sem o cérebro)
+def _ia_boa(chamadas):
+    def ia(instr, texto, esquema):
+        chamadas.append(1)
+        return {"filmes": [{"titulo": t, "tema": "", "foco": t, "pedacos": ps} for t, ps in
+                           (("Carnes", ["a001", "a002"]), ("Pães", ["a003", "a004"]), ("Frutas", ["a005", "a006"]))], "fora": []}
+    return ia
+
+
+def test_dividir_de_novo_troca_a_serie_quando_o_cerebro_responde(ed, monkeypatch):
+    ed.rodar(ate=lambda: ed.dirigidos)                                   # 1a divisão: por código (sem cérebro)
+    antes = ed.filmes()
+    sid, velhos = antes[0]["dados"]["serie"]["id"], {f["id"] for f in antes[1:]}
+    assert ed.arm.ler_json(f"projetos/{ed.pid}/pauta.json")["por"] == "código" and velhos
+    ed.con.execute("DELETE FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando')", (ed.pid,))      # o dono parou o filme 1
+    chamadas = []
+    monkeypatch.setattr(serie, "_perguntador", lambda ctx, p: _ia_boa(chamadas))
+    assert serie.pedir_refazer(ed.con, ed.pid) is None
+    ed.rodar(ate=lambda: len(ed.dirigidos) >= 2)
+    fs = ed.filmes()
+    assert chamadas == [1] and [f["dados"]["serie"]["titulo"] for f in fs] == ["Carnes", "Pães", "Frutas"]
+    assert fs[0]["id"] == ed.pid and fs[0]["dados"]["serie"]["id"] != sid
+    assert not velhos & set(ed.projetos()) and not velhos & {f["id"] for f in fs}       # os antigos saíram; ids novos
+    assert [f["estado"] for f in fs[1:]] == ["esperando"] * 2
+    p = ed.pedido(ed.pid)
+    assert p["texto"] == PEDIDO_REAL and p["serie"]["titulo"] == "Carnes" and "serie_refazer" not in fs[0]["dados"]
+    assert ed.arm.ler_json(f"projetos/{ed.pid}/pauta.json")["por"] == "ia"
+    ed.rodar()
+    assert all(f["estado"] == "entregue" for f in ed.filmes())
+
+
+def test_dividir_de_novo_sem_resposta_do_cerebro_nao_muda_nada(ed, monkeypatch):
+    ed.rodar(ate=lambda: ed.dirigidos)
+    antes = [(f["id"], f["dados"]["serie"]["titulo"]) for f in ed.filmes()]
+    ed.con.execute("DELETE FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando')", (ed.pid,))
+
+    def cai(instr, texto, esquema):
+        raise RuntimeError("429 sem cota")
+    monkeypatch.setattr(serie, "_perguntador", lambda ctx, p: cai)
+    assert serie.pedir_refazer(ed.con, ed.pid) is None
+    ed.rodar(ate=lambda: len(ed.dirigidos) >= 2)
+    assert [(f["id"], f["dados"]["serie"]["titulo"]) for f in ed.filmes()] == antes
+    assert "serie_refazer" not in ed.filmes()[0]["dados"]
+    assert any("divisão continua a mesma" in (e["mensagem"] or "") for e in banco.eventos_desde(ed.con, ed.pid))
+
+
+def test_dividir_de_novo_recusa_quando_outro_filme_ja_comecou(tres):
+    tres.rodar()                                                          # todos entregues
+    f1 = tres.filmes()[0]
+    assert "já foi entregue" in serie.recusa_refazer(tres.con, f1["id"])
+    assert "filme 1" in serie.recusa_refazer(tres.con, tres.filmes()[1]["id"])
+
+
+def test_dividir_de_novo_recusa_com_o_editor_trabalhando(ed):
+    ed.rodar(ate=lambda: ed.dirigidos)
+    assert ed.con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando')", (ed.pid,)).fetchone()
+    assert "trabalhando" in serie.pedir_refazer(ed.con, ed.pid)
+    assert "serie_refazer" not in ed.filmes()[0]["dados"]
+
+
+def test_dividir_de_novo_na_api(cli, monkeypatch):
+    assert cli.post("/v1/projetos/p_nao_existe/serie/refazer").status_code == 404
+
+
+def test_sem_serie_devolve_o_pedido_do_dono():
+    s = {"id": "s_1", "n": 1, "de": 3, "titulo": "Carnes", "foco": "x", "duracao": 75.0, "titulos": ["Carnes", "Pães"]}
+    p = serie.no_pedido({"texto": "quero videos grandes para postar varios", "projeto": "p_x"}, s)
+    assert p["serie"]["titulo"] == "Carnes" and p["duracao_alvo"] == 75.0
+    assert serie.sem_serie(p, s) == {"texto": "quero videos grandes para postar varios", "projeto": "p_x"}
+    q = serie.no_pedido({"texto": "varios videos de 40 segundos", "projeto": "p_x", "duracao_alvo": 40.0}, s)
+    assert serie.sem_serie(q, s)["duracao_alvo"] == 40.0                  # o número do dono fica
