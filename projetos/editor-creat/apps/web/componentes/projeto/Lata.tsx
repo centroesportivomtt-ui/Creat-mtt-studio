@@ -1,12 +1,14 @@
-// A lata do filme (seção 4.3f): a coluna ao lado do player com o número da versão em Anton, os dados em mono, o selo das
+// A lata do filme (seção 4.3f): a coluna ao lado do player com o nome do filme em Anton ("Filme atual"; nunca número), os dados em mono, o selo das
 // conferências em quadradinhos (verde passou · âmbar aviso · X a lápis segurou), a frase "Passou em 19 de 21" e a
 // etiqueta Aba 71 com o tempo da edição. É o único lugar da página com a Aba 71.
 import { Check } from 'lucide-react';
 
 export type ChecagemLata = { id: string; ok: boolean; bloqueia?: boolean; detalhe?: string };
 
-export default function Lata({ versao, duracao, planos, checagens, nomeChecagem, aprovada, cliente, feitoEm, aoVerConferencia }: {
-  versao: string;
+export default function Lata({ nome, quando, duracao, planos, checagens, nomeChecagem, aprovada, cliente, feitoEm, aoVerConferencia }: {
+  nome: string;
+  /** "16/12, 10:40" */
+  quando: string;
   /** duração lida do arquivo (segundos); null até o player ler os metadados */
   duracao: number | null;
   planos?: number | null;
@@ -23,9 +25,10 @@ export default function Lata({ versao, duracao, planos, checagens, nomeChecagem,
   const ok = checagens?.filter((c) => c.ok).length ?? 0;
   const olho = total - ok;
   return (
-    <aside className="pj-lata" aria-label={`Versão ${versao}`}>
-      <p className="pj-lata__v">{versao}</p>
+    <aside className="pj-lata" aria-label={[nome, quando].filter(Boolean).join(', ')}>
+      <p className="pj-lata__v">{nome}</p>
       <ul className="pj-lata__dados">
+        {quando && <li>{quando}</li>}
         {duracao !== null && <li>{Math.round(duracao)} s</li>}
         {planos ? <li>{planos} planos</li> : null}
         {total > 0 && <li>{total} conferências</li>}

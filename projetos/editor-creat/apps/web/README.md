@@ -14,6 +14,10 @@ MOTOR_URL=http://127.0.0.1:8788 pnpm dev   # ou: pnpm build && pnpm start
 
 Com o motor de verdade: `MOTOR_URL=http://127.0.0.1:8787` e o mesmo `MOTOR_TOKEN` dos dois lados. O site grava o envio no **mesmo** armazenamento local do motor (`$EDITOR_DADOS/armazenamento`), então os dois precisam do mesmo `EDITOR_DADOS`.
 
+## Testes de unidade
+
+`pnpm teste` (Node 22, sem navegador, poucos segundos): nome do filme e tradutor de versão (`lib/versao.ts`: nenhum "V60" chega à tela), estado do projeto ("parou" só com prova, "lendo N de M" pelos arquivos) e envio ao R2.
+
 ## Aceite
 
 ```bash

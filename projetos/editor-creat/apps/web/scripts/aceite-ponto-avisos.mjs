@@ -6,6 +6,7 @@
 // Prints (celular 390x844 e computador) em apps/web/.verificacao/ponto-avisos/.
 // O que o Chromium NÃO prova: o push chegando de verdade (o falso não fala com o serviço de push) e a permissão no iPhone
 // instalado. Para o "ligado", o PushManager e a permissão são simulados na página; o service worker é o real (/sw.js).
+import { telaClassica } from './tela-classica.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -52,6 +53,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
   const motor = (rota, corpo) => fetch(`${MOTOR}/v1/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined }).then((r) => r.json().catch(() => null));
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   const navegador = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}) });
+  telaClassica(navegador, BASE);
   const celular = (colorScheme, extra = {}) => navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR', colorScheme, userAgent: UA_ANDROID, ...extra });
   const erros = [];
   const vigiar = (pg, nome) => {
@@ -184,9 +186,9 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
       descrito: document.querySelector('#conversa-campo')?.getAttribute('aria-describedby') ?? '',
     }));
     const rotulo = await texto(A, '[data-teste=marca-rotulo]');
-    ok('09/12 · comentar 1a: "Comentar aqui" pausa o filme, prende "0:02 · V1" na caixa (com X) e põe o foco no campo, sem tirar o player da tela',
-      depois.pausado && rotulo === '0:02 · V1' && depois.conversa === 'fechada' && depois.foco === 'conversa-campo'
-        && /Soltar o instante 0:02 da V1/.test(depois.soltar) && /conversa-marca/.test(depois.descrito) && /Comentar aqui/.test(nomeBotao ?? ''),
+    ok('09/12 · comentar 1a: "Comentar aqui" pausa o filme, prende "0:02 · filme" na caixa (com X) e põe o foco no campo, sem tirar o player da tela',
+      depois.pausado && rotulo === '0:02 · filme' && depois.conversa === 'fechada' && depois.foco === 'conversa-campo'
+        && /Soltar o instante 0:02 do filme/.test(depois.soltar) && /conversa-marca/.test(depois.descrito) && /Comentar aqui/.test(nomeBotao ?? ''),
       `${rotulo} | pausado ${depois.pausado} | conversa ${depois.conversa} | foco ${depois.foco} | ${depois.soltar} | ${nomeBotao}`);
     await A.locator('[data-teste=marca-sugestao]', { hasText: 'Zoom aqui' }).click();
     await dormir(400);
@@ -221,8 +223,8 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
       const v = document.querySelector('[data-teste=player]');
       return document.querySelector('main')?.dataset.conversa === 'fechada' && v && Math.abs(v.currentTime - 2.6) < 0.3 ? v.currentTime : null;
     }, null, { timeout: 8000 }).then((h) => h.jsonValue()).catch(() => null);
-    ok('09/12 · comentar 1d: no fio, a fala mostra "0:02 · V1" e o toque fecha o fio e leva o player da V1 ao instante marcado (2,6 s)',
-      instanteFio?.endsWith('0:02 · V1') && foi !== null, `etiqueta "${instanteFio}" | player em ${foi}`);
+    ok('09/12 · comentar 1d: no fio, a fala mostra "0:02 · filme" e o toque fecha o fio e leva o player da V1 ao instante marcado (2,6 s)',
+      instanteFio?.endsWith('0:02 · filme') && foi !== null, `etiqueta "${instanteFio}" | player em ${foi}`);
     // o X solta a etiqueta; sem ela, a mensagem volta a sair com tela "fio"
     await A.click('[data-teste=comentar-aqui]');
     await A.waitForSelector('[data-teste=marca-presa]', { timeout: 5000 });
@@ -266,7 +268,7 @@ export async function aceitePontoAvisos({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }
     await D.waitForSelector('[data-teste=marca-presa]', { timeout: 8000 });
     const rotuloD = await texto(D, '[data-teste=marca-rotulo]');
     await print(D, '04-etiqueta-presa-computador', null, { desktop: true });
-    ok('09/12 · comentar 1f: no computador a etiqueta presa também aparece ("0:03 · V1"), sem rolagem lateral', rotuloD === '0:03 · V1', rotuloD);
+    ok('09/12 · comentar 1f: no computador a etiqueta presa também aparece ("0:03 · filme"), sem rolagem lateral', rotuloD === '0:03 · filme', rotuloD);
     await D.click('[data-teste=marca-soltar]');
 
     // ---------- 2. avisos no celular: sem suporte, iPhone fora do app, negado, motor sem avisos, ligado ----------

@@ -16,6 +16,18 @@ function caminhoSeguro(u) {
     return '/projetos';
   }
 }
+// 21/12 (ordem do dono: nada de V1, V2, V3): o aviso chega pronto do motor ("<nome do projeto> · V23", ou "<nome>: a montagem da V3
+// parou") e perde o número aqui. O nome do projeto fica intacto ("Lançamento do V8"). Este arquivo roda sozinho, sem o site, e não
+// sabe qual filme é qual: diz "a versão", nunca "a nova". scripts/teste-versao.mjs confere.
+const semVersao = (t) => {
+  const corpo = t.replace(/\s+·\s+v\d{1,4}\s*$/i, '');
+  const corte = corpo.indexOf(': ');
+  if (corpo !== t || corte < 0) return corpo;
+  const nome = corpo.slice(0, corte + 2);
+  return nome + corpo.slice(corte + 2)
+    .replace(/(igual )à\s+(?:vers[ãa]o\s+)?v\d{1,4}(?!\w)/gi, '$1à de antes')
+    .replace(/(^|\s)([ao]|d[ao]|n[ao]|à|pela|esta)\s+(?:vers[ãa]o\s+)?v\d{1,4}(?=[\s.,;:!?…)]|$)/gi, '$1$2 versão');
+};
 const texto = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 
 self.addEventListener('push', (e) => {
@@ -24,7 +36,7 @@ self.addEventListener('push', (e) => {
   if (!d || typeof d !== 'object') d = {};
   const titulo = texto(d.titulo, 120) || 'Editor creat.MTT';
   const opcoes = {
-    body: texto(d.corpo, 300),
+    body: semVersao(texto(d.corpo, 300)),
     data: { url: caminhoSeguro(d.url) },
     icon: '/icone-192.png',
     badge: '/icone-192.png',

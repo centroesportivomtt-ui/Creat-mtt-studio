@@ -3,6 +3,7 @@
 // Sem rede e sem chave. Chamado pelo aceite.mjs depois do aceite da onda 3; também roda sozinho:
 //   ACEITE_BASE=… ACEITE_MOTOR=… MOTOR_TOKEN=… ACEITE_SENHA=… EDITOR_DADOS=… node scripts/aceite-onda4.mjs
 // Prints de celular claro e escuro em apps/web/.verificacao/onda4/.
+import { telaClassica } from './tela-classica.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -61,6 +62,7 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   const motor = (rota, corpo) => fetch(`${MOTOR}/v1/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined }).then((r) => r.json().catch(() => null));
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   const navegador = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}) });
+  telaClassica(navegador, BASE);
   const celular = (colorScheme) => navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR', colorScheme });
   const erros = [];
   // os 4xx provocados de propósito (imagem pequena, 413, 401, 403) aparecem no console como "Failed to load resource": não contam
@@ -293,8 +295,8 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     const gavetaAjuste = await A.waitForSelector('[data-teste=gaveta-ajuste]', { timeout: 8000 }).then(() => true).catch(() => false);
     await A.keyboard.press('Escape');
     await A.waitForFunction(() => !document.querySelector('[data-teste=gaveta-ajuste]'), null, { timeout: 8000 }).catch(() => {});
-    ok('27/11: projeto segurado pela conferência tem "Pedir ajuste da V1" na barra e abre a gaveta do ajuste',
-      /Pedir ajuste da V1/.test(ajusteBarra) && gavetaAjuste, `${ajusteBarra} | gaveta ${gavetaAjuste}`);
+    ok('27/11: projeto segurado pela conferência tem "Pedir ajuste" na barra (sem número de versão) e abre a gaveta do ajuste',
+      ajusteBarra === 'Pedir ajuste' && gavetaAjuste, `${ajusteBarra} | gaveta ${gavetaAjuste}`);
     await print(A, '06-segurada-convite', 'escuro', '[data-teste=segurada-convite]');
     await print(B, '06-segurada-convite', 'claro', '[data-teste=segurada-convite]');
     await A.click('[data-teste=assistir-segurada]');
@@ -328,8 +330,8 @@ export async function aceiteOnda4({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await B.waitForSelector('[data-teste=player-segurada]', { timeout: 15000 });
     await print(B, '07-segurada-aberta', 'claro', '[data-teste=player-segurada]');
     await print(B, '08-segurada-motivos', 'claro', '[data-teste=segurada-motivos]');
-    ok('onda 4 · 6.4a: projeto em reprovado_qa mostra "Assistir a V1 segurada"; o player abre com a faixa NÃO ENTREGUE e os motivos em frase do dono',
-      /A conferência segurou a V1/.test(convite) && /não baixa, não tem link e não vai para o cliente/.test(convite) && naBarra === 1 && Boolean(pronto)
+    ok('onda 4 · 6.4a: projeto em reprovado_qa convida a assistir (sem número de versão); o player abre com a faixa NÃO ENTREGUE e os motivos em frase do dono',
+      /A conferência achou um defeito e segurou a nova versão/.test(convite) && !/\bV\d/i.test(convite) && /não baixa, não tem link e não vai para o cliente/.test(convite) && naBarra === 1 && Boolean(pronto)
         && /não entregue/i.test(player.faixa) && JSON.stringify(player.motivos) === JSON.stringify(['fala_cortada', 'voz_externa', 'cobertura_sintonia', 'tom_sala_sem_voz'])
         && /Uma fala foi cortada antes de terminar/.test(player.frases) && /aos 0:04/.test(player.frases) && /não compartilha/.test(player.regra),
       `${convite.slice(0, 90)} | barra ${naBarra} | ${player.faixa} | ${player.motivos.join(',')} | duração ${pronto}`);

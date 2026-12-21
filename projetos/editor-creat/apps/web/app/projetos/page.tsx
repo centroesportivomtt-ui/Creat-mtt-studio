@@ -4,35 +4,51 @@ import { OctagonPause } from 'lucide-react';
 import ListaProjetos, { type CartaoDados } from '@/componentes/ListaProjetos';
 import { motor, motorJson } from '@/lib/motor';
 import { exigirSessao, usuarioAtual } from '@/lib/sessao';
-import type { Projeto, ResumoProjeto } from '@/lib/estados';
+import type { Evento, Projeto, ResumoProjeto } from '@/lib/estados';
+import { caminhoDoFio, noPrazo, quemAbrir, resumoDoFio, UM_MS } from '@/lib/inicio';
+import AtualizaLista from '@/componentes/AtualizaLista';
+import { trabalhoAtivo } from '@/lib/estadoUnico';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Projetos' };
 
-// O resumo da lista não traz versões nem aprovação: para quem tem versão (entregue ou segurado), o início busca o projeto
-// inteiro e confere a capa no motor, para o cartão dizer a verdade (pronta x aprovada) e mostrar o quadro real.
-const COM_VERSAO = new Set(['entregue', 'reprovado_qa']);
-const MAX_DETALHE = 24;
-
+// O resumo da lista não traz versões, aprovação, vídeos lidos nem trabalhos do motor: o início abre os projetos para o cartão dizer
+// a verdade (pronto x aprovado, "lendo 13 de 23", parado x na fila) e confere a capa. Cotas, prazo e ordem moram em lib/inicio.ts.
+const capasVistas = new Map<string, string>();       // capa que já foi conferida não é perguntada de novo a cada releitura
 async function capaDe(pid: string, projeto: Projeto): Promise<string | null> {
   const v = [...(projeto.versoes ?? [])].reverse().find((x) => x.estado === 'entregue');
   if (!v) return null;
   const chave = `saidas/${pid}/${v.id}/capa.jpg`;
+  const vista = capasVistas.get(chave);
+  if (vista) return vista;
   try {
     // HEAD: só confere que a capa existe (o motor responde HEAD nos arquivos); sem corpo, sem esperar download
-    const r = await motor(`/v1/arquivos/${chave}`, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
-    return r.ok ? `/api/motor/v1/arquivos/${chave}` : null;
+    const r = await motor(`/v1/arquivos/${chave}`, { method: 'HEAD', signal: AbortSignal.timeout(1500) });
+    if (!r.ok) return null;
+    if (capasVistas.size > 500) capasVistas.clear();
+    capasVistas.set(chave, `/api/motor/v1/arquivos/${chave}`);
+    return `/api/motor/v1/arquivos/${chave}`;
   } catch { return null; }
 }
 
+async function fioCurto(pid: string): Promise<Evento[]> {
+  try {
+    const r = await motor(caminhoDoFio(pid), { signal: AbortSignal.timeout(UM_MS) });
+    return r.ok ? resumoDoFio(await r.text()) : [];
+  } catch { return []; }
+}
+
 async function detalhar(lista: ResumoProjeto[]): Promise<CartaoDados[]> {
-  const alvo = new Set(lista.filter((p) => COM_VERSAO.has(p.estado)).slice(0, MAX_DETALHE).map((p) => p.id));
-  return Promise.all(lista.map(async (resumo): Promise<CartaoDados> => {
-    if (!alvo.has(resumo.id)) return { resumo };
-    const r = await motorJson<Projeto>(`/v1/projetos/${resumo.id}`);
-    if (!r.ok) return { resumo };
-    return { resumo, projeto: r.dados, capa: await capaDe(resumo.id, r.dados) };
-  }));
+  const abertos = await noPrazo(quemAbrir(lista), async (pid): Promise<Omit<CartaoDados, 'resumo'>> => {
+    const r = await motorJson<Projeto>(`/v1/projetos/${pid}`, { signal: AbortSignal.timeout(UM_MS) });
+    if (!r.ok) throw new Error(r.erro);
+    const p = r.dados;
+    // só quem parou com erro, ou está em edição sem trabalho nenhum na fila, paga a leitura do fio (o último erro e o último sinal)
+    const precisaFio = !['recebendo', 'entregue', 'reprovado_qa', 'parado', 'esperando'].includes(p.estado) && !trabalhoAtivo(p.jobs);
+    const [capa, eventos] = await Promise.all([capaDe(pid, p), precisaFio ? fioCurto(pid) : []]);
+    return { projeto: p, capa, eventos };
+  });
+  return lista.map((resumo) => ({ resumo, ...abertos.get(resumo.id) }));
 }
 
 export default async function Projetos({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -40,11 +56,13 @@ export default async function Projetos({ searchParams }: { searchParams: Promise
   const usuario = (await usuarioAtual()) ?? 'marcos';
   const busca = await searchParams;
   const apagado = busca.apagado === '1';   // volta do "Apagar projeto"
-  const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}`);
+  const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}`, { signal: AbortSignal.timeout(8000) });
+  const andando = r.ok && r.dados.some((p) => !['recebendo', 'entregue', 'reprovado_qa', 'parado', 'erro'].includes(p.estado));
   const lista = r.ok ? r.dados : [];
   const cartoes = r.ok ? await detalhar(lista) : [];
   return (
     <main className="pagina">
+      <AtualizaLista aCada={!r.ok ? 20 : andando ? 30 : 0} />
       <div className="pg-cabeca">
         <h1 className="pg-titulo">Projetos</h1>
         {lista.length > 0 && <span className="pg-contador" data-teste="projetos-resumo">{lista.length} {lista.length === 1 ? 'projeto' : 'projetos'}</span>}
@@ -56,7 +74,7 @@ export default async function Projetos({ searchParams }: { searchParams: Promise
         <div className="cartela" role="alert">
           <OctagonPause aria-hidden="true" />
           <p className="cartela__frase">A equipe não respondeu agora.</p>
-          <p className="cartela__apoio">{r.erro}. A página tenta de novo quando você voltar.</p>
+          <p className="cartela__apoio">{r.erro}. A página tenta de novo sozinha.</p>
         </div>
       ) : lista.length === 0 ? (
         <div className="pg-vazio" data-teste="lista-vazia">

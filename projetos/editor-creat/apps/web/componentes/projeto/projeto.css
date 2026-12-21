@@ -105,7 +105,7 @@
 .pj-pagina .pj-dobra .filme__tc { color: var(--cor-lapis-texto); font-size: var(--t-display); }
 
 .pj-lata { grid-area: lata; display: grid; gap: var(--e2); align-content: start; min-width: 0; }
-.pj-lata__v { margin: 0; font: 400 var(--t-display)/var(--a-display) var(--fonte-display); color: var(--cor-tinta); }
+.pj-lata__v { margin: 0; font: 400 var(--t-titulo)/1.05 var(--fonte-display); text-wrap: balance; color: var(--cor-tinta); }
 .pj-lata__dados {
   list-style: none; margin: 0; padding: 0; display: grid; gap: 2px;
   font: 700 var(--t-dado)/var(--a-dado) var(--fonte-dado); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cor-tinta-2);

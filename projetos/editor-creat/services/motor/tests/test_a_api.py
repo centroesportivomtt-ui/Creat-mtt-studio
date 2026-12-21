@@ -116,3 +116,25 @@ def test_servir_com_range(cli, arm):
     assert cli.get("/v1/arquivos/projetos/p1/pedido.json").status_code == 403
     assert cli.get("/v1/arquivos/saidas/%2E%2E/motor.db").status_code in (400, 404)
     assert cli.head("/v1/arquivos/saidas/p1/v1/final.mp4").headers["content-length"] == "1024"
+
+
+def test_lista_diz_se_o_filme_ja_foi_aprovado(cli):
+    """21/12: a lista de projetos traz `aprovado` do filme entregue mais novo (a v10 vale mais que a v9)."""
+    import json as _j
+    from motor import banco, config
+    pid = cli.post("/v1/projetos", json={"nome": "Aprovado na lista"}).json()["id"]
+
+    def ver():
+        r = next(p for p in cli.get("/v1/projetos").json() if p["id"] == pid)
+        assert "aprovadas" not in r and "filme" not in r
+        return r["aprovado"]
+    assert ver() is False
+    con = banco.conectar(config.carregar().banco)
+    with con:
+        for v in ("v9", "v10"):
+            con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES (?,?,?,?)", (v, pid, "entregue", banco.agora_iso()))
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (_j.dumps({"aprovadas": {"v9": {"em": "x"}}}), pid))
+    assert ver() is False
+    with con:
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (_j.dumps({"aprovadas": {"v10": {"em": "x"}}}), pid))
+    assert ver() is True

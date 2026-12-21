@@ -3,6 +3,7 @@
 // Chamado pelo aceite.mjs depois dos passos de sempre (que continuam iguais); também roda sozinho:
 //   ACEITE_BASE=http://127.0.0.1:3100 ACEITE_MOTOR=http://127.0.0.1:8798 MOTOR_TOKEN=… ACEITE_SENHA=… EDITOR_DADOS=… node scripts/aceite-conversa.mjs
 // Prints de celular, claro e escuro, de cada estado em apps/web/.verificacao/conversa/.
+import { telaClassica } from './tela-classica.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,7 @@ export async function aceiteConversa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
 
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   const navegador = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+  telaClassica(navegador, BASE);
   const celular = (colorScheme, extra = {}) => navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR', colorScheme, permissions: ['microphone'], ...extra });
   const erros = new Map();
   const vigiar = (pg, nome) => {
@@ -340,9 +342,10 @@ export async function aceiteConversa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await print(A, '16-ajuste-feito', 'escuro');
     await print(B, '16-ajuste-feito', 'claro');
     // o outro aparelho recebe pelo fio: espera até 5 s ele alcançar o primeiro antes de comparar (corrida vista 1 vez em 7 rodadas)
-    for (let i = 0; i < 25 && (await idsUnicos(B)).total < (await idsUnicos(A)).total; i++) await A.waitForTimeout(200);
-    const dup2 = await idsUnicos(B);
-    ok('conversa: no fim, o outro aparelho tem o mesmo fio, sem nenhum item repetido', dup2.total === dup2.unicos && dup2.total === (await idsUnicos(A)).total, JSON.stringify({ B: dup2, A: await idsUnicos(A) }));
+    // a mesa segue emitindo eventos: os dois são lidos JUNTOS (ler um e depois o outro acusava diferença que não existia)
+    let [dup2, dupA] = await Promise.all([idsUnicos(B), idsUnicos(A)]);
+    for (let i = 0; i < 50 && dup2.total !== dupA.total; i++) { await A.waitForTimeout(200); [dup2, dupA] = await Promise.all([idsUnicos(B), idsUnicos(A)]); }
+    ok('conversa: no fim, o outro aparelho tem o mesmo fio, sem nenhum item repetido', dup2.total === dup2.unicos && dup2.total === dupA.total, JSON.stringify({ B: dup2, A: dupA }));
 
     // ---------- 8. áudio: gravar → transcrever → texto no campo, nada enviado sem o toque ----------
     const pidAudio = await projetoComMaterial(A, 'Aceite conversa · áudio');
@@ -404,7 +407,7 @@ export async function aceiteConversa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
       await abrirConversa(S);
       await S.fill('[data-teste=conversa-campo]', 'Mensagem escrita antes de a sessão vencer');
       const cookies = await escuro.cookies();
-      await escuro.clearCookies();
+      await escuro.clearCookies({ name: 'ec_sessao' });      // só a sessão vence; a preferência da tela fica
       // Dois caminhos válidos: o toque em Enviar descobre a sessão vencida (a mensagem fica na fila e sai ao voltar), ou uma
       // consulta de fundo da página descobre antes do toque (o texto fica guardado no campo). Nos dois, nada se perde.
       await S.click('[data-teste=conversa-enviar]', { timeout: 5000, noWaitAfter: true }).catch(() => {});

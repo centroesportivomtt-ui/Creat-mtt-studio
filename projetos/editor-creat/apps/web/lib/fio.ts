@@ -12,6 +12,7 @@ import type {
   DadosRascunho, DadosResposta, DadosTurnoFim,
 } from './conversa';
 import { TIPOS_CONVERSA } from './conversa';
+import { dataHora } from './versao';
 
 // os tipos que a tela do projeto ouvia antes (Projeto.tsx): continuam indo para ela, e só eles
 const TIPOS_DO_PROJETO = ['projeto_criado', 'arquivo_recebido', 'etapa_inicio', 'etapa_progresso', 'etapa_fim', 'etapa_erro', 'estado', 'versao_pronta', 'qa_reprovado', 'entregue', 'cliente', 'message'];
@@ -206,7 +207,33 @@ export type Fio = {
   falas: number;                           // mensagens do dono e respostas do Nimbus (para o "abrir a conversa")
 };
 
-export function montarFio(eventos: Evento[], progresso: Record<string, Progresso>): Fio {
+// 21/12 (ordem do dono: nada de V1, V2, V3): aqui, e só aqui, o texto que a equipe e o motor escreveram perde o número de versão.
+// O que o DONO escreveu (fala_dono, a resposta dele, a nota) nunca é mexido. Cada tipo diz quais campos são texto do sistema.
+const TEXTOS: Record<string, string[]> = {
+  fala_editor: ['texto'], ferramenta: ['resumo'], pergunta: ['texto'], resposta: ['detalhe'], turno_fim: ['texto_parcial', 'detalhe'],
+  confirmacao: ['titulo', 'texto_exato', 'faz', 'nao_muda', 'atencao', 'volta', 'botao'], passo: ['achado', 'achado_detalhe', 'conta'],
+  decisao: ['conceito', 'gancho', 'alem_do_pedido', 'critica'], aviso: ['detalhe'], qa_reprovado: ['resumo'], etapa_erro: ['detalhe'],
+};
+/** `exato`: o texto vai entre aspas para o dono confirmar; só sai número que é mesmo de uma versão do projeto */
+type Traduz = (t: string, exato?: boolean) => string;
+export function semNumeroNoEvento(e: Evento, traduz: Traduz): Evento {
+  const d = e.dados as Record<string, unknown> | null;
+  const mensagem = e.mensagem ? traduz(e.mensagem) : e.mensagem;
+  const campos = d ? TEXTOS[e.tipo] : undefined;
+  if (!d || !campos) return mensagem === e.mensagem ? e : { ...e, mensagem };
+  const novo: Record<string, unknown> = { ...d };
+  const nota = d.acao === 'nota';                       // a nota é a frase do dono, entre aspas
+  for (const k of campos) if (typeof d[k] === 'string' && !(nota && k === 'texto_exato')) novo[k] = traduz(d[k] as string, k === 'texto_exato' && d.acao !== 'refazer' && d.acao !== 'trilha');
+  const dentro = (k: string, chaves: string[]) => {
+    if (Array.isArray(d[k])) novo[k] = (d[k] as unknown[]).map((x) => (typeof x === 'string' ? traduz(x) : x && typeof x === 'object'
+      ? { ...x, ...Object.fromEntries(chaves.filter((c) => typeof (x as Record<string, unknown>)[c] === 'string').map((c) => [c, traduz((x as Record<string, string>)[c])])) } : x));
+  };
+  dentro('opcoes', ['rotulo', 'efeito']); dentro('partes', ['rotulo']); dentro('riscos', []);
+  return { ...e, mensagem, dados: novo };
+}
+
+export function montarFio(crus: Evento[], progresso: Record<string, Progresso>, traduz: Traduz = (t) => t): Fio {
+  const eventos = crus.map((e) => semNumeroNoEvento(e, traduz));
   const itens: Item[] = [];
   const porTool = new Map<string, Item & { k: 'ferramenta' | 'pergunta' | 'confirmacao' }>();
   const abertas = new Map<string, LinhaMesa & { k: 'etapa' }>();
@@ -369,7 +396,7 @@ export function montarFio(eventos: Evento[], progresso: Record<string, Progresso
   // progresso fundido no lugar: só a mensagem mais nova da etapa aberta
   for (const [chave, l] of abertas) {
     const p = progresso[chave];
-    if (p?.mensagem) l.progressoMsg = p.mensagem;
+    if (p?.mensagem) l.progressoMsg = traduz(p.mensagem);
   }
   // a mesa interrompida (o editor reiniciou no meio) não fica pulsando: o passo raiz 'interrompido' fecha a linha
   for (const l of ultimaLinha.values()) {
@@ -415,7 +442,7 @@ export function progressoDe(progresso: Record<string, Progresso>, etapa: string,
 // ---------------- rodadas (onda 5: a página do Kal tinha 116 mil px no celular) ----------------
 // A mesa vira blocos na ordem do tempo: a LEITURA dos vídeos (uma etapa por arquivo: ingest e análise) é um bloco só, e
 // cada RODADA (catálogo/direção → montagem → conferência → entrega de uma versão) é outro. Na tela, a leitura vira uma
-// linha ("Leu 56 vídeos · 3 min") e as rodadas antigas ficam recolhidas ("V3 · 4 min · conferência reprovou"); só a
+// linha ("Leu 56 vídeos · 3 min") e as rodadas antigas ficam recolhidas ("Rodada de 16/12, 10:40 · 4 min · …"); só a
 // rodada atual fica aberta.
 const ETAPAS_LEITURA = new Set(['ingest', 'analise']);
 export type ResultadoRodada = 'rodando' | 'entregue' | 'reprovou' | 'erro' | 'parou' | 'feito';
@@ -491,7 +518,7 @@ export function duracaoCurta(inicio: string | null, fim: string | number | null)
 const RESULTADO: Record<ResultadoRodada, string> = {
   rodando: 'em andamento', entregue: 'entregue', reprovou: 'conferência reprovou', erro: 'parou com erro', parou: 'interrompida', feito: 'feita',
 };
-/** O resumo de uma linha: "V3 · 4 min · conferência reprovou" ou "Leu 56 vídeos · 3 min". */
+/** O resumo de uma linha: "Rodada de 16/12, 10:40 · 4 min · conferência reprovou" ou "Leu 56 vídeos · 3 min". */
 export function resumoBloco(b: Bloco, agora: number): string {
   const dur = duracaoCurta(b.inicio, b.rodando ? agora : b.fim);
   if (b.k === 'leitura') {
@@ -499,5 +526,5 @@ export function resumoBloco(b: Bloco, agora: number): string {
     const cabeca = b.rodando ? `Lendo os vídeos · ${b.lidos} de ${n}` : `Leu ${n} vídeo${n === 1 ? '' : 's'}`;
     return [cabeca, dur, b.problemas ? `${b.problemas} com aviso` : ''].filter(Boolean).join(' · ');
   }
-  return [b.versao ? b.versao.toUpperCase() : 'Rodada', dur, RESULTADO[b.resultado]].filter(Boolean).join(' · ');
+  return [b.inicio ? `Rodada de ${dataHora(b.inicio)}` : 'Rodada', dur, RESULTADO[b.resultado]].filter(Boolean).join(' · ');
 }

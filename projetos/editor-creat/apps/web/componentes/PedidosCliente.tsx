@@ -3,6 +3,7 @@ import { CircleAlert } from 'lucide-react';
 import SeloEstado from '@/componentes/SeloEstado';
 import { useCallback, useEffect, useState } from 'react';
 import { dataCurta, type LinkCliente } from '@/lib/cliente';
+import { dataHora } from '@/lib/versao';
 
 // Caderno: o que os clientes responderam pelos links de aprovação. Pedido de ajuste fica aqui até o dono resolver;
 // só vira regra da casa se o dono reprovar a versão com o motivo dele.
@@ -17,7 +18,7 @@ export default function PedidosCliente() {
   }, []);
   useEffect(() => { carregar(); const t = setInterval(carregar, 20000); return () => clearInterval(t); }, [carregar]);
   if (lista === null) return <p className="pg-nota" aria-busy="true">Lendo as respostas…</p>;
-  if (lista.length === 0) return <p className="pg-nota" data-teste="pedidos-cliente-vazio">Nenhum cliente respondeu ainda. O link sai do botão “Gerar link” na versão entregue.</p>;
+  if (lista.length === 0) return <p className="pg-nota" data-teste="pedidos-cliente-vazio">Nenhum cliente respondeu ainda. O link sai do botão “Gerar o link”, no filme pronto.</p>;
   const abertos = lista.filter((l) => l.resposta === 'ajuste' && !l.tratado);
   return (
     <div data-teste="pedidos-cliente">
@@ -31,7 +32,7 @@ export default function PedidosCliente() {
               <span className="pg-contador">{dataCurta(l.respondido)}</span>
             </p>
             {l.texto && <p className="pg-pedido__texto">“{l.texto}”</p>}
-            <a className="pg-pedido__link" href={`/projetos/${l.projeto}`}>{l.projeto_nome || 'Abrir o projeto'} {l.versao?.toUpperCase()}{l.nome ? ` · ${l.nome}` : ''}</a>
+            <a className="pg-pedido__link" href={`/projetos/${l.projeto}`}>{l.projeto_nome || 'Abrir o projeto'}{l.criado ? ` · link de ${dataHora(l.criado)}` : ''}{l.nome ? ` · ${l.nome}` : ''}</a>
             {l.resposta === 'ajuste' && !l.tratado && (
               <button className="botao botao--sec" type="button" data-teste="pedido-tratar" onClick={async () => {
                 setErro('');

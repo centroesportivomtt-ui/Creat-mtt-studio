@@ -20,11 +20,11 @@ function critica(c: string): string {
   return c;
 }
 
-export default function CartaoDecisao({ d, versao }: { d: DadosDecisao; versao: string | null }) {
+export default function CartaoDecisao({ d }: { d: DadosDecisao }) {
   const riscos = (d.riscos ?? []).filter(Boolean);
   return (
     <li className="decisao" data-teste="decisao">
-      <p className="decisao__cabeca"><Avatar q={FAISCA} /> <span>O que a direção decidiu{versao ? ` · ${versao.toUpperCase()}` : ''}</span></p>
+      <p className="decisao__cabeca"><Avatar q={FAISCA} /> <span>O que a direção decidiu</span></p>
       <dl className="decisao__campos">
         {d.conceito && <><dt>Conceito</dt><dd data-teste="decisao-conceito">{d.conceito}</dd></>}
         {d.gancho && <><dt>Gancho</dt><dd data-teste="decisao-gancho">{d.gancho}</dd></>}

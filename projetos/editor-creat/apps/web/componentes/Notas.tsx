@@ -11,7 +11,7 @@ export function lerNotas(d: unknown): Nota[] {
   return d.filter((n): n is Nota => Boolean(n) && typeof (n as Nota).id === 'string' && typeof (n as Nota).texto === 'string');
 }
 
-export default function Notas({ notas }: { notas: Nota[] }) {
+export default function Notas({ notas, filme }: { notas: Nota[]; filme: (vid: string) => string }) {
   const [todas, setTodas] = useState(false);
   if (!notas.length) return null;
   const ordem = [...notas].reverse();
@@ -23,7 +23,7 @@ export default function Notas({ notas }: { notas: Nota[] }) {
         {lista.map((n) => (
           <li key={n.id} className="notas__item" data-teste="nota">
             {(typeof n.t === 'number' || n.versao) && (
-              <span className="notas__onde">{[typeof n.t === 'number' ? mmss(n.t) : '', n.versao ? n.versao.toUpperCase() : ''].filter(Boolean).join(' · ')}</span>
+              <span className="notas__onde">{[typeof n.t === 'number' ? mmss(n.t) : '', n.versao ? filme(n.versao).replace(/^[oa] /, '') : ''].filter(Boolean).join(' · ')}</span>
             )}
             <p className="notas__texto">{n.texto}</p>
           </li>

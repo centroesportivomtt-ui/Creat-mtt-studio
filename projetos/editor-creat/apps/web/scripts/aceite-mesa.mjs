@@ -3,6 +3,7 @@
 // Sem rede e sem chave. Chamado pelo aceite.mjs depois do aceite da conversa; também roda sozinho:
 //   ACEITE_BASE=… ACEITE_MOTOR=… MOTOR_TOKEN=… ACEITE_SENHA=… EDITOR_DADOS=… node scripts/aceite-mesa.mjs
 // Prints de celular claro e escuro (e desktop) em apps/web/.verificacao/mesa/.
+import { telaClassica } from './tela-classica.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,7 @@ export async function aceiteMesa({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   const motor = (rota, corpo) => fetch(`${MOTOR}/v1/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined }).then((r) => r.json().catch(() => null));
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   const navegador = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}) });
+  telaClassica(navegador, BASE);
   const celular = (colorScheme) => navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR', colorScheme });
   const erros = [];
   const vigiar = (pg, nome) => {

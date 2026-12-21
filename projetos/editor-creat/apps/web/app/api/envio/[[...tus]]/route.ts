@@ -37,7 +37,7 @@ async function criarServidor(): Promise<Server> {
       const p = await motorJson<Projeto>(`/v1/projetos/${projeto}`);
       if (!p.ok) throw erro(p.status === 404 ? 404 : 503, p.status === 404 ? 'projeto não encontrado' : p.erro);
       if (!['recebendo', 'lendo'].includes(p.dados.estado)) {
-        throw erro(409, 'este projeto já está em direção/montagem; crie uma nova versão para mandar material novo');
+        throw erro(409, 'a edição deste projeto já começou e ele não recebe mais vídeos agora');
       }
       return { metadata: { ...m, nome } };
     },

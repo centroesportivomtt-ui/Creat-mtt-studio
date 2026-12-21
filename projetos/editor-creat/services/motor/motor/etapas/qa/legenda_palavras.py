@@ -413,18 +413,18 @@ SEGUE_S = 0.4
 def sem_sobra_da_ponta(pal: list, fonte: list) -> list:
     """21/12 (Super Kal do açougue: legenda «filé», «Boy» e «uma» soltos): o corte procura a pausa e às vezes leva o rabo da frase
     de antes («contra | filé. Contra filé é...») ou a cabeça da de depois («top, uma | linha que...»). A palavra de sobra não vai para a
-    legenda. `pal`: as palavras da peça; `fonte`: todas as da fonte. Só a ponta, uma palavra de cada lado, e a peça fica com duas ou mais."""
+    legenda. `pal`: as palavras da peça; `fonte`: todas as da fonte. Só a ponta, uma palavra de cada lado; a peça nunca fica vazia."""
     out = list(pal or [])
-    if len(out) < 3 or not fonte:
+    if len(out) < 2 or not fonte:
         return out
     seq = sorted((w for w in fonte if len(w) > 2 and str(w[2]).strip()), key=lambda w: float(w[0]))
     a, z = out[0], out[-1]
     antes = next((w for w in reversed(seq) if float(w[0]) < float(a[0]) - 1e-3), None)
     depois = next((w for w in seq if float(w[0]) > float(z[0]) + 1e-3), None)
-    if antes is not None and _FIM_FRASE.search(str(a[2])) and not _FIM_FRASE.search(str(antes[2])) \
+    if len(out) >= 3 and antes is not None and _FIM_FRASE.search(str(a[2])) and not _FIM_FRASE.search(str(antes[2])) \
             and float(a[0]) - float(antes[1]) <= GRUDADA_S:
         out = out[1:]
-    if len(out) >= 3 and depois is not None and _FIM_FRASE.search(str(out[-2][2])) and not _FIM_FRASE.search(str(z[2])) \
+    if len(out) >= 2 and depois is not None and _FIM_FRASE.search(str(out[-2][2])) and not _FIM_FRASE.search(str(z[2])) \
             and float(depois[0]) - float(z[1]) <= SEGUE_S:
         out = out[:-1]
     return out

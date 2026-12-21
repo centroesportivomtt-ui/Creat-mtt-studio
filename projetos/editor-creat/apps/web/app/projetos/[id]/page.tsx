@@ -45,7 +45,9 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
   const pedida = busca.tela === 'nova' ? 'nova' : busca.tela === 'atual' ? 'atual' : null;
   // 18/12 (dono: "já deveria estar no ar com layout novo"): a tela nova é o padrão; ?tela=atual (cookie ec_tela=atual) volta à antiga
   const salva = (await cookies()).get(COOKIE_TELA)?.value !== 'atual';
-  const recebendo = r.dados.estado === 'recebendo' && !(r.dados.dados?.envio_fechado && r.dados.dados?.pedido?.texto);
+  // envio fechado sem pedido ('lendo'): só o dono destrava, e o campo do pedido mora na tela do envio
+  const temPedido = Boolean(r.dados.dados?.pedido?.texto);
+  const recebendo = (r.dados.estado === 'recebendo' && !(r.dados.dados?.envio_fechado && temPedido)) || (r.dados.estado === 'lendo' && !temPedido);
   if ((pedida === 'nova' || (pedida === null && salva)) && !recebendo) {
     return <>{pedida && <ChaveTela valor="nova" />}<ProjetoNovo inicial={r.dados} usuario={u ? USUARIOS[u] : undefined} /></>;
   }

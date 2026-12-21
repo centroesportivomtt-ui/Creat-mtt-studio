@@ -1,6 +1,7 @@
 // Vocabulário da tela nova (especificação "Contagem conferida", seção 6.1): o termo do motor nunca chega ao dono.
 // Tudo o que a tela nova mostra e vem do motor em texto livre passa por `naLinguaDoDono`. Nomes fixos (as 6 promessas, as
 // linguagens, as funções das ferramentas) ficam em tabelas aqui, num lugar só.
+import { semVersao, type OpcoesSemVersao } from './versao';
 
 /** As 6 conferências de acabamento ("as 6 promessas"), na ordem da tela. */
 export const PROMESSAS: { id: string; nome: string }[] = [
@@ -99,13 +100,12 @@ export function naLinguaDoDono(texto: string | null | undefined): string {
  * A frase de `precisa_de_voce.falta` (ou `frase`) sem o que nunca chega à tela: o "Parei antes de gastar mais (…):", o
  * "(e mais N pontos)" e o número de tentativa. Primeira letra maiúscula, ponto no fim.
  */
-export function fraseDaFalta(bruta: string | null | undefined): string {
+export function fraseDaFalta(bruta: string | null | undefined, op?: OpcoesSemVersao): string {
   if (!bruta) return '';
   let t = String(bruta)
     .replace(/^\s*parei antes de gastar mais\s*(\([^)]*\))?\s*:?\s*/i, '')
-    .replace(/\s*\(e mais \d+ pontos?\)/gi, '')
-    .replace(/\bv\d{1,4}\b/gi, 'a nova versão');
-  t = naLinguaDoDono(t).replace(/[\s;:,]+$/, '');
+    .replace(/\s*\(e mais \d+ pontos?\)/gi, '');
+  t = naLinguaDoDono(semVersao(t, op)).replace(/[\s;:,]+$/, '');
   if (!t) return '';
   t = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
@@ -125,10 +125,10 @@ export function comApoio(nome: string): string {
   return a && !n.toLowerCase().includes(a.toLowerCase()) ? `${n}, ${a}` : n;
 }
 
-/** Palavras que nunca podem aparecer na tela nova (o QA visual e o teste procuram por elas). O número técnico minúsculo
- *  ("v12") é proibido; o "V12" maiúsculo é o número mostrado enquanto o motor não manda `numero_mostrado`. */
+/** Palavras que nunca podem aparecer na tela nova (o QA visual e o teste procuram por elas). Número de versão, maiúsculo
+ *  ou minúsculo, é proibido (21/12, ordem do dono: ver lib/versao.ts). */
 export const PROIBIDAS = [/\bEDL\b/, /\bLUT\b/, /\bQA\b/, /\bfps\b/i, /\bducking\b/i, /\bbpm\b/i, /\brender\b/i, /\bpipeline\b/i,
-  /\bupscale\b/i, /\bgl-/i, /After Effects/i, /\bv\d{1,4}\b/, /\bC\d{2}\b/, /\w_\w/];
+  /\bupscale\b/i, /\bgl-/i, /After Effects/i, /\bv\d{1,4}\b/i, /\bC\d{2}\b/, /\w_\w/];
 
 /** Primeira palavra proibida achada no texto (ou null). */
 export function achaProibida(texto: string): string | null {

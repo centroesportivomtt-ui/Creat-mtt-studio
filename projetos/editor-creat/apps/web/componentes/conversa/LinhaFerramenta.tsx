@@ -11,7 +11,9 @@ export default function LinhaFerramenta({ f }: { f: Ferr }) {
   const rodando = f.fase === 'inicio';
   const agora = useAgora(rodando);
   const tempo = rodando ? decorrido(f.inicio, agora) : typeof f.s === 'number' ? segundos(f.s) : decorrido(f.inicio, f.fimTs ?? f.inicio);
-  const entrada = f.entrada && Object.keys(f.entrada).length ? JSON.stringify(f.entrada, null, 2).split('\n') : null;
+  // o id técnico da versão não aparece nem nos bastidores (lib/versao.ts)
+  const visivel = Object.fromEntries(Object.entries(f.entrada ?? {}).filter(([k, v]) => !/^versao/.test(k) && !(typeof v === 'string' && /^v\d{1,4}$/i.test(v))));
+  const entrada = Object.keys(visivel).length ? JSON.stringify(visivel, null, 2).split('\n') : null;
   return (
     <li className="ferr" data-fase={f.fase} data-teste="ferramenta" data-nome={f.nome} data-id={f.id}>
       <details className="ferr__detalhe">

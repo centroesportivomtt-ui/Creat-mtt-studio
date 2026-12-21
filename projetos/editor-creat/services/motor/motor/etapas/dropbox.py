@@ -8,7 +8,7 @@ navegador do backup. Falha volta à fila (3 tentativas) e, no fim, vira um aviso
 projeto nunca vai a "erro" por causa do Dropbox.
 
 17/12 (onda 11, padrão da casa):
-- nome `Empresa - nome do vídeo - V<n>` (n = o número que o dono vê, onda 10; capa termina em "capa"). Empresa é a dona da peça:
+- nome `Empresa - nome do vídeo - filme final` (refeito a pedido do dono: `filme final ajustado`; capa termina em "capa"). Empresa é a dona da peça:
   `dados.dropbox.empresa`, senão a marca do EDL (`origem.marca.nome`: o cliente na peça de cliente, creat.MTT na da casa),
   senão o remetente, senão creat.MTT. O remetente padrão passa a ser a Empresa (antes era sempre "creat.MTT", também na peça
   do Super Kal). Tudo transliterado para ASCII antes do envio, remetente incluído (acento no nome é descartado em silêncio).
@@ -81,7 +81,7 @@ def remetente_do_envio(dados: dict, edl: dict | None = None) -> str:
 
 
 def nomes(dados: dict, nome_projeto: str, versao: str, numero: int | None = None, *, edl: dict | None = None) -> tuple[str, str]:
-    """`Empresa - nome do vídeo - V<n>.mp4` e `... capa.jpg`, sem acento. 17/12 (onda 10): `numero` é o que o dono vê (V1,
+    """`Empresa - nome do vídeo - filme final.mp4` e `... capa.jpg`, sem acento. 17/12 (onda 10): `numero` é o que o dono vê (V1,
     V2... sem tentativa interna); o arquivo nunca leva o id técnico (v29). Nome que já começa pela empresa não a repete."""
     emp = empresa(dados, edl)
     base = sem_acento((dados.get("dropbox") or {}).get("nome") or nome_projeto) or "Filme"
@@ -90,7 +90,11 @@ def nomes(dados: dict, nome_projeto: str, versao: str, numero: int | None = None
         base = m.group(2)
     base = re.sub(r"\s*-?\s*\bversao\s+[0-9]+\s*$", "", base, flags=re.I).strip(" .-") or "Filme"
     n = str(numero) if numero else (versao[1:] if re.match(r"^v[0-9]+\Z", versao) else versao)
-    raiz = sem_acento(f"{emp} - {base} - V{n}", 120)
+    # 21/12 (pedido do dono: "não pode ter essa questão de V1, V2, V3"): o arquivo chama «filme final»; o filme refeito a pedido dele,
+    # «filme final ajustado» (e «ajustado 2»...): o nome continua único, e o Dropbox não cria «(1)»
+    k = int(n) if str(n).isdigit() else 1
+    fim = "filme final" + (" ajustado" if k > 1 else "") + (f" {k - 1}" if k > 2 else "")
+    raiz = f"{sem_acento(f'{emp} - {base}', 95)} - {fim}"
     return f"{raiz}.mp4", f"{raiz} capa.jpg"
 
 

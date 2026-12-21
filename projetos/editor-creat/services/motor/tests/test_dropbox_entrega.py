@@ -65,7 +65,7 @@ def test_envia_filme_e_capa_sem_acento_e_registra(con, dados, tmp_path, monkeypa
     saida = obter("dropbox")(ctx)
     # 17/12 (onda 10): o arquivo leva o número que o dono vê (a v19 é a única versão que ele viu: "versao 1"), nunca o técnico
     # 17/12 (onda 11): padrão da casa "Empresa - nome do vídeo - V<n>" (o nome que já traz a empresa não a repete)
-    assert enviados["arquivos"] == ["creat.MTT - Na Linha - V1.mp4", "creat.MTT - Na Linha - V1 capa.jpg"]
+    assert enviados["arquivos"] == ["creat.MTT - Na Linha - filme final.mp4", "creat.MTT - Na Linha - filme final capa.jpg"]
     assert enviados["url"] == URL and enviados["remetente"] == "creat.MTT" and enviados["existiam"]
     assert saida["versao"] == "v19"
     d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
@@ -79,7 +79,7 @@ def test_nome_padrao_e_o_do_projeto_sem_acento(con, dados, tmp_path, monkeypatch
     nomes = []
     monkeypatch.setattr(backup, "enviar", lambda cfg, arqs, url, **k: (nomes.extend(pathlib.Path(a).name for a in arqs), (True, "ok"))[1])
     obter("dropbox")(_ctx(con, tmp_path))
-    assert nomes[0] == "creat.MTT - A Linha Que Vira Filme versao acao - V1.mp4"
+    assert nomes[0] == "creat.MTT - A Linha Que Vira Filme versao acao - filme final.mp4"
 
 
 def test_falha_do_envio_volta_a_fila_e_nao_registra(con, dados, tmp_path, monkeypatch):

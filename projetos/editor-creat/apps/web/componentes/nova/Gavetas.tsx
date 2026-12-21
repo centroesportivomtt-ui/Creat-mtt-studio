@@ -1,5 +1,5 @@
 'use client';
-// "Dentro da V2" (especificação 3.4): folha de 90% no celular, coluna fixa no computador. Cabeça de 48 com o fechar de 44,
+// "Dentro do filme" (especificação 3.4): folha de 90% no celular, coluna fixa no computador. Cabeça de 48 com o fechar de 44,
 // abas em grade de 4 colunas iguais (2 x 2 abaixo de 350 px), nenhuma rola de lado. Pedido · Ideia · Feito com · Versões.
 // Tudo o que aparece vem do motor (qa.json, edl.json, juri, /editavel, /ferramentas, /acervo); onde o motor ainda não manda
 // (notas dos diretores, ficha da linguagem, quadros), a gaveta mostra só o que existe, sem inventar.
@@ -14,10 +14,9 @@ import type { AbaGaveta, Bloco } from './Palco';
 export type ItemFeito = { tipo: 'filtro' | 'textura' | 'legenda' | 'trilha'; nome: string; apoio: string };
 export type UsoFerramenta = { funcao: string; nome: string; porque: string | null };
 export type ArquivoEditavel = { qual: string; nome: string; url: string; bytes?: number };
-export type LinhaVersao = { id: string; numero: string; selo: string; frases: string[]; atual: boolean };
+export type LinhaVersao = { id: string; nome: string; quando: string; selo: string; frases: string[]; atual: boolean };
 
 export type Dentro = {
-  numero: string;
   pedidoTexto: string | null;
   modo: string | null;
   criterios: Criterio[];
@@ -31,8 +30,6 @@ export type Dentro = {
   usos: UsoFerramenta[] | null;
   editavel: { pronto: boolean; arquivos: ArquivoEditavel[]; motivo?: string } | null;
   versoes: LinhaVersao[];
-  /** o motor já numera sem buraco (`numero_mostrado`)? Sem ele, a tela mostra o número do motor e diz isso com outras palavras */
-  semBuraco?: boolean;
   aoIrPara?: (t: number) => void;
   /** preenche a conversa (nunca envia): o caminho de hoje para o que ainda não tem botão */
   aoPedir?: (texto: string) => void;
@@ -61,7 +58,7 @@ export default function Gavetas({ aba, aoTrocar, aoFechar, modo, d }: {
   const corpo = (
     <>
       <div className="nv-gaveta__cabeca">
-        <p className="nv-gaveta__titulo" id="nv-gaveta-titulo">DENTRO DA {d.numero}</p>
+        <p className="nv-gaveta__titulo" id="nv-gaveta-titulo">DENTRO DO FILME</p>
         {modo === 'folha' && <span className="nv-gaveta__alca" aria-hidden="true" />}
         {modo === 'folha' && (
           <button ref={fechar} type="button" className="nv-icone" onClick={aoFechar} aria-label="Fechar" data-teste="gaveta-fechar">
@@ -69,7 +66,7 @@ export default function Gavetas({ aba, aoTrocar, aoFechar, modo, d }: {
           </button>
         )}
       </div>
-      <div className="nv-abas" role="tablist" aria-label="Dentro da versão" onKeyDown={(e) => {
+      <div className="nv-abas" role="tablist" aria-label="Dentro do filme" onKeyDown={(e) => {
         // setas andam entre as abas (padrão de abas: só a aba ativa entra no Tab)
         const k = ABAS.findIndex((a) => a.id === atual);
         const novo = e.key === 'ArrowRight' ? (k + 1) % ABAS.length : e.key === 'ArrowLeft' ? (k + ABAS.length - 1) % ABAS.length
@@ -167,7 +164,7 @@ function PainelPedido({ d }: { d: Dentro }) {
         </ul>
       </Secao>
 
-      <Secao titulo={d.juri.contra ? `FICOU MELHOR QUE A ${d.juri.contra}?` : 'FICOU MELHOR QUE A ANTERIOR?'}>
+      <Secao titulo="FICOU MELHOR QUE A ANTERIOR?">
         <JuriTexto d={d} />
       </Secao>
     </>
@@ -180,13 +177,13 @@ function JuriTexto({ d }: { d: Dentro }) {
     <>
       <p className="nv-corpo">{j.caso === 'primeira'
         ? 'É a primeira versão. Da próxima em diante, comparo cada versão nova com a anterior sem saber qual é qual.'
-        : fraseDoJuri(j, d.numero)}</p>
+        : fraseDoJuri(j)}</p>
       {j.caso !== 'primeira' && j.caso !== 'sem' && j.fora.length > 0 && (
         <p className="nv-apoio">Comparei {Math.max(0, 5 - j.fora.length)} pontos de 5. Ficam de fora: {j.fora.join(', ')}. A anterior é de antes dessas conferências.</p>
       )}
       {j.caso === 'perdeu' && (
         <p className="nv-caixa-til"><span className="nv-sinal" data-estado="ressalva" aria-hidden="true">~</span>
-          Mostro a {d.numero} porque ela passou em todas as conferências e faz o que você pediu. {j.contra ? `A ${j.contra}` : 'A anterior'} continua aqui, se você preferir.</p>
+          Mostro esta porque ela passou em todas as conferências e faz o que você pediu. A anterior continua aqui, se você preferir.</p>
       )}
     </>
   );
@@ -295,9 +292,9 @@ function PainelVersoes({ d }: { d: Dentro }) {
   // fechadas, num toque (nada é apagado)
   const linha = (v: Dentro['versoes'][number]) => (
     <li key={v.id} className="nv-linha nv-linha--versao" data-atual={v.atual ? 'sim' : undefined}>
-      <span className="nv-versao__n">{v.numero}{v.atual && <Circulo className="nv-versao__circulo" />}</span>
+      <span className="nv-versao__n">{v.nome}{v.atual && <Circulo className="nv-versao__circulo" />}</span>
       <div>
-        <p className="nv-selo-mono">{v.selo}</p>
+        <p className="nv-selo-mono">{[v.quando, v.selo].filter(Boolean).join(' · ')}</p>
         {v.frases.map((f, k) => <p key={k} className="nv-apoio">{f}</p>)}
       </div>
     </li>
@@ -314,12 +311,11 @@ function PainelVersoes({ d }: { d: Dentro }) {
       </Secao>
       {antigas.length > 0 && (
         <details className="nv-antigas">
-          <summary className="nv-selo-mono">VERSÕES ANTIGAS ({antigas.length})</summary>
+          <summary className="nv-selo-mono">ANTERIORES ({antigas.length})</summary>
           <ul className="nv-lista">{antigas.map(linha)}</ul>
         </details>
       )}
-      <p className="nv-apoio">{d.semBuraco ? 'Só ganha número a versão que passou em tudo. Tentativa que não passou não aparece.'
-        : 'Aqui aparece só a versão que passou em tudo. Tentativa que não passou fica de fora, por isso a contagem pode pular números.'}</p>
+      <p className="nv-apoio">Aqui aparece só o filme que passou em tudo. Tentativa que não passou fica de fora.</p>
     </>
   );
 }

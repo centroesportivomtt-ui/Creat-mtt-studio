@@ -1,4 +1,5 @@
 // Cliente do motor (API §4.6 da ARQUITETURA) usado pelo servidor do site. O token nunca vai ao navegador.
+import { erroSemVersao } from './versao';
 
 export const MOTOR_URL = (process.env.MOTOR_URL ?? 'http://127.0.0.1:8787').replace(/\/+$/, '');
 
@@ -16,7 +17,7 @@ export function motor(caminho: string, init: RequestInit = {}): Promise<Response
 /** Mensagem de erro em pt-BR a partir da resposta do FastAPI ({detail: string | [{msg}]}). */
 export function mensagemDeErro(corpo: unknown, status: number): string {
   const d = (corpo as { detail?: unknown } | null)?.detail;
-  if (typeof d === 'string') return d;
+  if (typeof d === 'string') return erroSemVersao(d);
   if (Array.isArray(d) && d.length) return d.map((x) => (x as { msg?: string }).msg ?? '').filter(Boolean).join('; ');
   if (status === 401) return 'o site não está autorizado no motor (MOTOR_TOKEN)';
   if (status >= 500) return 'o motor teve um problema; tente de novo em instantes';

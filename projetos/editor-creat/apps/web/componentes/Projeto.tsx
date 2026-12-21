@@ -22,15 +22,21 @@ import { useConversa } from './conversa/useConversa';
 import { useFioAoVivo } from '@/lib/fio';
 import { irEntrar } from '@/lib/pendentes';
 import { baterClaquete } from '@/lib/som';
-import { estadoDoProjeto, ETAPAS_GERUNDIO, versoesVisiveis, type ProjetoParaEstado } from '@/lib/estadoUnico';
+import { comEstadoVivo, estadoDoProjeto, ETAPAS_GERUNDIO, restoDoRecado, versoesVisiveis, type ProjetoParaEstado } from '@/lib/estadoUnico';
 import { anunciarNoTopo } from '@/lib/noTopo';
 import Cabeca from './projeto/Cabeca';
 import Lata from './projeto/Lata';
+import SerieEspera from './SerieEspera';
 import * as Acoes from '@/lib/acoes';
 import {
   bytesLegiveis, classeEstado, ESTADOS, ETAPA_DO_ESTADO, EXPLICA_ESTADO, ROTULO_ESTADO, rotuloTipo,
   type Evento, type Projeto as TProjeto, type Versao, MODOS, rotuloModo, perguntasDoModo, PERGUNTAS, traduzirMensagem,
-  type ClientesEntregas, type Entregas, type ResumoNuvem, nomeCliente, nomeVersao } from '@/lib/estados';
+  type ClientesEntregas, type Entregas, type ResumoNuvem, filmeDaSerie, nomeCliente } from '@/lib/estados';
+import { erroSemVersao, filmeNaFrase, nomeDoFilme, semVersao, dataHora, type Prep } from '@/lib/versao';
+
+type Nomes = { versoes: readonly Versao[]; nomes: string[] };
+type DizFilme = (vid: string | null | undefined, prep?: Prep) => string;
+const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 type EstadoImportar = { indo: boolean; pendente: boolean };
 // 09/12 ("não sei se o vídeo foi mesmo corrigido"): o motor diz em GET /versoes de qual versão cada uma veio, o ajuste que
@@ -79,7 +85,8 @@ function lerQa(qa: unknown): { aprovado?: boolean; checagens: Checagem[] } | nul
   let v = qa;
   if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return null; } }
   if (!v || typeof v !== 'object' || !Array.isArray((v as { checagens?: unknown }).checagens)) return null;
-  return v as { aprovado?: boolean; checagens: Checagem[] };
+  const q = v as { aprovado?: boolean; checagens: Checagem[] };
+  return { ...q, checagens: q.checagens.map((c) => (typeof c.detalhe === 'string' ? { ...c, detalhe: erroSemVersao(c.detalhe) } : c)) };
 }
 // Estados da VERSÃO (diferentes dos do projeto).
 const ROTULO_VERSAO: Record<string, string> = {
@@ -98,7 +105,11 @@ const NOME_CHECAGEM: Record<string, string> = {
 };
 
 export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProjeto; parteMB: number; usuario?: string }) {
-  const [p, setP] = useState(inicial);
+  const [pCru, setP] = useState(inicial);
+  const p = useMemo(() => comEstadoVivo(pCru), [pCru]);    // erro com trabalho ainda andando não é parada
+  const nomes = useMemo(() => ({ versoes: p.versoes ?? [], nomes: [p.nome, p.serie?.titulo ?? '', ...p.arquivos.map((a) => a.nome)] }), [p.versoes, p.nome, p.serie?.titulo, p.arquivos]);
+  /** "o filme", "do filme atual", "ao filme de 14/12, 09:12": nunca o número (lib/versao.ts) */
+  const filme = (vid: string | null | undefined, prep?: Prep) => filmeNaFrase(vid, nomes.versoes, prep);
   const [eventos, setEventos] = useState<Evento[]>([]);
   const [agora, setAgora] = useState<number | null>(null); // só no navegador: evita diferença servidor x cliente
   const [erro, setErro] = useState('');
@@ -196,6 +207,15 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     return () => clearInterval(t);
   }, [entregaAndando, carregarEntregas]);
 
+  // 21/12: em edição, relê o projeto de minuto em minuto: um vídeo demorado fica calado, e só a lista de trabalhos do motor
+  // diz se a equipe continua nele
+  const emEdicao = ['lendo', 'dirigindo', 'montando', 'conferindo'].includes(p.estado);
+  useEffect(() => {
+    if (!emEdicao) return;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') recarregar(); }, 60_000);
+    return () => clearInterval(t);
+  }, [emEdicao, recarregar]);
+
   // R11: lido ao abrir, a cada mudança do projeto (estado, vídeo que ficou de fora, versão) e quando a tela volta.
   const temFora = p.arquivos.some((a) => a.estado === 'falhou');
   const precisaR11 = ['erro', 'reprovado_qa'].includes(p.estado) || temFora;
@@ -228,13 +248,14 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
       ultimoEstado.current = { estado: e.estado, t: performance.now() };
       setP((x) => ({ ...x, estado: e.estado! }));
     }
-    if (['arquivo_recebido', 'etapa_fim', 'estado', 'versao_pronta', 'entregue', 'qa_reprovado', 'etapa_erro'].includes(e.tipo)) recarregar();
+    if (['arquivo_recebido', 'etapa_fim', 'etapa_inicio', 'estado', 'versao_pronta', 'entregue', 'qa_reprovado', 'etapa_erro'].includes(e.tipo)) recarregar();
     if (e.tipo === 'estado' || e.tipo === 'etapa_erro' || e.tipo === 'aviso') setSinalR11((n) => n + 1);
   }, [recarregar]);
   const fio = useFioAoVivo(inicial.id, receber, useCallback(() => irEntrar(inicial.id), [inicial.id]));
   const conectado = fio.conectado && !fio.semSinal;      // 20 s sem sinal conta como desconectado (a tela avisa)
   // contexto da mensagem: a versão no player e o ponto em que ele está (o Nimbus responde "Entendi: 0:12, …")
   const conversa = useConversa(inicial.id, fio, {
+    nomes,
     aoMudouProjeto: recarregar,
     contexto: () => {
       const v = document.querySelector<HTMLVideoElement>('[data-teste=player]');
@@ -261,9 +282,9 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     return marcas.lendo ?? marcas.dirigindo ?? null;
   }, [p.dados, marcas]);
   // 09/12 (auditoria: "122:47:54 de 30:00" num projeto parado há dias): parado, o relógio congela na última notícia
-  const relogioParado = ['erro', 'reprovado_qa'].includes(p.estado);
+  const relogioParado = ['erro', 'reprovado_qa', 'parado', 'esperando'].includes(p.estado);
   const fimRelogio = p.estado === 'entregue' ? (marcas.entregue ?? Date.parse(p.atualizado)) : relogioParado ? Date.parse(p.atualizado) : null;
-  const correndo = inicioRelogio !== null && fimRelogio === null && !['erro', 'reprovado_qa'].includes(p.estado);
+  const correndo = inicioRelogio !== null && fimRelogio === null;
   useEffect(() => {
     setAgora(Date.now());
     if (!correndo) return;
@@ -293,7 +314,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     const c = await r.json().catch(() => null);
     if (!r.ok) {
       if (r.status === 401) { irEntrar(p.id); return null; }
-      setErro(typeof c?.detail === 'string' ? c.detail : r.status === 422 ? 'O pedido veio quebrado. Recarregue a página e tente de novo.' : `O editor não conseguiu agora (erro ${r.status}). Tente de novo.`);
+      setErro(typeof c?.detail === 'string' ? semVersao(c.detail, nomes) : r.status === 422 ? 'O pedido veio quebrado. Recarregue a página e tente de novo.' : 'O editor não conseguiu agora. Tente de novo.');
       return null;
     }
     recarregar();
@@ -348,7 +369,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
       if (c) {
         if (c.entregas && typeof c.entregas.estado === 'string') setEntregas((m) => ({ ...m, [vid]: c.entregas as Entregas }));
         setCorta(true);
-        avisar.ok(`${vid.toUpperCase()} aprovada. Corta!`);
+        avisar.ok('Filme aprovado. Corta!');
         window.setTimeout(() => setCorta(false), 1800);
       }
     } finally { trava.current = false; setBatendo(false); }
@@ -492,15 +513,18 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   // a mesa ao vivo (onda 2) substitui o diário de 12 linhas: tudo o que a mesa fez, com quem, tempo, custo e achado
   const temMesa = conversa.montado.itens.some((it) => it.k === 'mesa');
   // onda 3: a faixa de 6 segmentos no topo do palco + o passo atual grande; a trilha inteira fica em "ver todas"
-  const parado = ['erro', 'reprovado_qa'].includes(p.estado);
+  // o estado único: o mesmo selo e a mesma frase no início, na cabeça, no topo (luz NO AR) e no aviso do celular
+  const estadoUnico = useMemo(() => estadoDoProjeto(p as unknown as ProjetoParaEstado, eventos, agora ?? Date.parse(p.atualizado)), [p, eventos, agora]);
+  const parado = ['erro', 'reprovado_qa', 'parado'].includes(p.estado);
+  const esperaVez = estadoUnico.chave === 'espera';      // na fila, ou o filme de uma série antes da vez dele
   // com erro, o segmento que parou é o último que teve notícia (o estado "erro" não é uma etapa da faixa)
   // (o erro conta pela etapa do próprio evento de erro; a história inteira tem rodadas antigas, até entregas)
   const ultimoErro = parado ? [...eventos].reverse().find((e) => e.tipo === 'etapa_erro' && e.etapa) : undefined;
   const indiceErro = ultimoErro?.etapa ? ESTADOS.indexOf(ETAPA_DO_ESTADO[ultimoErro.etapa] as (typeof ESTADOS)[number]) : -1;
-  const indiceFaixa = !parado ? indiceAtual : p.estado === 'reprovado_qa' ? ESTADOS.indexOf('conferindo')
+  const indiceFaixa = p.estado === 'esperando' || p.estado === 'parado' ? estadoUnico.etapa : !parado ? indiceAtual : p.estado === 'reprovado_qa' ? ESTADOS.indexOf('conferindo')
     : indiceErro >= 0 ? indiceErro : ESTADOS.reduce((m, est, i) => (i < ESTADOS.length - 1 && (ultimaPorEstado[est] || marcas[est]) ? i : m), 0);
   const situacaoDe = (i: number) => (p.estado === 'entregue' || i < indiceFaixa ? 'feito' : i === indiceFaixa ? (parado ? 'parou' : 'agora') : 'falta');
-  const msgDe = (est: string) => traduzirMensagem(ultimaPorEstado[est]?.mensagem, { temPedido: Boolean(p.dados?.pedido?.texto) });
+  const msgDe = (est: string) => traduzirMensagem(ultimaPorEstado[est]?.mensagem, { temPedido: Boolean(p.dados?.pedido?.texto), ...nomes });
   const estAtual = ESTADOS[indiceFaixa];
   const ultimoAtual = ultimaPorEstado[estAtual];
   const progressoAtual = !parado && ultimoAtual?.tipo === 'etapa_progresso' ? ultimoAtual.progresso ?? 0 : null;
@@ -509,9 +533,11 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   const corrigindo = p.estado === 'dirigindo' && /^Corrigindo/.test(eventoEstado?.mensagem ?? '');
   const passoAtual = p.estado === 'entregue' ? null : (
     <div className="passo-atual" data-teste="passo-atual" data-situacao={situacaoDe(indiceFaixa)}>
-      <p className="passo-atual__nome">{parado ? (p.estado === 'erro' ? `Parou ${ETAPAS_NA[indiceFaixa] ?? ''}` : 'A conferência segurou') : corrigindo ? 'Corrigindo sozinho' : ROTULO_ESTADO[estAtual]}</p>
-      <p className="passo-atual__msg">{(corrigindo ? eventoEstado?.mensagem : msgDe(estAtual)) || EXPLICA_ESTADO[estAtual]}</p>
-      {progressoAtual !== null && <div className="barra"><i style={{ transform: `scaleX(${progressoAtual})` }} /></div>}
+      <p className="passo-atual__nome">{parado ? (p.estado === 'erro' ? `Parou ${ETAPAS_NA[indiceFaixa] ?? ''}` : p.estado === 'parado' ? estadoUnico.frase : 'A conferência segurou') : esperaVez ? estadoUnico.frase : corrigindo ? 'Corrigindo sozinho' : ROTULO_ESTADO[estAtual]}</p>
+      <p className="passo-atual__msg">{esperaVez || p.estado === 'parado' ? restoDoRecado(estadoUnico) : (corrigindo ? semVersao(eventoEstado?.mensagem, nomes) : msgDe(estAtual)) || (p.estado === 'reprovado_qa' ? 'Ela achou um defeito e segurou o filme. Assista aqui embaixo ou peça o ajuste.'
+        : p.estado === 'erro' ? 'Nada do seu material se perdeu. Dá para tentar de novo aqui embaixo.' : EXPLICA_ESTADO[estAtual])}</p>
+      {!esperaVez && progressoAtual !== null && <div className="barra"><i style={{ transform: `scaleX(${progressoAtual})` }} /></div>}
+      {p.estado === 'esperando' && p.serie && <SerieEspera pid={p.id} serie={p.serie} classe="botao botao--secundario botao--pequeno" aoSoltar={recarregar} />}
     </div>
   );
   const trilha = (
@@ -547,8 +573,6 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     return () => { window.clearTimeout(t); setRevelar(false); };
   }, [vidEntregue, p.id]);
   // fase da tela: decide a ordem dos cartões (CSS) e o que a barra de comando oferece
-  // o estado único (Parte A): o mesmo selo e a mesma frase no início, na cabeça, no topo (luz NO AR) e no aviso do celular
-  const estadoUnico = useMemo(() => estadoDoProjeto(p as unknown as ProjetoParaEstado, eventos, agora ?? Date.parse(p.atualizado)), [p, eventos, agora]);
   useEffect(() => { anunciarNoTopo({ projeto: p.id, nome: p.nome, estado: estadoUnico }); }, [p.id, p.nome, estadoUnico]);
   useEffect(() => () => anunciarNoTopo(null), []);
   const fase = p.estado === 'entregue' && assistir ? 'entregue' : aberto ? (fechado ? 'pedido' : 'aberto') : 'editando';
@@ -623,7 +647,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     // a confirmação do Aprovar aparece onde o polegar está (o selo "Corta!" da versão fica fora da tela, abaixo do filme)
     comando = (
       <p className="barra-comando__status barra-comando__corta" role="status" data-teste="corta-barra">
-        <strong><span className="claquete claquete--bateu" aria-hidden="true" />Corta! {nomeVersao(assistir)} aprovada</strong>
+        <strong><span className="claquete claquete--bateu" aria-hidden="true" />Corta! Filme aprovado</strong>
         <span>{clientesEnt && mandarEnt ? 'subindo para a página de entregas' : 'agora é mandar para o cliente'}</span>
       </p>
     );
@@ -632,7 +656,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
       <>
         <button className="botao botao--vez barra-comando__principal" type="button" data-teste="aprovar" disabled={batendo}
           onClick={() => void aprovar(assistir.id)}>
-          <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : `Aprovar a ${nomeVersao(assistir)}`}
+          <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : 'Aprovar o filme'}
         </button>
         <button className="botao botao--secundario barra-comando__secundario" type="button"
           data-teste="pedir-ajuste-barra" onClick={() => setAjusteDe(assistir.id)}>
@@ -696,11 +720,11 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
           {ajustavel && (
             // 27/11: depois das 2 correções automáticas, o caminho é o dono pedir o ajuste (direção nova, V seguinte)
             <button type="button" className="botao botao--principal barra-comando__principal" data-teste="pedir-ajuste-segurada"
-              onClick={() => setAjusteDe(ajustavel)}>Pedir ajuste da {ajustavel.toUpperCase()}</button>
+              onClick={() => setAjusteDe(ajustavel)}>Pedir ajuste</button>
           )}
           {reprovado && seguradaPadrao && !(seguradaAberta && seguradaNaTela === seguradaPadrao) ? (
             <button type="button" className="botao botao--secundario barra-comando__secundario" data-teste="assistir-segurada-barra"
-              onClick={() => assistirSegurada(seguradaPadrao)}>Assistir a {seguradaPadrao.toUpperCase()}</button>
+              onClick={() => assistirSegurada(seguradaPadrao)}>Assistir {filme(seguradaPadrao, 'a')}</button>
           ) : verMotivo}
         </>
       );
@@ -709,8 +733,8 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     // editando: o relógio já é o primeiro cartão da tela, então a barra só informa (sem "Ver ao vivo" repetido)
     comando = (
       <p className="barra-comando__status pj-frase-viva" role="status" aria-live="polite">
-        <strong>{estadoUnico.agente ? <><b>{estadoUnico.agente}</b> {estadoUnico.verbo ?? ''}</> : (ROTULO_ESTADO[p.estado] ?? p.estado)}</strong>
-        <span>{[`Etapa ${indiceFaixa + 1} de ${ESTADOS.length}`, estadoUnico.contador].filter(Boolean).join(' · ')}</span>
+        <strong>{estadoUnico.chave === 'parou' || esperaVez ? estadoUnico.frase : estadoUnico.agente ? <><b>{estadoUnico.agente}</b> {estadoUnico.verbo ?? ''}</> : (ROTULO_ESTADO[p.estado] ?? p.estado)}</strong>
+        <span>{esperaVez ? (p.estado === 'esperando' ? 'Ele começa sozinho.' : 'Começa sozinho quando chegar a vez.') : estadoUnico.chave === 'parou' ? `${estadoUnico.causa ?? ''} Peça na conversa para continuar.` : [`Etapa ${indiceFaixa + 1} de ${ESTADOS.length}`, estadoUnico.contador].filter(Boolean).join(' · ')}</span>
       </p>
     );
   }
@@ -794,7 +818,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     </section>
   );
   const notas = lerNotas(p.dados?.notas);
-  const blocoNotas = notas.length ? <Notas key="notas" notas={notas} /> : null;
+  const blocoNotas = notas.length ? <Notas key="notas" notas={notas} filme={filme} /> : null;
   const blocoPedido = (
     <section key="pedido" className={`cartao bloco-pedido${comecou ? ' cartao--resumo' : ''}`} aria-labelledby="t-pedido">
       {/* aberto (ainda lendo): o pedido continua à vista para trocar; recolhe quando a edição começa de fato */}
@@ -824,25 +848,25 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   const qaAssistir = assistir ? lerQa(assistir.qa) : null;
   const blocoFilme = (versoes.length > 0 || !aberto) ? (
     <section key="filme" className={`pj-filme${assistir ? ' palco' : ''}`} aria-labelledby="t-filme" data-tem-filme={assistir ? 'sim' : undefined}>
-      <h2 className="so-leitor" id="t-filme">{assistir ? `Filme pronto: ${nomeVersao(assistir)}` : 'Filme'}</h2>
+      <h2 className="so-leitor" id="t-filme">{assistir ? 'Filme pronto' : 'Filme'}</h2>
       {/* A segurada aberta vem ANTES do filme entregue: no fluxo de ajuste (V1 entregue, V2 segurada) o dono pede para assistir a V2
-          e ela tem de aparecer, sem tirar a V1 da tela. Sem versão entregue, o convite para assistir ocupa o lugar do player. */}
+          e ela tem de aparecer, sem tirar o filme pronto da tela. Sem versão entregue, o convite para assistir ocupa o lugar do player. */}
       {seguradaNaTela && (seguradaAberta || !assistir) && (
-        <Segurada key={seguradaNaTela} pid={p.id} versao={seguradaNaTela} aberta={seguradaAberta} aoAbrir={setSeguradaAberta} />
+        <Segurada key={seguradaNaTela} pid={p.id} versao={seguradaNaTela} filme={filme} aberta={seguradaAberta} aoAbrir={setSeguradaAberta} />
       )}
       {assistir ? (
         <div className="filme pj-dobra" key={assistir.id} data-revelar={revelar ? 'sim' : undefined} data-teste="filme">
           <div className="pj-dobra__tela">
             {comparacao && naTela && (
               <p className="pj-comparando" aria-live="polite" data-teste="comparando-na-tela">
-                Na tela: {nomeVersao(naTela)} ({naTela.id === comparacao.antes ? 'antes' : 'depois'}, {ROTULO_VERSAO[naTela.estado] ?? naTela.estado})
+                Na tela: {filme(naTela.id)} ({ROTULO_VERSAO[naTela.estado] ?? naTela.estado})
               </p>
             )}
             <video ref={playerRef} className="player pj-player" controls playsInline preload="metadata" data-teste="player" data-versao={naTela?.id ?? assistir.id}
-              src={srcPlayer ?? undefined} aria-label={`Versão ${naTela?.id ?? assistir.id}`} onLoadedMetadata={aoCarregarFilme} />
+              src={srcPlayer ?? undefined} aria-label={`Vídeo: ${filme(naTela?.id ?? assistir.id)}`} onLoadedMetadata={aoCarregarFilme} />
             {revelar && inicioRelogio !== null && <p className="filme__tc" aria-hidden="true">{tc(decorrido)}</p>}
           </div>
-          <Lata versao={(naTela?.id ?? assistir.id).toUpperCase()} duracao={duracao}
+          <Lata {...nomeDoFilme(naTela?.id ?? assistir.id, nomes.versoes)} duracao={duracao}
             checagens={qaAssistir?.checagens ?? null} nomeChecagem={(id) => NOME_CHECAGEM[id] ?? id}
             aprovada={aprovadaAssistir}
             cliente={clientesEnt && clienteEnt && mandarEnt && !aprovadaAssistir ? nomeCliente(clienteEnt, clientesEnt.clientes.find((x) => x.slug === clienteEnt)?.nome) : null}
@@ -850,7 +874,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
             aoVerConferencia={() => setMaisDe(assistir.id)} />
           <div className="pj-dobra__acoes">
             <button type="button" className="botao botao--sec comentar-aqui pj-marcar" onClick={comentarAqui} data-teste="comentar-aqui"
-              aria-label={`Comentar aqui: pausa a ${(naTela?.id ?? assistir.id).toUpperCase()} e prende este instante na mensagem`}>
+              aria-label="Comentar aqui: pausa o filme e prende este instante na mensagem">
               <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20"><path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" /><path d="M9 10.5h6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>
               Comentar aqui
             </button>
@@ -859,7 +883,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
                 {[comparacao.antes, comparacao.depois].map((vid) => (
                   <button key={vid} type="button" className="chip" aria-pressed={comparacao.naTela === vid} data-teste={`comparar-${vid}`}
                     onClick={() => mostrarNoPlayer(vid)}>
-                    {vid.toUpperCase()} · {vid === comparacao.antes ? 'antes' : 'depois'}
+                    {vid === comparacao.antes ? 'Antes' : 'Depois'}{porId(vid)?.criado ? ` · ${dataHora(porId(vid)?.criado)}` : ''}
                   </button>
                 ))}
                 <button type="button" className="botao botao--fantasma" data-teste="comparar-sair"
@@ -870,9 +894,9 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
         </div>
       ) : seguradaNaTela ? null : (
         <div className="player-vazio pj-sem-filme"><p>{
-          emProducao?.estado === 'reprovada_qa' ? `A conferência segurou a ${nomeVersao(emProducao)}: ela não foi entregue. O motivo está em "Como foi feito".`
-            : emProducao?.estado === 'erro' ? `A ${nomeVersao(emProducao)} parou. O motivo está em "Como foi feito".`
-            : emProducao ? `A ${nomeVersao(emProducao)} está sendo feita. Ela aparece aqui quando passar na conferência.`
+          emProducao?.estado === 'reprovada_qa' ? 'A conferência achou um defeito e segurou o filme. O motivo está em "Como foi feito".'
+            : emProducao?.estado === 'erro' ? 'A montagem do filme parou. O motivo está em "Como foi feito".'
+            : emProducao ? 'O filme está sendo feito. Ele aparece aqui quando passar na conferência.'
             : 'O filme aparece aqui quando passar na conferência.'}</p></div>
       )}
     </section>
@@ -887,7 +911,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
       const r = v.estado === 'entregue' ? 'entregues' : ['reprovada_qa'].includes(v.estado) ? 'seguradas' : v.estado === 'reprovada' ? 'viraram ajuste' : v.estado === 'erro' ? 'não saíram' : 'em curso';
       contaAntigas.set(r, (contaAntigas.get(r) ?? 0) + 1);
     }
-    const linha = (v: (typeof versoes)[number]) => <LinhaVersao key={v.id} pid={p.id} v={v} aprovada={Boolean(p.dados?.aprovadas?.[v.id])}
+    const linha = (v: (typeof versoes)[number]) => <LinhaVersao key={v.id} pid={p.id} v={v} filme={filme} nomes={nomes} nome={nomeDoFilme(v.id, nomes.versoes)} aprovada={Boolean(p.dados?.aprovadas?.[v.id])}
         naBarra={v.id === assistir?.id} aoAbrirAjuste={() => setAjusteDe(v.id)} aoAbrirMais={() => setMaisDe(v.id)}
         aoAprovar={() => aprovar(v.id)} batendo={batendo}
         seguradaNaTela={seguradaAberta && seguradaNaTela === v.id} aoAssistirSegurada={() => assistirSegurada(v.id)}
@@ -940,15 +964,16 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   // a cabeça: nome, uma linha de dado e a régua viva (o tempo real da edição mora nela)
   const clientePedido = (p.dados?.pedido as { cliente?: string | null } | undefined)?.cliente;
   const metaCabeca = [clientePedido ? nomeCliente(clientePedido) : rotuloTipo(p.tipo_video),
-    `${p.arquivos.length} vídeo${p.arquivos.length === 1 ? '' : 's'}`, temPedido ? rotuloModo(p.dados?.pedido?.modo) : ''];
+    `${p.arquivos.length} vídeo${p.arquivos.length === 1 ? '' : 's'}`, temPedido ? rotuloModo(p.dados?.pedido?.modo) : '', filmeDaSerie(p.serie)];
   const rotuloRegua = p.estado === 'entregue' ? (aprovadaAssistir ? 'Aprovado' : '6 etapas feitas')
-    : parado ? (p.estado === 'reprovado_qa' ? 'A conferência segurou' : `Parou ${ETAPAS_NA[indiceFaixa] ?? ''}`)
+    : parado ? (p.estado === 'reprovado_qa' ? 'A conferência segurou' : p.estado === 'parado' ? estadoUnico.frase : `Parou ${ETAPAS_NA[indiceFaixa] ?? ''}`)
+    : esperaVez ? (p.estado === 'esperando' ? 'Esperando a vez' : 'Na fila')
     : `Etapa ${indiceFaixa + 1} de ${ESTADOS.length} · ${ETAPAS_GERUNDIO[indiceFaixa] ?? ROTULO_ESTADO[estAtual]}`;
   const cabeca = (
     <Cabeca nome={p.nome} meta={metaCabeca} estado={estadoUnico} estadoMotor={p.estado}
       segmentos={ESTADOS.map((_, i) => situacaoDe(i))} rotuloRegua={rotuloRegua}
       ariaRegua={p.estado === 'entregue' ? 'As 6 etapas estão feitas' : `Etapa ${indiceFaixa + 1} de ${ESTADOS.length}: ${ROTULO_ESTADO[estAtual]}${parado ? ', parou' : ''}`}
-      fracao={progressoAtual} tc={inicioRelogio === null ? null : tc(decorrido)} correndo={correndo}
+      fracao={progressoAtual} tc={inicioRelogio === null || esperaVez || (aberto && !temPedido) ? null : tc(decorrido)} correndo={correndo && !esperaVez}
       ocultarRegua={fase === 'entregue'}
       extra={fase !== 'entregue' && !parado && fio.semSinal ? <p className="pj-sinal" role="status">Sem sinal do editor · reconectando</p> : null} />
   );
@@ -969,7 +994,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
           classeEstado: classeEstado(p.estado), tc: tc(decorrido), correndo }} />
       )}
 
-      <GavetasDaVersao pid={p.id} versoes={versoes} aprovadas={p.dados?.aprovadas ?? {}}
+      <GavetasDaVersao pid={p.id} filme={filme} versoes={versoes} aprovadas={p.dados?.aprovadas ?? {}}
         ajusteDe={ajusteDe} aoFecharAjuste={() => setAjusteDe(null)} aoPedirAjuste={reprovar}
         maisDe={maisDe} aoFecharMais={() => setMaisDe(null)} erro={erro}
         aoMandarCliente={(vid) => trocarGaveta(() => setClienteDe(vid))}
@@ -1075,7 +1100,7 @@ function Importar({ aberto, projeto, aoTerminar, aoMudar }: {
             else ok += 1;
             if (typeof c?.aviso === 'string') avisos.add(c.aviso);
           }
-          else falhar(url, typeof c?.detail === 'string' ? c.detail
+          else falhar(url, typeof c?.detail === 'string' ? erroSemVersao(c.detail)
             : r.status === 422 ? 'esse link está grande demais ou veio quebrado. Copie de novo e cole aqui.'
               : `o editor não conseguiu agora (erro ${r.status}). Toque em Importar de novo.`);
         } catch {
@@ -1359,13 +1384,13 @@ export function resumoConferencia(qa: { aprovado?: boolean; checagens: Checagem[
 // naBarra: é a versão no player; o Aprovar e o "Pedir ajuste" dela moram na barra de comando (data-teste num lugar só).
 // Onda 2: a linha fica curta (nome, estado, conferência numa frase); Baixar, conferência em detalhes, cor e link do cliente
 // moram na gaveta "Mais da versão", e o ajuste abre a gaveta "Pedir ajuste".
-function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, batendo, aoAprovar, clientes, cliente, aoTrocarCliente, aoMudarEntregas, mandar, aoMandar, seguradaNaTela, aoAssistirSegurada, respondidaEm, comparar }: {
-  pid: string; v: VersaoTela; aprovada: boolean; naBarra: boolean; aoAbrirAjuste: () => void; aoAbrirMais: () => void;
+function LinhaVersao({ pid, v, filme, nomes, nome, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, batendo, aoAprovar, clientes, cliente, aoTrocarCliente, aoMudarEntregas, mandar, aoMandar, seguradaNaTela, aoAssistirSegurada, respondidaEm, comparar }: {
+  pid: string; v: VersaoTela; filme: DizFilme; nomes: Nomes; nome: { nome: string; quando: string }; aprovada: boolean; naBarra: boolean; aoAbrirAjuste: () => void; aoAbrirMais: () => void;
   /** a segurada desta linha já está aberta no lugar do player; o toque abre a versão segurada lá em cima */
   seguradaNaTela: boolean; aoAssistirSegurada: () => void;
   /** a versão que nasceu do ajuste pedido nesta (09/12) */
   respondidaEm: string | null;
-  /** "Comparar com a V5": o player alterna entre esta e a anterior no mesmo segundo; null = sem filme das duas */
+  /** "Comparar com a anterior": o player alterna entre esta e a anterior no mesmo segundo; null = sem filme das duas */
   comparar: { com: string; ativo: boolean; aoTocar: () => void } | null;
   batendo: boolean; aoAprovar: () => Promise<unknown>;
   clientes: ClientesEntregas | null; cliente: string; aoTrocarCliente: (c: string) => void; aoMudarEntregas: (e: Entregas) => void;
@@ -1379,7 +1404,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
   return (
     <li className="versao" data-versao={v.id}>
       <div className="versao__linha">
-        <span className="versao__nome">{nomeVersao(v)}</span>
+        <span className="versao__nome">{nome.nome}{nome.quando && <small className="versao__quando"> · {nome.quando}</small>}</span>
         <span className={estado} data-estado-versao={v.estado}>{entregue && aprovada ? 'aprovada' : ROTULO_VERSAO[v.estado] ?? v.estado}</span>
       </div>
       {entregue && v.video && !aprovada && clientes && (
@@ -1399,8 +1424,8 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
         </div>
       )}
       {qa && <p className="versao__conferencia" data-teste="qa-resumo" data-ok={qa.aprovado ? 'true' : 'false'}>{resumoConferencia(qa)}</p>}
-      {v.origem && <OrigemDaVersao v={v} origem={v.origem} />}
-      {v.reprovacao && <p className="aviso">Ajuste pedido: “{v.reprovacao}”{respondidaEm ? ` Virou a ${respondidaEm.toUpperCase()}.` : ''}</p>}
+      {v.origem && <OrigemDaVersao v={v} origem={v.origem} filme={filme} nomes={nomes} />}
+      {v.reprovacao && <p className="aviso">Ajuste pedido: “{v.reprovacao}”{respondidaEm ? ` Virou ${filme(respondidaEm)}.` : ''}</p>}
       {aprovada && <p className="aprovada" data-teste="aprovada"><span className="claquete claquete--bateu" aria-hidden="true" />Corta! Aprovada por você. Bora postar.</p>}
       {v.master_4k && v.master_4k.estado !== 'nao_pedido' && (
         <p className="versao__master" data-teste="master-4k" data-estado={v.master_4k.estado}>
@@ -1408,7 +1433,7 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
           {v.master_4k.estado === 'pronto' && v.master_4k.link
             ? <> · <a className="link" href={`/api/motor/v1/arquivos/saidas/${pid}/${v.id}/master_4k.mp4`} download data-teste="master-4k-baixar">
                 Baixar{v.master_4k.tamanho_mb ? ` (${Math.round(v.master_4k.tamanho_mb)} MB)` : ''}</a> · 2160×3840, das gravações originais</>
-            : <> · {v.master_4k.frase ?? (v.master_4k.estado === 'na_fila' ? 'Na fila.' : 'Não saiu.')}</>}
+            : <> · {(v.master_4k.frase ? erroSemVersao(v.master_4k.frase) : null) ?? (v.master_4k.estado === 'na_fila' ? 'Na fila.' : 'Não saiu.')}</>}
         </p>
       )}
       {(v.entregas || (aprovada && entregue && clientes)) && (
@@ -1417,18 +1442,18 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
       <div className="linha-acoes versao__acoes" style={{ marginTop: 0 }}>
         {temMais && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="mais-versao" aria-haspopup="dialog" onClick={aoAbrirMais}>
-            Mais da {nomeVersao(v)}
+            Mais {filme(v.id, 'de')}
           </button>
         )}
         {comparar && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="comparar-versao" aria-pressed={comparar.ativo}
             onClick={comparar.aoTocar}>
-            {comparar.ativo ? 'Sair da comparação' : `Comparar com a ${comparar.com.toUpperCase()}`}
+            {comparar.ativo ? 'Sair da comparação' : 'Comparar com a anterior'}
           </button>
         )}
         {v.estado === 'reprovada_qa' && v.video && !seguradaNaTela && (
           <button className="botao botao--secundario botao--pequeno" type="button" data-teste="assistir-segurada-linha" onClick={aoAssistirSegurada}>
-            Assistir a {nomeVersao(v)} segurada
+            Assistir {filme(v.id, 'a')} segurad{filme(v.id).startsWith('a ') ? 'a' : 'o'}
           </button>
         )}
         {entregue && !aprovada && !naBarra && (
@@ -1445,10 +1470,12 @@ function LinhaVersao({ pid, v, aprovada, naBarra, aoAbrirAjuste, aoAbrirMais, ba
 }
 
 // 09/12: o cartão que responde "foi corrigido? o que mudou? quem fez?" em cada versão.
-function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) {
-  const nome = nomeVersao(v);
-  const de = origem.de ? origem.de.toUpperCase() : null;
-  const resumo = origem.resumo?.trim() || '';
+function OrigemDaVersao({ v, origem: crua, filme, nomes }: { v: VersaoTela; origem: OrigemVersao; filme: DizFilme; nomes: Nomes }) {
+  // o que mudou é texto do motor (perde o número de versão); o pedido é a frase do dono (fica como ele escreveu)
+  const origem = { ...crua, mudancas: crua.mudancas.map((m) => semVersao(m, { ...nomes, ids: true })) };
+  const nome = maiuscula(filme(v.id));
+  const de = origem.de ? filme(origem.de, 'de') : null;
+  const resumo = semVersao(origem.resumo, { ...nomes, ids: true }).trim();
   // com o resumo do ajuste direto, ele é a linha do que mudou; a lista inteira fica em "Mais N mudanças"
   const aVista = resumo ? [] : origem.mudancas.slice(0, MUDANCAS_A_VISTA);
   const resto = resumo ? origem.mudancas : origem.mudancas.slice(MUDANCAS_A_VISTA);
@@ -1461,7 +1488,7 @@ function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) 
       )}
       {(de || resumo) && (
         <div data-teste="o-que-mudou">
-          <p className="campo__rotulo" style={{ margin: 0 }}>{de ? `O que mudou desde a ${de}` : 'O que mudou'}</p>
+          <p className="campo__rotulo" style={{ margin: 0 }}>{de ? `O que mudou depois ${de}` : 'O que mudou'}</p>
           {resumo ? (
             <p style={{ margin: '4px 0 0', fontSize: 14, lineHeight: 1.45, overflowWrap: 'anywhere' }} data-teste="resumo-direto">{resumo}</p>
           ) : aVista.length > 0 ? (
@@ -1489,8 +1516,8 @@ function OrigemDaVersao({ v, origem }: { v: VersaoTela; origem: OrigemVersao }) 
 
 // As três gavetas da versão, uma de cada por tela (o data-teste fica num lugar só): Pedir ajuste, Mais da versão e
 // Mandar para o cliente. Fechadas, saem do DOM.
-function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, aoPedirAjuste, maisDe, aoFecharMais, aoMandarCliente, clienteDe, aoFecharCliente, erro }: {
-  pid: string; versoes: Versao[]; aprovadas: Record<string, unknown>; erro: string;
+function GavetasDaVersao({ pid, filme, versoes, aprovadas, ajusteDe, aoFecharAjuste, aoPedirAjuste, maisDe, aoFecharMais, aoMandarCliente, clienteDe, aoFecharCliente, erro }: {
+  pid: string; filme: DizFilme; versoes: Versao[]; aprovadas: Record<string, unknown>; erro: string;
   ajusteDe: string | null; aoFecharAjuste: () => void; aoPedirAjuste: (vid: string, motivo: string, viraRegra: boolean) => Promise<unknown>;
   maisDe: string | null; aoFecharMais: () => void; aoMandarCliente: (vid: string) => void;
   clienteDe: string | null; aoFecharCliente: () => void;
@@ -1516,7 +1543,7 @@ function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, ao
   return (
     <>
       <Gaveta aberta={Boolean(ajusteDe)} aoMudar={(a) => { if (!a) aoFecharAjuste(); }} teste="gaveta-ajuste" focoInicial={campoAjuste}
-        titulo={`Pedir ajuste da ${(vAjuste ?? '').toUpperCase()}`}
+        titulo={`Pedir ajuste ${filme(vAjuste, 'em')}`}
         aoFechar={() => { setTentou(false); if (!indo) { setMotivo(''); setRegra(false); } }}>
         <form className="form" id={vAjuste ? `ajuste-${vAjuste}` : undefined} style={{ gap: 16, maxWidth: 'none' }} onSubmit={async (e) => {
           e.preventDefault();
@@ -1547,7 +1574,7 @@ function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, ao
           </p>
           <div className="linha-acoes">
             <button className="botao botao--principal" type="submit" disabled={indo || motivo.trim().length < 3} data-teste="ajuste-confirmar">
-              {indo ? 'Pedindo…' : `Pedir ajuste da ${(vAjuste ?? '').toUpperCase()}`}
+              {indo ? 'Pedindo…' : 'Pedir ajuste'}
             </button>
             <button className="botao botao--fantasma" type="button" onClick={aoFecharAjuste} data-teste="ajuste-cancelar">Cancelar</button>
           </div>
@@ -1557,7 +1584,7 @@ function GavetasDaVersao({ pid, versoes, aprovadas, ajusteDe, aoFecharAjuste, ao
       </Gaveta>
 
       <Gaveta aberta={Boolean(maisDe)} aoMudar={(a) => { if (!a) aoFecharMais(); }} teste="gaveta-mais-versao"
-        titulo={`Mais da ${(vMais?.id ?? '').toUpperCase()}`}>
+        titulo={`Mais ${filme(vMais?.id, 'de')}`}>
         {vMais && (
           <>
             {entregueMais && (
@@ -1648,7 +1675,7 @@ function NasEntregas({ pid, v, cliente, aoMudar }: { pid: string; v: Versao; cli
   const estado = e?.estado ?? 'fora';
   const nome = nomeCliente(e?.cliente ?? cliente, e?.nome_cliente);
   // o motor já manda frase em pt-BR; se algum dia vier nome de erro técnico, a tela não mostra o jargão
-  const motivo = e?.motivo && !/(Error|Exception|Traceback|sha256|botocore|\bR2\b|\(\d{3}\))/.test(e.motivo) ? sem_ponto(e.motivo) : '';
+  const motivo = e?.motivo && !/(Error|Exception|Traceback|sha256|botocore|\bR2\b|\(\d{3}\))/.test(e.motivo) ? sem_ponto(erroSemVersao(e.motivo)) : '';
   async function tentar() {
     if (indo) return;
     setIndo(true); setErro('');
@@ -1660,7 +1687,7 @@ function NasEntregas({ pid, v, cliente, aoMudar }: { pid: string; v: Versao; cli
       if (r.status === 401) { irEntrar(pid); return; }
       const c = await r.json().catch(() => null);
       if (!r.ok) {
-        const d = typeof c?.detail === 'string' ? c.detail : 'O editor não conseguiu agora. Tente de novo em instantes.';
+        const d = typeof c?.detail === 'string' ? erroSemVersao(c.detail) : 'O editor não conseguiu agora. Tente de novo em instantes.';
         setErro(d.charAt(0).toUpperCase() + d.slice(1));
         return;
       }
@@ -1698,14 +1725,14 @@ function NasEntregas({ pid, v, cliente, aoMudar }: { pid: string; v: Versao; cli
     msg = <>Não deu para mandar para as entregas{motivo ? `: ${motivo}` : '. O filme continua guardado aqui'}.</>;
     acoes = botaoTentar('Tentar de novo');
   } else if (estado === 'substituida') {
-    msg = <>Trocada pela {(e?.substituida_por ?? 'versão nova').toUpperCase()} na página de entregas.</>;
+    msg = <>Trocado por um filme mais novo na página de entregas.</>;
   } else if (estado === 'retirando' && e?.proxima) {
     // a retirada caiu na rede: o filme reprovado AINDA está na página. Nunca dizer "Retirada" antes de sair de verdade.
     msg = <>Ainda não consegui tirar este filme da página de entregas{motivo ? ` (${motivo})` : ''}. Tento de novo sozinho às <b>{e.proxima}</b>.</>;
   } else if (estado === 'retirando') {
     msg = <><span className="entregas__ponto" aria-hidden="true" />Tirando o filme da página de entregas…</>;
   } else if (estado === 'retirada') {
-    msg = <>Retirada da página de entregas.</>;
+    msg = <>Retirado da página de entregas.</>;
   } else if (estado === 'fora') {
     msg = <>Este filme ainda não está na página de entregas de <b>{nome}</b>.</>;
     acoes = botaoTentar('Mandar para as entregas');

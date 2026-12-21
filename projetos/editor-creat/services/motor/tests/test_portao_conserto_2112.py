@@ -173,7 +173,8 @@ def test_sobra_da_frase_vizinha_nao_vai_para_a_legenda():
     assert _t(LP.sem_sobra_da_ponta(f[1:5], f)) == ["Contra", "filé", "é"]
     assert _t(LP.sem_sobra_da_ponta(f[6:9], f)) == ["a", "linha"]
     assert _t(LP.sem_sobra_da_ponta(f[9:12], f)) == ["linha", "top,"]
-    assert _t(LP.sem_sobra_da_ponta(f[10:12], f)) == ["top,", "uma"]                    # peça curta: não mexe
+    assert _t(LP.sem_sobra_da_ponta(f[10:12], f)) == ["top,"]
+    assert _t(LP.sem_sobra_da_ponta(f[5:7], f)) == ["Free", "Boy,"] and _t(LP.sem_sobra_da_ponta(f[6:7], f)) == ["Boy,"]   # nunca vazia
     g = [[1.0, 1.4, "acabou.", 0.9], [1.45, 1.8, "Então,", 0.9], [1.9, 2.1, "vem", 0.9], [2.1, 2.4, "cá", 0.9], [3.5, 3.9, "Depois", 0.9]]
     assert LP.sem_sobra_da_ponta(g[1:4], g) == g[1:4]                                   # começo de frase de verdade fica
     assert LP.sem_sobra_da_ponta(g[1:4], []) == g[1:4]

@@ -11,19 +11,21 @@ import { avisar } from '../Avisos';
 import AvisosNoCelular from '../AvisosNoCelular';
 import Gaveta from '../Gaveta';
 import LinkCliente from '../LinkCliente';
+import SerieEspera from '../SerieEspera';
 import BarraConversa from '../conversa/Barra';
 import Fio from '../conversa/Fio';
 import { AgoraNaMesa } from '../conversa/MesaAoVivo';
 import { useConversa } from '../conversa/useConversa';
 import * as Acoes from '@/lib/acoes';
 import { contagemDoQa, itensDoPedido, juriDaVersao, lerQa, linhaDoJuri, placar, promessas, type Qa } from '@/lib/contagem';
-import { ETAPAS_GERUNDIO, tempoDesde } from '@/lib/estadoUnico';
-import { quando, rotuloModo, nomeCliente, type ClientesEntregas, type Evento, type Projeto as TProjeto } from '@/lib/estados';
+import { comEstadoVivo, ETAPAS_GERUNDIO, restoDoRecado, tempoDesde } from '@/lib/estadoUnico';
+import { filmeDaSerie, quando, rotuloModo, nomeCliente, type ClientesEntregas, type Evento, type Projeto as TProjeto } from '@/lib/estados';
 import { useFioAoVivo } from '@/lib/fio';
 import { anunciarNoTopo } from '@/lib/noTopo';
 import { irEntrar } from '@/lib/pendentes';
 import { baterClaquete } from '@/lib/som';
-import { estadoDaTela, mss, numeroSemBuraco, numerarVersoes, type Tela } from '@/lib/telaNova';
+import { estadoDaTela, mss, numerarVersoes, type Tela } from '@/lib/telaNova';
+import { filmeNaFrase, semVersao } from '@/lib/versao';
 import { comApoio, fraseDaFalta, naLinguaDoDono, nomeDaFonte, NOME_LINGUAGEM, PROMESSAS } from '@/lib/vocabulario';
 import Contagem from './Contagem';
 import Gavetas, { type Dentro, type ItemFeito, type UsoFerramenta } from './Gavetas';
@@ -84,7 +86,8 @@ const haQuanto = (iso: string | null | undefined) => { const q = quando(iso); re
 
 export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; usuario?: string }) {
   const pid = inicial.id;
-  const [p, setP] = useState(inicial);
+  const [pCru, setP] = useState(inicial);
+  const p = useMemo(() => comEstadoVivo(pCru), [pCru]);    // erro com trabalho ainda andando não é parada
   const [eventos, setEventos] = useState<Evento[]>([]);
   const [agora, setAgora] = useState(() => Date.parse(inicial.atualizado) || 0);
   const recarga = useRef<number | undefined>(undefined);
@@ -105,6 +108,14 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     }, 250);
   }, [pid]);
   useEffect(() => () => window.clearTimeout(recarga.current), []);
+  // 21/12: em edição, relê o projeto de minuto em minuto. Um vídeo demorado fica calado por muito tempo, e só a lista de
+  // trabalhos do motor diz se a equipe continua nele (nada de "parou" falso, nada de "editando" para sempre)
+  const emEdicao = ['lendo', 'dirigindo', 'montando', 'conferindo'].includes(p.estado);
+  useEffect(() => {
+    if (!emEdicao) return;
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') recarregar(); }, 60_000);
+    return () => window.clearInterval(t);
+  }, [emEdicao, recarregar]);
 
   const receber = useCallback((e: Evento) => {
     setEventos((l) => [...l, e].slice(-400));
@@ -112,7 +123,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
       ultimoEstado.current = { estado: e.estado, t: performance.now() };
       setP((x) => ({ ...x, estado: e.estado! }));
     }
-    if (['arquivo_recebido', 'etapa_fim', 'estado', 'versao_pronta', 'entregue', 'qa_reprovado', 'etapa_erro', 'aviso'].includes(e.tipo)) recarregar();
+    if (['arquivo_recebido', 'etapa_inicio', 'etapa_fim', 'estado', 'versao_pronta', 'entregue', 'qa_reprovado', 'etapa_erro', 'aviso'].includes(e.tipo)) recarregar();
   }, [recarregar]);
   const fio = useFioAoVivo(pid, receber, useCallback(() => irEntrar(pid), [pid]));
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -124,7 +135,10 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   }, []);
 
   const vidRef = useRef<string | null>(null);
+  const nomes = useMemo(() => ({ versoes: p.versoes ?? [], nomes: [p.nome, p.serie?.titulo ?? '', ...p.arquivos.map((a) => a.nome)] }), [p.versoes, p.nome, p.serie?.titulo, p.arquivos]);
   const conversa = useConversa(pid, fio, {
+    nomes,
+    aoMostrar: (d) => mostrarNoFilme(d),
     aoMudouProjeto: recarregar,
     contexto: () => {
       const v = videoRef.current;
@@ -137,14 +151,10 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   const espera = conversa.montado.espera?.tipo ?? null;
   const et = useMemo(() => estadoDaTela({ ...(p as object), espera } as never, eventos, agora), [p, espera, eventos, agora]);
   const versoes = useMemo(() => numerarVersoes(p.versoes, p.dados), [p.versoes, p.dados]);
-  const semBuraco = useMemo(() => numeroSemBuraco((p.versoes ?? []) as { numero_mostrado?: unknown }[]), [p.versoes]);
-  const numeroDe = useCallback((id: string) => versoes.find((v) => v.id === id)?.numero ?? null, [versoes]);
-  /** o texto do motor sem número técnico minúsculo: "v12" vira o número que a tela mostra ("V12", ou "V2" quando o motor mandar
-   *  `numero_mostrado`); versão que a tela não mostra (tentativa, segurada antiga) vira "uma versão anterior" */
-  const semTecnico = useCallback((t: string) => naLinguaDoDono(t.replace(/\b[vV](\d{1,4})\b/g, (_m, n) => numeroDe(`v${n}`) ?? 'uma versão anterior')), [numeroDe]);
+  /** o texto do motor na língua do dono e sem número de versão (lib/versao.ts, o tradutor da borda) */
+  const semTecnico = useCallback((t: string) => naLinguaDoDono(semVersao(t, nomes)), [nomes]);
   const vid = et.versao?.id ?? null;
   vidRef.current = vid;
-  const numero = et.numero ?? '';
   const tela: Tela = et.tela;
 
   useEffect(() => { anunciarNoTopo({ projeto: pid, nome: p.nome, estado: et.unico }); }, [pid, p.nome, et.unico]);
@@ -231,8 +241,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   const criterios = useMemo(() => contagemDoQa(qa), [qa]);
   const pl = placar(criterios);
   const indice = versoes.findIndex((v) => v.id === vid);
-  const anterior = indice > 0 ? versoes[indice - 1].numero : null;
-  const juri = useMemo(() => juriDaVersao(qa, juriArq, numeroDe, indice <= 0), [qa, juriArq, numeroDe, indice]);
+  const juri = useMemo(() => juriDaVersao(qa, juriArq, indice <= 0), [qa, juriArq, indice]);
   const blocos: Bloco[] = useMemo(() => arr(edl?.blocos).map(obj).filter((b) => typeof b.t0 === 'number' && typeof b.t1 === 'number')
     .map((b, k) => ({ id: String(b.id ?? k), funcao: typeof b.funcao === 'string' ? b.funcao : undefined, t0: Number(b.t0), t1: Number(b.t1) })), [edl]);
   const idLing = str(obj(obj(edl?.origem).linguagem).id);
@@ -244,17 +253,17 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   // pronta fica só a primeira mudança, inteira, com "e mais N" quando há mais (nunca cortada no meio com reticências)
   const mudancasDe = useCallback((id: string) => {
     const o = origens[id] ?? {};
-    return (str(o.resumo) ? [String(o.resumo)] : arr(o.mudancas).map(String)).map(semTecnico).map((x) => x.replace(/[.;\s]+$/, '')).filter(Boolean);
-  }, [origens, semTecnico]);
+    return (str(o.resumo) ? [String(o.resumo)] : arr(o.mudancas).map(String)).map((x) => naLinguaDoDono(semVersao(x, { ...nomes, ids: true }))).map((x) => x.replace(/[.;\s]+$/, '')).filter(Boolean);
+  }, [origens, nomes]);
   const fraseMudou = useMemo(() => {
     if (!vid) return '';
     if (indice <= 0) return 'Primeira montagem do seu pedido.';
     const lista = mudancasDe(vid);
-    if (!lista.length) return `Nova montagem depois da ${anterior}.`;
+    if (!lista.length) return 'Nova montagem depois da anterior.';
     const t = lista[0];
     const mais = lista.length > 1 ? ` E mais ${lista.length - 1} ${lista.length === 2 ? 'mudança' : 'mudanças'}.` : '';
-    return `Desde a ${anterior}: ${t.charAt(0).toLowerCase()}${t.slice(1)}.${mais}`;
-  }, [vid, indice, anterior, mudancasDe]);
+    return `O que mudou: ${t.charAt(0).toLowerCase()}${t.slice(1)}.${mais}`;
+  }, [vid, indice, mudancasDe]);
 
   const feito: ItemFeito[] = useMemo(() => {
     const out: ItemFeito[] = [];
@@ -275,17 +284,17 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   }, [edl, acervo]);
 
   const novidade = criterios.find((c) => c.id === 'novidade');
-  // só entram na lista a pronta e a que virou ajuste (numerarVersoes): segurada antiga e erro nunca ganham número nem selo
+  // só entram na lista a pronta e a que virou ajuste (numerarVersoes): segurada antiga e erro nunca aparecem
   const ROTULO_V: Record<string, string> = { entregue: 'PRONTA', reprovada: 'AJUSTE PEDIDO' };
   const dentro: Dentro = {
-    numero: numero || 'VERSÃO', pedidoTexto: str(p.dados?.pedido?.texto), modo: p.dados?.pedido?.modo ? rotuloModo(p.dados.pedido.modo).replace(/^[^\p{L}]+/u, '') : null,
+    pedidoTexto: str(p.dados?.pedido?.texto), modo: p.dados?.pedido?.modo ? rotuloModo(p.dados.pedido.modo).replace(/^[^\p{L}]+/u, '') : null,
     criterios, promessas: promessas(qa), itens: itensDoPedido(qa), juri, linguagem, blocos,
-    novidade: novidade && novidade.estado !== 'nao_medido' ? novidade.medida : null, feito, usos, editavel, semBuraco,
+    novidade: novidade && novidade.estado !== 'nao_medido' ? novidade.medida : null, feito, usos, editavel,
     versoes: [...versoes].reverse().map((v) => {
       const aprov = Boolean(p.dados?.aprovadas?.[v.id]);
       const i = versoes.indexOf(v);
       const mud = mudancasDe(v.id).map((x) => `${x.charAt(0).toUpperCase()}${x.slice(1)}.`);
-      return { id: v.id, numero: v.numero, atual: v.id === vid, selo: aprov ? 'APROVADA' : ROTULO_V[v.estado] ?? 'PRONTA',
+      return { id: v.id, nome: v.nome === 'Filme anterior' ? 'Anterior' : 'Atual', quando: v.quando, atual: v.id === vid, selo: aprov ? 'APROVADA' : ROTULO_V[v.estado] ?? 'PRONTA',
         frases: i === 0 ? ['Primeira montagem.'] : mud.length ? mud : ['Nova montagem.'] };
     }),
     aoIrPara: (t) => { const v = videoRef.current; if (v) { v.currentTime = t; } setGaveta(null); },
@@ -401,8 +410,24 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     try {
       const corpo = clientesEnt ? (mandarEnt ? (clienteEnt ? { cliente: clienteEnt } : {}) : { entregas: false }) : {};
       const c = await postar(`/versoes/${vid}/aprovar`, corpo);
-      if (c) { avisar.ok(`${numero} aprovada. Corta!`); videoRef.current?.pause(); setAssistindo(false); setFolha(null); }
+      if (c) { avisar.ok('Filme aprovado. Corta!'); videoRef.current?.pause(); setAssistindo(false); setFolha(null); }
     } finally { trava.current = false; setBatendo(false); }
+  }
+  /** "Ver o filme em 0:12" (e a etiqueta de uma fala): a conversa fecha, o palco volta para a tela e o filme vai ao ponto. O player só
+   *  existe com a conversa fechada, então espera ele montar e saber a duração antes de mexer no tempo. */
+  function mostrarNoFilme(d: { versao?: string; tempo_s?: number }) {
+    if (!temFilme || !vid) { avisar.info(vid ? 'O filme volta para esta tela quando a edição terminar.' : 'Ainda não tem filme para mostrar.'); return; }
+    if (d.versao && d.versao !== vid) { avisar.info(`Aqui toca ${filmeNaFrase(vid, versoes)}. O ponto pedido é ${filmeNaFrase(d.versao, versoes, 'de')}.`); return; }
+    const limite = Date.now() + 5000;
+    const ir = () => {
+      const v = videoRef.current;
+      if (!v || !v.isConnected || v.readyState < 1) { if (Date.now() < limite) window.setTimeout(ir, 80); return; }
+      v.pause();
+      if (typeof d.tempo_s === 'number') v.currentTime = Math.max(0, Math.min(d.tempo_s, Number.isFinite(v.duration) ? Math.max(0, v.duration - 0.05) : d.tempo_s));
+      setContando(false);
+      v.focus({ preventScroll: true });
+    };
+    window.setTimeout(ir, 60);
   }
   const marcar = () => {
     const v = videoRef.current;
@@ -474,7 +499,6 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     ro.observe(el);
     return () => { ro.disconnect(); raiz.style.removeProperty('--altura-comando'); };
   }, [conversa.aberta]);
-  const rotuloVersao = useCallback((id: string) => numeroDe(id) ?? 'versão', [numeroDe]);
 
   // o topo geral do site (Projetos · Mais) fica por baixo da tela nova, que cobre a página inteira: some da tela, do leitor de
   // tela e do teclado enquanto ela está aberta (na conversa também: a volta é uma só, a "‹ Projeto" do próprio fio)
@@ -497,6 +521,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     trabalhando: { tipo: 'ar', texto: 'NO AR', classe: 'chip chip--vivo' }, conferindo: { tipo: 'ar', texto: 'NO AR', classe: 'chip chip--vivo' },
     pronta: { tipo: 'ok', texto: 'PRONTA', classe: 'chip chip--ok' }, precisa: { tipo: 'vez', texto: 'SUA VEZ', classe: 'chip chip--neutro' },
     aprovado: { tipo: 'ok', texto: 'APROVADO', classe: 'chip chip--ok' }, entregue: { tipo: 'ok', texto: 'ENTREGUE', classe: 'chip chip--ok' },
+    esperando: { tipo: 'espera', texto: et.unico.selo, classe: 'chip chip--neutro' },
     parou: { tipo: 'parou', texto: 'PAROU', classe: 'chip chip--erro' }, recebendo: { tipo: 'vez', texto: 'ANTES DE COMEÇAR', classe: 'chip chip--neutro' },
   };
 
@@ -506,7 +531,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
         <Fio c={conversa} arquivos={p.arquivos.map((a) => a.id)} semGastoZerado palco={{ nome: p.nome, estado: p.estado, rotuloEstado: LUZ[tela].texto,
           classeEstado: LUZ[tela].classe, tc: '', correndo: false }} />
         <div className="barra-comando" role="region" aria-label="Conversa" ref={barraRef}>
-          <BarraConversa c={conversa} rotuloVersao={rotuloVersao} comando={null} />
+          <BarraConversa c={conversa} comando={null} />
         </div>
       </main>
     );
@@ -521,7 +546,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   const topo = (
     <header className="nv-topo" data-flutua={assistindo ? 'sim' : undefined}>
       {assistindo ? (
-        <button type="button" className="nv-icone" onClick={sairDoFilme} aria-label="Voltar para a versão" data-teste="sair-do-filme">
+        <button type="button" className="nv-icone" onClick={sairDoFilme} aria-label="Voltar para o filme" data-teste="sair-do-filme">
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
       ) : (
@@ -529,7 +554,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </Link>
       )}
-      <h1 className="nv-topo__nome">{p.nome}</h1>
+      <h1 className="nv-topo__nome">{p.nome}{filmeDaSerie(p.serie) && <small className="nv-topo__serie">{filmeDaSerie(p.serie)}</small>}</h1>
       <p className="nv-luz" data-luz={luz.tipo} data-teste="luz-nova"><span className="nv-luz__ponto" aria-hidden="true" />{luz.texto}</p>
       {temFilme && vid && (
         <button type="button" className="nv-icone nv-topo__som" onClick={() => { const v = videoRef.current; const m = !mudo; setMudo(m); if (v) v.muted = m; }}
@@ -574,10 +599,10 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
   const palco = (
     <Palco
       modo={temFilme && src ? 'filme' : tela === 'conferindo' ? 'conferindo' : tela === 'parou' ? 'parou' : 'vazio'}
-      src={src} videoRef={videoRef} numero={numero || null} linguagem={linguagem} cliente={cliente} blocos={blocos} mudo={mudo}
+      src={src} videoRef={videoRef} linguagem={linguagem} cliente={cliente} blocos={blocos} mudo={mudo}
       assistindo={assistindo} laterais={tela === 'pronta' && !computador} aprovado={tela === 'aprovado' || tela === 'entregue'}
       lapis={lapis} aoLapis={tela === 'pronta' ? setLapis : undefined} aoPlay={tela === 'pronta' || tela === 'aprovado' || tela === 'entregue' ? assistir : undefined}
-      aoAbrirGaveta={tela === 'pronta' ? setGaveta : undefined} anterior={anterior}
+      aoAbrirGaveta={tela === 'pronta' ? setGaveta : undefined}
       aoTempo={(t) => setTAtual(t)}
       sobre={contando ? <Contagem criterios={criterios} aoTerminar={fimContagem} />
         : tela === 'conferindo' ? <div className="nv-lider" aria-hidden="true"><span className="nv-lider__varre" /><span className="nv-lider__aro" /><span className="nv-lider__aro nv-lider__aro--2" /><span className="nv-lider__cruz" /><span className="nv-lider__palavra">conferindo</span></div>
@@ -609,7 +634,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     rodape = lapis ? (
       <div className="nv-leitura nv-faixa-lapis" data-teste="faixa-lapis" role="status">
         <p className="nv-selo-mono nv-tinta-lapis">NESTE SEGUNDO · {mss(tAtual)}</p>
-        <p className="nv-corpo">{plano ? `Imagem do ${nomeDaFonte(plano.fonte)}, aos ${mss(plano.s)}.` : 'A montagem desta versão não diz o que entrou neste segundo.'}{blocoAgora ? ` Bloco: ${blocoAgora}.` : ''}</p>
+        <p className="nv-corpo">{plano ? `Imagem do ${nomeDaFonte(plano.fonte)}, aos ${mss(plano.s)}.` : 'A montagem deste filme não diz o que entrou neste segundo.'}{blocoAgora ? ` Bloco: ${blocoAgora}.` : ''}</p>
         <button type="button" className="nv-botao nv-botao--sec nv-botao--pequeno" onClick={() => setLapis(false)}>Fechar o lápis</button>
       </div>
     ) : assistindo ? null : (
@@ -637,19 +662,19 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     // com um instante de trava contra o toque duplo (outro botão, outra chave: o foco não passa de um para o outro).
     const botaoAprovar = (
       <button key="aprovar" type="button" className="nv-botao nv-botao--vez" onClick={pedirAprovar} disabled={batendo || armando} data-teste="aprovar-novo">
-        <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : `Aprovar a ${numero}`}
+        <span className={`claquete${batendo ? ' claquete--bateu' : ''}`} aria-hidden="true" />{batendo ? 'Batendo…' : 'Aprovar o filme'}
       </button>
     );
     barra = (
       <>
         {computador || assistindo ? botaoAprovar : (
           <button key="assistir" type="button" className="nv-botao nv-botao--vez" onClick={assistir} data-teste="assistir-novo">
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>Assistir a {numero}
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>Assistir ao filme
           </button>
         )}
         {computador && (
           <button type="button" className="nv-botao nv-botao--sec" onClick={() => (assistindo ? sairDoFilme() : assistir())} data-teste="assistir-coluna"
-            aria-label={assistindo ? `Pausar a ${numero}` : `Assistir a ${numero}`}>
+            aria-label={assistindo ? 'Pausar o filme' : 'Assistir ao filme'}>
             {assistindo ? <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5h3v13H8zM13 5.5h3v13h-3z" fill="currentColor" /></svg>
               : <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>}
             <span className="nv-botao__texto">{assistindo ? 'Pausar' : 'Assistir'}</span>
@@ -722,11 +747,11 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     const pv = obj(p.dados?.precisa_de_voce);
     const pg = obj(pv.pergunta);
     const temPergunta = Boolean(str(pg.pergunta));
-    const texto = temPergunta ? naLinguaDoDono(String(pg.pergunta))
+    const texto = temPergunta ? naLinguaDoDono(semVersao(String(pg.pergunta), nomes))
       : et.pergunta === 'conversa' ? (espera === 'confirmacao' ? 'A equipe precisa de uma confirmação sua para seguir.' : 'A equipe tem uma pergunta para você. Ela está na conversa.')
-      : fraseDaFalta(str(pv.falta) ?? str(pv.frase)) || 'A conferência segurou a nova versão. Me diga como seguir.';
-    const sim = temPergunta && str(pg.sim) ? String(pg.sim) : null;
-    const textoSim = temPergunta && str(pg.texto_sim) ? String(pg.texto_sim) : null;   // 18/12: o pedido inteiro, sem a conversa perguntar qual item
+      : fraseDaFalta(str(pv.falta) ?? str(pv.frase), nomes) || 'A conferência achou um defeito e segurou o filme. Me diga como seguir.';
+    const sim = temPergunta && str(pg.sim) ? semVersao(String(pg.sim), nomes) : null;
+    const textoSim = temPergunta && str(pg.texto_sim) ? semVersao(String(pg.texto_sim), nomes) : null;   // 18/12: o pedido inteiro, sem a conversa perguntar qual item
     corpoSemPalco = (
       <div className="nv-pergunta" data-teste="pergunta-nova">
         {temPergunta && str(pg.fala) && (
@@ -743,7 +768,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
         )}
         <p className="nv-selo-mono nv-tinta-vez">UMA PERGUNTA</p>
         <h2 className="nv-pergunta__texto">{texto}</h2>
-        {temPergunta && str(pg.perde) && <p className="nv-corpo"><span className="nv-selo-mono">SE TIRAR </span>{naLinguaDoDono(String(pg.perde))}</p>}
+        {temPergunta && str(pg.perde) && <p className="nv-corpo"><span className="nv-selo-mono">SE TIRAR </span>{naLinguaDoDono(semVersao(String(pg.perde), nomes))}</p>}
         <p className="nv-apoio nv-calma">{et.pergunta === 'conversa' ? 'Responda do seu jeito, por texto ou áudio. Depois da resposta, a equipe segue sozinha.'
           : 'Tentei resolver sozinho antes de te chamar. Depois da resposta, confiro tudo de novo.'}</p>
         <div className="nv-pergunta__acoes">
@@ -780,7 +805,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
           </>
         ) : (
           <>
-            <h2 className="nv-titulo">{numero} aprovada</h2>
+            <h2 className="nv-titulo">Filme aprovado</h2>
             <p className="nv-apoio">A entrega no Dropbox ainda não está ligada neste projeto. Mande o link ao cliente por aqui.</p>
           </>
         )}
@@ -794,6 +819,17 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
     barra = tela === 'aprovado' && ligado
       ? <>{disco('Trilho', 'Trilho entregando', 'NO DROPBOX', 'ok')}{botaoConversa}</>
       : <><button type="button" className="nv-botao nv-botao--vez" onClick={() => setFolha('cliente')} data-teste="link-cliente-novo">Mandar o link ao cliente</button>{botaoConversa}</>;
+  } else if (tela === 'esperando') {
+    corpoSemPalco = (
+      <div className="nv-pergunta" data-teste="esperando-nova">
+        <p className="nv-selo-mono">{et.unico.selo}</p>
+        <h2 className="nv-pergunta__texto">{et.unico.frase}.</h2>
+        <p className="nv-apoio">{restoDoRecado(et.unico)}{/precisa de você|conversa/.test(et.unico.recado ?? '') ? '' : ' Você não precisa fazer nada.'}</p>
+        {p.serie?.titulo && <p className="nv-corpo"><span className="nv-selo-mono">ESTE FILME </span>{p.serie.titulo}{p.serie.foco ? `: ${p.serie.foco}` : ''}</p>}
+        {p.estado === 'esperando' && p.serie && <SerieEspera pid={pid} serie={p.serie} classe="nv-botao nv-botao--sec" aoSoltar={recarregar} />}
+      </div>
+    );
+    barra = <><button type="button" className="nv-botao nv-botao--sec nv-botao--largo" onClick={() => setFolha('avise')} data-teste="me-avise">{sino}Me avise quando sair</button>{botaoConversa}</>;
   } else if (tela === 'recebendo') {
     corpoSemPalco = (
       <div className="nv-pergunta" data-teste="recebendo-nova">
@@ -814,7 +850,8 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
         <div className="nv-cartela" data-teste="cartela-parou">
           <p className="nv-cartela__titulo">{et.unico.frase.toUpperCase()}</p>
           <p className="nv-cartela__causa">{causaNaLingua(et.unico.causa)}</p>
-          <p className="nv-cartela__apoio">Nada do seu material se perdeu.{sugerida ? ` ${naLinguaDoDono(sugerida.faz)}` : ''}</p>
+          <p className="nv-cartela__apoio">Nada do seu material se perdeu. {semCredito ? 'Coloque crédito na conta e peça para tentar de novo.'
+            : sugerida ? `Toque em Tentar de novo: ${sugerida.faz.charAt(0).toLowerCase()}${sugerida.faz.slice(1)}` : 'Toque em Pedir na conversa para a equipe continuar.'}</p>
         </div>
       </div>
     );
@@ -845,7 +882,7 @@ export default function ProjetoNovo({ inicial, usuario }: { inicial: TProjeto; u
       <Gaveta aberta={folha === 'cliente'} aoMudar={(a) => !a && setFolha(null)} titulo="Mandar o link ao cliente" teste="folha-cliente">
         {vid && folha === 'cliente' && <LinkCliente pid={pid} versao={vid} />}
       </Gaveta>
-      <Gaveta aberta={folha === 'aprovar'} aoMudar={(a) => !a && setFolha(null)} titulo={`Aprovar a ${numero}`} teste="folha-aprovar">
+      <Gaveta aberta={folha === 'aprovar'} aoMudar={(a) => !a && setFolha(null)} titulo="Aprovar o filme" teste="folha-aprovar">
         {folha === 'aprovar' && clientesEnt && (
           <div className="nv-folha-aprovar">
             <label className="nv-campo">

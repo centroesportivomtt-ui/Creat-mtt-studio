@@ -2,7 +2,7 @@
 // Apagar o projeto (onda 3, seção 10.5): só pela tela, nunca pela conversa. Fica no fim da página, discreto, longe do
 // Aprovar e da barra de comando. Antes de qualquer coisa a tela pergunta ao motor o que vai e o que fica (R13), e o botão
 // final só acende com o nome do projeto digitado (sem diferença de maiúscula e de espaços, como o motor confere).
-// Filme na página de entregas: o motor recusa; aqui aparece "Tirar a V1 da página" (R15) e a prévia é lida de novo.
+// Filme na página de entregas: o motor recusa; aqui aparece "Tirar o filme da página" (R15) e a prévia é lida de novo.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as A from '@/lib/acoes';
 import { bytesLegiveis } from '@/lib/estados';
@@ -111,15 +111,15 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
         <>
           <p className="apagar__porque" role="status" data-teste="apagar-porque">{A.maiuscula(p.porque ?? 'não dá para apagar agora')}.</p>
           {tirando && !retirando?.proxima && (
-            <p className="aviso" role="status" data-teste="apagar-tirando">Tirando a {tirando.toUpperCase()} da página de entregas… (leva até 1 minuto)</p>
+            <p className="aviso" role="status" data-teste="apagar-tirando">Tirando o filme da página de entregas… (leva até 1 minuto)</p>
           )}
           {retirando?.proxima && (
             <p className="aviso" role="status">Não consegui tirar agora; tento de novo sozinho às {retirando.proxima}.</p>
           )}
           <div className="linha-acoes apagar__botoes">
-            {!tirando && naPagina.map((x) => (
+            {!tirando && naPagina.map((x, i) => (
               <button key={x.versao} type="button" className="botao botao--secundario botao--pequeno" onClick={() => void tirar(x.versao)} data-teste="apagar-tirar">
-                Tirar a {x.versao.toUpperCase()} da página
+                {naPagina.length > 1 ? `Tirar o ${i + 1}º filme da página` : 'Tirar o filme da página'}
               </button>
             ))}
             <button type="button" className="botao botao--fantasma botao--pequeno" onClick={fechar} data-teste="apagar-fechar">Fechar</button>
@@ -146,7 +146,7 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
           </div>
           {resto?.pagina_desligada && resto.pagina_desligada.length > 0 && (
             <p className="apagar__resto" data-teste="apagar-resto">
-              A página de entregas está desligada neste servidor: {resto.pagina_desligada.map((v) => v.toUpperCase()).join(', ')} pode{resto.pagina_desligada.length > 1 ? 'm' : ''} continuar lá até alguém tirar à mão.
+              A página de entregas está desligada neste servidor: {resto.pagina_desligada.length > 1 ? `${resto.pagina_desligada.length} filmes podem` : 'o filme pode'} continuar lá até alguém tirar à mão.
             </p>
           )}
           {resto?.copia_material ? (

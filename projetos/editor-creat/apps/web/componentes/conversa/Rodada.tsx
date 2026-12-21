@@ -2,7 +2,7 @@
 // Onda 5 (página do Kal com 116 mil px no celular): a mesa em blocos (lib/fio.ts, blocosDaMesa).
 // - A leitura dos vídeos (uma etapa por arquivo) vira UMA linha: "Leu 56 vídeos · 3 min". A lista fica recolhida; enquanto
 //   lê, aparecem só os vídeos sendo lidos agora e os que deram problema.
-// - Cada rodada antiga recolhe numa linha: "V3 · 4 min · conferência reprovou". Só a rodada atual fica aberta.
+// - Cada rodada antiga recolhe numa linha: "Rodada de 16/12, 10:40 · 4 min · conferência reprovou". Só a rodada atual fica aberta.
 // O conteúdo recolhido fica montado dentro do <details> fechado (não ocupa altura nem é desenhado), então nada some da
 // página quando ela remonta ao trocar de fase, e a busca do navegador e o leitor de tela continuam achando tudo.
 import { useState, type ReactNode } from 'react';

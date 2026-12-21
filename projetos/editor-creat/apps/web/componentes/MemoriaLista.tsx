@@ -7,6 +7,7 @@ import { CircleAlert, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import MenuMais from '@/componentes/MenuMais';
 import * as A from '@/lib/acoes';
+import { semVersao } from '@/lib/versao';
 
 export type ItemMemoria = A.ItemCaderno & { id: string; texto: string; detalhe?: string; para?: string };
 type Props = {
@@ -27,7 +28,7 @@ function origem(x: ItemMemoria): string {
   if (!x.apagavel) return ['da casa', x.detalhe].filter(Boolean).join(' · ');
   const d = x.de_onde;
   const de = d?.nome ? `do ${d.nome}` : d ? 'de um projeto antigo' : 'de um ajuste seu';
-  return [de, d?.versao ? d.versao.toUpperCase() : '', dataCurta(d?.data), x.detalhe].filter(Boolean).join(' · ');
+  return [de, dataCurta(d?.data), x.detalhe].filter(Boolean).join(' · ');
 }
 
 export default function MemoriaLista({ tipo, titulo, idSecao, itens: inicial, aviso, irmas = [], vazio, teste }: Props) {
@@ -96,7 +97,7 @@ export default function MemoriaLista({ tipo, titulo, idSecao, itens: inicial, av
               {x.apagavel ? (
                 <MenuMais rotulo={`Ações: ${limparTexto(x.texto).slice(0, 40)}`} teste="memoria-menu" itens={[{
                   rotulo: 'Apagar', icone: <Trash2 />, destrutivo: true, teste: 'memoria-apagar',
-                  confirmar: [x.ao_apagar || `Apagar ${NOME[tipo]}? Não dá para desfazer.`, irma ? 'A conferência que nasceu junto continua.' : ''].filter(Boolean).join(' '),
+                  confirmar: [semVersao(x.ao_apagar) || `Apagar ${NOME[tipo]}? Não dá para desfazer.`, irma ? 'A conferência que nasceu junto continua.' : ''].filter(Boolean).join(' '),
                   aoTocar: () => void apagar(x),
                 }]} />
               ) : <span />}

@@ -3,6 +3,7 @@
 // Sem rede e sem chave. Chamado pelo aceite.mjs depois do aceite da mesa; também roda sozinho:
 //   ACEITE_BASE=… ACEITE_MOTOR=… MOTOR_TOKEN=… ACEITE_SENHA=… EDITOR_DADOS=… node scripts/aceite-onda3.mjs
 // Prints de celular claro e escuro em apps/web/.verificacao/onda3/.
+import { telaClassica } from './tela-classica.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
   const motor = (rota, corpo) => fetch(`${MOTOR}/v1/${rota}`, { method: corpo ? 'POST' : 'GET', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined }).then((r) => r.json().catch(() => null));
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   const navegador = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}) });
+  telaClassica(navegador, BASE);
   const celular = (colorScheme) => navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR', colorScheme });
   const erros = [];
   const vigiar = (pg, nome) => {
@@ -148,7 +150,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await A.waitForFunction(() => ['montando', 'conferindo', 'entregue'].includes(document.querySelector('[data-teste=estado]')?.dataset.estado ?? ''), null, { timeout: 15000 });
     await dormir(400);
     ok('onda 3 · S3.1: projeto em erro mostra "Tentar de novo", o que faz e quanto custa; dois toques rápidos mandam UM pedido com o de da sugerida',
-      /A edição parou com erro/.test(ctxErro) && /Montar de novo a v1 com a mesma direção/.test(ctxErro) && /custa até US\$ 0,30/.test(ctxErro) && /≈ 9 min/.test(ctxErro)
+      /A edição parou com erro/.test(ctxErro) && /monta o filme outra vez com a mesma direção/.test(ctxErro) && /custa até US\$ 0,30/.test(ctxErro) && /≈ 9 min/.test(ctxErro)
         && posts.length === 1 && posts[0]?.de === 'montagem' && posts[0]?.versao === 'v1',
       `${ctxErro.slice(0, 140)} | ${posts.length} pedido(s): ${JSON.stringify(posts)}`);
     await esperarEstado(pidA, 'entregue');
@@ -214,7 +216,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await print(B, '04-cartao-trilha', 'claro', sel);
     ok('onda 3 · S3.12: rótulo novo do equipe.json na tela durante a ferramenta ("Eco · Ouvindo as trilhas da casa")', viuEco);
     ok('onda 3 · S3.4a: cartão de trilha com título, frase sem aspas, "Não muda", Música antes → depois, atenção, custo, demora e o verbo "Trocar a música"; sem "Só neste projeto"',
-      /Trocar a música da v1/.test(tTrilha) && /^Trocar a música da v1 por “Pulso de Feira” \(104 bpm\), sem nova direção\.$/.test(fazTrilha)
+      /Trocar a música da versão atual/.test(tTrilha) && /^Trocar a música da versão atual por “Pulso de Feira” \(104 bpm\), sem nova direção\.$/.test(fazTrilha)
         && /Não muda: Os mesmos trechos/.test(tTrilha) && /Música Noite Clara/.test(tTrilha) && /Pulso de Feira/.test(tTrilha) && /cortes andam até uma batida/.test(tTrilha)
         && /Encaixe na batida → Montagem → Conferência → Entrega/.test(tTrilha) && /≈ US\$ 0,12/.test(tTrilha) && /Olhar o filme novo com IA/.test(tTrilha) && /≈ 10 min/.test(tTrilha)
         && botaoTrilha === 'Trocar a música' && soAquiTrilha === 0,
@@ -224,7 +226,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     const feitoTrilha = await texto(A, '[data-teste=confirmacao][data-acao=trilha][data-resultado=feito]');
     await esperarEstado(pidA, 'entregue');
     const comV2 = (await motor(`projetos/${pidA}`))?.versoes?.length === 2;
-    ok('onda 3 · S3.4b: tocar "Trocar a música" manda o toque e a linha diz "Feito · trocando a música"; sai a V2',
+    ok('onda 3 · S3.4b: tocar "Trocar a música" manda o toque e a linha diz "Feito · trocando a música"; sai o filme novo',
       /Feito · trocando a música/.test(feitoTrilha) && /a versão nova aparece na mesa/.test(feitoTrilha) && comV2, feitoTrilha);
 
     await motor('_falso/cenario', { projeto: pidA, cenario: 'erro_entrega' });
@@ -242,7 +244,7 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await A.waitForSelector('[data-teste=confirmacao][data-acao=refazer][data-resultado=feito]', { timeout: 10000 });
     const feitoRef = await texto(A, '[data-teste=confirmacao][data-acao=refazer][data-resultado=feito]');
     ok('onda 3 · S3.4c: cartão de refazer sem aspas, com o que roda, custo e o verbo "Entregar de novo"; o toque diz "Feito · recomeçou"',
-      /Entregar de novo a v2/.test(tRef) && /^Conferir a v2 \(aproveita a conferência se nada mudou\) e entregar de novo\./.test(fazRef) && !/[“”]/.test(fazRef)
+      /Entregar de novo a (versão atual|nova versão)/.test(tRef) && /^Conferir a (versão atual|nova versão) \(aproveita a conferência se nada mudou\) e entregar de novo\./.test(fazRef) && !/[“”]/.test(fazRef)
         && /Conferência → Entrega/.test(tRef) && /dá para voltar\s*O filme não muda\./.test(tRef) && botaoRef === 'Entregar de novo'
         && (await A.locator(`[data-teste=confirmacao][data-acao=refazer] [data-teste=confirmacao-so-aqui]`).count()) === 0
         && /Feito · recomeçou/.test(feitoRef) && /está sendo conferida e entregue de novo/.test(feitoRef),
@@ -323,8 +325,8 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await A.fill('[data-teste=apagar-nome]', 'Aceite onda3 · Na Página');
     await A.click('[data-teste=apagar-confirmar]');
     await A.waitForURL(`${BASE}/projetos?apagado=1`, { timeout: 15000 });
-    ok('onda 3 · S3.6: filme na página de entregas: frase do motor e "Tirar a V1 da página" → retirar → a prévia libera → apaga',
-      /^A v1 está na página de entregas; tire de lá primeiro \(botão Tirar da página\) e apague depois\.$/.test(porque) && botaoTirar === 'Tirar a V1 da página' && retiradas.length === 1,
+    ok('onda 3 · S3.6: filme na página de entregas: frase do motor e "Tirar o filme da página" → retirar → a prévia libera → apaga',
+      /^Tem filme deste projeto na página de entregas; tire de lá primeiro e apague depois\.$/.test(porque) && botaoTirar === 'Tirar o filme da página' && retiradas.length === 1,
       `${porque} | ${botaoTirar} | ${retiradas.length} retirada(s)`);
     await motor('_falso/entregas', { ligado: false });
 
@@ -361,8 +363,8 @@ export async function aceiteOnda3({ BASE, MOTOR, TOKEN, SENHA, DADOS, ok }) {
     await confirmarMenu(C1);
     await C1.waitForSelector(regraDono, { state: 'detached', timeout: 8000 });
     const feitoRegra = await texto(C1, '[data-teste=caderno-regras] [data-teste=memoria-feito]');
-    ok('onda 3 · S3.7a: regra do dono com "De: {nome} · V2 · data" e "Apagar"; projeto apagado diz "projeto apagado"; a da casa diz "Fixa da casa" sem botão; confirmação com o que acontece; some e diz "Regra apagada."',
-      origem === `do Aceite onda3 · Super Kal · V2 · ${dataBr}` && apagada === 'de um projeto antigo · V1 · 12/11' && /da casa/.test(casa) && casaBotao === 0
+    ok('onda 3 · S3.7a: regra do dono com "De: {nome} · data" e "Apagar"; projeto apagado diz "projeto apagado"; a da casa diz "Fixa da casa" sem botão; confirmação com o que acontece; some e diz "Regra apagada."',
+      origem === `do Aceite onda3 · Super Kal · ${dataBr}` && apagada === 'de um projeto antigo · 12/11' && /da casa/.test(casa) && casaBotao === 0
         && /Deixa de valer nos próximos filmes\. Nenhum filme é refeito\./.test(confirma) && /A conferência que nasceu junto continua/.test(confirma) && feitoRegra === 'Regra apagada.',
       `${origem} | ${apagada} | ${confirma.slice(0, 80)} | ${feitoRegra}`);
     const checaDono = '[data-teste=caderno-checagens] [data-id=c_dono_1a2b3c4d]';

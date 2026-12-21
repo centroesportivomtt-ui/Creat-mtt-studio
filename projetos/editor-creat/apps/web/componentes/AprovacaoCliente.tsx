@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { erroSemVersao } from '@/lib/versao';
 
 export type Publico = {
   titulo: string; versao: string; expira: string; resposta: 'aprovar' | 'ajuste' | null; texto: string | null;
@@ -29,7 +30,7 @@ export default function AprovacaoCliente({ token, inicial }: { token: string; in
       });
       const c = await r.json().catch(() => null);
       if (!r.ok) {
-        setErro(typeof c?.detail === 'string' ? c.detail : 'Não deu certo. Tente de novo.');
+        setErro(typeof c?.detail === 'string' ? erroSemVersao(c.detail) : 'Não deu certo. Tente de novo.');
         if (r.status === 409 || r.status === 410 || r.status === 429) router.refresh();   // já respondido ou fechado: a página se atualiza
         return;
       }
@@ -42,7 +43,7 @@ export default function AprovacaoCliente({ token, inicial }: { token: string; in
   return (
     <div className="cliente__corpo" data-teste="cliente">
       {/* onda 5: o vídeo começa perto do topo (até 120 px); o título fica menor, logo abaixo dele */}
-      <p className="sobretitulo cliente__para" style={{ margin: 0 }}>Para sua aprovação · versão {p.versao.replace(/^v/, '')}</p>
+      <p className="sobretitulo cliente__para" style={{ margin: 0 }}>Para sua aprovação</p>
       <video className="player" controls playsInline preload="metadata" data-teste="cliente-player"
         src={`/api/cliente/${token}/video#t=0.1`} poster={p.capa ? `/api/cliente/${token}/capa` : undefined} aria-label={`Vídeo ${p.titulo}`} onError={() => setSemVideo(true)} />
       <h1 className="cliente__titulo" style={{ overflowWrap: 'anywhere' }}>{p.titulo}</h1>
@@ -68,7 +69,7 @@ export default function AprovacaoCliente({ token, inicial }: { token: string; in
       )}
       {!p.resposta && p.pode_responder && modo === 'confirmar' && (
         <div className="form" style={{ maxWidth: 'none', gap: 10 }}>
-          <p>Aprovar esta versão como está? Sua resposta vai direto para o painel da creat.MTT.</p>
+          <p>Aprovar o vídeo como está? Sua resposta vai direto para o painel da creat.MTT.</p>
           <label className="campo">
             <span className="campo__rotulo">Seu nome (opcional)</span>
             <input className="entrada" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={60} autoComplete="name" aria-describedby="uso-nome" />

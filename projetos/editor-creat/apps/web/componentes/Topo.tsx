@@ -36,6 +36,8 @@ function Luz({ estado, marcando }: { estado: EstadoUnico; marcando?: string | nu
     corpo = <><span className="luz__ponto" />MARCANDO <b className="luz__tempo">{marcando}</b></>;
   } else if (estado.chave === 'editando') {
     corpo = <><span className="luz__ponto" />NO AR{correndo && <b className="luz__tempo">{tempoDesde(estado.desdeISO, agora)}</b>}</>;
+  } else if (estado.chave === 'espera') {
+    corpo = <><span className="luz__ponto" />{estado.selo}</>;
   } else if (estado.chave === 'pronta') {
     corpo = <><span className="luz__ponto" />PRONTA PARA VOCÊ</>;
   } else if (estado.chave === 'precisa') {

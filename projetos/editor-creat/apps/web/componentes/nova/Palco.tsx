@@ -14,7 +14,6 @@ type Props = {
   modo: 'filme' | 'conferindo' | 'parou' | 'vazio';
   src?: string | null;
   videoRef: RefObject<HTMLVideoElement | null>;
-  numero?: string | null;
   linguagem?: string | null;
   cliente?: string | null;
   blocos?: Bloco[];
@@ -26,8 +25,6 @@ type Props = {
   aoLapis?: (ligado: boolean) => void;
   aoPlay?: () => void;
   aoAbrirGaveta?: (a: AbaGaveta) => void;
-  /** a anterior, em Anton, no ícone de Versões ("V1") */
-  anterior?: string | null;
   /** por cima do filme: só a contagem (momento-assinatura) e o líder do Conferindo */
   sobre?: ReactNode;
   aoTempo?: (t: number, dur: number) => void;
@@ -88,7 +85,7 @@ export default function Palco(p: Props) {
         onContextMenu={(e) => { if (p.aoLapis) e.preventDefault(); }}>
         {p.modo === 'filme' && p.src ? (
           <video ref={p.videoRef} className="nv-filme__video" src={p.src} playsInline preload="metadata" muted={p.mudo}
-            controls={Boolean(p.assistindo)} data-teste="player-novo" aria-label={p.numero ? `Filme, ${p.numero}` : 'Filme'}
+            controls={Boolean(p.assistindo)} data-teste="player-novo" aria-label="Filme"
             onLoadedData={pintar} onSeeked={pintar} onPause={pintar}
             onLoadedMetadata={(e) => { const d = e.currentTarget.duration; setDur(Number.isFinite(d) ? d : 0); }}
             onTimeUpdate={(e) => { const v = e.currentTarget; setT(v.currentTime); p.aoTempo?.(v.currentTime, v.duration); }}
@@ -111,21 +108,20 @@ export default function Palco(p: Props) {
         <div className="nv-borda" role="group" aria-label="Borda do filme">
           <p className="nv-borda__marca" aria-hidden="true">
             {p.linguagem && <span className="nv-borda__ling">{p.linguagem}</span>}
-            {p.numero && <span className="nv-borda__extra"> · {p.numero}</span>}
             {p.cliente && <span className="nv-borda__extra"> · {p.cliente}</span>}
           </p>
           <p className="nv-borda__tempo" aria-label={`${mss(t)} de ${mss(dur)}`}>
             <span>{mss(t)}</span><span className="nv-borda__de">de {mss(dur)}</span>
           </p>
           {bloco && <p className="nv-borda__bloco">{bloco}</p>}
-          <button type="button" className="nv-redondo" onClick={p.aoPlay} aria-label={p.numero ? `Assistir a ${p.numero}` : 'Assistir'} data-teste="borda-play">
+          <button type="button" className="nv-redondo" onClick={p.aoPlay} aria-label="Assistir ao filme" data-teste="borda-play">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
           </button>
         </div>
       )}
 
       {laterais && p.aoAbrirGaveta && (
-        <nav className="nv-trilho" aria-label="Dentro da versão">
+        <nav className="nv-trilho" aria-label="Dentro do filme">
           <button type="button" className="nv-trilho__item" onClick={() => p.aoAbrirGaveta?.('pedido')} data-teste="trilho-pedido">
             <span className="nv-redondo nv-trilho__bola nv-tinta-lapis" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4.5 12.8l4.6 4.6L19.8 6.4" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -143,7 +139,9 @@ export default function Palco(p: Props) {
             <span className="nv-trilho__rotulo">Feito com</span>
           </button>
           <button type="button" className="nv-trilho__item" onClick={() => p.aoAbrirGaveta?.('versoes')} data-teste="trilho-versoes">
-            <span className="nv-redondo nv-trilho__bola nv-trilho__v" aria-hidden="true">{p.anterior ?? p.numero ?? 'V'}</span>
+            <span className="nv-redondo nv-trilho__bola" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 4.5h11.5V16M4.5 8H16v11.5H4.5z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>
+            </span>
             <span className="nv-trilho__rotulo">Versões</span>
           </button>
           {p.aoLapis && (

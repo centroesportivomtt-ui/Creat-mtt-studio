@@ -42,7 +42,7 @@ export function rotuloFerramenta(nome: string, fase: 'inicio' | 'fim' | 'erro', 
   const q = quem(p?.agente ?? 'Nimbus');
   const numeros: Record<string, string | number | undefined> = {
     'mm:ss': entrada && entrada.tempo_s !== undefined ? mmss(entrada.tempo_s) : undefined,
-    versao: typeof entrada?.versao === 'string' ? entrada.versao.toUpperCase() : undefined,
+    versao: 'versão',        // nunca o número (lib/versao.ts): "Ajuste da versão pedido"
     agente: typeof entrada?.chave === 'string' ? (achar(entrada.chave)?.agente ?? undefined) : undefined,
   };
   let texto: string;
@@ -65,7 +65,7 @@ const ETAPAS: Record<string, { agentes: string[]; rodando: string; feito: string
 };
 export function rotuloEtapa(etapa: string, fase: 'rodando' | 'feito' | 'erro', numeros: { n?: number; versao?: string }) {
   const e = ETAPAS[etapa] ?? { agentes: ['Nimbus'], rodando: 'Trabalhando', feito: 'Feito', erro: 'Parou' };
-  const nums = { n: numeros.n, versao: numeros.versao?.toUpperCase() };
+  const nums = { n: numeros.n, versao: numeros.versao ? 'nova versão' : undefined };   // nunca o número (lib/versao.ts)
   const modelo = e[fase];
   const texto = preencher(modelo, nums) ?? modelo.replace(/\s*(d[aoe] )?\{[^}]+\}:?/g, '').replace(/^ /, '').trim();
   return { agentes: e.agentes.map(quem), texto: texto ? texto[0].toUpperCase() + texto.slice(1) : texto };
@@ -87,7 +87,7 @@ export function rotuloPasso(chave: string, fase: 'inicio' | 'fim' | 'erro' | 'in
   const p = achar(chave);
   const q = quem(p?.agente ?? 'Nimbus');
   const nums: Record<string, string | number | undefined> = { ...numeros };
-  if (typeof nums.versao === 'string') nums.versao = nums.versao.toUpperCase();
+  if (nums.versao !== undefined) nums.versao = chave === 'master' ? 'versão aprovada' : 'nova versão';   // nunca o número (lib/versao.ts)
   if (typeof nums.nome === 'string') nums.nome = nomeChecagem(nums.nome);
   if (typeof s === 'number') nums.s = s < 10 ? s.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : Math.round(s);
   // sem o número, a frase perde o pedaço inteiro ("de {n} trechos", "em {s} s"), nunca fica com buraco

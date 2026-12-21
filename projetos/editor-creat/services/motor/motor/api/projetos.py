@@ -123,7 +123,9 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
             f"""SELECT p.id, p.nome, p.estado, p.tipo_video, p.criado, p.atualizado,
                       (SELECT COUNT(*) FROM arquivos a WHERE a.projeto=p.id) AS arquivos,
                       ce.tipo AS espera, COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') AS usuario,
-                      json_extract(p.dados, '$.serie') AS serie
+                      json_extract(p.dados, '$.serie') AS serie, json_extract(p.dados, '$.aprovadas') AS aprovadas,
+                      (SELECT v.id FROM versoes v WHERE v.projeto=p.id AND v.estado='entregue'
+                       ORDER BY CAST(substr(v.id, 2) AS INTEGER) DESC LIMIT 1) AS filme
                FROM projetos p LEFT JOIN conversa_espera ce ON ce.projeto=p.id
                {filtro}
                ORDER BY p.atualizado DESC LIMIT ?""", (*args, limite)).fetchall()
@@ -131,6 +133,8 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
         for p in out:                    # 21/12: {id, n, de, titulo, foco} do filme na série (None no projeto comum) e de quem ele espera
             s = json.loads(p["serie"]) if p["serie"] else None
             p["serie"] = _serie(con, p["id"], p["estado"], s)
+            filme, apr = p.pop("filme"), json.loads(p.pop("aprovadas") or "{}")      # o filme mais novo entregue já foi aprovado pelo dono?
+            p["aprovado"] = bool(filme and filme in apr)
         return out
 
 

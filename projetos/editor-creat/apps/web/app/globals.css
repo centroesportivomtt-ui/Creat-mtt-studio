@@ -40,7 +40,7 @@
    .botao (48 de altura, raio 10, 17/600, ícone 20 com gap 8) + uma variante:
           .botao--vez (âmbar, UMA por tela) · .botao--sec · .botao--fantasma · [disabled] nunca âmbar pálido
           .botao--largo (largura total) · .botao--icone (quadrado de 44, só ícone, com aria-label)
-   .selo (+ --editando --precisa --pronta --aprovado --parou)   ← componentes/SeloEstado.tsx
+   .selo (+ --editando --espera --precisa --pronta --aprovado --parou)   ← componentes/SeloEstado.tsx
    .lista > li > .linha   linhas de 56+ px, grade [ícone 40][texto][valor][chevron 20], divisória entre itens, sem caixa
           .linha__icone .linha__texto (.linha__titulo + .linha__apoio) .linha__valor .linha__seta; a.linha e button.linha
    .resumo (.resumo__numero mono display ou .resumo__frase título + .resumo__apoio)
@@ -303,6 +303,7 @@ details > summary::-webkit-details-marker { display: none; }
 .selo__forma { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
 .selo--editando .selo__forma { background: var(--cor-lapis); }
 .selo--editando[data-vivo] .selo__forma { animation: pulso 1.4s ease-in-out infinite; }
+.selo--espera { color: var(--cor-tinta-2); }
 .selo--precisa { color: var(--cor-tinta); }
 .selo--precisa .selo__icone { color: var(--cor-vez-texto); }
 .selo--pronta { color: var(--cor-tinta); }
@@ -985,6 +986,7 @@ html:has(.barra-comando, .pj-barra) { --avisos-baixo: calc(var(--altura-nav) + v
 .versao { display: grid; gap: var(--r2); padding: var(--r3); border-radius: var(--raio); background: var(--cor-superficie-2); }
 .versao__linha { display: flex; justify-content: space-between; align-items: center; gap: var(--r2); flex-wrap: wrap; }
 .versao__nome { font: 400 24px/1 var(--fonte-display); }
+.versao__quando { font: 700 14px/1 var(--fonte-dado); color: var(--cor-tinta-2); white-space: nowrap; }
 .qa { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .qa li { font: 700 14px/1 var(--fonte-dado); padding: 6px 8px; border-radius: 6px; background: var(--cor-superficie); color: var(--cor-ok); }
 .qa li[data-ok='false'] { color: var(--cor-erro); }
@@ -1864,3 +1866,9 @@ details > summary.ferr__linha { display: grid; }
 .avisos__teste { justify-self: start; }
 .avisos__aparelhos { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; overflow-wrap: anywhere; }
 .avisos__falha { color: var(--cor-alerta); }
+
+/* filme de uma série esperando a vez (componentes/SerieEspera.tsx) */
+.serie-espera { display: grid; gap: var(--r2); justify-items: start; }
+.serie-espera p { margin: 0; }
+.serie-espera .link { display: inline-flex; align-items: center; min-height: 44px; }
+.serie-espera__nota { font-size: 15px; line-height: 1.4; color: var(--cor-tinta-2); }

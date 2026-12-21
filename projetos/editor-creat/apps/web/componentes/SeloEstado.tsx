@@ -15,7 +15,7 @@ type Props = {
 export default function SeloEstado({ estado, texto, teste, className }: Props) {
   const chave: ChaveEstado = typeof estado === 'string' ? estado : estado.chave;
   const vivo = typeof estado === 'string' ? false : estado.vivo;
-  const rotulo = texto ?? SELO_DA_CHAVE[chave];
+  const rotulo = texto ?? (typeof estado === 'string' ? SELO_DA_CHAVE[chave] : estado.selo);
   return (
     <span className={`selo selo--${chave}${className ? ` ${className}` : ''}`} data-chave={chave} data-vivo={vivo || undefined} data-teste={teste}
       title={texto ? NOME_DA_CHAVE[chave] : undefined}>

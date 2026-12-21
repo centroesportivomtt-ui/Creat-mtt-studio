@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { telaClassica } from './tela-classica.mjs';
 import { aceiteConversa } from './aceite-conversa.mjs';
 import { aceiteMesa } from './aceite-mesa.mjs';
 import { aceiteOnda3 } from './aceite-onda3.mjs';
@@ -193,6 +194,7 @@ async function principal() {
   // ---------- 2. navegador ----------
   const chrome = ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'].find((f) => fs.existsSync(f));
   navegador = await chromium.launch(chrome ? { executablePath: chrome } : {}); // Chrome tem H.264/AAC; o Chromium puro não
+  telaClassica(navegador, BASE);
   const ctx = await navegador.newContext({ viewport: { width: 1280, height: 900 }, locale: 'pt-BR' });
   const page = await ctx.newPage();
   const errosConsole = [];
@@ -446,8 +448,8 @@ async function principal() {
       JSON.stringify({ antes, ...d }));
   }
   // ---------- link de aprovação do cliente (página pública, sem sessão) ----------
-  // onda 2: o aviso "V1 aprovada. Corta!" sobe acima da barra, e o link mora na gaveta "Mandar para o cliente"
-  const toastAprov = await page.waitForSelector('[data-sonner-toast] >> text=aprovada. Corta!', { timeout: 6000 }).then(() => true, () => false);
+  // onda 2: o aviso "Filme aprovado. Corta!" sobe acima da barra, e o link mora na gaveta "Mandar para o cliente"
+  const toastAprov = await page.waitForSelector('[data-sonner-toast] >> text=Filme aprovado. Corta!', { timeout: 6000 }).then(() => true, () => false);
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
   await page.click('[data-teste=mandar-cliente-barra]', { timeout: 10000 });
   await page.waitForSelector('[data-teste=gaveta-cliente] [data-teste=link-cliente-gerar]', { timeout: 8000 });
@@ -460,7 +462,7 @@ async function principal() {
     await page.click('[data-teste=link-cliente-copiar]');
     const toastCopiou = await page.waitForSelector('[data-sonner-toast] >> text=Link copiado', { timeout: 6000 }).then(() => true, () => false);
     await page.screenshot({ path: path.join(PRINTS, 'onda2-gaveta-cliente.png') });
-    ok('onda 2: avisos "V1 aprovada. Corta!" e "Link copiado"; na gaveta do cliente o principal é o WhatsApp', toastAprov && toastCopiou && zapPrincipal, JSON.stringify({ toastAprov, toastCopiou, zapPrincipal }));
+    ok('onda 2: avisos "Filme aprovado. Corta!" e "Link copiado"; na gaveta do cliente o principal é o WhatsApp', toastAprov && toastCopiou && zapPrincipal, JSON.stringify({ toastAprov, toastCopiou, zapPrincipal }));
   }
   const cctx = await navegador.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'pt-BR' });
   const cp = await cctx.newPage();
@@ -907,8 +909,8 @@ async function principal() {
     const ret = await esperarEntregas('retirada');
     const msgRet = await texto('[data-teste=entregas-msg]');
     const botoesRet = await fp.locator('[data-teste=entregas] a, [data-teste=entregas] button').count();
-    ok('subindo, trocada e retirada: cada estado com a sua frase', env1 && msgEnv === 'Subindo o filme para a sua página de entregas…' && subst && msgSubst === 'Trocada pela V2 na página de entregas.'
-      && ret && msgRet === 'Retirada da página de entregas.' && botoesRet === 0, JSON.stringify({ msgEnv, msgSubst, msgRet, botoesRet }));
+    ok('subindo, trocada e retirada: cada estado com a sua frase', env1 && msgEnv === 'Subindo o filme para a sua página de entregas…' && subst && msgSubst === 'Trocado por um filme mais novo na página de entregas.'
+      && ret && msgRet === 'Retirado da página de entregas.' && botoesRet === 0, JSON.stringify({ msgEnv, msgSubst, msgRet, botoesRet }));
 
     // cópia do material no Cloudflare: selo por arquivo só no conferido, e a linha geral em cada situação
     let resumoAntes = '';

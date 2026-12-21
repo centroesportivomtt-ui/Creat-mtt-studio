@@ -17,9 +17,7 @@ const SEGURA_MS = 1200;
 // 09/12: com o instante preso, um toque preenche a caixa (nunca envia)
 export const SUGESTOES_PONTO = ['Tira esse trecho', 'Corta antes daqui', 'Zoom aqui', 'Troca a legenda daqui'];
 
-// 16/12 (tela nova): `rotuloVersao` troca o id técnico da versão ("v12") pelo número que o dono vê ("V2") na etiqueta do
-// instante preso. Sem ele (tela atual), fica como sempre foi.
-export default function BarraConversa({ c, comando, rotuloVersao }: { c: Conversa; comando: ReactNode; rotuloVersao?: (id: string) => string }) {
+export default function BarraConversa({ c, comando }: { c: Conversa; comando: ReactNode }) {
   const { pid, texto, setTexto, nota, setNota } = c;
   const aoTexto = useCallback((t: string, conf: number) => {
     const atual = c.campoRef.current?.value ?? '';
@@ -70,8 +68,7 @@ export default function BarraConversa({ c, comando, rotuloVersao }: { c: Convers
   const peloDono = c.motivo === 'desligada_pelo_dono' || !c.motivo;
   // a caixa da conversa abre com o fio aberto, ou quando há algo nela que não pode sumir (texto, gravação, áudio indo)
   const expandida = ligada && (c.aberta || temTexto || gravando || g.ouvindo > 0 || Boolean(c.respondendo) || Boolean(c.marca));
-  const nomeVersao = (id: string) => (rotuloVersao ? rotuloVersao(id) : id.toUpperCase());
-  const instante = c.marca ? `${mmss(c.marca.t)} · ${nomeVersao(c.marca.versao)}` : '';
+  const instante = c.marca ? `${mmss(c.marca.t)} · ${c.filme(c.marca.versao).replace(/^[oa] /, '')}` : '';
   const mostraSugestoes = Boolean(c.marca) && !gravando && (!temTexto || SUGESTOES_PONTO.includes(texto.trim()));
   const estado = carregando ? 'carregando' : !c.ligada ? 'desligada' : gravando ? 'gravando' : g.ouvindo ? 'transcrevendo' : rodando ? 'rodando' : 'pronta';
   const notaMostrada = nota ?? (expandida ? notaVisivel : null);
@@ -119,7 +116,7 @@ export default function BarraConversa({ c, comando, rotuloVersao }: { c: Convers
             <button type="button" className="marca-tempo__soltar" data-teste="marca-soltar"
               // a etiqueta sai do DOM: o foco vai para o botão da conversa (nunca para o vazio)
               onClick={() => { c.setMarca(null); window.requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-teste=conversa-abrir]')?.focus()); }}
-              aria-label={`Soltar o instante ${mmss(c.marca.t)} da ${nomeVersao(c.marca.versao)}`}>
+              aria-label={`Soltar o instante ${mmss(c.marca.t)} ${c.filme(c.marca.versao, 'de')}`}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>
             </button>
           </span>

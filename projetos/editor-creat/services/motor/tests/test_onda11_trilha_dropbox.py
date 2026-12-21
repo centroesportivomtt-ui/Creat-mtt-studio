@@ -136,14 +136,14 @@ def test_aviso_da_troca_chega_a_qa_riscos(dados, monkeypatch):
 # ================================================================ D) Dropbox
 def test_nome_no_padrao_da_casa():
     from motor.etapas.dropbox import nomes
-    assert nomes({}, "A linha que vira filme", "v29", 5) == ("creat.MTT - A linha que vira filme - V5.mp4",
-                                                              "creat.MTT - A linha que vira filme - V5 capa.jpg")
+    assert nomes({}, "A linha que vira filme", "v29", 5) == ("creat.MTT - A linha que vira filme - filme final ajustado 4.mp4",
+                                                              "creat.MTT - A linha que vira filme - filme final ajustado 4 capa.jpg")
     edl = {"origem": {"marca": {"slug": "super-kal", "nome": "Super Kal"}}}
-    assert nomes({}, "Ofertas de Verão", "v3", 2, edl=edl)[0] == "Super Kal - Ofertas de Verao - V2.mp4"
+    assert nomes({}, "Ofertas de Verão", "v3", 2, edl=edl)[0] == "Super Kal - Ofertas de Verao - filme final ajustado.mp4"
     # nome que já traz a empresa não a repete; "versao N" velho no nome sai
-    assert nomes({"dropbox": {"nome": "creat.MTT - Na Linha"}}, "x", "v1", 1)[0] == "creat.MTT - Na Linha - V1.mp4"
+    assert nomes({"dropbox": {"nome": "creat.MTT - Na Linha"}}, "x", "v1", 1)[0] == "creat.MTT - Na Linha - filme final.mp4"
     assert nomes({"dropbox": {"nome": "Padaria São João - Pão de queijo versao 3", "empresa": "Padaria São João"}}, "x", "v9", 4)[0] \
-        == "Padaria Sao Joao - Pao de queijo - V4.mp4"
+        == "Padaria Sao Joao - Pao de queijo - filme final ajustado 3.mp4"
     assert all(ord(c) < 128 for c in nomes({"dropbox": {"nome": "Ação — Coração"}}, "x", "v1", 1)[0])
 
 
@@ -219,7 +219,7 @@ def test_peca_de_cliente_leva_o_nome_e_o_remetente_do_cliente(con, dados, tmp_pa
     monkeypatch.setattr(backup, "enviar", lambda cfg, arqs, url, **k: (env.update(arqs=[pathlib.Path(a).name for a in arqs],
                                                                                      rem=k.get("remetente")), (True, "ok"))[1])
     saida = _rodar(con, tmp_path, "v3")
-    assert env["arqs"] == ["Super Kal - Ofertas de Verao - V1.mp4", "Super Kal - Ofertas de Verao - V1 capa.jpg"]
+    assert env["arqs"] == ["Super Kal - Ofertas de Verao - filme final.mp4", "Super Kal - Ofertas de Verao - filme final capa.jpg"]
     assert env["rem"] == "Super Kal"                                           # nunca "creat.MTT" na peça do cliente
     assert _dados(con)["dropbox"]["enviados"]["v3"]["sha256"] == saida["sha256"]
 
@@ -247,10 +247,10 @@ def test_versao_nova_substitui_e_a_antiga_vai_para_a_fila_de_antigas(con, dados,
     con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v5','p1','entregue','2026-12-17T11:00:00Z')")
     _versao(tmp_path, "v5", b"dois")
     saida = _rodar(con, tmp_path, "v5")
-    assert saida["arquivos"][0].endswith(" - V2.mp4")                          # nome novo: o Dropbox não cria "(1)"
+    assert saida["arquivos"][0].endswith(" - filme final ajustado.mp4")                          # nome novo: o Dropbox não cria "(1)"
     fila = _dados(con)["dropbox"]["mover_para_antigas"]
     assert [(i["versao"], i["rotulo"], i["para"]) for i in fila] == [("v3", "V1", "9 - Versoes antigas")]
-    assert fila[0]["arquivos"][0].endswith(" - V1.mp4")
+    assert fila[0]["arquivos"][0].endswith(" - filme final.mp4")
     msg = con.execute("SELECT mensagem FROM eventos WHERE projeto='p1' AND tipo='aviso' ORDER BY rowid DESC").fetchone()["mensagem"]
     assert "V2 foi enviada" in msg and "V1 fica marcada" in msg and "v5" not in msg
     _versao(tmp_path, "v5", b"dois")
@@ -296,6 +296,6 @@ def test_peca_de_cliente_nunca_leva_o_nome_da_casa_nem_no_remetente():
     assert DB.empresa(dados, edl) == "Super Kal"
     assert DB.remetente_do_envio(dados, edl) == "Super Kal"
     video, capa = DB.nomes(dados, "x", "v4", 2, edl=edl)
-    assert video == "Super Kal - Ofertas de Verao - V2.mp4" and "creat" not in capa.lower()
+    assert video == "Super Kal - Ofertas de Verao - filme final ajustado.mp4" and "creat" not in capa.lower()
     casa = {"origem": {"marca": {"dona": "creat", "nome": "creat.MTT"}}}
     assert DB.remetente_do_envio({"dropbox": {"remetente": "creat.MTT"}}, casa) == "creat.MTT"

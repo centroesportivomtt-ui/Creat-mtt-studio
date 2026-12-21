@@ -94,7 +94,7 @@ export default async function Gastos({ searchParams }: { searchParams: Promise<{
             <ul className="pg-chamadas" data-teste="gastos-ultimas">
               {g.ultimas.map((u, i) => (
                 <li key={i}>
-                  <p>{maiuscula(g.por_tipo.find((t) => t.id === u.o_que)?.nome ?? u.o_que)}{u.projeto ? ` · ${u.projeto_nome || 'Projeto apagado'}${u.versao ? ` ${u.versao.toUpperCase()}` : ''}` : ''}</p>
+                  <p>{maiuscula(g.por_tipo.find((t) => t.id === u.o_que)?.nome ?? u.o_que)}{u.projeto ? ` · ${u.projeto_nome || 'Projeto apagado'}` : ''}</p>
                   <b>{usd(u.custo_usd)}{u.estimado ? '*' : ''}</b>
                   <small>{quando(u.quando)}{u.modelo ? ` · ${u.modelo}` : ''}{u.estimado ? ' · estimado' : ''}</small>
                 </li>

@@ -110,7 +110,7 @@ export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Convers
   let donoAnterior: string | null = null;
 
   // onda 5: o fio em rodadas. Cada item cai no bloco da mesa em que aconteceu (a conversa, no bloco mais recente antes
-  // dela). A leitura dos vídeos vira uma linha só; nas rodadas antigas, a mesa recolhe numa linha ("V3 · 4 min ·
+  // dela). A leitura dos vídeos vira uma linha só; nas rodadas antigas, a mesa recolhe numa linha ("Rodada de 16/12, 10:40 ·
   // conferência reprovou") e a conversa continua à vista; a rodada atual, uma pergunta esperando e o que está rodando
   // ficam abertos inteiros.
   const { blocos, segmentos } = useMemo(() => {
@@ -167,12 +167,12 @@ export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Convers
     return { blocos: bl, segmentos: segs };
   }, [montado]);
 
-  // 09/12: a mensagem presa a um instante do player mostra a etiqueta "0:12 · V2"; o toque leva o player até lá
+  // 09/12: a mensagem presa a um instante do player mostra a etiqueta "0:12 · filme atual"; o toque leva o player até lá
   const instante = (ctx?: Contexto) => {
     if (ctx?.tela !== 'player' || typeof ctx.t_player !== 'number' || !ctx.versao) return null;
-    const rotulo = `${mmss(ctx.t_player)} · ${ctx.versao.toUpperCase()}`;
+    const rotulo = `${mmss(ctx.t_player)} · ${c.filme(ctx.versao).replace(/^[oa] /, '')}`;
     return (
-      <button type="button" className="marca-tempo marca-tempo--fio" data-teste="fala-instante" aria-label={`Ver a ${ctx.versao.toUpperCase()} em ${mmss(ctx.t_player)}`}
+      <button type="button" className="marca-tempo marca-tempo--fio" data-teste="fala-instante" aria-label={`Ver ${c.filme(ctx.versao)} em ${mmss(ctx.t_player)}`}
         onClick={() => c.mostrar({ versao: ctx.versao, tempo_s: ctx.t_player })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg>{rotulo}
       </button>
@@ -223,7 +223,7 @@ export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Convers
                 <li key={it.id} className="fio__mostrar">
                   <button type="button" className="botao botao--secundario" onClick={() => c.mostrar(it.d)} data-teste="fio-mostrar">
                     <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg>
-                    Ver {it.d.versao ? `a ${it.d.versao.toUpperCase()} ` : ''}{typeof it.d.tempo_s === 'number' ? `em ${mmss(it.d.tempo_s)}` : 'no player'}
+                    Ver {it.d.versao ? `${c.filme(it.d.versao)} ` : ''}{typeof it.d.tempo_s === 'number' ? `em ${mmss(it.d.tempo_s)}` : 'no player'}
                   </button>
                 </li>
               );
@@ -279,7 +279,7 @@ export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Convers
           <li className="fio__vazio" data-teste="fio-vazio">
             <Avatar q={NIMBUS} />
             <div>
-              <p><strong>Nimbus, da mesa.</strong> Pergunte, peça um ajuste da versão pronta ou mude o pedido.</p>
+              <p><strong>Nimbus, da mesa.</strong> Pergunte, peça um ajuste no filme pronto ou mude o pedido.</p>
               <p className="aviso">Nada roda sem o seu toque. Pode escrever ou gravar um áudio aqui embaixo.</p>
             </div>
           </li>
@@ -319,9 +319,9 @@ export default function Fio({ c, palco, arquivos, semGastoZerado }: { c: Convers
         {rodando && (
           <li className="fala-editor fala-editor--vivo" aria-busy="true" data-teste="fio-rodando">
             {!montado.itens.some((it) => it.k === 'editor' && it.d.turno === rodando) && rascunhoVivo?.texto && <p className="fala-editor__quem"><Avatar q={NIMBUS} trabalhando /> Nimbus</p>}
-            {rascunhoVivo?.andamento && <p className="fio__andamento">{rascunhoVivo.andamento}</p>}
+            {rascunhoVivo?.andamento && <p className="fio__andamento">{c.traduz(rascunhoVivo.andamento)}</p>}
             {rascunhoVivo?.texto ? (
-              <div className="texto-nimbus" data-teste="fio-rascunho"><TextoSimples texto={rascunhoVivo.texto} /></div>
+              <div className="texto-nimbus" data-teste="fio-rascunho"><TextoSimples texto={c.traduz(rascunhoVivo.texto)} /></div>
             ) : !ferrRodando && (
               <p className="fio__pensando" data-teste="fio-pensando">
                 <Avatar q={NIMBUS} trabalhando /> Nimbus está pensando

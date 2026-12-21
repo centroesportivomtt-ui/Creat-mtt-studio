@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as tus from 'tus-js-client';
 import { bytesLegiveis } from '@/lib/estados';
+import { erroSemVersao } from '@/lib/versao';
 import {
   EnvioDiretoBloqueado, EnvioDiretoIndisponivel, EnvioFalhou, EnvioPausado, Medidor, cancelarEnvio, enviarParaR2, esquecerPendenteR2, listarPendentesR2,
 } from '@/lib/envioR2';
@@ -191,7 +192,7 @@ export default function Envio({ projeto, parteMB, aberto, aoConcluir, aoMudarAti
     let msg = MSG_SEM_CONFIRMAR;
     if (status === 401) msg = MSG_SESSAO;
     else if (definitivo && r) {
-      try { const d = ((await r.json()) as { detail?: unknown }).detail; if (typeof d === 'string' && d.length < 300) msg = d; } catch { /* padrão */ }
+      try { const d = ((await r.json()) as { detail?: unknown }).detail; if (typeof d === 'string' && d.length < 300) msg = erroSemVersao(d); } catch { /* padrão */ }
     }
     atualizar(chave, { estado: 'erro', enviados: arquivo.size, registrar: { chave: chaveArm }, retentavel: !definitivo, mensagem: msg });
   }, [projeto, atualizar, aoConcluir]);

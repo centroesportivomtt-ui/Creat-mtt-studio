@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '@/lib/conversa';
 import type { Contexto, DadosConfirmacao, DadosMostrar, EstadoChave, MotivoDesligada } from '@/lib/conversa';
 import { montarFio, type FioAoVivo } from '@/lib/fio';
+import { filmeCitado, filmeNaFrase, semVersao, type FilmeParaNome, type Prep } from '@/lib/versao';
 import { gravarFila, guardarCampo, irEntrar, lerCampo, lerFila, type Saindo } from '@/lib/pendentes';
 
 export type Nota = { tom: 'info' | 'alerta'; texto: string; fixa?: boolean };
@@ -21,8 +22,19 @@ function lerMarca(pid: string): Marca | null {
 export const LIMITE = 4000;          // letras por mensagem (o motor recusa acima disso)
 type Chave = { ligada: boolean; motivo?: MotivoDesligada; gasto: number; teto: number };
 
-export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () => Contexto; aoMudouProjeto: () => void }) {
-  const montado = useMemo(() => montarFio(fio.eventos, fio.progresso), [fio.eventos, fio.progresso]);
+export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () => Contexto; aoMudouProjeto: () => void;
+  /** as versões e o nome do projeto, para a tela falar "o filme atual" em vez de número (memorizado por quem chama) */
+  nomes: { versoes: readonly FilmeParaNome[]; nomes: string[] };
+  /** a tela nova leva o filme ao ponto do jeito dela (o player dela só existe com a conversa fechada) */
+  aoMostrar?: (d: DadosMostrar) => void }) {
+  // a página relê o projeto a cada evento e devolve outra lista igual: o fio inteiro só se refaz quando uma versão muda de verdade
+  const assinatura = `${opcoes.nomes.nomes.join('|')}#${opcoes.nomes.versoes.map((v) => `${v.id}:${v.estado}:${v.criado}:${v.rotulo ?? v.numero_mostrado ?? ''}`).join('|')}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const nomes = useMemo(() => opcoes.nomes, [assinatura]);
+  const traduz = useCallback((t: string, exato?: boolean) => semVersao(t, exato ? { ...nomes, exato } : nomes), [nomes]);
+  /** "o filme atual", "do filme de 14/12, 09:12", "à nova versão" */
+  const filme = useCallback((id: string | null | undefined, prep?: Prep) => filmeNaFrase(id, nomes.versoes, prep), [nomes]);
+  const montado = useMemo(() => montarFio(fio.eventos, fio.progresso, traduz), [fio.eventos, fio.progresso, traduz]);
   const [aberta, setAberta] = useState(false);
   const [texto, setTextoBruto] = useState('');
   const [via, setVia] = useState<'texto' | 'audio'>('texto');
@@ -211,7 +223,12 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
       // com o instante preso, vale o instante marcado (não o ponto em que o player está no toque de enviar)
       // 2 casas (a marca guardada numa aba antiga pode ter mais ou ser inteira: vale como está, arredondada)
       if (marca) contexto = { tela: 'player', versao: marca.versao, t_player: Math.round(marca.t * 100) / 100 };
-      else { try { contexto = opcoesRef.current.contexto(); } catch { contexto = undefined; } }
+      else { try { contexto = opcoesRef.current.contexto(); } catch { contexto = undefined; }
+        // "a abertura do filme de 14/12": a tela só dá data, e quem recebe a mensagem conhece o filme pelo id. O ponto do player é de
+        // outro filme, então sai.
+        const citado = filmeCitado(t, nomes.versoes);
+        if (citado && citado !== contexto?.versao) contexto = { tela: contexto?.tela ?? 'fio', versao: citado };
+      }
       const m: Saindo = { cmid: api.novoCmid(), texto: t, via, contexto, criado: Date.now() };
       setSaindo((l) => [...l, m]);
       setTexto('', 'texto');
@@ -219,7 +236,7 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
       abrir();
       await mandar(m);
     } finally { travaEnvio.current = false; }
-  }, [texto, via, respondendo, responderTexto, setTexto, abrir, mandar, marca, setMarca]);
+  }, [texto, via, respondendo, responderTexto, setTexto, abrir, mandar, marca, setMarca, nomes]);
 
   const tentarSaindo = useCallback((cmid: string) => {
     const m = saindo.find((x) => x.cmid === cmid);
@@ -296,10 +313,11 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
   // ---------- mostrar no player ----------
   const mostrar = useCallback((d: DadosMostrar) => {
     fechar();
+    if (opcoesRef.current.aoMostrar) { opcoesRef.current.aoMostrar(d); return; }
     setTimeout(() => {
       const v = document.querySelector<HTMLVideoElement>('[data-teste=player]');
       if (!v || (d.versao && v.dataset.versao !== d.versao)) {
-        setNota({ tom: 'info', texto: d.versao ? `A ${d.versao.toUpperCase()} ainda não está no player.` : 'O player ainda não tem filme.' });
+        setNota({ tom: 'info', texto: d.versao ? 'Este filme não está aberto na tela agora.' : 'O player ainda não tem filme.' });
         return;
       }
       if (typeof d.tempo_s === 'number') { try { v.currentTime = d.tempo_s; } catch { /* ainda carregando */ } }
@@ -319,7 +337,7 @@ export function useConversa(pid: string, fio: FioAoVivo, opcoes: { contexto: () 
     respondendo, setRespondendo, responderDoMeuJeito, escolher, decidir, ocupado, feitos, erroCartao, nota, setNota, limite: LIMITE,
     chave, ligada, motivo: chave?.motivo ?? fio.inst?.motivo, noTeto, mudarChave, mudandoChave, lerChave,
     pararTurno, parando, retomarTurno, retomando, tentarTurno, mandarTexto, mostrar, campoRef, estadoChave: chave as EstadoChaveTela | null,
-    marca, setMarca,
+    marca, setMarca, traduz, filme,
   };
 }
 type EstadoChaveTela = Chave;

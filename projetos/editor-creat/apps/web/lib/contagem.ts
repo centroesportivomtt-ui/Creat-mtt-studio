@@ -2,6 +2,7 @@
 // pronto (qa.json da versão). Nada aqui inventa medida: conferência ausente, ou medida "pelo EDL", vira "não medido nesta
 // versão" e não conta no "de 5". O motor ainda não manda o campo `contagem` pronto (rota por-dentro): esta leitura é a ponte.
 import { naLinguaDoDono, NOME_CONFERENCIA, PROMESSAS } from './vocabulario';
+import { erroSemVersao } from './versao';
 
 export type Checagem = { id: string; ok: boolean; bloqueia?: boolean; valor?: unknown; detalhe?: string };
 export type Qa = { aprovado?: boolean; checagens: Checagem[] };
@@ -26,7 +27,7 @@ const seg = (s: number) => `${s.toLocaleString('pt-BR', { minimumFractionDigits:
 const peloEdl = (c: Checagem) => obj(c.valor).fonte === 'edl' || /pelo EDL/i.test(c.detalhe ?? '');
 const estadoDe = (c: Checagem | undefined): EstadoConf => (!c || peloEdl(c) ? 'nao_medido' : c.ok ? 'ok' : c.bloqueia ? 'nao_medido' : 'ressalva');
 const fraseAviso = (c: Checagem) => {
-  const t = naLinguaDoDono(c.detalhe ?? '').replace(/^aviso de ritmo:\s*/i, '');
+  const t = naLinguaDoDono(erroSemVersao(c.detalhe)).replace(/^aviso de ritmo:\s*/i, '');
   return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}` : 'Passou com um aviso.';
 };
 const NAO_MEDIDO = 'Não medido nesta versão.';
@@ -113,8 +114,6 @@ export function placar(cs: Criterio[]): { feitos: number; total: number; frase: 
 // ---------------- júri cego (só avisa, nunca segura) ----------------
 export type Juri = {
   caso: 'ganhou' | 'empate' | 'perdeu' | 'primeira' | 'sem';
-  /** a anterior, já no número que o dono vê ("V1") */
-  contra: string | null;
   melhorEm: string[];
   piorEm: string[];
   comparados: string[];
@@ -128,21 +127,18 @@ const lista = (x: unknown) => (Array.isArray(x) ? x.map(ponto) : []);
 
 /**
  * O júri da versão: a conferência `juri_cego` do qa.json (comparada com a anterior que passou) e, se veio, o juri_cego.json
- * (traz o que ficou fora da comparação). `numero` traduz o id técnico da anterior no número mostrado; sem número conhecido,
- * a tela fala "a anterior".
+ * (traz o que ficou fora da comparação). A tela fala sempre "a anterior", nunca o número dela.
  */
-export function juriDaVersao(qa: Qa | null, arquivo: unknown, numero: (id: string) => string | null, primeira: boolean): Juri {
+export function juriDaVersao(qa: Qa | null, arquivo: unknown, primeira: boolean): Juri {
   const c = qa?.checagens.find((x) => x.id === 'juri_cego');
   const v = obj(c?.valor);
   const a = obj(arquivo);
   const veredito = typeof v.veredito === 'string' ? v.veredito : typeof a.veredito === 'string' ? a.veredito
     : a.vencedor ? (a.nova_ganhou ? 'melhor' : a.vencedor === 'empate' ? 'igual' : 'pior') : null;
-  if (!veredito) return { caso: primeira ? 'primeira' : 'sem', contra: null, melhorEm: [], piorEm: [], comparados: [], fora: [] };
-  const idContra = typeof v.contra === 'string' ? v.contra : typeof a.anterior === 'string' ? a.anterior : null;
+  if (!veredito) return { caso: primeira ? 'primeira' : 'sem', melhorEm: [], piorEm: [], comparados: [], fora: [] };
   const fora = Array.isArray(a.fora_da_comparacao) ? a.fora_da_comparacao.map(ponto) : obj(a.fora_da_comparacao) ? Object.keys(obj(a.fora_da_comparacao)).map(ponto) : [];
   return {
     caso: veredito === 'melhor' ? 'ganhou' : veredito === 'pior' ? 'perdeu' : 'empate',
-    contra: idContra ? numero(idContra) : null,
     melhorEm: lista(v.melhor_em), piorEm: lista(v.pior_em),
     comparados: lista(v.comparados ?? a.comparados), fora,
   };
@@ -150,25 +146,24 @@ export function juriDaVersao(qa: Qa | null, arquivo: unknown, numero: (id: strin
 
 const juntar = (l: string[]) => (l.length <= 1 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
 
-/** A linha curta embaixo do veredito ("Ficou melhor que a V1."). */
+/** A linha curta embaixo do veredito ("Ficou melhor que a versão anterior."). */
 export function linhaDoJuri(j: Juri): string {
-  const a = j.contra ? `a ${j.contra}` : 'a anterior';
-  if (j.caso === 'ganhou') return `Ficou melhor que ${a}.`;
-  if (j.caso === 'empate') return `Empatou com ${a}.`;
-  if (j.caso === 'perdeu') return `${j.contra ? `A ${j.contra}` : 'A anterior'} foi melhor ${j.piorEm.length ? `no ${j.piorEm[0]}` : 'na comparação'}.`;
+  if (j.caso === 'ganhou') return 'Ficou melhor que a versão anterior.';
+  if (j.caso === 'empate') return 'Empatou com a versão anterior.';
+  if (j.caso === 'perdeu') return `A versão anterior foi melhor ${j.piorEm.length ? `no ${j.piorEm[0]}` : 'na comparação'}.`;
   if (j.caso === 'primeira') return 'Primeira versão do seu pedido.';
   return '';
 }
 
-/** A frase da gaveta Versões. `atual` é o número mostrado desta versão ("V2"). */
-export function fraseDoJuri(j: Juri, atual: string): string {
-  const a = j.contra ?? 'a anterior';
-  if (j.caso === 'primeira') return `${atual} é a primeira. Ainda não há com o que comparar.`;
+/** A frase inteira da gaveta Versões. "Esta" é a que está na tela. */
+export function fraseDoJuri(j: Juri): string {
+  if (j.caso === 'primeira') return 'Esta é a primeira. Ainda não há com o que comparar.';
   if (j.caso === 'sem') return 'Esta versão não foi comparada com a anterior.';
-  const base = `Julguei a ${atual} e ${j.contra ? `a ${a}` : a} sem saber qual era qual.`;
-  if (j.caso === 'ganhou') return `${base}${j.melhorEm.length ? ` A ${atual} ficou melhor no ${juntar(j.melhorEm)}.` : ''}${j.piorEm.length ? ` Ficou atrás no ${juntar(j.piorEm)}.` : ''}`;
-  if (j.caso === 'empate') return `${base} Deu empate.${j.melhorEm.length ? ` A ${atual} ganhou no ${juntar(j.melhorEm)}` : ''}${j.melhorEm.length && j.piorEm.length ? ` e perdeu no ${juntar(j.piorEm)}.` : j.melhorEm.length ? '.' : j.piorEm.length ? ` A ${atual} perdeu no ${juntar(j.piorEm)}.` : ''}`;
-  return `${base} ${j.contra ? `A ${a}` : 'A anterior'} ficou melhor${j.piorEm.length ? ` no ${juntar(j.piorEm)}` : ''}.`;
+  const base = 'Julguei esta e a anterior sem saber qual era qual.';
+  const melhor = j.melhorEm.length ? juntar(j.melhorEm) : '', pior = j.piorEm.length ? juntar(j.piorEm) : '';
+  if (j.caso === 'ganhou') return `${base}${melhor ? ` Esta ficou melhor no ${melhor}.` : ''}${pior ? ` Ficou atrás no ${pior}.` : ''}`;
+  if (j.caso === 'empate') return `${base} Deu empate.${melhor ? ` Esta ganhou no ${melhor}${pior ? ` e perdeu no ${pior}` : ''}.` : pior ? ` Esta perdeu no ${pior}.` : ''}`;
+  return `${base} A anterior ficou melhor${pior ? ` no ${pior}` : ''}.`;
 }
 
 export const nomeConferencia = (id: string) => NOME_CONFERENCIA[id] ?? naLinguaDoDono(id);

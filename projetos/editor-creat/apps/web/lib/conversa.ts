@@ -2,6 +2,8 @@
 // motor, sempre pelo proxy do site (/api/motor/v1/...). O token do motor nunca vem ao navegador.
 // Os tipos espelham packages/schemas/conversa.schema.json e evento-efemero.schema.json (campo novo = opcional).
 
+import { erroSemVersao } from './versao';
+
 export type Turno = string;
 export type Tokens = { entrada: number; cache_lida: number; cache_escrita: number; saida: number };
 export type Contexto = { versao?: string; t_player?: number; tela?: 'fio' | 'player' | 'caderno' };
@@ -80,7 +82,7 @@ async function chamar<T>(caminho: string, init: RequestInit = {}): Promise<Resul
   const d = (c as { detail?: unknown } | null)?.detail;
   let erro = typeof d === 'string' ? d : Array.isArray(d) ? d.map((x: { msg?: string }) => x?.msg ?? '').filter(Boolean).join('; ') : '';
   if (!erro) erro = r.status === 401 ? 'entre com a senha de novo' : r.status >= 500 ? 'o editor está reiniciando; tente de novo em instantes' : `o editor recusou (${r.status})`;
-  return { ok: false, status: r.status, erro: primeiraMaiuscula(erro) };
+  return { ok: false, status: r.status, erro: primeiraMaiuscula(erroSemVersao(erro)) };
 }
 const primeiraMaiuscula = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const json = (corpo: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo ?? {}) });

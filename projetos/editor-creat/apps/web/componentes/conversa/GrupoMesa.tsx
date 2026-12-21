@@ -105,7 +105,7 @@ export default function GrupoMesa({ linhas, progresso, arquivos, bastidores = fa
   const lista = (modo: 'tudo' | 'sem_decisao' | 'so_decisao') => (
     <ul className="mesa-fio__linhas">
       {linhas.map((l) => {
-        if (l.k === 'decisao') return modo === 'sem_decisao' ? null : <CartaoDecisao key={`d${l.id}`} d={l.d} versao={l.versao} />;
+        if (l.k === 'decisao') return modo === 'sem_decisao' ? null : <CartaoDecisao key={`d${l.id}`} d={l.d} />;
         if (modo === 'so_decisao') return null;
         if (l.k === 'nota') {
           return (

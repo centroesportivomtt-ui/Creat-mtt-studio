@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { dataCurta, type LinkCliente as TLink } from '@/lib/cliente';
+import { erroSemVersao } from '@/lib/versao';
 import { avisar } from './Avisos';
 
 const DIAS = [3, 7, 15, 30];
@@ -31,7 +32,7 @@ export default function LinkCliente({ pid, versao }: { pid: string; versao: stri
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo ?? {}) });
       const c = await r.json().catch(() => null);
-      if (!r.ok) { setErro(typeof c?.detail === 'string' ? c.detail : 'Não deu certo. Tente de novo.'); return null; }
+      if (!r.ok) { setErro(typeof c?.detail === 'string' ? erroSemVersao(c.detail) : 'Não deu certo. Tente de novo.'); return null; }
       return c;
     } catch { setErro('Sem conexão. Tente de novo.'); return null; } finally { setIndo(false); }
   }

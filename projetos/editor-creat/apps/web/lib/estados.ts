@@ -1,12 +1,13 @@
 // Rótulos em pt-BR dos estados do projeto e das etapas do motor (ARQUITETURA §3).
-import { estadoDoProjeto, NOME_DA_CHAVE, type EstadoUnico } from './estadoUnico';
+import { estadoDoProjeto, NOME_DA_CHAVE, type EstadoUnico, type ProjetoParaEstado } from './estadoUnico';
+import { semVersao, type FilmeParaNome } from './versao';
 export const ESTADOS = ['recebendo', 'lendo', 'dirigindo', 'montando', 'conferindo', 'entregue'] as const;
 export type Estado = (typeof ESTADOS)[number] | 'reprovado_qa' | 'erro';
 
 // Vocabulário fixo do dono (especificação do redesenho, seção 2): editando · precisa de você · pronta · aprovado · parou.
 export const ROTULO_ESTADO: Record<string, string> = {
   recebendo: 'Recebendo', lendo: 'Lendo', dirigindo: 'Dirigindo', montando: 'Montando',
-  conferindo: 'Conferindo', entregue: 'Pronta para aprovar', reprovado_qa: 'Precisa de você', erro: 'Parou',
+  conferindo: 'Conferindo', esperando: 'Esperando a vez', parado: 'Parou', entregue: 'Pronta para aprovar', reprovado_qa: 'Precisa de você', erro: 'Parou',
 };
 export const EXPLICA_ESTADO: Record<string, string> = {
   recebendo: 'Projeto aberto: mande os vídeos (botão ou link do Dropbox) e faça o pedido. Se a rede cair no meio do envio, ele continua de onde parou.',
@@ -116,22 +117,30 @@ export type Entregas = {
   capa_url?: string | null; motivo?: string | null; proxima?: string | null; substituida_por?: string | null; em?: string | null;
 };
 export type Versao = { id: string; numero_mostrado?: number | null; rotulo?: string | null; estado: string; video: string | null; qa: unknown; link: string | null; reprovacao: string | null; criado: string; entregas?: Entregas };
-/** O nome da versão para o dono: V1, V2... (o motor numera só o que ele viu); sem o campo, o id. */
-export const nomeVersao = (v: { id: string; rotulo?: string | null }) => (v.rotulo || v.id).toUpperCase();
+/** Um trabalho do motor (tabela jobs): vem no projeto inteiro. estado: pendente, rodando, feito, falhou, cancelado. */
+export type Job = { id?: string; etapa: string; alvo?: string | null; estado: string; tentativas?: number; erro?: string | null };
 // Lista do "Vai para as entregas de:" (GET /entregas/clientes?projeto=). ligado=false: nada de entregas aparece na tela.
 export type ClientesEntregas = { ligado: boolean; clientes: { slug: string; nome: string }[]; padrao: string; sugerido?: string };
 // O motor escreve o nome do cliente como a página de entregas ("Creat Mtt"); na tela do dono vale a grafia da marca.
 const GRAFIA_CLIENTE: Record<string, string> = { 'creat-mtt': 'creat.MTT', 'super-kal': 'Super Kal' };
 export const nomeCliente = (slug: string | null | undefined, nome?: string | null) =>
   (slug && GRAFIA_CLIENTE[slug]) || nome || (slug ?? '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+/** O filme numa série: um pedido que virou vários filmes, um projeto por filme (motor/serie.py). Ausente = projeto comum. */
+export type Serie = { id: string; n: number; de: number; titulo?: string | null; foco?: string | null;
+  espera?: { filme: number | null; projeto: string | null; estado: string | null; frase: string } | null };
+/** "Filme 2 de 4" ('' no projeto comum). */
+export const filmeDaSerie = (s: Serie | null | undefined) => (s && Number(s.n) > 0 && Number(s.de) > 1 ? `Filme ${s.n} de ${s.de}` : '');
 export type Projeto = {
   id: string; nome: string; estado: string; tipo_video: string | null; criado: string; atualizado: string;
   dados: { envio_fechado?: boolean; envio_fechado_em?: string; pedido?: { texto: string; tipo_video?: string; modo?: string }; aprovadas?: Record<string, { em: string; nota: string | null }> } & Record<string, unknown>;
-  arquivos: Arquivo[]; versoes: Versao[]; nuvem?: ResumoNuvem;
+  arquivos: Arquivo[]; versoes: Versao[]; jobs?: Job[]; serie?: Serie | null; nuvem?: ResumoNuvem;
 };
 export type ResumoProjeto = { id: string; nome: string; estado: string; tipo_video: string | null; criado: string; atualizado: string; arquivos: number;
   /** a conversa espera o dono neste projeto (motor com a conversa; ausente no motor antigo) */
-  espera?: 'pergunta' | 'confirmacao' | null };
+  espera?: 'pergunta' | 'confirmacao' | null;
+  serie?: Serie | null;
+  /** pedido ao motor em 21/12: sem ele, o início precisa abrir cada projeto entregue para saber */
+  aprovado?: boolean | null };
 export type Evento = {
   id: number; projeto: string; ts: string; tipo: string; etapa: string | null; alvo: string | null;
   progresso: number | null; estado: string | null; mensagem: string | null; dados: Record<string, unknown> | null;
@@ -155,26 +164,26 @@ const TRADUCOES: [RegExp, string | ((...m: string[]) => string)][] = [
 // paradas que o dono entende sem o detalhe técnico: falta de crédito da IA e passo sem notícia
 const SEM_CREDITO = /cr[ée]dito (insuficiente|acabou)|saldo insuficiente|insufficient[_ ]?(credit|balance|funds|quota)|quota[_ ]?exceeded|payment required/i;
 const SEM_NOTICIA = /sem[_ ]not[ií]cia(?:\s+h[áa])?\s+(\d+)\s*min/i;
-export function traduzirMensagem(msg: string | null | undefined, ctx: { temPedido?: boolean } = {}): string {
+export function traduzirMensagem(msg: string | null | undefined, ctx: { temPedido?: boolean; versoes?: readonly FilmeParaNome[]; nomes?: (string | null | undefined)[] } = {}): string {
   if (!msg) return '';
   let t = msg;
   if (/^Projeto criado/.test(t)) return t.trim();   // 09/12: o nome do projeto nunca é traduzido ("TESTE QA" virava "TESTE conferência")
   if (SEM_CREDITO.test(t)) return /voz|elevenlabs|tts/i.test(t) ? 'Acabou o crédito da IA de voz.' : 'Acabou o crédito da IA.';
   const semNoticia = SEM_NOTICIA.exec(t);
-  if (semNoticia) return `Sem notícia há ${semNoticia[1]} min.`;
+  if (semNoticia) return `A equipe não dá sinal há ${semNoticia[1]} min.`;
   for (const [re, por] of TRADUCOES) t = t.replace(re, por as never);
   // o pedido já chegou: "Falta o pedido." some (o motor escreveu antes do pedido)
   if (ctx.temPedido) t = t.replace(/Falta terminar a leitura e o pedido\.?/g, 'Falta terminar a leitura.').replace(/\s*Falta o pedido\.?/g, '');
-  return t.trim();
+  return semVersao(t.trim(), ctx);
 }
 
 // ---------- selo da lista de projetos (cor + ícone + texto, nunca só cor) ----------
 // Desde o redesenho (10/12) o selo sai do estado único (`estadoDoProjeto`): mesmo nome no início, no projeto e no topo.
 // O `tipo` antigo continua para quem já o lê (data-teste selo-espera no início); o `estado` traz a chave nova.
 export type Selo = { tipo: 'espera' | 'editando' | 'pronto' | 'problema' | 'aberto'; texto: string; estado: EstadoUnico };
-export function seloDoProjeto(p: Pick<ResumoProjeto, 'estado' | 'espera'> & Partial<Pick<ResumoProjeto, 'atualizado' | 'id' | 'nome'>> & { arquivos?: number }): Selo {
-  const estado = estadoDoProjeto(p);
-  const tipo: Selo['tipo'] = estado.chave === 'editando' ? 'editando' : estado.chave === 'parou' ? 'problema'
+export function seloDoProjeto(p: ProjetoParaEstado, pronto?: EstadoUnico): Selo {
+  const estado = pronto ?? estadoDoProjeto(p);
+  const tipo: Selo['tipo'] = estado.chave === 'editando' || estado.chave === 'espera' ? 'editando' : estado.chave === 'parou' ? 'problema'
     : estado.chave === 'pronta' || estado.chave === 'aprovado' ? 'pronto'
     : p.espera || p.estado === 'reprovado_qa' ? 'espera' : 'aberto';
   const texto = estado.chave === 'pronta' || estado.chave === 'aprovado' ? NOME_DA_CHAVE[estado.chave] : `${NOME_DA_CHAVE[estado.chave]} · ${estado.frase}`;
