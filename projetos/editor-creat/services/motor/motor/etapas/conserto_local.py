@@ -629,6 +629,23 @@ def _y_legenda_em(leg: dict, t: float) -> tuple[float, int | None]:
 
 
 NOTA_RECORTE = "recorte da pessoa"
+NOTA_TITULO_EFEITO = "título do efeito montado de novo"
+
+
+def _EF_REGUA() -> str:
+    from motor.etapas.montagem import efeitos as _EF
+    return _EF.REGUA_TITULO
+
+
+def _titulo_do_efeito_antigo(edl: dict, t: float) -> bool:
+    """O instante cai num `texto_objeto` de mais de uma palavra e o filme ainda não foi remontado com a régua de hoje do título?"""
+    if (edl.get("origem") or {}).get("titulo_efeito") == _EF_REGUA():
+        return False
+    for e in edl.get("efeitos") or []:
+        if isinstance(e, dict) and e.get("tipo") == "texto_objeto" and len(str(e.get("texto") or "").split()) > 1 \
+                and float(e.get("de") or 0) - 0.2 <= t <= float(e.get("ate") or 0) + 0.2:
+            return True
+    return False
 FX_COM_RECORTE = ("mascara", "pessoa")      # transições que usam a máscara da pessoa (fx.tipo, ou fx.nome no «gl»)
 
 
@@ -648,6 +665,12 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
             t = float(d.get("t"))
         except (TypeError, ValueError):
             t = None
+        if d.get("tipo") == "texto_invertido_ou_errado" and t is not None and _titulo_do_efeito_antigo(edl, t):
+            # 21/12 (açougue, v10: «PEGAmarido»): o título do efeito foi montado com as palavras coladas; a montagem de hoje põe
+            # o espaço. Montar de novo resolve (uma vez por régua)
+            edl.setdefault("origem", {})["titulo_efeito"] = _EF_REGUA()
+            notas.append(f"{NOTA_TITULO_EFEITO} aos {t:.1f} s: a montagem nova escreve o título com o espaço entre as palavras".replace(".", ","))
+            continue
         if d.get("tipo") != "rosto_manchado_transicao" or t is None:
             sem.append(d)
             continue
@@ -3567,6 +3590,7 @@ def compensar_saturacao(edl: dict, valor) -> tuple[list[str], str | None]:
 
 
 MARCAS_NOTA_IMAGEM = ("reestabilizado", NOTA_MEDIR_ESTAB, "palavra-chave", "contorno escuro", "legenda sobe para cima do chip", NOTA_RECORTE,
+                      NOTA_TITULO_EFEITO,
                       "legenda sai de cima do rosto", "cor volta à saturação", "tom de sala sobe", "tom de sala novo", "limpeza da voz sobe")
 
 

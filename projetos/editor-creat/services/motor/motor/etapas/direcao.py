@@ -2508,7 +2508,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     # vezes, cada volta uma montagem inteira. EDL igual ao anterior (fora a origem) não vira versão: o diretor assume.
     # Exceção: o pico real do codec, que pede de propósito a mesma EDL montada de novo (o teto de seguidos segura a repetição).
     so_remontar = PASSOU_HOJE in feitos or any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f)
-                                                 or conserto_local.NOTA_COR_DESTAQUE in str(f) for f in feitos)   # 17/12: medir de novo; 21/12: cor do destaque
+                                                 or conserto_local.NOTA_COR_DESTAQUE in str(f)
+                                                 or conserto_local.NOTA_TITULO_EFEITO in str(f) for f in feitos)   # 17/12: medir de novo; 21/12: cor do destaque
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
                      dados={"detalhe": f"feitos sem efeito: {'; '.join(feitos)[:400]}"})

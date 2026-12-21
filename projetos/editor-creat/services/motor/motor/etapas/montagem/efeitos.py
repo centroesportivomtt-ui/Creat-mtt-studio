@@ -735,6 +735,7 @@ def _bezier(p0, p1, p2, u: float):
 
 
 ESPACO_TITULO = 0.3          # espaço entre palavras do título, em frações do tamanho da letra
+REGUA_TITULO = "2026-12-21-espaco-entre-palavras"   # a regra do desenho de hoje (o conserto grátis remonta o filme montado com a antiga)
 
 
 def layout_titulo(palavras: list[str], tam: int, W: int, destino) -> list[tuple[float, float]]:

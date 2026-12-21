@@ -69,3 +69,23 @@ def test_o_conserto_inteiro_resolve_o_olho_de_ia_sem_diretor():
     assert novo["motion"][0]["atras"] is False and edl["motion"][0]["atras"] is True            # o EDL de entrada não muda
     qa2 = {"aprovado": False, "checagens": [{"id": "olho_ia", "ok": False, "bloqueia": True, "valor": {"defeitos": [_defeito(40.0, "texto_ilegivel")]}}]}
     assert CL.consertar(edl, qa2)[2] == ["olho_ia"]
+
+
+def test_titulo_do_efeito_colado_remonta_uma_vez():
+    """21/12 (açougue, v10): o olho de IA leu «PEGAmarido» no título do efeito. A montagem de hoje põe o espaço: montar de novo."""
+    import inspect
+
+    from motor.etapas import direcao as D
+    from motor.etapas.montagem import efeitos as EF
+    edl = {**_edl(), "efeitos": [{"id": "ef_B1_0", "tipo": "texto_objeto", "de": 0.1, "ate": 1.93, "texto": "PEGA MARIDO"}], "origem": {}}
+    def1 = _defeito(1.0, "texto_invertido_ou_errado")
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [def1]})
+    assert motivo is None and CL.NOTA_TITULO_EFEITO in notas[0] and CL.nota_de_imagem(notas[0])
+    assert edl["origem"]["titulo_efeito"] == EF.REGUA_TITULO
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [def1]})                 # reprovou de novo depois de remontar: vai ao diretor
+    assert notas == [] and motivo
+    fora = {**_edl(), "efeitos": [{"id": "e", "tipo": "texto_objeto", "de": 10.0, "ate": 12.0, "texto": "PEGA MARIDO"}], "origem": {}}
+    assert CL.consertar_recorte(fora, {"defeitos": [def1]})[0] == []                # outro texto errado, fora do efeito
+    uma = {**_edl(), "efeitos": [{"id": "e", "tipo": "texto_objeto", "de": 0.1, "ate": 1.9, "texto": "MARIDO"}], "origem": {}}
+    assert CL.consertar_recorte(uma, {"defeitos": [def1]})[0] == []                 # uma palavra só não tem espaço para faltar
+    assert "NOTA_TITULO_EFEITO" in inspect.getsource(D._conserto_local)
