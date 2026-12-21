@@ -413,3 +413,57 @@ def test_testar_agora_confere_o_modelo_que_dirige_e_o_da_conversa(monkeypatch, t
     out = D.cerebro_teste()
     assert pedidos == ["claude-fable-5-2", config.carregar().modelo_conversa]
     assert out["claude"]["ok"] is False and "direcao" in out["claude"]["erro"] and out["claude"]["modelos"]["conversa"]["ok"]
+
+
+def test_modelo_rapido_instalado_nao_passa_na_frente_dos_fortes(tmp_path):
+    """21/12: o «gemini-omni-1.2-flash» da aba Atualizações ficou na frente do Carbon e dirigiu o filme do açougue."""
+    from motor.cerebro import gemini_vertex as G
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "modelos_extra.json").write_text('["gemini-omni-1.2-flash", "gemini-5-pro", "gemini-4.5-flash"]')
+
+    class Cfg:
+        dados = str(tmp_path)
+    fila = G.modelos(Cfg())
+    assert fila[0] == "gemini-5-pro" and fila[1] == "gemini-4-carbon"
+    assert fila.index("gemini-3.1-pro-preview") < fila.index("gemini-omni-1.2-flash") < fila.index("gemini-3.8-flash")
+    assert fila.index("gemini-4.5-flash") < fila.index("gemini-3.8-flash") and len(set(fila)) == len(fila) == len(G.MODELOS) + 3
+    assert G.ordenar_fila([]) == G.MODELOS
+
+
+def test_modelo_escolhido_sem_cota_passa_a_vez_para_a_fila(monkeypatch):
+    """21/12 (pedido do dono: "sem dar erro"): o modelo fixado na tela em 429 não derruba a direção; o mais forte que responde assume."""
+    import io
+    import json
+    import urllib.error
+    from motor.cerebro import gemini_vertex as G
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "x")
+    monkeypatch.setattr(G.time, "sleep", lambda s: None)
+    monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
+    monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
+    monkeypatch.setattr(G.CerebroGemini, "_fora_do_ar", {})
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g.fixo, g._fila, g.modelo = "x", True, ("gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview"), "gemini-4-carbon"
+    vistos = []
+
+    def abrir(rq, timeout=0):
+        vistos.append(rq.full_url.split("/models/")[1].split(":")[0])
+        if "3.1-pro" not in rq.full_url:
+            raise urllib.error.HTTPError(rq.full_url, 429, "cota", {}, io.BytesIO(b"{}"))
+        return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "ok"}]}}], "usageMetadata": {}}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
+    texto, uso = g._gerar(None, ["oi"], json_saida=False)
+    assert texto == "ok" and uso["modelo"] == "gemini-3.1-pro-preview"
+    assert vistos == ["gemini-4-carbon"] * G.RODADAS_429 + ["gemini-4-argon", "gemini-3.1-pro-preview"]
+    assert g.fixo is True
+    vistos.clear()
+    assert g._gerar(None, ["oi"], json_saida=False)[1]["modelo"] == "gemini-3.1-pro-preview"
+    assert vistos == ["gemini-3.1-pro-preview"]             # o Carbon e o Argon descansam: a fila começa em quem responde, sem espera
+    monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
+    vistos.clear()
+    g._gerar(None, ["oi"], json_saida=False)
+    assert vistos[0] == "gemini-4-carbon"                   # passou o descanso: a escolha do dono é tentada de novo
+    g._fila = ("gemini-4-carbon",)                          # sem ninguém na fila: o erro claro de sempre
+    monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
+    import pytest
+    with pytest.raises(RuntimeError, match="sem cota agora no modelo escolhido"):
+        g._gerar(None, ["oi"], json_saida=False)
