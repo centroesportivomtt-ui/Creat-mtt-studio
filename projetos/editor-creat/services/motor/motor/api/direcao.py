@@ -208,7 +208,9 @@ def consertar_versao(pid: str, versao: str):
         v = con.execute("SELECT id, estado FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone()
         if v is None:
             raise HTTPException(404, "versão não encontrada")
-        if v["estado"] != "reprovada_qa":
+        # 21/12 (Super Kal do açougue): a tentativa que o portão segurou também serve de partida. A v1 era a melhor direção e só
+        # tinha defeito que se conserta de graça; a volta paga refez o filme inteiro, mais fraco
+        if v["estado"] not in ("reprovada_qa", "tentativa_reprovada"):
             raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():

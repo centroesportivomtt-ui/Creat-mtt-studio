@@ -318,11 +318,31 @@ def remapear_tempos_props(props: dict, f) -> None:
     if isinstance(props.get("letras"), list):
         props["letras"] = [[f(x[0]), *x[1:]] if isinstance(x, (list, tuple)) and x and _n(x[0]) else x for x in props["letras"]]
     for k in list(props):
-        if k in ("toque", "segue") or str(k).startswith("t_"):
+        # 21/12: `corte` e `kit_de`/`kit_ate` (transição) também são tempos do filme. Sem eles a máscara era desenhada para um corte
+        # que já não estava ali (Super Kal do açougue: camada em 26,06-26,46 s com o corte em 27,60 s)
+        if k in ("toque", "segue", "corte", "kit_de", "kit_ate") or str(k).startswith("t_"):
             if _n(props[k]):
                 props[k] = f(props[k])
             elif str(k).startswith("t_") and isinstance(props[k], list):
                 props[k] = [f(x) if _n(x) else x for x in props[k]]
+
+
+def acertar_transicoes(edl: dict) -> list[str]:
+    """21/12: a transição cujo `corte` ficou fora da própria camada (edições gravadas antes de `corte` andar com o filme) volta para
+    o corte de plano que está dentro dela, ou para o meio. NO LUGAR. -> ids acertados."""
+    ids = []
+    pontos = sorted({float(p["t0"]) for p in edl.get("planos") or []})
+    for m in edl.get("motion") or []:
+        pr = m.get("props")
+        if m.get("modelo") != "transicao" or not isinstance(pr, dict) or not _n(pr.get("corte")):
+            continue
+        de, ate, meio = float(m["de"]), float(m["ate"]), (float(m["de"]) + float(m["ate"])) / 2
+        if de - 1e-3 <= float(pr["corte"]) <= ate + 1e-3:
+            continue
+        dentro = [t for t in pontos if de < t < ate]
+        pr["corte"] = round(min(dentro, key=lambda t: abs(t - meio)) if dentro else meio, 3)
+        ids.append(str(m.get("id")))
+    return ids
 
 
 def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = False) -> tuple[dict, list[dict], list[str]]:

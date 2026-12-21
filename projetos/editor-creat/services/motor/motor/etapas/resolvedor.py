@@ -295,6 +295,22 @@ def _palavras_da_peca(v: dict, resolvidas: dict) -> list[list]:
 TIPOS_ANCORA = TIPO_TELA_CHEIA + TIPO_SOBRE_CENA        # palavra em tela: número, relógio, contorno, palavra na tela, cores
 
 
+NOMES_DE_AJUSTE = frozenset(("vermelho", "vermelha", "creme", "preto", "preta", "branco", "branca", "azul", "amarelo", "amarela", "verde",
+                             "laranja", "roxo", "rosa", "dourado", "dourada", "cinza", "cor", "cores", "marca", "destaque", "true",
+                             "false", "none", "null", "sim", "auto", "padrao"))
+
+
+def nome_de_ajuste(texto, falas) -> bool:
+    """21/12 (Super Kal do açougue: a palavra «vermelho» grande na tela): o diretor pôs o NOME da cor no campo que é o texto da
+    palavra. Nome de cor ou de ajuste sozinho só vai para a tela quando alguém fala isso no filme."""
+    from motor.etapas.qa.legenda_palavras import fichas
+    fs = fichas(texto)
+    if not fs or not (all(f in NOMES_DE_AJUSTE for f in fs) or re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(texto).strip())):
+        return False
+    ditas = {w for t in falas or [] for w in fichas(t)}
+    return not all(f in ditas for f in fs)
+
+
 def item_texto_tela(x) -> tuple[str, str | None]:
     """Item de texto_tela: string (contrato antigo, sem âncora) ou {texto, na_palavra} (16/12)."""
     if isinstance(x, dict):
@@ -2706,6 +2722,9 @@ class Resolvedor:
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["chip"], "g": -10, "pan": 0})
             for k, item in enumerate(b.get("texto_tela") or []):
                 tx, na = item_texto_tela(item)
+                if nome_de_ajuste(tx, [v.get("texto") for v in L["voz"]]):
+                    self.avisos.append(f"texto de tela «{tx}» ({b['id']}): é nome de cor ou de ajuste, e ninguém fala isso; não vai para a tela")
+                    continue
                 anc = None
                 if na:
                     # 16/12 (onda 4): na palavra que o texto nomeia (início - 0,1 s), procurada dentro do bloco
@@ -2904,6 +2923,10 @@ class Resolvedor:
             cursor = max(t0, g_fim, float(mold["ate"]) if mold else 0.0)
 
             def por(k: str, de: float) -> float:
+                if k in TIPO_SOBRE_CENA and nome_de_ajuste(b[k], [v.get("texto") for v in L["voz"]]):
+                    self.avisos.append(f"{k} do bloco {b['id']}: «{b[k]}» é nome de cor ou de ajuste, e ninguém fala isso no filme; "
+                                       "não vai para a tela")
+                    return de
                 ate = min(de + TIPO_DUR[k], limite)
                 if ate - de < TIPO_MIN:
                     self.avisos.append(f"{k} do bloco {b['id']} ficou de fora: o bloco não tem {_br(TIPO_MIN, 1)} s livres para ele")

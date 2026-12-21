@@ -116,3 +116,28 @@ def test_conserto_nunca_deixa_meio_preco_na_legenda():
     n, notas = LP.corrigir_legenda(e, [{"i": 2, "t0": 22.92, "texto": "99kg", "forma": None}])
     assert [w[2] for w in n["legendas"]["palavras"]] == ["por", "34,99/kg", "Para"] and "um número só" in notas[0]
     assert n["legendas"]["palavras"][1][:2] == [22.329, 23.763]
+
+
+def test_corte_da_transicao_anda_com_o_filme():
+    e = _edl()
+    e["motion"].append({"id": "trans_B1", "modelo": "transicao", "de": 4.0, "ate": 4.4, "props": {"tipo": "mascara", "corte": 4.2, "kit_de": 4.0, "kit_ate": 4.4}})
+    m = _aplicar(e, {"B1.0.0": 78.11})["motion"][1]
+    assert m["de"] < m["props"]["corte"] < m["ate"] and m["props"]["corte"] == pytest.approx(5.59, abs=0.02)
+    assert m["props"]["kit_de"] == m["de"] and m["props"]["kit_ate"] == m["ate"]
+
+
+def test_transicao_gravada_com_corte_fora_volta_para_o_corte_do_plano():
+    e = {"planos": [{"t0": 0.0}, {"t0": 26.3}], "motion": [
+        {"id": "a", "modelo": "transicao", "de": 26.06, "ate": 26.46, "props": {"corte": 27.6}},
+        {"id": "b", "modelo": "transicao", "de": 10.0, "ate": 10.4, "props": {"corte": 12.0}},
+        {"id": "c", "modelo": "transicao", "de": 5.0, "ate": 5.4, "props": {"corte": 5.1}},
+        {"id": "d", "modelo": "rotulo", "de": 5.0, "ate": 5.4, "props": {"corte": 50}}]}
+    assert C.acertar_transicoes(e) == ["a", "b"]
+    assert [m["props"]["corte"] for m in e["motion"]] == [26.3, 10.2, 5.1, 50]
+
+
+def test_nome_de_cor_nao_vira_texto_na_tela():
+    from motor.etapas.resolvedor import nome_de_ajuste
+    assert nome_de_ajuste("vermelho", ["eu indicaria contra filé"]) and nome_de_ajuste("Vermelha", []) and nome_de_ajuste("#FF2A00", [])
+    assert not nome_de_ajuste("vermelho", ["o carro vermelho chegou"])
+    assert not nome_de_ajuste("CARNE VERMELHA", []) and not nome_de_ajuste("PARRILLA", []) and not nome_de_ajuste("", []) and not nome_de_ajuste("71", [])
