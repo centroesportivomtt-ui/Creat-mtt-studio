@@ -14,6 +14,7 @@ import re
 import unicodedata
 
 ID, BLOQUEIA = "fatos", False
+REGUA = "2026-12-21-preco-da-legenda"       # entra na chave da conferência: relatório de antes desta régua é conferido de novo
 JANELA_LEGENDA = 3.0          # s em volta da frase da legenda onde a fala do preço é procurada
 JANELA_CARTAO = 4.0           # s em volta do cartão
 
@@ -28,7 +29,11 @@ def checar(c):
         return r
     if p.get("divergentes"):
         r["ok"] = False
-        r["bloqueia"] = False
+        # 21/12 (batida de loja do Super Kal, filme 1: a legenda dizia «99 reais» num milho de R$ 2,99 e o filme foi entregue com
+        # o aviso). O preço da LEGENDA diferente do falado segura a entrega, porque o conserto é sempre do editor, sozinho e de
+        # graça (conserto_local.consertar_preco_legenda: junta o preço partido ou tira o número da legenda). O resto segue aviso:
+        # o dono não tem como liberar uma trava sem ajuda (23/11)
+        r["bloqueia"] = bool(p.get("legenda_diverge"))
     r["valor"] = {**(r.get("valor") or {}), "precos_x_fala": p}
     if p.get("nota"):
         r["detalhe"] = f"{r.get('detalhe', '')}; {p['nota']}".lstrip("; ")
@@ -266,7 +271,7 @@ def precos_x_fala(c) -> dict | None:
         jan = JANELA_LEGENDA if p["onde"] == "legenda" else JANELA_CARTAO
         perto = [(v, t) for v, t in falados if p["de"] - jan <= t <= p["ate"] + jan]
         igual = [x for x in perto if abs(x[0] - p["valor"]) < 0.005]
-        it = {"tela": p["trecho"], "onde": p["onde"], "t": round(p["de"], 2), "fala": [_real(v) for v, _ in perto][:4]}
+        it = {"tela": p["trecho"], "onde": p["onde"], "t": round(p["de"], 2), "ate": round(p["ate"], 2), "fala": [_real(v) for v, _ in perto][:4]}
         if igual:
             it["status"] = "igual"
         elif perto:
@@ -288,7 +293,8 @@ def precos_x_fala(c) -> dict | None:
         partes.append("preço da legenda que não ouvi na fala: " + ", ".join(f"{n['tela']} ({_seg(n['t'])})" for n in nao_ouvidos[:3]))
     if not partes:
         partes.append(f"{len(precos)} preço(s) da tela conferido(s) com a fala")
-    return {"itens": itens, "divergentes": len(divergentes) + len(nao_ouvidos), "nota": "; ".join(partes)}
+    return {"itens": itens, "divergentes": len(divergentes) + len(nao_ouvidos), "nota": "; ".join(partes),
+            "legenda_diverge": [d for d in divergentes if d["onde"] == "legenda"]}
 
 
 def _checar_fontes(c):

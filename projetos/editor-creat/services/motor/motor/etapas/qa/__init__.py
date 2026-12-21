@@ -719,6 +719,8 @@ def reguas_das_checagens() -> dict:
     try:
         from motor.etapas.qa import legenda_contraste
         out["legenda_contraste"] = legenda_contraste.REGUA
+        from motor.etapas.qa import fatos as _fatos
+        out["fatos"] = _fatos.REGUA
     except Exception:  # noqa: BLE001
         pass
     return out

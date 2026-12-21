@@ -73,7 +73,8 @@ IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sa
                     "pedido_atendido",   # 17/12 (onda 11, A2): só o conceito (efeito que falta); o resto do pedido vai ao diretor
                     "cor_medida", "legenda_contraste", "legenda_sobre_rosto",   # 17/12 (onda 12): conserto local, nunca o diretor
                     "regra_memoria",     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
-                    "olho_ia")           # 21/12: só o recorte da pessoa que falhou (`consertar_recorte`); o resto vai ao diretor
+                    "olho_ia",           # 21/12: só o recorte da pessoa que falhou (`consertar_recorte`); o resto vai ao diretor
+                    "fatos")             # 21/12: só o preço da LEGENDA diferente do falado (`consertar_preco_legenda`), sempre resolvido aqui
 # 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
 CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
 MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
@@ -628,6 +629,46 @@ def _y_legenda_em(leg: dict, t: float) -> tuple[float, int | None]:
     return y, idx
 
 
+def _valor_de_preco(txt: str) -> float | None:
+    """«R$ 2,99», «2,99», «2,99/kg», «R$ 10,00» -> o valor; texto sem preço escrito com vírgula ou cifrão -> None."""
+    import re as _re
+    m = _re.search(r"(\d{1,4}(?:\.\d{3})*,\d{2})", str(txt)) or _re.search(r"[rR]\$\s*(\d{1,5})(?![\d,])", str(txt))
+    if not m:
+        return None
+    try:
+        return round(float(m.group(1).replace(".", "").replace(",", ".")), 2)
+    except ValueError:
+        return None
+
+
+def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[str]:
+    """21/12: a conferência achou na LEGENDA um preço diferente do que a fala diz (`fatos`, `precos_x_fala.legenda_diverge`). O preço
+    partido já foi juntado por `acertar_precos_no_edl` (quem chama diz em `ja_juntou`); o trecho que ainda mostra número sem ter sido
+    juntado perde os NÚMEROS da legenda (sem preço na tela é melhor que preço errado). Nunca sobra para o diretor nem para o dono.
+    NO LUGAR -> notas."""
+    itens = [d for d in ((valor or {}).get("precos_x_fala") or {}).get("legenda_diverge") or [] if isinstance(d, dict)]
+    pal = (edl.get("legendas") or {}).get("palavras")
+    if not itens or not isinstance(pal, list):
+        return []
+    notas = []
+    for d in itens:
+        try:
+            de, ate = float(d.get("t")), float(d.get("ate") if d.get("ate") is not None else float(d.get("t")) + 3.0)
+        except (TypeError, ValueError):
+            continue
+        dentro = [w for w in pal if de - 0.05 <= float(w[0]) <= ate + 0.05]
+        ditos = {v for v in (_valor_de_preco(x) for x in d.get("fala") or []) if v is not None}
+        na_tela = {v for v in (_valor_de_preco(str(w[2])) for w in dentro) if v is not None}
+        if ja_juntou and ditos and na_tela and na_tela <= ditos:
+            continue                                        # juntado, o preço deste trecho é o que a fala diz (R$ 2,99)
+        tira = [w for w in dentro if any(c.isdigit() for c in str(w[2])) or str(w[2]).strip().lower() in ("r", "r$", "reais", "real")]
+        if tira:
+            edl["legendas"]["palavras"] = [w for w in pal if not any(w is x for x in tira)]
+            pal = edl["legendas"]["palavras"]
+            notas.append(f"legenda: o preço de {de:.1f} s («{d.get('tela')}») não bate com a fala e sai da legenda".replace(".", ",", 1))
+    return notas
+
+
 NOTA_RECORTE = "recorte da pessoa"
 NOTA_TITULO_EFEITO = "título do efeito montado de novo"
 
@@ -1009,11 +1050,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         else:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
+    notas_preco: list[str] = []
     try:        # 21/12 (batida de loja, filme 1): «R» solto e preço partido entre duas peças («2» + «99 reais») viram o preço inteiro
         from motor.etapas.qa import legenda_palavras as _LPp
-        feitos += _LPp.acertar_precos_no_edl(novo)
+        notas_preco = _LPp.acertar_precos_no_edl(novo)
+        feitos += notas_preco
     except Exception:  # noqa: BLE001 - a legenda fica como veio
         pass
+    if "fatos" in barram:                                   # o preço da legenda diferente do falado: sempre resolvido aqui
+        feitos += consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco))
     cs = barram.get("cobertura_sintonia")
     if cs:
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)
@@ -3357,6 +3402,7 @@ CHECAGENS_SEM_FALA = frozenset({
     "true_peak", "lufs", "tom_sala_sem_voz",                                                        # som de fundo e master
     "cobertura_sintonia",                                                                           # a imagem sobre a fala
     "pedido_atendido", "variedade", "regra_memoria",
+    "fatos",                                                                                        # 21/12: o preço da legenda (a fala não muda)
 })
 FALA_QUE_SAI = frozenset({"voz_externa"})      # 21/12: na volta final, a fala com voz de fora sai do filme (pode_tirar); a cortada já sai antes
 ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava

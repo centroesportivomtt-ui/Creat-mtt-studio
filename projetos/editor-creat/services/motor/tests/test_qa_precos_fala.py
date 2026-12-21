@@ -90,8 +90,10 @@ def _conf(tmp_path, monkeypatch, edl, fala):
         return {"segmentos": [{"texto": fala, "palavras": ws}] if ws else []}
     monkeypatch.setattr(qa.Conferencia, "transcrever", transcrever)
     rel = qa.conferir(tmp_path / "final.mp4", edl, config.carregar(), mix=tmp_path / "mix.wav", so=["fatos"])
-    assert rel["aprovado"], "fatos é aviso"
-    return rel["checagens"][0]
+    c = rel["checagens"][0]
+    # 21/12: só o preço da LEGENDA diferente do falado segura (o conserto é sempre do editor); o resto de fatos é aviso
+    assert rel["aprovado"] is not bool(c.get("bloqueia")), c
+    return c
 
 
 LEG = [[10.0, 10.3, "leva"], [10.3, 10.6, "por"], [10.6, 10.9, "R$"], [10.9, 11.4, "9,99"]]
@@ -103,10 +105,35 @@ def test_preco_igual_passa(tmp_path, dados, monkeypatch):
     assert "1 preço(s) da tela conferido(s) com a fala" in c["detalhe"] and c["valor"]["precos_x_fala"]["itens"][0]["status"] == "igual"
 
 
-def test_preco_diferente_avisa(tmp_path, dados, monkeypatch):
+def test_preco_diferente_na_legenda_segura_e_o_editor_conserta_sozinho(tmp_path, dados, monkeypatch):
+    """21/12 (batida de loja do Super Kal, filme 1): a legenda dizia «99 reais» num milho de R$ 2,99 e o filme foi entregue com o
+    aviso. Na LEGENDA o preço diferente do falado segura, e o conserto grátis resolve sempre (junta o preço ou tira o número)."""
+    from motor.etapas import conserto_local as CL
     c = _conf(tmp_path, monkeypatch, _edl(LEG), "leva por R$ 10")
-    assert not c["ok"] and not c["bloqueia"], c
+    assert not c["ok"] and c["bloqueia"], c
     assert "PREÇO DIFERENTE NA FALA: a tela diz R$ 9,99 e a fala diz R$ 10,00 (10,0 s)" in c["detalhe"], c["detalhe"]
+    edl = _edl(LEG)
+    novo, feitos, restantes = CL.consertar(edl, {"aprovado": False, "checagens": [c]})
+    assert restantes == [] and any("não bate com a fala e sai da legenda" in f for f in feitos)
+    assert [w[2] for w in novo["legendas"]["palavras"]] == ["leva", "por"]                # o preço errado saiu; o resto fica
+    c2 = _conf(tmp_path, monkeypatch, novo, "leva por R$ 10")
+    assert c2["ok"], c2                                                                   # sem preço na legenda, nada a divergir
+
+
+def test_preco_partido_na_legenda_e_juntado_em_vez_de_tirado(tmp_path, dados, monkeypatch):
+    from motor.etapas import conserto_local as CL
+    partida = [[10.0, 10.3, "Fugini"], [10.35, 10.6, "2"], [10.7, 11.0, "99"], [11.05, 11.4, "reais"]]
+    c = _conf(tmp_path, monkeypatch, _edl(partida), "Fugini por R$ 2,99")
+    assert c["bloqueia"] and "a tela diz 99 reais" in c["detalhe"], c["detalhe"]
+    novo, feitos, restantes = CL.consertar(_edl(partida), {"aprovado": False, "checagens": [c]})
+    assert restantes == [] and [w[2] for w in novo["legendas"]["palavras"]] == ["Fugini", "2,99", "reais"]
+    assert _conf(tmp_path, monkeypatch, novo, "Fugini por R$ 2,99")["ok"]
+
+
+def test_preco_diferente_no_cartao_continua_aviso(tmp_path, dados, monkeypatch):
+    cartao = [{"id": "m1", "modelo": "cartao", "de": 9.0, "ate": 12.0, "props": {"linhas": ["R$ 9,99"]}}]
+    c = _conf(tmp_path, monkeypatch, _edl([[10.0, 10.3, "leva"]], cartao), "leva por R$ 10")
+    assert not c["ok"] and not c["bloqueia"], c
 
 
 def test_preco_da_legenda_nao_ouvido_avisa_e_do_cartao_nao(tmp_path, dados, monkeypatch):
