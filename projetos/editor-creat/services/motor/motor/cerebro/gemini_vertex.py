@@ -100,6 +100,8 @@ COOLDOWN_FORA_S = 3600       # modelo fora do ar (404) ou que recusa o pedido (4
 RODADAS_429 = 3              # voltas na fila inteira com todo mundo em 429 antes de desistir
 PRAZO_PADRAO_S = 600         # teto de uma chamada inteira (tentativas + esperas); precisa ser >= TEMPO_CHAMADA_S
 PRAZO_OPCIONAL_S = 150       # crítico e olho de IA: se não vier nisso, o filme segue sem eles
+LEVE_SAIDA = 24000           # saída da chamada leve (pauta, tipo, regra): o raciocínio do modelo conta dentro deste teto
+PRAZO_LEVE_S = 240
 
 
 def modelos(cfg=None) -> tuple:
@@ -371,5 +373,12 @@ class CerebroGemini:
         instr = {"reprovacao": "O dono da creat.MTT reprovou uma versão com o motivo abaixo. Transforme em UMA regra de direção curta e UMA checagem verificável.",
                  "tipo_video": "Classifique o pedido em um tipo: evento, empresa, daily_vlog, anuncio, depoimento, bastidor. Responda só o tipo.",
                  "legenda_post": "Escreva a legenda do post do Instagram em português do Brasil, até 300 caracteres, terminando com @creat.mtt."}.get(tarefa, tarefa)
-        t, u = self._gerar(None, [f"{instr}\n\n{texto}"], max_saida=4000, json_saida=bool(esquema))
+        # 21/12 (série da batida de loja: a pauta caiu na divisão por palavras): o modelo que pensa gasta a saída com o raciocínio
+        # e 4000 não cabia (o Gemini «estourava o limite» e a reserva era o Claude sem crédito). Folga de sobra, e o contrato vai
+        # escrito no pedido: o Gemini não recebe o esquema por fora como o Claude
+        partes = [f"{instr}\n\n{texto}"]
+        if esquema:
+            from motor.cerebro.anthropic_api import contrato_texto
+            partes.append("Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(esquema))
+        t, u = self._gerar(None, partes, max_saida=LEVE_SAIDA, json_saida=bool(esquema), prazo_s=PRAZO_LEVE_S)
         return (json.loads(_json(t)) if esquema else t.strip()), u
