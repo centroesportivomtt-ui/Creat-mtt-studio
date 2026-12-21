@@ -53,6 +53,8 @@ PESO_CABELO = 0.3          # texto em cima do cabelo conta 30% do que contaria e
 GANHO_TRECHO = 0.02        # o plano só ganha altura própria se o cruzamento cai pelo menos isto
 REDUZ = 8                  # 16/12: o fundo da legenda é medido num quadro de W/8 x H/8 (135 x 240 no 9:16)
 CONTRASTE_MIN = 4.5        # 16/12: razão WCAG mínima do destaque contra o fundo local (o pedido do dono: nunca ilegível)
+REGUA_DESTAQUE = "2026-12-21-contorno-com-folga"   # a regra de escolha de hoje (o conserto grátis remonta o filme montado com a antiga)
+CONTORNO_MIN = 5.5         # 21/12: letra com contorno precisa ler contra o contorno com folga (a conferência pede 4,5 no quadro)
 FUNDO_PCT = 20             # o fundo de uma página vale o percentil 20 da razão: 80% do fundo sob a letra passa
 FOLGA_FUNDO = 12           # px em volta das caixas da página que também contam como fundo (a borda da letra)
 MODELOS_PRONTOS = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica", "legenda_cinema")
@@ -809,6 +811,13 @@ def paleta_destaque(edl: dict) -> list[tuple[str, str]]:
     return [(n, CORES_CHAVE[n]) for n in nomes]
 
 
+def contorno_de(hx: str) -> tuple[str, float]:
+    """O contorno que mais separa a cor (#000000 ou #FFFFFF) e a razão da cor contra ele."""
+    lc = float(_lum(_rgb(hx)))
+    preto, branco = (lc + 0.05) / 0.05, 1.05 / (lc + 0.05)
+    return ("#000000", preto) if preto >= branco else ("#FFFFFF", branco)
+
+
 def escolher_cor_destaque(fundo_bgr: np.ndarray, paleta: list[tuple[str, str]]) -> dict:
     """Função pura: `fundo_bgr` (N x 3, BGR 0-255) = os pixels do fundo sob a página. Devolve {nome, cor, razao, razoes,
     contorno, razao_contorno}: a primeira da paleta com razão >= CONTRASTE_MIN no percentil FUNDO_PCT; senão a de maior
@@ -818,11 +827,13 @@ def escolher_cor_destaque(fundo_bgr: np.ndarray, paleta: list[tuple[str, str]]) 
     for nome, hx in paleta:
         if razoes[nome] >= CONTRASTE_MIN:
             return {"nome": nome, "cor": hx, "razao": round(razoes[nome], 2), "razoes": razoes, "contorno": None}
-    nome, hx = max(paleta, key=lambda c: razoes[c[0]])
-    lc = float(_lum(_rgb(hx)))
-    preto, branco = (lc + 0.05) / 0.05, 1.05 / (lc + 0.05)
-    return {"nome": nome, "cor": hx, "razao": round(razoes[nome], 2), "razoes": razoes,
-            "contorno": "#000000" if preto >= branco else "#FFFFFF", "razao_contorno": round(max(preto, branco), 2)}
+    # 21/12 (Super Kal do açougue: vermelho sobre a carne, com contorno preto, media 4,48:1 e segurava o filme sem conserto): com
+    # contorno, quem lê é a letra contra o CONTORNO. Entre as cores da paleta que passam com folga contra o próprio contorno
+    # (CONTORNO_MIN), vale a de maior razão no fundo; se nenhuma tem a folga, a de maior razão contra o contorno
+    com_folga = [c for c in paleta if contorno_de(c[1])[1] >= CONTORNO_MIN]
+    nome, hx = (max(com_folga, key=lambda c: razoes[c[0]]) if com_folga else max(paleta, key=lambda c: contorno_de(c[1])[1]))
+    cont, rc = contorno_de(hx)
+    return {"nome": nome, "cor": hx, "razao": round(razoes[nome], 2), "razoes": razoes, "contorno": cont, "razao_contorno": round(rc, 2)}
 
 
 def _tem_chave(cam: dict, de: float, ate: float) -> bool:
@@ -838,7 +849,7 @@ def decidir_destaque(edl: dict, fundos: dict, W: int, H: int) -> dict:
     relatório (`trechos` [de, ate, cor, contorno]: os modelos de legenda do kit leem como `destaqueTrechos`) e, na
     cinética, troca `legendas.corChave` do filme quando a outra cor passa em mais páginas (o campo que o overlay já leva)."""
     pal = paleta_destaque(edl)
-    rel = {"paleta": [hx for _, hx in pal], "trechos": [], "medidas": [], "avisos": []}
+    rel = {"paleta": [hx for _, hx in pal], "trechos": [], "medidas": [], "avisos": [], "regua": REGUA_DESTAQUE}
     if not fundos:
         rel["motivo"] = "sem quadros do fundo: a cor do destaque fica a da direção"
         return rel

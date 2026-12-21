@@ -1533,6 +1533,52 @@ def tirar_legenda_do_chip(edl: dict, baixas: list) -> list[str]:
     return notas
 
 
+NOTA_COR_DESTAQUE = "palavra-chave deixa de usar a cor que não lê nem com contorno"
+
+
+def trocar_cor_fraca(edl: dict, baixas: list[dict]) -> tuple[list[dict], str | None]:
+    """As amostras baixas cuja letra é uma cor FRACA da paleta do destaque (razão contra o próprio contorno abaixo de
+    rostos.CONTORNO_MIN) usada com contorno (`origem.texto_rosto.destaque.trechos`), num filme montado com a régua antiga da
+    escolha. Marca `origem.destaque_remontado` com a régua de hoje (uma vez: sem laço) e garante uma cor forte na paleta.
+    -> (amostras resolvidas pela montagem nova, nota) ou ([], None)."""
+    from motor.etapas.montagem import rostos as _RO
+    o = edl.get("origem") or {}
+    if o.get("destaque_remontado") == _RO.REGUA_DESTAQUE:
+        return [], None
+    rel = (o.get("texto_rosto") or {}).get("destaque") or {}
+    if rel.get("regua") == _RO.REGUA_DESTAQUE:
+        return [], None                                   # já montado com a regra de hoje: remontar não muda a escolha
+    pal = _RO.paleta_destaque(edl)
+    fracas = [hx for _n, hx in pal if _RO.contorno_de(hx)[1] < _RO.CONTORNO_MIN]
+    if not fracas:
+        return [], None
+    perto = lambda letra, hx: max(abs(int(x) - int(y)) for x, y in zip(letra, _hex_rgb(hx))) <= 40   # noqa: E731
+    trechos = [t for t in rel.get("trechos") or [] if isinstance(t, (list, tuple)) and len(t) >= 4]
+
+    def com_contorno(b):
+        hx = next((h for h in fracas if perto(b["letra"], h)), None)
+        if not hx:
+            return False
+        if not trechos:
+            return True                                   # relatório antigo sem os trechos: a cor fraca já é o indício
+        t = float(b.get("t") or 0.0)
+        return any(float(de) - 0.15 <= t <= float(ate) + 0.15 and str(cor).upper() == hx.upper() and cont
+                   for de, ate, cor, cont in (x[:4] for x in trechos))
+    troca = [b for b in baixas if b.get("letra") and com_contorno(b)]
+    if not troca:
+        return [], None
+    o = edl.setdefault("origem", {})
+    o["destaque_remontado"] = _RO.REGUA_DESTAQUE
+    fortes = [hx for _n, hx in pal if hx not in fracas]
+    extra = ""
+    if not fortes:
+        o["paleta_destaque"] = [hx for _n, hx in pal] + [dict(PALETA_CONTRASTE)["ambar"]]
+        extra = "; a paleta ganha o âmbar"
+    pior = min(float(b.get("razao") or 0.0) for b in troca)
+    return troca, (f"{NOTA_COR_DESTAQUE} ({len(troca)} amostra(s), pior {pior:.1f}:1".replace(".", ",")
+                   + f"): a montagem nova escolhe, por página, a cor que lê contra o contorno{extra}")
+
+
 def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
     """Legenda com pouco contraste (legenda_contraste, com a cor da letra e do fundo de cada amostra baixa), sem apagar nada:
     1. a tinta que falha é a palavra-chave (vermelho ou âmbar) e a outra cor da chave lê melhor no MESMO fundo medido: troca
@@ -1554,6 +1600,18 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
     no_chip = [b for b in baixas_todas if any("chip" in str(j) for j in b.get("junto") or [])]
     resto = [b for b in baixas if b not in chave and b not in no_chip]
     notas, motivos = [], []
+    # 0. 21/12 (açougue do Super Kal, v8: vermelho com contorno preto media 4,48:1 e 2,0:1 sobre a carne; o conserto trocava
+    # `corChave`, que a montagem não lê quando a peça tem paleta própria, e o filme parava com pergunta ao dono): a tinta que
+    # falha é uma cor da paleta que não lê nem contra o próprio contorno. A montagem de hoje não a escolhe mais com contorno
+    # (rostos.escolher_cor_destaque): montar de novo resolve. Uma vez por régua; paleta só de cores fracas ganha o âmbar.
+    troca, nota0 = trocar_cor_fraca(edl, baixas)
+    if troca:
+        notas.append(nota0)
+        baixas = [b for b in baixas if b not in troca]
+        baixas_todas = [b for b in baixas_todas if b not in troca]
+        chave = [b for b in chave if b not in troca]
+        no_chip = [b for b in no_chip if b not in troca]
+        resto = [b for b in resto if b not in troca]
     notas += tirar_legenda_do_chip(edl, no_chip)
     leg = edl.get("legendas") or leg
     if no_chip and not notas:
