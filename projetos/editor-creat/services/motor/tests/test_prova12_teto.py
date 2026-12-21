@@ -144,3 +144,18 @@ def test_trecho_estreito_no_meio_do_chip_nao_conta_como_resolvido():
     notas = CL.tirar_legenda_do_chip(edl, [{"t": 4.2, "junto": ["chip_B1_0"]}])
     assert notas and [2.4, 5.0, CL.Y_ACIMA_DO_CHIP] in edl["legendas"]["y_trechos"]
     assert CL.tirar_legenda_do_chip(edl, [{"t": 4.2, "junto": ["chip_B1_0"]}]) == []
+
+
+def test_conserto_com_13_efeitos_cabe_no_contrato():
+    # 21/12 (prova 17, v53): o 13º efeito tirava o EDL do contrato e o conserto inteiro sumia calado
+    from motor.etapas import conserto_local as CL
+    efs = [{"id": f"e{i}", "tipo": "janela_tela" if i < 3 else "texto_objeto", "de": i, "ate": i + 1 + i * 0.1} for i in range(13)]
+    edl = {"efeitos": efs, "origem": {"itens_pedido": [{"id": "x", "ref": "e3"}]}}
+    notas = CL.caber_no_schema(edl)
+    assert len(edl["efeitos"]) == CL.MAX_EFEITOS and len(notas) == 1 and "e4" in notas[0]       # texto mais curto sem item sai
+
+
+def test_volta_final_chega_na_correcao():
+    import pathlib
+    s = pathlib.Path(__file__).parents[1].joinpath("motor/etapas/direcao.py").read_text(encoding="utf-8")
+    assert '"repetiu",\n                                         "volta_final")' in s

@@ -2780,6 +2780,26 @@ def herdar_pedido_ao_diretor(novo: dict, edl_ant: dict | None, qa: dict | None) 
     return sorted(chaves)
 
 
+MAX_EFEITOS = 12      # o contrato do EDL (packages/schemas/edl.schema.json, efeitos.maxItems)
+
+
+def caber_no_schema(edl: dict) -> list[str]:
+    """21/12 (prova 17, v53: o conserto pôs de novo o GENTE e o filme ficou com 13 efeitos; o EDL saiu do contrato e o conserto
+    inteiro foi jogado fora). Passou do teto: sai primeiro o efeito que nenhum item do conceito usa, do mais curto para o mais
+    longo. -> notas."""
+    efs = edl.get("efeitos") or []
+    if len(efs) <= MAX_EFEITOS:
+        return []
+    refs = {str(i.get("ref")) for i in (edl.get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict) and i.get("ref")}
+    dur = lambda e: (e.get("tipo") == "janela_tela", float(e.get("ate") or 0) - float(e.get("de") or 0))   # noqa: E731 - texto antes da janela
+    sobra = sorted((e for e in efs if str(e.get("id")) not in refs), key=dur)
+    sobra += sorted((e for e in efs if str(e.get("id")) in refs), key=dur)
+    tirar = {id(e) for e in sobra[:len(efs) - MAX_EFEITOS]}
+    edl["efeitos"] = [e for e in efs if id(e) not in tirar]
+    return [f"efeito {e.get('id')} ({e.get('tipo')} «{str(e.get('texto') or '')[:30]}») sai: o filme passava de {MAX_EFEITOS} efeitos"
+            for e in efs if id(e) in tirar]
+
+
 def desistir_do_item(edl: dict, it: dict, desc: str, motivo: str) -> str:
     """O item sai da conta da conferência (fica no relatório como desistido) e o efeito que caiu fora do lugar sai do filme."""
     e = None

@@ -1787,7 +1787,9 @@ def rodar(ctx) -> dict:
         raise ErroDefinitivo("catálogo ainda não foi montado") from e
     pedido = arm.pedido(p) or {"versao": "1", "projeto": p, "texto": ""}
     entrada = ctx.job.get("entrada") or {}
-    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu") if k in entrada} or None
+    # 21/12 (prova 17): volta_final entra na correção (antes ficava de fora e a volta final grátis caía no teto do diretor pago)
+    correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu",
+                                         "volta_final") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -2440,8 +2442,12 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         novo["origem"].pop(k, None)                                     # esta responde à conferência
     novo["origem"].update({"versao": v, "cerebro": "conserto_local", "de": f"v{n_ant}",
                            "conserto_local": {"de": f"v{n_ant}", "feitos": feitos[:30], "restantes": restantes, "seguidos": seguidos + 1}})
+    feitos += conserto_local.caber_no_schema(novo)          # 21/12 (prova 17): o 13º efeito derrubava o conserto inteiro
     erros = validar.erros("edl", novo)
     if erros:
+        # nunca mais calado: o porquê vai para a mesa da engenharia (antes o diretor pago assumia sem ninguém saber)
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido gerou um EDL fora do contrato; o diretor assume.",
+                     dados={"detalhe": "; ".join(str(x)[:200] for x in erros[:3])})
         return None
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", copy.deepcopy(d_ant))
     arm.gravar_json(f"projetos/{p}/uso_{n}.json", {"versao": v, "chamadas": [], "total": {"entrada": 0, "saida": 0, "custo_usd": 0.0},
