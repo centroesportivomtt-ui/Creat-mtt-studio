@@ -176,13 +176,22 @@ def _formato_pedido(txt: str) -> str | None:
     return "1:1" if w.startswith("quadrad") else "9:16" if w in ("vertical", "em pe", "retrato") else "16:9"
 
 
+_GENERO = (r"(?:sertanej[oa]s?|forro|piseiro|samba|pagode|bossa|mpb|axe|reggae|rock|jazz|blues|lo ?fi|trap|rap|hip hop|funk|soul|eletronica|"
+           r"techno|house|sax(?:ofone)?|piano|violao|orquestra)\b")
+_MUSICA = re.compile(r"\b(?:musicas?|trilhas?|cancao|cancoes|som (?:de|do|no|ao) fundo|(?:d?ess[ae]|outra|a|uma) batida(?! de\b)|"
+                     r"(?:uma|algo) (?:de|bem) natal(?:ina)?)\b")
+# o gênero sozinho pode ser nome de loja ou objeto da cena («a logo da Eletrônica Silva», «o samba da vitrine»): só conta quando é
+# o que se manda pôr ou trocar, ou com «no fundo»
+_POR_GENERO = re.compile(r"\b(?:coloc\w*|coloqu\w*|bot\w*|poe\w*|ponha|por|troc\w*|troqu\w*|quer\w*|prefir\w*|prefer\w*|mud\w*|us[ae]\w*|toc\w*|toqu\w*|que tal|"
+                         r"em vez d[aeo])\s+(?:(?:um|uma|uns|o|a|por|pra|pro|para|num|numa|algo|mais|bem|de|tipo|esse|essa|outro|outra|com)\s+){0,4}" + _GENERO
+                         + r"|\b" + _GENERO + r"\s+(?:\w+\s+){0,2}(?:no|de|ao) fundo\b(?! d[aeo]s?\b)")
+
+
 def fala_da_musica(texto: str | None) -> bool:
-    """22/12: o texto do dono fala da música do filme (não do som em geral)? Pelo nome, pelo gênero («coloca um sertanejo no fundo»), por
-    «som de fundo» ou por «essa batida» (a batida de loja, assunto de filme, não é música)."""
+    """22/12: o texto do dono fala da música do filme (não do som em geral)? Pelo nome, por «som de fundo», por «essa batida» (a batida de
+    loja, assunto de filme, não é música) ou por mandar pôr um gênero («coloca um sertanejo no fundo»)."""
     t = _n(texto)
-    return bool(re.search(r"\b(?:musicas?|trilhas?|cancao|cancoes|som (?:de|do|no|ao) fundo|(?:ess[ae]|outra|a|uma) batida(?! de\b)|"
-                          r"sertanej[oa]s?|forro|piseiro|samba|pagode|bossa|mpb|axe|reggae|rock|jazz|blues|lo ?fi|trap|rap|hip hop|funk|soul|"
-                          r"eletronica|techno|house|sax(?:ofone)?|piano|violao|orquestra|(?:uma|algo) (?:de|bem) natal(?:ina)?)\b", t))
+    return bool(_MUSICA.search(t) or _POR_GENERO.search(t))
 
 
 def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None) -> dict:

@@ -485,6 +485,16 @@ def test_autoteste_e_custo_do_olho_com_cerebro_gemini(tmp_path, dados, monkeypat
     ("A palavra 'açucár' está com o acento agudo na letra 'a' em vez do 'u'.", "açucár cristal", False),
     ("A legenda mostra '9,99', diferente do esperado.", "bombom 19,99", False),
     ("Texto diferente do esperado.", "se você quiser", False),
+    # a revisão derrubou a 1ª versão com estes: outro defeito de verdade na mesma frase
+    ("Ao lado de 'se você' há um 'x' solto que não faz parte do texto esperado.", "se você quiser", False),
+    ("Além de 'chã de fora' aparece um '7' que não consta na lista.", "chã de fora", False),
+    ("Além de 'se você', o quadro mostra LOREM IPSUM, que não faz parte do texto esperado.", "se você quiser", False),
+    ("'se você' está sobreposta por outras letras, diferente do texto esperado.", "se você quiser", False),
+    ("'se você' aparece duas vezes na tela, o que não consta na lista.", "se você quiser", False),
+    ("'quiser' aparece cortada ao meio, diferente do texto esperado.", "se você quiser", False),
+    ("Em 'se você' surge um caractere estranho (caixa vazia) que não faz parte do texto esperado.", "se você quiser", False),
+    ("'concerteza' não corresponde ao modo correto de escrever.", "com o frango concerteza", False),
+    ("a palavra 'sabía' está errada: o acento fica no 'a', não no 'i'.", "eu já sabía", False),
 ])
 def test_acusacao_de_texto_so_cai_quando_a_tela_desmente(descricao, no_ar, cai):
     from motor.etapas.qa import olho_ia as O
@@ -502,3 +512,16 @@ def test_no_corte_o_esperado_e_a_pagina_que_esta_no_ar():
            "legendas": {"modelo": "legenda_cinetica", "y": 0.7, "palavras": [[*w, 0] for w in ws]}}
     p = next(x for x in O.pontos_de_risco(edl) if "corte seco" in x["motivo"])
     assert "se você" in p["esperado"]
+
+
+@pytest.mark.parametrize("modelo", ["legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica", "legenda_cinema", "hf_leg_recorte"])
+def test_a_tela_do_instante_nunca_e_o_filme_inteiro(modelo):
+    from motor.etapas.qa import olho_ia as O
+    txt = "hoje o contra filé sai por 29,90 o quilo. amanhã só o frango por 9,99 e tudo isso para fechar".split()
+    edl = {"duracao": 13.0, "formato": {"w": 1080, "h": 1920, "fps": 30}, "motion": [], "fx": [], "planos": [],
+           "legendas": {"modelo": modelo, "y": 0.7, "palavras": [[i * 0.6, i * 0.6 + 0.5, w, 0] for i, w in enumerate(txt)]}}
+    pg = O._paginas_no_ar(edl)
+    assert pg and max(len(x.split()) for *_, x in pg) <= 7
+    d = {"tipo": "texto_invertido_ou_errado", "descricao": "A legenda mostra '29,90', que não corresponde ao esperado."}
+    assert O.acusacao_desmentida(d, O._legenda_no_ar(pg, 18 * 0.6)) is None
+    assert O.acusacao_desmentida(d, O._legenda_no_ar(pg, 6 * 0.6 + 0.4))

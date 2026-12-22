@@ -139,10 +139,17 @@ def _paginas_no_ar(edl: dict) -> list[tuple[float, float, str]]:
     try:
         for m in camadas_legenda(edl):
             pr = m.get("props") or {}
+            if pr.get("paginas") and pr.get("yPaginas"):    # HyperFrames: a camada é o trecho inteiro, com as páginas por dentro
+                for (i, f), (a, b, _) in zip(pr["paginas"], pr["yPaginas"], strict=True):
+                    out.append((float(a), float(b), " ".join(str(w["p"]) for w in pr["palavras"][i:f + 1]).replace("*", "")))
+                continue
             ws = [str(w.get("p") or w.get("t") or "") if isinstance(w, dict) else str(w) for w in pr.get("palavras") or []]
             txt = " ".join(" ".join(ws).replace("~", "").replace("*", "").split()) or _texto_de(pr)
-            if txt:
-                out.append((float(m.get("de", 0)), float(m.get("ate", 0)), txt))
+            de, ate = float(m.get("de", 0)), float(m.get("ate", 0))
+            if len(ws) > 8:                                 # legenda corrida: a camada leva o trecho todo e o kit pagina por dentro
+                out += [(a, b, x) for a, b, x in _frases_legenda(edl) if de - 0.1 <= a < ate]
+            elif txt:
+                out.append((de, ate, txt))
     except Exception:  # noqa: BLE001 - EDL incompleto: fica só com as frases
         return []
     return out
@@ -153,10 +160,17 @@ def _legenda_no_ar(paginas: list, t: float, folga: float = 0.07) -> str:
     return " / ".join(x for a, b, x in paginas if a - folga <= t <= b + folga)
 
 
-_ASPAS = re.compile(r"[\"“”«»]([^\"“”«»]{1,80})[\"“”«»]|(?<!\w)['‘’]([^'‘’]{1,80})['‘’](?!\w)")
-_FORA_DA_LISTA = re.compile(r"n[ãa]o (?:faz parte|consta|est[áa] (?:n[ao]|entre)|corresponde|bate|era (?:o )?esperad|dev(?:ia|eria) estar)|"
-                            r"diferente d[oe] (?:texto )?esperado|fora d[ao] (?:lista|texto esperado)|texto (?:n[ãa]o previsto|inesperado)", re.I)
-_DESENHO_RUIM = re.compile(r"espelhad|invertid|tr[áa]s para (?:a )?frente|ponta[- ]cabe|s[íi]mbolo|asterisco|quadrad|ortogr|grafi|trocad|repetid|duplicad", re.I)
+_CITA = r"[\"“”«»'‘’]([^\"“”«»'‘’]{%s})[\"“”«»'‘’]"
+# as palavras que só dizem ONDE está o texto ou repetem que ele não era esperado; qualquer outra (cortada, solto, duas, caixa...) é
+# outra queixa, e a acusação continua valendo
+_ONDE = (r"(?:(?:a|o|as|os|na|no|em|da|do|de|ao|à|legenda|legendas|texto|textos|palavra|palavras|frase|centro|meio|parte|tela|quadro|animada|animado|"
+         r"central|principal|inferior|superior|grande|branca|branco|vermelha|vermelho|amarela|amarelo)[\s,]+)*")
+_RESTO = r"(?:[\s,]+(?:o|a|ao|à|do|da|dos|das|de|no|na|que|era|texto|textos|esperado|esperados|esperada|informado|informada|informados|lista|quadro|neste|deste|instante))*"
+_SO_LISTA = re.compile(rf"\s*{_ONDE}(?:(?:exibe|mostra|traz|diz|apresenta|é)\s+)?{_ONDE}{_CITA % '2,80'}[\s,]+(?:(?:o\s+)?que\s+|texto\s+que\s+)?"
+                       rf"(?:n[ãa]o\s+(?:faz\s+parte|consta|corresponde|est[áa])|(?:é\s+)?diferente){_RESTO}\s*\.?\s*", re.I)
+_ACENTO = re.compile(rf"\s*{_ONDE}{_CITA % '2,40'}\s+(?:(?:foi|est[áa]|aparece)\s+)?(?:(?:digitada|escrita|grafada)\s+)?com\s+o\s+(?:acento|til|circunflexo|agudo)"
+                     rf"(?:\s+(?:til|agudo|circunflexo))?\s+(?:em\s+cima\s+d[ao]|sobre\s+[ao]|n[ao])\s+(?:letra\s+)?{_CITA % '1'}\s+em\s+vez\s+d[aeo]\s+"
+                     rf"(?:letra\s+)?{_CITA % '1'}\s*\.?\s*", re.I)
 
 
 def _acentuada(palavra: str, letra: str) -> bool:
@@ -165,30 +179,26 @@ def _acentuada(palavra: str, letra: str) -> bool:
 
 
 def acusacao_desmentida(d: dict, no_ar: str) -> str | None:
-    """22/12 (açougue, v3): o revisor reprovou "se você" por não estar na lista (estava: a lista é que trazia a página anterior) e
-    "chã" por "til em cima do h" (o til está no a). Antes de segurar o filme, a acusação de texto errado é confrontada com o texto
-    que o editor desenhou naquele instante. Só cai a acusação que o próprio texto desmente; espelhado, letra trocada, símbolo e
-    erro de ortografia continuam segurando. Devolve o motivo, ou None."""
+    """22/12 (açougue, v3): o revisor reprovou "se você" por não estar na lista (estava no ar: a lista é que trazia a página anterior) e
+    "chã" por "til em cima do h" (o til está no a). Antes de segurar o filme, a acusação é confrontada com o texto que o editor
+    desenhou naquele instante. Só duas queixas podem cair, e só quando a frase INTEIRA do revisor é uma delas: "mostra X, que não está
+    na lista" com X no ar, e "o acento está na letra A em vez da B" com o acento em B. Qualquer palavra a mais (cortada, sobreposta,
+    duas vezes, um símbolo solto, erro de escrita) é outra queixa e continua segurando. Devolve o motivo, ou None."""
     if d.get("tipo") != "texto_invertido_ou_errado" or not no_ar:
         return None
     desc = unicodedata.normalize("NFC", str(d.get("descricao") or ""))
-    citados = [" ".join((a or b).split()) for a, b in _ASPAS.findall(desc)]
-    letras = [x for x in citados if len(x) == 1 and x.isalpha()]
-    trechos = [x for x in citados if len(x) > 1]
 
     def limpo(x: str) -> str:
         return " " + " ".join(re.findall(r"[\w$%]+(?:[.,]\d+)*", unicodedata.normalize("NFC", x).lower())) + " "
-    tela = limpo(no_ar.replace("/", " "))
-    if not trechos or any(not limpo(x).strip() or limpo(x) not in tela for x in trechos):
-        return None
-    if _DESENHO_RUIM.search(desc):
-        return None
-    if _FORA_DA_LISTA.search(desc):
+
+    def na_tela(x: str) -> bool:
+        return bool(limpo(x).strip()) and any(limpo(x) in limpo(parte) for parte in no_ar.split(" / "))
+    m = _SO_LISTA.fullmatch(desc)
+    if m and na_tela(m[1]):
         return "o texto citado é a legenda daquele instante"
-    if len(letras) == 2 and len(trechos) == 1 and re.search(r"acento|\btil\b|cedilha|circunflexo|agudo|crase", desc, re.I):
-        errada, certa = letras
-        if _acentuada(trechos[0], certa) and not _acentuada(trechos[0], errada):
-            return f"o acento de «{trechos[0]}» está na letra certa"
+    m = _ACENTO.fullmatch(desc)
+    if m and na_tela(m[1]) and _acentuada(m[1], m[3]) and not _acentuada(m[1], m[2]):
+        return f"o acento de «{m[1]}» está na letra certa"
     return None
 
 

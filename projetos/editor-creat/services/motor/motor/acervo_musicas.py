@@ -567,10 +567,8 @@ def abrir_espaco(cfg, arm, precisa: int, agora: float | None = None, menos: str 
     em_uso = {t["id"] for t in minhas if agora - lido(t["chave"] + USO) < CARENCIA_S}
     fila = sorted((t["id"] for t in minhas if t["id"] != menos), key=mexida.get)
 
-    folga = FOLGA_LIVRE if teto else FOLGA_VOLTA            # filme pronto remontando: a montagem roda com menos que a folga de uma música nova
-
-    def falta() -> bool:
-        return sum(map(sum, ocupa.values())) + precisa > _teto() or shutil.disk_usage(cfg.dados).free - precisa < folga
+    def falta() -> bool:                                         # o que decide a limpeza: sempre a folga cheia, a montagem precisa dela
+        return sum(map(sum, ocupa.values())) + precisa > _teto() or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_LIVRE
     saiu, sumiu = [], []
     for i in fila:
         if falta() and i not in em_uso and ocupa[i][0] and ocupa[i][1] and agora - mexida[i] > CARENCIA_S:
@@ -587,7 +585,8 @@ def abrir_espaco(cfg, arm, precisa: int, agora: float | None = None, menos: str 
             B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") not in sumiu or t.get("ativo") is False])
     if saiu or sumiu:
         log.info("banco de músicas: abriu espaço com %s", ", ".join(dict.fromkeys(saiu + sumiu)))
-    if falta() and (teto or shutil.disk_usage(cfg.dados).free - precisa < folga):
+    # filme pronto remontando: limpou o que dava; só a falta de disco de verdade recusa a música dele
+    if falta() and (teto or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_VOLTA):
         raise BancoFora("sem espaço para mais uma música no servidor")
     return list(dict.fromkeys(saiu + sumiu))
 
@@ -631,7 +630,7 @@ def garantir(t: dict | None, trilhas: list[dict], escolher_entre, *, cfg=None, a
 
 def ficha_da_chave(chave: str | None, cfg=None) -> dict | None:
     """A música que um EDL pronto toca, esteja ela ativa, retirada ou fora do servidor (para o filme continuar com ela)."""
-    m = re.fullmatch(r"biblioteca/trilhas/([a-z0-9][a-z0-9_-]{1,40})\.wav", str(chave or ""))
+    m = re.fullmatch(r"biblioteca/trilhas/([a-z0-9][a-z0-9_-]{0,40})\.wav", str(chave or ""))
     if not m:
         return None
     from motor import biblioteca as B

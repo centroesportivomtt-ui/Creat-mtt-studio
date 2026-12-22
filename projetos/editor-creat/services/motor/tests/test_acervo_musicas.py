@@ -649,3 +649,35 @@ def test_filme_pronto_volta_a_tocar_com_o_disco_no_minimo_da_montagem(banco, mon
     AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20, teto=False)
     with pytest.raises(AM.BancoFora):
         AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20)
+
+
+def test_filme_pronto_ainda_limpa_mirando_a_folga_cheia(banco, monkeypatch):
+    """22/12 (revisão): com a folga menor decidindo a limpeza, sobrava música parada no disco e a montagem morria sem espaço."""
+    import collections
+    ids = ["bm-samba-da-feira", "bm-piano-de-casa"]
+    for i in ids:
+        AM.trazer(banco.cfg, banco.arm, i)
+    _envelhecer(banco)
+    U = collections.namedtuple("U", "total used free")
+    monkeypatch.setattr(AM, "FOLGA_LIVRE", 1700 << 20)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: U(10 << 30, 0, 900 << 20))
+    AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20, teto=False)             # 900 MB livres: não recusa, mas tira o que está parado
+    assert not any(banco.arm.existe(AM.chave_de(i)) for i in ids)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: U(10 << 30, 0, 100 << 20))
+    with pytest.raises(AM.BancoFora):                                       # sem disco de verdade: recusa até a do filme pronto
+        AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20, teto=False)
+
+
+@pytest.mark.parametrize("texto, fala", [
+    ("a logo da Eletrônica Silva está errada", False), ("troca a logo da Eletrônica Silva", False), ("o samba da vitrine está escuro", False),
+    ("o piano de cauda da loja ficou cortado", False), ("coloca um sertanejo no fundo", True), ("troca por um samba", True), ("que tal um forró?", True),
+    ("não gostei dessa batida", True), ("um piano no fundo ficaria bom", True)])
+def test_genero_so_e_musica_quando_mandam_por_ou_trocar(texto, fala):
+    from motor import pedido
+    assert pedido.fala_da_musica(texto) is fala
+
+
+def test_trilha_da_casa_com_nome_de_uma_letra_volta(banco, monkeypatch):
+    monkeypatch.setattr(AM, "_arm", lambda cfg: banco.arm)
+    _na_casa(banco, _codigo("x", "varejo", 4))
+    assert AM.ficha_da_chave("biblioteca/trilhas/x.wav", banco.cfg)["id"] == "x"
