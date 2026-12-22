@@ -175,6 +175,7 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
         a_dedo = _a_dedo(con, achou[0], papel, necessario_s, fora)
         if achou[1] and pedido.get("busca"):                # o pedido diz mais que o conceito: vale se o banco tem tudo
             out = [r for r in _buscar_filtrado(con, pedido["busca"], papel, necessario_s, fora) if r["modo"] == "and"][:1]
+            out = [next((d for d in a_dedo if d["id"] == r["id"]), r) for r in out]      # a mesma gravação: com o corte da curadoria
         out += [r for r in a_dedo if r["id"] not in {x["id"] for x in out}]
         if out or not achou[0][papel]:                      # objeto não é lugar (nem o contrário): fica mudo
             return out[:n]
@@ -509,6 +510,7 @@ def _resumo(it: dict, c: dict, k: int, origem: str, meta: dict, info: dict | Non
            "canais": meta.get("canais"), "url": c.get("url"), "trecho": c.get("trecho")}
     for campo in ("item", "pacote", "biblioteca", "nome"):
         out[campo] = (info or {}).get(campo) if k > 0 else it.get(campo)
+    out.update(IX.ficha_cc0(c["id_banco"]) or {"licenca": LICENCA["nome"]})
     return out
 
 

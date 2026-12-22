@@ -36,7 +36,7 @@ ESPERADO = [
     ("supermarket ambience", "ambiente de supermercado", "ambiente", r"shop|supermarket"),
     ("supermarket ambience crowd", "corredor do supermercado", "ambiente", r"shop|supermarket"),
     ("grocery store ambience", "mercearia", "ambiente", r"shop|supermarket"),
-    ("checkout counter beep", "caixa do supermercado", "ambiente", r"shop|supermarket"),
+    ("checkout counter beep", "caixa do supermercado", "ambiente", r"grocery store, checkout"),
     ("butcher shop ambience", "balcão do açougue", "ambiente", r"chilled section"),
     ("kitchen ambience", "cozinha trabalhando", "ambiente", r"kitchen"),
     ("street brazil ambience", "rua com trânsito", "ambiente", r"road|traffic"),
@@ -128,13 +128,10 @@ def test_nenhum_dos_sons_errados_volta(con):
             assert not RUINS.search(f"{r['nome']} {r['biblioteca']}"), (busca, r["nome"], r["biblioteca"])
 
 
-@pytest.mark.parametrize("busca,desc", [("scanner beep", "bip do leitor"), ("street market crowd", "feira livre"), ("shopping mall", "shopping"), ("restaurant ambience", "restaurante cheio"),
-                                        ("meat grinder", "moedor de carne"), ("mouse click", "clique de mouse"), ("egg crack", "ovo quebrando"),
-                                        ("balloon pop", "balão estourando"), ("credit card machine", "maquininha de cartão")])
+@pytest.mark.parametrize("busca,desc", [("shopping mall", "shopping"), ("meat grinder", "moedor de carne"), ("confetti popper", "confete"), ("flour sprinkle", "farinha caindo"),
+                                        ("straight razor shave", "navalha"), ("credit card machine", "maquininha de cartão")])
 def test_o_que_o_banco_nao_tem_volta_vazio_e_com_motivo(con, busca, desc):
     for papel in ("pontual", "ambiente"):
-        if (busca, papel) == ("scanner beep", "ambiente"):
-            continue
         assert _pedir(con, busca, desc, papel) == []
     assert "o banco não tem gravação limpa de" in SR.sem_no_banco({"busca": busca, "desc": desc})
     assert SR.sem_no_banco({"busca": "knife sharpen", "desc": "faca"}) is None
@@ -239,7 +236,7 @@ OUTRA_CENA = [
     ("grelha do carro", "car grille"), ("grelha do forno", "oven rack"), ("grelha sendo limpa", "grill grate"), ("grelha do radiador", "radiator grille"), ("relógio na vitrine", "watch"),
     ("frasco de remédio na prateleira", "medicine bottle"), ("sapato de salto na vitrine", "high heels display"), ("melancia na gôndola", "watermelon"), ("arroz e feijão no prato", "rice and beans"),
     # palavra solta em inglês que no banco é outra coisa
-    ("castanha a granel", "nuts"), ("cardápio na mesa", "menu"), ("toalha quente", "towel"), ("maçã na banca", "apples"), ("batedeira", "mixer dough"), ("cerveja gelada na mesa", "cold beer"),
+    ("castanha a granel", "nuts"), ("cardápio na mesa", "menu"), ("toalha quente", "towel"), ("maçã na banca", "apples"), ("cerveja gelada na mesa", "cold beer"),
     ("chave de ouro", "gold key"), ("lata de tinta abrindo", "paint can open"), ("bicicleta ergométrica", "exercise bike"),
     ("descarga elétrica", "electric shock"), ("bateria de cozinha", "cookware set"), ("carrinho de mão na obra", "wheelbarrow"), ("alarme da loja", "store alarm"), ("capacete de moto", "motorcycle helmet"),
     ("abanando a brasa", "fanning embers"), ("limpando o ar condicionado", "cleaning air conditioner"), ("porta-retrato", "picture frame"),
@@ -247,6 +244,11 @@ OUTRA_CENA = [
     ("fila andando", "running line"), ("o negócio andando", "business moving"), ("a entrega andando", "delivery moving"), ("esteira andando", "treadmill"),
     ("passando manteiga na carne", "butter on meat"), ("batendo o martelo no preço", "hammer price"), ("passando a roupa", "ironing clothes"), ("smash burger na bandeja", "burger tray"),
     ("mordendo o sanduíche", "sandwich crunch"), ("maquininha de cartão", "card machine"),
+    # a coisa do som novo, parada ou em outra cena (22/12, com as gravações CC0)
+    ("ovo frito", "fried egg"), ("ovos na prateleira", "eggs"), ("balões coloridos na entrada", "colorful balloons"), ("panela de feijão no fogo", "bean pot"), ("pizza no forno", "pizza oven"),
+    ("forno ligado", "oven"), ("extintor na parede", "fire extinguisher"), ("alarme de incêndio tocando", "fire alarm"), ("janela abrindo", "window opening"), ("pipoca estourando na panela", "popcorn popping"),
+    ("bolo de aniversário", "birthday cake"), ("mouse em cima da mesa", "computer mouse"), ("mangueira de gasolina", "gas pump hose"), ("leitor de cartão", "card reader"), ("festa infantil", "kids party"),
+    ("sabonete líquido", "liquid soap"),
 ]
 
 
@@ -277,6 +279,16 @@ CENA_CERTA = [
     ("embrulhando presente", "gift wrap", r"present"), ("abrindo a geladeira", "fridge door", r"fridge_open"), ("fechando a geladeira", "closing fridge", r"closing the door"),
     ("fechando a porta", "door close", r"door_close"), ("abrindo a porta", "door open", r"door_open"), ("passando o café no coador", "coffee filter", r"hot water, pour"),
     ("passando manteiga no pão", "butter on bread", r"butter"), ("cortando pimentão", "cutting pepper", r"knife cutting"),
+    # o que só as gravações CC0 têm (22/12)
+    ("bip do leitor", "scanner beep", r"barcode scanner"), ("produto passando no caixa", "barcode scanner beep", r"barcode scanner"), ("passando compras no caixa", "grocery checkout beep", r"barcode scanner"),
+    ("cupom saindo da impressora", "receipt printer", r"receipt printout"), ("impressora imprimindo", "printer printing", r"printer"), ("liquidificador", "blender running", r"blender"),
+    ("batedeira batendo a massa", "mixer dough", r"electric mixer"), ("clique do mouse", "mouse click", r"mouse, clicking"), ("balão estourando", "balloon pop", r"popping balloons"),
+    ("enchendo balão", "inflating balloon", r"balloon, inflate"), ("tampa de panela", "pot lid", r"pot lid"), ("quebrando os ovos na tigela", "egg crack", r"egg, crack"),
+    ("batendo claras em neve", "whisking egg whites", r"mixing, egg"), ("tomando um gole", "gulp", r"swallow"), ("bebendo no canudo", "drinking straw sip", r"straw"),
+    ("abrindo o forno", "oven door", r"oven"), ("acendendo o fogão", "gas stove ignition", r"gas stove"), ("álcool em gel na mão", "hand sanitizer pump", r"pump"),
+    ("extintor de incêndio disparando", "fire extinguisher spray", r"extinguisher"), ("lavando a calçada com mangueira", "hosing down sidewalk", r"hose"),
+    ("limpando a vitrine", "window wiping", r"window, mirror"), ("café sendo servido na xícara", "pouring coffee into mug", r"coffee, into mug"),
+    ("fragmentadora de papel", "paper shredder", r"shredder"), ("secadora de roupa", "clothes dryer", r"dryer"),
 ]
 
 
@@ -284,6 +296,19 @@ CENA_CERTA = [
 def test_a_cena_certa_continua_com_som(con, desc, busca, nome):
     r = _pedir(con, busca, desc)
     assert r and re.search(nome, f"{r[0]['nome']} {r[0]['biblioteca']}", re.I), r and r[0]["nome"]
+
+
+@pytest.mark.parametrize("desc,busca,nome", [("feira livre", "street market crowd", r"marketplace"), ("restaurante cheio", "restaurant ambience", r"restaurant"), ("festa animada", "party crowd", r"party walla"),
+                                             ("lava-rápido", "car wash", r"car wash"), ("fila do caixa", "supermarket checkout", r"checkout"), ("bar cheio à noite", "crowded bar", r"bar walla")])
+def test_lugar_com_gente_sem_ninguem_falando(con, desc, busca, nome):
+    r = _pedir(con, busca, desc, "ambiente")
+    assert r and re.search(nome, r[0]["nome"], re.I), r and r[0]["nome"]
+
+
+def test_gravacao_exata_da_curadoria_leva_o_corte(con):
+    """A busca acha o mesmo arquivo pelo nome: vale o corte conferido, não o arquivo inteiro."""
+    r = _pedir(con, "pouring coffee into mug", "café sendo servido na xícara")[0]
+    assert r["corte"] and r["id"] == 900034
 
 
 def test_cada_lingua_le_o_seu_texto_e_o_acento_conta():
