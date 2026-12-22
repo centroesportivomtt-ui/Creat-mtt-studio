@@ -89,3 +89,15 @@ def test_titulo_do_efeito_colado_remonta_uma_vez():
     uma = {**_edl(), "efeitos": [{"id": "e", "tipo": "texto_objeto", "de": 0.1, "ate": 1.9, "texto": "MARIDO"}], "origem": {}}
     assert CL.consertar_recorte(uma, {"defeitos": [def1]})[0] == []                 # uma palavra só não tem espaço para faltar
     assert "NOTA_TITULO_EFEITO" in inspect.getsource(D._conserto_local)
+
+
+def test_qualquer_transicao_que_mistura_imagens_vira_corte_seco_no_rosto_manchado():
+    """22/12 (açougue, v11): «na transição por fusão, um fantasma duplo no rosto» aos 52,6 s, num `match`. Luz por cima fica."""
+    edl = {"planos": [_plano("P33", 50.0, 52.54, 10.0, fundo=False), _plano("P34", 52.54, 55.0, 30.0, fundo=False, fonte="C05")], "motion": [],
+           "fx": [{"tipo": "match", "t": 52.5392, "dur": 0.2}, {"tipo": "bloom", "t": 52.6, "dur": 0.5}, {"tipo": "impacto", "t": 52.6, "dur": 0.2},
+                  {"tipo": "gl", "nome": "chicote", "t": 5.49, "dur": 0.3}]}
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(52.6392)]})
+    assert motivo is None and "«match», que vira corte seco" in notas[0] and CL.nota_de_imagem(notas[0])
+    assert [f["tipo"] for f in edl["fx"]] == ["bloom", "impacto", "gl"]                 # só a que mistura, e só a do ponto
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(52.6392)]})        # de novo no mesmo ponto: nada a tirar
+    assert notas == [] and motivo
