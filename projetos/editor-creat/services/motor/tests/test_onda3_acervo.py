@@ -336,7 +336,9 @@ def test_rota_recebe_o_pacote_em_partes_registra_e_repetir_nao_duplica(app_conve
         d = _esperar_pronto(c, sessao)
         assert d["estado"] == "pronto", d
         assert len(d["resultado"]["novos"]) == 5 and d["resultado"]["fora"] == []
-        assert f"envio/acervo/{sessao}.zip" in s3m.apagados                       # o zip não fica ocupando o R2
+        # o zip não fica ocupando o R2; a limpeza vem logo DEPOIS do «pronto», na mesma thread (22/12: com a máquina cheia, o teste
+        # olhava entre os dois)
+        assert esperar(lambda: f"envio/acervo/{sessao}.zip" in s3m.apagados, timeout=20)
         again = c.post(f"/v1/biblioteca/acervo/envio/{sessao}/concluir", json={"partes": [{"n": 1, "etag": "x"}]})
         assert again.status_code == 202 and again.json()["estado"] == "pronto"   # resposta perdida: repete sem refazer
         lst = c.get("/v1/biblioteca").json()
