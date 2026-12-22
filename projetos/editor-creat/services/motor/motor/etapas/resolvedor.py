@@ -427,6 +427,7 @@ class Resolvedor:
         self.clipe = {c["id"]: c for c in catalogo["clipes"]}
         self.fala = {f["id"]: (c, f) for c in catalogo["clipes"] for f in c["falas"]}
         self.mom = {m["id"]: (c, m) for c in catalogo["clipes"] for m in c["momentos"]}
+        self._clipes_de_apoio(direcao)
         self._pal = {}
         self.problemas: list[str] = []
         self.avisos: list[str] = []
@@ -934,6 +935,71 @@ class Resolvedor:
             pass
         return s1
 
+    # --- apoio de fora do projeto (22/12, motor/apoio_externo)
+    def _clipes_de_apoio(self, direcao: dict) -> None:
+        """Cada `cobertura[].apoio` (a ficha de um arquivo de banco) vira um clipe com um momento só, o do `m` reservado do item.
+        Fica fora de `self.cat`: ninguém escolhe um apoio de banco no lugar de um momento do material, nem o contrário."""
+        fichas = [(cb["m"], cb["apoio"]) for b in direcao.get("blocos", []) for cb in b.get("cobertura", []) if cb.get("apoio") and cb.get("m")]
+        if not fichas:
+            return
+        from motor.apoio_externo import fonte as AF
+        self.an = dict(self.an)
+        for m, f in fichas:
+            if not AF.valida(f) or m in self.mom:
+                continue                                    # ficha que não confere: o momento segue «não existe no catálogo»
+            c, mom, an = AF.clipe(f, m)
+            self.clipe[c["id"]], self.mom[m], self.an[c["arquivo"]] = c, (c, mom), an
+
+    def _marcar_apoio(self, planos: list) -> None:
+        """O plano de banco: sem o som do arquivo, sem estabilização (já vem firme), corte seco, zoom lento e a etiqueta do que se vê."""
+        from motor.apoio_externo import fonte as AF
+        k = 0
+        for p in planos:
+            f = (self.clipe.get(p["fonte"]) or {}).get("_apoio")
+            if not f:
+                continue
+            cx, cy = (p.get("enquadre") or [[0, 1.0, 0.5, 0.5]])[0][2:4]
+            p.update(origem="apoio", estab="nao", som_direto_db=None, enquadre=AF.camera(k, cx, cy),
+                     etiqueta=AF.etiqueta(f.get("busca") or "", f.get("busca_en")))
+            for campo in ("flash", "rampa"):
+                p.pop(campo, None)
+            k += 1
+
+    APOIO_MIN_S, APOIO_MAX_S = 0.7, 3.0                      # receita do filme do açougue aprovado pelo dono (22/12)
+
+    def _faixa_do_apoio(self, quem: str, alvo: float | None, a: float, z: float, f0: float, f1: float, L) -> tuple[float, float]:
+        """22/12, a receita do filme aprovado: a imagem de fora entra no INÍCIO DA FRASE em que a palavra aparece, cobre a palavra,
+        dura de 0,7 a 3 s e nunca fica por cima do preço (ali o rosto volta). `alvo` = instante da palavra (None = sem âncora).
+        Não cabe: faixa vazia (o plano não nasce) e aviso."""
+        from motor.apoio_externo.regras import palavras_de_preco
+        ws = [w for w in self._palavras_filme(L) if w[1] > f0 - 0.05 and w[0] < f1 + 0.05]
+        dur = min(self.APOIO_MAX_S, max(self.APOIO_MIN_S, z - a))
+        k = min(range(len(ws)), key=lambda i: abs(ws[i][0] - alvo)) if alvo is not None and ws else None
+        if k is not None:
+            i = k
+            while i > 0 and ws[i][0] - ws[i - 1][1] < 0.35 and str(ws[i - 1][2]).strip()[-1:] not in ".,;:!?…":
+                i -= 1
+            while i < k and ws[k][1] + 0.25 - ws[i][0] > self.APOIO_MAX_S:       # frase comprida: a imagem ainda está na tela na palavra
+                i += 1
+            a = ws[i][0] - 0.05
+            a = f0 if a - f0 < 0.35 else a                        # lasca de rosto de poucos quadros antes da imagem pisca na tela
+            z = a + min(self.APOIO_MAX_S, max(dur, ws[k][1] + 0.25 - a))
+        else:
+            z = a + dur
+        z = min(z, f1) if f1 - z > 0.35 or f1 - a > self.APOIO_MAX_S else f1
+        for j in palavras_de_preco([str(w[2]) for w in ws]):
+            w = ws[j]
+            if w[1] <= a or w[0] >= z:
+                continue
+            if k is not None and j < k:
+                a = max(a, w[1] + 0.05)
+            else:
+                z = min(z, w[0] - 0.05)
+        if z - a < self.APOIO_MIN_S - 0.05:
+            self.avisos.append(f"{quem}: a imagem de fora não entrou (perto do preço, ou sem {_br(self.APOIO_MIN_S)} s de fala para ela); fica quem fala")
+            return f1, f1
+        return a, z
+
     # --- fontes (trechos do original)
     def fonte_de(self, cid: str, s: float) -> str:
         trechos = self.an[self.clipe[cid]["arquivo"]]["derivados"].get("trechos") or []
@@ -949,6 +1015,10 @@ class Resolvedor:
         out = {}
         for fid in sorted(usadas):
             cid, _, k = fid.partition("_")
+            if self.clipe[cid].get("_apoio"):                # 22/12: arquivo de banco, com a licença dele
+                from motor.apoio_externo import fonte as AF
+                out[fid] = AF.fonte_edl(self.clipe[cid]["_apoio"])
+                continue
             a = self.an[self.clipe[cid]["arquivo"]]
             trechos = a["derivados"].get("trechos") or []
             if trechos:
@@ -1104,6 +1174,7 @@ class Resolvedor:
             self.avisos.extend(a for a in ELEM.do_resolvedor(self, edl) if a not in self.avisos)
         except Exception as ex:  # noqa: BLE001 - elemento nunca derruba a resolução
             self.avisos.append(f"elementos na tela ficaram de fora (erro: {str(ex)[:80]})")
+        self._gravar_sfx(edl)
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
             org.setdefault("avisos", [])
@@ -1386,7 +1457,7 @@ class Resolvedor:
         efeitos = self._efeitos(L, planos, motion)            # 17/12 (onda 11): o pulo do gato que vira imagem
         itens_ped = PA_ITENS.itens_do_pedido(d, getattr(self, "_efeitos_rastro", None))   # 17/12 (onda 11, A2): o que a conferência cobra
         self._casar_transicoes(planos, fx, sfx)
-        self._variar_sfx(L, sfx, motion)
+        self._variar_sfx(L, sfx)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
         if self.contrato5:
@@ -1447,6 +1518,9 @@ class Resolvedor:
         self._sem_voz_sobreposta(edl)
         self._raiz_tirar(edl)                     # 17/12 (onda 10): passo 3 da raiz da fala colada, antes de montar
         self._regua_do_portao(edl)                # 18/12: a régua do PORTÃO no EDL resolvido, antes de gravar a tentativa
+        if any(p.get("origem") == "apoio" for p in edl["planos"]):          # 22/12: o crítico lê os avisos
+            from motor.etapas.qa import cobertura_sintonia as COB
+            self.avisos.extend(a for a in COB.apoio_sobre_oferta(edl) if a not in self.avisos)
         return edl
 
     def _regua_do_portao(self, edl: dict) -> None:
@@ -2124,6 +2198,7 @@ class Resolvedor:
             if amp > 1.0 + 1e-3:
                 self._ampliados[p["id"]] = amp
             p["t0"], p["t1"] = round(p["t0"], 4), round(p["t1"], 4)
+        self._marcar_apoio(out)                             # 22/12: antes de ouvir o som direto (o apoio de fora é mudo)
         self._som_direto_sem_conversa(out, L.get("voz"))   # 16/12 (onda 7): depois dos ids finais; onda 9: com as falas (diálogo)
         # Aviso só pela ampliação do FORMATO (fonte horizontal recortada para 9:16, fonte menor que a saída): o zoom
         # criativo do enquadre (intensidade, punch) é escolha da direção, fica só em origem.ampliacao. Senão todo filme
@@ -2148,8 +2223,17 @@ class Resolvedor:
                 if so.get("papel") == "pontual" and so.get("na_palavra") and so.get("m"):
                     sons_na.setdefault((bb["id"], so["m"]), so["na_palavra"])
         novas, mexeu = [], False
+        palavra_do_apoio: dict[int, float] = {}
         for (cb, b, _), (a, z) in zip(itens, faixas):
             na = cb.get("na_palavra") or sons_na.get((b["id"], cb["m"]))
+            if cb.get("apoio"):
+                quem = f"apoio de fora {cb['m']} ({b['id']})"
+                alvo = self._ancorar(str(na), quem, L, f0, (f0, f1))[0] + 0.1 if na else None
+                if alvo is not None:
+                    palavra_do_apoio[len(novas)] = alvo - 0.1
+                novas.append(list(self._faixa_do_apoio(quem, alvo, a, z, f0, f1, L)))
+                mexeu = True
+                continue
             if not na:
                 novas.append([a, z])
                 continue
@@ -2160,9 +2244,20 @@ class Resolvedor:
             mexeu = True
         if not mexeu:
             return faixas
+        # 22/12: duas imagens de fora na mesma frase («carne na brasa e uma cerveja»): a segunda espera a palavra dela
+        ordem = sorted(range(len(novas)), key=lambda k: (novas[k][0], palavra_do_apoio.get(k, 0.0)))
+        for i, j in zip(ordem, ordem[1:]):
+            if j in palavra_do_apoio and novas[j][0] < f1 and novas[j][0] - novas[i][0] < self.APOIO_MIN_S:
+                novas[j][0] = min(f1, max(palavra_do_apoio[j], novas[i][0] + self.APOIO_MIN_S))
+                novas[j][1] = max(novas[j][1], min(f1, novas[j][0] + self.APOIO_MIN_S))
         ordem = sorted(range(len(novas)), key=lambda k: novas[k][0])
         for i, j in zip(ordem, ordem[1:]):
             novas[i][1] = min(novas[i][1], novas[j][0])
+            vao = novas[j][0] - novas[i][1]
+            if i in palavra_do_apoio and j in palavra_do_apoio and 0 < vao < self.APOIO_MIN_S and novas[j][0] - novas[i][0] <= self.APOIO_MAX_S:
+                from motor.apoio_externo.regras import fala_de_oferta
+                if not fala_de_oferta(" ".join(str(w[2]) for w in self._palavras_filme(L) if w[0] < novas[j][0] and w[1] > novas[i][1])):
+                    novas[i][1] = novas[j][0]                 # rosto por menos de 0,7 s entre duas imagens é um pisca, não uma volta
         return [tuple(x) for x in novas]
 
     # --- pessoa dentro da cena (01/12, referência formato-cinema-podcast-deepstory)
@@ -2312,7 +2407,20 @@ class Resolvedor:
                 if fe is e:
                     x["pan"] = 0.4 if mvto["direcao"] == "direita" else -0.4
 
-    def _variar_sfx(self, L, sfx: list, motion: list | None = None) -> None:
+    def _gravar_sfx(self, edl: dict) -> None:
+        """22/12 (comando do dono: "sound effects de verdade"): cada som ganha uma GRAVAÇÃO do banco curado (motor/sfx_gravados.py);
+        o nome antigo é a reserva. No fim de tudo, para os sons dos elementos na tela entrarem na mesma conta (nada repete)."""
+        try:
+            from motor import sfx_gravados as SFXG
+            d = self.d if isinstance(self.d, dict) else {}
+            rel = SFXG.vestir(edl.get("sfx") or [], edl.get("motion") or [], semente=str(self.cat.get("projeto") or ""),
+                              clima=SFXG.clima_do_filme(d, [{"intensidade": b.get("intensidade")} for b in d.get("blocos") or []]))
+            if rel["sem_gravacao"]:
+                self.avisos.append(f"{rel['sem_gravacao']} som(ns) sem gravação no banco: ficou o som do kit")
+        except Exception as ex:  # noqa: BLE001 - som é enriquecimento: o filme sai com os sons do kit
+            self.avisos.append(f"os efeitos gravados ficaram de fora ({type(ex).__name__}); ficou o som do kit")
+
+    def _variar_sfx(self, L, sfx: list) -> None:
         """Um som por transição, nunca o mesmo seguido (regra do dono, 09/12; motor/sfx_variado.py). O AUGE (bloco do drop ou
         de intensidade 5, só quando o modo deixa o pico ligado) ganha riser. Som que o modo de edição desligou não volta pela
         variação (modo sério: nada de abre, chip, embaralha… nas transições)."""
@@ -2326,12 +2434,6 @@ class Resolvedor:
         SFXV.variar(sfx, auges=auges, semente=str(self.cat.get("projeto") or ""), evitar=evitar)
         if self.contrato5:
             self._sem_som_repetido(sfx)
-        # 22/12 (comando do dono: "sound effects de verdade"): cada som ganha uma GRAVAÇÃO do banco curado; o nome antigo é a reserva
-        from motor import sfx_gravados as SFXG
-        rel = SFXG.vestir(sfx, motion or [], semente=str(self.cat.get("projeto") or ""),
-                          clima=SFXG.clima_do_filme(d, [{"intensidade": b.get("intensidade")} for b in d.get("blocos") or []]))
-        if rel["sem_gravacao"]:
-            self.avisos.append(f"{rel['sem_gravacao']} som(ns) sem gravação no banco: ficou o som do kit")
 
     def _props_texto_tela(self, modelo: str, tx: str, padrao: dict) -> dict:
         """16/12 (onda 5): props do grafismo de texto de tela escolhido (cada modelo do kit tem o seu contrato)."""
@@ -2372,7 +2474,7 @@ class Resolvedor:
         vel = self._vel_real(c["id"], lento) if ef == "lento" else 1.0
         precisa = dur * vel
         amp = self._ampliacao(c["id"])
-        if amp is not None and amp > 1.0 + 1e-3:            # fonte que amplia: há o mesmo momento numa fonte nativa?
+        if amp is not None and amp > 1.0 + 1e-3 and not c.get("_apoio"):   # fonte que amplia: há o mesmo momento numa fonte nativa?
             eq = self._equivalente(c, m, precisa, dur, lento if ef == "lento" else 1.0)
             if eq:
                 self.avisos.append(f"cobertura {m['id']} trocada por {eq[1]['id']}: {c['id']} ampliaria {_br(amp)}x para "
@@ -2393,6 +2495,9 @@ class Resolvedor:
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
             s0 = MV.melhor_trecho(serie, consome, lo, m["t1"], escala=self._escala_tremor(c["id"], 1.0))[0]
         extra = {"_cob": True, "_m0": float(m["t0"])}
+        if not c.get("_apoio") and cb.get("busca_en"):
+            # 22/12: com `m` do material, `busca_en` é a reserva: se a conferência reprovar o take, o conserto procura esta imagem
+            extra["reserva"] = {"busca": str(cb.get("busca") or cb["busca_en"])[:80], "busca_en": str(cb["busca_en"])[:80]}
         zoom = 1.0
         if ef == "punch" or ef == "atras":
             zoom = 1.12

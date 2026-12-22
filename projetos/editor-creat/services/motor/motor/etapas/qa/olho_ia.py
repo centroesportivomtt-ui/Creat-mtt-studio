@@ -207,7 +207,9 @@ def pontos_de_risco(edl: dict) -> list[dict]:
     for k in cortes_secos(edl):
         grupos["corte"].append({"t": k["t"], "motivo": f"corte seco ({k['de']} → {k['para']})", "esperado": legenda_em(k["t"])})
     for cb in coberturas(edl):
-        grupos["cobertura"].append({"t": (cb["t0"] + cb["t1"]) / 2, "motivo": "imagem por cima da fala", "esperado": f"fala: «{cb['texto'][:90]}»" if cb["texto"] else None})
+        # 22/12: a imagem de banco não é a loja nem a pessoa da fala, de propósito; o olho julga se ela ilustra a frase
+        grupos["cobertura"].append({"t": (cb["t0"] + cb["t1"]) / 2,
+                                    "motivo": "imagem de banco ilustrando a fala" if cb.get("apoio") else "imagem por cima da fala", "esperado": f"fala: «{cb['texto'][:90]}»" if cb["texto"] else None})
     for lg in ((edl.get("qa") or {}).get("logos") or []):
         grupos["logo"].append({"t": float(lg["t"]), "motivo": "logo conferida", "esperado": None})
     cota = dict(GRUPOS)

@@ -622,6 +622,8 @@ def resolver(R) -> dict:
         amp = p.pop("_amp", 1.0)
         if amp > 1.0 + 1e-3:
             R._ampliados[p["id"]] = amp
+    if hasattr(R, "_marcar_apoio"):
+        R._marcar_apoio(planos)                                # 22/12: apoio de fora do projeto: mudo, com movimento na imagem parada
 
     # motion, fx e som (o mesmo motor do filme com fala: gancho, textos, transições de bloco, fecho)
     fecho_dur = float(R.m["fecho"]["dur"])
@@ -638,7 +640,7 @@ def resolver(R) -> dict:
         R._casar_transicoes(planos, fx, sfx)                  # whip no sentido em que a câmera já vai (M2)
     # 09/12 (revisão): o _motion marca cada som de transição com `_transicao` e quem troca a marca pelo registro do EDL é a
     # variação. Sem esta chamada a marca vazava e o contrato do EDL reprovava TODO filme sem fala com whip, flash ou glitch
-    R._variar_sfx(L, sfx, motion)
+    R._variar_sfx(L, sfx)
     if abs(D - alvo) > 0.1 * alvo:
         R.avisos.append(f"duração {D:.1f} s fora de ±10% do alvo {alvo:.0f} s")
     from motor.etapas import sons_reais as SONS

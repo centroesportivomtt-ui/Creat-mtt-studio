@@ -38,7 +38,11 @@ som do próprio take mostrado):
 - sem as fontes, ou sem como medir: a régua antiga (rosto sem anotação reprova), para não passar calado.
 A anotação que já existe continua valendo (olhar produto/acao com assunto aprova; olhar camera reprova).
 Limite conhecido: com um microfone só gravando as duas pessoas, a voz de quem está atrás da câmera aparece no take de quem
-está na frente; se essa for a voz da peça, a checagem reprova o take de quem ouve (o olho de IA vê esses pontos)."""
+está na frente; se essa for a voz da peça, a checagem reprova o take de quem ouve (o olho de IA vê esses pontos).
+
+22/12 (apoio de fora do projeto): o plano `origem: "apoio"` (imagem de banco, muda) não é take de ninguém da peça: rosto nele não
+é boca fora de sincronia, então ele não entra na régua. O que se olha nele é outra coisa, e só avisa (`apoio_sobre_oferta`):
+imagem de banco sobre fala de preço ou oferta passa por ser o produto anunciado."""
 from __future__ import annotations
 
 import math
@@ -93,9 +97,35 @@ def cruzamentos(planos: list[dict], vozes: list[dict], deltas: dict | None = Non
     return out
 
 
+def de_banco(p: dict) -> bool:
+    """22/12: o plano é apoio de fora do projeto (motor/apoio_externo)?"""
+    return p.get("origem") == "apoio"
+
+
+def apoio_sobre_oferta(edl: dict) -> list[str]:
+    """Avisos (nunca seguram o filme): plano de banco enquanto a fala diz preço, oferta ou promoção. Vale a palavra dita DEBAIXO
+    do plano (legenda por palavra); sem a legenda, o texto da peça de voz inteira."""
+    from motor.apoio_externo.regras import fala_de_oferta
+    planos = [p for p in edl.get("planos") or [] if de_banco(p)]
+    if not planos:
+        return []
+    pal = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
+    out = []
+    for p in planos:
+        a, b = float(p["t0"]), float(p["t1"])
+        if pal:
+            dito = " ".join(str(w[2]) for w in pal if float(w[0]) < b and float(w[1]) > a)
+        else:
+            dito = " ".join(str(v.get("texto") or "") for v in edl.get("voz") or [] if float(v["t0"]) < b and float(v["t1"]) > a)
+        if fala_de_oferta(dito):
+            out.append(f"{p['id']}: imagem de banco sobre fala de preço ou oferta («{dito[:60]}»): ali o certo é o produto de verdade")
+    return out
+
+
 def coberturas(planos: list[dict], vozes: list[dict], deltas: dict | None = None) -> dict[str, list[tuple[float, float]]]:
-    """Planos de cobertura (dedup por id) -> trechos do filme em que cobrem fala que não é deles."""
+    """Planos de cobertura (dedup por id) -> trechos do filme em que cobrem fala que não é deles. Apoio de banco fica fora."""
     out: dict[str, list] = {}
+    planos = [p for p in planos if not de_banco(p)]
     for x in cruzamentos(planos, vozes, deltas):
         if not x["sincronizado"]:
             out.setdefault(x["plano"], []).append((x["a"], x["b"]))
@@ -111,7 +141,9 @@ def coberturas_do_edl(edl: dict) -> list[dict]:
     planos = [p for p in edl.get("planos", []) or [] if not p.get("janela")]
     voz = edl.get("voz", []) or []
     texto = {v["id"]: str(v.get("texto") or "") for v in voz}
-    return [{"plano": x["plano"], "t0": x["a"], "t1": x["b"], "voz": x["voz"], "texto": texto.get(x["voz"], "")}
+    banco = {p["id"] for p in planos if de_banco(p)}
+    return [{"plano": x["plano"], "t0": x["a"], "t1": x["b"], "voz": x["voz"], "texto": texto.get(x["voz"], ""),
+             **({"apoio": True} if x["plano"] in banco else {})}
             for x in cruzamentos(planos, voz) if not x["sincronizado"] and x["b"] - x["a"] >= SOBRE_MIN]
 
 
@@ -351,7 +383,7 @@ def deltas_medidos(c, planos: list[dict], vozes: list[dict]) -> dict:
     if str((c.edl.get("origem") or {}).get("vozes") or "auto") != "varias" or getattr(c, "fontes", None) is None:
         return {}
     out = {}
-    for x in cruzamentos(planos, vozes):
+    for x in cruzamentos([p for p in planos if not de_banco(p)], vozes):
         if x["sincronizado"]:
             continue
         p = next(q for q in planos if q["id"] == x["plano"])
@@ -567,8 +599,14 @@ def checar(c, detector=None):
     cob = coberturas(planos, vozes, deltas)
     outra = sorted({x["plano"] for x in cruzamentos(planos, vozes, deltas) if x.get("camera") == "outra"})
     sinc_txt = (f"; {len(outra)} plano(s) da outra câmera em sincronia pelo som: " + ", ".join(outra)) if outra else ""
+    # 22/12: o apoio de banco não entra na régua da boca; sobre preço ou oferta, avisa
+    oferta = apoio_sobre_oferta(c.edl)
+    n_banco = sum(1 for p in planos if de_banco(p))
+    if n_banco:
+        sinc_txt += f"; {n_banco} plano(s) de imagem de banco (sem boca para conferir)" + ("; AVISO: " + "; ".join(oferta) if oferta else "")
     if not cob:
-        return {"ok": True, "valor": {"sincronizados_outra_camera": outra} if outra else None,
+        val = {**({"sincronizados_outra_camera": outra} if outra else {}), **({"apoio_sobre_oferta": oferta} if oferta else {})}
+        return {"ok": True, "valor": val or None,
                 "detalhe": f"nenhuma cobertura: {len(planos)} plano(s), todo trecho com fala mostra o take da fala (ou nenhuma imagem por cima de fala)" + sinc_txt}
     pid = {p["id"]: p for p in planos}
     medir = [i for i in cob if (pid[i].get("cobertura") or {}).get("olhar") != "camera"]
@@ -639,5 +677,6 @@ def checar(c, detector=None):
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i)} for i in cob},
                       "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra,
+                      **({"apoio_sobre_oferta": oferta} if oferta else {}),
                       "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None}},
             "detalhe": "; ".join(d)}

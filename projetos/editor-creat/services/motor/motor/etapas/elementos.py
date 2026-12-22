@@ -534,13 +534,14 @@ def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool
 
 def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, catalogo: dict | None = None, existe=None,
                      vocabulario: list[dict] | None = None, corrigir=None, cor: str | None = None, seria: bool = False,
-                     cliente: bool = False, semente: str = "", emoji_ok: bool = False) -> list[str]:
+                     cliente: bool = False, semente: str = "", emoji_ok: bool = False, medida=None) -> list[str]:
     """Põe no EDL (no lugar) os elementos de `blocos[].elementos` e devolve os avisos. Chamar DEPOIS de `camadas.arrumar`:
     os textos já estão no lugar e no tempo finais, e o elemento é quem se ajusta.
 
     `rostos(t)`: caixas em fração da tela, [] se não há rosto, None se ninguém mediu (vale a zona padrão de quem fala).
     `momento(M..)`: {"fonte", "t0", "t1"} do material. `cor`: a da marca (None = branco). `seria`: linguagem ou modo sério.
-    `emoji_ok`: a linguagem do filme pede emoji (senão vira desenho à mão)."""
+    `emoji_ok`: a linguagem do filme pede emoji (senão vira desenho à mão).
+    `medida(fonte)`: (largura, altura) do quadro da gravação em pé, para levar o `ponto` do catálogo ao recorte do filme."""
     avisos: list[str] = []
     blocos = [b for b in direcao.get("blocos") or [] if b.get("elementos")]
     if not blocos:
@@ -609,6 +610,7 @@ def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, cat
             de = c["de"]
             if de - ultimo_de < ESPACO_MIN - 1e-6 or de < ultimo_fim:
                 raise ValueError(f"a menos de {CAM._br(ESPACO_MIN)[:-1]} s do elemento anterior")
+            c["item"] = _ponto_no_filme(c["item"], edl, de, medida)
             camada, av = _por(c, edl, de, fim, rostos=rostos, tinta=tinta_auge if c.get("auge") else tinta, cliente=cliente, evitar=lado_ant,
                               semente=semente, n=n)
         except (ValueError, TypeError, KeyError) as ex:
@@ -647,6 +649,25 @@ def _janela(edl: dict, modelo: str, de: float, pedida, fim: float, ultimo: float
             modelo in ("seta", "destaque", "texto_balcao", "mascara_coracao") or (ultimo is None and float(p["t1"]) - de >= 1.1)):
         ate = float(p["t1"])
     return round(ate, 3)
+
+
+def _ponto_no_filme(item: dict, edl: dict, t: float, medida) -> dict:
+    """O `ponto` vem do catálogo, em fração do quadro da GRAVAÇÃO; a tela mostra só o recorte do plano (9:16, com zoom). Sem esta
+    conta a seta de uma gravação horizontal apontava para o lado do produto. Ponto fora do recorte: o produto não está na tela."""
+    pt = item.get("ponto")
+    if medida is None or not (isinstance(pt, (list, tuple)) and len(pt) == 2 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in pt)):
+        return item
+    from motor.etapas.montagem import rostos as RO
+    p = RO.plano_em(edl, t)
+    wh = medida(p.get("fonte")) if p and not p.get("janela") else None
+    if not wh:
+        return item
+    W, H = CAM._fmt(edl)
+    x0, y0, ww, hh = RO.janela_plano(p, t, int(wh[0]), int(wh[1]), W, H)
+    x, y = (float(pt[0]) * wh[0] - x0) / ww, (float(pt[1]) * wh[1] - y0) / hh
+    if not (-0.02 <= x <= 1.02 and -0.02 <= y <= 1.02):
+        raise ValueError("o ponto não aparece no enquadramento deste plano")
+    return {**item, "ponto": [round(min(1.0, max(0.0, x)), 4), round(min(1.0, max(0.0, y)), 4)]}
 
 
 def _por(c: dict, edl: dict, de: float, fim: float, *, rostos, tinta, cliente, evitar, semente, n) -> tuple[dict, str | None]:
@@ -755,6 +776,14 @@ def do_resolvedor(R, edl: dict) -> list[str]:
         medidos = (a.get("sinais") or {}).get("rostos") or []
         return (w, h, medidos) if w and h and medidos else None
 
+    def medida(fid):
+        try:
+            m = R.an[R.clipe[str(fid).partition("_")[0]]["arquivo"]].get("midia") or {}
+            w, h = int(m.get("w") or 0), int(m.get("h") or 0)
+        except (KeyError, TypeError, ValueError):
+            return None
+        return (w, h) if w and h else None
+
     def momento(mid):
         if mid not in R.mom:
             return None
@@ -775,7 +804,7 @@ def do_resolvedor(R, edl: dict) -> list[str]:
     return elementos_no_edl(d, edl, rostos=rostos_da_analise(edl, analise_da_fonte), momento=momento, catalogo=R.cat, vocabulario=voc,
                             corrigir=lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc)), cor=cor, cliente=cliente,
                             seria=ling in SERIAS or str(R.m.get("modo") or "") in MODOS_SERIOS, semente=str(R.projeto),
-                            emoji_ok=ling in COM_EMOJI)
+                            emoji_ok=ling in COM_EMOJI, medida=medida)
 
 
 # ---------------------------------------------------------------- na montagem

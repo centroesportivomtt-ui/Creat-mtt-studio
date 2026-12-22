@@ -284,7 +284,8 @@ def vestir_apoios(edl: dict) -> int:
         for p in sorted(planos, key=lambda p: float(p.get("t0") or 0)):
             res = p.get("reserva") or {}
             lic = (((edl.get("fontes") or {}).get(p.get("fonte")) or {}).get("licenca") or {}) if isinstance(edl.get("fontes"), dict) else {}
-            k = conceito_de(p.get("etiqueta"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
+            et = p.get("etiqueta") if isinstance(p.get("etiqueta"), dict) else {"pt": p.get("etiqueta")}
+            k = conceito_de(et.get("pt"), et.get("en"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
             dur = float(p.get("t1") or 0) - float(p.get("t0") or 0)
             if k is None or dur < 0.3 or len(novos) >= MAX_APOIOS:
                 continue

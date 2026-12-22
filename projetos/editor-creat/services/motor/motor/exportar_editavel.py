@@ -258,7 +258,9 @@ def midias(edl: dict, *, pasta: str = PASTA_MIDIA) -> list[dict]:
         ch = str((fontes.get(fid) or {}).get("chave") or "")
         nome = _nome_fonte(edl, fid)
         out.append({"tipo": "trecho" if ch.startswith("derivados/") else "gravacao", "fonte": fid, "nome": nome,
-                    "no_pacote": f"{pasta}/{nome}", "chave": ch or None})
+                    "no_pacote": f"{pasta}/{nome}", "chave": ch or None,
+                    # 22/12: imagem de banco (apoio de fora): a licença vale dentro do filme; o arquivo solto não vai no pacote
+                    **({"de_banco": (fontes.get(fid) or {}).get("licenca") or {}} if (fontes.get(fid) or {}).get("origem") == "apoio" else {})})
     for t in c["trilha"]:
         if ("t", t["chave"]) in vistos:
             continue

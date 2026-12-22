@@ -21,7 +21,11 @@ a frase por um plano do filme. Aqui ficam os dois ganchos que faltavam:
    - NUNCA INVENTA: sem achado bom, o item SAI da cobertura e o motivo volta no rastro (a direção põe em `origem.avisos`
      e devolve ao crítico na mesma rodada). O bloco segue com a cobertura que tem;
    - acervo de b-roll: o resolvedor só aceita momento do catálogo do projeto, então achado do ACERVO não entra no filme por
-     aqui; fica no rastro (`acervo`) como sugestão registrada, para quem ligar a fonte de fora do projeto.
+     aqui; fica no rastro (`acervo`) como sugestão registrada;
+   - 22/12, DE FORA DO PROJETO (motor/apoio_externo): a frase que o material não ilustra é procurada em banco de imagem com
+     licença comercial. O achado do material continua vencendo. O de fora vira `apoio` (a ficha: de onde veio, licença, medidas)
+     ao lado de um `m` reservado (M900.1...), que o resolvedor monta como fonte `origem: "apoio"`. O arquivo só é baixado no
+     fim, por `materializar_apoio`, para o que ficou no filme (os diretores rivais do ULTRA não baixam nada).
    O que saiu sem imagem vira pedido na fila de geração (b-roll por IA), sem travar nada (ferramentas/fila_geracao).
 
 `buscador(arm, ctx)` devolve `buscar(frases) -> {frase: [achados]}` no contrato que a direção usa (direcao.buscar_broll),
@@ -158,7 +162,71 @@ def _assin_indices(arm, p: str, acervo: bool, BR) -> tuple:
     return tuple(out)
 
 
-def buscador(arm, ctx, *, acervo: bool = True, vetorizador=None):
+def apoio_de_fora(arm, ctx, *, pedido: dict | None = None, recado: str | None = None, vetorizador=None):
+    """22/12: o serviço de apoio de fora do projeto (motor/apoio_externo.servico.Apoio), ou None: desligado, sem o SigLIP nesta
+    máquina (sem ele ninguém confere se a imagem é a da frase) ou proibido pelo pedido do dono. Nunca levanta."""
+    try:
+        from motor import apoio_externo as AE
+        from motor.apoio_externo.servico import Apoio
+        from motor.etapas import broll_busca as BR
+        if not AE.ligado() or (vetorizador is None and not BR.disponivel(ctx.cfg)):
+            return None
+        if pedido is None and hasattr(arm, "pedido"):
+            pedido = arm.pedido(ctx.projeto)
+        a = Apoio(ctx.cfg, arm, ctx.projeto, pedido=pedido, recado=recado, vetorizador=vetorizador)
+        porque = a.proibido()
+        if porque:
+            log.info("apoio de fora não roda em %s: %s", ctx.projeto, porque)
+            return None
+        return a
+    except Exception as e:  # noqa: BLE001 - o apoio é a mais: a direção segue só com o material
+        log.warning("apoio de fora indisponível (%s: %s)", type(e).__name__, e)
+        return None
+
+
+# 22/12: o recorte que tira o rosto do quadro mostra produto e mãos, ou só um tronco sem cabeça? Medido com o SigLIP 2 do servidor em 48
+# recortes de 8 quadros reais do açougue: a diferença entre a melhor semelhança de MOSTRA e a de NAO_MOSTRA põe em cima (0,021 a 0,038)
+# carne, peru e mãos na bancada, e embaixo (-0,014 a -0,068) jaleco, barriga e calça. O piso é conserto_local.REENQUADRE_NOTA_MIN.
+MOSTRA = ("close-up of hands holding a product", "close-up of raw meat", "close-up of food on a counter", "a product on a table")
+NAO_MOSTRA = ("a person's torso with the head cropped out", "a white shirt", "close-up of clothes", "an empty floor")
+
+
+def juiz_de_recorte(cfg, fontes, *, formato: dict | None = None, vetorizador=None):
+    """`olhar(plano, [(zoom, cx, cy)]) -> [nota]` para `conserto_local.reenquadrar_sem_boca`, ou None sem o modelo nesta máquina."""
+    from motor.etapas import broll_busca as BR
+    try:
+        if vetorizador is None and not BR.disponivel(cfg):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+
+    def olhar(p: dict, janelas: list) -> list[float]:
+        import tempfile
+
+        import cv2
+        import numpy as np
+        meio = float(p["s0"]) + (float(p["t1"]) - float(p["t0"])) * float(p.get("vel", 1.0) or 1.0) / 2 - fontes.offset(p["fonte"])
+        q = BR.ler_quadros(str(fontes.video(p["fonte"])), [meio], lado=1440)[0]
+        if q is None:
+            raise ValueError("o quadro da fonte não se lê")
+        h, w = q.shape[:2]
+        r = float((formato or {}).get("w", 1080)) / float((formato or {}).get("h", 1920))
+        bw, bh = (w, w / r) if w / h <= r else (h * r, h)
+        with tempfile.TemporaryDirectory(prefix="recorte_") as tmp:
+            arqs = []
+            for k, (z, cx, cy) in enumerate(janelas):
+                x0, y0 = max(0, int(cx * w - bw / z / 2)), max(0, int(cy * h - bh / z / 2))
+                arqs.append(f"{tmp}/{k}.jpg")
+                cv2.imwrite(arqs[-1], q[y0:y0 + max(8, int(bh / z)), x0:x0 + max(8, int(bw / z))])
+            vz = vetorizador or BR.Vetorizador(cfg)
+            textos = [*MOSTRA, *NAO_MOSTRA]
+            vi, vt = vz._rodar(arqs, textos) if hasattr(vz, "_rodar") else (vz.imagens(arqs), vz.textos(textos))
+        s = np.asarray(vt) @ np.asarray(vi).T
+        return [float(x) for x in s[:len(MOSTRA)].max(axis=0) - s[len(MOSTRA):].max(axis=0)]
+    return olhar
+
+
+def buscador(arm, ctx, *, acervo: bool = True, vetorizador=None, fora=None):
     """`buscar(frases) -> {frase: [achados]}` para o apoio por frase, ou None sem o modelo nesta máquina. Achado abaixo da
     nota mínima do apoio não volta. Frase que a etapa do catálogo já buscou (projetos/<p>/broll.json) não roda o modelo de
     novo; frase nova busca no material do projeto e, com `acervo`, no acervo de b-roll. Erro levanta para quem chama."""
@@ -193,6 +261,7 @@ def buscador(arm, ctx, *, acervo: bool = True, vetorizador=None):
                     if isinstance(achou.get(f), list):
                         _guardar_memo((p, acervo, assin, f), achou[f])
         return {f: [h for h in out.get(f) or [] if isinstance(h, dict) and float(h.get("nota") or 0.0) >= piso] for f in frases}
+    buscar.fora = fora                      # 22/12: o apoio de fora vai junto com a busca do material (quem dirige passa um só)
     return buscar
 
 
@@ -307,14 +376,40 @@ def _do_acervo(achados: list, piso: float) -> dict | None:
     return None
 
 
-def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None, *, piso: float | None = None) -> list[dict]:
+def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> None:
+    """22/12: a ficha do apoio de fora é do editor. A que não confere (o modelo copiou pela metade, é de outro projeto, o
+    arquivo sumiu) sai, e a frase volta a ser procurada; `m` reservado sem ficha também sai."""
+    from motor.apoio_externo import fonte as AF
+    for b in d.get("blocos") or []:
+        for c in (b.get("cobertura") or []) if isinstance(b, dict) else []:
+            if not isinstance(c, dict):
+                continue
+            reservado = bool(AF.RE_M.match(str(c.get("m") or "")))
+            f = c.get("apoio")
+            if f is not None and (not reservado or not AF.valida(f) or (fora is not None and not fora.tem(f))):
+                c.pop("apoio")
+            if reservado and "apoio" not in c:
+                c.pop("m")
+            if not c.get("m") and not c.get("busca") and c.get("busca_en"):
+                c["busca"] = c["busca_en"]
+
+
+def _fala_de(catalogo: dict | None, fid) -> str:
+    return next((str(f.get("texto") or "") for c in (catalogo or {}).get("clipes") or [] if isinstance(c, dict)
+                 for f in c.get("falas") or [] if isinstance(f, dict) and f.get("id") == fid), "") if fid else ""
+
+
+def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None, *, piso: float | None = None, fora=None) -> list[dict]:
     """Cada cobertura com `busca` e sem `m` ganha o `m` do momento do catálogo que cobre o melhor plano achado (fonte e
     intervalo ficam no rastro: clipe do catálogo, t0, t1 e nota). A `busca` fica no item. Sem achado bom, sem buscador
     (modelo ausente) ou com erro na busca: o item SAI da cobertura e o motivo volta no rastro. Muda `d` no lugar.
-    Devolve o rastro [{bloco, busca, m, clipe, fonte, t0, t1, nota, motivo, acervo?}] (mesmo formato da direção)."""
+    Devolve o rastro [{bloco, busca, m, clipe, fonte, t0, t1, nota, motivo, acervo?, apoio?}] (mesmo formato da direção).
+    22/12: o que o material não mostra é procurado de fora (`fora`, ou `buscar.fora`); achado de fora entra com `apoio`."""
     rastro: list[dict] = []
     if not isinstance(d, dict):
         return rastro
+    fora = fora if fora is not None else getattr(buscar, "fora", None)
+    _limpar_apoio(d, catalogo, fora)
     pend = [(b, c) for b in d.get("blocos") or [] if isinstance(b, dict)
             for c in b.get("cobertura") or [] if isinstance(c, dict) and not c.get("m")]
     if not pend:
@@ -330,6 +425,7 @@ def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None, *, piso: float 
             falha = f"a busca por imagem falhou ({type(e).__name__})"
     usados = momentos_usados(d)
     arq_de = {c.get("arquivo"): c.get("id") for c in (catalogo or {}).get("clipes") or [] if isinstance(c, dict)}
+    sem: list[tuple[dict, dict, dict]] = []                       # 22/12: (bloco, cobertura, item do rastro) sem imagem no material
     for b, c in pend:
         frase = str(c.get("busca") or "").strip()
         if not frase:
@@ -352,7 +448,103 @@ def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None, *, piso: float 
             item["acervo"] = ac
             item["motivo"] += f" (o acervo de b-roll tem imagem para a frase, {ac['id']}: sugestão registrada)"
         rastro.append(item)
+        sem.append((b, c, item))
+    if sem and fora is not None:
+        _buscar_fora(d, catalogo, sem, fora)
     return rastro
+
+
+def _buscar_fora(d: dict, catalogo: dict | None, sem: list, fora) -> None:
+    """22/12: a frase sem imagem no material vira apoio de banco. O item volta para o lugar dele na cobertura."""
+    from motor.apoio_externo import fonte as AF
+    usados = {str(c["apoio"].get("id")) for b in d.get("blocos") or [] if isinstance(b, dict) for c in b.get("cobertura") or []
+              if isinstance(c, dict) and isinstance(c.get("apoio"), dict)}
+    try:
+        res = fora.achar([{"busca": c.get("busca"), "busca_en": c.get("busca_en"), "origem_ok": c.get("origem_ok"),
+                           "fala": _fala_de(catalogo, c.get("sobre")),
+                           "produtos": [f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]}
+                          for b, c, _ in sem], usados)
+    except Exception as e:  # noqa: BLE001 - o serviço já não levanta; se levantar, o filme segue como antes de 22/12
+        log.warning("apoio de fora não rodou (%s: %s)", type(e).__name__, e)
+        return
+    ms = momentos_usados(d)
+    for (b, c, item), (f, motivo) in zip(sem, res):
+        if f is None:
+            if motivo:
+                item["motivo"] += f"; de fora: {motivo}"
+            continue
+        c["m"], c["apoio"] = AF.m_livre(ms), f
+        ms.add(c["m"])
+        b["cobertura"].append(c)
+        item.update({"m": c["m"], "fonte": AF.fonte_id(f), "t0": 0.0, "t1": f["dur"], "nota": f.get("nota"), "motivo": "",
+                     "apoio": {"id": f["id"], "provedor": f["provedor"], "licenca": f["licenca"], "pagina": f.get("pagina")}})
+        item.pop("acervo", None)
+
+
+# ================================================================ 3. o apoio de fora no EDL (22/12)
+def _tirar_do_filme(edl: dict, fid: str, motivo: str) -> list[str]:
+    """O arquivo de fora não veio: a tela volta para quem fala no trecho dele; sem ninguém falando ali, o plano vizinho segue."""
+    from motor.etapas import conserto_local as CL
+    fora = [p["id"] for p in edl.get("planos") or [] if p.get("fonte") == fid]
+    for pid in fora:
+        CL.tirar_plano(edl, pid)
+    planos = edl["planos"] = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
+    for p in [p for p in planos if p.get("fonte") == fid]:          # as pontas sem fala (ou o plano sem ninguém falando por baixo)
+        i = planos.index(p)
+        if i > 0 and planos[i - 1].get("fonte") != fid:
+            planos[i - 1]["t1"] = p["t1"]
+        elif i + 1 < len(planos):
+            nx = planos[i + 1]
+            nx["s0"] = round(max(0.0, float(nx["s0"]) - (float(nx["t0"]) - float(p["t0"])) * float(nx.get("vel", 1.0) or 1.0)), 4)
+            nx["t0"] = p["t0"]
+        else:
+            continue
+        del planos[i]
+    if not any(p.get("fonte") == fid for p in planos):
+        (edl.get("fontes") or {}).pop(fid, None)
+    return [f"apoio de fora no plano {pid} não entrou ({motivo}); a tela segue com quem fala" for pid in fora]
+
+
+def registrar_apoio(edl: dict) -> None:
+    """origem.apoio_externo: a lista do que veio de fora, plano a plano, com a licença (o relatório de licenças do filme)."""
+    itens = []
+    for p in edl.get("planos") or []:
+        f = (edl.get("fontes") or {}).get(p.get("fonte")) or {}
+        if f.get("origem") == "apoio":
+            lic = f.get("licenca") or {}
+            itens.append({"plano": p["id"], "t0": p["t0"], "t1": p["t1"], "fonte": p["fonte"], "banco": lic.get("fonte"), "id": lic.get("id"),
+                          "autor": lic.get("autor"), "pagina": lic.get("pagina"), "licenca": lic.get("nome"), "licenca_url": lic.get("url")})
+    org = edl.setdefault("origem", {})
+    if itens:
+        org["apoio_externo"] = itens
+    else:
+        org.pop("apoio_externo", None)
+
+
+def materializar_apoio(fora, d: dict | None, edl: dict | None) -> list[str]:
+    """Baixa e prepara SÓ os arquivos de fora que ficaram no filme escolhido. O que não vier sai do EDL e da direção, com
+    aviso; o filme nunca para por isso. Devolve os avisos. EDL sem apoio de fora: nada muda."""
+    from motor.apoio_externo import fonte as AF
+    if not isinstance(edl, dict) or not any((f or {}).get("origem") == AF.ORIGEM for f in (edl.get("fontes") or {}).values()):
+        return []
+    fichas = {AF.fonte_id(c["apoio"]): c["apoio"] for b in (d or {}).get("blocos") or [] for c in b.get("cobertura") or []
+              if isinstance(c.get("apoio"), dict)}
+    avisos: list[str] = []
+    for fid in [k for k, f in edl["fontes"].items() if (f or {}).get("origem") == AF.ORIGEM]:
+        f = fichas.get(fid)
+        try:
+            if f is None or fora is None:
+                raise RuntimeError("o serviço de apoio não está disponível")
+            fora.materializar(f)
+        except Exception as e:  # noqa: BLE001 - rede, cota, arquivo ruim: vira aviso
+            avisos += _tirar_do_filme(edl, fid, str(e)[:160])
+            for b in (d or {}).get("blocos") or []:
+                b["cobertura"] = [c for c in b.get("cobertura") or [] if not (isinstance(c.get("apoio"), dict) and AF.fonte_id(c["apoio"]) == fid)]
+    registrar_apoio(edl)
+    if avisos:
+        av = edl.setdefault("origem", {}).setdefault("avisos", [])
+        av.extend(a for a in avisos if a not in av)
+    return avisos
 
 
 def passo(arm, ctx, d: dict, catalogo: dict | None, *, buscar=None, versao: str | None = None, interna: bool = True) -> list[dict]:

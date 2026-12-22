@@ -619,3 +619,17 @@ def test_quinas_do_coracao_saem_cheias_com_o_branco_so_por_fora(modelo, tamanho,
             fy, fx = np.nonzero(faixa)
             col = np.nonzero(faixa[:, int(fx[fy == fy.max()].mean())])[0][::-1]
             assert np.argmax(np.diff(col, append=-9) != -1) + 1 >= 0.8 * esp, ("reentrância", *quem)
+
+
+def test_ponto_do_catalogo_vira_ponto_da_tela():
+    """22/12: o ponto do produto vem na escala da gravação; a tela mostra o recorte 9:16 dela."""
+    from motor.etapas import elementos as E
+    edl = {"formato": {"w": 1080, "h": 1920, "fps": 30}, "planos": [{"id": "P", "fonte": "C01", "t0": 0, "t1": 4, "enquadre": [[0, 1.0, 0.7, 0.5], [1, 1.0, 0.7, 0.5]]}]}
+    item = {"tipo": "seta", "ponto": [0.7, 0.4]}
+    assert E._ponto_no_filme(item, edl, 1.0, lambda f: (1920, 1080))["ponto"] == [0.5, 0.4]          # horizontal: o centro do recorte
+    assert E._ponto_no_filme(item, edl, 1.0, lambda f: (1080, 1920))["ponto"] == [0.7, 0.4]          # vertical sem zoom: igual
+    edl["planos"][0]["enquadre"] = [[0, 2.0, 0.5, 0.5], [1, 2.0, 0.5, 0.5]]
+    assert E._ponto_no_filme({"ponto": [0.6, 0.5]}, edl, 1.0, lambda f: (1080, 1920))["ponto"] == [0.7, 0.5]    # zoom 2x afasta do centro
+    with pytest.raises(ValueError, match="não aparece"):
+        E._ponto_no_filme({"ponto": [0.1, 0.5]}, edl, 1.0, lambda f: (1080, 1920))
+    assert E._ponto_no_filme(item, edl, 1.0, None) is item and E._ponto_no_filme({"tipo": "coracao"}, edl, 1.0, lambda f: (1, 1)) == {"tipo": "coracao"}
