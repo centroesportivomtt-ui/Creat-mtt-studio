@@ -1449,11 +1449,12 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
                     elif not diretor_ja:
                         ao_diretor.append(a)
                     elif SAIDA_TIRAR not in tent:
-                        usados.setdefault(a, []).append(SAIDA_TIRAR)
-                        ok_t, porque = pode_tirar(novo, v)
-                        if ok_t and v["id"] not in tirar:
-                            tirar.append(v["id"])
-                        elif not ok_t:
+                        ok_t, porque = pode_tirar(novo, v, diretor_ja=True)
+                        if ok_t:                             # 22/12 (revisão): só é saída gasta quando a peça sai; a recusa anotada fechava
+                            usados.setdefault(a, []).append(SAIDA_TIRAR)        # a volta final, que tiraria a fala, e o filme parava no dono
+                            if v["id"] not in tirar:
+                                tirar.append(v["id"])
+                        else:
                             sem_ponto.append(a)
                             dono_decide.append(a)
                             nao_tira[a] = porque
@@ -1552,7 +1553,7 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
                 fc_outro_resto = True
         for vid in tirar:                                     # depois dos cortes: o trecho sem saída sai (o roteiro fecha sem ele)
             vn = next((q for q in novo.get("voz") or [] if q.get("id") == vid), None)
-            if vn is not None and pode_tirar(novo, vn)[0]:
+            if vn is not None and pode_tirar(novo, vn, diretor_ja=True)[0]:      # quem pôs em `tirar` já julgou a vez do diretor
                 registrar_tirado(novo, vn)                    # 17/12 (onda 12): a próxima direção não devolve o trecho tirado
                 nota = tirar_trecho(novo, vn)
                 feitos.append(nota)
@@ -2649,11 +2650,11 @@ def _fala_da_tese(edl: dict, v: dict) -> str | None:
     return None
 
 
-def _efeito_do_nucleo(edl: dict, a: float, b: float) -> str | None:
+def _efeito_do_nucleo(edl: dict, a: float, b: float, diretor_ja: bool = False) -> str | None:
     """22/12: mora em [a, b) um efeito que o filme não pode perder calado? O do bloco mais intenso (sem a fala dele a piada some) e, fora
     da volta final, a janela que vira tela em qualquer bloco: ela é núcleo do conceito, e quem a põe em outro lugar é o diretor. Na
     volta final a regra é a da produção: sai com o aviso nos riscos."""
-    final = bool((edl.get("origem") or {}).get(VOLTA_FINAL_ORIGEM))
+    final = diretor_ja or bool((edl.get("origem") or {}).get(VOLTA_FINAL_ORIGEM))
     def forca(x):
         try:
             return int(x.get("intensidade") or 0)
@@ -2672,11 +2673,12 @@ def _efeito_do_nucleo(edl: dict, a: float, b: float) -> str | None:
     return None
 
 
-def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
+def pode_tirar(edl: dict, v: dict, *, diretor_ja: bool = False) -> tuple[bool, str]:
     """(d) "tirar o trecho se o roteiro fecha sem ele": a peça `v` pode sair sem o dono decidir? Só quando: não é a primeira nem a
     última fala do filme (gancho e fecho), o bloco dela não é de função que o roteiro não dispensa (NAO_TIRAR), o filme fica com
     TIRAR_MIN_FALAS ou mais falas, o trecho é no máximo TIRAR_MAX_FRACAO do filme, nenhuma camada de tela cheia ou de logo mora
-    nele, e nenhum plano com rampa ou janela é cortado ao meio. -> (pode, motivo de não poder)."""
+    nele, e nenhum plano com rampa ou janela é cortado ao meio. `diretor_ja` (22/12): o diretor já teve a vez neste trecho; a janela do
+    conceito deixa de segurar a fala, como na volta final (sai com o aviso), e o auge segura sempre. -> (pode, motivo de não poder)."""
     voz = sorted(edl.get("voz") or [], key=lambda x: float(x["t0"]))
     i = next((k for k, x in enumerate(voz) if x.get("id") == v.get("id")), None)
     if i is None:
@@ -2700,7 +2702,7 @@ def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
     if tese:
         return False, f"é a frase que o filme mostra ({tese})"
     a, b = float(v["t0"]), float(voz[i + 1]["t0"])
-    nucleo = _efeito_do_nucleo(edl, a, b)
+    nucleo = _efeito_do_nucleo(edl, a, b, diretor_ja)
     if nucleo:
         return False, f"é onde acontece a ideia central do filme ({nucleo})"
     dur = float(edl.get("duracao") or 0)
@@ -4251,7 +4253,7 @@ def herdar_consertos_de_fala(novo: dict, ant: dict | None, fontes=None, cfg=None
         voz = sorted(novo.get("voz") or [], key=lambda q: float(q["t0"]))
         if voz and voz[-1] is v:
             continue                                         # a última peça não sai por aqui (tirar_trecho emenda na seguinte)
-        ok, porque = pode_tirar(novo, v)
+        ok, porque = pode_tirar(novo, v, diretor_ja=True)    # já saiu uma vez e o diretor o pôs de volta
         if ok:
             notas.append("trecho tirado no conserto continua fora: " + tirar_trecho(novo, v))
         else:

@@ -166,3 +166,59 @@ def test_quadro_de_transicao_no_arredondamento_nao_e_texto(tmp_path):
     assert not conferir([tr], range(9, 27))["ok"]              # o quadro 9 não é da transição: é defeito de verdade
     from motor.etapas import qa
     assert qa.reguas_das_checagens()["zona_segura"] == ZS.REGUA       # quem reprovou com a medida de antes é conferido de novo
+
+
+@pytest.fixture()
+def colada(tmp_path, monkeypatch):
+    """O filme do teste numa gravação sem pausa nenhuma: toda ponta fica colada, e as saídas locais e o diretor já tiveram a vez."""
+    import json
+
+    import soundfile as sf
+
+    from motor.etapas import falante
+    from test_onda4_dialogo import _AssinadorPorTom
+    monkeypatch.setattr(falante, "Assinador", _AssinadorPorTom)
+    t = np.arange(45 * 16000) / 16000
+    x = 0.2 * sum(np.sin(2 * np.pi * 200 * k * t) / k for k in range(1, 8)) * (0.8 + 0.2 * np.sin(2 * np.pi * 4 * t))
+    d = tmp_path / "A"
+    d.mkdir()
+    sf.write(str(d / "audio.wav"), x.astype(np.float32), 16000, subtype="PCM_16")
+    e = _filme()
+    e["fontes"] = {"A": {"audio": str(d / "audio.wav"), "chave": str(d / "x.mp4")}}
+    segs = []
+    for v in e["voz"]:
+        p, passo = v["texto"].split(), (v["s1"] - v["s0"]) / len(v["texto"].split())
+        segs.append({"s": v["s0"], "e": v["s1"], "texto": v["texto"], "falante": None, "conf": 0.9,
+                     "palavras": [[round(v["s0"] + i * passo, 2), round(v["s0"] + (i + 1) * passo, 2), w, 0.9] for i, w in enumerate(p)]})
+    (d / "analise.json").write_text(json.dumps({"transcricao": {"segmentos": segs}}))
+    return e
+
+
+def _colado(edl, vid, final=False, diretor=True):
+    from motor import config
+    from motor.etapas.montagem.comum import Fontes
+    v = next(x for x in edl["voz"] if x["id"] == vid)
+    pr = {"id": vid, "onde": "fim", "fonte": "A", "s": v["s1"], "motivo": "fim colado em outra fala"}
+    edl = copy.deepcopy(edl)
+    mem = edl["origem"].setdefault(CL.MEMORIA, {"alvos": {}, "tentou": {}, "repetidos": [], "esgotados": []})
+    mem["tentou"].setdefault(CL.alvo_fala(pr), [*CL.SAIDAS_LOCAIS, *([CL.SAIDA_DIRETOR] if diretor else [])])
+    if final:
+        edl["origem"][CL.VOLTA_FINAL_ORIGEM] = True
+    rel = {"checagens": [{"id": "fala_cortada", "ok": False, "bloqueia": True, "detalhe": "x", "valor": {"problemas": [pr]}}]}
+    return CL.consertar(edl, rel, fontes=Fontes(edl), cfg=config.carregar())
+
+
+def test_janela_numa_fala_colada_o_diretor_tem_a_vez_e_depois_o_filme_fecha_sozinho(colada, dados):
+    """Revisão de 22/12: a janela segurava a fala para sempre e o filme terminava perguntando ao dono."""
+    novo, feitos, restantes = _colado(colada, "V2", diretor=False)
+    assert any(v["id"] == "V2" for v in novo["voz"]) and "fala_cortada" in restantes                 # a vez do diretor
+    novo, feitos, restantes = _colado(colada, "V2")
+    assert not any(v["id"] == "V2" for v in novo["voz"]) and restantes == [], (feitos, restantes, CL.DIAGNOSTICO)
+    assert any("NÚCLEO DO CONCEITO FORA" in r for r in novo["qa"]["riscos"])
+
+
+def test_recusa_nao_gasta_a_saida_e_o_auge_nunca_sai(colada, dados):
+    for final in (False, True):
+        novo, _, restantes = _colado(colada, "V5", final)
+        assert any(v["id"] == "V5" for v in novo["voz"]) and "fala_cortada" in restantes
+        assert all(CL.SAIDA_TIRAR not in x for x in ((novo["origem"].get(CL.MEMORIA) or {}).get("tentou") or {}).values())
