@@ -164,8 +164,10 @@ def _pode_comecar_edicao(con, pid: str, aid: str) -> bool:
     return (r["pendentes"] or 0) == 0
 
 
-def porque(cfg, con, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None, arm=None) -> str | None:
-    """None = pode. Senão, a frase da seção 2.3 (vai para o cartão 'Não deu', para o Nimbus e para o 409 da tela)."""
+def porque(cfg, con, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None, arm=None, entregue: bool = False) -> str | None:
+    """None = pode. Senão, a frase da seção 2.3 (vai para o cartão 'Não deu', para o Nimbus e para o 409 da tela).
+    `entregue` (22/12): vale também para a versão entregue mais nova quando a régua da conferência mudou depois dela (só o «consertar»
+    pede; a tela não oferece «conferir de novo» em todo filme pronto)."""
     if con.execute("SELECT 1 FROM projetos WHERE id=?", (pid,)).fetchone() is None:
         return "projeto não encontrado"
     if de not in DE_TODOS:
@@ -189,7 +191,8 @@ def porque(cfg, con, pid: str, de: str, *, versao: str | None = None, arquivo_id
             falhou = (_job(con, pid, "qa", v) or {}).get("estado") == "falhou"
             segurou = (con.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"] == "reprovado_qa"
                        and _estado_v(con, pid, v) == "reprovada_qa" and _chave_mudou(arm, pid, v))
-            if not (falhou or segurou):
+            entregue_velha = entregue and v == mais_nova(con, pid) and _estado_v(con, pid, v) == "entregue" and _chave_mudou(arm, pid, v)
+            if not (falhou or segurou or entregue_velha):
                 return f"nada mudou desde a última conferência da {v}; o resultado seria o mesmo"
             return None
         qa = _json(arm, f"{base}/qa.json")
@@ -528,7 +531,7 @@ def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: s
         con.execute("BEGIN IMMEDIATE")
         try:
             v = versao or (mais_nova(con, pid) if de in ("montagem", "conferencia", "entrega") else None)
-            p = porque(cfg, con, pid, de, versao=v, arquivo_id=arquivo_id, arm=arm)
+            p = porque(cfg, con, pid, de, versao=v, arquivo_id=arquivo_id, arm=arm, entregue=segue_consertando)
             if p:
                 raise Recusa(p)
             out = {"feito": True, "de": de, "alvo": v or arquivo_id or "-"}
@@ -538,7 +541,8 @@ def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: s
                 banco.enfileirar(con, "montagem", pid, v, prioridade=2)
                 banco.mudar_estado(con, pid, "montando", f"Montando a {v} de novo, a seu pedido.")
             elif de in ("conferencia", "entrega"):
-                con.execute("UPDATE versoes SET estado='montada' WHERE projeto=? AND id=? AND estado IN ('erro','reprovada_qa')", (pid, v))
+                con.execute("UPDATE versoes SET estado='montada' WHERE projeto=? AND id=? AND estado IN ('erro','reprovada_qa'"
+                            + (",'entregue')" if segue_consertando else ")"), (pid, v))
                 _gravar_dados(con, pid, _correcao_auto_do_zero if segue_consertando else _sem_correcao_auto)
                 banco.enfileirar(con, "qa", pid, v, prioridade=1)         # D24: a conferência encadeia a entrega; nunca publica
                 banco.mudar_estado(con, pid, "conferindo", (f"A regra da conferência mudou desde a {v}: conferindo de novo antes de consertar." if segue_consertando

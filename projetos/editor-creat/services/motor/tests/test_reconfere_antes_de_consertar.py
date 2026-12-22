@@ -59,3 +59,37 @@ def test_mesma_regua_e_o_conserto_de_sempre(app_conversa):
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
         assert r.status_code == 202 and "reconferindo" not in r.json()
         assert [j["etapa"] for j in _sql("SELECT etapa FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == ["direcao"]
+
+
+def _entregue(c):
+    pid = _reprovado(c)
+    k = con()
+    k.execute("UPDATE versoes SET estado='entregue' WHERE projeto=?", (pid,))
+    k.execute("UPDATE projetos SET estado='entregue' WHERE id=?", (pid,))
+    k.close()
+    return pid
+
+
+def test_versao_entregue_com_regua_nova_volta_ao_exame(app_conversa, monkeypatch):
+    """22/12 (batida, v16): entregue com «sonduria» na legenda; o exame novo ouve a gravação e o conserto é grátis."""
+    from motor import refazer as RF
+    from motor.etapas.qa import olho_ia
+    with app_conversa() as c:
+        pid = _entregue(c)
+        monkeypatch.setattr(olho_ia, "VERSAO", "o-nova")
+        k = con()
+        assert RF.porque(config.carregar(), k, pid, "conferencia", versao="v1")          # a tela não oferece isso em todo filme pronto
+        k.close()
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
+        assert r.status_code == 202 and r.json()["reconferindo"] is True
+        assert [(j["etapa"], j["alvo"]) for j in _sql("SELECT etapa, alvo FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == [("qa", "v1")]
+        assert _sql("SELECT estado FROM versoes WHERE projeto=?", pid)[0]["estado"] == "montada"
+
+
+def test_versao_entregue_sem_regua_nova_e_recusada(app_conversa):
+    with app_conversa() as c:
+        pid = _entregue(c)
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
+        assert r.status_code == 409 and "nada mudou" in r.json()["detail"]
+        assert _sql("SELECT estado FROM versoes WHERE projeto=?", pid)[0]["estado"] == "entregue"
+        assert not _sql("SELECT 1 FROM jobs WHERE projeto=?", pid)

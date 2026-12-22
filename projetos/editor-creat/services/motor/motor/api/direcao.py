@@ -216,7 +216,10 @@ def consertar_versao(pid: str, versao: str):
             raise HTTPException(404, "versão não encontrada")
         # 21/12 (Super Kal do açougue): a tentativa que o portão segurou também serve de partida. A v1 era a melhor direção e só
         # tinha defeito que se conserta de graça; a volta paga refez o filme inteiro, mais fraco
-        if v["estado"] not in ("reprovada_qa", "tentativa_reprovada"):
+        # 22/12 (batida de loja, v16): a versão ENTREGUE também entra quando a conferência ganhou régua nova depois dela (a legenda tinha
+        # palavra errada e o exame antigo não via). Sem régua nova, continua recusada: não há o que consertar
+        entregue = v["estado"] == "entregue"
+        if v["estado"] not in ("reprovada_qa", "tentativa_reprovada", "entregue"):
             raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
@@ -231,6 +234,8 @@ def consertar_versao(pid: str, versao: str):
         except RF.Recusa:                                   # nada mudou na conferência (ou a tentativa não tem filme): o conserto de sempre
             if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
                 raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar") from None     # clique duplo
+            if entregue:
+                raise HTTPException(409, f"a {versao} foi entregue e nada mudou na conferência desde então") from None
         try:
             qa = _armazem(cfg).ler_json(f"saidas/{pid}/{versao}/qa.json")
         except FileNotFoundError:
