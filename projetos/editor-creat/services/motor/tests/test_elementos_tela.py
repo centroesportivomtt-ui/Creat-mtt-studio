@@ -33,7 +33,7 @@ sys.path.insert(0, str(REPO / "packages" / "schemas" / "py"))
 # ---------------------------------------------------------------- filme sintético: 60 s, uma palavra «alvoNN» a cada segundo
 def filme(dur=60.0, **mais):
     pal = [[float(t), t + 0.4, f"alvo{t:02d}", 0] for t in range(1, int(dur) - 2)]
-    return {"formato": {"w": 1080, "h": 1920, "fps": 30}, "duracao": dur, "motion": [], "sfx": [], "origem": {},
+    return {"projeto": "p", "formato": {"w": 1080, "h": 1920, "fps": 30}, "duracao": dur, "motion": [], "sfx": [], "origem": {},
             "blocos": [{"id": "B1", "t0": 0.0, "t1": dur}], "legendas": {"modelo": "legenda", "y": 0.7, "palavras": pal},
             "planos": [{"id": "P0", "t0": 0.0, "t1": dur, "fonte": "C01", "s0": 0.0}],
             "voz": [{"t0": 0.0, "t1": dur, "fonte": "C01"}], "fontes": {"C01": {"chave": "x.mov"}}, **mais}

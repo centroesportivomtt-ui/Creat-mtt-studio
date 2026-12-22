@@ -33,7 +33,7 @@ import pathlib
 import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
-VERSAO = "o3"                    # o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
+VERSAO = "o4"                    # o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
 LADO_RISCO = 1280                # quadro de risco inteiro (o recorte 1:1 cobre o detalhe)
@@ -169,6 +169,7 @@ def pontos_de_risco(edl: dict) -> list[dict]:
     grupos: dict[str, list] = {g: [] for g, _ in GRUPOS}
     from motor.etapas.montagem.fx import janela, meio
     from motor.etapas.montagem.overlay import MODELOS_LEGENDA
+    from motor.etapas.montagem.texto_caixas import ELEMENTOS
     frases = _frases_legenda(edl)
 
     def legenda_em(t: float) -> str | None:
@@ -191,6 +192,8 @@ def pontos_de_risco(edl: dict) -> list[dict]:
         txt = _texto_de(m.get("props") or {})
         logo = any(k in (m.get("props") or {}) for k in ("logo", "logo_cliente", "logo_parceiro"))
         g = "logo" if (str(m.get("modelo", "")).startswith("fecho") or logo) else "texto"
+        if not txt and g == "texto" and m.get("modelo") in ELEMENTOS:
+            continue                                        # 22/12 (revisão): coração, ícone ou foto sem recado não têm texto a conferir
         if txt:
             textos.append((de, ate, txt))
         grupos[g].append({"t": de + min(max(0.9, (ate - de) * 0.6), ate - de - 0.1),

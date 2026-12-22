@@ -831,7 +831,8 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
                     notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» deixa de ir para trás da pessoa e entra na frente, fora do rosto".replace(".", ","))
                     saiu = False
                 elif so_texto:
-                    edl["motion"] = [x for x in edl["motion"] if x is not m]
+                    from motor.etapas import camadas as _CAM
+                    _CAM.tirar(edl, m)                      # 22/12: com o som dele (antes o som do título ficava tocando sozinho)
                     _desistir_do_titulo_atras(edl, "o título tapava o rosto neste filme e saiu", ref=m.get("id"))
                     notas.append(f"{NOTA_RECORTE}: o texto «{m.get('id')}» continuava sobre o rosto aos {t:.1f} s e sai do filme".replace(".", ","))
                     saiu = True
@@ -885,7 +886,7 @@ def consertar_zona_segura(edl: dict, valor) -> list[str]:
       a conferência não deixa passar não pode segurar o filme inteiro, e a retirada fica dita nos riscos da versão.
     Sem `valor` (relatório antigo) faz o de antes: sobe a altura geral um passo. Devolve o que foi feito ([] = nada a fazer)."""
     from motor.etapas.montagem import formatos as FMT
-    from motor.etapas.qa.zona_segura import TELA_CHEIA
+    from motor.etapas.qa.zona_segura import CAMPO_CHEIO, TELA_CHEIA
     leg = edl.get("legendas") or {}
     feitos: list[str] = []
     v = valor if isinstance(valor, dict) else {}
@@ -925,7 +926,7 @@ def consertar_zona_segura(edl: dict, valor) -> list[str]:
                 edl["legendas"] = leg
                 return feitos
     ativos = [m for m in edl.get("motion") or [] if float(m.get("de", 0)) <= t < float(m.get("ate", 0))
-              and m.get("modelo") not in TELA_CHEIA and not str(m.get("modelo", "")).startswith("legenda")]
+              and m.get("modelo") not in TELA_CHEIA | CAMPO_CHEIO and not str(m.get("modelo", "")).startswith("legenda")]
     ac = leg.get("acervo") if isinstance(leg.get("acervo"), dict) else None
     if leg_no_ar and lado in ("esquerda", "direita") and not ativos and ac and isinstance(ac.get("props"), dict):
         # 18/12 (prova 8): a legenda do acervo (uma palavra por página a 140 px) estourou de lado: a letra encolhe na medida
@@ -961,7 +962,8 @@ def consertar_zona_segura(edl: dict, valor) -> list[str]:
         alvo = ativos[0]
     else:
         return feitos
-    edl["motion"] = [m for m in edl.get("motion") or [] if m is not alvo]
+    from motor.etapas import camadas as CAM
+    CAM.tirar(edl, alvo)                                 # 22/12: com o som dela
     feitos.append(f"{alvo.get('modelo')} de {float(alvo.get('de', 0)):.2f} a {float(alvo.get('ate', 0)):.2f} s sai do filme "
                   f"(texto {lados[lado]:.0f} px fora da zona segura, lado {lado}, em {t:.2f} s)".replace(".", ","))
     qa_n = edl.setdefault("qa", {})

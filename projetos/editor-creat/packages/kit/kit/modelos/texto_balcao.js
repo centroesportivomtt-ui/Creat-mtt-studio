@@ -5,8 +5,9 @@
 //   x: centro, y: altura da borda, em fração da tela (0.5, 0.6)      borda: true risca a linha      cor, contorno: "#hex"      semente: n
 import { cor as corDe, mola } from "../blocos_comum.js";
 import { pincel, curva, quadroDeTraco, linhaPintada, pintarLinha, sementeDe, fervura, saiEm, clamp } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
 
-const SAI = 0.2;
+const JANELA = JANELAS.texto_balcao;
 
 export default async function texto_balcao(ctx, c) {
   const { W, H, el, semente } = ctx;
@@ -29,7 +30,7 @@ export default async function texto_balcao(ctx, c) {
     traco = { por: Q.novoTraco(), d: pincel(curva(a, [cx, y + esp * 0.2], b), { semente: sem, esp }) };
   }
   ctx.aCada((t) => {
-    const s = saiEm((t - (c.ate - SAI)) / SAI);
+    const s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai);
     for (const x of blocos) {
       const k = mola(t - c.de - (traco ? 0.1 : 0) - x.de, { k: 230, c: 19, fim: 0.75 });
       x.b.style.transform = `translateY(${((1 - k) * alt * 1.3 + s * alt * 1.4).toFixed(2)}px) rotate(${(giro * k).toFixed(3)}deg)`;
@@ -38,5 +39,5 @@ export default async function texto_balcao(ctx, c) {
     if (traco) { const k = 1 - (1 - clamp((t - c.de) / 0.2)) ** 2; traco.por(traco.d(clamp(s * 1.2 - 0.2), k, fervura(t, c.de))); }
   });
   ctx.cue(c.de, "whoosh_curto", -11);
-  if (c.ate - c.de > 1.1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-balcao`, de: c.de + 0.7, ate: c.ate - SAI });
+  if (c.ate - c.de > 1.1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-balcao`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

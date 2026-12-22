@@ -8,7 +8,10 @@
 //   cor, contorno: "#hex" (branco; o contorno sai da cor)                    espessura: 20 px              semente: n
 //   texto: recado curto na cauda ("olha isso"), letra de pincel
 import { cor as corDe } from "../blocos_comum.js";
-import { pincel, curva, quadroDeTraco, sementeDe, fervura, suave, saiEm, filete, SAIDA } from "../elementos_comum.js";
+import { pincel, curva, quadroDeTraco, sementeDe, fervura, suave, saiEm, filete } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.seta;
 
 const FOLGA = 0.02;                          // a ponta para um pouco antes do alvo: aponta, não tapa
 
@@ -70,7 +73,7 @@ export default async function seta(ctx, c) {
   }
   const inclina = (rnd() * 2 - 1) * 2 - 3;
   ctx.aCada((t) => {
-    const a = t - c.de, s = Math.max(0, Math.min(1, (t - (c.ate - SAIDA)) / SAIDA)), quadro = fervura(t, c.de);
+    const a = t - c.de, s = Math.max(0, Math.min(1, (t - (c.ate - JANELA.sai)) / JANELA.sai)), quadro = fervura(t, c.de);
     partes.forEach((x, i) => {
       const k = (a - x.de) / x.dur;
       const ate = i ? suave(k) : 1 - (1 - Math.min(1, Math.max(0, k))) ** 2.2;
@@ -88,5 +91,5 @@ export default async function seta(ctx, c) {
     }
   });
   ctx.cue(c.de, "risco", -10);
-  if (nota && c.ate - c.de > 0.9) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-nota`, de: c.de + 0.45, ate: c.ate - SAIDA });
+  if (nota && c.ate - c.de > 0.9) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-nota`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

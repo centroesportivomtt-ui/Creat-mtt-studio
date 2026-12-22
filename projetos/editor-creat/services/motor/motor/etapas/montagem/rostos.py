@@ -341,6 +341,24 @@ def _detector_padrao(cfg):
     return det if det.nome != "nenhum" else None
 
 
+def _so_elementos(edl: dict, fontes, cfg, detector, ler, W: int, H: int, threads: int, t_ini: float) -> dict | None:
+    """22/12 (revisão): filme sem título nem legenda, mas com elemento na tela: o lugar dele também é conferido com o rosto medido.
+    Antes o passo voltava daqui e a seta ou a foto ficavam no lugar que a análise supôs. None = nada a conferir (ou sem detector)."""
+    from motor.etapas import elementos as ELEM
+    tempos = ELEM.instantes(edl)
+    if not tempos:
+        return None
+    detector = detector or _detector_padrao(cfg)
+    if detector is None:
+        return None
+    rostos = _medir_rostos(edl, sorted(set(tempos)), ler or leitor_ffmpeg(fontes, edl), detector, W, H, threads)
+    mud = ELEM.encaixar_no_rosto(edl, rostos)
+    rel = {"algo": ALGO, "amostras": len(rostos), "rostos": sum(1 for v in rostos.values() if v), "mudou": [], "resumo": None,
+           "s": round(time.time() - t_ini, 2), **({"elementos": mud} if mud else {})}
+    edl["origem"]["texto_rosto"] = {**rel, "marca": marca(edl)}
+    return rel
+
+
 def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_possivel: bool | None = None,
              threads: int = 4) -> dict:
     """Ajusta o EDL NO LUGAR (gancho e legenda fora do rosto). Devolve o relatório (também gravado em origem.texto_rosto)."""
@@ -362,7 +380,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     tem_leg = _legenda_do_overlay(edl)
     de_tras = _titulos_de_tras(edl)
     if g is None and not tem_leg and not de_tras:
-        return {"pulado": True, "motivo": "sem texto para encaixar"}
+        return _so_elementos(edl, fontes, cfg, detector, ler, W, H, threads, t_ini) or {"pulado": True, "motivo": "sem texto para encaixar"}
     if detector is None:
         detector = _detector_padrao(cfg)
     if detector is None:

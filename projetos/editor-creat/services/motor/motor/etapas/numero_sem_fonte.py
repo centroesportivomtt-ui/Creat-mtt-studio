@@ -4,16 +4,20 @@
 
 Roda na montagem, ANTES da verificação de fatos, de graça: em todo texto de tela (camadas e efeitos, menos a legenda, que É a
 fala, e o crédito do chip), o número (com %, R$, x, mil...) que nem a fala do filme nem o pedido do cliente dizem sai do texto. A
-camada que fica sem texto sai. O número dito na fala ou escrito no pedido fica (e a conferência de fatos só avisa)."""
+camada que fica sem texto sai, com o som dela (elemento na tela com desenho próprio perde só o recado). O número dito na fala ou escrito no pedido fica (e a conferência de fatos só avisa)."""
 from __future__ import annotations
 
 import re
 
+from motor.etapas import camadas as CAM
+from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.qa import fatos as F
 
 RE_NUM = re.compile(r"(?:R\$\s*)?\d+(?:[.,]\d+)*\s*(?:%|x\b|mil\b|k\b)?", re.I)
 CHAVES_TEXTO = ("texto", "titulo", "palavra", "cta", "apoio", "linhas", "frase")
 SEM_TEXTO_DE_TELA = ("legenda", "chip")
+# 22/12 (revisão): elemento na tela com imagem ou desenho próprio; o texto dele é só um recado, e sem ele a figura ainda diz algo
+COM_DESENHO = tuple(x for x in TC.ELEMENTOS if x != "texto_balcao")
 
 
 def _valores_de_texto(texto: str) -> set[float]:
@@ -177,10 +181,18 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
                         nl.append(x)
                 pr[k] = nl
                 sobrou_texto = sobrou_texto or any(str(x).strip() for x in nl)
-        if mexeu and not sobrou_texto:
+        if mexeu and not sobrou_texto and lista == "motion" and m.get("modelo") in COM_DESENHO:
+            for k in CHAVES_TEXTO:                         # 22/12 (revisão): sai a legendinha, a foto ou a seta fica
+                if k in pr and not pr[k]:
+                    pr.pop(k)
+            notas.append(f"{m.get('id')}: o recado saiu e a figura ficou")
+        elif mexeu and not sobrou_texto:
             vazias.append((lista, m))
     for lista, m in vazias:
-        edl[lista] = [x for x in edl.get(lista) or [] if x is not m]
+        if lista == "motion":
+            CAM.tirar(edl, m)                              # 22/12 (revisão): o som da camada sai com ela
+        else:
+            edl[lista] = [x for x in edl.get(lista) or [] if x is not m]
         notas.append(f"{m.get('id')}: a camada ficou sem texto e saiu")
     if notas:
         o = edl.setdefault("origem", {})

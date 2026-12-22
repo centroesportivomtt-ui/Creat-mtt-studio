@@ -1,0 +1,100 @@
+{
+ "mascara": {
+  "n": 978,
+  "camada": {
+   "id": "elem_B1_7",
+   "modelo": "mascara_coracao",
+   "de": 31.9,
+   "ate": 33.7,
+   "props": {
+    "semente": 219817513,
+    "cor": "#FFFFFF",
+    "contorno": "#10223E",
+    "x": 0.51,
+    "y": 0.2346,
+    "tamanho": 0.92,
+    "campo": "#10223E"
+   },
+   "ancora": {
+    "na_palavra": "alvo32",
+    "t_palavra": 32.0,
+    "achou": true
+   }
+  }
+ },
+ "foto_entrando": {
+  "n": 363,
+  "camada": {
+   "id": "elem_B1_2",
+   "modelo": "foto_flutuante",
+   "de": 11.9,
+   "ate": 13.7,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "semente": 74466520,
+    "cor": "#FFFFFF",
+    "largura": 0.2812,
+    "moldura": "polaroid",
+    "texto": "o da casa",
+    "x": 0.7233,
+    "y": 0.4911,
+    "lado": "direita"
+   },
+   "ancora": {
+    "na_palavra": "alvo12",
+    "t_palavra": 12.0,
+    "achou": true
+   }
+  }
+ },
+ "foto_saindo": {
+  "n": 408,
+  "camada": {
+   "id": "elem_B1_2",
+   "modelo": "foto_flutuante",
+   "de": 11.9,
+   "ate": 13.7,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "semente": 74466520,
+    "cor": "#FFFFFF",
+    "largura": 0.2812,
+    "moldura": "polaroid",
+    "texto": "o da casa",
+    "x": 0.7233,
+    "y": 0.4911,
+    "lado": "direita"
+   },
+   "ancora": {
+    "na_palavra": "alvo12",
+    "t_palavra": 12.0,
+    "achou": true
+   }
+  }
+ },
+ "foto_pousada_fora": {
+  "n": 387,
+  "camada": {
+   "id": "elem_B1_2",
+   "modelo": "foto_flutuante",
+   "de": 11.9,
+   "ate": 13.7,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "semente": 74466520,
+    "cor": "#FFFFFF",
+    "largura": 0.2812,
+    "moldura": "polaroid",
+    "texto": "o da casa",
+    "x": 0.86,
+    "y": 0.4911,
+    "lado": "direita"
+   },
+   "ancora": {
+    "na_palavra": "alvo12",
+    "t_palavra": 12.0,
+    "achou": true
+   }
+  }
+ }
+}

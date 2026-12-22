@@ -5,8 +5,11 @@
 //   campo: cor em volta ("#10223E")      cor, contorno: do traço ("#D61E28", "#FFFFFF")      semente: n
 import { cor as corDe } from "../blocos_comum.js";
 import { coracao, tracosDoCoracao, sementeDe, fervura, suave, saiEm, clamp } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
 
-const NS = "http://www.w3.org/2000/svg", ABRE = 0.26;
+const JANELA = JANELAS.mascara_coracao;
+
+const NS = "http://www.w3.org/2000/svg";
 
 export default async function mascara_coracao(ctx, c) {
   const { W, H } = ctx;
@@ -29,7 +32,7 @@ export default async function mascara_coracao(ctx, c) {
   const borda = coracao(cx, cy, w, sem, 360, 0), riscas = tracosDoCoracao(cx, cy, w, { semente: sem, esp });
   const longe = 3.6 * Math.max(1, (H / w) * 0.5);                    // o coração começa maior que a tela: nada aparece no primeiro quadro
   ctx.aCada((t) => {
-    const a = t - c.de, k = 1 - (1 - clamp(a / 0.42)) ** 3, s = saiEm((t - (c.ate - ABRE)) / ABRE);
+    const a = t - c.de, k = 1 - (1 - clamp(a / JANELA.entra)) ** 3, s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai);
     const u = a - 0.46, bate = (q) => (u > q && u < q + 0.2 ? Math.sin(((u - q) / 0.2) * Math.PI) : 0);
     const z = (longe + (1 - longe) * k) * (1 + 0.05 * bate(0) + 0.03 * bate(0.22)) * (1 - 0.02 * suave((a - 1) / 1)) + (longe - 1) * s;
     const f = ([x, y]) => `${(cx + (x - cx) * z).toFixed(1)} ${(cy + (y - cy) * z).toFixed(1)}`;

@@ -11,8 +11,6 @@ import { semente as gerador, clamp } from "./nucleo.js";
 export { clamp };
 import { luminancia } from "./destaque.js";
 
-export const SAIDA = 0.18;                         // saída mais curta que a entrada (regra da casa)
-
 // sementinha estável a partir de um texto (id da camada): o mesmo filme sai sempre igual, dois elementos saem diferentes
 export function sementeDe(p, c) {
   if (Number.isFinite(+p.semente) && p.semente !== null && p.semente !== undefined && p.semente !== "") return Math.abs(Math.trunc(+p.semente)) >>> 0;

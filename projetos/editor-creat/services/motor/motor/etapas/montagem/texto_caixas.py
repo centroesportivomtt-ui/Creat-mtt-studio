@@ -712,6 +712,30 @@ def tamanho_foto(props: dict, W: int = W_PADRAO) -> tuple[float, float]:
     return lw, jw / float(props.get("proporcao") or prop) + lw * (mt + (mbl if props.get("texto") else mb))
 
 
+@functools.lru_cache(maxsize=1)
+def janelas_elementos() -> dict[str, dict]:
+    """{modelo: {entra, sai}} em segundos, lido do arquivo do kit (kit/janelas_elementos.js): os mesmos números com que os modelos
+    animam e medem o «seguro» deles. 22/12 (revisão): fora dessa janela o elemento está pousado e vale a zona segura."""
+    txt = (config.KIT / "kit" / "janelas_elementos.js").read_text(encoding="utf-8")
+    ini = txt.index("{", txt.index("export const JANELAS"))
+    return json.loads(txt[ini:txt.rindex("}") + 1])
+
+
+def pousando(camada: dict, t: float) -> bool:
+    """O elemento está entrando ou saindo no instante `t` (a peça ainda atravessa a borda da tela)?"""
+    j = janelas_elementos().get(str(camada.get("modelo") or ""))
+    return bool(j) and (t < float(camada["de"]) + j["entra"] - 1e-6 or t > float(camada["ate"]) - j["sai"] + 1e-6)
+
+
+@functools.lru_cache(maxsize=1)
+def metade_do_coracao() -> tuple[tuple[float, float], ...]:
+    """Metade direita do coração do kit (elementos_comum.coracao), da covinha à ponta, em fração da largura e a partir do centro."""
+    import math
+    return tuple((abs(math.sin(a)) ** (2 if math.cos(a) < 0 else 2.5) / 2,
+                  0.92 * (-(13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 29.5 - 0.07))
+                 for a in (math.pi * k / 90 for k in range(91)))
+
+
 def caixas_elemento(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[tuple[float, float, float, float]]:
     """As caixas (px) de um elemento pousado. Uma só para as figuras; várias em fila para a seta (a caixa única de uma seta em
     diagonal reservaria um retângulo vazio) e a do recado dela."""
