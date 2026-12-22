@@ -234,7 +234,7 @@ def test_beat_this_roda_fora_da_trava_do_acervo(tmp_path, dados, monkeypatch):
     from motor.provedores import armazenamento_de
     import soundfile as sf
     travado = []
-    monkeypatch.setattr(BT, "medir", lambda wav, dur=None: travado.append(B._TRAVA.locked()) or None)
+    monkeypatch.setattr(BT, "medir", lambda wav, dur=None: travado.append(getattr(B._NA_TRAVA, "n", 0) > 0) or None)
     sr = 48000
     t = np.arange(int(10 * sr)) / sr
     x = (0.3 * np.exp(-((t % 0.5) / 0.03)) * np.sin(2 * np.pi * 110 * t)).astype(np.float32)

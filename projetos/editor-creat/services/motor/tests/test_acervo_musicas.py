@@ -505,6 +505,12 @@ def test_filme_inteiro_com_musica_do_banco_do_catalogo_a_mixagem(banco, monkeypa
     meio = y[int(0.5 * SR):int((edl["duracao"] - 2.5) * SR)]
     nivel = [float(np.sqrt((meio[i:i + SR // 4] ** 2).mean())) for i in range(0, len(meio) - SR // 4, SR // 4)]
     assert min(nivel) > 0.02 and abs(len(y) / SR - edl["duracao"]) < 0.01
+    # o conserto do mesmo filme, com o diretor escrevendo outra música: as mesmas duas faixas nos mesmos pontos (prova p5)
+    d2 = copy.deepcopy(d)
+    d2["trilha"] = {"id": "bm-guitarra-solta", "clima": "rock", "curva": [5, 5], "troca_em": ["B2"]}
+    de_novo = resolvedor.resolver(d2, cat, [an], loja.modelo("evento-reel"), armazem_b.trilhas(banco.cfg), vocabulario=loja.vocabulario(),
+                                  exigir_ancora=False, musica_anterior=edl["trilha"], manter_musica=False)
+    assert de_novo["trilha"]["faixas"] == fx and len(banco.pedidos) == 2
 
 
 def test_resolvedor_escolhe_baixa_e_grava_no_edl(banco, monkeypatch):
