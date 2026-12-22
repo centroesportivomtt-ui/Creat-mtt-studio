@@ -134,7 +134,11 @@ def gerar(corpo: NovaTrilhaIA):
 def retirar(tipo: Literal["trilha", "sfx", "lut", "textura", "legenda", "broll"], ident: str):
     if not BIB.ID_OK.match(ident):
         raise HTTPException(422, "identificador inválido")
-    if not BIB.retirar(config.carregar(), tipo, ident):
+    try:
+        achou = BIB.retirar(config.carregar(), tipo, ident)
+    except BIB.BibliotecaOcupada as e:                          # 22/12: o worker está gravando o índice agora
+        raise HTTPException(503, str(e), headers={"Retry-After": "5"}) from e
+    if not achou:
         raise HTTPException(404, "som não encontrado")
     return {"retirado": ident}
 

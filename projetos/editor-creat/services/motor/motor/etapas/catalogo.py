@@ -196,7 +196,8 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
             logging.getLogger("motor.catalogo").warning("AVISO: leitura rica incompleta (%s: %s)", type(e).__name__, e)
             musica = None
     from motor import acervo_musicas                           # 22/12: centenas de gravações viram um punhado de exemplos e uma linha
-    trilhas, banco_txt = acervo_musicas.para_catalogo(trilhas or [], projeto)
+    trilhas, banco_txt = acervo_musicas.para_catalogo(trilhas or [], projeto, natal=acervo_musicas.fala_de_natal(
+        pedido.get("texto"), *(pedido.get("obrigatorio") or [])))
     cat = {"versao": "1", "projeto": projeto, "orcamento": {"tokens_estimados": 0, "limite": limite, "cortes": []}, "clipes": clipes,
            "trilhas": [{k: t[k] for k in ("id", "clima", "bpm", "dur", "virada", "tom", "secoes") if t.get(k) is not None} for t in trilhas],
            "modelos": modelos or [], **({"banco_musicas": banco_txt} if banco_txt else {}),

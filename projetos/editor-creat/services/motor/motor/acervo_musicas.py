@@ -11,20 +11,25 @@ Fonte e procedência: SoundSafari/CC0-1.0-Music (GitHub, commit fixo). Só entra
 ELES MESMOS: HoliznaCC0, Komiku, Monplaisir, Loyalty Freak Music, John Bartmann, TRG Banks, Soft and Furious e freepd.com. O
 resto do repositório (freesound.org, pixabay, chosic de outros autores, artistas avulsos do Free Music Archive) ficou de FORA de
 propósito: lá a licença foi copiada por terceiros e não dá para provar. CC0 libera uso comercial sem crédito, mas alguém pode
-registrar a música de outro no Content ID: cada ficha guarda `licenca.fonte`, `autor` e `origem_url` para o dono poder contestar.
+registrar a música de outro no Content ID: cada ficha guarda `licenca.fonte`, `autor`, `origem_url` e `licenca.declaracao_url` (a página
+do próprio artista ou site que declara o domínio público, aberta e conferida faixa por faixa em 22/12) para o dono poder contestar.
 
 Regras do servidor (volume com pouco espaço livre):
-- teto para as faixas baixadas (EDITOR_BANCO_MUSICAS_MB, padrão 900). Passou: sai a usada há mais tempo que nenhum filme recente
-  usa. Trilha registrada pelo dono e as da casa nunca saem: só se apaga id que está neste banco e que ESTE módulo gravou;
-- a faixa que saiu volta sozinha se um filme antigo for remontado (`de_volta`, chamada por montagem/comum.Fontes);
-- sem rede (ou arquivo que não confere): a escolha cai na melhor faixa que já está no servidor, com aviso. O filme sempre sai;
-- EDITOR_BANCO_MUSICAS=0 desliga o banco inteiro (volta ao acervo de antes, sem novo deploy).
+- de cada faixa escolhida ficam o mp3 original (~6 MB, em `biblioteca/banco/<id>.mp3`) e o WAV que a montagem lê (~32 MB). O WAV sai
+  primeiro quando falta espaço e volta do mp3 em segundos, SEM rede: filme antigo remonta sempre;
+- o mp3 de música que toca em versão ENTREGUE nunca sai. Os outros saem só depois de RECENTE_DIAS sem uso;
+- teto para a soma dos dois (EDITOR_BANCO_MUSICAS_MB, padrão 900). Trilha do dono, as da casa e a que o dono retirou nunca são tocadas:
+  só se apaga id deste banco que ESTE módulo gravou;
+- sem rede, rede lenta ou arquivo que não confere: a escolha cai na melhor faixa que já está no servidor, com aviso. O filme sempre sai,
+  e nunca espera mais que TEMPO_TOTAL_S;
+- EDITOR_BANCO_MUSICAS=0 desliga o banco inteiro (volta à escolha e ao acervo de antes, sem novo deploy); filme que já usa uma faixa daqui continua com ela.
 """
 from __future__ import annotations
 
 import contextlib
 import functools
 import hashlib
+import io
 import json
 import logging
 import os
@@ -45,16 +50,27 @@ HOST = "raw.githubusercontent.com"            # o único endereço de onde este 
 PREFIXO = "bm-"                               # todo id do banco começa assim; id sem isto nunca é apagado daqui
 TETO_MB = 900
 FOLGA_LIVRE = 1700 << 20                      # nunca deixa o volume abaixo disto (a montagem pede 1,5 GB)
-TEMPO_REDE_S, TEMPO_TOTAL_S = 15, 75
+TEMPO_REDE_S, TEMPO_TOTAL_S = 15, 60         # sem resposta; tudo somado (esperar a vez, baixar, converter)
 DESCANSO_REDE_S = 600                         # a rede falhou agora: não insiste a cada passada do resolvedor
-RECENTE_DIAS = 21                             # filme mexido há menos que isto segura a faixa dele no servidor
-CARENCIA_S = 24 * 3600                        # recém-baixada: o filme que a escolheu pode ainda não estar no livro de uso
+RECENTE_DIAS = 21                             # filme mexido há menos que isto segura o mp3 da música dele
+CARENCIA_S = 24 * 3600                        # chegou ou tocou agora há pouco: pode estar sendo montada, o WAV não sai
+USO = ".uso"                                   # marca ao lado do WAV: a hora em que uma montagem pediu o áudio
+EMPATE = 0.55                                 # custo: dentro disto da melhor é empate, e o projeto sorteia
+_PRAZO = threading.local()                    # até quando a chamada de agora pode esperar
 _TRAVA = threading.RLock()
 _rede_caiu_em = 0.0
 
 
 class BancoFora(RuntimeError):
     """A faixa não veio (rede, espaço, arquivo que não confere). Quem chama cai na melhor que já está no servidor."""
+
+
+class RedeLenta(BancoFora):
+    pass
+
+
+def _resta() -> float:
+    return getattr(_PRAZO, "fim", time.monotonic() + TEMPO_TOTAL_S) - time.monotonic()
 
 
 def ligado() -> bool:
@@ -68,7 +84,8 @@ def _catalogo(arq: str, _marca: float) -> dict:
     base = d["base"]
     if urllib.parse.urlsplit(base).hostname != HOST or not base.startswith("https://"):
         raise ValueError("a base do banco de músicas não é o endereço permitido")
-    return {"base": base, "licenca": d["licenca"], "musicas": {m["id"]: m for m in d["musicas"] if str(m["id"]).startswith(PREFIXO)}}
+    return {"base": base, "licenca": d["licenca"], "autores": d.get("autores") or {}, "declaracoes": d.get("declaracoes") or "",
+            "musicas": {m["id"]: m for m in d["musicas"] if str(m["id"]).startswith(PREFIXO)}}
 
 
 def catalogo() -> dict:
@@ -77,7 +94,7 @@ def catalogo() -> dict:
         return _catalogo(str(ARQ), ARQ.stat().st_mtime)
     except (OSError, ValueError, KeyError, TypeError) as e:
         log.warning("banco de músicas ilegível (%s): fica o acervo do servidor", e)
-        return {"base": "", "licenca": {}, "musicas": {}}
+        return {"base": "", "licenca": {}, "autores": {}, "declaracoes": "", "musicas": {}}
 
 
 def do_banco(ident: str | None) -> bool:
@@ -88,14 +105,19 @@ def chave_de(ident: str) -> str:
     return f"biblioteca/trilhas/{ident}.wav"
 
 
+def chave_mp3(ident: str) -> str:
+    return f"biblioteca/banco/{ident}.mp3"
+
+
 def _url(m: dict) -> str:
     return catalogo()["base"] + urllib.parse.quote(m["caminho"])
 
 
 def _licenca(m: dict) -> dict:
-    lic = catalogo()["licenca"]
+    lic, cat = catalogo()["licenca"], catalogo()
+    declara = cat["declaracoes"] + m["declaracao"] if m.get("declaracao") else (cat["autores"].get(m["autor"]) or {}).get("declaracao")
     return {"tipo": "livre", "fonte": f"{lic['fonte']} · {m['caminho']}", "autor": m["autor"], "termos_url": lic["termos_url"],
-            "atribuicao": lic["atribuicao"], "uso_comercial": True}
+            "atribuicao": lic["atribuicao"], "declaracao_url": declara, "uso_comercial": True}
 
 
 def ficha(m: dict) -> dict:
@@ -159,6 +181,21 @@ def _limpo(s) -> str:
     return re.sub(r"[-_/]+", " ", _sem_acento(str(s or "")))
 
 
+_NATAL = re.compile(r"\bnatal(?!\s*(?:rn|r n|rio grande)\b)\b|\bnatalin|\bnoel\b|\bceia\b")
+
+
+def fala_de_natal(*textos) -> bool:
+    """O pedido fala em Natal? (a cidade de Natal/RN não conta)."""
+    return any(_NATAL.search(re.sub(r"[^a-z0-9 ]+", " ", _limpo(t))) for t in textos if t)
+
+
+def sem_natal(ids: list[str], trilhas: list[dict], natal: bool) -> tuple[list[str], list[str]]:
+    """As músicas pedidas por id, sem as de Natal quando ninguém falou em Natal (a 1a já foi vista na escolha)."""
+    de_natal = {t.get("id") for t in trilhas if t.get("genero") == "natal"} if ligado() and not natal else set()
+    fora = [i for i in ids if i in de_natal]
+    return [i for i in ids if i not in de_natal], [f"a música {i} é de Natal e o pedido não fala em Natal: ficou de fora" for i in fora]
+
+
 def genero_de(texto: str | None) -> str | None:
     """Texto livre -> gênero do banco. Ganha quem aparece primeiro no texto (o diretor escreve o principal antes)."""
     t = _limpo(texto)
@@ -179,7 +216,7 @@ def sequencia(primeira: dict | None, trilhas: list[dict], dt: dict, escolher) ->
     resolvedor precisa para emendar sem tranco. A `curva` é do filme e fica com a primeira; a cena que quer outra força diz «energia 2»
     no pedaço dela. `escolher(lista, dt)` -> (trilha, avisos)."""
     ps = partes(dt)
-    if not primeira or len(ps) < 2 or dt.get("id") or dt.get("ids"):
+    if not ligado() or not primeira or len(ps) < 2 or dt.get("id") or dt.get("ids"):
         return [], []
     seq, avisos = [primeira], []
     for p in ps[1:]:
@@ -190,6 +227,10 @@ def sequencia(primeira: dict | None, trilhas: list[dict], dt: dict, escolher) ->
         if t:
             seq.append(t)
     return seq[1:], avisos
+
+
+_FORTE = re.compile(r"\b(animad|agitad|agito|festa|explosiv|pesad|intens|rapid|euforic|adrenalina)")
+_FRACA = re.compile(r"\b(calm|relax|suave|tranquil|seren|delicad|intimist|homenagem)")
 
 
 def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
@@ -211,6 +252,8 @@ def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
         out["genero"] = out["genero"] or genero_de(s.get("genero")) or genero_de(s.get("instrumentos"))
         if out["bpm"] is None and isinstance(s.get("bpm"), (int, float)):
             out["bpm"] = float(s["bpm"])
+    if out["energia"] is None:                                 # «forró animado» e «calma para clínica» dizem a força sem dar número
+        out["energia"] = 4 if _FORTE.search(txt) else (2 if _FRACA.search(txt) else None)
     if (dt or {}).get("par"):
         out["par"] = dt["par"]
     if out["energia"] is None and isinstance(s.get("curva"), list):
@@ -226,21 +269,21 @@ def custo_do_pedido(t: dict, pedido: dict | None) -> float:
     p = pedido or {}
     if p.get("genero"):
         g = t.get("genero")
-        longe = 0.7 if p.get("clima") else 1.6                    # só o gênero foi dito («sax romântico», «rock»): ele decide
-        c += 0.0 if g == p["genero"] else (longe / 2 if g in VIZINHOS.get(p["genero"], ()) else longe)
+        longe = 0.9 if p.get("clima") and p["genero"] != "natal" else 2.2   # só o gênero foi dito («sax romântico», «rock»), ou é Natal: ele decide
+        c += 0.0 if g == p["genero"] else (0.7 * longe if g in VIZINHOS.get(p["genero"], ()) else longe)
         if g == p["genero"]:
             c += 0.4 * (1 - float(t.get("certeza", 1)))           # entre duas «latinas», a que soa latina sem dúvida
     if any(re.search(r"\b" + re.escape(_limpo(e)) + r"\b", p.get("texto") or "") for e in t.get("etiquetas") or [] if len(e) > 2 and _limpo(e).replace(" ", "_") not in GENEROS):
-        c -= 0.35                                                 # «samba», «reggae», «sax», «ukulele»: a palavra exata está na ficha
+        c -= 0.6                                                  # «samba», «reggae», «sax», «ukulele»: a palavra exata está na ficha
     if p.get("bpm") and t.get("bpm") and t.get("bpm_medido", True):
         r = min(abs(float(t["bpm"]) * k / p["bpm"] - 1) for k in (0.5, 1.0, 2.0))
         c += min(0.6, max(0.0, r - 0.05) * 2.5)
-    if t.get("genero") == "natal" and p.get("genero") != "natal":
-        c += 2.5                                                  # sino de Natal em março entrega que ninguém ouviu a música
+    if t.get("genero") == "natal" and p.get("genero") != "natal" and not p.get("natal"):
+        c += 9.0                                                  # sino de Natal em março entrega que ninguém ouviu a música
     if p.get("par"):
         from motor import musica
-        c += 0.0 if musica.razao_de_tempo(p["par"].get("bpm"), t.get("bpm"))[1] else 0.25
-        c += 0.0 if musica.combina(p["par"].get("tom"), t.get("tom")) else 0.2
+        c += 0.0 if musica.razao_de_tempo(p["par"].get("bpm"), t.get("bpm"))[1] else 0.35
+        c += 0.0 if musica.combina(p["par"].get("tom"), t.get("tom")) else 0.3
     return c
 
 
@@ -261,13 +304,13 @@ def porque(t: dict | None, pedido: dict | None = None) -> str:
 CATALOGO_POR_CLIMA = 3
 
 
-def para_catalogo(trilhas: list[dict], semente: str = "", por_clima: int = CATALOGO_POR_CLIMA) -> tuple[list[dict], str | None]:
+def para_catalogo(trilhas: list[dict], semente: str = "", por_clima: int = CATALOGO_POR_CLIMA, *, natal: bool = False) -> tuple[list[dict], str | None]:
     """(trilhas que vão no catálogo do diretor, linha do banco). Sem música do banco: a lista inteira, como antes. Com o banco:
-    as do dono, um punhado por clima (muda de projeto para projeto) e UMA linha dizendo quantas há por clima e gênero e como pedir.
+    as do dono, um punhado por clima (muda de projeto para projeto; as de Natal só com `natal`, o pedido falando nisso) e UMA linha dizendo quantas há por clima e gênero e como pedir.
     Despejar as centenas de fichas custaria dezenas de milhares de tokens por direção; a escolha fina é do motor."""
     from motor import biblioteca as B
-    banco = [t for t in trilhas if do_banco(t.get("id"))]
-    if not banco:
+    banco = [t for t in trilhas if do_banco(t.get("id")) and (natal or t.get("genero") != "natal")]
+    if not banco or not ligado():
         return list(trilhas), None
     casa = [t for t in trilhas if not do_banco(t.get("id")) and not sintetizada(t)]
     por: dict[str, list[dict]] = {}
@@ -302,19 +345,27 @@ class _SemDesvio(urllib.request.HTTPRedirectHandler):
 def _abrir(url: str):
     if urllib.parse.urlsplit(url).hostname != HOST or not url.startswith("https://"):
         raise BancoFora("endereço fora do permitido")
-    return urllib.request.build_opener(_SemDesvio).open(urllib.request.Request(url, headers={"User-Agent": "editor/1"}), timeout=TEMPO_REDE_S)
+    return urllib.request.build_opener(_SemDesvio).open(urllib.request.Request(url, headers={"User-Agent": "editor/1"}), timeout=max(0.05, min(TEMPO_REDE_S, _resta())))
 
 
 def _baixar(m: dict, destino: pathlib.Path) -> None:
     """Teto de bytes = o tamanho do arquivo catalogado; teto de tempo; sha256 conferido. Qualquer diferença: nada é usado."""
-    fim, n, h = time.monotonic() + TEMPO_TOTAL_S, 0, hashlib.sha256()
+    n, h = 0, hashlib.sha256()
     with _abrir(_url(m)) as r, destino.open("wb") as f:
-        while (b := r.read(1 << 18)):
+        soquete = getattr(getattr(getattr(r, "fp", None), "raw", None), "_sock", None)
+        # 22/12 (revisão): `read(n)` só devolve o controle com os n bytes; uma rede que pinga 1 byte por segundo segurava a vez de
+        # todo mundo sem o relógio ser olhado. `read1` devolve o que chegou, e o tempo sem resposta encolhe com o prazo.
+        while True:
+            if (resta := _resta()) <= 0:
+                raise RedeLenta("a rede está lenta demais")
+            if soquete is not None:
+                with contextlib.suppress(OSError):
+                    soquete.settimeout(max(0.05, min(TEMPO_REDE_S, resta)))
+            if not (b := r.read1(1 << 16)):
+                break
             n += len(b)
             if n > m["bytes"]:
                 raise BancoFora("arquivo maior que o catalogado")
-            if time.monotonic() > fim:
-                raise BancoFora("a rede está lenta demais")
             h.update(b)
             f.write(b)
     if n != m["bytes"] or h.hexdigest() != m["sha256"]:
@@ -328,7 +379,7 @@ def _nivelar(origem: pathlib.Path, destino: pathlib.Path, m: dict) -> float:
     if m["ganho"] + m["pico"] > -1.3:
         f += ",alimiter=limit=0.82:level=disabled:attack=5:release=60"        # -1,7 dBFS: sobra para o pico entre amostras
     r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(origem), "-vn", "-ac", "2", "-ar", "48000", "-af", f, "-ar", "48000",
-                        "-c:a", "pcm_s16le", str(destino)], capture_output=True, text=True, timeout=180, check=False)
+                        "-c:a", "pcm_s16le", str(destino)], capture_output=True, text=True, timeout=max(5.0, _resta()), check=False)
     if r.returncode != 0 or not destino.exists():
         raise BancoFora("a música veio mas não abriu")
     import soundfile as sf
@@ -340,14 +391,27 @@ def _nivelar(origem: pathlib.Path, destino: pathlib.Path, m: dict) -> float:
 
 @contextlib.contextmanager
 def _vez(cfg):
-    """Uma faixa por vez, entre threads e entre processos (a API e o worker dividem o volume)."""
+    """Uma faixa por vez, entre threads e entre processos (a API e o worker dividem o volume). Espera só até o prazo da chamada."""
     pasta = pathlib.Path(cfg.dados) / "biblioteca"
     pasta.mkdir(parents=True, exist_ok=True)
-    with _TRAVA, (pasta / ".banco_musicas.trava").open("w") as f:
-        with contextlib.suppress(ImportError, OSError):
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+    if not _TRAVA.acquire(timeout=max(0.0, _resta())):
+        raise BancoFora("outra música está chegando agora")
+    try:
+        with (pasta / ".banco_musicas.trava").open("w") as f:
+            while True:
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if _resta() <= 0:
+                        raise BancoFora("outra música está chegando agora") from None
+                    time.sleep(0.05)
+                except (ImportError, OSError):                   # volume sem flock: vale a vez entre threads
+                    break
+            yield
+    finally:
+        _TRAVA.release()
 
 
 def _arm(cfg):
@@ -355,44 +419,87 @@ def _arm(cfg):
     return armazenamento_de(cfg)
 
 
-def trazer(cfg, arm, ident: str) -> dict:
-    """A faixa no servidor, com a ficha completa em trilhas.json. Já está lá: devolve a ficha. Levanta BancoFora se não vier."""
-    global _rede_caiu_em
+def _apagar(arm, *chaves: str) -> None:
+    for ch in chaves:
+        with contextlib.suppress(Exception):
+            if arm.existe(ch):
+                arm.apagar(ch)
+
+
+def _mp3_guardado(arm, m: dict) -> bool:
+    """O original já está no servidor, inteiro (mesmo tamanho do catálogo)?"""
+    ch = chave_mp3(m["id"])
+    try:
+        return bool(arm.existe(ch)) and int(arm.tamanho(ch)) == int(m["bytes"])
+    except Exception:  # noqa: BLE001 - armazenamento que não responde: trata como ausente
+        return False
+
+
+def trazer(cfg, arm, ident: str, *, de_filme: bool = False, prazo_s: float | None = None) -> dict:
+    """A faixa no servidor, com a ficha completa em trilhas.json. Já está lá: devolve a ficha. Com o mp3 guardado não usa a rede.
+    `de_filme`: um filme que já existe toca esta música; vale mesmo com o banco desligado ou com a faixa retirada pelo dono (retirar
+    é «não use mais», não «estrague o que está pronto»). Levanta BancoFora se não vier, sempre antes de `prazo_s` (TEMPO_TOTAL_S)."""
     from motor import biblioteca as B
     m = catalogo()["musicas"].get(ident)
-    if m is None or not ligado():
+    if m is None or not (ligado() or de_filme):
         raise BancoFora(f"{ident} não está no banco de músicas")
-    with _vez(cfg):
-        item = next((t for t in B.ler(cfg, "trilha") if t.get("id") == ident), None)
-        if item and item.get("ativo") is False:
-            raise BancoFora(f"{ident} foi retirada da biblioteca")
-        if item and arm.existe(item["chave"]):
-            return item
-        if _rede_caiu_em and time.monotonic() - _rede_caiu_em < DESCANSO_REDE_S:
-            raise BancoFora("o endereço das músicas não respondeu há pouco")
-        abrir_espaco(cfg, arm, int(m["dur"] * 48000 * 4), m["bytes"])
-        try:
-            with tempfile.TemporaryDirectory(prefix="banco_", dir=_tmp(cfg)) as d:
-                mp3, wav = pathlib.Path(d) / "a.mp3", pathlib.Path(d) / "a.wav"
-                try:
-                    _baixar(m, mp3)
-                except BancoFora:
+    antes = getattr(_PRAZO, "fim", None)
+    _PRAZO.fim = time.monotonic() + (TEMPO_TOTAL_S if prazo_s is None else float(prazo_s))
+    try:
+        with _vez(cfg):
+            item = next((t for t in B.ler(cfg, "trilha") if t.get("id") == ident), None)
+            if item and item.get("ativo") is False and not de_filme:
+                raise BancoFora(f"{ident} foi retirada da biblioteca")
+            if item and arm.existe(item["chave"]):
+                return item
+            return _instalar(cfg, arm, m, item, de_filme)
+    except (OSError, subprocess.SubprocessError, B.BibliotecaOcupada) as e:
+        raise BancoFora(f"não consegui guardar a música ({type(e).__name__})") from e
+    finally:
+        if antes is None:
+            del _PRAZO.fim
+        else:
+            _PRAZO.fim = antes
+
+
+def _instalar(cfg, arm, m: dict, item: dict | None, de_filme: bool = False) -> dict:
+    """Baixa (se o mp3 não está guardado), nivela, grava mp3, WAV e ficha. Falhou em qualquer ponto: nada fica para trás."""
+    global _rede_caiu_em
+    from motor import biblioteca as B
+    ident, tinha = m["id"], _mp3_guardado(arm, m)
+    if not tinha and _rede_caiu_em and time.monotonic() - _rede_caiu_em < DESCANSO_REDE_S:
+        raise BancoFora("o endereço das músicas não respondeu há pouco")
+    abrir_espaco(cfg, arm, int(m["dur"] * 48000 * 4) + (0 if tinha else m["bytes"]), menos=ident, teto=not de_filme)
+    with tempfile.TemporaryDirectory(prefix="banco_", dir=_tmp(cfg)) as d:
+        mp3, wav = pathlib.Path(d) / "a.mp3", pathlib.Path(d) / "a.wav"
+        if tinha:
+            mp3 = pathlib.Path(arm.caminho_local(chave_mp3(ident)))
+        else:
+            try:
+                _baixar(m, mp3)
+            except Exception as e:                               # DNS, tempo, 404, 429, arquivo trocado...
+                if isinstance(e, BancoFora) and not isinstance(e, RedeLenta):
                     raise
-                except Exception as e:                          # DNS, tempo, 404, 429...
-                    _rede_caiu_em = time.monotonic()
-                    raise BancoFora(f"não consegui baixar a música ({type(e).__name__})") from e
-                dur = _nivelar(mp3, wav, m)
-                arm.gravar(chave_de(ident), wav)
-        except (OSError, subprocess.SubprocessError) as e:
-            raise BancoFora(f"não consegui guardar a música ({type(e).__name__})") from e
-        _rede_caiu_em = 0.0
-        item = {**ficha(m), "dur": round(dur, 2), "sha256_origem": m["sha256"], "bytes_wav": int(dur * 48000 * 4), "baixada_em": B._agora()}
-        item.pop("no_servidor")
-        item["licenca"]["registrado_em"] = B._agora()
-        with B._TRAVA:
-            B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") != ident] + [item])
-        log.info("música do banco no servidor: %s (%s, %s)", ident, m["titulo"], m["autor"])
-        return item
+                _rede_caiu_em = time.monotonic()
+                raise e if isinstance(e, BancoFora) else BancoFora(f"não consegui baixar a música ({type(e).__name__})") from e
+            _rede_caiu_em = 0.0
+        dur = _nivelar(mp3, wav, m)
+        novo = {**ficha(m), "dur": round(dur, 2), "sha256_origem": m["sha256"], "bytes_wav": int(dur * 48000 * 4), "baixada_em": B._agora()}
+        novo.pop("no_servidor")
+        novo["licenca"]["registrado_em"] = B._agora()
+        if item and item.get("ativo") is False:                  # voltou só para o filme antigo: continua retirada
+            novo.update(ativo=False, retirado_em=item.get("retirado_em"))
+        try:
+            if not tinha:
+                arm.gravar(chave_mp3(ident), mp3, mover=True)    # `mover`: a cópia de trabalho vira a definitiva, sem o dobro de disco
+            arm.gravar(chave_de(ident), wav, mover=True)
+            with B.trava(cfg):
+                B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") != ident] + [novo])
+        except BaseException:
+            _apagar(arm, chave_de(ident), *([] if tinha else [chave_mp3(ident)]))
+            raise
+    log.info("música do banco no servidor: %s (%s, %s)", ident, m["titulo"], m["autor"])
+    return novo
 
 
 def _tmp(cfg) -> str:
@@ -420,80 +527,135 @@ def _ultimo_uso(cfg) -> dict[str, float]:
     out: dict[str, float] = {}
     for i in itens:
         with contextlib.suppress(ValueError, TypeError):
-            out[i["trilha"]] = max(out.get(i["trilha"], 0.0), calendar.timegm(time.strptime(str(i.get("em")), "%Y-%m-%dT%H:%M:%SZ")))
+            quando = float(calendar.timegm(time.strptime(str(i.get("em")), "%Y-%m-%dT%H:%M:%SZ")))
+            for x in B._ids_da_anotacao(i):
+                out[x] = max(out.get(x, 0.0), quando)
     return out
 
 
-def abrir_espaco(cfg, arm, precisa: int, de_passagem: int = 0, agora: float | None = None) -> list[str]:
-    """Deixa caber mais `precisa` bytes no teto do banco e no volume (que ainda segura o mp3 e a cópia de trabalho por uns segundos). Só saem faixas DESTE banco, da usada há mais tempo para a mais
-    nova, nunca a de filme recente nem a que acabou de chegar. Não coube: BancoFora (a escolha cai no que já está no servidor)."""
+def abrir_espaco(cfg, arm, precisa: int, agora: float | None = None, menos: str | None = None,
+                 teto: bool = True) -> list[str]:
+    """Deixa caber mais `precisa` bytes no teto do banco e no volume. Devolve os ids que perderam alguma coisa. Ordem:
+    1. o WAV de quem tem o mp3 guardado, do parado há mais tempo ao mais novo (volta sem rede; só o de hoje não sai);
+    2. a faixa inteira que não toca em versão entregue e está parada há RECENTE_DIAS (volta a ser só uma ficha do banco).
+    Faixa retirada pelo dono e trilha que não é do banco nunca entram na conta. Não coube: BancoFora.
+    `teto=False` (a música é de um filme pronto): abre o espaço que der, e só a falta de disco de verdade recusa."""
     import calendar
 
     from motor import biblioteca as B
     agora = time.time() if agora is None else agora
-    uso = _ultimo_uso(cfg)
+    uso, entregues = _ultimo_uso(cfg), B.tocadas_em_entregas(cfg)
 
     def chegou(t) -> float:
         try:
             return float(calendar.timegm(time.strptime(str(t.get("baixada_em")), "%Y-%m-%dT%H:%M:%SZ")))
         except ValueError:
             return agora                                         # sem data confiável: trata como nova (não sai)
+
+    def tam(ch: str) -> int:
+        return int(arm.tamanho(ch)) if arm.existe(ch) else 0
     minhas = [t for t in B.ler(cfg, "trilha") if do_banco(t.get("id")) and t.get("origem") == "banco" and t.get("baixada_em")
-              and t.get("chave") == chave_de(t["id"]) and arm.existe(t["chave"])]
-    total = sum(int(t.get("bytes_wav") or 0) for t in minhas)
-    podem = sorted((t for t in minhas if agora - uso.get(t["id"], 0.0) > RECENTE_DIAS * 86400 and agora - chegou(t) > CARENCIA_S),
-                   key=lambda t: uso.get(t["id"], chegou(t)))
+              and t.get("ativo") is not False and t.get("chave") == chave_de(t["id"])]
+    ocupa = {t["id"]: [max(tam(t["chave"]), int(t.get("bytes_wav") or 0)) if arm.existe(t["chave"]) else 0, tam(chave_mp3(t["id"]))] for t in minhas}
+
+    def lido(ch: str) -> float:                                  # `de_volta` marca a hora no arquivo: remontagem de filme antigo em curso
+        with contextlib.suppress(Exception):
+            return pathlib.Path(arm.caminho_local(ch)).stat().st_mtime
+        return 0.0
+    mexida = {t["id"]: max(chegou(t), uso.get(t["id"], 0.0)) for t in minhas}
+    em_uso = {t["id"] for t in minhas if agora - lido(t["chave"] + USO) < CARENCIA_S}
+    fila = sorted((t["id"] for t in minhas if t["id"] != menos), key=mexida.get)
 
     def falta() -> bool:
-        return total + precisa > _teto() or shutil.disk_usage(cfg.dados).free - 2 * precisa - de_passagem < FOLGA_LIVRE
-    sairam = []
-    while falta() and podem:
-        t = podem.pop(0)
-        arm.apagar(t["chave"])
-        total -= int(t.get("bytes_wav") or 0)
-        sairam.append(t["id"])
-    if sairam:
-        with B._TRAVA:                                           # volta a ser só uma ficha do banco (baixa de novo se for escolhida)
-            B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") not in sairam or t.get("ativo") is False])
-        log.info("banco de músicas: saíram %s para abrir espaço", ", ".join(sairam))
-    if falta():
+        return sum(map(sum, ocupa.values())) + precisa > _teto() or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_LIVRE
+    saiu, sumiu = [], []
+    for i in fila:
+        if falta() and i not in em_uso and ocupa[i][0] and ocupa[i][1] and agora - mexida[i] > CARENCIA_S:
+            _apagar(arm, chave_de(i), chave_de(i) + USO)
+            ocupa[i][0] = 0
+            saiu.append(i)
+    for i in fila:
+        if falta() and i not in em_uso and sum(ocupa[i]) and i not in entregues and agora - mexida[i] > RECENTE_DIAS * 86400:
+            _apagar(arm, chave_de(i), chave_de(i) + USO, chave_mp3(i))
+            ocupa[i] = [0, 0]
+            sumiu.append(i)
+    if sumiu:
+        with B.trava(cfg):
+            B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") not in sumiu or t.get("ativo") is False])
+    if saiu or sumiu:
+        log.info("banco de músicas: abriu espaço com %s", ", ".join(dict.fromkeys(saiu + sumiu)))
+    if falta() and (teto or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_LIVRE):
         raise BancoFora("sem espaço para mais uma música no servidor")
-    return sairam
+    return list(dict.fromkeys(saiu + sumiu))
 
 
-def garantir(t: dict | None, trilhas: list[dict], escolher_entre, *, cfg=None, arm=None) -> tuple[dict | None, list[str]]:
+def garantir(t: dict | None, trilhas: list[dict], escolher_entre, *, cfg=None, arm=None, de_filme: bool = False) -> tuple[dict | None, list[str]]:
     """A trilha escolhida, com o áudio no servidor. Trilha que já estava lá passa direto. Não veio: `escolher_entre(lista)` escolhe de
-    novo só entre as que estão no servidor, e o aviso diz o que aconteceu. Nunca levanta."""
+    novo só entre as que o servidor tem (com o áudio, ou com o mp3 guardado), e o aviso diz o que aconteceu. Nunca levanta."""
     if not t or t.get("no_servidor") is not False:
         return t, []
+
+    def chegou(x: dict, **kw) -> dict:
+        item = trazer(cfg, arm, x["id"], de_filme=de_filme, **kw)
+        for i, y in enumerate(trilhas):                          # quem lê a mesma lista depois (emendas, rivais) já a vê no servidor
+            if y.get("id") == x["id"]:
+                trilhas[i] = item
+        return item
     try:
         if cfg is None:
             from motor import config
             cfg = config.carregar()
-        item = trazer(cfg, arm or _arm(cfg), t["id"])
-        for i, x in enumerate(trilhas):                          # quem lê a mesma lista depois (emendas, rivais) já a vê no servidor
-            if x.get("id") == t["id"]:
-                trilhas[i] = item
-        return item, []
+        arm = arm or _arm(cfg)
+        return chegou(t), []
     except Exception as e:  # noqa: BLE001 - música que não veio nunca derruba o filme
         motivo = str(e) if isinstance(e, BancoFora) else f"erro {type(e).__name__}"
         log.warning("música %s do banco não veio: %s", t.get("id"), e)
-        aqui = [x for x in trilhas if x.get("no_servidor") is not False]
+    novo, av = None, []
+    for com_mp3 in (True, False):
+        aqui = [x for x in trilhas if x.get("id") != t["id"] and (x.get("no_servidor") is not False
+                or com_mp3 and arm is not None and do_banco(x.get("id")) and _mp3_guardado(arm, catalogo()["musicas"][x["id"]]))]
         novo, av = escolher_entre(aqui) if aqui else (None, [])
-        return novo, [f"a música escolhida ({t.get('titulo') or t.get('id')}) não chegou ao servidor: {motivo}; "
-                      + (f"entrou {novo.get('id')}, a melhor que já estava aqui" if novo else "o filme sai sem música")] + av
+        if not novo or novo.get("no_servidor") is not False:
+            break
+        try:
+            novo = chegou(novo, prazo_s=20)
+            break
+        except Exception:  # noqa: BLE001 - nem a do mp3 guardado: na volta seguinte só as que já têm o áudio
+            novo = None
+    return novo, [f"a música escolhida ({t.get('titulo') or t.get('id')}) não chegou ao servidor: {motivo}; "
+                  + (f"entrou {novo.get('id')}, a melhor que já estava aqui" if novo else "o filme sai sem música")] + av
 
 
-def de_volta(chave: str, arm) -> bool:
-    """Filme antigo cuja faixa saiu por espaço: traz de novo antes de montar. True se o áudio está no servidor agora."""
+def ficha_da_chave(chave: str | None, cfg=None) -> dict | None:
+    """A música que um EDL pronto toca, esteja ela ativa, retirada ou fora do servidor (para o filme continuar com ela)."""
+    m = re.fullmatch(r"biblioteca/trilhas/([a-z0-9][a-z0-9_-]{1,40})\.wav", str(chave or ""))
+    if not m:
+        return None
+    from motor import biblioteca as B
+    from motor import config
+    cfg = cfg or config.carregar()
+    item = next((t for t in B.ler(cfg, "trilha") if t.get("chave") == chave), None)
+    if item is not None:
+        return {**item, "no_servidor": False} if do_banco(m[1]) else item
+    return ficha(catalogo()["musicas"][m[1]]) if do_banco(m[1]) else None
+
+
+def de_volta(chave: str, arm, prazo_s: float | None = None) -> bool:
+    """Filme pronto cuja faixa saiu por espaço: traz de novo antes de montar (do mp3 guardado, sem rede). True se o áudio está no
+    servidor. Vale com o banco desligado e com a faixa retirada: o filme que já existe não muda."""
     m = re.fullmatch(r"biblioteca/trilhas/(" + re.escape(PREFIXO) + r"[a-z0-9_-]{1,38})\.wav", str(chave or ""))
     if not m or not do_banco(m[1]):
         return False
     try:
+        from motor import config
+        cfg = config.carregar()
+        if not (hasattr(arm, "existe") and hasattr(arm, "gravar") and hasattr(arm, "tamanho")):
+            arm = _arm(cfg)
+        with contextlib.suppress(Exception):                     # alguém vai ler este áudio agora: a limpeza não o tira debaixo da montagem
+            arm.gravar(chave + USO, io.BytesIO(b"."))
         if arm.existe(chave):
             return True
-        from motor import config
-        trazer(config.carregar(), arm, m[1])
+        trazer(cfg, arm, m[1], de_filme=True, prazo_s=prazo_s)
         return True
     except Exception as e:  # noqa: BLE001 - quem monta trata a falta do arquivo como sempre tratou
         log.warning("a música %s não voltou: %s", m[1], e)

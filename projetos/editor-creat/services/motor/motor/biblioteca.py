@@ -11,6 +11,7 @@ Regra: nada toca num filme sem licença registrada que permita uso comercial (v�
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -27,7 +28,49 @@ TIPOS_LICENCA = {"propria": "gravada ou composta pela creat.MTT", "comprada": "b
 NOMES_SFX = ("abre", "chip", "cta", "embaralha", "impacto", "risco", "whoosh_curto", "hit_boom_grave")
 ID_OK = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 SR = 48000
-_TRAVA = threading.Lock()
+_TRAVA = threading.RLock()
+_NA_TRAVA = threading.local()
+ESPERA_TRAVA_S = 30.0
+
+
+class BibliotecaOcupada(RuntimeError):
+    """Outro processo segurou o índice da biblioteca além do prazo. Quem chamou tenta de novo; nada foi gravado."""
+
+
+@contextlib.contextmanager
+def trava(cfg, espera_s: float | None = None):
+    """22/12 (revisão): UM dono por vez de todo ler-alterar-gravar da biblioteca, entre threads E entre processos. A API e o worker
+    são processos diferentes sobre o mesmo volume: com a trava só de thread, a trilha que o dono retirava pela tela voltava quando
+    o worker gravava a lista que tinha lido antes. Reentrante na mesma thread; com prazo, para ninguém ficar parado para sempre."""
+    fim = time.monotonic() + (ESPERA_TRAVA_S if espera_s is None else float(espera_s))
+    if not _TRAVA.acquire(timeout=max(0.0, fim - time.monotonic())):
+        raise BibliotecaOcupada("a biblioteca está ocupada; tente de novo em instantes")
+    arq = None
+    try:
+        _NA_TRAVA.n = getattr(_NA_TRAVA, "n", 0) + 1
+        if _NA_TRAVA.n == 1:
+            try:
+                import fcntl
+                _raiz(cfg).mkdir(parents=True, exist_ok=True)
+                arq = (_raiz(cfg) / ".trava").open("w")
+            except (ImportError, OSError):                       # volume sem flock: vale a trava de thread, como antes
+                arq = None
+            while arq is not None:
+                try:
+                    fcntl.flock(arq, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= fim:
+                        raise BibliotecaOcupada("a biblioteca está ocupada; tente de novo em instantes") from None
+                    time.sleep(0.05)
+                except OSError:
+                    break
+        yield
+    finally:
+        _NA_TRAVA.n -= 1
+        if arq is not None:
+            arq.close()                                          # fechar solta o flock
+        _TRAVA.release()
 
 
 def _agora() -> str:
@@ -135,8 +178,8 @@ def trilhas_disponiveis(cfg, arm=None) -> tuple[list[dict], list[str]]:
     baixadas quando escolhidas. Faixa do banco que saiu por espaço não é aviso de áudio perdido: ela volta a ser ficha do banco."""
     from motor import acervo_musicas as AM
     ok, fora = trilhas_validas(cfg, arm)
-    if not AM.ligado():
-        return ok, fora
+    if not AM.ligado():                                         # desligado: nem as do banco que já estavam baixadas entram em filme novo
+        return [t for t in ok if not AM.do_banco(t.get("id"))], [f for f in fora if not f.startswith(f"trilha {AM.PREFIXO}")]
     return AM.juntar(ok, ler(cfg, "trilha")), [f for f in fora if not f.startswith(f"trilha {AM.PREFIXO}")]
 
 
@@ -262,7 +305,7 @@ def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenc
                 ouvida = musica.mapa(*ler_wav(wav), bpm, fase)
             except Exception:  # noqa: BLE001 - música sem mapa continua valendo (corte na batida como antes)
                 ouvida = {}
-        with _TRAVA:
+        with trava(cfg):
             itens = ler(cfg, tipo)
             if not (tipo == "trilha" and ident is not None):
                 ident = nome if tipo == "sfx" else _ident(titulo, {i.get("id") for i in itens})
@@ -296,7 +339,7 @@ def registrar(cfg, arm, arquivo: pathlib.Path, *, tipo: str, titulo: str, licenc
 
 
 def retirar(cfg, tipo: str, ident: str) -> bool:
-    with _TRAVA:
+    with trava(cfg):
         itens = ler(cfg, tipo)
         achou = False
         for i in itens:
@@ -349,7 +392,7 @@ CLIMAS_CANONICOS: dict[str, tuple[str, ...]] = {
                "compras", "alegre", "divertido", "feliz", "produto", "encarte"),
     "cinematografico": ("cinematografico", "cinema", "epico", "trailer", "dramatico", "grandioso", "suspense", "tensao", "revelacao",
                         "filme", "abertura", "heroico", "misterio"),
-    "lofi": ("lofi", "lo-fi", "calmo", "suave", "relaxado", "tranquilo", "chill", "bastidor", "cafe", "aconchegante", "leve",
+    "lofi": ("lofi", "lo-fi", "calmo", "calma", "relaxante", "tranquila", "sereno", "serena", "suave", "relaxado", "tranquilo", "chill", "bastidor", "cafe", "aconchegante", "leve",
              "intimista", "ambiente", "jazz"),
     "urbano": ("urbano", "hip hop", "hiphop", "trap", "rap", "rua", "street", "confiante", "atitude", "808", "moda", "boom bap",
                "drill", "grave"),
@@ -648,13 +691,22 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
         c_alvo = c_alvo or clima_canonico(t.get("clima"))
         energia = energia or t.get("energia")
 
-    def custo(t: dict) -> float:
+    def custo(t: dict, sorteio: bool = True) -> float:
         ct = clima_canonico(t.get("clima"))
         c = 0.0 if not c_alvo or ct == c_alvo else (1.6 if ct else 1.2)
         e = t.get("energia")
         if energia and e:
             c += 0.6 * abs(int(e) - int(energia))
-        return c + AM.custo_do_pedido(t, pedido) + 0.35 * _sorteio(semente, str(t.get("id")))
+        return c + (AM.custo_do_pedido(t, pedido) if AM.ligado() else 0.0) + (0.35 * _sorteio(semente, str(t.get("id"))) if sorteio else 0.0)
+
+    def melhor(lista: list[dict]) -> dict:
+        """22/12 (revisão): com centenas de gravações, uma ficha um pouco mais certa ganhava em todo projeto («samba» deu a mesma
+        faixa em 40 de 40). Entre as que empatam perto da melhor, quem decide é o projeto."""
+        if not AM.ligado():
+            return min(lista, key=custo)
+        c = {id(t): custo(t, sorteio=False) for t in lista}
+        corte = min(c.values()) + AM.EMPATE
+        return min((t for t in lista if c[id(t)] <= corte), key=lambda t: _sorteio(semente, str(t.get("id"))))
 
     def _livres(fora: set) -> list[dict]:
         # 15/12 (revisão da onda 2): trilha sem ficha (sem clima e sem energia, como a 70-abas de antes do acervo) só toca quando
@@ -683,7 +735,7 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
         if pedida and pedida not in por_id:
             avisos.insert(0, f"trilha {pedida} não está no acervo; usei {escolha.get('id')}")
         return escolha, avisos
-    escolha = min(livres, key=custo)
+    escolha = melhor(livres)
     if c_alvo and clima_canonico(escolha.get("clima")) != c_alvo:
         avisos.append(f"não há trilha de clima {c_alvo} livre no acervo; usei {escolha.get('id')} ({escolha.get('clima') or 'sem clima'})")
     if pedida and pedida in rec:
@@ -694,7 +746,7 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
                       f"{escolha.get('energia') or '?'}), do mesmo clima e energia parecida")
     elif not pedida and mes:
         # a escolha sem o filtro do mês: se ela era uma das entregues no mês, a troca fica registrada (vai para qa.riscos)
-        ideal = min(_livres(set(rec)) or livres, key=custo)
+        ideal = melhor(_livres(set(rec)) or livres)
         if ideal.get("id") in mes and ideal.get("id") != escolha.get("id"):
             avisos.append(f"trilha {ideal.get('id')} tocou num filme entregue em {_dia(mes[ideal.get('id')])} (outro projeto, "
                           f"últimos {JANELA_MES_DIAS} dias); troquei sozinho por {escolha.get('id')} "
@@ -707,17 +759,19 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
 def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | None = None, projeto: str | None = None,
                         recentes: list[str] | None = None, respeitar_pedida: bool = False, cfg=None,
                         mes: dict[str, str] | None = None, sugerida: dict | None = None,
-                        manter: bool = False) -> tuple[dict | None, list[str]]:
+                        manter: bool = False, natal: bool | None = None) -> tuple[dict | None, list[str]]:
     """O que o resolvedor chama (no lugar de `_trilha`): lê `trilha.id`/`ids`, `clima` e `curva` da direção e devolve
     (trilha, avisos). `recentes` None: lê o livro de uso do cliente (`recentes`), fora o projeto atual. `mes` None (17/12,
     onda 11): lê do livro as trilhas de filmes ENTREGUES de outros projetos nos últimos 30 dias (`usadas_em_entregas`).
     22/12: `sugerida` = a `musica_sugerida` do catálogo (leitura do material), que completa gênero e andamento. `manter` = direção
-    guardada (ajuste, conserto): sem id pedido, fica a música que o filme já tocava; sem isso a chegada do banco de gravações
-    trocaria a música de filme pronto num ajuste de legenda."""
+    guardada (ajuste, conserto): fica a música que o filme já tocava, com ou sem id na direção (o id pode ser de uma que o motor já
+    tinha trocado); sem isso um ajuste de legenda trocava a música de filme pronto. `natal`: o pedido do dono fala em Natal? (None:
+    só a direção diz.) Com o banco desligado, tudo isto fica fora e a escolha é a de antes."""
     from motor import acervo_musicas as AM
     dt = dt or {}
     pedida = dt.get("id") or (dt.get("ids") or [None])[0]
-    if manter and not pedida and projeto:
+    ligado = AM.ligado()
+    if ligado and manter and projeto and not dt.get("par") and not respeitar_pedida:
         try:
             from motor import config
             atual = trilha_do_projeto(cfg or config.carregar(), projeto)
@@ -726,7 +780,13 @@ def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | 
         achou = next((t for t in trilhas if atual and t.get("id") == atual), None)
         if achou:
             return achou, []
-    pd = AM.ler_pedido(dt, sugerida)
+    pd = AM.ler_pedido(dt, sugerida) if ligado else {"clima": None, "energia": _energia_alvo(dt)}
+    avisos: list[str] = []
+    if ligado and pedida and not respeitar_pedida and not natal and not AM.fala_de_natal(dt.get("clima"), (sugerida or {}).get("frase")):
+        t = next((t for t in trilhas if t.get("id") == pedida), None)
+        if (t or {}).get("genero") == "natal":
+            avisos.append(f"a música {pedida} é de Natal e o pedido não fala em Natal: escolhi outra do mesmo clima")
+            pedida = None
     if mes is None and recentes is not None:
         mes = {}                                     # chamada de bancada com recentes à mão: sem ler o livro
     if mes is None:
@@ -752,8 +812,9 @@ def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | 
                     recentes = [r for r in recentes if r != pedida]
             except Exception:  # noqa: BLE001 - sem o livro, escolhe só por clima e energia
                 recentes = []
-    return escolher(trilhas, pedida=pedida, clima=pd["clima"] or dt.get("clima"), energia=pd["energia"], recentes=recentes,
-                    semente=str(projeto or ""), respeitar_pedida=respeitar_pedida, mes=mes, pedido=pd)
+    t, av = escolher(trilhas, pedida=pedida, clima=pd["clima"] or dt.get("clima"), energia=pd["energia"], recentes=recentes,
+                     semente=str(projeto or ""), respeitar_pedida=respeitar_pedida, mes=mes, pedido=pd)
+    return t, avisos + av
 
 
 def sugerir_troca(trilhas: list[dict], atual: str | None, *, clima: str | None = None, energia: int | None = None,
@@ -775,15 +836,28 @@ def _arq_uso(cfg) -> pathlib.Path:
     return _raiz(cfg) / "uso_trilhas.json"
 
 
+def ids_do_edl(edl: dict | None, trilhas: list[dict] | None = None) -> list[str]:
+    """Todas as músicas que a versão toca (a principal e as `faixas` das outras cenas), na ordem do filme."""
+    tr = (edl or {}).get("trilha") or {}
+    de = {t.get("chave"): t.get("id") for t in trilhas or []}
+    chaves = [c for c in [tr.get("chave")] + [f.get("chave") for f in tr.get("faixas") or [] if isinstance(f, dict)] if c]
+    return list(dict.fromkeys(de.get(c) or pathlib.PurePosixPath(str(c)).stem for c in chaves))
+
+
+def _ids_da_anotacao(i: dict) -> list[str]:
+    return list(dict.fromkeys(x for x in [i.get("trilha")] + list(i.get("faixas") or []) if x))
+
+
 def anotar_uso(cfg, *, cliente: str | None, projeto: str, versao: str, trilha: str | None, entregue: bool = False,
-               em: str | None = None) -> None:
+               em: str | None = None, faixas: list[str] | None = None) -> None:
     """Registra a trilha de uma versão (chamar quando o EDL da versão é gravado). Mesmo projeto+versão substitui.
     17/12 (onda 11): `entregue=True` (etapa de entrega) grava também `entregue_em`; é o que a regra do mês lê
-    (`usadas_em_entregas`). Uma anotação nova da mesma versão sem `entregue` não apaga a marca de entregue."""
+    (`usadas_em_entregas`). Uma anotação nova da mesma versão sem `entregue` não apaga a marca de entregue.
+    22/12: `faixas` = todas as músicas do filme; sem isto só a primeira contava e a segunda voltava no filme seguinte do cliente."""
     if not trilha or not projeto:
         return
     from motor.entregas_r2 import slug
-    with _TRAVA:
+    with trava(cfg):
         arq = _arq_uso(cfg)
         try:
             itens = json.loads(arq.read_text(encoding="utf-8"))
@@ -793,6 +867,11 @@ def anotar_uso(cfg, *, cliente: str | None, projeto: str, versao: str, trilha: s
         itens = [i for i in itens if not (i.get("projeto") == projeto and i.get("versao") == versao)]
         novo = {"cliente": slug(cliente) if cliente else None, "projeto": projeto, "versao": versao, "trilha": trilha,
                 "em": em or _agora()}
+        outras = [x for x in dict.fromkeys(faixas or []) if x and x != trilha]
+        if not outras and antes and antes.get("trilha") == trilha:       # a entrega que só sabe a principal não apaga as outras
+            outras = list(antes.get("faixas") or [])
+        if outras:
+            novo["faixas"] = outras
         if entregue:
             novo["entregue_em"] = em or _agora()
         elif antes and antes.get("entregue_em") and antes.get("trilha") == trilha:
@@ -816,16 +895,16 @@ def recentes_do_cliente(cfg, cliente: str | None, *, fora_projeto: str | None = 
     except (OSError, ValueError):
         return []
     filmes: list[str] = []
-    ultima: dict[str, str] = {}
+    ultima: dict[str, list[str]] = {}
     for i in reversed(itens):                                   # do mais novo para o mais velho
         p = i.get("projeto")
         if i.get("cliente") != alvo or not p or p == fora_projeto or p in ultima:
             continue
-        ultima[p] = i.get("trilha")
+        ultima[p] = _ids_da_anotacao(i)
         filmes.append(p)
         if len(filmes) >= n:
             break
-    return list(dict.fromkeys(ultima[p] for p in filmes if ultima.get(p)))
+    return list(dict.fromkeys(x for p in filmes for x in ultima.get(p) or []))
 
 
 def entregues_do_banco(cfg) -> set[tuple[str, str]]:
@@ -867,9 +946,19 @@ def usadas_em_entregas(cfg, *, fora_projeto: str | None = None, dias: int = JANE
             ts = calendar.timegm(time.strptime(str(quando), "%Y-%m-%dT%H:%M:%SZ"))
         except ValueError:
             continue
-        if ts >= limite and str(quando) > out.get(tid, ""):
-            out[tid] = str(quando)
+        for x in _ids_da_anotacao(i) if ts >= limite else ():
+            out[x] = max(str(quando), out.get(x, ""))
     return out
+
+
+def tocadas_em_entregas(cfg) -> set[str]:
+    """22/12: toda música que toca num filme ENTREGUE, de qualquer data (acervo_musicas nunca apaga o original dela)."""
+    try:
+        itens = json.loads(_arq_uso(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    ent = entregues_do_banco(cfg)
+    return {x for i in itens if i.get("entregue_em") or (i.get("projeto"), i.get("versao")) in ent for x in _ids_da_anotacao(i)}
 
 
 def anotar_entrega(cfg, *, projeto: str, versao: str, edl: dict, trilhas: list[dict], cliente: str | None = None) -> str | None:
@@ -877,11 +966,11 @@ def anotar_entrega(cfg, *, projeto: str, versao: str, edl: dict, trilhas: list[d
     chave = ((edl or {}).get("trilha") or {}).get("chave")
     if not chave:
         return None
-    tid = next((t.get("id") for t in trilhas if t.get("chave") == chave), None) or pathlib.PurePosixPath(str(chave)).stem
+    ids = ids_do_edl(edl, trilhas)
     if cliente is None:
         cliente = ((edl.get("origem") or {}).get("marca") or {}).get("slug")
-    anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=tid, entregue=True)
-    return tid
+    anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=ids[0], entregue=True, faixas=ids[1:])
+    return ids[0]
 
 
 def trilha_do_projeto(cfg, projeto: str | None) -> str | None:
@@ -935,8 +1024,9 @@ def preencher_uso_dos_edls(cfg, arm, *, cliente_de=None, criado_de=None, valer: 
             cli = MARCA._achar_cliente(txt, MARCA._clientes_conhecidos(None))
         cli = cli or MARCA.SLUG_CASA
         em = (criado_de(p, v) if criado_de else None) or f"0000-v{int(v[1:]):05d}"
-        achados.append({"cliente": slug(cli) if cli else None, "projeto": p, "versao": v, "trilha": tid, "em": em})
-    with _TRAVA:
+        outras = [x for x in ids_do_edl(edl, trilhas) if x != tid]
+        achados.append({"cliente": slug(cli) if cli else None, "projeto": p, "versao": v, "trilha": tid, "em": em, **({"faixas": outras} if outras else {})})
+    with trava(cfg):
         arq = _arq_uso(cfg)
         try:
             itens = json.loads(arq.read_text(encoding="utf-8"))
@@ -962,9 +1052,9 @@ def anotar_uso_do_edl(cfg, *, cliente: str | None, projeto: str, versao: str, ed
     chave = ((edl or {}).get("trilha") or {}).get("chave")
     if not chave:
         return None
-    tid = next((t.get("id") for t in trilhas if t.get("chave") == chave), None) or pathlib.PurePosixPath(str(chave)).stem
-    anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=tid)
-    return tid
+    ids = ids_do_edl(edl, trilhas)
+    anotar_uso(cfg, cliente=cliente, projeto=projeto, versao=versao, trilha=ids[0], faixas=ids[1:])
+    return ids[0]
 
 
 # ================================================================ acervo grande: pacote com vários tipos (onda 3, 15/12)
@@ -1361,7 +1451,7 @@ def registrar_midia(cfg, arm, arquivo: pathlib.Path, *, tipo: str, ident: str, t
         raise ValueError(prob)
     campos = completar_pelo_pacote(tipo, ident, conferir_ficha(tipo, arquivo, ficha))
     chave = f"biblioteca/{PASTA_TIPO[tipo]}/{ident}{arquivo.suffix.lower()}"
-    with _TRAVA:
+    with trava(cfg):
         itens = ler(cfg, tipo)
         arm.gravar(chave, arquivo)
         item = {"id": ident, "tipo": tipo, "titulo": (titulo or ident).strip()[:80], "chave": chave, "ativo": True, **campos,
@@ -1792,7 +1882,7 @@ def atualizar_ficha(cfg, tipo: str, ident: str, arq: pathlib.Path, f: dict) -> b
     if tipo not in CAMPOS_META:
         return False
     campos = conferir_ficha(tipo, arq, f)
-    with _TRAVA:
+    with trava(cfg):
         itens = ler(cfg, tipo)
         velho = next((x for x in itens if x.get("id") == ident), None)
         if velho is None:

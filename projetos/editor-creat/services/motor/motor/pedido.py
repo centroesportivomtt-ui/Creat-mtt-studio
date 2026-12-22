@@ -176,6 +176,11 @@ def _formato_pedido(txt: str) -> str | None:
     return "1:1" if w.startswith("quadrad") else "9:16" if w in ("vertical", "em pe", "retrato") else "16:9"
 
 
+def fala_da_musica(texto: str | None) -> bool:
+    """22/12: o texto do dono fala da música do filme (não do som em geral)?"""
+    return bool(re.search(r"\b(?:musicas?|trilhas?)\b", _n(texto)))
+
+
 def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None) -> dict:
     """Leitura do pedido: {classe, itens[], manter[], avisos[], vago}. Função pura, sem custo de API.
     `n_trilhas`: quantas músicas a biblioteca tem (1 = trocar a música não vai mudar nada: vira aviso).

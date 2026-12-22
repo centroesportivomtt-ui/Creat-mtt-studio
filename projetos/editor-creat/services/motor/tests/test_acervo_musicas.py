@@ -126,9 +126,16 @@ def test_a_sintetizada_fica_na_reserva_mas_ganha_de_gravada_do_clima_errado(banc
 
 
 def test_nao_repete_a_dos_ultimos_filmes_do_cliente(banco):
-    B.anotar_uso(banco.cfg, cliente="Açougue", projeto="p_velho", versao="v1", trilha="bm-samba-da-feira")
-    t, _ = B.escolher_da_direcao(armazem_b.trilhas(banco.cfg), {"clima": "samba brasileiro"}, cliente="Açougue", projeto="p_novo", cfg=banco.cfg)
-    assert t["id"] == "bm-rede-na-varanda"
+    """E conta TODAS as músicas do filme: a segunda (a da outra cena) voltava em todo filme do cliente (prova p3 da revisão)."""
+    lista, dt = armazem_b.trilhas(banco.cfg), {"clima": "samba brasileiro"}
+    edl = {"trilha": {"chave": AM.chave_de("bm-festa-na-loja"), "faixas": [{"chave": AM.chave_de("bm-festa-na-loja")},
+                                                                         {"chave": AM.chave_de("bm-samba-da-feira")}]}}
+    B.anotar_uso_do_edl(banco.cfg, cliente="Açougue", projeto="p_velho", versao="v1", edl=edl, trilhas=lista)
+    assert B.recentes_do_cliente(banco.cfg, "Açougue") == ["bm-festa-na-loja", "bm-samba-da-feira"]
+    assert B.escolher_da_direcao(lista, dt, cliente="Açougue", projeto="p_novo", cfg=banco.cfg)[0]["id"] == "bm-rede-na-varanda"
+    # a entrega, que às vezes só sabe a principal, não apaga a segunda; e as duas contam no mês para os outros clientes
+    B.anotar_entrega(banco.cfg, projeto="p_velho", versao="v1", edl={"trilha": {"chave": edl["trilha"]["chave"]}}, trilhas=lista, cliente="Açougue")
+    assert set(B.usadas_em_entregas(banco.cfg)) == B.tocadas_em_entregas(banco.cfg) == {"bm-festa-na-loja", "bm-samba-da-feira"}
 
 
 def test_leitura_do_material_completa_o_que_a_direcao_nao_disse(banco):
@@ -141,12 +148,64 @@ def test_leitura_do_material_completa_o_que_a_direcao_nao_disse(banco):
     assert (p["clima"], p["genero"], p["energia"], p["bpm"]) == ("varejo", "pop", 4, 110.0)
 
 
+def test_projetos_diferentes_nao_saem_todos_com_a_mesma_musica(monkeypatch):
+    """Prova p2: «samba» deu a mesma faixa em 40 de 40 projetos. Entre as que servem de verdade, o projeto sorteia."""
+    monkeypatch.setenv("EDITOR_BANCO_MUSICAS", "1")
+    todas = [AM.ficha(m) for m in AM.catalogo()["musicas"].values()]
+    for clima, genero in (("tropical, samba, 100 a 120 bpm, energia 4", "latino"), ("sax romântico", "romantico"), ("cômico, divertido", "comico")):
+        saiu = [B.escolher_da_direcao(todas, {"clima": clima}, projeto=f"p{i}", recentes=[])[0] for i in range(40)]
+        vezes = [sum(t["id"] == i for t in saiu) for i in {t["id"] for t in saiu}]
+        assert len(vezes) >= 4 and max(vezes) <= 20 and {t["genero"] for t in saiu} == {genero}, clima
+
+
+@pytest.mark.parametrize("texto", ["música calma para clínica", "relaxante", "bem tranquila", "calmo", "uma coisa serena"])
+def test_calma_vira_clima(texto):
+    assert B.clima_canonico(texto) == "lofi" and AM.ler_pedido({"clima": texto})["energia"] in (2, None)
+
+
 def test_a_palavra_exata_do_pedido_vence_dentro_do_mesmo_genero(banco):
     reggae = {**AM.ficha(banco.musicas[0]), "id": "bm-reggae", "etiquetas": ["reggae"]}
     samba = {**reggae, "id": "bm-samba", "etiquetas": ["samba"]}
     for s in map(str, range(12)):
         assert B.escolher_da_direcao([reggae, samba], {"clima": "samba no churrasco"}, projeto=s, recentes=[])[0]["id"] == "bm-samba"
         assert B.escolher_da_direcao([reggae, samba], {"clima": "reggae de praia"}, projeto=s, recentes=[])[0]["id"] == "bm-reggae"
+
+
+def _so_a_musica(b, dt, anterior=None, **kw):
+    """O resolvedor só com a costura da música."""
+    from motor.etapas.resolvedor import Resolvedor
+    r = Resolvedor.__new__(Resolvedor)
+    r.d, r.cat, r.trilhas, r.avisos, r.perfil, r.cliente, r.projeto = {"trilha": dt}, {}, armazem_b.trilhas(b.cfg), [], {}, "x", "p1"
+    r.trilha_do_dono, r.exigir_ancora, r.m, r.musica_anterior, r.manter_musica, r._natal = False, False, {}, anterior, False, False
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
+
+def test_conserto_e_ajuste_tocam_as_mesmas_musicas_da_versao_anterior(banco):
+    """Prova p5: com ou sem id na direção, com a 2a faixa, com faixa que o dono retirou e com o banco desligado."""
+    _na_casa(banco, _codigo("ciranda-nova", "tropical", 4))
+    ant = {"chave": AM.chave_de("bm-guitarra-solta"), "faixas": [{"chave": AM.chave_de("bm-guitarra-solta")}, {"chave": AM.chave_de("bm-piano-de-casa")}]}
+    for dt in ({"clima": "samba > pop"}, {"clima": "samba", "id": "bm-samba-da-feira"}, {"clima": "samba", "ids": ["ciranda-nova", "bm-festa-na-loja"]}):
+        r = _so_a_musica(banco, dt, ant)
+        assert r._trilha()["id"] == "bm-guitarra-solta" and r._ids_musica == ["bm-guitarra-solta", "bm-piano-de-casa"] and r.avisos == []
+    B.retirar(banco.cfg, "trilha", "bm-guitarra-solta")
+    assert _so_a_musica(banco, {"clima": "samba"}, ant)._trilha()["id"] == "bm-guitarra-solta"
+    assert _so_a_musica(banco, {"clima": "samba", "id": "ciranda-nova"}, ant, trilha_do_dono=True)._trilha()["id"] == "ciranda-nova"   # o dono pediu
+    assert _so_a_musica(banco, {"clima": "samba"}, None)._trilha()["id"] == "bm-samba-da-feira"                                        # filme novo
+    # sem o EDL anterior à mão: o livro do projeto decide, mesmo com outro id na direção
+    B.anotar_uso(banco.cfg, cliente="x", projeto="p1", versao="v1", trilha="ciranda-nova")
+    assert _so_a_musica(banco, {"clima": "tropical", "id": "bm-samba-da-feira"}, None, manter_musica=True)._trilha()["id"] == "ciranda-nova"
+
+
+@pytest.mark.parametrize("texto,mantem", [("a legenda está errada no começo", True), ("abaixa o volume da música", True),
+                                          ("troca a música", False), ("quero uma música mais animada", False),
+                                          ("refaz do zero, tudo diferente", False), ("refaz do zero, mas mantém a música", True)])
+def test_quando_a_correcao_fica_com_a_musica(texto, mantem):
+    from motor.etapas import direcao as D
+    edl = {"trilha": {"chave": "biblioteca/trilhas/bm-x.wav"}}
+    assert (D.musica_do_filme({"reprovacao": texto}, edl) == edl["trilha"]) is mantem
+    assert D.musica_do_filme({"corrigir_qa": True}, edl) == edl["trilha"] and D.musica_do_filme(None, None) is None
 
 
 def test_filme_pronto_nao_troca_de_musica_num_ajuste(banco):
@@ -215,33 +274,179 @@ def test_rede_caiu_vale_a_melhor_que_ja_esta_aqui_com_aviso(banco, monkeypatch):
 
 
 # ---------------------------------------------------------------- espaço
-def test_teto_apaga_so_a_do_banco_mais_parada_e_ela_volta_quando_o_filme_pede(banco, monkeypatch):
+def _envelhecer(b, dias=90):
+    itens = B.ler(b.cfg, "trilha")
+    for i in itens:
+        i["baixada_em"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - dias * 86400))
+    B._gravar(b.cfg, "trilha", itens)
+
+
+def _sem_rede(url):
+    raise AssertionError("não podia usar a rede")
+
+
+def test_filme_entregue_remonta_sem_rede_depois_que_o_audio_saiu(banco, monkeypatch):
+    """Prova p4: o WAV sai por espaço, o mp3 de música entregue nunca; a remontagem reconverte sem internet, com o banco desligado e
+    mesmo com a faixa retirada pelo dono. O áudio volta igual."""
+    from motor.etapas.montagem.comum import Fontes
+    ids = ["bm-samba-da-feira", "bm-piano-de-casa"]
+    for i in ids:
+        AM.trazer(banco.cfg, banco.arm, i)
+    antes = banco.arm.caminho_local(AM.chave_de(ids[0])).read_bytes()
+    _envelhecer(banco)
+    B.anotar_uso(banco.cfg, cliente="a", projeto="p1", versao="v1", trilha="bm-festa-na-loja", faixas=[ids[0]], entregue=True, em="2026-01-05T00:00:00Z")
+    monkeypatch.setattr(AM, "_teto", lambda: 0)
+    with pytest.raises(AM.BancoFora, match="sem espaço"):
+        AM.abrir_espaco(banco.cfg, banco.arm, 1)
+    assert not any(banco.arm.existe(AM.chave_de(i)) for i in ids)                        # os dois WAVs saíram
+    assert banco.arm.existe(AM.chave_mp3(ids[0])) and not banco.arm.existe(AM.chave_mp3(ids[1]))   # entregue (mesmo como 2a faixa) guarda o mp3
+    assert [t["id"] for t in B.ler(banco.cfg, "trilha")] == [ids[0]]
+    monkeypatch.setattr(AM, "_abrir", _sem_rede)
+    monkeypatch.setenv("EDITOR_BANCO_MUSICAS", "0")
+    B.retirar(banco.cfg, "trilha", ids[0])
+    p = Fontes({"fontes": {}}, banco.arm).arquivo_qualquer(AM.chave_de(ids[0]))
+    assert p.read_bytes() == antes
+    assert B.ler(banco.cfg, "trilha")[0]["ativo"] is False                               # voltou para o filme, continua fora da escolha
+
+
+def test_limpeza_so_mexe_no_que_e_do_banco_e_nao_no_que_esta_sendo_montado(banco, monkeypatch):
     casa = {**_codigo("ciranda-nova", "tropical", 4), "bytes_wav": 10 ** 9, "baixada_em": "2020-01-01T00:00:00Z"}
     _na_casa(banco, casa)
-    for m in banco.musicas[:3]:
+    for m in banco.musicas[:4]:
         AM.trazer(banco.cfg, banco.arm, m["id"])
-    um = B.ler(banco.cfg, "trilha")[-1]["bytes_wav"]
-    itens = B.ler(banco.cfg, "trilha")
-    velho = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 90 * 86400))
-    for i in itens:
-        i["baixada_em"] = velho
-    B._gravar(banco.cfg, "trilha", itens)
-    B.anotar_uso(banco.cfg, cliente="a", projeto="p1", versao="v1", trilha="bm-samba-da-feira", em="2026-01-05T00:00:00Z")
-    B.anotar_uso(banco.cfg, cliente="a", projeto="p2", versao="v1", trilha="bm-piano-de-casa", em="2026-01-01T00:00:00Z")
-    B.anotar_uso(banco.cfg, cliente="a", projeto="p3", versao="v1", trilha="bm-festa-na-loja")      # filme de hoje
-    monkeypatch.setattr(AM, "_teto", lambda: int(3.9 * um))
-    AM.trazer(banco.cfg, banco.arm, "bm-guitarra-solta")
-    ids = {i["id"] for i in B.ler(banco.cfg, "trilha")}
-    assert ids == {"ciranda-nova", "bm-samba-da-feira", "bm-festa-na-loja", "bm-guitarra-solta"}    # saiu só a mais parada
-    assert not banco.arm.existe(AM.chave_de("bm-piano-de-casa")) and banco.arm.existe(casa["chave"])
-    # remontar o filme antigo: a fonte do EDL traz a música de volta sozinha (agora sai a próxima mais parada, a de janeiro)
+    _envelhecer(banco)
+    B.retirar(banco.cfg, "trilha", "bm-samba-da-feira")                                  # retirada pelo dono: não entra na conta
+    assert AM.de_volta(AM.chave_de("bm-piano-de-casa"), banco.arm)                        # uma remontagem está lendo esta agora
+    monkeypatch.setattr(AM, "_teto", lambda: 0)
+    with pytest.raises(AM.BancoFora):
+        AM.abrir_espaco(banco.cfg, banco.arm, 1)
+    ficou = {i["id"] for i in B.ler(banco.cfg, "trilha") if banco.arm.existe(i["chave"])}
+    assert ficou == {"ciranda-nova", "bm-samba-da-feira", "bm-piano-de-casa"}
+
+
+def test_pacote_editavel_leva_a_musica_que_tinha_saido(banco, monkeypatch):
+    import sqlite3
+
+    from motor.api import editavel
+    monkeypatch.setattr(editavel.config, "carregar", lambda: banco.cfg)
+    ch = AM.chave_de("bm-samba-da-feira")
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE arquivos (projeto, chave, nome)")
+    con.row_factory = sqlite3.Row
+    out = editavel.resolver_midias(con, banco.arm, "p1", "v1", [{"tipo": "trilha", "nome": "música", "no_pacote": "Midia/m.wav", "chave": ch}])
+    assert out[0]["incluido"] and out[0]["bytes"] > 8_000_000
+    assert editavel._chave_ok("p1", "trilha", "biblioteca/trilhas/bm-inventada.wav") is None
+
+
+def test_quem_monta_com_o_armazem_da_direcao_tambem_recupera_a_musica(banco):
+    """Prova p4 (5): o ajuste e o pré-voo passavam um armazenamento de mentira, só com caminho_local, e a música nunca voltava."""
     from motor.etapas.montagem.comum import Fontes
-    p = Fontes({"fontes": {}}, banco.arm).arquivo_qualquer(AM.chave_de("bm-piano-de-casa"))
-    assert p.exists() and not banco.arm.existe(AM.chave_de("bm-samba-da-feira"))
-    # o que resta é de filme recente ou acabou de chegar: não apaga, recusa a nova
-    with pytest.raises(AM.BancoFora, match="sem espaço"):
-        AM.trazer(banco.cfg, banco.arm, "bm-rede-na-varanda")
-    assert banco.arm.existe(AM.chave_de("bm-festa-na-loja")) and banco.arm.existe(casa["chave"])
+    arm = armazem_b.Armazem(dados=banco.cfg.dados)
+    assert Fontes({"fontes": {}}, arm).arquivo_qualquer(AM.chave_de("bm-samba-da-feira")).exists()
+
+    class SoCaminho:
+        caminho_local = staticmethod(banco.arm.caminho_local)
+    assert Fontes({"fontes": {}}, SoCaminho()).arquivo_qualquer(AM.chave_de("bm-piano-de-casa")).exists()
+
+
+def test_disco_cheio_nao_deixa_nada_para_tras(banco, monkeypatch):
+    """Prova p7: cheio ao gravar a ficha ou o WAV."""
+    cheio = OSError(28, "No space left")
+
+    def g(*a):
+        raise cheio
+    with monkeypatch.context() as mp:
+        mp.setattr(B, "_gravar", g)
+        with pytest.raises(AM.BancoFora):
+            AM.trazer(banco.cfg, banco.arm, "bm-samba-da-feira")
+    orig = banco.arm.gravar
+    with monkeypatch.context() as mp:
+        mp.setattr(banco.arm, "gravar", lambda ch, o, mover=False: g() if ch.endswith(".wav") else orig(ch, o, mover=mover))
+        with pytest.raises(AM.BancoFora):
+            AM.trazer(banco.cfg, banco.arm, "bm-samba-da-feira")
+    raiz = pathlib.Path(banco.cfg.dados)
+    assert [p for p in raiz.rglob("*") if p.is_file() and p.suffix in (".wav", ".mp3", ".tmp")] == [] and B.ler(banco.cfg, "trilha") == []
+    assert AM.trazer(banco.cfg, banco.arm, "bm-samba-da-feira")["id"] == "bm-samba-da-feira"      # sobrou espaço: entra normal
+    assert list((raiz / "tmp").iterdir()) == []
+
+
+def test_rede_que_pinga_respeita_o_prazo_total(banco, monkeypatch):
+    """Prova p1: 1 byte por vez dentro do tempo do soquete segurava a vez de todo mundo sem limite."""
+    class Pinga(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "5000000")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pinga)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(AM, "_abrir", lambda url: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+        f"http://127.0.0.1:{srv.server_port}/x", timeout=1))
+    monkeypatch.setattr(AM, "TEMPO_TOTAL_S", 1.0)
+    fora = []
+
+    def outra():                                                 # quem espera a vez também tem prazo
+        t1 = time.monotonic()
+        try:
+            AM.trazer(banco.cfg, banco.arm, "bm-piano-de-casa", prazo_s=0.4)
+        except AM.BancoFora as e:
+            fora.append((str(e), time.monotonic() - t1))
+    th = threading.Timer(0.2, outra)
+    th.start()
+    t0 = time.monotonic()
+    with pytest.raises(AM.BancoFora):
+        AM.trazer(banco.cfg, banco.arm, "bm-samba-da-feira")
+    assert time.monotonic() - t0 < 2.0
+    th.join()
+    assert fora[0][0] == "outra música está chegando agora" and fora[0][1] < 1.0
+    srv.shutdown()
+
+
+def test_dois_processos_gravam_o_indice_sem_se_atropelar(banco, monkeypatch):
+    """Prova p6: a API retira uma trilha enquanto o worker está entre ler e gravar o índice. As duas mudanças ficam."""
+    import sys
+    _na_casa(banco, _codigo("do-dono", "tropical", 4))
+    orig, filhos = B._gravar, []
+    cod = ("import sys,types,pathlib;from motor import biblioteca as B;"
+           "print(B.retirar(types.SimpleNamespace(dados=pathlib.Path(sys.argv[1])),'trilha','do-dono'))")
+
+    def lento(cfg, tipo, itens):
+        filhos.append(subprocess.Popen([sys.executable, "-c", cod, str(cfg.dados)], cwd=pathlib.Path(B.__file__).parents[1], stdout=subprocess.PIPE))
+        time.sleep(1.5)                                          # tempo de sobra para o outro processo chegar na trava
+        assert filhos[0].poll() is None                          # e ele está esperando, não gravando por baixo
+        orig(cfg, tipo, itens)
+    monkeypatch.setattr(B, "_gravar", lento)
+    AM.trazer(banco.cfg, banco.arm, "bm-samba-da-feira")
+    assert filhos[0].communicate(timeout=30)[0].strip() == b"True"
+    por = {t["id"]: t for t in B.ler(banco.cfg, "trilha")}
+    assert por["do-dono"]["ativo"] is False and "bm-samba-da-feira" in por
+
+
+def test_trava_da_biblioteca_tem_prazo_e_e_reentrante(banco):
+    with B.trava(banco.cfg), B.trava(banco.cfg):
+        r = []
+
+        def outro():
+            try:
+                with B.trava(banco.cfg, 0.2):
+                    r.append("entrou")
+            except B.BibliotecaOcupada:
+                r.append("ocupada")
+        th = threading.Thread(target=outro)
+        th.start()
+        th.join()
+    assert r == ["ocupada"]
+    with B.trava(banco.cfg, 0.2):
+        pass
 
 
 def test_retirada_pelo_dono_nao_volta_pelo_banco(banco):
@@ -256,6 +461,20 @@ def test_desligado_volta_ao_acervo_de_antes(banco, monkeypatch):
     _na_casa(banco, _codigo("ciranda-nova", "tropical", 4))
     monkeypatch.setenv("EDITOR_BANCO_MUSICAS", "0")
     assert [t["id"] for t in armazem_b.trilhas(banco.cfg)] == ["ciranda-nova"]
+    # prova p8: a escolha desligada é a de antes, conta por conta (clima 1,6/1,2, energia 0,6 por nível, 0,35 de sorteio)
+    casa = [_codigo(f"casa-{i}", "tropical", e, b) for i, (e, b) in enumerate([(2, 90), (4, 128), (4, 105), (5, 140)])]
+    casa[1]["genero"], casa[1]["etiquetas"] = "latino", ["samba"]
+    for clima, curva in (("tropical, energia 2", None), ("tropical, samba, 100 a 110 bpm", [4, 4]), ("tropical > rock", [2])):
+        for p in map(str, range(30)):
+            e = B._energia_alvo({"curva": curva})
+            alvo = B.clima_canonico(clima)
+            esperado = min(casa, key=lambda t: (0.0 if B.clima_canonico(t["clima"]) == alvo else 1.6) + (0.6 * abs(t["energia"] - e) if e else 0)
+                           + 0.35 * B._sorteio(p, t["id"]))
+            assert B.escolher_da_direcao(casa, {"clima": clima, "curva": curva}, projeto=p, recentes=[])[0]["id"] == esperado["id"]
+    AM_item = {**AM.ficha(banco.musicas[0]), "no_servidor": True}
+    _na_casa(banco, AM_item)
+    assert [t["id"] for t in armazem_b.trilhas(banco.cfg)] == ["ciranda-nova"]             # nem a do banco que já estava baixada
+    assert AM.sequencia(casa[0], casa, {"clima": "a > b"}, None) == ([], [])
     assert AM.para_catalogo(armazem_b.trilhas(banco.cfg), "p") == (armazem_b.trilhas(banco.cfg), None)
 
 
@@ -337,6 +556,23 @@ def test_tres_climas_viram_tres_musicas_que_emendam(banco):
 
 
 def test_natalina_so_toca_quando_pedem(banco):
+    """Prova p2/p3: nem nos exemplos com id que o diretor lê, nem pelo id que ele escolheu, sem alguém falar em Natal."""
+    banco.musicas[2]["genero"] = "natal"
+    AM.ARQ.write_text(json.dumps({"versao": "t", "base": BASE, "licenca": LIC, "musicas": banco.musicas}), encoding="utf-8")
+    AM._catalogo.cache_clear()
+    todas = AM.juntar([])
+    for p in map(str, range(20)):
+        assert "natal" not in {t["genero"] for t in AM.para_catalogo(todas, p)[0]} and "natal" not in AM.para_catalogo(todas, p)[1]
+    assert "natal" in {t["genero"] for t in AM.para_catalogo(todas, "p", natal=True)[0]}
+    dt = {"id": "bm-festa-na-loja", "clima": "varejo alegre"}
+    t, av = B.escolher_da_direcao(todas, dt, projeto="p", recentes=[])
+    assert t["genero"] != "natal" and "é de Natal" in av[0]
+    assert B.escolher_da_direcao(todas, dt, projeto="p", recentes=[], natal=True)[0]["genero"] == "natal"
+    assert B.escolher_da_direcao(todas, dt, projeto="p", recentes=[], respeitar_pedida=True)[0]["genero"] == "natal"      # o dono pelo nome
+    r = _so_a_musica(banco, {"clima": "rock", "ids": ["bm-guitarra-solta", "bm-festa-na-loja"]})
+    r._trilha()
+    assert r._ids_musica == ["bm-guitarra-solta"] and "é de Natal" in r.avisos[-1]
+    assert AM.fala_de_natal("ceia de Natal") and AM.fala_de_natal("clima natalino") and not AM.fala_de_natal("nossa loja em Natal/RN", None)
     natal = {**AM.ficha(banco.musicas[2]), "id": "bm-sininho", "genero": "natal"}
     lista = [natal, AM.ficha(banco.musicas[4])]
     assert B.escolher_da_direcao(lista, {"clima": "varejo alegre"}, projeto="p", recentes=[])[0]["id"] == "bm-rede-na-varanda"
@@ -356,6 +592,8 @@ def test_o_arquivo_do_banco_e_so_metadado_e_cobre_os_climas(monkeypatch):
         assert m["autor"] in autores and B.ID_OK.match(m["id"]) and m["genero"] in AM.GENEROS and 1 <= m["energia"] <= 5
         assert 40 <= m["dur"] <= 480 and len(m["sha256"]) == 64 and m["bytes"] < 25_000_000
         f = AM.ficha(m)
+        d = f["licenca"]["declaracao_url"]                               # a página do próprio artista ou site que declara o domínio público
+        assert d == "https://freepd.com/" if m["autor"] == "FreePD" else d.startswith("https://freemusicarchive.org/music/") and len(d) > 45
         assert B.problema_licenca(f["licenca"]) is None and f["origem_url"].startswith("https://raw.githubusercontent.com/SoundSafari/")
 
 

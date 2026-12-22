@@ -384,7 +384,8 @@ class Resolvedor:
                  ouvinte=None, marca_existe=None, cliente: str | None = None, ouvido=None, nomes_confirmados=None,
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
                  formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
-                 contrato_linguagem: bool | None = None, acervo: dict | None = None):
+                 contrato_linguagem: bool | None = None, acervo: dict | None = None, musica_anterior: dict | None = None,
+                 manter_musica: bool | None = None):
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
         # 16/12 (onda 5b): o acervo de filtros de cor e texturas que pode entrar ({"lut": [...], "textura": [...]}, fichas de
         # biblioteca.acervo_valido). None = o resolvedor lê da biblioteca do servidor só se a direção ou a linguagem pedir
@@ -402,6 +403,11 @@ class Resolvedor:
         # escolhida pelo dono pelo nome (troca de música na tela: fica mesmo se tocou nos últimos filmes do cliente)
         self.cliente = cliente
         self.trilha_do_dono = bool(trilha_do_dono)
+        # 22/12: a música da versão de onde este filme veio (edl.trilha), e se a do livro do projeto vale na falta dela
+        self.musica_anterior = musica_anterior if isinstance(musica_anterior, dict) else None
+        self.manter_musica = (not exigir_ancora) if manter_musica is None else bool(manter_musica)
+        from motor import acervo_musicas as _AM
+        self._natal = _AM.fala_de_natal((pedido or {}).get("texto"), *((pedido or {}).get("obrigatorio") or []))
         # 09/12 (teste no ar): nome da equipe que o dono citou no pedido (quem chama passa); vale como confirmação para o chip
         self.nomes_confirmados = {str(n).upper() for n in (nomes_confirmados or ())}
         # corte no vale (01/12): ouvido(chave do áudio da fonte) -> envelope da conferência (audio_vales.ouvido). Sem ele, o corte
@@ -1044,20 +1050,63 @@ class Resolvedor:
         dt = self.d.get("trilha") or {}
         sug = self.cat.get("musica_sugerida")                 # 22/12: a leitura do material, quando o catálogo traz
 
-        def escolher(lista, dt=dt, manter=not self.exigir_ancora):
+        manter = getattr(self, "manter_musica", not self.exigir_ancora)
+
+        def escolher(lista, dt=dt, **kw):
             return biblioteca.escolher_da_direcao(lista, dt, cliente=cliente, projeto=self.projeto, respeitar_pedida=self.trilha_do_dono,
-                                                  sugerida=sug, manter=manter)
-        t, av = escolher(self.trilhas)
-        # 22/12: a faixa do banco de gravações chega ao servidor agora; se não vier, vale a melhor que já está aqui, com aviso
-        t, av2 = acervo_musicas.garantir(t, self.trilhas, lambda lista: escolher(lista, {k: v for k, v in dt.items() if k not in ("id", "ids")}))
-        outras, av3 = acervo_musicas.sequencia(t, self.trilhas, dt, lambda lista, d2: escolher(lista, d2, False))
-        self._ids_musica = [t["id"]] + [x["id"] for x in outras] if outras else None
+                                                  sugerida=sug, natal=getattr(self, "_natal", None), **{"manter": manter, **kw})
+        t = self._musica_da_anterior()
+        if t is None:
+            self._ids_musica = None
+            t, av = escolher(self.trilhas)
+            # 22/12: a faixa do banco chega ao servidor agora; se não vier, vale a melhor que já está aqui, com aviso
+            t, av2 = acervo_musicas.garantir(t, self.trilhas, lambda lista: escolher(lista, {k: v for k, v in dt.items() if k not in ("id", "ids")}),
+                                             de_filme=manter)
+            # direção guardada: as outras músicas saem só do pedido e do projeto (o livro muda todo dia e trocaria a 2a num ajuste)
+            outras, av3 = acervo_musicas.sequencia(t, self.trilhas, dt, lambda lista, d2: escolher(
+                lista, d2, manter=False, **({"recentes": [], "mes": {}} if manter else {})))
+            self._ids_musica = [t["id"]] + [x["id"] for x in outras] if outras else None
+            if not outras and len(dt.get("ids") or []) > 1 and not self.trilha_do_dono:
+                ids, av3 = acervo_musicas.sem_natal(dt["ids"], self.trilhas, getattr(self, "_natal", False) or acervo_musicas.fala_de_natal(dt.get("clima")))
+                self._ids_musica = ids if av3 else None
+        else:
+            av, av2, av3 = [], [], []
         for a in av + av2 + av3:
             if a not in self.avisos:
                 self.avisos.append(a)
         self._musica = {"id": t["id"], "titulo": t.get("titulo"), "autor": t.get("autor"), "origem_url": t.get("origem_url"),
                         "porque": acervo_musicas.porque(t, acervo_musicas.ler_pedido(dt, sug))} if t and t.get("origem") == "banco" else None
         return t
+
+    def _musica_da_anterior(self) -> dict | None:
+        """22/12 (revisão): conserto e ajuste tocam exatamente as músicas da versão anterior (edl.trilha.chave e `faixas`), estejam elas no
+        servidor ou só no banco. None: filme novo, música pedida pelo dono, ou a anterior não existe mais."""
+        from motor import acervo_musicas
+        ant = getattr(self, "musica_anterior", None)
+        if not ant or not ant.get("chave") or self.trilha_do_dono:
+            return None
+        if not acervo_musicas.ligado() and not str(ant["chave"]).startswith(f"biblioteca/trilhas/{acervo_musicas.PREFIXO}"):
+            return None                                       # banco desligado: a escolha de antes, sem tirar nem pôr
+        seq = []
+        for ch in dict.fromkeys([ant["chave"]] + [f.get("chave") for f in ant.get("faixas") or [] if isinstance(f, dict)]):
+            t = next((x for x in self.trilhas if x.get("chave") == ch), None)
+            if t is None:
+                try:
+                    t = acervo_musicas.ficha_da_chave(ch)
+                except Exception:  # noqa: BLE001 - biblioteca ilegível: escolhe como sempre
+                    t = None
+                if t is not None:
+                    self.trilhas.append(t)
+            t, av = acervo_musicas.garantir(t, self.trilhas, lambda _lista: (None, []), de_filme=True)
+            if t is None:
+                if not seq:
+                    self.avisos += [a.replace("o filme sai sem música", "escolhi outra") for a in av]
+                    return None                                # a principal não existe mais: escolhe de novo, avisando
+                self.avisos += [a.replace("o filme sai sem música", "o filme segue com as outras") for a in av]
+                continue
+            seq.append(t)
+        self._ids_musica = [t["id"] for t in seq] if len(seq) > 1 else [seq[0]["id"]]
+        return seq[0]
 
     def _na_batida(self, t: float, trilha) -> float:
         if not trilha or not self.r.get("corte_na_batida", True) or not trilha.get("bpm"):
@@ -3468,7 +3517,7 @@ class Resolvedor:
         seq = [por_id[i] for i in ids if i in por_id]
         if any(t.get("no_servidor") is False for t in seq):   # 22/12: as outras músicas também vêm do banco; a que não vier fica de fora
             from motor import acervo_musicas
-            veio = [acervo_musicas.garantir(t, self.trilhas, lambda _lista: (None, [])) for t in seq]
+            veio = [acervo_musicas.garantir(t, self.trilhas, lambda _lista: (None, []), de_filme=getattr(self, "manter_musica", False)) for t in seq]
             self.avisos += [a.replace("o filme sai sem música", "o filme segue com as outras") for _, av in veio for a in av]
             seq = [t for t, _ in veio if t]
         if len(seq) >= 2 and seq[0]["chave"] != tr["chave"]:
