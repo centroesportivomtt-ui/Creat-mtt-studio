@@ -464,6 +464,359 @@ def arrumar(edl: dict) -> list[str]:
     return avisos
 
 
+# ---------------------------------------------------------------- tarja de nome (22/12/2026, filme do açougue v10)
+# Por quê: a tarja com o nome de quem fala ficou no ar em cima de uma imagem de banco (vela e prato: nome sem pessoa), e a de outra
+# pessoa sobrou com 0,81 s porque a grade a encurtou para não cruzar um texto (ninguém lê). A regra roda DEPOIS da grade:
+# a tarja só fica enquanto o plano mostra a pessoa daquela fala, por 1,6 s ou mais. Sem isso, nesta ordem: outro ponto da mesma
+# fala; o texto que a cruza espera (até 1 s); a próxima fala da mesma pessoa com espaço; e só então sai, com aviso.
+# A tarja nunca entra junto com o título do gancho, mesmo sem cruzar a caixa dele: a abertura é do título (a mesma regra do
+# resolvedor), e a tarja ali viraria obstáculo na hora de achar a altura do título (ele encolhia para caber).
+TARJA = "chip"
+TARJA_MIN = 1.6            # menos que isto no ar ninguém lê nome e cargo
+TARJA_ENTRA = 0.05         # num plano novo, a tarja entra logo depois do corte, nunca antes dele
+TARJA_PASSO = 0.25         # de quanto em quanto se procura o lugar dentro da mesma fala
+ESPERA_TEXTO = 1.0         # quanto o texto que cruza a tarja pode atrasar: mais que isto ele já é de outra frase
+CEDEM_A_TARJA = ("rotulo", "palavra_tela", "palavra_cores")     # texto que pode esperar; título, cartão e produto não
+SERIE_FOLGA, SERIE_MIN = 0.15, 1.5                              # o selo de série sai da frente (as medidas do resolvedor)
+EFEITO_NA_TELA = ("texto_objeto", "texto_atras", "janela_tela")  # efeito que toma a tela: tarja nova não nasce com ele
+OUTRA_VOZ = "B"            # o catálogo chama de B TODA voz que não é a principal: não diz que é a mesma pessoa em outra gravação
+
+
+def _camera(fonte) -> str:
+    from motor.etapas.qa.cobertura_sintonia import _base     # 'C04_1' e 'C04' são a mesma câmera
+    return _base(str(fonte))
+
+
+def _somar(faixas: list, folga: float = TOL_TEMPO) -> list[list[float]]:
+    """Faixas em ordem, com as coladas (até `folga`) juntas numa só."""
+    out: list[list[float]] = []
+    for a, b in sorted(faixas):
+        if out and a <= out[-1][1] + folga:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _tirar_faixas(faixas: list, fora: list) -> list[list[float]]:
+    out = [[float(a), float(b)] for a, b in faixas]
+    for x, y in fora:
+        out = [q for a, b in out for q in ([a, min(b, x)], [max(a, y), b]) if q[1] - q[0] > 1e-6]
+    return sorted(out)
+
+
+def _e_a_pessoa(v: dict, dono: dict, quem: dict) -> bool:
+    """A peça de voz `v` é da pessoa da tarja? A própria fala; a mesma câmera (se o catálogo não disser que a voz é outra); ou
+    outra câmera em que a voz dela, reconhecida, é a de quem aparece (a voz de quem pergunta atrás da câmera não serve: o plano
+    mostra a outra pessoa)."""
+    falas, cameras = quem.get("falas") or {}, quem.get("cameras") or {}
+    if dono.get("fala") is not None and v.get("fala") == dono["fala"]:
+        return True
+    eu, ele, cam = dono.get("voz"), falas.get(v.get("fala")), _camera(v.get("fonte"))
+    if cam == dono["camera"]:
+        return not (eu and ele) or eu == ele
+    return bool(eu and eu != OUTRA_VOZ and ele == eu and cameras.get(cam) == eu and cameras.get(dono["camera"]) == eu)
+
+
+def _dono_da_tarja(edl: dict, de: float, sobre, quem: dict) -> dict | None:
+    """De quem é a tarja: {"fala", "camera", "voz"}. Vale a fala que a direção apontou (`sobre`); sem ela, a que soa quando a tarja
+    entra. Fala apontada que não está no filme (saiu, ou foi juntada na peça de antes): a câmera e a voz dela no catálogo."""
+    voz = sorted(edl.get("voz") or [], key=lambda v: float(v["t0"]))
+    falas, clipes = quem.get("falas") or {}, quem.get("clipes") or {}
+    v = next((v for v in voz if sobre is not None and v.get("fala") == sobre), None)
+    if v is None and sobre in clipes:
+        return {"fala": None, "camera": _camera(clipes[sobre]), "voz": falas.get(sobre)}
+    if v is None:
+        v = next((v for v in voz if float(v["t1"]) > de), voz[-1] if voz else None)
+    return {"fala": v.get("fala"), "camera": _camera(v.get("fonte")), "voz": falas.get(v.get("fala"))} if v else None
+
+
+def _pessoa_em_quadro(edl: dict, cameras: set) -> list[list[float]]:
+    """Faixas do filme em que o plano no ar é o da câmera de quem fala, no tempo da própria fala. Imagem de banco, plano de outra
+    câmera e trecho da mesma câmera em outro tempo (cobertura: o produto na mão) ficam de fora."""
+    from motor.etapas.qa.cobertura_sintonia import CRUZAMENTO_MIN_S, SINC_TOL_S, _src, de_banco
+    vistas = []
+    for p in edl.get("planos") or []:
+        if de_banco(p) or p.get("rampa") or _camera(p.get("fonte")) not in cameras:
+            continue
+        a, b = float(p["t0"]), float(p["t1"])
+        fora, casa = [], False
+        for v in edl.get("voz") or []:
+            x, y = max(a, float(v["t0"])), min(b, float(v["t1"]))
+            if y - x < CRUZAMENTO_MIN_S:
+                continue
+            if _camera(v.get("fonte")) == _camera(p["fonte"]) and all(abs(_src(p, t) - _src(v, t)) < SINC_TOL_S for t in (x, y)):
+                casa = True
+            else:
+                fora.append((x, y))
+        if casa:
+            vistas += _tirar_faixas([(a, b)], fora)
+    return _somar(vistas)
+
+
+def _cartoes(edl: dict) -> list[tuple[float, float]]:
+    """Os cartões opacos de tela cheia: por baixo deles ninguém lê a tarja."""
+    return [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if m.get("modelo") in OPACAS and not invalidas([m])]
+
+
+def _titulos(edl: dict) -> list[dict]:
+    """O título do gancho (e o que usa o mesmo modelo), na frente ou atrás da pessoa."""
+    return [m for m in edl.get("motion") or [] if str(m.get("modelo", "")).startswith("gancho") and not invalidas([m])]
+
+
+def _ocupam_a_tarja(edl: dict, tarja: dict) -> list[tuple[float, float, dict | None]]:
+    """O que não divide a tela com a tarja: o título do gancho (o tempo todo dele, onde quer que esteja), camada com a caixa cruzada
+    na dela (o selo de série não conta: ele dá lugar) e efeito que toma a tela. [(de, ate, camada ou None)]."""
+    from motor.etapas.montagem.texto_caixas import sobrepoe
+    W, H = _fmt(edl)
+    titulos = _titulos(edl)
+    # quem usa a lista soma FOLGA_COLISAO de cada lado: aqui entra só o que falta para a folga do gancho
+    cx, out = _caixa(tarja, W, H), [(float(g["de"]), float(g["ate"]) + FOLGA_GANCHO - FOLGA_COLISAO, g) for g in titulos]
+    for m in edl.get("motion") or []:
+        if m is tarja or any(m is g for g in titulos) or m.get("modelo") == "chip_serie" or bool(m.get("atras")) != bool(tarja.get("atras")) or invalidas([m]):
+            continue
+        cm = _caixa(m, W, H)
+        if cx is not None and cm is not None and sobrepoe(cx, cm):
+            out.append((float(m["de"]), float(m["ate"]), m))
+    for e in edl.get("efeitos") or []:
+        if e.get("tipo") in EFEITO_NA_TELA and _num(e.get("de")) is not None and _num(e.get("ate")) is not None:
+            out.append((float(e["de"]), float(e["ate"]), None))
+    return out
+
+
+# a mesma conta do chip.js: margem 84, respiros 26 + 40, selo 92 + 26, nome em Anton até 74 px, cargo em Inter 27 px, cantoneiras 12 px
+CHIP_MARGEM, CHIP_RESPIRO, CHIP_SELO, CHIP_CANTOS = 84.0, 66.0, 118.0, 12.0
+ROSTO_DEITADO = (0.38, 0.10, 0.62, 0.55)     # quadro deitado, ninguém mediu: quem fala ocupa bem menos da largura que no vertical
+
+
+def _placa(tarja: dict, W: int, H: int):
+    """A caixa da tarja como o kit a DESENHA. A da grade vai até a margem direita (texto contra texto, conservadora); contra um rosto
+    ela mente: em 16:9 a placa acaba perto de x 530 e a caixa larga vai a 1800, então todo lugar parecia cobrir o rosto."""
+    from motor.etapas.montagem import texto_caixas as TC
+    c = _caixa(tarja, W, H)
+    if c is None:
+        return None
+    p = tarja.get("props") if isinstance(tarja.get("props"), dict) else {}
+    x = _num(p.get("x"))
+    x = CHIP_MARGEM if x is None else x
+    nome = str(p.get("nome") or "").upper() + ("." if p.get("ponto") is not False else "")
+    cargo = str(p.get("cargo") or "")
+    cru = bool(p.get("cargoCru"))
+    texto = max(TC.largura(nome, TC.ANTON, 74), TC.largura(cargo if cru else cargo.upper(), TC.INTER, 27, 0.10 if cru else 0.16))
+    fim = x + CHIP_RESPIRO + (CHIP_SELO if p.get("aba") is not False else 0.0) + texto + CHIP_CANTOS
+    return (max(c[0], x - CHIP_CANTOS), c[1], min(c[2], fim), c[3])
+
+
+def _tapa_rosto(edl: dict, camada: dict, de: float, ate: float, rostos) -> bool:
+    """A caixa da camada, no ar de `de` a `ate`, pega um rosto? O medido (`rostos(t)`) e, onde ninguém mediu, a zona padrão."""
+    W, H = _fmt(edl)
+    c = _placa(camada, W, H) if camada.get("modelo") == TARJA else _caixa(camada, W, H)
+    if c is None:
+        return False
+    padrao = ROSTO_DEITADO if W > H else ROSTO_PADRAO
+    n = max(2, int((ate - de) / 0.5) + 1)
+    for k in range(n + 1):
+        t = min(max(de + 0.05, de + (ate - de) * k / n), ate - 0.05)
+        rs = rostos(t) if rostos is not None else None
+        if rs is None:
+            rs = [padrao] if _fala_em_quadro(edl, t) else []
+        if any(_cruza(c, (r[0] * W, r[1] * H, r[2] * W, r[3] * H)) > 0 for r in rs):
+            return True
+    return False
+
+
+def _lugar_da_tarja(edl: dict, tarja: dict, pecas: list, vistas: list, desde: float, dur: float, rostos) -> tuple[float, float] | None:
+    """O primeiro (de, ate) a partir de `desde` em que cabe a tarja: nasce dentro de uma das `pecas` de voz, com a pessoa em quadro
+    e a tela livre o tempo todo, por 1,6 s ou mais (até `dur`). Se só couber entrando um pouco antes, entra antes."""
+    livres = _tirar_faixas(vistas, _cartoes(edl) + [(a - FOLGA_COLISAO, b + FOLGA_COLISAO) for a, b, _ in _ocupam_a_tarja(edl, tarja)])
+    for recuo in (0.0, dur):
+        cabem = []
+        for a, b in livres:
+            for v in pecas:
+                de = max(a + TARJA_ENTRA, float(v["t0"]), desde if not recuo else min(desde, b - recuo))
+                while de < float(v["t1"]) and b - de >= TARJA_MIN - 1e-6:      # em cima de um rosto: tenta um pouco depois
+                    ate = min(de + dur, b)
+                    if ate > desde and not _tapa_rosto(edl, tarja, de, ate, rostos):
+                        cabem.append((round(de, 3), round(ate, 3)))
+                        break
+                    de += TARJA_PASSO
+        if cabem:
+            return min(cabem)
+    return None
+
+
+def _texto_espera(edl: dict, tarja: dict, de: float, vistas: list, rostos) -> dict | None:
+    """O único texto que corta a tarja nascida em `de` pode esperar ela completar 1,6 s? Só até 1 s, sem sair do bloco dele, sem
+    bater em outra camada, sem entrar num título e sem cair num rosto. -> a camada, já no tempo novo (com o som), ou None (nada mudou)."""
+    ate = de + TARJA_MIN
+    if not any(a - TOL_TEMPO <= de and ate <= b + TOL_TEMPO for a, b in _tirar_faixas(vistas, _cartoes(edl))) or _tapa_rosto(edl, tarja, de, ate, rostos):
+        return None
+    no_meio = [(a, m) for a, b, m in _ocupam_a_tarja(edl, tarja) if a - FOLGA_COLISAO < ate and b + FOLGA_COLISAO > de + 1e-6]
+    if len(no_meio) != 1 or no_meio[0][1] is None or no_meio[0][1].get("modelo") not in CEDEM_A_TARJA:
+        return None
+    m = no_meio[0][1]
+    t0, t1 = float(m["de"]), float(m["ate"])
+    novo = round(ate + FOLGA_COLISAO, 3)
+    fim = round(novo + t1 - t0, 3)
+    bloco = next((b for b in edl.get("blocos") or [] if _num(b.get("t0")) is not None and _num(b.get("t1")) is not None
+                  and float(b["t0"]) - ANTECIPA <= t0 < float(b["t1"])), None)
+    limite = min(x for x in (float(bloco["t1"]) if bloco else None, _num(edl.get("duracao")), 1e9) if x is not None)
+    if t0 < de or not 0 < novo - t0 <= ESPERA_TEXTO or fim > limite + 1e-6:
+        return None
+    antes = [(a.get("id"), b.get("id")) for a, b in colisoes(edl)]
+    m["de"], m["ate"] = novo, fim
+    if any(m in par and (par[0].get("id"), par[1].get("id")) not in antes and tarja not in par for par in colisoes(edl)) \
+            or any(a < fim and b > novo for a, b in _cartoes(edl) + [(float(g["de"]), float(g["ate"])) for g in _titulos(edl)]) or _tapa_rosto(edl, m, novo, fim, rostos):
+        m["de"], m["ate"] = t0, t1
+        return None
+    m["de"], m["ate"] = t0, t1                          # o som é achado pelo tempo antigo
+    _mover_som(edl, m, novo)
+    m["de"], m["ate"] = novo, fim
+    return m
+
+
+def _serie_da_lugar(edl: dict, de: float, ate: float) -> None:
+    """O selo de série mora no canto da tarja: sai da frente dela e volta depois (pedaço curto não volta), como no resolvedor."""
+    for m in [m for m in edl["motion"] if m.get("modelo") == "chip_serie" and _junto(m, {"de": de, "ate": ate}) > -SERIE_FOLGA]:
+        pedacos = [q for q in _tirar_faixas([(float(m["de"]), float(m["ate"]))], [(de - SERIE_FOLGA, ate + SERIE_FOLGA)]) if q[1] - q[0] >= SERIE_MIN]
+        if not pedacos:
+            tirar(edl, m)
+            continue
+        if abs(pedacos[0][0] - float(m["de"])) > 1e-6:
+            _mover_som(edl, m, pedacos[0][0])
+        for k, (a, b) in enumerate(pedacos[1:], 1):
+            edl["motion"].append({**m, "id": f"{m.get('id')}_{k}", "de": round(a, 3), "ate": round(b, 3)})
+        m["de"], m["ate"] = round(pedacos[0][0], 3), round(pedacos[0][1], 3)
+
+
+def tarja_com_a_pessoa(edl: dict, pedidas: list[dict] | None = None, *, sobre: dict | None = None, quem: dict | None = None, rostos=None) -> list[str]:
+    """A regra da tarja de nome, no EDL já arrumado pela grade (no lugar); devolve os avisos.
+
+    `pedidas`: as tarjas como estavam ANTES da grade, [{"camada", "de", "ate", "som"}]: dizem a duração inteira e trazem de volta a que a
+    grade tirou por falta de espaço. `sobre`: {id da tarja: fala que a direção apontou}; tarja fora dele não tem dono certo: muda para
+    um lugar melhor, mas não sai do filme por isso. `quem`: o que o catálogo sabe de quem fala,
+    {"falas": {fala: voz}, "clipes": {fala: câmera}, "cameras": {câmera: voz de quem aparece}}; sem ele, a mesma pessoa é a mesma
+    câmera. `rostos(t)`: rostos medidos (fração da tela) ou None. Filme sem fala ou sem planos: nada muda. O crédito de voz
+    «fora de quadro» não é nome de quem aparece: fica só com o tempo mínimo de leitura."""
+    mot, voz = edl.get("motion"), edl.get("voz") or []
+    if not isinstance(mot, list) or not voz or not edl.get("planos"):
+        return []
+    quem, avisos = quem or {}, []
+    if pedidas is None:
+        pedidas = [{"camada": m, "de": m["de"], "ate": m["ate"], "som": None} for m in mot if m.get("modelo") == TARJA and not invalidas([m])]
+    for x in pedidas:
+        m, de0, dur = x["camada"], float(x["de"]), float(x["ate"]) - float(x["de"])
+        no_ar = any(k is m for k in edl["motion"])
+        props = m.get("props") if isinstance(m.get("props"), dict) else {}
+        nome = f"{m.get('id')} «{props.get('nome') or ''}»"
+        dono = _dono_da_tarja(edl, de0, (sobre or {}).get(m.get("id")), quem)
+        pecas = sorted((v for v in voz if _e_a_pessoa(v, dono, quem)), key=lambda v: float(v["t0"]))
+        if re.search(r"fora de quadro|\boff\b", f"{props.get('nome') or ''} {props.get('cargo') or ''}", re.I):
+            vistas = _somar([(float(v["t0"]), float(v["t1"])) for v in pecas], PAUSA_FRASE)
+        else:
+            vistas = _pessoa_em_quadro(edl, {_camera(v.get("fonte")) for v in pecas})
+        de = float(m["de"]) if no_ar else de0
+        aqui = next((b for a, b in vistas if a - TOL_TEMPO <= de < b), None)
+        fim = None if aqui is None else min(float(m["ate"]), aqui)
+        serve = no_ar and fim is not None and fim - de >= TARJA_MIN - 2e-3        # os tempos do EDL são de milésimo
+        coberta = serve and any(a < de + TARJA_MIN - 2e-3 and b > de for a, b in _cartoes(edl))     # um cartão entra por cima
+        if coberta:
+            motivo = "um cartão a cobre antes de dar para ler"
+        elif aqui is None or (no_ar and aqui < float(m["ate"]) - TOL_TEMPO):
+            motivo = "a pessoa não está na tela ali"
+        else:
+            motivo = f"ficaria menos de {_br(TARJA_MIN)} s no ar, e ninguém lê"
+        dur = max(dur, TARJA_MIN)
+        # a fala da tarja, da peça em que ela entraria em diante (a mesma fala pode estar em dois blocos)
+        i = next((k for k, v in enumerate(pecas) if float(v["t1"]) > de), len(pecas))
+        dela = [v for v in pecas[i:] if v.get("fala") == pecas[i].get("fala")]
+        novo, esperou = None, None
+        if not serve or coberta:
+            novo = _lugar_da_tarja(edl, m, dela, vistas, de, dur, rostos)
+        if novo is None and not serve:
+            esperou = _texto_espera(edl, m, de, vistas, rostos)
+            novo = (de, round(de + TARJA_MIN, 3)) if esperou is not None else None
+        if novo is None and (not serve or coberta):
+            novo = _lugar_da_tarja(edl, m, [v for v in pecas[i:] if v not in dela], vistas, de, dur, rostos)
+        if novo is None and not serve and de0 < de - TOL_TEMPO:      # a grade a levou para longe: o lugar pedido pode estar livre
+            novo = _lugar_da_tarja(edl, m, [v for v in pecas if float(v["t1"]) > de0], vistas, de0, dur, rostos)
+        if novo is None and serve:                       # fica onde está, só enquanto a pessoa aparece
+            if float(m["ate"]) - fim > TOL_TEMPO:
+                avisos.append(f"{nome} sai {_br(float(m['ate']) - fim)} s antes: o plano deixa de mostrar a pessoa")
+                m["ate"] = round(fim, 3)
+            continue
+        if novo is None and no_ar and sobre is not None and m.get("id") not in sobre and float(m["ate"]) - de >= TARJA_MIN - 2e-3:
+            avisos.append(f"{nome} ficou onde estava: a direção não disse de qual fala ela é, e não há lugar melhor")
+            continue
+        if novo is None:
+            if no_ar:
+                tirar(edl, m)
+            avisos.append(f"{nome} saiu: {motivo}, e não há outra fala dela com a pessoa na tela e espaço livre")
+            continue
+        if no_ar:
+            _mover_som(edl, m, novo[0])
+        else:                                            # a grade a tirou com o som: os dois voltam
+            edl["motion"].append(m)
+            if x.get("som") and isinstance(edl.get("sfx"), list):
+                edl["sfx"].append({**x["som"], "t": round(novo[0], 3)})
+        m["de"], m["ate"] = round(novo[0], 3), round(novo[1], 3)
+        _serie_da_lugar(edl, *novo)
+        avisos.append(f"{nome} fica {_br(novo[1] - novo[0])} s no ar e {esperou.get('id')} espera ela sair (entra em {_br(float(esperou['de']))} s): "
+                      f"{motivo}" if esperou is not None else f"{nome} foi para {_br(novo[0])} s: {motivo}")
+    edl["motion"].sort(key=lambda k: float(k["de"]))
+    return avisos
+
+
+def _quem_fala(cat: dict) -> dict:
+    """O `quem` da regra da tarja, do catálogo: a voz e a câmera de cada fala e, por câmera, a voz que mais fala nela (quem aparece)."""
+    falas, clipes, cameras = {}, {}, {}
+    for c in (cat or {}).get("clipes") or []:
+        tempo: dict[str, float] = {}
+        for f in c.get("falas") or []:
+            r = str(f.get("falante") or f.get("voz") or "").strip()
+            clipes[f.get("id")] = c.get("id")
+            if r:
+                falas[f.get("id")] = r
+                tempo[r] = tempo.get(r, 0.0) + max(0.0, float(f.get("t1") or 0) - float(f.get("t0") or 0))
+        if tempo:
+            cameras[_camera(c.get("id"))] = max(tempo, key=tempo.get)
+    return {"falas": falas, "clipes": clipes, "cameras": cameras}
+
+
+def arrumar_com_tarjas(R, edl: dict) -> list[str]:
+    """A chamada única do resolvedor: a grade (`arrumar`) e, depois dela, a regra da tarja de nome com o que ele sabe (a fala que a
+    direção apontou, o catálogo e os rostos da análise). O aviso da grade sobre a tarja que a regra mudou depois sai: não vale mais."""
+    pedidas = []
+    for m in edl.get("motion") or []:
+        if m.get("modelo") == TARJA and not invalidas([m]):
+            som = next((s for s in edl.get("sfx") or [] if s.get("som") in SOM_DA_FAMILIA[TARJA] and _num(s.get("t")) is not None
+                        and abs(float(s["t"]) - float(m["de"])) < 1e-3), None)
+            pedidas.append({"camada": m, "de": m["de"], "ate": m["ate"], "som": dict(som) if som else None})
+    avisos = arrumar(edl)
+    if not pedidas:
+        return avisos
+    d = R.d if isinstance(getattr(R, "d", None), dict) else {}
+    trocadas = getattr(R, "_usadas_por", None) or {}
+    sobre = {f"chip_{b.get('id')}_{k}": trocadas.get(ch.get("sobre"), ch.get("sobre")) for b in d.get("blocos") or []
+             for k, ch in enumerate(b.get("chips") or []) if ch.get("sobre")}
+
+    def da_fonte(fid):
+        try:
+            a = R.an[R.clipe[_camera(fid)]["arquivo"]]
+            w, h = int(a["midia"].get("w") or 0), int(a["midia"].get("h") or 0)
+            medidos = (a.get("sinais") or {}).get("rostos") or []
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        return (w, h, medidos) if w and h and medidos else None
+    from motor.etapas.elementos import rostos_da_analise
+    try:
+        novos = tarja_com_a_pessoa(edl, pedidas, sobre=sobre, quem=_quem_fala(getattr(R, "cat", None) or {}), rostos=rostos_da_analise(edl, da_fonte))
+    except Exception as ex:  # noqa: BLE001 - a tarja nunca derruba a resolução
+        return avisos + [f"tarja de nome sem a conferência da pessoa na tela (erro: {str(ex)[:80]})"]
+    mudaram = {a.split(" ")[0] for a in novos if "» foi para" in a or "» fica " in a or "» saiu" in a}     # nas outras vale o que a grade disse
+    return [a for a in avisos if not (a.split(" ")[0] in mudaram and re.match(r"\S+ (saiu|sai|entrou)\b", a))] + novos
+
+
 # ---------------------------------------------------------------- produto citado na fala (16/12/2026, onda 5b)
 # Por quê (diagnóstico da onda 5, "grafismo de produto citado na fala"): até aqui o produto do cliente só aparecia no fecho
 # (vitrine) ou num apoio de vídeo. O kit ganhou `produto_palavra` (packages/kit/kit/modelos/produto_palavra.js: a imagem do

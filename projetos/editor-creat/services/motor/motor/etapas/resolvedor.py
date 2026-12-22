@@ -367,7 +367,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 
 # 22/12 (p_484280532a v5): muda quando o resolvedor passa a encaixar o que antes perdia. A direção já paga de um filme que barrou por
 # isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
-ENCAIXE = "2026-12-22-fala-junta"
+# 22/12 (v10 do mesmo filme): a régua nova é a do TEMPO do efeito (o texto na palavra dele, a janela no trecho em que algo acontece)
+ENCAIXE = "2026-12-22-efeito-na-palavra"
 
 
 class Resolvedor:
@@ -1244,7 +1245,7 @@ class Resolvedor:
                     self.avisos.append(a)
         except Exception as ex:  # noqa: BLE001 - produto nunca derruba a resolução
             self.avisos.append(f"produto citado na fala ficou de fora (erro: {str(ex)[:80]})")
-        for a in CAM.arrumar(edl):
+        for a in CAM.arrumar_com_tarjas(self, edl):         # 22/12: a grade e, depois dela, a tarja de nome só com a pessoa na tela
             if a not in self.avisos:
                 self.avisos.append(a)
         try:                                                # 22/12: emoji, seta, destaque, foto, adesivo e ícone (depois da grade)
@@ -1533,6 +1534,7 @@ class Resolvedor:
         sons = SONS.resolver_seguro(self, L, planos)              # som real pedido pela direção (M6); sem pedido: None, EDL igual
         motion, fx, sfx = self._motion(L)
         efeitos = self._efeitos(L, planos, motion)            # 17/12 (onda 11): o pulo do gato que vira imagem
+        self._so_o_efeito_diz(efeitos, motion, sfx)           # 22/12: o texto do efeito não aparece antes dele
         itens_ped = PA_ITENS.itens_do_pedido(d, getattr(self, "_efeitos_rastro", None))   # 17/12 (onda 11, A2): o que a conferência cobra
         self._casar_transicoes(planos, fx, sfx)
         self._variar_sfx(L, sfx)
@@ -1606,6 +1608,7 @@ class Resolvedor:
         self._sem_voz_sobreposta(edl)
         self._raiz_tirar(edl)                     # 17/12 (onda 10): passo 3 da raiz da fala colada, antes de montar
         self._regua_do_portao(edl)                # 18/12: a régua do PORTÃO no EDL resolvido, antes de gravar a tentativa
+        self._janelas_no_minimo(edl)              # 22/12: depois de todo corte, a janela ainda tem tempo de mostrar a ação
         if any(p.get("origem") == "apoio" for p in edl["planos"]):          # 22/12: o crítico lê os avisos
             from motor.etapas.qa import cobertura_sintonia as COB
             self.avisos.extend(a for a in COB.apoio_sobre_oferta(edl) if a not in self.avisos)
@@ -2641,6 +2644,253 @@ class Resolvedor:
     EFEITO_MIN = 1.2
     EFEITO_MIN_CURTO = {"texto_objeto": 0.9, "texto_atras": 1.0}   # 18/12: encurtado para caber (o voo cabe em 0,9 s)
     EFEITO_PROCURA_S = 8.0                                         # até onde procura outro plano depois do momento pedido
+    EFEITO_ATRASO_MAX = 2.0                                        # 22/12: texto que sai da boca: até isto depois da palavra, no mesmo take
+    JANELA_MIN = 1.8                                               # 22/12: menos que isto não dá para ver o que acontece dentro da janela
+    PLANO_SOBRA_MIN = 0.5                                          # o corte que anda não deixa um pedaço de plano menor que isto
+    JANELA_TREMOR_PESO = 12.0                                      # px de tremor -> px/s (um gesto vai e volta ~2 vezes por segundo)
+    JANELA_TREMOR_MAX = 3 * MV.LIMIAR_FORTE                        # acima disto é tranco da câmera, não ação
+    # o que escreve o texto do filme na tela, e o som com que cada um entra (chave do modelo de vídeo, som do kit)
+    GRAFISMO_DE_TEXTO = {"rotulo": ("texto_tela", None), "palavra_tela": ("texto_tela", "risco"), "palavra_cores": ("chip", "chip"),
+                         "carimbo": ("texto_tela", None), "produto_palavra": ("texto_tela", None), "palavra_contorno": ("drop", "abre"),
+                         "cartao_tipo": ("impacto", "impacto")}
+    LIGACAO = frozenset(tokens("a o as os um uma de do da dos das e é no na nos nas ao à pra para então só"))
+
+    def _palavra_do_texto(self, L, txt: str, na_palavra, anc: dict | None, t: float, fim: float) -> float | None:
+        """22/12 (p_484280532a v10: «PEGA MARIDO» saía da boca 1,2 s antes de ser dito): quando começa a 1a palavra do PRÓPRIO texto. O
+        diretor ancora na frase («então pega marido») e o texto é só o fim dela. Em ordem: o texto dito a partir da âncora, dentro da
+        fala; a 1a palavra dele dentro de `na_palavra`; a própria âncora. None = o texto não é dito ali (vale o instante pedido)."""
+        ini = float(anc["t_palavra"]) if anc and anc.get("t_palavra") is not None else None
+        de = ini if ini is not None else t
+        pal = [w for w in self._palavras_filme(L) if de - 0.06 <= w[0] < fim]
+        corr = lambda x: ortografia_da_casa(aplicar_vocabulario(x, self.voc))      # noqa: E731 - a mesma correção da legenda
+        if txt and pal:
+            a = CAM.achar(txt, pal, perto=de, vocabulario=self.voc, corrigir=corr)
+            if a["achou"]:
+                return float(a["t"])
+            alvo = tokens(txt)[:1]
+            if ini is not None:
+                for w in pal[:len(tokens(str(na_palavra or ""))) + 1]:
+                    if alvo and alvo[0] in tokens(str(w[2])) + tokens(corr(str(w[2]))):
+                        return float(w[0])
+        elif pal and ini is None:                            # sem texto: o título é o que se diz ali (`_texto_da_fala`)
+            return float(pal[0][0])
+        return ini
+
+    @staticmethod
+    def _tem_rosto(p: dict, fonte_voz) -> bool:
+        return p.get("fonte") == fonte_voz or p.get("seguir") == "rosto" or bool(p.get("pessoa"))
+
+    def _host_na_palavra(self, t: float, fonte_voz, planos: list, dur: float, bloco, duracao: float):
+        """22/12: o plano do texto que SAI DA BOCA. Ele nunca começa antes da palavra (`t` = palavra - 0,1 s): a piada contada antes da
+        hora morre. Em ordem: (1) o plano com rosto daquele instante, encurtado até EFEITO_MIN_CURTO; (2) a palavra na boca do corte: o
+        plano que está entrando; (3) o corte de câmera do MESMO take anda para depois do efeito; (4) a continuação do take, até
+        EFEITO_ATRASO_MAX depois; (5) o apoio sem rosto que está no ar. Devolve o mesmo que `_host_efeito`."""
+        minimo, curto = self.EFEITO_MIN, self.EFEITO_MIN_CURTO["texto_objeto"]
+        ords = sorted(planos, key=lambda p: p["t0"])
+
+        def cabe(p, de, rot=None):
+            ate = min(de + dur, float(p["t1"]), duracao)
+            if ate - de < curto - 1e-6:
+                return None
+            return p, round(de, 3), round(ate, 3), ", ".join(x for x in (rot, None if ate - de >= min(minimo, dur) - 1e-6 else "encurtado") if x) or None
+        dentro = sorted((p for p in ords if p["t0"] - 1e-3 <= t < p["t1"]), key=lambda p: p.get("fonte") != fonte_voz)
+        com = [p for p in dentro if self._tem_rosto(p, fonte_voz)]
+        depois = [p for p in ords if t < p["t0"] <= t + self.EFEITO_ATRASO_MAX and p.get("fonte") == fonte_voz
+                  and (not bloco or p.get("bloco") == bloco)]
+        for p in com:
+            r = cabe(p, max(t, float(p["t0"])))
+            if r:
+                return r
+        for p in (x for x in depois if x["t0"] <= t + 2 * CAM.ANTECIPA):
+            r = cabe(p, float(p["t0"]))
+            if r:
+                return r
+        for p in com:
+            alvo = min(t + min(dur, minimo), duracao)
+            fim = self._alcance(planos, p, alvo)
+            if fim - t >= curto - 1e-6:
+                self._mover_corte(planos, p, fim)
+                r = cabe(p, max(t, float(p["t0"])), "o corte do mesmo take andou para depois do efeito")
+                if r:
+                    return r
+        for p in depois:
+            r = cabe(p, float(p["t0"]), "na continuação do mesmo take")
+            if r:
+                return r
+        for p in dentro:
+            r = cabe(p, max(t, float(p["t0"])), "num plano sem rosto (posição padrão)") if p not in com else None
+            if r:
+                return r
+        return None, (f"da palavra ({_br(t + CAM.ANTECIPA)} s) em diante não há {_br(curto, 1)} s no plano nem na continuação do take; antes da "
+                      "palavra ele não entra"), None, None
+
+    # --- o corte de câmera que anda (22/12): dá tempo ao efeito sem mexer na fala nem inventar imagem
+    @staticmethod
+    def _segue_o_take(p: dict, q: dict) -> bool:
+        """`q` continua `p` na mesma gravação, sem salto (corte de escala sobre a mesma fala): o corte entre eles pode andar."""
+        if p.get("fonte") != q.get("fonte") or p.get("bloco") != q.get("bloco") or p.get("cor") != q.get("cor"):
+            return False
+        if any(x.get(k) for x in (p, q) for k in ("rampa", "cena", "janela", "cor_cenas", "desfocar")) or p.get("origem") != q.get("origem"):
+            return False
+        vp, vq = float(p.get("vel") or 1.0), float(q.get("vel") or 1.0)
+        return abs(vp - vq) < 1e-6 and abs(p["s0"] + (p["t1"] - p["t0"]) * vp - q["s0"]) < 0.05
+
+    def _alcance(self, planos: list, p: dict, alvo: float, pausa: float | None = None) -> float:
+        """Até onde (tempo do filme) o plano `p` pode ir: por cima dos planos que continuam o mesmo take e, com `pausa` (fim do trecho sem
+        voz logo depois dele), por cima do plano da mesma gravação que só cobre a pausa."""
+        fim, ult = float(p["t1"]), p
+        ini_f, fim_f = self._limites_da_fonte(str(p.get("fonte") or "").partition("_")[0], float(p["s0"])) if pausa is not None else (0.0, None)
+        for q in sorted((x for x in planos if x["t0"] >= p["t1"] - 1e-3 and x is not p), key=lambda x: x["t0"]):
+            if fim >= alvo - 1e-6 or abs(q["t0"] - fim) > 0.02:
+                break
+            if ult is not None and self._segue_o_take(ult, q):
+                fim, ult = min(alvo, float(q["t1"])), q
+                continue
+            if pausa is None or q.get("fonte") != p.get("fonte") or q.get("bloco") != p.get("bloco") or any(x.get(k) for x in (p, q) for k in ("rampa", "cena")):
+                break
+            novo = min(alvo, float(q["t1"]), pausa)
+            if fim_f:
+                novo = min(novo, p["t0"] + (fim_f - MARGEM_FIM_FONTE - p["s0"]) / float(p.get("vel") or 1.0))
+            if novo <= fim + 1e-6:
+                break
+            fim, ult = novo, None                            # daqui em diante a fonte de `p` já não casa com a dos vizinhos
+        return round(fim, 4)
+
+    def _mover_corte(self, planos: list, p: dict, ate: float) -> None:
+        """O plano `p` vai até `ate`; o que estava por baixo começa depois dele no ponto certo da fonte. Sobra menor que
+        PLANO_SOBRA_MIN do mesmo take entra inteira em `p` (nada de plano que pisca). NO LUGAR."""
+        for q in sorted((x for x in planos if x is not p and x["t0"] >= p["t1"] - 1e-3 and x["t0"] < ate - 1e-6), key=lambda x: x["t0"]):
+            segue = self._segue_o_take(p, q)
+            if q["t1"] <= ate + 1e-3 or (segue and q["t1"] - ate < self.PLANO_SOBRA_MIN):
+                p["t1"] = q["t1"]
+                planos.remove(q)
+                continue
+            q["s0"] = round(q["s0"] + (ate - q["t0"]) * float(q.get("vel") or 1.0), 4)
+            p["t1"] = q["t0"] = round(ate, 4)
+
+    # --- a janela que mostra a ação (22/12)
+    def _trecho_do_momento(self, cid: str, m: dict, dur: float) -> float:
+        """Onde, no momento, a janela começa. 22/12 (p_484280532a v10): 1,3 s do COMEÇO de um momento de 8 s mostravam o homem debruçado; ele
+        ergue a peça 2 s depois. A série de movimento (motor/movimento.py) diz onde a imagem mais mexe: o pico fica no primeiro terço da
+        janela, para a ação começar e se completar. Chicote e tranco da câmera não são ação. Sem a série, ou sem nada que se
+        destaque, o meio do momento (nunca o começo, onde a ação ainda não aconteceu)."""
+        a, b = float(m["t0"]), float(m["t1"])
+        if b - a <= dur + 0.3:
+            return a
+        lo, hi = a + 0.15, b - dur
+        meio = round(a + (b - a - dur) / 2, 3)
+        serie = self._serie(cid)
+        if not serie or not serie.get("t") or float(serie.get("falhas") or 0.0) > MV.FALHAS_MAX:
+            return meio
+        passo = float(serie.get("passo") or MV.PASSO)
+        jan = []                                             # (início, movimento em px/s, serve)
+        for t, tr, px, py in zip(serie["t"], serie["tremor"], serie["pan_x"], serie["pan_y"]):
+            if t < b and t + passo > a:
+                v = math.hypot(px, py)
+                jan.append((float(t), v + self.JANELA_TREMOR_PESO * tr, v <= MV.PAN_CHICOTE and tr <= self.JANELA_TREMOR_MAX))
+        bons = sorted((x for x in jan if x[2] and x[0] >= a - 1e-6 and x[0] + passo <= b + 1e-6), key=lambda x: (-x[1], x[0]))
+        if not bons or bons[0][1] < max(MV.PAN_MIN, 1.25 * sorted(x[1] for x in bons)[len(bons) // 2]):
+            return meio
+        piso = sorted(x[1] for x in bons)[len(bons) // 2]
+        for t, mov, _ in bons:
+            if mov < max(MV.PAN_MIN, piso):
+                break
+            s = min(hi, max(lo, t + passo / 2 - dur / 3))
+            if all(ok for x, _, ok in jan if x < s + dur - 1e-6 and x + passo > s + 1e-6):
+                return round(s, 3)
+        return meio
+
+    def _conteudo_da_janela(self, mid: str, dur: float) -> dict:
+        c, m = self.mom[mid]
+        cid, s0 = c["id"], self._trecho_do_momento(c["id"], m, dur)
+        return {"momento": mid, "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": 1.0, "enquadre": self._enquadre(cid, s0, 1.0, 1.04),
+                "estab": self._estab(cid, s0, s0 + dur), "cor": self._cor(cid, s0)}
+
+    def _janelas_no_minimo(self, edl: dict) -> None:
+        """22/12 (p_484280532a v10: a janela nasceu com 1,8 s, a régua do portão cortou a fala por baixo dela e sobrou 1,3 s): depois dos
+        cortes, cada janela_tela com menos de JANELA_MIN procura o tempo que falta. Em ordem: dentro do plano dela; o corte do mesmo take
+        (ou da pausa logo depois) anda; outro plano da mesma fala; o que der do 2o. Sem espaço, fica como está."""
+        planos, efs = edl.get("planos") or [], edl.get("efeitos") or []
+        for e in efs:
+            de, ate = float(e["de"]), float(e["ate"])
+            if e.get("tipo") != "janela_tela" or ate - de >= self.JANELA_MIN - 1e-3:
+                continue
+            p = next((x for x in planos if x["t0"] - 1e-3 <= de < x["t1"]), None)
+            if p is None:
+                continue
+            outros = [(float(x["de"]), float(x["ate"])) for x in efs if x is not e] + \
+                     [(float(x["de"]), float(x["ate"])) for x in edl.get("motion") or [] if x.get("atras")]
+            livre = lambda a, b: not any(x < b - 1e-3 and y > a + 1e-3 for x, y in outros)      # noqa: E731, B023
+
+            def no_plano(q):
+                a = max(float(q["t0"]), min(de, float(q["t1"]) - self.JANELA_MIN))      # noqa: B023
+                return (a, a + self.JANELA_MIN) if a + self.JANELA_MIN <= q["t1"] + 1e-3 and livre(a, a + self.JANELA_MIN) else None      # noqa: B023
+            novo = no_plano(p)
+            if novo is None:
+                a = float(p["t0"])
+                bl = next((x for x in edl.get("blocos") or [] if x.get("id") == p.get("bloco")), None)
+                pausa = min([float(v["t0"]) for v in edl.get("voz") or [] if v["t1"] > p["t1"] + 0.02] + [float((bl or p)["t1"])])
+                fim = self._alcance(planos, p, a + self.JANELA_MIN, pausa if pausa > p["t1"] + 0.02 else None)
+                v = max(edl.get("voz") or [], key=lambda x: min(ate, x["t1"]) - max(de, x["t0"]), default=None)      # noqa: B023
+                da_fala = [x for x in edl.get("voz") or [] if v and x.get("fala") == v.get("fala") and x.get("bloco") == v.get("bloco")]
+                viz = [q for q in planos if q is not p and v and q.get("bloco") == v.get("bloco") and self._tem_rosto(q, v["fonte"])
+                       and q["t1"] > min(x["t0"] for x in da_fala) and q["t0"] < max(x["t1"] for x in da_fala)]
+                cands = [(q, n) for q in viz for n in [no_plano(q)] if n]
+                if fim >= a + self.JANELA_MIN - 1e-3 or not cands:
+                    if fim - a >= ate - de + 0.15 and livre(a, fim):
+                        self._mover_corte(planos, p, fim)
+                        novo = (a, min(fim, a + self.JANELA_MIN))
+                else:
+                    p, novo = min(cands, key=lambda x: abs(x[1][0] - de))      # noqa: B023
+            if novo is None:
+                continue
+            e.update(de=round(novo[0], 4), ate=round(min(novo[1], float(p["t1"])), 4), plano=p["id"])
+            mid = (e.get("conteudo") or {}).get("momento")
+            if mid in self.mom:
+                e["conteudo"] = self._conteudo_da_janela(mid, e["ate"] - e["de"])
+                if e["conteudo"]["fonte"] not in (edl.get("fontes") or {}):
+                    edl.setdefault("fontes", {}).update(self._fontes({e["conteudo"]["fonte"]}))
+            for it in (edl.get("origem") or {}).get("itens_pedido") or []:
+                if isinstance(it, dict) and it.get("ref") == e["id"]:
+                    it["quando"] = [e["de"], e["ate"]]
+                    if it.get("plano"):
+                        it["plano"] = p["id"]
+            self.avisos.append(f"efeito janela_tela {e['id']}: {_br(ate - de, 1)} s era pouco para ver o que passa nela; agora {_br(e['ate'] - e['de'], 1)} s "
+                               f"({_br(e['de'])} a {_br(e['ate'])} s, plano {p['id']})")
+
+    # --- um auge só (22/12)
+    def _texto_da_camada(self, x: dict) -> list[str]:
+        pr = x.get("props") or {}
+        bruto = pr.get("texto") or pr.get("titulo") or " ".join(str(y) for y in pr.get("partes") or pr.get("linhas") or [])
+        tk = tokens(str(bruto).replace("*", " "))
+        return [w for w in tk if w not in self.LIGACAO] or tk
+
+    def _so_o_efeito_diz(self, efeitos: list, motion: list, sfx: list) -> None:
+        """22/12 (p_484280532a v10): «PEGA MARIDO» apareceu grande na tela 3 s antes de sair da boca: quem já leu a piada não ri dela. O grafismo com o
+        mesmo texto de um texto_objeto/texto_atras, antes ou durante o efeito, sai com o som dele. Depois do efeito pode ficar. O título do
+        gancho não sai (o filme ficaria sem abertura): só avisa. O fecho também não: o convite dito na última fala costuma ser o próprio CTA,
+        e o cartão que o fixa no fim não estraga surpresa nenhuma (sem ele o filme termina sem fecho e sem o som dele)."""
+        ditos = [(tokens(e["texto"]), float(e["ate"]), e["texto"]) for e in efeitos if e.get("tipo") == "texto_objeto" and e.get("texto")]
+        atras = [x for x in motion if str(x.get("id", "")).startswith("ef_")]
+        ditos += [(self._texto_da_camada(x), float(x["ate"]), " ".join((x.get("props") or {}).get("linhas") or [])) for x in atras]
+        sons = self.m.get("sfx") or {}
+        for toks, ate, txt in ditos:
+            alvo = [w for w in toks if w not in self.LIGACAO] or toks
+            for x in list(motion):
+                if not alvo or x.get("id") == "fecho" or any(x is y for y in atras) or float(x["de"]) >= ate - 1e-3 or self._texto_da_camada(x) != alvo:
+                    continue
+                if x.get("id") == "gancho":
+                    self.avisos.append(f"o título do gancho já diz «{txt}», o texto do efeito: a surpresa perde força (troque o gancho)")
+                    continue
+                if x.get("modelo") not in self.GRAFISMO_DE_TEXTO:
+                    continue
+                motion.remove(x)
+                chave, kit = self.GRAFISMO_DE_TEXTO[x["modelo"]]
+                som = next((y for y in sfx if y.get("som") in {kit, sons.get(chave)} - {None} and not y.get("_transicao")
+                            and (abs(float(y["t"]) - float(x["de"])) < 2e-3 or (x["modelo"] == "cartao_tipo" and x["de"] <= y["t"] <= x["ate"]))), None)
+                if som is not None:
+                    sfx[:] = [y for y in sfx if y is not som]
+                self.avisos.append(f"{x['id']} ({x['modelo']}) saiu: «{txt}» é o texto do efeito e só aparece nele, na hora em que é dito")
 
     def _host_efeito(self, tipo: str, t: float, fonte_voz: str | None, planos: list, dur: float, bloco, duracao: float):
         """18/12: o plano onde o efeito cabe, sem barrar o efeito por falta de "1,2 s livres". Em ordem: (1) o plano que
@@ -2860,7 +3110,18 @@ class Resolvedor:
             if ef.get("na_palavra"):
                 t, anc = self._ancorar(ef["na_palavra"], quem, L, t if jan else v0["t0"], jan or (v0["t0"], max(v["t1"] for v in vozes)))
             dur_ped = float(ef.get("dur") or self.EFEITO_DUR.get(tipo, 2.5))
-            host, de, ate, ajuste = self._host_efeito(tipo, t, v0["fonte"], planos, dur_ped, b.get("id"), L["duracao"])
+            if tipo == "janela_tela":
+                dur_ped = max(dur_ped, self.JANELA_MIN)
+            palavra = None
+            if tipo == "texto_objeto" and (ef.get("sentido") or "sai") == "sai":     # 22/12: o que sai da boca espera ser dito
+                f0, f1 = jan or (v0["t0"], max(v["t1"] for v in vozes))
+                palavra = self._palavra_do_texto(L, str(ef.get("texto") or "").strip(), ef.get("na_palavra"), anc, f0, f1)
+            if palavra is not None:
+                t = max(t, round(palavra - CAM.ANTECIPA, 3))
+                host, de, ate, ajuste = self._host_na_palavra(t, next((v["fonte"] for v in vozes if v["t0"] - 0.05 <= palavra < v["t1"]), v0["fonte"]),
+                                                              planos, dur_ped, b.get("id"), L["duracao"])
+            else:
+                host, de, ate, ajuste = self._host_efeito(tipo, t, v0["fonte"], planos, dur_ped, b.get("id"), L["duracao"])
             if host is None:
                 sai(de)
                 continue
@@ -2889,15 +3150,9 @@ class Resolvedor:
                 if not mid or mid not in self.mom:
                     sai(f"o momento «{mid}» não está no catálogo" if mid else "sem o momento que passa na tela")
                     continue
-                c, m = self.mom[mid]
-                dur = ate - de
-                s0 = m["t0"] + 0.15 if m["t1"] - m["t0"] > dur + 0.3 else m["t0"]
-                s1 = s0 + dur
-                cid = c["id"]
-                e["conteudo"] = {"momento": mid, "fonte": self.fonte_de(cid, s0), "s0": round(s0, 4), "vel": 1.0,
-                                 "enquadre": self._enquadre(cid, s0, 1.0, 1.04), "estab": self._estab(cid, s0, s1),
-                                 "cor": self._cor(cid, s0)}
-                if m["t1"] - s0 < dur - 0.05:
+                m, dur = self.mom[mid][1], ate - de
+                e["conteudo"] = self._conteudo_da_janela(mid, dur)
+                if m["t1"] - e["conteudo"]["s0"] < dur - 0.05:
                     self.avisos.append(f"{quem}: o momento {mid} ({_br(m['t1'] - m['t0'], 1)} s) é mais curto que a tela "
                                        f"({_br(dur, 1)} s); segue o clipe depois do fim do momento")
                 self._mom_usados.add(mid)

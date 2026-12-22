@@ -90,3 +90,16 @@ def test_a_piada_de_duas_palavras_tambem_cala_a_musica():
         av = CM.aplicar(e, {"trilha": {"cala": [{"bloco": "B5", "palavra": pedida}]}})
         assert e["trilha"].get("cala"), (pedida, av)
         assert 10.3 < e["trilha"]["cala"][0][0] < 11.1
+
+
+def test_a_piada_que_fecha_o_bloco_do_auge_cala_a_musica_longe_da_virada():
+    """Açougue v10: o auge ia de 40,3 a 53,7 s e a piada («pega marido») caía em 52,7 s; o bloco inteiro recusava o silêncio."""
+    e = _edl()
+    e["blocos"][2]["t1"], e["blocos"][3]["t0"] = 17.0, 17.0
+    e["legendas"]["palavras"][6:8] = [[14.6, 15.1, "pega"], [15.1, 15.7, "marido."]]
+    assert CM.aplicar(e, {"trilha": {"drop_em": "B3", "cala": [{"bloco": "B3", "palavra": "pega"}]}}) == []
+    assert e["trilha"]["cala"] == [[14.55, 15.92]]
+    e = _edl()                                      # na virada (os 4 s que abrem o auge) continua recusado
+    e["legendas"]["palavras"][6:8] = [[9.0, 9.5, "pega"], [9.5, 10.0, "marido."]]
+    av = CM.aplicar(e, {"trilha": {"drop_em": "B3", "cala": [{"bloco": "B3", "palavra": "pega"}]}})
+    assert "virada" in av[0] and "cala" not in e["trilha"]

@@ -40,6 +40,7 @@ import numpy as np
 
 from motor.etapas import cor as CR
 from motor.etapas import rastro_fundo
+from motor.etapas.montagem import luz_rosto as LR
 from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, _sem_recurso, filter_threads, hash_obj,
                                          interp_kf, meta, quadro)
@@ -1727,8 +1728,12 @@ def indices_de_quadro(ts: np.ndarray, inicio: float, fps_fonte: float, nb: int, 
 CORTE_HIST = 0.35   # distância de Bhattacharyya (HSV 16x8) entre quadros vizinhos do plano: acima disso é corte seco da fonte
 
 
-def colorizador(cor: str, bal: dict | None):
-    """A correção de uma cena: look + balanço (biblioteca nova), balanço + look da tabela antiga, ou só o look antigo."""
+def colorizador(cor: str, bal: dict | None, rosto: dict | None = None):
+    """A correção de uma cena: look + balanço (biblioteca nova), balanço + look da tabela antiga, ou só o look antigo.
+    22/12: `rosto` = a decisão de luz_rosto (exposição que volta e curva das sombras antes do look); None = como sempre."""
+    if rosto:
+        base, gama = colorizador(cor, LR.balanco_do_rosto(bal, rosto)), float(rosto.get("gama") or 1.0)
+        return base if gama >= 1.0 else (lambda img: base(LR.aplicar_curva(img, gama)))
     if _look_novo({"cor": cor, "balanco": bal}):           # biblioteca nova: balanço da cena + look + pele protegida
         return lambda img: CR.aplicar(img, cor, bal)
     if bal:                                                 # look da tabela antiga com primárias medidas
@@ -2140,7 +2145,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     # 03/12 (bloco 4): cada cena da fonte dentro do plano leva a correção dela (`cor_cenas`), trocada no corte de verdade
     trocas = sorted(p.get("cor_cenas") or [], key=lambda t: float(t["s"]))
     segs = [(p.get("cor", "neutro"), p.get("balanco"))] + [(t.get("cor", "neutro"), t.get("balanco")) for t in trocas]
-    cores_seg = [com_sat_comp(colorizador(c, b), p.get("sat_comp")) for c, b in segs]   # 17/12 (onda 12): compensação medida
+    rostos_seg = [p.get("rosto_luz")] + [t.get("rosto_luz") for t in trocas]            # 22/12: a luz que o rosto pediu
+    cores_seg = [com_sat_comp(colorizador(c, b, r), p.get("sat_comp")) for (c, b), r in zip(segs, rostos_seg)]   # 17/12 (onda 12): compensação medida
+    if any(rostos_seg):
+        info["rosto_luz"] = [r for r in rostos_seg if r]
     pesos: list = []                                        # preenchido depois do buffer (o corte é achado nos quadros)
 
     def colorir(img, k):
@@ -2182,7 +2190,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
             jw = RF.largura_janela(m.w, m.h, fmt, zmin)
             rf["salto_max"] = round(RF.salto_max(cxs, jw), 4)     # maior passo entre quadros, em larguras de janela
             rf["passeio"] = round(float((np.max(cxs) - np.min(cxs)) / max(1e-9, jw)), 3)
-    cor_meio, bal_meio = segs[segmento_cor(pesos, k_meio)[0]]
+    seg_meio = segmento_cor(pesos, k_meio)[0]
+    cor_meio, bal_meio = segs[seg_meio]
     # 15/12 (onda 3, pele): o quadro do meio, com a cor, medido NO ROSTO decide o giro de pele do plano (decidir_pele)
     pele_giro, pele_ref, rostos_meio = 0.0, None, None
     try:
@@ -2283,7 +2292,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         marca_truncado(saida).unlink(missing_ok=True)
     if antes_depois is not None:
         try:                                                # é só revisão: falha aqui nunca derruba o plano pronto
-            info["cor"] = gravar_antes_depois(saida, {**p, "cor": cor_meio, "balanco": bal_meio}, *antes_depois, rostos=rostos_meio,
+            info["cor"] = gravar_antes_depois(saida, {**p, "cor": cor_meio, "balanco": bal_meio, "rosto_luz": rostos_seg[seg_meio]}, *antes_depois, rostos=rostos_meio,
                                               pele=info.get("pele"))
         except Exception as e:  # noqa: BLE001
             info["aviso_cor"] = f"{type(e).__name__}: {e}"
@@ -2403,6 +2412,8 @@ def gravar_antes_depois(saida: str, p: dict, antes, depois, rostos: list | None 
             "pele_ancora": "rosto" if (anc_a and anc_d) else "quadro", "look_de_escolha": look_de_escolha(p.get("cor"))}
     if pele:
         info["pele_giro"] = pele
+    if p.get("rosto_luz"):
+        info["rosto_luz"] = p["rosto_luz"]
     import json
     tmp = pathlib.Path(f"{base}.cor.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
@@ -2560,13 +2571,9 @@ def _destino(cache: pathlib.Path, h: str, modo: str) -> pathlib.Path:
     return cache / f"{h}{INTERMEDIARIOS[H264]['ext']}"
 
 
-def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None = None, janela=None, nice: int = 5,
-             tocar: bool = True, modo: str = SEM_PERDA, rostos: str | None = None) -> tuple[dict, list]:
-    """(resultado com os clipes do cache, tarefas dos que faltam): a mesma conta de chave de sempre."""
-    fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
-    res, tarefas = {}, []
+def _lista_de_planos(edl: dict, ids: set | None = None, janela=None) -> list:
+    """Todos os clipes que o filme pede: os planos, o fundo da pessoa dentro da cena e o que passa dentro da janela_tela."""
     lista = []
-    medir_estab = {str(x) for x in ((edl.get("origem") or {}).get("medir_estab") or [])}   # 17/12 (onda 12)
     for p in edl["planos"]:
         if ids and p["id"] not in ids:
             continue
@@ -2584,12 +2591,28 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
         if janela and (q["t1"] <= janela[0] or q["t0"] >= janela[1]):
             continue
         lista.append(q)
+    return lista
+
+
+def registrar_luz_rosto(edl: dict, fontes: Fontes, rostos: str | None, *, cache: pathlib.Path | None = None, nice: int = 5) -> dict | None:
+    """22/12: decide UMA vez por EDL a exposição pedida pelo rosto (luz_rosto) e grava em `edl.origem.rosto_luz`; o render e o
+    master 4K leem a mesma decisão. `rostos` = caminho do YuNet; sem ele nada muda."""
+    return LR.registrar(edl, _lista_de_planos(edl), fontes, rostos, pasta=(cache / "luz_rosto") if cache else None, nice=nice)
+
+
+def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None = None, janela=None, nice: int = 5,
+             tocar: bool = True, modo: str = SEM_PERDA, rostos: str | None = None) -> tuple[dict, list]:
+    """(resultado com os clipes do cache, tarefas dos que faltam): a mesma conta de chave de sempre."""
+    fmt = edl.get("formato", {"w": W_PADRAO, "h": H_PADRAO, "fps": FPS_PADRAO})
+    res, tarefas = {}, []
+    medir_estab = {str(x) for x in ((edl.get("origem") or {}).get("medir_estab") or [])}   # 17/12 (onda 12)
+    lista = _lista_de_planos(edl, ids, janela)
     for p in lista:
         arq = str(fontes.video(p["fonte"]))
         giro = fontes.giro(p["fonte"]) if hasattr(fontes, "giro") else 0
         if giro:
             p = {**p, "giro": giro}                         # entra na chave do cache: o clipe girado nunca é o de antes
-        p = com_metodos(p, arq)
+        p = LR.no_plano(edl, com_metodos(p, arq))            # 22/12: a luz que o rosto pediu (registrar_luz_rosto)
         p, estado_rf = com_reframe(p, arq, fmt, rostos)
         # 09/12: limpeza de imagem no escuro. A decisão gravada no EDL (montagem.registrar_limpeza) vale; sem ela (montar
         # chamado direto), decide aqui pela mesma régua. Entra no plano e, portanto, na chave do cache
