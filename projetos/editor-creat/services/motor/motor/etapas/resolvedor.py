@@ -1039,13 +1039,24 @@ class Resolvedor:
         primeira trilha da lista. Trilha pedida que não existe vira aviso com o nome e o que entrou; a que tocou nos 3 últimos
         filmes do mesmo cliente é trocada por outra do mesmo clima, com aviso (a não ser que o dono a tenha escolhido pelo nome).
         O cliente do livro é a dona da peça (perfil de marca; casa = creat-mtt), mesmo quando o pedido não traz o campo cliente."""
-        from motor import biblioteca
+        from motor import acervo_musicas, biblioteca
         cliente = (self.perfil or {}).get("slug") or self.cliente
-        t, av = biblioteca.escolher_da_direcao(self.trilhas, self.d.get("trilha") or {}, cliente=cliente, projeto=self.projeto,
-                                               respeitar_pedida=self.trilha_do_dono)
-        for a in av:
+        dt = self.d.get("trilha") or {}
+        sug = self.cat.get("musica_sugerida")                 # 22/12: a leitura do material, quando o catálogo traz
+
+        def escolher(lista, dt=dt, manter=not self.exigir_ancora):
+            return biblioteca.escolher_da_direcao(lista, dt, cliente=cliente, projeto=self.projeto, respeitar_pedida=self.trilha_do_dono,
+                                                  sugerida=sug, manter=manter)
+        t, av = escolher(self.trilhas)
+        # 22/12: a faixa do banco de gravações chega ao servidor agora; se não vier, vale a melhor que já está aqui, com aviso
+        t, av2 = acervo_musicas.garantir(t, self.trilhas, lambda lista: escolher(lista, {k: v for k, v in dt.items() if k not in ("id", "ids")}))
+        outras, av3 = acervo_musicas.sequencia(t, self.trilhas, dt, lambda lista, d2: escolher(lista, d2, False))
+        self._ids_musica = [t["id"]] + [x["id"] for x in outras] if outras else None
+        for a in av + av2 + av3:
             if a not in self.avisos:
                 self.avisos.append(a)
+        self._musica = {"id": t["id"], "titulo": t.get("titulo"), "autor": t.get("autor"), "origem_url": t.get("origem_url"),
+                        "porque": acervo_musicas.porque(t, acervo_musicas.ler_pedido(dt, sug))} if t and t.get("origem") == "banco" else None
         return t
 
     def _na_batida(self, t: float, trilha) -> float:
@@ -3442,8 +3453,10 @@ class Resolvedor:
         seguinte assume no fim de uma parte da anterior, no 1 do compasso das duas (musica.ponto_de_troca). Casada (tom
         que combina e bpm a até 6%): a nova é esticada para o tempo do filme e a grade de cortes continua valendo depois
         da troca. Respiro: aviso, porque dali em diante a batida da música nova não é mais a dos cortes."""
+        if getattr(self, "_musica", None):                    # 22/12: que gravação toca, de quem, de onde veio e por que foi escolhida
+            edl.setdefault("origem", {})["musica"] = self._musica
         dt = self.d.get("trilha") or {}
-        ids = list(dict.fromkeys(dt.get("ids") or []))
+        ids = list(dict.fromkeys(getattr(self, "_ids_musica", None) or dt.get("ids") or []))
         tr = edl.get("trilha") or {}
         if len(ids) < 2 or not tr.get("chave"):
             return edl
@@ -3453,6 +3466,11 @@ class Resolvedor:
         if faltam:
             self.avisos.append(f"trilha(s) {', '.join(faltam)} fora da biblioteca: o filme segue com as que existem")
         seq = [por_id[i] for i in ids if i in por_id]
+        if any(t.get("no_servidor") is False for t in seq):   # 22/12: as outras músicas também vêm do banco; a que não vier fica de fora
+            from motor import acervo_musicas
+            veio = [acervo_musicas.garantir(t, self.trilhas, lambda _lista: (None, [])) for t in seq]
+            self.avisos += [a.replace("o filme sai sem música", "o filme segue com as outras") for _, av in veio for a in av]
+            seq = [t for t, _ in veio if t]
         if len(seq) >= 2 and seq[0]["chave"] != tr["chave"]:
             atual = next((t["id"] for t in self.trilhas if t["chave"] == tr["chave"]), tr["chave"])
             self.avisos.append(f"a trilha do filme ({atual}) não é a 1a de trilha.ids ({seq[0]['id']}): as outras músicas ficaram de fora")

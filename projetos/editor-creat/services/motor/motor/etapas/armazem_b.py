@@ -92,7 +92,8 @@ class Armazem:
 
 
 def trilhas(cfg) -> list[dict]:
-    """Trilhas que podem tocar: as da biblioteca da casa com licença registrada para uso comercial (motor/biblioteca.py).
+    """Trilhas que podem tocar: as da biblioteca da casa com licença registrada para uso comercial (motor/biblioteca.py) e, desde
+    22/12, as do banco de músicas gravadas (motor/acervo_musicas.py; o áudio só vem quando o resolvedor escolhe a faixa).
     EDITOR_TRILHAS (arquivo de testes e ferramentas de bancada) continua lido como está."""
     if not os.environ.get("EDITOR_TRILHAS"):
         from motor import biblioteca
@@ -101,7 +102,7 @@ def trilhas(cfg) -> list[dict]:
             arm = armazenamento_de(cfg)
         except Exception:  # noqa: BLE001
             arm = None
-        ok, fora = biblioteca.trilhas_validas(cfg, arm)
+        ok, fora = biblioteca.trilhas_disponiveis(cfg, arm)
         for f in fora[:5]:
             import logging
             logging.getLogger("motor.biblioteca").warning("fora do catálogo: %s", f)

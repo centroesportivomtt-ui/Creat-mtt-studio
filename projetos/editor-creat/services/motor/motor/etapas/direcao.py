@@ -2922,6 +2922,12 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
     trilhas = armazem_b.trilhas(ctx.cfg)
     if not any(t.get("id") == tid for t in trilhas):
         raise ErroDefinitivo("a música escolhida saiu da biblioteca")
+    escolhida = next(t for t in trilhas if t.get("id") == tid)
+    if escolhida.get("no_servidor") is False:               # 22/12: o dono escolheu pelo nome; se não vier, diz, nunca troca por outra
+        from motor import acervo_musicas
+        _, av_musica = acervo_musicas.garantir(escolhida, trilhas, lambda _lista: (None, []), cfg=ctx.cfg)
+        if av_musica:
+            raise ErroDefinitivo(av_musica[0].split("; ")[0] + ". Tente de novo em alguns minutos ou escolha outra")
     analises = {}
     for k in arm.listar(f"derivados/{p}/"):
         if k.endswith("/analise.json"):

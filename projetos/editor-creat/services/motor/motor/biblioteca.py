@@ -130,6 +130,16 @@ def trilhas_validas(cfg, arm=None) -> tuple[list[dict], list[str]]:
     return ok, fora
 
 
+def trilhas_disponiveis(cfg, arm=None) -> tuple[list[dict], list[str]]:
+    """22/12: as que já estão no servidor (`trilhas_validas`) e as do banco de músicas gravadas (motor/acervo_musicas.py), que só são
+    baixadas quando escolhidas. Faixa do banco que saiu por espaço não é aviso de áudio perdido: ela volta a ser ficha do banco."""
+    from motor import acervo_musicas as AM
+    ok, fora = trilhas_validas(cfg, arm)
+    if not AM.ligado():
+        return ok, fora
+    return AM.juntar(ok, ler(cfg, "trilha")), [f for f in fora if not f.startswith(f"trilha {AM.PREFIXO}")]
+
+
 def pasta_sfx(cfg) -> pathlib.Path:
     """Onde a montagem procura `<nome>.wav` licenciado (montagem/trilha.som olha `<pasta>/sfx/<nome>.wav`)."""
     return pathlib.Path(cfg.dados) / "armazenamento" / "biblioteca"
@@ -347,7 +357,7 @@ CLIMAS_CANONICOS: dict[str, tuple[str, ...]] = {
                  "carnaval", "piseiro", "baile", "nordeste", "mpb"),
 }
 CAMPOS_FICHA = ("energia", "energia_alvo", "energia_medida", "lufs", "pico_dbtp", "ganho_db", "origem", "tags", "descricao",
-                "instrumentos", "clipe_pct", "silencio_max_s", "brilho", "densidade", "ouvida_em", "acervo")
+                "instrumentos", "clipe_pct", "silencio_max_s", "brilho", "densidade", "ouvida_em", "acervo", "genero")
 # medidas que a catalogação já fez com o andamento certo (bpm declarado pelo compositor ou pelo pedido, conferido no áudio):
 # o registrar mediria de novo só pelo pulso e erra metade/dobro/3:2 em música sincopada (funk, samba, trap; medido em 15/12)
 CAMPOS_MEDIDOS = ("bpm", "fase", "virada", "secoes", "tom", "tom_origem", "bpm_ouvido")
@@ -603,8 +613,9 @@ def _sorteio(semente: str, tid: str) -> float:
 
 def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | None = None, energia: int | None = None,
              recentes: list[str] | tuple = (), semente: str = "", respeitar_pedida: bool = False,
-             mes: dict[str, str] | None = None) -> tuple[dict | None, list[str]]:
-    """(trilha, avisos). Regras de 15/12:
+             mes: dict[str, str] | None = None, pedido: dict | None = None) -> tuple[dict | None, list[str]]:
+    """(trilha, avisos). `pedido` (22/12): {genero, bpm} além de clima e energia, para escolher entre centenas de gravações; a trilha
+    feita por código fica na reserva (acervo_musicas.custo_do_pedido). Regras de 15/12:
     - `pedida` que existe e não tocou nos últimos filmes do cliente: é ela.
     - `pedida` que existe mas tocou nos últimos filmes: troca pela melhor do mesmo clima, COM aviso; só fica se `respeitar_pedida`
       (pedido do dono pelo nome, ex.: troca de música escolhida na tela).
@@ -624,6 +635,7 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
     mes = {k: str(d or "") for k, d in (mes or {}).items() if k and k not in rec}
     por_id = {t.get("id"): t for t in trilhas}
     c_alvo = clima_canonico(clima)
+    from motor import acervo_musicas as AM
     if pedida and pedida in por_id:
         t = por_id[pedida]
         if (pedida not in rec and pedida not in mes) or respeitar_pedida:
@@ -642,7 +654,7 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
         e = t.get("energia")
         if energia and e:
             c += 0.6 * abs(int(e) - int(energia))
-        return c + 0.35 * _sorteio(semente, str(t.get("id")))
+        return c + AM.custo_do_pedido(t, pedido) + 0.35 * _sorteio(semente, str(t.get("id")))
 
     def _livres(fora: set) -> list[dict]:
         # 15/12 (revisão da onda 2): trilha sem ficha (sem clima e sem energia, como a 70-abas de antes do acervo) só toca quando
@@ -694,12 +706,27 @@ def escolher(trilhas: list[dict], *, pedida: str | None = None, clima: str | Non
 
 def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | None = None, projeto: str | None = None,
                         recentes: list[str] | None = None, respeitar_pedida: bool = False, cfg=None,
-                        mes: dict[str, str] | None = None) -> tuple[dict | None, list[str]]:
+                        mes: dict[str, str] | None = None, sugerida: dict | None = None,
+                        manter: bool = False) -> tuple[dict | None, list[str]]:
     """O que o resolvedor chama (no lugar de `_trilha`): lê `trilha.id`/`ids`, `clima` e `curva` da direção e devolve
     (trilha, avisos). `recentes` None: lê o livro de uso do cliente (`recentes`), fora o projeto atual. `mes` None (17/12,
-    onda 11): lê do livro as trilhas de filmes ENTREGUES de outros projetos nos últimos 30 dias (`usadas_em_entregas`)."""
+    onda 11): lê do livro as trilhas de filmes ENTREGUES de outros projetos nos últimos 30 dias (`usadas_em_entregas`).
+    22/12: `sugerida` = a `musica_sugerida` do catálogo (leitura do material), que completa gênero e andamento. `manter` = direção
+    guardada (ajuste, conserto): sem id pedido, fica a música que o filme já tocava; sem isso a chegada do banco de gravações
+    trocaria a música de filme pronto num ajuste de legenda."""
+    from motor import acervo_musicas as AM
     dt = dt or {}
     pedida = dt.get("id") or (dt.get("ids") or [None])[0]
+    if manter and not pedida and projeto:
+        try:
+            from motor import config
+            atual = trilha_do_projeto(cfg or config.carregar(), projeto)
+        except Exception:  # noqa: BLE001 - sem o livro, escolhe como filme novo
+            atual = None
+        achou = next((t for t in trilhas if atual and t.get("id") == atual), None)
+        if achou:
+            return achou, []
+    pd = AM.ler_pedido(dt, sugerida)
     if mes is None and recentes is not None:
         mes = {}                                     # chamada de bancada com recentes à mão: sem ler o livro
     if mes is None:
@@ -725,8 +752,8 @@ def escolher_da_direcao(trilhas: list[dict], dt: dict | None, *, cliente: str | 
                     recentes = [r for r in recentes if r != pedida]
             except Exception:  # noqa: BLE001 - sem o livro, escolhe só por clima e energia
                 recentes = []
-    return escolher(trilhas, pedida=pedida, clima=dt.get("clima"), energia=_energia_alvo(dt), recentes=recentes,
-                    semente=str(projeto or ""), respeitar_pedida=respeitar_pedida, mes=mes)
+    return escolher(trilhas, pedida=pedida, clima=pd["clima"] or dt.get("clima"), energia=pd["energia"], recentes=recentes,
+                    semente=str(projeto or ""), respeitar_pedida=respeitar_pedida, mes=mes, pedido=pd)
 
 
 def sugerir_troca(trilhas: list[dict], atual: str | None, *, clima: str | None = None, energia: int | None = None,
@@ -1389,7 +1416,7 @@ def listar_acervo(cfg, arm=None) -> dict:
 # isso em linhas para o prompt (o mesmo texto para Claude e Gemini). Ficha antiga sem etiqueta sai com etiqueta vazia.
 TIPOS_LISTA = ("trilha", "lut", "textura", "legenda", "broll")
 _CAMPOS_DIRETOR = {
-    "trilha": ("clima", "energia", "bpm", "dur", "tom"),
+    "trilha": ("clima", "genero", "energia", "bpm", "dur", "tom"),
     "lut": ("clima", "ambiente", "intensidade"),
     "textura": ("categoria", "mistura", "midia", "clima"),
     "legenda": ("modelo", "clima"),
@@ -1417,7 +1444,7 @@ def catalogo_por_tipo(cfg, arm=None, tipos=None) -> dict[str, list[dict]]:
         raise ValueError(f"tipo de acervo desconhecido: {', '.join(map(repr, ruins))} (há: {', '.join(TIPOS_LISTA)})")
     out: dict[str, list[dict]] = {}
     for tipo in pedidos:
-        itens = trilhas_validas(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
+        itens = trilhas_disponiveis(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
         out[tipo] = sorted((_ficha_diretor(tipo, i) for i in itens), key=lambda x: str(x["id"]))
     return out
 
@@ -1834,7 +1861,7 @@ def acervo_navegavel(cfg, arm=None, tipos=None) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for tipo in (TIPOS_NAVEGAVEIS if tipos is None else tipos):
         try:
-            itens = trilhas_validas(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
+            itens = trilhas_disponiveis(cfg, arm)[0] if tipo == "trilha" else acervo_valido(cfg, tipo, arm)[0]
             out[tipo] = sorted((ficha_navegavel(tipo, i) for i in itens if i.get("id")), key=lambda x: x["id"])
         except Exception:  # noqa: BLE001
             out[tipo] = []

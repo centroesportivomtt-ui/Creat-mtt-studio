@@ -355,6 +355,9 @@ class Fontes:
         if chave.startswith("/"):
             return pathlib.Path(chave)
         if self.arm is not None:
+            if chave.startswith("biblioteca/trilhas/bm-"):      # 22/12: música do banco que saiu do servidor por espaço volta aqui
+                from motor import acervo_musicas
+                acervo_musicas.de_volta(chave, self.arm)
             return pathlib.Path(self.arm.caminho_local(chave))
         if self.dados is not None:
             return self.dados / "armazenamento" / chave
