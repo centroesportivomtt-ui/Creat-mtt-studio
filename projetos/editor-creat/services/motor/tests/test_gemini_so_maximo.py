@@ -227,7 +227,26 @@ def test_critico_tem_prazo_proprio_maior_que_o_do_olho(monkeypatch):
     monkeypatch.setattr("motor.cerebro.prompts_texto", lambda nome: "critique")
     g.criticar(sistema="s", catalogo_txt="c", direcao={"a": 1}, pedido_txt="p", esquema={"type": "object"})
     assert prazos == [G.PRAZO_CRITICO_S] and G.PRAZO_CRITICO_S >= 420 > G.PRAZO_OPCIONAL_S
-    assert G.TEMPO_CHAMADA_PENSANDO_S <= G.PRAZO_CRITICO_S
+    # 22/12 (p_484280532a): o 1º modelo pendurou quase o prazo todo e o 2º ficou com 60 s. Sobra tempo de verdade para o 2º
+    assert G.PRAZO_CRITICO_S - G.TEMPO_CRITICO_S >= 360
+
+
+def test_modelo_que_pendura_o_seguinte_assume_um_nivel_abaixo(monkeypatch):
+    import io
+    import json as J
+    g = _cerebro(monkeypatch, fila=("gemini-4-carbon", "gemini-4-hydrogen"))
+    vistos = []
+
+    def urlopen(rq, timeout=None):
+        m = rq.full_url.rsplit("/", 1)[-1].split(":")[0]
+        vistos.append((m, J.loads(rq.data)["generationConfig"].get("thinkingConfig"), timeout))
+        if m == "gemini-4-carbon":
+            raise TimeoutError("The read operation timed out")
+        return io.BytesIO(J.dumps({"candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}], "usageMetadata": {}}).encode())
+    monkeypatch.setattr(G.urllib.request, "urlopen", urlopen)
+    g._gerar("s", ["p"], pensar=True, prazo_s=G.PRAZO_CRITICO_S, tempo_s=G.TEMPO_CRITICO_S)
+    assert [(m, p["thinkingLevel"]) for m, p, _ in vistos] == [("gemini-4-carbon", "HIGH"), ("gemini-4-hydrogen", "HIGH")]
+    assert vistos[0][2] <= G.TEMPO_CRITICO_S + 1
 
 
 # ---------------------------------------------------------------- achado 4: instância dividida entre os 3 diretores do ULTRA

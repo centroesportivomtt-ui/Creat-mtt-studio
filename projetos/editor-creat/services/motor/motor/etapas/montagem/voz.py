@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from motor.etapas import abafo
 from motor.etapas.montagem.comum import SR, Fontes, ffmpeg, ler_audio
 
 FOLGA = 0.04
@@ -290,7 +291,8 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     brutos = []
     for i, v in enumerate(pecas):
         m = misturas.get(i)
-        brutos.append(crus[i] if m is None else (m * limpos[i] + (1 - m) * crus[i]).astype(np.float32))
+        y = crus[i] if m is None else (m * limpos[i] + (1 - m) * crus[i]).astype(np.float32)
+        brutos.append(abafo.aplicar(y, SR, float(v["s0"]) - FOLGA, v.get("abafa")))      # 22/12: murmúrio colado na palavra
         limpos[i] = None                                   # solta a memória do limpo assim que a peça está pronta
         if m is not None:
             rel[i].update(mistura=m, voz_antes=medidas[i]["antes"], voz_depois=medidas[i]["depois"])

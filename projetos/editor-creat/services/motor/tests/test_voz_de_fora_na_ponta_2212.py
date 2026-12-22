@@ -165,8 +165,72 @@ def _sem_saida(edl, rel):
     return CL.DIAGNOSTICO.get("voz_externa", "")
 
 
-def test_murmurio_no_meio_da_fala_segue_como_antes(tmp_path, dados, monkeypatch):
-    """A pausa entre «natal» e «temos» tem a voz de fora: aparar ali tiraria fala. O diretor escolhe, como sempre."""
+def _so_o_volume(tmp_path, edl, rel):
+    """O conserto baixa o volume do pedaço: nada mais do filme muda, e a conferência de verdade aprova."""
+    intacto = copy.deepcopy(edl)
+    novo, feitos, restantes = _consertar(edl, rel)
+    assert edl == intacto and restantes == [] and any("volume baixado" in f for f in feitos), (feitos, restantes, CL.DIAGNOSTICO)
+    sem = [{k: x for k, x in v.items() if k != "abafa"} for v in novo["voz"]]
+    assert sem == edl["voz"] and novo["duracao"] == edl["duracao"] and novo["legendas"] == edl["legendas"] and novo["planos"] == edl["planos"]
+    _, c = _conferir(tmp_path, novo)
+    assert c["voz_externa"]["ok"] and c["fala_cortada"]["ok"], (c["voz_externa"]["detalhe"], c["fala_cortada"]["detalhe"])
+    return novo
+
+
+def test_murmurio_em_cima_do_fim_da_palavra_baixa_o_volume(tmp_path, dados):
+    """p_484280532a v4: a transcrição fecha «kal» 8 centésimos depois de o murmúrio começar; nenhum corte passa nas réguas e o
+    diretor pago refazia o filme. O volume só desse pedaço desce."""
+    fontes = _fonte(tmp_path, [(FIM_FALA + 0.03, 0.26)], tom=158.0)
+    arq = tmp_path / "C02" / "analise.json"
+    d = json.loads(arq.read_text(encoding="utf-8"))
+    d["transcricao"]["segmentos"][1]["palavras"][-1][1] = round(FIM_FALA + 0.11, 2)
+    arq.write_text(json.dumps(d), encoding="utf-8")
+    edl = _edl(fontes, 3.9, round(FIM_FALA + 0.36, 2), "varias")
+    rel = _achado(edl, [round(FIM_FALA + 0.03, 2), round(FIM_FALA + 0.29, 2)])
+    novo = _so_o_volume(tmp_path, edl, rel)
+    a, b, db = novo["voz"][1]["abafa"][0]
+    assert (a, b) == (round(FIM_FALA + 0.03, 2), round(FIM_FALA + 0.29, 2)) and db < 0
+
+
+def test_a_montagem_toca_o_que_a_conferencia_ouve():
+    """`abafo.aplicar`: só o pedaço desce, em rampa, no tempo da fonte; o resto da fala sai igual, amostra por amostra."""
+    from motor.etapas import abafo
+    x = np.ones(2 * SR, np.float32)
+    y = abafo.aplicar(x, SR, 10.0, [[11.0, 11.3, -20.0]])
+    assert abafo.aplicar(x, SR, 10.0, None) is x
+    assert np.array_equal(y[:int(0.95 * SR)], x[:int(0.95 * SR)]) and np.array_equal(y[int(1.35 * SR):], x[int(1.35 * SR):])
+    assert np.allclose(y[int(1.01 * SR):int(1.29 * SR)], 0.1, atol=1e-3) and np.abs(np.diff(y)).max() < 0.01
+
+
+def test_volume_baixado_segue_a_peca_que_se_junta(tmp_path, dados):
+    """O ajuste dos cortes pelo som junta peças vizinhas da mesma fonte: o volume baixado da segunda não se perde."""
+    from motor.etapas.montagem import cortes as C
+    base = {"bloco": "B0", "fala": "F", "fonte": "C02", "vel": 1.0, "ganho_db": 0, "_mexeu": [], "_nota": []}
+    vz = [{**base, "id": "V1", "s0": 1.0, "s1": 2.0, "t0": 0.0, "t1": 1.0, "_s0": 1.0, "_s1": 2.0, "texto": "a"},
+          {**base, "id": "V2", "s0": 2.0, "s1": 3.0, "t0": 1.0, "t1": 2.0, "_s0": 2.0, "_s1": 3.0, "texto": "b", "abafa": [[2.8, 3.0, -14.0]]}]
+    edl = {"voz": [{k: v for k, v in p.items() if not k.startswith("_")} for p in vz], "planos": [], "duracao": 2.0, "blocos": [], "legendas": {}, "fontes": {}}
+    novo, _, _ = C.aplicar(edl, vz, juntar_tudo=True)
+    assert len(novo["voz"]) == 1 and novo["voz"][0]["abafa"] == [[2.8, 3.0, -14.0]]
+
+
+def test_conversa_comprida_ou_alta_nao_se_abafa(tmp_path, dados):
+    """Volume baixado é para murmúrio: conversa de mais de 0,6 s, ou quase tão alta quanto a fala, vai ao diretor."""
+    fontes = _fonte(tmp_path, [(FIM_FALA + 0.03, 0.8)], tom=158.0)
+    arq = tmp_path / "C02" / "analise.json"
+    d = json.loads(arq.read_text(encoding="utf-8"))
+    d["transcricao"]["segmentos"][1]["palavras"][-1][1] = round(FIM_FALA + 0.11, 2)
+    arq.write_text(json.dumps(d), encoding="utf-8")
+    edl = _edl(fontes, 3.9, round(FIM_FALA + 0.9, 2), "varias")
+    v, refs = edl["voz"][1], (217.0, {"C02": -16.0})
+    from motor.etapas.montagem.comum import Fontes
+    ouvido = CL._Ouvido(edl, Fontes(edl), config.carregar())
+    a = {"id": "V2", "regua": "nivel_tom"}
+    assert "comprida demais" in CL.abafar_voz_de_fora(v, {**a, "s": [FIM_FALA + 0.03, FIM_FALA + 0.83]}, [], ouvido, refs)["porque"]
+    assert "em cima de uma palavra" in CL.abafar_voz_de_fora(v, {**a, "s": [4.3, 4.6]}, [], ouvido, refs)["porque"]
+
+
+def test_murmurio_no_meio_da_fala_baixa_o_volume(tmp_path, dados, monkeypatch):
+    """A pausa entre «natal» e «temos» tem a voz de fora: aparar ali tiraria fala; o volume da pausa desce."""
     monkeypatch.setitem(globals(), "FALAS", [FALAS[0], (4.0, "para a ceia de natal"), (6.4, "temos aqui no super kal")])
     fontes = _fonte(tmp_path, [(5.9, 0.28)])
     edl = _edl(fontes, 3.9, 5.8, "varias")
@@ -174,7 +238,10 @@ def test_murmurio_no_meio_da_fala_segue_como_antes(tmp_path, dados, monkeypatch)
     edl["voz"] = edl["voz"][:2]
     rel, c = _conferir(tmp_path, edl)
     assert [a["id"] for a in c["voz_externa"]["valor"]["achados"]] == ["V2"], c["voz_externa"]["detalhe"]
-    assert "no meio da fala" in _sem_saida(edl, rel)
+    _so_o_volume(tmp_path, edl, rel)
+    # a transcrição pulou uma palavra do texto ali: pode ser a fala, ninguém mexe
+    edl["voz"][1]["texto"] = "para a ceia de natal mesmo temos aqui no super kal"
+    assert "não ouviu" in _sem_saida(edl, rel)
 
 
 def _achado(edl, s, **k):
