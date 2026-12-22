@@ -123,9 +123,6 @@ def _energia_rel(serie, passo, t0, t1, ref) -> float | None:
 # ---------------- montagem ----------------
 def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: int = 15000, trilhas: list[dict] | None = None,
            modelos: list[str] | None = None, armazenamento=None, dados=None, cfg=None) -> tuple[dict, str]:
-    pedido = pedido or {}
-    palavras_pedido = {w for w in tokens(pedido.get("texto", "") + " " + " ".join(pedido.get("obrigatorio", [])))
-                       if len(w) >= 5 and w not in GENERICAS}
     if cfg is not None and armazenamento is not None:      # item 4: quem fala em cada trecho (ditado da equipe separado)
         from motor.etapas import vozes
 
@@ -201,6 +198,17 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
     cat = {"versao": "1", "projeto": projeto, "orcamento": {"tokens_estimados": 0, "limite": limite, "cortes": []}, "clipes": clipes,
            "trilhas": [{k: t[k] for k in ("id", "clima", "bpm", "dur", "virada", "tom", "secoes") if t.get(k) is not None} for t in (trilhas or [])],
            "modelos": modelos or [], **({"musica_sugerida": musica} if com_leitura and musica else {})}
+    return cat, encaixar(cat, pedido, com_leitura=com_leitura)
+
+
+def encaixar(cat: dict, pedido: dict | None, *, com_leitura: bool, reserva: int = 0) -> str:
+    """O texto do catálogo dentro do limite; anota os cortes e as falas truncadas em `cat`. Pode ser chamada de novo.
+    `reserva` (22/12, revisão): fichas que a leitura rica tem de deixar livres para o que entra depois no texto (o b-roll por palavra).
+    Só a leitura rica cede: as falas e os momentos usam o limite inteiro, como sempre."""
+    pedido = pedido or {}
+    palavras_pedido = {w for w in tokens(pedido.get("texto", "") + " " + " ".join(pedido.get("obrigatorio", [])))
+                       if len(w) >= 5 and w not in GENERICAS}
+    clipes, limite = cat["clipes"], cat["orcamento"]["limite"]
     # níveis de compressão, aplicados em ordem até caber (§4.2); cada nível inclui os anteriores
     txt, nivel = "", 0
     protegidas = falas_protegidas(clipes)
@@ -212,7 +220,7 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
     if com_leitura:                                           # 22/12: por cima do que já cabia, o máximo da leitura rica que couber
         for n, r in LF.tentativas(nivel, len(NIVEIS) - 1):
             t = _texto(cat, n, palavras_pedido, protegidas, r)
-            if estimar_tokens(t) <= limite:
+            if estimar_tokens(t) <= limite - reserva:
                 txt, nivel, rico = t, n, r
                 break
     cat["orcamento"]["cortes"] = [NIVEIS[n]["corte"] for n in range(1, nivel + 1)]
@@ -220,12 +228,10 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
         cat["orcamento"]["cortes"].append(LF.RICOS[rico])
     cat["orcamento"]["tokens_estimados"] = estimar_tokens(txt)
     trunca = NIVEIS[nivel]["trunca"]
-    if trunca:                         # marca no JSON o que foi truncado no texto
-        for c in cat["clipes"]:
-            for f in c["falas"]:
-                if not _inteira(f, palavras_pedido, protegidas) and len(f["texto"].split()) > trunca:
-                    f["truncado"] = True
-    return cat, txt
+    for c in clipes:                   # marca no JSON o que foi truncado no texto
+        for f in c["falas"]:
+            f["truncado"] = bool(trunca) and not _inteira(f, palavras_pedido, protegidas) and len(f["texto"].split()) > trunca
+    return txt
 
 
 def _pessoas(falas, momentos) -> str:
@@ -356,7 +362,7 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
         linhas.append("# vozA = voz principal (quem fala no vídeo); vozB = outra pessoa (em geral a equipe dirigindo). "
                       "DITADO→F.. = a equipe ditou a frase e a voz principal repetiu em F..: use F.., nunca o ditado.")
     if rico:                                                  # 22/12: a leitura rica do mesmo passe do Gemini, conferida com o som
-        linhas.append(LF.LEGENDA)
+        linhas.append(LF.LEGENDA if rico > 1 else LF.LEGENDA_MINIMA)
         if cat.get("musica_sugerida"):
             linhas.append(LF.texto_musica(cat["musica_sugerida"], rico))
     P = NIVEIS[nivel]
@@ -627,8 +633,10 @@ if etapa is not None:
         if broll_sig:                                         # 16/12 (onda 6): b-roll disponível por palavra, no texto do diretor
             sec = broll_para_diretor(ctx, arm, p, analises, cat, pedido)
             if sec is None:                                   # 16/12 (fechamento): falhou agora; a chave não guarda o b-roll
-                chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll="", leitura=leitura_sig)
+                chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", leitura=leitura_sig, broll="")
                 sec = ""
+            if sec and leitura_sig:                           # 22/12 (revisão): a leitura rica enchia o limite e o b-roll sumia em silêncio
+                txt = encaixar(cat, pedido, com_leitura=True, reserva=estimar_tokens("\n\n" + sec + "\n") + 2)
             sec = caber_broll(txt, sec, (cat.get("orcamento") or {}).get("limite"))
             if sec:
                 txt = txt.rstrip() + "\n\n" + sec + "\n"

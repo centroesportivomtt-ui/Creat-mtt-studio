@@ -5,7 +5,8 @@ O Gemini diz o que VIU e OUVIU (provedores/visao_rica.py). Aqui o motor mede a v
   energia (energia.npy) e o tempo das palavras, qualquer trecho é medido depois sem abrir o áudio de novo.
 - `medir`: quanto o trecho sobe ou desce contra o normal DAQUELA voz: volume (dB), altura (semitons) e ritmo (sílabas/s).
 - `conferir_auge`: «AUGE» precisa de pelo menos DOIS sinais de acordo: a leitura do Gemini e o volume, a altura ou um som forte. O ritmo
-  sozinho não confirma (o tempo das palavras vem da transcrição e erra); só soma confiança. Sem testemunha, vira «auge?».
+  sozinho não confirma (o tempo das palavras vem da transcrição e erra); só soma confiança. Havia som para conferir e ele não
+  confirmou: vira «auge?». Não havia (vídeo mudo, pouca voz): o AUGE fica, com confiança baixa.
 - `enriquecer`: liga ideia, ênfase, emoção, função e apoio sugerido às falas do catálogo; `musica_sugerida`: o clima do material.
 
 O QUE A MEDIDA NÃO DIZ: volume, altura e ritmo mostram a INTENSIDADE da fala, não se ela é alegre ou brava. O estado (alegria, tensão...)
@@ -125,8 +126,8 @@ class Som:
         return x[x > PISO_DB] if self.com_voz is None else x[self.com_voz[i0:i1]]
 
     def som_forte(self, t0: float, t1: float) -> bool | None:
-        """Trecho sem fala: há um som bem acima do normal do arquivo? None = não deu para medir."""
-        if self.db is None:
+        """Trecho sem fala: há um som bem acima do normal do arquivo? None = não há som para conferir (sem série ou arquivo mudo)."""
+        if self.db is None or float(self.db.max()) <= PISO_DB:
             return None
         x = self.db[max(0, int(t0 / self.pd)): max(0, int(math.ceil(t1 / self.pd)))]
         if not len(x):
@@ -200,8 +201,9 @@ def confianca(energia_lida: int, medida: dict | None) -> str | None:
 
 
 def conferir_auge(emocao: str, medida: dict | None, som_forte: bool | None = None) -> tuple[str, dict | None]:
-    """(emoção como vai para o catálogo, auge). O AUGE que o Gemini marcou só fica com uma testemunha do som: a voz sobe (volume ou
-    altura) ou, sem fala, há um som forte no trecho. Sem testemunha (ou sem som para medir), o rótulo «AUGE:» sai."""
+    """(emoção como vai para o catálogo, auge). O AUGE que o Gemini marcou é confirmado por uma testemunha do som: a voz sobe (volume ou
+    altura) ou, sem fala, há um som forte no trecho. Conferido e não confirmado, o rótulo «AUGE:» sai. Sem testemunha POSSÍVEL (vídeo
+    mudo, sem série de som, voz de menos para ter um normal), ele fica com confiança baixa: a falta de som não desmente a imagem."""
     e = ler_emocao(emocao)
     auge = e["auge"] if e else str(emocao or "").strip().upper().startswith("AUGE")
     if not auge:
@@ -210,8 +212,9 @@ def conferir_auge(emocao: str, medida: dict | None, som_forte: bool | None = Non
     if som_forte and "energia" not in sinais:            # volume da voz e som forte são o mesmo sinal: conta uma vez
         sinais.append("som")
     ok = bool({"energia", "altura", "som"} & set(sinais))
-    limpa = emocao if ok else re.sub(r"^\s*auge\s*:?\s*", "", emocao, flags=re.I)
-    return limpa, {"confirmado": ok, "confianca": "alta" if len(sinais) >= 3 else "media" if ok else "baixa", "sinais": sinais}
+    conferido = som_forte is not None or bool({"db", "st"} & set(medida or {}))
+    limpa = emocao if ok or not conferido else re.sub(r"^\s*auge\s*:?\s*", "", emocao, flags=re.I)
+    return limpa, {"confirmado": ok, "conferido": conferido, "confianca": "alta" if len(sinais) >= 3 else "media" if ok else "baixa", "sinais": sinais}
 
 
 # ================================================================ ênfase
@@ -292,7 +295,7 @@ def _no_material(sug: dict, clipe: dict, fala: dict, vistos: list[tuple[str, dic
 
 
 # ================================================================ o catálogo
-MOMENTO_CAMPOS = ("acao", "produto", "aparece", "texto_tela", "fala_de", "mira", "apoio", "som", "papel")
+MOMENTO_CAMPOS = ("acao", "produto", "aparece", "ponto", "texto_tela", "fala_de", "mira", "apoio", "som", "papel")
 
 
 def rica(analise: dict) -> bool:
@@ -480,22 +483,34 @@ def tentativas(nivel_base: int, ultimo: int) -> list[tuple[int, int]]:
 
 
 MARCA = {"alta": "✓", "media": "~", "baixa": "?"}
-LEGENDA = ("# leitura: em M [produto✓ aparece / ✗ só falado · lê=texto legível · boca=quem fala na imagem · mira=x,y do olhar · ap0-3=serve de cobertura "
+LEGENDA = ("# leitura: em M [produto✓ aparece / ✗ só falado · lê=texto legível · boca=quem fala na imagem · ponto=x,y do CENTRO do produto e mira=x,y para onde se olha ou aponta, de 0 a 1 no quadro da fonte em pé, antes do recorte "
+           "(0,0 = canto de cima à esquerda; use o ponto para seta e destaque) · ap0-3=serve de cobertura "
            "(3=ótimo, sem rosto falando) · som · >papel]. Em F depois de » : ideia · ênf=palavra forte · ♥tom·energia com ✓ ~ ? = o som medido confirma, "
-           "em parte ou não · função · apoio=imagem que cobre a frase (M.. existe no material; falta = não há). «auge?» = só a leitura achou, o som não confirmou")
+           "em parte ou não · função · apoio=imagem que cobre a frase (M.. existe no material; falta = não há). (auge ✓ ~ ?) = confirmado pelo som, em parte, ou sem som para conferir; «auge?» = o som foi medido e não confirmou")
+
+# no nível mínimo só vão estas marcas (a legenda inteira custaria mais que o que ela explica)
+LEGENDA_MINIMA = ("# leitura: em M [produto✓ aparece / ✗ só falado · ap0-3=serve de cobertura · >papel]; em F depois de » : ênf=palavra forte · função · "
+                  "apoio=M.. que cobre a frase. (auge ✓ ~ ?) = o som confirma, em parte, ou não havia som; «auge?» = medido e não confirmou")
+
+
+def _xy(p: list[float]) -> str:
+    return ",".join(f"{v:.2f}" for v in p)
 
 
 def texto_momento(m: dict, nivel: int) -> str:
     """« [picanha✓ lê«R$ 39,90» ap3 >prova]»: vai no fim da linha do momento."""
-    if nivel <= 0:
-        return ""
     a = m.get("auge")
-    au = "" if not a else f" (auge {MARCA[a['confianca']]})" if a["confirmado"] else " auge?"
+    caiu = bool(a) and a["conferido"] and not a["confirmado"]
+    if nivel <= 0:                                       # ocupa o mesmo que o «AUGE: » que saiu: o texto não cresce
+        return " auge?" if caiu else ""
+    au = "" if not a else " auge?" if caiu else f" (auge {MARCA[a['confianca']]})"
     if nivel == 1 and m["nota"] < 4 or nivel == 2 and m["nota"] < 4 and (m.get("apoio") or 0) < 2:
         return au
     p = []
     if m.get("produto"):
         p.append(m["produto"] + {True: "✓", False: "✗"}.get(m.get("aparece"), ""))
+    if m.get("ponto") and nivel >= 2:
+        p.append("ponto=" + _xy(m["ponto"]))
     if m.get("texto_tela") and nivel >= 2:
         p.append(f"lê«{m['texto_tela']}»")
     if nivel >= 4:
@@ -504,7 +519,7 @@ def texto_momento(m: dict, nivel: int) -> str:
         if m.get("fala_de"):
             p.append(f"boca={m['fala_de']}")
         if m.get("mira"):
-            p.append("mira=" + ",".join(f"{v:.2f}".lstrip("0") for v in m["mira"]))
+            p.append("mira=" + _xy(m["mira"]))
         if m.get("som"):
             p.append(f"som {m['som']}")
     if m.get("apoio"):

@@ -52,18 +52,19 @@
                 "tipo": { "type": "string" },
                 "nota": { "type": "integer", "minimum": 1, "maximum": 5 },
                 "desc": { "type": "string", "maxLength": 140 },
-                "emocao": { "type": "string", "maxLength": 80, "description": "Vibe do momento: estado·energia 1-5·detalhe; começa com AUGE: no ponto mais forte do trecho (01/12). Com a leitura rica, AUGE: só fica com dois sinais de acordo (campo auge)." },
+                "emocao": { "type": "string", "maxLength": 80, "description": "Vibe do momento: estado·energia 1-5·detalhe; começa com AUGE: no ponto mais forte do trecho (01/12). Com a leitura rica, o som medido confirma ou tira o AUGE: (campo auge)." },
                 "acao": { "type": "string", "maxLength": 60, "description": "22/12, leitura rica: o que acontece (verbo + objeto)." },
                 "produto": { "type": "string", "maxLength": 40, "description": "Produto ou objeto citado ou mostrado." },
                 "aparece": { "type": "boolean", "description": "O produto está visível na imagem (false = só é falado)." },
+                "ponto": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] do CENTRO do produto na metade do momento, de 0 a 1 no quadro da fonte em pé, antes de qualquer recorte (0,0 = canto de cima à esquerda). Para seta e destaque." },
                 "texto_tela": { "type": "string", "maxLength": 60, "description": "Texto legível na imagem: placa, preço, rótulo." },
                 "fala_de": { "type": "string", "maxLength": 30, "description": "De quem é a boca que se vê falando; fora = voz de fora da imagem." },
                 "mira": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] em fração do quadro em pé: para onde a pessoa olha ou aponta." },
                 "apoio": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quanto serve de imagem de apoio (3 = mostra o produto, as mãos ou o lugar sem rosto falando)." },
                 "som": { "type": "string", "maxLength": 30 },
                 "papel": { "enum": ["gancho", "prova", "reacao", "transicao", "respiro"] },
-                "auge": { "type": "object", "additionalProperties": false, "required": ["confirmado", "confianca", "sinais"], "description": "O AUGE que a leitura marcou e quem confirma: leitura + energia, altura, ritmo (voz medida) ou som (sem fala).",
-                  "properties": { "confirmado": { "type": "boolean" }, "confianca": { "enum": ["alta", "media", "baixa"] }, "sinais": { "type": "array", "items": { "enum": ["leitura", "energia", "altura", "ritmo", "som"] } } } }
+                "auge": { "type": "object", "additionalProperties": false, "required": ["confirmado", "conferido", "confianca", "sinais"], "description": "O AUGE que a leitura marcou e quem confirma: leitura + energia, altura, ritmo (voz medida) ou som (sem fala).",
+                  "properties": { "confirmado": { "type": "boolean" }, "conferido": { "type": "boolean", "description": "false = não havia som para conferir; o AUGE fica com confiança baixa." }, "confianca": { "enum": ["alta", "media", "baixa"] }, "sinais": { "type": "array", "items": { "enum": ["leitura", "energia", "altura", "ritmo", "som"] } } } }
               }
             }
           },

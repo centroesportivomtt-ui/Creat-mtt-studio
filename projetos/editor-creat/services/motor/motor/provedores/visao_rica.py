@@ -41,7 +41,8 @@ PEDIDO_RICO = (
     "\"produto\": o produto ou objeto principal citado ou mostrado; \"aparece\": true se ele está VISÍVEL na imagem, false se só é falado; "
     "\"texto_tela\": texto que dá para LER na imagem (placa, preço, rótulo), copiado letra por letra, até 8 palavras; ilegível = omita; "
     "\"fala_de\": de quem é a BOCA que se vê falando (nome da equipe ou função); se a voz vem de fora da imagem, \"fora\"; sem fala, omita; "
-    "\"mira\": {\"x\":0-1,\"y\":0-1}, o ponto da imagem para onde a pessoa olha ou aponta (0,0 = canto de cima à esquerda), só quando for claro; "
+    "\"ponto\": {\"x\":0-1,\"y\":0-1}, o CENTRO do produto na imagem na metade do momento (0,0 = canto de cima à esquerda), só com aparece true; "
+    "\"mira\": {\"x\":0-1,\"y\":0-1}, o ponto da imagem para onde a pessoa olha ou aponta, na mesma escala, só quando for claro; "
     "\"apoio\": 0 a 3, o quanto serve de imagem de apoio por cima de outra fala (3 = mostra bem o produto, as mãos ou o lugar, SEM rosto falando; "
     "0 = rosto falando ou imagem ruim); \"som\": som característico da cena em até 3 palavras (chiado da chapa, faca na tábua, multidão); "
     "\"papel\": um de gancho|prova|reacao|transicao|respiro, só quando for claro. "
@@ -166,6 +167,9 @@ def momento_rico(m: dict) -> dict:
         ap = _bool(m.get("aparece"))
         if ap is not None:
             out["aparece"] = ap
+        c = ponto(m.get("ponto"))
+        if c and ap is not False:                        # produto só falado não tem lugar na imagem
+            out["ponto"] = c
     p = ponto(m.get("mira"))
     if p:
         out["mira"] = p
@@ -183,6 +187,34 @@ def completar_momento(m: dict) -> dict:
     nota = _numero(m.get("nota"))
     return {**m, "tipo": _txt(m.get("tipo"), 3, 30) or "outro", "desc": m.get("desc") or m.get("acao") or "",
             "nota": int(max(1, min(5, round(nota)))) if nota is not None else 3}
+
+
+MOMENTOS_MIN = 90             # o teto de sempre por arquivo
+FICHAS_MOMENTO = 30           # uma linha M.. do catálogo com a emoção
+
+
+def teto_momentos(orcamento: int | None = None) -> int:
+    """Quantos momentos de UM arquivo cabem em metade do catálogo (a outra metade é das falas)."""
+    import os
+    return max(MOMENTOS_MIN, int((orcamento or int(os.environ.get("EDITOR_ORCAMENTO_ENTRADA") or 15000)) * 0.5 / FICHAS_MOMENTO))
+
+
+def podar(momentos: list[dict], teto: int) -> list[dict]:
+    """Arquivo longo com momentos demais: saem os de nota menor. No empate da última nota que entra, ficam os AUGE e depois os espalhados
+    por igual no tempo (cortar pela ordem jogava fora o fim da gravação). Devolve na ordem do tempo."""
+    if len(momentos) <= teto:
+        return momentos
+    ficam: list[int] = []
+    for nota in sorted({m["nota"] for m in momentos}, reverse=True):
+        grupo = [i for i, m in enumerate(momentos) if m["nota"] == nota]
+        vagas = teto - len(ficam)
+        if len(grupo) > vagas:
+            auges = [i for i in grupo if str(momentos[i].get("emocao") or "").upper().startswith("AUGE")][:vagas]
+            resto, k = [i for i in grupo if i not in set(auges)], vagas - len(auges)
+            ficam += auges + [resto[int((j + 0.5) * len(resto) / k)] for j in range(k)]
+            break
+        ficam += grupo
+    return sorted((momentos[i] for i in ficam), key=lambda m: (m["t0"], m["t1"]))
 
 
 def _faixa_n(x, segs: list[dict]) -> tuple[float, float] | None:
@@ -291,13 +323,18 @@ def acao(clip, fps: float = FPS_MAX) -> float:
     return round(float(np.mean([s >= ACAO_PIXELS for s in seg])), 3)
 
 
-def planejar_fps(blocos: list[tuple[float, str, float]]) -> list[float]:
-    """[(segundos, resolução, fração de ação)] -> quadros por segundo de cada bloco, com o arquivo inteiro dentro de TETO_CUSTO.
-    Quem tem ação pede até 4 fps; se a soma não cabe, todos descem na mesma proporção."""
+def sobra(blocos: list[tuple[float, str, float]], fps: list[float], credito: float = 0.0) -> float:
+    """O que ainda cabe até TETO_CUSTO depois destes blocos, somado ao que já sobrava (em fichas de entrada)."""
+    return credito + sum(d / 60 * (TETO_CUSTO * fichas_minuto(r, 1.0, False) - fichas_minuto(r, f, True)) for (d, r, _), f in zip(blocos, fps))
+
+
+def planejar_fps(blocos: list[tuple[float, str, float]], credito: float = 0.0) -> list[float]:
+    """[(segundos, resolução, fração de ação)] -> quadros por segundo de cada bloco, com a soma dentro de TETO_CUSTO.
+    Quem tem ação pede até 4 fps; se a soma não cabe, todos descem na mesma proporção. `credito`: a sobra dos blocos já lidos."""
     if not blocos:
         return []
     quer = [FPS_BASE + (FPS_MAX - FPS_BASE) * max(0.0, min(1.0, a)) for _, _, a in blocos]
-    folga = sum(d / 60 * (TETO_CUSTO * fichas_minuto(r, 1.0, False) - fichas_minuto(r, 1.0, True)) for d, r, _ in blocos)
+    folga = sobra(blocos, [FPS_BASE] * len(blocos), credito)
     extra = sum(d / 60 * (fichas_minuto(r, f) - fichas_minuto(r, 1.0)) for (d, r, _), f in zip(blocos, quer))
     k = 1.0 if extra <= max(0.0, folga) else max(0.0, folga) / extra
     out = []

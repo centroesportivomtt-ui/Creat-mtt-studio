@@ -395,6 +395,12 @@ def _revisar_visao(pid: str, forcar: bool = False) -> None:
                 v = vis.descrever(None, [], ctx)
                 if v and v.get("provedor") == "vertex":
                     a["visao"] = v
+                    wav = ing["derivados"].get("audio_wav")
+                    if "voz" not in a["sinais"] and wav:       # 22/12: a testemunha da emoção, a mesma medida da análise (nunca levanta)
+                        from motor.etapas.analise import altura_da_voz
+                        voz = altura_da_voz(arm, base, arm.caminho(wav))
+                        if voz:
+                            a["sinais"]["voz"] = voz
                     arm.gravar_json(k, a)
                 banco.emitir(con, pid, "etapa_progresso", etapa="analise", mensagem=f"Visão com Gemini: {i}/{len(chaves)} arquivos ({len((v or {}).get('momentos', []))} momentos).")
             except Exception as e:  # noqa: BLE001 - um arquivo que falha não derruba os outros

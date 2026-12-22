@@ -692,6 +692,7 @@
               "acao": { "type": "string", "maxLength": 60, "description": "22/12, leitura rica: o que acontece (verbo + objeto)." },
               "produto": { "type": "string", "maxLength": 40, "description": "Produto ou objeto citado ou mostrado." },
               "aparece": { "type": "boolean", "description": "O produto está visível na imagem (false = só é falado)." },
+              "ponto": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] do CENTRO do produto na metade do momento, de 0 a 1 no quadro da fonte em pé, antes de qualquer recorte (0,0 = canto de cima à esquerda). Para seta e destaque." },
               "texto_tela": { "type": "string", "maxLength": 60, "description": "Texto legível na imagem: placa, preço, rótulo." },
               "fala_de": { "type": "string", "maxLength": 30, "description": "De quem é a boca que se vê falando; fora = voz de fora da imagem." },
               "mira": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] em fração do quadro em pé: para onde a pessoa olha ou aponta." },

@@ -125,9 +125,7 @@ def test_caminho_padrao_com_chave_filtra_com_gemini(ambiente, monkeypatch):
     assert not arm.existe("derivados/p1/a001/visao_queda.json")
     # o filtro chega ao catálogo: o forte aparece com a vibe; apertado, o fraco vira a linha agregada "n<=2"
     _, txt = catalogo.montar([a], {"texto": "bastidor do mercado", "tipo_video": "bastidor"}, "p1")
-    # 22/12: o AUGE do Gemini precisa do som de testemunha; este vídeo é mudo, então ele vira «auge?» (tests/test_leitura_rica.py)
-    assert "fala_dono n5 Marcos fala para a câmera no corredor do mercado ♥empolgação·energia 4·gesto grande auge?" in txt
-    assert a["sinais"]["voz"]["chave"] == "derivados/p1/a001/voz.npy" and arm.existe("derivados/p1/a001/voz.npy")
+    assert "fala_dono n5 Marcos fala para a câmera no corredor do mercado ♥AUGE: empolgação·energia 4·gesto grande" in txt
     niveis = [catalogo.montar([a], {"texto": "bastidor"}, "p1", limite=lim)[1] for lim in (400, 300, 250, 200)]
     assert any("n<=2 ×1" in t and "n1 chão do corredor" not in t for t in niveis)
 

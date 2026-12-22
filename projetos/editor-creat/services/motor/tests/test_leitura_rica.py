@@ -236,6 +236,8 @@ def test_ritmo_em_silabas_por_segundo():
 
 @pytest.mark.parametrize("medida,forte,confirmado,conf,sinais", [
     (None, None, False, "baixa", ["leitura"]),                                                # nada medido
+    ({"ritmo": 0.4}, None, False, "baixa", ["leitura", "ritmo"]),                              # o ritmo não serve de conferência
+    (None, False, False, "baixa", ["leitura"]),                                                # sem fala e sem som forte
     ({"db": 1.0, "st": 0.5}, None, False, "baixa", ["leitura"]),                              # voz no normal
     ({"db": -4.0, "st": 1.0}, None, False, "baixa", ["leitura"]),                             # a voz desceu
     ({"db": 4.0, "st": 0.5}, None, True, "media", ["leitura", "energia"]),
@@ -247,8 +249,10 @@ def test_ritmo_em_silabas_por_segundo():
 ])
 def test_auge_so_com_dois_sinais_de_acordo(medida, forte, confirmado, conf, sinais):
     emo, a = LF.conferir_auge("AUGE: humor·energia 5·ri alto", medida, forte)
-    assert a == {"confirmado": confirmado, "confianca": conf, "sinais": sinais}
-    assert emo == ("AUGE: " if confirmado else "") + "humor·energia 5·ri alto"
+    conferido = forte is not None or bool({"db", "st"} & set(medida or {}))
+    assert a == {"confirmado": confirmado, "conferido": conferido, "confianca": conf, "sinais": sinais}
+    # sem som para conferir o AUGE fica (confiança baixa); conferido e não confirmado, sai
+    assert emo == ("AUGE: " if confirmado or not conferido else "") + "humor·energia 5·ri alto"
     assert LF.conferir_auge("humor·energia 5·ri alto", medida, forte) == ("humor·energia 5·ri alto", None)   # o som sozinho não cria AUGE
 
 
@@ -278,7 +282,7 @@ def test_som_forte_confirma_auge_sem_fala(tmp_path):
     partes = list(NORMAL)
     partes[6:7] = [(7.4, 0, 0), (1.0, 300, -8), (6.8, 0, 0)]                                   # um estouro no meio da brasa
     cat, _ = catalogo.montar([projeto(tmp_path, partes=partes)], {"texto": "reel"}, "p_t")
-    assert cat["clipes"][0]["momentos"][5]["auge"] == {"confirmado": True, "confianca": "media", "sinais": ["leitura", "som"]}
+    assert cat["clipes"][0]["momentos"][5]["auge"] == {"confirmado": True, "conferido": True, "confianca": "media", "sinais": ["leitura", "som"]}
 
 
 # ================================================================ 4. a fala para a edição
