@@ -78,7 +78,7 @@ ESPERADO = [
     ("counting money", "contando dinheiro", "pontual", r"money"),
     ("shopping cart", "carrinho de compras", "pontual", r"trolley"),
     ("car trunk open", "porta-malas abrindo", "pontual", r"trunk"),
-    ("fridge door open", "porta da geladeira", "pontual", r"refrigerator"),
+    ("fridge door open", "porta da geladeira", "pontual", r"fridge"),
     ("automatic door open", "porta automática", "pontual", r"slidingglass"),
     ("door bell", "campainha", "pontual", r"door bell"),
     ("roller shutter opening", "porta de aço da loja subindo", "pontual", r"metal gate"),
@@ -243,6 +243,10 @@ OUTRA_CENA = [
     ("chave de ouro", "gold key"), ("lata de tinta abrindo", "paint can open"), ("bicicleta ergométrica", "exercise bike"),
     ("descarga elétrica", "electric shock"), ("bateria de cozinha", "cookware set"), ("carrinho de mão na obra", "wheelbarrow"), ("alarme da loja", "store alarm"), ("capacete de moto", "motorcycle helmet"),
     ("abanando a brasa", "fanning embers"), ("limpando o ar condicionado", "cleaning air conditioner"), ("porta-retrato", "picture frame"),
+    # "andando" não é bicicleta, manteiga na carne não é torrada, figura de linguagem não faz barulho
+    ("fila andando", "running line"), ("o negócio andando", "business moving"), ("a entrega andando", "delivery moving"), ("esteira andando", "treadmill"),
+    ("passando manteiga na carne", "butter on meat"), ("batendo o martelo no preço", "hammer price"), ("passando a roupa", "ironing clothes"), ("smash burger na bandeja", "burger tray"),
+    ("mordendo o sanduíche", "sandwich crunch"), ("maquininha de cartão", "card machine"),
 ]
 
 
@@ -264,6 +268,15 @@ CENA_CERTA = [
     ("ronco da moto", "engine rev", r"royal enfield"), ("moto acelerando", "motorcycle rev", r"royal enfield"), ("ronco do motor do carro", "car engine rev", r"rev"),
     ("ligando a moto", "motorbike start", r"motorcycle.*start"), ("caixa de papelão", "cardboard box", r"cardboard"), ("furadeira na parede", "drill", r"drill"),
     ("comprimidos caindo na mão", "pills", r"pill"), ("motosserra", "chainsaw", r"^chainsaw"), ("escada de alumínio", "ladder", r"^ladder"),
+    ("carro andando", "car driving", r"vehicles"), ("o ônibus andando", "bus moving", r"bus"), ("cavalo andando", "horse walking", r"horse"), ("andando de bicicleta", "riding bicycle", r"bicycle"),
+    ("pessoal andando", "people walking", r"footsteps"), ("fechando o caixa", "closing cash register", r"cash-register"), ("abrindo o caixa", "open cash register", r"cash-register"),
+    ("fechando a caixa", "closing box", r"cardboard"), ("abrindo as caixas", "opening boxes", r"cardboard"), ("amassando o hambúrguer na chapa", "burger smash", r"pressing down sizzling"),
+    ("prensando o hambúrguer", "burger press", r"pressing down sizzling"), ("smash burger na chapa", "smash burger", r"pressing down sizzling"), ("passando a máquina", "hair clipper buzzing", r"trimmer"),
+    ("maquininha no degradê", "hair clipper buzz", r"trimmer"), ("apertando com a catraca", "ratchet", r"ratchet"), ("cutelo partindo o osso", "cleaver chopping bone", r"knife cutting"),
+    ("golpe de cutelo", "cleaver chop", r"knife cutting"), ("esmerilhando", "grinding metal", r"grinding"), ("embrulhando a carne no papel", "wrapping meat paper", r"paper"),
+    ("embrulhando presente", "gift wrap", r"present"), ("abrindo a geladeira", "fridge door", r"fridge_open"), ("fechando a geladeira", "closing fridge", r"closing the door"),
+    ("fechando a porta", "door close", r"door_close"), ("abrindo a porta", "door open", r"door_open"), ("passando o café no coador", "coffee filter", r"hot water, pour"),
+    ("passando manteiga no pão", "butter on bread", r"butter"), ("cortando pimentão", "cutting pepper", r"knife cutting"),
 ]
 
 
@@ -280,6 +293,7 @@ def test_cada_lingua_le_o_seu_texto_e_o_acento_conta():
     assert chave("salt", True) == "sal" and chave("salto", False) is None and chave("salt", False) is None
     assert chave("nails into wood", True) == "martelo" and chave("nails", True) is None
     assert RV.distinguir("Maçã") != RV.distinguir("maca") and RV.distinguir("chá") != RV.distinguir("chã") and RV.distinguir("cocô") != RV.distinguir("coco")
+    assert RV.distinguir("fechando o caixa") != RV.distinguir("fechando a caixa") == "fechando a caixa" and RV.distinguir("no caixa de som") == "no caixa de som"
     assert RV.distinguir("Açaí na TIGELA") == "acai na tigela"
     assert IX.montar_consulta("maca de massagem", "pt") == [] and IX.montar_consulta("salto", "pt") == []             # sem tradução: não procura
     assert IX.montar_consulta("porta de vidro", "pt") == IX.montar_consulta("porta de vidro")

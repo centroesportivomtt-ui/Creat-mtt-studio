@@ -88,13 +88,17 @@ _DISTINTAS = {"maçã": "macafruta", "maçãs": "macafruta", "chá": "chabebida"
               "pá": "paferramenta", "pás": "paferramenta", "bebê": "bebenenem", "bebês": "bebenenem", "bebé": "bebenenem", "sabiá": "sabiapassaro", "louça": "loucaprato",
               "louças": "loucaprato", "avó": "vovo", "avô": "vovo", "roça": "rocasitio", "forró": "forrodanca", "caça": "cacabicho", "forças": "forcas", "calça": "calcaroupa",
               "calças": "calcaroupa", "praça": "pracalugar", "laço": "lacofita", "coça": "cocar", "caçá": "cacabicho"}
+# o gênero também: "o caixa" é a registradora (ou quem atende), "a caixa" é a de papelão
+_GENERO = re.compile(r"\b(o|do|no|ao|pelo|um|dum|num|meu|seu|nosso|este|esse|deste|desse|neste|nesse) (caixa|grama)\b(?! (?:de|d) )")
+_MASCULINO = {"caixa": "caixaregistro", "grama": "gramapeso"}
 _PORTUGUES = frozenset("de da das dos na nas nos com em sendo uma ao aos pra para pelo pela".split())
 
 
 def distinguir(s: str) -> str:
     """Texto em português sem acento, menos nas palavras em que o acento é a diferença."""
     s = unicodedata.normalize("NFC", s or "").lower()
-    return sem_acento(re.sub(r"[^\W\d_]+", lambda m: _DISTINTAS.get(m.group(0), m.group(0)), s))
+    s = sem_acento(re.sub(r"[^\W\d_]+", lambda m: _DISTINTAS.get(m.group(0), m.group(0)), s))
+    return _GENERO.sub(lambda m: f"{m.group(1)} {_MASCULINO[m.group(2)]}", s)
 
 
 def portugues(s: str) -> bool:
