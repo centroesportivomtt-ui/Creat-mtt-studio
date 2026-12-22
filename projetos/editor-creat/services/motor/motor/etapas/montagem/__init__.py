@@ -760,6 +760,11 @@ def etapa_montagem(ctx) -> dict:
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
+    try:                                                    # 22/12: «proibido: qualquer preço na tela» vale para a legenda também
+        from motor.etapas import preco_proibido
+        preco_proibido.aplicar(edl, arm.ler_json(f"projetos/{p}/pedido.json") if arm.existe(f"projetos/{p}/pedido.json") else None)
+    except (ValueError, OSError) as e:
+        print(f"[montagem] não li o pedido para conferir preço proibido: {type(e).__name__}", flush=True)
     from motor.etapas.montagem import invariantes as INV    # 21/12 (varredura de 206 EDLs): as invariantes do render, gravadas
     notas_inv, probs_inv = INV.consertar(edl)                # no EDL que a conferência lê (plano mínimo, pisca preto, camadas fora)
     if notas_inv:
