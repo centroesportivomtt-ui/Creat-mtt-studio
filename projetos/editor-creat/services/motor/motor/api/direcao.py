@@ -620,9 +620,7 @@ def prevoo(pid: str, corpo: dict):
     _fontes_seguras(cfg, edl)
     arm = _armazem(cfg)
 
-    class _ArmLocal:                                        # Fontes pede caminho_local; o Armazem da API tem caminho
-        caminho_local = staticmethod(lambda chave: arm.caminho(chave))
-    return PV.conferir(edl, Fontes(edl, _ArmLocal(), cfg.dados), cfg)
+    return PV.conferir(edl, Fontes(edl, arm, cfg.dados), cfg)
 
 
 class LegendaPost(BaseModel):

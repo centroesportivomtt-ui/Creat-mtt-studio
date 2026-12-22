@@ -11,6 +11,7 @@ import os
 import pathlib
 import shutil
 import sys
+from types import SimpleNamespace
 
 from motor import config
 
@@ -31,6 +32,18 @@ class Armazem:
         if self.provedor is not None:
             return pathlib.Path(self.provedor.caminho_local(chave))
         return self.raiz / chave
+
+    caminho_local = caminho                                  # 22/12: o nome que o provedor usa; quem monta recebe este objeto inteiro
+
+    def gravar(self, chave: str, origem, *, mover: bool = False) -> str:
+        """Um arquivo do disco (ou aberto) para o armazenamento, com o mesmo contrato do provedor."""
+        if self.provedor is not None:
+            return self.provedor.gravar(chave, origem, mover=mover)
+        from motor.provedores.armazenamento_local import ArmazenamentoLocal
+        return ArmazenamentoLocal(SimpleNamespace(dados=self.raiz.parent)).gravar(chave, origem, mover=mover)
+
+    def tamanho(self, chave: str) -> int:
+        return int(self.provedor.tamanho(chave)) if self.provedor is not None else self.caminho(chave).stat().st_size
 
     def existe(self, chave: str) -> bool:
         if self.provedor is not None and not chave.startswith("/"):
@@ -92,7 +105,8 @@ class Armazem:
 
 
 def trilhas(cfg) -> list[dict]:
-    """Trilhas que podem tocar: as da biblioteca da casa com licença registrada para uso comercial (motor/biblioteca.py).
+    """Trilhas que podem tocar: as da biblioteca da casa com licença registrada para uso comercial (motor/biblioteca.py) e, desde
+    22/12, as do banco de músicas gravadas (motor/acervo_musicas.py; o áudio só vem quando o resolvedor escolhe a faixa).
     EDITOR_TRILHAS (arquivo de testes e ferramentas de bancada) continua lido como está."""
     if not os.environ.get("EDITOR_TRILHAS"):
         from motor import biblioteca
@@ -101,7 +115,7 @@ def trilhas(cfg) -> list[dict]:
             arm = armazenamento_de(cfg)
         except Exception:  # noqa: BLE001
             arm = None
-        ok, fora = biblioteca.trilhas_validas(cfg, arm)
+        ok, fora = biblioteca.trilhas_disponiveis(cfg, arm)
         for f in fora[:5]:
             import logging
             logging.getLogger("motor.biblioteca").warning("fora do catálogo: %s", f)

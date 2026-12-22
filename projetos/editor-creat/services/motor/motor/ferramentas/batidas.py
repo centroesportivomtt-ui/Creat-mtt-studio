@@ -221,7 +221,7 @@ def preencher_acervo(cfg, arm, *, refazer: bool = False) -> dict:
     if executavel() is None:
         raise RuntimeError("beat_this ausente (EDITOR_BEAT_THIS, PATH ou /opt/beat-this/bin/beat_this)")
     rel = {"medidas": 0, "sem_grade": [], "puladas": 0}
-    with B._TRAVA:
+    with B.trava(cfg):
         itens = B.ler(cfg, "trilha")
     for it in itens:
         if it.get("batidas") and not refazer:
@@ -254,7 +254,7 @@ def preencher_acervo(cfg, arm, *, refazer: bool = False) -> dict:
                 continue
         it.update(novo)
         rel["medidas"] += 1
-    with B._TRAVA:
+    with B.trava(cfg):
         atuais = {i.get("id"): i for i in B.ler(cfg, "trilha")}
         for it in itens:                                  # só os campos da grade: o resto pode ter mudado enquanto media
             if it.get("id") in atuais and it.get("grade_fonte"):

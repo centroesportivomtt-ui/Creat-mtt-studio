@@ -62,8 +62,12 @@ class ArmazenamentoLocal:
                 except OSError:
                     pass  # outro disco: copia
             tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:6]}.tmp")
-            shutil.copyfile(origem, tmp)
-            os.replace(tmp, dest)
+            try:
+                shutil.copyfile(origem, tmp)
+                os.replace(tmp, dest)
+            except OSError:
+                tmp.unlink(missing_ok=True)                    # 22/12: disco cheio no meio da cópia não deixa o pedaço para trás
+                raise
             if mover:
                 origem.unlink(missing_ok=True)
             return chave

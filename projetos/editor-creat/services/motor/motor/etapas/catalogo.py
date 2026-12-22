@@ -195,9 +195,13 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
         except Exception as e:  # noqa: BLE001 - a leitura rica nunca derruba o catálogo: segue com o que já foi preenchido
             logging.getLogger("motor.catalogo").warning("AVISO: leitura rica incompleta (%s: %s)", type(e).__name__, e)
             musica = None
+    from motor import acervo_musicas                           # 22/12: centenas de gravações viram um punhado de exemplos e uma linha
+    trilhas, banco_txt = acervo_musicas.para_catalogo(trilhas or [], projeto, natal=acervo_musicas.fala_de_natal(
+        pedido.get("texto"), *(pedido.get("obrigatorio") or [])))
     cat = {"versao": "1", "projeto": projeto, "orcamento": {"tokens_estimados": 0, "limite": limite, "cortes": []}, "clipes": clipes,
-           "trilhas": [{k: t[k] for k in ("id", "clima", "bpm", "dur", "virada", "tom", "secoes") if t.get(k) is not None} for t in (trilhas or [])],
-           "modelos": modelos or [], **({"musica_sugerida": musica} if com_leitura and musica else {})}
+           "trilhas": [{k: t[k] for k in ("id", "clima", "bpm", "dur", "virada", "tom", "secoes") if t.get(k) is not None} for t in trilhas],
+           "modelos": modelos or [], **({"banco_musicas": banco_txt} if banco_txt else {}),
+           **({"musica_sugerida": musica} if com_leitura and musica else {})}
     return cat, encaixar(cat, pedido, com_leitura=com_leitura)
 
 
@@ -346,6 +350,7 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
     trilhas = ", ".join(_musica(t) for t in cat.get("trilhas", []))
     linhas = [f"# PROJETO {cat['projeto']} · {len(cl)} clipes · {_num(total / 60)} min · momentos: {','.join(tipos)}",
               f"# trilhas: {trilhas or 'nenhuma'} · modelos: {', '.join(cat.get('modelos') or []) or 'evento-reel'}",
+              *([f"# {cat['banco_musicas']}"] if cat.get("banco_musicas") else []),
               "# C=clipe (arquivo \"nome\" dur · câmera · pessoas · ambientes · resumo) · M=momento t0-t1 tipo nota(1-5) desc ♥emoção(estado·energia 1-5·detalhe; AUGE=ponto forte) · "
               "F=fala t0-t1 FALANTE e.energia «texto». Tempos em s da fonte. Use só estes ids."]
     com_mov = [c for c in cl if c.get("movimento")]

@@ -174,7 +174,8 @@ def trilhas_conhecidas() -> set[str]:
     try:
         from motor import biblioteca as B
         cfg = config.carregar()
-        return {str(t["chave"]) for t in B.ler(cfg, "trilha")
+        from motor import acervo_musicas as AM                 # 22/12: a do banco vale mesmo que o áudio tenha saído (volta em `resolver_midias`)
+        return {AM.chave_de(i) for i in AM.catalogo()["musicas"]} | {str(t["chave"]) for t in B.ler(cfg, "trilha")
                 if isinstance(t, dict) and isinstance(t.get("chave"), str) and RE_TRILHA.match(t["chave"])
                 and B.problema_licenca(t.get("licenca")) is None}
     except Exception:  # noqa: BLE001 - ficha ilegível: nenhuma trilha sai solta (o filme e a faixa mixada continuam)
@@ -195,6 +196,12 @@ def _chave_ok(pid: str, tipo: str, chave: str | None, trilhas: set[str] | None =
         conhecidas = trilhas_conhecidas() if trilhas is None else trilhas
         return chave if RE_TRILHA.match(chave) and chave in conhecidas else None
     return None
+
+
+def _musica_de_volta(ch: str, arm) -> bool:
+    """22/12: a música do banco cujo áudio saiu por espaço volta do mp3 guardado antes de ir no pacote."""
+    from motor import acervo_musicas
+    return acervo_musicas.de_volta(ch, arm, prazo_s=20)
 
 
 def resolver_midias(con, arm, pid: str, v: str, lista: list[dict], trilhas: set[str] | None = None) -> list[dict]:
@@ -230,7 +237,7 @@ def resolver_midias(con, arm, pid: str, v: str, lista: list[dict], trilhas: set[
                 d["motivo"] = "imagem de banco: a licença vale só dentro do filme" + (f"; original em {lic['pagina']}" if lic.get("pagina") else "")
             elif ch is None:
                 d["motivo"] = FORA_DO_PROJETO
-            elif not arm.existe(ch):
+            elif not arm.existe(ch) and not (m["tipo"] == "trilha" and _musica_de_volta(ch, arm)):
                 d["motivo"] = SEM_ARQUIVO
             else:
                 d["_chave"] = ch
