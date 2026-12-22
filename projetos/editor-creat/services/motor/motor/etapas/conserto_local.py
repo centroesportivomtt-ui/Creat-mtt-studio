@@ -3814,7 +3814,8 @@ def _na_palavra_do_item(edl: dict, it: dict, dur: float) -> tuple[dict, float, f
     """22/12: o efeito que ficou de fora volta na PALAVRA dele («pega marido»), no plano de quem fala, não no plano mais longo. A palavra
     vem da legenda, que é o que a fala diz no tempo do filme; repetida, vale a do bloco do item."""
     from motor.etapas import camadas as CAM
-    alvo = str((it.get("spec") or {}).get("na_palavra") or "").strip()
+    spec = it.get("spec") or {}
+    alvo = str(spec.get("na_palavra") or (spec.get("texto") if it.get("efeito") == "texto_objeto" else "") or "").strip()
     pal = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
     if not alvo or not pal:
         return None
@@ -3998,7 +3999,8 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
     ja_diretor = {str(x) for x in o.get(PEDIDO_AO_DIRETOR) or []}
     # a própria versão é uma direção de CORREÇÃO (nasceu de outra pelo diretor pago): o que falha nela o diretor já tentou,
     # mesmo numa linhagem gravada antes da anotação existir
-    dir_correcao = bool(o.get("de")) and not o.get("manual") and o.get("cerebro") not in (None, "conserto_local", "direcao_manual")
+    dir_correcao = bool(o.get("de")) and not o.get("manual") and o.get("cerebro") not in (None, "conserto_local", "direcao_manual", "reencaixe")
+    dir_correcao = dir_correcao or bool((o.get("reencaixe") or {}).get("correcao"))      # 22/12: a direção guardada já era de correção
     for y in linhas or []:
         if not isinstance(y, dict) or y.get("estado") != "nao_atendido":
             continue

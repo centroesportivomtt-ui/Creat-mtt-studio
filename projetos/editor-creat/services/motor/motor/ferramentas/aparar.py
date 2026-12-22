@@ -86,6 +86,7 @@ def main(argv=None) -> int:
         import soundfile as sf
         dur_tr = sf.info(arm.caminho_local(edl["trilha"]["chave"])).duration
     edl = aparar(edl, a.ta, a.tb, a.trilha, dur_tr)
+    edl.setdefault("origem", {})["editado_no_lugar"] = "aparar"     # 22/12: o encaixe grátis não refaz este filme do zero
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4] / "packages" / "schemas" / "py"))
     import validar
     erros = validar.erros("edl", edl)
