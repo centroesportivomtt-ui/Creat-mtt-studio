@@ -902,6 +902,24 @@ def posicionar_atras(val, cand, W: int, H: int):
     return deslocar(escalar(val, s, W, H), int(round(d * H)), H)
 
 
+def lugar_na_frente(edl: dict, de: float, ate: float) -> tuple[float, float] | None:
+    """22/12: onde o texto de trás da janela [de, ate] (s) entra quando vai para a FRENTE. É a reserva que o passo `rostos` deixou
+    em `origem.texto_rosto.reserva_frente` (fora do rosto, na zona segura, sem bater na legenda): (deslocamento, escala).
+    None = não há lugar fora do rosto: o texto sai do filme. Sem reserva escrita (EDL de antes, sem detector de rosto): o lugar
+    da direção, como sempre foi."""
+    res = ((edl.get("origem") or {}).get("texto_rosto") or {}).get("reserva_frente")
+    if not isinstance(res, dict):
+        return (0.0, 1.0)
+    ms = [m for m in edl.get("motion") or [] if m.get("atras") and float(m.get("de") or 0) < ate and float(m.get("ate") or 0) > de]
+    if not ms or any(str(m.get("id")) not in res for m in ms):
+        return (0.0, 1.0)
+    vals = [res[str(m.get("id"))] for m in ms]
+    if any(not isinstance(v, (list, tuple)) or len(v) != 2 for v in vals):
+        return None
+    lugares = {(float(v[0]), float(v[1])) for v in vals}
+    return next(iter(lugares)) if len(lugares) == 1 else None   # dois títulos de trás juntos, cada um com um lugar: a camada é uma só
+
+
 def candidatos_atras() -> list[tuple[float, float]]:
     """Na ordem de preferência: o tamanho da direção em todas as alturas, depois cada escala menor em todas as alturas."""
     return [(d, s) for s in ESCALAS for d in DESLOCA]
@@ -1169,7 +1187,28 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     # e nada abaixo muda (o filme de antes)
     efs = EFE.Efeitos(edl, planos_res, W, H, FPS, lambda arq, s: leitor(arq, W, H, s))
     pessoa["avisos"] = []                                    # 16/12: título que não coube atrás da pessoa (foi para a frente)
-    if rec is not None and dir_overlay_atras:
+    # 22/12 (batida de loja do Super Kal, filme 1 v8 e v10): o título de trás que vai para a FRENTE entrava no lugar de trás, em
+    # cima do rosto. Agora entra na reserva fora do rosto (`lugar_na_frente`), ou sai do filme se não há lugar
+    frente_de: dict[int, tuple | None] = {}
+    sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))   # a conferência reprovou o recorte da pessoa neste filme
+
+    def para_a_frente(a0: int, b0: int, porque: str) -> tuple | None:
+        lugar = lugar_na_frente(edl, a0 / FPS, b0 / FPS)
+        for k in range(a0, b0):
+            posicao[k] = None
+            frente_de[k] = lugar
+        fim = ("não há lugar na frente fora do rosto: o título saiu do filme" if lugar is None else
+               "entrou na frente da pessoa, sem o efeito atrás" if lugar == (0.0, 1.0) else
+               f"entrou na frente, fora do rosto (escala {lugar[1]:g}, {lugar[0]:+.0%} da altura)")
+        pessoa["avisos"].append(f"texto de trás de {a0 / FPS:.2f} a {b0 / FPS:.2f} s: {porque}; {fim}")
+        return lugar
+
+    if dir_overlay_atras and (rec is None or sem_atras):
+        for a0, b0 in janelas(ov_atras.presentes(k for k in range(fa, fb) if k in plano_de)):
+            lugar = para_a_frente(a0, b0, "o recorte da pessoa foi reprovado pela conferência" if sem_atras else "sem o modelo de recorte no disco")
+            pessoa["janelas_atras"].append({"de": round(a0 / FPS, 2), "ate": round(b0 / FPS, 2), "deslocamento": None, "escala": None,
+                                            "visivel_min": None, "decisao": "na frente", "frente": list(lugar) if lugar else None})
+    elif rec is not None and dir_overlay_atras:
         ks = ov_atras.presentes(k for k in range(fa, fb) if k in plano_de)
         for a0, b0 in janelas(ks):
             cob: dict[float, list[float]] = {}
@@ -1217,23 +1256,22 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             d, motivo = escolher_posicao(cob_ok, not pessoa_vista)
             if d is not None and not isinstance(d, tuple):
                 d = (float(d), 1.0)                          # "sem pessoa": a posição da direção
+            lugar = None
+            for k in range(a0, b0):
+                posicao[k] = d
             if d is None:                                    # texto foi para a frente: só fica a máscara de quem vai desfocar
                 for k in range(a0, b0):
                     if not PESSOA.usa_mascara(planos[plano_de[k]]):
                         guardadas.pop(k, None)
                 pior = min((max(v) for v in cob_ok.values() if v), default=None)
-                pessoa["avisos"].append(
-                    f"texto de trás de {a0 / FPS:.2f} a {b0 / FPS:.2f} s: nenhuma altura nem escala deixa {VISIVEL_MIN:.0%} das letras "
-                    f"visíveis em todo quadro" + (f" (melhor: {1 - pior:.0%})" if pior is not None else "")
-                    + "; entrou na frente da pessoa, sem o efeito atrás")
-            for k in range(a0, b0):
-                posicao[k] = d
+                lugar = para_a_frente(a0, b0, f"nenhuma altura nem escala deixa {VISIVEL_MIN:.0%} das letras visíveis em todo quadro"
+                                      + (f" (melhor: {1 - pior:.0%})" if pior is not None else ""))
             pior_esc = max(cob_ok.get(d) or [0.0]) if d is not None else None
             pessoa["janelas_atras"].append({"de": round(a0 / FPS, 2), "ate": round(b0 / FPS, 2),
                                             "deslocamento": d[0] if d is not None else None,
                                             "escala": d[1] if d is not None else None,
                                             "visivel_min": round(1.0 - pior_esc, 3) if pior_esc is not None else None,
-                                            "decisao": motivo})
+                                            "decisao": motivo, **({"frente": list(lugar) if lugar else None} if d is None else {})})
 
     def frente(img, k):
         """Quadro sem plano por baixo (buraco/fecho): a camada de trás entra por cima, sem máscara."""
@@ -1330,8 +1368,10 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             atras_val = ov_atras.pegar(k)
             a = None
             d_at = posicao.get(k, (0.0, 1.0))
-            if atras_val is not None and d_at is None:     # nenhuma posição legível: o texto entra na frente
-                atras_val, atras_frente = None, atras_val
+            if atras_val is not None and d_at is None:     # nenhuma posição legível: o texto entra na frente, fora do rosto
+                lugar_k = frente_de.get(k, (0.0, 1.0))
+                atras_frente = posicionar_atras(atras_val, lugar_k, W, H) if lugar_k is not None else None
+                atras_val = None
             else:
                 atras_frente = None
                 atras_val = posicionar_atras(atras_val, d_at, W, H)   # 16/12: altura e escala da passada prévia
@@ -1787,6 +1827,9 @@ def chaves_partes(edl: dict, planos_res: dict, dir_overlay: str | None, dir_over
     if edl.get("acervo"):                                    # 16/12 (onda 5b): trocar o filtro ou a textura refaz as partes
         base.append(edl["acervo"])
         base.append(impressao_acervo(edl))                   # 16/12 (fechamento): e o conteúdo dos arquivos, não só a chave
+    if any(m.get("atras") for m in edl.get("motion") or []):   # 22/12: para onde o texto de trás vai na frente também muda os pixels
+        base.append(["frente", bool((edl.get("origem") or {}).get("sem_atras")),
+                     ((edl.get("origem") or {}).get("texto_rosto") or {}).get("reserva_frente")])
     out = []
     for a, b in trechos:
         idx = [i for i, (p0, p1) in enumerate(pq) if p0 < b + 1 and p1 > a - 1]

@@ -39,7 +39,7 @@ import numpy as np
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
-ALGO = "tr2"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste
+ALGO = "tr3"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás
 EPS = 0.004                # cobertura abaixo disto é zero (borda de sombra)
 PASSO_GANCHO = 0.45        # amostra do título a cada 0,45 s
 MARGEM_PX = 10             # respiro entre o texto e o rosto, além da folga do rosto
@@ -212,6 +212,65 @@ def _gancho(edl: dict) -> dict | None:
                  and (m.get("props") or {}).get("linhas")), None)
 
 
+def _titulos_de_tras(edl: dict) -> list[dict]:
+    """Os títulos que a direção (ou este passo) pôs ATRÁS da pessoa: gancho e efeito «texto_atras» (o mesmo modelo do kit)."""
+    return [m for m in edl.get("motion") or [] if m.get("atras") and str(m.get("modelo", "")).startswith("gancho")
+            and (m.get("props") or {}).get("linhas") and m.get("id")]
+
+
+ESCALAS_RESERVA = (1.0, 0.85, 0.72, 0.6, 0.5)     # a letra de 50% ainda se lê no celular; menor que isso o título sai
+RESPIRO_RESERVA = 8                                 # px a mais em volta da caixa prevista (brilho e sombra da letra)
+
+
+def _caixa_ds(cx: tuple, d_px: float, s: float) -> tuple[float, float, float, float]:
+    """A caixa `cx` escalada `s` em volta do centro dela e descida `d_px` (a conta de comp.posicionar_atras)."""
+    mx, my = (cx[0] + cx[2]) / 2, (cx[1] + cx[3]) / 2
+    w, h = (cx[2] - cx[0]) * s, (cx[3] - cx[1]) * s
+    return (mx - w / 2, my - h / 2 + d_px, mx + w / 2, my + h / 2 + d_px)
+
+
+def reserva_frente(m: dict, rostos: dict, obst: list, legendas: list, W: int, H: int) -> list[float] | None:
+    """Função pura: [deslocamento (fração da altura), escala] que põe o título de trás NA FRENTE sem tocar em rosto, na zona
+    segura e sem bater em rótulo, chip nem legenda. Ordem: o tamanho da direção primeiro (no lugar, abaixo do queixo, no pé da
+    zona, acima da cabeça), depois cada escala menor. None = não há lugar: o título sai do filme em vez de tapar a pessoa.
+    `legendas`: [(de, ate, caixas)] das páginas da legenda já na altura final."""
+    de, ate = float(m["de"]), float(m["ate"])
+    cx0 = TC.caixa_gancho(m.get("props") or {}, W, H)
+    amostras = _rostos_entre(rostos, de, ate)
+    rs = [r for _, lista in amostras for r in lista]
+    leg = [r for a, b, caixas in legendas if a < ate and b > de for r in caixas]
+
+    def serve(cx: tuple) -> bool:
+        gorda = (cx[0] - RESPIRO_RESERVA, cx[1] - RESPIRO_RESERVA, cx[2] + RESPIRO_RESERVA, cx[3] + RESPIRO_RESERVA)
+        if not _cabe(cx, de, ate, obst, H) or cx[0] < 0 or cx[2] > W:
+            return False
+        if any(custo_rosto([gorda], r, H) > EPS for r in rs):
+            return False
+        return not any(sobrepoe(gorda, r) > 0 for r in leg)
+
+    if not rs:                                          # ninguém na tela naquele trecho: o lugar da direção serve
+        return [0.0, 1.0]
+    baixo = max(protegido(r, H)[3] for r in rs)
+    cima = min(cabelo(r)[1] for r in rs)
+    pe = H - TC.ZONA["base"] + TOL_ZONA - FOLGA_PREVISAO - 2
+    for s in ESCALAS_RESERVA:
+        base = _caixa_ds(cx0, 0.0, s)
+        for d_px in (0.0, baixo + MARGEM_PX + RESPIRO_RESERVA - base[1], pe - base[3], cima - MARGEM_PX - RESPIRO_RESERVA - base[3]):
+            if serve(_caixa_ds(cx0, d_px, s)):
+                return [round(d_px / H, 4), s]
+    return None
+
+
+def reservas_frente(OV, edl: dict, rostos: dict, obst: list, W: int, H: int) -> dict:
+    """{id do título de trás: [deslocamento, escala] ou None} (ver `reserva_frente`), com a legenda na altura que o passo deixou."""
+    legendas = []
+    if _legenda_do_overlay(edl):
+        for pg in _paginas(OV, edl, W, H):
+            y = float(pg["camada"]["props"].get("y", 0.62))
+            legendas.append((pg["de"], pg["ate"], TC.posicionar(pg, y, H)))
+    return {str(m["id"]): reserva_frente(m, rostos, obst, legendas, W, H) for m in _titulos_de_tras(edl)}
+
+
 def _legenda_do_overlay(edl: dict) -> bool:
     lg = edl.get("legendas") or {}
     return bool(lg.get("palavras")) and not any(m.get("modelo") in MODELOS_PRONTOS for m in edl.get("motion") or [])
@@ -243,8 +302,10 @@ def marca(edl: dict) -> str:
           for p in edl.get("planos") or []]
     # 21/12 (revisão): a paleta do destaque e a régua da escolha também decidem a cor escrita. Sem elas na marca, o conserto que
     # só trocava a paleta (ou pedia a régua nova) remontava e o passo pulava («já encaixado»): o filme saía igual
+    # 22/12: o filme em que a conferência reprovou o recorte da pessoa (`origem.sem_atras`) decide diferente (nada vai para trás)
     return hash_obj(ALGO, mot, {k: lg.get(k) for k in ("modelo", "y", "y_trechos", "palavras")}, pl, edl.get("fontes"),
-                    (edl.get("origem") or {}).get("paleta_destaque"), REGUA_DESTAQUE)
+                    (edl.get("origem") or {}).get("paleta_destaque"), REGUA_DESTAQUE,
+                    *(["sem_atras"] if (edl.get("origem") or {}).get("sem_atras") else []))
 
 
 def mascara_pessoa_no_disco(cfg) -> bool:
@@ -277,9 +338,15 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         return {"pulado": True, "motivo": "já encaixado"}
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
+    if origem.get("sem_atras"):
+        # 22/12: a conferência reprovou o recorte da pessoa neste filme. O título de trás vira título da frente e passa pelo
+        # caminho de sempre (lugar livre fora do rosto, legenda em volta dele)
+        for m in _titulos_de_tras(edl):
+            m.pop("atras", None)
     g = _gancho(edl)
     tem_leg = _legenda_do_overlay(edl)
-    if g is None and not tem_leg:
+    de_tras = _titulos_de_tras(edl)
+    if g is None and not tem_leg and not de_tras:
         return {"pulado": True, "motivo": "sem texto para encaixar"}
     if detector is None:
         detector = _detector_padrao(cfg)
@@ -291,6 +358,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         ler = leitor_ffmpeg(fontes, edl)
     if atras_possivel is None:
         atras_possivel = mascara_pessoa_no_disco(cfg)
+    if origem.get("sem_atras"):                          # 22/12: a conferência reprovou o recorte neste filme: nada novo vai para trás
+        atras_possivel = False
 
     from motor.etapas.montagem import overlay as OV
     # 1) instantes a amostrar: o título a cada 0,45 s; cada página da legenda no meio de cada plano que ela atravessa
@@ -299,6 +368,11 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         a, b = float(g["de"]), float(g["ate"])
         t = a + 0.15
         while t < b - 0.05:
+            tempos.add(round(t, 3))
+            t += PASSO_GANCHO
+    for m in de_tras:                                    # 22/12: o título de trás também é medido (a reserva na frente dele)
+        t = float(m["de"]) + 0.15
+        while t < float(m["ate"]) - 0.05:
             tempos.add(round(t, 3))
             t += PASSO_GANCHO
     paginas0 = _paginas(OV, edl, W, H) if tem_leg else []
@@ -316,6 +390,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
                 rel["trechos_alinhados"] = alinhados
             rel["destaque"] = decidir_destaque(edl, fundos, W, H)
             rel["saltos_no_plano"] = saltos_no_plano(edl, W, H)
+        if _titulos_de_tras(edl):
+            rel["reserva_frente"] = reservas_frente(OV, edl, rostos, _obstaculos(edl, W, H), W, H)
         origem["texto_rosto"] = {**rel, "marca": marca(edl)}
         return rel
 
@@ -350,6 +426,13 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             como_g = nome
             mudou.append({"texto": "gancho", "como": nome, "y_antes": y0, "y": props.get("y"),
                           **({"tamanho": props["tamanho"]} if props.get("tamanho") else {}), **({"atras": True} if atras else {})})
+    # 22/12: o título de trás pode ter de entrar na frente (a composição decide quadro a quadro). O lugar dele na frente é
+    # escolhido já, sem a legenda, e a legenda é posta em volta desse lugar: os dois planos (atrás e na frente) cabem na tela
+    obst_tit = list(obst)
+    for m in _titulos_de_tras(edl):
+        r0 = reserva_frente(m, rostos, obst, [], W, H)
+        if r0 is not None:
+            obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
     # 3) legenda: y do filme + altura própria dos planos em que ainda cruza
     leg_rel = None
     if tem_leg:
@@ -359,7 +442,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         lg_t["y_trechos"] = trechos_antigos
         edl["legendas"] = lg_t
         paginas = _paginas(OV, edl, W, H)
-        y_novo, escritos = _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_antigos, W, H)
+        y_novo, escritos = _decidir_legenda(edl, paginas, rostos, obst_tit, y_antes, trechos_antigos, W, H)
         lg_t["y"] = y_novo
         if trechos_antigos or escritos:
             lg_t["y_trechos"] = trechos_antigos + escritos
@@ -372,13 +455,18 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     extra_rel: dict = {}
     if tem_leg:
         av_alt: list = []
-        alinhados = _alinhar_no_edl(edl, rostos, W, H, obst=obst, avisos=av_alt)
+        alinhados = _alinhar_no_edl(edl, rostos, W, H, obst=obst_tit, avisos=av_alt)
         if alinhados is not None:
             extra_rel["trechos_alinhados"] = alinhados
         if av_alt:
             extra_rel["avisos_altura"] = av_alt
         extra_rel["destaque"] = decidir_destaque(edl, fundos, W, H)
         extra_rel["saltos_no_plano"] = saltos_no_plano(edl, W, H)
+    # 22/12 (batida de loja do Super Kal, filme 1 v8 e v10: «10 OFERTAS SEM COLA EM 60S» em cima do rosto): o título de trás
+    # que a composição não consegue deixar legível (ou cujo recorte a conferência reprovou) entra NA FRENTE. Antes entrava no
+    # lugar de trás, que é em cima da pessoa. Agora este passo já deixa escrito para onde ele vai na frente, fora do rosto
+    if _titulos_de_tras(edl):
+        extra_rel["reserva_frente"] = reservas_frente(OV, edl, rostos, obst, W, H)
     depois = _cruzamentos(OV, edl, rostos, W, H)
     resumo = _resumo(como_g, leg_rel, mudou)
     rel = {"algo": ALGO, "detector": getattr(detector, "nome", "?"), "amostras": len(rostos),

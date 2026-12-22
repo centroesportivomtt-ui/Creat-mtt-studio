@@ -180,3 +180,64 @@ def test_preco_que_o_editor_corrigiu_na_tela_nao_segura_nem_e_apagado(tmp_path, 
     c = _conf(tmp_path, monkeypatch, edl, "leva por R$ 10")
     assert not c["ok"] and not c["bloqueia"], c
     assert c["valor"]["precos_x_fala"]["legenda_diverge"] == []
+
+
+# ---------------------------------------------------------------- 22/12: a segunda escuta, na gravação
+def _edl_voz(pal):
+    e = _edl(pal)
+    e["voz"] = [{"id": "B1.0", "fonte": "C01", "s0": 17.2, "s1": 18.7, "t0": 10.0, "t1": 11.5, "texto": "R 49 00"}]
+    return e
+
+
+def _na_fonte(monkeypatch, texto, pedidos=None):
+    from motor.etapas import qa
+
+    def janela(self, fid, a, b):
+        if pedidos is not None:
+            pedidos.append((fid, round(a, 2), round(b, 2)))
+        if texto is None:
+            return None
+        ws = [[0.2 + i * 0.3, 0.45 + i * 0.3, w, 0.9] for i, w in enumerate(texto.split())]
+        return {"segmentos": [{"texto": texto, "palavras": ws}]}
+    monkeypatch.setattr(qa.Conferencia, "transcrever_janela", janela)
+
+
+LEG49 = [[10.0, 10.3, "Coca"], [10.6, 11.4, "R$ 49,00"], [12.0, 12.3, "Maggi"], [12.4, 12.9, "R$ 2,99"]]
+
+
+def test_preco_da_legenda_que_ninguem_ouviu_segura_e_sai_da_legenda(tmp_path, dados, monkeypatch):
+    """22/12 (batida de loja do Super Kal, filme 1 v10): a legenda mostrava «R$ 49,00» numa Coca-Cola de 49 centavos e a
+    conferência só avisava «não ouvi na fala». Preço da legenda que nenhuma escuta confirma segura, e o conserto é grátis."""
+    from motor.etapas import conserto_local as CL
+    c = _conf(tmp_path, monkeypatch, _edl(LEG), "leva por um precinho")
+    assert not c["ok"] and c["bloqueia"] and "não ouvi na fala: R$ 9,99" in c["detalhe"], c
+    novo, feitos, restantes = CL.consertar(_edl(LEG), {"aprovado": False, "checagens": [c]})
+    assert restantes == [] and [w[2] for w in novo["legendas"]["palavras"]] == ["leva", "por"], (feitos, novo["legendas"])
+
+
+def test_a_gravacao_confirma_o_preco_que_a_musica_escondeu(tmp_path, dados, monkeypatch):
+    pedidos = []
+    _na_fonte(monkeypatch, "tem um caldo Maggi hoje 2,99 e a Coca por R$ 49", pedidos)
+    c = _conf(tmp_path, monkeypatch, _edl_voz(LEG49), "chega pra loja meu irmão")
+    it = c["valor"]["precos_x_fala"]["itens"]
+    assert c["ok"] and [i["status"] for i in it] == ["igual", "igual"] and all(i["confirmado_na_fonte"] for i in it), c
+    assert pedidos and pedidos[0] == ("C01", 15.7, 19.5)            # a peça de voz com a folga (o nome do produto vem antes)
+
+
+def test_a_gravacao_diz_outro_valor_o_preco_errado_sai_e_o_certo_fica(tmp_path, dados, monkeypatch):
+    from motor.etapas import conserto_local as CL
+    _na_fonte(monkeypatch, "tem um Coca-Cola 200ml 49 centavos tem um caldo Maggi hoje 2,99")
+    c = _conf(tmp_path, monkeypatch, _edl_voz(LEG49), "chega pra loja meu irmão")
+    it = {i["tela"]: i for i in c["valor"]["precos_x_fala"]["itens"]}
+    assert c["bloqueia"] and it["R$ 49,00"]["status"] == "diferente" and it["R$ 49,00"]["fala"][0] == "R$ 0,49", c
+    assert it["R$ 2,99"]["status"] == "igual"
+    novo, feitos, restantes = CL.consertar(_edl_voz(LEG49), {"aprovado": False, "checagens": [c]})
+    assert restantes == [] and [w[2] for w in novo["legendas"]["palavras"]] == ["Coca", "Maggi", "R$ 2,99"], (feitos, novo["legendas"])
+
+
+def test_sem_a_gravacao_vale_a_escuta_do_filme(tmp_path, dados, monkeypatch):
+    _na_fonte(monkeypatch, None)
+    c = _conf(tmp_path, monkeypatch, _edl_voz(LEG), "leva por nove e noventa e nove")
+    assert c["ok"] and c["valor"]["precos_x_fala"]["itens"][0]["status"] == "igual"
+    c = _conf(tmp_path, monkeypatch, _edl_voz(LEG), "leva por um precinho")
+    assert c["bloqueia"] and c["valor"]["precos_x_fala"]["itens"][0]["status"] == "nao_ouvido"

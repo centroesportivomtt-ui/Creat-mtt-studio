@@ -214,6 +214,22 @@ def test_fecho_de_cliente_sem_vetor_continua_so_texto_e_sem_a_casa(base):
     assert not any(f["tipo"] == "aba71" for f in edl["fx"])                            # transição da marca da casa fica de fora
 
 
+def test_peca_de_cliente_com_logo_em_vetor_nunca_fecha_sem_a_logo(base):
+    """22/12 (batida de loja do Super Kal, filme 1): a direção escolheu `fecho.tipo: nenhum` e o filme do cliente saiu sem a logo
+    dele. Com a logo em vetor cadastrada, o fecho é o da logo animada (e o aviso diz que a direção tinha pedido nenhum)."""
+    d = _nova("bastidor_vivo")
+    d["fecho"]["tipo"] = "nenhum"
+    perfil = {"dona": "cliente", "slug": "super-kal", "nome": "Super Kal", "logo": "marcas/super-kal/logo.svg", "cor": "vermelho"}
+    edl = _resolver(base, d, perfil=perfil)
+    fe = _fecho(edl)
+    assert fe is not None and fe["props"]["logo"] == "marcas/super-kal/logo.svg" and edl["duracao"] - fe["de"] <= 2.0 + 1e-6
+    assert edl["qa"]["logos"] and edl["origem"]["linguagem"]["fecho"] == "logo"
+    assert any("peça de cliente com logo cadastrada fecha com a logo" in a for a in edl["origem"]["avisos"])
+    assert not any("fecho: nenhum (decisão da direção)" in a for a in edl["origem"]["avisos"])
+    sem_vetor = _resolver(base, d, perfil={**perfil, "logo": None})                     # sem vetor: a decisão da direção vale
+    assert _fecho(sem_vetor) is None
+
+
 # ---------------------------------------------------------------- (b)/(e) transição, grafismo e som
 def test_transicao_fora_da_linguagem_cai_no_padrao_e_nunca_repete(base):
     d = _nova("comunicado_claro")

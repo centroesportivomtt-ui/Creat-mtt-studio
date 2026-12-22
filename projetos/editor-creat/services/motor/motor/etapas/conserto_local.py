@@ -755,6 +755,8 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
         return [], "sem os defeitos no relatório do olho de IA"
     notas, sem = [], []
     planos = [p for p in edl.get("planos") or [] if isinstance(p, dict)]
+    ja_sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))   # o filme JÁ tinha sido montado sem texto atrás da pessoa?
+    tratados: set = set()
     for d in defeitos:
         try:
             t = float(d.get("t"))
@@ -766,15 +768,35 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
             edl.setdefault("origem", {})["titulo_efeito"] = _EF_REGUA()
             notas.append(f"{NOTA_TITULO_EFEITO} aos {t:.1f} s: a montagem nova escreve o título com o espaço entre as palavras".replace(".", ","))
             continue
-        if d.get("tipo") != "rosto_manchado_transicao" or t is None:
+        if d.get("tipo") not in ("rosto_manchado_transicao", "texto_sobre_rosto") or t is None:
             sem.append(d)
             continue
         fez = False
-        for m in edl.get("motion") or []:
-            if m.get("atras") and float(m.get("de") or 0) - 0.3 <= t <= float(m.get("ate") or 0) + 0.3:
-                m["atras"] = False
-                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» sai de trás da pessoa e passa para a frente".replace(".", ","))
+        # 22/12 (mesmo filme, v8 e v10: «SEM COLA cobrindo os olhos do apresentador»): antes o texto de trás só trocava de
+        # camada (`atras: false`) e o passo do rosto o devolvia para trás; quando a composição não conseguia deixá-lo legível,
+        # ele entrava na frente NO LUGAR DE TRÁS, em cima do rosto. Agora o filme fica marcado «sem texto atrás da pessoa»
+        # (`origem.sem_atras`): a montagem põe o título na frente num lugar livre, fora do rosto, com a legenda em volta.
+        # Se MESMO assim a conferência vê o título no rosto, ele sai do filme (título nenhum é melhor que rosto tapado)
+        for m in list(edl.get("motion") or []):
+            no_ar = float(m.get("de") or 0) - 0.3 <= t <= float(m.get("ate") or 0) + 0.3
+            titulo = str(m.get("modelo", "")).startswith("gancho")
+            if not no_ar or not (m.get("atras") or (titulo and d.get("tipo") == "texto_sobre_rosto")):
+                continue
+            if id(m) in tratados:
                 fez = True
+                continue
+            tratados.add(id(m))
+            if m.get("atras") and not ja_sem_atras:
+                edl.setdefault("origem", {})["sem_atras"] = True
+                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» deixa de ir para trás da pessoa e entra na frente, fora do rosto".replace(".", ","))
+            else:
+                edl["motion"] = [x for x in edl["motion"] if x is not m]
+                notas.append(f"{NOTA_RECORTE}: o texto «{m.get('id')}» continuava sobre o rosto aos {t:.1f} s e sai do filme".replace(".", ","))
+            fez = True
+        if d.get("tipo") == "texto_sobre_rosto":            # o resto (fundo tratado, efeitos) é só do rosto manchado
+            if not fez:
+                sem.append(d)
+            continue
         for p in planos:
             fd = p.get("fundo")
             if isinstance(fd, dict) and (fd.get("destaque") or fd.get("desfoque")) and float(p["t0"]) - 0.35 <= t <= float(p["t1"]) + 0.35:

@@ -162,6 +162,90 @@ def test_sem_lugar_livre_vai_para_tras_da_pessoa_com_a_mascara():
     assert g.get("atras") is True and g["props"]["y"] == RO.Y_ATRAS
 
 
+# ---------------------------------------------------------------- 22/12: o título de trás que tem de entrar na frente
+def _edl_tras(legenda=True):
+    edl = edl_base()
+    edl["motion"] = [{"id": "gancho", "modelo": "gancho", "de": 0.0, "ate": 2.3, "atras": True,
+                      "props": {"sobrelinha": None, "linhas": ["10 OFERTAS", "SEM COLA", "EM 60S"], "y": RO.Y_ATRAS, "cantos": True}}]
+    if not legenda:
+        edl.pop("legendas")
+    return edl
+
+
+ROSTO_ALTO = (0.30, 0.20, 0.40, 0.22)       # no filme: x 324..756, y 384..806 (o título de trás em y 0,30 fica em cima dele)
+
+
+def _caixa_na_frente(edl, reserva):
+    return RO._caixa_ds(TC.caixa_gancho(edl["motion"][0]["props"]), reserva[0] * H, reserva[1])
+
+
+def test_titulo_de_tras_ganha_um_lugar_na_frente_fora_do_rosto():
+    """Batida de loja do Super Kal, filme 1 (v8 e v10): a composição não conseguiu deixar o título legível atrás da pessoa e ele
+    entrou na frente NO LUGAR DE TRÁS, em cima do rosto. O passo do rosto agora deixa escrito para onde ele vai na frente."""
+    edl = _edl_tras()
+    assert RO.cobertura([TC.caixa_gancho(edl["motion"][0]["props"])], _prot(ROSTO_ALTO)) > 0.3      # no lugar de trás: no rosto
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+    assert edl["motion"][0]["atras"] is True                         # continua de trás: quem decide quadro a quadro é a composição
+    res = rel["reserva_frente"]["gancho"]
+    assert res is not None and edl["origem"]["texto_rosto"]["reserva_frente"] == rel["reserva_frente"]
+    cx = _caixa_na_frente(edl, res)
+    assert RO.cobertura([cx], _prot(ROSTO_ALTO)) == 0.0 and cx[1] >= _prot(ROSTO_ALTO)[3]            # abaixo do queixo
+    assert cx[1] >= TC.ZONA["topo"] - RO.TOL_ZONA and cx[3] <= H - TC.ZONA["base"] + RO.TOL_ZONA and cx[0] >= 0 and cx[2] <= W
+    # a legenda fica FORA do lugar reservado (os dois planos, atrás e na frente, cabem na tela)
+    from motor.etapas.montagem import overlay as OVL
+    for pg in RO._paginas(OVL, edl, W, H):
+        if pg["de"] < 2.3:
+            y = float(pg["camada"]["props"].get("y", 0.62))
+            assert all(RO.sobrepoe(cx, r) == 0 for r in TC.posicionar(pg, y, H)), (cx, TC.posicionar(pg, y, H))
+
+
+def test_sem_rosto_o_titulo_de_tras_fica_no_lugar_da_direcao():
+    edl = _edl_tras()
+    rel = RO.encaixar(edl, None, None, detector=Detector([]), ler=ler_vertical, atras_possivel=True)
+    assert rel["reserva_frente"] == {"gancho": [0.0, 1.0]}
+
+
+def test_rosto_que_toma_a_tela_nao_ha_lugar_e_o_titulo_sai():
+    edl = _edl_tras(legenda=False)
+    rel = RO.encaixar(edl, None, None, detector=Detector([(0.02, 0.10, 0.96, 0.70)]), ler=ler_vertical, atras_possivel=True)
+    assert rel["reserva_frente"] == {"gancho": None}
+    from motor.etapas.montagem import comp as COMP
+    assert COMP.lugar_na_frente(edl, 0.0, 2.3) is None               # a composição não desenha o título (em vez de tapar o rosto)
+
+
+def test_filme_sem_recorte_o_titulo_vira_titulo_da_frente_pelo_caminho_de_sempre():
+    """A conferência reprovou o recorte (`origem.sem_atras`, posto pelo conserto grátis): o título de trás vira título da frente,
+    fora do rosto, e NÃO volta para trás mesmo com o modelo de máscara no disco (era o vai e volta da v7 à v10)."""
+    edl = _edl_tras()
+    edl["origem"] = {"sem_atras": True}
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+    g = edl["motion"][0]
+    assert "atras" not in g and "reserva_frente" not in rel
+    assert RO.cobertura([TC.caixa_gancho(g["props"])], _prot(ROSTO_ALTO)) == 0.0
+    assert any(m["texto"] == "gancho" for m in rel["mudou"])
+    depois = copy.deepcopy(edl)
+    assert RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True).get("pulado")
+    assert edl == depois
+
+
+def test_marca_muda_quando_o_filme_fica_sem_recorte():
+    edl = _edl_tras()
+    a = RO.marca(edl)
+    edl["origem"] = {"sem_atras": True}
+    assert RO.marca(edl) != a
+
+
+def test_lugar_na_frente_da_composicao():
+    from motor.etapas.montagem import comp as COMP
+    edl = _edl_tras()
+    assert COMP.lugar_na_frente(edl, 0.0, 2.3) == (0.0, 1.0)                      # EDL de antes (sem reserva escrita): como sempre foi
+    edl["origem"] = {"texto_rosto": {"reserva_frente": {"gancho": [0.21, 0.72]}}}
+    assert COMP.lugar_na_frente(edl, 0.0, 2.3) == (0.21, 0.72)
+    assert COMP.lugar_na_frente(edl, 30.0, 32.0) == (0.0, 1.0)                    # janela sem título de trás conhecido
+    edl["origem"]["texto_rosto"]["reserva_frente"] = {"outro": [0.1, 1.0]}
+    assert COMP.lugar_na_frente(edl, 0.0, 2.3) == (0.0, 1.0)                      # o título desta janela não tem reserva escrita
+
+
 def test_janela_do_plano_fonte_vertical_e_zoom():
     p = {"t0": 0.0, "t1": 2.0, "enquadre": [[0, 1.0, 0.5, 0.5], [1, 2.0, 0.5, 0.5]]}
     assert RO.janela_plano(p, 0.0, 540, 960, W, H) == pytest.approx((0, 0, 540, 960))

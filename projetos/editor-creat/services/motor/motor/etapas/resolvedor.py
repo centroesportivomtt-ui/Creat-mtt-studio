@@ -535,6 +535,11 @@ class Resolvedor:
             mt["ducking"] = duck
         m["trilha"] = mt
         tipo, modelo_fecho, dur, av = LING.fecho(lg, d.get("fecho"))
+        if tipo == "nenhum" and self._cliente() and str(self.perfil.get("logo") or "").lower().endswith((".svg", ".pdf")):
+            # 22/12 (batida de loja do Super Kal, filme 1: a direção fechou «nenhum» e o filme do cliente saiu sem a logo dele).
+            # Peça de CLIENTE com a logo em vetor cadastrada fecha com ela animada: é a assinatura do anúncio
+            tipo, modelo_fecho, dur, av = LING.fecho(lg, {**(d.get("fecho") or {}), "tipo": "logo"})
+            av = list(av) + ["fecho: a direção pediu nenhum, mas peça de cliente com logo cadastrada fecha com a logo animada do cliente"]
         self.avisos.extend(av)
         self._fecho_tipo = tipo
         m["fecho"] = {**(m.get("fecho") or {}), "modelo": modelo_fecho, "dur": dur}

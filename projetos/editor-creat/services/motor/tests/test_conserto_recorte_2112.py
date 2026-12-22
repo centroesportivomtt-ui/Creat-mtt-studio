@@ -29,7 +29,8 @@ def test_titulo_atras_passa_para_a_frente_e_o_fundo_sai_do_take_inteiro():
     edl = _edl()
     notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0), _defeito(73.99)]})
     assert motivo is None and len(notas) == 3 and all(CL.nota_de_imagem(n) for n in notas)
-    assert edl["motion"][0]["atras"] is False
+    # 22/12: o título não troca só de camada (o passo do rosto o devolvia para trás): o FILME fica sem texto atrás da pessoa
+    assert edl["origem"]["sem_atras"] is True and edl["motion"][0]["atras"] is True
     pl = {p["id"]: p for p in edl["planos"]}
     assert "fundo" not in pl["P00"] and "fundo" not in pl["P42"] and "fundo" not in pl["P43"]     # P42 e P43 são o mesmo take colado
     assert pl["P10"]["fundo"] == {"destaque": 0.6}                                               # quem não foi reprovado fica
@@ -57,7 +58,25 @@ def test_defeito_sem_nada_que_dependa_da_mascara_vai_ao_diretor():
 def test_segunda_volta_no_mesmo_ponto_nao_finge_conserto():
     edl = _edl()
     CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0)]})
+    edl["motion"][0].pop("atras")                                                      # a montagem pôs o título na frente
     notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0)]})          # já está na frente e sem fundo: nada a tirar
+    assert notas == [] and motivo
+
+
+def test_texto_sobre_o_rosto_primeiro_sai_de_tras_e_se_insistir_sai_do_filme():
+    """22/12 (filme 1 v10: «SEM COLA cobrindo os olhos do apresentador», dois quadros do mesmo título). Primeira volta: o filme
+    fica sem texto atrás da pessoa (a montagem acha lugar na frente, fora do rosto). Se a conferência AINDA vê o título no rosto,
+    ele sai. Nunca vai ao diretor por isso."""
+    edl = _edl()
+    antes_fx, antes_planos = copy.deepcopy(edl["fx"]), copy.deepcopy(edl["planos"])
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0, "texto_sobre_rosto"), _defeito(1.25, "texto_sobre_rosto")]})
+    assert motivo is None and len(notas) == 1 and "entra na frente, fora do rosto" in notas[0] and CL.nota_de_imagem(notas[0])
+    assert edl["origem"]["sem_atras"] is True and [m["id"] for m in edl["motion"]][0] == "gancho"   # os dois quadros: um conserto só
+    assert edl["fx"] == antes_fx and edl["planos"] == antes_planos                    # texto no rosto não mexe em efeito nem em fundo
+    edl["motion"][0].pop("atras")                                                      # a montagem pôs na frente
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0, "texto_sobre_rosto")]})
+    assert motivo is None and "sai do filme" in notas[0] and [m["id"] for m in edl["motion"]] == ["trans_B3", "trans_B2"]
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0, "texto_sobre_rosto")]})   # nada mais a tirar: diretor
     assert notas == [] and motivo
 
 
@@ -66,7 +85,7 @@ def test_o_conserto_inteiro_resolve_o_olho_de_ia_sem_diretor():
     qa = {"aprovado": False, "checagens": [{"id": "olho_ia", "ok": False, "bloqueia": True, "valor": {"defeitos": [_defeito(1.0), _defeito(73.99)]}}]}
     novo, feitos, restantes = CL.consertar(edl, qa)
     assert restantes == [] and any(CL.NOTA_RECORTE in f for f in feitos)
-    assert novo["motion"][0]["atras"] is False and edl["motion"][0]["atras"] is True            # o EDL de entrada não muda
+    assert novo["origem"]["sem_atras"] is True and "sem_atras" not in edl["origem"]             # o EDL de entrada não muda
     qa2 = {"aprovado": False, "checagens": [{"id": "olho_ia", "ok": False, "bloqueia": True, "valor": {"defeitos": [_defeito(40.0, "texto_ilegivel")]}}]}
     assert CL.consertar(edl, qa2)[2] == ["olho_ia"]
 
