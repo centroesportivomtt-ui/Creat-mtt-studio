@@ -2,11 +2,13 @@
 Sem internet: o «GitHub» é um servidor http local que entrega mp3 de verdade gerado aqui."""
 from __future__ import annotations
 
+import copy
 import functools
 import hashlib
 import http.server
 import json
 import pathlib
+import shutil
 import subprocess
 import threading
 import time
@@ -29,31 +31,39 @@ CLIMAS = [("bm-samba-da-feira", "tropical", "latino", 4, 110.0), ("bm-piano-de-c
           ("bm-rede-na-varanda", "tropical", "acustico", 2, 84.0)]
 
 
-def _mp3(p: pathlib.Path, hz: float, dur: float = 6.0) -> None:
+def _mp3(p: pathlib.Path, hz: float, dur: float = 45.0) -> None:
     """0,5 s de silêncio e um tom: dá para ver se o começo mudo saiu e se o nível foi a -14 LUFS."""
     p.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={hz}:duration={dur}:sample_rate=48000", "-af",
                     "adelay=500:all=1,volume=0.8", "-ac", "2", "-b:a", "128k", str(p)], check=True)
 
 
+@pytest.fixture(scope="module")
+def gravacoes(tmp_path_factory):
+    """As 5 músicas (mp3 de verdade) e as fichas medidas nelas: feitas uma vez só."""
+    tmp, musicas = tmp_path_factory.mktemp("gravacoes"), []
+    for i, (ident, clima, genero, energia, bpm) in enumerate(CLIMAS):
+        cam = f"pasta com espaço/{ident} é.mp3"
+        _mp3(tmp / "web" / cam, 330 + 60 * i)
+        x, sr = _ler(tmp / "web" / cam, tmp)
+        corte = B.inicio_som(x, sr) / sr
+        b = (tmp / "web" / cam).read_bytes()
+        musicas.append({"id": ident, "titulo": ident[3:].replace("-", " "), "autor": "Autora", "caminho": cam, "sha256": hashlib.sha256(b).hexdigest(),
+                        "bytes": len(b), "dur": round(len(x) / sr - corte, 2), "corte": round(corte, 3), "ganho": round(-14 - B.loudness(x, sr), 2),
+                        "pico": round(float(20 * np.log10(np.abs(x).max())), 2), "bpm": bpm, "fase": 0.1, "virada": 3.0, "tom": "lá menor",
+                        "secoes": [[0, 8, 3], [8, 16, 4], [16, 45, 5]], "clima": clima, "genero": genero, "energia": energia, "etiquetas": ["teste"]})
+    return tmp / "web", musicas
+
+
 @pytest.fixture()
-def banco(tmp_path, dados, monkeypatch):
+def banco(tmp_path, dados, monkeypatch, gravacoes):
     """Banco de 5 músicas servido por http local. `pedidos` conta o que foi baixado."""
     monkeypatch.setenv("EDITOR_BANCO_MUSICAS", "1")
     monkeypatch.delenv("EDITOR_TRILHAS", raising=False)
     monkeypatch.setattr(AM, "FOLGA_LIVRE", 0)
     monkeypatch.setattr(AM, "_rede_caiu_em", 0.0)
-    web, musicas = tmp_path / "web", []
-    for i, (ident, clima, genero, energia, bpm) in enumerate(CLIMAS):
-        cam = f"pasta com espaço/{ident} é.mp3"
-        _mp3(web / cam, 330 + 60 * i)
-        x, sr = _ler(web / cam, tmp_path)
-        corte = B.inicio_som(x, sr) / sr
-        b = (web / cam).read_bytes()
-        musicas.append({"id": ident, "titulo": ident[3:].replace("-", " "), "autor": "Autora", "caminho": cam, "sha256": hashlib.sha256(b).hexdigest(),
-                        "bytes": len(b), "dur": round(len(x) / sr - corte, 2), "corte": round(corte, 3), "ganho": round(-14 - B.loudness(x, sr), 2),
-                        "pico": round(float(20 * np.log10(np.abs(x).max())), 2), "bpm": bpm, "fase": 0.1, "virada": 3.0, "tom": "lá menor",
-                        "secoes": [[0, 3, 2], [3, 6, 5]], "clima": clima, "genero": genero, "energia": energia, "etiquetas": ["teste"]})
+    web, musicas = tmp_path / "web", copy.deepcopy(gravacoes[1])
+    shutil.copytree(gravacoes[0], web)
     arq = tmp_path / "banco.json"
     arq.write_text(json.dumps({"versao": "t", "base": BASE, "licenca": LIC, "musicas": musicas}), encoding="utf-8")
     monkeypatch.setattr(AM, "ARQ", arq)
@@ -155,7 +165,7 @@ def test_a_faixa_chega_nivelada_com_ficha_licenca_e_sem_o_silencio_do_comeco(ban
     assert sr == 48000 and x.shape[1] == 2 and abs(B.loudness(x, sr) + 14) < 1.0 and B.pico_real(x) <= -0.9
     assert B.inicio_som(x, sr) < 0.03 * sr                               # o meio segundo mudo saiu
     reg = B.ler(banco.cfg, "trilha")[0]
-    assert reg == t and reg["bpm"] == 72.0 and reg["virada"] == 3.0 and reg["secoes"][1] == {"t0": 3, "t1": 6, "energia": 5}
+    assert reg == t and reg["bpm"] == 72.0 and reg["virada"] == 3.0 and reg["secoes"][1] == {"t0": 8, "t1": 16, "energia": 4}
     assert reg["licenca"]["tipo"] == "livre" and B.problema_licenca(reg["licenca"]) is None and reg["licenca"]["autor"] == "Autora"
     assert "bm-piano-de-casa" in reg["licenca"]["fonte"] and reg["origem_url"].startswith(BASE) and " " not in reg["origem_url"]
     assert [i["id"] for i in B.trilhas_validas(banco.cfg, banco.arm)[0]] == ["bm-piano-de-casa"]
@@ -250,11 +260,32 @@ def test_desligado_volta_ao_acervo_de_antes(banco, monkeypatch):
 
 
 # ---------------------------------------------------------------- de ponta a ponta: catálogo -> direção -> EDL -> montagem
-def _direcao(**trilha):
-    p = pathlib.Path(__file__).resolve().parents[3] / "packages" / "schemas" / "exemplos"
-    d = json.loads((p / "direcao.json").read_text(encoding="utf-8"))
-    d["trilha"] = trilha
-    return d, json.loads((p / "catalogo.json").read_text(encoding="utf-8"))
+def test_filme_inteiro_com_musica_do_banco_do_catalogo_a_mixagem(banco, monkeypatch):
+    """Catálogo -> direção sem id, dois climas -> resolvedor de verdade -> EDL válido -> a música montada sai com som do começo ao fim."""
+    import validar
+    from b_sintetico import analise, direcao
+
+    from motor.etapas import resolvedor
+    from motor.etapas.montagem import trilha as TR
+    from motor.etapas.montagem.comum import SR, Fontes
+    from motor.memoria.loja import Loja
+    an, loja = analise(), Loja()
+    lista = armazem_b.trilhas(banco.cfg)
+    cat, txt = catalogo.montar([an], {"texto": "reel do açougue"}, "p_t", trilhas=lista)
+    validar.validar("catalogo", cat)
+    assert "bm-samba-da-feira" in txt and not banco.pedidos
+    d = direcao()
+    d["trilha"] = {"id": None, "clima": "animado, brasileiro > varejo, pop", "curva": [4, 4], "troca_em": ["B2"]}
+    assert validar.erros("direcao", d) == []
+    edl = resolvedor.resolver(d, cat, [an], loja.modelo("evento-reel"), lista, vocabulario=loja.vocabulario(), exigir_ancora=False)
+    assert validar.erros("edl", edl) == [] and edl["origem"]["musica"]["id"] == "bm-samba-da-feira"
+    fx = edl["trilha"]["faixas"]
+    assert [f["id"] for f in fx] == ["bm-samba-da-feira", "bm-festa-na-loja"] and len(banco.pedidos) == 2
+    f = Fontes(edl, banco.arm)
+    y, _ = TR.montar_trilha(edl, f.arquivo_qualquer(edl["trilha"]["chave"]), {x["chave"]: f.arquivo_qualquer(x["chave"]) for x in fx})
+    meio = y[int(0.5 * SR):int((edl["duracao"] - 2.5) * SR)]
+    nivel = [float(np.sqrt((meio[i:i + SR // 4] ** 2).mean())) for i in range(0, len(meio) - SR // 4, SR // 4)]
+    assert min(nivel) > 0.02 and abs(len(y) / SR - edl["duracao"]) < 0.01
 
 
 def test_resolvedor_escolhe_baixa_e_grava_no_edl(banco, monkeypatch):
@@ -271,7 +302,7 @@ def test_resolvedor_escolhe_baixa_e_grava_no_edl(banco, monkeypatch):
     assert edl["trilha"]["chave"] == "biblioteca/trilhas/bm-samba-da-feira.wav" and edl["trilha"]["bpm"] == 110.0
     assert edl["origem"]["musica"]["autor"] == "Autora" and "tropical, latino, energia 4" in edl["origem"]["musica"]["porque"]
     from motor.etapas.montagem.comum import Fontes
-    assert Fontes(edl, banco.arm).arquivo_qualquer(edl["trilha"]["chave"]).stat().st_size > 900_000
+    assert Fontes(edl, banco.arm).arquivo_qualquer(edl["trilha"]["chave"]).stat().st_size > 8_000_000
     from motor.api import editavel
     monkeypatch.setattr(editavel.config, "carregar", lambda: banco.cfg)
     assert edl["trilha"]["chave"] in editavel.trilhas_conhecidas()       # o pacote editável leva a música

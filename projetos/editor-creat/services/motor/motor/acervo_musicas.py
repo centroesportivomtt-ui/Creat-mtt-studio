@@ -104,7 +104,7 @@ def ficha(m: dict) -> dict:
            "licenca": _licenca(m), "origem_url": _url(m), "bpm": m.get("bpm") or 120.0, "bpm_medido": bool(m.get("bpm")),
            "fase": m.get("fase") or 0.0, "clima": m["clima"], "genero": m["genero"], "energia": m["energia"], "lufs": -14.0,
            "etiquetas": list(m.get("etiquetas") or []), "origem": "banco", "autor": m["autor"], "no_servidor": False}
-    for k in ("virada", "tom", "compasso"):
+    for k in ("virada", "tom", "compasso", "certeza"):
         if m.get(k) is not None:
             out[k] = m[k]
     out["secoes"] = [{"t0": a, "t1": b, "energia": e} for a, b, e in m.get("secoes") or []]
@@ -176,7 +176,8 @@ def partes(dt: dict | None) -> list[str]:
 def sequencia(primeira: dict | None, trilhas: list[dict], dt: dict, escolher) -> tuple[list[dict], list[str]]:
     """As músicas das cenas seguintes (22/12, receita aprovada pelo dono: divertida na abertura, samba no churrasco, sax romântico na
     piada). Cada uma casa com o clima da sua cena e, entre as que servem, puxa para o andamento e o tom da anterior, que é o que o
-    resolvedor precisa para emendar sem tranco. `escolher(lista, dt)` -> (trilha, avisos)."""
+    resolvedor precisa para emendar sem tranco. A `curva` é do filme e fica com a primeira; a cena que quer outra força diz «energia 2»
+    no pedaço dela. `escolher(lista, dt)` -> (trilha, avisos)."""
     ps = partes(dt)
     if not primeira or len(ps) < 2 or dt.get("id") or dt.get("ids"):
         return [], []
@@ -184,7 +185,7 @@ def sequencia(primeira: dict | None, trilhas: list[dict], dt: dict, escolher) ->
     for p in ps[1:]:
         ja = {t["id"] for t in seq}
         a = seq[-1]
-        t, av = escolher([t for t in trilhas if t.get("id") not in ja], {**dt, "clima": p, "par": {"bpm": a.get("bpm"), "tom": a.get("tom")}})
+        t, av = escolher([t for t in trilhas if t.get("id") not in ja], {**dt, "clima": p, "curva": None, "par": {"bpm": a.get("bpm"), "tom": a.get("tom")}})
         avisos += av
         if t:
             seq.append(t)
@@ -198,7 +199,7 @@ def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
     from motor import biblioteca as B
     txt = _limpo(partes(dt)[0])
     so_clima = re.sub(r"energia\s*:?\s*[1-5]\b", " ", txt)        # «energia 4» é nível, não o clima energético
-    s = sugerida if isinstance(sugerida, dict) else {}
+    s = sugerida if isinstance(sugerida, dict) and not (dt or {}).get("par") else {}   # as músicas seguintes são só da cena delas
     out = {"clima": B.clima_canonico(so_clima), "genero": genero_de(txt), "energia": B._energia_alvo(dt), "bpm": None, "texto": txt}
     if (m := re.search(r"energia\s*:?\s*([1-5])\b", txt)):
         out["energia"] = int(m[1])
@@ -227,8 +228,10 @@ def custo_do_pedido(t: dict, pedido: dict | None) -> float:
         g = t.get("genero")
         longe = 0.7 if p.get("clima") else 1.6                    # só o gênero foi dito («sax romântico», «rock»): ele decide
         c += 0.0 if g == p["genero"] else (longe / 2 if g in VIZINHOS.get(p["genero"], ()) else longe)
-    if any(re.search(r"\b" + re.escape(_limpo(e)) + r"\b", p.get("texto") or "") for e in t.get("etiquetas") or [] if len(e) > 2):
-        c -= 0.4                                                  # «samba», «reggae», «sax», «ukulele»: a palavra exata está na ficha
+        if g == p["genero"]:
+            c += 0.4 * (1 - float(t.get("certeza", 1)))           # entre duas «latinas», a que soa latina sem dúvida
+    if any(re.search(r"\b" + re.escape(_limpo(e)) + r"\b", p.get("texto") or "") for e in t.get("etiquetas") or [] if len(e) > 2 and _limpo(e).replace(" ", "_") not in GENEROS):
+        c -= 0.35                                                 # «samba», «reggae», «sax», «ukulele»: a palavra exata está na ficha
     if p.get("bpm") and t.get("bpm") and t.get("bpm_medido", True):
         r = min(abs(float(t["bpm"]) * k / p["bpm"] - 1) for k in (0.5, 1.0, 2.0))
         c += min(0.6, max(0.0, r - 0.05) * 2.5)
