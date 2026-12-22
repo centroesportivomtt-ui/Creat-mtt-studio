@@ -22,10 +22,20 @@ from motor.etapas.montagem.comum import sha256_arquivo
 
 
 def legenda_post(edl: dict) -> str:
-    """02/12: `edl.post.legenda` (escrita pelo diretor) vale como está; sem ela, gancho + CTA do fecho + arroba."""
+    """02/12: `edl.post.legenda` (escrita pelo diretor) vale como está; sem ela, gancho + CTA do fecho + arroba.
+    22/12 (batida do Super Kal): em peça de CLIENTE a creat.MTT não assina o post (a mesma regra do filme, marca.py)."""
+    marca = (edl.get("origem") or {}).get("marca") if isinstance(edl.get("origem"), dict) else None
+    de_cliente = isinstance(marca, dict) and marca.get("dona") == "cliente"
+    do_cliente = str((marca or {}).get("arroba") or "") if de_cliente else ""
+
+    def sem_casa(t: str) -> str:
+        if not de_cliente:
+            return t
+        t = re.sub(r"[ \t]*(?:[·|•-][ \t]*)?[@#]creat[._]?mtt\w*", "", t, flags=re.I)
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(x.strip() for x in t.splitlines())).strip()
     pronta = ((edl.get("post") or {}).get("legenda") or "").strip() if isinstance(edl.get("post"), dict) else ""
     if pronta:
-        return pronta
+        return sem_casa(pronta)
 
     def txt(v):
         if isinstance(v, list):
@@ -49,8 +59,8 @@ def legenda_post(edl: dict) -> str:
                     arroba = mm.group(0)
     if cta:
         partes.append(cta.capitalize())
-    partes.append(arroba or "@creat.mtt")
-    return "\n\n".join(p for p in partes if p)
+    partes.append(arroba or (do_cliente if de_cliente else "@creat.mtt"))
+    return sem_casa("\n\n".join(p for p in partes if p))
 
 
 def capa(final: pathlib.Path, edl: dict, destino: pathlib.Path) -> pathlib.Path:

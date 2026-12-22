@@ -319,3 +319,18 @@ def test_rota_legenda_post_atualiza_a_pagina_de_entregas_e_respeita_a_do_chat(ap
         r = c.put(f"/v1/projetos/{pid}/versoes/v1/legenda-post", json={"texto": "Outra do diretor"}).json()
         assert r["pagina"]["estado"] == "mantida"
         assert json.loads(s3.obj[("teste", R.META)]["corpo"])[pasta.rstrip("/")] == {"legenda": "do chat"}
+
+
+def test_post_de_filme_de_cliente_nao_leva_a_nossa_marca():
+    """22/12 (batida do Super Kal): a legenda do post terminava com @creat.mtt."""
+    from motor.etapas.entrega import legenda_post
+    edl = {"motion": [{"modelo": "gancho", "props": {"linhas": ["10 OFERTAS"]}}, {"modelo": "fecho", "props": {"cta": ["VEM PRO", "*SUPER KAL!*"]}}],
+           "origem": {"marca": {"dona": "cliente", "slug": "super-kal", "arroba": None}}}
+    assert legenda_post(edl) == "10 ofertas\n\nVem pro super kal!"
+    edl["origem"]["marca"]["arroba"] = "@superkal"
+    assert legenda_post(edl).endswith("@superkal")
+    edl["post"] = {"legenda": "Só hoje no Super Kal!\n\n@creat.mtt #creatmtt #ofertas"}
+    assert legenda_post(edl) == "Só hoje no Super Kal!\n\n#ofertas"
+    edl["origem"]["marca"] = {"dona": "casa"}
+    assert "@creat.mtt" in legenda_post(edl)
+    assert "@creat.mtt" in legenda_post({"motion": edl["motion"]})
