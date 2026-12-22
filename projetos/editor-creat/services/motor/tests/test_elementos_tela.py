@@ -280,7 +280,7 @@ def test_mascara_de_coracao_cerca_a_cabeca_e_segue_o_rosto_medido():
         m, q = (c[0] + c[2]) / 2, 0.3 * (c[2] - c[0])
         for x, y in ((c[0], (c[1] + c[3]) / 2), (c[2], (c[1] + c[3]) / 2), (m - q, c[3]), (m + q, c[3])):      # têmporas e queixo
             t = np.linspace(0, 2 * np.pi, 400)                                    # a mesma curva do kit (elementos_comum.coracao)
-            px = cx + w * 16 * np.sin(t) ** 3 / 32
+            px = cx + w * np.sign(np.sin(t)) * np.abs(np.sin(t)) ** np.where(np.cos(t) < 0, 2, 2.5) / 2
             py = cy + 0.92 * w * (-(13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) / 29.5 - 0.07)
             import cv2
             assert cv2.pointPolygonTest(np.stack([px, py], 1).astype(np.float32), (float(x), float(y)), False) > 0
@@ -581,3 +581,41 @@ def test_modelos_novos_nao_mostram_a_creat_nem_usam_relogio():
     for m in (*E.TIPOS, "../elementos_comum"):
         codigo = "\n".join(ln.split("//")[0] for ln in (KIT / "kit" / "modelos" / f"{m}.js").read_text(encoding="utf-8").splitlines())
         assert not re.search(r"creat\.?mtt|aba 71|Math\.random|Date\.now|performance\.now|setTimeout|requestAnimationFrame", codigo, re.I), m
+
+
+@pytest.mark.parametrize("modelo,tamanho", [("mascara_coracao", 0.6), ("mascara_coracao", 0.92), ("mascara_coracao", 1.3),
+                                            ("coracao", 0.3), ("coracao", 0.5), ("coracao", 0.8)])
+def test_quinas_do_coracao_saem_cheias_com_o_branco_so_por_fora(modelo, tamanho, tmp_path):
+    """A ponta de baixo abria um triângulo branco e a reentrância de cima um miolo riscado (22/12, 2a fila da folha S3). Conta no
+    quadro: fora da linha vermelha só existem o lado de fora e o miolo do coração (nenhum furo), e nas duas quinas o vermelho é
+    contínuo por pelo menos a grossura do traço. Na máscara, também no meio do fechamento; em três sementes."""
+    import cv2
+    _chromium()
+    mascara = modelo == "mascara_coracao"
+    for semente in (1, 6, 49897262):
+        props = {"x": 0.5, "y": 0.36 if mascara else 0.45, "tamanho": tamanho, "cor": "#D61E28", "contorno": "#FFFFFF", "semente": semente,
+                 **({} if mascara else {"cheio": semente == 6})}
+        for t in ("0.2333", "1.8") if mascara else ("1.8",):
+            arq = tmp_path / "c.json"
+            arq.write_text(json.dumps({"formato": {"w": 1080, "h": 1920, "fps": 30}, "duracao": 2.6,
+                                       "camadas": [{"id": "a", "modelo": modelo, "de": 0.1, "ate": 2.5, "props": props}]}))
+            _node(["ferramentas/render.cjs", str(arq), "--alfa", "png", "--out", str(tmp_path / "q"), "--quadros", t])
+            q = cv2.imread(str(tmp_path / "q" / f"q_{float(t):06.2f}.png"), cv2.IMREAD_UNCHANGED).astype(int)
+            verm = ((q[..., 3] > 128) & (q[..., 2] > 150) & (q[..., 1] < 130) & (q[..., 0] < 130)).astype(np.uint8)
+            n, rot, st, _ = cv2.connectedComponentsWithStats(1 - verm, connectivity=4)
+            presos = [st[i, cv2.CC_STAT_AREA] for i in range(1, n) if st[i, 0] > 0 and st[i, 1] > 0
+                      and st[i, 0] + st[i, 2] < 1080 and st[i, 1] + st[i, 3] < 1920]
+            quem = (modelo, tamanho, semente, t, sorted(presos))
+            assert sum(a > 2000 for a in presos) <= 1 and sum(a for a in presos if a <= 2000) == 0, quem      # só o miolo
+            if props.get("cheio"):
+                assert presos == [], quem                                         # coração cheio: nenhuma lasca branca dentro
+            ys, xs = np.nonzero(verm)
+            esp = (0.045 if mascara else 0.92 * 0.085) * tamanho * 1080
+            meio = [int(xs[ys == ys.max()].mean())]                               # ponta de baixo
+            col = np.nonzero(verm[:, meio[0]])[0][::-1]
+            assert np.argmax(np.diff(col, append=-9) != -1) + 1 >= 0.8 * esp, ("ponta", *quem)
+            cx = int((xs.min() + xs.max()) / 2)                                   # reentrância: o vermelho mais baixo, no meio, acima do centro
+            faixa = verm[:int((ys.min() + ys.max()) / 2), cx - int(esp):cx + int(esp)]
+            fy, fx = np.nonzero(faixa)
+            col = np.nonzero(faixa[:, int(fx[fy == fy.max()].mean())])[0][::-1]
+            assert np.argmax(np.diff(col, append=-9) != -1) + 1 >= 0.8 * esp, ("reentrância", *quem)

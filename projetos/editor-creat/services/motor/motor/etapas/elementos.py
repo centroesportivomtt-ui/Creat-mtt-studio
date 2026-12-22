@@ -335,7 +335,7 @@ def _lugar_balcao(tela: _Tela, props: dict, ponto) -> dict | None:
 
 def _coracao_cerca(w: float, cx: float, cy: float, c, folga: float = 0.88) -> bool:
     """A cabeça `c` (px) cabe no coração do kit (elementos_comum.coracao) de largura `w`? `folga`: o traço e o torto da mão."""
-    curva = [(16 * math.sin(a) ** 3 / 32, 0.92 * (-(13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 29.5 - 0.07))
+    curva = [(abs(math.sin(a)) ** (2 if math.cos(a) < 0 else 2.5) / 2, 0.92 * (-(13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 29.5 - 0.07))
              for a in (math.pi * k / 90 for k in range(91))]                       # metade direita, da covinha à ponta
     # a cabeça é oval: os lados contam até o meio e o queixo com 60% da largura
     for y, meia in ((c[1] + 0.3 * (c[3] - c[1]), 0.5), ((c[1] + c[3]) / 2, 0.5), (c[3], 0.3)):

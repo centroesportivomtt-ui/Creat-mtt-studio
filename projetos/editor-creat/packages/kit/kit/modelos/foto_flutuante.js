@@ -8,7 +8,7 @@
 //   texto: legendinha de uma linha     cor, contorno: da fita e do traço do coração (marca)     foco: [x, y] do corte da foto (0.5, 0.5)
 //   lado: "direita" | "esquerda" (de onde entra)     giro: graus (sorteado, 2 a 5)     semente: n
 import { mola, cor as corDe, largura as medirTxt } from "../blocos_comum.js";
-import { rasterizar, figura, sementeDe, saiEm, suave, clamp, novaTela, coracao, pincel, quadroDeTraco, fervura, PINCEL } from "../elementos_comum.js";
+import { rasterizar, figura, sementeDe, saiEm, suave, clamp, novaTela, coracao, tracosDoCoracao, quadroDeTraco, fervura, PINCEL } from "../elementos_comum.js";
 import { recortar } from "./adesivo.js";
 
 const SAI = 0.24;
@@ -59,9 +59,9 @@ export default async function foto_flutuante(ctx, c) {
     Object.assign(foto.style, { position: "absolute", width: fw + "px", height: fh + "px", left: Math.min(0, Math.max(lw - fw, lw / 2 - fx * fw)) + "px",
       top: Math.min(0, Math.max(lh - fh, lh / 2 - fy * fh)) + "px", transformOrigin: "50% 50%", willChange: "transform" });
     janela.appendChild(foto);
-    const Q = quadroDeTraco(fig.caixa, "", [0, 0, lw, lh], cor, esp, p.contorno), por = Q.novoTraco();
-    const risca = pincel(coracao(lw / 2, lh / 2, cw, sem), { semente: sem, esp, tremor: 0.6 });
-    ctx.aCada((t) => por(risca(0, 1, fervura(t, c.de))));
+    const Q = quadroDeTraco(fig.caixa, "", [0, 0, lw, lh], cor, esp, p.contorno), por = [Q.novoTraco(), Q.novoTraco()];
+    const riscas = tracosDoCoracao(lw / 2, lh / 2, cw, { semente: sem, esp });
+    ctx.aCada((t) => riscas.forEach((d, i) => por[i](d(1, fervura(t, c.de)))));
   } else {
     const M = moldura === "polaroid" ? { l: lw * 0.055, t: lw * 0.055, b: lw * (txt ? 0.245 : 0.17) } : moldura === "papel"
       ? { l: lw * 0.075, t: lw * 0.085, b: lw * (txt ? 0.245 : 0.085) } : { l: Math.max(6, lw * 0.018), t: Math.max(6, lw * 0.018), b: Math.max(6, lw * 0.018) };

@@ -163,7 +163,7 @@ function reamostrar(pts, n) {
 
 // pincel(pontos, {semente, esp}) -> (a, b, quadro) => "d" do trecho a..b (0..1) do traço. `quadro` (0, 1, 2) é a variação
 // da fervura: o mesmo risco redesenhado, como animação feita à mão.
-export function pincel(pontos, { semente = 1, esp = 18, tremor = 1, ponta0 = 0.55, ponta1 = 0.42 } = {}) {
+export function pincel(pontos, { semente = 1, esp = 18, tremor = 1, ponta0 = 0.55, ponta1 = 0.42, preso = false } = {}) {
   // um ponto a cada 8 px (de 130 a 420): com quantidade fixa, o coração do tamanho da tela saía facetado
   const N = Math.max(130, Math.min(420, Math.round(pontos.reduce((q, v, i) => (i ? q + Math.hypot(v[0] - pontos[i - 1][0], v[1] - pontos[i - 1][1]) : 0), 0) / 8)));
   const { pts, L } = reamostrar(pontos, N);
@@ -175,10 +175,11 @@ export function pincel(pontos, { semente = 1, esp = 18, tremor = 1, ponta0 = 0.5
     return pts.map((p, i) => {
       const u = i / N, a = pts[Math.max(0, i - 1)], b = pts[Math.min(N, i + 1)];
       const dx = b[0] - a[0], dy = b[1] - a[1], m = Math.hypot(dx, dy) || 1, nx = -dy / m, ny = dx / m;
-      const des = esp * tremor * (0.16 * oB(u) + 0.045 * oV(u));
-      const pressao = (0.86 + 0.16 * eB(u)) * (ponta0 + (1 - ponta0) * suave(u / 0.1)) * (ponta1 + (1 - ponta1) * suave((1 - u) / 0.16));
+      const solto = preso ? suave(Math.min(u, 1 - u) / 0.12) : 1;              // `preso`: as pontas não saem do lugar nem da grossura
+      const des = esp * tremor * (0.16 * oB(u) + 0.045 * oV(u)) * solto;
+      const pressao = (0.86 + 0.14 * (1 - solto) + 0.16 * eB(u) * solto) * (ponta0 + (1 - ponta0) * suave(u / 0.1)) * (ponta1 + (1 - ponta1) * suave((1 - u) / 0.16));
       const w = (esp / 2) * pressao;
-      return { x: p[0] + nx * des, y: p[1] + ny * des, nx, ny, e: w * (1 + 0.05 * lA(u)), d: w * (1 + 0.05 * lB(u)) };
+      return { x: p[0] + nx * des, y: p[1] + ny * des, nx, ny, e: w * (1 + 0.05 * lA(u) * solto), d: w * (1 + 0.05 * lB(u) * solto) };
     });
   });
   const f = (v) => v.toFixed(1);
@@ -247,9 +248,19 @@ export function coracao(cx, cy, w, semente = 1, n = 90, sobra = 0.05) {
   const r = gerador(semente), torto = (r() - 0.5) * 0.1, gordo = 0.94 + r() * 0.12, h = w * 0.92;
   return Array.from({ length: n + 1 }, (_, i) => {
     const a = (i / n) * Math.PI * 2 * (1 + sobra), s = Math.sin(a);
-    const x = (16 * s * s * s) / 32, y = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 29.5 - 0.07;
+    // expoente 2 da metade para baixo: a ponta fecha em V (com o 3 da fórmula clássica ela afinava num bico de pingo); 2,5 em cima
+    const x = (Math.sign(s) * Math.abs(s) ** (Math.cos(a) < 0 ? 2 : 2.5)) / 2, y = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 29.5 - 0.07;
     return [cx + w * (x * (x > 0 ? gordo : 1) + torto * y), cy + h * (y + torto * x * 0.6)];
   });
+}
+
+// O traço do coração em duas metades, da reentrância à ponta de baixo, cada uma com ponta redonda e grossura cheia nas quinas.
+// Num traço só, o polígono dobrava sobre si nas quinas: abria furo, cortava a ponta reta e deixava degrau na reentrância (22/12).
+// Devolve [(k, quadro) => "d"]: k de 0 a 1 é o desenho inteiro, metade depois de metade.
+export function tracosDoCoracao(cx, cy, w, { semente = 1, esp = 18, tremor = 0.6 } = {}) {
+  const n = 180, pts = coracao(cx, cy, w, semente, n, 0), op = { esp, tremor, ponta0: 1, ponta1: 1, preso: true };
+  const metades = [pincel(pts.slice(0, n / 2 + 1), { ...op, semente }), pincel(pts.slice(n / 2), { ...op, semente: semente + 53 })];
+  return metades.map((d, i) => (k, quadro = 0) => d(0, clamp(k * 2 - i), quadro));
 }
 
 // Linha de letreiro. A altura da linha é a do desenho mais alto e mais fundo (Á, Ç, g) JÁ COM o contorno dos dois lados: medida

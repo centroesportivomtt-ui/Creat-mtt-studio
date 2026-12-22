@@ -1,10 +1,10 @@
-// CORAÇÃO À MÃO (22/12/2026, receita do filme do açougue): um a três corações riscados com marcador, preenchidos com a tinta um
-// pouco fora do registro (como carimbo), que batem duas vezes e respiram. É desenho feito para o filme, não figurinha.
+// CORAÇÃO À MÃO (22/12/2026, receita do filme do açougue): um a três corações riscados com marcador, preenchidos com a mesma
+// tinta, que batem duas vezes e respiram. É desenho feito para o filme, não figurinha.
 // props:
 //   x, y: centro em fração da tela (0.5, 0.35)      tamanho: largura do conjunto em fração da tela (0.24)
 //   quantos: 1 a 3 (1)      cor, contorno: "#hex"      cheio: true (tinta dentro)      semente: n
 import { cor as corDe } from "../blocos_comum.js";
-import { pincel, coracao as forma, quadroDeTraco, sementeDe, fervura, suave, saiEm, clamp, SAIDA } from "../elementos_comum.js";
+import { tracosDoCoracao, coracao as forma, quadroDeTraco, sementeDe, fervura, suave, saiEm, clamp, SAIDA } from "../elementos_comum.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -19,19 +19,20 @@ export default async function coracao(ctx, c) {
     const Q = quadroDeTraco(c.el, "mk-el-coracao", [x - hw / 2, y - hw / 2, x + hw / 2, y + hw / 2], cor, esp, p.contorno);
     const tinta = document.createElementNS(NS, "path");
     tinta.setAttribute("fill", cor);
-    tinta.setAttribute("d", "M" + forma(x, y, hw * 0.97, s, 60, 0).map((v) => v.map((q) => q.toFixed(1)).join(" ")).join("L") + "Z");
+    // a tinta passa por baixo do traço: sem isso o contorno de dentro aparecia em lascas brancas no coração cheio
+    tinta.setAttribute("stroke", cor); tinta.setAttribute("stroke-width", (esp * 0.3).toFixed(1)); tinta.setAttribute("stroke-linejoin", "round");
+    tinta.setAttribute("d", "M" + forma(x, y, hw, s, 120, 0).map((v) => v.map((q) => q.toFixed(1)).join(" ")).join("L") + "Z");
     Q.cima.appendChild(tinta);
     Q.svg.style.transformOrigin = "50% 60%";
-    return { Q, tinta, por: Q.novoTraco(), d: pincel(forma(x, y, hw, s), { semente: s, esp, tremor: 0.7 }), de: i * 0.14, giro: (rnd() - 0.5) * 22 + (dx > 0 ? 8 : dx < 0 ? -8 : 0),
-      fx: (rnd() - 0.5) * hw * 0.03, fy: hw * 0.018, hw, fase: rnd() * 6.28 };
+    return { Q, tinta, por: [Q.novoTraco(), Q.novoTraco()], d: tracosDoCoracao(x, y, hw, { semente: s, esp, tremor: 0.7 }), de: i * 0.14, giro: (rnd() - 0.5) * 22 + (dx > 0 ? 8 : dx < 0 ? -8 : 0),
+      hw, fase: rnd() * 6.28 };
   });
   ctx.aCada((t) => {
     const s = clamp((t - (c.ate - SAIDA)) / SAIDA);
     for (const x of pecas) {
       const a = t - c.de - x.de, k = 1 - (1 - clamp(a / 0.3)) ** 1.8;
-      x.por(x.d(0, k, fervura(t, c.de)));
+      x.d.forEach((d, i) => x.por[i](d(k, fervura(t, c.de))));
       x.tinta.style.opacity = p.cheio === false ? "0" : suave((a - 0.2) / 0.12).toFixed(3);
-      x.tinta.setAttribute("transform", `translate(${x.fx.toFixed(2)} ${x.fy.toFixed(2)})`);
       const u = a - 0.34, bate = (q) => (u > q && u < q + 0.18 ? Math.sin(((u - q) / 0.18) * Math.PI) : 0);     // tum-tum
       const z = (1 + 0.13 * bate(0) + 0.08 * bate(0.2)) * (1 - 0.7 * saiEm(s)), r = Math.sin((a / 2.1) * 6.28 + x.fase) * suave((a - 0.8) / 0.4);
       x.Q.svg.style.transform = `translateY(${(r * x.hw * 0.02 - saiEm(s) * x.hw * 0.25).toFixed(2)}px) rotate(${(x.giro + r * 1.6).toFixed(3)}deg) scale(${z.toFixed(4)})`;
