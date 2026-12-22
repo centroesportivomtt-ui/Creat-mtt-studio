@@ -681,6 +681,11 @@ def checar(c):
         errada = "; ".join(f"«{x['de']}» em {x['t0']:.1f} s é «{x['para']}»".replace(".", ",") if x["para"] else f"«{x['de']}» não foi dito" for x in pecas[:8])
         return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX], "pecas": pecas[:LISTA_MAX], "ouvido": sit},
                 "detalhe": f"{det}; {len(pecas)} trecho(s) da legenda diferente(s) do que o Gemini ouviu na gravação: {errada}"}
+    from motor.etapas.camadas import textos_fora_da_hora
+    textos = textos_fora_da_hora(edl)
+    if textos and not probs:
+        return {"ok": False, "valor": {"julgadas": julgadas, "problemas": [], "textos": textos[:LISTA_MAX], "ouvido": sit},
+                "detalhe": det + "; texto na tela longe da palavra dele: " + "; ".join(f"«{x['texto']}» em {x['de']:.1f} s, dito em {x['t']:.1f} s".replace(".", ",") for x in textos[:6])}
     if not probs:
         return {"ok": True, "valor": {"julgadas": julgadas, "problemas": [], "ouvido": sit}, "detalhe": det + "; nenhuma sem certeza"}
     lista = "; ".join(f"«{p['texto']}» em {p['t0']:.2f} s (fonte {p['fonte']} {p['s']:.2f} s, confiança {p['conf']:.2f})".replace(".", ",")
