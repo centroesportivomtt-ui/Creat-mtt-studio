@@ -119,6 +119,7 @@ SAIDA_DIRECAO = 64000
 SAIDA_RESERVA = 32000        # modelo que recusa 64000 (400 citando maxOutputTokens) refaz com este teto
 TEMPO_CHAMADA_PENSANDO_S = 540   # chamada que pensa no máximo e escreve uma direção inteira leva mais que uma comum
 PRAZO_DIRECAO_S = 900        # direção: o teto da chamada inteira cabe uma chamada pensando e uma troca de modelo
+REMENDO_MIN_S = 240          # um remendo da direção inteira leva 3 a 6 min: com menos que isto ele só estouraria o prazo
 RESTO_MIN_S = 90             # sobra mínima do prazo para ainda valer outra chamada (refazer um nível abaixo, remendar o contrato)
 PRAZO_CRITICO_S = 600        # 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava
 
@@ -482,7 +483,7 @@ class CerebroGemini:
             if volta == REMENDOS:
                 break
             resta = fim - time.monotonic()
-            if resta < RESTO_MIN_S:                     # sem prazo para outro remendo: vale o que veio, com os erros ditos
+            if resta < REMENDO_MIN_S:                   # sem prazo para outro remendo: vale o que veio, com os erros ditos
                 log.warning("Gemini: a direção gastou o prazo (%s erro(s) de contrato sem remendo)", len(erros))
                 break
             try:

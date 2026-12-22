@@ -661,7 +661,17 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[s
         na_tela = {v for v in (_valor_de_preco(str(w[2])) for w in dentro) if v is not None}
         if ja_juntou and ditos and na_tela and na_tela <= ditos:
             continue                                        # juntado, o preço deste trecho é o que a fala diz (R$ 2,99)
-        tira = [w for w in dentro if any(c.isdigit() for c in str(w[2])) or str(w[2]).strip().lower() in ("r", "r$", "reais", "real")]
+        # (revisão) só as palavras do PRÓPRIO preço reprovado saem (o trecho que a conferência leu, «99 reais» ou «R$ 9,99»): os
+        # outros preços e medidas da mesma frase ficam
+        alvo = [x.lower() for x in str(d.get("tela") or "").split() if x]
+        tira = []
+        for i in range(len(dentro) - len(alvo) + 1) if alvo else []:
+            if [str(w[2]).strip().lower() for w in dentro[i:i + len(alvo)]] == alvo:
+                tira = dentro[i:i + len(alvo)]
+                break
+        if not tira and alvo:                               # o preço numa palavra só («R$ 9,99»)
+            junto = " ".join(alvo)
+            tira = [w for w in dentro if str(w[2]).strip().lower() == junto][:1]
         if tira:
             edl["legendas"]["palavras"] = [w for w in pal if not any(w is x for x in tira)]
             pal = edl["legendas"]["palavras"]

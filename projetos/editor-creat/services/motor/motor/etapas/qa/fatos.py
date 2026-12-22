@@ -294,7 +294,8 @@ def precos_x_fala(c) -> dict | None:
     if not partes:
         partes.append(f"{len(precos)} preço(s) da tela conferido(s) com a fala")
     return {"itens": itens, "divergentes": len(divergentes) + len(nao_ouvidos), "nota": "; ".join(partes),
-            "legenda_diverge": [d for d in divergentes if d["onde"] == "legenda"]}
+            # (revisão) o preço que a verificação de fatos CORRIGIU na tela fica: a legenda mostra o valor certo e a fala o errado
+            "legenda_diverge": [d for d in divergentes if d["onde"] == "legenda" and not d.get("corrigido_na_tela")]}
 
 
 def _checar_fontes(c):

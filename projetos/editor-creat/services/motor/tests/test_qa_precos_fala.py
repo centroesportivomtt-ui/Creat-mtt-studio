@@ -157,3 +157,26 @@ def test_sem_preco_na_tela_nao_ouve_nada(tmp_path, dados, monkeypatch):
     monkeypatch.setattr(qa.Conferencia, "transcrever", lambda *a, **k: pytest.fail("não devia transcrever sem preço na tela"))
     c = qa.conferir(tmp_path / "final.mp4", edl, config.carregar(), so=["fatos"])["checagens"][0]
     assert c["ok"] and "preço" not in c["detalhe"], c
+
+
+def test_conserto_do_preco_tira_so_o_preco_reprovado_e_deixa_os_outros(tmp_path, dados, monkeypatch):
+    """Revisão de 22/12: a janela é a frase inteira; os outros preços e medidas da frase ficam."""
+    from motor.etapas import conserto_local as CL
+    pal = [[10.0, 10.2, "milho"], [10.25, 10.5, "R$ 2,99"], [10.55, 10.8, "feijão"], [10.85, 11.1, "R$ 4,50"], [11.15, 11.4, "275"], [11.45, 11.7, "ml"]]
+    valor = {"precos_x_fala": {"legenda_diverge": [{"tela": "R$ 4,50", "onde": "legenda", "t": 10.0, "ate": 11.7, "fala": ["R$ 5,40"]}]}}
+    edl = _edl([list(p) for p in pal])
+    notas = CL.consertar_preco_legenda(edl, valor)
+    assert len(notas) == 1 and [w[2] for w in edl["legendas"]["palavras"]] == ["milho", "R$ 2,99", "feijão", "275", "ml"]
+    duas = _edl([[10.0, 10.2, "por"], [10.25, 10.5, "99"], [10.55, 10.8, "reais"], [10.85, 11.1, "ou"], [11.15, 11.4, "R$ 2,99"]])
+    v2 = {"precos_x_fala": {"legenda_diverge": [{"tela": "99 reais", "onde": "legenda", "t": 10.0, "ate": 11.4, "fala": ["R$ 2,99"]}]}}
+    CL.consertar_preco_legenda(duas, v2)
+    assert [w[2] for w in duas["legendas"]["palavras"]] == ["por", "ou", "R$ 2,99"]
+
+
+def test_preco_que_o_editor_corrigiu_na_tela_nao_segura_nem_e_apagado(tmp_path, dados, monkeypatch):
+    """Revisão de 22/12: a verificação de fatos corrigiu a legenda para o valor certo (a fala disse o errado): fica aviso, como antes."""
+    edl = _edl(LEG)
+    edl["qa"]["fatos"]["trocas"] = [{"de": "R$ 10,00", "para": "R$ 9,99"}]
+    c = _conf(tmp_path, monkeypatch, edl, "leva por R$ 10")
+    assert not c["ok"] and not c["bloqueia"], c
+    assert c["valor"]["precos_x_fala"]["legenda_diverge"] == []

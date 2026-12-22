@@ -1397,7 +1397,8 @@ class Resolvedor:
             usadas.add(tom["fonte"])
         edl = {
             "versao": "1", "projeto": self.projeto,
-            "origem": {"direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
+            "origem": {"titulo_efeito": _regua_titulo(),   # 22/12 (revisão): o EDL novo já nasce com a régua do título do efeito
+                       "direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
                        "catalogo": self.cat.get("projeto"), "modelo": self.m["id"], "vel_aplicada": vel, "avisos": self.avisos,
                        "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []),
                        **({"efeitos_assinatura": self._efeitos_rastro} if getattr(self, "_efeitos_rastro", None) else {}),
@@ -3540,3 +3541,8 @@ def resolver(direcao: dict, catalogo: dict, analises, modelo_video: dict, trilha
     for c in (edl.get("sfx") or []) if isinstance(edl, dict) else []:      # 09/12: marca de trabalho nunca sai no EDL, por
         c.pop("_transicao", None)                                           # qualquer caminho (o contrato reprovaria o filme)
     return edl
+
+
+def _regua_titulo() -> str:
+    from motor.etapas.montagem import efeitos as _EF
+    return _EF.REGUA_TITULO
