@@ -790,6 +790,12 @@ def etapa_montagem(ctx) -> dict:
         PL.registrar_limpeza(edl, fontes_edl, nice=int(getattr(ctx.cfg, "nice", 5) or 0))
     except Exception:  # noqa: BLE001 - a limpeza é melhoria: falha aqui nunca derruba a montagem
         pass
+    # 22/12: a exposição do plano com gente é decidida também pelo rosto; a decisão fica em edl.origem.rosto_luz (como a limpeza)
+    try:
+        PL.registrar_luz_rosto(edl, fontes_edl, RF.modelo_rostos(ctx.cfg), cache=pathlib.Path(ctx.cfg.dados) / "tmp" / "montagem" / p,   # a medida do rosto mora na pasta do projeto: sai com ele (apagar.pastas_locais)
+                               nice=int(getattr(ctx.cfg, "nice", 5) or 0))
+    except Exception as e:  # noqa: BLE001 - idem: sem a medida, a exposição é a do quadro, como sempre
+        print(f"[montagem] luz do rosto ficou de fora: {type(e).__name__}: {str(e)[:160]}", flush=True)
     # 09/12: texto fora do rosto ANTES do render (título do gancho e legenda); a decisão fica em edl.origem.texto_rosto e o
     # resumo aparece no passo do overlay (montagem.overlay). Sem rosto, sem detector ou com erro: nada muda.
     encaixar_texto(edl, fontes_edl, ctx.cfg)

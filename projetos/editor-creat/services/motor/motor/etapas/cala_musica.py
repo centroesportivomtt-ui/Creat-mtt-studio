@@ -7,7 +7,8 @@ fala (ducking), e o silêncio de verdade, que faz a frase cair, não existia.
 - Sem marca da direção: a leitura do material diz quais falas são PIADA (`falas[].funcao`); as que estão no filme calam a música na
   última frase dela, no máximo 2 por filme.
 - Vira `edl.trilha.cala` = [[de, ate]] em segundos do filme. A montagem corta com 0,09 s de saída e 0,16 s de volta.
-Guardas: nunca no 1o segundo, no fecho, no auge (`drop_em`), a menos de 5 s de outro silêncio, nem por mais de 2,6 s. Pedido que não
+Guardas: nunca no 1o segundo, no fecho, na virada da música (os 4 s que abrem o bloco do auge, `drop_em`; 22/12, açougue v10: a
+piada fechava o bloco do auge, 11 s depois da virada, e o silêncio era recusado pelo bloco inteiro), a menos de 5 s de outro silêncio, nem por mais de 2,6 s. Pedido que não
 cabe vira aviso; nada aqui derruba o filme.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ MIN_S, MAX_S = 0.45, 2.6
 ENTRE_S = 5.0
 INICIO_S = 1.2
 FIM_S = 2.4                      # perto do fecho a música é que fecha o filme
+AUGE_S = 4.0                     # a virada da música cai no começo do bloco do auge: só ali o silêncio a estragaria
 ANTES_S = 0.05                   # cala um tico antes da palavra
 DEPOIS_S = 0.22                  # e a frase ainda ecoa no silêncio antes de a música voltar
 
@@ -104,7 +106,7 @@ def aplicar(edl: dict, direcao: dict | None, catalogo: dict | None = None) -> li
         a, b = max(0.0, a - ANTES_S), min(dur, b + DEPOIS_S)
         b = min(max(b, a + MIN_S), a + MAX_S)
         motivo = ("é no começo do filme" if a < INICIO_S else "é no fecho" if b > dur - FIM_S
-                  else "é no auge da música" if auge and a < float(auge["t1"]) and b > float(auge["t0"]) - 0.5
+                  else "é na virada da música, no auge" if auge and a < float(auge["t0"]) + AUGE_S and b > float(auge["t0"]) - 0.5
                   else f"fica a menos de {ENTRE_S:.0f} s de outro silêncio" if out and a - out[-1][1] < ENTRE_S else None)
         if motivo:
             if pedido:
