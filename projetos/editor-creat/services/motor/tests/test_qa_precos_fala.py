@@ -313,3 +313,21 @@ def test_preco_igual_noutro_ponto_do_filme_nao_absolve_o_errado(tmp_path, dados,
     c = _conf(tmp_path, monkeypatch, edl, "chega pra loja meu irmão")
     it = {i["tela"]: i for i in c["valor"]["precos_x_fala"]["itens"]}
     assert c["bloqueia"] and it["R$ 49,00"]["status"] == "diferente", c
+
+
+def test_preco_do_vizinho_dito_antes_na_mesma_frase_nao_desmente_este(tmp_path, dados, monkeypatch):
+    """Batida de loja, filme 1 v11: «R$ 49,00» (14,7 s) e «R$ 2,99» (19,2 s) na mesma frase da legenda; a gravação só deu o
+    «49 centavos». O da Coca reprova; o do caldo não foi desmentido por ele (é procurado em volta da palavra dele)."""
+    leg = [[13.2, 13.4, "Coca"], [14.67, 15.73, "R$ 49,00"], [16.0, 16.3, "Chega"], [18.3, 18.8, "Maggi"], [19.2, 19.9, "R$ 2,99"]]
+    edl = _edl(leg)
+    edl["voz"] = [{"id": "B2", "fonte": "C01", "s0": 13.0, "s1": 20.2, "t0": 13.0, "t1": 20.2, "texto": "x"}]
+    from motor.etapas import qa
+
+    def janela(self, fid, a, b):                            # «49 centavos» dito aos 15,0 s da gravação; o resto sem número
+        return {"segmentos": [{"texto": "49 centavos", "palavras": [[15.0 - a, 15.3 - a, "49", 0.9], [15.3 - a, 15.8 - a, "centavos", 0.9]]}]}
+    monkeypatch.setattr(qa.Conferencia, "transcrever_janela", janela)
+    c = _conf(tmp_path, monkeypatch, edl, "chega pra loja meu irmão")
+    it = {i["tela"]: i for i in c["valor"]["precos_x_fala"]["itens"]}
+    assert it["R$ 49,00"]["status"] == "diferente" and it["R$ 49,00"]["fala"] == ["R$ 0,49"]
+    assert it["R$ 2,99"]["status"] == "nao_ouvido" and it["R$ 2,99"].get("fonte") == []
+    assert Q.tempo_do_preco_na_legenda(edl, {"trecho": "R$ 2,99", "valor": 2.99, "de": 13.2, "ate": 19.9}) == (19.2, 19.9)

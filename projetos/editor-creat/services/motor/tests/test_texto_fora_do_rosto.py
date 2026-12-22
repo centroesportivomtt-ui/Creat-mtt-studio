@@ -246,6 +246,29 @@ def test_filme_sem_recorte_com_dois_titulos_o_segundo_nao_fica_solto_no_rosto():
     assert COMP.lugar_na_frente(edl, 3.0, 5.0) == (res[0], res[1])
 
 
+def test_legenda_sem_lugar_espera_o_titulo_sair_e_a_altura_do_filme_nao_muda():
+    """Batida de loja, filme 1 v11: o título desceu para fora do rosto e a legenda do começo encostou nele (2,8:1) e puxou a
+    altura do filme inteiro para fora da zona segura. Sem altura livre enquanto o título está na tela, a legenda espera."""
+    edl = _edl_tras()
+    edl["origem"] = {"sem_atras": True}
+    edl["legendas"]["y"] = 0.63
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+    assert rel["legenda_no_titulo"] == {"de": 0.0, "ate": 2.3, "tiradas": 5}
+    assert [w[2] for w in edl["legendas"]["palavras"]] == ["lá", "do", "centro"]       # só as palavras ditas com o título na tela
+    assert edl["legendas"]["y"] == 0.63 and not edl["legendas"].get("y_trechos")        # o resto do filme fica como estava
+    assert RO.cobertura([TC.caixa_gancho(edl["motion"][0]["props"])], _prot(ROSTO_ALTO)) == 0.0
+    depois = copy.deepcopy(edl)
+    assert RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True).get("pulado")
+    assert edl == depois
+
+
+def test_legenda_que_cabe_com_o_titulo_fica():
+    edl = edl_base()                                                # título de uma linha: sobra lugar para a legenda
+    antes = [w[2] for w in edl["legendas"]["palavras"]]
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert "legenda_no_titulo" not in rel and [w[2] for w in edl["legendas"]["palavras"]] == antes
+
+
 def test_marca_muda_quando_o_filme_fica_sem_recorte():
     edl = _edl_tras()
     a = RO.marca(edl)

@@ -1804,6 +1804,31 @@ def tirar_legenda_do_chip(edl: dict, baixas: list) -> list[str]:
     return notas
 
 
+def tirar_legenda_do_titulo(edl: dict, baixas: list) -> tuple[list[dict], list[str]]:
+    """22/12 (batida de loja, filme 1 v11: «Você tem 60 segundos» 2,8:1 «com gancho na faixa»): a amostra de pouco contraste em que
+    o TÍTULO está na faixa da legenda (letra branca sobre letra branca). Não era caso de contorno nem de diretor: a legenda espera
+    o título sair (as palavras que começam com ele na tela saem). -> (amostras resolvidas, notas)."""
+    leg = edl.get("legendas") or {}
+    pal = leg.get("palavras")
+    if not isinstance(pal, list):
+        return [], []
+    feitas, notas = [], []
+    for m in [m for m in edl.get("motion") or [] if str(m.get("modelo", "")).startswith("gancho")]:
+        de, ate = float(m.get("de") or 0), float(m.get("ate") or 0)
+        minhas = [b for b in baixas if isinstance(b, dict) and b.get("t") is not None and de - 0.05 <= float(b["t"]) <= ate + 0.05
+                  and any("gancho" in str(j) for j in b.get("junto") or [])]
+        if not minhas:
+            continue
+        fica = [w for w in pal if not (de - 0.05 <= float(w[0]) < ate)]
+        if len(fica) < len(pal):
+            notas.append(f"legenda sai de cima do título enquanto ele está na tela ({de:.2f}-{ate:.2f} s): {len(pal) - len(fica)} palavra(s)".replace(".", ","))
+            pal = fica
+        feitas += minhas                                   # sem palavra ali: a legenda já não está sob o título
+    if notas:
+        edl["legendas"] = {**leg, "palavras": pal}
+    return feitas, notas
+
+
 NOTA_COR_DESTAQUE = "palavra-chave deixa de usar a cor que não lê nem com contorno"
 
 
@@ -1881,6 +1906,14 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
         chave = [b for b in chave if b not in troca]
         no_chip = [b for b in no_chip if b not in troca]
         resto = [b for b in resto if b not in troca]
+    do_titulo, notas_tit = tirar_legenda_do_titulo(edl, baixas_todas)
+    if do_titulo:
+        notas += notas_tit
+        baixas = [b for b in baixas if b not in do_titulo]
+        baixas_todas = [b for b in baixas_todas if b not in do_titulo]
+        chave = [b for b in chave if b not in do_titulo]
+        no_chip = [b for b in no_chip if b not in do_titulo]
+        resto = [b for b in resto if b not in do_titulo]
     n_antes = len(notas)
     notas += tirar_legenda_do_chip(edl, no_chip)
     leg = edl.get("legendas") or leg
@@ -3772,6 +3805,7 @@ def compensar_saturacao(edl: dict, valor) -> tuple[list[str], str | None]:
 
 
 MARCAS_NOTA_IMAGEM = ("reestabilizado", NOTA_MEDIR_ESTAB, "palavra-chave", "contorno escuro", "legenda sobe para cima do chip", NOTA_RECORTE,
+                      "legenda sai de cima do título",
                       NOTA_TITULO_EFEITO,
                       "legenda sai de cima do rosto", "cor volta à saturação", "tom de sala sobe", "tom de sala novo", "limpeza da voz sobe")
 

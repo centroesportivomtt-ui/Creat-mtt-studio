@@ -271,6 +271,35 @@ def reservas_frente(OV, edl: dict, rostos: dict, obst: list, W: int, H: int) -> 
     return {str(m["id"]): reserva_frente(m, rostos, obst, legendas, W, H) for m in _titulos_de_tras(edl)}
 
 
+FOLGA_TITULO_LEGENDA = 0       # o kit já deixa 14 px entre o título e a legenda vizinha; folga maior tirava legenda que cabe
+
+
+def legenda_espera_o_titulo(OV, edl: dict, g: dict, rostos: dict, obst: list, W: int, H: int) -> dict | None:
+    """Enquanto o título `g` (na frente) está na tela: se alguma página da legenda não tem NENHUMA altura livre (fora do rosto, do
+    título, de rótulo e chip, e dentro da zona segura), as palavras da legenda que começam nesse intervalo saem.
+    NO LUGAR -> {de, ate, tiradas} ou None (a legenda cabe, nada muda)."""
+    de, ate = float(g["de"]), float(g["ate"])
+    cx = TC.caixa_gancho(g.get("props") or {}, W, H)
+    gorda = (cx[0] - FOLGA_TITULO_LEGENDA, cx[1] - FOLGA_TITULO_LEGENDA, cx[2] + FOLGA_TITULO_LEGENDA, cx[3] + FOLGA_TITULO_LEGENDA)
+    extra = [(de, ate, gorda)]
+    paginas = [pg for pg in _paginas(OV, edl, W, H) if pg["de"] < ate and pg["ate"] > de]
+    if not paginas:
+        return None
+
+    def cabe(pg) -> bool:
+        return any(_custo_pagina(pg, y, rostos, obst, extra, H) <= EPS and not _fora_da_zona(pg, y, H) for y in GRADE_Y)
+
+    if all(cabe(pg) for pg in paginas):
+        return None
+    lg = edl["legendas"]
+    antes = list(lg.get("palavras") or [])
+    fica = [w for w in antes if not (de - 0.05 <= float(w[0]) < ate)]
+    if len(fica) == len(antes):
+        return None
+    edl["legendas"] = {**lg, "palavras": fica}
+    return {"de": round(de, 3), "ate": round(ate, 3), "tiradas": len(antes) - len(fica)}
+
+
 def _legenda_do_overlay(edl: dict) -> bool:
     lg = edl.get("legendas") or {}
     return bool(lg.get("palavras")) and not any(m.get("modelo") in MODELOS_PRONTOS for m in edl.get("motion") or [])
@@ -436,6 +465,15 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         r0 = reserva_frente(m, rostos, obst_res, [], W, H)
         if r0 is not None:
             obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
+    # 22/12 (batida de loja, filme 1 v11): o título desceu para fora do rosto e a legenda do começo ficou sem lugar: encostou no
+    # título (letra branca sobre letra branca, 2,8:1) e a altura do filme inteiro desceu até sair da zona segura. Título grande
+    # na tela e legenda sem lugar livre: a legenda espera o título sair (ele já diz o que a fala diz)
+    leg_titulo = None
+    if tem_leg and g is not None and como_g is not None and not g.get("atras"):
+        leg_titulo = legenda_espera_o_titulo(OV, edl, g, rostos, obst, W, H)
+        if leg_titulo:
+            mudou.append({"texto": "legenda", "como": "espera o título sair", **leg_titulo})
+            tem_leg = _legenda_do_overlay(edl)
     # 3) legenda: y do filme + altura própria dos planos em que ainda cruza
     leg_rel = None
     if tem_leg:
@@ -476,7 +514,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
            "rostos": sum(1 for v in rostos.values() if v), "mudou": mudou,
            "cruzamentos_previstos": {"antes": antes, "depois": depois},
            "trechos_escritos": (leg_rel or {}).get("trechos") or [], "s": round(time.time() - t_ini, 2), "resumo": resumo,
-           **extra_rel}
+           **({"legenda_no_titulo": leg_titulo} if leg_titulo else {}), **extra_rel}
     origem["texto_rosto"] = {**rel, "marca": marca(edl)}
     return rel
 
@@ -682,8 +720,12 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     def escolhe(pgs, ref):
         return min(GRADE_Y + [ref], key=lambda y: (round(soma(pgs, y), 3), abs(y - ref)))
 
-    y_glob = escolhe(livres, y_antes)
-    if soma(livres, y_antes) <= soma(livres, y_glob) + EPS:
+    # 22/12 (batida de loja, filme 1 v11: a legenda do filme inteiro desceu de 0,63 para 0,72 por causa do título do começo e
+    # saiu da zona segura aos 52 s): a altura do FILME é decidida pelas páginas sem título na tela; as do título ganham a
+    # altura própria do plano delas, logo abaixo
+    sem_titulo = [pg for pg in livres if not any(a < pg["ate"] and b > pg["de"] for a, b, _cx in extra)] or livres
+    y_glob = escolhe(sem_titulo, y_antes)
+    if soma(sem_titulo, y_antes) <= soma(sem_titulo, y_glob) + EPS:
         y_glob = y_antes                                   # não cruza (ou não melhora): fica a altura da direção
     # planos em que o y do filme ainda cruza ganham altura própria (o plano inteiro: nada de pular por palavra)
     por_plano: dict[str, list] = {}
