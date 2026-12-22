@@ -511,9 +511,17 @@ def _sem_correcao_auto(d: dict) -> None:
     d[PORTAO_AUTO] = MAX_TENTATIVAS_TOTAL
 
 
-def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None) -> dict:
+def _correcao_auto_do_zero(d: dict) -> None:
+    """O pedido foi «consertar»: a conferência de hoje reprovando de novo, o conserto grátis segue sozinho (sem parar à espera)."""
+    from motor.pipeline import PORTAO_AUTO
+    d["correcoes_auto"] = 0
+    d.pop(PORTAO_AUTO, None)
+    d.pop("precisa_de_voce", None)
+
+
+def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None, segue_consertando: bool = False) -> dict:
     """Refaz uma etapa. Abre a própria conexão e a transação BEGIN IMMEDIATE; a guarda é lida de novo lá dentro.
-    Recusa(porque) sem ter mudado nada."""
+    Recusa(porque) sem ter mudado nada. `segue_consertando` (22/12): a conferência veio do botão «consertar»."""
     arm = _arm(cfg)
     con = banco.conectar(cfg.banco)
     try:
@@ -531,9 +539,10 @@ def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: s
                 banco.mudar_estado(con, pid, "montando", f"Montando a {v} de novo, a seu pedido.")
             elif de in ("conferencia", "entrega"):
                 con.execute("UPDATE versoes SET estado='montada' WHERE projeto=? AND id=? AND estado IN ('erro','reprovada_qa')", (pid, v))
-                _gravar_dados(con, pid, _sem_correcao_auto)
+                _gravar_dados(con, pid, _correcao_auto_do_zero if segue_consertando else _sem_correcao_auto)
                 banco.enfileirar(con, "qa", pid, v, prioridade=1)         # D24: a conferência encadeia a entrega; nunca publica
-                banco.mudar_estado(con, pid, "conferindo", f"Conferindo a {v} de novo, a seu pedido." if de == "conferencia"
+                banco.mudar_estado(con, pid, "conferindo", (f"A regra da conferência mudou desde a {v}: conferindo de novo antes de consertar." if segue_consertando
+                                                                   else f"Conferindo a {v} de novo, a seu pedido.") if de == "conferencia"
                                    else f"Conferindo e entregando a {v} de novo, a seu pedido.")
             elif de == "leitura":
                 n = next((a["n_video"] for a in _arquivos(con, pid) if a["id"] == arquivo_id), None)

@@ -221,6 +221,15 @@ def consertar_versao(pid: str, versao: str):
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
             raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
+        # 22/12 (batida de loja, v16): a régua da conferência mudou depois da reprovação (o defeito era alarme falso do conferente).
+        # Consertar partia de um relatório velho, não achava o que mexer e o filme ficava parado. Confere de novo primeiro; o que
+        # continuar reprovado segue para o conserto grátis sozinho.
+        from motor import refazer as RF
+        try:
+            RF.executar(cfg, pid, "conferencia", versao=versao, segue_consertando=True)
+            return {"consertando": True, "reconferindo": True, "versao": versao}
+        except RF.Recusa:
+            pass                                            # nada mudou na conferência: o conserto de sempre
         try:
             qa = _armazem(cfg).ler_json(f"saidas/{pid}/{versao}/qa.json")
         except FileNotFoundError:
