@@ -8,16 +8,26 @@ import re
 from motor.apoio_externo.regras import norm
 from motor.etapas import camadas as CAM
 
-_FIM = r"\s*(?:$|[:;,.!?(]|(?:na|em) (?:tela|nenhum|lugar|legenda)|no (?:video|filme|reel|texto)|escrit|aparecendo|em lugar)"
-_ITEM = re.compile(r"^(?:qualquer|nenhum|todo(?: e qualquer)?|algum|os?|mostrar|colocar|por|escrever|exibir|aparecer|tem|ter|texto (?:de|com)|cartao (?:de|com)|"
-                   r"legenda com|falar)?\s*(?:qualquer |o |os |nenhum )?(?:precos?|valor(?:es)? em reais)" + _FIM)
-_TEXTO = re.compile(r"\b(?:sem|nenhum|nada de|(?:nao|nunca)(?: (?:quero|pode|deve|e para|e pra))?(?: (?:que )?(?:mostr\w*|coloc\w*|coloqu\w*|po[er]\w*|ponha|escrev\w*|"
-                    r"exib\w*|aparec\w*|ter|tenha|bot\w*))?(?: (?:o|os|nenhum|qualquer))?)\s+(?:nenhum |qualquer |os? )?precos?" + _FIM)
+# A proibição é aceita só quando a frase INTEIRA diz isso (22/12, revisão: «preço, promoção ou número que não esteja dito no material» é
+# do pedido real de outro filme e NÃO proíbe o preço dito). Na dúvida, o preço fica: apagar os preços de um encarte é o erro pior.
+_ONDE = r"(?:\s+(?:escritos?|aparecendo))?(?:\s+(?:na tela|na tela do (?:video|filme)|no (?:video|filme|reel)|em lugar nenhum))?"
+_PORQUE = r"(?:\s*[:;,(-]\s*(?:nenhum|o cliente|ainda|porque|pois)\b[\w ]{0,60}\bconfirm\w*[\w ]{0,40}\)?)?"
+_POR = r"(?:mostr\w+|coloc\w+|coloqu\w+|por|ponha|escrev\w+|exib\w+|bot\w+|ter|pode ter|quero|queremos)"
+_ITEM = re.compile(rf"(?:nao\s+)?(?:{_POR}\s+)?(?:qualquer|nenhum|todo(?: e qualquer)?|os?)?\s*precos?(?:\s+nenhum)?{_ONDE}{_PORQUE}\s*[.!]?")
+_QUERO = r"(?:(?:eu\s+)?(?:quero|queria|faz|faca|monta|monte)\s+)?(?:(?:tudo|um|o|esse|este|filme|video|reel)\s+){0,3}"
+_TEXTO = (re.compile(rf"(?P<pede>{_QUERO})sem\s+(?:nenhum\s+|qualquer\s+)?precos?(?:\s+nenhum)?(?P<onde>{_ONDE})"),
+          re.compile(rf"(?:eu\s+)?nao\s+{_POR}\s+(?:nenhum\s+|qualquer\s+|os?\s+)?precos?(?:\s+nenhum)?{_ONDE}{_PORQUE}"),
+          re.compile(r"(?:tir\w+|remov\w+)\s+(?:todos\s+)?(?:os?|qualquer)\s+precos?\s+(?:da tela|do (?:video|filme|reel))"))
+_QUEIXA = re.compile(r"\b(?:ficou|ficaram|saiu|sairam|veio|vieram|esta|estao|tava|faltou|falta)\b")
+_QUER_PRECO = re.compile(r"\b(?:mostr\w+|coloqu\w+|destac\w+|destaqu\w+|com)\s+(?:os?\s+|cada\s+|todos os\s+)?precos?\b")
 
-_NUM = r"\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{1,4}[.,]\d{2}(?!\d)|\d{1,5}"
-_UNID = r"(?:\s*(?:o|a|cada|/)?\s*(?:kg|quilos?|unidade|un|litro|pacote|duzia)\b)?"
-RE_PRECO = re.compile(rf"(?:\b(?:por|so|só|apenas|a partir de)\s+)?(?:(?:r\$\s*(?:{_NUM}))|(?<![\d.,])\d{{1,4}},\d{{2}}(?![\d,%])|(?<![\d.,])(?:{_NUM})\s*(?:reais|centavos)\b"
-                      rf"(?:\s+e\s+\d{{1,2}}(?:\s*centavos)?)?){_UNID}", re.I)
+_NAO_MOEDA = r"(?!\s*(?:l|lt|litros?|ml|m|metros?|cm|mm|h|hs|horas?|graus|%)(?![\wà-ÿ]))"
+_NUM = r"\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{1,4}[.,]\d{1,2}(?!\d)|\d{1,5}"
+_UNID = r"(?:\s*(?:o|a|cada|/)?\s*(?:kg|quilos?|unidade|un|litro|pacote|duzia)\b|\s+cada\b)?"
+_TEMPO = r"(?!\s*(?:dias?|minutos?|min|horas?|h|anos?|mes(?:es)?|semanas?|segundos?|pessoas?|vezes|vez|x|cento|%|lojas?|itens|produtos?|videos?|km|metros?|m)(?![\wà-ÿ]))"
+RE_PRECO = re.compile(rf"(?:\b(?:de\s+)?(?:por|so|só|apenas|a partir de|de)\s+)?(?:(?:r\$\s*(?:{_NUM}))|(?<![\d.,])\d{{1,4}},\d{{2}}(?![\d,%]){_NAO_MOEDA}"
+                      rf"|(?<![\d.,])(?:{_NUM})\s*(?:reais|centavos)\b(?:\s+e\s+\d{{1,2}}(?:\s*centavos)?)?){_UNID}"
+                      rf"|\bde\s+(?:{_NUM})\s+por\s+(?:{_NUM}){_UNID}|\b(?:a\s+partir\s+de|por(?:\s+(?:so|só|apenas))?)\s+(?:{_NUM})(?![\d.,]*\d){_TEMPO}{_UNID}", re.I)
 _MARCA = re.compile(r"^(?:reais|real|centavos?|quilo|kg)$")
 _VALOR = re.compile(r"^(?:\d[\d ]*|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|"
                     r"vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento)$")
@@ -26,19 +36,31 @@ SEM_TEXTO_DE_TELA = ("legenda",)
 
 
 def proibido(pedido: dict | None) -> bool:
-    """O pedido proíbe preço na tela? «Preço errado», «inventar preço» e «preço que não foi dito» não proíbem o preço certo."""
+    """O pedido proíbe QUALQUER preço na tela? «Preço errado», «preço que não foi dito», «não publique sem preço» não proíbem."""
     p = pedido if isinstance(pedido, dict) else {}
     itens = p.get("proibido") or []
-    if any(_ITEM.search(_plano(x)) for x in ([itens] if isinstance(itens, str) else itens)):
+    if any(_ITEM.fullmatch(_plano(x)) for x in ([itens] if isinstance(itens, str) else itens)):
         return True
-    return bool(_TEXTO.search(_plano(p.get("texto"))))
+    sim = False
+    for frase in re.split(r"[.;!?\n]+", _plano(p.get("texto"), linhas=True)):
+        for o in [frase, *frase.split(",")]:
+            o = re.sub(r"^(?:e|mas|so que)\s+|[\s,]*por favor\s*$", "", o.strip()).strip(" ,")
+            m = _TEXTO[0].fullmatch(o)
+            if m and not _QUEIXA.search(frase) and (m["pede"].strip() or (m["onde"] or "").strip()):
+                sim = True
+            elif any(r.fullmatch(o) for r in _TEXTO[1:]):
+                sim = True
+            elif _QUER_PRECO.search(o) and not re.search(r"\b(?:nao|nunca|sem)\b", o):
+                return False                                # o mesmo texto manda mostrar preço: na dúvida, ele fica
+    return sim
 
 
-def _plano(x) -> str:
+def _plano(x, linhas: bool = False) -> str:
     """Minúsculo e sem acento, com a pontuação (`norm` a tira, e ela diz onde a proibição termina)."""
     import unicodedata
     t = unicodedata.normalize("NFD", str(x or "").lower())
-    return " ".join("".join(c for c in t if unicodedata.category(c) != "Mn").split())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return "\n".join(" ".join(x.split()) for x in t.splitlines()) if linhas else " ".join(t.split())
 
 
 def palavras(textos: list[str]) -> list[int]:
@@ -47,18 +69,42 @@ def palavras(textos: list[str]) -> list[int]:
     ns = [" ".join(norm(w).split()) for w in textos]
     brutos = [_plano(w).strip(".,;:!?") for w in textos]
     certo = {i for i, w in enumerate(brutos) if re.search(r"r\$", w) or re.fullmatch(r"(?:r\$)?\d{1,3}(?:\.?\d{3})*,\d{2}", w)}
+    medida = re.compile(r"(?:l|lt|litros?|ml|m|metros?|cm|mm|h|horas?|graus)$")
+    certo = {i for i in certo if not (i + 1 < len(ns) and medida.match(ns[i + 1]) and "$" not in brutos[i])}
     out = set(certo)
     for i, w in enumerate(ns):
         if not _MARCA.match(w):
             continue
         j, achou, leva = i - 1, False, set()
         while j >= 0 and i - j <= 9 and (_VALOR.match(ns[j]) or ns[j] in _COLA or _MARCA.match(ns[j]) or j in certo):
-            if _VALOR.match(ns[j]) or j in certo or (ns[j] in ("um", "uma") and w in ("real", "centavo")):
+            if _VALOR.match(ns[j]) or j in certo or (ns[j] == "um" and j == i - 1 and w in ("real", "centavo") and j > 0
+                                                     and ns[j - 1] in ("por", "a", "so", "apenas", "custa", "sai")):
                 achou = True
                 leva |= set(range(j, i))
             j -= 1
         if achou and (w not in ("quilo", "kg") or leva & certo or any(_MARCA.match(ns[k]) for k in leva) or sum(bool(_VALOR.match(ns[k])) for k in leva) > 1):
             out |= leva | {i}
+    tempo = re.compile(r"(?:dias?|minutos?|horas?|anos?|mes|meses|semanas?|segundos?|pessoas?|vezes|vez|cento|lojas?|itens|produtos?|videos?|metros?|km|quilometros?)$")
+
+    def numero(j: int) -> int:                              # onde termina o número que começa em j («9 e 90», «trinta e quatro»); -1: não é número
+        if not (0 <= j < len(ns) and (_VALOR.match(ns[j]) or j in certo)):
+            return -1
+        while j + 2 < len(ns) and ns[j + 1] == "e" and _VALOR.match(ns[j + 2]):
+            j += 2
+        return j
+    for i, w in enumerate(ns):                              # preço sem marca: «por 10», «por apenas 9 e 90», «de 39 por 29», «34 e 99 cada»
+        if w == "por":
+            j = i + 1 + (i + 1 < len(ns) and ns[i + 1] in ("so", "apenas"))
+            k = numero(j)
+            if k >= 0 and not (k + 1 < len(ns) and tempo.match(ns[k + 1])):
+                out |= set(range(i, k + 1))
+                de = i - 1
+                while de >= 0 and (_VALOR.match(ns[de]) or ns[de] == "e"):
+                    de -= 1
+                if 0 <= de < i - 1 and ns[de] == "de":
+                    out |= set(range(de, i))
+        elif w in ("cada", "unidade") and i >= 3 and re.fullmatch(r"\d\d", ns[i - 1]) and ns[i - 2] == "e" and _VALOR.match(ns[i - 3]):
+            out |= {i - 3, i - 2, i - 1}
     for i in sorted(out):                                   # a sobra que só anunciava o número: «por», «e», «o»
         for j in (i - 1, i + 1):
             while 0 <= j < len(ns) and j not in out and (ns[j] == "por" and j < i or ns[j] in _COLA and j - 1 in out and j + 1 in out):
@@ -76,6 +122,8 @@ def palavras(textos: list[str]) -> list[int]:
 
 def _sem_preco(txt: str) -> str:
     from motor.etapas.numero_sem_fonte import _diz_algo
+    if "*" in txt and re.search(r"\d", txt) and RE_PRECO.search(txt.replace("*", "")):
+        txt = txt.replace("*", "")                          # «R$ *34*,99»: o destaque parte o número no meio
     novo = RE_PRECO.sub(" ", txt)
     if novo == txt:
         return txt
@@ -99,6 +147,8 @@ def _varrer(v):
     if isinstance(v, dict):
         out, mexeu, sobrou = {}, False, False
         for k, x in v.items():
+            if k in ("numero", "valor", "hora") and _varrer(x)[1]:
+                return {}, True, False                      # o cartão É o número: sem ele o modelo escreveria o número de exemplo
             if k in ("preco", "precoDe", "precoPor") and x not in (None, "", False):
                 mexeu = True
                 continue
@@ -155,4 +205,7 @@ def aplicar(edl: dict, pedido: dict | None) -> list[str]:
     if notas:
         o = edl.setdefault("origem", {})
         o["preco_proibido"] = notas[:12]
+        q = edl.setdefault("qa", {})                        # o dono vê o que saiu e por quê
+        riscos = q.get("riscos") if isinstance(q.get("riscos"), list) else []
+        q["riscos"] = riscos + ["PREÇO FORA DA TELA: o pedido proíbe qualquer preço na tela; saiu " + "; ".join(notas[:4])]
     return notas
