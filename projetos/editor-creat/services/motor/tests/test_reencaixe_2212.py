@@ -269,3 +269,22 @@ def test_o_mesmo_pedido_nao_devolve_o_conserto_de_antes(projeto, monkeypatch):
     assert arm.ler_json(f"saidas/{pid}/v3/edl.json")["origem"]["cerebro"] == "reencaixe"
     rodar()                                                       # o mesmo trabalho de novo (retomada): nenhuma versão a mais
     assert not arm.existe(f"saidas/{pid}/v4/edl.json")
+
+
+def test_volta_final_nao_encaixa_nem_chama_o_diretor(projeto, monkeypatch):
+    """A volta final é só o conserto grátis: sem conserto possível, para. Nem o encaixe da direção nem o diretor pago entram."""
+    from motor import banco, config, worker
+    from motor.api.direcao import _armazem
+    pid, _, pagos, edl, qa = projeto
+    arm = _armazem(config.carregar())
+    arm.gravar_json(f"saidas/{pid}/v1/edl.json", edl)
+    arm.gravar_json(f"saidas/{pid}/v1/qa.json", qa)
+    monkeypatch.setattr(DIR, "_conserto_local", lambda *a, **k: None)
+    k = con()
+    try:
+        banco.enfileirar(k, "direcao", pid, entrada={"corrigir_qa": qa, "versao_anterior": "v1", "volta_final": True}, prioridade=1)
+    finally:
+        k.close()
+    assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+    assert "cerebro" not in pagos and not arm.existe(f"saidas/{pid}/v2/edl.json")
+    assert not any("encaix" in str(e.get("mensagem")) for e in eventos(pid, "etapa_progresso"))

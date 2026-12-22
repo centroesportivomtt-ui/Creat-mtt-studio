@@ -22,7 +22,7 @@ def test_volta_final_cabe_so_sem_fala_e_uma_vez_por_pedido():
 def test_volta_final_nunca_chama_o_diretor_pago():
     src = (pathlib.Path(__file__).resolve().parents[1] / "motor/etapas/direcao.py").read_text()
     i = src.index('if correcao.get("volta_final"):\n            # 18/12 (prova 9): a volta final é só o conserto grátis')
-    j = src.index("repetido = diretor_repetiria(arm, p, correcao)")
+    j = src.index("diretor_repetiria(arm, p, correcao)\n", i)      # 22/12: rodando de verdade em test_reencaixe_2212
     assert i < j and "return sem_versao(" in src[i:j]
     assert 'if seguidos >= teto and not correcao.get("volta_final")' in src
 
