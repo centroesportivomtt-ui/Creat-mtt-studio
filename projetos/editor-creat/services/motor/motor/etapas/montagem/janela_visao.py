@@ -180,7 +180,8 @@ def _pngs(pasta, de: float, ate: float, fps: float, fora: list | None = None):
     vistos = set()
     a, b = int(de * fps), int(ate * fps) + 1
     for k in sorted({*range(a, b + 1, PASSO_CAMADAS), b}):
-        if any(x <= k / fps < y for x, y in fora or ()):
+        # o kit cola a camada a partir do quadro round(de x fps): com de = 39,976 s ela já está no quadro 1199 (39,967 s)
+        if any(x <= k / fps < y or int(round(x * fps)) <= k < int(round(y * fps)) for x, y in fora or ()):
             continue
         arq = os.path.join(str(pasta), f"quadro_{k:05d}.png")
         try:
