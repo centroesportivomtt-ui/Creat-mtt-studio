@@ -24,6 +24,7 @@ from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
 from motor.etapas import duracao_pedida as DPED
+from motor.etapas import elementos as ELEM
 from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
 from motor.memoria import variedade as MEM
 from motor.memoria.loja import Loja
@@ -1371,6 +1372,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
             hf_ok = False
         try:
             acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok) or None
+            acervo_nav_txt = ELEM.juntar_no_prompt(acervo_nav_txt)      # 22/12: elementos na tela (emoji, seta, foto, ícone)
         except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
             log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)
             acervo, usado, acervo_nav_txt = None, {}, None   # sem o bloco o diretor não vê família: vale o padrão da linguagem

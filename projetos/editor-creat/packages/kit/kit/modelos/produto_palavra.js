@@ -24,7 +24,7 @@ const MOLAS = { pop: { k: 260, c: 18, fim: 0.75 }, queda: { k: 300, c: 13, fim: 
 // fundo branco liso: alfa 0 no fundo ligado à borda (preenchimento), rampa suave de 1 px na fronteira. O fundo é a cor
 // mediana da borda e a tolerância é curta (12 por canal, o ruído do JPEG): o rótulo creme encostado na borda do produto
 // não vaza (prova de 16/12: com "branco >= 232" o rótulo da garrafa sumia junto com o fundo).
-function tirarBranco(dados, w, h, tol = 12) {
+export function tirarBranco(dados, w, h, tol = 12) {
   const d = dados.data, N = w * h;
   const borda = [];
   for (let x = 0; x < w; x += 2) borda.push(x, (h - 1) * w + x);
@@ -58,7 +58,7 @@ function vinheta(dados, w, h) {
   }
 }
 
-function decidir(dados, w, h) {
+export function decidir(dados, w, h) {
   const d = dados.data;
   let transp = 0, branco = 0, n = 0;
   const olha = (x, y) => { const i = (y * w + x) * 4; n++; if (d[i + 3] < 250) transp++; else if (Math.min(d[i], d[i + 1], d[i + 2]) >= 232) branco++; };

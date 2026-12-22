@@ -1,0 +1,51 @@
+{
+ "nome": "teste-emoji",
+ "obs": "22/12/2026: as três entradas do emoji (pulo, queda, giro)",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.4,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "emoji",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/emojis/carne.svg",
+    "x": 0.24,
+    "y": 0.3,
+    "tamanho": 0.24
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "emoji",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/emojis/fogo.svg",
+    "x": 0.68,
+    "y": 0.34,
+    "tamanho": 0.33,
+    "entrada": "queda"
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "emoji",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/emojis/familia.svg",
+    "x": 0.45,
+    "y": 0.62,
+    "tamanho": 0.3,
+    "entrada": "giro"
+   }
+  }
+ ]
+}

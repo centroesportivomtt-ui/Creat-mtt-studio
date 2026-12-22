@@ -1,0 +1,47 @@
+{
+ "nome": "teste-texto-balcao",
+ "obs": "22/12/2026: frase sobe de trás da borda da cena e de trás da borda riscada; linhas com acento e cedilha",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.6,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "texto_balcao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "linhas": [
+     "ÇÁGIL gjpq",
+     "ÉÇÃO já!"
+    ],
+    "x": 0.47,
+    "y": 0.42,
+    "corpo": 0.15,
+    "cor": "#FDBD02",
+    "contorno": "#10223E"
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "texto_balcao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "linhas": [
+     "direto do balcão"
+    ],
+    "x": 0.47,
+    "y": 0.68,
+    "corpo": 0.1,
+    "cor": "#FFFFFF",
+    "contorno": "#10223E",
+    "borda": true
+   }
+  }
+ ]
+}

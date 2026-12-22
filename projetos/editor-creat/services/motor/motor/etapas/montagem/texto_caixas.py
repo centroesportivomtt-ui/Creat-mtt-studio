@@ -382,6 +382,118 @@ def caixa_minimapa(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[f
     return (x0, y0, x0 + 320, y0 + 124)
 
 
+# ---------------------------------------------------------------- 22/12: elementos na tela (emoji, seta, destaque, foto, adesivo, ícone)
+# A mesma conta dos modelos do kit (emoji.js, seta.js, destaque.js, foto_flutuante.js, adesivo.js, icone_linha.js), já com a
+# folga do giro de pouso e do respiro: quem escolhe o lugar (etapas/elementos.py) mede com ela contra rosto, legenda e texto.
+ELEMENTOS = ("emoji", "seta", "destaque", "foto_flutuante", "adesivo", "icone_linha", "coracao", "mascara_coracao", "texto_balcao",
+             "lista_mao")
+CAVEAT = "CaveatBrush-Regular.ttf"
+NOTA_SETA_PX = 82                                 # corpo do recado na cauda da seta (seta.js)
+FOTO_FORMA = {"polaroid": (0.055, 0.055, 0.17, 0.245, 1.0), "papel": (0.075, 0.085, 0.085, 0.245, 0.82),   # margem lateral, topo,
+              "cartao": (0.018, 0.018, 0.018, 0.018, 0.82)}                              # pé sem e com legenda, proporção da foto
+
+
+def _em_volta(cx: float, cy: float, w: float, h: float) -> tuple[float, float, float, float]:
+    return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+
+def linha_pintada(px: float) -> tuple[float, float, float]:
+    """(altura, passo, contorno) em px de uma linha do letreiro à mão (elementos_comum.linhaPintada). A altura é a do desenho mais
+    alto e mais fundo (Á, Ç, g) JÁ COM o contorno: medida só pela letra, uma linha entrava no contorno da outra (22/12)."""
+    cont = max(6.0, px * 0.16)
+    try:
+        b = _fonte(CAVEAT, 200).getbbox("ÁÉÇÃgjpqQ", anchor="ls")
+        alt = (b[3] - b[1]) * px / 200.0
+    except Exception:  # noqa: BLE001 - sem a fonte: o maior caso
+        alt = 1.2 * px
+    return alt + cont, alt + cont + px * 0.05, cont
+
+
+def tamanho_letreiro(textos: list[str], px: float) -> tuple[float, float]:
+    alt, passo, cont = linha_pintada(px)
+    return max([largura(t, CAVEAT, px) for t in textos] or [0]) + cont, alt + passo * max(0, len(textos) - 1)
+
+
+def tamanho_foto(props: dict, W: int = W_PADRAO) -> tuple[float, float]:
+    """Largura e altura (px) da peça da foto_flutuante, sem o giro."""
+    lw = W * float(props.get("largura") or 0.36)
+    if props.get("moldura") == "adesivo":
+        return lw, lw * 1.26                        # recorte do cliente: o kit limita a altura a 1,2 x a largura
+    if props.get("moldura") == "coracao":
+        return lw, lw * 0.98
+    ml, mt, mb, mbl, prop = FOTO_FORMA.get(str(props.get("moldura") or "polaroid"), FOTO_FORMA["polaroid"])
+    jw = lw * (1 - 2 * ml)
+    return lw, jw / float(props.get("proporcao") or prop) + lw * (mt + (mbl if props.get("texto") else mb))
+
+
+def caixas_elemento(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[tuple[float, float, float, float]]:
+    """As caixas (px) de um elemento pousado. Uma só para as figuras; várias em fila para a seta (a caixa única de uma seta em
+    diagonal reservaria um retângulo vazio) e a do recado dela."""
+    p, mod = camada.get("props") or {}, str(camada.get("modelo") or "")
+    cx, cy = W * float(p.get("x", 0.5)), H * float(p.get("y", 0.4 if mod in ("seta", "destaque", "foto_flutuante") else 0.35))
+    if mod == "emoji":
+        w = W * float(p.get("tamanho") or 0.24)
+        return [_em_volta(cx, cy, w * 1.14, w * 1.14)]
+    if mod == "adesivo":
+        w = W * float(p.get("tamanho") or 0.34)
+        return [_em_volta(cx, cy, w * 1.2, w * 1.2)]
+    if mod == "icone_linha":
+        w = W * float(p.get("tamanho") or 0.2)
+        return [_em_volta(cx, cy, w * 1.1, w * 1.1)]
+    if mod == "coracao":
+        w = W * float(p.get("tamanho") or 0.24)
+        return [_em_volta(cx, cy, w * 1.14, w * 1.14)]
+    if mod == "texto_balcao":                       # `y` é a borda: o texto fica em cima dela
+        px = W * float(p.get("corpo") or 0.12)
+        w, h = tamanho_letreiro([str(t) for t in p.get("linhas") or []][:2], px)
+        yb = H * float(p.get("y", 0.6))
+        r = px * 0.35 if p.get("borda") else 0.0
+        return [(cx - w / 2 - 8 - r, yb - h - w * 0.02 - 6, cx + w / 2 + 8 + r, yb + (max(12.0, px * 0.12) * 1.8 if r else 0.0))]
+    if mod == "lista_mao":
+        px = W * float(p.get("corpo") or 0.075)
+        w, h = tamanho_letreiro([str(i.get("texto")) for i in p.get("itens") or []], px)
+        return [_em_volta(cx, cy, w + px * 0.95 + 16, h + w * 0.03 + 10)]
+    if mod == "foto_flutuante":
+        w, h = tamanho_foto(p, W)
+        s, c = 0.1, 0.995                           # giro de pouso de até 5 graus e o balanço do respiro
+        return [_em_volta(cx, cy, w * c + h * s, h * c + w * s + 14)]
+    if mod == "destaque":
+        esp = float(p.get("espessura") or 18)
+        w, h = W * float(p.get("largura") or 0.34), H * float(p.get("altura") or 0.14)
+        if p.get("forma") == "sublinhado":
+            return [_em_volta(cx, cy + h / 2 + esp * 0.7, w * 1.04 + esp, esp * 5 + w * 0.04)]
+        if p.get("forma") == "risco":
+            return [_em_volta(cx, cy + esp * 0.5, w * 1.04 + esp, esp * 4 + w * 0.17)]
+        return [_em_volta(cx, cy, w * 1.12 + esp * 2 + h * 0.08, h * 1.12 + esp * 2 + w * 0.08)]
+    if mod == "seta":
+        esp = float(p.get("espessura") or 20)
+        if isinstance(p.get("origem"), (list, tuple)):
+            qx, qy = W * float(p["origem"][0]), H * float(p["origem"][1])
+        else:
+            import math
+            g, comp = math.radians(float(p.get("angulo", 135))), W * float(p.get("comprimento") or 0.24)
+            qx, qy = cx + math.cos(g) * comp, cy + math.sin(g) * comp
+        comp_px = ((qx - cx) ** 2 + (qy - cy) ** 2) ** 0.5
+        # a barriga da curva e as farpas (o laço, que o kit pode sortear sem `estilo`, dá uma volta mais larga); cauda e ponta
+        meio, pontas, n = max(esp * 5, (0.42 if p.get("estilo") in ("curva", "reta") else 0.82) * comp_px + esp), esp * 4, 5
+        out = [_em_volta(qx + (cx - qx) * k / n, qy + (cy - qy) * k / n, *([pontas if k in (0, n) else meio] * 2)) for k in range(n + 1)]
+        if p.get("texto"):
+            px = float(p.get("corpo") or NOTA_SETA_PX)
+            nw, nh = largura(str(p["texto"]), CAVEAT, px) + px * 0.14 + 28, px + 16
+            comp = max(1.0, ((cx - qx) ** 2 + (cy - qy) ** 2) ** 0.5)
+            ux, uy = (cx - qx) / comp, (cy - qy) / comp
+            nx = max(ZONA["esquerda"] + 6, min(W - ZONA["direita"] - 6 - nw, qx - nw / 2 - ux * nw * 0.42))
+            ny = max(ZONA["topo"] + 6, min(H - ZONA["base"] - 6 - nh, qy - nh / 2 - uy * nh * 0.85))
+            out.append((nx - 6, ny - nw * 0.05, nx + nw + 6, ny + nh + nw * 0.05))
+        return out
+    return []
+
+
+def caixa_elemento(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float] | None:
+    cs = caixas_elemento(camada, W, H)
+    return (min(c[0] for c in cs), min(c[1] for c in cs), max(c[2] for c in cs), max(c[3] for c in cs)) if cs else None
+
+
 def caixa_camada(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float] | None:
     """A caixa (px do quadro 9:16 de referência) de uma camada de texto do `motion`, ou None quando o modelo não é texto
     que se mede aqui (transição, cartão de tela cheia, fecho, legenda: a legenda tem as páginas dela em `layout_legenda`)."""
@@ -402,6 +514,8 @@ def caixa_camada(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[fl
             return caixa_palavra_cores(p, W, H)
         if mod == "minimapa":
             return caixa_minimapa(p, W, H)
+        if mod in ELEMENTOS:                            # 22/12: a grade conta os elementos na tela
+            return caixa_elemento(camada, W, H)
     except Exception:  # noqa: BLE001 - prop estranha de EDL antigo: a camada não entra na conta (nunca quebra)
         return None
     return None

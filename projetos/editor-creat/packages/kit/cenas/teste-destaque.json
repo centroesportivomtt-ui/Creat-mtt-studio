@@ -1,0 +1,71 @@
+{
+ "nome": "teste-destaque",
+ "obs": "22/12/2026: círculo de uma e de duas voltas, sublinhado e risco",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.4,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "destaque",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "forma": "circulo",
+    "x": 0.3,
+    "y": 0.27,
+    "largura": 0.36,
+    "altura": 0.13,
+    "cor": "#F5B84D",
+    "voltas": 1
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "destaque",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "forma": "circulo",
+    "x": 0.68,
+    "y": 0.42,
+    "largura": 0.32,
+    "altura": 0.13,
+    "cor": "#1B7A3D",
+    "voltas": 2
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "destaque",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "forma": "sublinhado",
+    "x": 0.45,
+    "y": 0.57,
+    "largura": 0.48,
+    "altura": 0.05,
+    "cor": "#E5231B"
+   }
+  },
+  {
+   "id": "e",
+   "modelo": "destaque",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "forma": "risco",
+    "x": 0.45,
+    "y": 0.7,
+    "largura": 0.4,
+    "altura": 0.05,
+    "cor": "#FFFFFF"
+   }
+  }
+ ]
+}

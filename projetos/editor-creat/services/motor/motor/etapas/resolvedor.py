@@ -1099,6 +1099,11 @@ class Resolvedor:
         for a in CAM.arrumar(edl):
             if a not in self.avisos:
                 self.avisos.append(a)
+        try:                                                # 22/12: emoji, seta, destaque, foto, adesivo e ícone (depois da grade)
+            from motor.etapas import elementos as ELEM
+            self.avisos.extend(a for a in ELEM.do_resolvedor(self, edl) if a not in self.avisos)
+        except Exception as ex:  # noqa: BLE001 - elemento nunca derruba a resolução
+            self.avisos.append(f"elementos na tela ficaram de fora (erro: {str(ex)[:80]})")
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
             org.setdefault("avisos", [])

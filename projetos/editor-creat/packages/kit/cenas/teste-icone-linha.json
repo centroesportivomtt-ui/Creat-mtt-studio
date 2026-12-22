@@ -1,0 +1,65 @@
+{
+ "nome": "teste-icone-linha",
+ "obs": "22/12/2026: traço solto e bolacha da cor da marca",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.4,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "icone_linha",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/icones/truck-delivery.svg",
+    "x": 0.28,
+    "y": 0.32
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "icone_linha",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/icones/grill.svg",
+    "x": 0.66,
+    "y": 0.32,
+    "tamanho": 0.24,
+    "fundo": "disco",
+    "corFundo": "#D7261E"
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "icone_linha",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/icones/shield-check.svg",
+    "x": 0.28,
+    "y": 0.6,
+    "cor": "#1B7A3D",
+    "tamanho": 0.24
+   }
+  },
+  {
+   "id": "e",
+   "modelo": "icone_linha",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/icones/discount.svg",
+    "x": 0.66,
+    "y": 0.6,
+    "tamanho": 0.24,
+    "fundo": "disco",
+    "corFundo": "#FFD23F"
+   }
+  }
+ ]
+}

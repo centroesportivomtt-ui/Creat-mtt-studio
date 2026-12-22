@@ -31,6 +31,7 @@ import time
 
 from motor import config
 from motor.etapas.montagem.comum import Fontes, gravar_json, hash_obj
+from motor.etapas.montagem.texto_caixas import ELEMENTOS
 
 KIT = config.KIT
 CHAVES_IMG = ("src", "imagem", "logo", "logo_cliente", "logo_parceiro")
@@ -904,6 +905,11 @@ def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = No
         for a in produtos_na_cena(motion, fontes, edl):
             if a not in avs:
                 avs.append(a)
+    if any(m.get("modelo") in ELEMENTOS for m in motion):
+        # 22/12: elementos na tela; a imagem que falta vira aviso e o momento do material vira foto
+        from motor.etapas import elementos as ELEM
+        avs = edl.setdefault("origem", {}).setdefault("avisos", [])
+        avs += [a for a in ELEM.preparar_na_cena(motion, fontes, edl) if a not in avs]
     motion = _fixa_caminhos(motion, fontes)
     for m in motion:
         m.pop("atras", None)                              # o kit não conhece a marca: quem decide a ordem é a composição
