@@ -1,0 +1,59 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "y": 0.66,
+  "fonte": "bebas",
+  "caixa": "alta",
+  "espaco": "0.015em",
+  "tamanho": 96,
+  "tamanhoChave": 360,
+  "chaveLargura": 0.62,
+  "corChave": "#F5B84D",
+  "corContorno": "#0F0F11",
+  "contorno": 0.05,
+  "balanco": 0,
+  "porPagina": 5
+ },
+ "ficha": {
+  "titulo": "Entrevista",
+  "clima": "corporativo",
+  "etiquetas": [
+   "cinetica",
+   "bastidor",
+   "servico",
+   "institucional",
+   "podcast",
+   "entrevista",
+   "qualquer fundo"
+  ],
+  "descricao": "Bloco centrado de podcast: entrevista, corte de conversa, opinião.",
+  "serve": [
+   "bastidor",
+   "servico",
+   "institucional"
+  ],
+  "nao_serve": [
+   "festa"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Bebas Neue",
+   "arquivos": [
+    "BebasNeue-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Bebas Neue",
+   "peso": 400,
+   "classe": "impacto"
+  },
+  "contraste": {
+   "claro": 10.8,
+   "escuro": 10.8,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

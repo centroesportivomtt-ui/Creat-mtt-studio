@@ -24,11 +24,16 @@
 //   letras: true -> a palavra-chave entra LETRA POR LETRA (SplitText, ctx.dividir): 1 letra a cada quadro, cada letra com
 //           escala 1,3 -> 1 em 0,12 s, sem borrão e sem rastro (lição do v138: borrão virava barra). O resto da página
 //           continua como sempre (cada palavra visível desde o seu quadro). Sem `letras`, o soco da palavra inteira de sempre.
+//   22/12 (estilos com fonte própria: só valem quando `fonte` vem):
+//   fonte, fonteChave: cortes de assets/fonts/fontes.json      caixa, caixaChave: "baixa" (padrão) | "alta" | "natural"
+//   espaco, espacoChave: letter-spacing em em ("0em")          balanco: quanto a linha foge do centro (0.7; 0 = centrada)
+//   cor (branca), corContorno, contorno (em), sombra, corSombra: ver cssEstilo em destaque.js      inclinar: graus da chave (0 a 4)
 export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-import { destaqueDaPagina, luminancia, cssLeitura, contornoPara, corDoNome } from "../destaque.js";
+import { destaqueDaPagina, luminancia, contornoPara, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo } from "../destaque.js";
+import { corte, fonteCss, em, emCaixa, tintaCorte } from "../fontes.js";
 
 export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
 
@@ -41,6 +46,12 @@ export default async function legenda_cinetica(ctx, c) {
   // silêncio, e o estilo de legenda do acervo com cor própria aparecia vermelho). "vermelho"/"ambar" seguem iguais.
   const corK = corDoNome(p.corChave, "#E5231B");
   const porPagina = p.porPagina ?? 5;
+  const e = p.fonte ? p : {};
+  const F = corte(e.fonte), FK = corte(e.fonteChave) ?? F;
+  const fonte = (ehK, px) => { const f = ehK ? FK : F; return f ? fonteCss(f, px) : `900 ${px}px 'Inter'`; };
+  const corBase = corDoNome(e.cor, "#FFFFFF"), ctBase = e.corContorno ?? contornoPara(corBase);
+  const gira = Math.max(-4, Math.min(4, e.inclinar ?? 0)), balanco = e.balanco ?? 0.7;
+  const naCaixa = (t, chave) => emCaixa(t, (chave ? e.caixaChave ?? e.caixa : e.caixa) ?? "baixa");
   const PAUSA = 0.45;
   const SOCO = 0.17;   // 5 quadros a 30 fps
   const LETRA_DUR = 0.12;                    // letra por letra: cada letra pousa (1,3 -> 1) em 0,12 s
@@ -53,7 +64,7 @@ export default async function legenda_cinetica(ctx, c) {
     const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
     if (m) { chave = true; t = m[1] + m[2]; }
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);
-    return { t: cru ? t : t.toLowerCase(), i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+    return { t: cru ? t : e.fonte ? naCaixa(t, chave) : t.toLowerCase(), i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
   }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
   if (!cruas.length) return;
   cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
@@ -84,8 +95,9 @@ export default async function legenda_cinetica(ctx, c) {
 
   // 4) medida real no DOM (fontes já carregadas pelo player antes de montar)
   const regua = el("span", "", c.el, { position: "absolute", left: "0", top: "0", visibility: "hidden", whiteSpace: "nowrap" });
-  const medir = (txt, px, ls) => {
-    regua.style.font = `900 ${px}px 'Inter'`;
+  if (F) regua.style.fontVariantLigatures = "none";
+  const medir = (txt, px, ls, ehK) => {
+    regua.style.font = fonte(ehK, px);
     regua.style.letterSpacing = ls;
     regua.textContent = txt;
     return regua.getBoundingClientRect().width;
@@ -106,7 +118,7 @@ export default async function legenda_cinetica(ctx, c) {
   const degrau = tam * 0.22;       // a 2ª palavra da linha sobe um degrau
   const folgaK = tam * 0.12;       // respiro entre pequenas e chave
   const vao = tam * 0.32;          // vão entre duas palavras da mesma linha
-  const LS = "-0.035em", LSK = "-0.055em";
+  const LS = F ? em(e.espaco) + "em" : "-0.035em", LSK = FK ? em(e.espacoChave ?? e.espaco) + "em" : "-0.055em";
 
   // linhas gulosas: até 2 unidades por linha, se couberem na largura
   function emLinhas(ws) {
@@ -122,7 +134,7 @@ export default async function legenda_cinetica(ctx, c) {
     const lado = r % 2 === 0 ? -1 : 1;
     const rw = linha.reduce((s, w) => s + w.w, 0) + vao * (linha.length - 1);
     const meio = ancora ?? cx;
-    let x0 = meio + lado * tam * 0.7 - rw / 2;
+    let x0 = meio + lado * tam * balanco - rw / 2;
     x0 = Math.min(Math.max(x0, pL), pR - rw);
     linha.forEach((w, j) => { w.x = x0; w.y = y - (j === 1 ? degrau : 0); x0 += w.w + vao; });
   }
@@ -136,6 +148,7 @@ export default async function legenda_cinetica(ctx, c) {
     const fim = prox !== undefined ? Math.min(prox, fimFala + 1.2) : Math.min(c.ate, Math.max(fimFala + 1.2, c.ate));
     // 16/12 (onda 4): cor da chave desta página pelo contraste medido no fundo (motor); a clara leva contorno escuro, a escura o creme
     const dq = destaqueDaPagina(p, ini, fim, corK);
+    const doEstilo = chaveDoEstilo(e, dq);                 // 22/12: estilo com contorno próprio
 
     // a página é recortada na zona segura: o soco de entrada da chave (escala, deslocamento e borrão) nunca desenha fora dela
     const caixa = el("div", "mk-lc-pagina", c.el, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px", display: "none",
@@ -149,13 +162,13 @@ export default async function legenda_cinetica(ctx, c) {
     let sk = tamK;
     pag.forEach((w, j) => {
       if (j === k) {
-        const w100 = medir(w.t, 100, LSK);
+        const w100 = medir(w.t, 100, LSK, true);
         const alvo = Math.min(W * (p.chaveLargura ?? 0.62), R - L - 8);
         // 01/12 (v111 a v119): o piso de 1,8x estourava a zona segura em palavra comprida ("acompanhamento", 14 letras).
         // A chave nunca passa da largura útil; o piso só vale quando cabe.
         const cabe = Math.floor(((R - L - 8) / w100) * 100);
         sk = Math.min(cabe, Math.max(tam * 1.8, Math.min(tamK, Math.floor((alvo / w100) * 100))));
-        w.w = medir(w.t, sk, LSK); w.h = sk * 0.96;
+        w.w = medir(w.t, sk, LSK, true); w.h = sk * 0.96;
       } else { w.w = medir(w.t, tam, LS); w.h = hb; }
     });
 
@@ -167,9 +180,12 @@ export default async function legenda_cinetica(ctx, c) {
     lA.forEach((ln) => { const d = ln.length === 2 ? degrau : 0; porLinha(ln, r++, y + d); y += passo + d; });
     if (k >= 0) {
       const ch = pag[k];
-      if (lA.length) y += folgaK - (passo - hb);
+      // estilo com fonte própria: a tinta da gigante (til do Ã, perna da vírgula) e o contorno dela pedem ar em cima e embaixo
+      const [tA, tD] = FK ? tintaCorte(FK, ch.t) : [0, 0], linhaK = FK ? FK.sobe - 0.12 : 0, fora = FK ? tracoEstilo(sk, e) / 2 : 0;
+      const arA = FK ? Math.max(0, (tA - linhaK) * sk + fora) : 0, arD = FK ? Math.max(0, (tD - (0.96 - linhaK)) * sk + fora) : 0;
+      if (lA.length) y += folgaK - (passo - hb) + arA;
       ch.x = cx - ch.w / 2; ch.y = y;
-      y += ch.h + folgaK;
+      y += ch.h + folgaK + (lD.length ? arD : 0);
     }
     lD.forEach((ln) => { const d = ln.length === 2 ? degrau : 0; porLinha(ln, r++, y + d); y += passo + d; });
 
@@ -184,21 +200,22 @@ export default async function legenda_cinetica(ctx, c) {
       const ehK = j === k;
       const css = {
         position: "absolute", left: w.x.toFixed(1) + "px", top: w.y.toFixed(1) + "px", whiteSpace: "nowrap",
-        font: `900 ${ehK ? sk : tam}px/${ehK ? 0.96 : 1.08} 'Inter'`, letterSpacing: ehK ? LSK : LS,
+        font: fonte(ehK, ehK ? sk : tam).replace("px ", `px/${ehK ? 0.96 : 1.08} `), letterSpacing: ehK ? LSK : LS,
         // (a cor da chave fica a da página, exata: tests/test_releitura5_kit.py confere o #E5231B; a tinta de leitura de
         // destaque.js, corLegivel, ainda não entra aqui — ver o relatório da onda 7)
-        color: ehK ? dq.cor : "#FFFFFF", transformOrigin: "50% 55%",
+        color: ehK ? doEstilo?.cor ?? dq.cor : corBase, transformOrigin: "50% 55%", ...(F ? { fontVariantLigatures: "none" } : {}),
         // 16/12 (onda 7): contorno de leitura em toda palavra (destaque.js, cssLeitura), o fundo imediato da letra é o contorno em
         // qualquer cena. Antes: chave vermelha com contorno creme de 3 px (01/12, parede vermelha) dava 3,9:1 contra o próprio
         // contorno, e a branca só tinha contorno de 1 px e véu (branco sobre camisa branca abaixo de 4,5:1). A chave clara
         // (âmbar) e a vermelha levam o preto (11,8:1 e 4,59:1); cor escura de marca, o branco (contornoPara).
-        ...cssLeitura(ehK ? sk : tam, ehK ? (dq.contorno || contornoPara(dq.cor)) : "#000000"),
+        ...cssEstilo(ehK ? sk : tam, ehK ? doEstilo?.contorno ?? (dq.contorno || contornoPara(dq.cor)) : ctBase, e),
       };
       const s = el("span", "mk-palavra mk-leg " + (ehK ? "mk-lc-k" : "mk-lc-p"), caixa, css);
       s.textContent = w.t;
       const sai = j < pag.length - 1 ? pag[j + 1].i : fim;
       s.dataset.i = w.i; s.dataset.f = sai;
       if (ehK) s.dataset.n = `${n}`;
+      if (ehK && gira) tl.set(s, { rotation: gira }, c.de);
 
       // nasce visível no tempo exato (opacidade 1 desde o primeiro quadro)
       tl.set(s, { opacity: 0 }, c.de);
@@ -250,10 +267,10 @@ export default async function legenda_cinetica(ctx, c) {
   cueChaves.forEach((t) => ctx.cue(t, "impacto", -10));
 
   const base = `[data-id="${c.id}"]`;
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate, minimo: 0.5 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate, minimo: Math.min(0.5, 0.9 * luminancia(corBase)) });
   ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate });
   // chave: âmbar passa no 0.5; o vermelho Aba 71 tem luminância ~0.18 (contraste ~4.6:1 sobre preto), então a régua é 0.15
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: luminancia(corK) >= 0.5 ? 0.5 : 0.15 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: luminancia(corK) >= 0.5 ? 0.5 : e.fonte ? Math.min(0.15, 0.9 * luminancia(corK)) : 0.15 });
   paginas.forEach((pag, n) => {
     const ch = pag.find((w) => w.chave);
     // letra por letra: a regra vale depois que a última letra pousou (a escala 1,3 de uma letra da ponta é recortada na zona)

@@ -1,0 +1,55 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "y": 0.62,
+  "fonte": "baloo",
+  "tamanho": 120,
+  "corChave": "#FFE14D",
+  "corContorno": "#083B22",
+  "corFita": "#E4531B",
+  "contorno": 0.13,
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Baloo de mercadinho",
+  "clima": "varejo",
+  "etiquetas": [
+   "adesivo",
+   "varejo",
+   "comida",
+   "mercadinho",
+   "hortifruti",
+   "padaria",
+   "qualquer fundo"
+  ],
+  "descricao": "Verde de feira com fita laranja: mercadinho, hortifrúti, padaria de bairro.",
+  "serve": [
+   "varejo",
+   "comida"
+  ],
+  "nao_serve": [
+   "esporte",
+   "institucional"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Baloo 2",
+   "arquivos": [
+    "Baloo2-VF.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Baloo 2",
+   "peso": 800,
+   "classe": "arredondada"
+  },
+  "contraste": {
+   "claro": 5.31,
+   "escuro": 7.7,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

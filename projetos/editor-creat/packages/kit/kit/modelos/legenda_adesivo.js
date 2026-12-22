@@ -12,11 +12,22 @@
 //   palavras: [{ p: "CADA", i: 2.60, f: 2.85 }, ...]  tempos absolutos (ex.: transcrição do faster-whisper)
 //   porPagina: máximo de palavras por página quando não há "|" (3)
 //   y: centro da legenda em fração da altura (0.60)   tamanho: px (104)   largura: fração útil (0.78)
+// 22/12 (estilos com fonte própria: só valem quando `fonte` vem):
+//   fonte, fonteChave, caixa ("alta" | "baixa" | "natural"), espaco ("0.01em"), entrelinha (1.08), inclinar (2.2 graus, alterna o lado)
+//   cor (branca), corChave (#FFD23F), corContorno (#241612), contorno (0.16 em), corFita (#E3121B), fita (true), escalaChave (1.18)
+import { corDoNome, luminancia, cssAdesivo } from "../destaque.js";
+import { corte, larguraCorte, em, emCaixa, entrelinhaCom } from "../fontes.js";
+
 export default function legenda_adesivo(ctx, c) {
   const { el, tl, EASE, DUR, W, H } = ctx;
   const p = c.props;
   const tam = p.tamanho ?? 104;
   const yc = H * (p.y ?? 0.6);
+  const e = p.fonte ? p : {};
+  const F = corte(e.fonte), FK = corte(e.fonteChave) ?? F;
+  const caixaTxt = e.caixa ?? "alta", esc = e.escalaChave ?? 1.18, ls = em(e.espaco, 0.01), gira = e.inclinar ?? 2.2;
+  const corBase = corDoNome(e.cor, "#FFFFFF"), corK = corDoNome(e.corChave, "#FFD23F");
+  const ct = corDoNome(e.corContorno, "#241612"), traco = e.contorno ?? 0.16;
 
   // 1) lista de palavras com tempos
   let lista = [];
@@ -39,7 +50,7 @@ export default function legenda_adesivo(ctx, c) {
     const chave = !!mch;
     if (chave) t = mch[1] + mch[2];
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);   // ~creat.MTT: mantém a caixa da marca
-    return { ...w, t: cru ? t : t.toUpperCase(), ponto, chave, cru };
+    return { ...w, t: cru ? t : caixaTxt === "alta" ? t.toUpperCase() : emCaixa(t, caixaTxt), ponto, chave, cru };
   });
 
   // 2) páginas
@@ -51,12 +62,19 @@ export default function legenda_adesivo(ctx, c) {
     else ult.push(w);
   }
 
-  const larg = W * (p.largura ?? 0.78);
+  // com fonte própria: a caixa nunca passa da zona segura e a palavra que não quebra encolhe a página (a regra da `legenda`)
+  const larg = F ? Math.min(W * (p.largura ?? 0.78), W - 2 * Math.round(W * 0.111)) : W * (p.largura ?? 0.78);
+  const emDe = (w) => { const f = w.chave ? FK : F; return (larguraCorte(f, w.t + (w.ponto ? "." : ""), 100, ls) / 100 + 0.52) * (w.chave ? esc : 1); };
   paginas.forEach((pag, n) => {
+    const maior = F ? Math.max(...pag.map(emDe)) : 0;
+    const tamPag = maior * tam > larg ? Math.floor(larg / maior) : tam;
+    // a sombra do adesivo desce 0,07 em: as linhas abrem até o contorno de uma não encostar na outra
+    const lh = !F ? "1.08" : Math.max(e.entrelinha ?? 1, entrelinhaCom(pag.map((w) => ({ f: w.chave ? FK : F, t: w.t })), traco / 2, 0.07)).toFixed(4);
     const caixa = el("div", "", c.el, {
       position: "absolute", left: "50%", top: yc + "px", width: larg + "px", marginLeft: -larg / 2 + "px",
-      textAlign: "center", whiteSpace: "normal", fontSize: tam + "px", lineHeight: "1.08", transform: `translateY(-50%) rotate(${n % 2 ? 2.2 : -2.2}deg)`,
-      fontFamily: "'Lilita One', 'Anton', sans-serif", textTransform: "uppercase", letterSpacing: "0.01em",
+      textAlign: "center", whiteSpace: "normal", fontSize: tamPag + "px", lineHeight: lh, transform: `translateY(-50%) rotate(${n % 2 ? gira : -gira}deg)`,
+      fontFamily: F ? F.familia : "'Lilita One', 'Anton', sans-serif", textTransform: caixaTxt === "alta" ? "uppercase" : "none", letterSpacing: ls + "em",
+      ...(F ? { fontWeight: String(F.peso), fontVariantLigatures: "none" } : {}),
     });
     const ini = pag[0].i;
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
@@ -66,15 +84,17 @@ export default function legenda_adesivo(ctx, c) {
     gsap_inicial(caixa);
 
     pag.forEach((w, k) => {
-      const s = el("span", "mk-palavra", caixa, { margin: "0 0.26em", fontSize: w.chave ? "1.18em" : "1em", color: w.chave ? "#FFD23F" : "#FFFFFF",
-        position: "relative", display: "inline-block", WebkitTextStroke: "0.16em #241612", paintOrder: "stroke fill",
-        textShadow: "0 0.07em 0 #241612, 0 0.12em 0.18em rgba(0,0,0,0.45)" });
-      const fita = el("span", "", s, { position: "absolute", left: "-0.12em", right: "-0.12em", top: "0.30em", bottom: "0.02em", background: "#E3121B",
+      const s = el("span", "mk-palavra", caixa, { margin: "0 0.26em", fontSize: w.chave ? esc + "em" : "1em", color: w.chave ? corK : corBase,
+        ...(w.chave && FK && FK !== F ? { fontFamily: FK.familia, fontWeight: String(FK.peso) } : {}),
+        position: "relative", display: "inline-block",
+        ...(F ? cssAdesivo(tamPag * (w.chave ? esc : 1), ct, traco) : { WebkitTextStroke: `${traco}em ${ct}`, paintOrder: "stroke fill",
+          textShadow: `0 0.07em 0 ${ct}, 0 0.12em 0.18em rgba(0,0,0,0.45)` }) });
+      const fita = el("span", "", s, { position: "absolute", left: "-0.12em", right: "-0.12em", top: "0.30em", bottom: "0.02em", background: corDoNome(e.corFita, "#E3121B"), ...(e.fita === false ? { display: "none" } : {}),
         borderRadius: "0.12em", zIndex: "-1", transformOrigin: "0 50%", transform: "scaleX(0) rotate(-2deg)" });
       const txt = el("span", "", s, { position: "relative" }); txt.textContent = w.t;
       if (w.cru) s.style.textTransform = "none";
       s.dataset.i = w.i; s.dataset.f = k < pag.length - 1 ? pag[k + 1].i : fim;
-      if (w.ponto) { const pt = el("span", "", s, { position: "relative", color: "#FFD23F" }); pt.textContent = "."; }
+      if (w.ponto) { const pt = el("span", "", s, { position: "relative", color: corK }); pt.textContent = "."; }
       caixa.style.isolation = "isolate";
       // entrada: opacidade 1 já no 1º quadro; anima escala, subida e blur
       tl.set(s, { opacity: 0 }, c.de);
@@ -90,6 +110,6 @@ export default function legenda_adesivo(ctx, c) {
   function gsap_inicial(caixa) { caixa.style.display = "none"; }
 
   ctx.cue(lista[0].i, "legenda-entra", -14);
-  ctx.exigir({ tipo: "legenda-clara", alvo: `[data-id="${c.id}"] .mk-leg`, de: c.de, ate: c.ate, minimo: 0.5 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `[data-id="${c.id}"] .mk-leg`, de: c.de, ate: c.ate, minimo: Math.min(0.5, 0.9 * Math.min(luminancia(corBase), luminancia(corK))) });
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-leg`, de: c.de, ate: c.ate });
 }

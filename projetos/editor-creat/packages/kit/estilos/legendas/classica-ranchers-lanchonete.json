@@ -1,0 +1,57 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "y": 0.62,
+  "fonte": "ranchers",
+  "tamanho": 122,
+  "cor": "#FFFFFF",
+  "corChave": "#FFC24B",
+  "corContorno": "#5A1607",
+  "contorno": 0.09,
+  "entrada": "pulo",
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Ranchers de lanchonete",
+  "clima": "tropical",
+  "etiquetas": [
+   "classica",
+   "comida",
+   "festa",
+   "lanchonete",
+   "boteco",
+   "retro",
+   "qualquer fundo"
+  ],
+  "descricao": "Letra pintada de lanchonete antiga: hambúrguer, pastel, boteco, feirinha.",
+  "serve": [
+   "comida",
+   "festa"
+  ],
+  "nao_serve": [
+   "institucional",
+   "esporte",
+   "servico"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Ranchers",
+   "arquivos": [
+    "Ranchers-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Ranchers",
+   "peso": 400,
+   "classe": "cartaz"
+  },
+  "contraste": {
+   "claro": 8.42,
+   "escuro": 8.42,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

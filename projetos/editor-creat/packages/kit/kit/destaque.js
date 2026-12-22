@@ -69,7 +69,8 @@ export function corLegivel(cor, contorno = "#000000", alvo = ALVO_LEITURA) {
   if (!/^#[0-9a-f]{6}$/i.test(cor ?? "")) return cor;
   const rgb = [1, 3, 5].map((i) => parseInt(cor.slice(i, i + 2), 16));
   const hex = (v) => "#" + v.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0")).join("").toUpperCase();
-  const claro = contorno.toUpperCase() === "#000000";
+  // 22/12 (contorno colorido dos estilos novos, ex. azul-marinho): a tinta clareia contra contorno escuro e escurece contra claro
+  const claro = luminancia(contorno) < 0.18;
   let k = 1, h = cor;
   for (let n = 0; n < 60 && razaoHex(h, contorno) < alvo; n++) {
     k = claro ? k * 1.01 : k / 1.01;
@@ -84,6 +85,52 @@ export function contornoPara(cor) {
   const l = luminancia(cor);
   const preto = (l + 0.05) / 0.05, branco = 1.05 / (l + 0.05);
   return preto >= 4.5 || preto >= branco ? "#000000" : "#FFFFFF";
+}
+
+// 22/12 (estilos com fonte e contorno próprios): a tinta e o contorno da palavra-chave quando o ESTILO traz o contorno dele
+// (`props.corContorno`). O fundo imediato da letra é esse contorno, então a cor da chave se mede contra ele; cor trocada pelo motor
+// (fundo medido, conserto) que não lê nesse contorno leva o contorno que a separa. Sem `corContorno`: null (vale a conta de sempre).
+export function chaveDoEstilo(p, dq) {
+  if (!/^#[0-9a-f]{6}$/i.test(p?.corContorno ?? "")) return null;
+  const ct = razaoHex(dq.cor, p.corContorno) >= 4.5 ? p.corContorno : (dq.contorno || contornoPara(dq.cor));
+  return { cor: corLegivel(dq.cor, ct), contorno: ct };
+}
+
+// o traço (px) do contorno de um estilo com fonte própria; metade dele fica para fora da letra
+export const tracoEstilo = (px, p = {}) => Math.min(20, Math.max(8, Math.round(px * (p.contorno ?? 0.055))));
+
+// Contorno em ANEL: cópias da letra em volta dela (sombras sem borrão). O -webkit-text-stroke do Chromium junta as pontas em bico
+// (não lê stroke-linejoin em texto) e fonte de cartaz ou pincel, cheia de nós, saía com espinhos no contorno (visto a 100% na
+// Bowlby One e na Permanent Marker). O anel é redondo em qualquer fonte e nunca come a letra. `dy`: anel deslocado (sombra dura).
+function anel(r, cor, dy = 0) {
+  const out = [];
+  for (const [raio, n] of r > 4 ? [[r, Math.max(16, Math.ceil(r * 3))], [r * 0.5, 12]] : [[r, 16]]) {
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      out.push(`${(Math.cos(a) * raio).toFixed(2)}px ${(Math.sin(a) * raio + dy).toFixed(2)}px 0 ${cor}`);
+    }
+  }
+  return out;
+}
+
+// Contorno e sombra do estilo com fonte própria: `contorno` = traço em em do corpo (metade fica para fora da letra), de 4 a 10 px para
+// fora: menos que isso some na cena clara (medido: 1,5:1 com 2 px); mais, a régua de contraste do motor (qa/legenda_contraste,
+// CONTORNO_PX 12) já lê o contorno como letra. `sombra` = "suave" (a de sempre), "dura" (degrau da cor `corSombra`, letra de cartaz)
+// ou "nenhuma". Estilo sem nenhum dos dois campos: a cssLeitura, byte a byte.
+export function cssEstilo(px, cor, p = {}) {
+  if (p.contorno == null && p.sombra == null) return cssLeitura(px, cor);
+  const r = tracoEstilo(px, p) / 2, d = Math.min(10, Math.max(3, Math.round(px * 0.05)));
+  const camadas = anel(r, cor);
+  if (p.sombra === "dura") camadas.push(...anel(r, p.corSombra ?? cor, d), `0 ${Math.round(d * 1.8)}px ${d * 2}px rgba(0, 0, 0, 0.35)`);
+  else if (p.sombra !== "nenhuma" && luminancia(cor) <= 0.5) camadas.push("0 4px 18px rgba(0, 0, 0, 0.45)");
+  return { textShadow: camadas.join(", ") };
+}
+
+// o mesmo anel para o adesivo com fonte própria: até 7 px para fora e um degrau curto da cor do contorno embaixo (mais grosso que
+// isso, a régua de contraste do motor mede o contorno como se fosse a letra)
+export function cssAdesivo(px, cor, traco) {
+  const r = Math.min(7, (px * traco) / 2), dy = Math.min(4, px * 0.04);
+  return { textShadow: [...anel(r, cor), ...anel(r, cor, dy), `0 ${(px * 0.12).toFixed(1)}px ${(px * 0.18).toFixed(1)}px rgba(0, 0, 0, 0.45)`].join(", ") };
 }
 
 // CSS do contorno de leitura: traço grosso + brilho justo da mesma cor (o fundo imediato da letra passa a ser o contorno)

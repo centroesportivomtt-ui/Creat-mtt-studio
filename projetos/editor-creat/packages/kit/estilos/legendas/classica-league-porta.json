@@ -1,0 +1,57 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "y": 0.62,
+  "fonte": "league_gothic",
+  "tamanho": 164,
+  "espaco": "0.01em",
+  "corChave": "#F5D793",
+  "corContorno": "#15100C",
+  "contorno": 0.05,
+  "entrada": "sobe",
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "League de porta de cinema",
+  "clima": "cinematografico",
+  "etiquetas": [
+   "classica",
+   "bastidor",
+   "emocional",
+   "institucional",
+   "cinema",
+   "abertura",
+   "qualquer fundo"
+  ],
+  "descricao": "Letra alta de marquise que sobe na linha: bastidor, abertura, história do negócio.",
+  "serve": [
+   "bastidor",
+   "emocional",
+   "institucional"
+  ],
+  "nao_serve": [
+   "varejo",
+   "servico"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "League Gothic",
+   "arquivos": [
+    "LeagueGothic-VF.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "League Gothic",
+   "peso": 400,
+   "classe": "impacto"
+  },
+  "contraste": {
+   "claro": 13.52,
+   "escuro": 13.52,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

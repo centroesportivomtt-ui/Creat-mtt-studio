@@ -15,6 +15,13 @@
    "leve"
   ],
   "clima": "varejo",
-  "descricao": "Branco limpo com chave rosa: moda, beleza, loja de acessórios."
+  "descricao": "Branco limpo com chave rosa: moda, beleza, loja de acessórios.",
+  "serve": [
+   "varejo"
+  ],
+  "nao_serve": [
+   "comida",
+   "esporte"
+  ]
  }
 }

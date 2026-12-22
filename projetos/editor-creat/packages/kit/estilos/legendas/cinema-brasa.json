@@ -17,6 +17,15 @@
    "noite"
   ],
   "clima": "cinematografico",
-  "descricao": "Chave laranja-brasa com apoio maior embaixo: restaurante, bar, evento à noite."
+  "descricao": "Chave laranja-brasa com apoio maior embaixo: restaurante, bar, evento à noite.",
+  "serve": [
+   "comida",
+   "festa"
+  ],
+  "nao_serve": [
+   "esporte",
+   "servico",
+   "institucional"
+  ]
  }
 }

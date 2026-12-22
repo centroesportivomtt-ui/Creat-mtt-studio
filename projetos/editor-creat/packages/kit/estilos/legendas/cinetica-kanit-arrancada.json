@@ -1,0 +1,59 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "y": 0.66,
+  "fonte": "kanit_corrida",
+  "caixa": "alta",
+  "tamanho": 66,
+  "tamanhoChave": 230,
+  "chaveLargura": 0.74,
+  "corChave": "#C6F432",
+  "corContorno": "#0A0F08",
+  "contorno": 0.07,
+  "porPagina": 4
+ },
+ "ficha": {
+  "titulo": "Arrancada",
+  "clima": "energetico",
+  "etiquetas": [
+   "cinetica",
+   "esporte",
+   "corrida",
+   "moto",
+   "treino",
+   "qualquer fundo"
+  ],
+  "descricao": "Tudo inclinado para a frente: corrida, moto, treino, campeonato.",
+  "serve": [
+   "esporte"
+  ],
+  "nao_serve": [
+   "comida",
+   "varejo",
+   "festa",
+   "servico",
+   "institucional",
+   "emocional"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Kanit",
+   "arquivos": [
+    "Kanit-BlackItalic.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Kanit",
+   "peso": 900,
+   "classe": "grotesca"
+  },
+  "contraste": {
+   "claro": 15.11,
+   "escuro": 15.11,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

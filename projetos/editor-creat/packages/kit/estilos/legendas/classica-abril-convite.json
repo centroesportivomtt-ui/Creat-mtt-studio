@@ -1,0 +1,59 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "y": 0.62,
+  "fonte": "abril",
+  "tamanho": 98,
+  "caixa": "natural",
+  "cor": "#FFF7F0",
+  "corChave": "#FFCFA6",
+  "corContorno": "#3B1420",
+  "contorno": 0.09,
+  "entrada": "sobe",
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Abril de convite",
+  "clima": "emocional",
+  "etiquetas": [
+   "classica",
+   "festa",
+   "emocional",
+   "comida",
+   "convite",
+   "casamento",
+   "jantar",
+   "qualquer fundo"
+  ],
+  "descricao": "Serifa de convite, vinho e pêssego: festa, casamento, jantar especial.",
+  "serve": [
+   "festa",
+   "emocional",
+   "comida"
+  ],
+  "nao_serve": [
+   "esporte",
+   "servico"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Abril Fatface",
+   "arquivos": [
+    "AbrilFatface-Regular.ttf"
+   ],
+   "caixa": "natural",
+   "chave": "Abril Fatface",
+   "peso": 400,
+   "classe": "serifa_impacto"
+  },
+  "contraste": {
+   "claro": 11.27,
+   "escuro": 11.27,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

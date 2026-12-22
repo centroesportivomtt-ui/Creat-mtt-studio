@@ -1,0 +1,55 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "espaco": "0.02em",
+  "fonte": "oswald",
+  "fonteChave": "gloock",
+  "tamanho": 66,
+  "tamanhoChave": 210,
+  "corChave": "#FFCBA4",
+  "corContorno": "#26110A"
+ },
+ "ficha": {
+  "titulo": "Prato",
+  "clima": "cinematografico",
+  "etiquetas": [
+   "cinema",
+   "comida",
+   "emocional",
+   "chef",
+   "restaurante",
+   "cafe",
+   "qualquer fundo"
+  ],
+  "descricao": "Serifa cheia e pêssego: prato sendo montado, chef, vinho, café especial.",
+  "serve": [
+   "comida",
+   "emocional"
+  ],
+  "nao_serve": [
+   "esporte",
+   "servico"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Oswald",
+   "arquivos": [
+    "Oswald-VF.ttf",
+    "Gloock-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Gloock",
+   "peso": 700,
+   "classe": "serifa_editorial"
+  },
+  "contraste": {
+   "claro": 12.56,
+   "escuro": 12.56,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

@@ -1,0 +1,57 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "y": 0.62,
+  "fonte": "knewave",
+  "tamanho": 102,
+  "corChave": "#FFE45C",
+  "corContorno": "#03202F",
+  "corFita": "#F26B0F",
+  "contorno": 0.13,
+  "inclinar": 3,
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Knewave de verão",
+  "clima": "tropical",
+  "etiquetas": [
+   "adesivo",
+   "festa",
+   "comida",
+   "verao",
+   "praia",
+   "acai",
+   "qualquer fundo"
+  ],
+  "descricao": "Pincel de prancha: praia, sorvete, açaí, show de verão.",
+  "serve": [
+   "festa",
+   "comida"
+  ],
+  "nao_serve": [
+   "institucional",
+   "servico",
+   "emocional"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Knewave",
+   "arquivos": [
+    "Knewave-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Knewave",
+   "peso": 400,
+   "classe": "manuscrita"
+  },
+  "contraste": {
+   "claro": 4.8,
+   "escuro": 9.4,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

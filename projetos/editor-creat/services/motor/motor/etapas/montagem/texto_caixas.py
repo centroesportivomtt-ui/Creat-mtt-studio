@@ -12,6 +12,8 @@ contra o canvas do Chromium). As caixas incluem a folga das cantoneiras do ganch
 from __future__ import annotations
 
 import functools
+import json
+import math
 import re
 
 from motor import config
@@ -37,11 +39,68 @@ def _fonte(arquivo: str, px: int):
     return ImageFont.truetype(str(FONTES / arquivo), max(1, int(px)))
 
 
+# 22/12 (tipografia variada): `props.fonte` (estilo de legenda, par tipográfico do filme) é um CORTE de assets/fonts/fontes.json, o
+# mesmo que o kit carrega (kit/fontes.js). A largura sai do MESMO arquivo, no mesmo peso (eixos da fonte variável) e com o mesmo
+# corpo óptico do Chromium. Antes toda legenda era medida como Inter: numa condensada a caixa saía 40% larga demais e numa
+# grotesca larga saía curta (a legenda cobria o rosto sem ninguém saber). Prova: tests/test_tipografia_medida.py (erro até 3%).
+@functools.lru_cache(maxsize=1)
+def cortes() -> dict:
+    """{corte: ficha} de assets/fonts/fontes.json; {} se o manifesto não abre (tudo volta à fonte do modelo)."""
+    try:
+        return json.loads((FONTES / "fontes.json").read_text(encoding="utf-8")).get("cortes") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def corte_ou(props: dict, campo: str, padrao: str) -> str:
+    """O corte pedido em `props[campo]` se ele existe no kit; senão `padrao` (o que o kit também faz)."""
+    c = props.get(campo)
+    return c if isinstance(c, str) and c in cortes() else padrao
+
+
+@functools.lru_cache(maxsize=128)
+def _fonte_corte(ident: str, opsz: float | None):
+    """A fonte do corte a 1000 px, com o peso dele. `opsz`: o corpo em que o texto vai à tela (o Chromium casa o eixo óptico)."""
+    from PIL import ImageFont
+    c = cortes()[ident]
+    f = ImageFont.truetype(str(FONTES / c["arquivo"]), 1000)
+    if c.get("eixos"):
+        f.set_variation_by_axes([min(mx, max(mn, c["peso"])) if tag == "wght" else min(mx, max(mn, opsz or pad)) if tag == "opsz" else pad
+                                 for tag, mn, pad, mx in c["eixos"]])
+    return f
+
+
+def _largura_corte(txt: str, ident: str, px: float, ls_em: float) -> float:
+    tem_opsz = any(e[0] == "opsz" for e in cortes()[ident].get("eixos") or [])
+    f = _fonte_corte(ident, float(round(px)) if tem_opsz else None)
+    try:
+        w = float(f.getlength(txt, features=["-liga", "-clig"]))
+    except (KeyError, ValueError, OSError):            # Pillow sem a libraqm: sem as opções de ligadura (kerning da tabela kern)
+        w = float(f.getlength(txt))
+    return w * px / 1000.0 + ls_em * px * len(txt)
+
+
+def _em(v, padrao: float = 0.0) -> float:
+    """"0.02em" -> 0.02 (o `em` de kit/fontes.js)."""
+    m = re.match(r"\s*(-?\d*\.?\d+)", str(v)) if v is not None else None
+    return float(m.group(1)) if m else padrao
+
+
+def _na_caixa(t: str, caixa: str) -> str:
+    return t.upper() if caixa == "alta" else t.lower().replace("r$", "R$") if caixa == "baixa" else t
+
+
 def largura(txt: str, arquivo: str, px: float, ls_em: float = 0.0) -> float:
-    """Largura em px do texto numa linha (com letter-spacing em em, como o CSS: um espaçamento por letra)."""
+    """Largura em px do texto numa linha (com letter-spacing em em, como o CSS: um espaçamento por letra). `arquivo`: o arquivo
+    de sempre (Anton, Inter) ou o nome de um corte de fontes.json."""
     if not txt:
         return 0.0
     px = max(1.0, float(px))
+    if arquivo in cortes():
+        try:
+            return _largura_corte(txt, arquivo, px, ls_em)
+        except Exception:  # noqa: BLE001 - arquivo da fonte ausente ou ilegível: a média conservadora de baixo
+            return (0.62 + ls_em) * px * len(txt)
     try:
         f = _fonte(arquivo, 100)
         w100 = float(f.getlength(txt))
@@ -72,6 +131,7 @@ def tamanho_gancho(props: dict, W: int = W_PADRAO) -> list[float]:
     x0 = props.get("x", ZONA["margem"])
     larg = min(W * float(props.get("largura") or 0.84), W - x0 - ZONA["direita"] - 8)
     troca = props.get("troca") or None
+    fonte = corte_ou(props, "fonte", ANTON)
     out = []
     for linha in props.get("linhas") or []:
         ps = _palavras_gancho(linha)
@@ -85,24 +145,44 @@ def tamanho_gancho(props: dict, W: int = W_PADRAO) -> list[float]:
         pt = "." if any(w["ponto"] for w in ps) else ""
         tams = []
         for v in versoes:
-            w100 = largura(v + pt, ANTON, 100)
+            w100 = largura(v + pt if fonte == ANTON else (v + pt).upper(), fonte, 100)
             tams.append(max(34, min(float(props.get("maximo") or 300), int((larg / 1.03) / max(1e-6, w100) * 100))))
         out.append(float(min(tams)))
     return out
+
+
+def _vaos_gancho(props: dict, tams: list[float], gap: float) -> list[float]:
+    """O vão entre as linhas do título: `gap`; com fonte própria, o que a tinta e o contorno das duas linhas pedem (gancho.js)."""
+    F = corte_ou(props, "fonte", ANTON)
+    if F == ANTON:
+        return [gap] * max(0, len(tams) - 1)
+    out, pe = [], 0.0
+    base = (0.92 - 1.2) / 2 + float(cortes()[F]["sobe"])
+    troca = props.get("troca") or {}
+    for ln, px in zip(props.get("linhas") or [], tams):
+        ps = _palavras_gancho(ln)
+        txt = " ".join(w["t"] for w in ps) + (f" {troca.get('para', '')}." if troca else "") + ("." if any(w["ponto"] for w in ps) else "")
+        a, d = (v / 100 for v in _tinta(txt.upper(), F, 100))
+        fora = traco_estilo(px, {"contorno": 0.08}) / 2
+        out.append(max(gap, math.floor(pe + (a - base) * px + fora + gap + 0.5)))
+        pe = (d - (0.92 - base)) * px + fora
+    return out[1:]
 
 
 def caixa_gancho(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
     """(x0, y0, x1, y1) do título do gancho com as cantoneiras, em px do quadro."""
     tams = tamanho_gancho(props, W)
     gap = float(props.get("entrelinha") or 6)
-    linhas = sum(t * 0.92 for t in tams) + gap * max(0, len(tams) - 1)
+    linhas = sum(t * 0.92 for t in tams) + sum(_vaos_gancho(props, tams, gap))
     # o kit centra o bloco com a sobrelinha contada como 28 + 18 px, mas no DOM ela ocupa a linha inteira da JetBrains Mono
     # (28 px x 1,32 + 18 = 55 px): o pé real do bloco fica 9 px abaixo da conta do kit (medido no Super Kal v5)
     alt_kit = (28 + 18 if props.get("sobrelinha") else 0) + linhas
     alt_real = (SOBRELINHA_REAL if props.get("sobrelinha") else 0) + linhas
     yc = H * float(props.get("y", GANCHO_Y))
     x0 = float(props.get("x", ZONA["margem"]))
-    larg = max([largura(" ".join(w["t"] for w in _palavras_gancho(ln)), ANTON, t) for ln, t in zip(props.get("linhas") or [], tams)] or [0])
+    fonte = corte_ou(props, "fonte", ANTON)
+    alta = (lambda t: t) if fonte == ANTON else str.upper      # com fonte própria a medida é a da caixa alta que vai à tela
+    larg = max([largura(alta(" ".join(w["t"] for w in _palavras_gancho(ln))), fonte, t) for ln, t in zip(props.get("linhas") or [], tams)] or [0])
     top = round(yc - alt_kit / 2)
     return (x0 - GANCHO_FOLGA, top - GANCHO_FOLGA, x0 + larg + GANCHO_FOLGA, top + alt_real + GANCHO_FOLGA)
 
@@ -130,6 +210,9 @@ def _curta(t: str) -> bool:
 
 def _palavras_cineticas(props: dict) -> list[dict]:
     cruas = []
+    proprio = bool(props.get("fonte"))                 # os campos do estilo só valem com `fonte` (a regra do kit)
+    cx_p = str(props.get("caixa") or "baixa") if proprio else "baixa"
+    cx_k = str(props.get("caixaChave") or cx_p) if proprio else "baixa"
     for w in props.get("palavras") or []:
         t = str(w.get("p", "")).strip()
         chave = bool(w.get("chave"))
@@ -143,7 +226,7 @@ def _palavras_cineticas(props: dict) -> list[dict]:
             continue
         i = float(w.get("i", 0))
         f = float(w.get("f", i + 0.25))
-        cruas.append({"t": t if cru else t.lower(), "i": i, "f": f if f > i else i + 0.25, "chave": chave})
+        cruas.append({"t": t if cru else _na_caixa(t, cx_k if chave else cx_p), "i": i, "f": f if f > i else i + 0.25, "chave": chave})
     cruas.sort(key=lambda w: w["i"])
     lista, k = [], 0
     while k < len(cruas):
@@ -186,6 +269,11 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     cx = (L + R) / 2
     larg = min(W * float(props.get("largura") or 0.78), R - L)
     pL, pR = cx - larg / 2, cx + larg / 2
+    F = corte_ou(props, "fonte", INTER_BLACK)           # 22/12: o corte do estilo; sem ele, a Inter Black apertada de sempre
+    FK = corte_ou(props, "fonteChave", F) if F != INTER_BLACK else INTER_BLACK
+    ls, lsK = (-0.035, -0.055) if F == INTER_BLACK else (_em(props.get("espaco")), _em(props.get("espacoChave"), _em(props.get("espaco"))))
+    balanco = 0.7 if F == INTER_BLACK or props.get("balanco") is None else float(props["balanco"])
+    gira = 0.0 if F == INTER_BLACK else max(-4.0, min(4.0, float(props.get("inclinar") or 0)))
     hb, passo, degrau, folgaK, vao = tam * 1.08, tam * 1.12, tam * 0.22, tam * 0.12, tam * 0.32
     out = []
     pags = paginas_cineticas_kit(props)
@@ -194,13 +282,17 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
         sk = tamK
         for j, w in enumerate(pag):
             if j == k:
-                w100 = largura(w["t"], INTER_BLACK, 100, -0.055)
+                w100 = largura(w["t"], FK, 100, lsK)
                 alvo = min(W * float(props.get("chaveLargura") or 0.62), R - L - 8)
                 cabe = int((R - L - 8) / max(1e-6, w100) * 100)
                 sk = min(cabe, max(tam * 1.8, min(tamK, int(alvo / max(1e-6, w100) * 100))))
-                w["w"], w["h"] = largura(w["t"], INTER_BLACK, sk, -0.055), sk * 0.96
+                w["w"], w["h"] = largura(w["t"], FK, sk, lsK), sk * 0.96
+                if F != INTER_BLACK:                   # o ar da gigante com o contorno (a conta de legenda_cinetica.js)
+                    ta, td = (v / 100 for v in _tinta(w["t"], FK, 100))
+                    linha, fora = float(cortes()[FK]["sobe"]) - 0.12, traco_estilo(sk, props) / 2
+                    w["ar"] = (max(0.0, (ta - linha) * sk + fora), max(0.0, (td - (0.96 - linha)) * sk + fora))
             else:
-                w["w"], w["h"] = largura(w["t"], INTER_BLACK, tam, -0.035), hb
+                w["w"], w["h"] = largura(w["t"], F, tam, ls), hb
 
         def em_linhas(ws):
             linhas = []
@@ -214,7 +306,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
         def por_linha(linha, r, y):
             lado = -1 if r % 2 == 0 else 1
             rw = sum(w["w"] for w in linha) + vao * (len(linha) - 1)
-            x0 = cx + lado * tam * 0.7 - rw / 2
+            x0 = cx + lado * tam * balanco - rw / 2
             x0 = min(max(x0, pL), pR - rw)
             for j, w in enumerate(linha):
                 w["x"], w["y"] = x0, y - (degrau if j == 1 else 0)
@@ -232,9 +324,9 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
         if k >= 0:
             ch = pag[k]
             if lA:
-                y += folgaK - (passo - hb)
+                y += folgaK - (passo - hb) + ch.get("ar", (0.0, 0.0))[0]
             ch["x"], ch["y"] = cx - ch["w"] / 2, y
-            y += ch["h"] + folgaK
+            y += ch["h"] + folgaK + (ch.get("ar", (0.0, 0.0))[1] if lD else 0.0)
         for ln in lD:
             d = degrau if len(ln) == 2 else 0
             por_linha(ln, r, y + d)
@@ -244,7 +336,8 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
         base = max(w["y"] + w["h"] for w in pag)
         prox = pags[n + 1][0]["i"] if n + 1 < len(pags) else None
         out.append({"i": pag[0]["i"], "f": pag[-1]["f"], "prox": prox,
-                    "rects": [(w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"]) for w in pag],
+                    "rects": [_girado((w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"]), gira if j == k else 0.0, eixo=0.55)
+                              for j, w in enumerate(pag)],
                     "topo": topo, "base": base, "topoZ": topoZ, "baseZ": baseZ})
     return out
 
@@ -257,6 +350,183 @@ def posicionar(pagina: dict, y: float, H: int = H_PADRAO) -> list[tuple[float, f
     if pagina["base"] + dy > pagina["baseZ"]:
         dy = pagina["baseZ"] - pagina["base"]
     return [(a, b + dy, c, d + dy) for a, b, c, d in pagina["rects"]]
+
+
+# ---------------------------------------------------------------- 22/12: legenda, adesivo e cinema com fonte própria (a conta do kit)
+def _girado(r: tuple, graus: float, centro: tuple | None = None, eixo: float = 0.5) -> tuple[float, float, float, float]:
+    """A caixa que envolve `r` girada de `graus` em torno de `centro` (padrão: o meio dela, com a altura em `eixo`)."""
+    if not graus:
+        return r
+    ox, oy = centro or ((r[0] + r[2]) / 2, r[1] + (r[3] - r[1]) * eixo)
+    a = math.radians(graus)
+    pts = [(ox + (x - ox) * math.cos(a) - (y - oy) * math.sin(a), oy + (x - ox) * math.sin(a) + (y - oy) * math.cos(a))
+           for x in (r[0], r[2]) for y in (r[1], r[3])]
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _tokens_pagina(props: dict, caixa: str) -> list[list[dict]]:
+    """Páginas de `legenda` e `legenda_adesivo` como o kit as monta: `quebra` ou `porPagina`, sem o ponto final (que vira um
+    "." à parte), `*palavra*` = chave, `~marca` com a caixa original."""
+    por = int(props.get("porPagina") or 3)
+    pags: list[list[dict]] = []
+    for w in props.get("palavras") or []:
+        t = str(w.get("p", ""))
+        ponto = bool(re.search(r"\.\*?$", t))
+        t = re.sub(r"\.(\*?)$", r"\1", t)
+        m = re.match(r"^\*(.*)\*([,;:!?]*)$", t)
+        chave = bool(m)
+        if m:
+            t = m.group(1) + m.group(2)
+        cru = t.startswith("~")
+        t = t[1:] if cru else _na_caixa(t, caixa)
+        i = float(w.get("i", 0))
+        item = {"t": t + ("." if ponto else ""), "chave": chave, "i": i, "f": float(w.get("f", i + 0.25))}
+        if not pags or w.get("quebra") or len(pags[-1]) >= por:
+            pags.append([item])
+        else:
+            pags[-1].append(item)
+    return pags
+
+
+# (margem de cada palavra em em, escala da chave, espaço, graus) do modelo quando o estilo não diz
+_FLUXO = {"legenda": (0.12, 1.22, 0.0, 0.0), "legenda_adesivo": (0.26, 1.18, 0.01, 2.2)}
+
+
+def traco_estilo(px: float, props: dict) -> int:
+    """O traço (px) do contorno de um estilo com fonte própria (tracoEstilo de kit/destaque.js): metade fica fora da letra."""
+    return min(20, max(8, math.floor(px * float(props.get("contorno") or 0.055) + 0.5)))
+
+
+def _entrelinha(pag: list[dict], fora: float, pe: float) -> float:
+    """A menor entrelinha em que o contorno de uma linha não encosta na outra (entrelinhaCom de kit/fontes.js)."""
+    sobras = []
+    for w in pag:
+        a, d = (v / 100 for v in _tinta(re.sub(r"\.$", "", w["t"]), w["fonte"], 100))
+        c = cortes()[w["fonte"]]
+        sobras.append(max(a - float(c["sobe"]), d + pe - float(c["desce"])))
+    return 1.2 + 2 * (max(sobras) + fora + 0.015)
+
+
+def layout_fluxo(props: dict, modelo: str, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dict]:
+    """`legenda` e `legenda_adesivo` com `fonte` própria: uma entrada por página, com a caixa de cada palavra (a linha quebra
+    como no Chromium: palavras em sequência até a largura útil, centradas, alinhadas pela linha de base)."""
+    marg, esc_p, ls_p, gira_p = _FLUXO[modelo]
+    F = corte_ou(props, "fonte", ANTON)
+    FK = corte_ou(props, "fonteChave", F)
+    esc, lh_min, ls = float(props.get("escalaChave") or esc_p), float(props.get("entrelinha") or 1.0), _em(props.get("espaco"), ls_p)
+    gira = float(props["inclinar"]) if props.get("inclinar") is not None else gira_p
+    tam = float(props.get("tamanho") or 104)
+    larg = min(W * float(props.get("largura") or 0.78), W - 2 * round(W * 0.111))
+    pags = _tokens_pagina(props, str(props.get("caixa") or "alta"))
+    ficha = cortes()
+
+    def alturas(ident: str, px: float, lh: float) -> tuple[float, float]:      # (acima, abaixo) da linha de base na caixa da palavra
+        sobe = float((ficha.get(ident) or {}).get("sobe", 0.95))
+        a = px * ((lh - 1.2) / 2 + sobe)
+        return a, px * lh - a
+    out = []
+    for n, pag in enumerate(pags):
+        for w in pag:
+            w["fonte"], w["esc"] = (FK, esc) if w["chave"] else (F, 1.0)
+        maior = max((largura(w["t"], w["fonte"], 100, ls) / 100 + 2 * marg) * w["esc"] for w in pag)
+        px = float(int(larg / maior)) if maior * tam > larg else tam
+        lh = max(lh_min, _entrelinha(pag, float(props.get("contorno") or 0.16) / 2, 0.07) if modelo == "legenda_adesivo" else
+                 _entrelinha(pag, traco_estilo(px, props) / 2 / px, 0.05 if props.get("sombra") == "dura" else 0.0))
+        linhas: list[list[dict]] = []
+        usado = 0.0
+        for w in pag:
+            w["px"] = px * w["esc"]
+            w["w"] = largura(w["t"], w["fonte"], w["px"], ls)
+            cheio = w["w"] + 2 * marg * w["px"]
+            if linhas and usado + cheio <= larg + 0.5:
+                linhas[-1].append(w)
+                usado += cheio
+            else:
+                linhas.append([w])
+                usado = cheio
+        rects, y = [], 0.0
+        for ln in linhas:
+            alts = [alturas(w["fonte"], w["px"], lh) for w in ln] + [alturas(F, px, lh)]
+            acima, abaixo = max(a for a, _ in alts), max(b for _, b in alts)
+            x = W / 2 - sum(w["w"] + 2 * marg * w["px"] for w in ln) / 2
+            for w, (a, b) in zip(ln, alts):
+                x += marg * w["px"]
+                rects.append((x, y + acima - a, x + w["w"], y + acima + b))
+                x += w["w"] + marg * w["px"]
+            y += acima + abaixo
+        lado = -1 if modelo == "legenda_adesivo" and n % 2 == 0 else 1
+        rects = [_girado(r, lado * gira, (W / 2, y / 2)) for r in rects]
+        prox = pags[n + 1][0]["i"] if n + 1 < len(pags) else None
+        # o kit centra o bloco em `y` sem prender na zona: a caixa prevista também não (topo e base simétricos em volta do centro)
+        out.append({"i": pag[0]["i"], "f": pag[-1]["f"], "prox": prox, "rects": rects, "topo": 0.0, "base": y, "topoZ": 0.0, "baseZ": float(H),
+                    "px": px})
+    return out
+
+
+def _tinta(txt: str, ident: str, px: float) -> tuple[float, float]:
+    """(acima, abaixo) da linha de base que as letras de `txt` ocupam (o actualBoundingBox do canvas)."""
+    try:
+        if ident in cortes():
+            b = _fonte_corte(ident, float(round(px))).getbbox(txt, anchor="ls")
+            return -b[1] * px / 1000.0, b[3] * px / 1000.0
+        b = _fonte(ident, 100).getbbox(txt, anchor="ls")
+        return -b[1] * px / 100.0, b[3] * px / 100.0
+    except Exception:  # noqa: BLE001
+        return 0.74 * px, 0.2 * px
+
+
+def layout_cinema(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dict]:
+    """`legenda_cinema` com `fonte` própria: as linhas da página (apoio, frase-chave, apoio) empilhadas pela tinta, como o kit."""
+    F, FK = corte_ou(props, "fonte", INTER), corte_ou(props, "fonteChave", "instrument_italica")
+    ls = _em(props.get("espaco"), 0.2)
+    tam, tamK = float(props.get("tamanho") or round(H * 0.022)), float(props.get("tamanhoChave") or round(H * 0.085))
+    L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
+    larg = min(W * float(props.get("largura") or 0.8), R - L)
+    cx_l, cx_k = str(props.get("caixa") or "alta"), str(props.get("caixaChave") or "baixa")
+    ws = []
+    for w in props.get("palavras") or []:
+        t = str(w.get("p", "")).strip()
+        m = re.match(r"^\*(.+)\*([,;:!?.]*)$", t)
+        chave = bool(w.get("chave")) or bool(m)
+        t = m.group(1) + m.group(2) if m else t
+        cru = t.startswith("~")
+        if t.strip("~"):
+            ws.append({"t": t[1:] if cru else _na_caixa(t, cx_k if chave else cx_l), "chave": chave})
+    if not ws:
+        return []
+
+    def linhas(itens: list[dict], px: float) -> list[dict]:
+        out: list[list[str]] = []
+        for w in itens:
+            if out and largura(" ".join(out[-1] + [w["t"]]), F, px, ls) - ls * px <= larg:
+                out[-1].append(w["t"])
+            else:
+                out.append([w["t"]])
+        return [{"w": largura(" ".join(ln), F, px, ls) - ls * px, "v": _tinta(" ".join(ln), F, px)} for ln in out]
+    k = next((j for j, w in enumerate(ws) if w["chave"]), -1)
+    itens = []
+    if k < 0:
+        itens = [{**ln, "gap": tam * 0.62} for ln in linhas(ws, tam)]
+    else:
+        pxA, pxB = round(tam * float(props.get("acima") or 1.0)), round(tam * float(props.get("abaixo") or 1.3))
+        itens += [{**ln, "gap": pxA * 0.55} for ln in linhas(ws[:k], pxA)]
+        w100 = max(1e-6, largura(ws[k]["t"], FK, 100))
+        alvo = min(W * float(props.get("chaveLargura") or 0.8), R - L - 8)
+        sk = max(round(tam * 1.6), min(tamK, int(alvo / w100 * 100)))
+        sk = min(sk, int((R - L - 8) / w100 * 100))
+        itens.append({"w": largura(ws[k]["t"], FK, sk), "v": _tinta(ws[k]["t"], FK, sk), "gap": tam * 0.5})
+        itens += [{**ln, "gap": pxB * 0.55} for ln in linhas(ws[k + 1:], pxB)]
+    rects, y = [], 0.0
+    for j, it in enumerate(itens):
+        if j:
+            y += max(itens[j - 1]["gap"], it["gap"])
+        x = min(max(W / 2 - it["w"] / 2, L), R - it["w"])
+        alt = it["v"][0] + it["v"][1]
+        rects.append((x, y, x + it["w"], y + alt))
+        y += alt
+    topoZ = max(ZONA["topo"] + 12, H * props["topo"] if props.get("topo") is not None else 0)
+    baseZ = min(H - ZONA["base"] - 12, H * props["base"] if props.get("base") is not None else float("inf"))
+    return [{"i": None, "f": None, "rects": rects, "topo": 0.0, "base": y, "topoZ": topoZ, "baseZ": baseZ, "y_padrao": 0.72}]
 
 
 # ---------------------------------------------------------------- legenda cinema / legenda simples (aproximadas)
@@ -299,7 +569,15 @@ def layout_legenda(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
             fim = min(pg["prox"], pg["f"] + 1.2) if pg["prox"] is not None else ate
             pg["de"], pg["ate"] = max(de, pg["i"]), min(ate, fim)
         return [pg for pg in pags if pg["ate"] > pg["de"]]
-    pags = layout_bloco(p, camada.get("modelo", "legenda"), W, H)
+    if p.get("fonte") in cortes() and camada.get("modelo") in _FLUXO:      # 22/12: a conta exata, página a página
+        pags = layout_fluxo(p, camada["modelo"], W, H)
+        for pg in pags:
+            pg["de"], pg["ate"] = max(de, pg["i"]), min(ate, pg["prox"] if pg["prox"] is not None else ate)
+        return [pg for pg in pags if pg["ate"] > pg["de"]]
+    if p.get("fonte") in cortes() and camada.get("modelo") == "legenda_cinema":
+        pags = layout_cinema(p, W, H)
+    else:
+        pags = layout_bloco(p, camada.get("modelo", "legenda"), W, H)
     for pg in pags:
         pg["de"], pg["ate"] = de, ate
     return pags
@@ -310,7 +588,8 @@ def caixa_rotulo(props: dict, W: int = W_PADRAO) -> tuple[float, float, float, f
     tam = float(props.get("tam") or 30)
     x = max(ZONA["esquerda"], min(float(props.get("x", 60)), W - ZONA["direita"] - 260))
     y = float(props.get("y", 400))
-    w = 18 + 16 + 14 + largura(str(props.get("titulo", "")), INTER_BLACK, tam, 0.03) + 22
+    fonte = corte_ou(props, "fonte", INTER_BLACK)
+    w = 18 + 16 + 14 + largura(str(props.get("titulo", "")), fonte, tam, 0.03 if fonte == INTER_BLACK else 0.01) + 22
     h = 28 + tam * 1.21 + ((3 + float(props.get("tamSub") or 18) * 1.3) if props.get("sub") else 0)
     return (x, y, min(W - ZONA["direita"], x + w), y + h)
 
@@ -329,6 +608,8 @@ def caixa_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float
 # (palavra_tela.js, palavra_cores.js, minimapa.js). Por que: nos 116 EDLs do ar a sobreposição só era vista no quadro pronto.
 def _alt_desenho(txt: str, arquivo: str, px: float) -> float:
     """Altura do desenho das letras (ascendente + descendente reais) em px, como o measureText do canvas."""
+    if arquivo in cortes():
+        return sum(_tinta(txt or "H", arquivo, float(px)))
     try:
         f = _fonte(arquivo, 100)
         b = f.getbbox(txt or "H")
@@ -343,35 +624,40 @@ def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tup
     cru = str(props.get("texto") or "").strip().upper()
     L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
     larg, cx = R - L, (L + R) / 2
-    h100 = max(1e-6, _alt_desenho("H", ANTON, 100))
+    F = corte_ou(props, "fonte", ANTON)
+    h100 = max(1e-6, _alt_desenho("H", F, 100))
     alvo = int(float(props.get("altura") or 0.09) * H / (h100 / 100))
 
     def cabe(ls):
-        return int(min((larg * 0.98) / 1.08 / max(1e-6, largura(s, ANTON, 100) / 100) for s in ls))
+        return int(min((larg * 0.98) / 1.08 / max(1e-6, largura(s, F, 100) / 100) for s in ls))
     linhas = [s.strip() for s in cru.split("|") if s.strip()][:2] if "|" in cru else [cru]
     if len(linhas) == 1 and cabe(linhas) < alvo * 0.8 and " " in cru:
         ps = cru.split()
         linhas = min(([" ".join(ps[:k]), " ".join(ps[k:])] for k in range(1, len(ps))),
-                     key=lambda par: max(largura(par[0], ANTON, 100), largura(par[1], ANTON, 100)))
+                     key=lambda par: max(largura(par[0], F, 100), largura(par[1], F, 100)))
     px = min(alvo, cabe(linhas))
-    pd, vao = round(px * 0.05), round(px * 0.1)
-    alt = sum(_alt_desenho(s, ANTON, px) for s in linhas) + vao * (len(linhas) - 1)
+    pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.09}) if F != ANTON else 0)
+    alt = sum(_alt_desenho(s, F, px) for s in linhas) + vao * (len(linhas) - 1)
     topo = round(H * float(props.get("y") or 0.7) - alt / 2)
     topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * 0.06)))
-    w = max(largura(s, ANTON, px) for s in linhas)
+    w = max(largura(s, F, px) for s in linhas)
     return (cx - w / 2 - pd, topo - pd, cx + w / 2 + pd, topo + alt + pd)
 
 
 def caixa_palavra_cores(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
     """palavra_cores.js: Inter Black com ~62% da largura (máx. 330 px), centro em y 0,60, com o pulinho das letras (14%)."""
     txt = str(props.get("texto") or "")
+    F = corte_ou(props, "fonte", INTER_BLACK)
+    txt = txt if F == INTER_BLACK else txt.strip().lower()
     L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
-    w100 = max(1e-6, largura(txt, INTER_BLACK, 100))
+    # com fonte própria a largura é a soma das letras (cada uma é uma caixa no kit, sem o kerning do par)
+    mede = (lambda px: largura(txt, F, px)) if F == INTER_BLACK else (lambda px: sum(largura(ch, F, px, 0.04) for ch in txt))
+    w100 = max(1e-6, mede(100))
     px = int(min(float(props.get("maior") or 330), float(props.get("largura") or 0.62) * W / (w100 / 100), (R - L - 8) / (w100 / 100)))
-    alt, hop = _alt_desenho(txt, INTER_BLACK, px), round(px * 0.14)
+    alt, hop = _alt_desenho(txt, F, px), round(px * 0.14)
     topo = round(H * float(props.get("y") or 0.6) - alt / 2)
     topo = max(ZONA["topo"] + 16 + hop, min(topo, H - ZONA["base"] - 20 - alt))
-    w = largura(txt, INTER_BLACK, px)
+    w = mede(px)
     cx = (L + R) / 2
     return (cx - w / 2, topo - hop, cx + w / 2, topo + alt)
 

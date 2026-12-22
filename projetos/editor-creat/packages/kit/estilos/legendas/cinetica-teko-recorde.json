@@ -1,0 +1,59 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "y": 0.66,
+  "fonte": "teko",
+  "caixa": "alta",
+  "tamanho": 104,
+  "tamanhoChave": 380,
+  "chaveLargura": 0.7,
+  "corChave": "#FF6A2B",
+  "corContorno": "#0C0C0E",
+  "contorno": 0.05,
+  "porPagina": 4
+ },
+ "ficha": {
+  "titulo": "Recorde",
+  "clima": "energetico",
+  "etiquetas": [
+   "cinetica",
+   "esporte",
+   "academia",
+   "recorde",
+   "treino",
+   "qualquer fundo"
+  ],
+  "descricao": "Número de camisa, enorme e laranja: marca pessoal, repetição, carga.",
+  "serve": [
+   "esporte"
+  ],
+  "nao_serve": [
+   "comida",
+   "varejo",
+   "festa",
+   "servico",
+   "institucional",
+   "emocional"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Teko",
+   "arquivos": [
+    "Teko-VF.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Teko",
+   "peso": 700,
+   "classe": "impacto"
+  },
+  "contraste": {
+   "claro": 6.84,
+   "escuro": 6.84,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

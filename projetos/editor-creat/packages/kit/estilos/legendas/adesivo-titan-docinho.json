@@ -1,0 +1,58 @@
+{
+ "modelo": "legenda_adesivo",
+ "props": {
+  "y": 0.62,
+  "fonte": "titan",
+  "tamanho": 98,
+  "corChave": "#FFE45C",
+  "corContorno": "#5B1233",
+  "corFita": "#E23E7E",
+  "contorno": 0.16,
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Titan de docinho",
+  "clima": "varejo",
+  "etiquetas": [
+   "adesivo",
+   "comida",
+   "festa",
+   "varejo",
+   "doceria",
+   "bolo",
+   "infantil",
+   "qualquer fundo"
+  ],
+  "descricao": "Gorda e rosa-framboesa: doceria, bolo, festa infantil.",
+  "serve": [
+   "comida",
+   "festa",
+   "varejo"
+  ],
+  "nao_serve": [
+   "esporte",
+   "institucional",
+   "servico"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Titan One",
+   "arquivos": [
+    "TitanOne-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Titan One",
+   "peso": 400,
+   "classe": "arredondada"
+  },
+  "contraste": {
+   "claro": 5.87,
+   "escuro": 8.88,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

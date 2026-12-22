@@ -1,0 +1,57 @@
+{
+ "modelo": "legenda_cinema",
+ "props": {
+  "espaco": "-0.01em",
+  "fonte": "bricolage",
+  "fonteChave": "bricolage",
+  "caixa": "natural",
+  "caixaChave": "baixa",
+  "tamanho": 70,
+  "tamanhoChave": 190,
+  "corChave": "#9BE0FF",
+  "corContorno": "#0D1820"
+ },
+ "ficha": {
+  "titulo": "Obra",
+  "clima": "corporativo",
+  "etiquetas": [
+   "cinema",
+   "servico",
+   "institucional",
+   "bastidor",
+   "arquitetura",
+   "engenharia",
+   "qualquer fundo"
+  ],
+  "descricao": "Uma voz só, com sotaque de projeto: arquitetura, engenharia, tecnologia.",
+  "serve": [
+   "servico",
+   "institucional",
+   "bastidor"
+  ],
+  "nao_serve": [
+   "festa",
+   "comida"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Bricolage Grotesque",
+   "arquivos": [
+    "BricolageGrotesque-VF.ttf"
+   ],
+   "caixa": "natural",
+   "chave": "Bricolage Grotesque",
+   "peso": 800,
+   "classe": "grotesca"
+  },
+  "contraste": {
+   "claro": 12.72,
+   "escuro": 12.72,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

@@ -1099,11 +1099,22 @@ def modelos_legenda() -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for js in sorted((config.KIT / "kit" / "modelos").glob("legenda*.js")):
         try:
-            props = set(re.findall(r"\bp\.([A-Za-z_][A-Za-z0-9_]*)", js.read_text(encoding="utf-8")))
+            txt = js.read_text(encoding="utf-8")
         except OSError:
             continue
+        props = set(re.findall(r"\bp\.([A-Za-z_][A-Za-z0-9_]*)", txt))
+        if "p.fonte ? p : {}" in txt:                   # 22/12: `e` são os props do estilo com fonte própria
+            props |= set(re.findall(r"\be\.([A-Za-z_][A-Za-z0-9_]*)", txt))
+            if "cssEstilo(" in txt:                     # contorno e sombra são lidos em kit/destaque.js (cssEstilo)
+                props |= {"contorno", "sombra", "corSombra"}
         out[js.stem] = props - _PROPS_DADOS
     return out
+
+
+def fontes_do_kit() -> dict:
+    """{corte: ficha} de packages/kit/assets/fonts/fontes.json (22/12), o que `fonte` e `fonteChave` aceitam."""
+    from motor.etapas.montagem.texto_caixas import cortes
+    return cortes()
 
 
 def _regra_prop(modelo: str, nome: str) -> tuple:
@@ -1111,10 +1122,29 @@ def _regra_prop(modelo: str, nome: str) -> tuple:
     escolha fixa ou número com faixa. A legenda revelada mede em pixels; as outras, em fração da altura."""
     if nome.startswith("cor"):
         return ("cor",)
-    if nome in ("veu", "letras"):
+    if nome in ("veu", "letras", "fita"):
         return ("bool",)
-    if nome == "espaco":
+    if nome in ("espaco", "espacoChave"):
         return ("em",)
+    # 22/12 (estilos com fonte própria)
+    if nome in ("fonte", "fonteChave"):
+        return ("fonte",)
+    if nome in ("caixa", "caixaChave"):
+        return ("escolha", {"alta", "baixa", "natural"})
+    if nome == "sombra":
+        return ("escolha", {"suave", "dura", "nenhuma"})
+    if nome == "entrada" and modelo != "legenda_revelada":
+        return ("escolha", {"pulo", "bate", "sobe", "seca"})
+    if nome == "contorno":
+        return ("num", 0.04, 0.2)
+    if nome == "inclinar":
+        return ("num", -4, 4)
+    if nome == "escalaChave":
+        return ("num", 1.0, 1.6)
+    if nome == "entrelinha":
+        return ("num", 0.85, 1.4)
+    if nome == "balanco":
+        return ("num", 0, 1.2)
     if modelo == "legenda_revelada":
         # 16/12 (onda 5): a legenda revelada mede a largura em PIXELS (padrão 820 em legenda_revelada.js); a faixa antiga
         # (0,2 a 1) recusava o estilo certo e aceitava um que virava coluna de 1 px
@@ -1168,8 +1198,13 @@ def conferir_legenda(arq: pathlib.Path) -> dict:
         elif regra[0] == "bool":
             if not isinstance(v, bool):
                 raise ValueError(f"{k} deve ser verdadeiro ou falso")
+        elif regra[0] == "fonte":
+            if v not in fontes_do_kit():
+                raise ValueError(f"{k}: a fonte {str(v)[:40]!r} não está no kit (assets/fonts/fontes.json)")
         elif regra[0] == "em":
-            if not (isinstance(v, str) and re.fullmatch(r"(0|[0-2](\.\d{1,3})?)em", v)):
+            # 22/12: o aperto negativo (até -0.06em) só no estilo com fonte própria
+            if not (isinstance(v, str) and (re.fullmatch(r"(0|[0-2](\.\d{1,3})?)em", v)
+                                            or (props.get("fonte") and re.fullmatch(r"-0\.0[0-6]\d?em", v)))):
                 raise ValueError(f"{k} deve ser um espaçamento como 0.2em (até 2em)")
         elif regra[0] == "escolha":
             if v not in regra[1]:
@@ -1178,8 +1213,15 @@ def conferir_legenda(arq: pathlib.Path) -> dict:
             lo, hi = regra[1], regra[2]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not np.isfinite(v) or not lo <= v <= hi:
                 raise ValueError(f"{k} deve ser número entre {lo:g} e {hi:g}")
+    so_com_fonte = sorted(set(props) & _SO_COM_FONTE)
+    if so_com_fonte and not props.get("fonte") and modelo in LEGENDA_NO_FILME:
+        raise ValueError(f"{', '.join(so_com_fonte)} só vale com `fonte` (sem ela o kit ignora)")
     return {"modelo": modelo, "props": props}
 
+
+# 22/12: campos que o kit só lê no estilo com fonte própria (`p.fonte ? p : {}` nos modelos)
+_SO_COM_FONTE = {"fonteChave", "caixa", "caixaChave", "espacoChave", "entrelinha", "inclinar", "corContorno", "contorno", "sombra",
+                 "corSombra", "escalaChave", "corFala", "corFita", "fita", "balanco", "entrada"}
 
 ETIQUETAS_MAX = 12
 
@@ -1582,7 +1624,7 @@ CATEGORIA_MAE = {"vhs": "arranhado", "crt": "arranhado", "vinheta": "vazamento_l
 ARQ_PACOTE = pathlib.Path(__file__).with_name("ferramentas") / "acervo_grande.json"
 CAMPOS_META = {"lut": ("clima", "ambiente", "descricao", "intensidade", "familia", "forca", "usos", "pele", "etiquetas"),
                "textura": ("categoria", "mistura", "descricao", "clima", "etiquetas"),
-               "legenda": ("clima", "descricao", "fundo", "contraste", "etiquetas"),
+               "legenda": ("clima", "descricao", "fundo", "contraste", "serve", "nao_serve", "etiquetas"),
                "broll": ("tema", "lugar", "tags", "clima", "descricao", "etiquetas")}
 _PACOTE_MEMO: dict = {}
 _ESTILO_MEMO: dict = {}
@@ -1667,9 +1709,22 @@ def _meta_lut(f: dict) -> dict:
     return out
 
 
+# 22/12 (o estilo de academia sorteado num filme de açougue): os assuntos que um filme pode ter. A ficha do estilo diz em quais ele
+# serve (`serve`) e em quais NUNCA entra (`nao_serve`); o assunto do filme sai do pedido (etapas/tipografia.assuntos_do_filme).
+ASSUNTOS = ("varejo", "comida", "festa", "esporte", "servico", "institucional", "emocional", "bastidor")
+
+
+def _assuntos(v) -> list[str]:
+    return [a for a in ASSUNTOS if a in v] if isinstance(v, (list, tuple, set)) else []
+
+
 def _meta_legenda(f: dict) -> dict:
-    """Em que fundo o estilo lê (`fundo`: qualquer, claro, escuro) e o contraste medido {claro, escuro, minimo}."""
+    """Em que fundo o estilo lê (`fundo`: qualquer, claro, escuro), o contraste medido {claro, escuro, minimo} e os assuntos em
+    que ele serve e não serve (22/12)."""
     out: dict = {}
+    for k in ("serve", "nao_serve"):
+        if _assuntos(f.get(k)):
+            out[k] = _assuntos(f[k])
     fundo = f.get("fundo")
     if isinstance(fundo, str) and 0 < len(fundo.strip()) <= 20:
         out["fundo"] = fundo.strip()
@@ -1698,7 +1753,7 @@ def completar_pelo_pacote(tipo: str, ident: str, campos: dict) -> dict:
             out["categoria"] = fina                # o pacote de antes dizia "arranhado"; o item é da categoria nova
     elif tipo == "legenda":
         e = _estilo_do_kit(str(ident))
-        for k in ("fundo", "contraste"):
+        for k in ("fundo", "contraste", "serve", "nao_serve"):    # 22/12: os assuntos chegam ao que já subiu, sem reenviar pacote
             if k not in out and e.get(k):
                 out[k] = e[k]
     return out
@@ -1756,13 +1811,14 @@ def ficha_navegavel(tipo: str, i: dict) -> dict:
         c = completar_pelo_pacote("textura", ident, {"categoria": i.get("categoria")})
         out.update(categoria=c.get("categoria") or "outras", mistura=i.get("mistura"), midia=i.get("midia") or "imagem")
     elif tipo == "legenda":
-        c = completar_pelo_pacote("legenda", ident, {k: i[k] for k in ("fundo", "contraste") if i.get(k)})
+        c = completar_pelo_pacote("legenda", ident, {k: i[k] for k in ("fundo", "contraste", "serve", "nao_serve") if i.get(k)})
         ct = c.get("contraste") or {}
         pior = min((ct[k] for k in ("claro", "escuro") if k in ct), default=None)
         provado = c.get("fundo") == "qualquer" and pior is not None and pior >= float(ct.get("minimo") or CONTRASTE_LEGENDA_MIN)
         out.update(modelo=i.get("modelo"), personalidade=PERSONALIDADE_LEGENDA.get(str(i.get("modelo")), "outras"),
                    clima=i.get("clima"), fundo=c.get("fundo"), contraste=pior, props=dict(i.get("props") or {}),
-                   no_filme=i.get("modelo") in LEGENDA_NO_FILME, provado=bool(provado))
+                   no_filme=i.get("modelo") in LEGENDA_NO_FILME, provado=bool(provado),
+                   serve=list(c.get("serve") or []), nao_serve=list(c.get("nao_serve") or []))
     elif tipo == "trilha":
         out.update(clima=clima_canonico(i.get("clima")) or (str(i.get("clima")).strip().lower()[:24] if i.get("clima") else "sem clima"),
                    bpm=i.get("bpm"), energia=i.get("energia"))
@@ -1818,7 +1874,7 @@ def texto_navegavel(nav: dict | None, *, usos: bool = True) -> str:
         pers: dict[str, list[dict]] = {}
         for i in leg:
             pers.setdefault(i["personalidade"], []).append(i)
-        linhas.append(f"Legenda ({len(leg)} estilos com contraste medido), `acervo.legenda` = {{\"personalidade\", \"clima\"}}: "
+        linhas.append(f"Legenda ({len(leg)} estilos com contraste medido), `acervo.legenda` = {{\"personalidade\", \"clima\"}} (o editor só sorteia os que servem ao assunto do filme): "
                       + "; ".join(f"{p} {len(its)}" + (f" ({', '.join(_ordem({str(i['clima']) for i in its if i.get('clima')}))})" if usos else "")
                                   for p, its in sorted(pers.items())) + ".")
     tri = nav.get("trilha") or []
@@ -1904,8 +1960,25 @@ def _alvo_do_pedido(tipo: str, pedido: dict, itens: dict[str, dict]) -> dict:
     return alvo
 
 
+def legenda_serve(i: dict, assuntos) -> bool:
+    """O estilo pode entrar num filme com estes assuntos: nenhum deles está no `nao_serve` da ficha (22/12)."""
+    return not set(i.get("nao_serve") or []) & set(assuntos or ())
+
+
+def _por_assunto(cands: list[dict], assuntos) -> list[dict]:
+    """Os estilos de `cands` que servem ao assunto do filme, os mais próximos primeiro: do assunto principal; de outro assunto do
+    filme; sem conflito. Filme sem assunto claro: os versáteis (servem a 3 ou mais), nunca o de nicho. Estilo sem ficha de
+    assunto (o dono subiu por fora) conta como sem conflito."""
+    ass = [a for a in assuntos or () if a in ASSUNTOS]
+    if not ass:
+        return [i for i in cands if len(i.get("serve") or []) >= 3] or [i for i in cands if len(i.get("serve") or []) != 1] or cands
+    ok = [i for i in cands if legenda_serve(i, ass)]
+    return ([i for i in ok if ass[0] in (i.get("serve") or [])] or [i for i in ok if set(ass) & set(i.get("serve") or [])]
+            or [i for i in ok if not i.get("serve")] or ok)
+
+
 def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evitar=(), semente: str = "",
-                       pessoa: bool = True) -> tuple[dict | None, str, str]:
+                       pessoa: bool = True, assuntos=None) -> tuple[dict | None, str, str]:
     """(ficha, como, motivo) do item que atende ao pedido da direção para `tipo` (lut, textura, legenda).
     `pedido`: {"id"} (item pelo nome) e/ou {"familia", "forca", "uso"} (filtro), {"categoria"} (textura),
     {"personalidade", "clima"} (legenda). `como`:
@@ -1916,7 +1989,9 @@ def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evit
         os últimos filmes usaram (`evitar`), nunca um reprovado na pele quando há outro; o desempate varia com a `semente`;
       - "parente": o pedido não existe no servidor; entrou o mais parecido que existe;
       - "nenhum": nada serve (ficha None): o filme segue como se a direção não tivesse escolhido.
-    Legenda só sorteia estilo provado em qualquer fundo e de modelo que o overlay pagina (LEGENDA_NO_FILME)."""
+    Legenda só sorteia estilo provado em qualquer fundo e de modelo que o overlay pagina (LEGENDA_NO_FILME).
+    22/12: `assuntos` (do principal para o secundário; None = quem chama não sabe, vale a regra de antes) filtra a legenda: estilo
+    que diz não servir a um deles nunca entra, nem pelo nome; personalidade sem estilo que sirva cede a outra que sirva."""
     pedido = pedido if isinstance(pedido, dict) else {}
     todos = [i for i in (nav or {}).get(tipo) or [] if isinstance(i, dict) and i.get("id")]
     if tipo == "legenda":
@@ -1950,6 +2025,12 @@ def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evit
                 esc = sorte([i for i in irmaos if i["forca"] == it["forca"]] or irmaos)
                 return esc, "protegido", f"«{pid}» reprovou na prova de pele; entrou «{esc['id']}», da mesma família e com a pele protegida"
             return it, "id", f"«{pid}» reprovou na prova de pele e o servidor não tem versão protegida da família; ficou ele"
+        if tipo == "legenda" and assuntos is not None and not legenda_serve(it, assuntos):
+            certos = _por_assunto([i for i in todos if i.get("provado")], assuntos)
+            esc = sorte([i for i in certos if i["personalidade"] == it["personalidade"]] or certos) if certos else None
+            if esc is None:
+                return None, "nenhum", f"estilo de legenda «{pid}» não serve para {', '.join(assuntos)}; ficou a legenda da linguagem"
+            return esc, "parente", f"estilo de legenda «{pid}» não serve para {', '.join(assuntos)}; entrou «{esc['id']}»"
         if tipo == "legenda" and not it.get("provado"):
             irmaos = [i for i in todos if i["personalidade"] == it["personalidade"] and i.get("provado")]
             if not irmaos:
@@ -1964,6 +2045,16 @@ def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evit
     if not quer and not pid:
         return None, "nenhum", ""
     cands = seguros([i for i in todos if quer and i.get(campo) == quer])
+    if cands and tipo == "legenda" and assuntos is not None:
+        do_assunto = _por_assunto(cands, assuntos)
+        if not do_assunto:
+            outros = _por_assunto(seguros(todos), assuntos)
+            if not outros:
+                return None, "nenhum", f"nenhum estilo de legenda do acervo serve para {', '.join(assuntos)}; ficou a legenda da linguagem"
+            esc = sorte(outros)
+            return esc, "parente", (f"nenhum estilo de personalidade «{quer}» serve para {', '.join(assuntos)}; entrou «{esc['id']}» "
+                                    f"({esc['personalidade']})")
+        cands = do_assunto
     if cands:
         if tipo == "lut":
             fo = alvo.get("forca")
@@ -1982,7 +2073,8 @@ def escolher_do_acervo(nav: dict | None, tipo: str, pedido: dict | None, *, evit
     # a família (categoria, personalidade) pedida não existe no servidor: o mais parecido que existe
     # parente de verdade: no filtro, pelo menos dois sinais em comum (uso, clima, força); na textura, a categoria de onde a
     # pedida saiu; na legenda, só a mesma personalidade. Menos que isso não é parente: vale o padrão da linguagem.
-    pont = [(round(_parentesco(tipo, alvo, i), 3), i) for i in seguros(todos)]
+    pont = [(round(_parentesco(tipo, alvo, i), 3), i) for i in seguros(todos)
+            if tipo != "legenda" or assuntos is None or legenda_serve(i, assuntos)]
     melhor = max((p for p, _ in pont), default=0.0)
     if melhor < PARENTE_MIN[tipo]:
         return None, "nenhum", (f"{campo} «{quer or pid}» não existe no acervo do servidor e nada parecido o bastante foi achado; "
