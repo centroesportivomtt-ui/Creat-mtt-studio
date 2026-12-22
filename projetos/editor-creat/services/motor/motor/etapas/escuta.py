@@ -273,7 +273,8 @@ def aplicar(arm, p: str, aid: str, an: dict, tr: dict, modelo_alinha: str | None
     # (lista de termos ou alinhador mudou): a crua volta, para o alinhamento e os termos partirem dela e não da já corrigida.
     atual = an.get("transcricao") or {}
     cru = (atual.get("alinhamento") or {}).get("cru")
-    if cru and cru == hash_cru(nova):
+    entrada = (atual.get("ouvido") or {}).get("entrada")      # 22/12: o segundo ouvido saiu DESTA transcrição crua: fica ele
+    if (cru and cru == hash_cru(nova)) or (entrada and entrada == hash_cru(nova)):
         from motor.etapas import termos as TM
         modelo = (atual.get("alinhamento") or {}).get("modelo") if modelo_alinha is False else modelo_alinha
         if _feito(atual, modelo, TM.versao()):

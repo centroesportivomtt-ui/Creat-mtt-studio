@@ -45,6 +45,7 @@ import re
 import unicodedata
 
 ID, BLOQUEIA = "legenda_palavras", True
+REGUA = "ouvido-1"             # 22/12: relatório de antes do segundo ouvido não vale mais
 CONF_CERTA = 0.5               # a mesma de r_so_dito ("palavra incerta fica fora")
 # 16/12 (fecho da onda 9, achado do revisor: "a régua pune a palavra rara, não a incerta"). Dois limites a mais, medidos no dado
 # real (a001..a004; v12, v16, v22, v23):
@@ -382,6 +383,22 @@ _CENTAVOS_SOLTOS = re.compile(r"^(\d{2})(kg|g|l|ml)?$", re.I)
 JUNTA_NUMERO_S = 0.6
 
 
+# 22/12 (batida de loja, filme 1: «sem», «quatro» e «reais» gigantes em amarelo): palavra de ligação, número por extenso e a moeda
+# sozinha não vendem nada; nunca são a palavra grande da legenda
+SEM_DESTAQUE = frozenset("""a o as os um uma uns umas de da do das dos em no na nos nas num numa por pra para pro pras pros com sem que e ou
+mas se ja ai ne ta to viu tem temos ter tinha foi vai vao eu ele ela eles elas voce voces isso esse essa este esta aqui la ali meu minha
+seu sua mais bem muito entao tambem assim como quando onde porque bom boa ser estar esta estao sao era zero dois duas tres quatro cinco seis
+sete oito nove dez onze doze treze quatorze quinze vinte trinta quarenta cinquenta sessenta setenta oitenta noventa cem cento mil real
+reais centavo centavos quilo quilos grama gramas ml litro litros""".split())
+
+
+def pode_destacar(txt) -> bool:
+    if any(ch.isdigit() for ch in str(txt or "")):
+        return True
+    fs = fichas(txt)
+    return bool(fs) and not all(f in SEM_DESTAQUE for f in fs)
+
+
 def _numero_inteiro(a: str, dec: str, un: str | None) -> str:
     """«34» + «99» + «kg» -> «34,99/kg» (preço por quilo); «2» + «5» + «kg» -> «2,5kg» (peso)."""
     return f"{a.strip()},{dec}" + ((f"/{un}" if len(dec) == 2 and un.lower() in ("kg", "l") else un) if un else "")
@@ -623,6 +640,13 @@ def checar(c):
         return {"ok": True, "detalhe": "sem legenda palavra a palavra no EDL"}
     if getattr(c, "fontes", None) is None:
         return {"ok": True, "detalhe": "sem as fontes: a confiança das palavras não se recupera aqui (vale a régua do resolvedor)"}
+    pecas: list[dict] = []
+    try:        # 22/12: o filme passou com «sonduria» e «temos bom garoto» porque ninguém tinha OUVIDO a gravação além da transcrição
+        from motor.etapas import legenda_ouvido as LO, ouvido_cerebro as OC
+        OC.garantir(edl, getattr(c, "cfg", None))
+        pecas = LO.velhas(edl, LO.ouvidos(edl, c.fontes))
+    except Exception:  # noqa: BLE001 - sem o segundo ouvido vale a régua de sempre
+        pecas = []
     pp = palavras_das_fontes(edl, c.fontes)
     if not any(pp.values()):
         return {"ok": True, "detalhe": "as fontes não têm análise com palavras (clipe pronto): nada a julgar"}
@@ -630,6 +654,10 @@ def checar(c):
     julgadas = sum(1 for x in mp if x["conf"] is not None)
     probs = problemas(edl, pp, segunda=_segunda_da_conferencia(c))
     det = f"{julgadas} de {len(pal)} palavra(s) da legenda com a confiança da transcrição"
+    if pecas:
+        errada = "; ".join(f"«{x['de']}» em {x['t0']:.1f} s é «{x['para']}»".replace(".", ",") if x["para"] else f"«{x['de']}» não foi dito" for x in pecas[:8])
+        return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX], "pecas": pecas[:LISTA_MAX]},
+                "detalhe": f"{det}; {len(pecas)} trecho(s) da legenda diferente(s) do que o Gemini ouviu na gravação: {errada}"}
     if not probs:
         return {"ok": True, "valor": {"julgadas": julgadas, "problemas": []}, "detalhe": det + "; nenhuma sem certeza"}
     lista = "; ".join(f"«{p['texto']}» em {p['t0']:.2f} s (fonte {p['fonte']} {p['s']:.2f} s, confiança {p['conf']:.2f})".replace(".", ",")

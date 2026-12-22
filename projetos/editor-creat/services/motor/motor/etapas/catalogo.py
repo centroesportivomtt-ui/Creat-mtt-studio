@@ -445,6 +445,27 @@ def _ouvido_fino(ctx, arm, p: str, analises: list[dict], pedido: dict | None) ->
     return rel
 
 
+def _segundo_ouvido(ctx, arm, p: str, analises: list[dict], pedido: dict | None) -> dict | None:
+    """Passo `catalogo.ouvido` (22/12): o Gemini ouve a gravação e corrige o texto da fala (nome de produto, preço, palavra que não
+    existe) antes do alinhamento e do catálogo (etapas/ouvido_cerebro.py). Nunca derruba o catálogo."""
+    from motor.cerebro import gemini_vertex as G
+    from motor.etapas import escuta, ouvido_cerebro as OC, passos
+    if not OC.ligado() or not G.disponivel() or not any(escuta.tem_fala(a) for a in analises):
+        return None
+    try:
+        from motor.memoria import loja
+        vocab = loja.Loja().vocabulario()
+    except Exception:  # noqa: BLE001
+        vocab = []
+    ctx.progresso(0.14, "O Gemini está ouvindo as falas para acertar cada palavra.")
+    with passos.passo("catalogo.ouvido", ferramenta="Gemini (áudio da gravação)", videos=len(analises)) as ps:
+        rel = OC.ouvir(arm, p, analises, ctx.cfg, dicas=escuta.dicas_do_pedido(pedido, None, vocab),
+                       contexto=str((pedido or {}).get("texto") or ""), progresso=lambda m, fr=0.0: ctx.progresso(0.14 + 0.01 * fr, m))
+        ps.anotar(videos=rel.get("videos"), feitos=rel.get("feitos"), trocas=rel.get("trocas"), duvidas=rel.get("duvidas"))
+        ps.achou(OC.achado(rel))
+    return rel
+
+
 def _alinhamento(ctx, arm, p: str, analises: list[dict]) -> dict | None:
     """Passo `catalogo.alinhamento` (bloco 1): alinhamento forçado palavra por palavra (wav2vec2 em ONNX, como o WhisperX) e os
     termos da casa corrigidos na transcrição, antes do catálogo (etapas/escuta.py, `alinhar`). Nunca derruba o catálogo."""
@@ -604,6 +625,7 @@ if etapa is not None:
         pedido = arm.pedido(p)
         from motor.etapas import passos
         _ouvido_fino(ctx, arm, p, analises, pedido)
+        _segundo_ouvido(ctx, arm, p, analises, pedido)
         _alinhamento(ctx, arm, p, analises)
         from motor import serie
         pedido, analises = serie.preparar(ctx, arm, analises, pedido)      # 21/12: pedido de vários filmes = um projeto por filme

@@ -1170,11 +1170,17 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
         # certeza), sem mexer no tempo de nenhuma outra. Nunca vai ao diretor por isso.
         from motor.etapas.qa import legenda_palavras as LP
         probs = (lp.get("valor") or {}).get("problemas") or [] if isinstance(lp.get("valor"), dict) else []
+        ids_ouv = {x.get("peca") for x in (lp.get("valor") or {}).get("pecas") or [] if isinstance(x, dict)} if isinstance(lp.get("valor"), dict) else set()
+        notas_ouv: list[str] = []
+        if ids_ouv and fontes is not None:                      # 22/12: a legenda nasceu da transcrição errada: refeita pelo que se ouviu
+            from motor.etapas import legenda_ouvido as LO
+            notas_ouv = LO.refazer(novo, ids_ouv, LP.palavras_das_fontes(novo, fontes))
+            feitos += notas_ouv
         corr, notas = LP.corrigir_legenda(novo, probs)
         if notas:
             novo["legendas"] = corr["legendas"]
             feitos += notas
-        else:
+        elif not notas_ouv:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
     notas_preco: list[str] = []

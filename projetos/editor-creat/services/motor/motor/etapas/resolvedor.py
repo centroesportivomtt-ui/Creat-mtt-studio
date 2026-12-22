@@ -1460,6 +1460,15 @@ class Resolvedor:
         self._variar_sfx(L, sfx)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
+        try:        # 22/12: a voz de trás da câmera (o segundo ouvido marcou) sai em `vozes`: o estilo de legenda pode dar outra cor a ela
+            from motor.etapas.legenda_ouvido import vozes_de_fora
+            fora = {cid: ((self.an[self.clipe[cid]["arquivo"]].get("transcricao") or {}).get("ouvido") or {}).get("fora") or []
+                    for cid in {v["fonte"] for v in L["voz"]}}
+            outras = vozes_de_fora(L["voz"], fora)
+            if outras and legendas.get("palavras"):
+                legendas["vozes"] = outras
+        except (KeyError, TypeError, ValueError):
+            pass
         if self.contrato5:
             # 16/12 (onda 5): família (o modelo do kit, já decidido pelo estilo), cor da palavra-chave e peso da linguagem ou da
             # direção. `cor_de` diz quem decidiu: a escolha explícita da direção não deve ser desfeita por conserto automático.
@@ -3304,7 +3313,7 @@ class Resolvedor:
                 # 15/12 (C1): o destaque sai do perfil da peça. Casa: as palavras do modelo (creat, mtt, abas...), como antes.
                 # Cliente: nome da marca, produtos da ficha, o obrigatório do pedido e preço (a v6 do comunicado tinha 79
                 # palavras e nenhuma destacada, porque o modelo só conhecia palavras da casa)
-                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) else 0])
+                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) and LP.pode_destacar(txt) else 0])
         out = LP.acertar_precos(out, L["voz"])                # 21/12: «R» + «49,00» e «2» + «99» partidos entre peças viram o preço inteiro
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
             return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
@@ -3552,9 +3561,10 @@ def chaves_cineticas(palavras: list[list]) -> list[list]:
     da lista de ênfase do modelo (a mais comprida, se houver duas); sem ela, a palavra mais comprida com 6 letras ou mais
     que não seja palavra de ligação. Empate: a mais tarde (o peso da frase em português cai no fim)."""
     from motor.etapas.montagem.overlay import paginas_cineticas
+    from motor.etapas.qa.legenda_palavras import pode_destacar
     out = [list(w) + [0] * (4 - len(w)) for w in palavras]
     for pag in paginas_cineticas(out, por_chave=False):
-        cands = [w for w in pag if w[3]] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA]
+        cands = [w for w in pag if w[3] and pode_destacar(w[2])] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA]
         alvo = max(enumerate(cands), key=lambda kw: (_letras(kw[1][2]), kw[0]))[1] if cands else None
         for w in pag:
             w[3] = 1 if w is alvo else 0

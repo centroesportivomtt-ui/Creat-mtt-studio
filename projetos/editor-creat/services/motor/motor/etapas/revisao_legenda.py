@@ -496,6 +496,11 @@ def no_edl(ctx, edl: dict, *, fontes=None, palavras_por_fonte: dict | None = Non
         ps = pecas(edl, palavras_por_fonte)
         if not ps:
             return {"estado": "sem_legenda", "trocas": []}
+        if cerebro is not False and callable(fontes):           # 22/12: o Gemini já OUVIU estas gravações: quem só lê não mexe mais
+            from motor.etapas import legenda_ouvido as LO
+            usadas = {v.get("fonte") for v in edl.get("voz") or [] if v.get("fonte")}
+            if usadas and usadas <= set(LO.ouvidos(edl, fontes())):
+                cerebro = False
         sem_pergunta = cerebro is False or _ler_cache(cache, chave(ps, ctxto)) is not None
         perguntar = None if sem_pergunta else _perguntador(ctx, cerebro, versao)
         rel = revisar(edl, palavras_por_fonte, perguntar=perguntar, contexto=ctxto, cache_dir=cache)
