@@ -661,6 +661,120 @@ def aplicar_janela(img: np.ndarray, conteudo: np.ndarray, q: np.ndarray, *, bril
     return np.clip(out, 0, 255).astype(np.uint8), m
 
 
+# ---------------------------------------------------------------- o cartão: a janela quando a cena não tem tela
+CARTAO_LARGURAS = (0.40, 0.35, 0.30, 0.26)     # fração da largura do quadro, da maior para a menor que couber
+CARTAO_ASPECTO = 4 / 3                   # altura/largura: retrato, o vídeo de celular entra sem perder a pessoa
+CARTAO_RESPIRO = 24                      # px (1080) entre o cartão e o rosto ou o texto
+CARTAO_TOPO = 230                        # px (1920): é imagem, pode subir um pouco mais que o texto (a zona do texto começa em 285)
+CARTAO_ROSTO_NOTA = 0.75
+CARTAO_LADOS_ROSTO = (270, 360, 720)
+CARTAO_GRADE = 270                       # células no lado menor do quadro
+CARTAO_ENTRA_S, CARTAO_SAI_S = 0.30, 0.18
+CARTAO_GIRO = 2.0                        # graus: pousa levemente torto para fora, como foto posta na mesa
+
+
+def rostos_do_quadro(img: np.ndarray, detector=None) -> list[tuple] | None:
+    """Caixas (x, y, w, h em px do quadro) de todo rosto, procuradas em cópias reduzidas (lado menor 270, 360 e 720): no quadro cheio o
+    YuNet perde o rosto grande da selfie (revisão 22/12: 14 de 40 com 650 px de largura, nenhum no master 4K). None = sem detector."""
+    cv2 = _cv2()
+    H, W = img.shape[:2]
+    out = []
+    for lado in CARTAO_LADOS_ROSTO:
+        k = min(W, H) / lado
+        w, h = max(16, int(round(W / k))), max(16, int(round(H / k)))
+        det = detector(w, h) if detector else _detector_rosto(w, h)
+        if det is None:
+            return None
+        _, faces = det.detect(cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA))
+        out += [tuple(float(v) * k for v in f[:4]) for f in (faces if faces is not None else []) if float(f[-1]) >= CARTAO_ROSTO_NOTA]
+    return out
+
+
+def lugar_do_cartao(amostras: list, ocupado: np.ndarray | None, W: int, H: int, detector=None) -> tuple[list[list[float]] | None, str]:
+    """22/12 (açougue, «abrimos uma janela com o Prego erguendo a peça»: a cozinha não tem tela nenhuma e a ideia saía do filme). O
+    canto livre onde o vídeo abre num cartão: longe de todo rosto visto nas `amostras` e de tudo o que as camadas do filme desenham
+    no trecho (`ocupado`: máscara de qualquer tamanho do quadro inteiro, True = tem coisa ali). A conta é numa grade pequena, igual
+    no filme e no master 4K. -> (os 4 cantos normalizados ou None, o porquê do None)."""
+    cv2 = _cv2()
+    if not amostras:
+        return None, "o clipe do plano não leu"
+    e = min(W, H) / CARTAO_GRADE                                 # px do quadro por célula da grade
+    gw, gh = int(round(W / e)), int(round(H / e))
+    cheio = np.zeros((gh, gw), np.uint8)
+    if ocupado is not None:
+        cheio |= (cv2.resize(ocupado.astype(np.float32), (gw, gh), interpolation=cv2.INTER_AREA) > 0.02).astype(np.uint8)
+    for im in amostras:
+        rostos = rostos_do_quadro(im, detector)
+        if rostos is None:
+            return None, "sem o detector de rosto não arrisco cobrir alguém"
+        k = gw / im.shape[1]
+        for x, y, w, h in rostos:                                # com cabelo, boné e queixo
+            a, b, c, d = (int(round(v * k)) for v in (x - 0.3 * w, y - 0.6 * h, x + 1.3 * w, y + 1.2 * h))
+            cheio[max(0, b):max(0, d), max(0, a):max(0, c)] = 1
+    u = CARTAO_GRADE / 1080.0
+    soma = cv2.integral(cheio)
+    r = int(round(CARTAO_RESPIRO * u))
+    em_pe = H > W * 1.5                                          # 9:16: os botões e o texto do aplicativo comem a direita e a base
+    esq, dire, topo, base = (60, 120, CARTAO_TOPO, 440) if em_pe else (60, 60, 60, 60)
+    x0, x1, y0, y1 = int(esq * u), gw - int(dire * u), int(topo * u), gh - int(base * u)
+    for fr in CARTAO_LARGURAS:
+        w = int(round(fr * CARTAO_GRADE))
+        h = int(round(w * CARTAO_ASPECTO))
+        livres = []
+        for y in range(y0, y1 - h + 1, 5):
+            for x in range(x0, x1 - w + 1, 5):
+                a, b, c, d = max(0, x - r), max(0, y - r), min(gw, x + w + r), min(gh, y + h + r)
+                if soma[d, c] - soma[b, c] - soma[d, a] + soma[b, a] == 0:
+                    livres.append((min(x - x0, x1 - w - x) + 0.5 * (y - y0), y, x))    # colado na lateral, o mais alto que der
+        if livres:
+            _, y, x = min(livres)
+            return [[round(a / gw, 4), round(b / gh, 4)] for a, b in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))], ""
+    return None, "não sobra canto livre para o cartão"
+
+
+def aplicar_cartao(img: np.ndarray, conteudo: np.ndarray, q: np.ndarray, t: float, dur: float) -> np.ndarray:
+    """O `conteudo` num cartão com moldura branca e sombra, NA FRENTE da cena, no retângulo q (px). `t` = segundos desde que abriu,
+    `dur` = quanto fica: cresce e assenta em CARTAO_ENTRA_S, encolhe um pouco e some em CARTAO_SAI_S."""
+    cv2 = _cv2()
+    H, W = img.shape[:2]
+    x0, y0 = q.min(0)
+    x1, y1 = q.max(0)
+    w, h = max(8, int(round(x1 - x0))), max(8, int(round(y1 - y0)))
+    ent = min(1.0, max(0.0, t / CARTAO_ENTRA_S))
+    sai = min(1.0, max(0.0, (t - (dur - CARTAO_SAI_S)) / CARTAO_SAI_S))
+    u = ent - 1.0
+    esc = 0.72 + 0.28 * (1 + 2.2 * u ** 3 + 1.2 * u ** 2)                    # passa um fio e assenta
+    esc *= 1.0 - 0.10 * sai
+    alfa = min(1.0, ent * 4.0) * (1.0 - sai)
+    if alfa <= 0:
+        return img
+    borda, raio = max(4, int(round(w * 0.026))), max(6, int(round(w * 0.05)))
+    h2, w2 = conteudo.shape[:2]
+    wi, hi = max(4, w - 2 * borda), max(4, h - 2 * borda)
+    f = max(wi / w2, hi / h2)                                                 # cobre a moldura inteira, corta o excesso no centro
+    c = cv2.resize(conteudo, (max(wi, int(round(w2 * f))), max(hi, int(round(h2 * f)))), interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_LINEAR)
+    cy, cx = (c.shape[0] - hi) // 2, (c.shape[1] - wi) // 2
+    fora = np.zeros((h, w), np.uint8)
+    cv2.rectangle(fora, (raio, 0), (w - raio - 1, h - 1), 255, -1)
+    cv2.rectangle(fora, (0, raio), (w - 1, h - raio - 1), 255, -1)
+    for a, b in ((raio, raio), (w - raio - 1, raio), (raio, h - raio - 1), (w - raio - 1, h - raio - 1)):
+        cv2.circle(fora, (a, b), raio, 255, -1, cv2.LINE_AA)
+    carta = np.full((h, w, 3), 248, np.uint8)
+    carta[borda:borda + hi, borda:borda + wi] = c[cy:cy + hi, cx:cx + wi]
+    ang = CARTAO_GIRO * (1.0 if (x0 + x1) / 2 < W / 2 else -1.0) * min(1.0, 0.3 + ent)
+    M = cv2.getRotationMatrix2D((w / 2, h / 2), ang, esc)
+    M[0, 2] += (x0 + x1) / 2 - w / 2
+    M[1, 2] += (y0 + y1) / 2 - h / 2
+    pintada = cv2.warpAffine(carta, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+    m = cv2.warpAffine(fora, M, (W, H), flags=cv2.INTER_LINEAR).astype(np.float32) / 255.0
+    sombra = cv2.GaussianBlur(m, (0, 0), max(2.0, 0.045 * w))
+    desce = int(round(0.03 * h))
+    sombra = np.vstack([np.zeros((desce, W), np.float32), sombra[:H - desce]]) if desce else sombra
+    base = img.astype(np.float32) * (1.0 - 0.42 * alfa * sombra)[..., None]
+    out = base * (1.0 - alfa * m)[..., None] + pintada * (alfa * m)[..., None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 _FONTE: dict = {}
 
 
@@ -970,14 +1084,14 @@ class Efeitos:
                 auto = True
                 rel["deteccao"] = det
             arq_c = (self.res.get(id_janela(eid)) or {}).get("arquivo")
-            falta = ("nenhuma janela/tela achada no quadro" if q0 is None or not quad_valido(q0, self.W, self.H)
+            falta = ("nenhuma janela/tela achada no quadro" + (f" e o cartão não coube ({e['sem_cartao']})" if e.get("sem_cartao") else "") if q0 is None or not quad_valido(q0, self.W, self.H)
                      else "sem o clipe do conteúdo da tela" if not arq_c or not os.path.exists(arq_c) else None)
             if falta:
                 _encerrar(quadros, rd)
                 rel["decisao"] = f"{falta}: o trecho entra como gravado"
                 self.prep[eid] = None
                 return None
-            if e.get("rastrear", True):
+            if e.get("rastrear", True) and not e.get("cartao"):      # o cartão é da tela, não da cena: não anda com a câmera
                 caminho, inf = rastrear_quad(quadros, q0, redetectar=e.get("redetectar", auto),
                                              margem=MARGEM_TELA if not e.get("quad") else 0.0)
             else:
@@ -985,7 +1099,8 @@ class Efeitos:
                 caminho, inf = [q0], {"quadros": 1, "parados": 0, "segurados": 0, "andou_px": 0.0}
             prep = {"caminho": caminho, "conteudo": arq_c}
             rel.update(regiao=origem, quad=[[round(float(x) / self.W, 4), round(float(y) / self.H, 4)] for x, y in q0],
-                       rastreio=inf, feito=True, decisao="tela dentro da janela")
+                       rastreio=inf, feito=True, decisao="vídeo num cartão na frente da cena (não há tela no lugar)" if e.get("cartao")
+                       else "tela dentro da janela", **({"cartao": True} if e.get("cartao") else {}))
         else:
             if self._detector is None and not self._det_tentado and (e.get("ancora") or "ponto") != "ponto":
                 self._det_tentado = True
@@ -1068,7 +1183,7 @@ class Efeitos:
         orig = img
         mt = None
         for e in self.ativos(k):
-            if e["tipo"] != "janela_tela":
+            if e["tipo"] != "janela_tela" or e.get("cartao"):
                 continue
             pr = self._preparar(e)
             if not pr:
@@ -1088,6 +1203,23 @@ class Efeitos:
                 img = np.clip(img.astype(np.float32) * (1 - am) + orig.astype(np.float32) * am, 0, 255).astype(np.uint8)
                 mt = mt * (1 - hm)
         return img, mt
+
+    def aplicar_cartoes(self, img: np.ndarray, k: int) -> np.ndarray:
+        """As janelas que viraram cartão (a cena não tem tela): na frente da cena, da pessoa, do desfoque do fundo e das transições;
+        só o que se lê (palavras, legenda, tarja) passa por cima, e o lugar foi escolhido longe disso."""
+        for e in self.ativos(k):
+            if e["tipo"] != "janela_tela" or not e.get("cartao"):
+                continue
+            pr = self._preparar(e)
+            if not pr:
+                continue
+            a, b = self.k_janela(e)
+            c = self._conteudo(e, k - a, pr["conteudo"])
+            if c is None:
+                continue
+            img = aplicar_cartao(img, c, pr["caminho"][0], (k - a) / self.FPS, (b - a) / self.FPS)
+            self.rel[e["id"]]["quadros"] += 1
+        return img
 
     def aplicar_textos(self, img: np.ndarray, k: int) -> np.ndarray:
         for e in self.ativos(k):

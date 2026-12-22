@@ -342,7 +342,7 @@ def _montar(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, janela, p
         # por fonte e tempo, com custo registrado). Nunca derruba a montagem: sem região, o trecho sai como gravado.
         try:
             from motor.etapas.montagem import janela_visao as JV
-            regioes_janela = JV.completar_regioes(edl, res_pl, cfg)
+            regioes_janela = JV.completar_regioes(edl, res_pl, cfg, camadas={"dir": res_ov.get("dir")})
         except Exception as ex:  # noqa: BLE001
             regioes_janela = [{"decisao": f"busca da região falhou ({type(ex).__name__})"}]
     prog(0.65, "Composição e encode (vídeo + áudio numa passada)")

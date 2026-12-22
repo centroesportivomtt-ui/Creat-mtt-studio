@@ -261,7 +261,9 @@ def test_a_palavra_revisada_da_legenda_continua(projeto, monkeypatch):
 def test_o_mesmo_pedido_nao_devolve_o_conserto_de_antes(projeto, monkeypatch):
     """p_484280532a: a v5 já tinha sido consertada (v6, com a régua antiga). O mesmo pedido encaixa de novo; repetido, devolve o encaixe."""
     pid, rodar, _, _, _ = projeto
+    from motor.etapas import conserto_local as CL
     with monkeypatch.context() as m:                              # como era antes desta régua: só o conserto
+        m.setattr(CL, "REGUA_CONSERTO", "antes")
         m.setattr(DIR, "vale_reencaixar", lambda *a: False)
         arm = rodar()
     assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"
@@ -288,3 +290,24 @@ def test_volta_final_nao_encaixa_nem_chama_o_diretor(projeto, monkeypatch):
     assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
     assert "cerebro" not in pagos and not arm.existe(f"saidas/{pid}/v2/edl.json")
     assert not any("encaix" in str(e.get("mensagem")) for e in eventos(pid, "etapa_progresso"))
+
+
+def test_consertar_a_janela_sem_tela_monta_o_cartao_sem_o_diretor(projeto):
+    """p_484280532a v8 pelo worker: só a janela barrava. Nasce versão nova com a janela ainda no filme, sem chamar ninguém pago."""
+    pid, rodar, pagos, edl, qa = projeto
+    e, q = copy.deepcopy(edl), copy.deepcopy(qa)
+    p = e["planos"][1]
+    de, ate = round(p["t0"] + 0.05, 3), round(min(p["t1"], p["t0"] + 2.0) - 0.05, 3)
+    e["efeitos"] = [{"id": "ef_jan", "tipo": "janela_tela", "bloco": "B2", "de": de, "ate": ate, "plano": p["id"], "rastrear": True, "quad": None,
+                     "conteudo": {k: p[k] for k in ("fonte", "s0", "vel", "enquadre") if k in p}}]
+    e["origem"].update({"cerebro": "reencaixe", "de": "v0", "reencaixe": {"de": "v0", "correcao": True}, "encaixe": RES.ENCAIXE})
+    e["origem"]["itens_pedido"] = [{"id": "jan", "descricao": "janela com o Prego", "efeito": "janela_tela", "bloco": "B2", "ref": "ef_jan", "entrou": True,
+                                    "quando": [de, ate], "plano": p["id"], "spec": {}}]
+    q["checagens"][0]["valor"] = {"conceito": [{"id": "jan", "descricao": "janela com o Prego", "efeito": "janela_tela", "ref": "ef_jan", "estado": "nao_atendido",
+                                                "motivo": "a montagem não fez o efeito: nenhuma janela/tela achada no quadro: o trecho entra como gravado"}]}
+    arm = rodar(e, q)
+    v2 = arm.ler_json(f"saidas/{pid}/v2/edl.json")
+    assert "cerebro" not in pagos and v2["origem"]["cerebro"] == "conserto_local" and [x["id"] for x in v2["efeitos"]] == ["ef_jan"]
+    assert not v2["origem"]["itens_pedido"][0].get("desistido")
+    rodar(e, q)                                                    # a mesma correção de novo: nenhuma versão a mais
+    assert not arm.existe(f"saidas/{pid}/v3/edl.json")

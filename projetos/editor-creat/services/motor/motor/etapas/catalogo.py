@@ -716,9 +716,10 @@ GRAFISMO_CURTO = {"rotulo": "ideia em 1-4 palavras", "palavra_tela": "UMA palavr
 # 17/12 (onda 11): efeitos-assinatura (`blocos[].efeitos`), o pulo do gato que a montagem executa de verdade
 EFEITOS_DESC = {
     "janela_tela": ("a janela, monitor ou parede clara ATRÁS de quem fala vira uma TELA passando o `momento` (a loja, o produto); "
-                    "a pessoa continua na frente; o editor acha a janela sozinho e acompanha a câmera",
+                    "a pessoa continua na frente; o editor acha a janela sozinho e acompanha a câmera. Sem tela na cena, o vídeo "
+                    "abre num CARTÃO com moldura num canto livre, enquanto a pessoa fala",
                     "conceito de 'o mundo do cliente entra na sala', bastidor com janela ou monitor atrás",
-                    "plano sem janela/área clara atrás (o efeito sai com aviso) ou em cobertura"),
+                    "rosto enorme no quadro com título e legenda juntos (não sobra canto livre: o efeito sai com aviso) ou em cobertura"),
     "texto_objeto": ("as palavras do `texto` SAEM de um ponto (sentido sai, ancora boca = microfone: o que é dito vira título) ou "
                      "ENTRAM nele (sentido entra, ancora orelha_esq/orelha_dir = concha do fone: o que é ouvido some lá dentro); "
                      "o ponto acompanha a pessoa", "fala com microfone ou fone em quadro, frase-chave curta (até 8 palavras)",

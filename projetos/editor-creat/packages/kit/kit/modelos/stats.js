@@ -17,7 +17,7 @@ export default function stats(ctx, c) {
   rod.textContent = p.rodape;
   const scan = el("div", "", card, { position: "absolute", left: "0", top: "0", width: "100%", height: "3px", background: "rgba(245,184,77,0.9)", boxShadow: "0 0 18px rgba(245,184,77,0.9)" });
   tl.fromTo(card, { clipPath: "inset(0% 0% 100% 0% round 10px)", y: -16 }, { clipPath: "inset(0% 0% 0% 0% round 10px)", y: 0, duration: 0.45, ease: EASE.chegada }, t0);
-  tl.to(card, { clipPath: "inset(0% 100% 0% 0% round 10px)", duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
+  tl.to(card, { opacity: 0, x: -16, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
   const eo = ease("expo.out"), tr = t0 + 0.3 + nums.length * 0.45;
   ctx.aCada((t) => {
     nums.forEach((q) => {

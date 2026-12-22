@@ -273,6 +273,8 @@ def conferir_itens_edl(edl: dict, montagem: dict | None = None) -> list[dict]:
                 linha.update(estado="nao_atendido", motivo=f"a montagem não fez o efeito: {dec[:160]}")
             else:
                 linha.update(estado="no_edl", quando=[e.get("de"), e.get("ate")], sentido=e.get("sentido") or linha.get("sentido"))
+                if ((rel or {}).get(e.get("id")) or {}).get("cartao"):
+                    linha["cartao"] = True                   # 22/12: a cena não tinha tela; o vídeo abriu num cartão na frente
         out.append(linha)
     return out
 
@@ -369,7 +371,7 @@ def chave_item(edl: dict, x: dict) -> str:
     e = _efeito_no_edl(edl, x) if x.get("ref") else None
     pl = [{k: p.get(k) for k in ("fonte", "s0", "vel", "rampa", "enquadre", "estab", "estab_zoom", "cor", "janela")}
           for p in edl.get("planos") or [] if float(p.get("t0") or 0) < b and float(p.get("t1") or 0) > a]
-    corpo = json.dumps([x.get("id"), x.get("verificar"), x.get("descricao"), [round(a, 2), round(b, 2)], e, pl],
+    corpo = json.dumps([x.get("id"), x.get("verificar"), x.get("descricao"), [round(a, 2), round(b, 2)], e, pl, *(["cartao"] if x.get("cartao") else [])],
                        sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(corpo.encode()).hexdigest()[:32]
 
@@ -462,6 +464,9 @@ def olhar_itens(c, linhas: list[dict]) -> dict:
         ts = tempos_do_item(x, dur)
         seq = (" (sequência no tempo: as palavras estão EM MOVIMENTO entre um quadro e o outro; julgue o trajeto, não um quadro só)"
                if x.get("efeito") == "texto_objeto" else "")
+        if x.get("cartao"):
+            seq += (" (neste filme a janela é um CARTÃO com moldura branca, na frente da cena, com outro vídeo passando dentro: vale quando o "
+                    "cartão aparece e mostra a cena pedida)")
         if re.search(r"\b(?:fone|headset|concha)\b", str(x.get("descricao") or "").lower()):   # 19/12 (prova 11): palavra no ouvido de quem não usa fone não vale
             seq += " ATENÇÃO: só vale se a pessoa do quadro estiver de fone/headset visível e a palavra entrar nele."
         linhas_txt.append(f"- ITEM {x['id']}: {x['descricao']} · ver: {x.get('verificar') or '-'} · quadros aos "

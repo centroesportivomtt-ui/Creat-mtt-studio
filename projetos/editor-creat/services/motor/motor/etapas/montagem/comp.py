@@ -1421,6 +1421,7 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
             if atras_frente is not None:
                 img = Overlay.aplicar(img, atras_frente)
             if efs:
+                img = efs.aplicar_cartoes(img, k)            # 22/12: a janela sem tela na cena, na frente de tudo o que é imagem
                 img = efs.aplicar_textos(img, k)             # palavras que saem do microfone / entram no fone
             frente_val = ov.pegar(k)
             if a is not None and mao > 0 and frente_val is not None:   # máscara já calculada neste quadro: sem custo extra

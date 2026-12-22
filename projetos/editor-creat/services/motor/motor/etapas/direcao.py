@@ -1973,9 +1973,10 @@ def rodar(ctx) -> dict:
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
     if entrada.get("direcao_manual"):
         chave = _hash(chave, entrada.get("nonce") or "")      # cada envio manual é único: nunca devolve a versão de um envio antigo
-    if _cabe_reencaixe(arm, p, correcao):
+    if (correcao or {}).get("corrigir_qa"):
+        from motor.etapas import conserto_local as _CL0
         from motor.etapas import resolvedor as _RES
-        chave = _hash(chave, _RES.ENCAIXE)                    # 22/12: o mesmo pedido, com a régua nova, não devolve o conserto de antes
+        chave = _hash(chave, _RES.ENCAIXE, _CL0.REGUA_CONSERTO)   # 22/12: o mesmo pedido, com a régua nova, não devolve o conserto de antes
     feito = indice["por_entrada"].get(chave)
     if feito and arm.existe(f"saidas/{p}/{feito}/edl.json"):
         return {"versao": feito, "reaproveitada": True, "cerebro": "sem_cerebro" if (correcao or {}).get("trocar_trilha") else ctx.cfg.cerebro}
@@ -2534,17 +2535,6 @@ def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None) -
     return "pedido_atendido" in conserto_local.checagens_que_barram(qa or {}) and bool(itens_perdidos(edl_ant))
 
 
-def _cabe_reencaixe(arm, p: str, correcao: dict | None) -> bool:
-    """Esta correção vai tentar o encaixe da direção já paga? (as mesmas condições de `rodar`, lidas do disco antes da chave)"""
-    if not (correcao or {}).get("corrigir_qa") or not correcao.get("versao_anterior") or correcao.get("volta_final"):
-        return False
-    try:
-        n = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
-        return vale_reencaixar(arm.ler_json(f"saidas/{p}/v{n}/edl.json"), arm.ler_json(f"projetos/{p}/direcao_{n}.json"), _qa_da_versao(arm, p, correcao))
-    except Exception:  # noqa: BLE001 - sem ler a versão anterior não há encaixe: a chave fica a de sempre
-        return False
-
-
 def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedido: dict, edl_ant: dict | None, nome_projeto=None) -> dict | None:
     """p_484280532a v5: a direção de US$ 0,73 trazia a piada e a janela, o encaixe perdeu as duas e o conserto só sabia pôr um texto
     solto. Correção do resolvedor vale também para a direção que já está paga: o filme é encaixado de novo, de graça. Só fica quando
@@ -2877,6 +2867,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     so_remontar = PASSOU_HOJE in feitos or any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f)
                                                  or conserto_local.NOTA_COR_DESTAQUE in str(f)
                                                  or conserto_local.NOTA_TITULO_EFEITO in str(f)
+                                                 or conserto_local.NOTA_CARTAO in str(f)
                                                  or conserto_local.NOTA_RECORTE in str(f) for f in feitos)   # 17/12: medir de novo; 21/12: cor do destaque; 22/12: sem texto atrás (só a origem muda)
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",
