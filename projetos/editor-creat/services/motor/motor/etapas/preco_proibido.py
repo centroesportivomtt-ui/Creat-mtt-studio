@@ -122,7 +122,8 @@ def palavras(textos: list[str]) -> list[int]:
                 conta = False                               # «por 9 e 90 TÁ BOM»: nada se conta em «9 e 90»
             if w == "a" and i > 0 and (_VALOR.match(ns[i - 1]) or ns[i - 1] in ("daqui", "hora", "horas", "as", "das")):
                 continue                                    # «de 8 a 12 e 30», «daqui a 2 e 30»
-            if (de_por or unid or verbo or centavos) and not conta:
+            # «a» sozinho é também hora escrita sem o S («abre a 8 e 30»): pede verbo de venda ou unidade
+            if (de_por or unid or verbo or (centavos and w == "por")) and not conta:
                 out |= set(range(i, k + 1)) | (set(range(de, i)) if de_por else set())
         elif w in ("cada", "unidade") and i >= 3 and re.fullmatch(r"\d\d", ns[i - 1]) and ns[i - 2] == "e" and _VALOR.match(ns[i - 3]):
             out |= {i - 3, i - 2, i - 1}

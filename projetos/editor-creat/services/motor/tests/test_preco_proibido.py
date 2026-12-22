@@ -31,7 +31,7 @@ def test_so_proibe_quando_o_pedido_proibe(pedido, vale):
     ("são 14 vídeos e 2 quilos de carne", ""), ("às 8 e 30 da noite", ""), ("um quilo de carne é real", ""),
     ("corta 1,50 metro de pano", ""), ("refri de 2,25 litros", ""), ("abre às 18,00 horas", ""), ("é um real prazer", ""), ("uma real diferença", ""),
     ("leva por 10 hoje", "por 10"), ("válido por 10 dias", ""), ("sai 34 e 99 cada", "34 e 99"), ("sai por apenas 9 e 90 hoje", "por apenas 9 e 90"),
-    ("de 39 por 29 agora", "de 39 por 29"), ("picanha cem por cento fresca", ""), ("por apenas 9 e 90", "por apenas 9 e 90"), ("sai 34.99 o quilo", "34.99 o quilo"), ("cinquenta por cento de desconto", ""), ("por três motivos", ""),
+    ("de 39 por 29 agora", "de 39 por 29"), ("picanha cem por cento fresca", ""), ("abre a 8 e 30", ""), ("o jogo é a 9 e 45", ""), ("chegou a 5 e 20", ""), ("tá saindo a 59 e 90 hoje", "a 59 e 90"), ("por apenas 9 e 90", "por apenas 9 e 90"), ("sai 34.99 o quilo", "34.99 o quilo"), ("cinquenta por cento de desconto", ""), ("por três motivos", ""),
     ("por duas gerações a família", ""), ("passa por nove cidades", ""), ("peça por 2 quilos de carne", ""), ("leve por 2 quilos", ""), ("por 10 cada", "por 10"),
     ("custa por um real só", "por um real"),
     # 22/12: sem «reais» nem «quilo»
@@ -80,3 +80,11 @@ def test_nenhum_preco_fica_escrito():
 def test_sem_proibicao_nada_muda():
     e = _edl()
     assert P.aplicar(e, {"texto": "mostre o preço"}) == [] and e == _edl()
+
+
+@pytest.mark.parametrize("fala, preco", [("o refri é um e noventa e nove", "um e noventa e nove"), ("o refri de dois litros de 8 e 99", "8 e 99"),
+                                         ("culto de 8 e 30", ""), ("um e meio de carne", ""), ("um dia e trinta pessoas", "")])
+def test_a_imagem_de_apoio_nunca_cobre_o_preco_falado(fala, preco):
+    from motor.apoio_externo import regras
+    w = fala.split()
+    assert " ".join(w[i] for i in regras.palavras_de_preco(w)) == preco

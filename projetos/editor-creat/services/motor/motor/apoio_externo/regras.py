@@ -89,7 +89,7 @@ def _numeros_de_preco(palavras: list[str]) -> list[int]:
     out = set(preco_proibido.palavras([str(w) for w in palavras]))
     for i in range(len(ns) - 2):
         a, e, b = ns[i:i + 3]
-        valor = re.fullmatch(r"\d{1,3}", a) or (_NUMERO.match(a) and a not in ("e", "por", "um", "uma", *_DEZENA))
+        valor = re.fullmatch(r"\d{1,3}", a) or (_NUMERO.match(a) and a not in ("e", "por", "uma", *_DEZENA))
         if not (valor and e == "e" and _CENTAVOS.match(b)):
             continue
         j = i
@@ -99,7 +99,9 @@ def _numeros_de_preco(palavras: list[str]) -> list[int]:
         while k + 2 < len(ns) and ns[k + 1] == "e" and _NUMERO.match(ns[k + 2]) and ns[k + 2] not in ("e", "por"):      # «... e noventa E NOVE»
             k += 2
         antes, depois = ns[j - 1] if j else "", ns[k + 1] if k + 1 < len(ns) else ""
-        if antes in ("as", "das", "ate", "entre", "de", "umas", "uns", "dia", "dias") or _NAO_CONTA.match(depois):
+        if antes == "de" and ns[i + 2] in ("15", "30", "45", "quinze", "trinta", "quarenta"):
+            continue                                        # «culto de 8 e 30»; «refri de 8 e 99» é preço
+        if antes in ("as", "das", "ate", "entre", "umas", "uns", "dia", "dias") or _NAO_CONTA.match(depois):
             continue
         out |= set(range(j, k + 1))
     return sorted(out)
