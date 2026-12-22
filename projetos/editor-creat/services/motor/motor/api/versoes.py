@@ -183,7 +183,7 @@ def _master_4k(con, arm, pid: str, d: dict, dados_p: dict) -> dict | None:
 _CACHE: dict[tuple, dict] = {}         # (chave, mtime, tamanho) -> o pedaço leve do EDL/uso: o EDL de uma versão não muda depois de gravado
 _CACHE_MAX = 4000
 NOMES_CEREBRO = {"gemini": "Gemini", "anthropic": "Claude", "sessao": "Claude", "fixture": "Cérebro de teste", "fixture-edl": "EDL de teste"}
-SELO_SEM_MODELO = {"conserto_local": "Conserto rápido, sem custo", "direcao_manual": "Direção escrita à mão, sem custo",
+SELO_SEM_MODELO = {"conserto_local": "Conserto rápido, sem custo", "reencaixe": "Mesma direção, encaixada de novo, sem custo", "direcao_manual": "Direção escrita à mão, sem custo",
                    "sem_cerebro": "Troca de música, sem custo", "ajuste_direto": "Ajuste direto, sem nova direção"}
 
 

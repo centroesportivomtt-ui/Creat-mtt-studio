@@ -365,6 +365,11 @@ def ancoras_que_faltam(d: dict) -> list[str]:
     return out
 
 
+# 22/12 (p_484280532a v5): muda quando o resolvedor passa a encaixar o que antes perdia. A direção já paga de um filme que barrou por
+# isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
+ENCAIXE = "2026-12-22-fala-junta"
+
+
 class Resolvedor:
     # 16/12 (onda 5): padrões de classe para quem monta o resolvedor sem o __init__ (testes e ferramentas com __new__): sem
     # linguagem, tudo como antes
@@ -1560,7 +1565,8 @@ class Resolvedor:
             usadas.add(tom["fonte"])
         edl = {
             "versao": "1", "projeto": self.projeto,
-            "origem": {"titulo_efeito": _regua_titulo(),   # 22/12 (revisão): o EDL novo já nasce com a régua do título do efeito
+            "origem": {"encaixe": ENCAIXE,                 # 22/12: com que régua de encaixe este EDL nasceu (direcao.vale_reencaixar)
+                       "titulo_efeito": _regua_titulo(),   # 22/12 (revisão): o EDL novo já nasce com a régua do título do efeito
                        "direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
                        "catalogo": self.cat.get("projeto"), "modelo": self.m["id"], "vel_aplicada": vel, "avisos": self.avisos,
                        "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []),
@@ -2774,7 +2780,7 @@ class Resolvedor:
         no filme», e a fala estava lá): onde está a fala `fid` quando nenhuma peça tem o nome dela.
         1. a fala que continua a anterior sem pausa se JUNTA à peça dela (`_layout`): vale a janela da fala dentro da peça;
         2. a repetição trocada pelo ditado (`_usadas_por`);
-        3. o diretor errou o endereço, mas a palavra pedida é dita no bloco do efeito: vale a palavra.
+        3. o diretor errou o endereço, mas a palavra pedida (ou o texto que sai da boca) é dita no bloco do efeito: vale a palavra.
         -> (peças, (t0, t1) da fala) ou ([], None)."""
         for ident in (fid, self._usadas_por.get(fid)):
             jan = (L.get("janelas") or {}).get(ident) if ident else None
@@ -2783,16 +2789,17 @@ class Resolvedor:
                 if vozes:
                     return vozes, (jan[0], jan[1])
         do_bloco = [v for v in L["voz"] if v.get("bloco") == b.get("id")]
-        if do_bloco and ef.get("na_palavra"):
+        alvo = ef.get("na_palavra") or (ef.get("texto") if ef.get("tipo") == "texto_objeto" else None)    # o que sai da boca é o que é dito
+        if do_bloco and alvo:
             lim = (min(v["t0"] for v in do_bloco), max(v["t1"] for v in do_bloco))
             corr = lambda x: ortografia_da_casa(aplicar_vocabulario(x, self.voc))      # noqa: E731 - a mesma correção da legenda
-            a = CAM.achar(ef["na_palavra"], [w for w in self._palavras_filme(L) if lim[0] - 1e-6 <= w[0] < lim[1]], perto=lim[0],
+            a = CAM.achar(alvo, [w for w in self._palavras_filme(L) if lim[0] - 1e-6 <= w[0] < lim[1]], perto=lim[0],
                           vocabulario=self.voc, corrigir=corr)
             if a["achou"]:
-                self.avisos.append(f"{quem}: a fala {fid} não está no filme; «{ef['na_palavra']}» é dita no bloco ({_br(a['t'])} s) e o efeito foi para lá")
+                self.avisos.append(f"{quem}: a fala {fid} não está no filme; «{alvo}» é dita no bloco ({_br(a['t'])} s) e o efeito foi para lá")
                 v = next((x for x in do_bloco if x["t0"] - 1e-6 <= a["t"] < x["t1"]), None)
                 if v is not None:
-                    return [v], (v["t0"], v["t1"])
+                    return [v], (v["t0"] if ef.get("na_palavra") else max(v["t0"], a["t"] - 0.1), v["t1"])
         return [], None
 
     def _texto_da_fala(self, L, t: float, n: int = 4) -> str:
