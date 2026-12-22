@@ -64,7 +64,8 @@ def _planos_estab(c) -> tuple[list[dict], int, set]:
         info = reg.get(p.get("id")) or {}
         if "estab" in info:
             if info.get("estab"):
-                out.append({**p, "_metodo": info.get("estab_metodo"), "_jit": info.get("jit_depois")})
+                out.append({**p, "_metodo": info.get("estab_metodo"), "_jit": info.get("jit_depois"),
+                            "_melhor": bool((info.get("estab_guarda") or {}).get("escolha"))})
         elif e == "sim":
             out.append({**p, "_metodo": None, "_jit": None})
         else:
@@ -348,8 +349,118 @@ def ondulacao(passos: np.ndarray, fps: float, escala_px: float, meia_altura_px: 
     k05 = round(0.5 * fps) | 1
     res = np.stack([_residuo(cam[:, j], k05) for j in range(2)], 1)
     trem = float(np.sqrt(np.mean(res[:, 0] ** 2 + res[:, 1] ** 2))) * escala_px
-    esc = float(np.sqrt(np.mean(_residuo(cam[:, 2], round(fps) | 1) ** 2))) * meia_altura_px
-    return {"tremor_px": round(trem, 2), "escala_px": round(esc, 2), "medidos": int(ok.sum())}
+    k1 = round(fps) | 1
+    res_e = _residuo(cam[:, 2], k1)
+    esc = float(np.sqrt(np.mean(res_e ** 2))) * meia_altura_px
+    out = {"tremor_px": round(trem, 2), "escala_px": round(esc, 2), "medidos": int(ok.sum())}
+    if trem > ONDA_PX or esc > ESCALA_PX:                              # 22/12: o que é gesto de quem grava, dito ao lado
+        gx, ge = gestos(p[:, :2] * escala_px, fps, GESTO_PX), gestos(p[:, 2:3], fps, GESTO_ESCALA)
+        if gx.any() or ge.any():
+            rx = _com_gesto(cam[:, :2], res, gx, k05, k05)
+            re_ = _com_gesto(cam[:, 2:3], res_e[:, None], ge, k1, k05)
+            out["gesto"] = {"tremor_px": round(float(np.sqrt(np.mean((rx ** 2).sum(1)))) * escala_px, 2),
+                            "escala_px": round(float(np.sqrt(np.mean(re_ ** 2))) * meia_altura_px, 2),
+                            "anda": int(gx.sum()), "aproxima": int(ge.sum())}
+    return out
+
+
+# 22/12 (filme do açougue, p_484280532a v3: P26 com 171 px de escala, P42 81 px, P15 35 px): a régua acima mede TODO movimento da
+# câmera, também o que quem grava FEZ DE PROPÓSITO. Medido em gravação crua do mesmo tipo (celular no supermercado, sem
+# estabilizar): aproximar de 1x para 2x em 12 quadros dá 197 px de «escala» e virar a câmera para outra pessoa dá 48 px de
+# «tremor», com o caminho liso quadro a quadro. Nenhum estabilizador tira isso (nem deve: a panorâmica é da cena). As medidas de
+# sempre ficam iguais; quando o plano tem um gesto desses, vai ao lado a mesma conta com o gesto descontado (`gesto`), e é ela que
+# diz se o plano ondula. Gesto = numa janela de 0,3 s a câmera anda GESTO_PX (ou GESTO_ESCALA) quase só para um lado e FICA lá
+# (a posição de meio segundo antes e depois muda pelo menos isso): balanço de mão volta, gesto não. Dentro do gesto o desvio é
+# medido contra a curva suave dele (polinômio local de 3o grau), então o tremor DURANTE a panorâmica continua contando.
+GESTO_PX = 40.0          # px na saída de 1080 andados em 0,3 s
+GESTO_ESCALA = 0.05      # log da escala (5%) em 0,3 s
+GESTO_COERENTE = 0.85    # quanto do movimento da janela vai para o mesmo lado (1 = tudo)
+FUNDO_MEDIDO_MIN = 0.9   # parte dos quadros em que o fundo precisa ser seguido para a medida dele valer
+
+
+def gestos(passos: np.ndarray, fps: float, minimo: float) -> np.ndarray:
+    """Função pura: (n,) bool, os passos que fazem parte de um movimento proposital. `passos` = (n, d) na unidade de `minimo`."""
+    p = np.asarray(passos, np.float64).reshape(len(passos), -1)
+    n, w, meio = len(p), max(3, round(0.3 * fps)), max(3, round(0.5 * fps))
+    fora = np.zeros(n, bool)
+    if n < w + 2:
+        return fora
+    pos = np.vstack([np.zeros((1, p.shape[1])), np.cumsum(p, 0)])         # n + 1 posições
+    tam = np.concatenate([[0.0], np.cumsum(np.linalg.norm(p, axis=1))])
+    for i in range(0, n - w + 1):
+        anda = float(np.linalg.norm(pos[i + w] - pos[i]))
+        if anda < minimo or anda < GESTO_COERENTE * (tam[i + w] - tam[i]):
+            continue
+        antes, depois = pos[max(0, i - meio):i + 1].mean(0), pos[i + w:i + w + meio + 1].mean(0)
+        if float(np.linalg.norm(depois - antes)) >= minimo:
+            fora[i:i + w] = True
+    return fora
+
+
+def _curva(x: np.ndarray, k: int) -> np.ndarray:
+    """Desvio de `x` para o polinômio local de 3o grau na janela de `k` quadros (a curva suave de um gesto)."""
+    from scipy.signal import savgol_filter
+    k = min(k, (len(x) - 1) // 2 * 2 + 1)
+    return x - savgol_filter(x, k, 3, mode="interp") if k >= 5 else np.zeros_like(x)
+
+
+def _com_gesto(cam: np.ndarray, res: np.ndarray, marca: np.ndarray, k: int, k_curva: int) -> np.ndarray:
+    """O resíduo de sempre, trocado pelo desvio da curva do gesto onde ele alcança (a média móvel espalha o gesto por meia janela)."""
+    if not marca.any():
+        return res
+    perto = np.convolve(marca.astype(float), np.ones(k // 2 * 2 + 1), "same") > 0
+    out = res.copy()
+    for j in range(cam.shape[1]):
+        out[perto, j] = _curva(cam[:, j], k_curva)[perto]
+    return out
+
+
+def passos_fundo(quadros: np.ndarray, livre: np.ndarray | None = None) -> np.ndarray:
+    """O mesmo que `passos_afim`, seguindo o FUNDO (motor/etapas/rastro_fundo): gente grande em cena não puxa a medida."""
+    import cv2
+
+    from motor.etapas.rastro_fundo import RastroFundo
+    out = np.full((max(0, len(quadros) - 1), 3), np.nan)
+    if len(quadros) < 2:
+        return out
+    h, w = quadros[0].shape
+    r = RastroFundo(cv2, w, h, livre=livre)
+    for i in range(len(quadros) - 1):
+        m = r.passo(np.ascontiguousarray(quadros[i]), np.ascontiguousarray(quadros[i + 1]))
+        if m is not None:
+            out[i] = (m[0], m[1], m[3])
+    return out
+
+
+def medir_ondulacao(g4: np.ndarray, livre: np.ndarray | None, zoom: np.ndarray, fps: float, meia_altura_px: float) -> dict | None:
+    """A ondulação de um plano (quadros em 1/4 da resolução), a da conferência e a da montagem: a régua de sempre (`passos_afim`) e,
+    em `fundo`, a mesma conta seguindo só o fundo. `zoom` = o zoom planejado do enquadre, descontado das duas."""
+    escala = 1080.0 / g4.shape[2]
+
+    def mede(passos):
+        if len(passos):
+            passos[:, 2] -= zoom
+        return ondulacao(passos, fps, escala_px=escala, meia_altura_px=meia_altura_px)
+    on = mede(passos_afim(g4, livre))
+    fundo = mede(passos_fundo(g4, livre))
+    if on is None:
+        return fundo
+    # parede lisa: o fundo se perde em muitos quadros e a conta dele não prova nada; fica a régua de sempre
+    return {**on, "fundo": fundo} if fundo and fundo["medidos"] >= FUNDO_MEDIDO_MIN * (len(g4) - 1) else on
+
+
+def que_vale(on: dict) -> dict:
+    """A medida que diz se o plano ondula: a do fundo quando existe (a de sempre segue quem se mexe em cena), com o gesto de quem
+    grava descontado."""
+    x = on.get("fundo") or on
+    return x.get("gesto") or x
+
+
+def ondula(on: dict | None) -> bool:
+    if not on:
+        return False
+    x = que_vale(on)
+    return float(x.get("tremor_px") or 0) > ONDA_PX or float(x.get("escala_px") or 0) > ESCALA_PX
 
 
 # ---------------------------------------------------------------- checagem
@@ -401,6 +512,8 @@ def checar(c):
         medidos += 1
         # jit_depois da montagem (medido no plano, antes do overlay) ao lado do nosso: é o par que calibra ONDA_PX em filme real
         item = {"plano": p["id"], "t": [round(a, 2), round(b, 2)], "metodo": p.get("_metodo"), "jit_depois_montagem": p.get("_jit")}
+        # 22/12: a montagem já mediu e escolheu a melhor saída deste plano? (o conserto não refaz o que não tem saída melhor)
+        item["melhor_medida"] = bool(p.get("_melhor"))
         ach, med = _bordas_do_plano(qs, k)
         lados = {lado for lado, xs in ach.items() if len(xs) >= QUADROS_BORDA}
         if lados:
@@ -419,14 +532,12 @@ def checar(c):
         g4 = qs[:, ::2, ::2]
         livre = _mascara_overlay(c, a, b, g4.shape[2], g4.shape[1])
         # px medidos em 1/4 -> px de uma saída de 1080 de largura (a régua de jit_depois)
-        passos = passos_afim(g4, livre)
-        if len(passos):
-            passos[:, 2] -= zoom_planejado(p, a, len(g4), c.FPS)   # o zoom do enquadre (push/punch) é planejado, não ondulação
-        on = ondulacao(passos, c.FPS, escala_px=1080.0 / g4.shape[2], meia_altura_px=c.H / 2 * 1080.0 / c.W)
+        # o zoom do enquadre (push/punch) é planejado, não ondulação
+        on = medir_ondulacao(g4, livre, zoom_planejado(p, a, len(g4), c.FPS), c.FPS, c.H / 2 * 1080.0 / c.W)
         if on is not None:
             item["ondulacao"] = on
-            if on["tremor_px"] > ONDA_PX or on["escala_px"] > ESCALA_PX:
-                ondas.append((a + (b - a) / 2, p["id"], on))
+            if ondula(on):                                             # 22/12: o gesto de quem grava não é ondulação
+                ondas.append((a + (b - a) / 2, p["id"], que_vale(on)))
         val.append(item)
     evid = []
     if bordas_ruins:

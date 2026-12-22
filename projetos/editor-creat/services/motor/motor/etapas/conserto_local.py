@@ -2022,13 +2022,18 @@ def reestabilizar(edl: dict, valor: dict, aviso: bool = False) -> tuple[list[str
     estabilização guardada: `estab: "sim"` e `estab_zoom` fixo (vai pelo LK, com a guarda de montagem/planos.guarda_lk: suavização
     mais forte se ainda ondula e só translação se o giro amostraria fora da imagem, nunca borda). Sem zoom fixo, ESTAB_ZOOM_CONSERTO;
     com zoom fixo, um passo a mais de margem (até ESTAB_ZOOM_MAX). O take contínuo inteiro leva o mesmo zoom. Nada sai do filme.
+    22/12: a conferência nova diz, por plano, se a montagem já mediu e escolheu a melhor saída (`melhor_medida`). Já escolheu: refazer
+    dá o mesmo clipe (e fechar o quadro só perderia imagem), fica como está. Ainda não (filme de antes): o plano que ondula é
+    refeito com a estabilização que mede e escolhe (`estab_v`), sem zoom fixo. O gesto de quem grava (`gesto`) não é ondulação.
     -> (notas, motivo do que ficou)."""
     lim = valor.get("limiares") or {}
     onda, escala = float(lim.get("onda_px", 2.0)), float(lim.get("escala_px", 3.0))
     por_id = {p["id"]: p for p in edl.get("planos") or []}
-    notas, sem, feitos = [], [], set()
+    from motor.etapas.qa import estab_borda as EB
+    notas, sem, feitos, melhores = [], [], set(), []
     for it in valor.get("planos") or []:
         on = it.get("ondulacao") or {}
+        on = EB.que_vale(on)
         borda = it.get("borda")
         ondula = float(on.get("tremor_px") or 0) > onda or float(on.get("escala_px") or 0) > escala
         if aviso and not borda and max(float(on.get("tremor_px") or 0), float(on.get("escala_px") or 0)) < ONDA_AVISO_PX:
@@ -2037,6 +2042,15 @@ def reestabilizar(edl: dict, valor: dict, aviso: bool = False) -> tuple[list[str
             continue
         p = por_id.get(it.get("plano"))
         if p is None or p["id"] in feitos:
+            continue
+        if not borda and it.get("melhor_medida") is not None:
+            if it["melhor_medida"] or p.get("estab_v"):
+                melhores.append(p["id"])
+                continue
+            p["estab"], p["estab_v"] = "sim", "e9"             # montagem/planos.ESTAB_MEDIDA
+            feitos.add(p["id"])
+            px = max(float(on.get("tremor_px") or 0), float(on.get("escala_px") or 0))
+            notas.append(f"{p['id']}: estabilização refeita seguindo o fundo, com a melhor saída medida (ondulando {px:.1f} px)".replace(".", ","))
             continue
         atual = p.get("estab_zoom")
         novo = ESTAB_ZOOM_CONSERTO if not atual else round(min(ESTAB_ZOOM_MAX, float(atual) + ESTAB_ZOOM_PASSO), 2)
@@ -2070,7 +2084,9 @@ def reestabilizar(edl: dict, valor: dict, aviso: bool = False) -> tuple[list[str
         o[MEDIR_ESTAB] = sorted(set(o.get(MEDIR_ESTAB) or []) | set(sem_reg))[:60]
         notas.append(f"{NOTA_MEDIR_ESTAB} em {len(sem_reg)} plano(s) do cache sem registro ({', '.join(sem_reg[:6])}): a montagem "
                      "refaz, estabiliza e a conferência mede")
-    motivo = (f"já no zoom máximo da estabilização ({ESTAB_ZOOM_MAX:.2f}) sem sair do aviso: {', '.join(sem)}" if sem else None)
+    motivo = "; ".join(x for x in (
+        f"já no zoom máximo da estabilização ({ESTAB_ZOOM_MAX:.2f}) sem sair do aviso: {', '.join(sem)}" if sem else "",
+        f"já é a melhor saída medida pela montagem (a gravação é assim): {', '.join(melhores)}" if melhores else "") if x) or None
     return notas, motivo
 
 

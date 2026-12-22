@@ -1149,6 +1149,7 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
         if isinstance(r[0], dict) and nova:
             # 16/12 (fecho da onda 7): a estabilização nova (janela com folga, escala, medida da saída) só no EDL novo
             r[0].setdefault("origem", {})["estab_onda7"] = True      # montagem/planos.contrato_estab7
+            r[0]["origem"]["estab_medida"] = True                    # 22/12: segue o fundo e fica a melhor saída medida (versao_estab)
 
         if isinstance(r[0], dict) and decidida is not None and decidida > PADRAO_VEL_FALA + 1e-3:
             r[0].setdefault("origem", {})["vel_diretor"] = decidida     # decisão do diretor: qa/taxa_fala libera até ela

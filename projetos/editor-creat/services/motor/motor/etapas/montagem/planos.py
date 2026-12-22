@@ -38,6 +38,7 @@ import uuid
 import numpy as np
 
 from motor.etapas import cor as CR
+from motor.etapas import rastro_fundo
 from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, _sem_recurso, filter_threads, hash_obj,
                                          interp_kf, meta, quadro)
@@ -50,6 +51,10 @@ VERSAO = "p7"
 # e8 (16/12, onda 7): a janela estabilizada fica no meio da janela do enquadre (a folga do zoom dos dois lados, nunca colada na
 # beira da fonte) e o LK corrige também a respiração de escala. Entra na chave dos planos com estab "sim" (16 de 17 na v9).
 ESTAB_VERSAO = "e8"
+# e9 (22/12): o LK segue o FUNDO (não quem se mexe em cena), o caminho é o mais liso que cabe na margem (sem saltos do limite) e a
+# saída de cada saída possível (LK, vidstab e a gravação sem estabilizar) é medida na régua da conferência: fica a melhor. Só no
+# EDL do contrato novo (origem.estab_medida) ou no plano que o conserto mandou refazer (`estab_v` no próprio plano).
+ESTAB_MEDIDA = "e9"
 
 # ganho r,g,b; gama; contraste em S; saturação; ponto preto  (V2 calibrado em 17/11 + equivalentes dos looks do V1)
 COR = {
@@ -735,6 +740,16 @@ def contrato_estab7(edl: dict | None) -> bool:
     return bool(((edl or {}).get("origem") or {}).get("estab_onda7"))
 
 
+def versao_estab(edl: dict | None, p: dict) -> str | None:
+    """22/12: a estabilização do plano: "e9" no EDL do contrato novo (origem.estab_medida) ou no plano que o conserto mandou refazer
+    (`estab_v` no plano, conserto_local.reestabilizar); "e8" no contrato da onda 7; None no EDL de antes (nada muda)."""
+    if p.get("estab", "auto") not in ("sim", "auto"):
+        return None
+    if ((edl or {}).get("origem") or {}).get("estab_medida") or p.get("estab_v") == ESTAB_MEDIDA:
+        return ESTAB_MEDIDA
+    return ESTAB_VERSAO if contrato_estab7(edl) else None
+
+
 def centro_da_janela(cx: float, cy: float, ww0: float, wh0: float, mult: float, fw: float, fh: float) -> tuple:
     """(centro x, centro y, largura, altura) da janela na fonte fw x fh. `cx`, `cy` = centro pedido (fração da fonte); `ww0`,
     `wh0` = a janela do enquadre (zoom do plano, sem a estabilização); `mult` = o zoom extra da estabilização. O centro fica
@@ -870,6 +885,8 @@ def medir_saida(cv2, quadro_de, afim_de, nf: int, W: int, H: int, p: dict, fps: 
         g = cv2.warpAffine(fr, M, (w5, h5), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
         qs.append(cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)[::2, ::2])
     qs = np.stack(qs)
+    if p.get("estab_v") == ESTAB_MEDIDA:                    # 22/12: com a leitura do fundo ao lado, como na conferência
+        return EB.medir_ondulacao(qs, None, EB.zoom_planejado(p, t0 + ks[0] / fps, len(qs), fps), fps, H / 2 * 1080.0 / W)
     pa = EB.passos_afim(qs)
     if len(pa):
         pa[:, 2] -= EB.zoom_planejado(p, t0 + ks[0] / fps, len(qs), fps)
@@ -885,6 +902,285 @@ def respiracao_caminho(cs: np.ndarray, fps: float, meia_altura_px: float) -> flo
         return 0.0
     sm = np.convolve(np.pad(cs, (k // 2, k // 2), mode="reflect", reflect_type="odd"), np.ones(k) / k, "valid")
     return round(float(np.sqrt(np.mean((cs - sm) ** 2))) * meia_altura_px, 2)
+
+
+# ---------------------------------------------------------------- 22/12: a melhor saída, medida (contrato "e9")
+# Filme do açougue (p_484280532a v3), 10 planos «ondulando» depois de estabilizados: P26 171 px de escala, P42 81 px, P15 35 px,
+# quase todos no LK. Causa, reproduzida com o LK de antes em gravação crua de celular do mesmo tipo (supermercado) e em cena
+# fabricada com o movimento conhecido:
+# 1. quem grava VIRA a câmera e APROXIMA (1x para 2x em 12 quadros). O LK de antes apagava do caminho todo passo acima de 12% da
+#    largura (ou 8% de escala): o caminho parava no meio da virada e a "correção" empurrava a imagem contra ela; e a suavização de
+#    12 quadros com o limite cortado (np.clip) ia de um lado ao outro da margem em poucos quadros, um solavanco a mais;
+# 2. os 400 cantos mais fortes do quadro caem na estampa da camisa e na embalagem: a maioria do RANSAC era a pessoa, não o fundo,
+#    e o fundo saía balançando com o passo dela;
+# 3. só o PREVISTO do LK era comparado com o vidstab; a saída era medida, mas servia para um aviso, nunca para escolher. O plano
+#    que saía pior do que a gravação ia para o filme.
+GIRO_MAX = 0.02              # rad (~1,1°): o giro máximo da correção, o mesmo do vidstab
+FOLGA_REGUA_PX = 0.3         # px: folga da comparação com a gravação (ruído da régua)
+FOLGA_PESSOA = 1.5           # a régua que segue quem se mexe em cena: o quanto ela pode subir quando o fundo fica firme
+FOLGA_GESTO = 1.08           # com gesto da câmera a régua cheia mede o gesto, e o ruído dela é maior: até 8% não é piora
+NOTA_BOA = 0.6               # nota_onda do LK já bem dentro do limite: não gasta os dois passos do vidstab
+
+
+def caminho_de(passos: list, gsx: float = 1.0, gsy: float = 1.0) -> np.ndarray:
+    """(n, 4) x, y (vezes `gsx`, `gsy`), giro e log da escala acumulados. Passo sem medida (None: corte da fonte, borrão, quadro
+    liso) segue a velocidade dos vizinhos: nem para o caminho no meio da virada, nem inventa um salto."""
+    n = len(passos)
+    p = np.zeros((n, 4))
+    tem = np.array([x is not None for x in passos], bool)
+    if tem.any():
+        k = np.arange(n)
+        val = np.array([x if x is not None else (0.0,) * 4 for x in passos], np.float64)
+        for j in range(4):
+            p[:, j] = np.interp(k, k[tem], val[tem, j])
+    return np.cumsum(p * (gsx, gsy, 1.0, 1.0), 0)
+
+
+def suavizador(n: int, k: int, rho: float = 0.05) -> dict:
+    """O caminho mais liso para `n` quadros, pronto para resolver: a soma dos quadrados do que a régua da conferência mede (desvio da
+    média móvel de `k` quadros, onde a janela cabe inteira) mais os da 2a diferença (o tremor rápido, e as pontas). A matriz é de
+    faixa (k diagonais): um plano de um minuto pesa menos de 1 MB e resolve em milissegundos."""
+    from scipy.linalg import cholesky_banded
+    k = max(3, min(k, (n - 1) // 2 * 2 - 1))
+    h = np.full(k, -1.0 / k)
+    h[k // 2] += 1.0
+    faixa = np.zeros((k, n))                                # forma "upper" do scipy: faixa[k - 1 - j, j:] = diagonal j
+    for v in (h, np.array([1.0, -2.0, 1.0])):
+        for j in range(min(len(v), n)):
+            if n >= len(v):
+                faixa[k - 1 - j, j:] += np.convolve(np.ones(n - len(v) + 1), v[:len(v) - j] * v[j:])
+    faixa[k - 1] += rho + 1e-4
+    return {"h": h, "rho": rho, "chol": cholesky_banded(faixa)}
+
+
+def caminho_liso(c: np.ndarray, lo, hi, S: dict, voltas: int = 300) -> np.ndarray:
+    """A correção d, lo <= d <= hi (número ou um por quadro), que deixa c + d o mais liso possível (mínimos quadrados com caixa,
+    ADMM). Panorâmica e aproximação passam inteiras: velocidade constante não custa nada, e o que passa da margem
+    segue a gravação com a entrada e a saída amaciadas. Suavizar e cortar no limite (`correcao`) fazia a correção saltar de um lado
+    ao outro da margem."""
+    c = np.asarray(c, np.float64)
+    lo, hi = np.minimum(np.broadcast_to(lo, c.shape), 0.0), np.maximum(np.broadcast_to(hi, c.shape), 0.0)
+    larg = float((hi - lo).max())
+    if larg <= 0 or len(c) < 5:
+        return np.zeros_like(c)
+    from scipy.linalg import cho_solve_banded
+    x = c - c.mean()
+    q = np.zeros_like(c)                                    # -(HtH + DtD) x: o quanto cada quadro puxa para o caminho liso
+    for v in (S["h"], np.array([1.0, -2.0, 1.0])):
+        if len(x) >= len(v):
+            q -= np.convolve(np.convolve(x, v, "valid"), v)  # os dois filtros são simétricos: a transposta é o mesmo filtro
+    z = np.zeros_like(c)
+    u = np.zeros_like(c)
+    for _ in range(voltas):
+        d = cho_solve_banded((S["chol"], False), q + S["rho"] * (z - u), check_finite=False)
+        x = 1.6 * d - 0.6 * z
+        z1 = np.clip(x + u, lo, hi)
+        u += x - z1
+        parou = float(np.abs(z1 - z).max()) < 5e-5 * larg
+        z = z1
+        if parou:
+            break
+    return z
+
+
+def previsto(c: np.ndarray, d: np.ndarray, ds: np.ndarray, sel: np.ndarray, escala: float, meia_diag: float, meia_altura_px: float,
+             fps: float) -> dict | None:
+    """A régua da conferência no caminho (não na imagem) depois da correção, com o giro que sobra somado ao tremor (px no canto)."""
+    from motor.etapas.qa import estab_borda as EB
+    cs, dd, e = c[sel], d[sel], ds[sel]
+    p = np.diff(cs, axis=0)
+    # o deslocamento já dado cresce junto quando a câmera aproxima: a imagem anda o passo dela + d novo - escala x d de antes
+    p[:, :2] += dd[1:, :2] - np.exp(p[:, 3:4]) * dd[:-1, :2]
+    p[:, 3] += np.diff(e)
+    on = EB.ondulacao(p[:, [0, 1, 3]], fps, escala, meia_altura_px)
+    if on is None:
+        return None
+    g = tremor_giro(cs[:, 2] + dd[:, 2], meia_diag)
+    for x in (on, on.get("gesto")):
+        if x:
+            x["tremor_px"] = round(float(math.hypot(x["tremor_px"], g)), 2)
+    return on
+
+
+def sem_gesto(x: np.ndarray, fps: float, minimo: float) -> np.ndarray:
+    """O caminho `x` sem o movimento proposital: nos trechos de gesto (`estab_borda.gestos`) a curva suave sai e fica o que treme em
+    volta dela. É o que a correção de escala alisa: a aproximação de quem grava não se corrige (nem gasta a margem)."""
+    from motor.etapas.qa import estab_borda as EB
+    passos = np.diff(x)
+    m = EB.gestos(passos[:, None], fps, minimo)
+    if not m.any():
+        return x
+    suave = x - EB._curva(x, round(0.5 * fps) | 1)
+    passos = np.where(m, passos - np.diff(suave), passos)
+    return np.concatenate([[0.0], np.cumsum(passos)])
+
+
+def planejar_lk(c: np.ndarray, sel: np.ndarray, janelas, mults: tuple, fonte: tuple, saida: tuple, limite: float, fps: float,
+                transbordo) -> dict:
+    """22/12: a correção do LK pelo caminho mais liso que cabe. `c` = (n, 4) de `caminho_de`, em px da fonte; `janelas(mult)` = (nf,
+    4) centro e tamanho da janela em cada quadro de saída; `fonte` e `saida` = (largura, altura); `limite` = o máximo que a janela
+    anda (a região lida acaba ali); `transbordo(d, ds, mult)` = quanto a pior janela sai da imagem. A folga é a que existe DE VERDADE
+    em cada quadro e de cada lado (a fonte larga tem muita sem zoom nenhum; a janela na beira não tem nenhuma daquele lado). A
+    escala e o giro levam o que precisam até metade dela, o deslocamento fica com o resto. Fica o MENOR zoom que já entrega o que o
+    melhor entrega. -> {"d" (n, 3), "ds", "mult", "previsto", "transbordo_px", "notas"}; d None = nenhuma folga."""
+    n, (fw, fh), (W, H) = len(c), fonte, saida
+    S, S1 = suavizador(n, round(0.5 * fps) | 1), suavizador(n, round(fps) | 1)
+    meia_diag, meia_alt = math.hypot(1080.0, H * 1080.0 / W) / 2, H / 2 * 1080.0 / W
+    from motor.etapas.qa import estab_borda as EB
+    esc = sem_gesto(c[:, 3], fps, EB.GESTO_ESCALA)
+    respira = respiracao_caminho(esc[sel], fps, meia_alt) > ESCALA_GUARDA_PX / 2        # sem respiração, a margem é do deslocamento
+    pede_e = float(np.abs(caminho_liso(esc, -ESCALA_MAX, ESCALA_MAX, S1)[sel]).max()) if respira else 0.0
+    Z = np.exp(c[:, 3] - c[:, 3].mean())                    # px de agora por px do mundo: a correção anda no mundo
+    xy = np.vstack([np.zeros((1, 2)), np.cumsum(np.diff(c[:, :2], axis=0) / Z[1:, None], axis=0)])
+    pede_g = float(np.abs(caminho_liso(c[:, 2], -GIRO_MAX, GIRO_MAX, S)[sel]).max())
+    cands = []
+    for mult in mults:
+        J = np.asarray(janelas(mult), np.float64)
+        mw, mh = J[:, 2].max() / 2, J[:, 3].max() / 2
+        # a janela vai para c - d: d positivo anda para a esquerda (ou para cima)
+        lados = [np.clip(v, 0.0, limite) * 0.97 for v in (fw - J[:, 2] / 2 - J[:, 0], J[:, 0] - J[:, 2] / 2,
+                                                          fh - J[:, 3] / 2 - J[:, 1], J[:, 1] - J[:, 3] / 2)]
+        if max(float(v.max()) for v in lados) < 4:
+            continue
+        fx, fy = (float(min(lados[i].min(), lados[i + 1].min())) for i in (0, 2))
+        # a janela que cresce e^e pede meia janela x (e^e - 1) de folga; o giro, meia janela do outro eixo x ângulo
+        lim_e = min(pede_e, math.log1p(0.5 * min(fx / mw, fy / mh)))
+        lim_g = min(pede_g, 0.35 * min(fx / mh, fy / mw))
+        gx, gy = mw * math.expm1(lim_e) + mh * lim_g, mh * math.expm1(lim_e) + mw * lim_g
+        k = np.arange(n)
+        ordem = np.argsort(sel, kind="stable")
+        dir_, esq, baixo, cima = (np.interp(k, sel[ordem], v[ordem]) for v in lados)
+        d = np.stack([caminho_liso(xy[:, 0], -(dir_ - gx) / Z, (esq - gx) / Z, S) * Z,
+                      caminho_liso(xy[:, 1], -(baixo - gy) / Z, (cima - gy) / Z, S) * Z, caminho_liso(c[:, 2], -lim_g, lim_g, S)], 1)
+        ds = caminho_liso(esc, -lim_e, lim_e, S1)
+        notas, tb = [], transbordo(d, ds, mult)
+        for f in (0.5, 0.0):                                # arredondamento da região lida: o giro e a escala cedem
+            if tb <= TRANSBORDO_MAX_PX:
+                break
+            d[:, 2] *= 0.5 if f else 0.0
+            ds = ds * (0.5 if f else 0.0)
+            tb = transbordo(d, ds, mult)
+            notas.append(f"giro e escala corrigidos a {f * 100:.0f}% para não sair da imagem")
+        pr = previsto(c, d, ds, sel, 1080.0 / float(J[:, 2].mean()), meia_diag, meia_alt, fps)
+        cands.append({"d": d, "ds": ds, "mult": mult, "previsto": pr, "transbordo_px": round(float(tb), 2), "notas": notas})
+    if not cands:
+        return {"d": None, "ds": None, "mult": 1.0, "previsto": None, "transbordo_px": 0.0, "notas": ["sem margem para estabilizar"]}
+    ns = [(nota_estab(x["previsto"]), nota_onda(x["previsto"]) if x["previsto"] else float("inf")) for x in cands]
+    a0, a1 = max(NOTA_BOA, 1.15 * min(a for a, _ in ns)), max(NOTA_BOA, 1.3 * min(b for _, b in ns))
+    return next((x for x, nt in zip(cands, ns) if nt[0] <= a0 and nt[1] <= a1), cands[ns.index(min(ns))])
+
+
+def nota_estab(m: dict | None) -> float:
+    """`nota_onda` do que ondula de verdade (`estab_borda.que_vale`: o fundo, com o gesto de quem grava descontado); sem medida, a
+    pior nota."""
+    from motor.etapas.qa import estab_borda as EB
+    return nota_onda(EB.que_vale(m)) if m else float("inf")
+
+
+def melhor_saida(medidas: dict) -> str:
+    """Função pura. Qual saída vai para o filme, de {"original": medida, "lk": ..., "vidstab": ...} (`medir_saida`): a que mais
+    melhora entre as que NÃO ficaram piores do que a gravação: nem na nota do que ondula (`nota_estab`), nem no tremor ou na escala
+    inteiros do fundo (com o ruído da régua de folga; dentro do limite da conferência não é piora), nem na régua que segue quem
+    está em cena. Só um ganho grande no fundo (a nota cai à metade) paga o passo da pessoa aparecer mais, e até 50%: na gravação do
+    supermercado em que a câmera anda com o homem da caixa, o fundo ia de 3,7 para 3,0 px e o homem de 8,0 para 12,2. Nenhuma: a
+    gravação como veio. O fundo só vale se foi medido em todas as saídas. Sem a medida da gravação não há como provar que piorou:
+    vale a menor nota."""
+    if not all((m or {}).get("fundo") for m in medidas.values()):
+        medidas = {k: {x: v for x, v in m.items() if x != "fundo"} if m else m for k, m in medidas.items()}
+    ori = medidas.get("original")
+    cands = {k: m for k, m in medidas.items() if k != "original" and m}
+
+    def cabe(m, o, folga):
+        return all(float(m[x]) <= max(lim, float(o[x]) * folga + FOLGA_REGUA_PX)
+                   for x, lim in (("tremor_px", ONDA_GUARDA_PX), ("escala_px", ESCALA_GUARDA_PX)))
+
+    def ruido(o):
+        return FOLGA_GESTO if o.get("gesto") else 1.02
+    if ori:
+        fo = ori.get("fundo") or ori
+        cands = {k: m for k, m in cands.items() if nota_estab(m) < max(NOTA_BOA, nota_estab(ori)) and cabe(m.get("fundo") or m, fo, ruido(fo))
+                 and (fo is ori or cabe(m, ori, ruido(ori) if nota_estab(m) > 0.5 * nota_estab(ori) else FOLGA_PESSOA))}
+    if not cands:
+        return "original" if ori else next((k for k in medidas if k != "original"), "original")
+    if not ori:
+        return min(cands, key=lambda k: (nota_estab(cands[k]), nota_onda(cands[k])))
+    # o que ondula e a régua cheia, cada um pelo quanto caiu desde a gravação: num gesto, o desconto sozinho empata no ruído
+    n0, n1 = max(1e-6, nota_estab(ori)), max(1e-6, nota_onda(ori))
+    return min(cands, key=lambda k: nota_estab(cands[k]) / n0 + nota_onda(cands[k]) / n1)
+
+
+def escolher_estab(buf, lk: dict, zoom_base: float, medir, vidstab_de) -> tuple:
+    """22/12: mede na saída (a régua da conferência, no mesmo trecho dela) a gravação sem estabilizar, o LK (`planejar_lk`), o LK sem
+    a correção de escala e, se nada disso ficou bem dentro do limite, o vidstab sem borda; fica a melhor (`melhor_saida`).
+    `medir(buf, d, ds, mult)` = `medir_saida`; `vidstab_de(optzoom)` = `_estabilizar_vidstab` ou None. -> (buffer escolhido, d, ds,
+    zoom, o que vai no info do plano). Os outros buffers são fechados aqui. Medida que quebra não derruba o plano."""
+    notas: list = []
+
+    def mede(*a):
+        try:
+            return medir(*a)
+        except Exception as e:  # noqa: BLE001 - a medida nunca derruba o plano
+            notas.append(f"não medi uma saída ({type(e).__name__}: {str(e)[:80]})")
+            return None
+    med: dict = {"original": mede(buf, None, None, zoom_base)}
+    saidas: dict = {"original": (None, None, zoom_base)}
+    if lk["d"] is not None:
+        saidas["lk"] = (lk["d"], lk["ds"], lk["mult"])
+        med["lk"] = mede(buf, *saidas["lk"]) or lk["previsto"]
+        if nota_estab(med["lk"]) > NOTA_BOA and float(np.abs(lk["ds"]).max()) > 1e-4:
+            # quem anda na frente não cresce junto com o fundo: às vezes só a posição e o giro já é a melhor saída
+            saidas["lk_sem_escala"] = (lk["d"], None, lk["mult"])
+            med["lk_sem_escala"] = mede(buf, *saidas["lk_sem_escala"])
+    vs, extra = None, {}
+    if vidstab_de is not None and med["original"] and min((nota_estab(m) for k, m in med.items() if k != "original"), default=9.0) > NOTA_BOA:
+        try:
+            for oz in (2, 1):
+                r = vidstab_de(oz)
+                extra["jit_vidstab"] = r["jit"]
+                ruim = []
+                if r["preto"] > PRETO_FRACAO_MAX or r.get("faixa", 0.0) >= FAIXA_LINHA_MIN or r.get("canto_px", 0) >= CANTO_PX:
+                    ruim.append(f"borda preta ({r['preto'] * 100:.1f}% da área, {r.get('canto_px', 0)} px no canto)")
+                if r["respira"] > ESCALA_GUARDA_PX and oz == 2:
+                    ruim.append(f"zoom respirando {r['respira']:.1f} px")
+                if not ruim:
+                    vs = r
+                    break
+                r["buf"].fechar()
+                notas.append(f"vidstab optzoom={oz}: " + " e ".join(ruim))
+            if vs is not None:
+                med["vidstab"] = mede(vs["buf"], None, None, zoom_base)
+        except Exception as e:  # noqa: BLE001 - qualquer falha do vidstab deixa as outras saídas
+            extra["aviso_estab"] = f"vidstab falhou ({type(e).__name__}: {str(e)[:160]})"
+    med = {k: m for k, m in med.items() if m or k == "lk"}
+    if vs is not None and "vidstab" not in med:
+        vs["buf"].fechar()
+        vs = None
+    qual = melhor_saida(med) if med else "original"
+    fica = med.get(qual) or {}
+    if qual == "vidstab":
+        buf.fechar()
+        buf = vs["buf"]
+        out = (buf, None, None, zoom_base)
+        extra.update(zoom_x=vs["zoom"])
+    else:
+        if vs is not None:
+            vs["buf"].fechar()
+        out = (buf, *saidas.get(qual, saidas["original"]))
+        extra.update(zoom_x=out[3])
+    if nota_estab(fica or None) > 1.0 and fica:
+        from motor.etapas.qa import estab_borda as EB
+        x = EB.que_vale(fica)
+        extra["aviso_estab"] = "; ".join(t for t in (extra.get("aviso_estab"), (
+            f"na saída ainda ondula: tremor {x['tremor_px']} px, escala {x['escala_px']} px"
+            + (" (fora o gesto da câmera)" if "anda" in x else "")).replace(".", ",")) if t)
+    notas += lk["notas"] if qual.startswith("lk") or lk["d"] is None else []
+    if qual == "original":
+        notas.append("a gravação fica como veio: nenhuma estabilização saiu melhor do que ela na régua da conferência")
+    # "original" também leva estab True: a conferência continua medindo o plano no filme pronto
+    extra.update(estab=True, estab_metodo="lk" if qual.startswith("lk") else qual, jit_depois=(fica.get("tremor_px") if fica else None),
+                 estab_guarda={"escolha": {k: {x: v for x, v in (m or {}).items() if x != "medidos"} for k, m in med.items()},
+                               "medido_saida": fica or None, "zoom": out[3], "transbordo_px": lk["transbordo_px"], "notas": notas})
+    return (*out, extra)
 
 
 # ---------------------------------------------------------------- estabilização vidstab (01/12, estudo da casa)
@@ -1419,7 +1715,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     """
     # 16/12 (fecho da onda 7; revisão: "o filme antigo muda no conserto"): a janela com folga dos dois lados, a correção de escala
     # e a medida da saída valem só para o EDL do contrato da onda 7 (a montagem põe `estab_v` no plano: contrato_estab7)
-    estab7 = p.get("estab_v") == ESTAB_VERSAO
+    estab9 = p.get("estab_v") == ESTAB_MEDIDA               # 22/12: fundo, caminho mais liso que cabe e a melhor saída medida
+    estab7 = estab9 or p.get("estab_v") == ESTAB_VERSAO
     cv2 = _cv2()
     t_ini = time.time()
     W, H, FPS = int(fmt.get("w", W_PADRAO)), int(fmt.get("h", H_PADRAO)), float(fmt.get("fps", FPS_PADRAO))
@@ -1525,6 +1822,7 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
     esc_lk = [0.0]                                          # 16/12: log da escala de cada passo (respiração da fonte)
     jm = janela(0.5, 1.0)                                   # 16/12: o deslocamento é medido no meio da janela (no cinza)
     centro_g = ((jm[0] - rx0) * fzx * gw / ww, (jm[1] - ry0) * fzy * gh / wh)
+    rastro = rastro_fundo.RastroFundo(cv2, gw, gh, centro_g) if estab9 and medir else None      # 22/12: o fundo, não quem se mexe
     prev = None
     ult_idx = a0 - 1
     for j, fr in enumerate(ler(arq, m, a0, b0 - a0 + 1, vf, ww, wh, 3, nice=nice)):
@@ -1532,7 +1830,10 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
         ult_idx = n
         if medir:
             g = cv2.resize(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY), (gw, gh), interpolation=cv2.INTER_AREA)
-            if prev is not None:
+            if prev is not None and rastro is not None:
+                rastro.passo(prev, g)
+                tr.append((0.0, 0.0, 0.0))                  # só a contagem: o caminho vem do rastro
+            elif prev is not None:
                 dx, dy, rot, ls = passo_lk_escala(cv2, prev, g, centro_g if estab7 else None)
                 tr.append((dx * gsx, dy * gsy, rot))
                 esc_lk.append(ls)
@@ -1568,7 +1869,32 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
 
     d = None
     mult = 1.0
-    if medir and len(tr) > 8:
+    if medir and estab9 and len(tr) > 8:
+        c = caminho_de(rastro.passos, gsx, gsy)
+        sel = np.clip(idx - a0, 0, len(c) - 1)
+        esc_saida = W / (bw / zmin)
+        info["jit_antes"] = round(jitter(c[sel], esc_saida), 2)
+        if estab == "sim" or info["jit_antes"] > 1.5:
+            # área das janelas do plano (zoom 1) em px do buffer: preto novo do vidstab ali dentro apareceria no filme
+            area = ((min(j[0] - j[2] / 2 for j in js) - rx0) * fzx, (min(j[1] - j[3] / 2 for j in js) - ry0) * fzy,
+                    (max(j[0] + j[2] / 2 for j in js) - rx0) * fzx, (max(j[1] + j[3] / 2 for j in js) - ry0) * fzy)
+
+            def transbordo9(d_, ds_, mult_):
+                ds_escala[0] = ds_
+                return transbordo(d_, mult_)
+
+            def medir9(buf_, d_, ds_, mult_):
+                ds_escala[0] = ds_
+                return medir_saida(cv2, lambda k: buf_[int(idx[k])], lambda k: afim(k, d_, mult_), nf, W, H, p, FPS)
+            lk = planejar_lk(c, sel, lambda x: [janela(k / max(1, nf - 1), x) for k in range(nf)], MULTS, (m.w, m.h), (W, H),
+                             0.12 * bw, FPS, transbordo9)
+            usa_vs = not fixo and (p.get("estab_metodo") or metodo_estab()) == "vidstab"
+            buf, d, ds_escala[0], mult, res = escolher_estab(
+                buf, lk, float(fixo or 1.0), medir9,
+                (lambda oz: _estabilizar_vidstab(cv2, buf, idx, m.fps, (gw, gh), (gsx, gsy), 0.12 * m.w, esc_saida, nice, optzoom=oz,
+                                                 area=area, meia_altura_px=H / 2 * 1080.0 / W)) if usa_vs else None)
+            info.update(res)
+    elif medir and len(tr) > 8:
         c = np.array(tr, np.float64)
         c[np.hypot(c[:, 0], c[:, 1]) > 0.12 * m.w] = 0          # corte/varrida não é tremor
         c = np.cumsum(c, 0)
@@ -2124,8 +2450,9 @@ def _a_fazer(edl: dict, fontes: Fontes, cache: pathlib.Path, *, ids: set | None 
                 lz = None
         if lz:
             p = {**p, "limpeza": lz}
-        if contrato_estab7(edl) and p.get("estab") in ("sim", "auto"):
-            p = {**p, "estab_v": ESTAB_VERSAO}              # 16/12 (onda 7): estabilização nova; entra na chave do cache
+        ev = versao_estab(edl, p) if p.get("estab") in ("sim", "auto") else None
+        if ev:
+            p = {**p, "estab_v": ev}                        # 16/12 (onda 7) e 22/12: a versão da estabilização entra na chave
         h = chave_plano(p, fontes.assinatura(p["fonte"]), fmt)
         destino = _destino(cache, h, modo)
         pronto = _pronto(str(destino))
