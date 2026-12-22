@@ -11,7 +11,9 @@ from motor.etapas import camadas as CAM
 # A proibição é aceita só quando a frase INTEIRA diz isso (22/12, revisão: «preço, promoção ou número que não esteja dito no material» é
 # do pedido real de outro filme e NÃO proíbe o preço dito). Na dúvida, o preço fica: apagar os preços de um encarte é o erro pior.
 _ONDE = r"(?:\s+(?:escritos?|aparecendo))?(?:\s+(?:na tela|na tela do (?:video|filme)|no (?:video|filme|reel)|em lugar nenhum))?"
-_PORQUE = r"(?:\s*[:;,(-]\s*(?:nenhum|o cliente|ainda|porque|pois)\b[\w ]{0,60}\bconfirm\w*[\w ]{0,40}\)?)?"
+_PORQUE = (r"(?:\s*[:;,(-]\s*(?:(?:porque|pois)\s+)?(?:nenhum(?:\s+preco)?\s+(?:foi|esta)\s+confirmado|o cliente\s+(?:ainda\s+)?nao\s+confirmou(?:\s+nenhum)?|"
+           r"ainda nao (?:foi|foram|esta|estao) confirmados?)(?:\s+(?:pelo cliente|pela loja|ainda))?\)?)?")
+_RESSALVA = re.compile(r"\b(?:a nao ser|exceto|salvo|menos|alem d\w+|so (?:o|a|os|as|do|da|dos|das|no|na)|apenas|somente|que nao|que nenhum|promoc\w+|numero|errad\w+|poe|ponha|bota|embaixo)\b")
 _POR = r"(?:mostr\w+|coloc\w+|coloqu\w+|por|ponha|escrev\w+|exib\w+|bot\w+|ter|pode ter|quero|queremos)"
 _ITEM = re.compile(rf"(?:nao\s+)?(?:{_POR}\s+)?(?:qualquer|nenhum|todo(?: e qualquer)?|os?)?\s*precos?(?:\s+nenhum)?{_ONDE}{_PORQUE}\s*[.!]?")
 _QUERO = r"(?:(?:eu\s+)?(?:quero|queria|faz|faca|monta|monte)\s+)?(?:(?:tudo|um|o|esse|este|filme|video|reel)\s+){0,3}"
@@ -19,7 +21,7 @@ _TEXTO = (re.compile(rf"(?P<pede>{_QUERO})sem\s+(?:nenhum\s+|qualquer\s+)?precos
           re.compile(rf"(?:eu\s+)?nao\s+{_POR}\s+(?:nenhum\s+|qualquer\s+|os?\s+)?precos?(?:\s+nenhum)?{_ONDE}{_PORQUE}"),
           re.compile(r"(?:tir\w+|remov\w+)\s+(?:todos\s+)?(?:os?|qualquer)\s+precos?\s+(?:da tela|do (?:video|filme|reel))"))
 _QUEIXA = re.compile(r"\b(?:ficou|ficaram|saiu|sairam|veio|vieram|esta|estao|tava|faltou|falta)\b")
-_QUER_PRECO = re.compile(r"\b(?:mostr\w+|coloqu\w+|destac\w+|destaqu\w+|com)\s+(?:os?\s+|cada\s+|todos os\s+)?precos?\b")
+_QUER_PRECO = re.compile(r"\b(?:mostr\w+|coloc\w+|coloqu\w+|destac\w+|destaqu\w+|com)\s+(?:os?\s+|cada\s+|todos os\s+)?precos?\b")
 
 _NAO_MOEDA = r"(?!\s*(?:l|lt|litros?|ml|m|metros?|cm|mm|h|hs|horas?|graus|%)(?![\wà-ÿ]))"
 _NUM = r"\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{1,4}[.,]\d{1,2}(?!\d)|\d{1,5}"
@@ -27,7 +29,9 @@ _UNID = r"(?:\s*(?:o|a|cada|/)?\s*(?:kg|quilos?|unidade|un|litro|pacote|duzia)\b
 _TEMPO = r"(?!\s*(?:dias?|minutos?|min|horas?|h|anos?|mes(?:es)?|semanas?|segundos?|pessoas?|vezes|vez|x|cento|%|lojas?|itens|produtos?|videos?|km|metros?|m)(?![\wà-ÿ]))"
 RE_PRECO = re.compile(rf"(?:\b(?:de\s+)?(?:por|so|só|apenas|a partir de|de)\s+)?(?:(?:r\$\s*(?:{_NUM}))|(?<![\d.,])\d{{1,4}},\d{{2}}(?![\d,%]){_NAO_MOEDA}"
                       rf"|(?<![\d.,])(?:{_NUM})\s*(?:reais|centavos)\b(?:\s+e\s+\d{{1,2}}(?:\s*centavos)?)?){_UNID}"
-                      rf"|\bde\s+(?:{_NUM})\s+por\s+(?:{_NUM}){_UNID}|\b(?:a\s+partir\s+de|por(?:\s+(?:so|só|apenas))?)\s+(?:{_NUM})(?![\d.,]*\d){_TEMPO}{_UNID}", re.I)
+                      rf"|\bde\s+(?:{_NUM})\s+por\s+(?:{_NUM})(?![\d.,/:]*\d){_TEMPO}{_UNID}"
+                      rf"|(?:\ba\s+partir\s+de|(?<=\bleve )por|(?<=\bsai )por)\s+(?!(?:19|20)\d\d\b)(?:{_NUM})(?![\d.,/:]*\d)(?:\s*(?:o|a|cada)\s*(?:kg|quilo|unidade|un)\b"
+                      rf"|\s+cada\b|(?=\s*[!.]?\s*$))", re.I)
 _MARCA = re.compile(r"^(?:reais|real|centavos?|quilo|kg)$")
 _VALOR = re.compile(r"^(?:\d[\d ]*|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|"
                     r"vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento)$")
@@ -43,6 +47,8 @@ def proibido(pedido: dict | None) -> bool:
         return True
     sim = False
     for frase in re.split(r"[.;!?\n]+", _plano(p.get("texto"), linhas=True)):
+        if _RESSALVA.search(frase):                         # «sem preço na tela, a não ser o confirmado»: não é qualquer preço
+            continue
         for o in [frase, *frase.split(",")]:
             o = re.sub(r"^(?:e|mas|so que)\s+|[\s,]*por favor\s*$", "", o.strip()).strip(" ,")
             m = _TEXTO[0].fullmatch(o)
@@ -68,7 +74,7 @@ def palavras(textos: list[str]) -> list[int]:
     («14 vídeos», «2 quilos», «às 8 e 30») fica."""
     ns = [" ".join(norm(w).split()) for w in textos]
     brutos = [_plano(w).strip(".,;:!?") for w in textos]
-    certo = {i for i, w in enumerate(brutos) if re.search(r"r\$", w) or re.fullmatch(r"(?:r\$)?\d{1,3}(?:\.?\d{3})*,\d{2}", w)}
+    certo = {i for i, w in enumerate(brutos) if re.search(r"r\$", w) or re.fullmatch(r"(?:r\$)?(?:\d{1,3}(?:\.?\d{3})*,\d{2}|\d{1,4}\.\d{2})", w)}
     medida = re.compile(r"(?:l|lt|litros?|ml|m|metros?|cm|mm|h|horas?|graus)$")
     certo = {i for i in certo if not (i + 1 < len(ns) and medida.match(ns[i + 1]) and "$" not in brutos[i])}
     out = set(certo)
@@ -96,13 +102,20 @@ def palavras(textos: list[str]) -> list[int]:
         if w == "por":
             j = i + 1 + (i + 1 < len(ns) and ns[i + 1] in ("so", "apenas"))
             k = numero(j)
-            if k >= 0 and not (k + 1 < len(ns) and tempo.match(ns[k + 1])):
-                out |= set(range(i, k + 1))
-                de = i - 1
-                while de >= 0 and (_VALOR.match(ns[de]) or ns[de] == "e"):
-                    de -= 1
-                if 0 <= de < i - 1 and ns[de] == "de":
-                    out |= set(range(de, i))
+            if k < 0:
+                continue
+            seg = ns[k + 1:k + 3]
+            de = i - 1
+            while de >= 0 and (_VALOR.match(ns[de]) or ns[de] == "e"):
+                de -= 1
+            de_por = 0 <= de < i - 1 and ns[de] == "de"     # «de 39 por 29»
+            unid = seg[:1] == ["cada"] or seg in (["o", "quilo"], ["a", "unidade"], ["o", "kg"])
+            verbo = i > 0 and re.match(r"(?:sai|saindo|leva|leve|custa|custando|fica|ficou|ta|esta|vende|vendendo|compra|pague|paga)$", ns[i - 1])
+            # sem moeda, «por + número» só é preço com verbo de preço, unidade ou «de X por Y»; e nunca antes do que se conta («por 2 quilos»)
+            conta = bool(seg) and not unid and (tempo.match(seg[0]) or seg[0] not in ("hoje", "agora", "aqui", "so", "e", "no", "na", "aproveite", "aproveita"))
+            centavos = k > j and bool(re.fullmatch(r"\d\d", ns[k]))       # «por apenas 9 e 90»
+            if (de_por or unid or verbo or centavos) and not conta:
+                out |= set(range(i, k + 1)) | (set(range(de, i)) if de_por else set())
         elif w in ("cada", "unidade") and i >= 3 and re.fullmatch(r"\d\d", ns[i - 1]) and ns[i - 2] == "e" and _VALOR.match(ns[i - 3]):
             out |= {i - 3, i - 2, i - 1}
     for i in sorted(out):                                   # a sobra que só anunciava o número: «por», «e», «o»

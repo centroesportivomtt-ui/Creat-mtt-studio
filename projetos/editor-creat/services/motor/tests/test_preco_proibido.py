@@ -15,6 +15,10 @@ from motor.etapas import preco_proibido as P
     ({"texto": "não quero preço na legenda, só no cartão grande"}, False), ({"proibido": ["Preço na tela errado"]}, False),
     ({"proibido": ["Preço na tela diferente do encarte"]}, False), ({"proibido": ["Preço escrito errado"]}, False), ({"proibido": ["Preço: nunca arredondar"]}, False),
     ({"texto": "ficou feio, sem preço na tela, arruma"}, False), ({"texto": "sem preço no gancho; mostre o preço no fim"}, False),
+    ({"texto": "Não pode ter preço, promoção ou número que não esteja dito no material."}, False), ({"texto": "Não mostre preço, exceto o do peru."}, False),
+    ({"texto": "Sem preço na tela, a não ser o que o cliente confirmou."}, False), ({"texto": "Não quero preço na tela, só o da picanha."}, False),
+    ({"proibido": ["Preço na tela: nenhum além dos confirmados pelo cliente"]}, False), ({"proibido": ["Preço: nenhum que não esteja confirmado no encarte"]}, False),
+    ({"proibido": ["Preço na tela, o cliente só confirmou o do peru"]}, False), ({"proibido": ["Preço na tela: o cliente não confirmou"]}, True),
     ({"texto": "sem preço"}, False), ({"texto": "Não colocar preço nenhum"}, True), ({"texto": "Tira os preços da tela."}, True),
     ({"texto": "Reel animado, sem preço na tela, com música alegre"}, True)])
 def test_so_proibe_quando_o_pedido_proibe(pedido, vale):
@@ -26,14 +30,19 @@ def test_so_proibe_quando_o_pedido_proibe(pedido, vale):
     ("custa dez reais e cinquenta hoje", "dez reais e cinquenta"), ("49 centavos", "49 centavos"), ("leva por R$ 5 hoje", "por R$ 5"),
     ("são 14 vídeos e 2 quilos de carne", ""), ("às 8 e 30 da noite", ""), ("um quilo de carne é real", ""),
     ("corta 1,50 metro de pano", ""), ("refri de 2,25 litros", ""), ("abre às 18,00 horas", ""), ("é um real prazer", ""), ("uma real diferença", ""),
-    ("leva por 10 hoje", "por 10"), ("válido por 10 dias", ""), ("sai 34 e 99 cada", "34 e 99"), ("por apenas 9 e 90 hoje", "por apenas 9 e 90"),
-    ("de 39 por 29 agora", "de 39 por 29"), ("custa por um real só", "por um real")])
+    ("leva por 10 hoje", "por 10"), ("válido por 10 dias", ""), ("sai 34 e 99 cada", "34 e 99"), ("sai por apenas 9 e 90 hoje", "por apenas 9 e 90"),
+    ("de 39 por 29 agora", "de 39 por 29"), ("picanha cem por cento fresca", ""), ("por apenas 9 e 90", "por apenas 9 e 90"), ("sai 34.99 o quilo", "34.99 o quilo"), ("cinquenta por cento de desconto", ""), ("por três motivos", ""),
+    ("por duas gerações a família", ""), ("passa por nove cidades", ""), ("peça por 2 quilos de carne", ""), ("leve por 2 quilos", ""), ("por 10 cada", "por 10"),
+    ("custa por um real só", "por um real")])
 def test_palavras_do_preco(frase, sai):
     w = frase.split()
     assert " ".join(w[i] for i in P.palavras(w)) == sai
 
 
 @pytest.mark.parametrize("texto, fica", [("REFRI 2,25 L", "REFRI 2,25 L"), ("R$ *34*,99", ""), ("CARNE A PARTIR DE 34", "CARNE"), ("LEVE POR 10", "LEVE"),
+                                         ("OFERTAS A PARTIR DE 15/12", "OFERTAS A PARTIR DE 15/12"), ("ABERTO A PARTIR DE 8:00", "ABERTO A PARTIR DE 8:00"),
+                                         ("A PARTIR DE 8 DE MARÇO", "A PARTIR DE 8 DE MARÇO"), ("A PARTIR DE 2026", "A PARTIR DE 2026"), ("DE 39 POR 29", ""),
+                                         ("100% FRESCA", "100% FRESCA"), ("POR 3 MOTIVOS", "POR 3 MOTIVOS"), ("CARNE A PARTIR DE 34 O QUILO", "CARNE"),
                                          ("R$34.9 o kg", ""), ("ENTREGA EM 24 HORAS", "ENTREGA EM 24 HORAS"), ("VÁLIDO POR 3 DIAS", "VÁLIDO POR 3 DIAS"),
                                          ("O *MELHOR* DE 2026", "O *MELHOR* DE 2026")])
 def test_texto_do_cartao(texto, fica):
