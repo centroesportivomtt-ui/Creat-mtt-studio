@@ -35,6 +35,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -84,6 +85,11 @@ SEM_LUGAR = ("hud", "transicao", "fundo", "moldura_cartao", "revelacao")
 EFEITO_DE_TEXTO = ("texto_objeto", "texto_atras", "janela_tela")
 
 # O texto do diretor (entra no fim do catálogo, junto do bloco do acervo). Curto de propósito: o editor confere o resto.
+def ligado() -> bool:
+    """22/12: desligado até a correção da revisão entrar (a zona_segura reprovava a foto que entra pela borda e a máscara de coração)."""
+    return os.environ.get("EDITOR_ELEMENTOS", "0").strip() == "1"
+
+
 ELEMENTOS_TXT = (
     "Elementos na tela (`elementos` no bloco, opcional): desenho feito à mão PARA ESTE FILME, que reforça a ideia da frase; nunca pacote "
     "de adesivo. Cada um com motivo e `na_palavra` (as palavras exatas da fala): `{\"tipo\": \"icone_linha\", \"o_que\": \"entrega\", "
@@ -100,7 +106,7 @@ ELEMENTOS_TXT = (
 
 def juntar_no_prompt(bloco: str | None) -> str | None:
     """O bloco do acervo com o texto dos elementos no fim. Sem o bloco (motor sem acervo): fica como estava."""
-    return f"{bloco.rstrip()}\n{ELEMENTOS_TXT}" if bloco else bloco
+    return f"{bloco.rstrip()}\n{ELEMENTOS_TXT}" if bloco and ligado() else bloco
 
 
 # ---------------------------------------------------------------- índice em português
@@ -764,7 +770,7 @@ def do_resolvedor(R, edl: dict) -> list[str]:
     """A chamada única do resolvedor: tira dele o que `elementos_no_edl` precisa (momentos, fontes, rostos da análise, marca,
     linguagem e vocabulário)."""
     d = R.d if isinstance(R.d, dict) else {}
-    if not any(b.get("elementos") for b in d.get("blocos") or []):
+    if not ligado() or not any(b.get("elementos") for b in d.get("blocos") or []):
         return []
     from motor.etapas.resolvedor import aplicar_vocabulario, ortografia_da_casa
     voc = getattr(R, "voc", None) or []

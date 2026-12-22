@@ -42,7 +42,8 @@ def num(nome: str, padrao: float) -> float:
 
 
 def ligado() -> bool:
-    return os.environ.get("EDITOR_APOIO_EXTERNO", "1").strip() != "0"
+    # 22/12: desligado até a correção da revisão entrar (imagem de IA sem pedido, produto do cliente vindo de banco, disco)
+    return os.environ.get("EDITOR_APOIO_EXTERNO", "0").strip() == "1"
 
 
 def pasta_cache(cfg):

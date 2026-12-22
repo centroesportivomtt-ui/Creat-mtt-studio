@@ -44,6 +44,7 @@ def _isolado(monkeypatch):
         monkeypatch.delenv(n, raising=False)
     monkeypatch.setenv("PIXABAY_API_KEY", CHAVE)
     monkeypatch.setenv("EDITOR_NICE", "0")
+    monkeypatch.setenv("EDITOR_APOIO_EXTERNO", "1")
 
 
 def _jpg(cor, w=360, h=640) -> bytes:
