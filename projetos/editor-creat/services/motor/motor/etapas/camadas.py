@@ -251,7 +251,7 @@ SOM_DA_FAMILIA = {"chip": ("chip",), "chip_serie": ("chip",), "rotulo": ("embara
 # 16/12 (fechamento da 5b, achado do revisor): camada cujo som NÃO está no edl.sfx (o `produto_palavra` toca o próprio som
 # pelo ctx.cue do kit). Quando a grade empurra ou tira o produto, nenhum som do motor anda junto; antes o único som do mesmo
 # instante (o de um som ou cobertura ancorados na mesma palavra) era movido ou apagado com ele.
-SEM_SOM_NO_SFX = ("produto_palavra",)
+SEM_SOM_NO_SFX = ("produto_palavra", "placar")          # 22/12: o placar não tem som no edl.sfx
 
 
 def _mover_som(edl: dict, camada: dict, de_novo: float | None) -> None:
@@ -362,13 +362,47 @@ def por_na_hora(edl: dict) -> list[str]:
     return avisos
 
 
+PLACAR = "placar"
+PALAVRA_ENCOLHE = (1.0, 0.9, 0.8, 0.7, 0.6)      # até 60% do corpo: abaixo disso a palavra grande deixa de ser lida no celular
+
+
+def _ceder_ao_placar(o: dict, placa, W: int, H: int) -> str | None:
+    """22/12 (conferência barrou: em 1:1 um nome de 2 linhas cruzava a placa e a grade ENCURTAVA o contador, que sumia antes do 2º
+    item): o placar fica a lista inteira e nunca cede. Quem cruza a placa desce (rótulo, palavra grande) ou encolhe (palavra grande);
+    devolve o que fez, ou None quando não há jeito (quem chama tira a camada, com aviso). Mexe só nas props de `o`."""
+    from motor.etapas.montagem import texto_caixas as TC
+    pr = o.get("props")
+    if not isinstance(pr, dict):
+        return None
+    antes = dict(pr)
+    if o.get("modelo") == "rotulo":
+        pr["y"] = round(placa[3] + 14)
+        c = _caixa(o, W, H)
+        if c is not None and c[3] <= H - TC.ZONA["base"] and not TC.sobrepoe(c, placa):
+            return "desceu para baixo da placa"
+    elif o.get("modelo") == "palavra_tela":
+        y0, alt = float(pr.get("y") or 0.7), float(pr.get("altura") or 0.09)
+        for k in PALAVRA_ENCOLHE:
+            for y in dict.fromkeys(v for v in (y0, 0.8, 0.9, 1.0) if v >= y0):
+                pr["y"] = round(y, 3)
+                if k < 1.0:
+                    pr["altura"] = round(alt * k, 4)
+                c = _caixa(o, W, H)
+                if c is not None and not TC.sobrepoe(c, placa):
+                    return "desceu para baixo da placa" if k == 1.0 else f"encolheu para {round(k * 100)}% e ficou abaixo da placa"
+    pr.clear()
+    pr.update(antes)                                         # sem jeito: as props voltam como estavam
+    return None
+
+
 def arrumar(edl: dict) -> list[str]:
     """Aplica a grade no EDL (no lugar) e devolve os avisos, em frase que o dono lê. Nesta ordem:
     1. recusa camada que termina antes de começar ou tem duração zero (sai do filme, com aviso);
     2. prende cada camada dentro do filme (de >= 0, ate <= duração) e recusa a que ficar sem tempo;
     3. rótulo dentro da janela do título do gancho entra 0,1 s depois dele sair (mesma duração; não cabe: sai);
     4. caixas de texto cruzadas no mesmo instante: a de antes sai 0,05 s antes da seguinte entrar (a que entra está na palavra
-       dela); o título do gancho nunca é cortado (quem cede é a outra). Texto que fica com menos de 0,6 s no ar sai."""
+       dela); o título do gancho nunca é cortado (quem cede é a outra). Texto que fica com menos de 0,6 s no ar sai.
+       22/12: o placar (contador e relógio) também nunca é cortado: quem cruza a placa desce, encolhe ou sai (`_ceder_ao_placar`)."""
     avisos: list[str] = []
     mot = edl.get("motion")
     if not isinstance(mot, list):
@@ -418,6 +452,32 @@ def arrumar(edl: dict) -> list[str]:
         if par is None:
             break
         a, b = sorted(par, key=lambda x: (float(x["de"]), mot.index(x)))   # empate: a ordem do diretor (o 1o chip primeiro)
+        pl = next((x for x in (a, b) if x.get("modelo") == PLACAR), None)
+        if pl is not None:
+            # 22/12 (conferência barrou): o placar nunca é encurtado nem empurrado (contador que some no meio da lista é pior que
+            # nenhum). O título do gancho segue na frente (o placar entra quando ele sai, com o MESMO fim); qualquer outra camada
+            # que cruze a placa desce, encolhe ou sai, com aviso. `produto_falado.conferir_placar` confere o resultado depois.
+            o = b if pl is a else a
+            if o.get("modelo") == PLACAR:
+                break                                       # duas placas uma em cima da outra: sobra para o aviso do fim
+            if str(o.get("modelo", "")).startswith("gancho"):
+                novo = float(o["ate"]) + FOLGA_COLISAO
+                if float(pl["ate"]) - novo < TEXTO_MIN:
+                    mot.remove(pl)
+                    avisos.append(f"{pl.get('id')} saiu: cruzaria a caixa do título do gancho o tempo todo")
+                else:
+                    avisos.append(f"{pl.get('id')} entrou {_br(novo - float(pl['de']))} s depois: cruzaria a caixa do título do gancho")
+                    pl["de"] = round(novo, 3)
+                continue
+            W_, H_ = _fmt(edl)
+            feito = _ceder_ao_placar(o, _caixa(pl, W_, H_), W_, H_)
+            if feito:
+                avisos.append(f"{o.get('id')} {feito}: cruzaria o placar, que fica a lista inteira")
+            else:
+                _mover_som(edl, o, None)                    # antes de tirar: a ordem entre as que nascem juntas
+                mot.remove(o)
+                avisos.append(f"{o.get('id')} saiu: a caixa dele cruza o placar, que fica a lista inteira, e não há lugar livre abaixo dele")
+            continue
         if str(a.get("modelo", "")).startswith("gancho"):          # o título nunca é cortado: o outro espera ele sair
             if str(b.get("modelo", "")).startswith("gancho"):
                 break
@@ -989,7 +1049,9 @@ def produtos_na_palavra(direcao: dict, edl: dict, *, existe=None, rostos=None, v
     for b in blocos_d:
         bid = b.get("id")
         jan = janelas.get(bid)
-        for k, item in enumerate((b.get("produtos") or [])[:PRODUTO_MAX + 1]):
+        # 22/12: produto falado SEM imagem ({nome, na_palavra, preco}) vira texto na palavra em etapas/produto_falado.py; aqui, só os com imagem
+        com_imagem = [x for x in b.get("produtos") or [] if not (isinstance(x, dict) and not str(x.get("imagem") or "").strip() and str(x.get("nome") or "").strip())]
+        for k, item in enumerate(com_imagem[:PRODUTO_MAX + 1]):
             quem = f"produto «{(item or {}).get('nome') or (item or {}).get('imagem')}» ({bid})"
             if k >= PRODUTO_MAX:
                 avisos.append(f"bloco {bid}: mais de {PRODUTO_MAX} produtos citados; os de depois ficaram de fora")

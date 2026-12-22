@@ -20,6 +20,7 @@ from motor.etapas import audio_vales as AV
 from motor.etapas import camadas as CAM
 from motor.etapas import cor as COR
 from motor.etapas import linguagens as LING
+from motor.etapas import produto_falado as PF
 from motor.etapas import sem_fala as SF
 from motor.etapas import sons_reais as SONS
 from motor import marca as MARCA
@@ -255,6 +256,12 @@ def aplicar_corrigir(pal: list[list], pares: list[dict]) -> list[list]:
     return pal
 
 
+def _forca_da_pontuacao(w) -> int:
+    """22/12: o que a pontuação no fim da palavra transcrita diz à legenda: 2 = fim de frase, 1 = vírgula (respiro), 0 = nada."""
+    t = re.sub(r"[\s\"'”’)\]]+$", "", str(w or ""))
+    return 2 if re.search(r"[.!?…]$", t) else 1 if re.search(r"[,;:]$", t) else 0
+
+
 def _limpa(w: str) -> str:
     if re.fullmatch(r"\W*R\$\W*", w or "", flags=re.I):          # 21/12: «R$» fica «R$» (a legenda mostrava «R 39,99»)
         return "R$"
@@ -368,7 +375,7 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 22/12 (p_484280532a v5): muda quando o resolvedor passa a encaixar o que antes perdia. A direção já paga de um filme que barrou por
 # isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
 # 22/12 (v10 do mesmo filme): a régua nova é a do TEMPO do efeito (o texto na palavra dele, a janela no trecho em que algo acontece)
-ENCAIXE = "2026-12-22-efeito-na-palavra"
+ENCAIXE = "2026-12-22b-produto-legenda-dito"
 
 
 class Resolvedor:
@@ -381,6 +388,7 @@ class Resolvedor:
     _cam_i = 0
     acervo: dict | None = None                               # 16/12 (onda 5b): {tipo: [itens da biblioteca]}; None = lê do servidor
     _direcao_entrada: dict | None = None
+    _dono_disse: list | None = None                          # 22/12: [pedido, nome do projeto] para a régua do texto de tela
 
     def __init__(self, direcao: dict, catalogo: dict, analises: dict, modelo: dict, trilhas: list[dict] | None = None,
                  vocabulario: list[dict] | None = None, energias: dict | None = None, projeto: str | None = None,
@@ -390,11 +398,18 @@ class Resolvedor:
                  formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
                  contrato_linguagem: bool | None = None, acervo: dict | None = None, musica_anterior: dict | None = None,
                  manter_musica: bool | None = None):
+        # 22/12 (batida: 77 s no mesmo corredor): o produto falado que APARECE num momento sem fala de outro vídeo do projeto vira
+        # cobertura muda na palavra (produto_falado.cenas_do_material). A direção de quem chamou fica como veio; sem cena, é a mesma.
+        entrada, self._apoio_cena = direcao, []
+        try:
+            direcao, self._apoio_cena = PF.cenas_do_material(direcao, catalogo, analises)
+        except Exception:  # noqa: BLE001 - o apoio de cena nunca derruba a resolução
+            direcao = entrada
         self.d, self.cat, self.an, self.m = direcao, catalogo, analises, modelo
         # 16/12 (onda 5b): o acervo de filtros de cor e texturas que pode entrar ({"lut": [...], "textura": [...]}, fichas de
         # biblioteca.acervo_valido). None = o resolvedor lê da biblioteca do servidor só se a direção ou a linguagem pedir
         self.acervo = acervo
-        self._direcao_entrada = direcao                      # 16/12 (fechamento da 5b): onde o padrão do acervo fica gravado
+        self._direcao_entrada = entrada                      # 16/12 (fechamento da 5b): onde o padrão do acervo fica gravado
         # 16/12 (onda 4): quem chama com a direção recém-escrita pelo diretor passa exigir_ancora=True (grafismo sem âncora é
         # erro devolvido ao diretor e ao crítico; direcao._resolver_uma(nova=True)). Fechamento da onda (achado do revisor): o
         # padrão era "decide pela direção" (uma âncora bastava para o modo estrito), e isso travava o ajuste direto do dono
@@ -412,6 +427,8 @@ class Resolvedor:
         self.manter_musica = (not exigir_ancora) if manter_musica is None else bool(manter_musica)
         from motor import acervo_musicas as _AM
         self._natal = _AM.fala_de_natal((pedido or {}).get("texto"), *((pedido or {}).get("obrigatorio") or []))
+        # 22/12: o que o dono escreveu (pedido e ajustes) e o nome do projeto valem como fonte do texto de tela (`_so_o_dito`)
+        self._dono_disse = [pedido or {}, str(nome_projeto or "")]
         # 09/12 (teste no ar): nome da equipe que o dono citou no pedido (quem chama passa); vale como confirmação para o chip
         self.nomes_confirmados = {str(n).upper() for n in (nomes_confirmados or ())}
         # corte no vale (01/12): ouvido(chave do áudio da fonte) -> envelope da conferência (audio_vales.ouvido). Sem ele, o corte
@@ -440,6 +457,7 @@ class Resolvedor:
         self.fala = {f["id"]: (c, f) for c in catalogo["clipes"] for f in c["falas"]}
         self.mom = {m["id"]: (c, m) for c in catalogo["clipes"] for m in c["momentos"]}
         self._clipes_de_apoio(direcao)
+        self._clipes_de_cena(direcao)
         self._pal = {}
         self.problemas: list[str] = []
         self.avisos: list[str] = []
@@ -636,6 +654,9 @@ class Resolvedor:
         if we < ws:
             self.problemas.append(f"fala {fd['id']}: fim antes do início")
             return None
+        ap = fd.get("_apara")                               # 22/12: contagem solta na ponta que o contador não fecha (`_sem_contagem_na_ponta`)
+        if isinstance(ap, (list, tuple)) and len(ap) == 2 and we - int(ap[1]) - (ws + int(ap[0])) >= 1:
+            ws, we = ws + int(ap[0]), we - int(ap[1])
         folga_in, folga_out = self.r.get("folga_in", 0.06), self.r.get("folga_out", 0.09)
         s0 = pal[ws][0] - folga_in
         if ws > 0:
@@ -962,6 +983,24 @@ class Resolvedor:
             c, mom, an = AF.clipe(f, m)
             self.clipe[c["id"]], self.mom[m], self.an[c["arquivo"]] = c, (c, mom), an
 
+    def _clipes_de_cena(self, direcao: dict) -> None:
+        """22/12: cada `cobertura[].cena` (momento sem fala de outro vídeo do MESMO projeto) vira um clipe com um momento só, o do
+        `m` reservado (M800.1...). Fica fora de `self.cat`, como o apoio de banco. A análise é a do próprio arquivo: sem ela (o irmão
+        da série só recebe os vídeos dele), o momento segue «não existe no catálogo» e o diretor é avisado."""
+        for b in direcao.get("blocos", []):
+            for cb in b.get("cobertura", []):
+                c, m = cb.get("cena"), cb.get("m")
+                if not isinstance(c, dict) or not PF.RE_M_CENA.match(str(m or "")) or m in self.mom:
+                    continue
+                an = self.an.get(c.get("arquivo")) if isinstance(self.an, dict) else None
+                if not an:
+                    continue
+                cli, mom = PF.clipe_da_cena(c, m, an)
+                self.clipe.setdefault(cli["id"], cli)
+                if self.clipe[cli["id"]] is not cli:        # dois produtos em momentos do mesmo vídeo: um clipe, dois momentos
+                    self.clipe[cli["id"]]["momentos"].append(mom)
+                self.mom[m] = (self.clipe[cli["id"]], mom)
+
     def _marcar_apoio(self, planos: list) -> None:
         """O plano de banco: sem o som do arquivo, sem estabilização (já vem firme), corte seco, zoom lento e a etiqueta do que se vê."""
         from motor.apoio_externo import fonte as AF
@@ -979,39 +1018,149 @@ class Resolvedor:
             k += 1
 
     APOIO_MIN_S, APOIO_MAX_S = 0.7, 3.0                      # receita do filme do açougue aprovado pelo dono (22/12)
+    # 22/12 (açougue v14: a mesa com velas entrou 1,6 s antes de «ceia», por cima de «carnes selecionadas»): medida das 11 imagens de
+    # fora do filme aprovado. A imagem entra de 0,1 a 1,0 s antes da palavra (meio 0,7; uma só a 1,2), sempre no começo de uma frase
+    # CURTA dela; sem esse começo, de 0,1 a 0,35 s antes. Nunca sai antes de a palavra acabar: fica de 0 a 0,45 s depois (meio 0,27),
+    # ou até o fim da frase quando ele está a menos de 1 s
+    APOIO_PERTO_S, APOIO_ANTES_S, APOIO_RESPIRO_S, APOIO_CAUDA_S = 1.0, 0.2, 0.25, 1.0
+    TEXTO_LIDO_S = 1.2                                       # o tempo da palavra grande (TIPO_DUR): lido isso, o texto de outra coisa dá a vez
 
-    def _faixa_do_apoio(self, quem: str, alvo: float | None, a: float, z: float, f0: float, f1: float, L) -> tuple[float, float]:
-        """22/12, a receita do filme aprovado: a imagem de fora entra no INÍCIO DA FRASE em que a palavra aparece, cobre a palavra,
-        dura de 0,7 a 3 s e nunca fica por cima do preço (ali o rosto volta). `alvo` = instante da palavra (None = sem âncora).
+    def _faixa_do_apoio(self, quem: str, alvo: float | None, a: float, z: float, f0: float, f1: float, L, *, fim: float | None = None,
+                        coisa=None, textos=()) -> tuple[float, float]:
+        """22/12, a régua medida no filme aprovado: a imagem (de fora ou cena do material) entra NA PALAVRA dela, `APOIO_ANTES_S` antes;
+        só começa no início da frase quando ele está a até `APOIO_PERTO_S` da palavra e, entre um e outro, ninguém diz outra coisa
+        concreta nem há texto de tela de outra coisa. Fica até a palavra acabar e mais um respiro (ou o fim da frase, se está perto),
+        de 0,7 a 3 s, nunca por cima do preço (ali o rosto volta) nem por baixo de texto de tela de outra coisa. A coisa fecha a fala:
+        o começo recua até caber 0,7 s. A expressão passa de 3 s: cobre a palavra da coisa e o respiro.
+        `alvo` = início da palavra (None = sem âncora: a faixa pedida); `fim` = onde a expressão ancorada acaba; `coisa` = o que a
+        imagem mostra (texto ou `regras.radicais`); `textos` = [(de, até, texto, radicais)] dos textos de tela presos na palavra.
         Não cabe: faixa vazia (o plano não nasce) e aviso."""
-        from motor.apoio_externo.regras import palavras_de_preco
+        from motor.apoio_externo import regras as RG
         ws = [w for w in self._palavras_filme(L) if w[1] > f0 - 0.05 and w[0] < f1 + 0.05]
         dur = min(self.APOIO_MAX_S, max(self.APOIO_MIN_S, z - a))
         k = min(range(len(ws)), key=lambda i: abs(ws[i][0] - alvo)) if alvo is not None and ws else None
+        fim_pal = None
         if k is not None:
+            coisa = coisa if isinstance(coisa, frozenset) else RG.radicais(coisa)
+            outros = [t for t in textos if not RG.mesma_coisa(coisa, t[3])] if coisa else []
+            outra = lambda w: RG.coisa_concreta(w[2]) and not RG.mesma_coisa(coisa, RG.radicais(w[2]))      # noqa: E731
+            pausa = lambda i: ws[i + 1][0] - ws[i][1] >= 0.35 or str(ws[i][2]).strip()[-1:] in ".,;:!?…"    # noqa: E731 - depois de ws[i]
+            kf = max([j for j in range(k, len(ws)) if fim is not None and ws[j][0] < fim - 0.01] or [k])
+            fim_pal = ws[kf][1]
             i = k
-            while i > 0 and ws[i][0] - ws[i - 1][1] < 0.35 and str(ws[i - 1][2]).strip()[-1:] not in ".,;:!?…":
+            while i > 0 and not pausa(i - 1) and ws[k][0] - ws[i - 1][0] <= self.APOIO_PERTO_S and not outra(ws[i - 1]) \
+                    and not any(t[0] < ws[k][0] and t[1] > ws[i - 1][0] for t in outros):
                 i -= 1
-            while i < k and ws[k][1] + 0.25 - ws[i][0] > self.APOIO_MAX_S:       # frase comprida: a imagem ainda está na tela na palavra
-                i += 1
-            a = ws[i][0] - 0.05
+            na_frase = i == 0 or pausa(i - 1)                 # parou no começo de verdade da frase, não no limite nem em outra coisa
+            a = ws[i][0] - 0.05 if na_frase and i < k else ws[k][0] - self.APOIO_ANTES_S
             a = f0 if a - f0 < 0.35 else a                        # lasca de rosto de poucos quadros antes da imagem pisca na tela
-            z = a + min(self.APOIO_MAX_S, max(dur, ws[k][1] + 0.25 - a))
+            z = max(fim_pal + self.APOIO_RESPIRO_S, a + self.APOIO_MIN_S)
+            j = kf
+            while j + 1 < len(ws) and not pausa(j) and ws[j + 1][1] - fim_pal <= self.APOIO_CAUDA_S and not outra(ws[j + 1]):
+                j += 1
+            if j > kf and (j + 1 == len(ws) or pausa(j)):         # o fim da frase está perto: a imagem vai até ele
+                z = max(z, ws[j][1])
+            z = min(z, a + self.APOIO_MAX_S)
+            if z < fim_pal - 0.02 and kf > k:                     # expressão de mais de 3 s: cobre a palavra da coisa e o respiro
+                kf, fim_pal = k, ws[k][1]
+                z = min(max(fim_pal + self.APOIO_RESPIRO_S, a + self.APOIO_MIN_S), a + self.APOIO_MAX_S)
+            if f1 - a < self.APOIO_MIN_S:
+                # 22/12 (conferência): a coisa fecha a fala («bota na brasa»), que acaba uns 0,1 s depois da palavra. A imagem não
+                # passa do fim da fala: o começo recua até caber 0,7 s, no máximo `APOIO_PERTO_S` antes da palavra e sem cobrir
+                # outra coisa concreta (texto de tela e preço no caminho são cobrados logo abaixo)
+                piso = max([f0, ws[k][0] - self.APOIO_PERTO_S] + [w[1] for w in ws[:k] if outra(w)])
+                a = min(a, max(piso, f1 - self.APOIO_MIN_S))
+                a = f0 if a - f0 < 0.35 and piso <= f0 + 1e-6 else a
+                z = max(z, a + self.APOIO_MIN_S)
+            for de, ate, txt, _r in sorted(outros):               # 22/12: imagem e texto de tela dizem a mesma coisa
+                if ate <= a + 0.05 or de >= z - 0.05:
+                    continue
+                if de <= a + 0.05:                                # o texto já está na tela: a imagem espera ele ser lido (depois ele dá a vez)
+                    a = max(a, min(ate, de + self.TEXTO_LIDO_S))
+                    z = max(z, min(a + self.APOIO_MIN_S, fim_pal + self.APOIO_CAUDA_S))
+                else:                                             # o texto da outra coisa nasce na palavra dele: a imagem sai antes
+                    z = min(z, de)
+                if a > ws[k][0] + 0.1 or z < fim_pal - 0.02 or z - a < self.APOIO_MIN_S - 0.05:
+                    self.avisos.append(f"{quem}: a imagem não entrou: ficaria por baixo do texto de tela «{txt}», que é de outra coisa; fica quem fala")
+                    return f1, f1
         else:
             z = a + dur
         z = min(z, f1) if f1 - z > 0.35 or f1 - a > self.APOIO_MAX_S else f1
+        from motor.apoio_externo.regras import palavras_de_preco
+        preco = False
         for j in palavras_de_preco([str(w[2]) for w in ws]):
             w = ws[j]
             if w[1] <= a or w[0] >= z:
                 continue
+            preco = True
             if k is not None and j < k:                      # preço antes da palavra: a imagem espera ele acabar
                 a = max(a, w[1] + 0.05)
             else:
                 z = min(z, w[0] - 0.05)
-        if z - a < self.APOIO_MIN_S - 0.05:
-            self.avisos.append(f"{quem}: a imagem de fora não entrou (perto do preço, ou sem {_br(self.APOIO_MIN_S)} s de fala para ela); fica quem fala")
+        if z - a < self.APOIO_MIN_S - 0.05 or (fim_pal is not None and (z < min(fim_pal, f1) - 0.02 or a > ws[k][0] + 0.1)):
+            porque = "perto do preço" if preco else f"a fala não tem {_br(self.APOIO_MIN_S)} s em volta da palavra dela"
+            self.avisos.append(f"{quem}: a imagem não entrou ({porque}); fica quem fala")
             return f1, f1
         return a, z
+
+    def _textos_presos(self, L) -> list[tuple]:
+        """22/12: onde vão nascer os textos de tela presos numa palavra (rótulo, palavra grande), antes de `_motion` os criar:
+        [(de, até, texto, radicais do texto e da palavra dele)]. O `até` é o do grafismo mais demorado. Nunca derruba: falhou, lista vazia."""
+        if getattr(self, "_textos_memo", None) is not None and self._textos_memo[0] is L:
+            return self._textos_memo[1]
+        out = []
+        try:
+            from motor.apoio_externo import regras as RG
+            corr = lambda t: ortografia_da_casa(aplicar_vocabulario(t, self.voc))      # noqa: E731 - a mesma correção da legenda
+            for b, bl in zip(self.d.get("blocos") or [], L["blocos"]):
+                for item in b.get("texto_tela") or []:
+                    tx, na = item_texto_tela(item)
+                    if not na:
+                        continue
+                    ac = CAM.achar(na, self._palavras_filme(L), perto=float(bl["t0"]), janela=(float(bl["t0"]), float(bl["t1"])), vocabulario=self.voc, corrigir=corr)
+                    rad = RG.radicais(f"{tx} {na}")
+                    if ac["achou"] and self._nomeia_coisa(tx, rad):
+                        de = CAM.instante(ac)
+                        out.append((de, de + float(self.m["texto_tela"]["dur"]), str(tx), rad))
+        except Exception:  # noqa: BLE001 - a régua nova nunca derruba a resolução
+            out = []
+        self._textos_memo = (L, out)
+        return out
+
+    @staticmethod
+    def _nomeia_coisa(texto, rad) -> bool:
+        """22/12 (conferência): o texto de tela só é «de outra coisa» quando nomeia uma coisa que se vê («CARNES SELECIONADAS»). O preço
+        («R$ 59,90») e o texto sem coisa nenhuma («CARINHO») convivem com a imagem, como antes: o preço nunca é encurtado."""
+        from motor.apoio_externo.regras import coisa_concreta
+        return not PF.e_preco(texto) and coisa_concreta(" ".join(sorted(rad)))
+
+    def _texto_cede_ao_apoio(self, planos: list, motion: list) -> None:
+        """22/12 (açougue v14: «CARNES SELECIONADAS» por cima da foto da ceia): o texto de tela de outra coisa, já lido, sai quando a
+        imagem de apoio entra na palavra dela. O que sobrar por cima (texto que outra etapa moveu) vira aviso. A imagem é achada pelo
+        clipe E pela faixa dela (`_apoios_na_palavra`); preço e texto que não nomeia coisa nenhuma ficam como estão."""
+        try:
+            from motor.apoio_externo import regras as RG
+            for r in getattr(self, "_apoios_na_palavra", None) or []:
+                for p in planos:
+                    if not (p.get("fonte") == r["cid"] or str(p.get("fonte") or "").startswith(r["cid"] + "_")):
+                        continue
+                    if p["t1"] <= r["t0"] + 0.05 or p["t0"] >= r["t1"] - 0.05:        # o mesmo clipe em outra hora mostra outra coisa
+                        continue
+                    for c in motion:
+                        if not str(c.get("id") or "").startswith("texto_") or c["de"] >= p["t1"] - 0.05 or c["ate"] <= p["t0"] + 0.05:
+                            continue
+                        pr = c.get("props") or {}
+                        txt = str(pr.get("texto") or pr.get("titulo") or " ".join(str(y) for y in pr.get("partes") or pr.get("linhas") or [])).replace("*", " ")
+                        rad = RG.radicais(f"{txt} {(c.get('ancora') or {}).get('na_palavra') or ''}")
+                        if RG.mesma_coisa(r["coisa"], rad) or not self._nomeia_coisa(txt, rad):
+                            continue
+                        if p["t0"] - c["de"] >= self.TEXTO_LIDO_S - 0.06:
+                            c["ate"] = round(p["t0"], 3)
+                            self.avisos.append(f"texto de tela «{txt}»: sai em {_br(p['t0'])} s, quando entra a imagem de «{r['nome']}» (outra coisa)")
+                        else:
+                            self.avisos.append(f"texto de tela «{txt}» fica por cima da imagem de «{r['nome']}» (outra coisa) em {_br(max(c['de'], p['t0']))} s")
+        except Exception as e:  # noqa: BLE001 - a régua nova nunca derruba a resolução
+            self.avisos.append(f"a régua do texto sobre a imagem de apoio não rodou ({type(e).__name__})")
 
     def _sem_preco_embaixo(self, a: float, z: float, L) -> tuple[float, float]:
         """A faixa da imagem de fora até o primeiro preço dito dentro dela; sobrou pouco, faixa vazia."""
@@ -1233,10 +1382,14 @@ class Resolvedor:
         if self.contrato5:
             self._linguagem_no_edl(edl)
         self._acervo_no_edl(edl)
+        self._so_o_dito(edl)                                # 22/12: antes da grade (o texto que sai não empurra os outros)
         # 16/12 (fechamento da 5b, achado do revisor): o produto citado na fala (bloco.produtos -> produto_palavra do kit) é
         # ligado aqui, antes da grade, junto com o campo no schema da direção. Antes o prompt já pedia o campo e o contrato o
         # recusava (remendo pago no Gemini, produto apagado em silêncio no Anthropic). Imagem que não está no projeto, palavra
         # não dita ou nenhum lugar livre: aviso e o filme segue sem o produto.
+        # 22/12 (conferência): o nome e o preço na palavra, o placar e a etiqueta em corpo de celular entram ANTES do produto com
+        # imagem, que escolhe o lugar dele livre «dos textos no ar». Na ordem de antes a imagem caía em cima da placa e a grade a tirava.
+        self._produto_falado(edl)
         try:
             voc = getattr(self, "voc", None) or []
             for a in CAM.produtos_na_palavra(self.d if isinstance(self.d, dict) else {}, edl, vocabulario=voc,
@@ -1248,11 +1401,16 @@ class Resolvedor:
         for a in CAM.arrumar_com_tarjas(self, edl):         # 22/12: a grade e, depois dela, a tarja de nome só com a pessoa na tela
             if a not in self.avisos:
                 self.avisos.append(a)
+        try:                                                # 22/12: o placar que ficou curto depois da grade sai inteiro (nunca para no meio)
+            self.avisos.extend(a for a in PF.conferir_placar(edl) if a not in self.avisos)
+        except Exception as ex:  # noqa: BLE001 - a conferência do placar nunca derruba a resolução
+            self.avisos.append(f"o placar não foi conferido depois da grade (erro: {type(ex).__name__})")
         try:                                                # 22/12: emoji, seta, destaque, foto, adesivo e ícone (depois da grade)
             from motor.etapas import elementos as ELEM
             self.avisos.extend(a for a in ELEM.do_resolvedor(self, edl) if a not in self.avisos)
         except Exception as ex:  # noqa: BLE001 - elemento nunca derruba a resolução
             self.avisos.append(f"elementos na tela ficaram de fora (erro: {str(ex)[:80]})")
+        self._so_o_dito(edl)                                # e depois dos elementos, que também escrevem na tela
         self._gravar_sfx(edl)
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
@@ -1261,6 +1419,30 @@ class Resolvedor:
         if self._ancoras:
             org["ancoras"] = list(self._ancoras)
         return self._avisos_em_riscos(edl, n)
+
+    def _so_o_dito(self, edl: dict) -> None:
+        """22/12 (batida de loja: o fecho «OFERTAS IMBATÍVEIS HOJE», que ninguém disse; açougue: o rótulo «CHÃ DE FORA · LOMBO», com a
+        palavra em que os dois ouvidos discordam): só vai para a tela o que foi dito com certeza. A régua é uma só
+        (`etapas/texto_dito.py`): afirmação de anúncio, nome de produto e palavra disputada sem fonte na fala ou no pedido saem do
+        texto, com aviso; o texto com partes («A · B») perde só a parte. Nunca derruba a resolução."""
+        try:
+            from motor.etapas import texto_dito as TD
+            if getattr(self, "_disputadas", None) is None:
+                clipes, an = getattr(self, "clipe", None) or {}, getattr(self, "an", None) or {}
+                # a palavra que o DIRETOR trocou na fala (`corrigir`: «longo» -> «lombo») também é disputa: ele não ouviu o áudio
+                d = self.d if isinstance(getattr(self, "d", None), dict) else {}
+                pares = [c for b in d.get("blocos") or [] if isinstance(b, dict) for fd in b.get("falas") or [] if isinstance(fd, dict)
+                         for c in fd.get("corrigir") or [] if isinstance(c, dict)]
+                # (terceira rodada) `material`: a palavra em disputa que a imagem do material mostra escrita (placa, embalagem) sobe
+                self._disputadas = TD.disputadas_no_filme(edl, lambda fid: an.get((clipes.get(fid) or {}).get("arquivo")), corrigidas=pares,
+                                                          material=[a for a in an.values() if isinstance(a, dict)]) or []
+            perfil = getattr(self, "perfil", None) or {}
+            dono, projeto = (self._dono_disse or [{}, ""])[:2]
+            notas = TD.aplicar(edl, dono, conhecidas=[projeto, str(perfil.get("nome") or ""), *[str(x) for x in perfil.get("destaque") or []]],
+                               disputadas=self._disputadas, vocabulario=getattr(self, "voc", None) or [], avisar=False)
+        except Exception as ex:  # noqa: BLE001 - a régua nova nunca derruba a resolução: a montagem e a conferência medem de novo
+            notas = [f"a régua do texto dito não rodou ({type(ex).__name__}); a montagem confere antes de montar"]
+        self.avisos.extend(f"texto de tela {n}" for n in notas if f"texto de tela {n}" not in self.avisos)
 
     def _linguagem_no_edl(self, edl: dict) -> None:
         """16/12 (onda 5): rastro da linguagem em `origem.linguagem` (a conferência de variedade e o júri leem a assinatura daqui)
@@ -1535,6 +1717,7 @@ class Resolvedor:
         motion, fx, sfx = self._motion(L)
         efeitos = self._efeitos(L, planos, motion)            # 17/12 (onda 11): o pulo do gato que vira imagem
         self._so_o_efeito_diz(efeitos, motion, sfx)           # 22/12: o texto do efeito não aparece antes dele
+        self._texto_cede_ao_apoio(planos, motion)              # 22/12: o texto de outra coisa não fica por cima da imagem de apoio
         itens_ped = PA_ITENS.itens_do_pedido(d, getattr(self, "_efeitos_rastro", None))   # 17/12 (onda 11, A2): o que a conferência cobra
         self._casar_transicoes(planos, fx, sfx)
         self._variar_sfx(L, sfx)
@@ -1547,6 +1730,13 @@ class Resolvedor:
             outras = vozes_de_fora(L["voz"], fora)
             if outras and legendas.get("palavras"):
                 legendas["vozes"] = outras
+                from motor.etapas.montagem import sentido as SENT      # 22/12: «quatro», «seis» de quem filma nunca são a palavra grande
+                pal_l = legendas["palavras"]
+                lido = SENT.Leitura(pal_l, SENT.marcas_das_palavras(pal_l))
+                for i, w in enumerate(pal_l):
+                    if len(w) > 3 and w[3] and SENT.contagem_solta(pal_l, i, (), outras, lido):
+                        w[3] = 0
+                SENT.prender_troca_de_voz(pal_l, outras)               # a página nunca mistura quem fala com quem filma
         except (KeyError, TypeError, ValueError):
             pass
         if self.contrato5:
@@ -2315,14 +2505,20 @@ class Resolvedor:
                     sons_na.setdefault((bb["id"], so["m"]), so["na_palavra"])
         novas, mexeu = [], False
         palavra_do_apoio: dict[int, float] = {}
+        registro: dict[int, dict] = {}                        # 22/12: o que cada imagem mostra, para o texto de tela de outra coisa
         for (cb, b, _), (a, z) in zip(itens, faixas):
             na = cb.get("na_palavra") or sons_na.get((b["id"], cb["m"]))
-            if cb.get("apoio"):
-                quem = f"apoio de fora {cb['m']} ({b['id']})"
+            if cb.get("apoio") or cb.get("cena"):            # 22/12: a cena do próprio material entra pela mesma receita aprovada
+                quem = f"apoio de fora {cb['m']} ({b['id']})" if cb.get("apoio") else f"apoio de cena {cb['m']} ({b['id']})"
                 alvo = self._ancorar(str(na), quem, L, f0, (f0, f1))[0] + 0.1 if na else None
+                extra = {}
                 if alvo is not None:
+                    alvo, extra = self._palavra_da_coisa(cb, str(na), alvo, f1, L)
                     palavra_do_apoio[len(novas)] = alvo - 0.1
-                novas.append(list(self._faixa_do_apoio(quem, alvo, a, z, f0, f1, L)))
+                nome = extra.pop("nome", "")
+                novas.append(list(self._faixa_do_apoio(quem, alvo, a, z, f0, f1, L, **extra)))
+                if extra and cb.get("m") in self.mom:
+                    registro[len(novas) - 1] = {"cid": self.mom[cb["m"]][0]["id"], "coisa": extra["coisa"], "nome": nome}
                 mexeu = True
                 continue
             if not na:
@@ -2351,7 +2547,28 @@ class Resolvedor:
                     novas[i][1] = novas[j][0]                 # rosto por menos de 0,7 s entre duas imagens é um pisca, não uma volta
         for i in palavra_do_apoio:                            # a troca de lugar acima não pode pôr a imagem em cima do preço
             novas[i][:] = self._sem_preco_embaixo(*novas[i], L)
+        # 22/12 (conferência): com a faixa final de cada uma. Duas cenas do MESMO arquivo têm o mesmo id de clipe («picanha» e
+        # «linguiça» no mesmo vídeo): só pelo id, o rótulo de uma era julgado contra a coisa da outra
+        self.__dict__.setdefault("_apoios_na_palavra", []).extend({**r, "t0": novas[i][0], "t1": novas[i][1]} for i, r in registro.items()
+                                                                   if novas[i][1] > novas[i][0])
         return [tuple(x) for x in novas]
+
+    def _palavra_da_coisa(self, cb: dict, na: str, alvo: float, f1: float, L) -> tuple[float, dict]:
+        """22/12: o diretor ancora na expressão («fazer sua ceia») e a coisa é uma palavra dela («ceia»). Devolve o início da palavra
+        da coisa (a 1a da expressão quando nenhuma bate com a busca) e o que a faixa precisa: onde a expressão acaba, o que a imagem
+        mostra e os textos de tela presos em palavra."""
+        from motor.apoio_externo import regras as RG
+        f = cb.get("apoio") if isinstance(cb.get("apoio"), dict) else {}
+        nome = str(cb.get("busca") or f.get("busca") or na)   # a cena do material não tem busca: a coisa é a própria palavra
+        coisa = RG.radicais(nome) or RG.radicais(na)
+        ws = [w for w in self._palavras_filme(L) if w[0] >= alvo - 0.02]
+        n = max(1, len(tokens(na)))
+        dita = [w for w in ws[:n + 1] if w[0] < f1]
+        while len(dita) > 1 and not RG.mesma_coisa(RG.radicais(na), RG.radicais(dita[-1][2])):      # só o que é da expressão
+            dita.pop()
+        da_coisa = next((w for w in dita if RG.mesma_coisa(coisa, RG.radicais(w[2]))), None)
+        return (float(da_coisa[0]) if da_coisa else alvo), {"fim": float(dita[-1][1]) if dita else None, "coisa": coisa | (RG.radicais(na) if not da_coisa else frozenset()),
+                                                              "textos": self._textos_presos(L), "nome": nome}
 
     # --- pessoa dentro da cena (01/12, referência formato-cinema-podcast-deepstory)
     def _ref_cena(self, v: dict, L: dict) -> dict | None:
@@ -2500,6 +2717,57 @@ class Resolvedor:
                 if fe is e:
                     x["pan"] = 0.4 if mvto["direcao"] == "direita" else -0.4
 
+    def _produto_falado(self, edl: dict) -> None:
+        """22/12 (reprovação da batida, itens 1, 5 e 6): produto sem imagem com nome e preço na palavra exata, num estilo de preço
+        só; o placar da lista numerada (contador de itens e relógio); a etiqueta do topo em corpo de celular; e o registro do apoio
+        de cena. Antes da grade, que confere as caixas de tudo. Direção sem `produtos` de texto e sem `lista`: só o corpo do rótulo muda."""
+        d = self.d if isinstance(self.d, dict) else {}
+        anc = None
+        try:
+            voc = getattr(self, "voc", None) or []
+            corr = lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc))      # noqa: E731 - a mesma correção da legenda
+            anc, avs = PF.ancorar(d, edl, vocabulario=voc, corrigir=corr)
+            tt = (self.m.get("texto_tela") or {}) if isinstance(self.m, dict) else {}
+            modelo = PF.preco_modelo(self.ling) if self.contrato5 else (tt.get("modelo") or "rotulo")
+            padrao = lambda tx: {"titulo": tx, "x": tt.get("x", 60), "y": tt.get("y", 330)}      # noqa: E731
+            props_de = (lambda mod, tx: self._props_texto_tela(mod, tx, padrao(tx))) if self.contrato5 else (lambda mod, tx: padrao(tx))
+            avs += PF.oferta_na_palavra(d, edl, modelo=modelo, props_de=props_de, som=(self.m.get("sfx") or {}).get("texto_tela"),
+                                        vocabulario=voc, corrigir=corr, ancorados=anc)
+            self.avisos.extend(a for a in avs if a not in self.avisos)
+        except Exception as ex:  # noqa: BLE001 - produto falado nunca derruba a resolução
+            anc = None
+            self.avisos.append(f"produto falado ficou de fora (erro: {type(ex).__name__}: {str(ex)[:80]})")
+        try:
+            PF.rotulos_de_celular(edl)                      # antes do placar: ele tira a etiqueta da frente pela caixa já no corpo novo
+        except Exception as ex:  # noqa: BLE001
+            self.avisos.append(f"a etiqueta do topo ficou no corpo antigo (erro: {type(ex).__name__})")
+        try:
+            voc = getattr(self, "voc", None) or []
+            self._contagem_fora = []                        # as contagens ditas que tiraram o contador (`_sem_contagem_na_ponta`)
+            avs = PF.placar(d, edl, cor=self._cor_grafismo(), vocabulario=voc, ancorados=anc,
+                            corrigir=lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc)), fora_da_conta=self._contagem_fora)
+            self.avisos.extend(a for a in avs if a not in self.avisos)
+        except Exception as ex:  # noqa: BLE001 - o placar nunca derruba a resolução
+            self.avisos.append(f"o placar ficou de fora (erro: {type(ex).__name__}: {str(ex)[:80]})")
+        if getattr(self, "_apoio_cena", None):
+            usadas = [(str(p.get("fonte") or "").partition("_")[0], float(p.get("s0") or 0.0)) for p in edl.get("planos") or []]
+            achadas = [c for c in self._apoio_cena if not c.get("fora")]
+            entrou = [c for c in achadas if any(f == "S" + re.sub(r"[^A-Za-z0-9]", "", str(c["arquivo"])) and c["t0"] - 0.2 <= s0 <= c["t1"]
+                                                for f, s0 in usadas)]
+            if entrou:
+                edl.setdefault("origem", {})["apoio_de_cena"] = entrou
+                self.avisos.extend(a for a in (f"apoio de cena ({c['bloco']}): «{c['produto']}» mostra {c['arquivo']} de {_br(c['t0'])} a {_br(c['t1'])} s "
+                                               f"(«{c['desc'][:80]}»), mudo, na palavra" for c in entrou) if a not in self.avisos)
+            # 22/12 (conferência barrou: a cena achada que não entrava ficava calada): quem lê os avisos sabe que a imagem existe
+            for c in self._apoio_cena:
+                if c in entrou:
+                    continue
+                motivo = c.get("fora") or "não coube na fala (o apoio dura de 0,7 a 3 s e sai antes do preço)"
+                a = (f"apoio de cena ({c['bloco']}): a cena de «{c['produto']}» foi achada ({c['arquivo']}, {_br(c['t0'])} a {_br(c['t1'])} s) "
+                     f"e NÃO entrou: {motivo}")
+                if a not in self.avisos:
+                    self.avisos.append(a)
+
     def _gravar_sfx(self, edl: dict) -> None:
         """22/12 (comando do dono: "sound effects de verdade"): cada som ganha uma GRAVAÇÃO do banco curado (motor/sfx_gravados.py);
         o nome antigo é a reserva. No fim de tudo, para os sons dos elementos na tela entrarem na mesma conta (nada repete)."""
@@ -2615,6 +2883,14 @@ class Resolvedor:
             p["enquadre"] = [[0, 1.0, p["enquadre"][0][2], p["enquadre"][0][3]], [1, 1.15, p["enquadre"][0][2], p["enquadre"][0][3]]]
         if cb.get("sobre") is None:
             p["som_direto_db"] = som.get(m["tipo"], -20)
+        if c.get("_cena"):
+            # 22/12 (conferência barrou: o único apoio de cena do filme real saiu com `seguir: rosto` e o enquadre no rosto de
+            # 0,5 s antes, não na etiqueta): a cena mostra o PRODUTO. Não segue rosto e o enquadre volta para o meio do quadro,
+            # com o mesmo movimento
+            cx, cy = self._enquadre(c["id"], s0, 1.0, 1.0)[0][2:4]
+            p["seguir"] = "nao"
+            p["enquadre"] = [[k[0], k[1], round(min(1.0, max(0.0, k[2] - cx + 0.5)), 3), round(min(1.0, max(0.0, k[3] - cy + 0.5)), 3), *k[4:]]
+                             for k in p["enquadre"]]
         return p
 
     def _camera_cob(self, cid: str, s0: float, b: dict, ef: str, cb: dict) -> list:
@@ -3261,10 +3537,16 @@ class Resolvedor:
                 if self.contrato5:
                     # 16/12 (onda 5): o grafismo do texto de tela sai da linguagem (`bloco.grafismo` validado), nunca o mesmo duas
                     # vezes seguidas; as props são as do modelo escolhido do kit
-                    modelo_tt, av = LING.escolher_grafismo(b.get("grafismo"), self.ling, self.__dict__.get("_tt_ant"), f"texto de tela «{tx}» ({b['id']})")
-                    if av and av not in self.avisos:
-                        self.avisos.append(av)
-                    self._tt_ant = modelo_tt
+                    if PF.e_preco(tx):
+                        # 22/12 (batida: três estilos de preço no mesmo filme): o rodízio «nunca o mesmo grafismo duas vezes seguidas»
+                        # punha um preço no rótulo do topo e o seguinte na palavra grande. Preço tem UM modelo por filme e não entra
+                        # no rodízio (o texto seguinte, que não é preço, segue a vez dele)
+                        modelo_tt = PF.preco_modelo(self.ling)
+                    else:
+                        modelo_tt, av = LING.escolher_grafismo(b.get("grafismo"), self.ling, self.__dict__.get("_tt_ant"), f"texto de tela «{tx}» ({b['id']})")
+                        if av and av not in self.avisos:
+                            self.avisos.append(av)
+                        self._tt_ant = modelo_tt
                     props_tt = self._props_texto_tela(modelo_tt, tx, props_tt)
                     if modelo_tt in ("palavra_tela", "palavra_cores"):
                         ate = min(ate, de + TIPO_DUR["palavra_tela" if modelo_tt == "palavra_tela" else "cores"])
@@ -3681,7 +3963,18 @@ class Resolvedor:
         self._legenda_nomes = sorted(set(LP.nomes_do_vocabulario(self.voc, [str((self.perfil or {}).get("nome") or "")])))
         nomes = LP.nomes_do_projeto(vocabulario=self.voc, extra=[str((self.perfil or {}).get("nome") or "")])
         enfase = {norm(w) for w in lm.get("enfase", [])}
+        # 22/12 (segunda volta: «Tenho ovo branco», «Tem o tomate hoje» ficavam sem palavra grande, porque o perfil não conhece o
+        # produto do dia): a palavra dita que a DIREÇÃO deu como produto do bloco (`produtos[].na_palavra`, a âncora da imagem do
+        # produto) é palavra marcada, como a marca e o produto da ficha. Só o que a direção escreveu e foi dito: nada inventado.
+        produtos = {norm(t) for b in (self.d.get("blocos") or []) if isinstance(b, dict) for x in (b.get("produtos") or [])
+                    if isinstance(x, dict) for t in str(x.get("na_palavra") or "").split()}
         out = []
+        # 22/12 (batida de loja: páginas «lá né», «é tenho», «ml 49»): a pontuação da transcrição diz onde a frase acaba e onde ela
+        # respira, e era jogada fora aqui (`_limpa`). Agora fica PRESA À PALAVRA que vem depois dela, no 5º campo da palavra da legenda
+        # (1 = vírgula, 2 = fim de frase): a quebra de página lê (montagem/sentido.py) e a tela continua sem pontuação. (segunda volta:
+        # numa lista à parte, pelo relógio, o corte pelo som andava as palavras 0,2 s e a marca ficava no tempo velho; presa à palavra,
+        # nenhum passo que mexe no tempo consegue separar as duas)
+        pend = 0
         for v in L["voz"]:
             pal_v = LP.sem_sobra_da_ponta(LP.juntar_numeros(_palavras_da_peca(v, resolvidas)), pp.get(v["fonte"]) or [])
             fora = desmentidas([p[2] for p in pal_v])          # "Juan Carlos" não vira "Ruan Carlos"
@@ -3690,25 +3983,45 @@ class Resolvedor:
                 if corrigida == p[2] and not LP.julgar(p[2], p[3], lex=lex, nomes=nomes)[0]:   # incerta e não confirmada: fica fora
                     self.avisos += LP.avisos([{"s": float(p[0]), "texto": str(p[2]), "conf": p[3],
                                                "nome": LP.parece_nome(p[2], pal_v[k - 1][2] if k else None)}], v.get("fonte"))
+                    pend = max(pend, _forca_da_pontuacao(p[2]))
                     continue
                 txt = _limpa(corrigida)
                 if not txt:
+                    pend = max(pend, _forca_da_pontuacao(p[2]))
                     continue
                 t0 = v["t0"] + (max(p[0], v["s0"]) - v["s0"]) / v["vel"]
                 t1 = v["t0"] + (min(p[1], v["s1"]) - v["s0"]) / v["vel"]
+                antes, pend = (pend if out else 0), _forca_da_pontuacao(p[2])
                 # 15/12 (C1): o destaque sai do perfil da peça. Casa: as palavras do modelo (creat, mtt, abas...), como antes.
                 # Cliente: nome da marca, produtos da ficha, o obrigatório do pedido e preço (a v6 do comunicado tinha 79
                 # palavras e nenhuma destacada, porque o modelo só conhecia palavras da casa)
-                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) else 0])
+                marcada = MARCA.eh_destaque(txt, self.perfil, enfase) or norm(txt) in produtos
+                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if marcada else 0, antes])
         out = LP.acertar_precos(out, L["voz"])                # 21/12: «R» + «49,00» e «2» + «99» partidos entre peças viram o preço inteiro
         LP.podar_destaques(out)                               # 22/12: «sem», «quatro» e «reais» sozinhos nunca são a palavra forte
+        if not any(w[4] for w in out):                        # transcrição sem pontuação: a palavra fica com os 4 campos de sempre
+            out = [w[:4] for w in out]
+        # 22/12: a escolha da palavra grande usa as MESMAS páginas do overlay (pontuação + troca de gravação da voz) e, em peça de
+        # cliente, só palavra com valor (preço, marca, produto, nome): nada de «estudando», «chega» e «melhor» gigantes
+        valor = self._valor_da_legenda(L, out)
+        # 22/12 (conserto da junção): `leitura` diz com que régua a legenda nasceu. O overlay e o passo do rosto só aplicam a quebra
+        # pelo sentido, o piso da letra e o aperto no filme que a tem; filme antigo remontado sai igual (overlay.regua_de_antes)
+        nova = {"leitura": "2212"}
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
-            return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
+            return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out, **valor), **nova}   # 01/12: terço de baixo, rosto livre
         if self.d.get("estilo") == "cinema":                  # duas vozes: linha fina em caixa alta + frase-chave dourada
-            return {"modelo": "legenda_cinema", "y": self._y(lm.get("y_cinema", 0.72)), "palavras": chaves_cinema(out)}
+            return {"modelo": "legenda_cinema", "y": self._y(lm.get("y_cinema", 0.72)), "palavras": chaves_cinema(out, **valor), **nova}
         # 15/12 (item 11): legenda por formato. O y do modelo é do 9:16 (0,62 = 76% da faixa segura do Reels); no 4:5 a legenda
         # a 0,62 de um quadro mais baixo encosta no queixo de quem fala, então vai para 76% da faixa segura do formato
-        return {"modelo": lm.get("modelo", "legenda"), "y": self._y(lm.get("y", 0.62)), "palavras": out}
+        sem_valor_fora(out, valor["marcas"], valor["fortes"])  # 22/12: a legenda padrão também não destaca palavra fraca nem contagem solta
+        return {"modelo": lm.get("modelo", "legenda"), "y": self._y(lm.get("y", 0.62)), "palavras": out, **nova}
+
+    def _valor_da_legenda(self, L, pal: list) -> dict:
+        """O que a escolha da palavra grande precisa saber deste filme: as marcas de sentido (as do overlay), se a peça é de cliente
+        (só palavra com valor) e as palavras que nunca são fracas (o nome da marca)."""
+        from motor.etapas.montagem.overlay import marcas_de_sentido
+        fortes = frozenset(norm(str((self.perfil or {}).get("nome") or "")).split())
+        return {"marcas": marcas_de_sentido({"legendas": {"palavras": pal}, "voz": L["voz"]}), "so_valor": self._cliente(), "fortes": fortes}
 
     # --- tom de sala: trecho SEM fala, do mesmo ambiente da voz principal
     def _tom_sala(self, L):
@@ -3950,26 +4263,139 @@ def _letras(txt: str) -> int:
     return len(re.findall(rf"[{LETRA}]", str(txt).lower()))
 
 
-def chaves_cineticas(palavras: list[list]) -> list[list]:
-    """Palavra-chave da legenda cinética: no máximo UMA por página (páginas do kit: 5 palavras, pausa > 0,45 s). Vale a
-    da lista de ênfase do modelo (a mais comprida, se houver duas); sem ela, a palavra mais comprida com 6 letras ou mais
-    que não seja palavra de ligação. Empate: a mais tarde (o peso da frase em português cai no fim)."""
-    from motor.etapas.montagem.overlay import paginas_cineticas
+# 22/12 (batida de loja reprovada: destaque em «estudando», «chega» e «melhor»): a palavra grande da legenda tem de ter valor:
+# preço ou número com unidade, o que o perfil ou a direção marcou (marca, produto, o obrigatório do pedido), nome próprio e o verbo
+# do convite. Verbo genérico, advérbio, gerúndio e adjetivo de enfeite não viram a palavra grande nem quando o perfil os marcou
+# (o bordão «chega pra cá» entrava no destaque palavra por palavra). Só as palavras do NOME da marca escapam desta lista.
+FRACAS_DESTAQUE = frozenset(norm(x) for x in """chega chegar chegou chegam chegando vai vamos vamo vou vao ir indo faz fazer fez feito fazem tem ter tinha
+temos tenho fica ficar ficou ficam da dar deu dou pode podem poder quer quero querer sabe saber sei diz dizer disse fala falou falar olha
+olhar ver vejo viu vir veio acho achar coisa coisas negocio gente galera pessoal tudo todos todas toda todo nada algo alguem ninguem muito
+muita muitos muitas pouco pouca bastante demais melhor melhores pior piores maior maiores menor menores grande grandes pequeno pequena bom
+boa bons boas otimo otima bonito bonita legal show massa top mesmo mesma ainda agora hoje ontem amanha sempre nunca aqui ali la entao assim
+tambem so apenas mais menos bem mal ja depois antes durante sobre entre contra coisinha jeito tipo meio""".split())
+CONVITE_DESTAQUE = frozenset(norm(x) for x in """aproveita aproveite aproveitem garanta garante garantam compre comprem venha venham corre
+corra corram peca pecam chama chame liga ligue clica clique segue siga sigam experimenta experimente experimentem confira confere acesse
+baixe visite prove agende reserve encomende""".split())
+_NAO_GERUNDIO = frozenset(("comando", "fernando", "orlando", "armando", "rolando", "contrabando", "dividendo", "reverendo", "horrendo",
+                           "estupendo", "tremendo", "bemvindo"))
+_NAO_ADVERBIO = frozenset(("semente", "sementes", "clemente", "veemente", "demente"))
+_PRECO = re.compile(r"(?:r\$|\d[.,]\d{2}\b|%|/(?:kg|l)\b)", re.I)
+_MEDIDA = re.compile(r"\d\s*(?:kg|g|ml|l|un)\b", re.I)
+_UNIDADE_DE_PRECO = frozenset(("real", "reais", "centavo", "centavos"))
+
+
+def palavra_fraca(txt, fortes=frozenset()) -> bool:
+    """A palavra não vende nada sozinha (verbo genérico, advérbio, gerúndio, adjetivo de enfeite). `fortes`: palavras do nome da
+    marca, que nunca são fracas."""
+    fs = norm(str(txt or "")).split()
+    if not fs or any(f in fortes for f in fs) or any(ch.isdigit() for ch in str(txt)):
+        return False
+    def uma(f):                                             # noqa: E306
+        return (f in FRACAS_DESTAQUE or f in FRACAS_CINETICA
+                or (len(f) >= 7 and f.endswith(("ando", "endo", "indo")) and f not in _NAO_GERUNDIO)
+                or (len(f) >= 8 and f.endswith("mente") and f not in _NAO_ADVERBIO))
+    return all(uma(f) for f in fs)
+
+
+def valor_de_destaque(pal: list, i: int, marcas=(), fortes=frozenset(), vozes=(), lido=None) -> int:
+    """Quanto vale `pal[i]` como a palavra grande da legenda: 5 = preço; 4 = marcada pelo perfil ou pela direção (marca, produto,
+    obrigatório); 3 = nome próprio (maiúscula no meio da frase); 2 = número com unidade de medida («200 ml»); 1 = verbo do convite;
+    0 = não vale. Contagem solta de quem filma («quatro», «seis»), palavra de ligação e palavra fraca valem 0. `lido`:
+    `sentido.Leitura(pal, marcas)` já calculada (quem pergunta por todas as palavras do filme passa, para não refazer a conta)."""
+    from motor.etapas.montagem import sentido as SENT
+    from motor.etapas.qa.legenda_palavras import COMUNS, fichas, pode_destacar
+    w = pal[i]
+    txt = str(w[2])
+    if not pode_destacar(txt) or SENT.contagem_solta(pal, i, marcas, vozes, lido):
+        return 0
+    perto = lambda k: 0 <= k < len(pal) and abs(float(pal[k][0]) - float(w[0])) <= 1.5      # noqa: E731
+    marcada = len(w) > 3 and bool(w[3])
+    if any(ch.isdigit() for ch in txt):
+        depois = SENT.nu(pal[i + 1][2]) if perto(i + 1) else ""
+        if (_PRECO.search(txt) or depois in _UNIDADE_DE_PRECO
+                or (perto(i - 1) and re.fullmatch(r"\W*r\$?\W*", str(pal[i - 1][2]), flags=re.I))):
+            return 5
+        if _MEDIDA.search(txt) or (depois and SENT.unidade(depois)):
+            return 2
+        return 4 if marcada else 0
+    if palavra_fraca(txt, fortes):
+        return 0
+    if marcada:
+        return 4
+    fs = fichas(txt)
+    if txt[:1].isupper() and _letras(txt) >= 4 and not all(f in COMUNS for f in fs) and i > 0:
+        # nome próprio: maiúscula que não abre frase (a transcrição põe maiúscula em toda palavra que vem depois de ponto)
+        lido = lido or SENT.Leitura(pal, marcas)
+        abre = lido.M[i] >= 2 or SENT.fim_forte(pal[i - 1][2]) or (not lido.com_marcas and float(w[0]) - float(pal[i - 1][1]) > SENT.PAUSA)
+        if not abre:
+            return 3
+    return 1 if all(f in CONVITE_DESTAQUE for f in fs) else 0
+
+
+def sem_valor_fora(palavras: list, marcas=(), fortes=frozenset(), vozes=()) -> None:
+    """NO LUGAR: a palavra marcada que é fraca ou contagem solta perde o destaque. Para a legenda que não escolhe uma chave por
+    página (a padrão); o resto do destaque do perfil fica como veio («reais» colado no preço é de `podar_destaques`)."""
+    from motor.etapas.montagem import sentido as SENT
+    lido = SENT.Leitura(palavras, marcas or ())
+    for i, w in enumerate(palavras):
+        if len(w) > 3 and w[3] and (palavra_fraca(w[2], fortes) or SENT.contagem_solta(palavras, i, marcas or (), vozes or (), lido)):
+            w[3] = 0
+
+
+def valor_do_edl(edl: dict) -> dict:
+    """Os argumentos da escolha da palavra grande (`chaves_cineticas`, `chaves_cinema`, `sem_valor_fora`) lidos de um EDL já
+    resolvido: as marcas de sentido do overlay, peça de cliente (só palavra com valor), o nome da marca (nunca fraco), a voz de trás
+    e as palavras por página do estilo da legenda. Para quem refaz a legenda depois do resolvedor (o segundo ouvido) escolher igual."""
+    from motor.etapas.montagem import overlay as OV
+    marca = (edl.get("origem") or {}).get("marca") or {}
+    lg = edl.get("legendas") or {}
+    cinema = lg.get("modelo") == "legenda_cinema"
+    est = OV.estilo_do_acervo(edl, str(lg.get("modelo") or ""))
+    return {"marcas": OV.marcas_de_sentido(edl), "so_valor": marca.get("dona") == MARCA.CLIENTE,
+            "fortes": frozenset(norm(str(marca.get("nome") or "")).split()), "vozes": [list(v) for v in lg.get("vozes") or []],
+            "por_pagina": OV._por_pagina(est, OV.CINEMA_POR_PAGINA if cinema else OV.CINETICA_POR_PAGINA)}
+
+
+def chaves_cineticas(palavras: list[list], marcas=None, so_valor: bool = False, fortes=frozenset(), vozes=None,
+                     por_pagina: int | None = None) -> list[list]:
+    """Palavra-chave da legenda cinética: no máximo UMA por página (as páginas do overlay: `paginas_cineticas` com as mesmas
+    `marcas` e, quando dado, o `por_pagina` do estilo). 22/12: vale a palavra de mais valor (`valor_de_destaque`: preço, depois
+    marca/produto do perfil, nome próprio, verbo do convite); empate: a mais comprida e, depois, a mais tarde (o peso da frase em
+    português cai no fim). Sem nenhuma, a palavra mais comprida com 6 letras ou mais que não seja fraca; em peça de cliente
+    (`so_valor`) nem isso: página sem palavra de valor fica sem palavra grande. Filme de cliente que ficaria sem NENHUMA palavra
+    grande volta a aceitar a comprida."""
+    out = _chaves_por_valor(palavras, marcas, so_valor, fortes, vozes, por_pagina)
+    if so_valor and not any(w[3] for w in out):
+        out = _chaves_por_valor(palavras, marcas, False, fortes, vozes, por_pagina)
+    return out
+
+
+def _chaves_por_valor(palavras, marcas, so_valor, fortes, vozes, por_pagina=None) -> list[list]:
+    from motor.etapas.montagem import sentido as SENT
+    from motor.etapas.montagem.overlay import CINETICA_POR_PAGINA, paginas_cineticas
     from motor.etapas.qa.legenda_palavras import pode_destacar
     out = [list(w) + [0] * (4 - len(w)) for w in palavras]
-    for pag in paginas_cineticas(out, por_chave=False):
-        cands = [w for w in pag if w[3] and pode_destacar(w[2])] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA and pode_destacar(w[2])]
-        alvo = max(enumerate(cands), key=lambda kw: (_letras(kw[1][2]), kw[0]))[1] if cands else None
+    ordem = sorted(out, key=lambda w: w[0])
+    onde = {id(w): k for k, w in enumerate(ordem)}
+    lido = SENT.Leitura(ordem, marcas or ())                 # uma vez por filme (a conta por palavra custava 7,6 s em 2.400 palavras)
+    for pag in paginas_cineticas(out, por_pagina or CINETICA_POR_PAGINA, por_chave=False, marcas=marcas):
+        cands = [(valor_de_destaque(ordem, onde[id(w)], marcas or (), fortes, vozes or (), lido), _letras(w[2]), k, w) for k, w in enumerate(pag)]
+        cands = [c for c in cands if c[0] > 0]
+        if not cands and not so_valor:
+            cands = [(0, _letras(w[2]), k, w) for k, w in enumerate(pag)
+                     if _letras(w[2]) >= 6 and not palavra_fraca(w[2], fortes) and pode_destacar(w[2])]
+        alvo = max(cands, key=lambda c: c[:3])[3] if cands else None
         for w in pag:
             w[3] = 1 if w is alvo else 0
     return out
 
 
-def chaves_cinema(palavras: list[list]) -> list[list]:
+def chaves_cinema(palavras: list[list], marcas=None, so_valor: bool = False, fortes=frozenset(), vozes=None,
+                  por_pagina: int | None = None) -> list[list]:
     """Frase-chave da legenda cinema: a mesma escolha da cinética (`chaves_cineticas`, no máximo uma por página de 5), mais
     rara: uma chave só fica se a anterior que ficou começou há 3 s ou mais (CHAVE_CINEMA_INTERVALO). O dourado marca a ideia,
     não toda página; o resto vira linha comum."""
-    out = chaves_cineticas(palavras)
+    out = chaves_cineticas(palavras, marcas, so_valor, fortes, vozes, None)     # (as páginas de 5 de sempre: a frase-chave é rara)
     ult = None
     for w in out:
         if not w[3]:
@@ -4071,10 +4497,62 @@ def resolver(direcao: dict, catalogo: dict, analises, modelo_video: dict, trilha
     """analises: dict arquivo_id -> análise (ou lista)."""
     if isinstance(analises, list):
         analises = {a["arquivo"]["id"]: a for a in analises}
-    edl = Resolvedor(direcao, catalogo, analises, modelo_video, trilhas, **kw).resolver()
+    r = Resolvedor(direcao, catalogo, analises, modelo_video, trilhas, **kw)
+    edl = r.resolver()
+    try:                                                    # 22/12: a contagem solta que tira o contador e está na ponta de uma fala
+        edl = _sem_contagem_na_ponta(r, edl, direcao, lambda d: Resolvedor(d, catalogo, analises, modelo_video, trilhas, **kw).resolver())
+    except Exception:  # noqa: BLE001 - a segunda passada nunca derruba a resolução: fica o filme da primeira, com o aviso do placar
+        pass
     for c in (edl.get("sfx") or []) if isinstance(edl, dict) else []:      # 09/12: marca de trabalho nunca sai no EDL, por
         c.pop("_transicao", None)                                           # qualquer caminho (o contrato reprovaria o filme)
     return edl
+
+
+def _sem_contagem_na_ponta(r: "Resolvedor", edl, direcao: dict, de_novo):
+    """22/12 (conferência da junção barrou; filme real da batida: a direção cortou o 5º item, a fala seguiu contando «Seis!» e o
+    contador saiu inteiro, de novo «10 produtos falados e nenhum contador»). Quando TODA contagem solta que não bate com o contador
+    é a primeira ou a última palavra de uma fala da direção («...por 2,99. Seis!»), a fala é aparada dessa palavra e o filme
+    é resolvido de novo, UMA vez. Vale a segunda passada só se o contador entrou; senão fica a primeira, com o aviso de antes
+    (contagem no meio da fala não dá para tirar sem cortar a frase). A direção de quem chamou não muda: `_apara` vive só na cópia."""
+    fora = getattr(r, "_contagem_fora", None)
+    res = getattr(r, "_resolvidas", None)
+    if not fora or not res or not isinstance(edl, dict) or any(m.get("id") == "placar" for m in edl.get("motion") or []):
+        return edl
+    blocos = [b.get("id") for b in direcao.get("blocos") or []]
+    aparas: dict = {}
+    for t, _n, txt in fora:
+        v = next((v for v in edl.get("voz") or [] if float(v["t0"]) - 0.05 <= t < float(v["t1"]) + 0.05), None)
+        if v is None:
+            return edl
+        fonte_s = float(v["s0"]) + (t - float(v["t0"])) * float(v.get("vel") or 1.0)
+        achou = None
+        for (bid, kf), rf in res.items():
+            if bid != v.get("bloco") or rf["i1"] - rf["i0"] < 2:
+                continue
+            pal = r.pal(rf["clipe"])
+            for lado, w in ((1, pal[rf["i1"]]), (0, pal[rf["i0"]])):
+                if abs(float(w[0]) - fonte_s) < 0.3 and tokens(str(w[2])) == tokens(str(txt)):
+                    achou = (bid, kf, lado)
+        if achou is None:
+            return edl                                      # contagem no meio de uma fala: nada a aparar, o contador fica de fora
+        aparas.setdefault(achou[:2], [0, 0])[achou[2]] = 1
+    import copy
+    d2 = copy.deepcopy(direcao)
+    for (bid, kf), ap in aparas.items():
+        d2["blocos"][blocos.index(bid)]["falas"][kf]["_apara"] = ap
+    try:
+        edl2 = de_novo(d2)
+    except ErroResolucao:
+        return edl
+    if not isinstance(edl2, dict) or not any(m.get("id") == "placar" for m in edl2.get("motion") or []):
+        return edl
+    if (edl.get("origem") or {}).get("direcao"):            # o rastro segue sendo o da direção de quem chamou (a cópia aparada é só daqui)
+        edl2.setdefault("origem", {})["direcao"] = edl["origem"]["direcao"]
+    ditas = ", ".join(f"«{str(x[2]).strip(' .,!?')}» ({f'{x[0]:.1f}'.replace('.', ',')} s)" for x in fora)
+    edl2.setdefault("origem", {}).setdefault("avisos", []).append(
+        f"placar: a contagem dita {ditas} não batia com o contador (a lista da direção não tem o item que ela contava) e estava na ponta "
+        "da fala; a fala foi aparada dessa palavra para o contador entrar. Para a contagem voltar, devolva o item que falta")
+    return edl2
 
 
 def _regua_titulo() -> str:

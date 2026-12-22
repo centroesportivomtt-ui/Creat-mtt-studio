@@ -19,7 +19,7 @@ export const NOME_CONFERENCIA: Record<string, string> = {
   frase_repetida: 'Frase sem repetir', marca_da_peca: 'Marca certa', pedido_atendido: 'Seu pedido', retencao: 'Ritmo',
   variedade: 'Novidade', lufs: 'Volume', true_peak: 'Volume sem estourar', quadros_pretos: 'Sem tela preta', zona_segura: 'Texto longe das bordas',
   legenda_sobre_rosto: 'Legenda fora do rosto', formato: 'Formato', duracao: 'Duração', sincronia: 'Som junto da imagem',
-  telas_desfocadas: 'Telas nítidas', regra_memoria: 'Regras da casa', cor_medida: 'Cor', cobertura_sintonia: 'Imagem de apoio no tempo da fala',
+  telas_desfocadas: 'Telas nítidas', regra_memoria: 'Regras da casa', cor_medida: 'Cor', cobertura_sintonia: 'Imagem de apoio no tempo da fala', tela_cor_unica: 'Tela sem ficar de uma cor só',
   voz_natural: 'Voz natural', legenda_contraste: 'Legenda legível', logo_animada: 'Logo animada', logo_100: 'Logo inteira',
   sons_reais: 'Sons do lugar', taxa_fala: 'Fala no ritmo certo', olho_ia: 'Imagem sem defeito', juri_cego: 'Comparação com a anterior',
 };

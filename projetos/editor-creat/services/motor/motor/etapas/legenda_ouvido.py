@@ -144,19 +144,27 @@ def _destacar(antes: list, novas: list) -> None:
             max(igual or cand, key=lambda n: (any(c.isdigit() for c in n[2]), len(n[2])))[3] = 1
 
 
-def _uma_por_pagina(leg: dict) -> None:
-    """Legenda cinética e de cinema: a página nova não pode sair com duas palavras gigantes. A mesma escolha do resolvedor. No lugar."""
-    if leg.get("modelo") not in ("legenda_cinetica", "legenda_cinema"):
+def _escolha_do_resolvedor(edl: dict, refeitas: list) -> None:
+    """22/12 (segunda volta): nas peças refeitas (`refeitas`: [(t0, t1)] no filme) a palavra grande é escolhida como o resolvedor
+    escolhe (`resolvedor.valor_do_edl`: as páginas do overlay, com a pontuação presa às palavras e as palavras por página do
+    estilo; em peça de cliente só palavra com valor; nunca palavra fraca nem contagem solta). Antes este conserto usava só
+    `pode_destacar` em páginas de 5 sem pontuação, e «chega» ou «melhor» podiam voltar a ser a palavra gigante. No lugar; o resto
+    do filme fica como está."""
+    from motor.etapas import resolvedor as R
+    leg = edl.get("legendas") or {}
+    pal = leg.get("palavras") or []
+    if not pal or not refeitas:
         return
-    from motor.etapas.montagem.overlay import paginas_cineticas
-    pal = leg["palavras"]
-    for pag in paginas_cineticas(pal, por_chave=False):
-        grandes = [w for w in pag if len(w) > 3 and w[3] and LP.pode_destacar(w[2])]
-        if len(grandes) > 1:
-            fica = max(grandes, key=lambda w: (any(c.isdigit() for c in str(w[2])), len(str(w[2]))))
-            for w in grandes:
-                if w is not fica:
-                    w[3] = 0
+    valor = R.valor_do_edl(edl)
+    if leg.get("modelo") in ("legenda_cinetica", "legenda_cinema"):
+        escolhe = R.chaves_cineticas if leg.get("modelo") == "legenda_cinetica" else R.chaves_cinema
+        nova = escolhe(pal, **valor)                          # devolve na mesma ordem de `pal`
+    else:
+        nova = [list(w) for w in pal]
+        R.sem_valor_fora(nova, valor["marcas"], valor["fortes"], valor["vozes"])
+    for w, n in zip(pal, nova):
+        if len(w) > 3 and any(a - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= b + 0.05 for a, b in refeitas):
+            w[3] = n[3] if len(n) > 3 else 0
 
 
 def refazer(edl: dict, ids, pp: dict) -> list[str]:
@@ -165,7 +173,7 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
     leg = edl.get("legendas") or {}
     if not isinstance(leg.get("palavras"), list):
         return []
-    lex, notas = LP.corpus(pp), []
+    lex, notas, refeitas = LP.corpus(pp), [], []
     for v in edl.get("voz") or []:
         if v.get("id") not in ids:
             continue
@@ -177,7 +185,8 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
 
         def tirar_erradas(v=v):                                 # sem palavra nova para pôr: a errada sai, a certa fica
             erradas = [id(w) for x in sem_apoio(v, leg["palavras"], pp) for w in x["w"]]
-            fica = [w for w in leg["palavras"] if id(w) not in erradas]
+            from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+            fica = sem_palavras(leg["palavras"], {k for k, w in enumerate(leg["palavras"]) if id(w) in erradas})
             if len(fica) < len(leg["palavras"]):
                 notas.append(f"legenda em {float(v['t0']):.1f} s: a palavra que não foi dita saiu (o Gemini ouviu a gravação)".replace(".", ",", 1))
                 leg["palavras"] = fica
@@ -194,12 +203,13 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
         for w in novas:
             w += [0] * (4 - len(w))
         _destacar(antes, novas)
+        refeitas.append((float(v["t0"]), float(v["t1"])))
         v["texto"] = " ".join(str(w[2]) for w in fala)
         x, y = " ".join(str(w[2]) for w in antes), " ".join(str(w[2]) for w in novas)
         if x != y:
             notas.append(f"legenda em {float(v['t0']):.1f} s: «{x[:120]}» virou «{y[:120]}» (o Gemini ouviu a gravação)".replace(".", ",", 1))
     if notas:
         LP.acertar_precos_no_edl(edl)
-        _uma_por_pagina(leg)
+        _escolha_do_resolvedor(edl, refeitas)
         LP.podar_destaques(leg["palavras"])
     return notas

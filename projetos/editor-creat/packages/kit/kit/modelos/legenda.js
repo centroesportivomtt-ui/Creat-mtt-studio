@@ -84,7 +84,9 @@ export default function legenda(ctx, c) {
       ...(F ? { fontFamily: F.familia, fontWeight: String(F.peso), letterSpacing: ls + "em", fontVariantLigatures: "none" } : {}),
       ...(caixaTxt === "alta" ? {} : { textTransform: "none" }),
     });
-    const ini = pag[0].i;
+    // 22/12: nunca antes do `de` da camada. Com a 1ª palavra começando 0,02 s antes, o «some» do `de` vinha DEPOIS do «aparece» e a
+    // página ficava invisível a vida inteira (no filme real, três páginas sem legenda com a pessoa falando)
+    const ini = Math.max(pag[0].i, c.de);
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
     // 16/12 (onda 4): cor de destaque desta página pelo contraste medido no fundo (motor); sem medida, o âmbar de sempre
     const dq = destaqueDaPagina(p, ini, fim, corChave);

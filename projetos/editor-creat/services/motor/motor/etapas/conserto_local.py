@@ -76,7 +76,8 @@ IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sa
                     "regra_memoria",     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
                     "olho_ia",           # 21/12: só o recorte da pessoa que falhou (`consertar_recorte`); o resto vai ao diretor
                     "fatos",             # 21/12: só o preço da LEGENDA diferente do falado (`consertar_preco_legenda`), sempre resolvido aqui
-                    "legenda_x_fala")    # 22/12: só a palavra da legenda fora de qualquer fala (`encaixar_legenda_na_voz`)
+                    "legenda_x_fala",    # 22/12: só a palavra da legenda fora de qualquer fala (`encaixar_legenda_na_voz`)
+                    "tela_cor_unica")    # 22/12: a transição gráfica que cobriu a tela sai (`conserto_transicao`)
 # 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
 CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
 MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
@@ -641,7 +642,7 @@ def encaixar_legenda_na_voz(edl: dict, folga: float = 0.15) -> list[str]:
     voz = [v for v in edl.get("voz") or [] if isinstance(v, dict) and "t0" in v and "t1" in v]
     if not isinstance(pal, list) or not voz:
         return []
-    notas, fica = [], []
+    notas, fica, sai = [], [], set()
     for w in pal:
         w0, w1 = float(w[0]), float(w[1])
         if any(float(v["t0"]) - folga <= w0 and w1 <= float(v["t1"]) + folga for v in voz):
@@ -651,6 +652,8 @@ def encaixar_legenda_na_voz(edl: dict, folga: float = 0.15) -> list[str]:
         dentro = min(w1, float(cobre["t1"])) - max(w0, float(cobre["t0"]))
         if dentro <= 0:
             notas.append(f"legenda: «{w[2]}» em {w0:.2f} s está fora de qualquer fala e sai".replace(".", ",", 1))
+            sai.add(len(fica))
+            fica.append(w)
             continue
         n0 = max(w0, float(cobre["t0"]))
         n1 = max(min(w1, float(cobre["t1"])), n0 + 0.06)
@@ -659,7 +662,8 @@ def encaixar_legenda_na_voz(edl: dict, folga: float = 0.15) -> list[str]:
         fica.append(novo)
         notas.append(f"legenda: «{w[2]}» passa a caber na fala dela ({n0:.2f} a {n1:.2f} s)".replace(".", ","))
     if notas:
-        edl["legendas"]["palavras"] = fica
+        from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+        edl["legendas"]["palavras"] = sem_palavras(fica, sai)
     return notas
 
 
@@ -712,7 +716,8 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False, pendentes
             v_alvo = _valor_de_preco(str(d.get("tela") or ""))
             tira = [w for w in dentro if v_alvo is not None and _valor_de_preco(str(w[2])) == v_alvo][:1]
         if tira:
-            edl["legendas"]["palavras"] = [w for w in pal if not any(w is x for x in tira)]
+            from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca da palavra tirada passa para a seguinte
+            edl["legendas"]["palavras"] = sem_palavras(pal, {k for k, w in enumerate(pal) if any(w is x for x in tira)})
             pal = edl["legendas"]["palavras"]
             notas.append(f"legenda: o preço de {de:.1f} s («{d.get('tela')}») não bate com a fala e sai da legenda".replace(".", ",", 1))
         elif pendentes is not None:
@@ -1206,7 +1211,21 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
     if "fatos" in barram:                                   # o preço da legenda diferente do falado: sempre resolvido aqui
         pend_pl: list = []
         feitos += consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco), pend_pl)
-        if pend_pl:                                         # (revisão) o preço reprovado continua na legenda: não fingir conserto
+        # 22/12: texto de tela com afirmação que ninguém disse ou palavra em disputa: o pedaço sai, pela mesma régua da conferência
+        v_td = (barram["fatos"].get("valor") or {}).get("texto_nao_dito") if isinstance(barram["fatos"].get("valor"), dict) else None
+        if isinstance(v_td, dict) and v_td.get("notas"):
+            from motor.etapas import texto_dito as _TD
+            # segunda rodada: o conserto julga com o MESMO texto do dono da conferência (`dono`); sem ele tirava o que o dono pediu
+            dono, fora, disp = str(v_td.get("dono") or ""), v_td.get("de_fora") or [], v_td.get("disputadas") or None
+            notas_td = _TD.aplicar(novo, dono, conhecidas=fora, disputadas=disp)
+            feitos += [f"texto de tela {n}" for n in notas_td]
+            if not notas_td:                                # o filme mudou desde o relatório: não fingir conserto
+                restantes.append("fatos")
+                DIAGNOSTICO["fatos"] = "o texto de tela que a conferência reprovou não está mais no filme: a conferência mede de novo"
+            elif _TD.medir(novo, dono, conhecidas=fora, disputadas=disp)["notas"]:
+                restantes.append("fatos")                   # a régua ainda tiraria algo: a conferência barraria de novo
+                DIAGNOSTICO["fatos"] = "depois do conserto ainda sobra texto de tela que a conferência reprova"
+        if pend_pl and "fatos" not in restantes:            # (revisão) o preço reprovado continua na legenda: não fingir conserto
             restantes.append("fatos")
             DIAGNOSTICO["fatos"] = "o preço reprovado continua na legenda num formato que o conserto não reconhece: " + ", ".join(
                 str(x.get("tela")) for x in pend_pl[:3])
@@ -1628,6 +1647,15 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
             restantes.append("quadros_pretos")
             DIAGNOSTICO["quadros_pretos"] = (f"buraco sem plano que o plano vizinho não cobre: {falta}" if falta
                                              else "preto com plano por cima (cena escura ou render): vai para o diretor")
+    tcu = barram.get("tela_cor_unica")
+    if tcu:
+        # 22/12 (açougue v14): a transição gráfica que deixou a tela de uma cor só sai do filme, sem diretor
+        from motor.etapas import conserto_transicao as _CT
+        notas, falta = _CT.consertar_tela_cor_unica(novo, tcu.get("valor"))
+        feitos += notas
+        if falta or not notas:
+            restantes.append("tela_cor_unica")
+            DIAGNOSTICO["tela_cor_unica"] = "; ".join(falta[:3]) or "o relatório não diz que trecho ficou de uma cor só"
     # 17/12 (onda 12, prova do filme 1 v36; regra do dono: "defeito conhecido se resolve no próprio filme, sem rodadas"): as
     # falhas de imagem, legenda, cor e som de fundo (CONSERTOS_IMAGEM) são consertadas TODAS na mesma volta, barrando ou só
     # avisando, desde que o conserto rode (algo barrou) e o que barra fora delas tenha sido consertado aqui. Antes: estabilização
@@ -2607,6 +2635,11 @@ def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: d
     t0, t1 = float(v["t0"]), float(v["t1"])
     base = [w for w in leg["palavras"] if not (trocar and t0 - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= t1 + 0.05)]
     n = max((len(w) for w in leg["palavras"]), default=4)
+    # 22/12: a pontuação presa à palavra (5º campo: vírgula ou fim de frase ANTES dela) é regravada com a fala nova da peça; a que
+    # vinha antes da primeira palavra da peça continua (é da frase de trás). Só em legenda que já tem o campo (EDL antigo: 4 campos)
+    from motor.etapas.resolvedor import _forca_da_pontuacao
+    saem = sorted((w for w in leg["palavras"] if not any(w is x for x in base)), key=lambda w: float(w[0]))
+    pend = int(saem[0][4] or 0) if saem and len(saem[0]) > 4 else 0
     # 16/12 (onda 9): a mesma régua da legenda do resolvedor (qa/legenda_palavras.py): palavra sem certeza da transcrição não entra
     from motor.etapas.qa import legenda_palavras as LP
     # fecho da onda 9: com o MESMO léxico da conferência (`lex`: as análises das fontes da voz) e os nomes que o resolvedor
@@ -2623,7 +2656,13 @@ def _legenda_da_peca(edl: dict, v: dict, palavras: list, *, trocar: bool, lex: d
         if rev is not None:
             txt = _palavra_limpa(rev) if rev else ""
         if txt and b > t0 - 0.05 and a < t1 + 0.05:
-            base.append([round(max(t0, a), 3), round(min(t1, max(b, a + 0.04)), 3), txt] + ([0] * (n - 3) if n > 3 else []))
+            nova = [round(max(t0, a), 3), round(min(t1, max(b, a + 0.04)), 3), txt] + ([0] * (n - 3) if n > 3 else [])
+            if n > 4:
+                nova[4] = pend
+            pend = _forca_da_pontuacao(w[2])
+            base.append(nova)
+        else:
+            pend = max(pend, _forca_da_pontuacao(w[2]))
     leg["palavras"] = sorted(base, key=lambda w: float(w[0]))
 
 
@@ -2810,8 +2849,9 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     leg = edl.get("legendas") or {}
     if isinstance(leg.get("palavras"), list):
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg["palavras"] if not (a <= (float(w[0]) + float(w[1])) / 2 < b)]
-    if isinstance(leg.get("y_trechos"), list):
-        leg["y_trechos"] = [[f(x[0]), f(x[1]), *x[2:]] for x in leg["y_trechos"] if f(x[1]) - f(x[0]) > 0.05]
+    for campo in ("y_trechos", "aperto_trechos", "vozes"):   # 22/12: o aperto da letra por plano e a voz de trás andam junto
+        if isinstance(leg.get(campo), list):
+            leg[campo] = [[f(x[0]), f(x[1]), *x[2:]] for x in leg[campo] if f(x[1]) - f(x[0]) > 0.05]
     for lg in (edl.get("qa") or {}).get("logos", []) or []:
         lg["t"] = f(lg["t"])
     tr = edl.get("trilha") or {}
@@ -4106,6 +4146,7 @@ CHECAGENS_SEM_FALA = frozenset({
     "pedido_atendido", "variedade", "regra_memoria",
     "fatos",                                                                                        # 21/12: o preço da legenda (a fala não muda)
     "legenda_x_fala",                                                                               # 22/12: a palavra da legenda fora da fala
+    "tela_cor_unica",                                                                               # 22/12: a transição gráfica que cobriu a tela
 })
 FALA_QUE_SAI = frozenset({"voz_externa"})      # 21/12: na volta final, a fala com voz de fora sai do filme (pode_tirar); a cortada já sai antes
 ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava

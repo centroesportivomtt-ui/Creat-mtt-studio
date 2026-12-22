@@ -101,7 +101,8 @@ def test_mapa_sai_da_frente_do_texto_tela_longo(base):
     edl = _resolver(base, d)
     curto = next(m for m in edl["motion"] if m["id"] == "texto_B2_0")              # "ABA 01": longe do canto, o mapa fica
     assert any(m["de"] <= curto["de"] and curto["ate"] <= m["ate"] for m in _mapas(edl))
-    d["blocos"][1]["texto_tela"] = ["SUPER KAL LOTADO EM COITÉ HOJE"]           # chega perto do canto do mapa
+    # 22/12: era «... HOJE»; «hoje» ninguém diz neste filme e agora sai da tela (texto_dito). O teste é do tamanho do texto
+    d["blocos"][1]["texto_tela"] = ["SUPER KAL LOTADO EM COITÉ AGORA"]          # chega perto do canto do mapa
     edl = _resolver(base, d)
     longo = next(m for m in edl["motion"] if m["id"] == "texto_B2_0")
     for m in _mapas(edl):

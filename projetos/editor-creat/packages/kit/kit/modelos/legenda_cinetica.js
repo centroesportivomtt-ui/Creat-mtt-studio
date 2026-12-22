@@ -6,6 +6,9 @@
 // Regras de legibilidade (regra dura do dono):
 //   - toda palavra nasce com opacidade 1 no seu tempo e não some mais até a página trocar (nada de fade-in);
 //   - artigo/preposição curta ("a", "e", "em", "de"...) nasce COLADA na palavra seguinte ("a gente"): nunca fica solta;
+//   - 22/12 (batida de loja: páginas «lá né», «é tenho», «ml 49», «e de»): a página quebra pelo SENTIDO (kit/sentido.js, a mesma
+//     conta do motor): frase inteira quando cabe, corte na vírgula, número junto da unidade, artigo junto do substantivo, nunca
+//     página só de palavra vazia; número nunca é palavra curta e a unidade não cola no número seguinte;
 //   - a página nunca começa com uma palavra curta sozinha: se a seguinte é a chave, as duas nascem juntas (a página
 //     anterior segura até lá; o motor faz a mesma conta em overlay.py, `nasce_pagina`);
 //   - a falada fica em 1, as já ditas em 0,92 (brancas e nítidas); sombra curta e dura (sem halo pastoso);
@@ -19,8 +22,9 @@
 //   tamanho: px das pequenas (72, ~3,75% da altura)     tamanhoChave: px máximo da chave (330)
 //   chaveLargura: fração da largura que a chave ocupa (0.62; encolhe para caber na zona segura)
 //   corChave: "vermelho" (#E5231B, padrão) | "ambar" (#F5B84D)
-//   porPagina: máximo de unidades por página, chave incluída (5). A página também troca em pausa > 0,45 s
-//              e quando chega uma 2ª chave (máximo 1 por página).
+//   porPagina: máximo de palavras por página, chave incluída (5). A página também troca em pausa > 0,45 s, em pontuação
+//              final e quando chega uma 2ª chave (máximo 1 por página).
+//   marcas: [[t, força]] opcional, a pontuação que as palavras não mostram (1 vírgula, 2 fim de frase): ver kit/sentido.js
 //   letras: true -> a palavra-chave entra LETRA POR LETRA (SplitText, ctx.dividir): 1 letra a cada quadro, cada letra com
 //           escala 1,3 -> 1 em 0,12 s, sem borrão e sem rastro (lição do v138: borrão virava barra). O resto da página
 //           continua como sempre (cada palavra visível desde o seu quadro). Sem `letras`, o soco da palavra inteira de sempre.
@@ -35,7 +39,10 @@ const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/
 import { destaqueDaPagina, luminancia, contornoPara, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo } from "../destaque.js";
 import { corte, fonteCss, em, emCaixa, tintaCorte } from "../fontes.js";
 
-export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
+import { paginar, colas, vazia } from "../sentido.js";
+
+// 22/12: número nunca é palavra curta («49» é o preço, não um artigo)
+export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && !/[0-9]/.test(s) && (s.length <= 2 || CURTAS.has(s)); };
 
 export default async function legenda_cinetica(ctx, c) {
   const { el, tl, EASE, W, H, ZONA, clamp, blurDirecional } = ctx;
@@ -52,7 +59,6 @@ export default async function legenda_cinetica(ctx, c) {
   const corBase = corDoNome(e.cor, "#FFFFFF"), ctBase = e.corContorno ?? contornoPara(corBase);
   const gira = Math.max(-4, Math.min(4, e.inclinar ?? 0)), balanco = e.balanco ?? 0.7;
   const naCaixa = (t, chave) => emCaixa(t, (chave ? e.caixaChave ?? e.caixa : e.caixa) ?? "baixa");
-  const PAUSA = 0.45;
   const SOCO = 0.17;   // 5 quadros a 30 fps
   const LETRA_DUR = 0.12;                    // letra por letra: cada letra pousa (1,3 -> 1) em 0,12 s
   const porLetra = [];                       // chaves que entram letra por letra: divididas depois de montar a página
@@ -64,31 +70,28 @@ export default async function legenda_cinetica(ctx, c) {
     const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
     if (m) { chave = true; t = m[1] + m[2]; }
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);
-    return { t: cru ? t : e.fonte ? naCaixa(t, chave) : emCaixa(t, "baixa"), i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+    return { t: cru ? t : e.fonte ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
   }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
   if (!cruas.length) return;
   cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
 
-  // 2) cola: curta + seguinte (não chave, sem pontuação no meio, até 0,45 s) viram UMA unidade, nascida no tempo da curta
-  const lista = [];
-  for (let k = 0; k < cruas.length; k++) {
-    const w = cruas[k], nx = cruas[k + 1];
-    if (nx && !w.chave && !nx.chave && curta(w.t) && !/[.,;:!?]$/.test(w.t) && nx.i - w.i <= COLA) {
-      lista.push({ t: w.t + " " + nx.t, i: w.i, f: nx.f, chave: false });
-      k++;
-    } else lista.push({ ...w });
-  }
+  // 2) páginas pelo sentido (22/12), sobre o texto como veio (a caixa alta do estilo não entra na conta): frase inteira quando
+  //    cabe, corte na vírgula, nada separado do que anda junto, pausa > 0,45 s, pontuação final e segunda chave
+  const porSentido = paginar(cruas.map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w })), porPagina, { marcas: p.marcas ?? [] })
+    .filter((pag) => !pag.every((w) => vazia(w.t)));
 
-  // 3) páginas: enche (porPagina), pausa > 0,45 s ou segunda chave
-  const paginas = [];
-  for (const w of lista) {
-    const pag = paginas[paginas.length - 1];
-    const ant = pag?.[pag.length - 1];
-    const novo = !pag || pag.length >= porPagina || (w.i - ant.f) > PAUSA || (w.chave && pag.some((x) => x.chave));
-    if (novo) paginas.push([w]); else pag.push(w);
-  }
-  // página só de curtas (sobra de uma frase cortada) não é desenhada: seria texto solto (mesma regra do motor)
-  for (let n = paginas.length - 1; n >= 0; n--) if (paginas[n].every((w) => curta(w.t))) paginas.splice(n, 1);
+  // 3) cola dentro da página: curta + seguinte (não chave, sem pontuação no meio, até 0,45 s) viram UMA unidade, nascida no
+  //    tempo da curta. A unidade («ml») e a que anda com a de antes («lá») não colam; ver `colas` em kit/sentido.js
+  const paginas = porSentido.map((pag) => {
+    const g = colas(pag, COLA), lista = [];
+    for (let k = 0; k < pag.length; k++) {
+      const w = pag[k].o;
+      if (g[k]) { const nx = pag[k + 1].o; lista.push({ t: w.t + " " + nx.t, i: w.i, f: nx.f, chave: false }); k++; }
+      else lista.push({ t: w.t, i: w.i, f: w.f, chave: w.chave });
+    }
+    return lista;
+  });
+  // página só de palavras vazias (sobra de uma frase cortada) não é desenhada: seria texto solto (filtrada acima, mesma regra do motor)
   if (!paginas.length) return;
   // a página nunca nasce com uma curta sozinha: ela espera a seguinte (só acontece quando a seguinte é a chave)
   paginas.forEach((pag) => { if (pag.length > 1 && curta(pag[0].t) && pag[1].i - pag[0].i <= COLA) pag[0].i = pag[1].i; });

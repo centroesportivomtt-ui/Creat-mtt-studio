@@ -113,10 +113,16 @@ def resposta(instr, partes, esquema):
                         {"n": 3, "texto": "tá bom quatro", "certeza": 90, "fora": ["quatro"]}, {"n": 9, "texto": "lixo", "certeza": 99}]}
 
 
+def so_a_escuta(perguntar):
+    """22/12: a segunda escuta às cegas das palavras em disputa é outra chamada, com outro formato (tests/test_texto_dito_2212.py):
+    fica fora da conta dos testes da escuta principal."""
+    return lambda instr, partes, esquema: {"audios": []} if instr is OC.INSTRUCAO_CEGA else perguntar(instr, partes, esquema)
+
+
 def test_passo_inteiro_grava_e_nao_paga_de_novo(projeto):
     arm, an = projeto
     n = []
-    r = OC.ouvir(arm, "p1", [an], None, dicas=["Bombom Garoto"], perguntar=lambda *a: (n.append(1), resposta(*a))[1])
+    r = OC.ouvir(arm, "p1", [an], None, dicas=["Bombom Garoto"], perguntar=so_a_escuta(lambda *a: (n.append(1), resposta(*a))[1]))
     assert r["estado"] == "pronto" and r["feitos"] == 1 and len(n) == 1
     ouv = arm.ler_json("derivados/p1/a001/analise.json")["transcricao"]["ouvido"]
     assert ouv["algo"] == OC.ALGO and ouv["fora"] and any(t["de"] == "Sonduria" for t in ouv["trocas"])
@@ -251,10 +257,10 @@ def test_bloco_que_falhou_e_refeito_uma_vez_e_so_ele(projeto, monkeypatch):
                 raise RuntimeError("429")
             return {"trechos": [{"n": 1, "texto": "outro texto lá longe", "certeza": 95}]}
         return resposta(instr, partes, esquema)
-    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    OC.ouvir(arm, "p1", [an], None, perguntar=so_a_escuta(perguntar))
     assert len(chamadas) == 2 and not OC.feito(an["transcricao"]) and not OC.completo(an["transcricao"])
     falha[0] = False
-    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    OC.ouvir(arm, "p1", [an], None, perguntar=so_a_escuta(perguntar))
     assert len(chamadas) == 3 and OC.completo(an["transcricao"])
     assert "outro texto lá longe" in [s["texto"] for s in an["transcricao"]["segmentos"]]
     assert any(t["de"] == "Sonduria" for t in an["transcricao"]["ouvido"]["trocas"])      # o que já tinha sido ouvido continua
@@ -380,7 +386,7 @@ def test_reais_so_fica_grande_junto_do_numero():
 
 def test_legenda_refeita_tem_uma_palavra_grande_por_pagina():
     leg = {"modelo": "legenda_cinetica", "palavras": [[0, 0.3, "Bombom", 1], [0.32, 0.6, "Garoto", 1], [0.62, 0.9, "9,99", 1]]}
-    LO._uma_por_pagina(leg)
+    LO._escolha_do_resolvedor({"legendas": leg}, [(0.0, 1.0)])     # 22/12: a mesma escolha do resolvedor
     assert [w[2] for w in leg["palavras"] if w[3]] == ["9,99"]
 
 
@@ -447,12 +453,12 @@ def test_bloco_pendente_e_ouvido_mesmo_com_o_comeco_do_trecho_mexido(projeto):
                 raise RuntimeError("429")
             return {"trechos": [{"n": 1, "texto": "outro texto lá longe", "certeza": 95}]}
         return resposta(instr, partes, esquema)
-    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    OC.ouvir(arm, "p1", [an], None, perguntar=so_a_escuta(perguntar))
     assert an["transcricao"]["ouvido"]["pendentes"] == [[120.0, 123.0]]
     an["transcricao"]["segmentos"][-1]["s"] = 120.45                # o alinhamento encolhe o trecho
     arm.gravar_json("derivados/p1/a001/analise.json", an)
     falha[0] = False
-    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    OC.ouvir(arm, "p1", [an], None, perguntar=so_a_escuta(perguntar))
     assert len(n) == 3 and OC.completo(an["transcricao"]) and an["transcricao"]["segmentos"][-1]["texto"] == "outro texto lá longe"
 
 

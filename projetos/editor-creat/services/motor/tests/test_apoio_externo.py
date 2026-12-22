@@ -305,10 +305,10 @@ def test_frase_sem_material_vira_fonte_e_plano_mudo_no_edl_valido(casa):
                             "fonte": "pixabay", "id": "2", "pagina": "https://pixabay.com/photos/2/", "autor": "Ana"}
     p = next(p for p in edl["planos"] if p["fonte"] == fid)
     assert p["origem"] == "apoio" and p["som_direto_db"] is None and p["estab"] == "nao"
-    # receita do filme aprovado: entra no COMEÇO da frase da palavra («a gente trabalha com automação...»), cobre a palavra, até 3 s
-    v = next(v for v in edl["voz"] if v["fala"] == "F01.2")
+    # 22/12 (mudou com a medida do filme aprovado; antes cobrava o COMEÇO da frase): a imagem entra NA palavra dela, 0,2 s antes. O começo
+    # da frase («a gente trabalha com automação») está a mais de 1 s da palavra, longe demais para a imagem nascer lá
     ancora = next(a for a in edl["origem"]["ancoras"] if a["na_palavra"] == "automação" and "apoio" in a["quem"])
-    assert p["t0"] <= v["t0"] + 0.35 and p["t0"] < ancora["t"] < p["t1"] and 0.7 <= p["t1"] - p["t0"] <= 3.0
+    assert p["t0"] == pytest.approx(ancora["t_palavra"] - 0.2, abs=0.02) and p["t1"] >= ancora["t_palavra"] + 0.3 / edl["vel_fala"] and 0.7 <= p["t1"] - p["t0"] <= 3.0
     assert abs(p["enquadre"][-1][1] - p["enquadre"][0][1]) == pytest.approx(0.08) and p["etiqueta"] == {"pt": "churrasco no quintal", "en": "backyard barbecue"}
     assert validar.erros("edl", edl) == [] and CHAVE not in json.dumps([d, edl])
     assert not net.baixou("g2.jpg")                                                          # diretor rival não baixa arquivo
@@ -395,15 +395,228 @@ def _res():
 
 def test_a_imagem_entra_no_comeco_da_frase_e_o_rosto_volta_no_preco():
     rv = _res()
-    _palavras(rv, "Chegou dezembro. A picanha na brasa sai por trinta e quatro reais o quilo")
+    _palavras(rv, "Chegou dezembro. Bota na brasa sai por trinta e quatro reais o quilo")
     f = lambda alvo: rv._faixa_do_apoio("apoio", alvo, alvo, alvo + 2.0, 1.0, 9.0, None)  # noqa: E731
-    a, z = rv._faixa_do_apoio("apoio", 2.5, 2.5, 4.5, 0.5, 9.0, None)                                   # «brasa»: a frase começa em «A»
-    assert a == pytest.approx(1.6 - 0.05) and z <= 1.0 + 7 * 0.3 and z - a >= 0.7      # acaba antes de «por trinta e quatro reais»
-    a, z = f(1.0 + 9 * 0.3)                                   # a própria palavra é o preço: não entra, e avisa
+    a, z = rv._faixa_do_apoio("apoio", 2.2, 2.2, 4.2, 0.5, 9.0, None)                                   # «brasa»: a frase começa em «Bota», a 0,6 s
+    assert a == pytest.approx(1.6 - 0.05) and z <= 1.0 + 6 * 0.3 and z - a >= 0.7      # acaba antes de «por trinta e quatro reais»
+    a, z = f(1.0 + 7 * 0.3)                                   # a própria palavra é o preço: não entra, e avisa
     assert a == z and "perto do preço" in rv.avisos[-1]
     _palavras(rv, " ".join(["palavra"] * 20))                 # frase comprida: até 3 s e a palavra continua coberta
     a, z = f(1.0 + 15 * 0.3)
     assert z - a <= 3.0 + 1e-6 and a < 5.5 and z >= 5.75
+    # 22/12 (mudou: a frase de antes era «A picanha na brasa»): com outra coisa concreta dita entre o começo da frase e a palavra, a
+    # imagem da brasa não nasce em cima de «picanha»; entra na palavra dela, 0,2 s antes
+    _palavras(rv, "Chegou dezembro. A picanha na brasa sai por trinta e quatro reais o quilo")
+    a, z = rv._faixa_do_apoio("apoio", 2.5, 2.5, 4.5, 0.5, 9.0, None, coisa="brasa")
+    assert a == pytest.approx(2.5 - 0.2) and z <= 1.0 + 7 * 0.3 and z >= 2.75
+
+
+def _como_no_acougue(rv):
+    """Os tempos do filme do açougue v14: «...procurando algumas | carnes selecionadas pra você fazer sua ceia aqui no mercado...»."""
+    ws = [(1.13, 1.77, "procurando"), (1.77, 2.36, "algumas"), (2.82, 3.02, "carnes"), (3.06, 3.58, "selecionadas"), (3.58, 3.74, "pra"), (3.74, 3.94, "você"),
+          (3.98, 4.16, "fazer"), (4.20, 4.36, "sua"), (4.44, 4.67, "ceia"), (4.79, 5.00, "aqui"), (5.00, 5.12, "no"), (5.14, 5.64, "mercado"), (5.92, 6.13, "você"),
+          (6.13, 6.24, "vai"), (6.24, 6.62, "encontrar")]
+    rv._palavras_filme = lambda L: [[a, z, w, "B1"] for a, z, w in ws]
+    rv.voc = []
+    return {"m": "M900.1", "apoio": {"id": "x", "busca": "ceia de Natal"}, "na_palavra": "fazer sua ceia", "sobre": "F", "dur": 1.8}
+
+
+def test_a_imagem_entra_na_palavra_dela_e_nao_em_cima_de_outra_coisa():
+    """22/12 (açougue v14): a imagem da ceia entrou em 2,77 s, em cima de «carnes selecionadas», e saiu em 4,57 s, antes de «ceia»
+    acabar. A medida do filme aprovado: até 1 s antes da palavra, só no começo de uma frase curta dela, e nunca sai antes do fim."""
+    rv = _res()
+    cb = _como_no_acougue(rv)
+    (a, z), = rv._cob_na_palavra([(cb, {"id": "B1"}, None)], [(2.8, 4.6)], 0.2, 7.8, None)
+    assert a == pytest.approx(4.44 - 0.2) and a >= 3.58                       # nada da imagem em cima de «carnes selecionadas»
+    assert z >= 4.67 + 0.25 - 1e-6 and 0.7 - 1e-6 <= z - a <= 3.0             # fica até «ceia» acabar, mais o respiro
+    # frase curta que começa perto da palavra, sem outra coisa no meio: a imagem começa com a frase («bota uma batatinha do lado.»)
+    rv._palavras_filme = lambda L: [[t, t + 0.2, w, "B1"] for t, w in ((1.0, "show"), (1.25, "de"), (1.5, "bola."), (2.4, "Bota"), (2.65, "uma"), (2.9, "batatinha"),
+                                                                     (3.2, "do"), (3.4, "lado."), (4.2, "É"), (4.45, "massa"))]
+    cb = {"m": "M901.1", "apoio": {"id": "y", "busca": "batata"}, "na_palavra": "batatinha", "sobre": "F"}
+    (a, z), = rv._cob_na_palavra([(cb, {"id": "B1"}, None)], [(2.0, 4.0)], 0.2, 5.0, None)
+    assert a == pytest.approx(2.4 - 0.05) and z == pytest.approx(3.6)         # do começo da frase ao fim dela («do lado.»), que está perto
+    # a expressão ancorada é comprida («churrasquinho brasileiro», 0,93 s): a imagem só sai depois da ÚLTIMA palavra dela
+    rv._palavras_filme = lambda L: [[a, z, w, "B1"] for a, z, w in ((0.3, 0.6, "iria"), (0.8, 1.02, "do"), (1.02, 1.27, "bom"), (1.27, 1.44, "e"), (1.44, 1.74, "velho"),
+                                                                   (2.9, 3.36, "churrasquinho"), (3.36, 3.83, "brasileiro"), (3.83, 3.92, "que"), (3.92, 4.16, "nós"),
+                                                                   (4.16, 4.52, "temos"), (4.6, 4.8, "aqui"), (4.8, 5.0, "na"), (5.0, 5.3, "loja"), (5.3, 5.6, "tudo"), (5.6, 5.9, "isso"))]
+    cb = {"m": "M902.1", "apoio": {"id": "z", "busca": "churrasco"}, "na_palavra": "churrasquinho brasileiro", "sobre": "F", "dur": 1.0}
+    (a, z), = rv._cob_na_palavra([(cb, {"id": "B1"}, None)], [(2.0, 3.0)], 0.2, 6.0, None)
+    assert a == pytest.approx(2.9 - 0.2) and z == pytest.approx(3.83 + 0.25)
+
+
+def test_imagem_e_texto_de_tela_dizem_a_mesma_coisa():
+    """22/12 (açougue v14: o rótulo «CARNES SELECIONADAS» por cima da foto da ceia). Sem a régua, a imagem nasce por baixo do rótulo."""
+    carnes = lambda de, ate: [(de, ate, "CARNES SELECIONADAS", regras.radicais("CARNES SELECIONADAS carnes selecionadas"))]  # noqa: E731
+    faixa = lambda rv, cb, textos: rv._faixa_do_apoio("apoio de fora M900.1 (B1)", 4.44, 2.8, 4.6, 0.2, 7.8, None, fim=4.67, coisa=regras.radicais("ceia de Natal"),  # noqa: E731
+                                                      textos=textos)
+    rv = _res()
+    cb = _como_no_acougue(rv)
+    a, z = faixa(rv, cb, carnes(3.9, 6.1))                                    # o rótulo acabou de nascer e cobre a palavra «ceia»: a imagem não entra
+    assert a == z and "CARNES SELECIONADAS" in rv.avisos[-1] and "outra coisa" in rv.avisos[-1]
+    a, z = faixa(rv, cb, carnes(2.717, 4.917))                                # o caso real: lido 1,5 s. A imagem entra na palavra dela...
+    assert a == pytest.approx(4.24) and z >= 4.92 - 1e-6
+    rv._apoios_na_palavra = [{"cid": "A1", "coisa": regras.radicais("ceia de Natal"), "nome": "ceia de Natal", "t0": a, "t1": z}]
+    planos = [{"id": "P1", "fonte": "C01", "t0": 0.0, "t1": a}, {"id": "P2", "fonte": "A1", "t0": a, "t1": z, "origem": "apoio"}]
+    motion = [{"id": "texto_B1_0", "modelo": "rotulo", "de": 2.717, "ate": 4.917, "props": {"titulo": "CARNES SELECIONADAS"},
+               "ancora": {"na_palavra": "carnes selecionadas", "t_palavra": 2.817, "achou": True}},
+              {"id": "texto_B1_1", "modelo": "rotulo", "de": 4.3, "ate": 6.5, "props": {"titulo": "CEIA COMPLETA"}, "ancora": {"na_palavra": "ceia"}}]
+    rv._texto_cede_ao_apoio(planos, motion)
+    assert motion[0]["ate"] == pytest.approx(a) and motion[1]["ate"] == 6.5   # ...e o rótulo da outra coisa sai ali; o da mesma coisa fica
+    assert any("CARNES SELECIONADAS" in x and "sai em" in x for x in rv.avisos)
+    n = len(rv.avisos)
+    a2, z2 = faixa(rv, cb, [(3.9, 6.1, "CEIA DE NATAL", regras.radicais("CEIA DE NATAL fazer sua ceia"))])
+    assert a2 == pytest.approx(4.24) and z2 > a2 and len(rv.avisos) == n      # texto da MESMA coisa, recém-nascido: a imagem entra por baixo dele
+    # o contrário: o texto de outra coisa nasce na palavra dele, depois: a imagem da ceia sai antes dele entrar
+    a, z = faixa(rv, cb, [(5.04, 7.24, "PICANHA DA CASA", regras.radicais("PICANHA DA CASA picanha"))])
+    assert a == pytest.approx(4.24) and 4.67 <= z <= 5.04 + 1e-6
+    assert rv._texto_cede_ao_apoio([{"fonte": "A1", "t0": a, "t1": z}], [{"id": "texto_x", "de": 0.5}]) is None          # camada torta: aviso, nunca erro
+    assert "não rodou" in rv.avisos[-1]
+
+
+def test_texto_de_outra_coisa_sai_quando_a_imagem_entra_no_filme_inteiro(casa):
+    """De ponta a ponta: o texto de tela preso em «a gente trabalha» não fica por cima da imagem que entra em «automação»."""
+    net = Internet(*_pixabay(_hit(2)), ("p2.jpg", _jpg(VERMELHO)), ("g2.jpg", _foto(VERMELHO)))
+    s = _servico(casa, net)
+    an = analise()
+    cat, _ = catalogo.montar([an], {}, "p_t")
+    d = direcao()
+    d["blocos"][1]["cobertura"] = [dict(ITEM)]
+    achar = lambda fs: {}                                 # noqa: E731
+    achar.fora = s
+    saiu = {}
+    for texto in ("PÃO QUENTINHO", "GENTE QUE TRABALHA", "R$ 29,90"):
+        d["blocos"][1]["texto_tela"] = [{"texto": texto, "na_palavra": "a gente trabalha"}]
+        edl, prob = D._resolver_uma(copy.deepcopy(d), catalogo=cat, analises={an["arquivo"]["id"]: an}, loja=Loja(), pedido={}, trilhas=TRILHAS, buscar_broll=achar)
+        assert prob == [], prob
+        p = next(p for p in edl["planos"] if p.get("origem") == "apoio")
+        tx = next(c for c in edl["motion"] if c["id"].startswith("texto_B2"))
+        saiu[texto] = (tx["ate"] - tx["de"], tx["ate"] - p["t0"], [a for a in edl["origem"].get("avisos") or [] if "outra coisa" in a])
+        assert tx["de"] < p["t0"] and validar.erros("edl", edl) == []
+    dur, por_cima, avisos = saiu["PÃO QUENTINHO"]
+    assert por_cima <= 0.05 and 1.1 <= dur < 2.0 and avisos                   # nomeia outra coisa: sai quando a imagem entra, já lido
+    # 22/12 (conferência): o texto que não nomeia coisa nenhuma e o preço convivem com a imagem, inteiros, como antes da régua
+    assert saiu["GENTE QUE TRABALHA"][0] == saiu["R$ 29,90"][0] > dur and saiu["GENTE QUE TRABALHA"][1] > 0.3 and saiu["R$ 29,90"][1] > 0.3
+    assert saiu["GENTE QUE TRABALHA"][2] == saiu["R$ 29,90"][2] == []
+
+
+def test_a_coisa_no_fim_da_fala_tambem_ganha_a_imagem(casa):
+    """22/12 (conferência): em português a coisa costuma fechar a frase («bota na brasa»), e a fala acaba uns 0,1 s depois da palavra.
+    Com 0,2 s antes + a palavra + 0,1 s a imagem não chegava a 0,7 s e era recusada: de 7 frases assim, 6 ficavam sem imagem."""
+    rv = _res()
+    rv.voc = []
+    cb = lambda w: [({"m": "M900.1", "apoio": {"id": "x", "busca": w}, "na_palavra": w, "sobre": "F"}, {"id": "B1"}, None)]  # noqa: E731
+
+    def fala(texto, ultima=0.30, cauda=0.1):
+        ws = [[round(1.0 + 0.3 * i, 3), round(1.25 + 0.3 * i, 3), w, "B1"] for i, w in enumerate(texto.split())]
+        ws[-1][1] = round(ws[-1][0] + ultima, 3)
+        rv._palavras_filme = lambda L: ws
+        return ws, ws[-1][1] + cauda
+    ws, f1 = fala("depois é só temperar bem e botar tudo isso na brasa")
+    (a, z), = rv._cob_na_palavra(cb("brasa"), [(1.0, 3.0)], 1.0, f1, None)
+    assert z == pytest.approx(f1) and z - a == pytest.approx(0.7) and ws[-1][0] - 1.0 <= a < ws[-1][0] - 0.2      # recua o começo; o fim é o da fala
+    ws, f1 = fala("hoje a gente bota a picanha na brasa", 0.28, 0.04)         # recua, mas nunca para cima de outra coisa («picanha»)
+    (a, z), = rv._cob_na_palavra(cb("brasa"), [(1.0, 3.0)], 1.0, f1, None)
+    assert z == pytest.approx(f1) and a == pytest.approx(ws[-3][1]) and z - a >= 0.65
+    ws, f1 = fala("olha que beleza essa carne brasa", cauda=0.05)             # colada na outra coisa e sem 0,7 s: não entra, e diz por quê
+    (a, z), = rv._cob_na_palavra(cb("brasa"), [(1.0, 3.0)], 1.0, f1, None)
+    assert a == z and "a fala não tem 0,70 s" in rv.avisos[-1] and "preço" not in rv.avisos[-1]
+    ws, f1 = fala("é nove e noventa brasa", cauda=0.05)                       # o preço no caminho: não recua para cima dele
+    (a, z), = rv._cob_na_palavra(cb("brasa"), [(1.0, 3.0)], 1.0, f1, None)
+    assert a == z and "perto do preço" in rv.avisos[-1]
+    # de ponta a ponta: a palavra da imagem é a última da fala
+    net = Internet(*_pixabay(_hit(2)), ("p2.jpg", _jpg(VERMELHO)), ("g2.jpg", _foto(VERMELHO)))
+    an = analise(falas=[(1.0, "o pessoal da creit está aqui voando a filmagem capturando tudo"), (6.0, "a gente trabalha todo santo dia com muita automação"),
+                        (11.0, "hoje foi um dia incrível de evento"), (22.0, "então sigam a create")])
+    cat, _ = catalogo.montar([an], {}, "p_t")
+    d = direcao()
+    d["blocos"][1]["cobertura"] = [dict(ITEM)]
+    achar = lambda fs: {}                                 # noqa: E731
+    achar.fora = _servico(casa, net)
+    edl, prob = D._resolver_uma(d, catalogo=cat, analises={an["arquivo"]["id"]: an}, loja=Loja(), pedido={}, trilhas=TRILHAS, buscar_broll=achar)
+    assert prob == [], prob
+    p = next(p for p in edl["planos"] if p.get("origem") == "apoio")
+    ancora = next(x for x in edl["origem"]["ancoras"] if x["na_palavra"] == "automação" and "apoio" in x["quem"])
+    assert p["t0"] < ancora["t_palavra"] < p["t1"] and p["t1"] - p["t0"] >= 0.65 and validar.erros("edl", edl) == []
+
+
+def test_duas_cenas_do_mesmo_arquivo_cada_rotulo_com_a_sua():
+    """22/12 (conferência): duas cenas do próprio material tiradas do MESMO vídeo têm o mesmo id de clipe. Casando só pelo id, o rótulo
+    certo «LINGUIÇA TOSCANA» era julgado contra «picanha»: aviso falso para o crítico e, lido 1,2 s, rótulo cortado."""
+    an = analise(falas=[(1.0, "o pessoal da creit está aqui voando a filmagem capturando tudo"),
+                        (6.0, "hoje tem picanha maturada na brasa e depois vem a linguiça toscana bem fresquinha"),
+                        (13.0, "hoje foi um dia incrível de evento"), (22.0, "então sigam a create")])
+    cat, _ = catalogo.montar([an], {}, "p_t")
+    d = direcao()
+    d["blocos"][1]["cobertura"] = [{"m": m, "sobre": "F01.2", "na_palavra": w, "dur": 1.2, "cena": {"arquivo": "a001", "t0": t0, "t1": t0 + 3.0, "desc": w}}
+                                   for m, w, t0 in (("M800.1", "picanha", 14.0), ("M801.1", "linguiça", 25.0))]
+    d["blocos"][1]["texto_tela"] = [{"texto": "PICANHA MATURADA", "na_palavra": "picanha"}, {"texto": "LINGUIÇA TOSCANA", "na_palavra": "linguiça"}]
+    edl = resolvedor.resolver(d, cat, [an], Loja().modelo("evento-reel"), TRILHAS, vocabulario=Loja().vocabulario())
+    cenas = [p for p in edl["planos"] if p["fonte"] == "Sa001"]
+    rot = [c for c in edl["motion"] if c["id"].startswith("texto_B2")]
+    assert len(cenas) == 2 and len(rot) == 2 and rot[1]["de"] < cenas[1]["t1"] and rot[1]["ate"] > cenas[1]["t0"]        # o rótulo da linguiça está na cena dela
+    assert all(c["ate"] - c["de"] == pytest.approx(2.2) for c in rot) and not [a for a in edl["origem"].get("avisos") or [] if "outra coisa" in a]
+    # o registro leva a faixa de cada imagem: o mesmo clipe, em outra hora, mostra outra coisa
+    rv = _res()
+    rv._apoios_na_palavra = [{"cid": "Sa002", "coisa": regras.radicais(w), "nome": w, "t0": t0, "t1": t1} for w, t0, t1 in (("picanha", 2.0, 3.0), ("linguiça", 6.0, 7.2))]
+    planos = [{"id": "P1", "fonte": "Sa002", "t0": 2.0, "t1": 3.0}, {"id": "P2", "fonte": "Sa002", "t0": 6.0, "t1": 7.2}]
+    motion = [{"id": "texto_B1_0", "de": 1.9, "ate": 4.1, "props": {"titulo": "PICANHA MATURADA"}, "ancora": {"na_palavra": "picanha"}},
+              {"id": "texto_B1_1", "de": 4.6, "ate": 6.8, "props": {"titulo": "LINGUIÇA TOSCANA"}, "ancora": {"na_palavra": "linguiça"}},
+              {"id": "texto_B1_2", "de": 4.7, "ate": 6.9, "props": {"titulo": "COSTELA NO BAFO"}, "ancora": {"na_palavra": "costela"}}]
+    n = len(rv.avisos)
+    rv._texto_cede_ao_apoio(planos, motion)
+    assert [c["ate"] for c in motion] == [4.1, 6.8, 6.0] and len(rv.avisos) == n + 1 and "COSTELA NO BAFO" in rv.avisos[-1] and "linguiça" in rv.avisos[-1]
+
+
+def test_a_mesma_coisa_e_a_palavra_inteira_ou_o_diminutivo():
+    """22/12 (conferência): o começo igual de 5 letras errava para os dois lados."""
+    for a, b in (("churrasco", "churrasquinho"), ("batata", "batatinha"), ("sal", "salzinho"), ("carne", "carninha"), ("bife", "bifinho"), ("bolo", "bolinho"),
+                 ("fogo", "foguinho"), ("ovo", "ovinho"), ("pão", "pãozinho"), ("assado", "assada"), ("flor", "flores"), ("CARNES SELECIONADAS", "carne")):
+        assert regras.mesma_coisa(a, b) and regras.mesma_coisa(b, a), (a, b)
+    for a, b in (("picanha", "picante"), ("linguiça", "linguagem"), ("contrafilé", "contrato"), ("especial", "especiaria"), ("churrasco", "churrasqueira"),
+                 ("bolo", "bola"), ("sal", "salada"), ("ceia de Natal", "CARNES DE NATAL")):
+        assert not regras.mesma_coisa(a, b) and not regras.mesma_coisa(b, a), (a, b)
+
+
+def test_o_que_a_regua_da_palavra_cobra_caso_a_caso():
+    """22/12 (conferência): seis regras da régua não tinham teste que caísse quando desligadas."""
+    rv = _res()
+    rv.voc = []
+    f = lambda ws, alvo, f1, **k: rv._faixa_do_apoio("apoio", alvo, alvo, alvo + 2.0, 1.0, f1, None, **k)       # noqa: E731
+    pal = lambda *x: [[a, a + 0.2, w, "B1"] for a, w in x]                                                          # noqa: E731
+    # 1) texto de tela de outra coisa no caminho até o começo da frase: a imagem não nasce por baixo dele; entra na palavra dela
+    ws = pal((1.0, "show"), (1.25, "de"), (1.5, "bola."), (2.4, "Bota"), (2.65, "uma"), (2.9, "batatinha"), (3.2, "do"), (3.4, "lado."), (4.2, "É"), (4.45, "massa"))
+    rv._palavras_filme = lambda L: ws
+    assert f(ws, 2.9, 5.0, fim=3.1, coisa="batata")[0] == pytest.approx(2.4 - 0.05)                        # sem texto: o começo da frase
+    a, z = f(ws, 2.9, 5.0, fim=3.1, coisa="batata", textos=[(1.2, 2.6, "PICANHA", regras.radicais("PICANHA picanha"))])
+    assert a == pytest.approx(2.9 - 0.2) and z > 3.1
+    # 2) a imagem nunca sai antes de a palavra acabar: o preço colado depois da palavra tira a imagem, e o aviso diz que foi o preço
+    ws = pal((1.0, "olha"), (1.3, "a"), (1.6, "picanhaaaa"), (1.75, "9,99"), (2.4, "hoje"), (2.7, "aqui"), (3.0, "sim"))
+    ws[2][1] = 2.3                                            # a palavra dura 0,7 s e o preço cai dentro dela
+    rv._palavras_filme = lambda L: ws
+    a, z = f(ws, 1.6, 4.0, fim=2.3, coisa="picanha")
+    assert a == z and "perto do preço" in rv.avisos[-1]
+    # 3) expressão ancorada de mais de 3 s: a imagem cobre a palavra da coisa e o respiro (antes da conferência: não entrava)
+    ws = [[1.0, 1.6, "churrasquinho", "B1"], [1.65, 2.55, "maravilhoso", "B1"], [2.6, 2.8, "no", "B1"], [2.85, 3.25, "fundo", "B1"], [3.3, 3.5, "da", "B1"],
+          [3.55, 3.85, "sua", "B1"], [3.9, 4.4, "casa", "B1"], [4.7, 4.95, "com", "B1"], [5.0, 5.25, "a", "B1"], [5.3, 5.55, "família", "B1"]]
+    rv._palavras_filme = lambda L: ws
+    a, z = f(ws, 1.0, 5.6, fim=4.4, coisa="churrasco em casa")
+    assert a == 1.0 and z == pytest.approx(1.6 + 0.25)
+    # 4) o texto de outra coisa que nasce DEPOIS, na palavra dele, corta a imagem ali (sem ele, ela iria até o fim da frase)
+    ws = pal((1.0, "olha"), (1.3, "só"), (2.0, "brasa"), (2.35, "na"), (2.6, "mesa."), (3.4, "E"), (3.7, "tem"), (4.0, "mais"))
+    rv._palavras_filme = lambda L: ws
+    assert f(ws, 2.0, 5.0, fim=2.2, coisa="brasa") == (pytest.approx(1.8), pytest.approx(2.8))
+    assert f(ws, 2.0, 5.0, fim=2.2, coisa="brasa", textos=[(2.6, 4.8, "PICANHA", regras.radicais("PICANHA picanha"))]) == (pytest.approx(1.8), pytest.approx(2.6))
+    # 5) o texto de outra coisa só sai depois de lido 1,2 s; antes disso fica e vira aviso
+    rv._apoios_na_palavra = [{"cid": "A1", "coisa": regras.radicais("brasa"), "nome": "brasa", "t0": 3.0, "t1": 4.0}]
+    planos = [{"id": "P2", "fonte": "A1", "t0": 3.0, "t1": 4.0}]
+    motion = [{"id": "texto_B1_0", "de": 1.7, "ate": 3.9, "props": {"titulo": "PICANHA"}, "ancora": {"na_palavra": "picanha"}},
+              {"id": "texto_B1_1", "de": 2.2, "ate": 4.4, "props": {"titulo": "LINGUIÇA"}, "ancora": {"na_palavra": "linguiça"}},
+              {"id": "texto_B1_2", "de": 1.7, "ate": 3.9, "props": {"titulo": "NA BRASA"}, "ancora": {"na_palavra": "brasa"}},
+              {"id": "texto_B1_3", "de": 1.7, "ate": 3.9, "props": {"titulo": "PICANHA R$ 59,90"}, "ancora": {"na_palavra": "picanha"}},
+              {"id": "texto_B1_4", "de": 1.7, "ate": 3.9, "props": {"titulo": "CARINHO"}, "ancora": {"na_palavra": "carinho"}}]
+    rv._texto_cede_ao_apoio(planos, motion)
+    # lido 1,3 s: sai; lido 0,8 s: fica (aviso); a MESMA coisa, o preço e o texto sem coisa nenhuma ficam inteiros
+    assert [c["ate"] for c in motion] == [3.0, 4.4, 3.9, 3.9, 3.9] and "LINGUIÇA" in rv.avisos[-1] and "fica por cima" in rv.avisos[-1]
 
 
 PRECOS = [("Temos Bombom Garoto hoje 9,99", "9,99"), ("hoje o ovo branco apenas 12,99 tá bom", "12,99"), ("a picanha tá saindo a 59 e 90 hoje", "a 59 e 90"), ("temos milho de pipoca, 2,99 da marca Piranji", "2,99"),
@@ -456,7 +669,9 @@ def test_duas_imagens_na_mesma_frase_uma_depois_da_outra():
     itens = [({"m": m, "apoio": {"id": "x"}, "na_palavra": w, "sobre": "F"}, {"id": "B1"}, None) for m, w in (("M901.1", "cerveja"), ("M900.1", "carne"))]
     rv.voc = []
     b, a = rv._cob_na_palavra(itens, [(1.0, 2.5), (2.5, 4.0)], 1.0, 4.7, None)
-    assert a[0] == 1.0 and a[1] == b[0] == pytest.approx(1.0 + 7 * 0.3 - 0.1) and b[1] - b[0] >= 0.7
+    # 22/12 (mudou com a medida do filme aprovado): a 1a imagem fica até «carne» acabar e mais o respiro, não até a 2a; a 2a entra 0,2 s
+    # antes de «cerveja» (antes: 0,1 s), e o rosto volta 0,8 s entre as duas
+    assert a[0] == 1.0 and a[1] == pytest.approx(1.6 + 0.25 + 0.25) and b[0] == pytest.approx(1.0 + 7 * 0.3 - 0.2) and b[1] - b[0] >= 0.7
 
 
 def test_video_antes_de_foto_e_o_que_o_cliente_vende_nunca_vem_de_banco(casa):
@@ -792,6 +1007,7 @@ def test_texto_do_apoio_cabe_no_teto_e_so_oferece_banco_quando_ha_banco(casa):
     assert "35%" not in sem_banco and "fica com a gravação" in sem_banco and "sem meta" in sem_banco        # não promete o que não existe
     assert all("gerar uma imagem" not in t for t in (fora, sem_banco)) and "gerar uma imagem" in D.texto_do_apoio(True, True)
     assert "loja, a equipe" in fora and "{uso}" not in fora
+    assert "só quando nenhum M.. mostra" in fora and "COISA dita" in fora and "começo da frase" not in fora       # 22/12: material próprio primeiro
     dentro = D.acervo_para_prompt({}, apoio=True, hf=False)
     assert "busca_en" in fora and "35% a 50%" in fora and "banco" in fora and "banco" not in dentro and "nunca `busca` para o que não foi gravado" in dentro
     assert max(orcamento.estimar_tokens(D.texto_do_apoio(b, i)) for b in (True, False) for i in (True, False)) < 480

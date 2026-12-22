@@ -12,7 +12,13 @@ Medidas (sem opinião, só o que o quadro mostra):
   (contorno, sombra dura ou placa atrás da letra). O bloco HyperFrames não troca de cor pelo fundo medido, como a legenda
   do kit faz; sem contraste próprio ele some num fundo claro. A prova antiga (sem `contraste_proprio`) continua valendo.
 - transição: começa e termina limpa (< 3% de cobertura; a de "entrada coberta" começa cheia); o pico (cobertura máxima)
-  passa de 35% do quadro; o pico vira `pico` (fração da duração) para o corte do vídeo cair ali.
+  passa de 35% do quadro; o pico vira `pico` (fração da duração) para o corte do vídeo cair ali. 22/12 (açougue v14: 0,8 s de
+  tela amarela no rabisco, que tinha prova verde): mede também QUANTO TEMPO o quadro fica INTEIRO de uma cor só (`cheio_s`);
+  passou de 0,25 s, a prova fica vermelha e o bloco sai do acervo (a transição esconde o corte, não o filme). `pico` passa a
+  ser o MEIO do trecho cheio (ou do platô da cobertura máxima), não o primeiro quadro dele. `tapado_s` (filme escondido por
+  qualquer desenho) fica anotado, sem barrar. A mesma régua está em services/motor/motor/etapas/montagem/cobertura.py.
+  Transição que escreve o texto do filme (`requer_texto`/`usa_texto`) é provada com um texto de amostra e a tinta dela tem de
+  ter contraste próprio (`contraste_texto` >= 4,5:1): texto de transição, quando existe, é legível.
 Grava também uma folha com 6 quadros sobre fundo cinza em <tmp>/hf-provas/<bloco>.jpg para o olho humano.
 Depende só de Pillow e numpy (os mesmos do motor). Nada pago, nada de rede no render.
 """
@@ -38,6 +44,7 @@ ZONA = {"topo": 285, "base": 440, "esquerda": 60, "direita": 120}
 # frase de amostra sem marca de ninguém (nem da creat.MTT nem de cliente)
 AMOSTRA = [("Hoje", 0.15, 0.42), ("tem", 0.42, 0.6), ("oferta", 0.6, 1.05, True), ("de", 1.05, 1.15), ("verdade,", 1.15, 1.6),
            ("corre", 1.85, 2.15), ("que", 2.15, 2.3), ("acaba", 2.3, 2.75, True), ("amanhã", 2.75, 3.2), ("cedo!", 3.2, 3.55)]
+TEXTO_AMOSTRA = "HOJE TEM"   # 22/12: o texto de amostra da transição que escreve (sem marca de ninguém)
 ENTRADA_COBERTA = ()   # vem do registro: `entrada_coberta` (corte seco para o bloco cheio, que depois limpa)
 
 
@@ -56,7 +63,10 @@ def pedido(bid: str, rec: dict, saida: pathlib.Path) -> dict:
         pal = [{"p": w[0], "i": w[1], "f": w[2], "chave": len(w) > 3} for w in AMOSTRA]
         ped.update(duracao=4.0, palavras=pal, paginas=_paginas(pal, int(rec.get("por_pagina") or 4)))
     else:
-        ped.update(duracao=float(rec.get("duracao_padrao") or 1.2), texto=rec.get("texto_padrao") or "")
+        # 22/12: bloco que desenha o texto do filme é provado COM texto (a parede de palavras passava com a palavra vazia: uma
+        # tela branca e depois preta por 2 s, prova que não dizia nada do bloco que vai ao filme)
+        ped.update(duracao=float(rec.get("duracao_padrao") or 1.2),
+                   texto=rec.get("texto_padrao") or (TEXTO_AMOSTRA if rec.get("requer_texto") or rec.get("usa_texto") else ""))
     return ped
 
 
@@ -105,6 +115,53 @@ def contraste_proprio(quadros: list[np.ndarray]) -> float | None:
     return round(min(float(np.median(v)) for v in por_fundo.values()), 2)
 
 
+# 22/12: a régua de cobertura da transição. Os MESMOS números de motor/etapas/montagem/cobertura.py (o kit não importa o
+# motor; tests/test_transicao_cobertura_2212.py confere que as duas medem igual).
+COR_UNICA_MAX_S = 0.25     # quadro inteiro de uma cor só por mais do que isto: o bloco esconde o filme
+QUADRO_CHEIO = 0.97
+ALFA_TAPA = 235
+TOL_COR = 28
+PLATO = 0.01
+
+
+def medir_quadro(q: np.ndarray) -> tuple[float, float, float]:
+    """(cobertura, cor_unica, tapado) de um quadro RGBA: alfa médio; fração do quadro tapada por UMA cor (alfa >= 235 e cor a
+    até 28 níveis da mediana dos pontos que tapam); fração do quadro que tapa o filme com qualquer desenho."""
+    a = q[..., 3]
+    cob = float(a.mean() / 255.0)
+    tapa = a >= ALFA_TAPA
+    if int(tapa.sum()) < 16:
+        return cob, 0.0, 0.0
+    rgb = q[..., :3].astype(np.int16)
+    perto = (np.abs(rgb - np.median(rgb[tapa], axis=0)).max(axis=-1) <= TOL_COR) & tapa
+    return cob, float(perto.sum() / a.size), float(tapa.sum() / a.size)
+
+
+def _trechos(flags) -> list[tuple[int, int]]:
+    out, ini = [], None
+    for k, f in enumerate(list(flags) + [False]):
+        if f and ini is None:
+            ini = k
+        elif not f and ini is not None:
+            out.append((ini, k))
+            ini = None
+    return out
+
+
+def _pico(cob: list[float], cheios: list[tuple[int, int]]) -> float:
+    """O quadro em que o corte cai: o meio do maior trecho cheio; sem trecho cheio, o meio do platô da cobertura máxima."""
+    if cheios:
+        a, b = max(cheios, key=lambda t: t[1] - t[0])
+        return (a + b - 1) / 2.0
+    k = int(np.argmax(cob))
+    a = b = k
+    while a > 0 and cob[a - 1] >= cob[k] - PLATO:
+        a -= 1
+    while b + 1 < len(cob) and cob[b + 1] >= cob[k] - PLATO:
+        b += 1
+    return (a + b) / 2.0
+
+
 def medir(bid: str, rec: dict, ped: dict, st: dict) -> dict:
     d = pathlib.Path(ped["saida"])
     n, fps = int(st["quadros"]), float(st["fps"])
@@ -131,16 +188,29 @@ def medir(bid: str, rec: dict, ped: dict, st: dict) -> dict:
             ([f"sem contraste próprio em fundo claro ou escuro ({cp:g}:1)"] if not cp_ok else [])
         return {"ok": ok, "motivo": "; ".join(motivo), "texto_nos_quadros_falados": round(cob, 3), "quadros_na_borda": borda,
                 **({"contraste_proprio": cp} if cp is not None else {})}
-    curva = [float((_alfa(d, k).astype(np.float32) / 255.0).mean()) for k in range(n)]
-    pk = int(np.argmax(curva))
+    med = [medir_quadro(np.asarray(Image.open(d / f"quadro_{k:05d}.png").convert("RGBA"))[::4, ::4]) for k in range(n)]
+    curva = [m[0] for m in med]
     coberta = bool(rec.get("entrada_coberta"))
+    ch = _trechos([m[1] >= QUADRO_CHEIO for m in med])
+    cheio_s = max([b - a for a, b in ch] or [0]) / fps
+    tapado_s = max([b - a for a, b in _trechos([m[2] >= QUADRO_CHEIO for m in med])] or [0]) / fps
+    pk = 0.0 if coberta else _pico(curva, ch)
     ini_ok = curva[0] >= 0.35 if coberta else curva[0] < 0.03
     fim_ok = curva[-1] < 0.03
-    ok = ini_ok and fim_ok and max(curva) >= 0.35
+    cheio_ok = cheio_s <= COR_UNICA_MAX_S + 1e-9
+    # texto de transição, quando existe, é legível: a tinta do bloco tem contraste próprio (a mesma medida das legendas)
+    ct = None
+    if rec.get("requer_texto") or rec.get("usa_texto"):
+        ct = contraste_proprio([np.asarray(Image.open(d / f"quadro_{k:05d}.png").convert("RGBA")) for k in range(0, n, max(1, n // 12))])
+    texto_ok = ct is None or ct >= CONTRASTE_PROPRIO_MIN
+    ok = ini_ok and fim_ok and max(curva) >= 0.35 and cheio_ok and texto_ok
     motivo = [] if ok else (["início não está limpo" if not coberta else "não começa coberta"] if not ini_ok else []) + \
-        (["não termina limpa"] if not fim_ok else []) + ([f"pico de só {max(curva):.0%}"] if max(curva) < 0.35 else [])
+        (["não termina limpa"] if not fim_ok else []) + ([f"pico de só {max(curva):.0%}"] if max(curva) < 0.35 else []) + \
+        ([f"quadro inteiro de uma cor só por {cheio_s:.2f} s (regra: até {COR_UNICA_MAX_S:g} s)"] if not cheio_ok else []) + \
+        ([f"texto da transição sem contraste para ler ({ct:g}:1)"] if not texto_ok else [])
     return {"ok": ok, "motivo": "; ".join(motivo), "pico": round(pk / max(1, n - 1), 3), "cobertura_pico": round(max(curva), 3),
-            "inicio": round(curva[0], 3), "fim": round(curva[-1], 3), "entrada_coberta": coberta}
+            "inicio": round(curva[0], 3), "fim": round(curva[-1], 3), "entrada_coberta": coberta,
+            "cheio_s": round(cheio_s, 3), "tapado_s": round(tapado_s, 3), **({"contraste_texto": ct} if ct is not None else {})}
 
 
 def folha(bid: str, ped: dict, st: dict) -> pathlib.Path:

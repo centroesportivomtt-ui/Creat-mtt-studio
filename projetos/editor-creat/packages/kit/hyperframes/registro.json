@@ -1,6 +1,6 @@
 {
  "versao": 1,
- "descricao": "Blocos HyperFrames do kit (16/12/2026, onda 6). Cada bloco: arquivo vendorizado em fontes/ (Apache-2.0, ver LICENCA-hyperframes.md) e a receita que a ponte (ponte.cjs) aplica para o filme (palavras, páginas, palavra-chave, medidas, fontes locais). Só entra no filme o bloco com prova verde em provas.json (provar.cjs gera os quadros, mede e um humano olha). tipo: legenda | transicao | titulo. area: zona (dentro da zona segura do kit) | tela (quadro inteiro). cai_para: o modelo atual do kit quando o HyperFrames não está na máquina ou o bloco falha. pico: fração da duração em que a transição cobre mais (o corte do vídeo por baixo cai ali).",
+ "descricao": "Blocos HyperFrames do kit (16/12/2026, onda 6). Cada bloco: arquivo vendorizado em fontes/ (Apache-2.0, ver LICENCA-hyperframes.md) e a receita que a ponte (ponte.cjs) aplica para o filme (palavras, páginas, palavra-chave, medidas, fontes locais). Só entra no filme o bloco com prova verde em provas.json (provar.cjs gera os quadros, mede e um humano olha). tipo: legenda | transicao | titulo. area: zona (dentro da zona segura do kit) | tela (quadro inteiro). cai_para: o modelo atual do kit quando o HyperFrames não está na máquina ou o bloco falha. pico: fração da duração em que a transição cobre mais (o corte do vídeo por baixo cai ali). 22/12: transição tem ainda `cheio_s` na prova (maior trecho com o quadro INTEIRO de uma cor só; passou de 0,25 s, o bloco perde a prova e sai do acervo) e `pico` passa a ser o meio desse trecho. `usa_texto`: o bloco desenha o `texto` do pedido.",
  "hyperframes": "0.10.46",
  "node_minimo": "22.19.0",
  "blocos": {
@@ -318,18 +318,35 @@
    "area": "tela",
    "duracao_original": "2.2",
    "dur_js": "DUR = {D};",
-   "duracao_padrao": 2.2,
+   "duracao_padrao": 1.6,
    "duracao_fixa": true,
    "trocas": [
     [
      "color: null,",
      "color: \"{COR}\","
+    ],
+    [
+     "{ opacity: 1, duration: 0.12, ease: \"none\" }, 0.8);",
+     "{ opacity: 1, duration: 0.06, ease: \"none\" }, 0.76);"
+    ],
+    [
+     "{ opacity: 0, duration: 0.15, ease: \"none\" }, 1.42);",
+     "{ opacity: 0, duration: 0.06, ease: \"none\" }, 0.84);"
+    ],
+    [
+     "1.42 + 0.035 * i,",
+     "0.84 + 0.035 * i,"
+    ],
+    [
+     "{ visibility: \"hidden\" }, 2.17);",
+     "{ visibility: \"hidden\" }, 1.57);"
     ]
    ],
    "variaveis_padrao": {
     "cor": "#ffb020"
    },
-   "cai_para": null
+   "cai_para": null,
+   "nota": "22/12 (açougue v14: 0,8 s de tela amarela): o arquivo do catálogo segura o fundo sólido de 0,8 a 1,42 s (a «janela do corte» dele) e o quadro ficava inteiro de uma cor só por 0,7 s. As trocas tiram a espera: o fundo fecha em 0,82 s e o rabisco já sai em 0,84 s (quadro cheio medido na prova, `cheio_s`). O bloco não tem lugar para texto: o `texto` do pedido não é desenhado."
   },
   "hf_tr_parede": {
    "tipo": "transicao",
@@ -357,7 +374,8 @@
     ]
    ],
    "cai_para": null,
-   "entrada_coberta": true
+   "entrada_coberta": true,
+   "usa_texto": true
   },
   "hf_tr_grade": {
    "tipo": "transicao",

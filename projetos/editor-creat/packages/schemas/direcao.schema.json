@@ -714,13 +714,12 @@
      },
      "produtos": {
       "type": "array",
-      "maxItems": 3,
-      "description": "16/12 (onda 5b): produto citado na fala (produto_palavra do kit): a imagem que JÁ está no projeto (logo, foto do produto, página do encarte) entra recortada, sem caixa, NA PALAVRA que o nomeia, fora do rosto e da legenda. Nunca invente arquivo nem preço. Imagem fora do projeto, palavra não dita ou sem lugar livre: aviso e o filme segue sem o produto. Filme sem fala não leva.",
+      "maxItems": 6,
+      "description": "16/12 (onda 5b): produto citado na fala (produto_palavra do kit): a imagem que JÁ está no projeto (logo, foto do produto, página do encarte) entra recortada, sem caixa, NA PALAVRA que o nomeia, fora do rosto e da legenda. Nunca invente arquivo nem preço. Imagem fora do projeto, palavra não dita ou sem lugar livre: aviso e o filme segue sem o produto. Filme sem fala não leva. 22/12: SEM `imagem` (projeto só com vídeo), o item {nome, na_palavra, preco} vira TEXTO na palavra exata: o nome na palavra que o nomeia e o preço na palavra do preço, todos os preços do filme no mesmo estilo. O preço só entra se foi dito entre este produto e o próximo, e do `nome` só vai para a tela o que a fala diz. O editor ainda procura no próprio material (inclusive em outro vídeo do projeto) um momento sem fala que mostre o produto e o põe como apoio mudo na palavra. Até 3 com imagem e 6 no total por bloco.",
       "items": {
        "type": "object",
        "additionalProperties": false,
        "required": [
-        "imagem",
         "na_palavra"
        ],
        "properties": {
@@ -728,7 +727,7 @@
          "type": "string",
          "minLength": 1,
          "maxLength": 300,
-         "description": "Arquivo do projeto (chave do armazenamento ou caminho do kit)."
+         "description": "Arquivo do projeto (chave do armazenamento ou caminho do kit). 22/12: sem ela, o item precisa de `nome` e vira texto na palavra."
         },
         "na_palavra": {
          "type": "string",
@@ -1236,6 +1235,44 @@
     "maxLength": 200
    },
    "description": "Dúvidas que o QA deve checar (palavra incerta, rosto de terceiro, tela legível)."
+  },
+  "lista": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "total"
+   ],
+   "description": "22/12: o filme é uma LISTA NUMERADA, uma contagem ou um desafio com tempo («10 ofertas em 60 segundos», «5 dicas», «top 3»). Liga o placar: contador de itens (1/10 ... 10/10) que sobe na palavra de cada item e, com `tempo_s`, o relógio. Só entra com TODOS os itens achados na fala, na ordem em que são ditos e na conta de `total`; o relógio conta o tempo do filme e só entra se o trecho do desafio cabe em `tempo_s` (senão o editor avisa quanto cortar). A contagem falada solta («quatro», «seis») não precisa ir para a tela. Se a fala conta em voz alta, a contagem tem de bater com os itens da lista (item cortado no meio deixa a fala contando errado): se não bate, o contador fica de fora e o aviso diz a palavra e o tempo.",
+   "properties": {
+    "total": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 99,
+     "description": "Quantos itens a lista tem (o número que a fala ou o pedido promete)."
+    },
+    "itens": {
+     "type": "array",
+     "maxItems": 30,
+     "description": "As palavras exatas da fala em que cada item COMEÇA, na ordem do filme, uma por item (copiadas do catálogo). Sem o campo, os itens são os `produtos` dos blocos, na ordem.",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     }
+    },
+    "tempo_s": {
+     "type": "number",
+     "minimum": 5,
+     "maximum": 3600,
+     "description": "O tempo que a fala ou o pedido promete para o desafio, em segundos (só quando foi dito)."
+    },
+    "comeca_em": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60,
+     "description": "As palavras exatas da fala em que o tempo começa a contar («já foi», «valendo»). Sem o campo, no primeiro item."
+    }
+   }
   },
   "letras": {
    "type": "boolean",

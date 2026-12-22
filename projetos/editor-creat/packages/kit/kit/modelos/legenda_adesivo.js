@@ -76,7 +76,7 @@ export default function legenda_adesivo(ctx, c) {
       fontFamily: F ? F.familia : "'Lilita One', 'Anton', sans-serif", textTransform: caixaTxt === "alta" ? "uppercase" : "none", letterSpacing: ls + "em",
       ...(F ? { fontWeight: String(F.peso), fontVariantLigatures: "none" } : {}),
     });
-    const ini = pag[0].i;
+    const ini = Math.max(pag[0].i, c.de);   // 22/12: nunca antes do `de` da camada (senão a página fica invisível; ver legenda.js)
     const fim = n < paginas.length - 1 ? paginas[n + 1][0].i : Math.max(pag[pag.length - 1].f, c.ate - 0.05);
     tl.set(caixa, { display: "none" }, c.de);
     tl.set(caixa, { display: "block" }, ini);
@@ -98,7 +98,7 @@ export default function legenda_adesivo(ctx, c) {
       caixa.style.isolation = "isolate";
       // entrada: opacidade 1 já no 1º quadro; anima escala, subida e blur
       tl.set(s, { opacity: 0 }, c.de);
-      tl.set(s, { opacity: 1 }, w.i);
+      tl.set(s, { opacity: 1 }, Math.max(w.i, c.de));
       tl.fromTo(s, { scale: 1.12, y: -6, rotation: k % 2 ? 3 : -3 }, { scale: 1, y: 0, rotation: 0, duration: 0.2, ease: "back.out(1.8)", immediateRender: false }, w.i);
       // ativa: fita vermelha corre por trás da palavra falada e sai quando entra a próxima
       tl.fromTo(fita, { scaleX: 0 }, { scaleX: 1, duration: 0.14, ease: "power3.out", immediateRender: false }, w.i);

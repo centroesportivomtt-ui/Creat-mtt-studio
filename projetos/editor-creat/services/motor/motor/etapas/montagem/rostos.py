@@ -39,7 +39,8 @@ import numpy as np
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
-ALGO = "tr3"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás
+ALGO = "tr5"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás; tr4 = aperto da legenda no plano em que a letra de leitura não cabe fora do rosto; tr5 = no aperto a letra menor é a última saída (um tamanho só no filme)
+ALGO_ANTES = "tr3"          # o passo de antes de 22/12: o filme antigo já encaixado por ele não é encaixado de novo (sai igual)
 EPS = 0.004                # cobertura abaixo disto é zero (borda de sombra)
 PASSO_GANCHO = 0.45        # amostra do título a cada 0,45 s
 MARGEM_PX = 10             # respiro entre o texto e o rosto, além da folga do rosto
@@ -295,6 +296,13 @@ def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
             out.append((float(m["de"]), float(m["ate"]), TC.caixa_rotulo(m.get("props") or {}, W)))
         elif m.get("modelo") in ("chip", "chip_serie"):
             out.append((float(m["de"]), float(m["ate"]), TC.caixa_chip(m.get("props") or {}, W, H)))
+        elif m.get("modelo") == "placar":
+            # 22/12 (conserto da junção): a placa do contador também é obstáculo; a legenda mandada para o alto (y 0,30) entrava
+            # 35 px por baixo dela
+            try:
+                out.append((float(m["de"]), float(m["ate"]), tuple(TC.caixa_placar(m.get("props") or {}, W, H))))
+            except Exception:  # noqa: BLE001 - sem a caixa da placa o passo segue como antes
+                pass
         elif m.get("modelo") == "produto_palavra":
             # 16/12 (pendência da onda 5b): o produto citado na fala também é obstáculo; sem isso este passo podia
             # levar a legenda ou o título do gancho para cima da imagem do produto
@@ -305,8 +313,10 @@ def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
     return out
 
 
-def marca(edl: dict) -> str:
-    """Impressão de tudo que decide a posição do texto (o que o passo lê e o que ele escreve)."""
+def marca(edl: dict, algo: str | None = None) -> str:
+    """Impressão de tudo que decide a posição do texto (o que o passo lê e o que ele escreve). `algo`: com o passo de antes
+    (`ALGO_ANTES`), a conta é a de antes de 22/12 (sem o aperto), para a marca gravada num filme antigo continuar valendo."""
+    algo = algo or ALGO
     mot = [{k: m.get(k) for k in ("id", "modelo", "de", "ate", "props", "atras")} for m in edl.get("motion") or []
            if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto"))
            or m.get("modelo") in TC.ELEMENTOS]
@@ -316,7 +326,8 @@ def marca(edl: dict) -> str:
     # 21/12 (revisão): a paleta do destaque e a régua da escolha também decidem a cor escrita. Sem elas na marca, o conserto que
     # só trocava a paleta (ou pedia a régua nova) remontava e o passo pulava («já encaixado»): o filme saía igual
     # 22/12: o filme em que a conferência reprovou o recorte da pessoa (`origem.sem_atras`) decide diferente (nada vai para trás)
-    return hash_obj(ALGO, mot, {k: lg.get(k) for k in ("modelo", "y", "y_trechos", "palavras")}, pl, edl.get("fontes"),
+    campos = ("modelo", "y", "y_trechos", "palavras") + (() if algo == ALGO_ANTES else ("aperto_trechos",))
+    return hash_obj(algo, mot, {k: lg.get(k) for k in campos}, pl, edl.get("fontes"),
                     (edl.get("origem") or {}).get("paleta_destaque"), REGUA_DESTAQUE,
                     *(["sem_atras"] if (edl.get("origem") or {}).get("sem_atras") else []))
 
@@ -365,7 +376,15 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     t_ini = time.time()
     origem = edl.setdefault("origem", {})
     ant = origem.get("texto_rosto") or {}
-    if ant.get("algo") == ALGO and ant.get("marca") and ant.get("marca") == marca(edl):
+    from motor.etapas.montagem import overlay as OV
+    # 22/12 (conserto da junção): FILME ANTIGO SAI IGUAL. O filme resolvido e encaixado antes da régua de leitura fica marcado
+    # (`legendas.leitura` = "antes": a quebra, a letra e a altura de antes) e, se nada do que decide o lugar do texto mudou
+    # desde o encaixe dele, não é encaixado de novo só porque o passo ganhou versão (o açougue v14 remontado mudava de altura)
+    antigo = OV.regua_de_antes(edl)
+    if antigo and isinstance(edl.get("legendas"), dict) and not edl["legendas"].get("leitura"):
+        edl["legendas"]["leitura"] = OV.LEITURA_ANTES
+    vale = (ALGO, ALGO_ANTES) if antigo else (ALGO,)
+    if ant.get("algo") in vale and ant.get("marca") and ant.get("marca") == marca(edl, ant.get("algo")):
         return {"pulado": True, "motivo": "já encaixado"}
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
@@ -394,7 +413,6 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     if origem.get("sem_atras"):                          # 22/12: a conferência reprovou o recorte neste filme: nada novo vai para trás
         atras_possivel = False
 
-    from motor.etapas.montagem import overlay as OV
     # 1) instantes a amostrar: o título a cada 0,45 s; cada página da legenda no meio de cada plano que ela atravessa
     tempos: set[float] = set()
     if g is not None:
@@ -411,6 +429,10 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     paginas0 = _paginas(OV, edl, W, H) if tem_leg else []
     for pg in paginas0:
         for t in _amostras_pagina(edl, pg["de"], pg["ate"]):
+            tempos.add(t)
+        # 22/12 (conserto da junção; açougue: «super» gigante nasceu sobre a testa 0,4 s depois do instante medido): a página
+        # também é medida no instante em que a palavra grande nasce
+        for t in _nasce_a_grande(pg):
             tempos.add(t)
     from motor.etapas import elementos as ELEM            # 22/12: o rosto também é medido onde há elemento na tela
     tempos.update(ELEM.instantes(edl))
@@ -482,6 +504,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         y_antes = float(lg.get("y", 0.62 if lg.get("modelo") != "legenda_cinema" else 0.72))
         lg_t = dict(lg)
         lg_t["y_trechos"] = trechos_antigos
+        lg_t.pop("aperto_trechos", None)                 # 22/12: o aperto é deste passo e é decidido de novo, do zero
         edl["legendas"] = lg_t
         paginas = _paginas(OV, edl, W, H)
         y_novo, escritos = _decidir_legenda(edl, paginas, rostos, obst_tit, y_antes, trechos_antigos, W, H)
@@ -500,6 +523,13 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             ex["trechos_alinhados"] = alinhados
         if av_alt:
             ex["avisos_altura"] = av_alt
+        # 22/12 (segunda volta; açougue v10: com a letra no piso de leitura de 92 px a página de 5 palavras ficou mais alta e 4
+        # páginas caíram na testa do açougueiro): onde a página do tamanho de leitura ainda cruza o rosto, o plano aperta
+        apertos, y_ap = _apertar_legenda(OV, edl, rostos, obst_tit, trechos_antigos, W, H)
+        if apertos:
+            ex["aperto"] = apertos
+            rel_y["trechos"] = list(rel_y["trechos"]) + y_ap
+            mud.append({"texto": "legenda", "como": "apertou no plano", "trechos": apertos})
         ex["destaque"] = decidir_destaque(edl, fundos, W, H)
         ex["saltos_no_plano"] = saltos_no_plano(edl, W, H)
         return rel_y, ex, mud
@@ -512,8 +542,9 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     leg_titulo = None
     if tem_leg and g is not None and como_g is not None and not g.get("atras") and legenda_toca_o_titulo(OV, edl, g, W, H):
         de_g, ate_g = float(g["de"]), float(g["ate"])
-        fica = [w for w in leg_orig.get("palavras") or [] if not (de_g - 0.05 <= float(w[0]) < ate_g)]
-        tiradas = len(leg_orig.get("palavras") or []) - len(fica)
+        todas = leg_orig.get("palavras") or []                # (22/12: a marca de fim de frase da palavra tirada passa para a seguinte)
+        fica = OV.S.sem_palavras(todas, {k for k, w in enumerate(todas) if de_g - 0.05 <= float(w[0]) < ate_g})
+        tiradas = len(todas) - len(fica)
         if tiradas:
             edl["legendas"] = {**leg_orig, "palavras": fica}
             leg_titulo = {"de": round(de_g, 3), "ate": round(ate_g, 3), "tiradas": tiradas}
@@ -557,6 +588,10 @@ def _resumo(como_g, leg, mudou) -> str | None:
         for n, verbo in ((sobe, "subiu"), (desce, "desceu")):
             if n:
                 partes.append(f"legenda {verbo} em {n} plano{'s' if n > 1 else ''}")
+    ap = next((m for m in mudou if m.get("como") == "apertou no plano"), None)
+    if ap:                                                 # 22/12: a letra de leitura não cabia fora do rosto naquele plano
+        n = len(ap.get("trechos") or [])
+        partes.append(f"legenda com menos palavras por página ou sem palavra grande em {n} plano{'s' if n > 1 else ''}")
     return "Texto encaixado fora do rosto: " + ", ".join(partes)
 
 
@@ -566,6 +601,18 @@ def _paginas(OV, edl: dict, W: int, H: int) -> list[dict]:
         for pg in TC.layout_legenda(cam, W, H):
             pg["camada"] = cam
             out.append(pg)
+    return out
+
+
+def _nasce_a_grande(pg: dict) -> list[float]:
+    """Os instantes em que a palavra grande da página aparece (0,12 s depois de ela nascer, já no tamanho cheio)."""
+    out = []
+    for w in ((pg.get("camada") or {}).get("props") or {}).get("palavras") or []:
+        try:
+            if isinstance(w, dict) and w.get("chave") and float(pg["de"]) <= float(w["i"]) + 0.12 < float(pg["ate"]) - 0.03:
+                out.append(round(float(w["i"]) + 0.12, 3))
+        except (KeyError, TypeError, ValueError):
+            continue
     return out
 
 
@@ -771,6 +818,137 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
             else:
                 escritos.append([t0, t1, y_loc])
     return round(y_glob, 3), escritos
+
+
+# ---------------------------------------------------------------- 22/12 (segunda volta): a letra de leitura e o rosto
+# O piso de leitura (overlay.piso_leitura_cinetica: letra comum de 92 px no lugar de 72) deixa a página mais alta: palavras que
+# iam duas por linha passam a ir uma. No plano fechado ela deixa de caber entre o rosto e a zona segura (açougue v10: 4 páginas
+# na testa). No plano em que a página no piso ainda cruza o rosto depois de escolhida a altura, este passo tenta, nesta ordem, e
+# fica com a primeira que tira a página do rosto (ou a que mais tira):
+#   1. menos palavras por página (4, 3, depois 2): o bloco fica mais baixo (só se nenhuma página do plano passar a ficar menos
+#      de 0,6 s no ar por causa disso);
+#   2. sem a palavra grande naquele plano (ela sai como palavra comum: é dela a maior parte da altura do bloco);
+#   3. as duas coisas;
+#   4. SÓ se nada disso tira a página do rosto: a letra do estilo naquele plano (o tamanho de antes do piso), e só se ela resolve
+#      (nunca no plano em que o título do gancho está no ar).
+# (conserto da junção) A segunda volta ia para a letra do estilo (72 px, o tamanho reprovado) logo depois de 4 e 3 palavras por
+# página, e o filme saía com dois tamanhos, o pequeno logo na abertura. Agora a letra menor é a última saída, só onde a outra
+# opção é texto no rosto: na batida e no açougue de verdade nenhum plano chega a ela (um tamanho só no filme).
+# A decisão vai em `legendas.aperto_trechos` [[t0, t1, por página, tamanho, sem palavra grande]], do plano inteiro, e a altura do
+# plano é escolhida de novo com a página apertada. Só a legenda cinética tem o piso que cria este aperto.
+APERTOS = ((4, False), (3, False), (2, False), (0, True), (3, True), (2, True))      # (palavras por página; 0 = as do estilo, sem palavra grande?)
+APERTOS_LETRA = (0, 3)                                     # a última saída: a letra do estilo, com as palavras do estilo ou com 3 por página
+APERTO_OK = 0.02           # a página que toca menos de 2% do rosto protegido (borda do cabelo) não vale letra menor: fica como está
+
+
+def _trocar_y_do_plano(trechos: list, t0: float, t1: float, y: float, y_filme: float) -> list:
+    """`y_trechos` com o plano [t0, t1] na altura `y`: o que os outros trechos cobriam do plano sai (o resto deles fica)."""
+    out = []
+    for a, b, yy in trechos:
+        if b <= t0 + 1e-3 or a >= t1 - 1e-3:
+            out.append([a, b, yy])
+            continue
+        if t0 - a > 1e-3:
+            out.append([a, round(t0, 3), yy])
+        if b - t1 > 1e-3:
+            out.append([round(t1, 3), b, yy])
+    if abs(y - y_filme) > 1e-6:
+        out.append([round(t0, 3), round(t1, 3), round(y, 3)])
+    return sorted(out)
+
+
+def _apertar_legenda(OV, edl: dict, rostos: dict, obst: list, trechos_fixos: list, W: int, H: int) -> tuple[list, list]:
+    """Escreve `legendas.aperto_trechos` (e a altura do plano apertado) NO LUGAR. -> (apertos escritos, y_trechos escritos)."""
+    lg = edl.get("legendas") or {}
+    if lg.get("modelo") != "legenda_cinetica" or not edl.get("planos") or OV.regua_de_antes(edl):
+        return [], []                                      # (filme antigo: sem piso de leitura não há o que apertar)
+    est = OV.estilo_do_acervo(edl, "legenda_cinetica")
+    por0 = OV._por_pagina(est, OV.CINETICA_POR_PAGINA)
+    try:
+        tam0 = float(est.get("tamanho") or 72)
+    except (TypeError, ValueError):
+        tam0 = 72.0
+    piso = OV.CINETICA_PISO_ALTA if est.get("fonte") and est.get("caixa") == "alta" else OV.CINETICA_PISO_TAMANHO
+    extra = _extra_gancho(edl, W, H)
+    y_filme = float(lg.get("y", 0.62))
+
+    def do_plano(e: dict, p: dict) -> tuple[list, int, int]:
+        """As páginas do plano `p`, quantas delas piscam (menos que a leitura mínima no ar, até a página seguinte nascer) e
+        quantas palavras o filme inteiro desenha."""
+        todas = _paginas(OV, e, W, H)
+        ordem = []                                         # as camadas (uma por página do filme), na ordem
+        for pg in todas:
+            if not ordem or ordem[-1] is not pg["camada"]:
+                ordem.append(pg["camada"])
+        fim = {id(c): (ordem[k + 1]["de"] if k + 1 < len(ordem) else c["ate"]) for k, c in enumerate(ordem)}
+        pgs = [pg for pg in todas if (_plano_da_pagina(e, pg) or {}).get("id") == p["id"]]
+        piscam = {id(pg["camada"]) for pg in pgs if fim[id(pg["camada"])] - pg["camada"]["de"] < OV.S.LEITURA_MIN - 1e-6}
+        return pgs, len(piscam), sum(len(c["props"].get("palavras") or []) for c in ordem)
+
+    def soma(pgs: list, y: float | None) -> float:
+        return sum(_custo_pagina(pg, float(pg["camada"]["props"].get("y", 0.62)) if y is None else y, rostos, obst, extra, H) for pg in pgs)
+
+    def no_miolo(pgs: list, y: float) -> float:
+        """Quanto do miolo do rosto (olhos à boca) a pior página cobre: a régua da conferência (acima de 8% reprova)."""
+        return max((cobertura(TC.posicionar(pg, y, H), miolo(r)) for pg in pgs
+                    for _, rs in _rostos_entre(rostos, pg["de"], pg["ate"]) for r in rs), default=0.0)
+
+    apertos, ys = [], []
+    for p in sorted(edl["planos"], key=lambda p: float(p["t0"])):
+        pgs, piscam0, ditas0 = do_plano(edl, p)
+        if not pgs:
+            continue
+        c0 = soma(pgs, None)
+        if c0 <= APERTO_OK:
+            continue
+        t0, t1 = round(float(p["t0"]), 3), round(float(p["t1"]), 3)
+        y_at = float(pgs[0]["camada"]["props"].get("y", 0.62))
+        # altura que a direção (ou outro passo) decidiu para o plano não muda aqui: só o tamanho e as palavras por página
+        fixa = any(min(t1, float(tr[1])) - max(t0, float(tr[0])) >= 0.5 * max(1e-6, t1 - t0) for tr in trechos_fixos)
+        melhor = None
+        tem_grande = any(w.get("chave") for pg in pgs for w in pg["camada"]["props"].get("palavras") or [] if isinstance(w, dict))
+        vistos = set()
+        opcoes = [(n, 0, sem) for n, sem in APERTOS]
+        # a letra do estilo: só depois de tudo, e só vale se resolve. Nunca no plano do título do gancho: ali a página divide a
+        # tela com o título, e a letra pequena logo na abertura foi o que a conferência barrou
+        if tam0 < piso and not any(a < t1 and b > t0 for a, b, _cx in extra):
+            opcoes += [(n, tam0, False) for n in APERTOS_LETRA]
+        for n, tam, sem in opcoes:
+            n = n if 0 < n < por0 else 0
+            sem = 1 if sem and tem_grande else 0
+            if (not n and not sem and not tam) or (n, tam, sem) in vistos:
+                continue
+            if tam and melhor is not None and melhor[5]:
+                break                                      # já saiu do rosto sem mexer na letra
+            vistos.add((n, tam, sem))
+            teste = dict(edl)
+            teste["legendas"] = {**lg, "aperto_trechos": [list(x) for x in lg.get("aperto_trechos") or []] + [[t0, t1, n, tam, sem]]}
+            pgs_t, piscam, ditas = do_plano(teste, p)
+            if not pgs_t or piscam > piscam0 or ditas < ditas0:
+                continue                                   # menos palavras por página não pode fazer a legenda piscar nem perder palavra
+            y_m = y_at if fixa else min(GRADE_Y + [y_at], key=lambda y: (round(soma(pgs_t, y), 3), abs(y - y_at)))
+            c = soma(pgs_t, y_m)
+            limpo = c <= APERTO_OK or no_miolo(pgs_t, y_m) <= 0.08
+            if tam and not limpo:
+                continue                                   # letra menor que não tira a página do rosto: dois tamanhos por nada
+            if melhor is None or c < melhor[0] - 1e-9:
+                melhor = (c, n, sem, y_m, tam, limpo)
+            if c <= APERTO_OK:
+                break
+        if melhor is None or melhor[0] >= c0 - GANHO_TRECHO:
+            continue
+        _, n, sem, y_m, tam, _limpo = melhor
+        tam = int(tam) if float(tam).is_integer() else tam
+        lg = {**lg, "aperto_trechos": [list(x) for x in lg.get("aperto_trechos") or []] + [[t0, t1, n, tam, sem] if sem else [t0, t1, n, tam]]}
+        if abs(y_m - y_at) > 1e-6:
+            lg["y_trechos"] = _trocar_y_do_plano([list(map(float, tr)) for tr in lg.get("y_trechos") or []], t0, t1, y_m, y_filme)
+            if not lg["y_trechos"]:
+                lg.pop("y_trechos")
+            if abs(y_m - y_filme) > 1e-6:
+                ys.append([t0, t1, round(y_m, 3)])
+        edl["legendas"] = lg
+        apertos.append(lg["aperto_trechos"][-1])
+    return apertos, ys
 
 
 # ---------------------------------------------------------------- relatório (a régua da conferência, prevista)

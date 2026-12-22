@@ -182,6 +182,25 @@ def hyperframes_da_linguagem(lid: str | None) -> dict[str, list[str]]:
     return {"legendas": [b for b in quer.get("legendas", ()) if b in leg], "transicoes": [b for b in quer.get("transicoes", ()) if b in tr]}
 
 
+def bloco_desenha_texto(rec: dict | None) -> bool:
+    """22/12: o bloco de transição tem onde escrever o `texto` do pedido (`usa_texto`/`requer_texto` no registro, ou uma troca
+    da receita com {TEXTO})? Texto mandado a um bloco que não o desenha some em silêncio."""
+    rec = rec or {}
+    return bool(rec.get("usa_texto") or rec.get("requer_texto")
+                or any("{TEXTO}" in str(para) for _, para in (rec.get("trocas") or []) if isinstance(para, str)))
+
+
+def familia_transicao(bloco: str | None) -> str:
+    """22/12: a família de uma transição gráfica: o `familia` do registro do kit ou, sem ele, o próprio bloco (rabisco, colagem
+    e flash são três famílias). O filme usa UMA só (direcao.aplicar_no_edl); corte seco e fusão simples não são família."""
+    try:
+        from motor.etapas.montagem.overlay import _hf_ler
+        fam = (_hf_ler()[0].get(str(bloco or "")) or {}).get("familia")
+    except Exception:  # noqa: BLE001
+        fam = None
+    return str(fam or bloco or "")
+
+
 def camada_transicao_hf(bloco: str, corte: float, lid: str | None = None, texto: str | None = None, n: int = 1,
                         reserva: dict | None = None) -> dict | None:
     """A camada de motion de uma transição HyperFrames que passa pelo corte em `corte` (s): o pico medido na prova (o quadro
@@ -199,7 +218,9 @@ def camada_transicao_hf(bloco: str, corte: float, lid: str | None = None, texto:
     dur = float(rec.get("duracao_padrao") or 1.0)
     pico = 0.0 if rec.get("entrada_coberta") else float((rec.get("prova") or {}).get("pico") or 0.5)
     de = max(0.0, float(corte) - pico * dur)
-    props = {"texto": texto} if texto else {}
+    # 22/12 (açougue v14: o EDL levava o texto de tela do bloco para uma transição de rabisco que não tem onde escrever): o texto só vai
+    # para o bloco que o DESENHA; nos outros, o texto de tela do bloco continua no grafismo dele, como sempre
+    props = {"texto": texto} if texto and bloco_desenha_texto(rec) else {}
     if isinstance(reserva, dict) and reserva.get("modelo"):
         props["reserva"] = dict(reserva)                 # dentro de props: o schema da camada não aceita chave nova
     return {"id": f"hftr{n}", "modelo": bloco, "de": round(de, 3), "ate": round(de + dur, 3), "props": props}
@@ -281,8 +302,8 @@ def transicao_hf_no_edl(bloco: str, corte: float, lid: str | None = None, *, tex
         # bloco falhar, a reserva volta com ele (antes herdava o tempo do bloco: o chicote de 0,26 s virava 1 a 2,2 s, fora
         # de sincronia com o `fx` do vídeo e com a janela sem conferência maior)
         props["kit_de"], props["kit_ate"] = round(float(kit["de"]), 3), round(float(kit["ate"]), 3)
-    if texto:
-        props["texto"] = texto
+    if "texto" in (cam.get("props") or {}):
+        props["texto"] = cam["props"]["texto"]     # 22/12: só o bloco que desenha o texto o leva (camada_transicao_hf)
     if fx and "tipo" not in props:
         props["fx"] = str(fx)                      # só para o aviso: o que continua por baixo se o bloco não sair
     return {"id": str((kit or {}).get("id") or cam["id"]), "modelo": "transicao", "de": cam["de"], "ate": cam["ate"], "props": props}

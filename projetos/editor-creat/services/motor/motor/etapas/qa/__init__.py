@@ -46,6 +46,9 @@ NOVAS_ONDA3 = ("pedido_atendido", "retencao", "variedade", "taxa_fala")
 # legenda_palavras (bloqueia). Entra pela mesma porta das da onda 3: só quando o qa.schema.json aceita o id (o schema é de outro
 # escritor; o patch está em /tmp/claude-0/onda9/qa_schema_legenda_palavras.patch). Roda também no portão (CHECAGENS_AUDIO).
 NOVAS_ONDA9 = ("legenda_palavras", "duracao_pedida")   # 19/12: duracao_pedida (avisa com o porquê; etapas/duracao_pedida.py)
+# 22/12 (açougue v14: a transição de rabisco deixou a tela inteira amarela por 0,8 s e nada mediu): tela_cor_unica (bloqueia),
+# medida no filme pronto, sem IA. Mesma porta: só entra com o id no qa.schema.json.
+NOVAS_2212 = ("tela_cor_unica",)
 
 
 def ids_do_schema() -> set[str] | None:
@@ -73,7 +76,7 @@ def registradas(base: tuple, novas: tuple, aceitos: set[str] | None) -> tuple[st
     return tuple(base) + tuple(n for n in novas if aceitos is not None and n in aceitos) + ("olho_ia",)
 
 
-CHECAGENS = registradas(_BASE, NOVAS_ONDA3 + NOVAS_ONDA9, ids_do_schema())      # olho_ia por último: não gasta em versão que já reprovou
+CHECAGENS = registradas(_BASE, NOVAS_ONDA3 + NOVAS_ONDA9 + NOVAS_2212, ids_do_schema())      # olho_ia por último: não gasta em versão que já reprovou
 
 
 def normalizar(txt: str) -> str:
@@ -860,6 +863,13 @@ def contexto_da_etapa(con, arm, p: str, v: str, edl: dict) -> dict:
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
         out["pedidos"] = PED.vivos(json.loads((r["dados"] if r else None) or "{}"))
     except Exception:  # noqa: BLE001, S110 - sem a lista, pedido_atendido usa as restrições do EDL
+        pass
+    try:        # 22/12: o pedido do começo e o nome do projeto são fonte do texto de tela (fatos: «só o dito vai para a tela»)
+        ped = arm.ler_json(f"projetos/{p}/pedido.json")
+        out["pedido"] = {k: ped[k] for k in ("texto", "cliente", "obrigatorio") if ped.get(k)}
+        r = con.execute("SELECT nome FROM projetos WHERE id=?", (p,)).fetchone()
+        out["nome_projeto"] = (r["nome"] if r else None) or ""
+    except Exception:  # noqa: BLE001, S110 - sem o pedido, vale o que o resolvedor guardou no EDL (origem.texto_dito)
         pass
     try:
         # 15/12 (fechamento da onda 3): item de mudança já atendido numa versão anterior não segura a versão que volta ao que

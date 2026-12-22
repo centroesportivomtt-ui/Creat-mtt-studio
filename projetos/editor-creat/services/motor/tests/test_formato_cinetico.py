@@ -398,8 +398,13 @@ def test_pagina_cinetica_desce_quando_o_gancho_esta_no_ar():
     pal = [[0.2, 0.5, "o", 0], [0.5, 0.9, "pessoal", 0], [0.9, 1.4, "criatividade", 1], [3.0, 3.3, "tudo", 0]]
     gancho = {"id": "gancho", "modelo": "gancho", "de": 0.0, "ate": 2.3}
     cam = OV.camadas_legenda(_edl_sintetico(pal, [gancho]))
-    assert cam[0]["props"]["topo"] == OV.CINETICA_TOPO_GANCHO and cam[0]["props"]["tamanhoChave"] == OV.CINETICA_CHAVE_GANCHO
+    # 22/12 (conserto da junção): com o título no ar a página não leva palavra grande (antes a chave encolhia para 170 px e
+    # empilhava no título); a palavra continua na página, como palavra comum
+    assert cam[0]["props"]["topo"] == OV.CINETICA_TOPO_GANCHO and "tamanhoChave" not in cam[0]["props"]
+    assert [w["p"] for w in cam[0]["props"]["palavras"]] == ["o", "pessoal", "criatividade"] and not any(w.get("chave") for w in cam[0]["props"]["palavras"])
     assert "topo" not in cam[1]["props"]
+    antigo = {**_edl_sintetico(pal, [gancho]), "origem": {"texto_rosto": {"algo": "tr3"}}}   # filme antigo: a chave encolhe como sempre
+    assert OV.camadas_legenda(antigo)[0]["props"]["tamanhoChave"] == OV.CINETICA_CHAVE_GANCHO
     cam = OV.camadas_legenda(_edl_sintetico(pal, [dict(gancho, atras=True)]))      # gancho atrás da pessoa: não briga
     assert "topo" not in cam[0]["props"]
 
