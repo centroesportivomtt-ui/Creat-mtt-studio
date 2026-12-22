@@ -130,7 +130,11 @@ def _pontuar(r: dict, papel: str, necessario_s: float) -> float:
 def sem_no_banco(pedido: dict) -> str | None:
     """"o banco não tem gravação limpa de X", quando o conceito pedido está marcado assim; senão None."""
     achou = CO.do_pedido(pedido)
-    return f"o banco não tem gravação limpa de {achou[0]['nome']}" if achou and achou[0]["sem"] else None
+    if not achou or not achou[0]["sem"]:
+        return None
+    if achou[0]["chave"] == CO.MUDO["chave"]:
+        return "o banco não tem gravação desta ação ou desta coisa: o parecido pelo nome seria outro som"
+    return f"o banco não tem gravação limpa de {achou[0]['nome']}"
 
 
 def _a_dedo(con, conceito: dict, papel: str, necessario_s: float, fora: set) -> list[dict]:
@@ -152,6 +156,8 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
     """Os `n` melhores sons para o pedido (o 1º + reservas), sem repetir id e sem nenhum da lista negra de voz. [] = o banco
     não tem o som DAQUELA coisa.
 
+    Antes de tudo, `conceitos.do_pedido` lê a cena: cachorro quente não é cachorro, lavar o carro não é carro passando. Quando a
+    tabela conhece as palavras e a cena é outra, só vale gravação cujo nome diga TUDO o que a `busca` pede.
     Ordem: 1) a busca, quando acha gravação com todas as palavras de um pedido mais específico que o conceito ("rain on
     umbrella"); 2) as gravações a dedo do conceito; 3) sem conceito, a busca pelo `busca` (inglês, vocabulário das
     bibliotecas) e depois pela `desc` (dicionário pt).
@@ -160,7 +166,9 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
     fora = set(excluir or ()) | set(com_voz or ())
     achou = CO.do_pedido(pedido, papel)
     if achou and achou[0]["sem"]:
-        return []
+        if not achou[0].get("estrita") or not pedido.get("busca"):
+            return []
+        return _buscar_filtrado(con, pedido["busca"], papel, necessario_s, fora, estrita=True)[:n]
     out: list[dict] = []
     if achou:
         a_dedo = _a_dedo(con, achou[0], papel, necessario_s, fora)
@@ -170,9 +178,14 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
         if out or not achou[0][papel]:                      # objeto não é lugar (nem o contrário): fica mudo
             return out[:n]
     vistos: set[int] = set()
-    for texto in (pedido.get("busca"), pedido.get("desc")):
-        if texto and len(out) < n:
-            novos = [r for r in _buscar_filtrado(con, texto, papel, necessario_s, fora) if r["id"] not in vistos]
+    busca, desc = pedido.get("busca"), pedido.get("desc")
+    textos = [(busca, None)] if busca and not CO.acao_perdida(pedido) else []
+    textos += [(desc, "pt")] if desc and desc != busca else []
+    for texto, lingua in textos:
+        if len(out) < n:
+            novos = [r for r in _buscar_filtrado(con, texto, papel, necessario_s, fora, lingua)
+                     if r["id"] not in vistos and not CO.outra_acao(texto, RV.separar(r["nome"]), lingua or "en")
+                     and (lingua or CO.e_a_coisa(texto, RV.separar(r["nome"]), desc))]
             vistos |= {r["id"] for r in novos}
             out += novos
     if not all(r["modo"] == "and" for r in out):
@@ -180,7 +193,8 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
     return out[:n]
 
 
-def _buscar_filtrado(con, texto: str, papel: str, necessario_s: float, fora: set) -> list[dict]:
+def _buscar_filtrado(con, texto: str, papel: str, necessario_s: float, fora: set, lingua: str | None = None, estrita: bool = False) -> list[dict]:
+    """`estrita`: o nome da gravação diz todas as palavras do pedido, até as de qualidade ("hot dog" não é "dog")."""
     filtros = ["s.risco_voz=0", "COALESCE(s.canais,'') NOT IN ('surround','ambisonico')", "s.dur_s IS NOT NULL"]
     params: list = []
     if papel == "ambiente":
@@ -189,8 +203,10 @@ def _buscar_filtrado(con, texto: str, papel: str, necessario_s: float, fora: set
     else:
         filtros += ["s.dur_s>=?", "s.dur_s<=?", "(COALESCE(s.url_wav,'')<>'' OR COALESCE(s.url_flac,'')<>'')"]
         params += [0.3, 20.0]
-    cands = [(_pontuar(r, papel, necessario_s), r["id"], r) for r in IX.buscar(con, texto, filtros=filtros, params=params, limite=120)
+    cands = [(_pontuar(r, papel, necessario_s), r["id"], r) for r in IX.buscar(con, texto, filtros=filtros, params=params, limite=120, lingua=lingua)
              if r["id"] not in fora and not proibido(r)]
+    if estrita:
+        cands = [x for x in cands if RV.diz_tudo(IX.montar_consulta(texto), x[2])]
     cands.sort(key=lambda x: (x[0], x[1]))
     return [r for _, _, r in cands]
 
@@ -433,6 +449,19 @@ def _candidatos(it: dict) -> list[dict]:
     return [principal] + [dict(r) for r in it.get("reservas") or []]
 
 
+def _livres(itens: list[dict]):
+    """`livres(it)` -> [(posição, candidato)] do item, sem a reserva que é o som principal de outro item nem a que outro item já
+    pegou. Sem isto, o mesmo conceito pedido duas vezes tocava a MESMA gravação nos dois quando a 1ª escolha do primeiro não
+    vinha. `preparar` e `carregar` usam a mesma conta, na mesma ordem. Chame `livres.pegou(id)` ao escolher."""
+    donos = {int(it["id_banco"]) for it in itens if it.get("id_banco") is not None}
+    pegos: set[int] = set()
+
+    def livres(it):
+        return [(k, c) for k, c in enumerate(_candidatos(it)) if k == 0 or (int(c["id_banco"]) not in donos and int(c["id_banco"]) not in pegos)]
+    livres.pegou = lambda i: pegos.add(int(i))
+    return livres
+
+
 def conferir_no_indice(con, c: dict, papel: str) -> str | None:
     """O candidato do EDL bate com o ÍNDICE (url, md5 e tamanho daquele formato; trecho dentro do arquivo)? None = bate;
     senão o motivo. O download confia no índice, nunca no que está escrito no edl.json."""
@@ -504,12 +533,13 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
         con = None                                  # sem índice para conferir o EDL: só entra o que já está no cache
         rel["avisos"].append(f"índice de sons reais indisponível ({str(e)[:120]}): só entra o que já está no cache")
     bloqueio: str | None = None
+    livres = _livres(itens[:MAX_SONS])
     for n_it, it in enumerate(itens):
         if n_it >= MAX_SONS:
             rel["faltaram"].append({"id": it["id"], "desc": it["desc"], "motivo": f"mais de {MAX_SONS} sons no filme", "pendente": False})
             continue
         motivos, pendente, entrou = [], False, None
-        for k, c in enumerate(_candidatos(it)):
+        for k, c in livres(it):
             if c["id_banco"] in com_voz or c["id_banco"] in novos_com_voz:
                 motivos.append(f"#{c['id_banco']}: tem voz (lista negra)")
                 continue
@@ -571,6 +601,7 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
             os.utime(arq)                               # cache por uso: o mais usado fica
             info_banco = IX.info(con, c["id_banco"]) if (con is not None and k > 0) else None
             entrou = _resumo(it, c, k, origem, meta, info_banco)
+            livres.pegou(c["id_banco"])
             break
         if entrou:
             rel["itens"].append(entrou)
@@ -605,8 +636,9 @@ def carregar(edl: dict, cfg) -> list[dict]:
     cache = pasta_cache(cfg)
     com_voz = ler_com_voz(cache)
     out = []
+    livres = _livres(itens[:MAX_SONS])
     for it in itens[:MAX_SONS]:
-        for k, c in enumerate(_candidatos(it)):
+        for k, c in livres(it):
             if c["id_banco"] in com_voz:
                 continue
             hit = ler_cache(cache, c)
@@ -624,6 +656,7 @@ def carregar(edl: dict, cfg) -> list[dict]:
                 continue
             canais = int(meta.get("canais") or x.shape[1])
             x = np.repeat(x[:, :1], 2, axis=1) if x.shape[1] == 1 else x
+            livres.pegou(c["id_banco"])
             out.append({"item": it, "candidato": k, "id_banco": c["id_banco"], "audio": x.astype(np.float32), "canais": canais})
             break
     return out

@@ -225,6 +225,9 @@ def resolver(R, L: dict, planos: list[dict]) -> list[dict] | None:
                 fade = [round(min(r["fade"][0], meia), 3), round(min(r["fade"][1], meia), 3)]
             usados.update(int(c["id"]) for c in cands[:3])          # nem as reservas se repetem enquanto houver outra
             principais.add(int(cands[0]["id"]))
+            for x in itens:                                         # a reserva de um que virou o som principal de outro deixa de ser reserva
+                x["reservas"] = [c for c in x["reservas"] if int(c["id_banco"]) != int(cands[0]["id"])]
+            cands = [cands[0]] + [c for c in cands[1:] if int(c["id"]) not in principais]
             top = cands[0]
             item = {"id": f"R{len(itens) + 1:02d}", "papel": papel, "desc": s["desc"][:60], "bloco": r["blocos"][0], "origem": "direcao",
                     "id_banco": int(top["id"]), "item": top["item"], "pacote": top["pacote"], "biblioteca": top["biblioteca"],

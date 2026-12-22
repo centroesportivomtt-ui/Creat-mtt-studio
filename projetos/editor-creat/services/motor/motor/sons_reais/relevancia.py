@@ -9,8 +9,8 @@ As regras, todas determinísticas e só sobre o NOME da gravação e o TÍTULO d
 - `peso(termo)`: palavra genérica (ambience, room, loop, sound, stereo...) vale 0 e nunca sustenta um resultado; qualidade
   (soft, large, outside...) vale pouco; a coisa e a ação valem 1.
 - `cobertura(...)`: quanto do que importa no pedido aparece no nome. Pedido com uma ou duas palavras que importam exige
-  todas; com três ou mais, pode faltar uma AÇÃO (o "flowing" de "creek water flowing"), nunca uma coisa: "water pouring into
-  glass" não vira cereal caindo na tigela de vidro. Pedido só com genéricas não acha nada.
+  todas; com três ou mais, pode faltar só a ação que é o próprio som da coisa (o "flowing" de "creek water flowing"), nunca uma
+  coisa nem outra ação: "water pouring into glass" não vira cereal caindo na tigela de vidro. Pedido só com genéricas não acha nada.
 - `tema_errado(...)`: gore, criatura, terror, drone, ficção científica, videogame, arma, resposta de impulso, som desenhado e
   sintetizado ficam de fora ("sword" fora, "knife sharpening" dentro). Whoosh, instrumento e afins só entram se o pedido os
   chama pelo nome.
@@ -40,7 +40,7 @@ lento rapido rapida quiet calm calmo calma busy movimentada movimentado empty va
 velho novo antique vintage modern moderno nice clean crisp crispy crunchy juicy suculenta suculento dry wet seco seca secas molhado
 exterior interior ext int inside outside outdoor outdoors indoor indoors dentro fora afternoon tarde evening morning manha
 hand hands mao maos person people pessoa pessoas family familia home house casa thick thin grosso fino whole piece pieces pedaco
-electric eletrico eletrica start stop inicio fim up down happy alegre professional
+vazia movimentada cheio cheia dawn dusk electric eletrico eletrica start stop inicio fim up down happy alegre professional
 """.split())
 # ações (já na raiz de `raiz`): num pedido longo, uma pode faltar no nome da gravação
 ACOES = frozenset("""
@@ -81,6 +81,25 @@ _SO_SE_PEDIR = (
 
 def sem_acento(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", s or "") if unicodedata.category(c) != "Mn").lower()
+
+
+# o acento muda a palavra: cada uma vira um termo próprio antes de os acentos caírem ("maçã" não é "maca")
+_DISTINTAS = {"maçã": "macafruta", "maçãs": "macafruta", "chá": "chabebida", "chás": "chabebida", "chã": "chacarne", "cocô": "cocobicho", "metrô": "metrotrem",
+              "pá": "paferramenta", "pás": "paferramenta", "bebê": "bebenenem", "bebês": "bebenenem", "bebé": "bebenenem", "sabiá": "sabiapassaro", "louça": "loucaprato",
+              "louças": "loucaprato", "avó": "vovo", "avô": "vovo", "roça": "rocasitio", "forró": "forrodanca", "caça": "cacabicho", "forças": "forcas", "calça": "calcaroupa",
+              "calças": "calcaroupa", "praça": "pracalugar", "laço": "lacofita", "coça": "cocar", "caçá": "cacabicho"}
+_PORTUGUES = frozenset("de da das dos na nas nos com em sendo uma ao aos pra para pelo pela".split())
+
+
+def distinguir(s: str) -> str:
+    """Texto em português sem acento, menos nas palavras em que o acento é a diferença."""
+    s = unicodedata.normalize("NFC", s or "").lower()
+    return sem_acento(re.sub(r"[^\W\d_]+", lambda m: _DISTINTAS.get(m.group(0), m.group(0)), s))
+
+
+def portugues(s: str) -> bool:
+    """O texto está em português? Acento ou preposição nossa entregam."""
+    return sem_acento(s) != (s or "").lower() or bool(_PORTUGUES & set(re.findall(r"[a-z]+", (s or "").lower())))
 
 
 def titulo_biblioteca(bib: str | None) -> str:
@@ -143,6 +162,15 @@ def acao(termos: list[str]) -> bool:
     return all(any(x.strip('"*').rstrip("e") == a or x.strip('"*') == a for a in ACOES) for x in termos)
 
 
+# as que descrevem o próprio som contínuo da coisa ("creek water flowing"): só estas podem faltar no nome. "chop", "wash" e
+# "clean" dizem outro som, e a gravação sem elas é de outra cena
+_ACOES_PERDIVEIS = frozenset("flow run fall mov roll driv burn blow idl ring sing work swing crawl approach".split())
+
+
+def perdivel(termos: list[str]) -> bool:
+    return all(x.strip('"*').rstrip("e") in _ACOES_PERDIVEIS or x.strip('"*') in _ACOES_PERDIVEIS for x in termos)
+
+
 def bate(termos: list[str], palavras: set[str]) -> bool:
     for x in termos:
         x = x.replace('"', "")
@@ -166,8 +194,14 @@ def cobertura(grupos: list[list[str]], r: dict, pesos: list[float] | None = None
     c = tem / len(nucleo)
     bonus = sum(1 for g in extra if bate(g, palavras)) / len(extra) if extra else 0.0
     faltam = [g for g in nucleo if not bate(g, palavras)]
-    serve = not faltam if len(nucleo) <= 2 else c >= COBERTURA_MIN and all(acao(g) for g in faltam)
+    serve = not faltam if len(nucleo) <= 2 else c >= COBERTURA_MIN and all(perdivel(g) for g in faltam)
     return round(c + 0.1 * bonus, 4), serve
+
+
+def diz_tudo(grupos: list[list[str]], r: dict) -> bool:
+    """O nome diz todas as palavras do pedido, menos as genéricas."""
+    palavras = set(re.findall(r"[a-z0-9]+", texto(r)))
+    return all(bate(g, palavras) for g in grupos if peso(g) > 0)
 
 
 def tema_errado(r: dict, pedido: str = "") -> bool:

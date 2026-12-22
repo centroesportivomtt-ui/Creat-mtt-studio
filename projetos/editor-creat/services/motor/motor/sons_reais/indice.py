@@ -87,7 +87,7 @@ PT = {
     "fritando": ["fry*", "sizzl*"], "fritura": ["fry*", "sizzl*"], "frigideira": ["pan"], "grelha": ["grill"], "churrasco": ["grill", "barbecue"], "brasa": ["ember*", "campfire", "firewood"],
     "carvao": ["charcoal"], "estalando": ["crackl*"], "sal": ["salt"], "pimenta": ["pepper"], "tempero": ["spice*", "seasoning"], "moedor": ["grinder"], "moendo": ["grind*"],
     "farinha": ["flour"], "acucar": ["sugar"], "arroz": ["rice"], "graos": ["grain*", "beans"], "feijao": ["beans"], "legume": ["vegetable*"], "legumes": ["vegetable*"],
-    "cenoura": ["carrot*"], "alface": ["lettuce"], "repolho": ["cabbage"], "cebola": ["onion*"], "tomate": ["tomato*"], "fruta": ["fruit*"], "maca": ["apple*"], "laranja": ["orange"],
+    "cenoura": ["carrot*"], "alface": ["lettuce"], "repolho": ["cabbage"], "cebola": ["onion*"], "tomate": ["tomato*"], "fruta": ["fruit*"], "macafruta": ["apple*"], "chabebida": ["tea"], "loucaprato": ["dishes", "crockery"], "bebenenem": ["baby"], "metrotrem": ["subway", "metro"], "paferramenta": ["shovel"], "laranja": ["orange"],
     "fervendo": ["boil*"], "panela": ["pot", "pan", "saucepan"], "panelas": ["pots", "pans"], "forno": ["oven"], "microondas": ["microwave"], "liquidificador": ["blender"],
     "batedeira": ["mixer"], "garrafa": ["bottle"], "garrafas": ["bottle*"], "rolha": ["cork"], "lata": ["can"], "latas": ["can", "cans"], "cerveja": ["beer"], "vinho": ["wine"],
     "refrigerante": ["soda", "cola"], "champanhe": ["champagne"], "servindo": ["pour*"], "despejando": ["pour*"], "copo": ["glass", "cup"], "copos": ["glasses", "glass"], "gelo": ["ice"],
@@ -102,6 +102,7 @@ PT = {
     "notificacao": ["notification"], "relogio": ["clock"], "aplauso": ["applause", "clapping"], "aplausos": ["applause", "clapping"], "palmas": ["applause", "clapping"], "cachorro": ["dog"],
     "latindo": ["bark*"], "gato": ["cat"], "galo": ["rooster"], "vaca": ["cow"], "cavalo": ["horse"], "abelha": ["bee*"], "bicicleta": ["bicycle", "bike"], "trator": ["tractor"], "trem": ["train"],
     "fogos": ["firework*"], "foguete": ["firecracker", "firework*"], "balao": ["balloon*"], "praia": ["beach", "ocean", "surf"], "piscina": ["pool"], "fonte": ["fountain"], "quintal": ["backyard"],
+    "motosserra": ["chainsaw"], "escada": ["ladder", "stairs"], "guarda-chuva": ["umbrella"], "violao": ["guitar"], "cha": ["tea"], "grampeador": ["stapler"],
     "obra": ["construction"], "oficina": ["workshop", "garage"], "cozinha": ["kitchen"], "loja": ["shop", "store"], "mercado": ["market", "supermarket"], "supermercado": ["supermarket"],
     "cortina": ["curtain*"], "caneta": ["pen"], "lapis": ["pencil"], "livro": ["book"], "pagina": ["page*"], "coracao": ["heart*"], "elevador": ["elevator"],
     "de": None, "da": None, "do": None, "na": None, "no": None, "em": None, "um": None, "uma": None, "e": None, "com": None, "para": None, "a": None, "o": None, "as": None, "os": None,
@@ -110,17 +111,23 @@ STOP = {k for k, v in PT.items() if v is None}
 
 
 sem_acento = RV.sem_acento
+_LIGA_PT = frozenset("sendo ao aos sobre pelo pela pelos pelas seu sua que se uns umas numa num dentro bem muito mais".split())
+_MESMAS = frozenset("skate spray laptop notebook freezer shopping velcro video show surf motor metal hotel radio piano drone whoosh riser foley".split())     # iguais nas duas línguas
 
 
-def montar_consulta(q: str) -> list[list[str]]:
+def montar_consulta(q: str, lingua: str | None = None) -> list[list[str]]:
     """Texto -> grupos de termos FTS (cada palavra pt vira o seu grupo em inglês; palavra desconhecida de 5+ letras vira
-    prefixo; a forma inglesa cai na raiz: sizzling, sizzle e sizzles acham a mesma gravação)."""
+    prefixo; a forma inglesa cai na raiz: sizzling, sizzle e sizzles acham a mesma gravação).
+    lingua="pt": texto em português. Palavra que o dicionário não traduz esvazia a consulta: procurar "manga" ou "salto" num banco em
+    inglês acha outra coisa."""
     grupos = []
-    for t in re.findall(r"[a-z0-9\*\-]+", sem_acento(q or "")):
-        if t in STOP:
+    for t in re.findall(r"[a-z0-9\*\-]+", RV.distinguir(q or "")):
+        if t in STOP or (lingua == "pt" and t in _LIGA_PT):
             continue
         if t in PT and PT[t]:
             termos = list(PT[t])
+        elif lingua == "pt" and t not in RV.GENERICAS and t not in RV.QUALIDADES and t not in _MESMAS:
+            return []
         else:
             termos = [RV.raiz(t.replace("-", ""))]
         g = []
@@ -287,14 +294,14 @@ def abrir(cfg=None, jsonl: pathlib.Path | None = None) -> sqlite3.Connection:
 
 # ---------------------------------------------------------------- consulta
 def buscar(con: sqlite3.Connection, consulta: str, *, filtros: list[str] | None = None, params: list | None = None,
-           limite: int = 60) -> list[dict]:
+           limite: int = 60, lingua: str | None = None) -> list[dict]:
     """Gravações que SÃO o que foi pedido, da melhor para a pior; [] quando nenhuma é (nunca uma parecida pela palavra genérica).
 
     As palavras genéricas saem da consulta; quem tem todas as que importam vem primeiro (`modo` "and"); o parcial ("or") só
     entra com a cobertura de `relevancia` e nenhum resultado pode ser de tema errado (gore, criatura, videogame...).
     Cada resultado é um dict da tabela `sons` + `pontos` (bm25: quanto MENOR, melhor) + `modo` + `cobertura`.
     Filtros extras entram como SQL PARAMETRIZADO (`s.dur_s >= ?` + params): nada de texto do pedido no SQL."""
-    grupos = montar_consulta(consulta)
+    grupos = montar_consulta(consulta, lingua)
     pesos = [RV.peso(g) for g in grupos]
     nucleo = [g for g, p in zip(grupos, pesos) if p >= 1.0]
     if not nucleo:

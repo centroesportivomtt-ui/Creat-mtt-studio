@@ -214,3 +214,91 @@ def test_indice_da_versao_antiga_e_refeito(dados, sem_internet):  # noqa: F811
     c.close()
     IX.abrir(None).close()
     assert IX._meta(p)["versao"] == IX.VERSAO_INDICE
+
+
+# ---------------------------------------------------------------- a cena é outra (revisão de 22/12)
+# (português, inglês): nada disto tem som no banco, e o que saía antes era outra coisa
+OUTRA_CENA = [
+    # comida e produto não são o bicho vivo
+    ("cachorro quente", "hot dog"), ("cachorro quente com molho", "dog"), ("carne de porco na bancada", "pork meat"), ("carne de vaca", "beef meat"), ("carne de vaca", "cow"),
+    ("carne de gado fresca", "beef cut"), ("coxa de frango", "chicken meat"), ("coxa de frango", "chicken"), ("bolsa de couro de porco", "pig leather bag"),
+    ("ovos de galinha", "chicken eggs"), ("leite de vaca", "cow milk"), ("ração de gato", "cat food"), ("ração de cachorro na prateleira", "dog"), ("corda de cavalo", "horse"),
+    ("mel de abelha", "honey"), ("galinha caipira ao molho", "chicken stew"), ("porco inteiro no gancho", "pig"), ("leitão assado na mesa", "roast pig"),
+    ("pernil de porco no forno", "pork leg roasting"), ("gato de pelúcia", "stuffed cat"), ("rabo de cavalo pronto", "ponytail"), ("coleira de cachorro", "dog collar"),
+    ("cachorro comendo ração", "dog"), ("gato dormindo", "cat"),
+    # palavra de outra língua, composto e palavra que o acento muda
+    ("salto alto", "high heels"), ("salto de paraquedas", "parachute jump"), ("criança saltando", "kid jumping"), ("carne salteada na frigideira", "meat in pan"),
+    ("legumes salteados", "sauteed vegetables"), ("lixando a unha", "nail filing"), ("lixa de unha", "nail file"), ("unhas de gel", "manicure nails"), ("esmaltando a unha", "nail"),
+    ("bola de sorvete", "ice cream ball"), ("bola de sorvete", "ball"), ("bola de massa", "dough ball"), ("maca de massagem", "massage table"), ("maca do hospital", "stretcher"),
+    ("vela acesa", "candle flame"), ("vela do carro", "spark plug"), ("obra de arte na parede", "art gallery"), ("café da manhã", "breakfast"), ("promoção louca", "crazy sale"),
+    ("criança que bebe água", "child drinking"), ("carrinho de bebê", "baby stroller"), ("coração de frango no espeto", "chicken hearts"),
+    # a ação manda
+    ("lavando o carro", "car wash"), ("lavando o carro", "car"), ("lavando o carro com esponja", "scrub brush"), ("limpando o peixe", "fish scaling"), ("limpando o peixe", "fish"),
+    ("amaciando o bife", "meat tenderizer"), ("amaciando o bife", "steak"), ("polindo o capô", "car polishing"), ("cortando a pizza", "pizza cutter"), ("lavando o rosto", "water splash face"),
+    # a peça de outra coisa, e o produto parado
+    ("grelha do carro", "car grille"), ("grelha do forno", "oven rack"), ("grelha sendo limpa", "grill grate"), ("grelha do radiador", "radiator grille"), ("relógio na vitrine", "watch"),
+    ("frasco de remédio na prateleira", "medicine bottle"), ("sapato de salto na vitrine", "high heels display"), ("melancia na gôndola", "watermelon"), ("arroz e feijão no prato", "rice and beans"),
+    # palavra solta em inglês que no banco é outra coisa
+    ("castanha a granel", "nuts"), ("cardápio na mesa", "menu"), ("toalha quente", "towel"), ("maçã na banca", "apples"), ("batedeira", "mixer dough"), ("cerveja gelada na mesa", "cold beer"),
+    ("chave de ouro", "gold key"), ("lata de tinta abrindo", "paint can open"), ("bicicleta ergométrica", "exercise bike"),
+    ("descarga elétrica", "electric shock"), ("bateria de cozinha", "cookware set"), ("carrinho de mão na obra", "wheelbarrow"), ("alarme da loja", "store alarm"), ("capacete de moto", "motorcycle helmet"),
+    ("abanando a brasa", "fanning embers"), ("limpando o ar condicionado", "cleaning air conditioner"), ("porta-retrato", "picture frame"),
+]
+
+
+@pytest.mark.parametrize("desc,busca", OUTRA_CENA, ids=[f"{d}/{b}" for d, b in OUTRA_CENA])
+def test_outra_cena_fica_muda(con, desc, busca):
+    assert _pedir(con, busca, desc) == [] and _pedir(con, None, desc) == []
+
+
+# o vizinho certo de cada caso acima continua com som
+CENA_CERTA = [
+    ("cachorro latindo no quintal", "dog barking", r"dog.*bark"), ("gato miando", "cat meow", r"cat"), ("vaca leiteira no curral", "cow", r"cow"), ("cavalo no pasto", "horse", r"horse"),
+    ("galo cantando", "rooster", r"rooster"), ("passarinho cantando na gaiola", "bird singing", r"bird"), ("cortando carne de porco", "pork meat cut", r"knife cutting"),
+    ("lombo de porco sendo cortado", "meat on counter", r"knife cutting"), ("picanha na grelha", "grill", r"sizzl"), ("costela de boi assando na brasa", "ribs roasting", r"sizzl"),
+    ("cliente andando de salto alto", "high heels walking", r"footsteps"), ("passos de salto alto", "high heel steps", r"footsteps"), ("mordendo a maçã", "apple bite", r"bite"),
+    ("bola quicando na quadra", "basketball bounce", r"basketball"), ("lixando a porta", "sanding wood", r"sand"), ("martelando prego na madeira", "hammer nail", r"hammer"),
+    ("carro passando", "car passing by", r"vehicles"), ("limpando o balcão", "wiping counter", r"cloth"), ("lavando a alface", "washing lettuce", r"faucet"),
+    ("acendendo a vela", "match strike", r"match"), ("sal grosso caindo na picanha", "salt sprinkle", r"C&S"), ("chá sendo servido", "tea pouring", r"filling a glass"),
+    ("bebê chorando", "baby crying", r"baby"), ("pá na areia", "shovel sand", r"shovel"), ("louça sendo lavada", "washing dishes", r"sink|kitchen"), ("trena medindo a parede", "tape measure", r"tape_measure"),
+    ("ronco da moto", "engine rev", r"royal enfield"), ("moto acelerando", "motorcycle rev", r"royal enfield"), ("ronco do motor do carro", "car engine rev", r"rev"),
+    ("ligando a moto", "motorbike start", r"motorcycle.*start"), ("caixa de papelão", "cardboard box", r"cardboard"), ("furadeira na parede", "drill", r"drill"),
+    ("comprimidos caindo na mão", "pills", r"pill"), ("motosserra", "chainsaw", r"^chainsaw"), ("escada de alumínio", "ladder", r"^ladder"),
+]
+
+
+@pytest.mark.parametrize("desc,busca,nome", CENA_CERTA, ids=[c[0] for c in CENA_CERTA])
+def test_a_cena_certa_continua_com_som(con, desc, busca, nome):
+    r = _pedir(con, busca, desc)
+    assert r and re.search(nome, f"{r[0]['nome']} {r[0]['biblioteca']}", re.I), r and r[0]["nome"]
+
+
+def test_cada_lingua_le_o_seu_texto_e_o_acento_conta():
+    def chave(t, ingles, papel="pontual"):
+        r = CO.do_texto(t, ingles, papel)
+        return r and r[0]["chave"]
+    assert chave("salt", True) == "sal" and chave("salto", False) is None and chave("salt", False) is None
+    assert chave("nails into wood", True) == "martelo" and chave("nails", True) is None
+    assert RV.distinguir("Maçã") != RV.distinguir("maca") and RV.distinguir("chá") != RV.distinguir("chã") and RV.distinguir("cocô") != RV.distinguir("coco")
+    assert RV.distinguir("Açaí na TIGELA") == "acai na tigela"
+    assert IX.montar_consulta("maca de massagem", "pt") == [] and IX.montar_consulta("salto", "pt") == []             # sem tradução: não procura
+    assert IX.montar_consulta("porta de vidro", "pt") == IX.montar_consulta("porta de vidro")
+
+
+def test_todo_padrao_diz_a_lingua_e_as_familias_de_verbo_existem():
+    for c in CO._compilada():
+        assert c["pt"].pattern and c["en"].pattern
+        assert c["verbos"] <= set(CO.VERBOS) | {"bicho"}, c["chave"]
+
+
+# ---------------------------------------------------------------- o mesmo conceito duas vezes no filme
+def test_dois_pedidos_do_mesmo_som_nunca_tocam_a_mesma_gravacao(con):
+    """A 1ª escolha do pedido 1 não veio e a reserva dele é a 1ª escolha do pedido 2: a reserva é do 2, e só ele toca."""
+    def cand(i):
+        return SR.candidato({**IX.info(con, i), "corte": None}, "pontual", 1.0)
+    a = {"id": "R01", "papel": "pontual", **cand(2174), "reservas": [cand(568), cand(45)]}
+    b = {"id": "R02", "papel": "pontual", **cand(568), "reservas": [cand(45)]}
+    livres = SR._livres([a, b])
+    assert [c["id_banco"] for _, c in livres(a)] == [2174, 45] and [k for k, _ in livres(a)] == [0, 2]
+    livres.pegou(45)
+    assert [c["id_banco"] for _, c in livres(b)] == [568]                              # e a reserva que o 1 pegou não volta no 2
