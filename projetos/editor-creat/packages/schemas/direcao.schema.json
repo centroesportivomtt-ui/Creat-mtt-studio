@@ -396,6 +396,73 @@
          "maxLength": 80,
          "description": "16/12 (onda 8): apoio por FRASE, no lugar de `m`: o que a imagem deve mostrar, em poucas palavras concretas (\"mão pegando fruta na gôndola\"). O editor procura no próprio material pela imagem e põe o momento do catálogo que cobre o melhor trecho; sem achado, o item sai com aviso e o bloco segue. Use quando nenhum M.. do catálogo descreve a imagem que a fala pede. Cada item leva `m` OU `busca`."
         },
+        "busca_en": {
+         "type": "string",
+         "minLength": 2,
+         "maxLength": 80,
+         "description": "22/12: a mesma imagem em 2 a 4 palavras em inglês, para o banco de fora do projeto. Junto de `m`, é a reserva: se a conferência reprovar o take, o editor procura esta imagem."
+        },
+        "origem_ok": {
+         "enum": [
+          "material",
+          "banco",
+          "ia"
+         ],
+         "description": "22/12: até onde o editor pode ir por esta imagem. material = só o gravado; banco = também banco de imagem real; ia = também imagem gerada, se nenhum banco tiver. Sem o campo: ia."
+        },
+        "apoio": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "id",
+          "chave"
+         ],
+         "description": "22/12: preenchido pelo EDITOR (a ficha do arquivo de fora escolhido para `busca`). Quem dirige não escreve; numa correção, copia igual.",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "provedor": {
+           "type": "string"
+          },
+          "ref": {
+           "type": "string"
+          },
+          "tipo": {
+           "type": "string"
+          },
+          "chave": {
+           "type": "string"
+          },
+          "w": {
+           "type": "integer"
+          },
+          "h": {
+           "type": "integer"
+          },
+          "dur": {
+           "type": "number"
+          },
+          "licenca": {
+           "type": "string"
+          },
+          "autor": {
+           "type": "string"
+          },
+          "pagina": {
+           "type": "string"
+          },
+          "busca": {
+           "type": "string"
+          },
+          "busca_en": {
+           "type": "string"
+          },
+          "nota": {
+           "type": "number"
+          }
+         }
+        },
         "sobre": {
          "type": [
           "string",

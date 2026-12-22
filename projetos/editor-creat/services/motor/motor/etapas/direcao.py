@@ -611,7 +611,18 @@ LEGENDA_Y_FAIXA = (0.55, 0.72)        # altura que o estilo do acervo pode pedir
 ACERVO_CAB = ("## CAIXA DE FERRAMENTAS, parte 2: ACERVO DO SERVIDOR (o que existe agora; tudo opcional, sem o campo vale o da "
               "linguagem). Escolha FAMÍLIA + intenção, nunca um id que você não vê: o editor sorteia um item dela, não repete o "
               "dos últimos filmes deste cliente e, se a família faltar, usa a parente mais próxima e avisa.")
-APOIO_TXT = ("Apoio por frase: quando nenhum M.. do catálogo mostra o que a fala pede, a cobertura leva `busca` no lugar de `m`: "
+# 22/12: o apoio de fora do projeto (motor/apoio_externo). Este texto entra quando o servidor busca de fora e o pedido não proíbe; senão
+# vale o de baixo, que é o de antes.
+APOIO_TXT = ("Apoio de fala: palavra concreta pede imagem. Disse «batatinha», entra batata; disse «brasa», entra brasa. Primeiro o M.. do "
+             "catálogo que mostra isso (`m`). Sem ele, `busca` no lugar de `m`: {\"busca\": \"carne na grelha\", \"busca_en\": \"meat grill\", "
+             "\"sobre\": \"F02.1\", \"na_palavra\": \"churrasco\", \"dur\": 2}. O editor procura no material e depois em banco de vídeo real com "
+             "licença, e põe a imagem no começo da frase dessa palavra, com zoom lento. `busca` = cena que se filma (coisa, ação, lugar); "
+             "`busca_en` = 2 a 4 palavras; com `m`, `busca_en` é a reserva se o take falhar; `origem_ok`: \"material\" (só o gravado) ou "
+             "\"banco\" (sem imagem por IA). Uso: 35% a 50% do filme coberto quando a fala dá motivo, 0,7 a 3 s cada, sem repetir imagem. O rosto "
+             "volta na piada, na reação, no auge, no preço e na chamada: nada por cima deles. O que o cliente vende (com nome ou preço), a "
+             "loja, a marca e a gente dele são sempre a gravação real (`m`); de fora só o contexto (churrasco, família, brasa, mesa de "
+             "Natal). Nunca imagem genérica para evitar tédio nem que contradiga a fala. Se o pedido proíbe cena de fora, só `m`.")
+APOIO_MATERIAL_TXT = ("Apoio por frase: quando nenhum M.. do catálogo mostra o que a fala pede, a cobertura leva `busca` no lugar de `m`: "
              "{\"busca\": \"mão pegando fruta na gôndola\", \"sobre\": \"F02.1\", \"na_palavra\": \"fruta\", \"dur\": 2}. Frase curta e "
              "concreta do que a câmera gravou (objeto, ação, lugar); o editor acha a imagem no próprio material e, sem achado, tira "
              "o item e avisa. Com um M.. que serve, use `m`; nunca `busca` para o que não foi gravado.")
@@ -621,11 +632,11 @@ _USO_POR_TIPO = (("varejo", ("anuncio", "anúncio", "oferta", "produto", "varejo
                  ("bastidor", ("bastidor", "vlog", "daily", "making")))
 
 
-def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True) -> str:
+def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True, fora: bool = False) -> str:
     """O bloco do acervo para o fim do catálogo. Corta em degraus até caber no teto: nomes dos blocos HyperFrames, usos e
     climas, lista por linguagem. Acervo vazio e sem HyperFrames: só o apoio por frase (se houver) ou texto vazio.
     `hf=False`: o HyperFrames não está nesta máquina; os blocos nem são oferecidos (o diretor só vê o que pode sair).
-    `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido."""
+    `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido. `fora` (22/12): e ela alcança banco de fora."""
     from motor import biblioteca as BIB
     from motor.etapas import linguagens as LING
 
@@ -640,7 +651,7 @@ def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoi
             partes.append(("" if corpo else "## CAIXA DE FERRAMENTAS, parte 2\n")
                           + "HyperFrames (blocos animados com prova em quadro; se não renderizar, fica o do kit):\n" + thf)
         if apoio:
-            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + APOIO_TXT)
+            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + (APOIO_TXT if fora else APOIO_MATERIAL_TXT))
         return "\n".join(partes)
     txt = ""
     for degrau in ((True, True, True), (True, False, True), (False, False, True), (False, False, False)):
@@ -1370,7 +1381,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         except Exception:  # noqa: BLE001
             hf_ok = False
         try:
-            acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok) or None
+            acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok,
+                                                fora=getattr(buscar_broll, "fora", None) is not None) or None
         except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
             log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)
             acervo, usado, acervo_nav_txt = None, {}, None   # sem o bloco o diretor não vê família: vale o padrão da linguagem
@@ -1708,7 +1720,7 @@ def _acervo_nav(ctx) -> dict | None:
         return None
 
 
-def _buscador_broll(arm, ctx):
+def _buscador_broll(arm, ctx, pedido: dict | None = None, correcao: dict | None = None):
     """16/12 (onda 8): `buscar(frases) -> {frase: [achados]}` para o apoio por frase, ou None sem o modelo de busca por imagem
     nesta máquina (o prompt nem oferece `busca`). Fecho da onda 8: é o buscador de etapas/broll_frase, que aplica a nota
     mínima medida também à frase que a etapa do catálogo já buscou (projetos/<p>/broll.json guarda achado a partir de 0,02).
@@ -1716,7 +1728,8 @@ def _buscador_broll(arm, ctx):
     levanta para quem chama (que tira o item e avisa)."""
     try:
         from motor.etapas import broll_frase as BF
-        return BF.buscador(arm, ctx)
+        # 22/12: com o apoio de fora do projeto junto (None quando desligado, sem o modelo ou proibido pelo dono)
+        return BF.buscador(arm, ctx, fora=BF.apoio_de_fora(arm, ctx, pedido=pedido, recado=_recado_do_ajuste(correcao)))
     except Exception:  # noqa: BLE001
         return None
 
@@ -1728,12 +1741,34 @@ def _dirigir(cerebro, loja, catalogo, cat_txt, pedido, analises, arm, ctx, corre
     insumos = dict(trilhas=armazem_b.trilhas(ctx.cfg), energias=pre["energias"], movimentos=pre["movimentos"],
                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
                    historico=_historico(arm, ctx), ler_quadro=_ler_quadro(arm),
-                   acervo_txt=None if nav is not None else _acervo_txt(ctx), acervo=nav, buscar_broll=_buscador_broll(arm, ctx))
+                   acervo_txt=None if nav is not None else _acervo_txt(ctx), acervo=nav,
+                   buscar_broll=_buscador_broll(arm, ctx, pedido, correcao))
     t_ins = time.monotonic() - t0
     r = dirigir_e_resolver(cerebro=cerebro, loja=loja, catalogo=catalogo, catalogo_txt=cat_txt, pedido=pedido, analises=analises,
                            correcao=correcao, cfg=ctx.cfg, ao_usar=ao_usar, nome_projeto=nome_projeto, **insumos)
     r.setdefault("tempos", {})["insumos"] = round(t_ins, 2)
+    t_ap = time.monotonic()
+    if _materializar_apoio(insumos["buscar_broll"], arm, r["direcao"], r["edl"]):          # 22/12: só o que ficou no filme é baixado
+        r["avisos"] = r["edl"]["origem"]["avisos"]
+    r["tempos"]["apoio_externo"] = round(time.monotonic() - t_ap, 2)
     return r
+
+
+def _recado_do_ajuste(correcao: dict | None) -> str:
+    """O texto que o dono escreveu nos ajustes («não use imagem de banco» vale para o apoio de fora)."""
+    c = correcao or {}
+    return " . ".join(str(x) for x in [None if c.get("corrigir_qa") else c.get("reprovacao"), *[(i or {}).get("texto") for i in c.get("pedidos") or [] if isinstance(i, dict)]] if x)
+
+
+def _materializar_apoio(buscar, arm, direcao: dict, edl: dict) -> list[str]:
+    """22/12: baixa o apoio de fora do filme escolhido. O que não vier sai do EDL e da direção com aviso (broll_frase)."""
+    import validar
+    from motor.etapas import broll_frase as BF
+    avisos = BF.materializar_apoio(getattr(buscar, "fora", None), direcao, edl)
+    if avisos:
+        passos.achou("; ".join(avisos)[:300])
+        validar.validar("edl", edl)
+    return avisos
 
 
 # 17/12 (frente de tempo): o que não muda entre direções do mesmo projeto fica na memória do processo. A chave é a lista das
@@ -2488,8 +2523,11 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         if reconferida and qa.get("aprovado"):
             novo, feitos, restantes = copy.deepcopy(edl_ant), [PASSOU_HOJE], []
         else:
+            from motor.etapas import broll_frase as BF
             novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=fontes, cfg=ctx.cfg,
-                                                               vetor=getattr(marca_existe(arm), "chave_logo", None))
+                                                               vetor=getattr(marca_existe(arm), "chave_logo", None),
+                                                               apoio=BF.apoio_de_fora(arm, ctx, recado=_recado_do_ajuste(correcao)),
+                                                               olhar=BF.juiz_de_recorte(ctx.cfg, fontes, formato=edl_ant.get("formato")))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
@@ -2704,9 +2742,10 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises), vocabulario=loja.vocabulario(),
                                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
                                    ferramenta="direção manual (resolvedor do editor)", nome_projeto=nome_projeto,
-                                   buscar_broll=_buscador_broll(arm, ctx), acervo_nav=nav)
+                                   buscar_broll=(buscar := _buscador_broll(arm, ctx, pedido)), acervo_nav=nav)
     if edl is None:
         raise ErroDefinitivo("a direção não resolveu: " + "; ".join(str(x) for x in problemas[:8]))
+    _materializar_apoio(buscar, arm, d, edl)
     if rastro_manual:
         o8 = edl.setdefault("origem", {})
         o8["acervo_onda8"] = {**(o8.get("acervo_onda8") or {}), "escolhas": rastro_manual}

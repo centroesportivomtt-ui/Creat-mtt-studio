@@ -622,6 +622,8 @@ def resolver(R) -> dict:
         amp = p.pop("_amp", 1.0)
         if amp > 1.0 + 1e-3:
             R._ampliados[p["id"]] = amp
+    if hasattr(R, "_marcar_apoio"):
+        R._marcar_apoio(planos)                                # 22/12: apoio de fora do projeto: mudo, com movimento na imagem parada
 
     # motion, fx e som (o mesmo motor do filme com fala: gancho, textos, transições de bloco, fecho)
     fecho_dur = float(R.m["fecho"]["dur"])

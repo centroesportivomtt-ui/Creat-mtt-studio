@@ -203,6 +203,8 @@ def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
             q = copy.deepcopy(modelo)
             q.update({"id": f"{p['id']}p{n}", "bloco": p.get("bloco", modelo.get("bloco")), "t0": round(a, 4), "t1": round(b, 4),
                       "fonte": v["fonte"], "vel": float(v.get("vel", 1.0) or 1.0), "s0": round(_src(v, a), 4)})
+            for campo in ("origem", "reserva", "etiqueta"):               # 22/12: quem fala não herda a marca do apoio que saiu
+                q.pop(campo, None)
             novos.append(q)
             notas.append(f"{p['id']}: {a:.2f}-{b:.2f} s volta para quem fala ({vid}, câmera {v['fonte']})")
             n += 1
@@ -1102,8 +1104,10 @@ def checagens_que_barram(qa: dict) -> dict[str, dict]:
     return {c["id"]: c for c in (qa or {}).get("checagens") or [] if not c.get("ok") and c.get("bloqueia")}
 
 
-def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tuple[dict, list[str], list[str]]:
-    """(edl novo, o que foi consertado, o que NÃO tem conserto local). O EDL de entrada não é alterado."""
+def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=None, olhar=None) -> tuple[dict, list[str], list[str]]:
+    """(edl novo, o que foi consertado, o que NÃO tem conserto local). O EDL de entrada não é alterado.
+    22/12: `olhar` (broll_frase.juiz_de_recorte) liga o take fechado no produto e `apoio` (broll_frase.apoio_de_fora), a troca por
+    imagem de banco. Sem eles (o pré-voo a seco, que não pode baixar nada), a saída é a de sempre: quem fala volta à tela."""
     novo = copy.deepcopy(edl)
     DIAGNOSTICO.clear()
     barram = checagens_que_barram(qa)
@@ -1199,7 +1203,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)
         # 16/12 (onda 9): e, sem isso, as outras saídas locais na ordem do dono (`consertar_sintonia`): partir o take na emenda da
         # voz, o mesmo apoio num trecho da mesma câmera sem fala, e por último o plano sai e quem fala volta à tela
-        notas, sem, porque = consertar_sintonia(novo, ((cs.get("valor") or {}).get("reprovados")) or [], ouvido, manual=manual)
+        notas, sem, porque = consertar_sintonia(novo, ((cs.get("valor") or {}).get("reprovados")) or [], ouvido, manual=manual,
+                                                 apoio=apoio, olhar=olhar)
         feitos += notas
         DIAGNOSTICO.pop("cobertura_sintonia", None)
         if sem or not notas:
@@ -3151,6 +3156,147 @@ def apoio_sem_fala(edl: dict, pid: str, ouvido) -> tuple[list[str], str | None]:
     return [], f"nenhum trecho de {fid} com {dur:.1f} s sem fala, sem palavra e fora do que o filme já usa".replace(".", ",")
 
 
+# ------------------------------------------------------------------ 22/12: duas saídas antes de o rosto voltar
+# Super Kal do açougue (v1 a v5): os 4 planos de carne, peru e bancada (8,2 s) saíram um a um, porque em todo take de produto o
+# açougueiro aparece falando outra frase. O filme terminou com 1,49 s de apoio. Agora, antes de devolver o rosto: (a) o MESMO
+# take, fechado no produto e nas mãos, com a boca fora do quadro; (b) uma imagem de banco para a mesma frase.
+REENQUADRE_AMPLIA_MAX = 1.6     # pixel da fonte ampliado mais que isto fica mole
+REENQUADRE_ZOOM_MAX = 2.6       # mesmo em 4K: mais fechado que isto o plano perde o lugar
+REENQUADRE_FOLGA = 0.02         # fração da altura da fonte entre o queixo e a borda do quadro
+REENQUADRE_JANELAS_MAX = 16     # ~0,2 a 0,5 s cada uma no modelo (medido: 40 janelas levaram 21 a 42 s com a máquina ocupada)
+APOIO_FORA_MAX_S = 3.0          # nenhuma imagem de fora fica mais que isto na tela
+REENQUADRE_NOTA_MIN = 0.020     # ver broll_frase.juiz_de_recorte
+REENQUADRE_KF_S = 1.2           # sem quadro-chave da análise a até isto do trecho, ninguém sabe onde a boca está
+TENTOU_SINTONIA = "sintonia_tentou"     # edl.origem: takes já reenquadrados (fonte@s0); se voltar a reprovar, vai à saída seguinte
+
+
+def _alvo_sintonia(p: dict) -> str:
+    return f"{p['fonte']}@{float(p['s0']):.2f}"
+
+
+def janelas_sem_rosto(caixas: list, w: int, h: int, W: int, H: int, zmax: float) -> list[tuple[float, float, float]]:
+    """Função pura: [(zoom, cx, cy)] das janelas da saída, dentro da fonte, que não tocam em nenhum rosto (com folga). Do menor
+    fechamento para o maior."""
+    vw1, vh1 = (1.0, (w * H / W) / h) if w / h <= W / H else ((h * W / H) / w, 1.0)      # a janela no zoom 1, em fração da fonte
+    proib = [(float(c[0]) - REENQUADRE_FOLGA, float(c[1]) - REENQUADRE_FOLGA, float(c[0]) + float(c[2]) + REENQUADRE_FOLGA,
+              float(c[1]) + float(c[3]) + REENQUADRE_FOLGA) for c in caixas]
+    queixo = max(c[3] for c in proib)
+    zs = {round(1.0 + (zmax - 1.0) * k / 3, 3) for k in range(4)}
+    if queixo < 1.0:                                       # o fechamento exato que encosta a borda de cima no queixo
+        zs.add(round(vh1 / (1.0 - queixo) + 0.002, 3))
+    out = []
+    for z in sorted(z for z in zs if 1.0 <= z <= zmax + 1e-6):
+        vw, vh = vw1 / z, vh1 / z
+        for cy in sorted({round(y, 3) for y in (queixo + vh / 2 + 0.001, 0.5, 1 - vh / 2) if vh / 2 - 1e-3 <= y <= 1 - vh / 2 + 1e-3}):
+            for cx in sorted({round(vw / 2 + (1 - vw) * k / 2, 3) for k in range(3)}):
+                x0, y0, x1, y1 = cx - vw / 2, cy - vh / 2, cx + vw / 2, cy + vh / 2
+                if all(x1 <= a or x0 >= c or y1 <= b or y0 >= d for a, b, c, d in proib):
+                    out.append((z, cx, cy))
+    passo = max(1, -(-len(out) // REENQUADRE_JANELAS_MAX))   # sobrando: uma amostra que vai do mais aberto ao mais fechado
+    return out[::passo]
+
+
+def reenquadrar_sem_boca(edl: dict, pid: str, analise: dict | None, olhar=None) -> tuple[list[str], str | None]:
+    """O mesmo take fechado onde NÃO há rosto: o produto na bancada, as mãos trabalhando. As janelas possíveis saem de
+    `janelas_sem_rosto` (os rostos são os da análise da fonte) e quem escolhe é `olhar(plano, janelas) -> [nota]`
+    (broll_frase.juiz_de_recorte): medido em 22/12 nos quadros reais do açougue, fechar «abaixo do queixo» às cegas dá um tronco
+    sem cabeça em metade dos takes, pior que o rosto. Sem juiz, ou sem janela que mostre alguma coisa, não mexe.
+    -> (notas, motivo de não ter dado)."""
+    from motor.movimento import ampliacao
+    p = next((q for q in edl.get("planos") or [] if q.get("id") == pid), None)
+    if p is None or p.get("rampa") or p.get("janela") or p.get("cena"):
+        return [], "o plano tem rampa, janela ou recorte"
+    if olhar is None:
+        return [], "sem quem confira o recorte"
+    if _alvo_sintonia(p) in ((edl.get("origem") or {}).get(TENTOU_SINTONIA) or []):
+        return [], "este take já foi fechado no produto e o rosto continuou"
+    midia = (analise or {}).get("midia") or {}
+    w, h = midia.get("w"), midia.get("h")
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
+    if not w or not h or ((edl.get("fontes") or {}).get(p["fonte"]) or {}).get("rotacao"):
+        return [], "sem a análise da fonte"
+    s0 = float(p["s0"])
+    s1 = s0 + (float(p["t1"]) - float(p["t0"])) * float(p.get("vel", 1.0) or 1.0)
+    caixas = [c for r in ((analise.get("sinais") or {}).get("rostos") or [])
+              if r.get("t") is not None and s0 - REENQUADRE_KF_S <= float(r["t"]) <= s1 + REENQUADRE_KF_S
+              for c in r.get("caixas") or [] if len(c) >= 4]
+    if not caixas:
+        return [], "a análise não diz onde está o rosto neste trecho"
+    margem = 1.05 if p.get("estab") == "sim" else 1.0        # a estabilização ainda aperta o quadro
+    zmax = min(REENQUADRE_ZOOM_MAX, REENQUADRE_AMPLIA_MAX / ampliacao(w, h, W, H) / margem)
+    janelas = janelas_sem_rosto(caixas, w, h, W, H, zmax)
+    if not janelas:
+        return [], f"tirar o rosto do quadro ampliaria a imagem mais que {REENQUADRE_AMPLIA_MAX:.1f}x".replace(".", ",")
+    try:
+        notas = olhar(p, janelas)
+    except Exception as e:  # noqa: BLE001 - quadro que não lê, modelo sem memória: a saída seguinte
+        return [], f"o recorte não foi conferido ({type(e).__name__})"
+    # entre notas parecidas, o quadro mais aberto
+    nota, (z, cx, cy) = max(((float(n), j) for n, j in zip(notas, janelas)), key=lambda x: x[0] - 0.01 * x[1][0], default=(-1.0, (1.0, 0.5, 0.5)))
+    if nota < REENQUADRE_NOTA_MIN:
+        return [], "sem o rosto, o quadro não mostra produto nem mãos"
+    p["enquadre"] = [[0, z, cx, cy], [1, z, cx, cy]]
+    p["seguir"] = "nao"                                    # seguir o rosto traria a boca de volta
+    p.pop("trajeto", None)
+    org = edl.setdefault("origem", {})
+    org[TENTOU_SINTONIA] = [*(org.get(TENTOU_SINTONIA) or []), _alvo_sintonia(p)][-40:]
+    return [f"{pid}: o apoio fica, fechado no produto e nas mãos ({z:.2f}x): a boca de quem aparece sai do quadro".replace(".", ",")], None
+
+
+def frase_do_plano(edl: dict, p: dict) -> dict | None:
+    """O que procurar de fora para este plano: a reserva que o diretor escreveu, ou as palavras de imagem ditas debaixo dele."""
+    from motor.apoio_externo import consultas
+    a, b = float(p["t0"]), float(p["t1"])
+    pal = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
+    dito = " ".join(str(w[2]) for w in pal if float(w[0]) < b + 0.6 and float(w[1]) > a - 0.6) or \
+        " ".join(str(v.get("texto") or "") for v in edl.get("voz") or [] if float(v["t0"]) < b and float(v["t1"]) > a)
+    q = dict(p["reserva"]) if isinstance(p.get("reserva"), dict) else consultas.da_fala(dito)
+    return {**q, "fala": dito} if q else None
+
+
+def trocar_por_apoio(edl: dict, pid: str, apoio) -> tuple[list[str], str | None]:
+    """O plano reprovado vira imagem de banco para a mesma frase (motor/apoio_externo), já baixada. Sobre preço ou oferta, não."""
+    from motor.apoio_externo import fonte as AF
+    from motor.apoio_externo.regras import fala_de_oferta
+    p = next((q for q in edl.get("planos") or [] if q.get("id") == pid), None)
+    if apoio is None or p is None:
+        return [], "sem apoio de fora"
+    q = frase_do_plano(edl, p)
+    if q is None:
+        return [], "a fala não pede nenhuma imagem"
+    if fala_de_oferta(q["fala"]):
+        return [], "a fala é de preço ou oferta: ali não entra imagem de banco"
+    usados = {k[1:] for k, f in (edl.get("fontes") or {}).items() if (f or {}).get("origem") == AF.ORIGEM}
+    try:
+        f, motivo = apoio.achar([q], usados)[0]
+        if f is None:
+            return [], f"de fora: {motivo}"
+        apoio.materializar(f)
+    except Exception as e:  # noqa: BLE001 - rede, cota, arquivo: a saída seguinte é o rosto
+        return [], f"de fora: {str(e)[:120]}"
+    fid = AF.fonte_id(f)
+    if float(p["t1"]) - float(p["t0"]) > APOIO_FORA_MAX_S + 0.7:      # plano comprido: 3 s de imagem e, no resto, quem fala volta
+        i, corte = edl["planos"].index(p), float(p["t0"]) + APOIO_FORA_MAX_S
+        resto = _parte(p, 9, corte, float(p["t1"]), _src(p, corte), float(p.get("vel", 1.0) or 1.0))
+        p["t1"] = round(corte, 4)
+        edl["planos"].insert(i + 1, resto)
+        consertar_cobertura(edl, [resto["id"]])
+        p = next(q for q in edl["planos"] if q["id"] == pid)
+    dur = min(float(p["t1"]) - float(p["t0"]), float(f["dur"]))
+    edl.setdefault("fontes", {})[fid] = AF.fonte_edl(f)
+    n = sum(1 for x in edl["planos"] if x.get("origem") == AF.ORIGEM)
+    s0 = round(min(0.15, max(0.0, float(f["dur"]) - dur)), 3)
+    novo = {k: p[k] for k in ("id", "bloco", "t0", "t1", "cor", "mblur") if k in p}
+    novo.update(fonte=fid, s0=s0, vel=1.0, origem=AF.ORIGEM, estab="nao", som_direto_db=None, seguir="rosto",
+                enquadre=AF.camera(n), etiqueta=AF.etiqueta(q["busca"], q.get("busca_en")))
+    p.clear()
+    p.update(novo)
+    from motor.etapas.broll_frase import registrar_apoio
+    registrar_apoio(edl)
+    return [f"{pid}: o take (a pessoa falando outra frase) virou imagem de apoio para «{q['busca']}» ({f['provedor']}, {f['licenca']})"], None
+
+
 def tirar_plano(edl: dict, pid: str) -> list[str]:
     """A última saída da boca fora de sincronia: o plano sai e quem fala volta à tela no trecho que ele cobria (`consertar_cobertura`:
     o take da voz, mesma câmera e mesmo relógio, sincronia por construção). A janela (PiP) do apoio sai junto. -> notas."""
@@ -3166,10 +3312,13 @@ def tirar_plano(edl: dict, pid: str) -> list[str]:
     return [f"{n} (o apoio sai: não havia trecho da mesma câmera sem fala)" for n in notas]
 
 
-def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual: bool = False) -> tuple[list[str], list[str], dict]:
+def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual: bool = False, apoio=None,
+                       olhar=None) -> tuple[list[str], list[str], dict]:
     """A boca fora de sincronia, plano a plano, na ordem do dono: (1) o take da própria fala na mesma fonte (`ressincronizar_cobertura`;
     atravessando a emenda da voz, `partir_na_emenda`); (2) o mesmo apoio num trecho da mesma câmera em que ninguém fala
-    (`apoio_sem_fala`); (3) o plano sai e quem fala volta à tela (`tirar_plano`). Corte escrito à mão: só (1). Mexe em `edl`.
+    (`apoio_sem_fala`); (3) 22/12: o mesmo take fechado no produto, com a boca fora do quadro (`reenquadrar_sem_boca`, com `olhar`); (4) imagem
+    de banco para a mesma frase (`trocar_por_apoio`, com `apoio`); (5) o plano sai e quem fala volta à tela (`tirar_plano`).
+    Corte escrito à mão: só (1). Mexe em `edl`.
     -> (notas, planos sem saída, {plano: por que não teve saída})."""
     notas, sem, porque = [], [], {}
     for pid in [str(x) for x in reprovados or []]:
@@ -3185,6 +3334,13 @@ def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual:
             porque[pid] = "sem as fontes para ouvir o take: o conserto não troca o apoio às cegas"
         elif not n and not manual:
             n, motivo = apoio_sem_fala(edl, pid, ouvido)
+            if not n:
+                fonte = next(q["fonte"] for q in edl["planos"] if q.get("id") == pid)
+                n, porque_nao = reenquadrar_sem_boca(edl, pid, CS.analise_da_fonte(ouvido.fontes, fonte) if olhar else None, olhar)
+                motivo = f"{motivo}; {porque_nao}" if porque_nao else motivo
+            if not n:
+                n, porque_nao = trocar_por_apoio(edl, pid, apoio)
+                motivo = f"{motivo}; {porque_nao}" if porque_nao else motivo
             if not n:
                 n = tirar_plano(edl, pid)
                 if not n:

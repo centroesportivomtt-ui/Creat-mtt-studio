@@ -18,7 +18,7 @@ from collections import defaultdict
 
 log = logging.getLogger("motor.gastos")
 
-NOMES = {"direcao": "direção do filme", "critico": "crítico da direção", "visao_leve": "leitura do material (visão)",
+NOMES = {"direcao": "direção do filme", "apoio_ia": "imagem de apoio por IA", "critico": "crítico da direção", "visao_leve": "leitura do material (visão)",
          "olho_ia": "olho de IA (revisão)", "olho_ia_falhou": "olho de IA (falhou depois de cobrado, estimado)",
          "olho_ia_autoteste": "autoteste do olho de IA", "direcao_autoteste": "autoteste da direção", "chave_teste": "teste da chave",
          "pauta": "divisão do pedido em vários filmes", "conversa": "conversa com o editor", "regra": "nota virando regra (Haiku)"}

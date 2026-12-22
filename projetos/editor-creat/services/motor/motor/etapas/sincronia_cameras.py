@@ -253,8 +253,8 @@ def alinhar(edl: dict, audio_de, modo_vozes: str) -> dict | None:
     rel: dict = {"algo": ALGO, "pares": {}, "planos": {}, "sem_sincronia": [], "pulados": []}
     medidas: dict = {}
     for p in edl.get("planos") or []:
-        if p.get("rampa") or (p.get("cobertura") or {}).get("olhar") == "produto":
-            continue
+        if p.get("rampa") or (p.get("cobertura") or {}).get("olhar") == "produto" or p.get("origem") == "apoio":
+            continue                                       # 22/12: apoio de banco não é outra câmera da cena (nem tem som)
         cruz = []
         for v in voz:
             a, b = max(float(p["t0"]), float(v["t0"])), min(float(p["t1"]), float(v["t1"]))

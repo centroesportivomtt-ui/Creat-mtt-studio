@@ -36,7 +36,9 @@
           "offset": { "type": "number", "default": 0, "description": "tempo_fonte = offset + tempo_no_arquivo (trechos cortados)." },
           "rotacao": { "type": "integer", "default": 0 },
           "fps": { "type": ["number", "null"] },
-          "gravado_em": { "type": ["string", "null"], "description": "Hora em que o arquivo começou a ser gravado (ISO 8601). A sincronia entre câmeras centra a busca na diferença entre dois arquivos (onda 4)." }
+          "gravado_em": { "type": ["string", "null"], "description": "Hora em que o arquivo começou a ser gravado (ISO 8601). A sincronia entre câmeras centra a busca na diferença entre dois arquivos (onda 4)." },
+          "origem": { "enum": ["projeto", "apoio"], "default": "projeto", "description": "22/12: apoio = arquivo de fora do projeto (banco de imagem com licença comercial ou imagem gerada), já copiado para o armazenamento do projeto. Sempre mudo." },
+          "licenca": { "type": ["object", "null"], "additionalProperties": false, "required": ["tipo", "fonte", "id"], "description": "22/12: de onde veio o arquivo de apoio e com que licença.", "properties": { "tipo": { "enum": ["pixabay", "pexels", "cc0", "pdm", "gerada_ia"] }, "nome": { "type": "string" }, "url": { "type": ["string", "null"] }, "fonte": { "type": "string" }, "id": { "type": "string" }, "pagina": { "type": ["string", "null"] }, "autor": { "type": ["string", "null"] } } }
         }
       }
     },
@@ -77,6 +79,9 @@
           "enquadre": { "$ref": "#/$defs/kf" },
           "seguir": { "enum": ["rosto", "nao"], "default": "nao", "description": "Bloco 6 (03/12): 'rosto' = enquadre automático do resolvedor. Fonte mais larga que a saída (9:16 x 1,05): a janela segue o rosto ao longo do plano (YuNet em CPU, cortes de cena, zona morta, teto de velocidade, suavização); sem rosto, o assunto que se mexe; sem nenhum, o centro de `enquadre`. Sem o modelo, fica o enquadre fixo e a montagem avisa." },
           "trajeto": { "type": "array", "description": "Bloco 6: trajetória pronta da janela [[s, cx, cy], ...] (s no tempo do clipe, como s0; cx/cy fração da fonte). Dois pontos com o mesmo s = corte seco. Linear entre pontos; o zoom continua o de `enquadre`.", "items": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 } },
+          "origem": { "enum": ["projeto", "apoio"], "default": "projeto", "description": "22/12: apoio = imagem de fora do projeto ilustrando a fala. As conferências de boca, voz e estabilização não valem para ele." },
+          "etiqueta": { "type": ["object", "null"], "additionalProperties": false, "required": ["pt", "en"], "description": "22/12: o que se vê no plano de apoio de fora, curto (carne na grelha / meat grill). Quem escolhe o som do plano lê daqui.", "properties": { "pt": { "type": "string", "maxLength": 80 }, "en": { "type": "string", "maxLength": 80 } } },
+          "reserva": { "type": ["object", "null"], "additionalProperties": false, "required": ["busca"], "description": "22/12: o que procurar em banco se a conferência reprovar o take deste plano de apoio.", "properties": { "busca": { "type": "string", "maxLength": 80 }, "busca_en": { "type": "string", "maxLength": 80 } } },
           "estab": { "enum": ["auto", "sim", "nao"], "default": "auto" },
           "estab_zoom": { "type": "number", "minimum": 1.0, "maximum": 1.16, "description": "Zoom extra FIXO da estabilização (pelo LK). Planos do mesmo take contínuo levam o mesmo valor, para o quadro não saltar de escala no corte. Sem ele, o motor escolhe entre 1,00 e 1,16 (ou o vidstab)." },
           "sat_comp": { "type": "number", "minimum": 1.0, "maximum": 1.4, "description": "17/12 (onda 12): compensação de saturação do plano, multiplicada depois do look (a conferência cor_medida mediu a saída mais pálida que a fonte sem a direção pedir). Sem ele, 1,0." },

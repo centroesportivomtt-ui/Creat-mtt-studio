@@ -225,7 +225,10 @@ def resolver_midias(con, arm, pid: str, v: str, lista: list[dict], trilhas: set[
                 d["motivo"] = EFEITO_DA_CASA if d["origem"] == "casa" else EFEITO_SEM_ARQUIVO
         else:
             ch = _chave_ok(pid, m["tipo"], m.get("chave"), trilhas)
-            if ch is None:
+            if isinstance(m.get("de_banco"), dict):          # 22/12: nunca o arquivo solto do banco, só onde ele mora
+                ch, lic = None, m["de_banco"]
+                d["motivo"] = "imagem de banco: a licença vale só dentro do filme" + (f"; original em {lic['pagina']}" if lic.get("pagina") else "")
+            elif ch is None:
                 d["motivo"] = FORA_DO_PROJETO
             elif not arm.existe(ch):
                 d["motivo"] = SEM_ARQUIVO
