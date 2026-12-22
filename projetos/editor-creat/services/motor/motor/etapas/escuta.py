@@ -20,7 +20,7 @@ transcrição refeita à mão (`ferramentas/retranscrever.py`, `large-v3`, beam 
   fino, o resto fica com a transcrição rápida, e a mesa diz isso. O projeto NUNCA vai a erro por causa do ouvido fino.
 
 Variáveis (todas opcionais): EDITOR_WHISPER_MODELO_FINO (turbo pela medição 1.11; large-v3 se couber; 0 ou vazio desliga),
-EDITOR_ESCUTA_LIMITE_MB (4500; 0 desliga a vigia), EDITOR_ESCUTA_THREADS (min(4, núcleos)), EDITOR_ESCUTA_TEMPO_S
+EDITOR_ESCUTA_LIMITE_MB (40% da memória do contêiner, de 4500 a 9000; 0 desliga a vigia), EDITOR_ESCUTA_THREADS (min(4, núcleos)), EDITOR_ESCUTA_TEMPO_S
 (240 + 2 x segundos de fala, teto 1800), EDITOR_ESCUTA_BEAM (5).
 """
 from __future__ import annotations
@@ -93,8 +93,19 @@ def modelo_fino(cfg=None) -> str:
     return "" if v in ("", "0") else v
 
 
+def limite_padrao_mb() -> int:
+    """22/12: o large-v3 passa de 4.500 MB em todo filme (medido no ar: 4.529 a 5.400), e com o teto fixo o ouvido fino morreu em 12 de 12
+    catálogos desde 20/12, com 24 GB no servidor: a transcrição rápida virou a única. O teto acompanha a memória do contêiner."""
+    from motor.etapas.montagem.comum import ler_cgroup
+    try:
+        total = int((ler_cgroup() or {}).get("mem_max") or 0) / 1e6
+    except Exception:  # noqa: BLE001 - sem ler o contêiner vale o teto apertado de sempre
+        total = 0
+    return int(min(9000, max(4500, total * 0.4)))
+
+
 def limite_mb() -> int:
-    return max(0, int(_num("EDITOR_ESCUTA_LIMITE_MB", 4500)))
+    return max(0, int(_num("EDITOR_ESCUTA_LIMITE_MB", limite_padrao_mb())))
 
 
 def threads() -> int:

@@ -448,3 +448,14 @@ def test_filme_irmao_nao_ouve_de_novo(projeto):
     r = catalogo.rodar(Contexto(con=con, cfg=config.carregar(), job={"id": "j2", "etapa": "catalogo", "projeto": "p_irmao", "alvo": None}, armazenamento=arm))
     assert r["clipes"] == 2 and projeto["registro"].read_text() == antes
     assert "Jacuípe" in arm.caminho_local("projetos/p_irmao/catalogo.txt").read_text()
+
+
+def test_teto_do_ouvido_fino_acompanha_a_memoria_do_servidor(monkeypatch):
+    """22/12: 4.500 MB fixos matavam o large-v3 em todo catálogo, num servidor de 24 GB."""
+    from motor.etapas.montagem import comum
+    monkeypatch.delenv("EDITOR_ESCUTA_LIMITE_MB", raising=False)
+    for total, teto in ((24_000_000_000, 9000), (16_000_000_000, 6400), (8_000_000_000, 4500), (None, 4500)):
+        monkeypatch.setattr(comum, "ler_cgroup", lambda *a, total=total, **k: {"mem_max": total})
+        assert ESC.limite_mb() == teto
+    monkeypatch.setenv("EDITOR_ESCUTA_LIMITE_MB", "3000")
+    assert ESC.limite_mb() == 3000
