@@ -543,3 +543,15 @@ def test_teto_por_chamada_passa_a_vez_ao_modelo_seguinte(monkeypatch):
     monkeypatch.setattr(G.CerebroGemini, "_fora_do_ar", {})
     t, uso = g._gerar("s", ["p"], prazo_s=170, tempo_s=80, pensar=True, rebaixar=1)
     assert t == "{}" and uso["modelo"] == "outro" and [v[0] for v in vistos] == ["lento", "outro"] and max(v[1] for v in vistos) <= 80
+
+
+def test_preco_confirmado_volta_a_legenda_que_estava_muda():
+    """22/12 (batida): «49 centavos» da Coca ficou sem legenda por dúvida; o Gemini ouviu, e o conserto devolve."""
+    pp = {"C01": [[1.0, 1.4, "Coca-Cola", 0.85], [1.5, 2.3, "49", 0.85], [2.3, 2.7, "centavos,", 0.85], [3.0, 3.4, "chega", 0.99]]}
+    ouv = {"C01": {"trocas": [{"s": 1.5, "e": 2.7, "de": "R $49 ,00.", "para": "49 centavos,"}]}}
+    edl = {"voz": [{"id": "B1", "fonte": "C01", "s0": 1.45, "s1": 2.8, "t0": 0.0, "t1": 1.35, "vel": 1.0, "texto": "x"},
+                   {"id": "B2", "fonte": "C01", "s0": 2.95, "s1": 3.5, "t0": 1.35, "t1": 1.9, "vel": 1.0, "texto": "chega"}],
+           "legendas": {"palavras": [[1.4, 1.8, "chega", 0]]}}
+    assert LO.velhas(edl, ouv, pp) == [] and [x["peca"] for x in LO.mudas(edl, ouv, pp)] == ["B1"]
+    LO.refazer(edl, {"B1"}, pp)
+    assert OC.valores(" ".join(w[2] for w in edl["legendas"]["palavras"])) == OC.valores("49 centavos") and LO.mudas(edl, ouv, pp) == []

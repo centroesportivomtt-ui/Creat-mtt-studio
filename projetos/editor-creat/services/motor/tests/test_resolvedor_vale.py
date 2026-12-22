@@ -278,3 +278,37 @@ def test_v173_4_comeco_fica_depois_do_vale(material, tmp_path, dados):
     # "resto de palavra" de comeco_colado), que só some voltando até uma pausa de verdade: vai colada para a direção decidir
     c = _conferir(material, edl, tmp_path)
     assert "cai no meio de um som" not in c["detalhe"] and "70 ms depois de outra fala" in c["detalhe"], c["detalhe"]
+
+
+def _env_com_pausa(antes_s, pausa_s, depois_s, voz=-10.0, sala=-38.0):
+    import numpy as np
+    n = lambda s: int(round(s / 0.01))                                                    # noqa: E731
+    return np.array([voz] * n(antes_s) + [sala] * n(pausa_s) + [voz] * n(depois_s) + [sala] * n(0.5), np.float32), n(antes_s)
+
+
+def test_corte_na_pausa_nao_corta_palavra_com_o_relogio_errado():
+    """22/12 (batida, v17): a transcrição dizia que «então» começava 0,4 s antes; o corte estava no silêncio entre as palavras."""
+    from motor.etapas.qa import fala_cortada as FC
+    v = {"id": "B1"}
+    env, i = _env_com_pausa(1.0, 0.18, 0.4)
+    m = FC.medir_corte(env, i + 4)
+    assert m["pausa_ms"] == 180
+    assert FC.reguas_do_fim(v, 10.0, m, [[9.7, 10.44, "então,"]], None, None)[0] == []
+    # a oclusão de um «t» (80 ms) continua sendo palavra cortada, e a voz ativa também
+    env, i = _env_com_pausa(1.0, 0.08, 0.4)
+    assert FC.reguas_do_fim(v, 10.0, FC.medir_corte(env, i + 4), [[9.7, 10.44, "então,"]], None, None)[0]
+    env, i = _env_com_pausa(1.0, 0.30, 0.4)
+    assert FC.reguas_do_fim(v, 10.0, FC.medir_corte(env, i - 10), [[9.7, 10.44, "então,"]], None, None)[0]
+    # o preço falado com pausa («2 ... 99») só pode ser partido quando a peça seguinte o completa
+    m = FC.medir_corte(env, i + 5)
+    preco = [[9.7, 11.4, "2,99,"]]
+    assert FC.reguas_do_fim(v, 10.0, m, preco, None, None)[0] and not FC.reguas_do_fim(v, 10.0, m, preco, None, None, True)[0]
+
+
+def test_segue_no_filme_so_quando_a_seguinte_retoma_a_mesma_gravacao():
+    from motor.etapas.qa import fala_cortada as FC
+    a = {"id": "A", "fonte": "C1", "s0": 1.0, "s1": 2.0, "t0": 0.0, "t1": 1.0, "vel": 1.0}
+    b = {"id": "B", "fonte": "C1", "s0": 2.16, "s1": 3.0, "t0": 1.0, "t1": 1.84, "vel": 1.0}
+    assert FC.segue_no_filme([a, b], a)
+    assert not FC.segue_no_filme([a, {**b, "s0": 2.9}], a) and not FC.segue_no_filme([a, {**b, "fonte": "C2"}], a)
+    assert not FC.segue_no_filme([a, {**b, "t0": 1.3}], a) and not FC.segue_no_filme([a], a)

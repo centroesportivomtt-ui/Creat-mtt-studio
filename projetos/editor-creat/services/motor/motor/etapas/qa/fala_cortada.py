@@ -182,6 +182,10 @@ def envelope_db(x: np.ndarray, sr: int) -> np.ndarray:
 # 150 ms seguintes -32,5 (mediana) -> calmo. Quem corta (audio_vales.medir_corte) passa o mesmo piso do arquivo: a mesma régua.
 CONTRASTE_DB = 10.0
 DEPOIS_CALMO_S = 0.15
+# 22/12 (batida, v17: quatro pontas acusadas de cortar palavra, todas no silêncio de 160 a 280 ms entre duas palavras): o começo da palavra
+# na transcrição erra uns décimos. Corte no meio de uma pausa deste tamanho não corta palavra: a oclusão de «t», «p» e «k» fica abaixo de 100 ms.
+PAUSA_DE_VERDADE_MS = 130
+SEGUE_NO_FILME_S = 0.35        # a peça seguinte retoma a mesma gravação a até isto: só a pausa saiu
 
 
 def piso_da_fonte(env_arquivo: np.ndarray) -> float | None:
@@ -219,7 +223,16 @@ def medir_corte(env: np.ndarray, i_corte: int, piso_fonte: float | None = None) 
             if np.all(depois[k:k + 3] < lim_calmo):
                 cauda = int(round(k * PASSO * 1000))
                 break
-    out = {"ativo": bool(ativo), "cauda_ms": cauda, "no_corte_db": round(no_corte - ref, 1)}
+    quieto = np.asarray(env) < min(lim_ativo, ref - 12.0)       # 12 dB abaixo da voz: barulho da loja perto da voz não é pausa
+    ini = next((k for k in range(i_corte, min(len(env), i_corte + 3)) if quieto[k]), None)        # a pausa começa no corte (até 20 ms)
+    a = b = ini if ini is not None else i_corte
+    while ini is not None and a > 0 and quieto[a - 1]:
+        a -= 1
+    while ini is not None and b < len(env) and quieto[b]:
+        b += 1
+    encosta = b > a and not ativo and no_corte - ref <= -12.0
+    out = {"ativo": bool(ativo), "cauda_ms": cauda, "no_corte_db": round(no_corte - ref, 1),
+           "pausa_ms": int(round((b - a) * PASSO * 1000)) if encosta and (contraste or ref > -35.0) else 0}
     if emprestado:
         out["piso_fonte_db"] = round(float(piso_fonte), 1)
     return out
@@ -374,11 +387,22 @@ def _parecida(a: str, b: str) -> bool:
     return a == b or (len(b) >= 3 and (a in b or b in a)) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
 
 
-def reguas_do_fim(v: dict, fim: float, m: dict | None, pal: list | None, ouvida: bool | None, ultima: str | None) -> tuple[list[str], str | None]:
+def segue_no_filme(voz: list[dict], v: dict) -> bool:
+    """A peça seguinte do filme encosta nesta e retoma a mesma gravação logo adiante: entre as duas só saiu uma pausa."""
+    fim = fim_na_fonte(v)
+    return any(x is not v and x.get("fonte") == v.get("fonte") and abs(float(x["t0"]) - float(v["t1"])) < COLADA_T_S
+               and 0.0 <= float(x["s0"]) - fim <= SEGUE_NO_FILME_S for x in voz)
+
+
+def reguas_do_fim(v: dict, fim: float, m: dict | None, pal: list | None, ouvida: bool | None, ultima: str | None,
+                  segue: bool = False) -> tuple[list[str], str | None]:
     """Função pura: réguas 2, 3 e 4 para o fim de uma peça -> (motivos de reprovação, observação ou None).
-    `m` = medir_corte no fim; `pal` = palavras da fonte [[s, e, palavra...]]; `ouvida` = última palavra ouvida no mix."""
+    `m` = medir_corte no fim; `pal` = palavras da fonte [[s, e, palavra...]]; `ouvida` = última palavra ouvida no mix; `segue` =
+    `segue_no_filme` (o preço falado com pausa, «2 ... 99», só pode ser partido quando a peça seguinte o completa)."""
     motivos, obs = [], None
     dentro = next((w for w in pal or [] if w[0] + 0.04 < fim < w[1] - 0.05), None)
+    if dentro is not None and int((m or {}).get("pausa_ms") or 0) >= PAUSA_DE_VERDADE_MS and (segue or not any(ch.isdigit() for ch in str(dentro[2]))):
+        dentro = None
     seguinte = next((w[0] for w in pal or [] if w[0] >= fim - 0.03), None)
     if dentro is not None:
         motivos.append(f"o corte cai dentro da palavra «{str(dentro[2]).strip()}», faltam {int((dentro[1] - fim) * 1000)} ms")
@@ -569,7 +593,7 @@ def checar(c):
         item.update(m)
         if v["fonte"] not in pal_cache:
             pal_cache[v["fonte"]] = _palavras_fonte(c, v["fonte"])
-        motivos, o = reguas_do_fim(v, fim, m, pal_cache[v["fonte"]], ouvida, ultima)
+        motivos, o = reguas_do_fim(v, fim, m, pal_cache[v["fonte"]], ouvida, ultima, segue_no_filme(voz, v))
         for mot in motivos:
             probs.append({"id": v["id"], "onde": "fim", "t": round(float(v["t1"]), 2), "fonte": v["fonte"], "s": round(fim, 2),
                           "palavra": _palavra(v.get("texto")), "motivo": mot, "regua": "cauda" if "sílaba" in mot else

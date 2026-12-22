@@ -663,7 +663,9 @@ def checar(c):
         ped = " ".join(str(x.get("texto") or "") for x in (getattr(c, "contexto", None) or {}).get("pedidos") or [] if isinstance(x, dict))
         OC.garantir(edl, getattr(c, "cfg", None), dicas=dicas_do_pedido({"texto": ped}) if ped.strip() else None, contexto=ped)
         sit = LO.situacao(edl, c.fontes)
-        pecas = LO.velhas(edl, LO.ouvidos(edl, c.fontes), palavras_das_fontes(edl, c.fontes))
+        ouv, ditas = LO.ouvidos(edl, c.fontes), palavras_das_fontes(edl, c.fontes)
+        pecas = LO.velhas(edl, ouv, ditas)
+        pecas += LO.mudas(edl, ouv, ditas) if pecas else []
     except Exception:  # noqa: BLE001 - sem o segundo ouvido vale a régua de sempre
         pecas = []
     pp = palavras_das_fontes(edl, c.fontes)

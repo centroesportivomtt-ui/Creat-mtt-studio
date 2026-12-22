@@ -93,7 +93,7 @@ def reprovadas(edl: dict, envs: dict, offs: dict, pals: dict, aceita=None) -> li
         env, off = envs[v["fonte"]], float(offs.get(v["fonte"], 0.0))
         fim = FC.fim_na_fonte(v)
         m = AV.medir_corte(env, fim - off) if len(env.get("db_cheio", [])) else None
-        motivos, _ = FC.reguas_do_fim(v, fim, m, pals.get(v["fonte"]), None, None)
+        motivos, _ = FC.reguas_do_fim(v, fim, m, pals.get(v["fonte"]), None, None, FC.segue_no_filme(voz, v))
         if motivos:
             probs.append({"id": v["id"], "onde": "fim", "t": round(float(v["t1"]), 2), "fonte": v["fonte"], "s": round(fim, 2),
                           "palavra": FC._palavra(v.get("texto")), "motivo": "; ".join(motivos), "regua": "cauda_palavra"})

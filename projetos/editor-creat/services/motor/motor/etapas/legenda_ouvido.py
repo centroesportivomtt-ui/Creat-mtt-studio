@@ -115,6 +115,23 @@ def velhas(edl: dict, ouv: dict, pp: dict) -> list[dict]:
     return out
 
 
+def mudas(edl: dict, ouv: dict, pp: dict) -> list[dict]:
+    """Peça falada que ficou SEM legenda porque o número era dúvida, e o segundo ouvido confirmou o número («49 centavos» da Coca, batida de
+    22/12). Nunca segura filme sozinha (legenda tirada de propósito é escolha): só vai junto quando a legenda já vai ser refeita."""
+    from motor.etapas.ouvido_cerebro import valores
+    pal = (edl.get("legendas") or {}).get("palavras") or []
+    out = []
+    for v in edl.get("voz") or []:
+        s0, s1 = float(v["s0"]), float(v["s1"])
+        fala = [w for w in pp.get(v.get("fonte")) or [] if s0 <= _meio(w) <= s1]
+        if _da_peca(v, pal) or not valores(" ".join(str(w[2]) for w in fala)):
+            continue
+        t = next((t for t in (ouv.get(v.get("fonte")) or {}).get("trocas") or [] if valores(str(t.get("para") or "")) and s0 <= float(t["s"]) + 0.2 and float(t["s"]) < s1), None)
+        if t:
+            out.append({"peca": v["id"], "t0": round(float(v["t0"]), 2), "de": "sem legenda", "para": " ".join(str(w[2]) for w in fala)[:80]})
+    return out
+
+
 def _destacar(antes: list, novas: list) -> None:
     """A palavra grande continua no mesmo ponto do filme quando ainda vale; a que não vende nada perde o destaque. No lugar."""
     for w in antes:
