@@ -68,6 +68,28 @@ class _SoHostsConhecidos(urllib.request.HTTPRedirectHandler):
 _abridor = urllib.request.build_opener(_SoHostsConhecidos)
 
 
+def _aos_poucos(f, fim: float, demorou: str):
+    """Os pedaços da resposta, sem passar de `fim`. `read` só volta com o bloco cheio: um servidor que manda um byte por segundo segurava a
+    leitura muito além do teto. `read1` volta com o que chegou, e cada espera por mais só vai até o que resta do prazo."""
+    ler = getattr(f, "read1", None) or f.read
+    meia = getattr(getattr(getattr(f, "fp", None), "raw", None), "_sock", None)
+    while True:
+        resta = fim - time.monotonic()
+        if resta <= 0:
+            raise ErroRede(demorou)
+        try:
+            meia.settimeout(min(TEMPO_S, resta))
+        except (AttributeError, OSError):                    # resposta de teste, ou conexão que já fechou
+            pass
+        try:
+            bloco = ler(1 << 18)
+        except TimeoutError:
+            raise ErroRede(demorou) from None
+        if not bloco:
+            return
+        yield bloco
+
+
 class Rede:
     """`abrir(Request, timeout)` é injetável (testes)."""
     _descanso: dict = {}                                # host -> instante (monotonic) até quando ninguém bate nele
@@ -90,12 +112,13 @@ class Rede:
             raise Recuo(f"{host} pediu para esperar")
         rq = urllib.request.Request(url, headers={"User-Agent": UA, **(cabecalhos or {})})
         trava = next((t for h, t in self._travas.items() if host.endswith(h)), None)
+        fim = time.monotonic() + tempo_s
         if trava and not trava.acquire(timeout=max(0.1, tempo_s)):
             raise ErroRede(f"{host}: a vez não chegou a tempo")
         try:
             if self.descansando(host):                       # quem estava na frente pode ter ouvido o «espere» enquanto este aguardava
                 raise Recuo(f"{host} pediu para esperar")
-            with self._abrir(rq, timeout=tempo_s) as f:
+            with self._abrir(rq, timeout=max(0.1, fim - time.monotonic()) if trava else tempo_s) as f:
                 return ler(f)
         except urllib.error.HTTPError as e:
             if e.code in (429, 503):
@@ -122,7 +145,16 @@ class Rede:
     def json(self, url: str, params: dict | None = None, cabecalhos: dict | None = None, *, tempo_s: float = TEMPO_S) -> dict:
         if params:
             url = f"{url}?{urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})}"
-        bruto = self._pedir(url, cabecalhos, lambda f: f.read(JSON_MAX + 1), tempo_s)
+        fim = time.monotonic() + tempo_s
+
+        def ler(f):
+            tudo = bytearray()
+            for bloco in _aos_poucos(f, fim, "a resposta demorou demais"):
+                tudo += bloco
+                if len(tudo) > JSON_MAX:
+                    break
+            return bytes(tudo)
+        bruto = self._pedir(url, cabecalhos, ler, tempo_s)
         host = urllib.parse.urlsplit(url).hostname
         if len(bruto) > JSON_MAX:
             raise ErroRede(f"{host}: resposta grande demais")
@@ -143,12 +175,10 @@ class Rede:
         def ler(f):
             n = 0
             with open(destino, "wb") as g:
-                while bloco := f.read(1 << 18):
+                for bloco in _aos_poucos(f, fim, "o arquivo demorou demais"):
                     n += len(bloco)
                     if n > teto:
                         raise ErroRede(f"arquivo maior que {teto_mb:.0f} MB")
-                    if time.monotonic() > fim:
-                        raise ErroRede("o arquivo demorou demais")
                     g.write(bloco)
             if not n:
                 raise ErroRede("arquivo vazio")

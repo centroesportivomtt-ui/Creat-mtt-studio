@@ -50,8 +50,15 @@ def _raiz(w: str) -> str:
     return w[:-1] if w.endswith("s") and len(w) > 3 else w
 
 
+_CHA = re.compile(r"\bch(?:ã|a\u0303)(s?)\b", re.I)          # «chã» é carne e «chá» é bebida: sem acento seriam a mesma palavra
+
+
+def _palavras(t) -> list[str]:
+    return norm(_CHA.sub(r"chan\1", str(t or "")).replace("-", " ")).split()
+
+
 def _tokens(t) -> list[str]:
-    return [_raiz(w) for w in norm(str(t or "").replace("-", " ")).split()]
+    return [_raiz(w) for w in _palavras(t)]
 
 
 def _serve(m: dict, fontes: dict, conceitos: dict) -> bool:
@@ -86,7 +93,14 @@ def _catalogo(arq: str, _marca: float) -> dict:
     for m in itens.values():
         for c in m["conceitos"]:
             por.setdefault(c, []).append(m)
-    return {"fontes": d["fontes"], "conceitos": conceitos, "itens": itens, "indice": indice, "nao": nao, "por": por}
+    x = d.get("compostos") or {}
+    compostos = {lingua: frozenset(tuple(_tokens(t)) for t in x.get(lingua) or []) for lingua in indice}
+    exige = {c: {tuple(_tokens(t)): tuple(ps) for t, ps in (x.get("exige") or {}).items()} for c, x in conceitos.items()}
+    # nomes que não têm imagem aqui, mas são o mesmo produto quando é ele que o cliente vende («Muçarela» e queijo)
+    vende = {tuple(_tokens(t)): c for c, x in conceitos.items() for t in x.get("vende") or []}
+    miudos = {k: frozenset(_raiz(w) for w in x.get(k) or []) for k in ("partes", "bichos")}
+    return {"fontes": d["fontes"], "conceitos": conceitos, "itens": itens, "indice": indice, "nao": nao, "por": por, "compostos": compostos, "miudos": miudos,
+            "exige": exige, "vende": vende}
 
 
 def catalogo() -> dict:
@@ -95,7 +109,8 @@ def catalogo() -> dict:
         return _catalogo(str(ARQ), ARQ.stat().st_mtime)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         log.warning("prateleira ilegível (%s): o apoio segue só com os bancos de fora", type(e).__name__)
-        return {"fontes": {}, "conceitos": {}, "itens": {}, "indice": {"pt": {}, "en": {}}, "nao": {}, "por": {}}
+        return {"fontes": {}, "conceitos": {}, "itens": {}, "indice": {"pt": {}, "en": {}}, "nao": {}, "por": {},
+                "compostos": {"pt": frozenset(), "en": frozenset()}, "miudos": {"partes": frozenset(), "bichos": frozenset()}, "exige": {}, "vende": {}}
 
 
 def item(ref) -> dict | None:
@@ -119,36 +134,122 @@ def _acha(ts: list[str], sub: list[str]) -> list[int]:
     return [i for i in range(len(ts) - n + 1) if ts[i:i + n] == sub] if n else []
 
 
-def conceitos_de(texto, lingua: str = "pt") -> list[str]:
-    """Os conceitos citados, na ordem, com o termo mais comprido na frente («batata frita» não é «batata»). Ocorrência que faz parte de um
-    contexto proibido do conceito («pão duro», «manga da camisa») não conta; «+palavra» no `nao` proíbe em qualquer ponto da frase."""
+# «copo DE leite» é leite; «sabão DE coco», «caldo DE galinha», «coração DE boi» não são a comida nem o bicho. Antes do «de» só valem medida,
+# vasilha e modo de ver; nome de planta aceita ainda o pé e a roça; bicho vivo só o rebanho
+_MEDIDA = {"vivo": "criacao criador fazenda rebanho manada pasto foto imagem close cena plano grupo monte cheio",
+           "comida": "a as o os um uma close detalhe imagem foto cena plano prato copo caneca taca xicara garrafa jarra pote tigela cumbuca travessa cesta cesto caixa caixote pacote saco "
+                     "sacola bandeja cartela tabua panela frigideira assadeira forma mesa balcao pilha monte porcao punhado colher colherada pitada pedaco fatia rodela metade tira cubo naco lasca posta gomo cacho "
+                     "peca barra tablete bola escorrido quilo kilo kg grama litro duzia lote variedade tipo mistura cheio cheia farto farta repleto repleta cor cheiro aroma gosto gosta gostar "
+                     "falar falando fala precisa preciso atras perto lado depois antes hora pausa intervalo dia cima dentro fio espeto espetinho churrasco assado bife corte tamanho preparo ponto mulher homem "
+                     "pessoa gente familia mao maos ceia almoco jantar lanche receita comida bebida refeicao rei"}
+_MEDIDA["planta"] = _MEDIDA["comida"] + " pe plantacao colheita lavoura pomar horta safra feira banca folha ramo maco"
+_MEDIDA = {k: frozenset(_tokens(v)) for k, v in _MEDIDA.items()}
+_DE = ("de", "do", "da", "dos", "das")
+_DEPOIS = [_tokens(t) for t in ("em po", "em lata", "em conserva", "em calda", "em capsula", "em flocos", "enlatado", "enlatada", "instantaneo", "desidratado", "liofilizado", "vegetal")]
+
+
+def _outra_coisa(ts: list[str], i: int, fim: int, parte: str | None) -> bool:
+    """O termo em ts[i:fim] só completa o nome de outra coisa? «sabor uva», «gelatina de morango», «milho em lata»."""
+    if i and (ts[i - 1] == "sabor" or ts[max(0, i - 2):i] == ["sabor", "de"]):
+        return True
+    if not parte:
+        return False
+    if i > 1 and ts[i - 1] in _DE and ts[i - 2] not in _MEDIDA[parte]:
+        return True
+    return any(ts[fim:fim + len(d)] == d for d in _DEPOIS)
+
+
+def _composto(cat: dict, ts: list[str], i: int, lingua: str) -> int:
+    """Quantas palavras, a partir de `i`, são um nome que a prateleira não mostra («pé de moleque», «língua de boi»). 0 = nenhuma."""
+    m = cat["miudos"]
+    if lingua == "pt" and ts[i] in m["partes"]:
+        j = i + 1 + (ts[i + 1:i + 2] != [] and ts[i + 1] in _DE)
+        if j < len(ts) and ts[j] in m["bichos"]:
+            return j + 1 - i
+    return next((n for n in range(min(TERMO_MAX, len(ts) - i), 0, -1) if tuple(ts[i:i + n]) in cat["compostos"][lingua]), 0)
+
+
+def _ler(texto, lingua: str = "pt", termos: dict | None = None) -> tuple[list[str], set[int]]:
+    """(conceitos citados, na ordem; posições das palavras que parecem um conceito e são outra coisa). `termos` recebe {posição: (quantas
+    palavras, conceito)} de cada termo aceito. O termo mais comprido vem na frente
+    («batata frita» não é «batata»; «pão de queijo» não é pão nem queijo). Ocorrência que faz parte de um contexto proibido do conceito
+    («pão duro», «manga da camisa») não conta; «+palavra» no `nao` proíbe em qualquer ponto da frase."""
     cat, ts = catalogo(), _tokens(texto)
     indice, preso = cat["indice"][lingua], {}
     achados: list[str] = []
+    barradas: set[int] = set()
     i = 0
     while i < len(ts):
-        for n in range(min(TERMO_MAX, len(ts) - i), 0, -1):
+        composto, passo, daqui = _composto(cat, ts, i, lingua), 1, set()
+        for n in range(min(TERMO_MAX, len(ts) - i), composto, -1):
             c = indice.get(tuple(ts[i:i + n]))
-            if c is None:
+            if c is None or c in daqui:                      # «milho verde em lata» barrado não volta como «milho»
                 continue
             if c not in preso:
                 preso[c] = {p for sub, solta in cat["nao"].get(c, []) for j in _acha(ts, sub)
                             for p in (range(len(ts)) if solta else range(j, j + len(sub)))}
-            if any(p in preso[c] for p in range(i, i + n)):
+            if any(p in preso[c] for p in range(i, i + n)) or (lingua == "pt" and _outra_coisa(ts, i, i + n, cat["conceitos"][c].get("parte"))):
+                barradas |= set(range(i, i + n))
+                daqui.add(c)
                 continue
             if c not in achados:
                 achados.append(c)
-            i += n - 1
+            barradas -= set(range(i, i + n))
+            if termos is not None:
+                termos[i] = (n, c)
+            passo = n
             break
-        i += 1
-    return achados
+        else:
+            if composto:
+                barradas |= set(range(i, i + composto))
+                passo = composto
+        i += passo
+    return achados, barradas
+
+
+def conceitos_de(texto, lingua: str = "pt") -> list[str]:
+    return _ler(texto, lingua)[0]
+
+
+def leitura(texto) -> list[tuple[str, str]]:
+    """O texto para o dicionário de busca (consultas.py): [("pt", palavra) ou ("en", nome do conceito)]. Saem as palavras que parecem uma coisa
+    e são outra («o coração de boi tá barato» não fala de boi), e o termo que muda o sentido da palavra vira o conceito («peça de boi» é
+    corte de carne; «café da manhã» não é só café)."""
+    cat, termos = catalogo(), {}
+    _, fora = _ler(texto, termos=termos)
+    ws, out, i = _palavras(texto), [], 0
+    while i < len(ws):
+        n, c = termos.get(i, (1, None))
+        sos = {cat["indice"]["pt"].get((_raiz(w),)) for w in ws[i:i + n]} - {None} if n > 1 else set()
+        if (sos and c not in sos or n > 1 and tuple(map(_raiz, ws[i:i + n])) in cat["exige"].get(c, {})) and cat["conceitos"][c].get("en"):
+            out.append(("en", cat["conceitos"][c]["en"][0]))
+        else:
+            out += [("pt", ws[k]) for k in range(i, i + n) if k not in fora]
+        i += n
+    return out
+
+
+def so_engano(texto) -> bool:
+    """A frase só tem nome que parece uma coisa e é outra («língua de boi», «sabão de coco»)?"""
+    cs, fora = _ler(texto)
+    return bool(fora) and not cs
+
+
+def vendidos(produtos) -> set[str]:
+    """Os conceitos dos produtos do cliente e os que mostram a mesma coisa (picanha e bife; chã de fora e carne crua)."""
+    tudo = catalogo()
+    cat, cs = tudo["conceitos"], {c for p in produtos or () for c in conceitos_de(p)}
+    for ts in map(_tokens, produtos or ()):
+        cs |= {c for t, c in tudo["vende"].items() if _acha(ts, list(t))}
+    perto = {x for c in cs for x in (cat[c].get("parente"), *(cat[c].get("irmao") or ())) if x}
+    return cs | perto | {c for c, x in cat.items() if x.get("parente") in cs or cs & set(x.get("irmao") or ())}
 
 
 # palavra que pode abrir a busca sem ser o assunto dela («close de batata», «mulher bebendo café»)
 _ABRE = set(_tokens("a as o os um uma uns umas de da do das dos com sem no na nos nas em e ao aos para por sobre close detalhe imagem cena plano prato pratos copo "
                     "taca xicara garrafa jarra pote tigela cesta caixa pilha monte porcao pedaco fatia fatias mesa mulher homem pessoa pessoas gente jovem moca rapaz alguem "
                     "senhor senhora muito muita muitos muitas varias varios bem mais belo bela lindo linda grande pequeno fresco fresca frescos frescas quente quentinho "
-                    "gelado gelada dourado dourada suculento suculenta cheio cheia comida alimento assando grelhando comendo bebendo servindo segurando pegando fazendo preparando "
+                    "gelado gelada dourado dourada suculento suculenta cheio cheia peca corte bandeja quilo comida alimento assando grelhando comendo bebendo servindo segurando pegando fazendo preparando "
                     "tomando colocando cru crua novo nova bom boa bebida folha folhas dia belas lindas"))
 
 
@@ -171,8 +272,8 @@ def entender(x: dict) -> tuple[list[str], str | None]:
     """(conceitos da frase, o principal). O principal é o da palavra falada, quando a busca fala dele; senão o primeiro da busca que é
     coisa (o ambiente só decide sozinho)."""
     busca, palavra = str(x.get("busca") or ""), str(x.get("palavra") or "")
-    cs = conceitos_de(busca)
-    do_ingles = not cs and bool(x.get("busca_en"))
+    cs, enganos = _ler(busca)
+    do_ingles = not cs and not enganos and bool(x.get("busca_en"))      # «coração de boi» não vira o coração do «beef heart»
     if do_ingles:
         cs = conceitos_de(x["busca_en"], "en")
     if not cs:
@@ -183,6 +284,21 @@ def entender(x: dict) -> tuple[list[str], str | None]:
     if do_ingles or _abre_com_outra_coisa(busca, cs):
         return cs, None
     return cs, next((c for c in cs if "a" not in _classe(c)), cs[0])
+
+
+def _pede(x: dict, c: str) -> list[tuple[str, ...]]:
+    """O que a imagem do conceito `c` tem de mostrar nesta frase: «suco de laranja» não aceita o suco de limão, «salmão» não aceita outro peixe."""
+    exige, out = catalogo()["exige"].get(c) or {}, []
+    for t in (x.get("busca"), x.get("palavra")) if exige else ():
+        termos: dict = {}
+        _ler(t, termos=termos)
+        ts = _tokens(t)
+        out += [exige[k] for i, (n, d) in termos.items() if d == c and (k := tuple(ts[i:i + n])) in exige]
+    return out
+
+
+def _mostra(m: dict, pede: list[tuple[str, ...]]) -> bool:
+    return all(any(w.startswith(ps) for w in _tokens(m["pt"])) for ps in pede)
 
 
 # ---------------------------------------------------------------- a escolha
@@ -223,31 +339,39 @@ def descansar(cfg, ref: str, *, mudou: bool = True) -> None:
     _anotar(cfg, "fora", ref, int(time.time() + (DESCANSO_S if mudou else DESCANSO_REDE_S)))
 
 
+NOTA_PERTO = 1.5                                           # a imagem que é mais disto e a que também tem isto: pouco para repetir a mesma em todo filme
+
+
 def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=()) -> list[dict]:
-    """Os itens que servem para a frase, melhor primeiro. `usados` = refs já no filme. Entre os que empatam, o que outros filmes não
-    usaram (ou usaram há mais tempo) vem antes, e o resto é sorteado pelo projeto: o mesmo filme escolhe sempre igual."""
+    """Os itens que servem para a frase, melhor primeiro. `usados` = refs já no filme. Entre os que servem quase igual
+    (até NOTA_PERTO da melhor), o que outros filmes não usaram, ou usaram há mais tempo, vem antes; depois a nota, e o resto é sorteado
+    pelo projeto. O que este filme já usou continua sendo o dele."""
     cs, principal = entender(x)
     if not principal:
         return []
     cat, est, agora = catalogo(), _ler_estado(cfg) if cfg is not None else {"usos": {}, "fora": {}}, time.time()
     # o que o cliente vende não aparece nem de coadjuvante: a brasa com picanha em cima não entra no filme que vende picanha
-    vende = {c for p in produtos or () for c in conceitos_de(p)} - {principal}
+    vende = vendidos(produtos)
+    if principal in vende:
+        return []
     de_natal = bool(NATAL & set(cs)) or bool(NATAL & set(conceitos_de(x.get("palavra"))))
     out = []
     # conceito sem item próprio aponta para o parente que não engana (picanha: bife grelhado; chimichurri: ervas frescas)
     onde = principal if cat["por"].get(principal) else str(cat["conceitos"][principal].get("parente") or principal)
+    pede = _pede(x, principal)
     for m in cat["por"].get(onde, []):
         meus = set(m["conceitos"])
-        if m["id"] in usados or meus & vende or ("natal" in meus and not de_natal):
+        if not _mostra(m, pede) or m["id"] in usados or meus & vende or ("natal" in meus and not de_natal):
             continue
         if float(est["fora"].get(m["id"]) or 0) > agora:
             continue
         nota = 2.0 * len(meus & set(cs)) + (1.5 if m["conceitos"][0] == onde else 0.0)
         uso = est["usos"].get(m["id"])
-        quando = uso[1] if isinstance(uso, list) and len(uso) == 2 and uso[0] != projeto else 0
+        quando = 0 if not (isinstance(uso, list) and len(uso) == 2) else -1 if uso[0] == projeto else uso[1]
         sorte = hashlib.sha1(f"{projeto}:{m['id']}".encode()).hexdigest()
-        out.append(((-nota, quando, sorte), m))
-    return [m for _, m in sorted(out, key=lambda t: t[0])]
+        out.append((nota, quando, sorte, m))
+    melhor = max((nota for nota, *_ in out), default=0.0)
+    return [m for *_, m in sorted(out, key=lambda t: (melhor - t[0] > NOTA_PERTO, t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
 
 
 def achado(m: dict) -> dict:
@@ -263,8 +387,13 @@ def busca_na_fala(texto) -> dict | None:
     """A fala crua (sem frase do diretor: o conserto) nomeia algo daqui? Só conceito que não engana sozinho: gente, ambiente e palavra de
     dois sentidos («conta», «hora», «amor») ficam de fora."""
     cat = catalogo()
-    cs = [c for c in conceitos_de(texto) if not _classe(c) and (cat["por"].get(c) or cat["conceitos"][c].get("parente"))]
-    return {"busca": " ".join(cat["conceitos"][c]["nome"] for c in cs[:2]), "busca_en": cat["conceitos"][cs[0]]["en"][0]} if cs else None
+    termos, ts, dito = {}, _tokens(texto), {}
+    achados, _ = _ler(texto, termos=termos)
+    for i, (n, c) in termos.items():                        # «ovo frito» segue como foi dito: a imagem tem de ser de ovo frito
+        if tuple(ts[i:i + n]) in cat["exige"].get(c, {}):
+            dito.setdefault(c, " ".join(ts[i:i + n]))
+    cs = [c for c in achados if not _classe(c) and (cat["por"].get(c) or cat["conceitos"][c].get("parente"))]
+    return {"busca": " ".join(dito.get(c) or cat["conceitos"][c]["nome"] for c in cs[:2]), "busca_en": cat["conceitos"][cs[0]]["en"][0]} if cs else None
 
 
 # ---------------------------------------------------------------- o que o diretor lê

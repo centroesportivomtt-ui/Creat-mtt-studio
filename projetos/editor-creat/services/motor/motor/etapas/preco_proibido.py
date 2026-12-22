@@ -33,8 +33,10 @@ RE_PRECO = re.compile(rf"(?:\b(?:de\s+)?(?:por|so|só|apenas|a partir de|de)\s+)
                       rf"|(?:\ba\s+partir\s+de|(?<=\bleve )por|(?<=\bsai )por)\s+(?!(?:19|20)\d\d\b)(?:{_NUM})(?![\d.,/:]*\d)(?:\s*(?:o|a|cada)\s*(?:kg|quilo|unidade|un)\b"
                       rf"|\s+cada\b|(?=\s*[!.]?\s*$))", re.I)
 _MARCA = re.compile(r"^(?:reais|real|centavos?|quilo|kg)$")
+_UNIDADE = re.compile(r"^(?:quilo|kg|unidade|pacote|litro|lata|garrafa|caixa|duzia|bandeja|peca|cartela|pote|saco)$")
 _VALOR = re.compile(r"^(?:\d[\d ]*|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|"
                     r"vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento)$")
+_DEZENAS = frozenset(("dez", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"))
 _COLA = frozenset(("e", "o", "a", "por", "com", "um", "uma"))
 SEM_TEXTO_DE_TELA = ("legenda",)
 
@@ -70,7 +72,7 @@ def _plano(x, linhas: bool = False) -> str:
 
 
 def palavras(textos: list[str]) -> list[int]:
-    """Índices das palavras que escrevem um preço: o número com a marca dele («34,99 o quilo», «dez reais», «9,99»). Número que não é preço
+    """Índices das palavras que escrevem um preço: o número com a marca dele («34,99 o quilo», «dez reais», «9,99», «saindo a 59 e 90»). Número que não é preço
     («14 vídeos», «2 quilos», «às 8 e 30») fica."""
     ns = [" ".join(norm(w).split()) for w in textos]
     brutos = [_plano(w).strip(".,;:!?") for w in textos]
@@ -99,7 +101,7 @@ def palavras(textos: list[str]) -> list[int]:
             j += 2
         return j
     for i, w in enumerate(ns):                              # preço sem marca: «por 10», «por apenas 9 e 90», «de 39 por 29», «34 e 99 cada»
-        if w == "por":
+        if w in ("por", "a"):
             j = i + 1 + (i + 1 < len(ns) and ns[i + 1] in ("so", "apenas"))
             k = numero(j)
             if k < 0:
@@ -109,11 +111,17 @@ def palavras(textos: list[str]) -> list[int]:
             while de >= 0 and (_VALOR.match(ns[de]) or ns[de] == "e"):
                 de -= 1
             de_por = 0 <= de < i - 1 and ns[de] == "de"     # «de 39 por 29»
-            unid = seg[:1] == ["cada"] or seg in (["o", "quilo"], ["a", "unidade"], ["o", "kg"])
-            verbo = i > 0 and re.match(r"(?:sai|saindo|leva|leve|custa|custando|fica|ficou|ta|esta|vende|vendendo|compra|pague|paga)$", ns[i - 1])
+            unid = seg[:1] == ["cada"] or (seg[:1] in (["o"], ["a"]) and seg[1:] and bool(_UNIDADE.match(seg[1])))
+            verbo = i > 0 and re.match(r"(?:sai|saindo|leva|leve|custa|custando|fica|ficou|ta|esta|vende|vendendo|compra|pague|paga)$" if w == "por" else
+                                       r"(?:sai|saiu|saindo|vende|vendendo|vendido|vendida)$", ns[i - 1])      # «fica a 10 minutos» é distância
             # sem moeda, «por + número» só é preço com verbo de preço, unidade ou «de X por Y»; e nunca antes do que se conta («por 2 quilos»)
             conta = bool(seg) and not unid and (tempo.match(seg[0]) or seg[0] not in ("hoje", "agora", "aqui", "so", "e", "no", "na", "aproveite", "aproveita"))
-            centavos = k > j and bool(re.fullmatch(r"\d\d", ns[k]))       # «por apenas 9 e 90»
+            # «por apenas 9 e 90», «a nove e noventa», «a cinquenta e nove e noventa e nove»
+            centavos = k > j and (bool(re.fullmatch(r"\d\d", ns[k])) or (ns[k] in _DEZENAS and ns[k - 2] not in _DEZENAS) or k - j > 3)
+            if centavos and not (seg and (tempo.match(seg[0]) or seg[0] in ("h", "min", "de"))):
+                conta = False                               # «por 9 e 90 TÁ BOM»: nada se conta em «9 e 90»
+            if w == "a" and i > 0 and (_VALOR.match(ns[i - 1]) or ns[i - 1] in ("daqui", "hora", "horas", "as", "das")):
+                continue                                    # «de 8 a 12 e 30», «daqui a 2 e 30»
             if (de_por or unid or verbo or centavos) and not conta:
                 out |= set(range(i, k + 1)) | (set(range(de, i)) if de_por else set())
         elif w in ("cada", "unidade") and i >= 3 and re.fullmatch(r"\d\d", ns[i - 1]) and ns[i - 2] == "e" and _VALOR.match(ns[i - 3]):

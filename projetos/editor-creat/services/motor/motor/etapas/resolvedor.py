@@ -1000,7 +1000,7 @@ class Resolvedor:
             w = ws[j]
             if w[1] <= a or w[0] >= z:
                 continue
-            if k is not None and j < k:
+            if k is not None and j < k:                      # preço antes da palavra: a imagem espera ele acabar
                 a = max(a, w[1] + 0.05)
             else:
                 z = min(z, w[0] - 0.05)
@@ -1008,6 +1008,15 @@ class Resolvedor:
             self.avisos.append(f"{quem}: a imagem de fora não entrou (perto do preço, ou sem {_br(self.APOIO_MIN_S)} s de fala para ela); fica quem fala")
             return f1, f1
         return a, z
+
+    def _sem_preco_embaixo(self, a: float, z: float, L) -> tuple[float, float]:
+        """A faixa da imagem de fora até o primeiro preço dito dentro dela; sobrou pouco, faixa vazia."""
+        from motor.apoio_externo.regras import palavras_de_preco
+        ws = [w for w in self._palavras_filme(L) if w[1] > a - 3.0 and w[0] < z + 3.0]      # com a vizinhança: «59» e «e 90» separados não dizem nada
+        for j in palavras_de_preco([str(w[2]) for w in ws]):
+            if ws[j][1] > a + 0.01 and ws[j][0] < z - 0.01:
+                z = min(z, ws[j][0] - 0.05)
+        return (a, z) if z - a >= self.APOIO_MIN_S - 0.05 else (a, a)
 
     # --- fontes (trechos do original)
     def fonte_de(self, cid: str, s: float) -> str:
@@ -2332,6 +2341,8 @@ class Resolvedor:
                 from motor.apoio_externo.regras import fala_de_oferta
                 if not fala_de_oferta(" ".join(str(w[2]) for w in self._palavras_filme(L) if w[0] < novas[j][0] and w[1] > novas[i][1])):
                     novas[i][1] = novas[j][0]                 # rosto por menos de 0,7 s entre duas imagens é um pisca, não uma volta
+        for i in palavra_do_apoio:                            # a troca de lugar acima não pode pôr a imagem em cima do preço
+            novas[i][:] = self._sem_preco_embaixo(*novas[i], L)
         return [tuple(x) for x in novas]
 
     # --- pessoa dentro da cena (01/12, referência formato-cinema-podcast-deepstory)

@@ -62,20 +62,54 @@ def ia_proibida(pedido: dict | None, recado: str | None = None) -> str | None:
     return None
 
 
-def fala_de_oferta(texto: str | None) -> bool:
+def _diz_oferta(texto: str | None) -> bool:
     t = str(texto or "").lower()
     return bool("r$" in t or RE_OFERTA.search(norm(t)))
+
+
+def fala_de_oferta(texto: str | None) -> bool:
+    """A fala diz preço ou oferta? Vale também o número solto («hoje 9,99», «saindo a 59 e 90»)."""
+    return _diz_oferta(texto) or bool(_numeros_de_preco(str(texto or "").split()))
 
 
 _NUMERO = re.compile(r"^(\d[\d ]*|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|"
                      r"dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|e|por)$")
 
 
+_DEZENA = ("dez", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa")
+_CENTAVOS = re.compile(rf"^(?:\d\d|{'|'.join(_DEZENA)})$")
+_NAO_CONTA = re.compile(r"^(?:horas?|h|hs|minutos?|min|anos?|dias?|pessoas?|graus|metros?|km|por|cento|partes?|vezes|lojas?|itens)$")
+
+
+def _numeros_de_preco(palavras: list[str]) -> list[int]:
+    """O preço dito sem «reais» nem «quilo». Além do que a legenda já reconhece (etapas/preco_proibido), «59 e 90» e «nove e noventa»
+    soltos: aqui o engano custa só uma imagem a menos."""
+    from motor.etapas import preco_proibido                 # lá se importa `norm` daqui
+    ns = [norm(w) for w in palavras]
+    out = set(preco_proibido.palavras([str(w) for w in palavras]))
+    for i in range(len(ns) - 2):
+        a, e, b = ns[i:i + 3]
+        valor = re.fullmatch(r"\d{1,3}", a) or (_NUMERO.match(a) and a not in ("e", "por", "um", "uma", *_DEZENA))
+        if not (valor and e == "e" and _CENTAVOS.match(b)):
+            continue
+        j = i
+        while j > 1 and ns[j - 1] == "e" and _NUMERO.match(ns[j - 2]) and ns[j - 2] not in ("e", "por"):      # «cinquenta E NOVE e noventa»
+            j -= 2
+        k = i + 2
+        while k + 2 < len(ns) and ns[k + 1] == "e" and _NUMERO.match(ns[k + 2]) and ns[k + 2] not in ("e", "por"):      # «... e noventa E NOVE»
+            k += 2
+        antes, depois = ns[j - 1] if j else "", ns[k + 1] if k + 1 < len(ns) else ""
+        if antes in ("as", "das", "ate", "entre", "de", "umas", "uns", "dia", "dias") or _NAO_CONTA.match(depois):
+            continue
+        out |= set(range(j, k + 1))
+    return sorted(out)
+
+
 def palavras_de_preco(palavras: list[str]) -> list[int]:
     """Índices das palavras que dizem preço ou oferta, com o número falado antes ou depois delas («trinta e quatro e noventa o quilo»)."""
     ns = [norm(w) or w.strip() for w in palavras]
-    marca = {i for i, w in enumerate(palavras) if fala_de_oferta(w) or norm(w) in ("quilo", "real")}
-    out = set()
+    marca = {i for i, w in enumerate(palavras) if _diz_oferta(w) or norm(w) in ("quilo", "real")}
+    out = set(_numeros_de_preco(palavras))
     for i in marca:
         lados = set()
         for passo in (-1, 1):
@@ -92,6 +126,10 @@ def palavras_de_preco(palavras: list[str]) -> list[int]:
     return sorted(out)
 
 
+# palavra curta do nome do produto que não é o produto
+_LIGA = frozenset("de da do das dos com sem em no na nos nas ao aos por pra para the of and or with in on to at kg ml lt un pct cx tipo os as um uma fora dentro".split())
+
+
 def so_a_gravacao(busca: str, pedido: dict | None, produtos=()) -> str | None:
     """O que é do cliente (produto à venda, marca, loja, gente dele) é sempre a gravação real: nem banco, nem IA."""
     n = norm(busca)
@@ -102,9 +140,13 @@ def so_a_gravacao(busca: str, pedido: dict | None, produtos=()) -> str | None:
     if re.search(r"\b(do|da|dos|das|nosso|nossa) cliente\b", n):
         return "a frase cita o cliente ou uma pessoa de verdade"
     raiz = lambda w: w[:-1] if w.endswith("s") else w  # noqa: E731 - «picanhas» é «picanha»
-    vende = {raiz(w) for x in produtos or () for w in norm(x).split() if len(w) > 3}
+    vende = {raiz(w) for x in produtos or () for w in norm(x).split() if len(w) > 1 and w not in _LIGA and not w[0].isdigit()}
     if vende & {raiz(w) for w in n.split()}:
         return "é o produto do cliente: só a gravação real"
+    if produtos:                                            # o mesmo produto com outro nome: «Bombom Garoto» e chocolate, «Pão francês» e pães
+        from motor.apoio_externo import prateleira
+        if prateleira.vendidos(produtos) & set(prateleira.conceitos_de(busca)):
+            return "é o produto do cliente: só a gravação real"
     nomes = {w for w in norm(str((pedido or {}).get("cliente") or "").replace("-", " ")).split() if len(w) > 3}
     nomes |= {"marcos", "ruan", "juan", "xande", "prego"}
     if nomes & set(n.split()):

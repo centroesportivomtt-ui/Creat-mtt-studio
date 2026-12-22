@@ -56,7 +56,7 @@ def pequena(tmp_path, monkeypatch):
     d = json.loads(prateleira.ARQ.read_text(encoding="utf-8"))
     arq = tmp_path / "prateleira.json"
     arq.write_text(json.dumps({"fontes": {"teste": {"nome": "Fonte de teste", "licenca": "cc0", "declaracao": "https://isorepublic.com/license/", "diz": "CC0"}},
-                               "conceitos": d["conceitos"], "itens": ITENS}), encoding="utf-8")
+                               "conceitos": d["conceitos"], "compostos": d["compostos"], "itens": ITENS}), encoding="utf-8")
     monkeypatch.setattr(prateleira, "ARQ", arq)
 
 
@@ -132,7 +132,83 @@ def test_fala_crua_do_conserto_so_vale_para_palavra_que_nao_engana(monkeypatch):
     assert consultas.da_fala("joga a batata aqui") is None
 
 
+# a revisão de 22/12 (açougue do Super Kal): nome de corte, miúdo e produto composto não é a palavra solta que mora nele
+NADA = """língua de boi;língua bovina;coração de boi;rabo de boi;pata de boi;fígado de boi;bucho de boi;rim de boi;osso de boi;cabeça de boi;mocotó de boi;couro de boi;meio boi;costela bovina;
+carne de sol;carne seca;carne de soja;caldo de carne;picanha suína;pé de porco;orelha de porco;rabo de porco;banha de porco;barriga de porco;coração de frango;coração de galinha;pé de galinha;moela de frango;
+fígado de frango;pele de frango;caldo de galinha;canja de galinha;galinha caipira;torta de frango;coxinha de frango;peito de peru;ovo de codorna;cabeça de peixe;caldo de peixe;ração de peixe;bacalhau;lombo de bacalhau;
+casquinha de siri;leite de coco;leite de rosas;leite em pó;leite condensado;creme de leite;doce de leite;pão de queijo;pão de alho;pão de mel;pé de moleque;dente de leite;batata palha;milho verde em lata;milho em conserva;
+amido de milho;óleo de milho;água sanitária;água na boca;sabão de coco;sabão em barra;óleo de soja;óleo de coco;azeite de dendê;manteiga de garrafa;manteiga de amendoim;couve manteiga;folha de louro;creme de cebola;creme dental;
+farinha de rosca;arroz doce;erva-doce;molho de tomate;extrato de tomate;polpa de fruta;vinagre de maçã;suco de uva;suco em pó sabor uva;gelatina de morango;gelatina sabor morango;bala de coco;coco ralado;banana da terra;
+maçã do amor;papel toalha;esponja de aço;vela de sete dias;areia de gato;ração de cachorro;casa de cachorro;gás de cozinha;chocolate em pó;ovo de páscoa;bolo de milho;pastel de queijo;pastel de carne;salada de frutas;
+salada de maionese;chá de panela;chá de bebê;sal rosa;sal de frutas;queijo ralado;queijo do reino;queijo coalho;semente de abóbora;doce de banana;casca de ovo;segunda-feira;dia de feira;show de bola;cebola roxa""".replace("\n", "").split(";")
+
+
+@pytest.mark.parametrize("nome", NADA)
+def test_nome_composto_de_mercado_nao_vira_a_palavra_solta(nome):
+    """Pela frase do diretor (com cada palavra do nome falada, e com o inglês dele) e pela fala crua do conserto: a prateleira não mostra nada."""
+    for palavra in {nome, *nome.split()}:
+        assert prateleira.candidatos({"busca": nome, "palavra": palavra}, projeto="p_t") == [], palavra
+    q = consultas.da_fala(f"hoje temos {nome} aqui")
+    assert q is None or prateleira.candidatos(q, projeto="p_t") == [], q
+    assert not {"cattle", "tea", "apple", "bread", "milk", "chicken", "fish"} & set(consultas.traduzir(nome).split())      # nem o banco de fora procura a coisa errada
+
+
+@pytest.mark.parametrize("nome,quer", [(n, "carne_crua") for n in ("chã", "chã de fora", "chã de dentro", "peça de chã de fora", "coxão mole", "coxão duro", "maçã de peito", "maçã do peito", "capa de filé", "maminha", "acém",
+                                                                 "miolo da paleta", "ponta de agulha", "peito de boi", "peça inteira de boi", "bombom de alcatra")] + [
+    ("boi ralado", "carne_moida"), ("patinho moído", "carne_moida"), ("carne de boi", "carne"), ("picanha", "bife"), ("contra-filé", "bife"), ("filé de peito", "frango"), ("filé de frango", "frango"), ("sobrecoxa", "frango"),
+    ("coxinha da asa", "frango_frito"), ("asinha", "frango_frito"), ("pernil", "porco"), ("filé mignon suíno", "porco"), ("costelinha de porco", "costela"), ("posta de peixe", "peixe"), ("ovo de galinha", "ovo"), ("leite de vaca", "leite"),
+    ("dente de alho", "alho"), ("cabeça de alho", "alho"), ("milho de pipoca", "pipoca"), ("água de coco", "coco"), ("flor de sal", "sal"), ("couve-flor", "couve_flor"), ("café da manhã", "cafe_da_manha"), ("vela de aniversário", "aniversario"),
+    ("boi", "boi"), ("chá de camomila", "cha"), ("maçã verde", "maca"), ("galinha", "galinha")])
+def test_corte_e_nome_composto_trazem_a_coisa_certa(nome, quer):
+    for m in prateleira.candidatos({"busca": nome, "palavra": nome}, projeto="p_t") or [{"conceitos": []}]:
+        assert quer in m["conceitos"], m
+
+
+@pytest.mark.parametrize("busca,mostra", [("suco de laranja", "laranja"), ("salmão grelhado", "salm"), ("ovo frito", "frito"), ("azeitonas", "azeitona"), ("castanha de caju", "caju"), ("espetinho de carne", "carne")])
+def test_a_imagem_mostra_o_que_a_frase_pede_e_nao_um_parente(busca, mostra):
+    ms = prateleira.candidatos({"busca": busca}, projeto="p_t")
+    assert ms and all(mostra in m["pt"].lower() for m in ms)
+
+
+def test_o_ingles_do_diretor_nao_traz_de_volta_o_que_o_portugues_negou(casa):
+    assert _refs(casa, [{"busca": "coração de boi", "busca_en": "beef heart", "palavra": "coração"}, {"busca": "pão de queijo", "busca_en": "cheese bread", "palavra": "pão"}]) == [None, None]
+    (f, porque), = _servico(casa).achar([{"busca": "língua de boi", "palavra": "boi"}])
+    assert f is None and "engana" in porque
+    assert consultas.da_fala("o coração de boi tá barato") is None and consultas.da_fala("Temos o chã de fora hoje")["busca"] == "corte de boi"
+
+
+def test_chan_com_acento_de_qualquer_jeito():
+    import unicodedata
+    for t in ("chã de fora", unicodedata.normalize("NFD", "Chã de fora"), "CHÃ DE FORA", "cha de fora"):
+        assert prateleira.conceitos_de(t) == ["corte_boi"], t
+    assert prateleira.conceitos_de("xícara de chá") == ["cha"]
+
+
 # ================================================================ 3. a escolha
+@pytest.mark.parametrize("produto,busca,palavra", [
+    ("Ovo branco", "ovos", "ovo"), ("Pão francês", "pão quentinho", "pão"), ("Pão francês", "pães no forno", "pães"), ("Sal grosso Cisne", "sal", "sal"), ("Uva Itália", "uvas", "uva"), ("Bombom Garoto", "chocolate", "chocolate"),
+    ("Chã de fora", "carne crua na tábua", "carne"), ("Chã de fora", "chá", "chã"), ("Contra filé", "bife", "bife"), ("Picanha Maturatta", "bife na chapa", "bife"), ("Muçarela", "tábua de queijos", "queijo"), ("Vinho Santomé", "taça de vinho", "vinho"),
+    ("Asinha de frango", "frango assado", "frango"), ("Coca-Cola", "refrigerante gelado", "refrigerante"), ("Mel", "pote de mel", "mel")])
+def test_o_produto_declarado_nunca_e_trocado_por_foto(casa, produto, busca, palavra):
+    for prods in ([produto], [f"{produto} {palavra}"]):
+        assert _refs(casa, [{"busca": busca, "palavra": palavra, "produtos": prods}]) == [None]
+        assert prateleira.candidatos({"busca": busca, "palavra": palavra}, projeto="p_t", produtos=prods) == [] or "chã" in palavra
+    assert "produto do cliente" in _servico(casa).achar([{"busca": busca, "palavra": palavra, "produtos": [produto]}])[0][1]
+    assert _refs(casa, [{"busca": "casal na praia", "palavra": "casal", "produtos": [produto]}]) != [None]              # o resto da fala continua com imagem
+
+
+@pytest.mark.parametrize("busca", ["ceia de Natal", "gelo", "cenoura", "mão escrevendo", "refrigerante", "dormir", "janela", "churrasco em família", "linguiça na grelha"])
+def test_o_uso_em_outros_filmes_vence_diferenca_pequena_de_nota(casa, busca):
+    x, usadas = {"busca": busca}, []
+    todas = prateleira.candidatos(x, projeto="p_0", cfg=casa[0])
+    for i in range(min(4, len(todas))):
+        m = prateleira.candidatos(x, projeto=f"p_{i}", cfg=casa[0])[0]
+        prateleira._anotar(casa[0], "usos", m["id"], [f"p_{i}", 1000 + i])
+        usadas.append(m["id"])
+        assert prateleira.candidatos(x, projeto=f"p_{i}", cfg=casa[0])[0]["id"] == m["id"]                            # remontar o mesmo filme não troca
+    assert len(set(usadas)) >= 2 and (len(todas) > 2 or len(set(usadas)) == len(usadas))
+
+
 def test_vem_antes_dos_bancos_sem_rede_e_sem_modelo(pequena, casa, monkeypatch):
     monkeypatch.setenv("PIXABAY_API_KEY", "chave-falsa-de-teste-0123456789")
     net = Internet()

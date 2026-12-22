@@ -33,7 +33,10 @@ def test_so_proibe_quando_o_pedido_proibe(pedido, vale):
     ("leva por 10 hoje", "por 10"), ("válido por 10 dias", ""), ("sai 34 e 99 cada", "34 e 99"), ("sai por apenas 9 e 90 hoje", "por apenas 9 e 90"),
     ("de 39 por 29 agora", "de 39 por 29"), ("picanha cem por cento fresca", ""), ("por apenas 9 e 90", "por apenas 9 e 90"), ("sai 34.99 o quilo", "34.99 o quilo"), ("cinquenta por cento de desconto", ""), ("por três motivos", ""),
     ("por duas gerações a família", ""), ("passa por nove cidades", ""), ("peça por 2 quilos de carne", ""), ("leve por 2 quilos", ""), ("por 10 cada", "por 10"),
-    ("custa por um real só", "por um real")])
+    ("custa por um real só", "por um real"),
+    # 22/12: sem «reais» nem «quilo»
+    ("a picanha tá saindo a 59 e 90 hoje", "a 59 e 90"), ("saindo a cinquenta e nove e noventa", "a cinquenta e nove e noventa"), ("por 9 e 90 tá bom", "por 9 e 90"), ("sai a 10 hoje", "a 10"), ("vende a 5 o pacote", "a 5"),
+    ("tá a 10 minutos daqui", ""), ("das 8 e 30 às 20 e 30", ""), ("de 8 a 12 e 30", ""), ("daqui a 2 e 30", ""), ("dias 24 e 31", ""), ("de 20 a 30 pessoas", "")])
 def test_palavras_do_preco(frase, sai):
     w = frase.split()
     assert " ".join(w[i] for i in P.palavras(w)) == sai

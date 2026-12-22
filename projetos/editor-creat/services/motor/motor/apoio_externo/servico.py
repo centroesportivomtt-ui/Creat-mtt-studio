@@ -88,6 +88,8 @@ class Apoio:
             # a guarda lê também o que vai ser digitado no banco: «fazendo compras» vira «grocery shopping»
             ditas = " ".join([str(x.get("busca") or ""), str(x.get("busca_en") or ""), *[q for q, _ in consultas.para(x.get("busca") or "", x.get("busca_en"))]])
             porque = regras.so_a_gravacao(ditas, self.pedido, x.get("produtos"))
+            if not porque and not x.get("busca_en") and prateleira.so_engano(x.get("busca")):
+                porque = "nome de mercado que engana banco de imagem (corte, miúdo ou produto composto)"
             if porque:
                 out[i] = (None, porque)
                 pend.remove(i)
