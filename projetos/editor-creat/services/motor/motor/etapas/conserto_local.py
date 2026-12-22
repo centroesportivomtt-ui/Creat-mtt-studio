@@ -3253,8 +3253,18 @@ def frase_do_plano(edl: dict, p: dict) -> dict | None:
     pal = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) >= 3]
     dito = " ".join(str(w[2]) for w in pal if float(w[0]) < b + 0.6 and float(w[1]) > a - 0.6) or \
         " ".join(str(v.get("texto") or "") for v in edl.get("voz") or [] if float(v["t0"]) < b and float(v["t1"]) > a)
-    q = dict(p["reserva"]) if isinstance(p.get("reserva"), dict) else consultas.da_fala(dito)
-    return {**q, "fala": dito} if q else None
+    res = dict(p["reserva"]) if isinstance(p.get("reserva"), dict) else {}
+    q = res if res.get("busca") or res.get("origem_ok") == "material" else consultas.da_fala(dito)
+    if not q:
+        return None
+    # o que o cliente vende: os produtos do bloco (na reserva) e os que o filme já mostra com nome (`produto_palavra`, na palavra dita)
+    prods = list(res.get("produtos") or [])
+    for m in edl.get("motion") or []:
+        if isinstance(m, dict) and m.get("modelo") == "produto_palavra":
+            t = float(m.get("t0", 0.0))
+            prods.append(" ".join([str((m.get("props") or {}).get("nome") or ""), *[str(w[2]) for w in pal if float(w[0]) < t + 0.5 and float(w[1]) > t - 0.05]]))
+    # conserto não gera imagem por IA: no lugar de um take reprovado entra gravação de verdade ou volta quem fala
+    return {**q, "fala": dito, "produtos": prods, "origem_ok": "material" if res.get("origem_ok") == "material" else "banco"}
 
 
 def trocar_por_apoio(edl: dict, pid: str, apoio) -> tuple[list[str], str | None]:
@@ -3290,7 +3300,7 @@ def trocar_por_apoio(edl: dict, pid: str, apoio) -> tuple[list[str], str | None]
     n = sum(1 for x in edl["planos"] if x.get("origem") == AF.ORIGEM)
     s0 = round(min(0.15, max(0.0, float(f["dur"]) - dur)), 3)
     novo = {k: p[k] for k in ("id", "bloco", "t0", "t1", "cor", "mblur") if k in p}
-    novo.update(fonte=fid, s0=s0, vel=1.0, origem=AF.ORIGEM, estab="nao", som_direto_db=None, seguir="rosto",
+    novo.update(fonte=fid, s0=s0, vel=1.0, origem=AF.ORIGEM, estab="nao", som_direto_db=None, seguir="nao",
                 enquadre=AF.camera(n), etiqueta=AF.etiqueta(q["busca"], q.get("busca_en")))
     p.clear()
     p.update(novo)

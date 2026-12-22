@@ -345,6 +345,13 @@ def etapa_master(ctx) -> dict:
                         (ctx.job.get("id"), time.time())).fetchone()
     if outro:                                   # um master por vez: o segundo volta para a fila (a exceção comum re-tenta)
         raise RuntimeError("outro master 4K está renderizando agora; este volta para a fila")
+    # 22/12: apoio de fora que saiu na limpeza (versão substituída que o dono aprovou depois) baixa de novo. Não veio: o master não sai com
+    # um plano a menos do que o filme aprovado
+    from motor.etapas import broll_frase
+    if broll_frase.garantir_apoio(arm, ctx, edl):
+        msg = f"Master 4K recusado: uma imagem de banco da {v.upper()} não está mais disponível."
+        marcar(con, p, v, "recusado", motivo=msg)
+        raise ErroDefinitivo(msg)
     marcar(con, p, v, "renderizando")
     upscale = ferramenta_do_upscale(ctx.cfg, p, v)        # 16/12 (onda 8): pergunta ao roteador; hoje a resposta que roda é o lanczos
     dados_dir = pathlib.Path(ctx.cfg.dados)

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import os
 import pathlib
+import subprocess
 
 from motor.etapas.montagem.comum import ffmpeg, meta
 
-DUR_VIDEO_MAX_S = 10.0                # nenhum plano de apoio passa de 8 s
-DUR_IMAGEM_S = 12.0
-SOBRA = 1.30                          # pixels a mais que a saída: o que o zoom do plano consome
+DUR_VIDEO_MAX_S = 6.0                 # nenhum plano de apoio passa de 3 s (3,7 no conserto); o resto é folga. Disco do servidor é curto
+DUR_IMAGEM_S = 6.0
+SOBRA = 1.10                          # pixels a mais que a saída: o que o zoom de 8% do plano consome
+PIXELS_MAX = 64_000_000               # foto ou vídeo maior que isto não é aberto: a memória do servidor não é para isso
 AMPLIA_MAX = 1.6                      # acima disto a imagem fica mole (o mesmo teto do reenquadre do conserto)
 
 
@@ -25,10 +27,23 @@ def variante(achado: dict, fmt: dict, teto_mb: float) -> dict | None:
     """A menor versão do arquivo que cobre a saída sem ampliar mais que AMPLIA_MAX. None = nenhuma serve."""
     from motor.movimento import ampliacao
     for v in achado.get("variantes") or []:
+        if v["w"] * v["h"] > PIXELS_MAX:
+            continue
         amp = ampliacao(v["w"], v["h"], int(fmt.get("w", 1080)), int(fmt.get("h", 1920)))
         if amp is not None and amp <= AMPLIA_MAX and float(v.get("mb") or 0) <= teto_mb:
             return v
     return None
+
+
+def medidas(arq) -> tuple[int, int] | None:
+    """(largura, altura) pelo cabeçalho, sem decodificar a imagem."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries",
+                        "stream=width,height", "-of", "csv=p=0:s=x", str(arq)], capture_output=True, text=True, timeout=30)
+    try:
+        w, h = (int(x) for x in r.stdout.strip().splitlines()[0].split("x")[:2])
+    except (IndexError, ValueError):
+        return None
+    return (w, h) if w > 0 and h > 0 else None
 
 
 def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: int, dur: float, cfg=None) -> dict:
@@ -37,12 +52,15 @@ def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: 
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_name(f"{destino.stem}.{os.getpid()}.tmp.mp4")          # dois workers preparando o mesmo arquivo não se atropelam
     parada = tipo != "video"
+    b = medidas(origem)                                    # o que o arquivo É (só o cabeçalho), não o que o banco disse que era
+    if not b or b[0] * b[1] > PIXELS_MAX:
+        raise RuntimeError("o arquivo não se lê ou passa de 64 megapixels")
     # só arquivo local (`file`): uma lista de reprodução disfarçada de vídeo não consegue abrir endereço nenhum
     entrada = ["-protocol_whitelist", "file", *(["-loop", "1", "-framerate", "30"] if parada else []), "-i", str(origem)]
     vf = f"scale={w}:{h}:flags=lanczos,setsar=1,fps=30,format=yuv420p"
     try:
         ffmpeg([*entrada, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-map", "0:v:0", "-map", "1:a:0", "-t", f"{dur:.3f}", "-vf", vf,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", *(["-tune", "stillimage"] if parada else []), "-g", "30",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", *(["-tune", "stillimage"] if parada else []), "-g", "30",
                 "-threads", str(getattr(cfg, "threads", 2) or 2), "-c:a", "aac", "-b:a", "32k", "-map_metadata", "-1",
                 "-movflags", "+faststart", str(tmp)], cfg, timeout=180)
         m = meta(tmp)

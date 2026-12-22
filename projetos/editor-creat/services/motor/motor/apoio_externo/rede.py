@@ -22,6 +22,9 @@ DESCANSO_MAX_S = 86400.0
 HOSTS = ("pixabay.com", "pexels.com", "commons.wikimedia.org", "upload.wikimedia.org", "api.openverse.org", "staticflickr.com",
          "stocksnap.io")
 UM_POR_VEZ = ("wikimedia.org", "openverse.org")         # etiqueta dos dois: uma requisição por vez
+RECUSA_S = 6 * 3600.0                                   # 403 de um deles (identificação genérica recusada): descansa, ninguém insiste
+# onde a página de um item pode morar (vai para o relatório de licenças e para a tela): fora daqui, o endereço fica vazio
+PAGINAS = (*HOSTS, "flickr.com", "wikipedia.org")
 
 
 class ErroRede(RuntimeError):
@@ -36,6 +39,18 @@ def host_ok(url: str) -> bool:
     p = urllib.parse.urlsplit(str(url or ""))
     h = (p.hostname or "").lower()
     return p.scheme == "https" and p.port in (None, 443) and any(h == x or h.endswith("." + x) for x in HOSTS)
+
+
+def pagina_ok(url) -> str | None:
+    """O endereço da página do item, só https e só de site conhecido; senão None (o texto veio de terceiros)."""
+    u = str(url or "").strip()
+    try:
+        p = urllib.parse.urlsplit(u)
+        h, porta = (p.hostname or "").lower(), p.port
+    except ValueError:
+        return None
+    limpo = p.scheme == "https" and porta in (None, 443) and not p.username and len(u) <= 500 and not any(c in u for c in " \"'<>\\\n\r\t")
+    return u if limpo and any(h == x or h.endswith("." + x) for x in PAGINAS) else None
 
 
 class _SoHostsConhecidos(urllib.request.HTTPRedirectHandler):
@@ -73,9 +88,11 @@ class Rede:
             raise Recuo(f"{host} pediu para esperar")
         rq = urllib.request.Request(url, headers={"User-Agent": UA, **(cabecalhos or {})})
         trava = next((t for h, t in self._travas.items() if host.endswith(h)), None)
-        if trava:
-            trava.acquire()
+        if trava and not trava.acquire(timeout=max(0.1, tempo_s)):
+            raise ErroRede(f"{host}: a vez não chegou a tempo")
         try:
+            if self.descansando(host):                       # quem estava na frente pode ter ouvido o «espere» enquanto este aguardava
+                raise Recuo(f"{host} pediu para esperar")
             with self._abrir(rq, timeout=tempo_s) as f:
                 return ler(f)
         except urllib.error.HTTPError as e:
@@ -88,6 +105,9 @@ class Rede:
                 # Pexels manda a hora da virada (epoch), não os segundos que faltam
                 self.recuar(host, espera - time.time() if espera > 1e9 else espera or None)
                 raise Recuo(f"{host} respondeu {e.code}: pediu para esperar") from None
+            if e.code == 403 and trava:
+                self.recuar(host, RECUSA_S)
+                raise Recuo(f"{host} recusou o acesso (403): descansa") from None
             raise ErroRede(f"{host} respondeu {e.code}") from None
         except ErroRede:
             raise
@@ -97,10 +117,10 @@ class Rede:
             if trava:
                 trava.release()
 
-    def json(self, url: str, params: dict | None = None, cabecalhos: dict | None = None) -> dict:
+    def json(self, url: str, params: dict | None = None, cabecalhos: dict | None = None, *, tempo_s: float = TEMPO_S) -> dict:
         if params:
             url = f"{url}?{urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})}"
-        bruto = self._pedir(url, cabecalhos, lambda f: f.read(JSON_MAX + 1), TEMPO_S)
+        bruto = self._pedir(url, cabecalhos, lambda f: f.read(JSON_MAX + 1), tempo_s)
         host = urllib.parse.urlsplit(url).hostname
         if len(bruto) > JSON_MAX:
             raise ErroRede(f"{host}: resposta grande demais")
@@ -131,7 +151,7 @@ class Rede:
             if not n:
                 raise ErroRede("arquivo vazio")
         try:
-            self._pedir(url, None, ler, TEMPO_S)
+            self._pedir(url, None, ler, min(TEMPO_S, tempo_s))
         except BaseException:
             destino.unlink(missing_ok=True)
             raise

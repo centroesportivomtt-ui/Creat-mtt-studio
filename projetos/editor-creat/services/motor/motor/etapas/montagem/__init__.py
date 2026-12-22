@@ -751,6 +751,12 @@ def etapa_montagem(ctx) -> dict:
     trabalho = pathlib.Path(ctx.cfg.dados) / "tmp" / "montagem" / p / v
     # verificação de fatos (regra do dono): número errado na fala sai CERTO na tela; relatório em edl.qa.fatos
     antes = hash_obj(edl)
+    try:                                                    # 22/12: apoio de fora (motor/apoio_externo): o que só versão substituída usava
+        from motor.etapas import broll_frase                 # sai do disco; o que este filme usa e não está mais lá baixa de novo
+        broll_frase.garantir_apoio(arm, ctx, edl)
+        broll_frase.limpar_apoio_substituido(ctx.con, arm, p, v)
+    except Exception as e:  # noqa: BLE001 - arrumação de apoio nunca derruba a montagem
+        print(f"[montagem] arrumação do apoio de fora falhou: {type(e).__name__}: {str(e)[:160]}", flush=True)
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))

@@ -11,6 +11,7 @@ import json
 import pathlib
 import stat
 import subprocess
+import time
 import types
 import urllib.error
 import urllib.parse
@@ -21,6 +22,7 @@ import pytest
 import validar
 from b_sintetico import TRILHAS, analise, direcao
 
+from motor import disco
 from motor.apoio_externo import chaves, consultas, fonte, geracao, licencas, preparo, provedores, regras, servico
 from motor.apoio_externo.rede import Rede, Recuo
 from motor.etapas import broll_frase as BF
@@ -42,8 +44,11 @@ def _isolado(monkeypatch):
     monkeypatch.setattr(geracao, "_FORA", set())
     for n in ("PEXELS_API_KEY", "EDITOR_VERTEX_KEY", "EDITOR_APOIO_IA_MODELO", "EDITOR_APOIO_EXTERNO", "EDITOR_APOIO_NOTA"):
         monkeypatch.delenv(n, raising=False)
+    for n in ("EDITOR_APOIO_IA", "EDITOR_APOIO_LIVRE_GB", "EDITOR_APOIO_FILME_MAX", "EDITOR_APOIO_FILME_MB", "EDITOR_APOIO_CACHE_MB", "EDITOR_APOIO_ABERTOS"):
+        monkeypatch.delenv(n, raising=False)
     monkeypatch.setenv("PIXABAY_API_KEY", CHAVE)
     monkeypatch.setenv("EDITOR_NICE", "0")
+    monkeypatch.setattr(disco, "livre", lambda _d: 50 << 30)
 
 
 def _jpg(cor, w=360, h=640) -> bytes:
@@ -276,7 +281,7 @@ def test_frase_sem_material_vira_fonte_e_plano_mudo_no_edl_valido(casa):
     assert BF.materializar_apoio(s, d, edl) == [] and len(net.baixou("g2.jpg")) == 1
     arq = casa[1].caminho(f["chave"])
     m = meta(arq)
-    assert (m.w, m.h, m.tem_audio) == (c["apoio"]["w"], c["apoio"]["h"], True) and m.dur == pytest.approx(12.0, abs=0.2)
+    assert (m.w, m.h, m.tem_audio) == (c["apoio"]["w"], c["apoio"]["h"], True) and m.dur == pytest.approx(6.0, abs=0.2)
     reg = casa[1].ler_json(f["chave"][:-4] + ".json")
     assert reg["uso_comercial"] and reg["autor"] == "Ana" and reg["fonte"] == "pixabay" and reg["data"] and reg["url_arquivo"].endswith("g2.jpg")
     rel = edl["origem"]["apoio_externo"][0]
@@ -453,7 +458,7 @@ def test_video_de_banco_vira_clipe_mudo_a_30_qps(casa, tmp_path):
     src = tmp_path / "b.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=720x1280:r=25:d=5", "-f", "lavfi", "-i", "sine=d=5",
                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src)], check=True)
-    assert preparo.dims(2160, 3840, {"w": 1080, "h": 1920}) == (1404, 2496)                  # 4K desce até sobrar 1,3x
+    assert preparo.dims(2160, 3840, {"w": 1080, "h": 1920}) == (1188, 2112)                  # 4K desce até sobrar 1,1x
     w, h = preparo.dims(720, 1280, {"w": 1080, "h": 1920})
     assert (w, h) == (720, 1280)                                                             # nunca aumenta a origem
     preparo.clipe(src, tmp_path / "c.mp4", tipo="video", w=w, h=h, dur=4.0, cfg=casa[0])
@@ -607,6 +612,7 @@ def test_conserto_usa_a_reserva_do_diretor_e_nunca_cobre_preco(casa, monkeypatch
 # ================================================================ 8. imagem por IA: último recurso, com teto
 def _ia(monkeypatch, status=None):
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "vertex-falsa")
+    monkeypatch.setenv("EDITOR_APOIO_IA", "1")
     pedidos = []
 
     def abrir(rq, timeout=None):
@@ -703,12 +709,430 @@ def test_cache_tem_teto_e_o_que_entrou_no_filme_fica(casa):
 # ================================================================ 10. o que o diretor lê
 def test_texto_do_apoio_cabe_no_teto_e_so_oferece_banco_quando_ha_banco(casa):
     from motor.cerebro import orcamento
-    fora = D.acervo_para_prompt({}, apoio=True, hf=False, fora=True)
+    fora = D.acervo_para_prompt({}, apoio=True, hf=False, fora=True, banco=True)
+    sem_banco = D.acervo_para_prompt({}, apoio=True, hf=False, fora=True)
+    assert "35%" not in sem_banco and "fica com a gravação" in sem_banco and "sem meta" in sem_banco        # não promete o que não existe
+    assert all("gerar uma imagem" not in t for t in (fora, sem_banco)) and "gerar uma imagem" in D.texto_do_apoio(True, True)
+    assert "loja, a equipe" in fora and "{uso}" not in fora
     dentro = D.acervo_para_prompt({}, apoio=True, hf=False)
     assert "busca_en" in fora and "35% a 50%" in fora and "banco" in fora and "banco" not in dentro and "nunca `busca` para o que não foi gravado" in dentro
-    assert orcamento.estimar_tokens(D.APOIO_TXT) < 420
+    assert max(orcamento.estimar_tokens(D.texto_do_apoio(b, i)) for b in (True, False) for i in (True, False)) < 480
     cfg, arm = casa
     ctx = types.SimpleNamespace(cfg=cfg, projeto="p_t")
     assert BF.apoio_de_fora(arm, ctx, pedido={"proibido": ["Cena fora do açougue"]}, vetorizador=Olho()) is None
-    assert BF.apoio_de_fora(arm, ctx, pedido={}, vetorizador=Olho()) is not None
+    s = BF.apoio_de_fora(arm, ctx, pedido={}, vetorizador=Olho())
+    assert s.tem_banco() and not s.tem_ia()
     assert BF.apoio_de_fora(arm, ctx, pedido={}) is None                                     # sem o SigLIP ninguém confere a imagem: desligado
+
+
+# ================================================================ 11. revisão de 22/12: IA nunca é saída de erro
+def _sem_modelo(erro):
+    class Quebrado(Olho):
+        def imagens(self, arqs):
+            raise erro
+    return Quebrado()
+
+
+def test_ia_desligada_por_padrao(casa, monkeypatch):
+    _, gerador = _ia(monkeypatch)
+    monkeypatch.delenv("EDITOR_APOIO_IA")
+    assert not geracao.ligada()
+    assert _servico(casa, Internet(*_pixabay()), gerador=gerador).achar([{"busca": "churrasco"}])[0][0] is None
+
+
+@pytest.mark.parametrize("caso", ["memoria", "fila", "429", "prazo", "sem_chave", "previa"])
+def test_ia_nunca_entra_por_falha(casa, monkeypatch, caso):
+    """Só «um banco com chave respondeu e não tem a cena» abre a vez da IA. Falha deixa a frase com a gravação."""
+    pedidos, gerador = _ia(monkeypatch)
+    olho, net = Olho(), Internet(*_pixabay(_hit(1, tags="random words")), ("p1.jpg", _jpg(VERDE)))
+    controle = _servico(casa, net, gerador=gerador).achar([{"busca": "churrasco"}])[0][0]
+    assert controle["provedor"] == "ia"                                                       # respondeu, nada serve: aí sim
+    if caso in ("memoria", "fila"):
+        olho = _sem_modelo(MemoryError("memória livre 0,4 GB") if caso == "memoria" else TimeoutError("ocupado"))
+    elif caso == "429":
+        net = Internet(("pixabay.com", _http(429)))
+    elif caso == "prazo":
+        monkeypatch.setenv("EDITOR_APOIO_PRAZO_S", "0")
+    elif caso == "sem_chave":
+        monkeypatch.delenv("PIXABAY_API_KEY")
+        net = Internet(("commons.wikimedia.org", {"query": {"pages": []}}), ("api.openverse.org", {"results": []}))
+    else:
+        net = Internet(*_pixabay(_hit(3, tags="random words")), ("p3.jpg", _http(500)))
+    f, motivo = _servico((types.SimpleNamespace(dados=casa[0].dados.parent / "outra", nice=0, threads=2), casa[1]), net, olho=olho,
+                         gerador=gerador).achar([{"busca": "churrasco"}])[0]
+    assert f is None and "nenhum banco" in motivo and pedidos == [], (caso, f, motivo)
+
+
+def test_uma_rede_que_falha_em_parte_tambem_fecha_a_vez_da_ia(casa, monkeypatch):
+    monkeypatch.setenv("PEXELS_API_KEY", CHAVE)
+    _, gerador = _ia(monkeypatch)
+    net = Internet(*_pixabay(), ("api.pexels.com", _http(429)))
+    assert _servico(casa, net, gerador=gerador).achar([{"busca": "churrasco"}])[0][0] is None    # o Pixabay não tem; o Pexels ninguém sabe
+
+
+def test_sem_o_modelo_a_escolha_e_pelo_titulo_com_corte_alto(casa):
+    """Memória curta: entra só o que o banco descreve com quase todas as palavras da busca; e o filme avisa."""
+    net = Internet(*_pixabay(_hit(1, tags="food, table"), _hit(2, tags="family, barbecue, garden"), _hit(3, tags="barbecues, backyard, families"),
+                             _hit(4, tags="family barbecue backyard", w=6000, h=4000)), ("p", _jpg(VERDE)))
+    s = _servico(casa, net, olho=_sem_modelo(MemoryError("0,4 GB")))
+    f = s.achar([{"busca": "família no churrasco", "busca_en": "family backyard barbecue"}])[0][0]
+    assert (f["ref"], f["escolha"]) == ("3", "texto")            # as três palavras (plural conta); a «2» tem duas de três e a «4» é deitada
+    assert s.achar([{"busca": "casal na cozinha", "busca_en": "couple kitchen"}])[0][0] is None
+    d, edl, _, _ = _filme(casa, net, dict(ITEM), olho=_sem_modelo(MemoryError("0,4 GB")))
+    assert d["blocos"][1]["cobertura"][0]["apoio"]["escolha"] == "texto" and validar.erros("direcao", d) == []
+    assert any("título do banco" in a for a in edl["origem"]["avisos"])
+
+
+# ================================================================ 12. produto, loja e gente do cliente
+def test_a_loja_e_a_equipe_nunca_vem_de_fora_e_a_situacao_da_fala_passa():
+    for b in ("loja do cliente", "supermercado gôndola de carnes", "açougueiro cortando carne", "funcionária no caixa", "atendente sorrindo", "equipe do mercado",
+              "prateleira cheia", "balcão do açougue", "butcher cutting meat", "cashier at the checkout", "supermarket aisle", "family grocery shopping"):
+        assert regras.so_a_gravacao(b, {}), b
+        assert regras.ia_nao_pode(b, "", {}), b
+    for b in ("churrasco com a família", "family barbecue", "casal na cozinha", "trânsito parado", "criança correndo", "mãos cozinhando", "caixa de presente"):
+        assert regras.so_a_gravacao(b, {}, ["Picanha Maturatta picanha"]) is None, b
+    assert regras.so_a_gravacao("picanhas na brasa", {}, ["Picanha Maturatta picanha"])
+
+
+def test_a_guarda_le_tambem_a_consulta_traduzida(casa):
+    net = Internet(*_pixabay(_hit(1)))
+    r = _servico(casa, net).achar([{"busca": "mulher fazendo mercado"}, {"busca": "gente feliz", "busca_en": "people at the store"}])
+    assert [f for f, _ in r] == [None, None] and net.pedidos == []
+
+
+def test_reserva_leva_produto_e_limite_e_o_conserto_respeita(casa, monkeypatch):
+    ros = [0.3, 0.35, 0.4, 0.3]
+    net = Internet(*_pixabay(_hit(2)), ("p2.jpg", _jpg(VERMELHO)), ("g2.jpg", _foto(VERMELHO)))
+    for reserva in ({"busca": "churrasco", "busca_en": "barbecue", "produtos": ["Kit Churrasco churrasco"]}, {"busca": "", "origem_ok": "material"}):
+        edl, an = _reprovado(ros, 1080, 1920, reserva=reserva)
+        assert "volta para quem fala" in _consertar(monkeypatch, edl, an, _servico(casa, net))[0][0] and net.pedidos == []
+    # sem reserva: o produto que o filme já mostra com nome (na palavra) também não vem de banco
+    edl, an = _reprovado(ros, 1080, 1920)
+    edl["legendas"]["palavras"] = [[2.1, 2.5, "churrasco", 0], [2.6, 3.0, "família", 0]]
+    edl["motion"] = [{"id": "M1", "modelo": "produto_palavra", "t0": 2.1, "t1": 3.5, "props": {"nome": "Kit Churrasco"}}]
+    assert "volta para quem fala" in _consertar(monkeypatch, edl, an, _servico(casa, net))[0][0] and net.pedidos == []
+    # o conserto nunca pede IA, nem com ela ligada
+    _, gerador = _ia(monkeypatch)
+    edl, an = _reprovado(ros, 1080, 1920, reserva={"busca": "casal", "busca_en": "couple", "origem_ok": "ia"})
+    assert "volta para quem fala" in _consertar(monkeypatch, edl, an, _servico(casa, Internet(*_pixabay()), gerador=gerador))[0][0]
+
+
+def test_o_resolvedor_grava_a_reserva_com_produto_e_limite():
+    an = analise()
+    cat, _ = catalogo.montar([an], {}, "p_t")
+    d = direcao()
+    b = d["blocos"][1]
+    b["cobertura"] = [{**b["cobertura"][0], "busca_en": "family dinner", "origem_ok": "banco"}]
+    b["produtos"] = [{"imagem": "x.png", "na_palavra": "automação", "nome": "Peru Sadia"}]
+    edl = resolvedor.resolver(d, cat, [an], Loja().modelo("evento-reel"), TRILHAS, vocabulario=Loja().vocabulario())
+    r = next(p["reserva"] for p in edl["planos"] if p.get("reserva"))
+    assert r == {"busca": "family dinner", "busca_en": "family dinner", "origem_ok": "banco", "produtos": ["Peru Sadia automação"]}
+    assert [e for e in validar.erros("edl", edl) if "reserva" in str(e)] == []
+
+
+# ================================================================ 13. disco
+def _um_filme(casa, i=2, **k):
+    net = Internet(*_pixabay(_hit(i)), (f"p{i}.jpg", _jpg(VERMELHO)), (f"g{i}.jpg", _foto(VERMELHO)))
+    s = _servico(casa, net, **k)
+    return s, s.achar([{"busca": "churrasco"}])[0][0], net
+
+
+def test_apoio_para_antes_de_faltar_espaco_para_a_montagem(casa, monkeypatch):
+    s, f, net = _um_filme(casa)
+    monkeypatch.setattr(disco, "livre", lambda _d: 2 << 30)                           # 1,5 da montagem + 0,5: o arquivo comeria a folga
+    with pytest.raises(servico.ErroApoio, match="pouco espaço"):
+        s.materializar(f)
+    assert not net.baixou("g2.jpg")
+    monkeypatch.setenv("EDITOR_APOIO_LIVRE_GB", "0.1")                                 # nem afrouxando a variável come o mínimo da montagem
+    monkeypatch.setattr(disco, "livre", lambda _d: int(1.6 * (1 << 30)))
+    with pytest.raises(servico.ErroApoio, match="pouco espaço"):
+        s.materializar(f)
+    monkeypatch.setattr(disco, "livre", lambda _d: int(2.7 * (1 << 30)))
+    s.materializar(f)
+
+
+@pytest.mark.parametrize("provedor", [False, True])
+def test_o_arquivo_do_filme_e_o_do_cache_ocupam_uma_vez_so(casa, provedor):
+    from motor.provedores.armazenamento_local import ArmazenamentoLocal
+    cfg, arm = casa
+    if provedor:
+        arm = Armazem(dados=cfg.dados, provedor=ArmazenamentoLocal(cfg))
+    s, f, _ = _um_filme((cfg, arm))
+    s.materializar(f)
+    no_filme, no_cache = arm.caminho(f["chave"]), next((cfg.dados / "cache/apoio/arquivos").glob("*.mp4"))
+    assert no_filme.stat().st_ino == no_cache.stat().st_ino and no_filme.stat().st_nlink == 2
+    assert not list(no_filme.parent.glob("*.tmp"))
+    assert servico.limpar_cache(cfg.dados / "cache/apoio", 0) == 0 and no_cache.exists()    # em filme: não ocupa a mais, não sai (o resto é recente)
+    no_cache.unlink()
+    assert meta(no_filme).tem_video                                                         # apagar um lado não mexe no outro
+
+
+def test_sem_ligacao_fisica_copia(casa, monkeypatch):
+    s, f, _ = _um_filme(casa)
+    monkeypatch.setattr(servico.os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError(18, "outro disco")))
+    s.materializar(f)
+    assert casa[1].caminho(f["chave"]).stat().st_nlink == 1 and meta(casa[1].caminho(f["chave"])).tem_video
+
+
+def test_teto_de_arquivos_e_de_bytes_por_filme(casa, monkeypatch):
+    s, f, _ = _um_filme(casa)
+    pasta = casa[1].caminho("projetos/p_t/apoio/x").parent
+    pasta.mkdir(parents=True)
+    (pasta / "0000000000.mp4").write_bytes(b"x" * (3 << 20))
+    monkeypatch.setenv("EDITOR_APOIO_FILME_MAX", "1")
+    with pytest.raises(servico.ErroApoio, match="já tem 1 arquivos"):
+        s.materializar(f)
+    monkeypatch.setenv("EDITOR_APOIO_FILME_MAX", "9")
+    monkeypatch.setenv("EDITOR_APOIO_FILME_MB", "3")
+    with pytest.raises(servico.ErroApoio, match="passaria de 3 MB"):
+        s.materializar(f)
+    assert not casa[1].existe(f["chave"])
+
+
+def test_disco_cheio_limpa_o_cache_do_apoio_e_guarda_as_fichas(casa, monkeypatch):
+    import os
+    raiz = casa[0].dados / "cache" / "apoio"
+    for d in ("arquivos", "previas", "fichas"):
+        (raiz / d).mkdir(parents=True)
+        for i in range(2):
+            (raiz / d / f"{i}").write_bytes(b"x" * (1 << 20))
+            os.utime(raiz / d / f"{i}", (time.time() - 9000 + i,) * 2)
+    disco.limpar_apoio(casa[0], ate=(1 << 20) + 1)
+    assert sum(1 for d in ("arquivos", "previas") for _ in (raiz / d).iterdir()) == 2 and len(list((raiz / "fichas").iterdir())) == 2
+    livre = lambda _d: (10 << 20) - sum(p.stat().st_size for p in raiz.rglob("*") if p.is_file())  # noqa: E731
+    monkeypatch.setattr(disco, "livre", livre)
+    r = disco.limpar(casa[0], None, precisa=8 << 20)
+    assert r["liberado"] == 2 << 20 and len(list((raiz / "fichas").iterdir())) == 2
+
+
+def _banco(versoes, aprovadas=(), fila=()):
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE projetos (id TEXT, dados TEXT)")
+    con.execute("CREATE TABLE versoes (id TEXT, projeto TEXT, estado TEXT)")
+    con.execute("CREATE TABLE jobs (projeto TEXT, alvo TEXT, estado TEXT)")
+    con.execute("INSERT INTO projetos VALUES ('p_t', ?)", (json.dumps({"aprovadas": {v: {} for v in aprovadas}}),))
+    con.executemany("INSERT INTO versoes VALUES (?, 'p_t', ?)", versoes)
+    con.executemany("INSERT INTO jobs VALUES ('p_t', ?, 'pendente')", [(v,) for v in fila])
+    return con
+
+
+def test_versao_substituida_perde_o_apoio_e_a_retomada_baixa_de_novo(casa):
+    from motor.provedores.armazenamento_local import ArmazenamentoLocal
+    cfg = casa[0]
+    prov = ArmazenamentoLocal(cfg)
+    arm = Armazem(dados=cfg.dados, provedor=prov)
+    s, f, net = _um_filme((cfg, arm))
+    s.materializar(f)
+    outros = {n: f"projetos/p_t/apoio/{n * 10}.mp4" for n in "abcde"}
+    for k in outros.values():
+        prov.gravar_bytes(k, b"x" * 10)
+    usa = {"v1": [f["chave"], outros["a"]], "v2": [outros["b"]], "v3": [outros["c"]], "v4": [outros["a"]]}      # «d» e «e»: ninguém citou ainda
+    for v, ks in usa.items():
+        prov.gravar_json(f"saidas/p_t/{v}/edl.json", {"fontes": {f"A{i}": {"chave": k, "origem": "apoio"} for i, k in enumerate(ks)}})
+    con = _banco([("v1", "reprovada_qa"), ("v2", "entregue"), ("v3", "reprovada_qa"), ("v4", "montando")], fila=("v3",))
+    assert BF.limpar_apoio_substituido(con, prov, "p_t", "v4") > 1000
+    assert not prov.existe(f["chave"]) and all(prov.existe(k) for k in outros.values()) and prov.existe(f["chave"][:-4] + ".json")
+    # o dono volta à V1: o arquivo baixa de novo pela ficha guardada, mesmo sem o cache
+    import shutil
+    shutil.rmtree(cfg.dados / "cache")
+    edl = {"fontes": {"A" + f["id"]: fonte.fonte_edl(f)}, "planos": [], "voz": []}
+    from motor.apoio_externo import rede
+    antes, rede._abridor.open = rede._abridor.open, net
+    try:
+        assert BF.garantir_apoio(prov, types.SimpleNamespace(cfg=cfg), edl) == [] and prov.existe(f["chave"])
+        prov.apagar(f["chave"])
+        prov.apagar(f["chave"][:-4] + ".json")
+        shutil.rmtree(cfg.dados / "cache")
+        e2 = _edl_conf()
+        e2["fontes"]["Aabc"]["chave"] = f["chave"]
+        assert "não entrou" in BF.garantir_apoio(prov, types.SimpleNamespace(cfg=cfg), e2)[0]          # sem ficha: quem fala volta
+        assert all(p["fonte"] == "C01" for p in e2["planos"])
+    finally:
+        rede._abridor.open = antes
+
+
+def test_edl_ilegivel_de_versao_que_fica_nao_apaga_nada(casa):
+    from motor.provedores.armazenamento_local import ArmazenamentoLocal
+    prov = ArmazenamentoLocal(casa[0])
+    k = "projetos/p_t/apoio/aaaaaaaaaa.mp4"
+    prov.gravar_bytes(k, b"x")
+    prov.gravar_json("saidas/p_t/v1/edl.json", {"fontes": {"A": {"chave": k}}})
+    prov.gravar_bytes("saidas/p_t/v2/edl.json", b"{quebrado")
+    assert BF.limpar_apoio_substituido(_banco([("v1", "reprovada"), ("v2", "entregue")]), prov, "p_t", "v3") == 0 and prov.existe(k)
+
+
+# ================================================================ 14. a ficha guardada manda
+def test_ficha_mexida_pelo_modelo_e_recusada(casa):
+    s, f, net = _um_filme(casa)
+    for muda in ({"w": 9999}, {"h": 64}, {"dur": 40.0}, {"licenca": "cc0", "provedor": "commons"}, {"ref": "77"}, {"tipo": "video"}):
+        ruim = {**f, **muda}
+        assert s.conferir(ruim) is None, muda
+        with pytest.raises(servico.ErroApoio, match="não confere"):
+            s.materializar(ruim)
+    assert not net.baixou("g2.jpg")
+    # autor e página trocados pelo texto do modelo: a direção volta com os guardados
+    d = {"blocos": [{"id": "B1", "cobertura": [{"m": "M900.1", "apoio": {**f, "autor": "Outro", "pagina": "https://golpe.example/"}}]}]}
+    BF._limpar_apoio(d, None, s)
+    assert d["blocos"][0]["cobertura"][0]["apoio"] == f
+    s.materializar(f)
+    with pytest.raises(servico.ErroApoio):
+        s.materializar({**f, "w": 9999})                                                      # também com o arquivo já no lugar
+
+
+# ================================================================ 15. limites da borda
+def test_imagem_de_mais_de_64_megapixels_nao_e_aberta(casa, tmp_path, monkeypatch):
+    assert preparo.variante({"variantes": [{"url": "x", "w": 9000, "h": 16000, "mb": 5}]}, {"w": 1080, "h": 1920}, 80) is None
+    monkeypatch.setattr(preparo, "medidas", lambda _a: (9000, 16000))                            # o banco disse outra coisa
+    monkeypatch.setattr(preparo, "ffmpeg", lambda *a, **k: pytest.fail("não podia decodificar"))
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    with pytest.raises(RuntimeError, match="64 megapixels"):
+        preparo.clipe(tmp_path / "a.jpg", tmp_path / "b.mp4", tipo="imagem", w=1080, h=1920, dur=6.0)
+
+
+def test_quem_esperava_a_trava_ve_o_descanso_que_o_outro_criou():
+    import threading
+    dentro, soltar, saidas, erros = threading.Event(), threading.Event(), [], []
+
+    def abre(rq, timeout=None):
+        saidas.append(rq.full_url)
+        dentro.set()
+        soltar.wait(5)
+        raise _http(429)
+    r = Rede(abre)
+
+    def pede():
+        try:
+            r.json("https://commons.wikimedia.org/w/api.php", {"q": "x"})
+        except Exception as e:  # noqa: BLE001
+            erros.append(type(e).__name__)
+    ts = [threading.Thread(target=pede) for _ in range(3)]
+    ts[0].start()
+    assert dentro.wait(5)
+    [t.start() for t in ts[1:]]
+    time.sleep(0.3)                                         # os outros dois já passaram pela primeira conferência e esperam a trava
+    soltar.set()
+    [t.join(10) for t in ts]
+    assert erros == ["Recuo"] * 3 and len(saidas) == 1
+
+
+def test_wikimedia_que_recusa_descansa_e_o_pedido_nao_leva_contato(casa):
+    pedidos = []
+
+    def abre(rq, timeout=None):
+        pedidos.append(rq)
+        raise _http(403)
+    p = provedores.Commons(casa[0], Rede(abre))
+    for _ in range(3):
+        with pytest.raises(Recuo):
+            p.buscar("barbecue", tipo="imagem")
+    ua = pedidos[0].get_header("User-agent")
+    assert len(pedidos) == 1 and "@" not in ua and "http" not in ua and ua.startswith("editor-de-video")
+
+
+def test_previas_respeitam_o_prazo(casa):
+    s, _, net = _um_filme(casa)
+    import shutil
+    shutil.rmtree(casa[0].dados / "cache/apoio/previas")
+    n, falhas = len(net.pedidos), []
+    a = {"provedor": "pixabay", "tipo": "imagem", "id": "2", "url_previa": "https://pixabay.com/get/p2.jpg"}
+    assert s._previas([a], falhas, time.monotonic() - 1) == {} and len(net.pedidos) == n and "prazo" in falhas[0]
+    assert len(s._previas([a], [], time.monotonic() + 30)) == 1
+
+
+def test_apagar_o_projeto_leva_as_fichas_dele_e_so_elas(casa):
+    from motor import apagar
+    pasta = casa[0].dados / "cache/apoio/fichas"
+    pasta.mkdir(parents=True)
+    nomes = ["p_t_0123456789.json", "p_t_0123456789.12.34.tmp", "p_t_x_0123456789.json", "p_tt_0123456789.json"]
+    for n in nomes:
+        (pasta / n).write_text("{}")
+    apagar._limpar_caches(casa[0], "p_t", {"apagados": 0, "recusados": 0, "restos": []})
+    assert sorted(p.name for p in pasta.iterdir()) == ["p_t_x_0123456789.json", "p_tt_0123456789.json"]
+
+
+def test_foto_deitada_nao_entra_e_video_deitado_e_medido_pelo_recorte_do_meio(casa):
+    """Vídeo 4K deitado com o churrasco só na ponta esquerda: o quadro inteiro parece churrasco, o recorte 9:16 do meio não mostra nada."""
+    lado = np.full((360, 640, 3), AZUL, np.uint8)
+    lado[:, :210] = (0, 0, 255)
+    meio = np.full((360, 640, 3), AZUL, np.uint8)
+    meio[:, 210:430] = (0, 0, 230)
+
+    def vid(i):
+        return {"id": i, "pageURL": f"https://pixabay.com/videos/{i}/", "tags": "barbecue", "duration": 14, "user": "Bia", "videos": {
+            "large": {"url": f"https://cdn.pixabay.com/v{i}.mp4", "width": 3840, "height": 2160, "size": 30 << 20},
+            "tiny": {"url": f"https://cdn.pixabay.com/t{i}.mp4", "width": 640, "height": 360, "size": 1 << 20, "thumbnail": f"https://cdn.pixabay.com/v{i}.jpg"}}}
+    jpg = lambda q: cv2.imencode(".jpg", q, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()  # noqa: E731
+    net = Internet(*_pixabay(_hit(5, w=6000, h=4000), videos=[vid(1), vid(2)]), ("v1.jpg", jpg(lado)), ("v2.jpg", jpg(meio)), ("p5.jpg", _jpg(VERMELHO, 640, 360)))
+    s = _servico(casa, net)
+    r = s.achar([{"busca": "churrasco"}])
+    assert r[0][0] and r[0][0]["ref"] == "2", r
+    assert s.achar([{"busca": "churrasco"}], usados={fonte_id_de(s, 2)})[0][0] is None and not net.baixou("p5.jpg")
+
+
+def fonte_id_de(s, ref):
+    return next(k for k, a in s._brutos.items() if a["id"] == str(ref))
+
+
+def test_o_plano_de_fora_mostra_o_recorte_que_foi_pontuado(casa):
+    net = Internet(*_pixabay(_hit(2)), ("p2.jpg", _jpg(VERMELHO)))
+    _, edl, _, _ = _filme(casa, net, dict(ITEM))
+    p = next(p for p in edl["planos"] if p.get("origem") == "apoio")
+    assert p["seguir"] == "nao" and all(k[2:] == [0.5, 0.5] for k in p["enquadre"]) and "trajeto" not in p
+
+
+def test_um_modelo_de_imagem_por_vez_na_maquina(casa, monkeypatch):
+    import fcntl
+
+    from motor.etapas import broll_busca as BR
+    vz = BR.Vetorizador(casa[0], motor="onnx")
+    monkeypatch.setattr(vz, "_rodar_na_vez", lambda i, f: "rodou")
+    assert vz._rodar([], ["x"]) == "rodou"
+    vz.espera_s = 0.05
+    with open(casa[0].dados / "tmp" / "siglip.lock", "a") as outro:                             # outro processo com o modelo aberto
+        fcntl.flock(outro, fcntl.LOCK_EX)
+        with pytest.raises(TimeoutError, match="ocupado"):
+            vz._rodar([], ["x"])
+    assert vz._rodar([], ["x"]) == "rodou"                                                     # soltou: a vez volta
+
+
+def test_pagina_so_de_site_conhecido(casa):
+    from motor.apoio_externo.rede import pagina_ok
+    assert pagina_ok("https://www.flickr.com/photos/x/1")
+    for ruim in ("http://www.flickr.com/x", "javascript:alert(1)", "https://golpe.example/x", "https://flickr.com.golpe.example/", None, ""):
+        assert not pagina_ok(ruim), ruim
+    net = Internet(("api.openverse.org", {"results": [{"id": "c", "license": "pdm", "url": "https://live.staticflickr.com/c.jpg", "width": 2000, "height": 3000,
+                                                       "foreign_landing_url": "https://golpe.example/pagar"}]}))
+    assert not provedores.Openverse(casa[0], Rede(net)).buscar("barbecue", tipo="imagem")[0]["pagina"]
+
+
+def test_sem_nenhuma_chave_os_abertos_sao_procurados_e_a_frase_fica_com_a_gravacao(casa, monkeypatch):
+    """O servidor de hoje: nenhum banco com chave, Commons e Openverse no limite, IA desligada."""
+    monkeypatch.delenv("PIXABAY_API_KEY")
+    net = Internet(("", _http(429)))
+    d, edl, s, _ = _filme(casa, net, dict(ITEM))
+    assert not s.tem_banco() and d["blocos"][1]["cobertura"] == [] and validar.erros("edl", edl) == []
+    assert {urllib.parse.urlsplit(u).hostname for u in net.pedidos} == {"commons.wikimedia.org", "api.openverse.org"} and len(net.pedidos) == 2
+    assert not (casa[0].dados / "gastos.jsonl").exists()
+
+
+def test_master_nao_sai_com_um_plano_a_menos_que_o_filme_aprovado(casa, monkeypatch):
+    from motor.etapas import ErroDefinitivo
+    from motor.etapas.montagem import master
+    from motor.provedores.armazenamento_local import ArmazenamentoLocal
+    cfg, prov = casa[0], ArmazenamentoLocal(casa[0])
+    edl = _edl_conf()
+    edl["fontes"]["Aabc"]["chave"] = "projetos/p_t/apoio/aaaaaaaaaa.mp4"                       # saiu na limpeza e não há ficha para baixar
+    prov.gravar_json("saidas/p_t/v1/edl.json", edl)
+    con = _banco([("v1", "entregue")], aprovadas=("v1",))
+    con.execute("ALTER TABLE jobs ADD COLUMN id")
+    con.execute("ALTER TABLE jobs ADD COLUMN etapa")
+    con.execute("ALTER TABLE jobs ADD COLUMN aluguel_ate")
+    marcas = []
+    monkeypatch.setattr(master, "marcar", lambda *a, **k: marcas.append(a[3]))
+    monkeypatch.setattr(master, "montar_master", lambda *a, **k: pytest.fail("não podia montar"))
+    ctx = types.SimpleNamespace(con=con, armazenamento=prov, projeto="p_t", alvo="v1", cfg=cfg, job={"id": 1})
+    with pytest.raises(ErroDefinitivo, match="imagem de banco"):
+        master.etapa_master(ctx)
+    assert marcas == ["recusado"]

@@ -11,13 +11,14 @@ Antes de cada etapa pesada (`garantir`):
       entregue, de versão com job pendente ou rodando (rechecado no banco logo antes de cada rmtree), de versão parada de
       outro projeto, nem pasta mexida nos últimos 2 minutos. A parada é decidida pelo livre medido depois de cada pasta;
    b. o cache de sons reais mais velho (por uso), com a proteção de uso recente do próprio módulo de som;
+   c. 22/12: o cache do apoio de fora (`<dados>/cache/apoio`), do mais velho para o mais novo; o que está em filme é ligação física e fica;
 3. ainda faltou: `DiscoCheio` ("disco cheio: liberei X GB, faltam Y GB"), antes de a etapa começar a escrever. Se outro
    job pesado (montagem, master, qa) está rodando, o espaço pode ser dele: o worker devolve o job à fila com atraso
    ("esperando espaço: outro filme está montando"). Sem nada rodando, para com essa frase para o dono e a versão fica
    em "erro" (refazer depois de liberar espaço volta a montar).
 
 Nunca apaga: gravações (armazenamento/entrada), leituras delas (derivados), saídas de versão (armazenamento/saidas),
-marcas, banco, memória. Só mexe em `<dados>/tmp/{montagem,qa}` e `<dados>/cache/sons_reais`.
+marcas, banco, memória. Só mexe em `<dados>/tmp/{montagem,qa}`, `<dados>/cache/sons_reais` e `<dados>/cache/apoio`.
 
 Mínimos (GB), por etapa: EDITOR_DISCO_MIN_GB_<ETAPA> (MONTAGEM 1.5, RENDER_KIT 1.0, MASTER 1.0) ou EDITOR_DISCO_MIN_GB
 para todas. A montagem chama `garantir(cfg, "render_kit")` e `garantir(cfg, "master")` antes dessas fases (ponto de
@@ -228,10 +229,20 @@ def limpar_sons(cfg, *, ate: int) -> int:
     return int(sons_reais.limpar_cache(pasta, alvo_mb))
 
 
+def limpar_apoio(cfg, *, ate: int) -> int:
+    """22/12: prévias, buscas e arquivos do apoio de fora que nenhum filme usa (baixam de novo se fizerem falta)."""
+    from motor.apoio_externo import pasta_cache, servico
+    pasta = pasta_cache(cfg)
+    if not pasta.is_dir():
+        return 0
+    return servico.limpar_cache(pasta, max(0.0, (servico.ocupado(pasta) - ate) / (1 << 20)))
+
+
 def limpar(cfg, con=None, *, precisa: int, atual=None) -> dict:
     """Libera espaço até ter `precisa` bytes livres (ou acabar o que pode sair). -> {liberado, livre}."""
     liberado = 0
-    for passo in (lambda falta: limpar_intermediarios(cfg, con, ate=falta, atual=atual), lambda falta: limpar_sons(cfg, ate=falta)):
+    for passo in (lambda falta: limpar_intermediarios(cfg, con, ate=falta, atual=atual), lambda falta: limpar_sons(cfg, ate=falta),
+                  lambda falta: limpar_apoio(cfg, ate=falta)):
         antes = livre(cfg.dados)
         falta = precisa - antes
         if falta <= 0:

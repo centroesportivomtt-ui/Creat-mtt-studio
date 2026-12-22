@@ -30,6 +30,7 @@ Uso de ferramenta: cada indexação e cada busca registram uma linha em <dados>/
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import io
 import json
@@ -459,6 +460,32 @@ def _timeout_s() -> float:
         return TIMEOUT_S
 
 
+@contextlib.contextmanager
+def _vez_do_modelo(cfg, espera_s: float):
+    """Trava entre processos (`<dados>/tmp/siglip.lock`). O sistema solta sozinho se o dono morrer. TimeoutError se a vez não chega."""
+    try:
+        import fcntl
+        arq = pathlib.Path(cfg.dados) / "tmp" / "siglip.lock"
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        fd = open(arq, "a")                               # noqa: SIM115 - fechado no fim: fechar solta a trava
+    except (ImportError, OSError, AttributeError):
+        yield                                              # sistema sem trava de arquivo: segue como antes de 22/12
+        return
+    fim = time.monotonic() + max(0.0, espera_s)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= fim:
+                    raise TimeoutError("o modelo de imagem está ocupado com outro filme") from None
+                time.sleep(min(0.5, max(0.01, fim - time.monotonic())))
+        yield
+    finally:
+        fd.close()
+
+
 class Vetorizador:
     """Imagens (arquivos) e frases -> vetores, num processo filho. `imagens()`/`textos()` devolvem (N, D) normalizado."""
 
@@ -466,10 +493,17 @@ class Vetorizador:
         self.cfg = cfg
         self.motor = motor or motor_disponivel(cfg)
         self.escala, self.vies, self.nome = 1.0, 0.0, f"siglip2-{self.motor}"
+        self.espera_s = _timeout_s()                        # quanto esperar a vez (22/12): um filho por vez na máquina
 
     def _rodar(self, imagens: list[str], frases: list[str]) -> tuple[np.ndarray, np.ndarray]:
         if not self.motor:
             raise RuntimeError("sem motor de b-roll (nem ONNX nem torch)")
+        # 22/12: dois filmes pedindo ao mesmo tempo abriam dois modelos de 1 a 4 GB, cada um tendo medido a memória ANTES do outro
+        # carregar. Agora um de cada vez, entre processos; a memória é medida já com a vez na mão.
+        with _vez_do_modelo(self.cfg, self.espera_s):
+            return self._rodar_na_vez(imagens, frases)
+
+    def _rodar_na_vez(self, imagens: list[str], frases: list[str]) -> tuple[np.ndarray, np.ndarray]:
         livre = _memoria_livre_gb()
         pede = float(os.environ.get("EDITOR_BROLL_MEM_GB", "") or MEM_GB.get(self.motor, 4.5))
         if livre is not None and livre < pede:

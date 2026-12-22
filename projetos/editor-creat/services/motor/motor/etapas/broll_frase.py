@@ -36,6 +36,7 @@ outra sem mudar mais nada. Tudo aqui é local e custa US$ 0; cada indexação e 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import pathlib
@@ -386,8 +387,13 @@ def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> None:
                 continue
             reservado = bool(AF.RE_M.match(str(c.get("m") or "")))
             f = c.get("apoio")
-            if f is not None and (not reservado or not AF.valida(f) or (fora is not None and not fora.tem(f))):
-                c.pop("apoio")
+            if f is not None:
+                # vale a ficha GUARDADA pelo editor, inteira: medida, licença, autor e página nunca vêm do texto do modelo
+                boa = None if not reservado else (fora.conferir(f) if fora is not None else (f if AF.valida(f) else None))
+                if boa is None:
+                    c.pop("apoio")
+                else:
+                    c["apoio"] = boa
             if reservado and "apoio" not in c:
                 c.pop("m")
             if not c.get("m") and not c.get("busca") and c.get("busca_en"):
@@ -476,7 +482,10 @@ def _buscar_fora(d: dict, catalogo: dict | None, sem: list, fora) -> None:
         c["m"], c["apoio"] = AF.m_livre(ms), f
         ms.add(c["m"])
         b["cobertura"].append(c)
-        item.update({"m": c["m"], "fonte": AF.fonte_id(f), "t0": 0.0, "t1": f["dur"], "nota": f.get("nota"), "motivo": "",
+        por_texto = f.get("escolha") == "texto"
+        item.update({"m": c["m"], "fonte": AF.fonte_id(f), "t0": 0.0, "t1": f["dur"], "nota": f.get("nota"),
+                     "motivo": f"apoio de fora «{str(c.get('busca'))[:60]}»: escolhido pelo título do banco (o modelo que confere a imagem estava "
+                               "ocupado ou sem memória); vale olhar" if por_texto else "",
                      "apoio": {"id": f["id"], "provedor": f["provedor"], "licenca": f["licenca"], "pagina": f.get("pagina")}})
         item.pop("acervo", None)
 
@@ -542,6 +551,65 @@ def materializar_apoio(fora, d: dict | None, edl: dict | None) -> list[str]:
                 b["cobertura"] = [c for c in b.get("cobertura") or [] if not (isinstance(c.get("apoio"), dict) and AF.fonte_id(c["apoio"]) == fid)]
     registrar_apoio(edl)
     if avisos:
+        av = edl.setdefault("origem", {}).setdefault("avisos", [])
+        av.extend(a for a in avisos if a not in av)
+    return avisos
+
+
+def limpar_apoio_substituido(con, arm, p: str, v: str) -> int:
+    """O apoio de fora que só versões substituídas usavam sai do armazenamento (o registro .json, de 1 KB, fica: com ele o arquivo volta,
+    `garantir_apoio`). Fica o que a versão que vai montar, as entregues, as aprovadas e as que têm trabalho na fila citam, e também o
+    que versão nenhuma citou ainda (pode ser de uma direção em curso). EDL que não se lê entre as que ficam: não apaga nada. -> bytes."""
+    pref = f"projetos/{p}/apoio/"
+    arqs = [k for k in arm.listar(pref) if str(k).endswith(".mp4")]
+    if not arqs:
+        return 0
+    r = con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+    aprovadas = set((json.loads(r["dados"] or "{}").get("aprovadas") or {}) if r else ())
+    na_fila = {x["alvo"] for x in con.execute("SELECT alvo FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando')", (p,)).fetchall()}
+    usa, larga = set(), set()
+    for li in con.execute("SELECT id, estado FROM versoes WHERE projeto=?", (p,)).fetchall():
+        fica = li["id"] == v or li["estado"] == "entregue" or li["id"] in aprovadas or li["id"] in na_fila
+        chave = f"saidas/{p}/{li['id']}/edl.json"
+        if not arm.existe(chave):
+            continue
+        try:
+            edl = json.loads(pathlib.Path(arm.caminho_local(chave)).read_text(encoding="utf-8"))
+            citadas = {str(f.get("chave")) for f in (edl.get("fontes") or {}).values() if isinstance(f, dict)}
+        except (OSError, ValueError, AttributeError):
+            if fica:
+                return 0
+            continue
+        (usa if fica else larga).update(citadas)
+    apagado = 0
+    for k in arqs:
+        if k in larga - usa:
+            n = arm.tamanho(k)
+            arm.apagar(k)
+            apagado += n
+    return apagado
+
+
+def garantir_apoio(arm, ctx, edl: dict) -> list[str]:
+    """Antes da montagem: arquivo de fora que saiu do disco (versão antiga retomada depois da limpeza) baixa de novo pela ficha guardada
+    ao lado dele. Sem ficha, sem rede ou sem espaço: o plano sai e quem fala volta, com aviso. EDL sem apoio de fora: nada muda."""
+    from motor.apoio_externo import fonte as AF
+    avisos: list[str] = []
+    for fid, f in list((edl.get("fontes") or {}).items()):
+        chave = str((f or {}).get("chave") or "")
+        if (f or {}).get("origem") != AF.ORIGEM or arm.existe(chave):
+            continue
+        try:
+            if not AF.RE_CHAVE.match(chave):
+                raise RuntimeError("endereço fora da pasta do apoio")
+            from motor.apoio_externo.servico import Apoio
+            from motor.etapas.armazem_b import Armazem
+            a = Armazem(dados=ctx.cfg.dados, provedor=arm)
+            Apoio(ctx.cfg, a, chave.split("/")[1]).materializar((a.ler_json(chave[:-4] + ".json", padrao={}) or {}).get("ficha"))
+        except Exception as e:  # noqa: BLE001 - um apoio a menos nunca para o filme
+            avisos += _tirar_do_filme(edl, fid, str(e)[:160])
+    if avisos:
+        registrar_apoio(edl)
         av = edl.setdefault("origem", {}).setdefault("avisos", [])
         av.extend(a for a in avisos if a not in av)
     return avisos

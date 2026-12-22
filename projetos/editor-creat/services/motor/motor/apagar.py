@@ -303,6 +303,15 @@ def _limpar_caches(cfg, pid: str, rel: dict) -> None:
     perde o atalho e refaz (só tempo de máquina, ou o custo do olho de novo)."""
     from motor import refazer
     cache = pathlib.Path(cfg.dados) / "cache"
+    # 22/12: as fichas do apoio de fora (a frase buscada, o arquivo escolhido). O nome inteiro confere: «p_a» não leva as de «p_a_b»
+    RE_FICHA = re.compile(re.escape(pid) + r"_[0-9a-f]{10}(\.[0-9.]+tmp|\.json)")
+    for a in sorted((cache / "apoio" / "fichas").glob(f"{pid}_*")):
+        if RE_FICHA.fullmatch(a.name):
+            try:
+                a.unlink(missing_ok=True)
+                rel["apagados"] += 1
+            except OSError as e:
+                rel["restos"].append(f"cache/fichas: {type(e).__name__}")
     try:
         arm = refazer._arm(cfg)
         chaves = [k for k in arm.listar(f"saidas/{pid}/") if isinstance(k, str) and k.startswith(f"saidas/{pid}/")]
