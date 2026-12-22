@@ -35,7 +35,7 @@ import unicodedata
 import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
-VERSAO = "o4"                    # o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
+VERSAO = "o5"                    # o5 (22/12): sabe da transição gráfica da casa no quadro; o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
 REGRA = "r1"                     # como a resposta é julgada (22/12: acusação confrontada com o texto da tela); mudar só ela reconfere sem pagar de novo
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
@@ -86,6 +86,9 @@ SISTEMA = (
     "- cobertura_fora_do_assunto: imagem de apoio que não tem relação com a fala que cobre (a fala vem na lista).\n"
     "- quadro_quebrado: quadro preto, verde, congelado com defeito de compressão ou imagem corrompida.\n\n"
     "No meio de um fade, de uma íris (aba71) ou de uma máscara, tela escura ou parcialmente coberta é intencional. "
+    "Quando a lista diz que há uma TRANSIÇÃO GRÁFICA no quadro (rabisco à mão, colagem de papel, flash de cor), o desenho que "
+    "risca ou cobre a tela por instantes é a transição, feita de propósito: não é rabisco acidental nem quadro quebrado. Só "
+    "aponte se ela estiver visivelmente quebrada (imagem corrompida, texto dela errado ou cortado). "
     "Imagens com etiqueta 'Qn zoom' são recortes em TAMANHO REAL (pixels do filme, sem redução) da região de texto, "
     "legenda ou logo do quadro Qn: use para ler letra por letra, conferir acento e ver serrilhado ou borrão; o defeito "
     "achado num recorte leva a etiqueta do quadro (Qn). O quadro marcado 'gancho' é o primeiro segundo do filme: é o que "
@@ -222,6 +225,22 @@ def _espalhados(itens: list, n: int) -> list:
     return [itens[i] for i in idx] + [x for i, x in enumerate(itens) if i not in idx]
 
 
+NOME_GRAFICA = {"rabisco": "rabisco à mão", "colagem": "colagem de papel", "flash": "flash de cor"}
+
+
+def _grafica_em(edl: dict, t: float) -> str:
+    """22/12 (p_484280532a v13: o olho reprovou «rabisco amarelo feito acidentalmente» e «traço vermelho sobre a embalagem» no meio
+    de duas transições da casa): diz ao olho que há uma transição GRÁFICA (camada `transicao`) no ar naquele instante."""
+    for m in edl.get("motion") or []:
+        try:
+            if m.get("modelo") == "transicao" and float(m["de"]) - 0.05 <= t <= float(m["ate"]) + 0.05:
+                hf = str((m.get("props") or {}).get("hf") or "").replace("hf_tr_", "")
+                return f" + TRANSIÇÃO GRÁFICA «{NOME_GRAFICA.get(hf, hf or 'da casa')}» por cima, de propósito"
+        except (KeyError, TypeError, ValueError):
+            continue
+    return ""
+
+
 def cortes_secos(edl: dict) -> list[dict]:
     """Cada troca de plano principal (sem PiP) que não está dentro de uma transição: {t, de, para}. O quadro olhado é o
     1º depois do corte (t + 1,5 quadro), onde aparece quadro preto, piscada ou o plano errado."""
@@ -267,7 +286,7 @@ def pontos_de_risco(edl: dict) -> list[dict]:
         except (KeyError, TypeError, ValueError):
             continue
         if b - a > 0.05:
-            grupos["transicao"].append({"t": max(0.0, tm), "motivo": f"meio da transição «{f.get('tipo')}»", "esperado": None})
+            grupos["transicao"].append({"t": max(0.0, tm), "motivo": f"meio da transição «{f.get('tipo')}»{_grafica_em(edl, max(0.0, tm))}", "esperado": None})
     for m in edl.get("motion", []) or []:
         if m.get("modelo") in MODELOS_LEGENDA:
             continue                                        # a legenda entra pelas frases (abaixo), com o texto de cada uma

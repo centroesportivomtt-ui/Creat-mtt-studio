@@ -174,11 +174,14 @@ def _quadro(arq: str, t: float, W: int, H: int) -> np.ndarray | None:
 PASSO_CAMADAS = 3            # quadros entre um PNG lido e o seguinte ao medir o que as camadas cobrem
 
 
-def _pngs(pasta, de: float, ate: float, fps: float):
-    """Os PNG das camadas no trecho (quadro repetido é o mesmo arquivo: lido uma vez)."""
+def _pngs(pasta, de: float, ate: float, fps: float, fora: list | None = None):
+    """Os PNG das camadas no trecho (quadro repetido é o mesmo arquivo: lido uma vez). `fora` = [(de, ate)] em segundos: quadro
+    dentro de um desses trechos não é lido."""
     vistos = set()
     a, b = int(de * fps), int(ate * fps) + 1
     for k in sorted({*range(a, b + 1, PASSO_CAMADAS), b}):
+        if any(x <= k / fps < y for x, y in fora or ()):
+            continue
         arq = os.path.join(str(pasta), f"quadro_{k:05d}.png")
         try:
             ino = os.stat(arq).st_ino
@@ -202,9 +205,18 @@ def ocupado_no_trecho(edl: dict, e: dict, camadas: dict | None, fps: float) -> t
         return None, "há um título atrás da pessoa no mesmo instante"
     if any(p.get("cena") and float(p["t0"]) < ate and float(p["t1"]) > de for p in edl.get("planos") or []):
         return None, "quem fala está recortado em outra cena, e o rosto muda de lugar na composição"
+    # 22/12 (p_484280532a v11 e v12: a janela ganhou tempo até o fim do bloco, encostou na transição de colagem, que cobre a tela
+    # inteira, e a medida respondeu «não sobra canto livre»: o cartão sumiu e a ideia saiu do filme). A transição gráfica é pintada
+    # POR CIMA do cartão (comp: o cartão entra antes das camadas da frente) e passa: não é lugar ocupado. Só não há cartão se ela
+    # cobre a maior parte do tempo dele.
+    trans = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if m.get("modelo") == "transicao"
+             and isinstance(m.get("de"), (int, float)) and isinstance(m.get("ate"), (int, float))]
+    a0, b0 = float(e["de"]), float(e["ate"])
+    if sum(max(0.0, min(b0, y) - max(a0, x)) for x, y in trans) > 0.5 * (b0 - a0):
+        return None, "uma transição cobre a tela na maior parte do tempo do cartão"
     pasta = (camadas or {}).get("dir")
     out = None
-    for a in _pngs(pasta, max(0.0, de), ate, fps) if pasta else ():
+    for a in _pngs(pasta, max(0.0, de), ate, fps, trans) if pasta else ():
         m = a > 12
         out = m if out is None else out | m
     return (out if out is not None else np.zeros((16, 9), bool)), ""
