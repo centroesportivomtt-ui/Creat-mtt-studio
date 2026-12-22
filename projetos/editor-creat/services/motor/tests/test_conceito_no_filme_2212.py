@@ -129,3 +129,5 @@ def test_quadro_de_transicao_no_arredondamento_nao_e_texto(tmp_path):
     assert conferir([tr], range(12, 27))["ok"]                 # 0,41 x 30 = 12,3 -> desenhada desde o 12
     assert not conferir([{"id": "r", "modelo": "rotulo", "de": 0.4, "ate": 1.5, "props": {}}], range(12, 27))["ok"]
     assert not conferir([tr], range(9, 27))["ok"]              # o quadro 9 não é da transição: é defeito de verdade
+    from motor.etapas import qa
+    assert qa.reguas_das_checagens()["zona_segura"] == ZS.REGUA       # quem reprovou com a medida de antes é conferido de novo

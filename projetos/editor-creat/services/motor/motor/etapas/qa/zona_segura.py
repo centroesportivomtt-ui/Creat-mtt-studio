@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 ID, BLOQUEIA = "zona_segura", True
+REGUA = "2026-12-22-quadro-da-transicao"                                   # a medida mudou: relatório de antes é conferido de novo
 ZONA = {"topo": 285, "base": 440, "direita": 120, "esquerda": 60}       # a do 9:16 (a de cada formato: zona_do_quadro)
 
 
