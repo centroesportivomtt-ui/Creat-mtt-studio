@@ -847,7 +847,8 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             if all(S.nu(w[2]) in HESITACAO for w in g):
                 return True
             meus = {(w[0], w[1]) for w in g}
-            return any((x[0], x[1]) not in meus and (0 <= g[0][0] - x[1] <= 0.45 or 0 <= x[0] - g[-1][1] <= 0.45) for x in todas)
+            # (revisão: a transcrição sobrepõe palavras vizinhas em até 0,1 s; com vão negativo a sobra voltava)
+            return any((x[0], x[1]) not in meus and (-0.1 <= g[0][0] - x[1] <= 0.45 or -0.1 <= x[0] - g[-1][1] <= 0.45) for x in todas)
         grupos = [g for g in grupos if not (all(S.vazia(w[2]) or S.nu(w[2]) in HESITACAO for w in g) and _sobra(g))]
     camadas, antes = [], 0.0
     for n, g in enumerate(grupos):

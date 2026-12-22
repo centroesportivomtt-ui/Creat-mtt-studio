@@ -1414,3 +1414,5 @@ def test_a_fala_de_uma_palavra_so_fica_e_a_sobra_vazia_ao_lado_do_cartao_sai():
     cartao = [{"id": "preco_B1_0", "modelo": "palavra_tela", "de": 1.0, "ate": 2.2, "props": {"texto": "R$ 9,99"}}]
     com = legendas([[0.55, 0.75, "é", 0], [1.0, 1.4, "nove", 0], [1.45, 1.9, "noventa", 0], [3.2, 3.6, "carne", 0], [3.65, 4.0, "boa", 0]], cartao)
     assert len(com) == 1                                                                         # o «é» colado no preço coberto não é desenhado
+    sobre = legendas([[0.5, 1.01, "cerveja.", 0], [1.0, 1.2, "e", 0], [3.2, 3.6, "carne", 0], [3.65, 4.0, "boa", 0]])
+    assert ["e"] not in [[str(w).lower() for w in g] for g in sobre]                             # tempos sobrepostos: a sobra não volta
