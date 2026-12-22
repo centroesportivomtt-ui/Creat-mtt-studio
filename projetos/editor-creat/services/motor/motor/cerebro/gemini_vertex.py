@@ -241,11 +241,12 @@ class CerebroGemini:
     # --- chamada crua (stdlib, com tentativas para 429/5xx)
     def _gerar(self, sistema: str | None, partes: list[str], *, max_saida: int = 32000, json_saida: bool = True,
                ferramentas: list | None = None, prazo_s: float | None = None, pensar: bool = False, rebaixar: int = 0,
-               modelo: str | None = None) -> tuple[str, dict]:
+               modelo: str | None = None, tempo_s: float | None = None) -> tuple[str, dict]:
         """`prazo_s`: teto da chamada inteira, com todas as tentativas e esperas (padrão PRAZO_PADRAO_S). Quem é opcional
         (olho de IA, teste da tela Sistema) passa um teto curto para não segurar o filme.
         `pensar`: pede o raciocínio no máximo que cada modelo aceita (nivel_pensar), `rebaixar` níveis abaixo.
         `modelo`: só este modelo, sem fila (o teste de modelo novo da aba Atualizações).
+        `tempo_s`: teto de CADA chamada; menor que o prazo, sobra tempo para o modelo seguinte assumir quando um pendura.
 
         21/12 (ULTRA com só Gemini: os 3 diretores dividem esta instância em threads): o modelo da vez é uma variável LOCAL.
         `self.modelo` só espelha, depois da resposta, o último que respondeu (para a tela); nada aqui decide por ele."""
@@ -275,7 +276,7 @@ class CerebroGemini:
             fixo, escolhido = False, None
         prazo = float(prazo_s or PRAZO_PADRAO_S)
         fim = time.monotonic() + prazo
-        tempo_chamada = TEMPO_CHAMADA_PENSANDO_S if pensar else TEMPO_CHAMADA_S
+        tempo_chamada = float(tempo_s or (TEMPO_CHAMADA_PENSANDO_S if pensar else TEMPO_CHAMADA_S))
 
         def ordem(fora=()) -> list:
             """Quem tentar agora: a fila manda (do mais forte ao mais fraco). Modelo fora do ar (404/400) fica de fora enquanto

@@ -494,3 +494,52 @@ def test_entradas_tortas_nunca_levantam():
     OC.juntar_bloco([{"s": 0, "e": 1, "texto": "", "palavras": []}], [{"texto": "vem", "certeza": 90}])
     OC.juntar_bloco([{"s": 0, "e": 1, "texto": "vem", "palavras": [[0, 1, "vem", None]]}], [{"texto": "vem", "certeza": 90}])
     OC.juntar_bloco([], [])
+
+
+class _GeminiQuePendura:
+    def __init__(self, falhas):
+        self.falhas, self.pedidos = falhas, []
+
+    def _gerar(self, instr, partes, **kw):
+        self.pedidos.append(kw)
+        if len(self.pedidos) <= self.falhas:
+            raise RuntimeError("Gemini não respondeu em 170 s: The read operation timed out")
+        return '{"trechos": []}', {"modelo": "m", "custo_usd": 0.01}
+
+
+def _boca(g, gastos):
+    from motor.etapas import ouvido_cerebro as OC
+    b = OC.Gemini.__new__(OC.Gemini)
+    b.g, b.registrar = g, gastos.append
+    return b
+
+
+def test_escuta_pensa_menos_e_deixa_o_modelo_seguinte_assumir():
+    """22/12 (batida, no ar): uma chamada só, no raciocínio máximo, gastou os 150 s e nenhuma gravação foi ouvida."""
+    from motor.etapas import ouvido_cerebro as OC
+    g, gastos = _GeminiQuePendura(1), []
+    assert _boca(g, gastos)("i", ["p"], OC.ESQUEMA) == {"trechos": []} and len(gastos) == 1
+    assert [k["rebaixar"] for k in g.pedidos] == list(OC.NIVEIS_DA_ESCUTA) and min(k["rebaixar"] for k in g.pedidos) >= 1
+    assert all(2 * k["tempo_s"] <= k["prazo_s"] for k in g.pedidos)                  # no prazo de uma volta cabem duas chamadas
+    with pytest.raises(RuntimeError):
+        _boca(_GeminiQuePendura(9), [])("i", ["p"], OC.ESQUEMA)
+
+
+def test_teto_por_chamada_passa_a_vez_ao_modelo_seguinte(monkeypatch):
+    import io
+    import urllib.request
+    from motor.cerebro import gemini_vertex as G
+    g = G.CerebroGemini.__new__(G.CerebroGemini)
+    g.chave, g._fila, g.fixo, g.modelo = "k", ("lento", "outro"), False, "lento"
+    vistos = []
+
+    def abre(rq, timeout):
+        vistos.append((rq.full_url.rsplit("/", 1)[-1].split(":")[0], timeout))
+        if len(vistos) == 1:
+            raise TimeoutError("The read operation timed out")
+        return io.BytesIO(b'{"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}')
+    monkeypatch.setattr(urllib.request, "urlopen", abre)
+    monkeypatch.setattr(G.CerebroGemini, "_descanso", {})
+    monkeypatch.setattr(G.CerebroGemini, "_fora_do_ar", {})
+    t, uso = g._gerar("s", ["p"], prazo_s=170, tempo_s=80, pensar=True, rebaixar=1)
+    assert t == "{}" and uso["modelo"] == "outro" and [v[0] for v in vistos] == ["lento", "outro"] and max(v[1] for v in vistos) <= 80

@@ -42,14 +42,17 @@ from difflib import SequenceMatcher
 
 log = logging.getLogger("motor.ouvido")
 
-ALGO = "ouvido-1"
+ALGO = "ouvido-2"
 BLOCO_S = 75.0
 FOLGA_S = 0.6                  # o bloco começa e termina um pouco fora da fala
 CONF_DOIS, CONF_TROCA = 0.9, 0.85
 CERTEZA_MIN = 60               # abaixo disso o trecho fica como estava
 RITMO_MAX = 6.5                # palavras por segundo: acima disso não é fala, é invenção
 SEMELHANCA_MIN = 0.45          # sem nenhuma palavra em comum e abaixo disto: não tem a ver com a transcrição confiante
-PRAZO_S = 150.0
+PRAZO_S = 170.0                # de cada volta da escuta; TEMPO_S é o de cada chamada: cabe o modelo seguinte quando um pendura
+TEMPO_S = 80.0
+NIVEIS_DA_ESCUTA = (1, 3)      # quantos degraus abaixo do raciocínio máximo: médio, depois o mínimo
+QUEDAS_SEGUIDAS = 2            # tantas gravações seguidas sem resposta: o Gemini está fora agora, o filme segue sem esperar as outras
 PAUSA_NO_NUMERO_S = 0.35        # «2 ... 99»: pausa maior que isto parte o preço no tempo
 PARALELO = 3
 TENTATIVAS_MAX = 2
@@ -469,14 +472,23 @@ class Gemini:
         from motor.cerebro.anthropic_api import contrato_texto
         from motor.cerebro.gemini_vertex import _json
         partes = [*partes, "Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(esquema)]
-        try:
-            t, uso = self.g._gerar_pensando(instr, partes, max_saida=24000, json_saida=True, prazo_s=PRAZO_S)
-        except Exception as e:
-            if isinstance(getattr(e, "uso_pago", None), dict):
-                self.registrar(e.uso_pago)
-            raise
-        self.registrar(uso)
-        return json.loads(_json(t))
+        # 22/12 (batida e açougue, no ar): pensando no máximo, o modelo passava de 150 s para um minuto de áudio e a chamada única gastava o
+        # prazo inteiro. Escutar não é dirigir: raciocínio médio e, se não vier, o mínimo; em cada volta, o modelo que pendura dá a vez
+        ultimo: Exception | None = None
+        for rebaixar in NIVEIS_DA_ESCUTA:
+            t0 = time.monotonic()
+            try:
+                t, uso = self.g._gerar(instr, partes, max_saida=24000, json_saida=True, pensar=True, rebaixar=rebaixar, prazo_s=PRAZO_S, tempo_s=TEMPO_S)
+                self.registrar(uso)
+                r = json.loads(_json(t))
+                log.info("escuta: %s em %.0f s (%s)", uso.get("modelo"), time.monotonic() - t0, uso.get("pensar") or "padrão")
+                return r
+            except Exception as e:  # noqa: BLE001 - a volta seguinte pensa menos; sem ela, quem chama trata
+                if isinstance(getattr(e, "uso_pago", None), dict) or isinstance(getattr(e, "uso", None), dict):
+                    self.registrar(getattr(e, "uso_pago", None) or e.uso)
+                log.warning("escuta: volta sem resposta em %.0f s: %s: %s", time.monotonic() - t0, type(e).__name__, str(e)[:200])
+                ultimo = e
+        raise ultimo
 
 
 def _som(mp3: bytes) -> dict:
@@ -586,7 +598,7 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
     if perguntar is None:
         from motor.cerebro import gastos
         perguntar = Gemini(cfg, lambda uso: gastos.registrar(cfg, "ouvido", uso or {}, projeto=p, servico="google", ref=f"derivados/{p}#ouvido"))
-    resta, ultimo = 60.0 * _num_env("EDITOR_OUVIDO_MAX_MIN", 40.0), None
+    resta, ultimo, quedas = 60.0 * _num_env("EDITOR_OUVIDO_MAX_MIN", 40.0), None, 0
     for n, an in enumerate(alvos, 1):
         aid, tr = an["arquivo"]["id"], an["transcricao"]
         if feito(tr):
@@ -603,6 +615,8 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
             nova = guardado["transcricao"]
             rel["do_cache"] += 1
         else:
+            if quedas >= QUEDAS_SEGUIDAS:
+                continue
             seg = sum(float(s["e"]) - float(s["s"]) for s in tr["segmentos"])
             if seg > resta:
                 rel["fora_do_teto"] += 1
@@ -612,11 +626,11 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
             try:
                 nova = ouvir_transcricao(arm.caminho(an["derivados"]["audio_wav"]), tr, perguntar, dicas, contexto)
             except Exception as e:  # noqa: BLE001 - sem o segundo ouvido vale a transcrição de sempre
-                ultimo = e
+                ultimo, quedas = e, quedas + 1
                 log.warning("segundo ouvido falhou em %s/%s: %s: %s", p, aid, type(e).__name__, str(e)[:200])
                 arm.gravar_json(arq, {"assinatura": sig, "falhou": int(falhou.get("falhou") or 0) + 1, "quando": time.time()})
                 continue
-            resta -= seg
+            resta, quedas = resta - seg, 0
             if not nova["ouvido"]["falhas"]:                    # bloco que falhou: a próxima rodada tenta de novo
                 arm.gravar_json(arq, {"assinatura": sig, "entrada": tr, "transcricao": nova})
         # ouvir leva minutos: a análise é lida de novo antes de gravar, e só a transcrição que foi ouvida é trocada
