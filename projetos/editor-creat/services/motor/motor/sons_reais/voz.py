@@ -109,9 +109,10 @@ def segunda_janela(x: np.ndarray, sr: int) -> np.ndarray:
 
 
 def concorda(a: list[str], b: list[str]) -> bool:
-    """A segunda escuta repete a primeira? Pelo menos duas palavras de conteúdo (3+ letras) em comum."""
+    """A segunda escuta repete a primeira? Duas palavras de conteúdo (3+ letras) em comum, ou uma só gritada três vezes ou mais nas
+    duas escutas («promoção, promoção, promoção»: revisão de 22/12)."""
     com = {p for p in a if len(p) >= 3} & {p for p in b if len(p) >= 3}
-    return len(com) >= 2
+    return len(com) >= 2 or any(a.count(p) >= 3 and b.count(p) >= 3 for p in com)
 
 
 def julgar(todas: list[str], boas: list[str], fala: float | None, ouvir_de_novo) -> dict:

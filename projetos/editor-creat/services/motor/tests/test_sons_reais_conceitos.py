@@ -297,7 +297,9 @@ CENA_CERTA = [
     ("colocando a tampa na panela", "pot lid", r"pot lid"), ("guardando as panelas", "stacking pots", r"pot lid"), ("café na xícara", "coffee in cup", r"coffee, into mug"),
     ("colocando café na xícara", "pouring coffee", r"coffee, into mug"), ("dispenser de sabonete", "soap dispenser", r"soap pump"), ("dispenser de álcool em gel", "hand sanitizer dispenser", r"soap pump"),
     ("bip de mensagem no celular", "phone notification", r"notif"), ("celular bipando", "scanner beep", r"notif"), ("bip do caixa", "register beep", r"barcode scanner"),
-    ("bipando os produtos", "scanner beep", r"barcode scanner"),
+    ("bipando os produtos", "scanner beep", r"barcode scanner"), ("bip no PDV", "scanner beep", r"barcode scanner"), ("bip do checkout", "scanner beep", r"barcode scanner"),
+    ("bip do item no caixa", "scanner beep", r"barcode scanner"), ("bip no terminal do caixa", "scanner beep", r"barcode scanner"), ("bip na farmácia", "scanner beep", r"barcode scanner"),
+    ("colocando café quente na xícara", "pouring coffee", r"coffee, into mug"), ("colocando mais café no copo", "pouring coffee", r"coffee, into mug"),
 ]
 
 

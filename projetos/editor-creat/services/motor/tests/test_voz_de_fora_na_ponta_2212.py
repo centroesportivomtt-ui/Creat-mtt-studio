@@ -190,6 +190,11 @@ def test_murmurio_em_cima_do_fim_da_palavra_baixa_o_volume(tmp_path, dados):
     novo = _so_o_volume(tmp_path, edl, rel)
     a, b, db = novo["voz"][1]["abafa"][0]
     assert (a, b) == (round(FIM_FALA + 0.03, 2), round(FIM_FALA + 0.29, 2)) and db < 0
+    # a mesma volta com uma fala cortada em outra peça: os dois consertos saem juntos (o EDL sem `pontas_firmes` dava KeyError)
+    rel["checagens"].append({"id": "fala_cortada", "ok": False, "bloqueia": True, "detalhe": "x",
+                             "valor": {"problemas": [{"id": "V3", "onde": "fim", "motivo": "fim com som forte"}]}})
+    novo2, feitos2, restantes2 = _consertar(edl, rel)
+    assert restantes2 == [] and novo2["voz"][1]["abafa"] == [[a, b, db]] and len(feitos2) >= 2, (feitos2, restantes2)
 
 
 def test_a_montagem_toca_o_que_a_conferencia_ouve():

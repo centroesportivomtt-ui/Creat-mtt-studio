@@ -347,6 +347,36 @@ def test_plano_estabilizado_nunca_sai_pior_do_que_a_gravacao(tmp_path, cena, pes
     assert EB.que_vale(novo)["tremor_px"] <= max(1.0, EB.que_vale(antes)["tremor_px"])
 
 
+@pytest.mark.parametrize("cena,s0", [("aproxima", 1.0), ("panoramica", 0.9)])
+@pytest.mark.parametrize("dur,metodo", [(0.4, "lk"), (0.7, "lk"), (0.7, "vidstab"), (1.0, "lk")])
+def test_plano_curto_com_gesto_monta(tmp_path, cena, s0, dur, metodo):
+    """p_484280532a v5, P03 e P42 (21 quadros, a lente aproximando): a montagem do filme inteiro parou em «boolean index did not match»
+    porque a janela de 1 s da conta do gesto era maior que o plano."""
+    qs, _ = _quadros(cena, 0.0, n=84)
+    src = _video(tmp_path, "fonte", qs)
+    out = tmp_path / "curto.mp4"
+    PL.render_plano(_plano(t1=dur, s0=s0, estab_metodo=metodo, estab_v=PL.ESTAB_MEDIDA), str(src), 0.0, str(out), FMT, nice=0)
+    n = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)],
+                       capture_output=True, text=True).stdout.strip().strip(",")
+    assert int(n) == round(dur * FPS)
+
+
+@pytest.mark.parametrize("n", [12, 14, 20, 29, 30, 31, 45])
+def test_a_conta_do_gesto_vale_em_plano_de_qualquer_tamanho(n):
+    passos = np.zeros((n, 3))
+    passos[2:9] = (12.0, 0.0, 0.06)
+    on = EB.ondulacao(passos, FPS, 1.0, 960.0)
+    assert on["gesto"]["escala_px"] <= on["escala_px"] and on["medidos"] == n
+
+
+def test_caminho_que_nao_fecha_nao_derruba_o_plano(tmp_path, monkeypatch):
+    qs, _ = _quadros("parada", 0.0, n=40)
+    src = _video(tmp_path, "fonte", qs)
+    monkeypatch.setattr(PL, "planejar_lk", lambda *a, **k: (_ for _ in ()).throw(IndexError("x")))
+    info = PL.render_plano(_plano(t1=1.0, estab_v=PL.ESTAB_MEDIDA), str(src), 0.0, str(tmp_path / "o.mp4"), FMT, nice=0)
+    assert (tmp_path / "o.mp4").stat().st_size > 0 and info["estab_metodo"]
+
+
 def test_sem_fundo_que_se_siga_vale_o_caminho_da_imagem(tmp_path, monkeypatch):
     """e_1520 de 5 a 8 s: o rastro ficou sem medida em 45 de 89 quadros, o caminho era quase todo interpolado e a gravação de 27 px foi
     crua para o filme. Aqui o rastro não mede nada (parede lisa) e o plano tem de sair firme do mesmo jeito."""

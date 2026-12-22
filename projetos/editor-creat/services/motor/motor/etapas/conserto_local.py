@@ -1281,7 +1281,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
                 DIAGNOSTICO["voz_externa"] = "; ".join(porque_vf[:4])
             if notas_vf and "fala_cortada" in barram:
                 # a ponta aparada já passou nas réguas de corte: o problema de fala cortada dessa mesma ponta não existe mais
-                fora_p = {(x["id"], "fim" if x["ponta"] == "s1" else "inicio") for x in novo["origem"]["pontas_firmes"] if x.get("voz_de_fora")}
+                fora_p = {(x["id"], "fim" if x["ponta"] == "s1" else "inicio") for x in (novo.get("origem") or {}).get("pontas_firmes") or []
+                          if x.get("voz_de_fora")}
                 v_fc = barram["fala_cortada"].get("valor")
                 if isinstance(v_fc, dict) and v_fc.get("problemas"):
                     ficam = [x for x in v_fc["problemas"] if (x.get("id"), x.get("onde")) not in fora_p]

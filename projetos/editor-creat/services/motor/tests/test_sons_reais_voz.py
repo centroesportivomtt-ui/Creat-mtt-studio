@@ -170,3 +170,11 @@ def test_lista_antiga_de_uma_escuta_so_perde_o_efeito(tmp_path):
     SR.marcar_com_voz(tmp_path, [7])
     d = json.loads((tmp_path / "com_voz.json").read_text())
     assert d["ids"] == [7] and SR.ler_com_voz(tmp_path) == {7}
+
+
+def test_uma_palavra_so_gritada_e_voz():
+    """Revisão de 22/12: «promoção» quatro vezes, com fala medida, saía «limpo» porque a concordância pedia duas palavras diferentes."""
+    for frase in ("promoção " * 4, "oferta " * 3, "é um real " * 3):
+        assert _julgar([frase], 4.0, [frase])[0]["veredito"] == "voz", frase
+        assert _julgar([frase], 0.0, [frase])[0]["veredito"] != "voz", frase             # sem fala no som, é invenção do transcritor
+    assert not VZ.concorda(["promocao"] * 4, ["promocao"])
