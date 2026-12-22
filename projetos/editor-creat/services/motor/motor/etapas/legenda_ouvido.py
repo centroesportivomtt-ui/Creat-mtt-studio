@@ -12,10 +12,6 @@ from motor.etapas.qa import legenda_palavras as LP
 FOLGA_S = 0.3
 
 
-def _junta(txts) -> str:
-    return "".join("".join(f for f in LP.fichas(t) if f != "r") for t in txts)
-
-
 def _leve(txt) -> bool:
     """Só palavra comum ou de fala, sem número: não vale segurar o filme."""
     fs = LP.fichas(txt)
@@ -50,44 +46,54 @@ def vozes_de_fora(voz: list[dict], fora_por_fonte: dict) -> list[list[float]]:
     return sorted(out)
 
 
-def presente(v: dict, w, pp: dict | None) -> bool:
-    """A palavra da legenda está na transcrição de HOJE, no mesmo tempo da fonte: não é erro, mesmo que uma igual tenha saído ao lado."""
-    if not pp:
-        return False
-    m = (float(w[0]) + float(w[1])) / 2
-    s = float(v["s0"]) + (m - float(v["t0"])) * float(v.get("vel", 1.0) or 1.0)
-    pal = pp.get(v.get("fonte")) or []
-    if LP._par(pal, s, w[2]) is not None:
-        return True
-    if not any(ch.isdigit() for ch in str(w[2])):
-        return False
-    alvo = _junta([w[2]])                                       # o número que a legenda juntou («49» + «centavos», «9» + «99»)
-    return bool(alvo) and alvo in _junta([p[2] for p in pal if abs((float(p[0]) + float(p[1])) / 2 - s) < 0.5])
+def _meio(w) -> float:
+    return (float(w[0]) + float(w[1])) / 2
 
 
-def velhas(edl: dict, ouv: dict, pp: dict | None = None) -> list[dict]:
-    """[{peca, t0, de, para}]: o que a legenda ainda mostra do jeito que a transcrição errou. `pp`: as palavras de hoje das fontes."""
+def _da_peca(v: dict, pal: list) -> list:
+    return [w for w in pal or [] if float(v["t0"]) - 0.05 <= _meio(w) <= float(v["t1"]) + 0.05]
+
+
+def sem_apoio(v: dict, pal: list, pp: dict) -> list[dict]:
+    """As palavras da legenda da peça que a transcrição de HOJE não tem naquele ponto da gravação: [{"w": [palavras], "k", "s", "e"}] (tempo da
+    fonte). O número é comparado pelo VALOR («49» não é «4,99», «9» não é «9,99», «9 99» é «9,99»); a palavra, pelo texto."""
+    from motor.etapas.ouvido_cerebro import atomos, valores
+    vel, s0, t0 = float(v.get("vel", 1.0) or 1.0), float(v["s0"]), float(v["t0"])
+    fonte = pp.get(v.get("fonte")) or []
+    out = []
+    for x in atomos([[float(w[0]), float(w[1]), str(w[2]), w] for w in sorted(_da_peca(v, pal), key=lambda w: float(w[0]))]):
+        a, b = s0 + (x["w"][0][0] - t0) * vel, s0 + (x["w"][-1][1] - t0) * vel
+        if x["k"].startswith("#"):
+            perto = [p for p in fonte if float(p[1]) > a - 0.6 and float(p[0]) < b + 0.6]
+            ditos = {val for y in atomos([[float(p[0]), float(p[1]), str(p[2])] for p in perto]) if y["k"].startswith("#")
+                     for val in valores(" ".join(q[2] for q in y["w"]))}
+            tela = valores(" ".join(q[2] for q in x["w"]))
+            ok = bool(tela) and all(val in ditos for val in tela)
+        else:
+            ok = LP._par(fonte, (a + b) / 2, x["w"][0][2]) is not None
+        if not ok:
+            out.append({"w": [q[3] for q in x["w"]], "k": x["k"], "s": a, "e": b})
+    return out
+
+
+def velhas(edl: dict, ouv: dict, pp: dict) -> list[dict]:
+    """[{peca, t0, de, para}]: o que a legenda ainda mostra do jeito que a transcrição errou. `pp`: as palavras de hoje das fontes. Só acusa
+    a palavra que (1) a transcrição de hoje não tem naquele ponto e (2) é a que o segundo ouvido trocou ali."""
+    from motor.etapas.ouvido_cerebro import atomos
     pal = (edl.get("legendas") or {}).get("palavras") or []
     out = []
     for v in edl.get("voz") or []:
-        vel, s0, s1, t0 = float(v.get("vel", 1.0) or 1.0), float(v["s0"]), float(v["s1"]), float(v["t0"])
-        for tr in (ouv.get(v.get("fonte")) or {}).get("trocas") or []:
-            a, b = float(tr["s"]), float(tr.get("e") or tr["s"])
-            de, para = str(tr.get("de") or ""), str(tr.get("para") or "")
-            if not de or b < s0 or a > s1 or (_leve(de) and _leve(para)):
-                continue
-            fa, fb = t0 + (a - s0) / vel - FOLGA_S, t0 + (b - s0) / vel + FOLGA_S
-            perto = [w for w in pal if fa <= (float(w[0]) + float(w[1])) / 2 <= fb
-                     and float(v["t0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["t1"]) + 0.05]
-            perto = [w for w in perto if not presente(v, w, pp)]
-            if not perto:
-                continue
-            tela, certo = _junta(w[2] for w in perto), _junta(para.split())
-            if certo and certo in tela:
-                continue
-            erradas = {_junta([x]) for x in de.split()} - {_junta([x]) for x in para.split()} - {""}
-            if (_junta(de.split()) and _junta(de.split()) in tela) or any(_junta([w[2]]) in erradas for w in perto):
-                out.append({"peca": v["id"], "t0": round(float(perto[0][0]), 2), "de": de, "para": para})
+        trocas = [t for t in (ouv.get(v.get("fonte")) or {}).get("trocas") or [] if t.get("de") and not (_leve(t["de"]) and _leve(t.get("para")))]
+        if not trocas:
+            continue
+        soltas = sem_apoio(v, pal, pp)
+        for t in trocas:
+            a, b = float(t["s"]) - FOLGA_S, float(t.get("e") or t["s"]) + FOLGA_S
+            ditas = [[0.0, 0.0, x] for x in str(t["de"]).split()]
+            chaves = {x["k"] for x in atomos(ditas)} | {atomos([x])[0]["k"] for x in ditas}
+            x = next((x for x in soltas if x["k"] in chaves and x["e"] > a and x["s"] < b), None)
+            if x is not None:
+                out.append({"peca": v["id"], "t0": round(float(x["w"][0][0]), 2), "de": str(t["de"]), "para": str(t.get("para") or "")})
     return out
 
 
@@ -134,8 +140,9 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
         def dentro(w, v=v):
             return float(v["t0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["t1"]) + 0.05
 
-        def tirar_erradas(v=v, dentro=dentro):                  # sem palavra nova para pôr: a errada sai, a certa fica
-            fica = [w for w in leg["palavras"] if not dentro(w) or presente(v, w, pp)]
+        def tirar_erradas(v=v):                                 # sem palavra nova para pôr: a errada sai, a certa fica
+            erradas = [id(w) for x in sem_apoio(v, leg["palavras"], pp) for w in x["w"]]
+            fica = [w for w in leg["palavras"] if id(w) not in erradas]
             if len(fica) < len(leg["palavras"]):
                 notas.append(f"legenda em {float(v['t0']):.1f} s: a palavra que não foi dita saiu (o Gemini ouviu a gravação)".replace(".", ",", 1))
                 leg["palavras"] = fica

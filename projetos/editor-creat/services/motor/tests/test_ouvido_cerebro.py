@@ -185,7 +185,7 @@ def test_legenda_corrigida_a_mao_nao_e_acusada(projeto):
 def test_troca_leve_nao_segura_filme():
     ouv = {"C01": {"trocas": [{"s": 8.0, "e": 8.3, "de": "para", "para": "pra"}]}}
     edl = {"voz": [{"id": "B1", "fonte": "C01", "s0": 8, "s1": 9, "t0": 0, "t1": 1}], "legendas": {"palavras": [[0, 0.3, "para", 0]]}}
-    assert LO.velhas(edl, ouv) == []
+    assert LO.velhas(edl, ouv, {}) == []
 
 
 def test_palavra_grande_que_nao_vende():
@@ -389,3 +389,108 @@ def test_sinal_do_numero_fica_na_legenda():
     from motor.etapas.resolvedor import _limpa
     for f in (_limpa, _palavra_limpa):
         assert [f(x) for x in ("50%,", "2ª", "10º.", "9,99,", "R$ 9,99.", "viu?")] == ["50%", "2ª", "10º", "9,99", "R$ 9,99", "viu"]
+
+
+# ---------------- 22/12, segunda revisão
+def junto(novos):
+    return " ".join(n["texto"] for n in novos if n["texto"])
+
+
+def test_vizinho_incerto_nao_faz_sumir_nem_dobrar_palavra():
+    segs = [seg(0, 1, "leva o"), seg(1.2, 2.4, "queijo minas hoje")]
+    novos, _, _ = bloco(segs, [("leva o queijo", 30), "minas hoje"])
+    assert junto(novos) == "leva o queijo minas hoje"
+    segs = [seg(0, 1, "temos o"), seg(1.2, 2.4, "bom garoto")]
+    novos, _, _ = bloco(segs, ["temos o Bombom Garoto", ""])
+    assert junto(novos) == "temos o Bombom Garoto"
+    segs = [seg(0, 1, "temos o"), seg(1.2, 3.4, "bom garoto e é bom demais")]
+    novos, _, _ = bloco(segs, ["temos o Bombom Garoto", ("hum", 10)])
+    assert junto(novos) == "temos o Bombom Garoto e é bom demais"
+
+
+def test_pontuacao_no_meio_do_preco_nao_o_apaga():
+    novos, _, duv = bloco([seg(0, 2, "por 2 49 hoje")], ["por 2, 49. Hoje!"], lambda a, b: None)
+    assert "49" in junto(novos) and not duv
+
+
+def test_preco_por_extenso_tambem_pede_duas_escutas():
+    novos, _, duv = bloco([seg(0, 2, "leva por nove reais hoje")], ["leva por quatro reais hoje"], lambda a, b: [7.0])
+    assert junto(novos) == "leva por hoje" and duv                  # ninguém concordou: o preço não fica no texto
+    novos, _, duv = bloco([seg(0, 2, "leva por nove reais hoje")], ["leva por quatro reais hoje"], lambda a, b: [4.0])
+    assert junto(novos) == "leva por quatro reais hoje" and not duv
+    novos, _, _ = bloco([seg(0, 2, "são dois sabores bons")], ["são três sabores bons"], lambda a, b: [])
+    assert junto(novos) == "são dois sabores bons"                  # contagem não é preço: na dúvida fica a transcrição
+
+
+@pytest.mark.parametrize("tela,certo", [("49", "4,99"), ("9", "9,99"), ("799", "7,99"), ("49,00", "49 centavos")])
+def test_preco_errado_na_legenda_e_acusado_e_consertado(tela, certo):
+    s = seg(0, 2, f"apenas {tela} hoje")
+    n, trocas, _ = OC.juntar(s, f"apenas {certo} hoje", 95, confirmar=lambda a, b: OC.valores(certo))
+    voz = [{"id": "B1", "fonte": "C01", "s0": 0, "s1": 2, "t0": 0, "t1": 2}]
+    edl = {"voz": voz, "legendas": {"palavras": [[*w[:3], 0] for w in s["palavras"]]}}
+    ouv, pp = {"C01": {"trocas": trocas}}, {"C01": n["palavras"]}
+    assert [x["peca"] for x in LO.velhas(edl, ouv, pp)] == ["B1"]
+    LO.refazer(edl, {"B1"}, pp)
+    assert LO.velhas(edl, ouv, pp) == [] and OC.valores(" ".join(w[2] for w in edl["legendas"]["palavras"])) == OC.valores(certo)
+
+
+def test_bloco_pendente_e_ouvido_mesmo_com_o_comeco_do_trecho_mexido(projeto):
+    arm, an = projeto
+    an["transcricao"]["segmentos"].append(seg(120, 123, "outro trecho lá longe"))
+    arm.gravar_json("derivados/p1/a001/analise.json", an)
+    falha, n = [True], []
+
+    def perguntar(instr, partes, esquema):
+        n.append(1)
+        if "lá longe" in partes[1]:
+            if falha[0]:
+                raise RuntimeError("429")
+            return {"trechos": [{"n": 1, "texto": "outro texto lá longe", "certeza": 95}]}
+        return resposta(instr, partes, esquema)
+    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    assert an["transcricao"]["ouvido"]["pendentes"] == [[120.0, 123.0]]
+    an["transcricao"]["segmentos"][-1]["s"] = 120.45                # o alinhamento encolhe o trecho
+    arm.gravar_json("derivados/p1/a001/analise.json", an)
+    falha[0] = False
+    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    assert len(n) == 3 and OC.completo(an["transcricao"]) and an["transcricao"]["segmentos"][-1]["texto"] == "outro texto lá longe"
+
+
+def test_propriedades_sorteadas():
+    import random
+    rnd = random.Random(7)
+    voc = ("temos hoje loja o a de tomate maçã fuji queijo minas Garoto Bombom picanha carne arroz feijão leite café barato promoção vem pra "
+           "quilo oferta 9,99 2,49 12,90 49 reais centavos dois nove").split()
+    for caso in range(1500):
+        segs, t = [], 0.0
+        for _ in range(rnd.randint(1, 4)):
+            k = rnd.randint(1, 7)
+            segs.append(seg(round(t, 2), round(t + 0.35 * k, 2), " ".join(rnd.choice(voc) for _ in range(k)), rnd.choice((0.3, 0.9))))
+            t += 0.35 * k + rnd.random()
+        igual, _, _ = bloco(segs, [x["texto"] for x in segs], lambda a, b: None)
+        assert junto(igual) == junto(segs), caso                                       # resposta igual ao rascunho: nada some nem dobra
+        ponto, _, _ = bloco(segs, [x["texto"].replace(" ", ", ", 1) + "." for x in segs], lambda a, b: None)
+        limpa = lambda x: [w.strip(".,") for w in x.split()]                            # noqa: E731
+        assert limpa(junto(ponto)) == limpa(junto(segs)), caso
+        rs = [rnd.choice((None, "", x["texto"], " ".join(rnd.choice(voc) for _ in range(rnd.randint(1, 8))),
+                          (x["texto"], rnd.choice((0, 30, 0.95, 99))))) for x in segs]
+        novos, trocas, duv = bloco(segs, rs, lambda a, b: rnd.choice(([], None, [9.99], [49.0])))
+        ts = [w[0] for n in novos for w in n["palavras"]]
+        assert ts == sorted(ts), caso
+        for n in novos:
+            assert all(n["s"] - 1e-6 <= w[0] and w[1] <= n["e"] + 0.03 for w in n["palavras"]), caso
+        # filme antigo com a legenda velha: acusa, refaz e não acusa mais (sem laço)
+        voz = [{"id": f"B{i}", "fonte": "C01", "s0": x["s"], "s1": x["e"], "t0": x["s"], "t1": x["e"]} for i, x in enumerate(segs)]
+        edl = {"voz": voz, "legendas": {"palavras": [[*w[:3], 0] for x in segs for w in x["palavras"]]}}
+        ouv, pp = {"C01": {"trocas": trocas}}, {"C01": [w for n in novos for w in n["palavras"]]}
+        ids = {x["peca"] for x in LO.velhas(edl, ouv, pp)}
+        LO.refazer(edl, ids, pp)
+        assert not {x["peca"] for x in LO.velhas(edl, ouv, pp)} & ids, (caso, ids)
+
+
+def test_entradas_tortas_nunca_levantam():
+    for r in ({}, {"texto": None, "certeza": None}, {"texto": 3, "certeza": "alta"}, {"texto": "ok", "certeza": "95"}, {"n": 1}):
+        OC.juntar_bloco([seg(0, 1, "vem pra loja")], [r])
+    OC.juntar_bloco([{"s": 0, "e": 1, "texto": "", "palavras": []}], [{"texto": "vem", "certeza": 90}])
+    OC.juntar_bloco([{"s": 0, "e": 1, "texto": "vem", "palavras": [[0, 1, "vem", None]]}], [{"texto": "vem", "certeza": 90}])
+    OC.juntar_bloco([], [])

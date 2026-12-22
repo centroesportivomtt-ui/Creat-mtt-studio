@@ -214,12 +214,11 @@ def consertar_versao(pid: str, versao: str):
         v = con.execute("SELECT id, estado FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone()
         if v is None:
             raise HTTPException(404, "versão não encontrada")
+        if v["estado"] == "entregue":
+            return _consertar_entregue(cfg, con, pid, versao)
         # 21/12 (Super Kal do açougue): a tentativa que o portão segurou também serve de partida. A v1 era a melhor direção e só
         # tinha defeito que se conserta de graça; a volta paga refez o filme inteiro, mais fraco
-        # 22/12 (batida de loja, v16): a versão ENTREGUE também entra quando a conferência ganhou régua nova depois dela (a legenda tinha
-        # palavra errada e o exame antigo não via). Sem régua nova, continua recusada: não há o que consertar
-        entregue = v["estado"] == "entregue"
-        if v["estado"] not in ("reprovada_qa", "tentativa_reprovada", "entregue"):
+        if v["estado"] not in ("reprovada_qa", "tentativa_reprovada"):
             raise HTTPException(409, f"a {versao} não está segurada pela conferência (está {v['estado']})")
         if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('direcao','portao','montagem','qa','entrega') AND estado IN ('pendente','rodando') LIMIT 1",
                        (pid,)).fetchone():
@@ -234,8 +233,6 @@ def consertar_versao(pid: str, versao: str):
         except RF.Recusa:                                   # nada mudou na conferência (ou a tentativa não tem filme): o conserto de sempre
             if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
                 raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar") from None     # clique duplo
-            if entregue:
-                raise HTTPException(409, f"a {versao} foi entregue e nada mudou na conferência desde então") from None
         try:
             qa = _armazem(cfg).ler_json(f"saidas/{pid}/{versao}/qa.json")
         except FileNotFoundError:
@@ -247,6 +244,27 @@ def consertar_versao(pid: str, versao: str):
         banco.enfileirar(con, "direcao", pid, entrada={"corrigir_qa": qa, "versao_anterior": versao}, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", f"Consertando só o que a conferência reprovou na {versao.upper()}.")
         return {"consertando": True, "versao": versao}
+
+
+def _consertar_entregue(cfg, con, pid: str, versao: str) -> dict:
+    """22/12 (batida de loja, v16: entregue com «sonduria» na legenda, que o exame antigo não via): o exame ganhou régua nova DEPOIS da entrega.
+    A versão entregue não muda de estado em momento nenhum (o link do cliente e o download continuam); a legenda dela é conferida de novo pela
+    gravação e, achando erro, nasce uma versão nova pelo conserto grátis (etapas/direcao.consertar_entregue). Sem régua nova, recusa."""
+    from motor import refazer as RF
+    p = RF._comum(con, pid, versao)
+    if p:
+        raise HTTPException(409, p)
+    if versao != RF.mais_nova(con, pid):
+        raise HTTPException(409, f"a {versao} foi entregue e já existe uma versão mais nova")
+    if not RF._chave_mudou(RF._arm(cfg), pid, versao):
+        raise HTTPException(409, f"a {versao} foi entregue e nada mudou na conferência desde então")
+    if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('catalogo','direcao','portao','montagem','qa','entrega') AND estado IN "
+                   "('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+        raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
+    RF._gravar_dados(con, pid, RF._correcao_auto_do_zero)
+    banco.enfileirar(con, "direcao", pid, entrada={"consertar_entregue": versao, "versao_anterior": versao}, prioridade=1)
+    banco.mudar_estado(con, pid, "dirigindo", "Conferindo a legenda de novo pela gravação. O filme pronto continua no ar.")
+    return {"consertando": True, "entregue": True, "versao": versao}
 
 
 class EscolhaCerebro(BaseModel):

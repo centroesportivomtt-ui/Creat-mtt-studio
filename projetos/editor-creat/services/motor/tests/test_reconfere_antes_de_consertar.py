@@ -2,6 +2,7 @@
 não achava o que mexer e o filme ficava parado pedindo o dono. Agora confere de novo primeiro."""
 import json
 import pathlib
+import types
 
 from conversa_util import app_conversa, con, novo_projeto  # noqa: F401
 from motor import config
@@ -70,20 +71,29 @@ def _entregue(c):
     return pid
 
 
-def test_versao_entregue_com_regua_nova_volta_ao_exame(app_conversa, monkeypatch):
-    """22/12 (batida, v16): entregue com «sonduria» na legenda; o exame novo ouve a gravação e o conserto é grátis."""
-    from motor import refazer as RF
+def _estados(pid):
+    return _sql("SELECT estado FROM versoes WHERE projeto=? AND id='v1'", pid)[0]["estado"], _sql("SELECT estado FROM projetos WHERE id=?", pid)[0]["estado"]
+
+
+def test_versao_entregue_com_regua_nova_e_conferida_sem_sair_do_ar(app_conversa, monkeypatch):
+    """22/12 (batida, v16): entregue com «sonduria» na legenda. A versão pronta não muda de estado em momento nenhum."""
     from motor.etapas.qa import olho_ia
     with app_conversa() as c:
         pid = _entregue(c)
         monkeypatch.setattr(olho_ia, "VERSAO", "o-nova")
-        k = con()
-        assert RF.porque(config.carregar(), k, pid, "conferencia", versao="v1")          # a tela não oferece isso em todo filme pronto
-        k.close()
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
-        assert r.status_code == 202 and r.json()["reconferindo"] is True
-        assert [(j["etapa"], j["alvo"]) for j in _sql("SELECT etapa, alvo FROM jobs WHERE projeto=? AND estado='pendente'", pid)] == [("qa", "v1")]
-        assert _sql("SELECT estado FROM versoes WHERE projeto=?", pid)[0]["estado"] == "montada"
+        assert r.status_code == 202 and r.json()["entregue"] is True
+        j = _sql("SELECT etapa, entrada FROM jobs WHERE projeto=? AND estado='pendente'", pid)
+        assert [x["etapa"] for x in j] == ["direcao"] and json.loads(j[0]["entrada"]) == {"consertar_entregue": "v1", "versao_anterior": "v1"}
+        assert _estados(pid) == ("entregue", "dirigindo")
+        assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 409          # clique duplo
+        # a conferência que quebra de vez devolve o projeto a «entregue»: o dono nunca perde o filme pronto
+        from motor import pipeline
+        k = con()
+        job = dict(k.execute("SELECT * FROM jobs WHERE projeto=? AND etapa='direcao'", (pid,)).fetchone())
+        pipeline.falha_definitiva(k, job, "RuntimeError: caiu no meio")
+        k.close()
+        assert _estados(pid) == ("entregue", "entregue")
 
 
 def test_versao_entregue_sem_regua_nova_e_recusada(app_conversa):
@@ -91,5 +101,47 @@ def test_versao_entregue_sem_regua_nova_e_recusada(app_conversa):
         pid = _entregue(c)
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
         assert r.status_code == 409 and "nada mudou" in r.json()["detail"]
-        assert _sql("SELECT estado FROM versoes WHERE projeto=?", pid)[0]["estado"] == "entregue"
-        assert not _sql("SELECT 1 FROM jobs WHERE projeto=?", pid)
+        assert _estados(pid) == ("entregue", "entregue") and not _sql("SELECT 1 FROM jobs WHERE projeto=?", pid)
+
+
+def _ctx(pid):
+    from motor.api.direcao import _armazem
+    cfg = config.carregar()
+    k = con()
+    return types.SimpleNamespace(projeto=pid, cfg=cfg, con=k, job={"entrada": {}}, alvo=None, progresso=lambda *a, **kw: None), _armazem(cfg), k
+
+
+def test_legenda_certa_volta_a_entregue_e_errada_vira_versao_nova(app_conversa, monkeypatch):
+    from motor import pipeline
+    from motor.etapas import direcao as D
+    from motor.etapas.qa import legenda_palavras as LP
+    with app_conversa() as c:
+        pid = _entregue(c)
+        ctx, arm, k = _ctx(pid)
+        cor = {"consertar_entregue": "v1", "versao_anterior": "v1", "pedidos": []}
+        monkeypatch.setattr(LP, "checar", lambda c: {"ok": True})
+        saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 1}, "ch", cor)
+        assert saida["sem_versao"] and saida["estado_projeto"] == "entregue"
+        k.execute("UPDATE projetos SET estado='dirigindo' WHERE id=?", (pid,))
+        pipeline.depois(k, {"etapa": "direcao", "projeto": pid, "alvo": "-", "entrada": {}}, saida)
+        assert _estados(pid) == ("entregue", "entregue")
+        visto = {}
+
+        def conserta(edl, qa, **kw):
+            visto["qa"] = qa
+            novo = json.loads(json.dumps(edl))
+            novo["legendas"]["palavras"][0][2] = "Certa"
+            return novo, ["legenda refeita"], []
+        from motor.etapas import conserto_local
+        monkeypatch.setattr(conserto_local, "consertar", conserta)
+        monkeypatch.setattr(LP, "checar", lambda c: {"ok": False, "detalhe": "x", "valor": {"pecas": [{"peca": "B1"}]}})
+        arm.gravar_json(f"projetos/{pid}/direcao_1.json", {})
+        saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 1}, "ch", cor)
+        assert [x["id"] for x in visto["qa"]["checagens"]] == ["legenda_palavras"]             # o relatório de agora, não o aprovado guardado
+        assert saida["versao"] == "v2" and _estados(pid)[0] == "entregue"
+        assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["legendas"]["palavras"][0][2] == "Certa"
+        # sem conserto grátis: nada monta e o filme continua
+        monkeypatch.setattr(conserto_local, "consertar", lambda *a, **kw: (a[0], [], ["legenda_palavras"]))
+        saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 2}, "ch2", cor)
+        assert saida["sem_versao"] and saida["estado_projeto"] == "entregue"
+        k.close()

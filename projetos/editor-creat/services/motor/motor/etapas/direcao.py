@@ -1929,7 +1929,7 @@ def rodar(ctx) -> dict:
     entrada = ctx.job.get("entrada") or {}
     # 21/12 (prova 17): volta_final entra na correção (antes ficava de fora e a volta final grátis caía no teto do diretor pago)
     correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu",
-                                         "volta_final") if k in entrada} or None
+                                         "volta_final", "consertar_entregue") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -1947,6 +1947,8 @@ def rodar(ctx) -> dict:
     parar_sem_logo(pedido_res, nome, marca_existe(arm))     # decisão do dono (15/12): peça de cliente sem vetor não monta
     if correcao and correcao.get("trocar_trilha"):          # onda 3 (D25): troca só a música, sem chamar o cérebro
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
+    if correcao and correcao.get("consertar_entregue"):     # 22/12: régua nova depois da entrega; nunca chama o diretor
+        return consertar_entregue(ctx, arm, indice, chave, {**correcao, "pedidos": vivos})
     edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
@@ -2547,6 +2549,44 @@ def _portao_de_hoje(ctx, edl: dict, qa: dict, fontes) -> tuple[dict, bool]:
         shutil.rmtree(trabalho, ignore_errors=True)
 
 
+def consertar_entregue(ctx, arm, indice: dict, chave: str, correcao: dict) -> dict:
+    """22/12: um filme ENTREGUE antes de o exame ganhar o segundo ouvido. A versão dele não muda de estado: aqui a legenda é conferida de novo
+    pela gravação (o Gemini ouve o que ainda não ouviu) e, achando erro, o conserto grátis faz uma versão nova, que segue o caminho inteiro
+    (portão, montagem, conferência, entrega). Legenda certa, ou erro sem conserto grátis: nada monta e o projeto volta a «entregue»."""
+    import re
+    from types import SimpleNamespace
+    from motor.etapas import audio_vales
+    from motor.etapas.montagem.comum import Fontes
+    from motor.etapas.qa import legenda_palavras as LP
+    p, de = ctx.projeto, str(correcao.get("consertar_entregue") or "")
+    if not re.fullmatch(r"v[0-9]{1,3}", de):
+        raise ErroDefinitivo("conserto de versão entregue sem a versão")
+
+    def fica(motivo: str, msg: str) -> dict:
+        passos.achou(msg)
+        banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", alvo=de, progresso=1.0, mensagem=msg, dados={"sem_versao": True, "motivo": motivo})
+        return {"versao": None, "sem_versao": True, "de": de, "motivo": motivo, "estado_projeto": "entregue", "mensagem": msg, "cerebro": "conserto_local"}
+    try:
+        edl = arm.ler_json(f"saidas/{p}/{de}/edl.json")
+    except FileNotFoundError as e:
+        raise ErroDefinitivo(f"a {de} não tem a edição guardada") from e
+
+    class _ArmLocal:
+        caminho_local = staticmethod(lambda c: arm.caminho(c))
+    ctx.progresso(0.1, "Ouvindo a gravação de novo para conferir a legenda.")
+    rel = LP.checar(SimpleNamespace(edl=edl, fontes=Fontes(edl, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
+                                    contexto={"pedidos": correcao.get("pedidos") or []}))
+    if rel.get("ok"):
+        return fica("a legenda confere com a gravação", "Conferi de novo o filme pronto pela gravação: a legenda está certa. Nada mudou.")
+    qa = {"aprovado": False, "regua": audio_vales.REGUA_AUDIO,
+          "checagens": [{"id": LP.ID, "ok": False, "bloqueia": True, "detalhe": rel.get("detalhe"), "valor": rel.get("valor")}]}
+    feito = _conserto_local(ctx, arm, indice, chave, {**correcao, "versao_anterior": de, "qa_de_agora": qa}, teto=MAX_CONSERTOS_MANUAL)
+    if feito is None:
+        return fica("o conserto grátis não resolveu a legenda", "Achei diferença entre a legenda e a gravação, mas o conserto grátis não resolveu. "
+                    "O filme pronto continua como estava; peça a troca da palavra na conversa.")
+    return feito
+
+
 def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: int = MAX_CONSERTOS_SEGUIDOS) -> dict | None:
     """Pedido do Marcos (28/11): a conferência reprovou, então conserta SÓ o que falhou no EDL da versão anterior e monta a
     seguinte, sem chamar o diretor (a direção inteira de novo custa 2,5 a 4 min e dinheiro, e o que estava certo podia mudar).
@@ -2566,13 +2606,14 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
         d_ant = arm.ler_json(f"projetos/{p}/direcao_{n_ant}.json")
     except FileNotFoundError:
         return None
-    qa = correcao.get("corrigir_qa") or {}
-    try:                                                    # 29/11: o relatório COMPLETO da versão (a saída do job vem resumida)
-        qa = arm.ler_json(f"saidas/{p}/v{n_ant}/qa.json")
-    except FileNotFoundError:
-        if not qa.get("checagens"):
-            return None
-    seguidos = int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
+    qa = correcao.get("qa_de_agora") or correcao.get("corrigir_qa") or {}
+    if not correcao.get("qa_de_agora"):                     # 22/12: filme entregue medido agora: o relatório guardado (aprovado) não vale
+        try:                                                # 29/11: o relatório COMPLETO da versão (a saída do job vem resumida)
+            qa = arm.ler_json(f"saidas/{p}/v{n_ant}/qa.json")
+        except FileNotFoundError:
+            if not qa.get("checagens"):
+                return None
+    seguidos = 0 if correcao.get("qa_de_agora") else int((edl_ant.get("origem", {}).get("conserto_local") or {}).get("seguidos", 0))
     if seguidos >= teto and not correcao.get("volta_final"):
         return None
     try:

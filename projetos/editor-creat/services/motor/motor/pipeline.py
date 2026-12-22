@@ -1004,14 +1004,19 @@ def _volta_da_troca(con, job: dict, msg: str) -> bool:
         except ValueError:
             ent = {}
     tt = (ent or {}).get("trocar_trilha") if isinstance(ent, dict) else None
-    if not isinstance(tt, dict):
+    ce = (ent or {}).get("consertar_entregue") if isinstance(ent, dict) else None      # 22/12: conferir de novo um filme entregue
+    if not isinstance(tt, dict) and not isinstance(ce, str):
         return False
-    de = str(tt.get("de") or "")
+    de = str(tt.get("de") or "") if isinstance(tt, dict) else ce
     if not re.match(r"^v[0-9]{1,3}\Z", de):
         return False
     r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (job["projeto"], de)).fetchone()
     if r is None or r["estado"] != "entregue":
         return False
+    if isinstance(ce, str):
+        banco.mudar_estado(con, job["projeto"], "entregue", "Não consegui conferir a legenda de novo agora. O filme pronto continua no ar, como estava.",
+                           dados={"detalhe": (msg or "")[:300]})
+        return True
     base = (msg or "").split(":", 1)[0].strip()
     if base in MOTIVOS_TROCA or re.match(r"^a v[0-9]{1,3} não tem direção guardada\Z", base):
         motivo = base.replace(f"a {de} ", f"a {de.upper()} ")

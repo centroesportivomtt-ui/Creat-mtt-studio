@@ -152,7 +152,8 @@ def em_algarismos(texto: str) -> str:
 def valores(texto: str) -> list[float]:
     """Os números ditos, em ordem, na mesma medida: «9 99», «9,99», «nove e noventa e nove» e «9 reais e 99 centavos» são 9.99; «49
     centavos» é 0.49; «1.000» é mil."""
-    t = re.sub(r"\br\$?(?=\s*\d)", " ", em_algarismos(texto), flags=re.I)
+    t = " ".join(w.strip(".,;:!?…\"'«»()") for w in em_algarismos(texto).split())       # «2, 49.» é «2 49»
+    t = re.sub(r"\br\$?(?=\s*\d)", " ", t, flags=re.I)
     t = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", t)
     out = []
     for m in _PRECO.finditer(t):
@@ -213,8 +214,10 @@ def atomos(palavras: list[list]) -> list[dict]:
     return out
 
 
-def _igual(a: list[str], b: list[str]) -> bool:
-    return bool(a) and [_chave(x) for x in a] == [_chave(x) for x in b]
+def _preco(txt) -> bool:
+    """É valor de dinheiro ou número em algarismo (o que nunca pode sair errado na tela)? «dois sabores» não é; «nove reais» é."""
+    ks = [_chave(w) for w in str(txt or "").split()]
+    return _tem_numero(txt) or (any(k in EXTENSO for k in ks) and any(k in _MOEDA for k in ks))
 
 
 def _trecho_firme(seg: dict, resp: dict | None) -> tuple[list[str], str | None]:
@@ -244,16 +247,51 @@ def _trecho_firme(seg: dict, resp: dict | None) -> tuple[list[str], str | None]:
     return novas, None
 
 
-def _sem_repetir_a_vizinha(toks: list[str], proprias: list[str], vizinha: list[str], *, fim: bool) -> list[str]:
-    """O segundo ouvido às vezes escreve no trecho de cá a palavra que é do trecho vizinho. Se o vizinho fica como estava, a palavra sairia
-    duas vezes na legenda: o pedaço de `toks` igual à ponta do vizinho (e que não era daqui) sai."""
-    for m in range(min(len(toks), len(vizinha)), 0, -1):
-        ponta = toks[-m:] if fim else toks[:m]
-        dela = vizinha[:m] if fim else vizinha[-m:]
-        minha = proprias[-m:] if fim else proprias[:m]
-        if _igual(ponta, dela) and not _igual(ponta, minha):
-            return toks[:-m] if fim else toks[m:]
-    return toks
+def _parecenca(a: list[str], b: list[str]) -> float:
+    return SequenceMatcher(None, "".join(_chave(x) for x in a), "".join(_chave(x) for x in b), autojunk=False).ratio()
+
+
+def _invadiu(resposta: list[str], proprias: list[str], vizinha: list[str], *, depois: bool) -> int:
+    """Quantas palavras da ponta da vizinha (o começo, se ela vem `depois`; o fim, se vem antes) o segundo ouvido escreveu na resposta DESTE
+    trecho. 0 = nenhuma. Compara a resposta com o rascunho daqui mais m palavras de lá: vale o m que mais se parece."""
+    if not resposta or not vizinha:
+        return 0
+    base, melhor, m_ = _parecenca(resposta, proprias), 0.0, 0
+    for m in range(1, len(vizinha) + 1):
+        r = _parecenca(resposta, proprias + vizinha[:m] if depois else vizinha[-m:] + proprias)
+        if r > max(melhor, base) + (0.02 if not m_ else 0.0):
+            melhor, m_ = r, m
+    return m_
+
+
+def _novas_do_bloco(dele: list[list[str]], respostas: list[list[str]], motivos: list[str | None]) -> list[list[tuple[str, bool]]]:
+    """As palavras novas de cada trecho, com a marca «o segundo ouvido confirmou». Trecho que fica como estava entra com as palavras dele,
+    MENOS as que a resposta do trecho ao lado já trouxe (senão saíam duas vezes); trecho aceito cujo vizinho incerto escreveu a ponta
+    dele ganha essa ponta de volta (senão sumia)."""
+    n = len(dele)
+    tira_ini, tira_fim, volta_ini, volta_fim = [0] * n, [0] * n, [0] * n, [0] * n
+    for k in range(n):
+        for q, depois in ((k + 1, True), (k - 1, False)):
+            if not 0 <= q < n or (motivos[k] is None) == (motivos[q] is None):
+                continue
+            m = _invadiu(respostas[k], dele[k], dele[q], depois=depois)
+            if not m:
+                continue
+            if motivos[k] is None:                              # k aceito trouxe palavras do vizinho que fica como estava
+                (tira_ini if depois else tira_fim)[q] = m
+            else:                                               # k incerto escreveu palavras do vizinho aceito: faltam na resposta dele?
+                resto = dele[q][m:] if depois else dele[q][:-m]
+                if _parecenca(respostas[q], resto) > _parecenca(respostas[q], dele[q]):
+                    (volta_ini if depois else volta_fim)[q] = m
+    out = []
+    for q in range(n):
+        if motivos[q] is None:
+            out.append([(t, False) for t in dele[q][:volta_ini[q]]] + [(t, True) for t in respostas[q]]
+                       + [(t, False) for t in dele[q][len(dele[q]) - volta_fim[q]:]])
+        else:
+            a, b = tira_ini[q], len(dele[q]) - tira_fim[q]
+            out.append([(t, False) for t in dele[q][a:b]] if a < b else [])
+    return out
 
 
 def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None) -> tuple[list[dict], list[dict], list[dict]]:
@@ -269,16 +307,9 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
         por_trecho.append(toks)
         motivos.append(motivo)
     dele = [[str(w[2]) for w in seg.get("palavras") or []] for seg in segs]
-    novas: list[list] = []                                      # [0, 0, texto, None, trecho]
-    for n, seg in enumerate(segs):
-        toks = dele[n]
-        if motivos[n] is None:
-            toks = por_trecho[n]
-            if n + 1 < len(segs) and motivos[n + 1] is not None:
-                toks = _sem_repetir_a_vizinha(toks, dele[n], dele[n + 1], fim=True)
-            if n and motivos[n - 1] is not None:
-                toks = _sem_repetir_a_vizinha(toks, dele[n], dele[n - 1], fim=False)
-        novas += [[0.0, 0.0, t, None, n] for t in toks]
+    novas: list[list] = []                                      # [0, 0, texto, None, trecho, confirmada]
+    for n, toks in enumerate(_novas_do_bloco(dele, por_trecho, motivos)):
+        novas += [[0.0, 0.0, t, None, n, ok] for t, ok in toks]
     trocas: list[dict] = []
     duvidas = [{"s": round(float(seg["s"]), 2), "de": str(seg.get("texto") or "")[:200], "para": " ".join(por_trecho[n])[:200], "motivo": motivos[n]}
                for n, seg in enumerate(segs) if motivos[n] not in (None, "vazio", "sem resposta")]
@@ -300,7 +331,7 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
     for op, i1, i2, j1, j2 in SequenceMatcher(None, [x["k"] for x in va], [x["k"] for x in vb], autojunk=False).get_opcodes():
         if op == "equal":
             for x, y in zip(va[i1:i2], vb[j1:j2]):
-                firme = motivos[y["w"][0][4]] is None
+                firme = all(q[5] for q in y["w"])
                 numero = x["k"].startswith("#") and _tem_numero("".join(w[2] for w in x["w"]))
                 a, b = x["w"][0][0], x["w"][-1][1]
                 if numero and not firme:                        # o número que só a transcrição ouviu precisa da escuta às cegas
@@ -324,6 +355,7 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
                     no_tempo([q[2] for q in y["w"]], a, b, conf, x["w"][0][4], x["w"][-1][4])
             continue
         antigas, tks = por(va[i1:i2]), [w[2] for w in por(vb[j1:j2])]
+        com_numero = any(x["k"].startswith("#") for x in va[i1:i2] + vb[j1:j2])
         if antigas:
             a, b, n1, n2 = antigas[0][0], antigas[-1][1], antigas[0][4], antigas[-1][4]
         else:                                                   # palavra que a transcrição não tinha: o vão entre as vizinhas
@@ -339,18 +371,18 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
                     out[-1][1] = round(a, 3)
             b = max(b, a + 0.05 * len(tks))
         de, para = " ".join(w[2] for w in antigas), " ".join(tks)
-        if _tem_numero(de) or _tem_numero(para):
+        if com_numero:
             na, nb = valores(de), valores(para)
             ouvidos = ouvidos_perto(a, b)
             if nb and not all(v in ouvidos for v in nb):
                 # número em dúvida não fica no texto da fala: nem o diretor, nem a legenda, nem a tela podem usar um preço sem prova
                 duvidas.append({"s": round(a, 2), "de": de, "para": para, "motivo": "número sem duas escutas iguais"})
-                if antigas and not _tem_numero(de):             # o rascunho não tinha algarismo: fica como a transcrição ouviu
+                if antigas and not _preco(de):                  # o rascunho não tinha preço: fica como a transcrição ouviu
                     out += [[w[0], w[1], w[2], w[3] if w[3] is not None else CONF_TROCA, w[4]] for w in antigas]
                     continue
                 tks = [w[2] for x in atomos([[0, 0, t] for t in tks]) if not x["k"].startswith("#") for w in x["w"]]
                 para = " ".join(tks)
-            elif na and not nb:                                 # o segundo ouvido não ouviu número nenhum ali
+            elif na and not nb and (_preco(de) or all(v in ouvidos for v in na)):       # o segundo ouvido não ouviu número nenhum ali
                 if all(v in ouvidos for v in na):
                     out += [[w[0], w[1], w[2], CONF_DOIS, w[4]] for w in antigas]
                     continue
@@ -359,18 +391,28 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
             no_tempo(tks, a, b, CONF_TROCA, n1, n2)
         if de or para:
             trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para})
+    pals = [[w[:4] for w in out if w[4] == n] for n in range(len(segs))]
+    iguais = [[w[2] for w in pals[n]] == dele[n] and motivos[n] is not None for n in range(len(segs))]     # nada mudou neste trecho
+    fila = [(w, iguais[n]) for n, pal in enumerate(pals) for w in pal]
+    ant = -1.0
+    for w, parada in fila:                                      # os tempos nunca andam para trás, nem de um trecho para o outro
+        if not parada:
+            w[0] = max(w[0], ant)
+        ant = max(ant, w[0])
+    prox = float("inf")
+    for w, parada in reversed(fila):                            # nem passam da palavra seguinte
+        if not parada:
+            w[0] = round(min(w[0], prox), 3)
+            w[1] = round(max(w[1], w[0] + 0.02), 3)
+        prox = min(prox, w[0])
     prontos = []
     for n, seg in enumerate(segs):
-        pal = [w[:4] for w in out if w[4] == n]
-        ant = -1.0
-        for w in pal:                                           # os tempos nunca andam para trás
-            w[0] = round(max(w[0], ant), 3)
-            w[1] = round(max(w[1], w[0] + 0.02), 3)
-            ant = w[0]
-        if [w[2] for w in pal] == dele[n] and motivos[n] is not None:
-            prontos.append(seg)                                 # nada mudou neste trecho
-        else:
-            prontos.append({**seg, "texto": " ".join(w[2] for w in pal), "palavras": pal})
+        pal = pals[n]
+        if iguais[n]:
+            prontos.append(seg)
+            continue
+        lim = {"s": round(min(float(seg["s"]), pal[0][0]), 3), "e": round(max(float(seg["e"]), *(w[1] for w in pal)), 3)} if pal else {}
+        prontos.append({**seg, **lim, "texto": " ".join(w[2] for w in pal), "palavras": pal})
     return prontos, trocas, duvidas
 
 
@@ -394,10 +436,10 @@ def achar_fora(seg: dict, falas_fora) -> list[list[float]]:
     return sorted(out)
 
 
-def blocos(segs: list[dict], teto: float = BLOCO_S) -> list[list[int]]:
+def blocos(segs: list[dict], teto: float = BLOCO_S, so=None) -> list[list[int]]:
     out: list[list[int]] = []
     for i, s in enumerate(segs):
-        if not str(s.get("texto") or "").strip() or not s.get("palavras"):
+        if not str(s.get("texto") or "").strip() or not s.get("palavras") or (so is not None and not so(s)):
             continue
         if out and float(s["e"]) - float(segs[out[-1][0]]["s"]) <= teto:
             out[-1].append(i)
@@ -475,17 +517,18 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
         novos, tc, dv = juntar_bloco([segs[i] for i in ids], [res.get(n) for n in range(1, len(ids) + 1)], confirmar)
         fr = [x for n, novo in enumerate(novos, 1) for x in achar_fora(novo, (res.get(n) or {}).get("fora"))]
         return list(zip(ids, novos)), tc, dv, fr
-    lotes = blocos(segs)
-    if ant:
-        quais = [float(x) for x in ant.get("pendentes") or []]
-        lotes = [b for b in lotes if any(abs(float(segs[i]["s"]) - q) < 0.3 for i in b for q in quais)]
+    if ant:                                                     # só o que faltou ouvir (o alinhamento mexe no começo do trecho: vale o meio)
+        quais = [(float(a), float(b)) for a, b in ant.get("pendentes") or []]
+        lotes = blocos(segs, so=lambda x: any(a - 0.3 <= (float(x["s"]) + float(x["e"])) / 2 <= b + 0.3 for a, b in quais))
+    else:
+        lotes = blocos(segs)
     with concurrent.futures.ThreadPoolExecutor(max_workers=PARALELO) as ex:
         for ids, fut in [(ids, ex.submit(um, ids)) for ids in lotes]:
             try:
                 res = fut.result()
             except Exception as e:  # noqa: BLE001 - o bloco fica como a transcrição deu
                 falhas.append(e)
-                pendentes += [round(float(segs[i]["s"]), 2) for i in ids]
+                pendentes.append([round(float(segs[ids[0]]["s"]), 2), round(float(segs[ids[-1]]["e"]), 2)])
                 continue
             feitos += 1
             for i, novo in res[0]:
