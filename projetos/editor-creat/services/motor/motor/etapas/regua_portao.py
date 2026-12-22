@@ -350,7 +350,9 @@ def _recuo(edl, v, p, envs, offs, pals, varias):
 
 def _tirar(edl, v, p, envs, offs, pals, varias):
     from motor.etapas import conserto_local as CL
-    ok, motivo = CL.pode_tirar(edl, v)
+    mem = (edl.get("origem") or {}).get(CL.MEMORIA)
+    tent = CL._tentou(mem if isinstance(mem, dict) else {}).get(CL.alvo_fala({**p, "fonte": p.get("fonte") or v.get("fonte")})) or []
+    ok, motivo = CL.pode_tirar(edl, v, diretor_ja=CL.SAIDA_DIRETOR in tent)
     # 18/12 (regra do diretor de produção: "uma frase a menos é melhor que um filme travado"): aqui, no último degrau, a fala que o
     # portão reprova sai mesmo de bloco de função ou de bloco forte. Ficam só o gancho, o fecho, a frase escrita na tela e o teto
     # de quanto o filme pode perder.

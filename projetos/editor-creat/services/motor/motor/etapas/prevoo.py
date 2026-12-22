@@ -683,7 +683,8 @@ def _conserto_tem_saida(edl: dict, falhas: list[dict], fontes, cfg) -> bool:
             continue
         for pr in f["valor"].get("problemas") or []:
             v = vz.get(pr.get("id")) if isinstance(pr, dict) else None
-            if v is not None and CL.SAIDA_TIRAR not in (tentou.get(CL.alvo_fala(pr)) or []) and CL.pode_tirar(edl, v)[0]:
+            tent = tentou.get(CL.alvo_fala(pr)) or [] if v is not None else []
+            if v is not None and CL.SAIDA_TIRAR not in tent and CL.pode_tirar(edl, v, diretor_ja=CL.SAIDA_DIRETOR in tent)[0]:
                 return True
     return False
 

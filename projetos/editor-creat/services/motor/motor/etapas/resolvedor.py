@@ -1138,7 +1138,7 @@ class Resolvedor:
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
         blocos, voz, cobs = [], [], []
-        janelas_fala = {}
+        janelas_fala, janelas_chave = {}, {}
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
         for bi, b in enumerate(self.d["blocos"]):
             if bi > 0:
@@ -1176,6 +1176,7 @@ class Resolvedor:
                                 "fade_fim": col[2], "fundo_de": fd.get("fundo_de"), "pos": fd.get("pos")})
                     t = t1
                 janelas_fala.setdefault(fd["id"], (f0, t, fd.get("imagem", "misto"), b))
+                janelas_chave[(b["id"], kf)] = (f0, t)      # 22/12: a mesma fala pode estar em dois blocos; esta é a DESTE bloco
                 if rf.get("fala_usada"):                    # cobertura/chip que citam a repetição também acham a janela
                     janelas_fala.setdefault(rf["fala_usada"], janelas_fala[fd["id"]])
                 t += self.r.get("gap_fala", 0.1)
@@ -1192,7 +1193,7 @@ class Resolvedor:
             blocos.append({"id": b["id"], "funcao": b["funcao"], "intensidade": b["intensidade"], "t0": round(b0, 4), "t1": round(t, 4)})
         fecho_t = t
         dur = round(fecho_t + self.m["fecho"]["dur"], 4)
-        return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "fecho_t": fecho_t, "duracao": dur}
+        return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "janelas_chave": janelas_chave, "fecho_t": fecho_t, "duracao": dur}
 
     # --- principal
     def _equipe_confirmada(self) -> set:
@@ -2756,6 +2757,44 @@ class Resolvedor:
                 melhor, nota_m = mid, nota
         return melhor
 
+    def _fala_no_bloco(self, L, b: dict, fid) -> tuple[list, tuple | None]:
+        """A fala `fid` DESTE bloco, quando ela se juntou à peça da anterior (`_layout`: a peça guarda em `chaves` todas as falas dela).
+        A mesma fala no gancho e no corpo: sem isto o efeito do corpo nascia em cima do gancho. -> (peças, (t0, t1)) ou ([], None)."""
+        for kf, fd in enumerate(b.get("falas") or []):
+            jan = (L.get("janelas_chave") or {}).get((b.get("id"), kf))
+            if fd.get("id") not in {fid, self._usadas_por.get(fid)} - {None} or not jan or jan[1] - jan[0] <= 0.05:
+                continue
+            vozes = [v for v in L["voz"] if (b.get("id"), kf) in (v.get("chaves") or [])]
+            if vozes:
+                return vozes, jan
+        return [], None
+
+    def _fala_do_efeito(self, L, b: dict, fid, ef: dict, quem: str) -> tuple[list, tuple | None]:
+        """22/12 (p_484280532a v5: «PEGA MARIDO» saindo da boca, o auge do filme, ficou de fora com «a fala onde ele acontece não está
+        no filme», e a fala estava lá): onde está a fala `fid` quando nenhuma peça tem o nome dela.
+        1. a fala que continua a anterior sem pausa se JUNTA à peça dela (`_layout`): vale a janela da fala dentro da peça;
+        2. a repetição trocada pelo ditado (`_usadas_por`);
+        3. o diretor errou o endereço, mas a palavra pedida é dita no bloco do efeito: vale a palavra.
+        -> (peças, (t0, t1) da fala) ou ([], None)."""
+        for ident in (fid, self._usadas_por.get(fid)):
+            jan = (L.get("janelas") or {}).get(ident) if ident else None
+            if jan and jan[1] - jan[0] > 0.05:
+                vozes = [v for v in L["voz"] if min(v["t1"], jan[1]) - max(v["t0"], jan[0]) > 0.02]
+                if vozes:
+                    return vozes, (jan[0], jan[1])
+        do_bloco = [v for v in L["voz"] if v.get("bloco") == b.get("id")]
+        if do_bloco and ef.get("na_palavra"):
+            lim = (min(v["t0"] for v in do_bloco), max(v["t1"] for v in do_bloco))
+            corr = lambda x: ortografia_da_casa(aplicar_vocabulario(x, self.voc))      # noqa: E731 - a mesma correção da legenda
+            a = CAM.achar(ef["na_palavra"], [w for w in self._palavras_filme(L) if lim[0] - 1e-6 <= w[0] < lim[1]], perto=lim[0],
+                          vocabulario=self.voc, corrigir=corr)
+            if a["achou"]:
+                self.avisos.append(f"{quem}: a fala {fid} não está no filme; «{ef['na_palavra']}» é dita no bloco ({_br(a['t'])} s) e o efeito foi para lá")
+                v = next((x for x in do_bloco if x["t0"] - 1e-6 <= a["t"] < x["t1"]), None)
+                if v is not None:
+                    return [v], (v["t0"], v["t1"])
+        return [], None
+
     def _texto_da_fala(self, L, t: float, n: int = 4) -> str:
         """As primeiras palavras ditas a partir de t (texto_objeto sem texto: o que é dito vira o título)."""
         pal = [w for w in self._palavras_filme(L) if w[0] >= t - 0.15][:n]
@@ -2794,19 +2833,25 @@ class Resolvedor:
             fid = ef.get("sobre") or (falas[0] if falas else None)
             # 21/12: a mesma fala pode estar em dois blocos (gancho e corpo). Vale a do bloco do efeito; antes os dois efeitos nasciam
             # na primeira, um por cima do outro («PEGA MARIDO» duas vezes no mesmo lugar, Super Kal do açougue)
-            vozes = [v for v in L["voz"] if v["fala"] == fid and v.get("bloco") == b.get("id")] or [v for v in L["voz"] if v["fala"] == fid]
+            vozes, jan = [v for v in L["voz"] if v["fala"] == fid and v.get("bloco") == b.get("id")], None
+            if not vozes:                                    # 22/12: junta à anterior: a peça tem outro nome, a fala é a deste bloco
+                vozes, jan = self._fala_no_bloco(L, b, fid)
+            if not vozes:
+                vozes = [v for v in L["voz"] if v["fala"] == fid]
+            if not vozes:
+                vozes, jan = self._fala_do_efeito(L, b, fid, ef, quem)
             if not vozes and ef.get("_do_item"):
                 vozes = [v for v in L["voz"] if v.get("bloco") == b.get("id")]
             if not vozes:
                 sai("a fala onde ele acontece não está no filme")
                 continue
             v0 = min(vozes, key=lambda v: v["t0"])
-            t = v0["t0"]
+            t = jan[0] if jan else v0["t0"]
             if ef.get("_t") is not None:
                 t = min(max(float(ef["_t"]), 0.0), L["duracao"] - 0.5)
             anc = None
             if ef.get("na_palavra"):
-                t, anc = self._ancorar(ef["na_palavra"], quem, L, v0["t0"], (v0["t0"], max(v["t1"] for v in vozes)))
+                t, anc = self._ancorar(ef["na_palavra"], quem, L, t if jan else v0["t0"], jan or (v0["t0"], max(v["t1"] for v in vozes)))
             dur_ped = float(ef.get("dur") or self.EFEITO_DUR.get(tipo, 2.5))
             host, de, ate, ajuste = self._host_efeito(tipo, t, v0["fonte"], planos, dur_ped, b.get("id"), L["duracao"])
             if host is None:

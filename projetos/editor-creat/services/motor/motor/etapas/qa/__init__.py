@@ -723,6 +723,8 @@ def reguas_das_checagens() -> dict:
         out["fatos"] = _fatos.REGUA
         from motor.etapas.qa import legenda_palavras as _lp
         out["legenda_palavras"] = _lp.REGUA
+        from motor.etapas.qa import zona_segura as _zs
+        out["zona_segura"] = _zs.REGUA
         from motor.etapas.qa import olho_ia as _olho
         out["olho_ia"] = f"{_olho.VERSAO}.{_olho.REGRA}"                        # 22/12: a batida v16 caiu por alarme falso e não dava para conferir de novo
     except Exception:  # noqa: BLE001
