@@ -5,6 +5,7 @@ só era coberta com o que foi gravado no projeto; "churrasco no fundo de casa", 
 
 O caminho de uma frase (quem chama é etapas/broll_frase.py, só para o que o material do projeto não mostra):
 1. `regras`: o pedido do dono proíbe cena de fora? Então nada daqui roda.
+   Depois, `prateleira`: as imagens da casa (CC0, só metadado no repositório), que respondem sem chave, sem rede e sem modelo.
 2. `consultas`: a frase vira 2 a 3 buscas curtas em inglês.
 3. `provedores`: Pixabay e Pexels (com chave); se nenhum serve, Wikimedia Commons e Openverse (sem chave, só CC0 e domínio
    público). `licencas` é o filtro duro: licença fora da lista branca nem chega à escolha.
@@ -18,6 +19,7 @@ Nada aqui derruba um filme: rede fora, cota estourada ou arquivo ruim viram avis
 
 Variáveis (todas opcionais):
   EDITOR_APOIO_EXTERNO=0        desliga tudo o que vem de fora
+  EDITOR_PRATELEIRA=0           desliga só a prateleira da casa (volta a ser só banco de fora)
   PIXABAY_API_KEY, PEXELS_API_KEY   ou a rota PUT /v1/bancos/chaves (<dados>/segredos/bancos.json)
   EDITOR_APOIO_ABERTOS=0        não consulta Commons e Openverse
   EDITOR_APOIO_NOTA=0.10        nota mínima da prévia (probabilidade do SigLIP)

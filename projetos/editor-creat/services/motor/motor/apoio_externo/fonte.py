@@ -43,9 +43,11 @@ def clipe(f: dict, m: str) -> tuple[dict, dict, dict]:
 
 
 def fonte_edl(f: dict) -> dict:
+    from motor.apoio_externo import prateleira
     nome, url = licencas.BRANCA[f["licenca"]]
+    fonte = prateleira.nome_da_fonte(f.get("ref")) if f["provedor"] == prateleira.PROVEDOR else f["provedor"]
     return {"chave": f["chave"], "audio": None, "offset": 0.0, "rotacao": 0, "fps": 30.0, "origem": ORIGEM,
-            "licenca": {"tipo": f["licenca"], "nome": nome, "url": url or None, "fonte": f["provedor"], "id": str(f.get("ref") or f["id"]),
+            "licenca": {"tipo": f["licenca"], "nome": nome, "url": url or None, "fonte": fonte, "id": str(f.get("ref") or f["id"]),
                         "pagina": f.get("pagina") or None, "autor": f.get("autor") or None}}
 
 
@@ -60,3 +62,9 @@ def camera(k: int, cx: float = 0.5, cy: float = 0.5) -> list[list[float]]:
     5 a 10%, nunca parada)."""
     a, b = (1.0, 1.08) if k % 2 == 0 else (1.08, 1.0)
     return [[0, a, cx, cy], [1, b, cx, cy]]
+
+
+def foco(f: dict) -> tuple[float, float]:
+    """Onde o recorte da tela é centrado. Banco de fora: o meio, que é o que a escolha pontuou. Prateleira: o ponto marcado na ficha."""
+    from motor.apoio_externo import prateleira
+    return prateleira.foco(f.get("ref")) if f.get("provedor") == prateleira.PROVEDOR else (0.5, 0.5)

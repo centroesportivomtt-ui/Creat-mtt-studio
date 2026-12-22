@@ -32,13 +32,14 @@ PT_EN = {
 }
 # palavra boa para achar imagem sozinha, a partir da FALA (o conserto usa: ali não há frase do diretor)
 FRACAS = {"casa", "homem", "mulher", "tempo", "agua", "noite", "manha", "trabalho", "rua", "cidade", "sol", "jogo", "mesa", "caixa", "loja",
-          "mercado", "supermercado", "acougue", "feliz", "triste", "pai", "mae", "dinheiro", "obra"}
+          "mercado", "supermercado", "acougue", "feliz", "triste", "pai", "mae", "dinheiro", "obra", "fogo"}
 
 
 def traduzir(frase: str, maximo: int = 4) -> str:
+    from motor.apoio_externo import prateleira
     out = []
-    for w in norm(frase).split():
-        en = PT_EN.get(w)
+    for lingua, w in prateleira.leitura(frase):             # «coração de boi» não é «cattle», «pão de queijo» não é «bread cheese»
+        en = PT_EN.get(w) if lingua == "pt" else w
         if en and en not in out:
             out.append(en)
     return " ".join(out[:maximo])
@@ -65,7 +66,8 @@ def para(busca: str, busca_en: str | None = None) -> list[tuple[str, str]]:
 
 def da_fala(texto: str) -> dict | None:
     """A frase falada pede que imagem? {"busca", "busca_en"} com as palavras de imagem forte da fala, ou None."""
-    fortes = [w for w in dict.fromkeys(norm(texto).split()) if w in PT_EN and w not in FRACAS]
-    if not fortes:
-        return None
+    from motor.apoio_externo import ligado, prateleira
+    fortes = [w for w in dict.fromkeys(w for lingua, w in prateleira.leitura(texto) if lingua == "pt") if w in PT_EN and w not in FRACAS]
+    if not fortes:                                          # 22/12: «batata», «alho», «sal grosso»: a prateleira da casa conhece mais palavras
+        return prateleira.busca_na_fala(texto) if ligado() and prateleira.ligada() else None
     return {"busca": " ".join(fortes[:3])[:80], "busca_en": " ".join(dict.fromkeys(PT_EN[w] for w in fortes[:2]))[:80]}

@@ -46,6 +46,7 @@ def _isolado(monkeypatch):
         monkeypatch.delenv(n, raising=False)
     for n in ("EDITOR_APOIO_IA", "EDITOR_APOIO_LIVRE_GB", "EDITOR_APOIO_FILME_MAX", "EDITOR_APOIO_FILME_MB", "EDITOR_APOIO_CACHE_MB", "EDITOR_APOIO_ABERTOS"):
         monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("EDITOR_PRATELEIRA", "0")                  # aqui são os bancos; a prateleira da casa tem os testes dela
     monkeypatch.setenv("PIXABAY_API_KEY", CHAVE)
     monkeypatch.setenv("EDITOR_NICE", "0")
     monkeypatch.setattr(disco, "livre", lambda _d: 50 << 30)
@@ -188,6 +189,39 @@ def test_rede_so_fala_com_os_bancos_e_nao_passa_do_teto(tmp_path):
     with pytest.raises(ErroRede, match="maior"):
         Rede(Internet(("", b"x" * (3 << 20)))).baixar("https://cdn.pixabay.com/x", tmp_path / "a", teto_mb=1)
     assert not (tmp_path / "a").exists()
+
+
+def test_servidor_que_pinga_nao_passa_do_teto_de_tempo(tmp_path):
+    """Um servidor de verdade nesta máquina manda um byte a cada 0,1 s, para sempre; outro abre e cala. O teto vale para o total."""
+    import socket
+    import threading
+    import urllib.request
+
+    from motor.apoio_externo.rede import ErroRede
+    op, fim = urllib.request.build_opener(urllib.request.ProxyHandler({})), threading.Event()
+    for pinga in (True, False):
+        srv = socket.create_server(("127.0.0.1", 0))
+
+        def servir(srv=srv, pinga=pinga):
+            c, _ = srv.accept()
+            with c:
+                c.recv(4096)
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4000000\r\n\r\nx")
+                try:
+                    while not fim.wait(0.1):
+                        if pinga:
+                            c.sendall(b"x")
+                except OSError:
+                    pass
+        t = threading.Thread(target=servir, daemon=True)
+        t.start()
+        r = Rede(lambda rq, timeout, porta=srv.getsockname()[1]: op.open(f"http://127.0.0.1:{porta}/", timeout=timeout))
+        t0 = time.monotonic()
+        with pytest.raises(ErroRede, match="demorou"):
+            r.baixar("https://cdn.pixabay.com/x", tmp_path / "a", teto_mb=5, tempo_s=0.6)
+        assert time.monotonic() - t0 < 2.0 and not (tmp_path / "a").exists()
+        srv.close()
+    fim.set()
 
 
 # ================================================================ 2. frase, consulta e proibições
@@ -370,6 +404,50 @@ def test_a_imagem_entra_no_comeco_da_frase_e_o_rosto_volta_no_preco():
     _palavras(rv, " ".join(["palavra"] * 20))                 # frase comprida: até 3 s e a palavra continua coberta
     a, z = f(1.0 + 15 * 0.3)
     assert z - a <= 3.0 + 1e-6 and a < 5.5 and z >= 5.75
+
+
+PRECOS = [("Temos Bombom Garoto hoje 9,99", "9,99"), ("hoje o ovo branco apenas 12,99 tá bom", "12,99"), ("a picanha tá saindo a 59 e 90 hoje", "a 59 e 90"), ("temos milho de pipoca, 2,99 da marca Piranji", "2,99"),
+          ("a picanha nove e noventa hoje", "nove e noventa"), ("leva a linguiça por 14 e 90 tá bom", "por 14 e 90"), ("alcatra trinta e nove e noventa e nove só hoje", "trinta e nove e noventa e nove")]
+
+
+@pytest.mark.parametrize("fala,preco", PRECOS)
+def test_preco_sem_reais_nem_quilo_nunca_fica_coberto(fala, preco):
+    ws = fala.split()
+    assert regras.fala_de_oferta(fala) and " ".join(ws[i] for i in regras.palavras_de_preco(ws)) == preco
+    rv = _res()
+    _palavras(rv, fala, passo=0.4)
+    caras = rv._palavras_filme(None)
+    dele = [w for w, i in zip(caras, range(len(ws))) if i in regras.palavras_de_preco(ws)]
+    for w in caras:                                           # qualquer palavra da fala como âncora
+        a, z = rv._faixa_do_apoio("apoio", w[0], w[0], w[0] + 2.5, 1.0, caras[-1][1], None)
+        assert not any(p[0] < z and p[1] > a for p in dele if z > a), (w, a, z)
+
+
+@pytest.mark.parametrize("fala", ["abre às 8 e 30", "das 8 e 30 às 20", "dias 24 e 31 fechado", "de 20 a 30 pessoas", "vinte e quatro horas", "são 14 vídeos", "cabe entre 20 e 30 pessoas", "trinta e quatro famílias"])
+def test_hora_data_e_contagem_nao_sao_preco(fala):
+    assert not regras.fala_de_oferta(fala) and regras.palavras_de_preco(fala.split()) == []
+
+
+def test_a_segunda_imagem_da_frase_nao_e_empurrada_para_cima_do_preco():
+    rv = _res()
+    _palavras(rv, "traz a carne e a cerveja 9,99 pra todo mundo")
+    itens = [({"m": m, "apoio": {"id": "x"}, "na_palavra": w, "sobre": "F"}, {"id": "B1"}, None) for m, w in (("M900.1", "carne"), ("M901.1", "cerveja"))]
+    rv.voc = []
+    preco = 1.0 + 6 * 0.3
+    for a, z in rv._cob_na_palavra(itens, [(1.0, 2.5), (2.5, 4.0)], 1.0, 4.7, None):
+        assert z <= a or z <= preco or a >= preco + 0.25
+
+
+def test_conserto_nao_poe_imagem_em_cima_do_preco_solto(monkeypatch, casa):
+    for fala, _ in PRECOS:
+        edl, an = _reprovado([0.3, 0.35, 0.4, 0.3], 1080, 1920, reserva={"busca": "churrasco"})
+        edl["legendas"] = {"palavras": [[2.0 + i * 0.2, 2.15 + i * 0.2, w, 0] for i, w in enumerate(fala.split())]}
+
+        class Nunca:
+            def achar(self, *a):
+                raise AssertionError("procurou imagem para a fala do preço")
+        notas, motivo = CL.trocar_por_apoio(edl, "P1", Nunca())
+        assert notas == [] and "preço" in motivo
 
 
 def test_duas_imagens_na_mesma_frase_uma_depois_da_outra():

@@ -1,8 +1,12 @@
 """Índice do banco de sons reais (peça M6): consulta em pt/en sobre as 7.546 gravações dos pacotes Sonniss #GameAudioGDC.
 
+22/12: a parte com OU não aceita mais qualquer palavra. Resultado parcial só fica com cobertura do que importa no pedido e sem
+tema errado (`relevancia.py`); a versão 2 do sqlite também separa palavras coladas ("FireCracklingInAWoodstove") e deixa o nome
+do fabricante fora do texto procurado.
+
 Porta de `kit-edicao-17-11/sfx-banco/buscar.py` como BIBLIOTECA: devolve dicts, nunca imprime e nunca sai do programa
-(o `sys.exit` do script derrubaria a montagem). O dicionário PT, as palavras vazias, `montar_consulta`, `fts_expr` e o
-ranking `bm25(busca, 6.0, 2.0, 3.0, 0.0)` (primeiro com E, depois completa com OU) são os mesmos do script.
+(o `sys.exit` do script derrubaria a montagem). O dicionário PT e o ranking `bm25(busca, 6.0, 2.0, 3.0, 0.0)` nasceram do
+script; a relevância é daqui.
 
 Onde o índice vive:
 - em produção o build do Railway só enxerga `projetos/editor-creat`, então o motor leva uma CÓPIA de `indice.jsonl.gz`
@@ -23,13 +27,15 @@ import pathlib
 import re
 import sqlite3
 import threading
-import unicodedata
+
+from motor.sons_reais import relevancia as RV
 
 JSONL = pathlib.Path(__file__).with_name("indice.jsonl.gz")
-VERSAO_INDICE = "1"
+VERSAO_INDICE = "2"
 COLUNAS = ("id", "item", "pacote", "principal", "biblioteca", "nome", "caminho", "caminho_wav", "caminho_flac", "tam_wav", "tam_flac",
            "dur_s", "canais", "item_flac", "url_wav", "url_flac", "categorias", "risco_voz", "md5_wav", "md5_flac")
 RANKING = "bm25(busca, 6.0, 2.0, 3.0, 0.0)"
+RECALL = 600                          # quantas linhas o OU traz para a relevância filtrar
 _TRAVA = threading.Lock()
 _VISTO: dict = {}                     # (jsonl, tamanho, mtime) -> sha256 (o jsonl não é relido a cada consulta)
 
@@ -75,28 +81,55 @@ PT = {
     "rua": ["street", "road"], "trafego": ["traffic"], "sino": ["bell"], "campainha": ["doorbell", "bell"], "vozes": ["voice*", "voices"], "madeira": ["wood*"], "metal": ["metal*"],
     "pequena": ["small"], "pequeno": ["small"], "grande": ["large", "big"], "forte": ["heavy", "strong", "loud"], "fraco": ["light", "soft", "gentle"], "suave": ["soft", "gentle", "light"],
     "perto": ["close", "near"], "longe": ["distant", "far"], "distante": ["distant", "far"], "estereo": ["stereo"], "lento": ["slow"], "rapido": ["fast", "quick"],
+    # comércio local e casa (22/12)
+    "faca": ["knife"], "facas": ["knife"], "afiando": ["sharpen*"], "afiar": ["sharpen*"], "cortando": ["cut*", "chop*", "slic*"], "cortar": ["cut*", "chop*", "slic*"],
+    "picando": ["chop*", "slic*"], "tabua": ["board"], "carne": ["meat", "steak", "beef"], "bife": ["steak", "meat"], "hamburguer": ["burger"], "chiando": ["sizzl*"],
+    "fritando": ["fry*", "sizzl*"], "fritura": ["fry*", "sizzl*"], "frigideira": ["pan"], "grelha": ["grill"], "churrasco": ["grill", "barbecue"], "brasa": ["ember*", "campfire", "firewood"],
+    "carvao": ["charcoal"], "estalando": ["crackl*"], "sal": ["salt"], "pimenta": ["pepper"], "tempero": ["spice*", "seasoning"], "moedor": ["grinder"], "moendo": ["grind*"],
+    "farinha": ["flour"], "acucar": ["sugar"], "arroz": ["rice"], "graos": ["grain*", "beans"], "feijao": ["beans"], "legume": ["vegetable*"], "legumes": ["vegetable*"],
+    "cenoura": ["carrot*"], "alface": ["lettuce"], "repolho": ["cabbage"], "cebola": ["onion*"], "tomate": ["tomato*"], "fruta": ["fruit*"], "macafruta": ["apple*"], "chabebida": ["tea"], "loucaprato": ["dishes", "crockery"], "bebenenem": ["baby"], "metrotrem": ["subway", "metro"], "paferramenta": ["shovel"], "caixaregistro": ["register"], "laranja": ["orange"],
+    "fervendo": ["boil*"], "panela": ["pot", "pan", "saucepan"], "panelas": ["pots", "pans"], "forno": ["oven"], "microondas": ["microwave"], "liquidificador": ["blender"],
+    "batedeira": ["mixer"], "garrafa": ["bottle"], "garrafas": ["bottle*"], "rolha": ["cork"], "lata": ["can"], "latas": ["can", "cans"], "cerveja": ["beer"], "vinho": ["wine"],
+    "refrigerante": ["soda", "cola"], "champanhe": ["champagne"], "servindo": ["pour*"], "despejando": ["pour*"], "copo": ["glass", "cup"], "copos": ["glasses", "glass"], "gelo": ["ice"],
+    "taca": ["glass"], "tacas": ["glasses", "glass"], "brinde": ["clink*", "cheers"], "talheres": ["cutlery", "silverware"], "garfo": ["fork"], "colher": ["spoon"],
+    "prato": ["plate"], "pratos": ["plates", "plate", "dishes"], "xicara": ["cup"], "cafe": ["coffee", "espresso"], "expresso": ["espresso"], "pao": ["bread"], "papel": ["paper"],
+    "sacola": ["bag"], "saco": ["bag"], "plastico": ["plastic"], "plastica": ["plastic"], "caixa": ["box"], "papelao": ["cardboard"], "embalagem": ["packag*", "wrapper"],
+    "fita": ["tape"], "adesiva": ["duct", "masking", "shipping"], "registradora": ["register"], "moeda": ["coin*"], "moedas": ["coin*"], "dinheiro": ["money", "cash"], "leitor": ["scanner"],
+    "carrinho": ["cart", "trolley"], "compras": ["shopping"], "geladeira": ["fridge", "refrigerator"], "gaveta": ["drawer"], "armario": ["cupboard", "cabinet"], "torneira": ["faucet", "tap"],
+    "pia": ["sink"], "chuveiro": ["shower"], "tesoura": ["scissor*"], "secador": ["dryer"], "cabelo": ["hair"], "barbear": ["shav*", "razor"], "furadeira": ["drill*"],
+    "martelo": ["hammer*"], "prego": ["nail*"], "serra": ["saw"], "parafusadeira": ["screwdriver"], "solda": ["weld*"], "vassoura": ["broom"], "aspirador": ["vacuum"], "borrifador": ["spray"],
+    "ziper": ["zipper"], "costura": ["sewing"], "teclado": ["keyboard"], "digitando": ["typing", "keyboard"], "impressora": ["printer"], "telefone": ["telephone", "phone"], "celular": ["cellphone", "smartphone", "phone"],
+    "notificacao": ["notification"], "relogio": ["clock"], "aplauso": ["applause", "clapping"], "aplausos": ["applause", "clapping"], "palmas": ["applause", "clapping"], "cachorro": ["dog"],
+    "latindo": ["bark*"], "gato": ["cat"], "galo": ["rooster"], "vaca": ["cow"], "cavalo": ["horse"], "abelha": ["bee*"], "bicicleta": ["bicycle", "bike"], "trator": ["tractor"], "trem": ["train"],
+    "fogos": ["firework*"], "foguete": ["firecracker", "firework*"], "balao": ["balloon*"], "praia": ["beach", "ocean", "surf"], "piscina": ["pool"], "fonte": ["fountain"], "quintal": ["backyard"],
+    "motosserra": ["chainsaw"], "escada": ["ladder", "stairs"], "guarda-chuva": ["umbrella"], "violao": ["guitar"], "cha": ["tea"], "grampeador": ["stapler"],
+    "obra": ["construction"], "oficina": ["workshop", "garage"], "cozinha": ["kitchen"], "loja": ["shop", "store"], "mercado": ["market", "supermarket"], "supermercado": ["supermarket"],
+    "cortina": ["curtain*"], "caneta": ["pen"], "lapis": ["pencil"], "livro": ["book"], "pagina": ["page*"], "coracao": ["heart*"], "elevador": ["elevator"],
     "de": None, "da": None, "do": None, "na": None, "no": None, "em": None, "um": None, "uma": None, "e": None, "com": None, "para": None, "a": None, "o": None, "as": None, "os": None,
 }
 STOP = {k for k, v in PT.items() if v is None}
 
 
-def sem_acento(s: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn").lower()
+sem_acento = RV.sem_acento
+_LIGA_PT = frozenset("sendo ao aos sobre pelo pela pelos pelas seu sua que se uns umas numa num dentro bem muito mais".split())
+_MESMAS = frozenset("skate spray laptop notebook freezer shopping velcro video show surf motor metal hotel radio piano drone whoosh riser foley".split())     # iguais nas duas línguas
 
 
-def montar_consulta(q: str) -> list[list[str]]:
+def montar_consulta(q: str, lingua: str | None = None) -> list[list[str]]:
     """Texto -> grupos de termos FTS (cada palavra pt vira o seu grupo em inglês; palavra desconhecida de 5+ letras vira
-    prefixo). Igual ao buscar.py."""
+    prefixo; a forma inglesa cai na raiz: sizzling, sizzle e sizzles acham a mesma gravação).
+    lingua="pt": texto em português. Palavra que o dicionário não traduz esvazia a consulta: procurar "manga" ou "salto" num banco em
+    inglês acha outra coisa."""
     grupos = []
-    for t in re.findall(r"[a-z0-9\*\-]+", sem_acento(q or "")):
-        if t in STOP:
+    for t in re.findall(r"[a-z0-9\*\-]+", RV.distinguir(q or "")):
+        if t in STOP or (lingua == "pt" and t in _LIGA_PT):
             continue
         if t in PT and PT[t]:
             termos = list(PT[t])
+        elif lingua == "pt" and t not in RV.GENERICAS and t not in RV.QUALIDADES and t not in _MESMAS:
+            return []
         else:
-            termos = [t.replace("-", "")]
-            if len(t) >= 5 and not t.endswith("*") and t.isalpha():
-                termos = [t + "*"]
+            termos = [RV.raiz(t.replace("-", ""))]
         g = []
         for x in termos:
             x = x.replace('"', "")
@@ -211,7 +244,14 @@ def _inserir(con, lote: list[tuple]) -> None:
         return
     con.executemany(f"INSERT INTO sons({','.join(COLUNAS)}) VALUES ({','.join('?' * len(COLUNAS))})", lote)
     con.executemany("INSERT INTO busca(rowid, nome, biblioteca, categorias, pacote) VALUES (?,?,?,?,?)",
-                    [(r[0], r[5] or "", r[4] or "", r[16] or "", r[2] or "") for r in lote])
+                    [(r[0], _colado(r[5]), _colado(RV.titulo_biblioteca(r[4])), r[16] or "", r[2] or "") for r in lote])
+
+
+def _colado(t: str | None) -> str:
+    """O texto como veio + as palavras coladas separadas, só quando muda alguma coisa."""
+    t = t or ""
+    s = RV.separar(t)
+    return t if s.lower() == re.sub(r"[^0-9A-Za-zÀ-ÿ]+", " ", t).strip().lower() else f"{t} {s}"
 
 
 def _meta(p: pathlib.Path) -> dict:
@@ -235,7 +275,8 @@ def abrir(cfg=None, jsonl: pathlib.Path | None = None) -> sqlite3.Connection:
         with _TRAVA:
             try:
                 sha = _sha256(fonte)
-                if not p.exists() or _meta(p).get("fonte_sha256") != sha:
+                m = _meta(p) if p.exists() else {}
+                if m.get("fonte_sha256") != sha or m.get("versao") != VERSAO_INDICE:
                     montar(fonte, p)
             except OSError as e:                   # sem permissão, disco cheio: vira aviso, nunca derruba o EDL
                 raise IndiceIndisponivel(f"não consegui ler o índice de sons reais ({type(e).__name__}: {e})") from e
@@ -253,29 +294,41 @@ def abrir(cfg=None, jsonl: pathlib.Path | None = None) -> sqlite3.Connection:
 
 # ---------------------------------------------------------------- consulta
 def buscar(con: sqlite3.Connection, consulta: str, *, filtros: list[str] | None = None, params: list | None = None,
-           limite: int = 60) -> list[dict]:
-    """Busca como o buscar.py (E primeiro, depois completa com OU), sempre só nas linhas principais.
+           limite: int = 60, lingua: str | None = None) -> list[dict]:
+    """Gravações que SÃO o que foi pedido, da melhor para a pior; [] quando nenhuma é (nunca uma parecida pela palavra genérica).
 
-    Cada resultado é um dict da tabela `sons` + `pontos` (bm25: quanto MENOR, melhor) + `modo` ("and"/"or").
+    As palavras genéricas saem da consulta; quem tem todas as que importam vem primeiro (`modo` "and"); o parcial ("or") só
+    entra com a cobertura de `relevancia` e nenhum resultado pode ser de tema errado (gore, criatura, videogame...).
+    Cada resultado é um dict da tabela `sons` + `pontos` (bm25: quanto MENOR, melhor) + `modo` + `cobertura`.
     Filtros extras entram como SQL PARAMETRIZADO (`s.dur_s >= ?` + params): nada de texto do pedido no SQL."""
-    grupos = montar_consulta(consulta)
-    if not grupos:
+    grupos = montar_consulta(consulta, lingua)
+    pesos = [RV.peso(g) for g in grupos]
+    nucleo = [g for g, p in zip(grupos, pesos) if p >= 1.0]
+    if not nucleo:
         return []
     onde = " AND ".join(["s.principal=1"] + list(filtros or []))
+    lugar = RV.pede_lugar(consulta)
     vistos, out = set(), []
     for modo in ("and", "or"):
-        expr = fts_expr(grupos, modo)
         sql = (f"SELECT s.*, {RANKING} AS pontos FROM busca JOIN sons s ON s.id=busca.rowid WHERE busca MATCH ? AND {onde} "
                f"ORDER BY pontos, s.id LIMIT ?")
         try:
-            linhas = con.execute(sql, [expr] + list(params or []) + [int(limite)]).fetchall()
+            linhas = con.execute(sql, [fts_expr(nucleo, modo)] + list(params or []) + [max(RECALL, int(limite))]).fetchall()
         except sqlite3.OperationalError as e:
             raise IndiceIndisponivel(f"consulta inválida no índice ({e})") from e
+        achou = []
         for r in linhas:
-            if r["id"] not in vistos:
-                vistos.add(r["id"])
-                out.append({**dict(r), "modo": modo})
-        if len(out) >= limite or len(grupos) == 1:
+            if r["id"] in vistos:
+                continue
+            d = dict(r)
+            cob, serve = RV.cobertura(grupos, d, pesos)
+            if not serve or RV.tema_errado(d, consulta) or (lugar and not RV.parece_lugar(d)):
+                continue
+            vistos.add(r["id"])
+            achou.append({**d, "modo": "and" if cob >= 1.0 else "or", "cobertura": cob})
+        achou.sort(key=lambda d: (-round(d["cobertura"], 2), d["pontos"], d["id"]))
+        out += achou
+        if len(out) >= limite or len(nucleo) == 1:
             break
     return out[:limite]
 

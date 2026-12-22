@@ -730,6 +730,8 @@ def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, s
     if ((edl_ant or {}).get("origem") or {}).get("estab_onda7") and isinstance(edl_novo, dict):
         # 16/12 (fecho da onda 7): o contrato da estabilização nova segue a linhagem (o re-resolve de um ajuste não volta à antiga)
         edl_novo.setdefault("origem", {})["estab_onda7"] = True
+        if edl_ant["origem"].get("estab_medida"):           # 22/12: idem, a estabilização que mede e escolhe a melhor saída
+            edl_novo["origem"]["estab_medida"] = True
     aj = _ajustes(edl_ant)
     if not aj or (pedido and _FALA_MUSICA.search(str(pedido).lower())):
         return edl_novo

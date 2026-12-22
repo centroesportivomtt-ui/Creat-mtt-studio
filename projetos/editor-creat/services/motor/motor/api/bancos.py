@@ -1,6 +1,7 @@
 """As chaves dos bancos de imagem do apoio de fala (22/12, motor/apoio_externo).
 
-GET /v1/bancos/chaves -> {"bancos": {"pixabay": {"ligado", "origem"}, "pexels": {...}}, "apoio_externo", "imagem_ia"}
+GET /v1/bancos/chaves -> {"bancos": {"pixabay": {"ligado", "origem"}, "pexels": {...}}, "apoio_externo", "imagem_ia",
+ "prateleira": quantas imagens da casa estão prontas (0 com ela ou o apoio desligado)}
 PUT /v1/bancos/chaves {"pixabay": "<chave>" | null, "pexels": "<chave>" | null} -> o mesmo, mais "teste" por banco
 
 A chave só entra: nenhuma resposta, erro ou log a devolve. O corpo é lido à mão porque o erro 422 automático do FastAPI devolve o
@@ -14,14 +15,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from motor import apoio_externo, config
-from motor.apoio_externo import chaves, geracao, provedores
+from motor.apoio_externo import chaves, geracao, prateleira, provedores
 
 rotas = APIRouter(tags=["bancos"])
 CORPO_MAX = 4096
 
 
 def _estado(cfg) -> dict:
-    return {"bancos": chaves.estado(cfg), "apoio_externo": apoio_externo.ligado(), "imagem_ia": geracao.ligada(cfg)}
+    da_casa = len(prateleira.catalogo()["itens"]) if apoio_externo.ligado() and prateleira.ligada() else 0
+    return {"bancos": chaves.estado(cfg), "apoio_externo": apoio_externo.ligado(), "imagem_ia": geracao.ligada(cfg), "prateleira": da_casa}
 
 
 @rotas.get("/bancos/chaves")

@@ -101,7 +101,7 @@ ELEMENTOS_TXT = (
     "mostra; adesivo (imagem do projeto); seta e destaque (`o_que`: circulo, sublinhado, risco) só com `ponto` [x, y] em fração do quadro "
     "(0,0 = alto à esquerda) de algo que o catálogo diz onde está; emoji só em linguagem leve, até 2. Hierarquia: no máximo UM `tamanho` "
     "grande por ideia, e UM auge no filme inteiro (`auge`: true, ou mascara_coracao em volta de quem fala), no momento mais forte. "
-    "Um por vez, a cada 3 a 6 s só nos trechos que pedem; frase que já tem texto de tela ou apoio não precisa. Assunto sério: "
+    "Filme leve de comércio, comida ou humor costuma pedir de 1 a 3, e a piada é o lugar natural do auge. Um por vez, a cada 3 a 6 s só nos trechos que pedem; frase que já tem texto de tela ou apoio não precisa. Assunto sério: "
     "icone_linha ou nada. Cor: a da marca; `paleta_elementos` só com as cores que o pedido der.")
 
 
