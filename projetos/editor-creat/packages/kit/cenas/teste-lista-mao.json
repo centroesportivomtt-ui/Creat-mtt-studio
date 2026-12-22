@@ -1,0 +1,44 @@
+{
+ "nome": "teste-lista-mao",
+ "obs": "22/12/2026: lista de cortes, cada item na hora da palavra",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.6,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "lista_mao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "x": 0.4,
+    "y": 0.4,
+    "corpo": 0.085,
+    "cor": "#FDBD02",
+    "contorno": "#10223E",
+    "itens": [
+     {
+      "texto": "contra-filé",
+      "i": 0.3
+     },
+     {
+      "texto": "maçã de peito",
+      "i": 0.7
+     },
+     {
+      "texto": "picanha",
+      "i": 1.1
+     },
+     {
+      "texto": "fraldinha",
+      "i": 1.5
+     }
+    ]
+   }
+  }
+ ]
+}

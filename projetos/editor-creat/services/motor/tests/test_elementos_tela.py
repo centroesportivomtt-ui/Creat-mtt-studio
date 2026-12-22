@@ -43,8 +43,9 @@ def dire(*its):
     return {"blocos": [{"id": "B1", "elementos": list(its)}]}
 
 
-def emoji(t, o_que="carne", **k):
-    return {"tipo": "emoji", "o_que": o_que, "na_palavra": f"alvo{t:02d}", **k}
+def emoji(t, o_que="carne", tipo="icone_linha", **k):
+    """Um elemento simples (figura desenhada) na palavra do segundo `t`."""
+    return {"tipo": tipo, "o_que": o_que, "na_palavra": f"alvo{t:02d}", **k}
 
 
 def elems(edl):
@@ -64,8 +65,8 @@ def test_entra_na_palavra_dita_com_o_som_do_tipo():
     a, b, c = elems(edl)
     assert [a["de"], b["de"], c["de"]] == [9.9, 19.9, 29.9]                       # palavra - 0,1 s
     assert a["ancora"] == {"na_palavra": "alvo10", "t_palavra": 10.0, "achou": True}
-    assert a["props"]["imagem"] == "assets/elementos/emojis/carne.svg"
-    assert [(s["t"], s["som"]) for s in edl["sfx"]] == [(9.9, "chip"), (19.9, "whoosh_curto"), (29.9, "risco")]
+    assert a["props"]["imagem"] == "assets/elementos/icones/meat.svg"
+    assert [(s["t"], s["som"]) for s in edl["sfx"]] == [(9.9, "risco"), (19.9, "whoosh_curto"), (29.9, "risco")]
     assert b["props"]["x"] > 0.5 and b["props"]["lado"] == "direita"              # entra pela borda do lado dela
 
 
@@ -86,7 +87,10 @@ def test_direcao_sem_elementos_nao_muda_nada():
 
 # ================================================================ lugar: rosto, legenda, textos, zona segura
 @pytest.mark.parametrize("rosto", [(0.35, 0.2, 0.62, 0.42), (0.1, 0.25, 0.4, 0.45), (0.55, 0.3, 0.85, 0.52)])
-@pytest.mark.parametrize("item", [emoji(10, tamanho="grande"), {"tipo": "adesivo", "o_que": "peru", "na_palavra": "alvo10"},
+@pytest.mark.parametrize("item", [emoji(10, tamanho="grande"), {"tipo": "adesivo", "o_que": str(GARRAFA), "na_palavra": "alvo10"}, emoji(10, tipo="coracao"),
+                                  {"tipo": "texto_balcao", "texto": "direto do balcão", "na_palavra": "alvo10"},
+                                  {"tipo": "lista", "na_palavra": "alvo10", "itens": [{"texto": "picanha", "na_palavra": "alvo10"},
+                                                                                      {"texto": "maçã de peito", "na_palavra": "alvo12"}]},
                                   {"tipo": "icone_linha", "o_que": "entrega", "na_palavra": "alvo10"},
                                   {"tipo": "foto_flutuante", "o_que": str(GARRAFA), "na_palavra": "alvo10", "tamanho": "pequeno"},
                                   {"tipo": "seta", "na_palavra": "alvo10", "ponto": [0.5, 0.6]}])
@@ -177,7 +181,7 @@ def test_palavra_em_portugues_acha_o_emoji(q, ide):
 
 def test_linguagem_seria_troca_emoji_por_icone_de_traco():
     edl = filme()
-    av = E.elementos_no_edl(dire(emoji(10, "dinheiro"), emoji(20, "gargalhada")), edl, rostos=lambda t: [], seria=True)
+    av = E.elementos_no_edl(dire(emoji(10, "dinheiro", "emoji"), emoji(20, "gargalhada", "emoji")), edl, rostos=lambda t: [], seria=True, emoji_ok=True)
     [m] = elems(edl)
     assert m["modelo"] == "icone_linha" and m["props"]["imagem"].startswith("assets/elementos/icones/")
     assert any("ícone de traço" in a for a in av) and any("linguagem séria não usa emoji" in a and "saiu" in a for a in av)
@@ -204,11 +208,11 @@ def test_recado_com_a_casa_nao_entra_em_peca_de_cliente():
     ({"tipo": "foto_flutuante", "o_que": "/nao/existe.png", "na_palavra": "alvo10"}, "não está no projeto"),
     ({"tipo": "foto_flutuante", "o_que": "M99.9", "na_palavra": "alvo10"}, "não existe no catálogo"),
     ({"tipo": "holograma", "o_que": "x", "na_palavra": "alvo10"}, "tipo que não existe"),
-    ({"tipo": "emoji", "o_que": "carne"}, "na_palavra"), ("torto", "")])
+    ({"tipo": "coracao"}, "na_palavra"), ("torto", "")])
 def test_falha_vira_aviso_e_os_outros_entram(item, motivo):
     edl = filme()
     av = E.elementos_no_edl(dire(item, emoji(20)), edl, rostos=lambda t: [(0.35, 0.2, 0.65, 0.42)])
-    assert [m["modelo"] for m in elems(edl)] == ["emoji"] and len(av) == 1 and motivo in av[0] and "saiu" in av[0]
+    assert [m["modelo"] for m in elems(edl)] == ["icone_linha"] and len(av) == 1 and motivo in av[0] and "saiu" in av[0]
 
 
 def test_foto_acha_o_momento_do_catalogo_pela_palavra():
@@ -218,6 +222,100 @@ def test_foto_acha_o_momento_do_catalogo_pela_palavra():
     av = E.elementos_no_edl(dire({"tipo": "foto_flutuante", "o_que": "contra-filé", "na_palavra": "alvo10"}), edl, rostos=lambda t: [], catalogo=cat,
                             momento=lambda m: {"fonte": "C03", "t0": 8.0, "t1": 15.0} if m == "M03.2" else None)
     assert elems(edl)[0]["props"]["quadro"] == {"fonte": "C03", "t0": 8.0, "t1": 15.0} and "M03.2" in av[0]
+
+
+# ================================================================ receita do filme do açougue (22/12): desenho, hierarquia, cores
+def test_emoji_so_com_a_linguagem_que_pede_e_no_maximo_dois():
+    its = (emoji(10, "amor", "emoji"), emoji(20, "fogo", "emoji"), emoji(30, "gargalhada", "emoji"), emoji(40, "peru", "adesivo"))
+    edl = filme()
+    av = E.elementos_no_edl(dire(*its), edl, rostos=lambda t: [])
+    assert [m["modelo"] for m in elems(edl)][:2] == ["coracao", "icone_linha"]
+    assert "emojis/" not in json.dumps(edl) and sum("não pede emoji" in a for a in av) == 4
+    leve = filme()
+    av = E.elementos_no_edl(dire(emoji(10, "amor", "emoji"), emoji(20, "fogo", "emoji"), emoji(30, "festa", "emoji")), leve, rostos=lambda t: [], emoji_ok=True)
+    assert [m["modelo"] for m in elems(leve)] == ["emoji", "emoji"] and any("passa de 2 emojis" in a for a in av)
+
+
+def _dois_blocos(a, b, **mais):
+    d = {"blocos": [{"id": "B1", "intensidade": 3, "elementos": a}, {"id": "B2", "intensidade": 5, "elementos": b}], **mais}
+    return d, filme(blocos=[{"id": "B1", "t0": 0.0, "t1": 30.0}, {"id": "B2", "t0": 30.0, "t1": 60.0}])
+
+
+def test_um_grande_por_ideia_e_nenhum_onde_ja_ha_palavra_grande():
+    d, edl = _dois_blocos([emoji(5, tamanho="grande"), emoji(15, tamanho="grande")], [emoji(40, tamanho="grande")])
+    edl["motion"] = [{"id": "p", "modelo": "palavra_tela", "de": 50.0, "ate": 51.0, "props": {"texto": "MACIA"}}]
+    av = E.elementos_no_edl(d, edl, rostos=lambda t: [])
+    g, m = E.TAMANHOS["icone_linha"][2], E.TAMANHOS["icone_linha"][1]
+    assert [x["props"]["tamanho"] for x in elems(edl)] == [g, m, m]
+    assert sum("já tem um elemento grande" in a for a in av) == 2
+
+
+def test_um_auge_so_no_bloco_mais_forte_com_a_cor_e_o_contorno_dele():
+    pal = {"cor": "#FDBD02", "contorno": "#10223E", "auge": "#D61E28"}                      # as cores que o dono deu
+    d, edl = _dois_blocos([emoji(5, tipo="coracao", auge=True)], [emoji(40, tipo="coracao", auge=True)], paleta_elementos=pal)
+    av = E.elementos_no_edl(d, edl, rostos=lambda t: [], cor="#0B8F3C", cliente=True)
+    a, b = elems(edl)
+    assert (a["props"]["cor"], a["props"]["contorno"]) == ("#FDBD02", "#10223E")            # amarelo com azul-escuro
+    assert (b["props"]["cor"], b["props"]["contorno"]) == ("#D61E28", "#FFFFFF")            # vermelho com branco só no auge
+    assert b["props"]["tamanho"] > a["props"]["tamanho"] and sum("um auge gráfico só" in x for x in av) == 1
+
+
+def test_quem_esta_perto_do_auge_cede_e_o_auge_fica():
+    edl = filme()
+    av = E.elementos_no_edl(dire(emoji(10), emoji(18), {"tipo": "mascara_coracao", "na_palavra": "alvo20"}, emoji(22)), edl,
+                            rostos=lambda t: [(0.4, 0.25, 0.6, 0.4)])
+    assert [m["modelo"] for m in elems(edl)] == ["icone_linha", "mascara_coracao"]
+    assert sum("perto do auge" in a for a in av) == 2
+
+
+def test_mascara_de_coracao_cerca_a_cabeca_e_segue_o_rosto_medido():
+    rosto = (0.4, 0.25, 0.62, 0.42)
+    edl = filme()
+    assert E.elementos_no_edl(dire({"tipo": "mascara_coracao", "na_palavra": "alvo10"}), edl, rostos=lambda t: [rosto]) == []
+    [m] = elems(edl)
+
+    def cerca(p, r):
+        w, cx, cy = p["tamanho"] * 1080, p["x"] * 1080, p["y"] * 1920
+        c = E._cabeca((r[0] * 1080, r[1] * 1920, r[2] * 1080, r[3] * 1920), 1080, 1920)
+        m, q = (c[0] + c[2]) / 2, 0.3 * (c[2] - c[0])
+        for x, y in ((c[0], (c[1] + c[3]) / 2), (c[2], (c[1] + c[3]) / 2), (m - q, c[3]), (m + q, c[3])):      # têmporas e queixo
+            t = np.linspace(0, 2 * np.pi, 400)                                    # a mesma curva do kit (elementos_comum.coracao)
+            px = cx + w * 16 * np.sin(t) ** 3 / 32
+            py = cy + 0.92 * w * (-(13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) / 29.5 - 0.07)
+            import cv2
+            assert cv2.pointPolygonTest(np.stack([px, py], 1).astype(np.float32), (float(x), float(y)), False) > 0
+        assert cy - 0.22 * w <= c[1]                                              # a covinha não entra no cabelo
+    cerca(m["props"], rosto)
+    novo = (0.5, 0.35, 0.74, 0.54)
+    px = tuple(v * k for v, k in zip(novo, (1080, 1920, 1080, 1920)))
+    assert E.encaixar_no_rosto(edl, {t: [px] for t in E.instantes(edl)})[0]["como"] == "mudou de lugar"
+    cerca(m["props"], novo)
+    com_texto = filme(motion=[{"id": "p", "modelo": "palavra_tela", "de": 9.0, "ate": 12.0, "props": {"texto": "MACIA"}}])
+    av = E.elementos_no_edl(dire({"tipo": "mascara_coracao", "na_palavra": "alvo10"}), com_texto, rostos=lambda t: [rosto])
+    assert elems(com_texto) == [] and "há texto no ar" in av[0]
+
+
+def test_lista_entra_item_a_item_na_palavra_e_so_com_o_que_foi_dito():
+    edl = filme()
+    its = [{"texto": "picanha", "na_palavra": "alvo10"}, {"texto": "maçã", "na_palavra": "alvo12"}, {"texto": "R$ 777", "na_palavra": "alvo13"},
+           {"texto": "alcatra", "na_palavra": "helicóptero"}, {"texto": "fraldinha", "na_palavra": "alvo14"}]
+    av = E.elementos_no_edl(dire({"tipo": "lista_mao", "na_palavra": "alvo10", "itens": its}), edl, rostos=lambda t: [])
+    [m] = elems(edl)
+    assert [(i["texto"], i["i"]) for i in m["props"]["itens"]] == [("picanha", 9.9), ("maçã", 11.9), ("fraldinha", 13.9)]
+    assert [s["t"] for s in edl["sfx"]] == [9.9, 11.9, 13.9] and m["ate"] >= 13.9 + 1.5
+    assert len(av) == 2 and "R$ 777" in av[0]                                      # preço que a fala não diz não vai para a tela
+    tudo = (40.0, 300.0, 1040.0, 1300.0)
+    E.encaixar_no_rosto(edl, {t: [tudo] for t in E.instantes(edl)})
+    assert elems(edl) == [] and edl["sfx"] == []                                  # saiu com todos os riscos dela
+
+
+def test_texto_sai_de_tras_da_borda_apontada_e_desenha_a_borda_quando_ninguem_apontou():
+    edl = filme()
+    E.elementos_no_edl(dire({"tipo": "texto_balcao", "texto": "contra-filé macio", "na_palavra": "alvo10", "ponto": [0.5, 0.6]},
+                            {"tipo": "texto_balcao", "texto": "picanha", "na_palavra": "alvo20"}), edl, rostos=lambda t: [(0.4, 0.2, 0.6, 0.35)])
+    a, b = elems(edl)
+    assert a["props"]["y"] == 0.6 and "borda" not in a["props"] and len(a["props"]["linhas"]) == 2
+    assert b["props"]["borda"] is True and b["props"]["linhas"] == ["picanha"]
 
 
 # ================================================================ rosto da análise e rosto medido na montagem
@@ -284,7 +382,7 @@ def test_cena_do_overlay_confere_a_imagem_e_tira_o_quadro_do_video(tmp_path):
     foto, emo = [c for c in cena["camadas"] if c["modelo"] in E.TIPOS]
     img = pathlib.Path(foto["props"]["imagem"].removeprefix("/@abs"))
     assert img.suffix == ".png" and img.stat().st_size > 1000 and "quadro" not in foto["props"]
-    assert emo["props"]["imagem"] == "assets/elementos/emojis/carne.svg"
+    assert emo["props"]["imagem"] == "assets/elementos/icones/meat.svg"
     assert any("sumiu.png" in a and "saiu" in a for a in edl["origem"]["avisos"])
     assert edl["motion"] == edl_antes                                              # o EDL guardado não muda
 
@@ -323,7 +421,9 @@ def test_resolvedor_liga_a_direcao_ao_edl_e_o_contrato_aceita(base):
     edl = _edl(base, d)
     [m] = elems(edl)
     t = next(w for w in edl["legendas"]["palavras"] if w[2] == "automação")[0]
-    assert m["de"] == pytest.approx(t - 0.1, abs=2e-3) and m["props"]["imagem"].endswith("robo.svg")
+    assert m["de"] == pytest.approx(t - 0.1, abs=2e-3)
+    assert m["modelo"] == "icone_linha" and m["props"]["imagem"].endswith("robot.svg")      # bastidor não pede emoji: vira desenho
+    assert elems(_edl(base, _dir("vlog_leve", its)))[0]["modelo"] == "emoji"                # a linguagem leve pede
     assert validar.erros("edl", {k: edl[k] for k in edl}) == [] or not any("motion" in e or "sfx" in e for e in validar.erros("edl", edl))
     assert elems(_edl(base, _dir("cinema_documental", its)))[0]["modelo"] == "icone_linha"
 
@@ -401,22 +501,74 @@ def test_quadro_do_kit_desenha_dentro_da_caixa_prevista_e_e_deterministico(model
     from PIL import Image
     _chromium()
     cena = json.loads((KIT / "cenas" / f"teste-{modelo.replace('_', '-')}.json").read_text(encoding="utf-8"))
+    if modelo == "mascara_coracao":
+        pytest.skip("toma a tela inteira: não tem caixa")
     for n, c in enumerate(cena["camadas"][:2]):
         arq = tmp_path / f"c{n}.json"
         arq.write_text(json.dumps({**cena, "camadas": [c]}), encoding="utf-8")
         quadros = []
         for rod in ("a", "b") if n == 0 else ("a",):
             _node(["ferramentas/render.cjs", str(arq), "--alfa", "png", "--out", str(tmp_path / f"{n}{rod}"), "--quadros",
-                   "1.4" if rod == "a" else "0.3,1.4"])
-            quadros.append((tmp_path / f"{n}{rod}" / "q_001.40.png").read_bytes())
+                   "1.9" if rod == "a" else "0.3,1.9"])
+            quadros.append((tmp_path / f"{n}{rod}" / "q_001.90.png").read_bytes())
         assert len(set(quadros)) == 1                                             # chegar ao quadro por outro caminho dá o mesmo
-        a = np.asarray(Image.open(tmp_path / f"{n}a" / "q_001.40.png").convert("RGBA"))[..., 3]
+        a = np.asarray(Image.open(tmp_path / f"{n}a" / "q_001.90.png").convert("RGBA"))[..., 3]
         ys, xs = np.nonzero(a > 200)                                              # o desenho (a sombra é mais transparente)
         assert len(xs) > 1500
         fora = np.ones(len(xs), bool)
         for x0, y0, x1, y1 in TC.caixas_elemento(c):
             fora &= ~((xs >= x0 - 2) & (xs <= x1 + 2) & (ys >= y0 - 2) & (ys <= y1 + 2))
         assert fora.mean() < 0.002, (c["id"], fora.mean(), (xs.min(), ys.min(), xs.max(), ys.max()), TC.caixas_elemento(c))
+
+
+def _alfa(tmp_path, camada, t="1.6"):
+    from PIL import Image
+    arq = tmp_path / "c.json"
+    arq.write_text(json.dumps({"formato": {"w": 1080, "h": 1920, "fps": 30}, "duracao": 2.6, "camadas": [{"id": "a", "de": 0.1, "ate": 2.5, **camada}]}))
+    _node(["ferramentas/render.cjs", str(arq), "--alfa", "png", "--out", str(tmp_path / "q"), "--quadros", t])
+    return np.asarray(Image.open(tmp_path / "q" / f"q_{float(t):06.2f}.png").convert("RGBA")).astype(int)
+
+
+def test_figura_ampliada_nao_estoura_a_cor_nem_deixa_borda_pontilhada(tmp_path):
+    """Erro real do filme do açougue: ampliada com interpolação cúbica, a cor passava de 0-255 e dava a volta, e a borda saía
+    pontilhada. Figura chapada de 90 px ampliada: miolo na cor exata, contorno branco contínuo, alfa sem furo nem respingo."""
+    import cv2
+    from PIL import Image, ImageDraw
+    _chromium()
+    im = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse([15, 15, 104, 104], fill=(253, 2, 250, 255))       # canais encostados em 0 e 255: onde o estouro aparece
+    im.save(tmp_path / "f.png")
+    q = _alfa(tmp_path, {"modelo": "adesivo", "props": {"imagem": str(tmp_path / "f.png"), "x": 0.5, "y": 0.4, "tamanho": 0.4, "brilho": False}})
+    a = (q[..., 3] > 200).astype(np.uint8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(a)
+    assert n == 2 and a.sum() > 40000                                             # um pedaço só, sem respingo
+    cont, h = cv2.findContours(a, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    assert len(cont) == 1                                                         # e sem furo
+    assert cv2.arcLength(cont[0], True) < 1.12 * cv2.arcLength(cv2.convexHull(cont[0]), True)      # borda lisa
+    x, y, w, hh = st[1][:4]
+    miolo = q[y + hh // 4:y + 3 * hh // 4, x + w // 4:x + 3 * w // 4, :3]
+    assert np.abs(miolo - np.array([253, 2, 250])).max() <= 2
+    cor = q[cv2.erode(a, np.ones((7, 7), np.uint8)) > 0][:, :3]                                                         # tudo é a cor, o branco ou a mistura dos dois
+    k = (cor[:, 1] - 2) / 253
+    assert np.abs(cor - (np.array([253, 2, 250]) + k[:, None] * np.array([2, 253, 5]))).max() <= 6
+
+
+@pytest.mark.parametrize("modelo,props", [
+    ("texto_balcao", {"linhas": ["ÇÁGIL gjpq", "ÉÇÃO já!"], "x": 0.46, "y": 0.5, "corpo": 0.15}),
+    ("lista_mao", {"itens": [{"texto": "maçã gjpq", "i": 0.1}, {"texto": "ÁÉÇÃ peça", "i": 0.2}, {"texto": "ÉÁ gjÇ", "i": 0.3}], "x": 0.46, "y": 0.4, "corpo": 0.12})])
+def test_linhas_de_titulo_nao_encavalam_nem_com_acento_descendente_e_contorno(modelo, props, tmp_path):
+    """Erro real do filme do açougue: a altura da linha era a da letra, e o contorno de uma entrava na outra. Nenhum pedaço
+    pintado (letra + contorno) pode ser mais alto que UMA linha: se duas se tocassem, viravam um pedaço só."""
+    import cv2
+    _chromium()
+    px = props["corpo"] * 1080
+    alt, passo, cont = TC.linha_pintada(px)
+    assert alt > px and passo > alt                                               # o contorno está na conta
+    for semente in (1, 4):
+        a = (_alfa(tmp_path, {"modelo": modelo, "props": {**props, "semente": semente}})[..., 3] > 200).astype(np.uint8)
+        n, _, st, _ = cv2.connectedComponentsWithStats(a)
+        assert n >= 1 + len(props.get("linhas") or props.get("itens"))
+        assert st[1:, cv2.CC_STAT_HEIGHT].max() <= alt * 1.12
 
 
 @pytest.mark.parametrize("modelo", E.TIPOS)

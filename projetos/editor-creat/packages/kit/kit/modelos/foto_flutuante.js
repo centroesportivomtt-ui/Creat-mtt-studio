@@ -4,14 +4,14 @@
 //   imagem: caminho servido pelo kit (obrigatório)     x, y: centro em fração da tela (0.5, 0.4)
 //   largura: da peça inteira, em fração da tela (0.36)     proporcao: largura/altura da foto (polaroid 1, papel e cartao 0.82)
 //   moldura: "polaroid" (padrão) | "papel" (rasgado, com fita) | "cartao" (canto redondo) | "adesivo" (recorte com contorno branco)
-//   texto: legendinha de uma linha     cor: cor da fita e do traço da legenda (marca)     foco: [x, y] do corte da foto (0.5, 0.5)
+//     | "coracao" (a foto dentro de um coração pintado à mão)
+//   texto: legendinha de uma linha     cor, contorno: da fita e do traço do coração (marca)     foco: [x, y] do corte da foto (0.5, 0.5)
 //   lado: "direita" | "esquerda" (de onde entra)     giro: graus (sorteado, 2 a 5)     semente: n
 import { mola, cor as corDe, largura as medirTxt } from "../blocos_comum.js";
-import { rasterizar, figura, sementeDe, saiEm, suave, clamp, novaTela } from "../elementos_comum.js";
+import { rasterizar, figura, sementeDe, saiEm, suave, clamp, novaTela, coracao, pincel, quadroDeTraco, fervura, PINCEL } from "../elementos_comum.js";
 import { recortar } from "./adesivo.js";
 
 const SAI = 0.24;
-const PINCEL = { familia: "Caveat Brush", peso: 400, estilo: "normal", caixa: null, espaco: "0" };
 const FORTE = { familia: "Inter", peso: 900, estilo: "normal", caixa: null, espaco: "-0.02em" };
 
 // contorno de papel rasgado: caminho ao acaso (com semente) em cima de uma ondulação larga; dente de passo igual parecia selo
@@ -34,7 +34,7 @@ const trilha = (g, pts) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.li
 export default async function foto_flutuante(ctx, c) {
   const { W, H, el, semente } = ctx;
   const p = c.props, sem = sementeDe(p, c), rnd = semente(sem);
-  const moldura = ["polaroid", "papel", "cartao", "adesivo"].includes(p.moldura) ? p.moldura : "polaroid";
+  const moldura = ["polaroid", "papel", "cartao", "adesivo", "coracao"].includes(p.moldura) ? p.moldura : "polaroid";
   const lw = Math.round(W * (p.largura ?? 0.36)), cx = W * (p.x ?? 0.5), cy = H * (p.y ?? 0.4);
   const deLado = p.lado === "esquerda" || p.lado === "direita" ? p.lado : (p.x ?? 0.5) < 0.5 ? "esquerda" : "direita";
   const sinal = deLado === "esquerda" ? -1 : 1;
@@ -47,6 +47,21 @@ export default async function foto_flutuante(ctx, c) {
   if (moldura === "adesivo") {
     const rec = recortar(foto);                       // figura alta (garrafa) limita pela altura: a peça nunca passa de 1,2 x a largura
     fig = figura(ctx, c.el, rec, { cx, cy, w: Math.min(lw * 0.94, lw * 1.2 * (rec.width / rec.height)), classe: "mk-el-foto", origem: "50% 50%", contorno: Math.max(9, lw * 0.03), forcaSombra: 0.5 });
+  } else if (moldura === "coracao") {
+    // máscara de coração: a foto recortada no coração e o traço de marcador por cima da borda, torto como desenho
+    const D = 2, esp = lw * 0.06, cw = lw * 0.9, lh = lw * 0.94, pts = coracao(lw / 2, lh / 2, cw, sem, 90, 0), cor = corDe(p.cor, "#FFFFFF");
+    const [base, g] = novaTela(lw * D, lh * D);
+    g.scale(D, D); trilha(g, pts); g.fillStyle = "#FFFFFF"; g.fill();
+    fig = figura(ctx, c.el, base, { cx, cy, w: lw, classe: "mk-el-foto", origem: "50% 50%", forcaSombra: 0.5 });
+    janela = el("div", "", fig.caixa, { position: "absolute", inset: "0", clipPath: `polygon(${pts.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(",")})` });
+    const esc = Math.max(lw / foto.width, lh / foto.height) * 1.02, fw = foto.width * esc, fh = foto.height * esc, [fx, fy] = Array.isArray(p.foco) ? p.foco : [0.5, 0.5];
+    dentro = foto;
+    Object.assign(foto.style, { position: "absolute", width: fw + "px", height: fh + "px", left: Math.min(0, Math.max(lw - fw, lw / 2 - fx * fw)) + "px",
+      top: Math.min(0, Math.max(lh - fh, lh / 2 - fy * fh)) + "px", transformOrigin: "50% 50%", willChange: "transform" });
+    janela.appendChild(foto);
+    const Q = quadroDeTraco(fig.caixa, "", [0, 0, lw, lh], cor, esp, p.contorno), por = Q.novoTraco();
+    const risca = pincel(coracao(lw / 2, lh / 2, cw, sem), { semente: sem, esp, tremor: 0.6 });
+    ctx.aCada((t) => por(risca(0, 1, fervura(t, c.de))));
   } else {
     const M = moldura === "polaroid" ? { l: lw * 0.055, t: lw * 0.055, b: lw * (txt ? 0.245 : 0.17) } : moldura === "papel"
       ? { l: lw * 0.075, t: lw * 0.085, b: lw * (txt ? 0.245 : 0.085) } : { l: Math.max(6, lw * 0.018), t: Math.max(6, lw * 0.018), b: Math.max(6, lw * 0.018) };

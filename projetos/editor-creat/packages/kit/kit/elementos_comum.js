@@ -164,7 +164,8 @@ function reamostrar(pts, n) {
 // pincel(pontos, {semente, esp}) -> (a, b, quadro) => "d" do trecho a..b (0..1) do traço. `quadro` (0, 1, 2) é a variação
 // da fervura: o mesmo risco redesenhado, como animação feita à mão.
 export function pincel(pontos, { semente = 1, esp = 18, tremor = 1, ponta0 = 0.55, ponta1 = 0.42 } = {}) {
-  const N = 130;
+  // um ponto a cada 8 px (de 130 a 420): com quantidade fixa, o coração do tamanho da tela saía facetado
+  const N = Math.max(130, Math.min(420, Math.round(pontos.reduce((q, v, i) => (i ? q + Math.hypot(v[0] - pontos[i - 1][0], v[1] - pontos[i - 1][1]) : 0), 0) / 8)));
   const { pts, L } = reamostrar(pontos, N);
   const ciclos = Math.max(1.2, L / 260);
   const variantes = [0, 1, 2].map((v) => {
@@ -209,15 +210,17 @@ export function curva(a, c, b, n = 60) {
   });
 }
 
-// cor escura ou de marca forte (vermelho, azul) some sobre carne, madeira e roupa: ganha um filete branco em volta, como caneta
-// de quadro sobre foto. Cor clara (branco, amarelo) já lê com a sombra.
-export function filete(cor) {
-  return luminancia(cor) < 0.42 ? "#FFFFFF" : null;
+// Todo traço tem contorno, como letreiro pintado: cor clara (amarelo, branco) com azul-escuro, cor escura (vermelho, verde) com
+// branco. É a receita do filme do açougue aprovada pelo dono (22/12); `pedido` é a cor de contorno da paleta do filme.
+export const TINTA = "#10223E";
+export function filete(cor, pedido) {
+  if (/^#[0-9a-f]{6}$/i.test(pedido ?? "")) return pedido;
+  return luminancia(cor) < 0.42 ? "#FFFFFF" : TINTA;
 }
 
 const NS = "http://www.w3.org/2000/svg";
 // Quadro de desenho: um SVG do tamanho da área do traço, com a sombra única e o filete embaixo de TODOS os traços.
-export function quadroDeTraco(pai, classe, caixa, cor, esp) {
+export function quadroDeTraco(pai, classe, caixa, cor, esp, contorno) {
   const pad = esp * 2.4;
   const [x0, y0, x1, y1] = [caixa[0] - pad, caixa[1] - pad, caixa[2] + pad, caixa[3] + pad].map(Math.round);
   const svg = document.createElementNS(NS, "svg");
@@ -228,14 +231,49 @@ export function quadroDeTraco(pai, classe, caixa, cor, esp) {
   pai.appendChild(svg);
   const baixo = document.createElementNS(NS, "g"), cima = document.createElementNS(NS, "g");
   svg.append(baixo, cima);
-  const f = filete(cor);
-  return { svg, novoTraco() {
+  const f = filete(cor, contorno);
+  return { svg, baixo, cima, novoTraco() {
     const a = document.createElementNS(NS, "path"), b = document.createElementNS(NS, "path");
     b.setAttribute("fill", cor);
     if (f) { a.setAttribute("fill", f); a.setAttribute("stroke", f); a.setAttribute("stroke-width", (esp * 0.42).toFixed(1)); a.setAttribute("stroke-linejoin", "round"); baixo.appendChild(a); }
     cima.appendChild(b);
     return (d) => { b.setAttribute("d", d); if (f) a.setAttribute("d", d); };
   } };
+}
+
+// ---------------------------------------------------------------- coração e letra à mão
+// coração de quem desenha rápido: começa na covinha, desce por um lado, sobe pelo outro e passa um pouco do começo
+export function coracao(cx, cy, w, semente = 1, n = 90, sobra = 0.05) {
+  const r = gerador(semente), torto = (r() - 0.5) * 0.1, gordo = 0.94 + r() * 0.12, h = w * 0.92;
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 * (1 + sobra), s = Math.sin(a);
+    const x = (16 * s * s * s) / 32, y = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 29.5 - 0.07;
+    return [cx + w * (x * (x > 0 ? gordo : 1) + torto * y), cy + h * (y + torto * x * 0.6)];
+  });
+}
+
+// Linha de letreiro. A altura da linha é a do desenho mais alto e mais fundo (Á, Ç, g) JÁ COM o contorno dos dois lados: medida
+// só pela letra, o contorno de uma linha entrava na de cima (erro real do filme do açougue, 22/12). texto_caixas.py faz a mesma conta.
+export const PINCEL = { familia: "Caveat Brush", peso: 400, estilo: "normal", caixa: null, espaco: "0" };
+export const grossura = (px) => Math.max(6, px * 0.16);
+const lapis = document.createElement("canvas").getContext("2d");
+export function linhaPintada(px) {
+  lapis.font = `400 ${px}px "Caveat Brush"`;
+  const m = lapis.measureText("ÁÉÇÃgjpqQ"), cont = grossura(px);
+  return { asc: m.actualBoundingBoxAscent, desc: m.actualBoundingBoxDescent, cont, alt: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + cont,
+    passo: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + cont + px * 0.05, larg: (t) => lapis.measureText(t).width + cont };
+}
+// escreve `txt` com o topo do DESENHO (contorno incluído) em y e a esquerda em x
+export function pintarLinha(pai, classe, txt, { x, y, px, cor, contorno }) {
+  const L = linhaPintada(px), svg = document.createElementNS(NS, "svg"), t = document.createElementNS(NS, "text"), w = L.larg(txt);
+  svg.setAttribute("class", classe);
+  Object.assign(svg.style, { position: "absolute", left: x + "px", top: y + "px", width: w + "px", height: L.alt + "px", overflow: "visible" });
+  for (const [k, v] of Object.entries({ x: L.cont / 2, y: L.cont / 2 + L.asc, fill: cor, stroke: filete(cor, contorno), "stroke-width": L.cont,
+    "stroke-linejoin": "round", "paint-order": "stroke fill" })) t.setAttribute(k, v);
+  t.style.font = `400 ${px}px "Caveat Brush"`;
+  t.textContent = txt;
+  svg.appendChild(t); pai.appendChild(svg);
+  return { svg, w, h: L.alt };
 }
 
 // a fervura troca de desenho 6 vezes por segundo (animação em dois tempos), a partir da entrada

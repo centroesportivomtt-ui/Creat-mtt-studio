@@ -5,7 +5,7 @@
 //   x, y: o PONTO apontado, em fração da tela (obrigatório)
 //   origem: [x, y] de onde a seta sai (fração)      ou angulo: direção de onde ela vem, em graus (0 = da direita, 90 = de baixo)
 //   comprimento: 0.24 (fração da largura)            estilo: "curva" | "laco" | "reta" (sorteado entre curva e laço)
-//   cor: "#hex" ou nome (branco)                     espessura: 20 px              semente: n
+//   cor, contorno: "#hex" (branco; o contorno sai da cor)                    espessura: 20 px              semente: n
 //   texto: recado curto na cauda ("olha isso"), letra de pincel
 import { cor as corDe } from "../blocos_comum.js";
 import { pincel, curva, quadroDeTraco, sementeDe, fervura, suave, saiEm, filete, SAIDA } from "../elementos_comum.js";
@@ -54,12 +54,12 @@ export default async function seta(ctx, c) {
   const partes = [{ pts: haste, de: 0, dur: 0.3 }, { pts: farpa(1, 1), de: 0.27, dur: 0.1 }, { pts: farpa(-1, 0.94 + rnd() * 0.12), de: 0.34, dur: 0.1 }];
   const todos = partes.flatMap((x) => x.pts);
   const caixa = [Math.min(...todos.map((v) => v[0])), Math.min(...todos.map((v) => v[1])), Math.max(...todos.map((v) => v[0])), Math.max(...todos.map((v) => v[1]))];
-  const Q = quadroDeTraco(c.el, "mk-el-seta", caixa, cor, esp);
+  const Q = quadroDeTraco(c.el, "mk-el-seta", caixa, cor, esp, p.contorno);
   partes.forEach((x, i) => { x.d = pincel(x.pts, { semente: sem + i * 101, esp: i ? esp * 0.96 : esp, ponta0: i ? 0.8 : 0.5, ponta1: i ? 0.5 : 0.9 }); x.por = Q.novoTraco(); });
 
   let nota = null;
   if (p.texto) {
-    const px = Math.round(p.corpo ?? 82), f = filete(cor) ?? "#141414";
+    const px = Math.round(p.corpo ?? 82), f = filete(cor, p.contorno);
     nota = el("div", "mk-el-nota", c.el, { position: "absolute", font: `400 ${px}px "Caveat Brush"`, lineHeight: "1", color: cor, whiteSpace: "nowrap",
       WebkitTextStroke: `${Math.round(px * 0.14)}px ${f}`, paintOrder: "stroke fill", filter: `drop-shadow(0 4px 6px rgba(0,0,0,0.45))`, padding: "8px 14px" });
     nota.textContent = String(p.texto);

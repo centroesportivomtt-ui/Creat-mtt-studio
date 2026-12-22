@@ -3,7 +3,7 @@
 // props:
 //   forma: "circulo" (padrão) | "sublinhado" | "risco"
 //   x, y: centro em fração da tela (obrigatório)      largura, altura: área destacada em fração da tela (0.34, 0.14)
-//   cor: "#hex" ou nome (branco)     espessura: 18 px     voltas: 1 ou 2 (círculo; sorteado)     semente: n
+//   cor, contorno: "#hex" (branco; o contorno sai da cor)    espessura: 18 px     voltas: 1 ou 2 (círculo; sorteado)     semente: n
 import { cor as corDe } from "../blocos_comum.js";
 import { pincel, quadroDeTraco, sementeDe, fervura, SAIDA } from "../elementos_comum.js";
 
@@ -45,7 +45,7 @@ export default async function destaque(ctx, c) {
     }
   }
   const todos = partes.flatMap((x) => x.pts), xs = todos.map((v) => v[0]), ys = todos.map((v) => v[1]);
-  const Q = quadroDeTraco(c.el, "mk-el-destaque", [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], cor, esp);
+  const Q = quadroDeTraco(c.el, "mk-el-destaque", [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], cor, esp, p.contorno);
   partes.forEach((x, i) => { x.d = pincel(x.pts, { semente: sem + i * 57, esp: esp * (x.fino ?? 1), tremor: forma === "circulo" ? 0.8 : 1.1 }); x.por = Q.novoTraco(); });
   ctx.aCada((t) => {
     const a = t - c.de, s = Math.max(0, Math.min(1, (t - (c.ate - SAIDA)) / SAIDA)), quadro = fervura(t, c.de);

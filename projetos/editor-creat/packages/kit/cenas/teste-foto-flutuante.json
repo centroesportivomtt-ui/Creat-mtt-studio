@@ -1,6 +1,6 @@
 {
  "nome": "teste-foto-flutuante",
- "obs": "22/12/2026: as quatro molduras (imagem de amostra feita por código)",
+ "obs": "22/12/2026: polaroid, papel, coração e adesivo (imagem de amostra feita por código)",
  "formato": {
   "w": 1080,
   "h": 1920,
@@ -47,8 +47,9 @@
     "x": 0.27,
     "y": 0.61,
     "largura": 0.36,
-    "moldura": "cartao",
-    "texto": "Suco 1 litro"
+    "moldura": "coracao",
+    "cor": "#FDBD02",
+    "contorno": "#10223E"
    }
   },
   {

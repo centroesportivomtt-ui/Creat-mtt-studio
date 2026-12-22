@@ -1,0 +1,27 @@
+{
+ "nome": "teste-mascara-coracao",
+ "obs": "22/12/2026: o auge: a tela fecha num coração em volta do rosto",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.6,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "mascara_coracao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "x": 0.5,
+    "y": 0.31,
+    "tamanho": 0.92,
+    "campo": "#10223E",
+    "cor": "#D61E28",
+    "contorno": "#FFFFFF"
+   }
+  }
+ ]
+}

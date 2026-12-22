@@ -1,0 +1,54 @@
+{
+ "nome": "teste-coracao",
+ "obs": "22/12/2026: três corações, um cheio e o do auge (vermelho com contorno branco)",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.6,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "coracao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "x": 0.27,
+    "y": 0.3,
+    "tamanho": 0.36,
+    "quantos": 3,
+    "cor": "#FDBD02",
+    "contorno": "#10223E"
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "coracao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "x": 0.68,
+    "y": 0.34,
+    "tamanho": 0.34,
+    "cor": "#D61E28",
+    "contorno": "#FFFFFF"
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "coracao",
+   "de": 0.2,
+   "ate": 2.4,
+   "props": {
+    "x": 0.45,
+    "y": 0.62,
+    "tamanho": 0.26,
+    "cor": "#FFFFFF",
+    "contorno": "#10223E",
+    "cheio": false
+   }
+  }
+ ]
+}

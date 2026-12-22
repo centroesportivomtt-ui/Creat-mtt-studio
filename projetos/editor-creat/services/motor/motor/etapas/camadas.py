@@ -246,6 +246,7 @@ SOM_DA_FAMILIA = {"chip": ("chip",), "chip_serie": ("chip",), "rotulo": ("embara
                   "cartao_relogio": ("embaralha",), "palavra_contorno": ("abre",),
                   # 22/12: elementos na tela (etapas/elementos.py)
                   "emoji": ("chip",), "adesivo": ("chip",), "seta": ("risco",), "destaque": ("risco",), "icone_linha": ("risco",),
+                  "coracao": ("risco",), "lista_mao": ("risco",), "mascara_coracao": ("whoosh_curto",), "texto_balcao": ("whoosh_curto",),
                   "foto_flutuante": ("whoosh_curto",)}
 # 16/12 (fechamento da 5b, achado do revisor): camada cujo som NÃO está no edl.sfx (o `produto_palavra` toca o próprio som
 # pelo ctx.cue do kit). Quando a grade empurra ou tira o produto, nenhum som do motor anda junto; antes o único som do mesmo
