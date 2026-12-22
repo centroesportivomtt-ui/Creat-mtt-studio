@@ -3184,7 +3184,7 @@ class Resolvedor:
                 # Cliente: nome da marca, produtos da ficha, o obrigatório do pedido e preço (a v6 do comunicado tinha 79
                 # palavras e nenhuma destacada, porque o modelo só conhecia palavras da casa)
                 out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) else 0])
-        out = LP.acertar_precos(out)                          # 21/12: «R» + «49,00» e «2» + «99» partidos entre peças viram o preço inteiro
+        out = LP.acertar_precos(out, L["voz"])                # 21/12: «R» + «49,00» e «2» + «99» partidos entre peças viram o preço inteiro
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
             return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
         if self.d.get("estilo") == "cinema":                  # duas vozes: linha fina em caixa alta + frase-chave dourada

@@ -216,7 +216,8 @@ def test_preco_partido_e_r_solto_viram_o_preco_inteiro_na_legenda():
            [35.09, 35.32, "2", 1], [35.80, 36.83, "99", 0], [36.9, 37.2, "reais", 0]]
     out = LP.acertar_precos(pal)
     assert [p[2] for p in out] == ["hoje", "R$ 49,00", "Chega", "R$ 2,99", "Fugini", "2,99", "reais"]
-    assert out[1][:2] == [14.67, 15.72] and out[5][:2] == [35.09, 36.83] and out[5][3] == 1      # o tempo cobre os dois pedaços
+    assert out[1][:2] == [14.67, 15.72] and out[5][3] == 1                # colados: o tempo cobre os dois pedaços
+    assert out[5][:2] == [35.80, 36.83]                                   # separados por uma pausa: o tempo do pedaço final
     assert pal[1][2] == "R"                                                                       # a lista de entrada não muda
     e = {"legendas": {"palavras": [list(p) for p in pal]}}
     notas = LP.acertar_precos_no_edl(e)
@@ -233,3 +234,46 @@ def test_numeros_que_nao_sao_preco_ficam_como_estao():
                 [[1.0, 1.3, "R$ 34,99/kg", 1]]):
         assert [p[2] for p in LP.acertar_precos(pal)] == [p[2] for p in pal], pal
     assert [p[2] for p in LP.acertar_precos([[1.0, 1.2, "12", 0], [1.25, 1.5, "99", 0]])] == ["12,99"]      # centavos de etiqueta
+
+
+def test_preco_juntado_entre_duas_pecas_de_voz_cabe_numa_peca():
+    """22/12 (batida de loja, filme 1): «2» no fim de uma peça e «99» no começo da outra; a palavra juntada ia de 35,1 a 36,8 s e a
+    conferência legenda_x_fala a deu como «fora de qualquer fala». O tempo dela passa a caber numa peça só."""
+    from motor.etapas.qa import legenda_palavras as LP
+    voz = [{"t0": 32.2, "t1": 35.35}, {"t0": 35.75, "t1": 45.5}]
+    pal = [[34.6, 34.9, "Fugini", 0], [35.0951, 35.3201, "2", 1], [35.8081, 36.832, "99", 0], [36.854, 37.11, "reais", 1]]
+    out = LP.acertar_precos(pal, voz)
+    assert [p[2] for p in out] == ["Fugini", "2,99", "reais"]
+    t0, t1 = out[1][0], out[1][1]
+    assert any(v["t0"] - 0.15 <= t0 and t1 <= v["t1"] + 0.15 for v in voz), (t0, t1)          # a regra da legenda_x_fala
+    assert (t0, t1) == (35.8081, 36.832)                                                      # quando o preço termina de ser dito
+    mesma = LP.acertar_precos([[10.0, 10.2, "R", 0], [10.2, 10.6, "49,00", 1]], [{"t0": 9.0, "t1": 12.0}])
+    assert mesma[0][:3] == [10.0, 10.6, "R$ 49,00"]                                           # na mesma peça: o tempo dos dois
+    sem_voz = LP.acertar_precos([[10.0, 10.2, "2", 0], [10.7, 11.0, "99", 0], [11.05, 11.3, "reais", 0]])
+    assert sem_voz[0][:3] == [10.7, 11.0, "2,99"]
+    e = {"voz": voz, "legendas": {"palavras": [list(p) for p in pal]}}
+    LP.acertar_precos_no_edl(e)
+    assert e["legendas"]["palavras"][1][:3] == [35.8081, 36.832, "2,99"]
+
+
+def test_palavra_da_legenda_fora_de_qualquer_fala_tem_conserto_local():
+    """22/12 (batida de loja, filme 1, v9): «2,99» ia de 35,1 a 36,8 s, do fim de uma fala ao começo da outra. A conferência de áudio
+    barrou (legenda_x_fala) e a volta era uma direção nova inteira."""
+    from motor.etapas import conserto_local as CL
+    voz = [{"id": "V1", "fonte": "C01", "t0": 32.2, "t1": 35.35, "s0": 0.0, "s1": 3.15, "vel": 1.0},
+           {"id": "V2", "fonte": "C01", "t0": 35.75, "t1": 45.5, "s0": 10.0, "s1": 19.75, "vel": 1.0}]
+    pal = [[34.6, 34.9, "Fugini", 0], [35.0951, 36.832, "2,99", 1], [36.854, 37.11, "reais", 1], [50.0, 50.3, "perdida", 0]]
+    edl = {"voz": voz, "legendas": {"palavras": [list(p) for p in pal]}, "planos": [], "motion": [], "origem": {}}
+    notas = CL.encaixar_legenda_na_voz(edl)
+    out = edl["legendas"]["palavras"]
+    assert [p[2] for p in out] == ["Fugini", "2,99", "reais"] and len(notas) == 2                # a sem fala por baixo sai
+    assert out[1][:2] == [35.75, 36.832]                                                         # na peça que mais a cobre
+    assert all(any(v["t0"] - 0.15 <= w[0] and w[1] <= v["t1"] + 0.15 for v in voz) for w in out)  # a regra da conferência
+    assert CL.encaixar_legenda_na_voz(edl) == []                                                 # de novo: nada a fazer
+    qa = {"aprovado": False, "checagens": [{"id": "legenda_x_fala", "ok": False, "bloqueia": True,
+                                            "valor": {"palavras_legenda": 4, "fora_da_voz": ["2,99"], "recall": 0.61}}]}
+    edl2 = {"voz": voz, "legendas": {"palavras": [list(p) for p in pal[:3]]}, "planos": [], "motion": [], "origem": {}}
+    novo, feitos, restantes = CL.consertar(edl2, qa)
+    assert restantes == [] and any("passa a caber na fala dela" in f for f in feitos)
+    qa3 = {"aprovado": False, "checagens": [{"id": "legenda_x_fala", "ok": False, "bloqueia": True, "valor": {"fora_da_voz": [], "recall": 0.2}}]}
+    assert CL.consertar(edl2, qa3)[2] == ["legenda_x_fala"]                                      # outro motivo: não é deste conserto

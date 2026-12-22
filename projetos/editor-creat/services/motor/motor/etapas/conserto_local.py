@@ -74,7 +74,8 @@ IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sa
                     "cor_medida", "legenda_contraste", "legenda_sobre_rosto",   # 17/12 (onda 12): conserto local, nunca o diretor
                     "regra_memoria",     # 19/12 (prova 12): só a regra do @ no fecho (logo_no_fecho); as outras regras vão ao diretor
                     "olho_ia",           # 21/12: só o recorte da pessoa que falhou (`consertar_recorte`); o resto vai ao diretor
-                    "fatos")             # 21/12: só o preço da LEGENDA diferente do falado (`consertar_preco_legenda`), sempre resolvido aqui
+                    "fatos",             # 21/12: só o preço da LEGENDA diferente do falado (`consertar_preco_legenda`), sempre resolvido aqui
+                    "legenda_x_fala")    # 22/12: só a palavra da legenda fora de qualquer fala (`encaixar_legenda_na_voz`)
 # 17/12 (onda 12): as falhas de imagem, legenda, cor e som de fundo consertadas todas na mesma volta (ver `consertar`)
 CONSERTOS_IMAGEM = ("estab_borda", "legenda_contraste", "legenda_sobre_rosto", "cor_medida", "voz_natural")
 MEDIR_ESTAB = "medir_estab"                 # origem.medir_estab: planos do cache sem registro que a montagem refaz e mede
@@ -629,6 +630,36 @@ def _y_legenda_em(leg: dict, t: float) -> tuple[float, int | None]:
     return y, idx
 
 
+def encaixar_legenda_na_voz(edl: dict, folga: float = 0.15) -> list[str]:
+    """22/12 (batida de loja, filme 1: o preço juntado «2,99» ia do fim de uma fala ao começo da outra e a conferência legenda_x_fala o
+    deu como «fora de qualquer fala»; a volta era uma direção nova inteira). A palavra da legenda que não cabe em nenhuma peça de voz
+    (a mesma regra da conferência, ±0,15 s) é encaixada na peça que mais a cobre; sem peça nenhuma por baixo, sai. NO LUGAR -> notas."""
+    pal = (edl.get("legendas") or {}).get("palavras")
+    voz = [v for v in edl.get("voz") or [] if isinstance(v, dict) and "t0" in v and "t1" in v]
+    if not isinstance(pal, list) or not voz:
+        return []
+    notas, fica = [], []
+    for w in pal:
+        w0, w1 = float(w[0]), float(w[1])
+        if any(float(v["t0"]) - folga <= w0 and w1 <= float(v["t1"]) + folga for v in voz):
+            fica.append(w)
+            continue
+        cobre = max(voz, key=lambda v: min(w1, float(v["t1"])) - max(w0, float(v["t0"])))
+        dentro = min(w1, float(cobre["t1"])) - max(w0, float(cobre["t0"]))
+        if dentro <= 0:
+            notas.append(f"legenda: «{w[2]}» em {w0:.2f} s está fora de qualquer fala e sai".replace(".", ",", 1))
+            continue
+        n0 = max(w0, float(cobre["t0"]))
+        n1 = max(min(w1, float(cobre["t1"])), n0 + 0.06)
+        novo = list(w)
+        novo[0], novo[1] = round(n0, 3), round(n1, 3)
+        fica.append(novo)
+        notas.append(f"legenda: «{w[2]}» passa a caber na fala dela ({n0:.2f} a {n1:.2f} s)".replace(".", ","))
+    if notas:
+        edl["legendas"]["palavras"] = fica
+    return notas
+
+
 def _valor_de_preco(txt: str) -> float | None:
     """«R$ 2,99», «2,99», «2,99/kg», «R$ 10,00» -> o valor; texto sem preço escrito com vírgula ou cifrão -> None."""
     import re as _re
@@ -1083,6 +1114,13 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
         feitos += notas_preco
     except Exception:  # noqa: BLE001 - a legenda fica como veio
         pass
+    if "legenda_x_fala" in barram:                          # 22/12: palavra da legenda fora de qualquer fala entra na fala dela (ou sai)
+        v_lx = barram["legenda_x_fala"].get("valor") if isinstance(barram["legenda_x_fala"].get("valor"), dict) else {}
+        notas_lx = encaixar_legenda_na_voz(novo) if v_lx.get("fora_da_voz") else []
+        feitos += notas_lx
+        if not notas_lx:
+            restantes.append("legenda_x_fala")
+            DIAGNOSTICO["legenda_x_fala"] = "a legenda está toda dentro das falas: o que a conferência estranhou é outra coisa (palavras não ouvidas no mix)"
     if "fatos" in barram:                                   # o preço da legenda diferente do falado: sempre resolvido aqui
         feitos += consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco))
     cs = barram.get("cobertura_sintonia")
@@ -3429,6 +3467,7 @@ CHECAGENS_SEM_FALA = frozenset({
     "cobertura_sintonia",                                                                           # a imagem sobre a fala
     "pedido_atendido", "variedade", "regra_memoria",
     "fatos",                                                                                        # 21/12: o preço da legenda (a fala não muda)
+    "legenda_x_fala",                                                                               # 22/12: a palavra da legenda fora da fala
 })
 FALA_QUE_SAI = frozenset({"voz_externa"})      # 21/12: na volta final, a fala com voz de fora sai do filme (pode_tirar); a cortada já sai antes
 ITENS_DE_FALA = frozenset({"gancho_novo", "fala_natural", "fala_mais_rapida"})   # item do pedido que muda a fala: não trava

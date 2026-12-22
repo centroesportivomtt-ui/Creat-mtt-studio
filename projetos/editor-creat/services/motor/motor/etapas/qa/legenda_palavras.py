@@ -411,7 +411,24 @@ _REAIS = re.compile(r"^rea(?:l|is)\b", re.I)
 CENTAVOS_DE_PRECO = frozenset(("99", "98", "95", "90", "89", "79", "69", "59", "50", "49", "39", "29", "19"))
 
 
-def acertar_precos(pal: list) -> list:
+def _tempo_da_junta(a: list, b: list, voz: list | None) -> tuple[float, float]:
+    """O tempo da palavra que junta `a` e `b` (em ordem). A conferência legenda_x_fala pede a palavra INTEIRA dentro de uma peça de voz:
+    quando os dois pedaços caem em peças diferentes (batida de loja, filme 1: «2» no fim de uma e «99» no começo da outra, a palavra
+    juntada ia de 35,1 a 36,8 s e foi dada como «fora de qualquer fala»), vale o tempo do pedaço que cabe numa peça, o segundo primeiro
+    (é quando o preço termina de ser dito). Sem a lista de voz, pedaços separados por mais de 0,05 s usam o tempo do segundo."""
+    uniao = (float(a[0]), float(b[1]))
+    if voz is None:
+        return uniao if float(b[0]) - float(a[1]) <= 0.05 else (float(b[0]), float(b[1]))
+
+    def cabe(t0, t1):
+        return any(float(v["t0"]) - 0.1 <= t0 and t1 <= float(v["t1"]) + 0.1 for v in voz)
+    for t0, t1 in (uniao, (float(b[0]), float(b[1])), (float(a[0]), float(a[1]))):
+        if cabe(t0, t1):
+            return t0, t1
+    return float(b[0]), float(b[1])
+
+
+def acertar_precos(pal: list, voz: list | None = None) -> list:
     """21/12 (batida de loja do Super Kal, filme 1: a legenda saiu «R» sozinho numa página, «R 2,99» e «2 99 reais», que se lê 99
     reais num milho de R$ 2,99). Sobre a legenda INTEIRA do filme ([t0, t1, texto, chave]), porque o preço às vezes cai partido
     entre duas peças de voz:
@@ -434,7 +451,8 @@ def acertar_precos(pal: list) -> list:
                      or txt.lower().startswith("r$") or m.group(1) in CENTAVOS_DE_PRECO)
             if marca:
                 a = list(p)
-                a[1], a[2] = nx[1], _numero_inteiro(txt, m.group(1), m.group(2))
+                a[0], a[1] = _tempo_da_junta(p, nx, voz)
+                a[2] = _numero_inteiro(txt, m.group(1), m.group(2))
                 if len(a) > 3 and len(nx) > 3:
                     a[3] = max(int(bool(a[3])), int(bool(nx[3])))
                 out.append(a)
@@ -448,7 +466,8 @@ def acertar_precos(pal: list) -> list:
         if (ant is not None and _R_SOLTO.match(str(ant[2]).strip()) and _PRECO_PRONTO.match(str(p[2]).strip())
                 and float(p[0]) - float(ant[1]) <= JUNTA_NUMERO_S):
             a = list(p)
-            a[0], a[2] = ant[0], "R$ " + str(p[2]).strip()
+            a[0], a[1] = _tempo_da_junta(ant, p, voz)
+            a[2] = "R$ " + str(p[2]).strip()
             if len(a) > 3 and len(ant) > 3:
                 a[3] = max(int(bool(a[3])), int(bool(ant[3])))
             fim[-1] = a
@@ -463,7 +482,7 @@ def acertar_precos_no_edl(edl: dict) -> list[str]:
     pal = lg.get("palavras")
     if not isinstance(pal, list) or not pal:
         return []
-    novo = acertar_precos(pal)
+    novo = acertar_precos(pal, [v for v in edl.get("voz") or [] if isinstance(v, dict) and "t0" in v and "t1" in v])
     if len(novo) == len(pal) and all(list(a) == list(b) for a, b in zip(novo, pal)):
         return []
     antes = {(round(float(p[0]), 3), str(p[2])) for p in pal}
