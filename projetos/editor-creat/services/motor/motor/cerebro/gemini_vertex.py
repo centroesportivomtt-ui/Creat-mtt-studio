@@ -150,12 +150,14 @@ def limitar_nivel(modelo: str, pedido: str | None) -> str | None:
 
 
 class EstouroGemini(RuntimeError):
-    """O modelo parou em MAX_TOKENS (o raciocínio comeu a saída). A chamada foi cobrada: o custo viaja em `uso_pago`.
+    """O modelo parou em MAX_TOKENS (o raciocínio comeu a saída). A chamada foi cobrada: o custo viaja em `uso_pago` e o pedaço de
+    resposta que chegou, em `texto` (22/12: a visão aproveita os itens que vieram inteiros em vez de pagar o bloco de novo).
     `definitivo`: repetir o mesmo pedido estoura de novo (quem roda o job não paga outra vez à toa)."""
     definitivo = True
 
-    def __init__(self, msg: str, *, uso: dict, nivel: str | None):
+    def __init__(self, msg: str, *, uso: dict, nivel: str | None, texto: str = ""):
         super().__init__(msg)
+        self.texto = texto
         self.uso_pago = uso
         self.nivel = nivel
         self.modelo = uso.get("modelo")
@@ -431,7 +433,7 @@ class CerebroGemini:
             uso["buscas"] = len(buscas)
         if c.get("finishReason") == "MAX_TOKENS":
             # 21/12: a chamada foi cobrada; o custo viaja na exceção (antes sumia do livro)
-            raise EstouroGemini(f"o Gemini estourou o limite de saída ({atual}, raciocínio {nivel or 'padrão'})", uso=uso, nivel=nivel)
+            raise EstouroGemini(f"o Gemini estourou o limite de saída ({atual}, raciocínio {nivel or 'padrão'})", uso=uso, nivel=nivel, texto=texto)
         return texto, uso
 
     def _gerar_pensando(self, sistema: str | None, partes: list, **kw) -> tuple[str, dict]:

@@ -105,6 +105,22 @@ def energia(wav: Path) -> np.ndarray:
     return (20 * np.log10(rms + 1e-9)).astype(np.float32)
 
 
+def altura_da_voz(arm, base: str, wav) -> dict | None:
+    """22/12: sinais.voz, a altura da voz do arquivo a cada 25 ms (`voz.npy`). É a testemunha local da emoção que o Gemini dá
+    (etapas/leitura_fala.py). Sinal OPCIONAL: qualquer falha vira aviso e a análise segue sem ele."""
+    from motor.etapas import leitura_fala as LF
+    if wav is None:
+        return None
+    try:
+        buf = io.BytesIO()
+        np.save(buf, LF.serie_voz(wav))
+        arm.gravar_bytes(f"{base}/voz.npy", buf.getvalue())
+        return {"passo": LF.PASSO_VOZ, "chave": f"{base}/voz.npy"}
+    except Exception as e:  # noqa: BLE001
+        log.warning("AVISO: altura da voz de %s não foi medida (%s); a emoção fica só com a energia de testemunha", base, e)
+        return None
+
+
 def picos(db: np.ndarray, maximo: int = 20) -> list[list[float]]:
     if len(db) < 3:
         return []
@@ -361,6 +377,10 @@ def analise(ctx: Contexto) -> dict:
                              rodar=bool(midia["tem_video"] or pronta["transcricao"]["segmentos"]))
                     if v and v.get("provedor") == vis_prov.nome:
                         pronta["visao"] = v
+                        if "voz" not in pronta["sinais"] and der.get("audio_wav"):      # 22/12: a leitura nova ganha a testemunha
+                            voz = altura_da_voz(arm, base, arm.caminho_local(der["audio_wav"]))
+                            if voz:
+                                pronta["sinais"]["voz"] = voz
                         pronta.setdefault("tempos", {})["analise_visao"] = round(time.time() - t3, 2)
                         validar_analise(pronta)
                         arm.gravar_json(f"{base}/analise.json", pronta)
@@ -397,6 +417,7 @@ def analise(ctx: Contexto) -> dict:
         buf = io.BytesIO()                      # sem áudio: série vazia (a chave do schema sempre existe)
         np.save(buf, db if db is not None else np.zeros(0, dtype=np.float32))
         arm.gravar_bytes(f"{base}/energia.npy", buf.getvalue())
+        voz = altura_da_voz(arm, base, wav)
         tempos["analise_energia"] = round(time.time() - t0, 2)
 
         # 2. transcrição (com cache próprio)
@@ -442,6 +463,8 @@ def analise(ctx: Contexto) -> dict:
     sinais = {"energia": {"passo": PASSO_ENERGIA, "chave": f"{base}/energia.npy", "picos": pk, "fala_pct": fp}, **sinais_img}
     if mov:
         sinais["movimento"] = mov
+    if voz:
+        sinais["voz"] = voz
     tempos["analise_sinais"] = round(time.time() - t2, 2)            # o que ficou no caminho (espera depois da transcrição)
     tempos["analise_imagem"] = round(s_sin + s_mov, 2)               # o custo da imagem em si (sinais + movimento)
 

@@ -52,7 +52,19 @@
                 "tipo": { "type": "string" },
                 "nota": { "type": "integer", "minimum": 1, "maximum": 5 },
                 "desc": { "type": "string", "maxLength": 140 },
-                "emocao": { "type": "string", "maxLength": 80, "description": "Vibe do momento: estado·energia 1-5·detalhe; começa com AUGE: no ponto mais forte do trecho (01/12)." }
+                "emocao": { "type": "string", "maxLength": 80, "description": "Vibe do momento: estado·energia 1-5·detalhe; começa com AUGE: no ponto mais forte do trecho (01/12). Com a leitura rica, o som medido confirma ou tira o AUGE: (campo auge)." },
+                "acao": { "type": "string", "maxLength": 60, "description": "22/12, leitura rica: o que acontece (verbo + objeto)." },
+                "produto": { "type": "string", "maxLength": 40, "description": "Produto ou objeto citado ou mostrado." },
+                "aparece": { "type": "boolean", "description": "O produto está visível na imagem (false = só é falado)." },
+                "ponto": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] do CENTRO do produto na metade do momento, de 0 a 1 no quadro da fonte em pé, antes de qualquer recorte (0,0 = canto de cima à esquerda). Para seta e destaque." },
+                "texto_tela": { "type": "string", "maxLength": 60, "description": "Texto legível na imagem: placa, preço, rótulo." },
+                "fala_de": { "type": "string", "maxLength": 30, "description": "De quem é a boca que se vê falando; fora = voz de fora da imagem." },
+                "mira": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] em fração do quadro em pé: para onde a pessoa olha ou aponta." },
+                "apoio": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quanto serve de imagem de apoio (3 = mostra o produto, as mãos ou o lugar sem rosto falando)." },
+                "som": { "type": "string", "maxLength": 30 },
+                "papel": { "enum": ["gancho", "prova", "reacao", "transicao", "respiro"] },
+                "auge": { "type": "object", "additionalProperties": false, "required": ["confirmado", "conferido", "confianca", "sinais"], "description": "O AUGE que a leitura marcou e quem confirma: leitura + energia, altura, ritmo (voz medida) ou som (sem fala).",
+                  "properties": { "confirmado": { "type": "boolean" }, "conferido": { "type": "boolean", "description": "false = não havia som para conferir; o AUGE fica com confiança baixa." }, "confianca": { "enum": ["alta", "media", "baixa"] }, "sinais": { "type": "array", "items": { "enum": ["leitura", "energia", "altura", "ritmo", "som"] } } } }
               }
             }
           },
@@ -70,11 +82,33 @@
                 "truncado": { "type": "boolean", "default": false },
                 "energia": { "type": ["number", "null"], "description": "0-1: quanto a fala é enérgica (para gancho)." },
                 "voz": { "type": ["string", "null"], "pattern": "^[A-Z]$", "description": "Quem fala, pela assinatura de voz do projeto: A = voz principal (quem repete ditado; sem ditado, mais tempo de fala), B = outra pessoa." },
-                "ditado": { "type": ["string", "null"], "pattern": "^F[0-9]{2,3}\\.[0-9]+$", "description": "Esta fala é um DITADO da equipe; a voz principal repete na fala indicada (use aquela)." }
+                "ditado": { "type": ["string", "null"], "pattern": "^F[0-9]{2,3}\\.[0-9]+$", "description": "Esta fala é um DITADO da equipe; a voz principal repete na fala indicada (use aquela)." },
+                "ideia": { "type": "string", "maxLength": 80, "description": "22/12, leitura rica: a ideia central da frase em até 8 palavras." },
+                "enfase": { "type": "string", "description": "A palavra dita que a voz mais destaca (sempre existe na fala)." },
+                "enfase_t": { "type": "number", "description": "Segundo da fonte em que a palavra de ênfase começa." },
+                "emocao": { "type": "string", "maxLength": 50, "description": "estado·energia 1-5 pelo tom da voz (leitura)." },
+                "virada": { "type": "string", "maxLength": 80, "description": "Quando a emoção muda dentro da frase." },
+                "funcao": { "enum": ["piada", "promessa", "prova", "preco", "chamada"] },
+                "confianca": { "enum": ["alta", "media", "baixa"], "description": "A energia lida bate com a voz medida? Ausente = não deu para medir. Não diz nada sobre o estado." },
+                "medida": { "type": "object", "additionalProperties": false, "required": ["nivel"], "description": "A fala contra o normal daquela voz.",
+                  "properties": { "db": { "type": "number" }, "st": { "type": "number", "description": "Semitons." }, "ritmo": { "type": "number", "description": "Sílabas/s: razão para o normal menos 1." }, "nivel": { "type": "integer", "minimum": 1, "maximum": 5 } } },
+                "apoio_sugerido": { "type": "array", "maxItems": 2, "description": "Imagens concretas para cobrir esta frase.",
+                  "items": { "type": "object", "additionalProperties": false, "required": ["pt", "no_material"], "properties": { "pt": { "type": "string" }, "en": { "type": "string", "description": "O mesmo em inglês curto, para banco de imagem." },
+                    "no_material": { "type": "boolean" }, "m": { "type": "string", "pattern": "^M[0-9]{2,3}\\.[0-9]+$", "description": "O momento do material que mostra isso." } } } }
               }
             }
           }
         }
+      }
+    },
+    "musica_sugerida": {
+      "type": "object", "additionalProperties": false, "required": ["frase", "clima", "genero", "instrumentos", "bpm", "curva"],
+      "description": "22/12: o pedido de música que o material pede (para escolher ou gerar a trilha).",
+      "properties": {
+        "frase": { "type": "string", "maxLength": 300 }, "clima": { "type": "string", "description": "Clima do acervo (biblioteca.CLIMAS_CANONICOS)." },
+        "genero": { "type": "string" }, "instrumentos": { "type": "string" }, "bpm": { "type": "integer" }, "sobe_em": { "type": "string", "pattern": "^M[0-9]{2,3}\\.[0-9]+$" },
+        "curva": { "type": "array", "maxItems": 8, "description": "Energia e emoção do material na ordem da gravação.", "items": { "type": "object", "additionalProperties": false, "required": ["de", "ate", "energia", "emocao"],
+          "properties": { "de": { "type": "string" }, "ate": { "type": "string" }, "energia": { "type": "number" }, "emocao": { "type": "string" } } } }
       }
     },
     "trilhas": {
