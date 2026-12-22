@@ -91,15 +91,15 @@ export default function minimapa(ctx, c) {
   }
 
   // entrada: a caixa se abre da direita para a esquerda (recorte) enquanto o conteúdo desliza 36 px; nada sai da caixa,
-  // então nada passa da zona segura nem no 1º quadro. Saída 0,2 s, mais curta, para a direita.
+  // então nada passa da zona segura nem no 1º quadro. Saída 0,2 s, mais curta, sem deslizar.
   if (entra) {
     tl.fromTo(chip, { clipPath: "inset(0% 0% 0% 100% round 14px)" }, { clipPath: "inset(0% 0% 0% 0% round 14px)", duration: 0.3, ease: EASE.chegada }, c.de);
     tl.fromTo(dentro, { x: 36 }, { x: 0, duration: 0.3, ease: EASE.chegada }, c.de);
     ctx.cue(c.de, "chip", -14);
   }
   if (sai) {
-    tl.to(chip, { clipPath: "inset(0% 0% 0% 100% round 14px)", duration: 0.2, ease: EASE.saida, immediateRender: false }, c.ate - 0.2);
-    tl.to(dentro, { x: 28, duration: 0.2, ease: EASE.saida, immediateRender: false }, c.ate - 0.2);
+    // 22/12 (açougue v9, 9,8 s: a cortina da saída deixava «PER KAL» no ar): sai INTEIRO, sem recortar palavra (ver rotulo.js)
+    tl.to(chip, { opacity: 0, duration: 0.2, ease: EASE.saida, immediateRender: false }, c.ate - 0.2);
   }
 
   // o traço anda de `ant` até `alvo` depois que o mapa abriu; o pulso fica no ponto em que o traço está (até o atual)

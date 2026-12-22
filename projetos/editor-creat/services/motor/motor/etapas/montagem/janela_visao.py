@@ -170,6 +170,43 @@ def _quadro(arq: str, t: float, W: int, H: int) -> np.ndarray | None:
     return fr
 
 
+def _texto_no_ar(edl: dict, de: float, ate: float, W: int, H: int) -> list[tuple] | None:
+    """As caixas (px) de tudo o que se lê na tela entre `de` e `ate`. None = há uma camada que não se mede (cartão de tela cheia...)."""
+    from motor.etapas.montagem import overlay as OV
+    from motor.etapas.montagem import texto_caixas as TC
+    kx, ky, out = W / 1080.0, H / 1920.0, []
+    for m in edl.get("motion") or []:
+        if m.get("atras") or m.get("modelo") in OV.MODELOS_LEGENDA or not (float(m.get("de", 0)) < ate and float(m.get("ate", 0)) > de):
+            continue
+        c = TC.caixa_camada(m)
+        if c is None:
+            return None
+        out.append(c)
+    for m in OV.camadas_legenda(edl):
+        for pg in TC.layout_legenda(m):
+            if pg["de"] < ate and pg["ate"] > de:
+                out += TC.posicionar(pg, float((m.get("props") or {}).get("y", 0.62)))
+    return [(a * kx, b * ky, c * kx, d * ky) for a, b, c, d in out]
+
+
+def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int) -> None:
+    """Sem janela na cena: o vídeo abre num cartão na frente, num canto livre. Sem lugar, fica como antes (o trecho como gravado).
+    EDITOR_JANELA_CARTAO=0 desliga."""
+    if os.environ.get("EDITOR_JANELA_CARTAO", "1").strip() == "0":
+        return
+    try:
+        ocupado = _texto_no_ar(edl, float(e["de"]), float(e["ate"]), W, H)
+        lugar = EFE.lugar_do_cartao(amostras, ocupado, W, H) if ocupado is not None else None
+    except Exception as ex:  # noqa: BLE001 - sem medir o que está na tela, não arrisca cobrir
+        rel["cartao"] = f"não deu para escolher o lugar ({type(ex).__name__}: {str(ex)[:120]})"
+        return
+    if lugar is None:
+        rel["cartao"] = "sem canto livre para o cartão"
+        return
+    e.update(quad=lugar, cartao=True, regiao_origem="cartão num canto livre (a cena não tem tela)")
+    rel.update(cartao=lugar, decisao="a cena não tem tela: o vídeo abre num cartão no canto livre")
+
+
 def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[dict]:
     """Para cada janela_tela sem região: detector estável nos quadros do plano; falhou, a visão diz os cantos (uma vez por
     fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela)."""
@@ -201,6 +238,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
         t_fonte = float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0)
         if desistiu:
             rel["decisao"] = "a visão não respondeu na janela anterior: o trecho sai como gravado"
+            _num_cartao(edl, e, rel, amostras, W, H)
             continue
         t_ia = time.monotonic()
         q, inf = cantos_janela(cfg, amostras[0], chave_de(p.get("fonte"), t_fonte), projeto=edl.get("projeto"))
@@ -208,6 +246,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
         if q is None:
             rel["decisao"] = f"nem o detector nem a visão acharam a janela ({inf.get('motivo')})"
             desistiu = time.monotonic() - t_ia > 60.0       # IA fora do ar: não espera o mesmo prazo em cada janela do filme
+            _num_cartao(edl, e, rel, amostras, W, H)
             continue
         e["quad"] = [[round(float(x) / W, 4), round(float(y) / H, 4)] for x, y in q]
         e["regiao_origem"] = "cantos pela visão (IA), o detector não achou"

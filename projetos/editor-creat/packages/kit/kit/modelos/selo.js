@@ -25,7 +25,8 @@ export default async function selo(ctx, c) {
     // nunca parada: respiro 1,00 <-> 1,02 entre a entrada e a saída
     const r0 = t0 + 0.56;
     ctx.aCada((t) => { img.style.scale = t < r0 ? "1" : (1 + 0.01 * (1 - Math.cos(((t - r0) / 1.8) * Math.PI * 2))).toFixed(5); });
-    tl.to(barra, { clipPath: "inset(-20% 100% -20% 0% round 16px)", x: -180, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
+    // 22/12 (açougue v9, 9,8 s: a cortina da saída deixava «PER KAL» no ar): sai INTEIRO, sem recortar palavra (ver rotulo.js)
+    tl.to(barra, { opacity: 0, x: -24, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
     return;
   }
   // cobertura
@@ -41,6 +42,6 @@ export default async function selo(ctx, c) {
   tl.fromTo(card, { clipPath: "inset(0% 100% 0% 0% round 8px)" }, { clipPath: "inset(0% 0% 0% 0% round 8px)", duration: 0.45, ease: EASE.chegada }, t0);
   tl.fromTo(img, { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: EASE.mola }, t0 + 0.12);
   tl.fromTo([l1, l2, l3], { x: -18, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: EASE.chegada, stagger: 0.07 }, t0 + 0.2);
-  tl.to(card, { clipPath: "inset(0% 0% 0% 100% round 8px)", duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
+  tl.to(card, { opacity: 0, x: -16, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-chip`, de: c.de + 0.6, ate: c.ate - 0.3 });
 }

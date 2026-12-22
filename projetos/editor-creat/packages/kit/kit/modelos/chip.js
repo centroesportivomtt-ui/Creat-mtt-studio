@@ -64,8 +64,9 @@ export default function chip(ctx, c) {
 
   if (p.saida !== false) {
     const s = c.ate - 0.3;
-    tl.to(placa, { clipPath: "inset(0% 0% 0% 100% round 6px)", duration: 0.26, ease: EASE.saida, immediateRender: false }, s);
-    tl.to([cs.no, cs.se], { opacity: 0, duration: 0.2, ease: EASE.saida, immediateRender: false }, s + 0.04);
+    // 22/12 (açougue v9, 9,8 s: a cortina da saída deixava «PER KAL» no ar): sai INTEIRO, sem recortar palavra (ver rotulo.js)
+    tl.to(placa, { opacity: 0, x: -16, duration: 0.24, ease: EASE.saida, immediateRender: false }, s);
+    tl.to([cs.no, cs.se], { opacity: 0, duration: 0.14, ease: EASE.saida, immediateRender: false }, s);
   }
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-display`, de: c.de + 0.7, ate: c.ate - 0.35 });
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-chip`, de: c.de + 0.7, ate: c.ate - 0.35 });

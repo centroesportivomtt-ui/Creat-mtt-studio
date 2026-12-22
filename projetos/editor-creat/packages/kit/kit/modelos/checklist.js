@@ -30,7 +30,7 @@ export default function checklist(ctx, c) {
   const cheia = el("div", "", barra, { height: "100%", width: "100%", background: "#F5B84D", transformOrigin: "0 50%" });
   const cont = el("div", "", card, { marginTop: "10px", font: "700 18px 'JetBrains Mono'", letterSpacing: "0.10em", color: "rgba(241,235,226,0.7)" });
   tl.fromTo(card, { clipPath: "inset(0% 0% 100% 0% round 10px)", y: -18 }, { clipPath: "inset(0% 0% 0% 0% round 10px)", y: 0, duration: 0.45, ease: EASE.chegada }, t0);
-  tl.to(card, { clipPath: "inset(0% 100% 0% 0% round 10px)", duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
+  tl.to(card, { opacity: 0, x: -16, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
   const eo = ease("expo.out"), bk = ease("back.out(2)");
   ctx.aCada((t) => {
     let feitos = 0;
@@ -71,7 +71,7 @@ function compacto(ctx, c) {
     return { c2, t: it.t };
   });
   tl.fromTo(card, { clipPath: "inset(0% 0% 100% 0% round 10px)", y: -18 }, { clipPath: "inset(0% 0% 0% 0% round 10px)", y: 0, duration: 0.45, ease: EASE.chegada }, t0);
-  tl.to(card, { clipPath: "inset(0% 100% 0% 0% round 10px)", duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
+  tl.to(card, { opacity: 0, x: -16, duration: 0.24, ease: EASE.saida, immediateRender: false }, c.ate - 0.26);
   const eo = ease("expo.out"), bk = ease("back.out(2)");
   ctx.aCada((t) => {
     let feitos = 0, ult = -1e9;
