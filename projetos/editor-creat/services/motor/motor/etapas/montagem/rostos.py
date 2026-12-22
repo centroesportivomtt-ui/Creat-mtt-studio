@@ -339,10 +339,12 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     if origem.get("sem_atras"):
-        # 22/12: a conferência reprovou o recorte da pessoa neste filme. O título de trás vira título da frente e passa pelo
-        # caminho de sempre (lugar livre fora do rosto, legenda em volta dele)
-        for m in _titulos_de_tras(edl):
-            m.pop("atras", None)
+        # 22/12: a conferência reprovou o recorte da pessoa neste filme. O primeiro título de trás vira título da frente e passa
+        # pelo caminho de sempre (lugar livre fora do rosto, legenda em volta dele). (revisão) Só UM: este passo encaixa um
+        # título da frente por filme; os outros continuam marcados de trás e a composição os põe na frente pela reserva
+        if _gancho(edl) is None:
+            for m in sorted(_titulos_de_tras(edl), key=lambda x: float(x.get("de") or 0))[:1]:
+                m.pop("atras", None)
     g = _gancho(edl)
     tem_leg = _legenda_do_overlay(edl)
     de_tras = _titulos_de_tras(edl)
@@ -428,9 +430,10 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
                           **({"tamanho": props["tamanho"]} if props.get("tamanho") else {}), **({"atras": True} if atras else {})})
     # 22/12: o título de trás pode ter de entrar na frente (a composição decide quadro a quadro). O lugar dele na frente é
     # escolhido já, sem a legenda, e a legenda é posta em volta desse lugar: os dois planos (atrás e na frente) cabem na tela
+    obst_res = list(obst) + _extra_gancho(edl, W, H)       # (revisão) o título da frente também é obstáculo para a reserva
     obst_tit = list(obst)
     for m in _titulos_de_tras(edl):
-        r0 = reserva_frente(m, rostos, obst, [], W, H)
+        r0 = reserva_frente(m, rostos, obst_res, [], W, H)
         if r0 is not None:
             obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
     # 3) legenda: y do filme + altura própria dos planos em que ainda cruza
@@ -466,7 +469,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # que a composição não consegue deixar legível (ou cujo recorte a conferência reprovou) entra NA FRENTE. Antes entrava no
     # lugar de trás, que é em cima da pessoa. Agora este passo já deixa escrito para onde ele vai na frente, fora do rosto
     if _titulos_de_tras(edl):
-        extra_rel["reserva_frente"] = reservas_frente(OV, edl, rostos, obst, W, H)
+        extra_rel["reserva_frente"] = reservas_frente(OV, edl, rostos, obst_res, W, H)
     depois = _cruzamentos(OV, edl, rostos, W, H)
     resumo = _resumo(como_g, leg_rel, mudou)
     rel = {"algo": ALGO, "detector": getattr(detector, "nome", "?"), "amostras": len(rostos),

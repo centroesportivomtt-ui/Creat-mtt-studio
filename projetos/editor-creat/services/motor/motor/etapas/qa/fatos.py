@@ -14,7 +14,7 @@ import re
 import unicodedata
 
 ID, BLOQUEIA = "fatos", False
-REGUA = "2026-12-22-preco-ouvido-na-fonte"       # entra na chave da conferência: relatório de antes desta régua é conferido de novo
+REGUA = "2026-12-22-preco-ouvido-na-fonte-b"       # entra na chave da conferência: relatório de antes desta régua é conferido de novo
 JANELA_LEGENDA = 3.0          # s em volta da frase da legenda onde a fala do preço é procurada
 JANELA_CARTAO = 4.0           # s em volta do cartão
 
@@ -267,7 +267,10 @@ def precos_x_fala(c) -> dict | None:
     tr = c.transcrever("mix", c.mix if getattr(c, "mix", None) is not None else c.final)
     if not tr or tr.get("erro"):
         return {"nota": f"preço x fala não conferido ({len(precos)} preço(s) na tela, transcrição indisponível)", "precos": len(precos)}
-    falados = precos_falados(_palavras_brutas(tr))
+    brutas = _palavras_brutas(tr)
+    falados = precos_falados(brutas)
+    soltos_mix = numeros_soltos(brutas)
+    da_legenda = [x["valor"] for x in precos if x["onde"] == "legenda"]
     trocas = {str(t.get("para") or t.get("correto") or "") for t in ((c.edl.get("qa") or {}).get("fatos") or {}).get("trocas") or []}
     itens, divergentes, nao_ouvidos = [], [], []
     for p in precos:
@@ -275,18 +278,23 @@ def precos_x_fala(c) -> dict | None:
         perto = [(v, t) for v, t in falados if p["de"] - jan <= t <= p["ate"] + jan]
         igual = [x for x in perto if abs(x[0] - p["valor"]) < 0.005]
         it = {"tela": p["trecho"], "onde": p["onde"], "t": round(p["de"], 2), "ate": round(p["ate"], 2), "fala": [_real(v) for v, _ in perto][:4]}
+        soltos = [v for v, t in soltos_mix if p["de"] - jan <= t <= p["ate"] + jan]
         if not igual and p["onde"] == "legenda":
             # 22/12: a escuta do filme pronto (com a música por baixo) não confirmou. Antes de reprovar ou de avisar, ouve o
             # trecho na GRAVAÇÃO (sem música, só a janela da frase): quem confirma fica; quem ouve outro valor reprova
-            fonte = ouvir_na_fonte(c, p["de"], p["ate"])
-            if fonte is not None:
+            ouvido = ouvir_na_fonte(c, p["de"], p["ate"])
+            if ouvido is not None:
+                fonte, soltos_fonte = ouvido
+                soltos += soltos_fonte
                 it["fonte"] = [_real(v) for v in fonte][:4]
+                # (revisão) o valor de OUTRO preço da mesma legenda não desmente este (dois preços na mesma frase)
+                outros = [v for v in fonte if not any(abs(v - o) < 0.005 for o in da_legenda)]
                 if any(abs(v - p["valor"]) < 0.005 for v in fonte):
                     igual = [(p["valor"], p["de"])]
                     it["confirmado_na_fonte"] = True
-                elif fonte:
-                    perto = [(v, p["de"]) for v in fonte]
-                    it["fala"] = [_real(v) for v in fonte][:4]
+                elif outros:
+                    perto = [(v, p["de"]) for v in outros]
+                    it["fala"] = [_real(v) for v in outros][:4]
         if igual:
             it["status"] = "igual"
         elif perto:
@@ -295,6 +303,9 @@ def precos_x_fala(c) -> dict | None:
         else:
             it["status"] = "nao_ouvido"
             if p["onde"] == "legenda":
+                # (revisão) a régua de preço falado é conservadora de propósito («leva por 10», «dois e noventa e nove» sem
+                # «reais» não contam). Se a escuta ouviu os números do valor, o preço não foi desmentido: fica só o aviso
+                it["numeros_ouvidos"] = numeros_batem(p["valor"], soltos)
                 nao_ouvidos.append(it)
         if any(p["trecho"] in x for x in trocas if x):
             it["corrigido_na_tela"] = True
@@ -310,38 +321,69 @@ def precos_x_fala(c) -> dict | None:
         partes.append(f"{len(precos)} preço(s) da tela conferido(s) com a fala")
     return {"itens": itens, "divergentes": len(divergentes) + len(nao_ouvidos), "nota": "; ".join(partes),
             # (revisão) o preço que a verificação de fatos CORRIGIU na tela fica: a legenda mostra o valor certo e a fala o errado
-            "legenda_diverge": [d for d in divergentes + nao_ouvidos if d["onde"] == "legenda" and not d.get("corrigido_na_tela")]}
+            "legenda_diverge": [d for d in divergentes + [n for n in nao_ouvidos if not n.get("numeros_ouvidos")]
+                                if d["onde"] == "legenda" and not d.get("corrigido_na_tela")]}
+
+
+def numeros_soltos(toks: list[tuple[str, float]]) -> list[tuple[float, float]]:
+    """(valor, tempo) de todo número dito (em dígitos ou por extenso), seja preço ou não."""
+    return [(float(v), t) for tp, v, t, _dec in _numeros(_tokens(toks)) if tp == "num"]
+
+
+def numeros_batem(valor: float, soltos: list[float]) -> bool:
+    """Os números ouvidos dão o valor da tela? «R$ 10,00» com «10»; «R$ 2,99» com «2» e «99» (ou «2,99»); «R$ 0,49» com «49»."""
+    inteiro, cent = int(valor + 1e-9), int(round((valor - int(valor + 1e-9)) * 100))
+    tem = lambda x: any(abs(v - x) < 0.005 for v in soltos)   # noqa: E731
+    if tem(valor):
+        return True
+    if inteiro == 0:
+        return cent > 0 and tem(cent)
+    return tem(inteiro) and (cent == 0 or tem(cent))
 
 
 FOLGA_FONTE_ANTES = 1.5        # s da gravação antes da peça de voz (o nome do produto e o «por apenas» vêm antes do número)
 FOLGA_FONTE_DEPOIS = 0.8       # s depois («reais», «centavos»)
 
 
-def ouvir_na_fonte(c, de: float, ate: float) -> list[float] | None:
-    """Os preços que a conferência ouve na GRAVAÇÃO (não no filme pronto), nas peças de voz que tocam entre `de` e `ate` do filme.
-    None = não deu para ouvir (sem as fontes, sem transcritor ou sem peça de voz ali): vale o que a escuta do filme disse."""
+VIZINHA_NA_FONTE = 3.0         # s: peças da mesma gravação a até isto uma da outra são a mesma frase (uma janela só)
+JANELA_FONTE_MAX = 30.0        # s: teto de cada janela ouvida (a escuta é por preço; nunca minutos de gravação)
+
+
+def janelas_na_fonte(voz: list, de: float, ate: float) -> list[tuple[str, float, float]]:
+    """Função pura: (fonte, a, b) das janelas da GRAVAÇÃO a ouvir para a frase que toca entre `de` e `ate` do filme. Peças
+    vizinhas na gravação viram uma janela; peças distantes (corte de pulo) ficam cada uma na sua, e nenhuma passa do teto."""
+    pecas = sorted(((str(v["fonte"]), float(v["s0"]), float(v["s1"])) for v in voz or []
+                    if isinstance(v, dict) and v.get("fonte") and float(v.get("t0", 0)) < ate + 0.2 and float(v.get("t1", 0)) > de - 0.2))
+    grupos: list[list] = []
+    for fid, s0, s1 in pecas:
+        g = grupos[-1] if grupos else None
+        if g and g[0] == fid and s0 - g[2] <= VIZINHA_NA_FONTE and max(s1, g[2]) - g[1] <= JANELA_FONTE_MAX:
+            g[2] = max(g[2], s1)
+        else:
+            grupos.append([fid, s0, s1])
+    return [(fid, max(0.0, a - FOLGA_FONTE_ANTES), min(b, a + JANELA_FONTE_MAX) + FOLGA_FONTE_DEPOIS) for fid, a, b in grupos]
+
+
+def ouvir_na_fonte(c, de: float, ate: float) -> tuple[list[float], list[float]] | None:
+    """(preços, números soltos) que a conferência ouve na GRAVAÇÃO (não no filme pronto), nas peças de voz que tocam entre `de` e
+    `ate` do filme. None = não deu para ouvir (sem as fontes, sem transcritor ou sem peça de voz ali)."""
     if not hasattr(c, "transcrever_janela"):
         return None
-    pecas = [v for v in (getattr(c, "edl", None) or {}).get("voz") or []
-             if isinstance(v, dict) and v.get("fonte") and float(v.get("t0", 0)) < ate + 0.2 and float(v.get("t1", 0)) > de - 0.2]
-    if not pecas:
-        return None
-    ouvidos: list[float] = []
+    precos: list[float] = []
+    soltos: list[float] = []
     ouviu = False
-    por_fonte: dict[str, list[float]] = {}
-    for v in pecas:                                         # peças vizinhas da mesma gravação viram UMA janela (a frase inteira)
-        j = por_fonte.setdefault(str(v["fonte"]), [float(v["s0"]), float(v["s1"])])
-        j[0], j[1] = min(j[0], float(v["s0"])), max(j[1], float(v["s1"]))
-    for fid, (a, b) in por_fonte.items():
+    for fid, a, b in janelas_na_fonte((getattr(c, "edl", None) or {}).get("voz") or [], de, ate):
         try:
-            tr = c.transcrever_janela(fid, max(0.0, a - FOLGA_FONTE_ANTES), b + FOLGA_FONTE_DEPOIS)
+            tr = c.transcrever_janela(fid, a, b)
         except Exception:  # noqa: BLE001 - a segunda escuta é reforço: sem ela vale a primeira
             tr = None
         if not tr or tr.get("erro"):
             continue
         ouviu = True
-        ouvidos += [x for x, _ in precos_falados(_palavras_brutas(tr))]
-    return ouvidos if ouviu else None
+        brutas = _palavras_brutas(tr)
+        precos += [x for x, _ in precos_falados(brutas)]
+        soltos += [x for x, _ in numeros_soltos(brutas)]
+    return (precos, soltos) if ouviu else None
 
 
 def _checar_fontes(c):

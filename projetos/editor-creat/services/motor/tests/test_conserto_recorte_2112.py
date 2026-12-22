@@ -80,6 +80,47 @@ def test_texto_sobre_o_rosto_primeiro_sai_de_tras_e_se_insistir_sai_do_filme():
     assert notas == [] and motivo
 
 
+def test_dois_quadros_do_mesmo_titulo_na_segunda_volta_sao_um_conserto_so():
+    """(revisão de 22/12) Na segunda volta o título já está na frente e a conferência o reprova em DOIS quadros. O primeiro defeito
+    tira o título; o segundo é o mesmo título, não «sem conserto local» (isso jogava a volta inteira para o diretor pago)."""
+    edl = _edl()
+    edl["origem"] = {"sem_atras": True}
+    edl["motion"][0].pop("atras")
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0, "texto_sobre_rosto"), _defeito(1.25, "texto_sobre_rosto")]})
+    assert motivo is None and len(notas) == 1 and "sai do filme" in notas[0], (notas, motivo)
+    assert [m["id"] for m in edl["motion"]] == ["trans_B3", "trans_B2"]
+
+
+def test_texto_sobre_o_rosto_que_e_da_legenda_nao_tira_o_titulo():
+    """(revisão) O olho de IA usa «texto sobre o rosto» também para a legenda. Título inocente no ar não sai do filme nem de trás."""
+    for atras in (True, False):
+        edl = _edl()
+        if not atras:
+            edl["motion"][0].pop("atras")
+        antes = copy.deepcopy(edl)
+        d = {**_defeito(1.2, "texto_sobre_rosto"), "descricao": "A legenda amarela cobre a boca do apresentador."}
+        notas, motivo = CL.consertar_recorte(edl, {"defeitos": [d]})
+        assert notas == [] and motivo and edl == antes
+    edl = _edl()                                                                       # a descrição cita o título: é ele
+    d = {**_defeito(1.0, "texto_sobre_rosto"), "descricao": "As palavras '10 OFERTAS' do texto de tela cobrem os olhos; a legenda está livre."}
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [d]})
+    assert motivo is None and edl["origem"]["sem_atras"] is True
+
+
+def test_pedido_de_titulo_atras_deixa_de_cobrar_quando_o_recorte_falha():
+    """(revisão) Com o título na frente, o item «título atrás da pessoa» do pedido virava «o efeito sumiu» e o conserto punha OUTRO
+    título de trás a cada volta. O item sai da conta com o motivo dito, e a conferência acha o título pelo id."""
+    from motor.etapas.qa import pedido_atendido as PA
+    edl = _edl()
+    edl["origem"] = {"itens_pedido": [{"id": "i1", "descricao": "título atrás da pessoa", "efeito": "texto_atras", "ref": "gancho", "entrou": True}]}
+    CL.consertar_recorte(edl, {"defeitos": [_defeito(1.0)]})
+    it = edl["origem"]["itens_pedido"][0]
+    assert "recorte da pessoa falhou" in it["desistido"]
+    assert PA.conferir_itens_edl(edl)[0]["estado"] == "desistido"
+    edl["motion"][0].pop("atras")                                                      # a montagem pôs na frente
+    assert PA._efeito_no_edl(edl, {"efeito": "texto_atras", "ref": "gancho"})["id"] == "gancho"
+
+
 def test_o_conserto_inteiro_resolve_o_olho_de_ia_sem_diretor():
     edl = {**_edl(), "voz": [], "legendas": {"palavras": []}, "origem": {}, "duracao": 75.8, "formato": {"w": 1080, "h": 1920, "fps": 30}}
     qa = {"aprovado": False, "checagens": [{"id": "olho_ia", "ok": False, "bloqueia": True, "valor": {"defeitos": [_defeito(1.0), _defeito(73.99)]}}]}

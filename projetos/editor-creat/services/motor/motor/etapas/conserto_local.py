@@ -694,15 +694,20 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[s
             continue                                        # juntado, o preço deste trecho é o que a fala diz (R$ 2,99)
         # (revisão) só as palavras do PRÓPRIO preço reprovado saem (o trecho que a conferência leu, «99 reais» ou «R$ 9,99»): os
         # outros preços e medidas da mesma frase ficam
-        alvo = [x.lower() for x in str(d.get("tela") or "").split() if x]
+        # (revisão de 22/12) a legenda guarda a pontuação da frase colada na palavra («49,00.», «reais,»): comparar sem ela
+        nu = lambda x: str(x).strip().strip(".,;:!?…\"'«»()").lower()   # noqa: E731
+        alvo = [nu(x) for x in str(d.get("tela") or "").split() if nu(x)]
         tira = []
         for i in range(len(dentro) - len(alvo) + 1) if alvo else []:
-            if [str(w[2]).strip().lower() for w in dentro[i:i + len(alvo)]] == alvo:
+            if [nu(w[2]) for w in dentro[i:i + len(alvo)]] == alvo:
                 tira = dentro[i:i + len(alvo)]
                 break
-        if not tira and alvo:                               # o preço numa palavra só («R$ 9,99»)
-            junto = " ".join(alvo)
-            tira = [w for w in dentro if str(w[2]).strip().lower() == junto][:1]
+        if not tira and alvo:                               # o preço numa palavra só («R$ 9,99», «R$9,99»)
+            junto, colado = " ".join(alvo), "".join(alvo)
+            tira = [w for w in dentro if nu(w[2]) in (junto, colado)][:1]
+        if not tira:                                        # nem assim: a palavra do trecho que mostra o MESMO valor
+            v_alvo = _valor_de_preco(str(d.get("tela") or ""))
+            tira = [w for w in dentro if v_alvo is not None and _valor_de_preco(str(w[2])) == v_alvo][:1]
         if tira:
             edl["legendas"]["palavras"] = [w for w in pal if not any(w is x for x in tira)]
             pal = edl["legendas"]["palavras"]
@@ -711,6 +716,16 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[s
 
 
 NOTA_RECORTE = "recorte da pessoa"
+
+
+def _titulo_e_o_culpado(m: dict, defeito: dict) -> bool:
+    """O olho de IA usa «texto sobre o rosto» para título, rótulo E legenda. O título é o culpado quando a descrição cita palavras
+    dele, ou quando ela não fala em legenda nem em rótulo (aí o texto grande no ar é ele)."""
+    desc = " ".join(_sem_acento_min(defeito.get("descricao")))
+    palavras = [w for ln in (m.get("props") or {}).get("linhas") or [] for w in _sem_acento_min(ln) if len(w) >= 4]
+    if any(w in desc.split() for w in palavras):
+        return True
+    return not any(x in desc for x in ("legenda", "rotulo", "chip"))
 NOTA_TITULO_EFEITO = "título do efeito montado de novo"
 
 
@@ -756,7 +771,7 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
     notas, sem = [], []
     planos = [p for p in edl.get("planos") or [] if isinstance(p, dict)]
     ja_sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))   # o filme JÁ tinha sido montado sem texto atrás da pessoa?
-    tratados: set = set()
+    tratados: list[tuple[float, float]] = []                # janelas dos títulos consertados NESTA chamada
     for d in defeitos:
         try:
             t = float(d.get("t"))
@@ -777,23 +792,32 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
         # ele entrava na frente NO LUGAR DE TRÁS, em cima do rosto. Agora o filme fica marcado «sem texto atrás da pessoa»
         # (`origem.sem_atras`): a montagem põe o título na frente num lugar livre, fora do rosto, com a legenda em volta.
         # Se MESMO assim a conferência vê o título no rosto, ele sai do filme (título nenhum é melhor que rosto tapado)
-        for m in list(edl.get("motion") or []):
-            no_ar = float(m.get("de") or 0) - 0.3 <= t <= float(m.get("ate") or 0) + 0.3
-            titulo = str(m.get("modelo", "")).startswith("gancho")
-            if not no_ar or not (m.get("atras") or (titulo and d.get("tipo") == "texto_sobre_rosto")):
-                continue
-            if id(m) in tratados:
+        so_texto = d.get("tipo") == "texto_sobre_rosto"
+        if any(a - 0.3 <= t <= b + 0.3 for a, b in tratados):
+            fez = True                                      # (revisão) o mesmo título reprovado em outro quadro: é o mesmo conserto
+        else:
+            for m in list(edl.get("motion") or []):
+                de_m, ate_m = float(m.get("de") or 0), float(m.get("ate") or 0)
+                titulo = str(m.get("modelo", "")).startswith("gancho")
+                if not (de_m - 0.3 <= t <= ate_m + 0.3) or not (m.get("atras") or (titulo and so_texto)):
+                    continue
+                if so_texto and not _titulo_e_o_culpado(m, d):
+                    continue                                # (revisão) «texto sobre o rosto» também é legenda e rótulo: título inocente fica
+                if m.get("atras") and not ja_sem_atras:
+                    origem = edl.setdefault("origem", {})
+                    origem["sem_atras"] = True
+                    for it in origem.get("itens_pedido") or []:   # (revisão) o pedido «título atrás da pessoa» não fica cobrando o impossível
+                        if isinstance(it, dict) and it.get("efeito") == "texto_atras" and not it.get("desistido"):
+                            it["desistido"] = "o recorte da pessoa falhou neste filme: o título fica na frente, fora do rosto"
+                    notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» deixa de ir para trás da pessoa e entra na frente, fora do rosto".replace(".", ","))
+                elif so_texto:
+                    edl["motion"] = [x for x in edl["motion"] if x is not m]
+                    notas.append(f"{NOTA_RECORTE}: o texto «{m.get('id')}» continuava sobre o rosto aos {t:.1f} s e sai do filme".replace(".", ","))
+                else:
+                    continue                                # rosto manchado num filme que já não usa o recorte no título: não é o título
+                tratados.append((de_m, ate_m))
                 fez = True
-                continue
-            tratados.add(id(m))
-            if m.get("atras") and not ja_sem_atras:
-                edl.setdefault("origem", {})["sem_atras"] = True
-                notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» deixa de ir para trás da pessoa e entra na frente, fora do rosto".replace(".", ","))
-            else:
-                edl["motion"] = [x for x in edl["motion"] if x is not m]
-                notas.append(f"{NOTA_RECORTE}: o texto «{m.get('id')}» continuava sobre o rosto aos {t:.1f} s e sai do filme".replace(".", ","))
-            fez = True
-        if d.get("tipo") == "texto_sobre_rosto":            # o resto (fundo tratado, efeitos) é só do rosto manchado
+        if so_texto:                                        # o resto (fundo tratado, efeitos) é só do rosto manchado
             if not fez:
                 sem.append(d)
             continue
@@ -1144,7 +1168,11 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             restantes.append("legenda_x_fala")
             DIAGNOSTICO["legenda_x_fala"] = "a legenda está toda dentro das falas: o que a conferência estranhou é outra coisa (palavras não ouvidas no mix)"
     if "fatos" in barram:                                   # o preço da legenda diferente do falado: sempre resolvido aqui
-        feitos += consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco))
+        notas_pl = consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco))
+        feitos += notas_pl
+        if not notas_pl and not notas_preco:                # (revisão) nada a tirar nem a juntar: não fingir conserto
+            restantes.append("fatos")
+            DIAGNOSTICO["fatos"] = "não achei na legenda a palavra do preço reprovado"
     cs = barram.get("cobertura_sintonia")
     if cs:
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)

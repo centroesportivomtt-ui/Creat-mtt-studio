@@ -228,6 +228,24 @@ def test_filme_sem_recorte_o_titulo_vira_titulo_da_frente_pelo_caminho_de_sempre
     assert edl == depois
 
 
+def test_filme_sem_recorte_com_dois_titulos_o_segundo_nao_fica_solto_no_rosto():
+    """(revisão) Este passo encaixa UM título da frente. Com o gancho da frente no filme, o título de trás de um efeito continua
+    marcado de trás e ganha reserva fora do rosto (a composição o desenha na frente por ela), em vez de virar frente em y 0,30."""
+    edl = edl_base()
+    edl["motion"].append({"id": "ef_b1_0", "modelo": "gancho", "de": 3.0, "ate": 5.0, "atras": True,
+                          "props": {"sobrelinha": None, "linhas": ["SEM COLA"], "y": RO.Y_ATRAS}})
+    edl["origem"] = {"sem_atras": True}
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+    ef = edl["motion"][-1]
+    assert ef["atras"] is True and "atras" not in edl["motion"][0]
+    res = rel["reserva_frente"]["ef_b1_0"]
+    assert res is not None
+    cx = RO._caixa_ds(TC.caixa_gancho(ef["props"]), res[0] * H, res[1])
+    assert RO.cobertura([cx], _prot(ROSTO_ALTO)) == 0.0
+    from motor.etapas.montagem import comp as COMP
+    assert COMP.lugar_na_frente(edl, 3.0, 5.0) == (res[0], res[1])
+
+
 def test_marca_muda_quando_o_filme_fica_sem_recorte():
     edl = _edl_tras()
     a = RO.marca(edl)

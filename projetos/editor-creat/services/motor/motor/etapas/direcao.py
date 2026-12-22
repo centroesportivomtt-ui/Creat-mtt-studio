@@ -1964,6 +1964,10 @@ def rodar(ctx) -> dict:
             notas_fala = [f"os consertos de fala da linhagem não foram reaplicados ({type(e).__name__}: {str(e)[:120]})"]
         if notas_fala:
             r["edl"]["origem"]["consertos_de_fala"] = notas_fala[:12]
+        if (edl_ant.get("origem") or {}).get("sem_atras"):
+            # 22/12 (revisão): o recorte da pessoa reprovado na linhagem vale também na direção nova (senão o título voltava
+            # para trás e a conferência reprovava o mesmo recorte: o vai e volta da v7 à v10 da batida de loja)
+            r["edl"]["origem"]["sem_atras"] = True
         if correcao.get("fala_travada") and _CL.sequencia_de_falas(r["edl"]) != _CL.sequencia_de_falas(edl_ant):
             return sem_versao(ctx, p, correcao, "a direção nova trocaria a fala, e o que barrou era só imagem, legenda, cor ou som de "
                               "fundo (a fala já resolvida fica)", cerebro.nome)

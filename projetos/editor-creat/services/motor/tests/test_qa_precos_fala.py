@@ -241,3 +241,55 @@ def test_sem_a_gravacao_vale_a_escuta_do_filme(tmp_path, dados, monkeypatch):
     assert c["ok"] and c["valor"]["precos_x_fala"]["itens"][0]["status"] == "igual"
     c = _conf(tmp_path, monkeypatch, _edl_voz(LEG), "leva por um precinho")
     assert c["bloqueia"] and c["valor"]["precos_x_fala"]["itens"][0]["status"] == "nao_ouvido"
+
+
+# ---------------------------------------------------------------- 22/12 (revisão): não apagar preço certo, não ouvir minutos
+def test_numeros_do_valor_ouvidos_sem_a_palavra_reais_ficam_so_no_aviso(tmp_path, dados, monkeypatch):
+    """A régua do preço falado é conservadora («leva por 10» não conta como preço). Se a escuta ouviu os números do valor, a
+    legenda não foi desmentida: aviso, sem segurar nem apagar."""
+    leg10 = [[10.0, 10.3, "leva"], [10.3, 10.6, "por"], [10.6, 11.4, "R$ 10,00"]]
+    c = _conf(tmp_path, monkeypatch, _edl(leg10), "leva por 10")
+    it = c["valor"]["precos_x_fala"]["itens"][0]
+    assert not c["bloqueia"] and it["status"] == "nao_ouvido" and it["numeros_ouvidos"] is True, c
+    c = _conf(tmp_path, monkeypatch, _edl(LEG), "o milho dois e noventa e nove")       # ouviu 2 e 99; a legenda diz 9,99
+    assert c["bloqueia"] and c["valor"]["precos_x_fala"]["itens"][0]["numeros_ouvidos"] is False
+
+
+def test_dois_precos_na_mesma_frase_o_confirmado_nao_desmente_o_outro(tmp_path, dados, monkeypatch):
+    _na_fonte(monkeypatch, "a Coca quarenta e nove tem o Maggi por 2,99")
+    c = _conf(tmp_path, monkeypatch, _edl_voz(LEG49), "chega pra loja meu irmão")
+    it = {i["tela"]: i for i in c["valor"]["precos_x_fala"]["itens"]}
+    assert it["R$ 2,99"]["status"] == "igual" and it["R$ 49,00"]["status"] == "nao_ouvido" and it["R$ 49,00"]["numeros_ouvidos"]
+    assert not c["bloqueia"], c
+
+
+def test_janelas_da_gravacao_nao_juntam_pecas_distantes():
+    voz = [{"fonte": "C01", "s0": 30.0, "s1": 33.0, "t0": 11.0, "t1": 13.0}, {"fonte": "C01", "s0": 250.0, "s1": 254.0, "t0": 13.0, "t1": 15.0},
+           {"fonte": "C01", "s0": 33.2, "s1": 35.0, "t0": 15.0, "t1": 16.0}, {"fonte": "C02", "s0": 5.0, "s1": 6.0, "t0": 40.0, "t1": 41.0}]
+    assert Q.janelas_na_fonte(voz, 11.0, 16.0) == [("C01", 28.5, 35.8), ("C01", 248.5, 254.8)]
+    longa = [{"fonte": "C01", "s0": 10.0, "s1": 100.0, "t0": 0.0, "t1": 90.0}]
+    (fid, a, b), = Q.janelas_na_fonte(longa, 0.0, 90.0)
+    assert b - a <= Q.JANELA_FONTE_MAX + Q.FOLGA_FONTE_ANTES + Q.FOLGA_FONTE_DEPOIS + 1e-6
+
+
+@pytest.mark.parametrize("pal, tela, fica", [
+    ([[10.0, 10.3, "Coca"], [10.3, 10.6, "R$"], [10.6, 11.0, "49,00."]], "R$ 49,00", ["Coca"]),
+    ([[10.0, 10.3, "custa"], [10.3, 10.8, "49,00"], [10.8, 11.2, "reais,"]], "49,00 reais", ["custa"]),
+    ([[10.0, 10.3, "Coca"], [10.3, 11.0, "R$49,00!"]], "R$49,00", ["Coca"]),
+    ([[10.0, 10.3, "Coca"], [10.3, 11.0, "R$ 49,00."]], "R$ 49,00", ["Coca"]),
+])
+def test_conserto_do_preco_acha_a_palavra_com_pontuacao(pal, tela, fica):
+    from motor.etapas import conserto_local as CL
+    edl = _edl(pal)
+    valor = {"precos_x_fala": {"legenda_diverge": [{"tela": tela, "onde": "legenda", "t": 10.0, "ate": 11.5, "fala": [], "status": "nao_ouvido"}]}}
+    notas = CL.consertar_preco_legenda(edl, valor)
+    assert notas and [w[2] for w in edl["legendas"]["palavras"]] == fica, (notas, edl["legendas"]["palavras"])
+
+
+def test_preco_reprovado_sem_palavra_na_legenda_nao_finge_conserto():
+    from motor.etapas import conserto_local as CL
+    edl = _edl([[10.0, 10.3, "leva"], [10.3, 10.6, "hoje"]])
+    c = {"id": "fatos", "ok": False, "bloqueia": True,
+         "valor": {"precos_x_fala": {"legenda_diverge": [{"tela": "R$ 9,99", "onde": "legenda", "t": 10.0, "ate": 11.0, "fala": [], "status": "nao_ouvido"}]}}}
+    novo, feitos, restantes = CL.consertar(edl, {"aprovado": False, "checagens": [c]})
+    assert "fatos" in restantes

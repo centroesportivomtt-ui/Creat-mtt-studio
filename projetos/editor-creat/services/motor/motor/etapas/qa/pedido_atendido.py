@@ -228,7 +228,9 @@ def _efeito_no_edl(edl: dict, it: dict) -> dict | None:
     if not ref:
         return None
     if it.get("efeito") == "texto_atras":
-        return next((m for m in edl.get("motion") or [] if m.get("id") == ref and m.get("atras")), None)
+        # 22/12: no filme em que o recorte da pessoa foi reprovado (`origem.sem_atras`) o título fica na frente; ele não «sumiu»
+        sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))
+        return next((m for m in edl.get("motion") or [] if m.get("id") == ref and (m.get("atras") or sem_atras)), None)
     return next((e for e in edl.get("efeitos") or [] if e.get("id") == ref), None)
 
 
