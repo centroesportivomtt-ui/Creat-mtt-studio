@@ -146,7 +146,12 @@ def _paginas_no_ar(edl: dict) -> list[tuple[float, float, str]]:
             ws = [str(w.get("p") or w.get("t") or "") if isinstance(w, dict) else str(w) for w in pr.get("palavras") or []]
             txt = " ".join(" ".join(ws).replace("~", "").replace("*", "").split()) or _texto_de(pr)
             de, ate = float(m.get("de", 0)), float(m.get("ate", 0))
-            if len(ws) > 8:                                 # legenda corrida: a camada leva o trecho todo e o kit pagina por dentro
+            if m.get("modelo") in ("legenda", "legenda_adesivo") and ws:       # legenda corrida: as páginas como o kit as monta
+                from motor.etapas.montagem.texto_caixas import _tokens_pagina
+                pags = _tokens_pagina(pr, "")
+                nasce = [float(g[0]["i"]) for g in pags] + [ate]
+                out += [(a, max(a, b), " ".join(w["t"] for w in g).replace("~", "").replace("*", "")) for g, a, b in zip(pags, nasce, nasce[1:], strict=False)]
+            elif len(ws) > 8:                               # legenda corrida: a camada leva o trecho todo e o kit pagina por dentro
                 out += [(a, b, x) for a, b, x in _frases_legenda(edl) if de - 0.1 <= a < ate]
             elif txt:
                 out.append((de, ate, txt))
@@ -167,7 +172,7 @@ _ONDE = (r"(?:(?:a|o|as|os|na|no|em|da|do|de|ao|à|legenda|legendas|texto|textos
          r"central|principal|inferior|superior|grande|branca|branco|vermelha|vermelho|amarela|amarelo)[\s,]+)*")
 _RESTO = r"(?:[\s,]+(?:o|a|ao|à|do|da|dos|das|de|no|na|que|era|texto|textos|esperado|esperados|esperada|informado|informada|informados|lista|quadro|neste|deste|instante))*"
 _SO_LISTA = re.compile(rf"\s*{_ONDE}(?:(?:exibe|mostra|traz|diz|apresenta|é)\s+)?{_ONDE}{_CITA % '2,80'}[\s,]+(?:(?:o\s+)?que\s+|texto\s+que\s+)?"
-                       rf"(?:n[ãa]o\s+(?:faz\s+parte|consta|corresponde|est[áa])|(?:é\s+)?diferente){_RESTO}\s*\.?\s*", re.I)
+                       rf"(?P<queixa>n[ãa]o\s+(?:faz\s+parte|consta|corresponde|est[áa])|(?:é\s+)?diferente)(?P<resto>{_RESTO})\s*\.?\s*", re.I)
 _ACENTO = re.compile(rf"\s*{_ONDE}{_CITA % '2,40'}\s+(?:(?:foi|est[áa]|aparece)\s+)?(?:(?:digitada|escrita|grafada)\s+)?com\s+o\s+(?:acento|til|circunflexo|agudo)"
                      rf"(?:\s+(?:til|agudo|circunflexo))?\s+(?:em\s+cima\s+d[ao]|sobre\s+[ao]|n[ao])\s+(?:letra\s+)?{_CITA % '1'}\s+em\s+vez\s+d[aeo]\s+"
                      rf"(?:letra\s+)?{_CITA % '1'}\s*\.?\s*", re.I)
@@ -194,6 +199,12 @@ def acusacao_desmentida(d: dict, no_ar: str) -> str | None:
     def na_tela(x: str) -> bool:
         return bool(limpo(x).strip()) and any(limpo(x) in limpo(parte) for parte in no_ar.split(" / "))
     m = _SO_LISTA.fullmatch(desc)
+    # «não está no quadro» diz que o texto não foi desenhado: o texto pretendido não desmente isso
+    if m and not re.search(r"lista|esperad", m["resto"], re.I):
+        m = None
+    # «diferente do esperado» com um pedaço da linha pode ser linha cortada pela metade: só cai com a linha inteira
+    if m and not re.search(r"parte|consta|est[áa]", m["queixa"], re.I) and not any(limpo(m[1]) == limpo(parte) for parte in no_ar.split(" / ")):
+        m = None
     if m and na_tela(m[1]):
         return "o texto citado é a legenda daquele instante"
     m = _ACENTO.fullmatch(desc)

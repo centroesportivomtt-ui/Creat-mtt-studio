@@ -182,9 +182,10 @@ _MUSICA = re.compile(r"\b(?:musicas?|trilhas?|cancao|cancoes|som (?:de|do|no|ao)
                      r"(?:uma|algo) (?:de|bem) natal(?:ina)?)\b")
 # o gênero sozinho pode ser nome de loja ou objeto da cena («a logo da Eletrônica Silva», «o samba da vitrine»): só conta quando é
 # o que se manda pôr ou trocar, ou com «no fundo»
-_POR_GENERO = re.compile(r"\b(?:coloc\w*|coloqu\w*|bot\w*|poe\w*|ponha|por|troc\w*|troqu\w*|quer\w*|prefir\w*|prefer\w*|mud\w*|us[ae]\w*|toc\w*|toqu\w*|que tal|"
-                         r"em vez d[aeo])\s+(?:(?:um|uma|uns|o|a|por|pra|pro|para|num|numa|algo|mais|bem|de|tipo|esse|essa|outro|outra|com)\s+){0,4}" + _GENERO
-                         + r"|\b" + _GENERO + r"\s+(?:\w+\s+){0,2}(?:no|de|ao) fundo\b(?! d[aeo]s?\b)")
+_POR_GENERO = re.compile(r"\b(?:coloc\w*|coloqu\w*|bot\w*|poe\w*|ponha|troc\w*|troqu\w*|quer\w*|prefir\w*|prefer\w*|mud\w*|us[ae]\w*|toc\w*|toqu\w*|que tal|"
+                         r"em vez d[aeo])\s+(?:(?:um|uma|uns|o|a|por|pra|pro|para|num|numa|algo|mais|bem|bom|boa|so|de|tipo|esse|essa|outro|outra|com|que|fosse|seja|ritmo|clima|"
+                         r"som|fundo|brega|estilo)\s+){0,5}" + _GENERO + r"(?!\s+(?:d[aeo]s?|n[ao]s?)\b(?! fundo))(?!(?<=eletronica)\s+(?!(?:no|de|ao|com|mais|bem|animad\w*|leve|e)\b)\w)"
+                         r"|\b" + _GENERO + r"\s+(?:\w+\s+){0,2}(?:no|de|ao) fundo\b(?! d[aeo]s?\b)")
 
 
 def fala_da_musica(texto: str | None) -> bool:

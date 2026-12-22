@@ -485,6 +485,11 @@ def test_autoteste_e_custo_do_olho_com_cerebro_gemini(tmp_path, dados, monkeypat
     ("A palavra 'açucár' está com o acento agudo na letra 'a' em vez do 'u'.", "açucár cristal", False),
     ("A legenda mostra '9,99', diferente do esperado.", "bombom 19,99", False),
     ("Texto diferente do esperado.", "se você quiser", False),
+    ("A legenda 'se você quiser' não está no quadro.", "se você quiser por opção", False),       # não foi desenhada: outra queixa
+    ("A legenda 'ou então chã de fora' não consta no quadro.", "ou então chã de fora", False),
+    ("A legenda mostra 'ou então chã', diferente do texto esperado.", "ou então chã de fora", False),       # linha pela metade
+    ("A legenda mostra 'vai faltar', diferente do texto esperado.", "não vai faltar", False),
+    ("A legenda mostra 'ou então chã de fora', diferente do texto esperado.", "ou então chã de fora", True),
     # a revisão derrubou a 1ª versão com estes: outro defeito de verdade na mesma frase
     ("Ao lado de 'se você' há um 'x' solto que não faz parte do texto esperado.", "se você quiser", False),
     ("Além de 'chã de fora' aparece um '7' que não consta na lista.", "chã de fora", False),
@@ -524,4 +529,6 @@ def test_a_tela_do_instante_nunca_e_o_filme_inteiro(modelo):
     assert pg and max(len(x.split()) for *_, x in pg) <= 7
     d = {"tipo": "texto_invertido_ou_errado", "descricao": "A legenda mostra '29,90', que não corresponde ao esperado."}
     assert O.acusacao_desmentida(d, O._legenda_no_ar(pg, 18 * 0.6)) is None
+    d["descricao"] = "A legenda mostra '29,90', que não faz parte do texto esperado."
     assert O.acusacao_desmentida(d, O._legenda_no_ar(pg, 6 * 0.6 + 0.4))
+    assert all(any(a - 0.07 <= i * 0.6 + 0.2 <= b + 0.07 and w.strip(".") in x.lower() for a, b, x in pg) for i, w in enumerate(txt))   # sem buraco

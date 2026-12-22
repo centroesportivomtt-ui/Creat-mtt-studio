@@ -671,6 +671,9 @@ def test_filme_pronto_ainda_limpa_mirando_a_folga_cheia(banco, monkeypatch):
 @pytest.mark.parametrize("texto, fala", [
     ("a logo da Eletrônica Silva está errada", False), ("troca a logo da Eletrônica Silva", False), ("o samba da vitrine está escuro", False),
     ("o piano de cauda da loja ficou cortado", False), ("coloca um sertanejo no fundo", True), ("troca por um samba", True), ("que tal um forró?", True),
+    ("coloca a Eletrônica Silva no final", False), ("quero o samba da vitrine mais claro", False), ("mudar o piano de lugar", False),
+    ("por piano na lista de produtos", False), ("coloca um brega funk", True), ("coloca um bom sertanejo", True), ("coloca um ritmo de forró", True),
+    ("troca o fundo para forró", True), ("queria que fosse um samba", True), ("põe só piano", True), ("coloca eletrônica no fundo", True), ("quero eletrônica", True),
     ("não gostei dessa batida", True), ("um piano no fundo ficaria bom", True)])
 def test_genero_so_e_musica_quando_mandam_por_ou_trocar(texto, fala):
     from motor import pedido
