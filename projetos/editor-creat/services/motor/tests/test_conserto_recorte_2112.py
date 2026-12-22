@@ -192,10 +192,18 @@ def test_legenda_encostada_no_titulo_sai_enquanto_ele_esta_na_tela():
            "legendas": {"modelo": "legenda_cinetica", "y": 0.72,
                         "palavras": [[0.27, 0.41, "Você", 0], [0.41, 0.6, "tem", 0], [0.6, 1.2, "60", 1], [2.5, 2.9, "irmão", 0]]}}
     edl["motion"][0].pop("atras")
+    edl["motion"][0]["props"] = {"linhas": ["10 OFERTAS", "SEM COLA", "EM 60S"], "y": 0.5844, "tamanho": 121}   # o título da v11
     valor = {"amostras": 14, "minimo": 4.5, "baixas": [{"t": 0.33, "razao": 2.82, "letra": [255, 255, 255], "fundo": [159, 153, 147],
                                                          "texto": "Você tem 60 segundos", "junto": ["gancho"]}]}
     notas, motivo = CL.ajustar_contraste(edl, valor)
     assert motivo is None and len(notas) == 1 and "legenda sai de cima do título" in notas[0] and CL.nota_de_imagem(notas[0])
     assert [w[2] for w in edl["legendas"]["palavras"]] == ["irmão"]
-    notas, motivo = CL.ajustar_contraste(edl, valor)                                    # já não há legenda sob o título: resolvido
-    assert notas == [] and motivo is None
+    notas, motivo = CL.ajustar_contraste(edl, valor)                 # (revisão) nada mais a tirar: a amostra NÃO some sem conserto
+    assert notas == [] and motivo
+    longe = {**_edl(), "voz": [], "origem": {}, "duracao": 75.8, "formato": {"w": 1080, "h": 1920, "fps": 30},
+             "legendas": {"modelo": "legenda_cinetica", "y": 0.74, "palavras": [[0.27, 0.41, "Você", 0], [0.41, 0.6, "tem", 0]]}}
+    longe["motion"][0].pop("atras")
+    longe["motion"][0]["props"] = {"linhas": ["10 OFERTAS"], "y": 0.2}                 # título lá em cima: a faixa da legenda não o toca
+    antes = copy.deepcopy(longe["legendas"]["palavras"])
+    CL.ajustar_contraste(longe, valor)
+    assert longe["legendas"]["palavras"] == antes                                       # legenda inocente do título fica

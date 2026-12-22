@@ -1812,18 +1812,31 @@ def tirar_legenda_do_titulo(edl: dict, baixas: list) -> tuple[list[dict], list[s
     pal = leg.get("palavras")
     if not isinstance(pal, list):
         return [], []
+    from motor.etapas.montagem import texto_caixas as _TC
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
+    y_base = float(leg.get("y", 0.62 if leg.get("modelo") != "legenda_cinema" else 0.72))
+
+    def y_em(t: float) -> float:
+        return next((float(x[2]) for x in leg.get("y_trechos") or [] if float(x[0]) <= t < float(x[1])), y_base)
+
     feitas, notas = [], []
-    for m in [m for m in edl.get("motion") or [] if str(m.get("modelo", "")).startswith("gancho")]:
+    for m in [m for m in edl.get("motion") or [] if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")
+              and (m.get("props") or {}).get("linhas")]:
         de, ate = float(m.get("de") or 0), float(m.get("ate") or 0)
+        cx = _TC.caixa_gancho(m.get("props") or {}, W, H)
+        # (revisão) «junto» só diz que o título está no ar naquele instante. A culpa é dele quando a caixa do título cruza a
+        # faixa da legenda (a mesma faixa de y ± 12% da altura que a conferência mede)
         minhas = [b for b in baixas if isinstance(b, dict) and b.get("t") is not None and de - 0.05 <= float(b["t"]) <= ate + 0.05
-                  and any("gancho" in str(j) for j in b.get("junto") or [])]
+                  and any("gancho" in str(j) for j in b.get("junto") or [])
+                  and cx[1] < (y_em(float(b["t"])) + 0.12) * H and cx[3] > (y_em(float(b["t"])) - 0.12) * H]
         if not minhas:
             continue
         fica = [w for w in pal if not (de - 0.05 <= float(w[0]) < ate)]
-        if len(fica) < len(pal):
+        if len(fica) < len(pal):                           # (revisão) só resolve a amostra quando alguma palavra saiu
             notas.append(f"legenda sai de cima do título enquanto ele está na tela ({de:.2f}-{ate:.2f} s): {len(pal) - len(fica)} palavra(s)".replace(".", ","))
             pal = fica
-        feitas += minhas                                   # sem palavra ali: a legenda já não está sob o título
+            feitas += minhas
     if notas:
         edl["legendas"] = {**leg, "palavras": pal}
     return feitas, notas
