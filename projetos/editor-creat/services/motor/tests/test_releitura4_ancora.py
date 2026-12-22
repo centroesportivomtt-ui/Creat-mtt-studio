@@ -399,3 +399,12 @@ def test_direcao_nova_ancorada_resolve_de_primeira(base, monkeypatch):
     r, vistos, _ = _dirigir(base, _nova(), monkeypatch)
     assert vistos[0] is True and r["edl"]["origem"].get("ritmo_onda4") is True
     assert not any("sem âncora" in a for a in r["edl"]["origem"]["avisos"])
+
+
+def test_efeito_sonoro_sem_palavra_nao_derruba_a_direcao():
+    """22/12 (açougue): uma das três direções foi descartada só porque «tapa firme na peça de carne» não dizia a palavra. O som cai no
+    ataque da imagem dele."""
+    d = {"blocos": [{"id": "B1", "falas": [{"id": "F01.1"}], "cobertura": [], "sons": [{"desc": "tapa na carne", "busca": "meat slap", "papel": "pontual", "m": "M01.5"}]}]}
+    assert resolvedor.ancoras_que_faltam(d) == []
+    d["blocos"][0]["texto_tela"] = ["SÓ HOJE"]
+    assert len(resolvedor.ancoras_que_faltam(d)) == 1                            # o texto de tela continua pedindo a palavra

@@ -356,10 +356,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
                 o_que = "zoom de impacto (punch)" if cb.get("efeito") == "punch" else "apoio"
                 out.append(f"bloco {bid}: {o_que} {cb.get('m')} sobre {cb['sobre']} sem na_palavra (as palavras exatas da fala em que a "
                            "imagem entra)")
-        com_cob = {cb.get("m") for cb in b.get("cobertura") or [] if cb.get("na_palavra")}
-        for so in b.get("sons") or []:
-            if so.get("papel") == "pontual" and not so.get("na_palavra") and so.get("m") not in com_cob:
-                out.append(f"bloco {bid}: efeito sonoro «{so.get('desc')}» sem na_palavra (nem no som nem na cobertura do {so.get('m')})")
+        # 22/12 (açougue): o efeito sonoro sem na_palavra NÃO derruba a direção: ele cai no ataque da imagem do `m` dele e, sem imagem,
+        # sai com aviso (sons_reais.py). Uma direção de US$ 0,74 foi descartada só por isto.
         ancs = b.get("na_palavra") if isinstance(b.get("na_palavra"), dict) else {}
         for k in TIPOS_ANCORA:
             if b.get(k) and not ancs.get(k):
