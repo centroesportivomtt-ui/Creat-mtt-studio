@@ -300,6 +300,57 @@ def tirar(edl: dict, camada: dict) -> None:
     edl["motion"] = [x for x in edl.get("motion") or [] if x is not camada]
 
 
+TEXTO_DITO = ("rotulo", "palavra_tela")
+VIZINHA_S = 1.5              # texto até isto antes ou depois da palavra dele ainda é daquela fala
+_SEM_PESO = frozenset(("so", "por", "apenas", "r", "de", "da", "do", "das", "dos", "a", "o", "as", "os", "e", "em", "na", "no", "um", "uma", "pra", "para", "com", "hoje", "ja",
+                       "aqui", "que", "ta", "ate"))
+
+
+def textos_fora_da_hora(edl: dict) -> list[dict]:
+    """22/12 (batida, v18): a etiqueta «MAÇÃ FUJI» entrou enquanto a fala dizia «tomate». A direção a prendeu em «uma sanfuge» (a
+    transcrição errada de «maçã Fuji»); corrigida a legenda, a âncora não existia mais e a etiqueta caiu no começo do bloco. Texto sem
+    âncora achada cujas palavras a fala diz, TODAS e juntas, só em outro momento: [{"id", "texto", "de", "t"}] (t = início da palavra)."""
+    pal = sorted(((edl.get("legendas") or {}).get("palavras") or []), key=lambda w: w[0])
+    from motor.etapas.qa.legenda_palavras import fichas
+    ditas = [(f, float(w[0]), float(w[1])) for w in pal for f in fichas(w[2])]
+    out = []
+    for m in edl.get("motion") or []:
+        anc = m.get("ancora")
+        if m.get("modelo") not in TEXTO_DITO or not isinstance(anc, dict) or anc.get("achou") or _num(m.get("de")) is None or _num(m.get("ate")) is None:
+            continue
+        pr = m.get("props") if isinstance(m.get("props"), dict) else {}
+        texto = " ".join(str(x) for x in (pr.get("titulo"), pr.get("texto")) if x)
+        alvo = [f for f in fichas(texto) if f not in _SEM_PESO]
+        if not alvo or not any(len(f) > 2 and not f.isdigit() for f in alvo):       # só número («2,99» é dito várias vezes) não diz de quem é
+            continue
+        vezes = []
+        for i in range(len(ditas)):
+            jan = [d for d in ditas[i:i + len(alvo) + 2]]
+            if ditas[i][0] in alvo and set(alvo) <= {d[0] for d in jan} and jan[-1][1] - jan[0][1] < 4.0:
+                vezes.append(ditas[i][1])
+        if vezes and not any(float(m["de"]) - VIZINHA_S <= t <= float(m["ate"]) + 0.3 for t in vezes):
+            out.append({"id": m.get("id"), "texto": texto[:60], "de": round(float(m["de"]), 3), "t": min(vezes, key=lambda t: abs(t - float(m["de"])))})
+    return out
+
+
+def por_na_hora(edl: dict) -> list[str]:
+    """Leva cada texto fora da hora para a palavra dele, com o som; o que não couber no filme sai. No lugar; depois dela vale a grade."""
+    avisos = []
+    for x in textos_fora_da_hora(edl):
+        m = next(k for k in edl["motion"] if k.get("id") == x["id"])
+        novo, d = max(0.0, x["t"] - ANTECIPA), float(m["ate"]) - float(m["de"])
+        ate = min(novo + d, _num(edl.get("duracao")) or novo + d)
+        if ate - novo < TEXTO_MIN:
+            tirar(edl, m)
+            avisos.append(f"{x['id']} saiu: «{x['texto']}» é dito no fim do filme e não sobra tempo para ler")
+            continue
+        _mover_som(edl, m, novo)
+        m["de"], m["ate"] = round(novo, 3), round(ate, 3)
+        m["ancora"] = {**(m.get("ancora") or {}), "t_palavra": round(x["t"], 3), "achou": True}
+        avisos.append(f"{x['id']} foi para {_br(novo)} s: «{x['texto']}» entrava enquanto a fala dizia outra coisa")
+    return avisos
+
+
 def arrumar(edl: dict) -> list[str]:
     """Aplica a grade no EDL (no lugar) e devolve os avisos, em frase que o dono lê. Nesta ordem:
     1. recusa camada que termina antes de começar ou tem duração zero (sai do filme, com aviso);
@@ -311,6 +362,8 @@ def arrumar(edl: dict) -> list[str]:
     mot = edl.get("motion")
     if not isinstance(mot, list):
         return avisos
+    avisos += por_na_hora(edl)
+    mot = edl["motion"]
     dur = _num(edl.get("duracao"))
     for m in invalidas(mot):
         mot.remove(m)

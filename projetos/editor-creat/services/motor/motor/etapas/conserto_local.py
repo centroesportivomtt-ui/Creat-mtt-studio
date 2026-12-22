@@ -1182,7 +1182,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
         if notas:
             novo["legendas"] = corr["legendas"]
             feitos += notas
-        elif not notas_ouv:
+        from motor.etapas import camadas as _CAM                # 22/12: a etiqueta presa numa palavra que a transcrição errou vai para a palavra certa
+        notas_txt = _CAM.arrumar(novo) if _CAM.textos_fora_da_hora(novo) else []
+        feitos += notas_txt
+        if not notas and not notas_ouv and not notas_txt:
             restantes.append("legenda_palavras")
             DIAGNOSTICO["legenda_palavras"] = "as palavras do relatório não estão mais na legenda (o filme mudou): a conferência mede de novo"
     notas_preco: list[str] = []

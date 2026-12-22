@@ -765,6 +765,9 @@ def etapa_montagem(ctx) -> dict:
         preco_proibido.aplicar(edl, arm.ler_json(f"projetos/{p}/pedido.json") if arm.existe(f"projetos/{p}/pedido.json") else None)
     except (ValueError, OSError) as e:
         print(f"[montagem] não li o pedido para conferir preço proibido: {type(e).__name__}", flush=True)
+    from motor.etapas import camadas as CAM                 # 22/12: etiqueta fora da palavra dela vai para o lugar em toda montagem
+    if CAM.textos_fora_da_hora(edl):
+        edl.setdefault("origem", {}).setdefault("avisos", []).extend(CAM.arrumar(edl))
     from motor.etapas.montagem import invariantes as INV    # 21/12 (varredura de 206 EDLs): as invariantes do render, gravadas
     notas_inv, probs_inv = INV.consertar(edl)                # no EDL que a conferência lê (plano mínimo, pisca preto, camadas fora)
     if notas_inv:
