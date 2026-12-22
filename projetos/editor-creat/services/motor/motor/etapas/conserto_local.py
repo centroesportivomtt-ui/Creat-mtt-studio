@@ -2649,8 +2649,11 @@ def _fala_da_tese(edl: dict, v: dict) -> str | None:
     return None
 
 
-def _efeito_do_auge(edl: dict, a: float, b: float) -> str | None:
-    """22/12: o efeito do conceito no bloco mais intenso do filme mora em [a, b)? Sem a fala dele a piada (ou a virada) some."""
+def _efeito_do_nucleo(edl: dict, a: float, b: float) -> str | None:
+    """22/12: mora em [a, b) um efeito que o filme não pode perder calado? O do bloco mais intenso (sem a fala dele a piada some) e, fora
+    da volta final, a janela que vira tela em qualquer bloco: ela é núcleo do conceito, e quem a põe em outro lugar é o diretor. Na
+    volta final a regra é a da produção: sai com o aviso nos riscos."""
+    final = bool((edl.get("origem") or {}).get(VOLTA_FINAL_ORIGEM))
     def forca(x):
         try:
             return int(x.get("intensidade") or 0)
@@ -2659,7 +2662,9 @@ def _efeito_do_auge(edl: dict, a: float, b: float) -> str | None:
     topo = max((forca(x) for x in edl.get("blocos") or []), default=0)
     auges = {x.get("id") for x in edl.get("blocos") or [] if topo and forca(x) == topo}
     for it in (edl.get("origem") or {}).get("itens_pedido") or []:
-        if not isinstance(it, dict) or it.get("desistido") or not it.get("ref") or it.get("bloco") not in auges:
+        if not isinstance(it, dict) or it.get("desistido") or not it.get("ref"):
+            continue
+        if it.get("bloco") not in auges and (final or it.get("efeito") != "janela_tela"):
             continue
         q = it.get("quando") or []
         if len(q) == 2 and None not in q and min(float(q[1]), b) - max(float(q[0]), a) >= 0.5 * (float(q[1]) - float(q[0])) > 0:
@@ -2695,9 +2700,9 @@ def pode_tirar(edl: dict, v: dict) -> tuple[bool, str]:
     if tese:
         return False, f"é a frase que o filme mostra ({tese})"
     a, b = float(v["t0"]), float(voz[i + 1]["t0"])
-    auge = _efeito_do_auge(edl, a, b)
-    if auge:
-        return False, f"é onde acontece o auge do filme ({auge})"
+    nucleo = _efeito_do_nucleo(edl, a, b)
+    if nucleo:
+        return False, f"é onde acontece a ideia central do filme ({nucleo})"
     dur = float(edl.get("duracao") or 0)
     if dur <= 0 or (b - a) > TIRAR_MAX_FRACAO * dur:
         return False, f"o trecho é mais de {TIRAR_MAX_FRACAO:.0%} do filme"
@@ -2782,24 +2787,14 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
         if isinstance(it, dict) and isinstance(it.get("quando"), list) and len(it["quando"]) == 2:
             it["quando"] = [f(it["quando"][0]), f(it["quando"][1])]
     if edl.get("efeitos"):                                    # 17/12 (prova 5): os efeitos-assinatura andam com o filme
-        efs, foram = [], set()
+        efs = []
         for ef in edl["efeitos"]:
             if a <= float(ef["de"]) and float(ef["ate"]) <= b:
-                foram.add(str(ef.get("id")))
                 continue
             ef["de"], ef["ate"] = f(ef["de"]), f(ef["ate"])
             if ef["ate"] - ef["de"] > 0.3:
                 efs.append(ef)
-            else:
-                foram.add(str(ef.get("id")))
         edl["efeitos"] = efs
-        # 22/12 (p_484280532a v5: «o efeito sumiu do filme (não está mais no EDL)» segurou a entrega): quem tirou a fala diz por que o
-        # efeito dela saiu; a conferência não cobra o que o próprio editor tirou, e o núcleo que sai vai para os riscos da versão
-        for it in (edl.get("origem") or {}).get("itens_pedido") or []:
-            if isinstance(it, dict) and it.get("ref") and str(it["ref"]) in foram and not it.get("desistido"):
-                it["desistido"] = "a fala onde ele acontecia saiu do filme (não havia corte limpo nela)"
-        if foram:
-            marcar_nucleo(edl)
     for lista in ("fx", "sfx"):
         if lista in edl:
             edl[lista] = [dict(x, t=f(x["t"])) for x in edl[lista] or [] if not (a <= float(x["t"]) < b)]
@@ -3227,7 +3222,20 @@ def tirar_trecho(edl: dict, v: dict) -> str:
     i = next(k for k, x in enumerate(voz) if x.get("id") == v.get("id"))
     a, b = float(v["t0"]), float(voz[i + 1]["t0"])
     edl["voz"] = [x for x in edl.get("voz") or [] if x.get("id") != v.get("id")]
+
+    def no_ar() -> set:
+        return {str(x.get("id")) for lista in ("efeitos", "motion") for x in edl.get(lista) or [] if isinstance(x, dict)}
+    antes = no_ar()
     d = _tirar_janela(edl, a, b)
+    # 22/12 (p_484280532a v5: «o efeito sumiu do filme (não está mais no EDL)»): quem tirou a FALA diz por que o efeito dela saiu, e o
+    # núcleo que sai vai para os riscos. Só aqui: ponta aparada, com a fala ainda no filme, não desobriga ninguém do efeito
+    foram = antes - no_ar()
+    perdeu = [it for it in (edl.get("origem") or {}).get("itens_pedido") or []
+              if isinstance(it, dict) and it.get("ref") and str(it["ref"]) in foram and not it.get("desistido")]
+    for it in perdeu:
+        it["desistido"] = "a fala onde ele acontecia saiu do filme (não havia corte limpo nela)"
+    if perdeu:
+        marcar_nucleo(edl)
     # o bloco que ficou sem fala nenhuma sai da lista; o resto dele (a entrada antes da peça) fica com o bloco seguinte
     bid, blocos = v.get("bloco"), edl.get("blocos") or []
     k = next((j for j, bl in enumerate(blocos) if bl.get("id") == bid), None)
@@ -3811,7 +3819,7 @@ def _na_palavra_do_item(edl: dict, it: dict, dur: float) -> tuple[dict, float, f
     b = next((x for x in edl.get("blocos") or [] if x.get("id") == it.get("bloco")), None)
     jan = (float(b["t0"]), float(b["t1"])) if b else None
     a = CAM.achar(alvo, [[float(w[0]), float(w[1]), str(w[2])] for w in pal], perto=jan[0] if jan else 0.0, janela=jan)
-    if not a["achou"]:
+    if not a["achou"] or (jan and not jan[0] - 0.05 <= float(a["t"]) < jan[1] + 0.05):       # dita só em outro bloco: não é a hora dele
         return None
     t = CAM.instante(a)
     v = next((x for x in edl.get("voz") or [] if float(x["t0"]) - 0.05 <= a["t"] < float(x["t1"])), None)

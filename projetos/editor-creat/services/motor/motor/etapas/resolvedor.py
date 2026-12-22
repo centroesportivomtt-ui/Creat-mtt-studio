@@ -1138,7 +1138,7 @@ class Resolvedor:
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
         blocos, voz, cobs = [], [], []
-        janelas_fala = {}
+        janelas_fala, janelas_chave = {}, {}
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
         for bi, b in enumerate(self.d["blocos"]):
             if bi > 0:
@@ -1176,6 +1176,7 @@ class Resolvedor:
                                 "fade_fim": col[2], "fundo_de": fd.get("fundo_de"), "pos": fd.get("pos")})
                     t = t1
                 janelas_fala.setdefault(fd["id"], (f0, t, fd.get("imagem", "misto"), b))
+                janelas_chave[(b["id"], kf)] = (f0, t)      # 22/12: a mesma fala pode estar em dois blocos; esta é a DESTE bloco
                 if rf.get("fala_usada"):                    # cobertura/chip que citam a repetição também acham a janela
                     janelas_fala.setdefault(rf["fala_usada"], janelas_fala[fd["id"]])
                 t += self.r.get("gap_fala", 0.1)
@@ -1192,7 +1193,7 @@ class Resolvedor:
             blocos.append({"id": b["id"], "funcao": b["funcao"], "intensidade": b["intensidade"], "t0": round(b0, 4), "t1": round(t, 4)})
         fecho_t = t
         dur = round(fecho_t + self.m["fecho"]["dur"], 4)
-        return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "fecho_t": fecho_t, "duracao": dur}
+        return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "janelas_chave": janelas_chave, "fecho_t": fecho_t, "duracao": dur}
 
     # --- principal
     def _equipe_confirmada(self) -> set:
@@ -2756,6 +2757,18 @@ class Resolvedor:
                 melhor, nota_m = mid, nota
         return melhor
 
+    def _fala_no_bloco(self, L, b: dict, fid) -> tuple[list, tuple | None]:
+        """A fala `fid` DESTE bloco, quando ela se juntou à peça da anterior (`_layout`: a peça guarda em `chaves` todas as falas dela).
+        A mesma fala no gancho e no corpo: sem isto o efeito do corpo nascia em cima do gancho. -> (peças, (t0, t1)) ou ([], None)."""
+        for kf, fd in enumerate(b.get("falas") or []):
+            jan = (L.get("janelas_chave") or {}).get((b.get("id"), kf))
+            if fd.get("id") not in {fid, self._usadas_por.get(fid)} - {None} or not jan or jan[1] - jan[0] <= 0.05:
+                continue
+            vozes = [v for v in L["voz"] if (b.get("id"), kf) in (v.get("chaves") or [])]
+            if vozes:
+                return vozes, jan
+        return [], None
+
     def _fala_do_efeito(self, L, b: dict, fid, ef: dict, quem: str) -> tuple[list, tuple | None]:
         """22/12 (p_484280532a v5: «PEGA MARIDO» saindo da boca, o auge do filme, ficou de fora com «a fala onde ele acontece não está
         no filme», e a fala estava lá): onde está a fala `fid` quando nenhuma peça tem o nome dela.
@@ -2820,8 +2833,11 @@ class Resolvedor:
             fid = ef.get("sobre") or (falas[0] if falas else None)
             # 21/12: a mesma fala pode estar em dois blocos (gancho e corpo). Vale a do bloco do efeito; antes os dois efeitos nasciam
             # na primeira, um por cima do outro («PEGA MARIDO» duas vezes no mesmo lugar, Super Kal do açougue)
-            vozes = [v for v in L["voz"] if v["fala"] == fid and v.get("bloco") == b.get("id")] or [v for v in L["voz"] if v["fala"] == fid]
-            jan = None
+            vozes, jan = [v for v in L["voz"] if v["fala"] == fid and v.get("bloco") == b.get("id")], None
+            if not vozes:                                    # 22/12: junta à anterior: a peça tem outro nome, a fala é a deste bloco
+                vozes, jan = self._fala_no_bloco(L, b, fid)
+            if not vozes:
+                vozes = [v for v in L["voz"] if v["fala"] == fid]
             if not vozes:
                 vozes, jan = self._fala_do_efeito(L, b, fid, ef, quem)
             if not vozes and ef.get("_do_item"):

@@ -51,6 +51,18 @@ def test_a_piada_entra_na_palavra_mesmo_com_as_falas_juntas(base, monkeypatch):
         assert edl["efeitos"][0]["de"] == pytest.approx(_palavra(edl, "pega") - 0.1, abs=0.06)
 
 
+def test_a_mesma_fala_no_gancho_e_no_corpo_cada_efeito_no_seu_lugar(base, monkeypatch):
+    """Revisão de 22/12: com a fala do corpo junta à anterior, o efeito do corpo nascia em cima do gancho e era tirado como repetido."""
+    d = copy.deepcopy(base[3])
+    f = {"id": "F01.3", "de": None, "ate": None, "corrigir": None, "imagem": "falante"}
+    d["blocos"][0].update(falas=[f], chips=[], efeitos=[{"tipo": "texto_objeto", "texto": "O QUE É", "sobre": "F01.3", "dur": 1.2}])
+    edl = _resolver(base, d, True, monkeypatch)
+    e1, e2 = edl["efeitos"]
+    b2 = next(b for b in edl["blocos"] if b["id"] == "B2")
+    pegas = [float(p[0]) for p in edl["legendas"]["palavras"] if "pega" in str(p[2]).lower()]
+    assert len(pegas) == 2 and e1["de"] < b2["t0"] <= e2["de"] and e2["de"] == pytest.approx(pegas[1] - 0.1, abs=0.06)
+
+
 def test_fala_com_endereco_errado_vai_para_a_palavra_do_bloco_e_sem_palavra_fica_de_fora(base):
     d = copy.deepcopy(base[3])
     d["blocos"][1]["efeitos"][0]["sobre"] = "F01.9"
@@ -84,13 +96,35 @@ def test_a_fala_do_auge_nao_sai_sozinha_e_a_outra_sai_dizendo_o_que_levou():
     from motor.etapas.qa import pedido_atendido as PA
     edl = _filme()
     por = {v["id"]: v for v in edl["voz"]}
-    assert CL.pode_tirar(edl, por["V5"]) == (False, "é onde acontece o auge do filme (PEGA MARIDO sai da boca)")
-    assert CL.pode_tirar(edl, por["V4"]) == (True, "") and CL.pode_tirar(edl, por["V2"]) == (True, "")
+    assert CL.pode_tirar(edl, por["V5"]) == (False, "é onde acontece a ideia central do filme (PEGA MARIDO sai da boca)")
+    assert CL.pode_tirar(edl, por["V4"]) == (True, "")
+    # a janela é núcleo: na 1a versão a fala dela não sai (o diretor escolhe outro lugar); na volta final sai, com o aviso
+    assert "janela com o Prego" in CL.pode_tirar(edl, por["V2"])[1]
+    edl["origem"][CL.VOLTA_FINAL_ORIGEM] = True
+    assert CL.pode_tirar(edl, por["V2"]) == (True, "") and not CL.pode_tirar(edl, por["V5"])[0]
     CL.tirar_trecho(edl, por["V2"])
     assert [e["id"] for e in edl["efeitos"]] == ["ef_B3_0"]
     linhas = {x["id"]: x for x in PA.conferir_itens_edl(edl)}
     assert linhas["janela"]["estado"] == "desistido" and linhas["piada"]["estado"] == "no_edl"       # não segura mais a entrega
     assert any("NÚCLEO DO CONCEITO FORA" in r and "janela" in r for r in edl["qa"]["riscos"])        # e não some calado
+
+
+def test_ponta_aparada_com_a_fala_no_filme_nao_desobriga_do_efeito():
+    from motor.etapas.qa import pedido_atendido as PA
+    edl = _filme()
+    edl["efeitos"][0].update(de=4.2, ate=4.7)
+    edl["origem"]["itens_pedido"][0]["quando"] = [4.2, 4.7]
+    CL._tirar_janela(edl, 4.1, 4.8)                          # só a ponta da fala V2: a fala segue no filme
+    linhas = {x["id"]: x for x in PA.conferir_itens_edl(edl)}
+    assert linhas["janela"]["estado"] == "nao_atendido" and "sumiu" in linhas["janela"]["motivo"]
+
+
+def test_titulo_atras_que_sai_com_a_fala_tambem_diz():
+    edl = _filme()
+    edl["motion"] = [{"id": "ef_B4_0", "modelo": "gancho", "atras": True, "de": 18.4, "ate": 20.0, "props": {}}]
+    edl["origem"]["itens_pedido"].append({"id": "t", "descricao": "título atrás", "efeito": "texto_atras", "bloco": "B4", "ref": "ef_B4_0", "entrou": True, "quando": [18.4, 20.0]})
+    CL.tirar_trecho(edl, next(v for v in edl["voz"] if v["id"] == "V6"))
+    assert "saiu do filme" in edl["origem"]["itens_pedido"][-1]["desistido"] and not edl["origem"]["itens_pedido"][0].get("desistido")
 
 
 def test_o_conserto_poe_a_piada_de_volta_na_palavra():
@@ -102,6 +136,7 @@ def test_o_conserto_poe_a_piada_de_volta_na_palavra():
     notas, falta = CL.consertar_itens_pedido(edl, [{"id": "piada", "descricao": it["descricao"], "estado": "nao_atendido", "motivo": it["motivo"]}])
     assert not falta and any("posto de novo" in n for n in notas), (notas, falta)
     e = edl["efeitos"][-1]
+    assert CL._na_palavra_do_item(edl, {**it, "bloco": "B4"}, 1.6) is None                    # dita só em outro bloco: não é a hora dele
     assert e["texto"] == "PEGA MARIDO" and e["plano"] == "P4" and e["de"] == pytest.approx(13.4, abs=0.02) and it["ref"] == e["id"]
 
 
