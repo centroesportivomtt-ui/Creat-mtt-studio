@@ -414,7 +414,10 @@ def _com_gesto(cam: np.ndarray, res: np.ndarray, marca: np.ndarray, k: int, k_cu
     """O resíduo de sempre, trocado pelo desvio da curva do gesto onde ele alcança (a média móvel espalha o gesto por meia janela)."""
     if not marca.any():
         return res
-    perto = np.convolve(marca.astype(float), np.ones(k // 2 * 2 + 1), "same") > 0
+    h = k // 2
+    # 22/12 (p_484280532a v5, P03 e P42, 21 quadros): com a janela maior que o plano, o modo "same" devolve o tamanho da JANELA, e a
+    # montagem caía. A conta inteira, recortada no tamanho do plano, é a mesma em plano comprido e certa em plano curto
+    perto = np.convolve(marca.astype(float), np.ones(2 * h + 1))[h:h + len(marca)] > 0
     out = res.copy()
     for j in range(cam.shape[1]):
         out[perto, j] = _curva(cam[:, j], k_curva)[perto]

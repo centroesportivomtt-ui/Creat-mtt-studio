@@ -26,6 +26,7 @@ cobre TODAS as posições da trajetória. Sem o YuNet: o enquadre fixo de antes,
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 import pathlib
@@ -42,6 +43,8 @@ from motor.etapas import rastro_fundo
 from motor.etapas.montagem import reframe as RF
 from motor.etapas.montagem.comum import (FPS_PADRAO, H_PADRAO, W_PADRAO, Fontes, _sem_recurso, filter_threads, hash_obj,
                                          interp_kf, meta, quadro)
+
+log = logging.getLogger(__name__)
 
 # p6 (27/11): buffer JPEG em 4:4:4 q95 (o 4:2:0 q96 dava 42 dB) e fim do cache de planos lidos pela metade (quadro congelado
 # que era reaproveitado em todas as versões); o p5 inteiro sai do cache uma vez.
@@ -2003,8 +2006,12 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                 return medir_saida(cv2, quadro9, afim9, nf, W, H, p, FPS, marcas)
 
             def liso(passos, gx=1.0, gy=1.0):
-                return planejar_lk(caminho_de(passos, gx, gy), sel, lambda x: [janela(k / max(1, nf - 1), x) for k in range(nf)], MULTS,
-                                   (m.w, m.h), (W, H), 0.12 * bw, FPS, transbordo9)
+                try:
+                    return planejar_lk(caminho_de(passos, gx, gy), sel, lambda x: [janela(k / max(1, nf - 1), x) for k in range(nf)], MULTS,
+                                       (m.w, m.h), (W, H), 0.12 * bw, FPS, transbordo9)
+                except Exception as e:  # noqa: BLE001 - 22/12: um caminho que não fecha não derruba o filme; ficam as outras saídas
+                    log.warning("plano %s: caminho liso não saiu (%s: %s)", p.get("id"), type(e).__name__, str(e)[:160])
+                    return {"d": None, "ds": None, "mult": 1.0, "previsto": None, "transbordo_px": 0.0, "notas": [f"caminho liso não saiu ({type(e).__name__})"]}
             # sem fundo que se siga (parede lisa, borrão), o caminho dele é quase todo inventado entre os vizinhos: vale o da imagem
             # inteira. e_1520 de 5 a 8 s: 45 de 89 quadros sem medida, e nenhum LK saía melhor do que a gravação de 27 px
             medidos = sum(x is not None for x in rastro.passos) / len(rastro.passos)

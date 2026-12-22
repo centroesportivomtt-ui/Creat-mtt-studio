@@ -120,7 +120,7 @@ def test_copia_do_indice_no_motor_igual_a_do_kit():
 def test_indice_real_monta_e_acha_porta_malas(dados, sem_internet):  # noqa: F811
     """A cópia real (7.546 sons) monta no cache e responde em pt, sem rede."""
     con = IX.abrir(None)
-    assert con.execute("SELECT count(*) FROM sons").fetchone()[0] == 7546
+    assert con.execute("SELECT count(*) FROM sons").fetchone()[0] == 7546 + 41                 # o banco da Sonniss e as gravações CC0
     mala = SR.escolher(con, {"desc": "porta-malas abrindo"}, papel="pontual", necessario_s=1.0)
     assert mala and all("trunk" in r["nome"].lower() or "tailgate" in r["nome"].lower() or "hatch" in r["nome"].lower() for r in mala)
     agua = SR.escolher(con, {"desc": "água de riacho", "busca": "creek water flowing"}, papel="ambiente", necessario_s=12.0)

@@ -11,7 +11,8 @@ script; a relevância é daqui.
 Onde o índice vive:
 - em produção o build do Railway só enxerga `projetos/editor-creat`, então o motor leva uma CÓPIA de `indice.jsonl.gz`
   (2,7 MB, só metadados, nenhum áudio) ao lado deste arquivo. Na primeira consulta ele monta
-  `<dados>/cache/sons_reais/indice.sqlite` só com as linhas `principal=1` (espelhos ficam fora), a mesma tabela `sons` e o
+  `<dados>/cache/sons_reais/indice.sqlite` com ele e com o `cc0.json` (gravações CC0 do archive.org que o banco da Sonniss não
+  tem, com a ficha de licença de cada uma), só com as linhas `principal=1` (espelhos ficam fora), a mesma tabela `sons` e o
   FTS5 `busca`. Grava num temporário e troca com `os.replace` (motor e worker dividem o volume). O sha256 do jsonl fica em
   `meta`; se a cópia mudar, o sqlite é refeito;
 - `EDITOR_SFX_BANCO=<caminho.sqlite>` passa por cima (o índice do kit, em desenvolvimento).
@@ -31,7 +32,8 @@ import threading
 from motor.sons_reais import relevancia as RV
 
 JSONL = pathlib.Path(__file__).with_name("indice.jsonl.gz")
-VERSAO_INDICE = "2"
+CC0 = "cc0.json"                      # ao lado do jsonl: gravações CC0 que completam o banco (ids a partir de 900001)
+VERSAO_INDICE = "3"
 COLUNAS = ("id", "item", "pacote", "principal", "biblioteca", "nome", "caminho", "caminho_wav", "caminho_flac", "tam_wav", "tam_flac",
            "dur_s", "canais", "item_flac", "url_wav", "url_flac", "categorias", "risco_voz", "md5_wav", "md5_flac")
 RANKING = "bm25(busca, 6.0, 2.0, 3.0, 0.0)"
@@ -182,6 +184,33 @@ def _sha256(p: pathlib.Path) -> str:
     return _VISTO[k]
 
 
+def _sha_fontes(jsonl: pathlib.Path) -> str:
+    """A impressão digital do que monta o índice: o jsonl e, se houver, o cc0.json ao lado dele."""
+    extra = pathlib.Path(jsonl).with_name(CC0)
+    return _sha256(jsonl) + (f"+{_sha256(extra)[:16]}" if extra.exists() else "")
+
+
+def _som_cc0(id_banco: int, jsonl: pathlib.Path | None) -> tuple[dict, dict] | None:
+    p = pathlib.Path(jsonl or JSONL).with_name(CC0)
+    if int(id_banco) < 900001 or not p.exists():
+        return None
+    d = json.loads(p.read_text(encoding="utf-8"))
+    s = next((x for x in d["sons"] if x["id"] == int(id_banco)), None)
+    return (d, s) if s else None
+
+
+def ficha_cc0(id_banco: int, jsonl: pathlib.Path | None = None) -> dict | None:
+    """{licenca, licenca_url, autor, pagina} de uma gravação CC0; None = é da Sonniss."""
+    a = _som_cc0(id_banco, jsonl)
+    return {"licenca": a[0]["licenca"], **a[0]["itens"][a[1]["item"]]} if a else None
+
+
+def sha256_cc0(id_banco: int, jsonl: pathlib.Path | None = None) -> str | None:
+    """SHA-256 do WAV inteiro, da ficha CC0; None = o índice da Sonniss só tem MD5."""
+    a = _som_cc0(id_banco, jsonl)
+    return a[1]["sha256"] if a else None
+
+
 def _linha(j: dict) -> tuple:
     cats = j.get("categorias") or []
     cats = " ".join(cats) if isinstance(cats, list) else str(cats)
@@ -195,7 +224,7 @@ def montar(jsonl: pathlib.Path, destino: pathlib.Path) -> dict:
     jsonl, destino = pathlib.Path(jsonl), pathlib.Path(destino)
     if not jsonl.exists():
         raise IndiceIndisponivel(f"índice de sons reais ausente ({jsonl.name})")
-    sha = _sha256(jsonl)
+    sha = _sha_fontes(jsonl)
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_name(f".{destino.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.unlink(missing_ok=True)
@@ -224,6 +253,8 @@ def montar(jsonl: pathlib.Path, destino: pathlib.Path) -> dict:
                         _inserir(con, lote)
                         n += len(lote)
                         lote = []
+            if jsonl.with_name(CC0).exists():
+                lote += [_linha(x) for x in json.loads(jsonl.with_name(CC0).read_text(encoding="utf-8"))["sons"]]
             _inserir(con, lote)
             n += len(lote)
             con.executemany("INSERT INTO meta VALUES (?,?)", [("fonte_sha256", sha), ("versao", VERSAO_INDICE), ("linhas", str(n)), ("fts5", "1")])
@@ -274,7 +305,7 @@ def abrir(cfg=None, jsonl: pathlib.Path | None = None) -> sqlite3.Connection:
             raise IndiceIndisponivel(f"índice de sons reais ausente ({fonte.name})")
         with _TRAVA:
             try:
-                sha = _sha256(fonte)
+                sha = _sha_fontes(fonte)
                 m = _meta(p) if p.exists() else {}
                 if m.get("fonte_sha256") != sha or m.get("versao") != VERSAO_INDICE:
                     montar(fonte, p)

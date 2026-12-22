@@ -1,4 +1,5 @@
 """M6: download educado e cache dos sons reais, contra um servidor HTTP LOCAL (nenhum teste sai para a internet)."""
+import hashlib
 import io
 import json
 import threading
@@ -229,3 +230,52 @@ def test_cache_respeita_o_teto(banco, cfg, ouvido):
     assert SR.limpar_cache(cache, so_b + 0.01) == 0                                    # usados agora: protegidos (filme rodando)
     assert SR.limpar_cache(cache, so_b + 0.01, protege_s=0) > 0                        # o mais antigo (101) sai primeiro
     assert not list(cache.glob("101_*")) and list(cache.glob("110_*.flac")) and (cache / "indice.sqlite").exists()
+
+
+def test_som_acusado_uma_vez_e_ouvido_de_novo_depois_da_semana(banco, cfg, ouvido, monkeypatch):
+    """A segunda confirmação tem de ser outra escuta: o veredito guardado no cache não conta duas vezes."""
+    con = _con()
+    it = item_de(con, [101])
+    ouvido.com_voz = {"101"}
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"] == []
+    cache = SR.pasta_cache(cfg)
+    assert SR.ler_com_voz(cache) == {101}
+    for f in (cache / "com_voz.json", SR.ler_cache(cache, it)[0].with_suffix(".json")):     # passa a semana
+        d = json.loads(f.read_text())
+        for m in (d.get("medidas") or {"voz": d.get("voz")}).values():
+            m["quando"] -= 8 * 86400
+            if "ate" in m:
+                m["ate"] -= 8 * 86400
+        f.write_text(json.dumps(d))
+    ouvido.com_voz = set()                                                            # a primeira escuta tinha errado
+    n = len(ouvido.chamadas)
+    rel = SR.preparar({"sons_reais": [it]}, cfg)
+    assert [x["id_banco"] for x in rel["itens"]] == [101] and len(ouvido.chamadas) == n + 1
+    assert SR.ler_com_voz(cache) == set()
+
+
+def test_limpo_pela_regua_anterior_com_fala_no_som_e_ouvido_de_novo(banco, cfg, ouvido):
+    """A régua 2 deixava passar a frase repetida: quem tinha fala medida volta a ser ouvido uma vez pela régua nova."""
+    con = _con()
+    it = item_de(con, [101])
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"]
+    p = SR.ler_cache(SR.pasta_cache(cfg), it)[0].with_suffix(".json")
+    d = json.loads(p.read_text())
+    d["voz"].update(regra=2, fala_s=1.66)
+    p.write_text(json.dumps(d))
+    ouvido.com_voz = {"101"}
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"] == [] and SR.ler_com_voz(SR.pasta_cache(cfg)) == {101}
+
+
+@pytest.mark.parametrize("certo", [True, False])
+def test_arquivo_inteiro_cc0_confere_o_sha256_da_ficha(banco, cfg, ouvido, monkeypatch, certo):
+    con = _con()
+    it = item_de(con, [107], papel="pontual", t0=2.0, t1=4.0, desc="porta-malas abrindo")
+    assert it["trecho"] is None
+    sha = hashlib.sha256(banco["audio"][(107, "wav")][1]).hexdigest() if certo else "0" * 64
+    monkeypatch.setattr(IX, "sha256_cc0", lambda i, jsonl=None: sha)
+    rel = SR.preparar({"sons_reais": [it]}, cfg)
+    if certo:
+        assert rel["itens"] and SR.ler_cache(SR.pasta_cache(cfg), it)[1]["sha256_fonte"] == sha
+    else:
+        assert rel["itens"] == [] and "SHA-256" in rel["faltaram"][0]["motivo"] and SR.ler_cache(SR.pasta_cache(cfg), it) is None

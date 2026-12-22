@@ -38,6 +38,7 @@ from motor.sons_reais import baixar as BX
 from motor.sons_reais import conceitos as CO
 from motor.sons_reais import indice as IX
 from motor.sons_reais import relevancia as RV
+from motor.sons_reais import voz as VZ
 from motor.sons_reais.indice import IndiceIndisponivel, pasta_cache
 
 LICENCA = {
@@ -52,7 +53,7 @@ PONTUAL_FLAC_MAX = 6_000_000       # FLAC inteiro só até 6 MB
 PONTUAL_WAV_MAX = 12_000_000       # sem FLAC pequeno: o WAV inteiro (com MD5) até 12 MB; acima, trecho WAV de até 8 s
 PONTUAL_MAX_S = 8.0
 AMBIENTE_MAX_S = 60.0              # o que passar disso vira laço na mixagem
-PALAVRAS_VOZ = 3                   # a mesma régua do tom_sala_sem_voz
+PALAVRAS_VOZ = VZ.PALAVRAS
 NIVEL_MIN_DB = -60.0               # ambiente baixado mais baixo que isto (RMS) é quase mudo: subir viraria chiado
 PICO_MIN_DB = -50.0                # pontual com pico abaixo disto não tem pancada nenhuma
 PROTEGE_S = 3600.0                 # o cache não apaga som usado (nem .tmp criado) há menos de 1 h: pode ser de um filme rodando
@@ -174,6 +175,7 @@ def escolher(con, pedido: dict, *, papel: str, necessario_s: float, excluir: set
         a_dedo = _a_dedo(con, achou[0], papel, necessario_s, fora)
         if achou[1] and pedido.get("busca"):                # o pedido diz mais que o conceito: vale se o banco tem tudo
             out = [r for r in _buscar_filtrado(con, pedido["busca"], papel, necessario_s, fora) if r["modo"] == "and"][:1]
+            out = [next((d for d in a_dedo if d["id"] == r["id"]), r) for r in out]      # a mesma gravação: com o corte da curadoria
         out += [r for r in a_dedo if r["id"] not in {x["id"] for x in out}]
         if out or not achou[0][papel]:                      # objeto não é lugar (nem o contrário): fica mudo
             return out[:n]
@@ -316,7 +318,7 @@ def guardar(cache: pathlib.Path, c: dict, dados: bytes, info: dict, papel: str |
     os.replace(tmp, arq)
     meta = {"id_banco": int(c["id_banco"]), "md5_fonte": c.get("md5"), "formato": c["formato"], "trecho": c.get("trecho"),
             "sha256_local": _sha256(arq), "canais": canais, "taxa": int(taxa), "bits": bits or info.get("bits"),
-            "verificacao": info.get("verificacao"), "md5": c.get("md5") if info.get("verificacao") == "md5" else None,
+            "verificacao": info.get("verificacao"), "md5": c.get("md5") if info.get("verificacao") == "md5" else None, "sha256_fonte": info.get("sha256"),
             "duracao_s": round(len(x) / SR, 3), "voz": {"palavras": None, "verificado": False}, "baixado_em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     _gravar_json(meta_p, meta)
     return arq, meta
@@ -363,18 +365,45 @@ def limpar_cache(cache: pathlib.Path, limite_mb: float, *, protege_s: float = PR
     return apagado
 
 
-def ler_com_voz(cache: pathlib.Path) -> set[int]:
+QUARENTENA_S = 7 * 86400.0         # som com voz confirmada uma vez sai de cena por uma semana
+CONFIRMA_S = 86400.0               # a segunda confirmação só vale se for outra escuta, pelo menos um dia depois
+
+
+def _lista_voz(cache: pathlib.Path) -> dict:
+    """{id: {vezes, ate, quando, texto}}. A lista antiga (só `ids`, feita com uma escuta só) não vale mais: quem estava lá volta a
+    ser ouvido, agora com duas provas, antes de entrar em qualquer filme."""
     try:
-        return {int(x) for x in json.loads((cache / "com_voz.json").read_text(encoding="utf-8")).get("ids", [])}
-    except (OSError, ValueError, AttributeError):
-        return set()
+        d = json.loads((cache / "com_voz.json").read_text(encoding="utf-8"))
+        return {str(int(k)): dict(v) for k, v in (d.get("medidas") or {}).items()} if int(d.get("regra") or 0) >= 2 else {}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
 
 
-def marcar_com_voz(cache: pathlib.Path, ids) -> None:
-    """Lista negra persistente: som com voz nunca mais é escolhido (preparação, QA e a correção automática da direção)."""
+def _bloqueado(m: dict, agora: float) -> bool:
+    return int(m.get("vezes") or 0) >= 2 or float(m.get("ate") or 0) > agora
+
+
+def ler_com_voz(cache: pathlib.Path) -> set[int]:
+    """Ids fora de cena agora: em quarentena, ou confirmados duas vezes (estes para sempre)."""
+    agora = time.time()
+    return {int(k) for k, m in _lista_voz(cache).items() if _bloqueado(m, agora)}
+
+
+def marcar_com_voz(cache: pathlib.Path, ids, textos: dict | None = None, *, confirmada: bool = True) -> None:
+    """Som com voz não volta tão cedo (preparação, QA e a correção automática da direção leem esta lista). Uma confirmação tira
+    por uma semana; a segunda, em outra escuta, tira para sempre. Nada é banido por uma medição só. `confirmada=False` (dúvida,
+    ou som que não deu para re-ouvir): só a semana, sem contar como confirmação."""
     cache.mkdir(parents=True, exist_ok=True)
-    atual = ler_com_voz(cache) | {int(i) for i in ids}
-    _gravar_json(cache / "com_voz.json", {"ids": sorted(atual)})
+    agora, lista = time.time(), _lista_voz(cache)
+    for i in ids:
+        m = lista.get(str(int(i))) or {"vezes": 0, "quando": 0.0}
+        if confirmada and agora - float(m.get("quando") or 0) >= CONFIRMA_S:
+            m["vezes"] = int(m.get("vezes") or 0) + 1
+            m["quando"] = agora
+        m["ate"] = agora + QUARENTENA_S
+        m["texto"] = str((textos or {}).get(int(i)) or m.get("texto") or "")[:80]
+        lista[str(int(i))] = m
+    _gravar_json(cache / "com_voz.json", {"regra": VZ.REGRA, "ids": sorted(int(k) for k, m in lista.items() if _bloqueado(m, agora)), "medidas": lista})
 
 
 # ---------------------------------------------------------------- voz escondida
@@ -394,53 +423,42 @@ def transcritor_local(cfg):
 CONF_PREPARO, CONF_QA = 0.4, 0.6     # o QA ouve o stem inteiro subido a -20 LUFS: exige mais certeza para não condenar à toa
 
 
-def contar_palavras(tr: dict | None, conf_min: float = CONF_PREPARO) -> list[str]:
-    if not tr:
-        return []
-    try:
-        from motor.provedores.transcricao_fw import eh_fantasma, normalizar
-    except Exception:  # noqa: BLE001
-        eh_fantasma, normalizar = (lambda _t: False), (lambda t: str(t).lower().strip())
-    out = []
-    for s in tr.get("segmentos") or []:
-        if eh_fantasma(s.get("texto", "")):
-            continue
-        for w in s.get("palavras") or []:
-            c = w[3] if len(w) > 3 and w[3] is not None else 1.0
-            n = normalizar(str(w[2]))
-            if n and c >= conf_min:
-                out.append(n)
-    return out
-
-
 def ouvir_voz(arq: pathlib.Path, transcritor, tmp: pathlib.Path, conf_min: float = CONF_PREPARO) -> dict:
-    """Transcreve o som com o nível normalizado (-20 LUFS, como o QA do tom de sala). {palavras, texto, verificado}."""
+    """Ouve o som com o nível normalizado (-20 LUFS, como o QA do tom de sala) e julga com duas provas (`voz.py`).
+    {verificado, veredito ("limpo", "duvida", "voz"), palavras (3 ou mais só quando não é limpo), texto, fala_s, motivo}."""
     import soundfile as sf
     if transcritor is None:
         return {"palavras": None, "texto": "", "verificado": False, "motivo": "sem transcritor local"}
     x, sr = sf.read(str(arq), dtype="float32", always_2d=True)
     x = x.mean(1)
     if float(np.abs(x).max()) < 1e-7:
-        return {"palavras": 0, "texto": "", "verificado": True}
+        return {"palavras": 0, "texto": "", "verificado": True, "veredito": "limpo", "fala_s": 0.0}
     try:
         import pyloudnorm as pyln
         lf = pyln.Meter(sr).integrated_loudness(x.astype(np.float64)) if len(x) > int(0.45 * sr) else float("-inf")
         g = 10 ** ((-20 - lf) / 20) if np.isfinite(lf) else 0.1 / (np.sqrt(np.mean(x ** 2)) + 1e-9)
     except Exception:  # noqa: BLE001
         g = 0.1 / (np.sqrt(np.mean(x ** 2)) + 1e-9)
+    x = np.clip(x * g, -1, 1).astype(np.float32)
     tmp.mkdir(parents=True, exist_ok=True)
-    alvo = tmp / f"_voz_{arq.stem}_{os.getpid()}.wav"
-    sf.write(str(alvo), np.clip(x * g, -1, 1), sr, subtype="PCM_16")
+
+    fala = VZ.fala_s(x, sr)
+
+    def escutar(y, n):
+        alvo = tmp / f"_voz_{arq.stem}_{os.getpid()}_{n}.wav"
+        sf.write(str(alvo), y, sr, subtype="PCM_16")
+        try:
+            return VZ.palavras_criveis(transcritor.transcrever(alvo, idioma="pt", palavras=True), conf_min, fala)
+        finally:
+            alvo.unlink(missing_ok=True)
     try:
-        r = transcritor.transcrever(alvo, idioma="pt", palavras=True)
+        todas, boas = escutar(x, 1)
+        r = VZ.julgar(todas, boas, fala, lambda: escutar(VZ.segunda_janela(x, sr), 2))
     except BaseException as e:  # noqa: BLE001 - MemoryError incluso; interrupção do processo sobe
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
         return {"palavras": None, "texto": "", "verificado": False, "motivo": f"a transcrição quebrou ({type(e).__name__})"}
-    finally:
-        alvo.unlink(missing_ok=True)
-    pal = contar_palavras(r, conf_min)
-    return {"palavras": len(pal), "texto": " ".join(pal)[:160], "verificado": True}
+    return {**r, "texto": r["texto"][:160], "verificado": True, "regra": VZ.REGRA}
 
 
 # ---------------------------------------------------------------- preparar (rede) e carregar (só cache)
@@ -494,6 +512,7 @@ def _resumo(it: dict, c: dict, k: int, origem: str, meta: dict, info: dict | Non
            "canais": meta.get("canais"), "url": c.get("url"), "trecho": c.get("trecho")}
     for campo in ("item", "pacote", "biblioteca", "nome"):
         out[campo] = (info or {}).get(campo) if k > 0 else it.get(campo)
+    out.update(IX.ficha_cc0(c["id_banco"]) or {"licenca": LICENCA["nome"]})
     return out
 
 
@@ -564,7 +583,7 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
                 try:
                     with s.trava():
                         if c.get("trecho") is None:
-                            dados, info = BX.arquivo_inteiro(s, c["url"], c.get("md5"), c.get("tam"))
+                            dados, info = BX.arquivo_inteiro(s, c["url"], c.get("md5"), c.get("tam"), sha256=IX.sha256_cc0(c["id_banco"]))
                         else:
                             if c["formato"] != "wav":
                                 raise BX.Indisponivel("trecho só existe em WAV", pendente=False)
@@ -586,17 +605,21 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
                     continue
             arq, meta = hit
             voz = meta.get("voz") or {}
-            if not voz.get("verificado"):
-                voz = ouvir_voz(arq, tr(), cache / "tmp")
+            acusado = int(voz.get("palavras") or 0) >= PALAVRAS_VOZ
+            outra_regra = voz.get("regra") != VZ.REGRA and (acusado or float(voz.get("fala_s") or 0) >= VZ.FALA_MIN_S)
+            if not voz.get("verificado") or outra_regra or (acusado and time.time() - float(voz.get("quando") or 0) >= CONFIRMA_S):
+                voz = ouvir_voz(arq, tr(), cache / "tmp")       # nunca ouvido, ou acusado pela régua antiga ou noutro dia: outra escuta
                 if voz.get("verificado"):
-                    meta["voz"] = {"palavras": voz["palavras"], "verificado": True, "texto": voz.get("texto", "")}
+                    meta["voz"] = {**{k: voz.get(k) for k in ("palavras", "verificado", "texto", "veredito", "fala_s", "regra")}, "quando": time.time()}
                     _gravar_json(arq.with_suffix(".json"), meta)
             if not voz.get("verificado"):
                 motivos.append(f"#{c['id_banco']}: voz não conferida ({voz.get('motivo') or 'sem transcritor'})")
                 continue
             if int(voz.get("palavras") or 0) >= PALAVRAS_VOZ:
-                novos_com_voz.add(c["id_banco"])
-                motivos.append(f"#{c['id_banco']}: tem voz ({voz['palavras']} palavras: «{str(voz.get('texto', ''))[:60]}»)")
+                if voz.get("veredito") != "duvida":             # na dúvida fica fora deste filme, sem ir para a lista
+                    novos_com_voz.add(c["id_banco"])
+                motivos.append(f"#{c['id_banco']}: {'pode ter' if voz.get('veredito') == 'duvida' else 'tem'} voz "
+                               f"({voz['palavras']} palavras: «{str(voz.get('texto', ''))[:60]}»)")
                 continue
             os.utime(arq)                               # cache por uso: o mais usado fica
             info_banco = IX.info(con, c["id_banco"]) if (con is not None and k > 0) else None

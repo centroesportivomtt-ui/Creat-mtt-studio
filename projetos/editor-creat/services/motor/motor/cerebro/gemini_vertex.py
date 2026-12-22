@@ -121,7 +121,11 @@ TEMPO_CHAMADA_PENSANDO_S = 540   # chamada que pensa no máximo e escreve uma di
 PRAZO_DIRECAO_S = 900        # direção: o teto da chamada inteira cabe uma chamada pensando e uma troca de modelo
 REMENDO_MIN_S = 240          # um remendo da direção inteira leva 3 a 6 min: com menos que isto ele só estouraria o prazo
 RESTO_MIN_S = 90             # sobra mínima do prazo para ainda valer outra chamada (refazer um nível abaixo, remendar o contrato)
-PRAZO_CRITICO_S = 600        # 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava
+# 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava.
+# 22/12 (p_484280532a, Gemini 4): o 1º modelo pendurou 540 s dos 600 e o seguinte ficou com 60 s: 10 min parados e crítica nenhuma.
+# Agora cabem as duas chamadas: a 1ª desiste em TEMPO_CRITICO_S e a 2ª (outro modelo, um nível de raciocínio abaixo) tem tempo.
+PRAZO_CRITICO_S = 900
+TEMPO_CRITICO_S = 480
 
 
 def nivel_pensar(modelo: str, rebaixar: int = 0) -> str | None:
@@ -409,6 +413,8 @@ class CerebroGemini:
                         cls._melhor = None
                         tentados.add(atual)
                         candidatos = outros
+                        if pensar:
+                            rebaixar += 1                      # 22/12: quem assume tem menos prazo: pensa um nível abaixo e chega
                         continue
                 else:                                           # queda rápida (DNS, conexão recusada): mais fôlego, espera curta
                     quedas += 1
@@ -460,7 +466,8 @@ class CerebroGemini:
                 raise
             return t, juntar_usos([e1.uso_pago, u2], refeito_por_limite=True)
 
-    def _direcao(self, sistema: str, catalogo_txt: str, cauda: list[str], esquema: dict, prazo_s: float | None = None) -> tuple[dict, dict]:
+    def _direcao(self, sistema: str, catalogo_txt: str, cauda: list[str], esquema: dict, prazo_s: float | None = None,
+                 tempo_s: float | None = None) -> tuple[dict, dict]:
         from motor.cerebro.anthropic_api import contrato_texto
         import jsonschema
         partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES, COBERTURA,
@@ -469,7 +476,7 @@ class CerebroGemini:
         # 21/12: o prazo é da direção INTEIRA (1ª resposta + remendos). Antes cada remendo ganhava o prazo todo de novo: no pior
         # caso a direção levava 3 x 900 s e o crítico 3 x 600 s, e o filme ficava parado em «o diretor está lendo o catálogo»
         fim = time.monotonic() + float(prazo_s or PRAZO_PADRAO_S)
-        texto, u = self._gerar_pensando(sistema, partes, max_saida=SAIDA_DIRECAO, prazo_s=prazo_s)
+        texto, u = self._gerar_pensando(sistema, partes, max_saida=SAIDA_DIRECAO, prazo_s=prazo_s, **({"tempo_s": tempo_s} if tempo_s else {}))
         usos.append(u)
 
         def total(**extra) -> dict:
@@ -492,7 +499,7 @@ class CerebroGemini:
             try:
                 texto, u = self._gerar_pensando(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
                                                           "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."],
-                                                max_saida=SAIDA_DIRECAO, prazo_s=resta)
+                                                max_saida=SAIDA_DIRECAO, prazo_s=resta, **({"tempo_s": tempo_s} if tempo_s else {}))
             except Exception as e:  # noqa: BLE001 - 09/12 (revisão): as chamadas anteriores já foram cobradas; o custo viaja na exceção
                 if isinstance(getattr(e, "uso_pago", None), dict):      # 21/12: e o remendo que estourou também foi cobrado
                     usos.append(e.uso_pago)
@@ -519,7 +526,7 @@ class CerebroGemini:
         cauda = [*olhos, pedido_txt, "DIREÇÃO PROPOSTA\n" + json.dumps(direcao, ensure_ascii=False) + "\n\nPROBLEMAS DO RESOLVEDOR\n"
                  + ("\n".join(f"- {p}" for p in problemas) if problemas else "- nenhum") + "\n\n" + prompts_texto("critico")]
         # 21/12: o crítico reescreve a direção inteira pensando no máximo; o prazo é o dele (com 150 s ele quase nunca chegava)
-        return self._direcao(sistema, catalogo_txt, cauda, esquema, prazo_s=PRAZO_CRITICO_S)
+        return self._direcao(sistema, catalogo_txt, cauda, esquema, prazo_s=PRAZO_CRITICO_S, tempo_s=TEMPO_CRITICO_S)
 
     def leve(self, *, tarefa: str, texto: str, esquema: dict | None = None) -> tuple[dict | str, dict]:
         instr = {"reprovacao": "O dono da creat.MTT reprovou uma versão com o motivo abaixo. Transforme em UMA regra de direção curta e UMA checagem verificável.",

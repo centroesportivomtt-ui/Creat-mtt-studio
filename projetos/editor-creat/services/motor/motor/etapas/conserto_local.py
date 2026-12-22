@@ -1281,7 +1281,8 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
                 DIAGNOSTICO["voz_externa"] = "; ".join(porque_vf[:4])
             if notas_vf and "fala_cortada" in barram:
                 # a ponta aparada já passou nas réguas de corte: o problema de fala cortada dessa mesma ponta não existe mais
-                fora_p = {(x["id"], "fim" if x["ponta"] == "s1" else "inicio") for x in novo["origem"]["pontas_firmes"] if x.get("voz_de_fora")}
+                fora_p = {(x["id"], "fim" if x["ponta"] == "s1" else "inicio") for x in (novo.get("origem") or {}).get("pontas_firmes") or []
+                          if x.get("voz_de_fora")}
                 v_fc = barram["fala_cortada"].get("valor")
                 if isinstance(v_fc, dict) and v_fc.get("problemas"):
                     ficam = [x for x in v_fc["problemas"] if (x.get("id"), x.get("onde")) not in fora_p]
@@ -3064,6 +3065,64 @@ def ponto_sem_voz_de_fora(edl: dict, v: dict, achado: dict, conhecidos: list, ou
             else "a voz de fora está colada na palavra, sem um corte que passe nas réguas"}
 
 
+# 22/12 (p_484280532a v4, o mesmo C02 11,09-11,31 s): o murmúrio começa em cima do fim de «Kal» e não há vale para cortar. Medido na
+# gravação: a vogal a -9 dB, a cauda a -25 dB em 11,00-11,08 s e o murmúrio a -26 dB até 11,31 s. Onde o corte não passa, o volume SÓ
+# do pedaço desce (`motor/etapas/abafo.py`, na montagem e na conferência): a peça, a legenda e os tempos do filme não mudam.
+ABAFA_DB = (-14.0, -20.0, -26.0)  # o mais leve que resolve
+ABAFA_MAX_S = 0.6                 # mais que isso é conversa, não murmúrio: outro trecho
+ABAFA_FRACO_DB = 9.0              # só o que já está bem abaixo da fala (o mesmo degrau de `audio_fala.vozes_de_fora`)
+
+
+def abafar_voz_de_fora(v: dict, achado: dict, conhecidos: list, ouvido: _Ouvido, refs: tuple) -> dict:
+    """O volume que faz a voz de fora de `achado` sumir sem mexer no corte -> {"abafa": [a, b, dB]} ou {"porque"}. O trecho tem de
+    estar FORA das palavras da fala: depois da última, antes da primeira ou entre duas palavras seguidas do texto, todas na
+    transcrição (texto com palavra que a transcrição não ouviu ali não prova nada)."""
+    import numpy as np
+
+    from motor.etapas import abafo
+    from motor.etapas import audio_vales as AV
+    from motor.etapas.qa import fala_cortada as FC
+    from motor.etapas.qa import voz_externa as VE
+    if achado.get("regua") not in VF_REGUAS or not isinstance(achado.get("s"), (list, tuple)) or len(achado["s"]) != 2:
+        return {"porque": "a voz de fora é a peça inteira"}
+    a, b = float(achado["s"][0]), float(achado["s"][1])
+    if b - a > ABAFA_MAX_S:
+        return {"porque": f"a voz de fora dura {b - a:.2f} s, comprida demais para baixar o volume".replace(".", ",")}
+    f = ouvido.fonte(v["fonte"])
+    if f is None or not f[2] or not v.get("texto"):
+        return {"porque": "sem a transcrição da fonte para saber onde estão as palavras"}
+    _, off, pal, x = f
+    s0, s1 = float(v["s0"]), FC.fim_na_fonte(v)
+    ws, T = _palavras_da_fala(v, pal, s0, s1), AV._tok(v.get("texto"))
+    if not ws or not T:
+        return {"porque": "nenhuma palavra da fala na transcrição"}
+    if any(min(b, float(w[1])) - max(a, float(w[0])) > min(VF_CRUZA_S, 0.5 * (float(w[1]) - float(w[0]))) for w in ws):
+        return {"porque": "a voz de fora está em cima de uma palavra da fala"}
+    antes, depois = [w for w in ws if float(w[0]) < a], [w for w in ws if float(w[0]) >= a]
+
+    def tok(w, i):
+        return (AV._tok(w[2]) or [""])[i]
+    if antes and depois:                                    # no meio: as duas vizinhas são seguidas no texto?
+        e, d = tok(antes[-1], -1), tok(depois[0], 0)
+        if (e, d) not in set(zip(T, T[1:])):                 # iguais, não «parecidas»: «mesmo» se parece com «temos»
+            return {"porque": "pode haver palavra da fala ali que a transcrição não ouviu"}
+    elif not FC._parecida(T[-1] if antes else T[0], tok(antes[-1], -1) if antes else tok(depois[0], 0)):
+        return {"porque": f"a palavra da ponta («{T[-1] if antes else T[0]}») não está na transcrição ali"}
+    peca = VE._trecho(x, AV.SR, s0 - off, s1 - off)
+    n = int(0.02 * AV.SR)
+    q = 20 * np.log10(np.sqrt(np.mean(peca[:len(peca) // n * n].reshape(-1, n).astype(np.float64) ** 2, axis=1)) + 1e-9)
+    ali = q[max(0, int((a - s0) / 0.02)):max(1, int(math.ceil((b - s0) / 0.02)))]
+    if not len(ali) or float(np.percentile(q, 85)) - float(np.median(ali)) < ABAFA_FRACO_DB:
+        return {"porque": "a voz de fora está quase tão alta quanto a fala: baixar o volume abriria um buraco"}
+    ja = list(v.get("abafa") or [])
+    for db in ABAFA_DB:
+        y = abafo.aplicar(peca, AV.SR, s0, [*ja, [a, b, db]])
+        if all(any(float(k["s"][0]) - 0.06 <= s0 + (r["a"] + r["b"]) / 2 <= float(k["s"][1]) + 0.06 for k in conhecidos)
+               for r, *_ in VE.vozes_na_peca(y, refs[0], refs[1].get(v["fonte"]))):
+            return {"abafa": [round(a, 3), round(b, 3), db]}
+    return {"porque": "nem baixando o volume a voz de fora some"}
+
+
 def aparar_vozes_de_fora(edl: dict, achados: list, valor: dict, ouvido: _Ouvido) -> tuple[list[str], set, list[str]]:
     """Cada voz de fora que está inteira na ponta de uma fala sai aparando a peça (`ponto_sem_voz_de_fora` + `aparar_ponta`: legenda,
     planos, camadas e sons andam pelo caminho de sempre das mudanças de duração). -> (notas, {id() dos achados resolvidos}, por que
@@ -3088,9 +3147,23 @@ def aparar_vozes_de_fora(edl: dict, achados: list, valor: dict, ouvido: _Ouvido)
         v = vozes.get(a.get("id"))
         if v is None:
             continue
-        r = ponto_sem_voz_de_fora(edl, v, a, [k for k in vistos if k is not a and k.get("id") == v["id"] and k.get("s") != a.get("s")], ouvido, refs)
+        conhecidos = [k for k in vistos if k is not a and k.get("id") == v["id"] and k.get("s") != a.get("s")]
+        r = ponto_sem_voz_de_fora(edl, v, a, conhecidos, ouvido, refs)
         if "porque" in r:
-            porque.append(f"{v['id']}: {r['porque']}")
+            m = abafar_voz_de_fora(v, a, conhecidos, ouvido, refs)
+            if "abafa" in m:                                 # palavra da legenda ali é da fala: não se baixa
+                vel = float(v.get("vel", 1.0) or 1.0)
+                j0, j1 = (float(v["t0"]) + (z - float(v["s0"])) / vel for z in m["abafa"][:2])
+                leg = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if j0 <= (float(w[0]) + float(w[1])) / 2 < j1]
+                if leg:
+                    m = {"porque": f"a legenda tem «{str(leg[0][2]).strip()}» no trecho da voz de fora"}
+            if "porque" in m:
+                porque.append(f"{v['id']}: {r['porque']}; {m['porque']}")
+                continue
+            v["abafa"] = [*(v.get("abafa") or []), m["abafa"]]
+            resolvidos.add(id(a))
+            notas.append((f"{v['id']}: volume baixado {-m['abafa'][2]:.0f} dB em {m['abafa'][0]:.2f}-{m['abafa'][1]:.2f} s da fonte: outra pessoa "
+                          "murmura colada na fala, sem lugar limpo para cortar (nenhuma palavra da fala muda)").replace(".", ","))
             continue
         vel = float(v.get("vel", 1.0) or 1.0)
         corte = (float(v["t0"]) + (r["s"] - float(v["s0"])) / vel)

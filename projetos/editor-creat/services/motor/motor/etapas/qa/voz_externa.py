@@ -42,6 +42,7 @@ from __future__ import annotations
 import numpy as np
 
 from motor import audio_fala
+from motor.etapas import abafo
 from motor.etapas.qa import fala_cortada
 
 ID, BLOQUEIA = "voz_externa", True
@@ -383,7 +384,7 @@ def checar(c):
     trechos = {}
     for v in voz:
         x, off = c.audio_fonte(v["fonte"], SR_FALA)
-        trechos[v["id"]] = _trecho(x, SR_FALA, v["s0"] - off, v["s1"] - off)
+        trechos[v["id"]] = abafo.aplicar(_trecho(x, SR_FALA, v["s0"] - off, v["s1"] - off), SR_FALA, float(v["s0"]), v.get("abafa"))
     f0_ref, nivel_fonte = referencia_do_filme(ouvidas, trechos)
     fatia = _fatia_principal(ouvidas, trechos, f0_ref)
     tom_reprova = modo == "uma" or (modo != "varias" and fatia >= PRINCIPAL_MIN)

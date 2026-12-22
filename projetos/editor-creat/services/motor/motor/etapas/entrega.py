@@ -115,7 +115,9 @@ def licencas(arm, base: str) -> list[dict]:
     sr = mont.get("sons_reais") or {}
     out = [{k: x.get(k) for k in ("pacote", "biblioteca", "nome", "item")} for x in sr.get("itens") or []]
     if out:
-        out = [{**x, "licenca": (sr.get("licenca") or {}).get("nome")} for x in out]
+        padrao = (sr.get("licenca") or {}).get("nome")               # Sonniss; a gravação CC0 traz a dela, com autor e página
+        out = [{**x, "licenca": y.get("licenca") or padrao, **{k: y[k] for k in ("licenca_url", "autor", "pagina") if y.get(k)}}
+               for x, y in zip(out, sr["itens"], strict=True)]
     return out
 
 

@@ -387,6 +387,8 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             g["_s1"] = max(g["_s1"], v["_s1"])
             g["pecas"].append(v)
             g["texto"] = ((g.get("texto") or "") + " " + (v.get("texto") or "")).strip() or None
+            if v.get("abafa"):                       # 22/12: o volume baixado (tempo da fonte) vai junto com a peça que se juntou
+                g["abafa"] = [*(g.get("abafa") or []), *v["abafa"]]
         else:
             grupos.append({**{k: v[k] for k in v if not k.startswith("_")}, "_s0": v["_s0"], "_s1": v["_s1"], "pecas": [v],
                            "ganho_db": v.get("ganho_db", 0)})
