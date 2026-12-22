@@ -3686,6 +3686,7 @@ def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual:
 REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma vez; na segunda, o diretor
 EFEITO_MIN_S = 1.2
 EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
+REGUA_CONSERTO = "2026-12-22-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
 MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
 # 18/12 (prova 7, p_8edfdec0d1 v7->v8->v9): item do conceito sem saída local cedia a volta INTEIRA ao diretor, os consertos de
 # imagem ficavam "para a volta em que a versão sair", o diretor refazia o filme com os mesmos defeitos e o item de novo fora:
@@ -4063,6 +4064,14 @@ def _um_item(edl: dict, o: dict, it: dict, y: dict, desc: str, notas: list, falt
         it["quando"] = [e["de"], e["ate"]]
         notas.append(f"pedido «{desc}»: efeito reforçado ({onde}, mais tempo no ar e mais presença)")
         return
+    if e is not None and tipo == "janela_tela" and re.search(r"nenhuma janela/tela achada no quadro(?! e o cartão)", str(y.get("motivo") or "")):
+        # 22/12 (açougue, v8): esse filme foi montado quando a janela só existia com uma tela na cena. A montagem de hoje abre o vídeo
+        # num cartão: monta de novo, uma vez; se nem o cartão couber, o motivo muda e o item segue o caminho de sempre
+        mem = o.setdefault(MEMORIA_PEDIDO, {})
+        if not mem.get("cartao:" + str(e.get("id"))):
+            mem["cartao:" + str(e.get("id"))] = 1
+            notas.append(f"pedido «{desc}»: a cena não tem tela, o vídeo abre num cartão no canto livre")
+            return
     if e is not None:
         falta.append(f"«{desc}»: {y.get('motivo') or 'o efeito não saiu'} (o diretor escolhe outro plano ou passa a região)")
         return

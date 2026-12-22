@@ -15,6 +15,7 @@ import os
 import pathlib
 import time
 
+import cv2
 import numpy as np
 
 from motor.etapas.montagem import efeitos as EFE
@@ -170,46 +171,68 @@ def _quadro(arq: str, t: float, W: int, H: int) -> np.ndarray | None:
     return fr
 
 
-def _texto_no_ar(edl: dict, de: float, ate: float, W: int, H: int) -> list[tuple] | None:
-    """As caixas (px) de tudo o que se lê na tela entre `de` e `ate`. None = há uma camada que não se mede (cartão de tela cheia...)."""
-    from motor.etapas.montagem import overlay as OV
-    from motor.etapas.montagem import texto_caixas as TC
-    kx, ky, out = W / 1080.0, H / 1920.0, []
-    for m in edl.get("motion") or []:
-        if m.get("atras") or m.get("modelo") in OV.MODELOS_LEGENDA or not (float(m.get("de", 0)) < ate and float(m.get("ate", 0)) > de):
+PASSO_CAMADAS = 3            # quadros entre um PNG lido e o seguinte ao medir o que as camadas cobrem
+
+
+def _pngs(pasta, de: float, ate: float, fps: float):
+    """Os PNG das camadas no trecho (quadro repetido é o mesmo arquivo: lido uma vez)."""
+    vistos = set()
+    a, b = int(de * fps), int(ate * fps) + 1
+    for k in sorted({*range(a, b + 1, PASSO_CAMADAS), b}):
+        arq = os.path.join(str(pasta), f"quadro_{k:05d}.png")
+        try:
+            ino = os.stat(arq).st_ino
+        except FileNotFoundError:
             continue
-        c = TC.caixa_camada(m)
-        if c is None:
-            return None
-        out.append(c)
-    for m in OV.camadas_legenda(edl):
-        for pg in TC.layout_legenda(m):
-            if pg["de"] < ate and pg["ate"] > de:
-                out += TC.posicionar(pg, float((m.get("props") or {}).get("y", 0.62)))
-    return [(a * kx, b * ky, c * kx, d * ky) for a, b, c, d in out]
+        if ino not in vistos:
+            vistos.add(ino)
+            im = cv2.imread(arq, cv2.IMREAD_UNCHANGED)
+            if im is not None:
+                yield im[:, :, 3] if im.ndim == 3 and im.shape[2] == 4 else np.full(im.shape[:2], 255, np.uint8)
 
 
-def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int) -> None:
+def ocupado_no_trecho(edl: dict, e: dict, camadas: dict | None, fps: float) -> tuple[np.ndarray | None, str]:
+    """(máscara do que as camadas do filme DESENHAM durante o efeito, "") ou (None, o porquê de não haver cartão). Mede os PNG já
+    prontos (título, tarja, legenda, elemento, de qualquer modelo e formato), não uma estimativa. O título ATRÁS da pessoa e as
+    palavras que voam só ganham lugar na composição: com um deles no ar não há cartão."""
+    de, ate = float(e["de"]) - 0.1, float(e["ate"]) + 0.1
+    if any(o is not e and o.get("tipo") == "texto_objeto" and float(o["de"]) < ate and float(o["ate"]) > de for o in edl.get("efeitos") or []):
+        return None, "há palavras em movimento no mesmo instante"
+    if any(m.get("atras") and float(m.get("de", 0)) < ate and float(m.get("ate", 0)) > de for m in edl.get("motion") or []):
+        return None, "há um título atrás da pessoa no mesmo instante"
+    pasta = (camadas or {}).get("dir")
+    out = None
+    for a in _pngs(pasta, max(0.0, de), ate, fps) if pasta else ():
+        m = a > 12
+        out = m if out is None else out | m
+    return (out if out is not None else np.zeros((16, 9), bool)), ""
+
+
+def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int, camadas: dict | None) -> None:
     """Sem janela na cena: o vídeo abre num cartão na frente, num canto livre. Sem lugar, fica como antes (o trecho como gravado).
-    EDITOR_JANELA_CARTAO=0 desliga."""
-    if os.environ.get("EDITOR_JANELA_CARTAO", "1").strip() == "0":
+    `camadas` = {"dir": pasta dos PNG da frente} (None: quem chama não tem as camadas, não arrisca). EDITOR_JANELA_CARTAO=0 desliga."""
+    if camadas is None or os.environ.get("EDITOR_JANELA_CARTAO", "1").strip() == "0":
         return
     try:
-        ocupado = _texto_no_ar(edl, float(e["de"]), float(e["ate"]), W, H)
-        lugar = EFE.lugar_do_cartao(amostras, ocupado, W, H) if ocupado is not None else None
+        ocupado, porque = ocupado_no_trecho(edl, e, camadas, float((edl.get("formato") or {}).get("fps") or 30))
+        lugar = None
+        if ocupado is not None:
+            lugar, porque = EFE.lugar_do_cartao(amostras, ocupado, W, H)
     except Exception as ex:  # noqa: BLE001 - sem medir o que está na tela, não arrisca cobrir
-        rel["cartao"] = f"não deu para escolher o lugar ({type(ex).__name__}: {str(ex)[:120]})"
-        return
+        lugar, porque = None, f"não deu para medir a tela ({type(ex).__name__}: {str(ex)[:100]})"
     if lugar is None:
-        rel["cartao"] = "sem canto livre para o cartão"
+        e["sem_cartao"] = rel["sem_cartao"] = porque
         return
     e.update(quad=lugar, cartao=True, regiao_origem="cartão num canto livre (a cena não tem tela)")
     rel.update(cartao=lugar, decisao="a cena não tem tela: o vídeo abre num cartão no canto livre")
 
 
-def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[dict]:
+def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas: dict | None = None, prontas: list | None = None) -> list[dict]:
     """Para cada janela_tela sem região: detector estável nos quadros do plano; falhou, a visão diz os cantos (uma vez por
-    fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela)."""
+    fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela).
+    22/12: sem tela na cena, o vídeo abre num cartão (`camadas`: os PNG já prontos, para não cobrir nada). `prontas` = o relatório
+    do filme aprovado (montagem.json.regioes_janela): o master 4K põe o cartão no MESMO lugar."""
+    lugares = {r.get("id"): r["cartao"] for r in prontas or [] if isinstance(r, dict) and isinstance(r.get("cartao"), list)}
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w") or fmt.get("largura") or 1080), int(fmt.get("h") or fmt.get("altura") or 1920)
     ler = quadro or _quadro
@@ -220,6 +243,10 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
             continue
         rel = {"id": e.get("id")}
         out.append(rel)
+        if e.get("id") in lugares:
+            e.update(quad=lugares[e["id"]], cartao=True, regiao_origem="cartão no lugar do filme aprovado")
+            rel.update(cartao=e["quad"], decisao="cartão no lugar do filme aprovado")
+            continue
         p = next((x for x in planos if x.get("id") == e.get("plano") and x["t0"] - 1e-3 <= float(e["de"]) < x["t1"]), None) \
             or next((x for x in planos if x["t0"] - 1e-3 <= float(e["de"]) < x["t1"]), None)
         arq = (planos_res.get(p["id"]) or {}).get("arquivo") if p else None
@@ -228,6 +255,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
             continue
         a, b = float(e["de"]) - p["t0"], min(float(e["ate"]), p["t1"]) - p["t0"]
         amostras = [q for q in (ler(arq, t, W, H) for t in (a + 0.02, (a + b) / 2, max(a, b - 0.1))) if q is not None]
+        no_cartao = lambda: amostras + [q for q in (ler(arq, a + f * (b - a), W, H) for f in (0.25, 0.75)) if q is not None]   # noqa: E731, B023
         if not amostras:
             rel["decisao"] = "o clipe do plano não leu"
             continue
@@ -238,7 +266,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
         t_fonte = float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0)
         if desistiu:
             rel["decisao"] = "a visão não respondeu na janela anterior: o trecho sai como gravado"
-            _num_cartao(edl, e, rel, amostras, W, H)
+            _num_cartao(edl, e, rel, no_cartao(), W, H, camadas)
             continue
         t_ia = time.monotonic()
         q, inf = cantos_janela(cfg, amostras[0], chave_de(p.get("fonte"), t_fonte), projeto=edl.get("projeto"))
@@ -246,7 +274,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None) -> list[
         if q is None:
             rel["decisao"] = f"nem o detector nem a visão acharam a janela ({inf.get('motivo')})"
             desistiu = time.monotonic() - t_ia > 60.0       # IA fora do ar: não espera o mesmo prazo em cada janela do filme
-            _num_cartao(edl, e, rel, amostras, W, H)
+            _num_cartao(edl, e, rel, no_cartao(), W, H, camadas)
             continue
         e["quad"] = [[round(float(x) / W, 4), round(float(y) / H, 4)] for x, y in q]
         e["regiao_origem"] = "cantos pela visão (IA), o detector não achou"

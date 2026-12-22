@@ -1973,9 +1973,10 @@ def rodar(ctx) -> dict:
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
     if entrada.get("direcao_manual"):
         chave = _hash(chave, entrada.get("nonce") or "")      # cada envio manual é único: nunca devolve a versão de um envio antigo
-    if _cabe_reencaixe(arm, p, correcao):
+    if (correcao or {}).get("corrigir_qa"):
+        from motor.etapas import conserto_local as _CL0
         from motor.etapas import resolvedor as _RES
-        chave = _hash(chave, _RES.ENCAIXE)                    # 22/12: o mesmo pedido, com a régua nova, não devolve o conserto de antes
+        chave = _hash(chave, _RES.ENCAIXE, _CL0.REGUA_CONSERTO)   # 22/12: o mesmo pedido, com a régua nova, não devolve o conserto de antes
     feito = indice["por_entrada"].get(chave)
     if feito and arm.existe(f"saidas/{p}/{feito}/edl.json"):
         return {"versao": feito, "reaproveitada": True, "cerebro": "sem_cerebro" if (correcao or {}).get("trocar_trilha") else ctx.cfg.cerebro}
@@ -2532,17 +2533,6 @@ def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None) -
             str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or o.get("editado_no_lugar") or conserto_local.veio_de_fora(edl_ant):
         return False
     return "pedido_atendido" in conserto_local.checagens_que_barram(qa or {}) and bool(itens_perdidos(edl_ant))
-
-
-def _cabe_reencaixe(arm, p: str, correcao: dict | None) -> bool:
-    """Esta correção vai tentar o encaixe da direção já paga? (as mesmas condições de `rodar`, lidas do disco antes da chave)"""
-    if not (correcao or {}).get("corrigir_qa") or not correcao.get("versao_anterior") or correcao.get("volta_final"):
-        return False
-    try:
-        n = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
-        return vale_reencaixar(arm.ler_json(f"saidas/{p}/v{n}/edl.json"), arm.ler_json(f"projetos/{p}/direcao_{n}.json"), _qa_da_versao(arm, p, correcao))
-    except Exception:  # noqa: BLE001 - sem ler a versão anterior não há encaixe: a chave fica a de sempre
-        return False
 
 
 def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedido: dict, edl_ant: dict | None, nome_projeto=None) -> dict | None:

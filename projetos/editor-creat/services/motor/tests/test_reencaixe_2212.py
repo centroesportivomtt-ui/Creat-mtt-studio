@@ -261,7 +261,9 @@ def test_a_palavra_revisada_da_legenda_continua(projeto, monkeypatch):
 def test_o_mesmo_pedido_nao_devolve_o_conserto_de_antes(projeto, monkeypatch):
     """p_484280532a: a v5 já tinha sido consertada (v6, com a régua antiga). O mesmo pedido encaixa de novo; repetido, devolve o encaixe."""
     pid, rodar, _, _, _ = projeto
+    from motor.etapas import conserto_local as CL
     with monkeypatch.context() as m:                              # como era antes desta régua: só o conserto
+        m.setattr(CL, "REGUA_CONSERTO", "antes")
         m.setattr(DIR, "vale_reencaixar", lambda *a: False)
         arm = rodar()
     assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"
