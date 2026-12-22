@@ -1,0 +1,49 @@
+{
+ "nome": "teste-adesivo",
+ "obs": "22/12/2026: foto de catálogo sem o fundo branco, figura do acervo e PNG com transparência",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.4,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "adesivo",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "x": 0.26,
+    "y": 0.33,
+    "tamanho": 0.36
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "adesivo",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/elementos/emojis/peru.svg",
+    "x": 0.66,
+    "y": 0.33,
+    "tamanho": 0.34
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "adesivo",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa.png",
+    "x": 0.46,
+    "y": 0.62,
+    "tamanho": 0.36
+   }
+  }
+ ]
+}

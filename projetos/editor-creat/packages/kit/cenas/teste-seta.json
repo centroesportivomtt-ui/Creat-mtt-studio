@@ -1,0 +1,56 @@
+{
+ "nome": "teste-seta",
+ "obs": "22/12/2026: seta em curva com recado, com laço e reta",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.4,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "seta",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "x": 0.3,
+    "y": 0.55,
+    "angulo": 300,
+    "comprimento": 0.3,
+    "cor": "#E5231B",
+    "texto": "olha essa peça",
+    "estilo": "curva"
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "seta",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "x": 0.6,
+    "y": 0.68,
+    "angulo": -20,
+    "comprimento": 0.26,
+    "cor": "#FFFFFF",
+    "estilo": "laco"
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "seta",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "x": 0.7,
+    "y": 0.2,
+    "angulo": 180,
+    "comprimento": 0.3,
+    "cor": "#F5B84D",
+    "estilo": "reta"
+   }
+  }
+ ]
+}

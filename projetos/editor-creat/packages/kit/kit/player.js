@@ -55,6 +55,13 @@ import corte_vertical from "./modelos/corte_vertical.js";
 import marca_texto from "./modelos/marca_texto.js";
 import contador from "./modelos/contador.js";
 import produto_palavra from "./modelos/produto_palavra.js";
+// 22/12: elementos na tela com cara de editor humano (emoji, seta, círculo/sublinhado/risco, foto com moldura, adesivo, ícone)
+import emoji from "./modelos/emoji.js";
+import seta from "./modelos/seta.js";
+import destaque from "./modelos/destaque.js";
+import foto_flutuante from "./modelos/foto_flutuante.js";
+import adesivo from "./modelos/adesivo.js";
+import icone_linha from "./modelos/icone_linha.js";
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
 Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
@@ -62,6 +69,7 @@ Object.assign(modelos, { minimapa });
 Object.assign(modelos, { fecho_logo });
 Object.assign(modelos, { gps_rota, segue_perfil });
 Object.assign(modelos, { corte_vertical, marca_texto, contador, produto_palavra });
+Object.assign(modelos, { emoji, seta, destaque, foto_flutuante, adesivo, icone_linha });
 
 async function fontes() {
   await Promise.all([

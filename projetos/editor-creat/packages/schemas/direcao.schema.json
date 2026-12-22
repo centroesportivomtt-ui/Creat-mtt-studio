@@ -661,6 +661,85 @@
        }
       }
      },
+     "elementos": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "22/12: elementos na tela com cara de editor humano (emoji, seta, círculo, foto com moldura, adesivo, ícone de traço), NA PALAVRA que ilustram, com motivo. O editor escolhe o lugar fora do rosto, da legenda e dos textos; um por vez, um a cada 3 s ou mais, até 10 por minuto. O que não couber sai com aviso. Linguagem séria não usa emoji. Filme sem fala não leva.",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "tipo",
+        "na_palavra"
+       ],
+       "properties": {
+        "tipo": {
+         "enum": [
+          "emoji",
+          "seta",
+          "destaque",
+          "foto_flutuante",
+          "adesivo",
+          "icone_linha"
+         ]
+        },
+        "o_que": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 300,
+         "description": "emoji e icone_linha: uma palavra em português (carne, fogo, dinheiro, entrega). destaque: circulo, sublinhado ou risco. foto_flutuante: um momento M.. do catálogo ou uma imagem do projeto. adesivo: imagem do projeto ou palavra de emoji. seta: não precisa."
+        },
+        "na_palavra": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 80,
+         "description": "As palavras exatas da fala (1 a 6) em que o elemento entra."
+        },
+        "lado": {
+         "enum": [
+          "esquerda",
+          "direita"
+         ]
+        },
+        "ponto": {
+         "type": "array",
+         "items": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "Seta e destaque: [x, y] do que é apontado, em fração do quadro (0,0 = alto à esquerda)."
+        },
+        "dur": {
+         "type": "number",
+         "minimum": 0.8,
+         "maximum": 4
+        },
+        "tamanho": {
+         "enum": [
+          "pequeno",
+          "medio",
+          "grande"
+         ]
+        },
+        "texto": {
+         "type": "string",
+         "maxLength": 22,
+         "description": "Legendinha da foto ou recado na cauda da seta. Preço e número só os que a fala ou o pedido dizem."
+        },
+        "moldura": {
+         "enum": [
+          "polaroid",
+          "papel",
+          "cartao",
+          "adesivo"
+         ]
+        }
+       }
+      }
+     },
      "fundo_desfocado": {
       "type": "boolean",
       "description": "Desfoca o fundo atrás da pessoa nos planos de fala deste bloco (fundo poluído de loja; o foco vai para quem fala)."

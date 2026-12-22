@@ -308,7 +308,8 @@ def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
 def marca(edl: dict) -> str:
     """Impressão de tudo que decide a posição do texto (o que o passo lê e o que ele escreve)."""
     mot = [{k: m.get(k) for k in ("id", "modelo", "de", "ate", "props", "atras")} for m in edl.get("motion") or []
-           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto"))]
+           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto"))
+           or m.get("modelo") in TC.ELEMENTOS]
     lg = edl.get("legendas") or {}
     pl = [{k: p.get(k) for k in ("fonte", "t0", "t1", "s0", "vel", "rampa", "enquadre", "seguir", "trajeto", "estab_zoom")}
           for p in edl.get("planos") or []]
@@ -393,6 +394,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     for pg in paginas0:
         for t in _amostras_pagina(edl, pg["de"], pg["ate"]):
             tempos.add(t)
+    from motor.etapas import elementos as ELEM            # 22/12: o rosto também é medido onde há elemento na tela
+    tempos.update(ELEM.instantes(edl))
     fundos: dict = {}
     rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos)
     if not any(rostos.values()):
@@ -406,6 +409,9 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             rel["saltos_no_plano"] = saltos_no_plano(edl, W, H)
         if _titulos_de_tras(edl):
             rel["reserva_frente"] = reservas_frente(OV, edl, rostos, _obstaculos(edl, W, H), W, H)
+        mud_elem = ELEM.encaixar_no_rosto(edl, rostos)   # 22/12: sem rosto, a legenda alinhada ainda pode ter ido para cima dele
+        if mud_elem:
+            rel["elementos"] = mud_elem
         origem["texto_rosto"] = {**rel, "marca": marca(edl)}
         return rel
 
@@ -502,6 +508,10 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # lugar de trás, que é em cima da pessoa. Agora este passo já deixa escrito para onde ele vai na frente, fora do rosto
     if _titulos_de_tras(edl):
         extra_rel["reserva_frente"] = reservas_frente(OV, edl, rostos, obst_res, W, H)
+    # 22/12: com o rosto medido e a legenda na altura final, o elemento que ficou em cima muda de lugar ou sai (o texto manda)
+    mud_elem = ELEM.encaixar_no_rosto(edl, rostos)
+    if mud_elem:
+        extra_rel["elementos"] = mud_elem
     depois = _cruzamentos(OV, edl, rostos, W, H)
     resumo = _resumo(como_g, leg_rel, mudou)
     rel = {"algo": ALGO, "detector": getattr(detector, "nome", "?"), "amostras": len(rostos),

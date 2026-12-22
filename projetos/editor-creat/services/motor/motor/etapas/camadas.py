@@ -243,7 +243,10 @@ def _br(x: float) -> str:
 # que nascem no mesmo instante (chip e rótulo) tinham o som trocado: a grade movia o primeiro som daquele t, não o da camada.
 SOM_DA_FAMILIA = {"chip": ("chip",), "chip_serie": ("chip",), "rotulo": ("embaralha", "texto", "texto_tela"),
                   "palavra_tela": ("risco",), "palavra_cores": ("chip",), "cartao_numero": ("impacto", "drop"),
-                  "cartao_relogio": ("embaralha",), "palavra_contorno": ("abre",)}
+                  "cartao_relogio": ("embaralha",), "palavra_contorno": ("abre",),
+                  # 22/12: elementos na tela (etapas/elementos.py)
+                  "emoji": ("chip",), "adesivo": ("chip",), "seta": ("risco",), "destaque": ("risco",), "icone_linha": ("risco",),
+                  "foto_flutuante": ("whoosh_curto",)}
 # 16/12 (fechamento da 5b, achado do revisor): camada cujo som NÃO está no edl.sfx (o `produto_palavra` toca o próprio som
 # pelo ctx.cue do kit). Quando a grade empurra ou tira o produto, nenhum som do motor anda junto; antes o único som do mesmo
 # instante (o de um som ou cobertura ancorados na mesma palavra) era movido ou apagado com ele.

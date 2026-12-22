@@ -1,0 +1,68 @@
+{
+ "nome": "teste-foto-flutuante",
+ "obs": "22/12/2026: as quatro molduras (imagem de amostra feita por código)",
+ "formato": {
+  "w": 1080,
+  "h": 1920,
+  "fps": 30
+ },
+ "duracao": 2.8,
+ "cor": "#5b4a3d",
+ "camadas": [
+  {
+   "id": "a",
+   "modelo": "foto_flutuante",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "x": 0.27,
+    "y": 0.28,
+    "largura": 0.36,
+    "texto": "o da casa"
+   }
+  },
+  {
+   "id": "b",
+   "modelo": "foto_flutuante",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "x": 0.68,
+    "y": 0.3,
+    "largura": 0.36,
+    "moldura": "papel",
+    "texto": "direto da roça",
+    "cor": "#E5231B"
+   }
+  },
+  {
+   "id": "d",
+   "modelo": "foto_flutuante",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "x": 0.27,
+    "y": 0.61,
+    "largura": 0.36,
+    "moldura": "cartao",
+    "texto": "Suco 1 litro"
+   }
+  },
+  {
+   "id": "e",
+   "modelo": "foto_flutuante",
+   "de": 0.2,
+   "ate": 2.2,
+   "props": {
+    "imagem": "assets/amostras/produto_garrafa_fundo_branco.jpg",
+    "x": 0.68,
+    "y": 0.6,
+    "largura": 0.3,
+    "moldura": "adesivo"
+   }
+  }
+ ]
+}
