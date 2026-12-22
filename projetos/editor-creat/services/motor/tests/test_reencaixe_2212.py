@@ -256,3 +256,16 @@ def test_a_palavra_revisada_da_legenda_continua(projeto, monkeypatch):
     v2 = rodar(e).ler_json(f"saidas/{pid}/v2/edl.json")
     assert v2["origem"]["cerebro"] == "reencaixe" and "cerebro" not in pagos
     assert any("temperão" in str(x[2]).lower() for x in v2["legendas"]["palavras"])
+
+
+def test_o_mesmo_pedido_nao_devolve_o_conserto_de_antes(projeto, monkeypatch):
+    """p_484280532a: a v5 já tinha sido consertada (v6, com a régua antiga). O mesmo pedido encaixa de novo; repetido, devolve o encaixe."""
+    pid, rodar, _, _, _ = projeto
+    with monkeypatch.context() as m:                              # como era antes desta régua: só o conserto
+        m.setattr(DIR, "vale_reencaixar", lambda *a: False)
+        arm = rodar()
+    assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"
+    rodar()
+    assert arm.ler_json(f"saidas/{pid}/v3/edl.json")["origem"]["cerebro"] == "reencaixe"
+    rodar()                                                       # o mesmo trabalho de novo (retomada): nenhuma versão a mais
+    assert not arm.existe(f"saidas/{pid}/v4/edl.json")
