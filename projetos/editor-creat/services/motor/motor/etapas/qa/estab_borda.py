@@ -337,8 +337,10 @@ def zoom_planejado(p: dict, a: float, n: int, fps: float) -> np.ndarray:
     return np.diff(np.log(z)) if n >= 2 else np.zeros(0)
 
 
-def ondulacao(passos: np.ndarray, fps: float, escala_px: float, meia_altura_px: float) -> dict | None:
-    """Tremor residual (px na saída) e respiração de escala (px na borda) de um plano. None sem medida suficiente."""
+def ondulacao(passos: np.ndarray, fps: float, escala_px: float, meia_altura_px: float, marcas: list | None = None) -> dict | None:
+    """Tremor residual (px na saída) e respiração de escala (px na borda) de um plano. None sem medida suficiente.
+    `marcas` (22/12, a montagem comparando saídas do MESMO trecho): lista vazia recebe onde a gravação tem gesto; lista cheia impõe
+    essas marcas, em vez de achar outras em cada saída (o gesto no limiar aparecia numa e sumia na outra, e a nota pulava)."""
     ok = ~np.isnan(passos).any(1)
     if ok.sum() < max(10, 0.6 * len(passos)):
         return None
@@ -353,8 +355,12 @@ def ondulacao(passos: np.ndarray, fps: float, escala_px: float, meia_altura_px: 
     res_e = _residuo(cam[:, 2], k1)
     esc = float(np.sqrt(np.mean(res_e ** 2))) * meia_altura_px
     out = {"tremor_px": round(trem, 2), "escala_px": round(esc, 2), "medidos": int(ok.sum())}
-    if trem > ONDA_PX or esc > ESCALA_PX:                              # 22/12: o que é gesto de quem grava, dito ao lado
-        gx, ge = gestos(p[:, :2] * escala_px, fps, GESTO_PX), gestos(p[:, 2:3], fps, GESTO_ESCALA)
+    if marcas is not None and not marcas and trem <= ONDA_PX and esc <= ESCALA_PX:
+        marcas += [np.zeros(len(p), bool), np.zeros(len(p), bool)]     # gravação já no limite: nada a descontar nas outras
+    if marcas or trem > ONDA_PX or esc > ESCALA_PX:                    # 22/12: o que é gesto de quem grava, dito ao lado
+        gx, ge = marcas or (gestos(p[:, :2] * escala_px, fps, GESTO_PX), gestos(p[:, 2:3], fps, GESTO_ESCALA))
+        if marcas is not None and not marcas:
+            marcas += [gx, ge]
         if gx.any() or ge.any():
             rx = _com_gesto(cam[:, :2], res, gx, k05, k05)
             re_ = _com_gesto(cam[:, 2:3], res_e[:, None], ge, k1, k05)
@@ -432,17 +438,20 @@ def passos_fundo(quadros: np.ndarray, livre: np.ndarray | None = None) -> np.nda
     return out
 
 
-def medir_ondulacao(g4: np.ndarray, livre: np.ndarray | None, zoom: np.ndarray, fps: float, meia_altura_px: float) -> dict | None:
+def medir_ondulacao(g4: np.ndarray, livre: np.ndarray | None, zoom: np.ndarray, fps: float, meia_altura_px: float,
+                    marcas: dict | None = None, passos: np.ndarray | None = None) -> dict | None:
     """A ondulação de um plano (quadros em 1/4 da resolução), a da conferência e a da montagem: a régua de sempre (`passos_afim`) e,
-    em `fundo`, a mesma conta seguindo só o fundo. `zoom` = o zoom planejado do enquadre, descontado das duas."""
+    em `fundo`, a mesma conta seguindo só o fundo. `zoom` = o zoom planejado do enquadre, descontado das duas.
+    `marcas` = as marcas de gesto de cada leitura (ver `ondulacao`); `passos` = os de `passos_afim`, se quem chama já mediu."""
     escala = 1080.0 / g4.shape[2]
 
-    def mede(passos):
+    def mede(passos, qual):
         if len(passos):
             passos[:, 2] -= zoom
-        return ondulacao(passos, fps, escala_px=escala, meia_altura_px=meia_altura_px)
-    on = mede(passos_afim(g4, livre))
-    fundo = mede(passos_fundo(g4, livre))
+        m = None if marcas is None else marcas.setdefault(qual, [])
+        return ondulacao(passos, fps, escala_px=escala, meia_altura_px=meia_altura_px, marcas=m)
+    on = mede(passos_afim(g4, livre) if passos is None else passos.copy(), "cheia")
+    fundo = mede(passos_fundo(g4, livre), "fundo")
     if on is None:
         return fundo
     # parede lisa: o fundo se perde em muitos quadros e a conta dele não prova nada; fica a régua de sempre

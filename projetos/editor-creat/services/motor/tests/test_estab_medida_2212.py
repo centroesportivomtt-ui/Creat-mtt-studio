@@ -230,19 +230,34 @@ def _m(tr, es, g=None):
 
 def test_melhor_saida():
     M = PL.melhor_saida
-    assert M({"original": _m(20, 5), "lk": _m(4, 2), "vidstab": _m(3, 2.5)}) == "vidstab"
+    assert M({"original": _m(20, 5), "lk": _m(4, 2), "vidstab": _m(3, 2)}) == "vidstab"
     assert M({"original": _m(20, 5), "lk": _m(3, 2), "vidstab": _m(3, 9)}) == "lk"
     assert M({"original": _m(5, 5), "lk": _m(9, 2), "vidstab": _m(4, 12)}) == "original"      # os dois pioram numa das réguas
     assert M({"original": _m(35, 90, (6, 5)), "lk": _m(36, 93, (2, 2)), "vidstab": _m(60, 90, (1, 1))}) == "lk"
     assert M({"original": _m(1.0, 1.0), "lk": _m(1.9, 2.9)}) == "original"                    # já estava firme
     assert M({"lk": _m(9, 9)}) == "lk" and M({"original": _m(3, 3)}) == "original" and M({"lk": None}) == "lk"
+    # as pontas do plano também contam (a conferência lê no máximo 2,5 s do miolo)
+    p = lambda m, i: {**m, "inteiro": i}                                                       # noqa: E731
+    assert M({"original": p(_m(9, 4), _m(9, 4)), "lk": p(_m(2, 2), _m(14, 4)), "e8": p(_m(4, 3), _m(4, 3))}) == "e8"
 
 
-class _Buf(dict):
-    fechado = False
+def test_tremor_que_despenca_paga_um_pouco_de_escala():
+    """Casos reais da revisão de 22/12, com as medidas da montagem: a gravação tremida ia crua para o filme."""
+    M = PL.melhor_saida
+    assert M({"original": _m(27.12, 17.06, (21.8, 3.7)), "e8": _m(5.61, 22.61, (3.8, 5.1))}, "e8") == "e8"         # e_1520, 5 a 8 s
+    assert M({"original": _m(2.46, 10.78, (0.53, 0.93)), "lk": _m(0.85, 12.35, (0.4, 0.95))}) == "lk"            # a_1230, 9,5 s
+    assert M({"original": _m(12.41, 2.58, (0.97, 2.48)), "vidstab": _m(7.34, 2.56, (0.44, 2.33))}) == "vidstab"  # e_1520, 50 s
+    assert M({"original": _m(27, 10), "lk": _m(20, 14)}) == "original"                        # sem o tremor cair à metade, não paga
+    assert M({"original": _m(27, 10), "lk": _m(5, 30)}) == "original"                         # e escala que triplica nunca
 
-    def fechar(self):
-        self.fechado = True
+
+def test_nunca_pior_do_que_a_estabilizacao_anterior():
+    M = PL.melhor_saida
+    med = {"original": _m(20, 6), "lk": _m(6, 2), "e8": _m(2, 5)}
+    assert M(med) == "lk" and M(med, "e8") == "e8"            # soma melhor, mas treme mais do que a de antes
+    assert M({**med, "lk": _m(1.5, 2)}, "e8") == "lk"         # melhor nas duas: a nova
+    assert M({"original": _m(20, 6), "lk": _m(5.8, 2.9), "e8": _m(6, 3)}, "e8") == "e8"      # empate na régua: fica a de antes
+    assert M({**med, "e8": _m(26, 5)}, "e8") == "lk"          # a de antes pior do que a gravação não serve de régua
 
 
 def _fun(m, f):
@@ -256,6 +271,8 @@ def test_com_gente_em_cena_vale_o_fundo():
     # de longe pior na pessoa não passa, e fundo que piora também não
     assert M({"original": _fun(_m(20, 2.7), _m(20.7, 2.9)), "lk": _fun(_m(40.5, 0.2), _m(1.3, 0.4))}) == "original"
     assert M({"original": _fun(_m(35.8, 2.7), _m(5, 2.9)), "lk": _fun(_m(10, 0.2), _m(9, 0.4))}) == "original"
+    # a de antes firmava a camisa e balançava o fundo (20,7 -> 42): não serve de régua
+    assert M({"original": _fun(_m(31, 2.7), _m(20.7, 2.9)), "lk": _fun(_m(40.5, 0.2), _m(1.3, 0.4)), "e8": _fun(_m(5.6, 2.8), _m(42, 2.6))}, "e8") == "lk"
 
 
 def test_ganho_pequeno_no_fundo_nao_paga_a_pessoa_balancando_mais():
@@ -270,30 +287,46 @@ def test_ganho_pequeno_no_fundo_nao_paga_a_pessoa_balancando_mais():
     assert PL.melhor_saida({"original": _fun(_m(5, 2), _m(20, 2)), "lk": _m(6, 2)}) == "original"
 
 
-def _lk(mult=1.05):
-    return {"d": np.ones((5, 3)), "ds": np.ones(5) * 0.01, "mult": mult, "previsto": _m(1, 1), "transbordo_px": 0.0, "notas": []}
+def _lk(mult=1.05, v=1.0):
+    return {"d": np.full((5, 3), v), "ds": np.ones(5) * 0.01, "mult": mult, "previsto": _m(1, 1), "transbordo_px": 0.0, "notas": []}
 
 
-def test_escolha_mede_as_tres_e_fecha_os_buffers_que_nao_usa():
+class _Buf(dict):
+    fechado = False
+
+    def fechar(self):
+        self.fechado = True
+
+
+def test_escolha_mede_todas_e_fecha_os_buffers_que_nao_usa():
     buf, vbuf = _Buf(), _Buf()
     r = {"buf": vbuf, "jit": 1.0, "zoom": 1.08, "preto": 0.0, "respira": 0.0, "optzoom": 2, "faixa": 0.0, "canto_px": 0}
     med = {id(buf): lambda d, ds: _m(20, 8) if d is None else (_m(9, 9) if ds is not None else _m(9, 7)), id(vbuf): lambda d, ds: _m(2, 2)}
-    b, d, ds, z, info = PL.escolher_estab(buf, _lk(), 1.0, lambda b, d, ds, m: med[id(b)](d, ds), lambda oz: r)
+    b, d, ds, z, info = PL.escolher_estab(buf, {"lk": _lk(), "e8": _lk(1.1)}, 1.0, lambda b, d, ds, m: med[id(b)](d, ds), lambda oz: r,
+                                          mais=lambda: {"lk_imagem": _lk(1.16)})
     assert b is vbuf and d is None and buf.fechado and not vbuf.fechado and info["estab_metodo"] == "vidstab"
-    assert set(info["estab_guarda"]["escolha"]) == {"original", "lk", "lk_sem_escala", "vidstab"}
+    assert set(info["estab_guarda"]["escolha"]) == {"original", "lk", "lk_sem_escala", "e8", "e8_sem_escala", "lk_imagem", "vidstab"}
     # o vidstab com borda preta nunca entra, nem na segunda tentativa
     buf, tentou = _Buf(), []
 
     def com_borda(oz):
         tentou.append(oz)
         return {**r, "buf": _Buf(), "canto_px": 40}
-    b, d, ds, z, info = PL.escolher_estab(buf, _lk(), 1.0, lambda b, d, ds, m: _m(20, 8) if d is None else _m(9, 7), com_borda)
+    b, d, ds, z, info = PL.escolher_estab(buf, {"lk": _lk()}, 1.0, lambda b, d, ds, m: _m(20, 8) if d is None else _m(9, 7), com_borda)
     assert b is buf and not buf.fechado and info["estab_metodo"] == "lk" and tentou == [2, 1] and z == 1.05
     # nada melhora: a gravação como veio (sem recorte), e a conferência continua medindo o plano
-    b, d, ds, z, info = PL.escolher_estab(buf, _lk(), 1.0, lambda b, d, ds, m: _m(5, 5) if d is None else _m(9, 7), None)
+    b, d, ds, z, info = PL.escolher_estab(buf, {"lk": _lk(), "e8": _lk()}, 1.0, lambda b, d, ds, m: _m(5, 5) if d is None else _m(9, 7), None)
     assert d is None and z == 1.0 and info["estab"] and info["estab_metodo"] == "original" and "como veio" in info["estab_guarda"]["notas"][-1]
-    # o LK já firme não gasta os dois passos do vidstab
-    PL.escolher_estab(buf, _lk(), 1.0, lambda b, d, ds, m: _m(9, 5) if d is None else _m(0.8, 0.9), lambda oz: 1 / 0)
+    # o LK já firme não gasta os dois passos do vidstab nem os outros caminhos
+    PL.escolher_estab(buf, {"lk": _lk()}, 1.0, lambda b, d, ds, m: _m(9, 5) if d is None else _m(0.8, 0.9), lambda oz: 1 / 0, mais=lambda: 1 / 0)
+
+
+def test_a_saida_de_antes_e_sempre_candidata():
+    """Só o LK da "e8" segura o tremor deste plano: é ele que vai, com o zoom e a escala dele."""
+    conta = {1.0: _m(8, 2), 2.0: _m(3, 2)}
+    b, d, ds, z, info = PL.escolher_estab(_Buf(), {"lk": _lk(1.05, 1.0), "e8": _lk(1.16, 2.0)}, 1.0,
+                                          lambda b, d, ds, m: _m(9, 2) if d is None else conta[float(d[0, 0])], None)
+    assert z == 1.16 and float(d[0, 0]) == 2.0 and info["estab_metodo"] == "lk" and info["estab_guarda"]["ficou"] == "e8"
 
 
 # ---------------------------------------------------------------- 5) na imagem: gravação, antes (e8) e depois (e9), a mesma régua
@@ -308,10 +341,29 @@ def test_plano_estabilizado_nunca_sai_pior_do_que_a_gravacao(tmp_path, cena, pes
     assert not bordas - bordas_cru
     f = {k: m.get("fundo") or m for k, m in (("cru", cru), ("novo", novo))}
     for k in ("tremor_px", "escala_px"):                    # inteiro, com o gesto dentro: nunca pior do que a gravação
-        assert f["novo"][k] <= f["cru"][k] * (PL.FOLGA_GESTO if f["cru"].get("gesto") else 1.02) + 0.5, (k, cru, novo)
+        assert f["novo"][k] <= f["cru"][k] * PL.FOLGA_REL + 0.5, (k, cru, novo)
     assert PL.nota_estab(cru) > 3 * PL.nota_estab(novo) or cena == "aproxima"       # e o que treme cai a menos de um terço
     assert EB.que_vale(novo)["tremor_px"] < 0.25 * EB.que_vale(cru)["tremor_px"]
     assert EB.que_vale(novo)["tremor_px"] <= max(1.0, EB.que_vale(antes)["tremor_px"])
+
+
+def test_sem_fundo_que_se_siga_vale_o_caminho_da_imagem(tmp_path, monkeypatch):
+    """e_1520 de 5 a 8 s: o rastro ficou sem medida em 45 de 89 quadros, o caminho era quase todo interpolado e a gravação de 27 px foi
+    crua para o filme. Aqui o rastro não mede nada (parede lisa) e o plano tem de sair firme do mesmo jeito."""
+    from motor.etapas import rastro_fundo as RF9
+    qs, _ = _quadros("parada", n=84)
+    src = _video(tmp_path, "fonte", qs)
+    _, cru, _ = _render(tmp_path, src, "cru", estab="nao")
+    certo = RF9.RastroFundo._medir
+    n = [0]
+
+    def falha(self, a, b):
+        n[0] += 1
+        return certo(self, a, b) if n[0] % 2 else None
+    monkeypatch.setattr(RF9.RastroFundo, "_medir", falha)
+    info, novo, _ = _render(tmp_path, src, "novo", estab_v=PL.ESTAB_MEDIDA)
+    assert info["estab_guarda"]["rastro"] < PL.RASTRO_MIN and info["estab_metodo"] != "original"
+    assert novo["tremor_px"] < 0.2 * cru["tremor_px"], (cru, novo, info["estab_guarda"])
 
 
 # ---------------------------------------------------------------- 6) contrato: o filme de antes monta igual
