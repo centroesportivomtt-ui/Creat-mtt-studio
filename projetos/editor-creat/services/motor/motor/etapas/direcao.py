@@ -2138,6 +2138,10 @@ def rodar(ctx) -> dict:
     marcar_pedido(r["edl"]["origem"], correcao)
     if reencaixada is not None:
         _herdar_do_encaixe(r["edl"], edl_ant)
+        # a regra fixa do dono (apoio com conversa entra mudo) medida nesta versão e na que ela corrigiu vale também no encaixe novo
+        notas_fixa = _regra_fixa_da_linhagem(arm, p, r["edl"], edl_ant, correcao)
+        if notas_fixa:
+            r["edl"]["origem"]["regra_fixa"] = notas_fixa
     elif correcao and correcao.get("corrigir_qa") and edl_ant is not None:
         # 16/12 (onda 7, fecho; revisão: "a memória só sobrevive em cadeia de conserto_local"): a memória de tentativa atravessa
         # o diretor pago, com o passo dele anotado nos alvos que barravam (conserto_local.herdar_memoria). Se ele devolver o mesmo
@@ -2501,6 +2505,9 @@ MAX_CONSERTOS_MANUAL = 8      # corte escrito à mão (29/11): só conserto loca
 
 
 CEREBROS_SEM_DIRETOR = ("conserto_local", "ajuste_direto", "direcao_manual", "edl_externo", "reencaixe")
+# 22/12 (revisão): só o filme que saiu inteiro da direção é encaixado de novo. O encaixe refaz o EDL do zero, e o que o conserto, o
+# ajuste do dono, a troca de música ou a produção mexeram direto no EDL (legenda corrigida, grafismo tirado) voltaria atrás
+CEREBROS_DA_DIRECAO = ("gemini", "anthropic", "sessao", "fixture")
 
 
 # ================================================================== 22/12: a direção já paga, encaixada de novo
@@ -2531,7 +2538,7 @@ def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None) -
     from motor.etapas import resolvedor as RES
     o = (edl_ant or {}).get("origem") or {}
     if not isinstance(d_ant, dict) or not d_ant.get("blocos") or o.get("manual") or o.get("encaixe") == RES.ENCAIXE or \
-            str(o.get("cerebro") or "") in ("direcao_manual", "edl_externo", "ajuste_direto"):
+            str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or conserto_local.veio_de_fora(edl_ant):
         return False
     return "pedido_atendido" in conserto_local.checagens_que_barram(qa or {}) and bool(itens_perdidos(edl_ant))
 
@@ -2552,6 +2559,7 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
         cv = (r["edl"].get("origem") or {}).get("cortes_vale") or {}
         for x in list(cv.get("reprovaveis") or []):
             v = next((q for q in r["edl"]["voz"] if q.get("fala") == x.get("fala") and q.get("fonte") == x.get("fonte")
+                      and abs(float(q["s1" if x.get("ponta") == "fim" else "s0"]) - float(x.get("s") or 0)) < 0.06      # a peça acusada
                       and (q.get("fonte"), q.get("fala"), q.get("bloco")) not in antes), None)
             if v is not None and CL.pode_tirar(r["edl"], v, diretor_ja=True)[0]:
                 CL.tirar_trecho(r["edl"], v)
@@ -2559,18 +2567,52 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
         import validar
         validar.validar("edl", r["edl"])
         eram, sao = itens_perdidos(edl_ant), itens_perdidos(r["edl"])
+        nao = _encaixe_desfaz(r, edl_ant, correcao)
     except Exception as e:  # noqa: BLE001 - o encaixe grátis nunca derruba a correção: o conserto de sempre assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="Tentei encaixar de novo a direção que já existe e não deu; sigo com o conserto.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
         return None
-    fica = len(sao) < len(eram)
+    fica = not nao and set(sao) < set(eram)                    # nenhuma ideia que já estava no filme sai para outra entrar
     por = {str(i.get("id")): i for i in (r["edl"].get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict)}
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao",
                  mensagem=("A direção que já existe foi encaixada de novo, sem custo: " + f"{len(eram) - len(sao)} ideia(s) que faltavam entraram.") if fica
-                 else "Encaixar de novo a direção que já existe não traria as ideias que faltam; sigo com o conserto.",
+                 else "Encaixar de novo a direção que já existe " + (nao or "não traria as ideias que faltam") + "; sigo com o conserto.",
                  dados={"reencaixe": {"faltavam": eram, "faltam": {k: str((por.get(k) or {}).get("motivo") or (por.get(k) or {}).get("desistido") or "")[:200] for k in sao},
                                       "entraram": [{"id": k, "quando": i.get("quando")} for k, i in por.items() if i.get("entrou") and k not in sao]}})
     return r if fica else None
+
+
+def _regra_fixa_da_linhagem(arm, p: str, edl: dict, edl_ant: dict, correcao: dict) -> list[str]:
+    from motor.etapas import conserto_local as CL
+    notas: list[str] = []
+    for ver in (correcao.get("versao_anterior"), ((edl_ant or {}).get("origem") or {}).get("de")):
+        for arq in ("portao.json", "qa.json") if ver else ():
+            try:
+                rel = arm.ler_json(f"saidas/{p}/{ver}/{arq}")
+            except Exception:  # noqa: BLE001 - relatório que não existe ou não se lê: a conferência mede de novo
+                continue
+            notas += [n for n in CL.regra_fixa_no_edl(edl, rel if isinstance(rel, dict) else None) if n not in notas]
+    return notas
+
+
+def _encaixe_desfaz(r: dict, edl_ant: dict, correcao: dict) -> str:
+    """O que o filme encaixado de novo tiraria do que já estava resolvido ("" = nada). Medido numa cópia, com as mesmas heranças que a
+    direção nova recebe: sem isto a recusa vinha depois do aceite e a rodada parava em vez de seguir com o conserto."""
+    import copy
+    from motor.etapas import ajuste_direto
+    from motor.etapas import conserto_local as CL
+    vivos = correcao.get("pedidos") or []
+    edl = copy.deepcopy(r["edl"])
+    ajuste_direto.herdar(edl, edl_ant, None)
+    aplicar_restricoes(edl, vivos)
+    if PED.desfeitos(vivos, edl):
+        return "desfaria um pedido seu"
+    if correcao.get("fala_travada"):
+        # só imagem, legenda ou ideia barraram: a fala perdida pode voltar, mas nenhuma das que já estavam no filme sai nem troca de lugar
+        resto = iter(CL.sequencia_de_falas(edl))
+        if not all(x in resto for x in CL.sequencia_de_falas(edl_ant)):
+            return "tiraria uma fala que já estava no filme"
+    return ""
 
 
 def _herdar_do_encaixe(edl: dict, edl_ant: dict | None) -> None:
