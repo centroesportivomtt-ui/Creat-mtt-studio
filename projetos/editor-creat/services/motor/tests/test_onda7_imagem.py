@@ -342,9 +342,12 @@ def test_modelos_de_legenda_poem_o_contorno_em_toda_palavra():
     mod = KIT / "kit" / "modelos"
     leg = (mod / "legenda.js").read_text(encoding="utf-8")
     assert "if (dq.contorno && w.chave)" not in leg                 # o defeito da v9: contorno só na chave
-    assert "...cssLeitura(tamPag * (w.chave ? 1.22 : 1)" in leg   # 18/12: o corpo da página (encolhe para caber)
+    # 18/12: o corpo da página (encolhe para caber). 22/12: o contorno passa por cssEstilo, que sem estilo próprio É a cssLeitura
+    assert "...cssEstilo(tamPag * (w.chave ? esc : 1)" in leg
+    assert "if (p.contorno == null && p.sombra == null) return cssLeitura(px, cor);" in (KIT / "kit" / "destaque.js").read_text(encoding="utf-8")
     for f in ("legenda_cinetica.js", "legenda_cinema.js", "legenda_letra.js"):
-        assert "cssLeitura(" in (mod / f).read_text(encoding="utf-8"), f
+        s = (mod / f).read_text(encoding="utf-8")
+        assert "cssLeitura(" in s or "cssEstilo(" in s, f
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="sem node")
