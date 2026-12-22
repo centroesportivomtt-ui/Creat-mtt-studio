@@ -74,6 +74,7 @@ def main(argv=None) -> int:
     imprimir(rel)
     if a.so_relatorio:
         return 0
+    novo.setdefault("origem", {})["editado_no_lugar"] = "ajustar_cortes"     # 22/12: o encaixe grátis não refaz este filme do zero
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4] / "packages" / "schemas" / "py"))
     import validar
     erros = validar.erros("edl", novo)

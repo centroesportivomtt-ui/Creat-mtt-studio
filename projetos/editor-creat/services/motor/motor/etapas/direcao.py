@@ -2091,7 +2091,7 @@ def rodar(ctx) -> dict:
                                  ao_trocar=_trocar, ao_perder=_perdido)
     except AguardandoDiretor as e:
         raise ErroDefinitivo(str(e)) from e
-    if edl_ant is not None and classe != "recriacao":
+    if reencaixada is None and edl_ant is not None and classe != "recriacao":
         # 09/12: volume (ou ausência) da música pedido antes continua, a não ser que o pedido novo fale de música.
         # 15/12: recriação não herda nada da versão recusada.
         from motor.etapas import ajuste_direto
@@ -2105,20 +2105,9 @@ def rodar(ctx) -> dict:
                 str(i.get("texto")) for i in desf[:3]) + ")", cerebro.nome)
     r["edl"].setdefault("origem", {})["entradas"] = marca_das_entradas(pedido, loja, cat_txt)
     if correcao and correcao.get("corrigir_qa") and edl_ant is not None:
-        # 17/12 (onda 12, filme 1 v37: a direção nova voltou ao corte em «gestão» que o conserto tinha juntado): as pontas de voz
-        # consertadas e os trechos tirados na linhagem valem também na direção nova do mesmo pedido
         from motor.etapas import conserto_local as _CL
-        try:
-            notas_fala = _CL.herdar_consertos_de_fala(r["edl"], edl_ant, _fontes_da_direcao(arm, r["edl"], ctx.cfg), ctx.cfg,
-                                                      evitar=_CL.pontas_acusadas(_qa_da_versao(arm, p, correcao)))
-        except Exception as e:  # noqa: BLE001 - a herança nunca derruba a direção: o portão mede a fala
-            notas_fala = [f"os consertos de fala da linhagem não foram reaplicados ({type(e).__name__}: {str(e)[:120]})"]
-        if notas_fala:
-            r["edl"]["origem"]["consertos_de_fala"] = notas_fala[:12]
-        if (edl_ant.get("origem") or {}).get("sem_atras"):
-            # 22/12 (revisão): o recorte da pessoa reprovado na linhagem vale também na direção nova (senão o título voltava
-            # para trás e a conferência reprovava o mesmo recorte: o vai e volta da v7 à v10 da batida de loja)
-            r["edl"]["origem"]["sem_atras"] = True
+        if reencaixada is None:                                # no encaixe da mesma direção, já foi feito antes do aceite
+            _herdar_fala_da_linhagem(arm, p, r["edl"], edl_ant, correcao, ctx.cfg)
         if reencaixada is None and correcao.get("fala_travada") and _CL.sequencia_de_falas(r["edl"]) != _CL.sequencia_de_falas(edl_ant):
             return sem_versao(ctx, p, correcao, "a direção nova trocaria a fala, e o que barrou era só imagem, legenda, cor ou som de "
                               "fundo (a fala já resolvida fica)", cerebro.nome)
@@ -2138,10 +2127,6 @@ def rodar(ctx) -> dict:
     marcar_pedido(r["edl"]["origem"], correcao)
     if reencaixada is not None:
         _herdar_do_encaixe(r["edl"], edl_ant)
-        # a regra fixa do dono (apoio com conversa entra mudo) medida nesta versão e na que ela corrigiu vale também no encaixe novo
-        notas_fixa = _regra_fixa_da_linhagem(arm, p, r["edl"], edl_ant, correcao)
-        if notas_fixa:
-            r["edl"]["origem"]["regra_fixa"] = notas_fixa
     elif correcao and correcao.get("corrigir_qa") and edl_ant is not None:
         # 16/12 (onda 7, fecho; revisão: "a memória só sobrevive em cadeia de conserto_local"): a memória de tentativa atravessa
         # o diretor pago, com o passo dele anotado nos alvos que barravam (conserto_local.herdar_memoria). Se ele devolver o mesmo
@@ -2169,7 +2154,10 @@ def rodar(ctx) -> dict:
     tempos = dict(r.get("tempos") or {}, leitura_analises=round(t_leitura, 2), etapa=round(time.monotonic() - t_etapa, 2))
     r["edl"]["origem"]["tempos_direcao"] = tempos     # 17/12: onde foi cada minuto da direção (medida de tempo da onda 11)
     DPED.marcar(r["edl"], pedido_res, r.get("direcao"))     # 19/12 (prova 11): pedido 90 s e filme 61 s não passa calado
-    _revisar_legenda(ctx, arm, r["edl"], pedido_res, v, cerebro)
+    if reencaixada is not None:                       # sem cérebro: o cache e as palavras já revisadas na versão de origem
+        _revisar_legenda(ctx, arm, r["edl"], pedido_res, v, cerebro=False, herdar_de=f"saidas/{p}/{correcao['versao_anterior']}/edl.json")
+    else:
+        _revisar_legenda(ctx, arm, r["edl"], pedido_res, v, cerebro)
     arm.gravar_json(f"projetos/{p}/direcao_{n}.json", r["direcao"])
     passos.emitir_decisao(v, r["direcao"], r["critica"])
     total = orcamento.somar(r["usos"])
@@ -2538,7 +2526,7 @@ def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None) -
     from motor.etapas import resolvedor as RES
     o = (edl_ant or {}).get("origem") or {}
     if not isinstance(d_ant, dict) or not d_ant.get("blocos") or o.get("manual") or o.get("encaixe") == RES.ENCAIXE or \
-            str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or conserto_local.veio_de_fora(edl_ant):
+            str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or o.get("editado_no_lugar") or conserto_local.veio_de_fora(edl_ant):
         return False
     return "pedido_atendido" in conserto_local.checagens_que_barram(qa or {}) and bool(itens_perdidos(edl_ant))
 
@@ -2564,6 +2552,16 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
             if v is not None and CL.pode_tirar(r["edl"], v, diretor_ja=True)[0]:
                 CL.tirar_trecho(r["edl"], v)
                 cv["reprovaveis"] = [y for y in cv["reprovaveis"] if y is not x]
+        # tudo o que a direção nova herda da linhagem entra AQUI, antes de medir: o filme aceito é o filme que vai ser gravado (sem
+        # isto a herança tirava depois a ideia que a mensagem dizia ter entrado)
+        from motor.etapas import ajuste_direto
+        ajuste_direto.herdar(r["edl"], edl_ant, None)
+        aplicar_restricoes(r["edl"], correcao.get("pedidos") or [], r["direcao"])
+        _herdar_fala_da_linhagem(arm, p, r["edl"], edl_ant, correcao, ctx.cfg)
+        # a regra fixa do dono (apoio com conversa entra mudo) medida nesta versão e na que ela corrigiu
+        notas_fixa = _regra_fixa_da_linhagem(arm, p, r["edl"], edl_ant, correcao)
+        if notas_fixa:
+            r["edl"]["origem"]["regra_fixa"] = notas_fixa
         import validar
         validar.validar("edl", r["edl"])
         eram, sao = itens_perdidos(edl_ant), itens_perdidos(r["edl"])
@@ -2582,6 +2580,23 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
     return r if fica else None
 
 
+def _herdar_fala_da_linhagem(arm, p: str, edl: dict, edl_ant: dict, correcao: dict, cfg) -> None:
+    # 17/12 (onda 12, filme 1 v37: a direção nova voltou ao corte em «gestão» que o conserto tinha juntado): as pontas de voz
+    # consertadas e os trechos tirados na linhagem valem também na direção nova do mesmo pedido
+    from motor.etapas import conserto_local as _CL
+    try:
+        notas_fala = _CL.herdar_consertos_de_fala(edl, edl_ant, _fontes_da_direcao(arm, edl, cfg), cfg,
+                                                  evitar=_CL.pontas_acusadas(_qa_da_versao(arm, p, correcao)))
+    except Exception as e:  # noqa: BLE001 - a herança nunca derruba a direção: o portão mede a fala
+        notas_fala = [f"os consertos de fala da linhagem não foram reaplicados ({type(e).__name__}: {str(e)[:120]})"]
+    if notas_fala:
+        edl["origem"]["consertos_de_fala"] = notas_fala[:12]
+    if (edl_ant.get("origem") or {}).get("sem_atras"):
+        # 22/12 (revisão): o recorte da pessoa reprovado na linhagem vale também na direção nova (senão o título voltava
+        # para trás e a conferência reprovava o mesmo recorte: o vai e volta da v7 à v10 da batida de loja)
+        edl["origem"]["sem_atras"] = True
+
+
 def _regra_fixa_da_linhagem(arm, p: str, edl: dict, edl_ant: dict, correcao: dict) -> list[str]:
     from motor.etapas import conserto_local as CL
     notas: list[str] = []
@@ -2595,23 +2610,39 @@ def _regra_fixa_da_linhagem(arm, p: str, edl: dict, edl_ant: dict, correcao: dic
     return notas
 
 
+FALA_QUE_SAI_S = 0.25        # áudio de uma peça que pode faltar no encaixe novo (a ponta andou); mais que isso é palavra
+
+
+def fala_que_sairia(novo: dict, ant: dict) -> str:
+    """O texto da primeira fala do filme de antes que o novo não tem mais, ou que trocou de lugar ("" = estão todas, na ordem). Pelo
+    ÁUDIO da fonte (s0 a s1), não pelo nome: a mesma fala pode vir junta à vizinha ou partida em duas."""
+    pecas = [(v.get("fonte"), float(v["s0"]), float(v["s1"]), float(v["t0"]), float(v["t1"])) for v in (novo or {}).get("voz") or []]
+    ult = -1.0
+    for v in sorted((ant or {}).get("voz") or [], key=lambda x: float(x.get("t0") or 0)):
+        a, b = float(v["s0"]), float(v["s1"])
+        toca = sorted((max(a, s0), min(b, s1)) for f, s0, s1, _, _ in pecas if f == v.get("fonte") and min(b, s1) > max(a, s0))
+        coberto, fim = 0.0, a
+        for x, y in toca:
+            coberto += max(0.0, y - max(x, fim))
+            fim = max(fim, y)
+        # onde o maior pedaço dela está no filme novo, sem voltar atrás da fala anterior
+        onde = [t0 + (max(a, s0) - s0) * (t1 - t0) / max(1e-6, s1 - s0) for f, s0, s1, t0, t1 in pecas
+                if f == v.get("fonte") and min(b, s1) - max(a, s0) > min(FALA_QUE_SAI_S, 0.5 * (b - a))]
+        onde = [x for x in onde if x > ult - 0.05]
+        if b - a - coberto > min(FALA_QUE_SAI_S, 0.5 * (b - a)) or not onde:
+            return str(v.get("texto") or v.get("fala") or "fala")
+        ult = min(onde)
+    return ""
+
+
 def _encaixe_desfaz(r: dict, edl_ant: dict, correcao: dict) -> str:
-    """O que o filme encaixado de novo tiraria do que já estava resolvido ("" = nada). Medido numa cópia, com as mesmas heranças que a
-    direção nova recebe: sem isto a recusa vinha depois do aceite e a rodada parava em vez de seguir com o conserto."""
-    import copy
-    from motor.etapas import ajuste_direto
-    from motor.etapas import conserto_local as CL
-    vivos = correcao.get("pedidos") or []
-    edl = copy.deepcopy(r["edl"])
-    ajuste_direto.herdar(edl, edl_ant, None)
-    aplicar_restricoes(edl, vivos)
-    if PED.desfeitos(vivos, edl):
+    """O que o filme encaixado de novo (já com as heranças) tiraria do que estava resolvido ("" = nada). Antes a recusa vinha depois do
+    aceite e a rodada parava em vez de seguir com o conserto."""
+    if PED.desfeitos(correcao.get("pedidos") or [], r["edl"]):
         return "desfaria um pedido seu"
-    if correcao.get("fala_travada"):
-        # só imagem, legenda ou ideia barraram: a fala perdida pode voltar, mas nenhuma das que já estavam no filme sai nem troca de lugar
-        resto = iter(CL.sequencia_de_falas(edl))
-        if not all(x in resto for x in CL.sequencia_de_falas(edl_ant)):
-            return "tiraria uma fala que já estava no filme"
+    # só imagem, legenda ou ideia barraram: a fala perdida pode voltar, mas nenhuma das que já estavam no filme sai nem troca de lugar
+    if correcao.get("fala_travada") and fala_que_sairia(r["edl"], edl_ant):
+        return "tiraria uma fala que já estava no filme"
     return ""
 
 

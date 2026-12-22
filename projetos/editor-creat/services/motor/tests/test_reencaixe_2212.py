@@ -128,7 +128,7 @@ def _voz(i, fala, t0, t1, bloco="B2"):
     return {"id": i, "bloco": bloco, "fala": fala, "fonte": "A", "s0": 100 + t0, "s1": 100 + t1, "t0": t0, "t1": t1, "vel": 1.0, "texto": i}
 
 
-def _encaixar(projeto, monkeypatch, voz_nova, voz_antiga, itens=None, correcao=None, reprovaveis=()):
+def _encaixar(projeto, monkeypatch, voz_nova, voz_antiga, itens=None, antes=None, correcao=None, reprovaveis=()):
     """`_reencaixar` com o filme encaixado de novo já na mão: só as decisões de aceitar, tirar e recusar."""
     import types
 
@@ -142,6 +142,8 @@ def _encaixar(projeto, monkeypatch, voz_nova, voz_antiga, itens=None, correcao=N
                        "cortes_vale": {"reprovaveis": [dict(x) for x in reprovaveis]}}}
     antigo = copy.deepcopy(edl)
     antigo["voz"] = voz_antiga
+    if antes:
+        antigo["origem"]["itens_pedido"], antigo["efeitos"] = antes
     monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: {"edl": copy.deepcopy(novo), "direcao": {}})
     monkeypatch.setattr(DIR, "ler_analises", lambda *a: {})
     monkeypatch.setattr(validar, "validar", lambda *a: None)
@@ -168,17 +170,89 @@ def test_com_a_fala_travada_uma_fala_volta_mas_nenhuma_sai(projeto, monkeypatch)
     assert _encaixar(projeto, monkeypatch, [a, dict(c, t0=3, t1=5), dict(b, t0=5)], [a, b, c], correcao={"fala_travada": True}) is None
 
 
-def test_ideia_que_ja_estava_no_filme_nao_sai_para_outra_entrar(projeto, monkeypatch):
+def test_ideia_que_ja_estava_no_filme_nao_sai_para_duas_entrarem(projeto, monkeypatch):
     voz = [_voz("V1", "F1", 0, 20, "B1")]
-    itens = [{"id": "piada", "efeito": "texto_objeto", "ref": "ef", "entrou": True, "quando": [13, 15]},
-             {"id": "outra", "efeito": "janela_tela", "entrou": False, "motivo": "x"}]
-    assert _encaixar(projeto, monkeypatch, voz, voz, itens=itens) is None
+    fora = lambda i: {"id": i, "efeito": "texto_objeto", "entrou": False, "ref": None, "motivo": "x"}                      # noqa: E731
+    dentro = lambda i, ref: {"id": i, "efeito": "texto_objeto", "entrou": True, "ref": ref, "quando": [13, 15]}             # noqa: E731
+    antes = ([dentro("a", "e0"), fora("b"), fora("c")], [{"id": "e0", "tipo": "texto_objeto", "de": 13, "ate": 15}])
+    assert _encaixar(projeto, monkeypatch, voz, voz, itens=[fora("a"), dentro("b", "ef"), dentro("c", "ef")], antes=antes) is None
+    assert _encaixar(projeto, monkeypatch, voz, voz, itens=[dentro("a", "ef"), dentro("b", "ef"), fora("c")], antes=antes) is not None
 
 
-def test_a_regra_fixa_da_linhagem_vale_no_encaixe_novo(monkeypatch):
-    import types
+def test_a_regra_fixa_da_linhagem_vale_no_encaixe_novo(projeto, monkeypatch):
     from motor.etapas import conserto_local as CL
-    rel = {"saidas/p/v5/qa.json": {"k": "v5"}, "saidas/p/v4/portao.json": {"k": "v4"}}
-    monkeypatch.setattr(CL, "regra_fixa_no_edl", lambda edl, qa: [f"mudo {qa['k']}"])
-    arm = types.SimpleNamespace(ler_json=lambda c: rel[c])
-    assert DIR._regra_fixa_da_linhagem(arm, "p", {}, {"origem": {"de": "v4"}}, {"versao_anterior": "v5"}) == ["mudo v5", "mudo v4"]
+    pid, rodar, _, edl, _ = projeto
+    vistos = []
+    monkeypatch.setattr(CL, "regra_fixa_no_edl", lambda e, qa: vistos.append(e["origem"].get("encaixe")) or ["P02 entra mudo"])
+    o = rodar(edl).ler_json(f"saidas/{pid}/v2/edl.json")["origem"]
+    assert o["cerebro"] == "reencaixe" and o["regra_fixa"] == ["P02 entra mudo"] and set(vistos) == {RES.ENCAIXE}
+
+
+def test_trecho_que_a_linhagem_tirou_nao_vira_ideia_anunciada(projeto):
+    """Revisão de 22/12: a herança tirava a fala da piada DEPOIS do aceite: a mensagem dizia que a ideia entrou e o filme saía sem ela."""
+    from motor import config
+    from motor.api.direcao import _armazem
+    from motor.etapas import conserto_local as CL
+    pid, rodar, _, edl, _ = projeto
+    a = _armazem(config.carregar())
+    d, e = a.ler_json(f"projetos/{pid}/direcao_1.json"), copy.deepcopy(edl)
+    for x in (d, e):
+        for i, b in enumerate(x["blocos"]):
+            b["intensidade"] = 5 if i == 0 else 2                 # o auge é outro bloco: a fala da piada pode sair
+    a.gravar_json(f"projetos/{pid}/direcao_1.json", d)
+    v = next(x for x in e["voz"] if x["fala"] == "F01.3")
+    CL.registrar_tirado(e, v)
+    CL.tirar_trecho(e, v)
+    rodar(e)
+    assert not any("entraram" in str(m.get("mensagem")) for m in eventos(pid, "etapa_progresso"))
+    if a.existe(f"saidas/{pid}/v2/edl.json"):
+        assert a.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] != "reencaixe"
+
+
+def test_a_fala_e_comparada_pelo_audio_e_nao_pelo_nome():
+    def v(f, a, b, t=None):
+        return {"id": f"{f}{a}", "fonte": "A", "fala": f, "texto": f, "s0": a, "s1": b, "t0": a if t is None else t, "t1": b if t is None else t + b - a}
+    f1, f2, f3 = v("F1", 0, 3), v("F2", 3, 5), v("F3", 6, 9)
+    sai = lambda novo, ant: DIR.fala_que_sairia({"voz": novo}, {"voz": ant})                                              # noqa: E731
+    assert sai([v("F1", 0, 5), f3], [f1, f2, f3]) == ""                                                                   # juntou na vizinha
+    assert sai([f1, f2, f3], [f1, v("F2", 3, 4), v("F2", 4.5, 5), f3]) == ""                                              # estava partida
+    assert sai([f1, v("F2", 3.1, 4.9), f3], [f1, f2, f3]) == ""                                                           # só a ponta andou
+    assert sai([f1, f3], [f1, f2, f3]) == "F2"
+    assert sai([f1, v("F2", 3, 4), f3], [f1, f2, f3]) == "F2"                                                             # perdeu metade
+    assert sai([f1, v("F3", 6, 9, 3), v("F2", 3, 5, 6)], [f1, f2, f3]) == "F3"                                            # trocou de lugar
+    assert sai([v("F3", 6, 9, 0), v("F1", 0, 3, 3), v("F3", 6, 9, 6)], [v("F1", 0, 3, 0), v("F3", 6, 9, 3)]) == ""        # gancho repetido
+
+
+def test_filme_mexido_no_lugar_nao_e_refeito_do_zero(projeto, monkeypatch):
+    from motor import config
+    from motor.api.direcao import _armazem
+    from motor.ferramentas import aparar as AP
+    pid, rodar, _, edl, _ = projeto
+    a = _armazem(config.carregar())
+    import io
+
+    import soundfile as sf
+    som = io.BytesIO()
+    sf.write(som, [0.0] * 8000 * 40, 8000, format="WAV")
+    a.gravar_bytes(f"projetos/{pid}/m.wav", som.getvalue())
+    edl = {**edl, "trilha": {**edl["trilha"], "chave": f"projetos/{pid}/m.wav"}}
+    a.gravar_json(f"saidas/{pid}/v1/edl.json", edl)
+    v = next(x for x in edl["voz"] if x["fala"] == "F01.2")
+    assert AP.main([pid, "v1", str(v["t0"]), str(v["t1"]), "--trilha", "manter"]) == 0
+    e = a.ler_json(f"saidas/{pid}/v1/edl.json")
+    assert not DIR.vale_reencaixar(e, {"blocos": [1]}, projeto[4]) and DIR.vale_reencaixar(edl, {"blocos": [1]}, projeto[4])
+
+
+def test_a_palavra_revisada_da_legenda_continua(projeto, monkeypatch):
+    from motor.etapas.montagem import cortes as C
+    from motor.etapas.resolvedor import palavras_do_arquivo
+    pid, rodar, pagos, edl, _ = projeto
+    monkeypatch.setattr(C, "palavras", lambda fontes, fid: palavras_do_arquivo(analise(falas=FALAS, projeto=pid)))        # sem o áudio no disco
+    e = copy.deepcopy(edl)
+    w = next(w for w in e["legendas"]["palavras"] if "tempero" in str(w[2]).lower())
+    v = next(x for x in e["voz"] if x["t0"] <= w[0] < x["t1"])
+    e["origem"]["legenda_revisao"] = [{"fonte": v["fonte"], "s": round(v["s0"] + (w[0] - v["t0"]) * v.get("vel", 1.0), 2), "de": str(w[2]), "para": "TEMPERÃO"}]
+    w[2] = "TEMPERÃO"
+    v2 = rodar(e).ler_json(f"saidas/{pid}/v2/edl.json")
+    assert v2["origem"]["cerebro"] == "reencaixe" and "cerebro" not in pagos
+    assert any("temperão" in str(x[2]).lower() for x in v2["legendas"]["palavras"])
