@@ -328,6 +328,11 @@
         "rostos"
       ],
       "properties": {
+        "voz": {
+          "type": "object", "additionalProperties": false, "required": ["passo", "chave"],
+          "description": "22/12, opcional: altura da voz (F0 em Hz, 0 = sem voz clara), a testemunha local da emoção.",
+          "properties": { "passo": { "type": "number" }, "chave": { "type": "string" } }
+        },
         "energia": {
           "type": "object",
           "additionalProperties": false,
@@ -683,9 +688,38 @@
                   "string",
                   "null"
                 ]
-              }
+              },
+              "acao": { "type": "string", "maxLength": 60, "description": "22/12, leitura rica: o que acontece (verbo + objeto)." },
+              "produto": { "type": "string", "maxLength": 40, "description": "Produto ou objeto citado ou mostrado." },
+              "aparece": { "type": "boolean", "description": "O produto está visível na imagem (false = só é falado)." },
+              "texto_tela": { "type": "string", "maxLength": 60, "description": "Texto legível na imagem: placa, preço, rótulo." },
+              "fala_de": { "type": "string", "maxLength": 30, "description": "De quem é a boca que se vê falando; fora = voz de fora da imagem." },
+              "mira": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2, "description": "[x, y] em fração do quadro em pé: para onde a pessoa olha ou aponta." },
+              "apoio": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Quanto serve de imagem de apoio (3 = mostra o produto, as mãos ou o lugar sem rosto falando)." },
+              "som": { "type": "string", "maxLength": 30, "description": "Som característico da cena." },
+              "papel": { "enum": ["gancho", "prova", "reacao", "transicao", "respiro"] }
             }
           }
+        },
+        "leitura": { "type": "string", "description": "22/12: versão da leitura rica (visao_rica.VERSAO_LEITURA). Ausente = análise de antes; o catálogo sai igual ao de sempre." },
+        "falas": {
+          "type": "array",
+          "description": "22/12: a leitura de cada frase para a edição, no tempo da fonte.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["t0", "t1"],
+            "properties": {
+              "t0": { "type": "number" }, "t1": { "type": "number" },
+              "ideia": { "type": "string", "maxLength": 80 }, "enfase": { "type": "string", "maxLength": 40 },
+              "emocao": { "type": "string", "maxLength": 50 }, "virada": { "type": "string", "maxLength": 80 },
+              "funcao": { "enum": ["piada", "promessa", "prova", "preco", "chamada"] },
+              "apoio": { "type": "array", "maxItems": 2, "items": { "type": "object", "additionalProperties": false, "required": ["pt"], "properties": {
+                "pt": { "type": "string", "maxLength": 60 }, "en": { "type": "string", "maxLength": 60 }, "em": { "type": "number", "description": "Segundo da fonte em que essa imagem aparece." } } } }
+            }
+          }
+        },
+        "musica": {
+          "type": "object", "additionalProperties": false, "description": "22/12: a trilha que o Gemini sugere para este arquivo.",
+          "properties": { "genero": { "type": "string" }, "instrumentos": { "type": "string" }, "clima": { "type": "string" }, "bpm": { "type": "integer" } }
         }
       }
     },

@@ -198,4 +198,5 @@ def test_visao_vertex_saida_entra_no_schema_e_no_catalogo(monkeypatch, video_cur
     a["visao"] = VV.VisaoVertex(None).descrever(None, [], _ctx([(0.0, video_curto)]))
     assert not validar.erros("analise", a)
     _, txt = catalogo.montar([a], {"texto": "reel"}, "p_t")
-    assert " M01.2 162-166 produto n5 Marcos ergue o shake Super Coffee para a câmera ♥AUGE: orgulho·energia 4·sorri e aponta" in txt
+    # 22/12: AUGE pede dois sinais de acordo; esta análise não tem som medido, então o rótulo cai e o texto avisa «auge?»
+    assert " M01.2 162-166 produto n5 Marcos ergue o shake Super Coffee para a câmera ♥orgulho·energia 4·sorri e aponta auge?" in txt

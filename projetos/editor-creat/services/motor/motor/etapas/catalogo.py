@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 
 from motor.cerebro.orcamento import estimar_tokens
+from motor.etapas import leitura_fala as LF
 
 EQUIPE = ("MARCOS", "RUAN", "XANDE")
 MAX_FALA_S = 14.0
@@ -80,15 +82,16 @@ def falas_do_arquivo(analise: dict) -> list[dict]:
             out[-1]["t1"] = s["e"]
             out[-1]["texto"] += " " + texto
             out[-1]["confs"].append(s.get("conf"))
+            out[-1]["palavras"] += s.get("palavras") or []
         else:
             out.append({"t0": s["s"], "t1": s["e"], "falante": f, "texto": texto, "confs": [s.get("conf")], "voz": voz, "ditado_s": ditado,
-                        "ditado_arq": ditado_arq})
+                        "ditado_arq": ditado_arq, "palavras": list(s.get("palavras") or [])})
     return out
 
 
-def _energia_serie(analise: dict, armazenamento=None, dados=None):
-    """Série de energia (dB) do arquivo, se existir. Nunca falha: sem série, devolve None."""
-    chave = (analise.get("sinais", {}).get("energia") or {}).get("chave")
+def _energia_serie(analise: dict, armazenamento=None, dados=None, sinal: str = "energia"):
+    """Série de energia (dB) do arquivo, se existir (`sinal="voz"`: a altura da voz, 22/12). Nunca falha: sem série, devolve None."""
+    chave = (analise.get("sinais", {}).get(sinal) or {}).get("chave")
     if not chave:
         return None
     try:
@@ -133,6 +136,8 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
     ordenadas = sorted(analises, key=lambda a: (a["arquivo"].get("gravado_em") is None, a["arquivo"].get("gravado_em") or "",
                                                 a["arquivo"]["nome"], a["arquivo"]["id"]))
     clipes = []
+    com_leitura = any(LF.rica(a) for a in ordenadas)          # 22/12: análise antiga não tem a leitura rica e sai igual a antes
+    sons, palavras_de = {}, {}
     for n, a in enumerate(ordenadas, 1):
         cid = f"C{n:02d}"
         num = cid[1:]
@@ -145,6 +150,11 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
             ref = float(np.percentile(serie, 99))
         falas = []
         brutas = falas_do_arquivo(a)
+        if com_leitura:
+            f0 = _energia_serie(a, armazenamento, dados, "voz")
+            if serie is not None or f0 is not None:
+                sons[cid] = LF.Som(f0, serie, passo, (a["sinais"].get("voz") or {}).get("passo") or LF.PASSO_VOZ)
+            palavras_de.update({f"F{num}.{k}": f["palavras"] for k, f in enumerate(brutas, 1)})
         for k, f in enumerate(brutas, 1):
             item = {"id": f"F{num}.{k}", "t0": round(f["t0"], 2), "t1": round(f["t1"], 2), "falante": f["falante"],
                     "texto": f["texto"], "truncado": False, "energia": _energia_rel(serie, passo, f["t0"], f["t1"], ref)}
@@ -181,9 +191,16 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
                         if g["t0"] - 0.05 <= s <= g["t1"] + 0.05 and g.get("voz") == "A"), None)
             if rep:
                 item["ditado"] = rep["id"]
+    if com_leitura:
+        try:
+            LF.enriquecer(clipes, ordenadas, sons, palavras_de)
+            musica = LF.musica_sugerida(clipes, ordenadas)
+        except Exception as e:  # noqa: BLE001 - a leitura rica nunca derruba o catálogo: segue com o que já foi preenchido
+            logging.getLogger("motor.catalogo").warning("AVISO: leitura rica incompleta (%s: %s)", type(e).__name__, e)
+            musica = None
     cat = {"versao": "1", "projeto": projeto, "orcamento": {"tokens_estimados": 0, "limite": limite, "cortes": []}, "clipes": clipes,
            "trilhas": [{k: t[k] for k in ("id", "clima", "bpm", "dur", "virada", "tom", "secoes") if t.get(k) is not None} for t in (trilhas or [])],
-           "modelos": modelos or []}
+           "modelos": modelos or [], **({"musica_sugerida": musica} if com_leitura and musica else {})}
     # níveis de compressão, aplicados em ordem até caber (§4.2); cada nível inclui os anteriores
     txt, nivel = "", 0
     protegidas = falas_protegidas(clipes)
@@ -191,7 +208,16 @@ def montar(analises: list[dict], pedido: dict | None, projeto: str, *, limite: i
         txt = _texto(cat, nivel, palavras_pedido, protegidas)
         if estimar_tokens(txt) <= limite:
             break
+    rico = 0
+    if com_leitura:                                           # 22/12: por cima do que já cabia, o máximo da leitura rica que couber
+        for n, r in LF.tentativas(nivel, len(NIVEIS) - 1):
+            t = _texto(cat, n, palavras_pedido, protegidas, r)
+            if estimar_tokens(t) <= limite:
+                txt, nivel, rico = t, n, r
+                break
     cat["orcamento"]["cortes"] = [NIVEIS[n]["corte"] for n in range(1, nivel + 1)]
+    if com_leitura and rico < len(LF.RICOS) - 1:
+        cat["orcamento"]["cortes"].append(LF.RICOS[rico])
     cat["orcamento"]["tokens_estimados"] = estimar_tokens(txt)
     trunca = NIVEIS[nivel]["trunca"]
     if trunca:                         # marca no JSON o que foi truncado no texto
@@ -301,7 +327,8 @@ def falas_protegidas(clipes: list[dict]) -> frozenset:
     return frozenset(ids | ditados)
 
 
-def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozenset()) -> str:
+def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozenset(), rico: int = 0) -> str:
+    """`rico`: quanto da leitura rica entra (leitura_fala.RICOS; 0 = nada, o texto de sempre)."""
     cl = cat["clipes"]
     total = sum(c["dur"] for c in cl)
     tipos = sorted({m["tipo"] for c in cl for m in c["momentos"]})
@@ -328,6 +355,10 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
     if any(f.get("voz") for c in cl for f in c["falas"]):
         linhas.append("# vozA = voz principal (quem fala no vídeo); vozB = outra pessoa (em geral a equipe dirigindo). "
                       "DITADO→F.. = a equipe ditou a frase e a voz principal repetiu em F..: use F.., nunca o ditado.")
+    if rico:                                                  # 22/12: a leitura rica do mesmo passe do Gemini, conferida com o som
+        linhas.append(LF.LEGENDA)
+        if cat.get("musica_sugerida"):
+            linhas.append(LF.texto_musica(cat["musica_sugerida"], rico))
     P = NIVEIS[nivel]
     trunca = P["trunca"]
     for c in cl:
@@ -352,7 +383,7 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
             if (not P["desc_fala"] and m["tipo"].startswith("fala_")) or (not P["desc_n3"] and m["nota"] <= 3):
                 desc = ""
             emo = f" ♥{m['emocao']}" if m.get("emocao") else ""     # 01/12: a vibe de cada momento (estado·energia·detalhe; AUGE = ponto forte)
-            linhas.append(f" {m['id']} {_num(m['t0'])}-{_num(m['t1'])} {m['tipo']} n{m['nota']} {desc}{emo}".rstrip())
+            linhas.append(f" {m['id']} {_num(m['t0'])}-{_num(m['t1'])} {m['tipo']} n{m['nota']} {desc}{emo}{LF.texto_momento(m, rico)}".rstrip())
         if P["agrega"] and fracos:
             tipos_f = sorted({m["tipo"] for m in fracos})
             linhas.append(f" M{c['id'][1:]}.* {'/'.join(tipos_f)} n<=2 ×{len(fracos)} ({' '.join(m['id'].split('.')[1] for m in fracos)})")
@@ -364,7 +395,8 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
             e = f" e.{int(round(f['energia'] * 10))}" if f.get("energia") is not None else ""
             voz = f" voz{f['voz']}" if f.get("voz") else ""
             dit = f" DITADO→{f['ditado']}" if f.get("ditado") else ""
-            linhas.append(f" {f['id']} {_num(f['t0'])}-{_num(f['t1'])} {f['falante'] or '?'}{voz}{dit}{e} «{texto}»")
+            linhas.append(f" {f['id']} {_num(f['t0'])}-{_num(f['t1'])} {f['falante'] or '?'}{voz}{dit}{e} «{texto}»"
+                          + LF.texto_fala(f, rico, inteira, texto != f["texto"]))
     return "\n".join(linhas) + "\n"
 
 
@@ -427,17 +459,18 @@ def _alinhamento(ctx, arm, p: str, analises: list[dict]) -> dict | None:
     return rel
 
 
-def chave_entrada(analises: list[dict], pedido, trilhas, vozes: str, broll: str = "") -> str:
+def chave_entrada(analises: list[dict], pedido, trilhas, vozes: str, broll: str = "", leitura: str = "") -> str:
     """O que, se mudar, refaz o catálogo (o resto reaproveita o catalogo.txt já montado).
     15/12 (revisão da onda 2): as trilhas do acervo entram na chave. O catálogo mostra ao diretor as músicas que existem; sem
     isto, um projeto com catálogo em cache (o Super Kal refeito do zero) continuava vendo só a 70-abas depois da subida do
     acervo, o diretor pedia a 70-abas e o filme saía com a mesma música de sempre.
     16/12 (onda 6, visão): `broll` = assinatura do modelo de busca de b-roll. Vazia (sem modelo) = a mesma chave de antes:
-    nenhum catálogo em cache é refeito só por esta mudança."""
+    nenhum catálogo em cache é refeito só por esta mudança.
+    22/12: `leitura` = versão da leitura da fala, só quando alguma análise tem a leitura rica (projeto já lido: a mesma chave)."""
     ids_trilhas = sorted(str(t.get("id")) for t in trilhas or [])
     return hash_texto(json.dumps([a["arquivo"]["id"] for a in analises]) + json.dumps(pedido, sort_keys=True, ensure_ascii=False)
                       + json.dumps([len(json.dumps(a)) for a in analises]) + f"|vozes {vozes}" + "|trilhas " + json.dumps(ids_trilhas)
-                      + (f"|broll {broll}" if broll else ""))
+                      + (f"|broll {broll}" if broll else "") + (f"|leitura {leitura}" if leitura else ""))
 
 
 # ================================================================ B-ROLL DISPONÍVEL (16/12, onda 6, frente visão)
@@ -582,7 +615,8 @@ if etapa is not None:
             broll_sig = _br.assinatura_modelo(ctx.cfg)
         except Exception:  # noqa: BLE001
             broll_sig = ""
-        chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll=broll_sig)
+        leitura_sig = LF.VERSAO if any(LF.rica(a) for a in analises) else ""
+        chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll=broll_sig, leitura=leitura_sig)
         meta = arm.ler_json(f"projetos/{p}/catalogo.meta.json", padrao={})
         if meta.get("entrada") == chave_in and arm.existe(f"projetos/{p}/catalogo.txt"):
             return {"catalogo": meta.get("hash"), "tokens": meta.get("tokens"), "reaproveitado": True}
@@ -593,7 +627,7 @@ if etapa is not None:
         if broll_sig:                                         # 16/12 (onda 6): b-roll disponível por palavra, no texto do diretor
             sec = broll_para_diretor(ctx, arm, p, analises, cat, pedido)
             if sec is None:                                   # 16/12 (fechamento): falhou agora; a chave não guarda o b-roll
-                chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll="")
+                chave_in = chave_entrada(analises, pedido, trilhas, f"{_vz.VERSAO} {voz_pronta}", broll="", leitura=leitura_sig)
                 sec = ""
             sec = caber_broll(txt, sec, (cat.get("orcamento") or {}).get("limite"))
             if sec:

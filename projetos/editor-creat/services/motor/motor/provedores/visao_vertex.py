@@ -28,7 +28,11 @@ preço do texto no Gemini 3.1 Pro (US$ 2/M até 200k tokens no pedido; US$ 12/M 
   Comparação: o caminho antigo mandava 100 quadros por 10 min a 1.120 tokens cada (imagem no Gemini 3, resolução padrão alta, página media-resolution) = 112k tokens, ~US$ 0,22 de
   entrada: o vídeo com áudio custa o mesmo ou menos na entrada e ainda ouve a fala.
   Bloco de até 300 s com close fica em ~94k tokens: sempre abaixo dos 200k em que o preço dobra.
-O custo real de cada chamada sai do usageMetadata (promptTokenCount) e vai para o livro de gastos por PRECOS_GEMINI."""
+O custo real de cada chamada sai do usageMetadata (promptTokenCount) e vai para o livro de gastos por PRECOS_GEMINI.
+
+22/12 (pedido do dono: "interpretação principalmente"): o MESMO passe passa a trazer a leitura rica por momento e por fala, e o bloco com
+ação rápida é amostrado acima de 1 quadro/s (videoMetadata.fps, até os 4 fps do proxy), sem passar de 1,6x o custo por minuto do arquivo.
+O texto do pedido, a normalização e a conta do custo antes/depois estão em visao_rica.py."""
 from __future__ import annotations
 
 import base64
@@ -41,6 +45,7 @@ import subprocess
 import tempfile
 
 from motor.cerebro.gemini_vertex import CerebroGemini, _json
+from motor.provedores import visao_rica as RICA
 from motor.provedores.visao_claude import normalizar_saida
 from motor.provedores.visao_local import momentos_heuristicos
 
@@ -55,7 +60,8 @@ MAX_QUADROS = 60
 BLOCO_ALVO_S = 180.0      # blocos de ~3 min (o arquivo é dividido por igual, cada bloco entre 2 e 5 min)
 BLOCO_MAX_S = 300.0
 BLOCO_MIN_S = 120.0
-PROXY_FPS = 4             # a API amostra 1 quadro/s; 4 fps no proxy guarda o movimento e deixa o arquivo leve
+PROXY_FPS = 4             # a API amostra 1 quadro/s se ninguém pedir mais; o bloco com ação pede até estes 4 (visao_rica.planejar_fps)
+SAIDA_VIDEO = 28000       # teto da resposta (pensamento junto): a leitura rica de um bloco de 5 min não cabia nos 16000 de antes
 LIMITE_BLOCO_MB = float(os.environ.get("EDITOR_VISAO_BLOCO_MB", "80"))   # bem abaixo dos 256 MB do inline (base64 soma 33%)
 CLOSE_AREA = 0.03         # rosto com área >= 3% do quadro = close (vertical ou horizontal)
 CLOSE_FRACAO = 0.3        # bloco com close em >= 30% dos quadros-chave (ou com tela de celular/TV) vai em resolução alta
@@ -91,7 +97,7 @@ INSTRUCAO_VIDEO = (
     "Quando a fala cita um produto, lugar ou ação, diga na desc se a imagem MOSTRA aquilo naquele momento. " + _CORPO + " "
     "TEMPOS: em segundos DESTE trecho de vídeo (0 = primeiro quadro do trecho), números com uma casa decimal, nunca MM:SS. "
     "momentos: de 2 a 8 s cada, cobrindo os acontecimentos DIFERENTES do trecho (de 6 a 10 momentos por minuto de vídeo), sem buraco grande "
-    "onde algo acontece; o começo e o fim de cada fala importante devem cair dentro do momento dela."
+    "onde algo acontece; o começo e o fim de cada fala importante devem cair dentro do momento dela." + RICA.PEDIDO_RICO
 )
 
 
@@ -269,46 +275,114 @@ class VisaoVertex:
         return [x for x in (self._chamar(a, b, pick, contexto) for a, b, pick in self._janelas(quadros, dur, t0, t1)) if x]
 
     # ---------- caminho novo: vídeo com áudio
-    def _video_bloco(self, t0: float, t1: float, arq: pathlib.Path, ini_arq: float, contexto: dict, tmp: pathlib.Path) -> dict | None:
+    def _proxy_do_bloco(self, t0: float, t1: float, arq: pathlib.Path, ini_arq: float, contexto: dict, tmp: pathlib.Path) -> tuple[pathlib.Path, str]:
+        """(proxy, resolução) do bloco. Passou do limite em 720p, tenta em 480p."""
         res = resolucao(contexto.get("sinais") or {}, t0, t1)
-        clip = None
         for altura in ((720, 480) if res == RES_ALTA else (480,)):
             clip = proxy(arq, ini_arq, t0, t1, tmp / f"b{t0:09.2f}_{altura}.mp4", altura)
             if clip.stat().st_size <= LIMITE_BLOCO_MB * 1e6:
-                break
-            clip = None
-        if clip is None:
-            raise RuntimeError(f"proxy do bloco {t0:.0f}-{t1:.0f} s passou de {LIMITE_BLOCO_MB:.0f} MB")
+                return clip, res
+            clip.unlink(missing_ok=True)
+        raise RuntimeError(f"proxy do bloco {t0:.0f}-{t1:.0f} s passou de {LIMITE_BLOCO_MB:.0f} MB")
+
+    def _video_bloco(self, t0: float, t1: float, clip: pathlib.Path, res: str, fps: float, contexto: dict) -> dict | None:
         dados = base64.standard_b64encode(clip.read_bytes()).decode()
-        falas = [f" {max(0.0, s['s'] - t0):.1f}-{s['e'] - t0:.1f} {s['texto']}" for s in contexto["transcricao"]["segmentos"]
+        segs = contexto["transcricao"]["segmentos"]
+        # 22/12: cada fala vai numerada; a leitura da fala volta com o número e cai no tempo exato da transcrição
+        falas = [f"#{i} {max(0.0, s['s'] - t0):.1f}-{s['e'] - t0:.1f} {s['texto']}" for i, s in enumerate(segs, 1)
                  if t0 - 1 <= s["e"] and s["s"] <= t1 + 1]
         texto_fim = (f"Trecho de {t1 - t0:.0f} s (de {t0:.0f} a {t1:.0f} s de um arquivo de {float(contexto['midia']['duracao']):.0f} s). "
                      "Devolva os tempos NO RELÓGIO DESTE TRECHO (0 a " f"{t1 - t0:.0f}). Transcrição automática, no mesmo relógio:\n"
                      + ("\n".join(falas)[:8000] or " (sem fala transcrita)"))
-        ultimo: Exception | None = None
-        for com_res in (True, False):          # um modelo que não aceita media_resolution por parte (400) tenta sem ela
+        com_res, com_fps = True, fps > RICA.FPS_BASE
+        while True:                            # um modelo que recusa um dos dois campos (400) tenta de novo sem ele
             parte = {"inline_data": {"mime_type": "video/mp4", "data": dados}}
             if com_res:
                 parte["media_resolution"] = {"level": res}
+            if com_fps:                        # sem o campo, a API amostra 1 quadro/s (o pedido de sempre)
+                parte["video_metadata"] = {"fps": fps}
             try:
-                texto, uso = self.g._gerar(INSTRUCAO_VIDEO, [parte, texto_fim], max_saida=16000, json_saida=True)
+                texto, uso = self.g._gerar(INSTRUCAO_VIDEO, [parte, texto_fim], max_saida=SAIDA_VIDEO, json_saida=True)
+                break
             except RuntimeError as e:
-                ultimo = e
-                if com_res and "HTTP 400" in str(e):
-                    continue
-                raise
-            self._somar({**uso})
-            self.uso_total["segundos_video"] = round(self.uso_total.get("segundos_video", 0) + (t1 - t0), 1)
-            self.uso_total.setdefault("resolucoes", []).append("alta" if com_res and res == RES_ALTA else "media")
-            try:
-                d = json.loads(_json(texto))
-            except ValueError:
-                return None
-            if not isinstance(d, dict):
-                return None
-            d["momentos"] = para_fonte(d.get("momentos"), t0, t1)
-            return d
-        raise ultimo or RuntimeError("vídeo recusado")
+                erro = str(e).lower()
+                if "http 400" not in erro or not (com_res or com_fps):
+                    raise
+                if com_fps and (not com_res or "metadata" in erro or "fps" in erro):
+                    com_fps = False
+                else:
+                    com_res = False
+        self._somar({**uso})
+        self.uso_total["segundos_video"] = round(self.uso_total.get("segundos_video", 0) + (t1 - t0), 1)
+        self.uso_total.setdefault("resolucoes", []).append("alta" if com_res and res == RES_ALTA else "media")
+        self.uso_total.setdefault("fps", []).append(fps if com_fps else RICA.FPS_BASE)
+        d, consertada = RICA.ler_resposta(texto)
+        if d is None:
+            return None
+        if consertada:
+            log.warning("visão vertex: bloco %.0f-%.0f s com JSON quebrado; aproveitei %d momentos e %d falas", t0, t1,
+                        len(d["momentos"]), len(d["falas"]))
+        d["momentos"] = [RICA.completar_momento(m) for m in para_fonte(d.get("momentos"), t0, t1)]
+        d["falas"] = RICA.falas_ricas(d.get("falas"), segs, t0, t1, para_fonte)
+        d["_t"] = t1 - t0
+        return d
+
+    def _ler_video(self, fontes: list, dur: float, contexto: dict) -> tuple[list[dict], list[str]]:
+        """Todos os proxies primeiro (a ação de cada bloco decide os quadros por segundo do arquivo inteiro), depois uma chamada por
+        bloco. Bloco que falha em qualquer ponto é lido pelos quadros parados."""
+        saidas, modos = [], []
+        with tempfile.TemporaryDirectory(prefix="visao-") as td:
+            prontos: list = []
+            for t0, t1, arq, ini in blocos(fontes, dur):
+                try:
+                    clip, res = self._proxy_do_bloco(t0, t1, arq, ini, contexto, pathlib.Path(td))
+                    try:
+                        mexe = RICA.acao(clip, PROXY_FPS)
+                    except Exception as e:  # noqa: BLE001 - sem a medida o bloco vai em 1 quadro/s, como antes
+                        log.warning("visão vertex: ação do bloco %.0f-%.0f s não medida (%s)", t0, t1, e)
+                        mexe = 0.0
+                    prontos.append((t0, t1, clip, res, mexe, None))
+                except Exception as e:  # noqa: BLE001
+                    prontos.append((t0, t1, None, "", 0.0, e))
+            com_video = [x for x in prontos if x[2] is not None]
+            fps = dict(zip([x[0] for x in com_video], RICA.planejar_fps([(x[1] - x[0], x[3], x[4]) for x in com_video])))
+            for t0, t1, clip, res, _, erro in prontos:
+                try:
+                    if erro is not None:
+                        raise erro
+                    d = self._video_bloco(t0, t1, clip, res, fps[t0], contexto)
+                    if d is None:
+                        raise ValueError("resposta sem JSON")
+                    saidas.append(d)
+                    modos.append("video")
+                except Exception as e:  # noqa: BLE001 - bloco que falha no vídeo é lido pelos quadros
+                    log.warning("visão vertex: bloco %.0f-%.0f s sem vídeo (%s: %s); lendo quadros", t0, t1, type(e).__name__, str(e)[:200])
+                    q = self._quadros_do_bloco(t0, t1, contexto)
+                    saidas.extend(q)
+                    modos.append("quadros" if q else "nada")
+                finally:
+                    if clip is not None:
+                        clip.unlink(missing_ok=True)
+        return saidas, modos
+
+    @staticmethod
+    def _normalizar(junto: dict, saidas: list[dict], dur: float) -> dict:
+        """A saída de sempre e, por cima, a leitura rica (22/12). Só o bloco lido em vídeo traz `falas` e marca a versão da leitura: os
+        quadros parados não ouvem. `leitura` é o que liga os campos novos no catálogo; análise antiga não tem e sai igual."""
+        out = normalizar_saida({**junto, "momentos": []}, dur, "vertex")
+        for m in junto["momentos"]:
+            for x in normalizar_saida({"momentos": [RICA.completar_momento(m)]}, dur, "vertex")["momentos"]:
+                out["momentos"].append({**x, **RICA.momento_rico(m)})
+        # o teto de 90 momentos cortava o fim de arquivo longo (8 por minuto passa disso aos 11 min)
+        out["momentos"] = out["momentos"][:max(90, int(dur / 60 * 12))]
+        ricas = [x for x in saidas if "_t" in x]
+        if ricas:
+            out["leitura"] = RICA.VERSAO_LEITURA
+            out["falas"] = sorted((f for x in ricas for f in x.get("falas") or [] if f["t0"] < dur), key=lambda f: (f["t0"], f["t1"]))
+            musicas = [(x["_t"], mu) for x in ricas if (mu := RICA.musica_do_trecho(x.get("musica")))]
+            if musicas:
+                out["musica"] = max(musicas, key=lambda x: x[0])[1]     # empate: o primeiro trecho (max é estável)
+        return out
 
     def descrever(self, folha_jpg, tempos, contexto: dict) -> dict | None:
         dur = float(contexto["midia"]["duracao"])
@@ -322,21 +396,8 @@ class VisaoVertex:
             except Exception as e:  # noqa: BLE001 - sem fonte local (armazenamento fora do ar): fica com os quadros
                 log.warning("visão vertex: fonte de vídeo indisponível (%s); lendo quadros", e)
                 fontes = []
-            saidas: list[dict] = []
             if fontes:
-                with tempfile.TemporaryDirectory(prefix="visao-") as td:
-                    for t0, t1, arq, ini in blocos(fontes, dur):
-                        try:
-                            d = self._video_bloco(t0, t1, arq, ini, contexto, pathlib.Path(td))
-                            if d is None:
-                                raise ValueError("resposta sem JSON")
-                            saidas.append(d)
-                            modos.append("video")
-                        except Exception as e:  # noqa: BLE001 - bloco que falha no vídeo é lido pelos quadros
-                            log.warning("visão vertex: bloco %.0f-%.0f s sem vídeo (%s: %s); lendo quadros", t0, t1, type(e).__name__, str(e)[:200])
-                            q = self._quadros_do_bloco(t0, t1, contexto)
-                            saidas.extend(q)
-                            modos.append("quadros" if q else "nada")
+                saidas, modos = self._ler_video(fontes, dur, contexto)
             else:
                 saidas = [x for x in (self._chamar(a, b, pick, contexto) for a, b, pick in self._janelas(contexto.get("quadros") or [], dur)) if x]
                 modos = ["quadros"] * len(saidas)
@@ -354,7 +415,7 @@ class VisaoVertex:
         junto = {"resumo": saidas[0].get("resumo", ""), "pessoas": saidas[0].get("pessoas", ""), "camera": saidas[0].get("camera", ""),
                  "serve_para": saidas[0].get("serve_para", ""), "momentos": [m for x in saidas for m in x.get("momentos", []) if isinstance(m, dict)]}
         try:
-            out = normalizar_saida(junto, dur, "vertex")
+            out = self._normalizar(junto, saidas, dur)
         except (KeyError, ValueError, TypeError) as e:
             self.queda = f"resposta do Gemini fora do formato ({type(e).__name__})"
             self._uso_da_queda()
