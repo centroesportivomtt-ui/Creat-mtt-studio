@@ -3,9 +3,9 @@
 - Sempre lista: o que entrou (id, desc, nome, biblioteca, pacote, t0-t1, cache ou baixado, verificação) e os pedidos que
   ficaram sem som, com o motivo. FALTA DE SOM NÃO REPROVA (ok, com o detalhe): o filme sai sem aquele som.
 - Ouve o stem `reais` (só no disco de trabalho: nunca vai para o armazenamento) com o nível normalizado e confiança mínima
-  de 0,6 (o stem subido a -20 LUFS é o terreno da alucinação do Whisper). Deu 3 palavras ou mais: re-ouve CADA som que
-  entrou, direto do cache, e só o culpado reprova e vai para a lista negra `com_voz.json` (a correção automática da direção
-  escolhe outro). Nenhum som sozinho com voz = alucinação do stem: aprova, com o detalhe. Som que não deu para re-ouvir
+  de 0,6 (o stem subido a -20 LUFS é o terreno da alucinação do Whisper). A escuta exige duas provas de voz
+  (`motor/sons_reais/voz.py`). Deu voz: re-ouve CADA som que entrou, direto do cache, e só o culpado reprova e sai de cena por
+  uma semana (`com_voz.json`; a segunda confirmação, em outra escuta, tira para sempre; a correção automática da direção escolhe outro). Nenhum som sozinho com voz = alucinação do stem: aprova, com o detalhe. Som que não deu para re-ouvir
   (sumiu do cache) conta como culpado: na dúvida, reprova.
 - Sem o stem (disco de trabalho limpo): re-ouve cada som do cache do mesmo jeito.
 - Sem transcritor LOCAL: NÃO VERIFICADO (reprova e bloqueia). Som do banco nunca vai para transcrição paga (a gravação não
@@ -43,15 +43,20 @@ def _um_a_um(c, entrou: list[dict], tr) -> tuple[list[tuple[int, dict]], list[in
     return culpados, sem
 
 
-def _reprova(c, ids: list[int], valor: dict, partes: list[str], como: str) -> dict:
+def _reprova(c, culpados: list, sem: list[int], valor: dict, partes: list[str], como: str) -> dict:
     from motor import sons_reais as SONS
+    ids = [i for i, _ in culpados] + sem
+    certos = {i: v.get("texto") for i, v in culpados if v.get("veredito", "voz") == "voz"}
     try:
-        SONS.marcar_com_voz(SONS.pasta_cache(c.cfg), ids)
+        if certos:
+            SONS.marcar_com_voz(SONS.pasta_cache(c.cfg), certos, certos)
+        if set(ids) - set(certos):
+            SONS.marcar_com_voz(SONS.pasta_cache(c.cfg), set(ids) - set(certos), confirmada=False)
     except OSError:
         pass
     arq = c.stems.get("reais")
     return {"ok": False, "valor": {**valor, "com_voz": ids}, "evidencia": ["stems/reais.flac"] if arq else [],
-            "detalhe": f"voz escondida nos sons reais: {como}; {', '.join('#' + str(i) for i in ids)} foram para a lista negra "
+            "detalhe": f"voz escondida nos sons reais: {como}; {', '.join('#' + str(i) for i in ids)} saíram de cena "
                        f"(a próxima direção escolhe outros) | " + " | ".join(partes)}
 
 
@@ -86,7 +91,7 @@ def checar(c):
         if culpados or sem:
             como = (f"{len(culpados)} som(ns) com voz" if culpados else "") + \
                    (f"{' e ' if culpados else ''}{len(sem)} sem como re-ouvir (fora do cache)" if sem else "")
-            return _reprova(c, [i for i, _ in culpados] + sem, valor, partes, como)
+            return _reprova(c, culpados, sem, valor, partes, como)
         return {"ok": True, "valor": valor, "detalhe": "stem reais fora do disco: cada som conferido do cache, sem voz | " + " | ".join(partes)}
     voz = SONS.ouvir_voz(arq, tr, c.evid, conf_min=SONS.CONF_QA)
     if not voz.get("verificado"):
@@ -97,12 +102,12 @@ def checar(c):
     valor["palavras"] = voz["palavras"]
     if voz["palavras"] < SONS.PALAVRAS_VOZ:
         return {"ok": True, "valor": valor, "detalhe": f"stem reais transcrito: {voz['palavras']} palavra(s), sem voz | " + " | ".join(partes)}
-    culpados, sem = _um_a_um(c, entrou, tr)                # quem tem a voz? só o culpado vai para a lista negra
+    culpados, sem = _um_a_um(c, entrou, tr)                # quem tem a voz? só o culpado sai de cena
     if culpados or sem:
         como = f"{voz['palavras']} palavra(s) no stem «{voz.get('texto', '')[:100]}»" + \
                (f"; com voz sozinho(s): {', '.join('#' + str(i) for i, _ in culpados)}" if culpados else "") + \
                (f"; sem como re-ouvir: {', '.join('#' + str(i) for i in sem)}" if sem else "")
-        return _reprova(c, [i for i, _ in culpados] + sem, valor, partes, como)
+        return _reprova(c, culpados, sem, valor, partes, como)
     return {"ok": True, "valor": valor,
             "detalhe": f"stem reais deu {voz['palavras']} palavra(s) «{voz.get('texto', '')[:60]}», mas nenhum som sozinho tem voz "
                        f"(alucinação da transcrição no stem normalizado) | " + " | ".join(partes)}

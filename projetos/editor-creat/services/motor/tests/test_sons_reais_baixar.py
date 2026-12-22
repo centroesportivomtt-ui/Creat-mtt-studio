@@ -229,3 +229,25 @@ def test_cache_respeita_o_teto(banco, cfg, ouvido):
     assert SR.limpar_cache(cache, so_b + 0.01) == 0                                    # usados agora: protegidos (filme rodando)
     assert SR.limpar_cache(cache, so_b + 0.01, protege_s=0) > 0                        # o mais antigo (101) sai primeiro
     assert not list(cache.glob("101_*")) and list(cache.glob("110_*.flac")) and (cache / "indice.sqlite").exists()
+
+
+def test_som_acusado_uma_vez_e_ouvido_de_novo_depois_da_semana(banco, cfg, ouvido, monkeypatch):
+    """A segunda confirmação tem de ser outra escuta: o veredito guardado no cache não conta duas vezes."""
+    con = _con()
+    it = item_de(con, [101])
+    ouvido.com_voz = {"101"}
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"] == []
+    cache = SR.pasta_cache(cfg)
+    assert SR.ler_com_voz(cache) == {101}
+    for f in (cache / "com_voz.json", SR.ler_cache(cache, it)[0].with_suffix(".json")):     # passa a semana
+        d = json.loads(f.read_text())
+        for m in (d.get("medidas") or {"voz": d.get("voz")}).values():
+            m["quando"] -= 8 * 86400
+            if "ate" in m:
+                m["ate"] -= 8 * 86400
+        f.write_text(json.dumps(d))
+    ouvido.com_voz = set()                                                            # a primeira escuta tinha errado
+    n = len(ouvido.chamadas)
+    rel = SR.preparar({"sons_reais": [it]}, cfg)
+    assert [x["id_banco"] for x in rel["itens"]] == [101] and len(ouvido.chamadas) == n + 1
+    assert SR.ler_com_voz(cache) == set()
