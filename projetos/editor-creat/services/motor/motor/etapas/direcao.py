@@ -203,6 +203,10 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
     if p.get("duracao_alvo"):
         linhas.append(DPED.linha_do_prompt(float(p["duracao_alvo"])))
     linhas += SERIE.para_prompt(p)                        # 21/12: este projeto é um dos filmes de um pedido só (motor/serie.py)
+    # 22/12 (batida: 10 produtos falados e nenhum na tela): o contrato do produto sem imagem e do placar vai no PEDIDO, e só no filme que
+    # tem preço na fala ou é lista/desafio. O sistema está no teto (TETO_SISTEMA): uma linha a mais ali cortava os casos aprovados.
+    from motor.etapas import produto_falado as _PF
+    linhas += _PF.para_prompt(catalogo_txt, p)
     modo = MODOS.get(p.get("modo") or "auto")
     if modo:
         linhas.append(f"modo de edição: {modo}")
@@ -492,6 +496,11 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovac
     f = PED.formato_da_peca(base, vivos)
     if f != FMT.PADRAO or base.get("formato"):
         base["formato"] = f
+    # 22/12: o que o dono escreveu depois do pedido (ajustes vivos e o desta rodada) também é fonte do texto de tela: palavra que
+    # ele pediu não é «afirmação que ninguém disse» (`etapas/texto_dito.py`). Chave própria: o prompt e as chaves de cache não a leem.
+    ditos = [str(x.get("texto")) for x in vivos or [] if isinstance(x, dict) and x.get("texto")] + ([str(reprovacao)] if reprovacao else [])
+    if ditos:
+        base["_ajustes_do_dono"] = ditos
     if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
         # 21/12: o alvo escrito no texto («1 minuto», «vídeos grandes») chega ao prompt, ao júri e à conferência como se fosse o campo. Ajuste
         # do dono que fala de duração vale mais que o pedido do começo e que a duração que a série deu ao filme.
@@ -646,7 +655,9 @@ APOIO_IA_TXT = "Se nenhum banco tiver a cena, o editor pode gerar uma imagem; `o
 APOIO_TXT = ("Apoio de fala: palavra concreta pede imagem. Disse «batatinha», entra batata; disse «brasa», entra brasa. Primeiro o M.. do "
              "catálogo que mostra isso (`m`). Sem ele, `busca` no lugar de `m`: {\"busca\": \"carne na grelha\", \"busca_en\": \"meat grill\", "
              "\"sobre\": \"F02.1\", \"na_palavra\": \"churrasco\", \"dur\": 2}. O editor procura no material e depois em banco de vídeo real com "
-             "licença, e põe a imagem no começo da frase dessa palavra, com zoom lento. `busca` = cena que se filma (coisa, ação, lugar); "
+             "licença, e põe a imagem NA palavra (termine `na_palavra` na palavra da coisa), com zoom lento. De fora só quando nenhum M.. mostra "
+             # 22/12 (açougue v14: «fazer sua ceia» com busca de clima trouxe uma mesa com velas por cima de «carnes selecionadas»)
+             "a coisa. `busca` = a COISA dita nessa palavra, como cena que se filma (disse «ceia»: comida na mesa; nunca o clima, nem enfeite); "
              "`busca_en` = 2 a 4 palavras; com `m`, `busca_en` é a reserva se o take falhar; `origem_ok`: \"material\" (só o gravado). {uso}O rosto "
              "volta na piada, na reação, no auge, no preço e na chamada: nada por cima deles. O que o cliente vende (com nome ou preço), a "
              "loja, a equipe, a marca e o preço são sempre a gravação real (`m`); de fora só a SITUAÇÃO da fala (churrasco em família, casal "
@@ -1035,9 +1046,17 @@ def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=Non
         blocos = {b.get("id"): b for b in edl.get("blocos") or [] if isinstance(b, dict)}
         motion = edl.setdefault("motion", [])
         postas = []
+        familia: tuple[str, str] | None = None             # 22/12: (família, bloco) da 1a transição gráfica que entrou
         for bid, bloco_hf, b in trans:
             bl = blocos.get(bid)
             motivo = None
+            if familia and LING.familia_transicao(bloco_hf) != familia[0]:
+                # 22/12 (açougue v14: rabisco, colagem e flash no mesmo filme, «cara de montagem por máquina»): o filme usa UMA
+                # família de transição gráfica. A direção que mistura fica com a primeira que entrou, e a guardada acompanha.
+                avisos.append(f"bloco {bid}: transição gráfica «{bloco_hf}» trocada por «{familia[1]}» (o filme usa uma família só "
+                              f"de transição gráfica; a primeira escolhida foi «{familia[1]}»)")
+                bloco_hf = familia[1]
+                b["saida_hf"] = bloco_hf
             if estado:
                 motivo = estado
             elif bl is None or bl.get("t1") is None:
@@ -1069,6 +1088,7 @@ def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=Non
             else:
                 motion.append(cam)
             postas.append({"bloco": bid, "hf": bloco_hf, "corte": round(corte, 3)})
+            familia = familia or (LING.familia_transicao(bloco_hf), bloco_hf)
         if postas:
             rastro["transicoes"] = postas
     if avisos:
@@ -1162,6 +1182,10 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
                 if isinstance(d.get("tipografia"), dict):            # 22/12: a letra de cada função do texto (título, apoio, preço)
                     from motor.etapas import tipografia as TIP
                     TIP.aplicar_no_edl(d, r[0])
+                # 22/12: o texto que a transição HyperFrames copia do bloco passa pela MESMA régua do resolvedor (só o dito vai
+                # para a tela; `etapas/texto_dito.py`). Antes «CHÃ DE FORA · LOMBO» saía do rótulo e voltava na transição.
+                from motor.etapas import texto_dito as TD
+                TD.aplicar(r[0], pedido or {}, conhecidas=[str(nome_projeto or "")], vocabulario=voc)
             except Exception as e:  # noqa: BLE001 - a escolha a mais nunca derruba a resolução: fica o do kit, com aviso
                 # fecho da onda 8: só o tipo do erro vai ao aviso (a tela mostra origem.avisos; a mensagem crua de um
                 # FileNotFoundError levava caminho interno do servidor), o detalhe fica no log
@@ -1952,6 +1976,20 @@ def _preparo_do_projeto(arm, projeto: str, analises: dict) -> dict:
     return v
 
 
+def escuta_as_cegas_que_falta(ctx, arm, p: str) -> int:
+    """22/12: palavra em que os dois ouvidos discordam só sobe para texto de tela com a segunda escuta às cegas igual
+    (`etapas/texto_dito.py`). O passo do catálogo já faz essa escuta; o projeto analisado antes disto, que volta à direção sem passar
+    pelo catálogo, ganha aqui (trechos de segundos, uma vez por projeto, no livro de gastos em «ouvido»). Só nos caminhos que
+    dirigem: a troca de música e o conserto da entrega prometem não chamar o cérebro e ficam com o que a análise já tem. Nunca
+    derruba a direção: sem a escuta a palavra disputada fica fora da tela, como manda a régua. -> chamadas feitas."""
+    try:
+        from motor.etapas import ouvido_cerebro as _OC
+        return int(_OC.cegas_que_faltam(arm, p, ler_analises(arm, p), ctx.cfg) or 0)
+    except Exception as e:  # noqa: BLE001
+        log.warning("escuta às cegas antes da direção não rodou: %s: %s", type(e).__name__, str(e)[:160])
+        return 0
+
+
 @etapa("direcao")
 def rodar(ctx) -> dict:
     from motor.provedores import provedor
@@ -1991,6 +2029,7 @@ def rodar(ctx) -> dict:
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
     if correcao and correcao.get("consertar_entregue"):     # 22/12: régua nova depois da entrega; nunca chama o diretor
         return consertar_entregue(ctx, arm, indice, chave, {**correcao, "pedidos": vivos})
+    escuta_as_cegas_que_falta(ctx, arm, p)                  # depois dos dois caminhos de cima, que prometem não gastar com o cérebro
     edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)

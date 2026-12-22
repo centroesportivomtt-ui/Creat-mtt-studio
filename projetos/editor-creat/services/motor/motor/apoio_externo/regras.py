@@ -160,3 +160,67 @@ def ia_nao_pode(busca: str, fala: str | None, pedido: dict | None, produtos=()) 
     if fala_de_oferta(fala):
         return "a fala é de preço ou oferta: ali só vale o produto de verdade"
     return so_a_gravacao(busca, pedido, produtos)
+
+
+# ---------------------------------------------------------------- a imagem e a palavra dela (22/12, filme do açougue v14)
+# palavra que não é a coisa: liga, verbo de apoio e advérbio de lugar («fazer sua ceia AQUI»)
+_VAZIAS = _LIGA | frozenset("que e o a ou eu voce nos ele ela isso esse essa este esta aquele aquela sua seu meu minha aqui ali la ai ja vai vem tem temos fazer faz "
+                            "botar bota botou colocar pega pegar ser estar esta muito mais bem bom boa so todo toda cada como quando onde porque mas tambem "
+                            "natal".split())
+
+
+_DIMINUTIVO = re.compile(r"z?inh[ao]$")
+
+
+def radicais(texto) -> frozenset:
+    """As palavras de peso de um texto, sem plural: é por elas que se sabe se a imagem e o texto de tela falam da mesma coisa.
+    «Natal» não conta: é o clima do filme inteiro, não a coisa («CARNES DE NATAL» e a imagem da ceia de Natal são duas coisas)."""
+    return frozenset(w[:-1] if w.endswith("s") and len(w) > 3 else w for w in norm(str(texto or "").replace("-", " ")).split()
+                     if len(w) > 2 and w not in _VAZIAS and not w.isdigit())
+
+
+def _diminutivo_de(x: str, y: str) -> bool:
+    """`x` é o diminutivo de `y`? O «-inho» entra no lugar da vogal final (carne, carninha; churrasco, churrasquinho; fogo, foguinho);
+    o «-zinho» entra na palavra inteira (sal, salzinho; pão, pãozinho)."""
+    d = _DIMINUTIVO.sub("", x)
+    if d == x or len(d) < 2:
+        return False
+    if d == y:
+        return True
+    d = d[:-2] + "c" if d.endswith("qu") else d[:-1] if d.endswith("gu") else d
+    return len(y) > 2 and y[-1] in "aeo" and d == y[:-1]
+
+
+def _parecem(a: str, b: str) -> bool:
+    """A mesma palavra, a menos da terminação: «assado» e «assada», «flor» e «flore(s)», e o diminutivo («churrasco» e «churrasquinho»,
+    «batata» e «batatinha», «sal» e «salzinho»). 22/12 (conferência): o começo igual de 5 letras dava «picanha» = «picante» e
+    «linguiça» = «linguagem», e o diminutivo que troca a vogal não batia («carne» e «carninha», «bolo» e «bolinho»)."""
+    if a == b or _diminutivo_de(a, b) or _diminutivo_de(b, a):
+        return True
+    n = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return (n >= 5 and len(a) - n <= 1 and len(b) - n <= 1) or a + "e" == b or b + "e" == a
+
+
+def mesma_coisa(a, b) -> bool:
+    """Dois textos (ou conjuntos de `radicais`) nomeiam a mesma coisa? Basta uma palavra de peso em comum."""
+    ra, rb = (x if isinstance(x, frozenset) else radicais(x) for x in (a, b))
+    return any(_parecem(x, y) for x in ra for y in rb)
+
+
+def coisa_concreta(palavra) -> bool:
+    """A palavra dita, sozinha, nomeia algo que se vê (carne, ceia, brasa)? Vale o dicionário de busca e a prateleira da casa; gente, lugar
+    e sentimento não contam. Na dúvida, não: aqui o engano só faz a imagem entrar na palavra dela em vez do começo da frase."""
+    try:
+        from motor.apoio_externo import consultas, prateleira
+        ws = [w for w in norm(str(palavra or "").replace("-", " ")).split() if len(w) > 2]
+        cat = prateleira.catalogo()
+        for w in ws:
+            r = w[:-1] if w.endswith("s") and len(w) > 3 else w
+            if (w in consultas.PT_EN or r in consultas.PT_EN) and w not in consultas.FRACAS and r not in consultas.FRACAS:
+                return True
+            c = cat["indice"]["pt"].get((r,))
+            if c and not cat["conceitos"].get(c, {}).get("classe"):
+                return True
+    except Exception:  # noqa: BLE001 - régua de apoio nunca derruba a montagem
+        pass
+    return False

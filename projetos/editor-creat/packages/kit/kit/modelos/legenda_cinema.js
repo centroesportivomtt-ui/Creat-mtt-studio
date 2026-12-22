@@ -11,6 +11,7 @@
 //   - toda linha fica com opacidade 1 do fim do fade até a página sair; a página troca por CORTE quando a seguinte nasce
 //     até 0,25 s depois, e sai com fade de 0,1 s (mais curto que a entrada) quando há silêncio;
 //   - página só de palavras curtas ("e", "a") não é desenhada (mesma regra da legenda cinética e do motor);
+//   - 22/12: a página não separa o que anda junto (número e unidade, artigo e substantivo): `gruda` de kit/sentido.js;
 //   - o bloco fica preso à zona segura (com folga) e a página é recortada nela (clipPath), como na cinética;
 //   - véu escuro suave atrás do bloco (prop veu), para o branco fino ler sobre fundo claro sem halo pastoso.
 //
@@ -33,7 +34,9 @@ export const CORTE = 0.25;      // a página seguinte nasce até 0,25 s depois: 
 const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-const curta = (t) => { const s = nu(t); return s.length > 0 && (s.length <= 2 || CURTAS.has(s)); };
+// 22/12: número nunca é palavra curta («49» é o preço, não um artigo)
+const curta = (t) => { const s = nu(t); return s.length > 0 && !/[0-9]/.test(s) && (s.length <= 2 || CURTAS.has(s)); };
+import { gruda } from "../sentido.js";
 
 export function paginar(ws, porPagina = 6) {
   const frases = [];
@@ -48,9 +51,13 @@ export function paginar(ws, porPagina = 6) {
     const pags = [];
     let a = 0;
     for (let j = 0; j < k; j++) { const n = Math.floor(fr.length / k) + (j < fr.length % k ? 1 : 0); pags.push(fr.slice(a, a + n)); a += n; }
+    // 22/12: a página não termina no que anda junto com a seguinte (kit/sentido.js, `gruda`): além da curta, o número fica com
+    // a unidade («200 ml»), «R$» com o número e «vamos lá» inteiro; passa quantas palavras forem preciso, enquanto há vaga
+    let lim = 0;
     for (let j = 0; j < pags.length - 1; j++) {
-      const ult = pags[j][pags[j].length - 1];
-      if (pags[j].length > 1 && pags[j + 1].length < porPagina && curta(ult.t) && !/[.,;:!?]$/.test(ult.t) && !ult.chave) pags[j + 1].unshift(pags[j].pop());
+      lim += pags[j].length;                                   // índice, na frase, da 1ª palavra da página seguinte
+      while (pags[j].length > 1 && pags[j + 1].length < porPagina && !fr[lim - 1].chave
+        && ((curta(fr[lim - 1].t) && !/[.,;:!?]$/.test(fr[lim - 1].t)) || gruda(fr, lim, 0, fr.length))) { pags[j + 1].unshift(pags[j].pop()); lim--; }
     }
     out.push(...pags);
   }

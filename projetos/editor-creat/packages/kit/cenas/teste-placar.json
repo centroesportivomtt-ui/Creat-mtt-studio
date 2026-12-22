@@ -1,0 +1,13 @@
+{
+ "nome": "teste-placar",
+ "formato": {"w": 1080, "h": 1920, "fps": 30},
+ "duracao": 12.5,
+ "cor": "#0B0B0C",
+ "camadas": [
+  {"id": "fundo", "modelo": "fundo", "de": 0, "ate": 12.5, "props": {"tipo": "grafite", "brilho": "245,184,77", "forca": 0.3, "centro": [0.5, 0.42]}},
+  {"id": "placarA", "modelo": "placar", "de": 0.3, "ate": 5.6, "props": {"total": 10, "marcos": [0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0, 4.4], "tempo": {"de": 0.4, "ate": 4.6, "limite": 5}, "cor": "vermelho"}},
+  {"id": "placarB", "modelo": "placar", "de": 6.0, "ate": 8.8, "props": {"total": 3, "marcos": [6.5, 7.2, 7.9], "lado": "esquerda", "cor": "ambar"}},
+  {"id": "placarC", "modelo": "placar", "de": 9.2, "ate": 12.3, "props": {"total": 10, "marcos": [9.6, 9.9, 10.2, 10.5, 10.8, 11.1, 11.4, 11.6, 11.8, 12.0], "mostra": "contador", "lado": "esquerda", "tam": 76, "cor": "vermelho"}},
+  {"id": "placarD", "modelo": "placar", "de": 9.2, "ate": 12.3, "props": {"total": 10, "tempo": {"de": 9.4, "ate": 12.0, "limite": 60}, "mostra": "relogio", "lado": "direita", "tam": 76, "cor": "vermelho"}}
+ ]
+}

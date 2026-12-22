@@ -204,11 +204,12 @@ def _nu(t: str) -> str:
 
 
 def _curta(t: str) -> bool:
-    s = _nu(t)
-    return not re.search(r"\s", str(t).strip()) and bool(s) and (len(s) <= 2 or s in CURTAS)
+    s = _nu(t)          # 22/12: número nunca é palavra curta («49» é o preço, não um artigo)
+    return not re.search(r"\s", str(t).strip()) and bool(s) and not re.search(r"[0-9]", s) and (len(s) <= 2 or s in CURTAS)
 
 
 def _palavras_cineticas(props: dict) -> list[dict]:
+    """As palavras da camada como o kit as lê (passo 1 de legenda_cinetica.js): `t` na caixa do estilo, `b` como veio."""
     cruas = []
     proprio = bool(props.get("fonte"))                 # os campos do estilo só valem com `fonte` (a regra do kit)
     cx_p = str(props.get("caixa") or "baixa") if proprio else "baixa"
@@ -226,36 +227,45 @@ def _palavras_cineticas(props: dict) -> list[dict]:
             continue
         i = float(w.get("i", 0))
         f = float(w.get("f", i + 0.25))
-        cruas.append({"t": t if cru else _na_caixa(t, cx_k if chave else cx_p), "i": i, "f": f if f > i else i + 0.25, "chave": chave})
+        cruas.append({"t": t if cru else _na_caixa(t, cx_k if chave else cx_p), "b": t, "i": i, "f": f if f > i else i + 0.25, "chave": chave})
     cruas.sort(key=lambda w: w["i"])
-    lista, k = [], 0
-    while k < len(cruas):
-        w = cruas[k]
-        nx = cruas[k + 1] if k + 1 < len(cruas) else None
-        if nx and not w["chave"] and not nx["chave"] and _curta(w["t"]) and not re.search(r"[.,;:!?]$", w["t"]) and nx["i"] - w["i"] <= COLA:
-            lista.append({"t": w["t"] + " " + nx["t"], "i": w["i"], "f": nx["f"], "chave": False})
-            k += 2
-        else:
-            lista.append(dict(w))
-            k += 1
-    return lista
+    return cruas
 
 
 def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
+    """As páginas e as unidades que o kit desenha (passos 2 e 3 de legenda_cinetica.js). 22/12: a página quebra pelo sentido
+    (montagem/sentido.py, o espelho de kit/sentido.js) sobre o texto como veio, e a cola é feita dentro da página."""
+    from motor.etapas.montagem import sentido as S
     por = int(props.get("porPagina") or 5)
+    cruas = _palavras_cineticas(props)
+    brutas = [{"t": w["b"], "i": w["i"], "f": w["f"], "chave": w["chave"]} for w in cruas]
     pags: list[list[dict]] = []
-    for w in _palavras_cineticas(props):
-        pag = pags[-1] if pags else None
-        novo = not pag or len(pag) >= por or (w["i"] - pag[-1]["f"]) > PAUSA or (w["chave"] and any(x["chave"] for x in pag))
-        if novo:
-            pags.append([w])
-        else:
-            pag.append(w)
-    pags = [p for p in pags if not all(_curta(w["t"]) for w in p)]
+    for a, b in S.faixas(brutas, por, True, props.get("marcas") or ()):
+        if all(S.vazia(w["t"]) for w in brutas[a:b]):
+            continue                                   # página só de palavras vazias não é desenhada
+        g, lista, k = S.colas(brutas[a:b], COLA), [], a
+        while k < b:
+            w = cruas[k]
+            if g[k - a]:
+                nx = cruas[k + 1]
+                lista.append({"t": w["t"] + " " + nx["t"], "i": w["i"], "f": nx["f"], "chave": False})
+                k += 2
+            else:
+                lista.append({"t": w["t"], "i": w["i"], "f": w["f"], "chave": w["chave"]})
+                k += 1
+        pags.append(lista)
     for p in pags:
         if len(p) > 1 and _curta(p[0]["t"]) and p[1]["i"] - p[0]["i"] <= COLA:
             p[0]["i"] = p[1]["i"]
     return pags
+
+
+def largura_maior_cinetica(props: dict) -> float:
+    """22/12 (piso de leitura): a largura, em px a 100 px de corpo, da unidade comum mais larga da camada (a chave tem a conta dela).
+    O overlay usa para o piso do tamanho nunca passar da largura útil."""
+    F = corte_ou(props, "fonte", INTER_BLACK)
+    ls = -0.035 if F == INTER_BLACK else _em(props.get("espaco"))
+    return max((largura(w["t"], F, 100, ls) for pag in paginas_cineticas_kit(props) for w in pag if not w["chave"]), default=0.0)
 
 
 def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dict]:
@@ -584,14 +594,64 @@ def layout_legenda(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
 
 
 # ---------------------------------------------------------------- rótulo e chip (obstáculos)
+def linhas_rotulo(props: dict, W: int = W_PADRAO) -> int:
+    """22/12 (conferência: com o corpo de celular o título de 33 a 36 letras quebra em 2 linhas no quadro e a grade contava uma,
+    55 px a menos): em quantas linhas o kit escreve o título. O cartão vai de x até a zona segura (max-width do rotulo.js); dentro
+    dele sobram a borda (5), o respiro (18 + 22), o ponto (16) e o vão (14). Quebra por palavra, como o navegador."""
+    tam = float(props.get("tam") or 30)
+    x = max(ZONA["esquerda"], min(float(props.get("x", 60)), W - ZONA["direita"] - 260))
+    fonte = corte_ou(props, "fonte", INTER_BLACK)
+    esp = 0.03 if fonte == INTER_BLACK else 0.01
+    util = (W - ZONA["direita"] - x) - 75
+    n, linha = 1, ""
+    for palavra in str(props.get("titulo", "")).split():
+        tenta = f"{linha} {palavra}".strip()
+        if linha and largura(tenta, fonte, tam, esp) > util:
+            n, linha = n + 1, palavra
+        else:
+            linha = tenta
+    return n
+
+
 def caixa_rotulo(props: dict, W: int = W_PADRAO) -> tuple[float, float, float, float]:
     tam = float(props.get("tam") or 30)
     x = max(ZONA["esquerda"], min(float(props.get("x", 60)), W - ZONA["direita"] - 260))
     y = float(props.get("y", 400))
     fonte = corte_ou(props, "fonte", INTER_BLACK)
-    w = 18 + 16 + 14 + largura(str(props.get("titulo", "")), fonte, tam, 0.03 if fonte == INTER_BLACK else 0.01) + 22
-    h = 28 + tam * 1.21 + ((3 + float(props.get("tamSub") or 18) * 1.3) if props.get("sub") else 0)
+    n = linhas_rotulo(props, W)
+    # título que quebra ocupa o cartão inteiro (até a zona segura) e uma linha a mais de altura
+    w = (W - ZONA["direita"] - x) if n > 1 else 18 + 16 + 14 + largura(str(props.get("titulo", "")), fonte, tam, 0.03 if fonte == INTER_BLACK else 0.01) + 22
+    h = 28 + n * tam * 1.21 + ((3 + float(props.get("tamSub") or 18) * 1.3) if props.get("sub") else 0)
     return (x, y, min(W - ZONA["direita"], x + w), y + h)
+
+
+PLACAR_TAM = 84          # corpo do número do placar (placar.js); a legenda tem 94
+PLACAR_TAM_CANTOS = 76   # contador à esquerda e relógio à direita: cada placa cabe no canto, fora da zona do rosto (camadas.ROSTO_PADRAO)
+
+
+def caixa_placar(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    """22/12: a placa do contador de itens e do cronômetro (placar.js, função `medidas`: a mesma conta, sem medir letra)."""
+    r = lambda v: int(v + 0.5)                               # noqa: E731 - o Math.round do kit (o round do Python arredonda ,5 para o par)
+    tam = max(56, r(float(props.get("tam") or PLACAR_TAM)))
+    pad_h, pad_v, casa, barra = r(tam * 0.3), r(tam * 0.2), r(tam * 0.54), r(tam * 0.3)
+    n_dig = len(str(max(1, r(float(props.get("total") or 1)))))
+    tem_cont = props.get("mostra") != "relogio"
+    w = pad_h * 2 + (n_dig * 2 * casa + barra if tem_cont else 0)
+    tp = props.get("tempo") if isinstance(props.get("tempo"), dict) else None
+    try:
+        tem_tempo = props.get("mostra") != "contador" and bool(tp) and float(tp["ate"]) > float(tp["de"])
+    except (KeyError, TypeError, ValueError):
+        tem_tempo = False
+    if tem_tempo:
+        tam_t = r(tam * 0.72)
+        longo = max(float(tp.get("limite") or 0), float(tp["ate"]) - float(tp["de"])) >= 600
+        w += (r(tam * 0.36) if tem_cont else 0) + (4 if longo else 3) * r(tam_t * 0.54) + r(tam_t * 0.3)
+    h = tam + pad_v * 2
+    z_e, z_d = ZONA["esquerda"] + 8, W - ZONA["direita"] - 8
+    lado = props.get("lado")
+    x = z_e if lado == "esquerda" else r((z_e + z_d - w) / 2) if lado == "centro" else z_d - w
+    y = r(float(props.get("y") if props.get("y") is not None else ZONA["topo"] + 8))
+    return (float(x), float(y), float(x + w), float(y + h))
 
 
 def caixa_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
@@ -816,6 +876,8 @@ def caixa_camada(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[fl
             return caixa_rotulo(p, W)
         if mod == "chip":
             return caixa_chip(p, W, H)
+        if mod == "placar":                             # 22/12: o placar entra na grade (nenhum texto por cima dele)
+            return caixa_placar(p, W, H)
         if mod == "chip_serie":                         # canto de baixo, placa mais baixa que o chip de nome (topo ~1365)
             return (ZONA["esquerda"], H - ZONA["base"] - 115.0, W - ZONA["direita"], H - ZONA["base"])
         if mod == "palavra_tela":

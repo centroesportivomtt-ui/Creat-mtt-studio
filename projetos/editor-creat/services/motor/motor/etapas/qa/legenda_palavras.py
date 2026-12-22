@@ -502,6 +502,8 @@ def acertar_precos(pal: list, voz: list | None = None) -> list:
             a[2] = "R$ " + str(p[2]).strip()
             if len(a) > 3 and len(ant) > 3:
                 a[3] = max(int(bool(a[3])), int(bool(ant[3])))
+            if len(a) > 4 and len(ant) > 4:                # 22/12: a pontuação presa à palavra (5º campo) é a de antes do «R»
+                a[4] = max(int(a[4] or 0), int(ant[4] or 0))
             fim[-1] = a
         else:
             fim.append(p)
@@ -615,7 +617,8 @@ def corrigir_legenda(edl: dict, probs: list[dict]) -> tuple[dict, list[str]]:
             tirar.add(i)
             notas.append(f"legenda: «{pr['texto']}» em {onde} saiu (sem certeza da transcrição)")
     if tirar:
-        novo["legendas"]["palavras"] = [w for k, w in enumerate(pal) if k not in tirar]
+        from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+        novo["legendas"]["palavras"] = sem_palavras(pal, tirar)
     return novo, notas
 
 

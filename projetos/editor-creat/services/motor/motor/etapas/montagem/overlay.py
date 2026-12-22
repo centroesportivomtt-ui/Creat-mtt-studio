@@ -17,6 +17,12 @@ desce (`topo`). A página troca por corte quando a seguinte nasce logo depois (`
 como a cinética.
 A página nunca nasce com uma palavra curta sozinha ("a", "e", "em"...): a curta cola na seguinte no kit, a quebra de página
 não separa as duas, e se a seguinte é a palavra-chave a página nasce no tempo da chave (`nasce_pagina`, a mesma conta do kit).
+22/12 (batida de loja: páginas «lá né», «é tenho», «ml 49», «e de»): a página quebra pelo SENTIDO (montagem/sentido.py, o espelho de
+kit/sentido.js): a frase que cabe fica inteira, o corte cai na vírgula, número fica com a unidade e artigo com o substantivo. A
+pontuação que a transcrição tinha vem presa a cada palavra (5º campo de `legendas.palavras`); a troca de gravação da voz (outra
+pessoa, outro lugar) também é página nova, e a página termina no corte para a outra pessoa (`fim_no_corte`). A página fica no ar
+o tempo de ler (`sentido`, leitura mínima). A letra comum tem piso de leitura (`piso_leitura_cinetica`, `piso_leitura_fluxo`), que
+cede onde a página não cabe na faixa do formato e onde o passo do rosto não acha lugar para ela (`legendas.aperto_trechos`).
 Imagens das camadas (src/imagem/logo) que são chaves do armazenamento ou caminhos absolutos viram `/@abs/<caminho>`.
 """
 from __future__ import annotations
@@ -30,6 +36,7 @@ import subprocess
 import time
 
 from motor import config
+from motor.etapas.montagem import sentido as S
 from motor.etapas.montagem.comum import Fontes, gravar_json, hash_obj
 from motor.etapas.montagem.texto_caixas import ELEMENTOS
 
@@ -99,40 +106,331 @@ def _chave(w) -> bool:
 def _curta(txt) -> bool:
     s = str(txt).strip()
     nu = re.sub(r"[^\w]", "", s.lstrip("~*").rstrip("*").lower())
-    return bool(nu) and not re.search(r"\s", s) and (len(nu) <= 2 or nu in CURTAS)
+    # 22/12: número nunca é palavra curta («49» é o preço, não um artigo: a página «ml 49» nascia daqui)
+    return bool(nu) and not re.search(r"\s", s) and not re.search(r"[0-9]", nu) and (len(nu) <= 2 or nu in CURTAS)
 
 
 def _cola(w, nx) -> bool:
-    """A curta `w` cola na seguinte `nx` (regra do kit): nenhuma das duas é chave, sem pontuação na curta, até 0,45 s."""
-    return (_curta(w[2]) and not _chave(w) and not _chave(nx) and not re.search(r"[.,;:!?]$", str(w[2]).strip())
-            and nx[0] - w[0] <= CINETICA_COLA)
+    """A curta `w` cola na seguinte `nx` (regra do kit): nenhuma das duas é chave, sem pontuação na curta, até 0,45 s. 22/12: a
+    unidade («ml») e a palavra que anda com a de antes («lá») não colam (`sentido.colas`)."""
+    return S.colas([w, nx], CINETICA_COLA)[0]
 
 
-def nasce_pagina(g: list) -> float:
-    """Quando a página aparece: na 1a palavra, ou na 2a se a 1a é curta, não cola na 2a (a 2a é a chave, ou a curta tem
-    pontuação) e a 2a vem até 0,45 s depois. Mesma regra do kit (legenda_cinetica.js, passo 3); a página anterior segura
-    até lá, para nunca haver uma curta sozinha nem tela vazia."""
-    if len(g) > 1 and _curta(g[0][2]) and not _cola(g[0], g[1]) and g[1][0] - g[0][0] <= CINETICA_COLA:
+def nasce_pagina(g: list, antes: bool = False) -> float:
+    """Quando a página aparece: na 1a palavra, ou na 2a se a 1a é curta, não cola na 2a (a 2a é a chave, a curta tem pontuação
+    ou a 2a já cola na 3a) e a 2a vem até 0,45 s depois. Mesma regra do kit (legenda_cinetica.js); a página anterior segura
+    até lá, para nunca haver uma curta sozinha nem tela vazia. `antes`: a conta de antes de 22/12 (filme antigo sai igual)."""
+    if antes:
+        if len(g) > 1 and _curta_antes(g[0][2]) and not _cola_antes(g[0], g[1]) and g[1][0] - g[0][0] <= CINETICA_COLA:
+            return g[1][0]
+        return g[0][0]
+    if len(g) > 1 and _curta(g[0][2]) and not S.colas(g, CINETICA_COLA)[0] and g[1][0] - g[0][0] <= CINETICA_COLA:
         return g[1][0]
     return g[0][0]
 
 
-def paginas_cineticas(pal: list, por_pagina: int = CINETICA_POR_PAGINA, por_chave: bool = True) -> list[list]:
-    """Páginas da legenda cinética, na mesma regra do kit (legenda_cinetica.js): enche com `por_pagina` palavras, quebra em
-    pausa > 0,45 s, depois de pontuação final e (por_chave) quando chega uma 2a palavra-chave. O resolvedor usa a mesma
-    função, sem por_chave, para escolher no máximo uma chave por página."""
+def _curta_antes(txt) -> bool:
+    s = str(txt).strip()
+    nu = re.sub(r"[^\w]", "", s.lstrip("~*").rstrip("*").lower())
+    return bool(nu) and not re.search(r"\s", s) and (len(nu) <= 2 or nu in CURTAS)
+
+
+def _cola_antes(w, nx) -> bool:
+    return (_curta_antes(w[2]) and not _chave(w) and not _chave(nx) and not re.search(r"[.,;:!?]$", str(w[2]).strip())
+            and nx[0] - w[0] <= CINETICA_COLA)
+
+
+def paginas_cineticas(pal: list, por_pagina: int = CINETICA_POR_PAGINA, por_chave: bool = True, marcas=None, por_de=None) -> list[list]:
+    """Páginas da legenda cinética, na mesma regra do kit (legenda_cinetica.js, que chama kit/sentido.js). 22/12: pelo sentido
+    (montagem/sentido.py): pausa > 0,45 s, pontuação final e marca de fim de frase abrem página; a frase que cabe em `por_pagina`
+    fica inteira e a que não cabe é cortada na vírgula, sem separar o que anda junto; (por_chave) no máximo uma palavra-chave por
+    página. O resolvedor usa a mesma função, sem por_chave, para escolher a chave de cada página. `marcas`: `marcas_de_sentido`.
+    `por_de(t)`: menos palavras por página para a página que começa em t (o aperto por plano, `legendas.aperto_trechos`)."""
+    return S.paginar(sorted(pal, key=lambda w: w[0]), por_pagina, por_chave, marcas or (), por_de)
+
+
+# ---------------------------------------------------------------- sentido, corte e leitura (22/12)
+FRASE_SALTO_S = 0.6       # a mesma gravação retomada mais de 0,6 s adiante (ou para trás): o que foi cortado separava duas frases
+HESITACAO = frozenset(("é", "eh", "ah", "ahn", "hum", "hã", "hm", "ãh"))
+DEPOIS_DO_VERBO = frozenset(("a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
+                             "pra", "pro", "para"))        # «é, o vinho», «é, de um litro»: o «é» entre vírgulas é o verbo
+
+
+def marcas_de_sentido(edl: dict) -> list[list[float]]:
+    """[[t, força]] para a quebra de página, tudo lido do EDL de AGORA (nada guardado pelo relógio):
+      - a pontuação que a transcrição tinha, presa à palavra que vem depois dela (5º campo da palavra, gravado pelo resolvedor:
+        1 = vírgula, 2 = fim de frase, 3 = outra voz);
+      - o que a voz do filme diz sozinha: troca de gravação entre duas peças (outra pessoa, outro lugar: força 3) e a mesma
+        gravação retomada longe (força 2).
+    EDL antigo, com palavras de 4 campos, fica só com as da voz."""
+    lg = edl.get("legendas") or {}
+    out = S.marcas_das_palavras([w for w in lg.get("palavras") or [] if isinstance(w, (list, tuple)) and len(w) > 2])
+    try:
+        voz = sorted((v for v in edl.get("voz") or [] if isinstance(v, dict) and "t0" in v), key=lambda v: float(v["t0"]))
+        for a, b in zip(voz, voz[1:]):
+            if a.get("fonte") != b.get("fonte"):
+                out.append([float(b["t0"]), 3])
+            elif "s0" in b and "s1" in a and not -0.05 <= float(b["s0"]) - float(a["s1"]) <= FRASE_SALTO_S:
+                out.append([float(b["t0"]), 2])
+    except (TypeError, ValueError):
+        pass
+    return sorted(out)
+
+
+def sem_hesitacao(pal: list, marcas) -> list:
+    """O «é,» de quem procura a palavra («tá na oferta do dia, é, tenho suco») não é desenhado: só quando a transcrição o isolou
+    com pontuação dos dois lados (ou no começo da frase, com vírgula depois). Continua em `legendas.palavras` para o QA.
+    22/12 (conserto da junção): o «é» VERBO fica («o melhor vinho, é, o vinho Serrano» perdia o verbo: «o melhor vinho / o vinho
+    Serrano»): entre vírgulas, com artigo ou preposição logo depois, ele é o verbo da frase. E o «é» que a transcrição deixou
+    sozinho entre dois fins de frase («É.») sai: sozinho na tela ele piscava 0,2 s."""
+    if not marcas:
+        return pal
+    ws = [S._v(w) for w in pal]
+    L = S.limites(ws, marcas)
+
+    def fora(k: int) -> bool:
+        w = ws[k]
+        if S.nu(w[0]) not in HESITACAO or w[3] or not (k == 0 or L[k] >= 1):
+            return False
+        depois = L[k + 1] if k + 1 < len(ws) else 3
+        if depois >= 2:                                        # fim de frase logo depois: «..., é.» e o «É.» sozinho
+            return True
+        if depois != 1:
+            return False
+        return not (S.nu(w[0]) == "é" and S.nu(ws[k + 1][0]) in DEPOIS_DO_VERBO and not S.tem_digito(ws[k + 1][0]))
+
+    tira = {k for k in range(len(ws)) if fora(k)}
+    return [w for k, w in enumerate(pal) if k not in tira] if tira else pal
+
+
+def sem_contagem_do_filme(edl: dict, pal: list, marcas) -> list:
+    """22/12 (regra 3 da produção: «contagem como fala solta: vira contador ou sai»): os números da CONTAGEM do filme
+    (`sentido.sequencia_de_contagem`: soltos, ditos quase sempre por quem filma, e subindo: «quatro ... seis ... sete», pelo menos
+    dois) não são desenhados na legenda. Quem faz contador os mostra no contador; sem contador, saem. Sozinhos numa página eles
+    piscavam 0,3 s entre uma oferta e outra. Continuam em `legendas.palavras` (o QA confere a fala; o contador os acha ali). Um
+    número solto que não faz sequência fica na tela, na página dele."""
+    try:
+        fora = set(S.sequencia_de_contagem(pal, marcas, (edl.get("legendas") or {}).get("vozes") or ()))
+    except (TypeError, ValueError, IndexError):
+        fora = set()
+    try:                                                      # 22/12 (junção com o placar): com o contador no ar, a contagem que
+        from motor.etapas import produto_falado as PF         # ELE mostra sai mesmo sendo uma só («Quatro» com o 4/10 na tela)
+        fora |= PF.contagem_do_placar(edl, pal)
+    except Exception:  # noqa: BLE001 - a leitura do placar nunca derruba a legenda
+        pass
+    return [w for k, w in enumerate(pal) if k not in fora] if fora else pal
+
+
+# ---------------------------------------------------------------- 22/12 (conserto da junção das três frentes)
+# FILME ANTIGO SAI IGUAL. O filme resolvido com a régua de 22/12 leva `legendas.leitura` = "2212" (o resolvedor grava). O que foi
+# resolvido e montado antes (sem a marca, com `origem.texto_rosto.algo` de antes) fica com a legenda de antes quando é remontado
+# (conserto local, ajuste direto, entrega): a mesma quebra de página, a letra do estilo, a mesma altura. O açougue v14 remontado
+# saía com 55 páginas no lugar de 49, a letra de 70 para 92 px e a palavra grande na testa do açougueiro, sem ninguém olhar.
+LEITURA_NOVA = "2212"
+LEITURA_ANTES = "antes"
+ALGOS_DE_ANTES = ("tr1", "tr2", "tr3")                      # `rostos.ALGO` até a manhã de 22/12
+
+
+def regua_de_antes(edl: dict) -> bool:
+    """A legenda deste EDL é a de antes de 22/12? Vale a marca (`legendas.leitura`); sem ela, a prova de que o filme já foi
+    encaixado pelo passo do rosto antigo. EDL sem marca e sem essa prova (teste, cena de prova, filme novo) usa a régua de hoje."""
+    lg = edl.get("legendas") or {}
+    if lg.get("leitura"):
+        return lg.get("leitura") == LEITURA_ANTES
+    return ((edl.get("origem") or {}).get("texto_rosto") or {}).get("algo") in ALGOS_DE_ANTES
+
+
+def _paginas_contadas(pal: list, por_pagina: int = CINETICA_POR_PAGINA) -> list[list]:
+    """A quebra de página da cinética de ANTES de 22/12 (enche até `por_pagina`, pausa, pontuação final, segunda chave), para o
+    filme antigo sair igual (`regua_de_antes`)."""
+    cola = _cola_antes
     pags, atual = [], []
     for w in sorted(pal, key=lambda w: w[0]):
         if atual and (len(atual) >= por_pagina or w[0] - atual[-1][1] > CINETICA_PAUSA or re.search(r"[.!?]$", str(atual[-1][2]))
-                      or (por_chave and _chave(w) and any(_chave(x) for x in atual))):
-            # página cheia: a curta do fim não fica separada da palavra em que ela cola (vai junto para a nova página)
-            leva = [atual.pop()] if (len(atual) >= por_pagina and len(atual) > 1 and _cola(atual[-1], w)) else []
+                      or (_chave(w) and any(_chave(x) for x in atual))):
+            leva = [atual.pop()] if (len(atual) >= por_pagina and len(atual) > 1 and cola(atual[-1], w)) else []
             pags.append(atual)
             atual = leva
         atual.append(w)
     if atual:
         pags.append(atual)
     return pags
+
+
+# UM ESTILO SÓ PARA PREÇO E PRODUTO (regra 5 da produção). Quando o filme tem o apoio de fala (`produto_falado.oferta_na_palavra`:
+# camadas `oferta_*` e `preco_*`, nome e preço na palavra exata, num estilo só), a legenda não faz um segundo estilo: número e
+# preço saem como palavra comum (o «10» gigante de «por 10 reais» caía sobre o microfone 4 s depois do «R$ 10,99» do cartão) e o
+# nome do produto que tem cartão também («milho» âmbar 0,6 s antes do «MILHO» vermelho). Filme sem essas camadas não muda.
+_UNIDADE_DE_PRECO = frozenset(("real", "reais", "centavo", "centavos"))
+
+
+def camadas_de_oferta(edl: dict) -> list[dict]:
+    return [m for m in edl.get("motion") or [] if isinstance(m, dict) and str(m.get("id") or "").startswith(("oferta_", "preco_"))]
+
+
+def sem_destaque_de_oferta(edl: dict, pal: list) -> list:
+    """Cópia de `pal` em que o preço, o número e o nome de produto que tem cartão deixam de ser a palavra grande (ver acima).
+    `legendas.palavras` não muda: a marca fica lá para quem confere a fala."""
+    ofertas = camadas_de_oferta(edl)
+    if not ofertas:
+        return pal
+    nomes = set()
+    for m in ofertas:
+        if not str(m.get("id")).startswith("oferta_"):
+            continue
+        pr = m.get("props") if isinstance(m.get("props"), dict) else {}
+        anc = m.get("ancora") if isinstance(m.get("ancora"), dict) else {}
+        for txt in (re.split(r"[|·]", str(pr.get("texto") or pr.get("titulo") or ""))[0], anc.get("na_palavra")):
+            nomes.update(S.nu(t) for t in str(txt or "").split() if len(S.nu(t)) >= 3 and not S.tem_digito(t) and not S.vazia(t))
+
+    def comum(w) -> bool:
+        return _chave(w) and (S.numero(w[2]) or S.nu(w[2]) in _UNIDADE_DE_PRECO or S.nu(w[2]) in nomes)
+
+    return [[*w[:3], 0, *w[4:]] if comum(w) else w for w in pal]
+
+
+# A SOBRA DA FRASE PARTIDA PELO CARTÃO. A camada de nome/preço (e o cartão de tela cheia) tira da legenda as palavras que caem
+# debaixo dela. O que sobrava da frase virava página solta, sem sentido, às vezes piscando: «É» 0,21 s, «Tem», «apenas», «do
+# horti», «O que tem», e «um litro» colado na frase seguinte («um litro o melhor vinho»). Era a quebra no meio do sentido voltando
+# pela junção. O pedaço de frase que fica de um lado do cartão só é desenhado se ainda diz alguma coisa: 3 palavras ou mais, 2 com
+# conteúdo. E não começa em «né»/«viu» (andavam com a palavra que o cartão cobriu) nem termina em artigo ou preposição.
+SOBRA_PALAVRAS = 3
+SOBRA_CONTEUDO = 2
+
+
+def fora_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -> list:
+    """As palavras da legenda que são desenhadas com estes cartões no filme: sai a que começa sob o cartão ou a menos de 0,25 s
+    dele (ficaria 0 a poucos quadros) e, com `sobras`, a sobra da frase que o cartão partiu (ver acima). `pal` em ordem de tempo.
+    Todas continuam em `legendas.palavras` para o QA."""
+    tampada = [any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes) for w in pal]
+    if not any(tampada):
+        return pal
+    tira = {k for k, x in enumerate(tampada) if x}
+    if sobras:
+        ws = [S._v(w) for w in pal]
+        L = S.limites(ws, marcas or ())
+        ini = 0
+        for fim in range(1, len(pal) + 1):
+            if fim < len(pal) and L[fim] < 2:
+                continue
+            k = ini                                           # a frase [ini, fim): os pedaços dela que o cartão deixou de fora
+            while k < fim and any(tampada[ini:fim]):
+                if tampada[k]:
+                    k += 1
+                    continue
+                j = k
+                while j < fim and not tampada[j]:
+                    j += 1
+                a, b = k, j
+                while k > ini and a < b and (S.nu(ws[a][0]) in S.LIGA_TRAS or S.nu(ws[a][0]) in HESITACAO):
+                    a += 1                                    # «né», «viu», «é»: andavam com a palavra que o cartão cobriu
+                while j < fim and b > a and not ws[b - 1][3] and not S.tem_digito(ws[b - 1][0]) and S.nu(ws[b - 1][0]) in S.LIGA_FRENTE:
+                    b -= 1                                    # o artigo ou a preposição da palavra que o cartão cobriu
+                if b - a < SOBRA_PALAVRAS or sum(1 for x in range(a, b) if not S.vazia(ws[x][0])) < SOBRA_CONTEUDO:
+                    a = b = k                                 # não diz nada sozinho: o pedaço inteiro sai
+                tira.update(range(k, a))
+                tira.update(range(b, j))
+                k = j
+            ini = fim
+    return [w for k, w in enumerate(pal) if k not in tira]
+
+
+def cortes_para_outra(edl: dict) -> list[tuple[float, str]]:
+    """[(t, gravação de depois)] dos cortes de imagem para OUTRA gravação do projeto (outra pessoa, outro lugar). Corte para imagem
+    de apoio não entra: a fala segue por cima dela e a legenda é dessa fala."""
+    fontes = edl.get("fontes") or {}
+    try:
+        pl = sorted((x for x in edl.get("planos") or [] if isinstance(x, dict) and "t0" in x), key=lambda x: float(x["t0"]))
+        return [(float(b["t0"]), str(b.get("fonte"))) for a, b in zip(pl, pl[1:])
+                if b.get("fonte") != a.get("fonte") and b.get("origem") != "apoio" and (fontes.get(b.get("fonte")) or {}).get("origem") != "apoio"]
+    except (TypeError, ValueError):
+        return []
+
+
+def fim_no_corte(edl: dict, cortes: list, ult, ate: float) -> float:
+    """22/12 (açougue v10: «marido» ficou 0,1 s no ar em cima do plano de outra pessoa): a página não fica no ar depois do corte
+    para outra gravação que não é a de quem falou. Ela sai no corte, ou quando a última palavra acaba de ser dita se ela passa do
+    corte. `ult`: a última palavra da página. Sem peça de voz para a palavra, nada muda."""
+    if not cortes:
+        return ate
+    meio = (float(ult[0]) + float(ult[1])) / 2
+    fonte = next((v.get("fonte") for v in edl.get("voz") or []
+                  if isinstance(v, dict) and "t0" in v and float(v["t0"]) - 0.05 <= meio <= float(v["t1"]) + 0.05), None)
+    if fonte is None:
+        return ate
+    for c, depois in cortes:
+        if float(ult[0]) < c < ate - 1e-6 and depois != fonte:
+            return min(ate, max(c, float(ult[1]) + 0.02))
+    return ate
+
+
+# A letra comum da legenda tem piso de leitura no celular. Medido em 22/12 no quadro 1080x1920: o filme reprovado (cinética, Inter
+# Black minúscula a 72 px) tinha 37 px de corpo de letra e 52 px no número; o aprovado do açougue (caixa alta) tem 61 px. Com 92 px
+# a minúscula fica com 47 px e o número e a maiúscula com 66 px; em caixa alta, 84 px dão os 61 px do aprovado.
+CINETICA_PISO_TAMANHO = 92
+CINETICA_PISO_ALTA = 84
+FLUXO_PISO_TAMANHO = 84           # legenda padrão e adesivo (caixa alta); o kit já encolhe a página que não cabe
+
+
+def piso_leitura_cinetica(props: dict, W: int = 1080, H: int | None = None, teto: float | None = None) -> dict:
+    """NO LUGAR: `tamanho` da letra comum da cinética nunca abaixo do piso, até onde a página cabe:
+      - na LARGURA: a unidade mais larga da página tem de caber na largura útil;
+      - na ALTURA (segunda volta; `H`): o bloco da página tem de caber na faixa em que o kit a desenha (zona segura, menos o chip
+        ou o título no ar: `topo`/`base`). No 1:1 e no 16:9 a faixa tem 315 px e a página de 5 palavras a 92 px tinha 346: o kit
+        recortava o alto do texto. No 9:16 isto também é o que acomoda a página que divide a tela com o título do gancho.
+    Se não cabe no piso, vale o maior tamanho que cabe, nunca menor que o do estilo (a página que já não cabia com o tamanho do
+    estilo fica como era). `teto`: o tamanho que o passo do rosto mandou para o plano (`legendas.aperto_trechos`), abaixo do piso."""
+    try:
+        atual = float(props.get("tamanho") or 72)
+    except (TypeError, ValueError):
+        atual = 72.0
+    piso = CINETICA_PISO_ALTA if props.get("fonte") and props.get("caixa") == "alta" else CINETICA_PISO_TAMANHO
+    if teto:
+        piso = min(piso, max(atual, float(teto)))
+    if atual >= piso:
+        return props
+    from motor.etapas.montagem import texto_caixas as TC
+    try:
+        larg = min(W * float(props.get("largura") or 0.78), (W - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
+        maior = TC.largura_maior_cinetica(props)
+        cabe = int(larg / maior * 100) if maior > 0 else piso
+    except Exception:  # noqa: BLE001 - sem a medida da fonte o piso vale inteiro
+        cabe = piso
+    alvo = int(max(atual, min(piso, cabe)))
+    if H and alvo > atual:
+        def na_faixa(t: int) -> bool:
+            return all(pg["base"] - pg["topo"] <= pg["baseZ"] - pg["topoZ"] + 0.5 for pg in TC.layout_cinetica({**props, "tamanho": t}, W, H))
+        try:
+            while alvo > atual and not na_faixa(alvo):
+                alvo = max(int(atual), alvo - 2)
+        except Exception:  # noqa: BLE001 - sem a medida da fonte fica o que a largura deu
+            pass
+    props["tamanho"] = int(alvo) if alvo > atual else (int(atual) if float(atual).is_integer() else atual)
+    return props
+
+
+def aperto_do_trecho(lg: dict, de: float, ate: float) -> tuple[int, float, bool]:
+    """(palavras por página, tamanho, sem palavra grande) que o passo do rosto mandou para a página que passa mais da metade do
+    tempo num trecho de `legendas.aperto_trechos` [[t0, t1, por, tamanho, sem palavra grande]]; (0, 0, False) = nada (a página do
+    estilo, a letra no piso, a palavra grande). Daqui a camada lê o tamanho e a palavra grande; as palavras por página entram na
+    quebra do filme (`camadas_legenda_cinetica`: a página que começa no trecho). O 5º campo é opcional (conserto da junção)."""
+    for x in lg.get("aperto_trechos") or []:
+        try:
+            t0, t1, por, tam = float(x[0]), float(x[1]), int(x[2]), float(x[3])
+            sem = len(x) > 4 and bool(x[4])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if min(ate, t1) - max(de, t0) >= 0.5 * max(1e-6, ate - de):
+            return por, tam, sem
+    return 0, 0.0, False
+
+
+def piso_leitura_fluxo(props: dict) -> dict:
+    try:
+        props["tamanho"] = max(FLUXO_PISO_TAMANHO, int(float(props.get("tamanho") or 0)))
+    except (TypeError, ValueError):
+        props["tamanho"] = FLUXO_PISO_TAMANHO
+    return props
 
 
 def _texto_cinetico(txt: str) -> str:
@@ -207,37 +505,84 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     por = _por_pagina(est, CINETICA_POR_PAGINA)
     dur = float(edl["duracao"])
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
+    nova = not regua_de_antes(edl)                            # 22/12: filme antigo sai igual (a quebra, a letra e a altura de antes)
+    marcas, cortes = (marcas_de_sentido(edl), cortes_para_outra(edl)) if nova else ([], [])   # página pelo sentido e que sai no corte
     # sob o cartão opaco (ou o fecho) a legenda não é desenhada; a palavra que começa a menos de 0,25 s dele também não
-    # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra
-    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra. 22/12: a
+    # sobra da frase que o cartão partiu também não («um litro», «do horti»)
+    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)
     chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") == "chip"]
     ganchos_m = [m for m in edl.get("motion", []) if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
     ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     # a página vira quando um cartão entra e quando o título do gancho sai (a de depois volta à altura normal)
-    viradas = [a for a, _ in cartoes] + [b for _, b in ganchos]
-    paginas, atual = [], []
-    for g in paginas_cineticas(pal, por):
-        for w in g:
-            if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
+    entra_cartao, sai_titulo = [a for a, _ in cartoes], [b for _, b in ganchos]
+    # 22/12 (segunda volta): no plano em que a página no tamanho de leitura não acha lugar fora do rosto, o passo do rosto manda
+    # menos palavras por página (bloco mais baixo). A página que COMEÇA no trecho leva as palavras dele; a quebra é a do filme
+    # inteiro, com a leitura mínima por cima (cortar página a página deixava «você» sozinho, 0,2 s no ar)
+    apertos = []
+    for x in lg.get("aperto_trechos") or []:
+        try:
+            if int(x[2]) > 0:
+                apertos.append((float(x[0]), float(x[1]), int(x[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    # (conserto da junção) a página que nasce a menos de 0,25 s do fim do trecho já é do plano seguinte: a fala adianta o corte, e
+    # o aperto de um plano partia a primeira página do outro («Por | 10 reais»: o «por» sozinho nem era desenhado)
+    por_de = (lambda t: next((n for a, b, n in apertos if a - 0.05 <= t < b - CINETICA_JUSTA), 0)) if apertos and nova else None
+
+    def vira(g: list, k: int) -> bool:
+        """A página `g` vira antes da palavra k? Sempre quando um cartão entra. Quando o título do gancho sai, só se os dois
+        lados ficam com 2 palavras e o tempo de leitura (22/12: «preços» ficava sozinho 0,42 s depois de o título sair; a página
+        que não vira segue com a faixa do título até acabar)."""
+        if any(g[k - 1][0] < a <= g[k][0] for a in entra_cartao):
+            return True
+        if not any(g[k - 1][0] < b <= g[k][0] for b in sai_titulo):
+            return False
+        if not nova:
+            return True
+        ini = max((j for j in range(1, k) if any(g[j - 1][0] < a <= g[j][0] for a in entra_cartao + sai_titulo)), default=0)
+        return (k - ini >= 2 and len(g) - k >= 2 and g[k][0] - g[ini][0] >= S.LEITURA_MIN - 1e-6
+                and g[-1][1] + S.LEITURA_SOBRA - g[k][0] >= S.LEITURA_MIN - 1e-6)
+
+    paginas = []
+    for g in (paginas_cineticas(pal, por, marcas=marcas, por_de=por_de) if nova else _paginas_contadas(pal, por)):
+        atual = [g[0]]
+        for k in range(1, len(g)):
+            if vira(g, k):
                 paginas.append(atual)
                 atual = []
-            atual.append(w)
+            atual.append(g[k])
         paginas.append(atual)
-        atual = []
-    # página só de curtas ("e" que sobrou quando a chave seguinte caiu sob o cartão) não é desenhada: seria texto solto
-    paginas = [g for g in paginas if not all(_curta(w[2]) for w in g)]
+    # página só de palavras vazias ("e" que sobrou quando a chave seguinte caiu sob o cartão) não é desenhada: seria texto solto
+    paginas = [g for g in paginas if not all((S.vazia if nova else _curta_antes)(w[2]) for w in g)]
     camadas, antes = [], 0.0
     for n, g in enumerate(paginas):
-        de = max(0.0, nasce_pagina(g) - 0.05, antes)        # nunca duas páginas no ar ao mesmo tempo
-        lim = nasce_pagina(paginas[n + 1]) if n + 1 < len(paginas) else dur
+        de = max(0.0, nasce_pagina(g, not nova) - 0.05, antes)        # nunca duas páginas no ar ao mesmo tempo
+        lim = nasce_pagina(paginas[n + 1], not nova) if n + 1 < len(paginas) else dur
         ate = min(g[-1][1] + CINETICA_SOBRA, lim - 0.04)
         ate = max(ate, min(g[-1][1] + 0.02, lim))           # a última palavra fica inteira até acabar de ser dita
         ate = min([ate, dur] + [a for a, _ in cartoes if a > de])   # o cartão opaco entra por cima: a página sai
+        ate = fim_no_corte(edl, cortes, g[-1], ate)         # 22/12: nem fica em cima do plano de outra pessoa
         antes = ate
-        palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
-                    for w in g]
+        # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
+        # quadros), vale o que fica mais tempo junto da página
+        junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
+        com_chip, com_gancho = junto(chips), junto(ganchos)
+        if nova and 0 < com_gancho <= CINETICA_JUSTA:
+            # (conserto da junção) a página que nasce quando o título do gancho já está saindo (até 0,25 s juntos) espera ele sair e
+            # é desenhada na altura normal: presa à faixa do título ela ficava 1 s acima dele, em cima do rosto, com o título já fora
+            sai = max(b for a, b in ganchos if a < ate and b > de)
+            if ate - sai >= S.LEITURA_MIN:
+                de, com_gancho = sai, 0.0
+        so_gancho = com_gancho > 0 and not (com_chip > 0 and com_chip >= com_gancho)
+        ap = aperto_do_trecho(lg, de, ate) if nova else (0, 0.0, False)
+        # 22/12 (conserto da junção): com o título do gancho no ar a página não leva palavra grande (o «60» gigante empilhava no
+        # título: quatro linhas de dois estilos), nem no plano em que o passo do rosto mandou tirá-la para a página caber
+        sem_grande = nova and (so_gancho or ap[2])
+        palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3),
+                     **({"chave": True} if _chave(w) and not sem_grande else {})} for w in g]
         props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por}
         if lg.get("corChave"):                      # palavra-chave âmbar: filme em ambiente vermelho (camisa/parede), 02/12
             props["corChave"] = lg["corChave"]
@@ -245,18 +590,21 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
             props["letras"] = True
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima (tamanho, cor da chave...)
             props.update({k: v for k, v in est.items() if k != "porPagina"})
-        # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
-        # quadros), vale o que fica mais tempo junto da página
-        junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
-        com_chip, com_gancho = junto(chips), junto(ganchos)
         if com_chip > 0 and com_chip >= com_gancho:
             props["base"] = CINETICA_BASE_CHIP
         elif com_gancho > 0:
             lado, lim = limite_gancho(_gancho_mais_junto(ganchos_m, de, ate), W, H)
             props[lado] = lim
-            # com o título no ar a chave encolhe para caber; estilo do acervo com chave ainda menor fica com a dele
-            props["tamanhoChave"] = (min(CINETICA_CHAVE_GANCHO, props["tamanhoChave"]) if isinstance(props.get("tamanhoChave"), (int, float))
-                                     else CINETICA_CHAVE_GANCHO)
+            if not sem_grande:
+                # (filme antigo) com o título no ar a chave encolhe para caber; estilo do acervo com chave ainda menor fica com a dele
+                props["tamanhoChave"] = (min(CINETICA_CHAVE_GANCHO, props["tamanhoChave"]) if isinstance(props.get("tamanhoChave"), (int, float))
+                                         else CINETICA_CHAVE_GANCHO)
+        # 22/12: a letra comum lê no celular (72 px era pequena), em todas as páginas do filme, até onde a página cabe na faixa dela
+        # (com o título do gancho no ar a faixa é menor e o piso cede só o que precisa) e onde o passo do rosto achou lugar para
+        # ela (`legendas.aperto_trechos`: a letra menor é a última saída dele). (conserto da junção) A página de 1 ou 2 palavras
+        # cabe sempre e fica no piso («preços» sozinho saía pequeno sem tocar em nada)
+        if nova:
+            piso_leitura_cinetica(props, W, H, teto=(ap[1] or None) if len(g) > 2 else None)
         camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinetica", "de": round(de, 3), "ate": round(ate, 3), "props": props})
     return camadas
 
@@ -268,10 +616,9 @@ CINEMA_BASE_CHIP = 0.66    # chip de nome no ar (topo da placa ~1300 px): o bloc
 CINEMA_BASE_SERIE = 0.69   # chip de série no ar (topo da placa ~1365 px): o bloco termina acima
 
 
-def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA) -> list[list]:
-    """Páginas da legenda cinema, a mesma conta do kit (`paginar` em legenda_cinema.js): frase = quebra em pausa > 0,45 s,
-    pontuação final ou 2a palavra-chave; frase maior que `por_pagina` vira páginas equilibradas (7 = 4 + 3, nunca 6 + 1);
-    a curta do fim de uma página (sem pontuação, não chave) passa para a seguinte se ela tem vaga."""
+def _paginas_cinema_antes(pal: list, por_pagina: int) -> list[list]:
+    """A paginação da legenda cinema de antes de 22/12, para o filme já montado sair igual (`regua_de_antes`): 7 EDLs reais
+    mudavam de 2 a 6 páginas ao remontar, entre eles um filme aprovado."""
     frases = []
     for w in sorted(pal, key=lambda w: w[0]):
         fr = frases[-1] if frases else None
@@ -289,8 +636,51 @@ def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA) -> list[list]
             a += n
         for j in range(len(pags) - 1):
             ult = pags[j][-1]
-            if len(pags[j]) > 1 and len(pags[j + 1]) < por_pagina and _curta(ult[2]) and not re.search(r"[.,;:!?]$", str(ult[2]).strip()) and not _chave(ult):
+            if (len(pags[j]) > 1 and len(pags[j + 1]) < por_pagina and _curta_antes(ult[2])
+                    and not re.search(r"[.,;:!?]$", str(ult[2]).strip()) and not _chave(ult)):
                 pags[j + 1].insert(0, pags[j].pop())
+        out += pags
+    return out
+
+
+def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA, marcas=None, nova: bool = True) -> list[list]:
+    """Páginas da legenda cinema, a mesma conta do kit (`paginar` em legenda_cinema.js): frase = quebra em pausa > 0,45 s,
+    pontuação final ou 2a palavra-chave; frase maior que `por_pagina` vira páginas equilibradas (7 = 4 + 3, nunca 6 + 1);
+    a curta do fim de uma página (sem pontuação, não chave) passa para a seguinte se ela tem vaga. 22/12: marca de fim de frase
+    (`marcas`) também abre frase."""
+    if not nova:
+        return _paginas_cinema_antes(pal, por_pagina)
+    frases, mole = [], []
+    pal = sorted(pal, key=lambda w: w[0])
+    M = S.forcas_das_marcas([S._v(w) for w in pal], marcas or ())    # a força da marca antes de cada palavra
+    for k, w in enumerate(pal):
+        fr = frases[-1] if frases else None
+        duro = bool(fr) and (w[0] - fr[-1][1] > CINETICA_PAUSA or bool(re.search(r"[.!?]$", str(fr[-1][2])))
+                             or (_chave(w) and any(_chave(x) for x in fr)) or M[k] >= 3)
+        if not fr or duro or M[k] == 2:
+            frases.append([w])
+            mole.append(bool(fr) and not duro)
+        else:
+            fr.append(w)
+    # 22/12 (segunda volta): a frase de uma ou duas palavras entre dois pontos («Vinho.») piscava 0,4 s: junta na vizinha quando cabe
+    frases = S.juntar_frases_curtas(frases, mole, por_pagina)
+    out = []
+    for fr in frases:
+        k = -(-len(fr) // por_pagina)
+        pags, a = [], 0
+        for j in range(k):
+            n = len(fr) // k + (1 if j < len(fr) % k else 0)
+            pags.append(fr[a:a + n])
+            a += n
+        # 22/12: a página não termina no que anda junto com a seguinte (`sentido.gruda`, a mesma conta do kit): além da curta, o
+        # número fica com a unidade, «R$» com o número e «vamos lá» inteiro; passa quantas forem preciso, enquanto há vaga
+        ws, lim = [S._v(w) for w in fr], 0
+        for j in range(len(pags) - 1):
+            lim += len(pags[j])
+            while (len(pags[j]) > 1 and len(pags[j + 1]) < por_pagina and not _chave(fr[lim - 1])
+                   and ((_curta(fr[lim - 1][2]) and not re.search(r"[.,;:!?]$", str(fr[lim - 1][2]).strip())) or S.gruda(ws, lim, 0, len(fr)))):
+                pags[j + 1].insert(0, pags[j].pop())
+                lim -= 1
         out += pags
     return out
 
@@ -302,7 +692,9 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     dur = float(edl["duracao"])
     mot = edl.get("motion", []) or []
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") in COBRE_LEGENDA)
-    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    nova = not regua_de_antes(edl)                            # 22/12: filme antigo sai igual
+    marcas, cortes = (marcas_de_sentido(edl), cortes_para_outra(edl)) if nova else ([], [])   # frase nova na marca; a página sai no corte
+    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)   # 22/12: nem a sobra da frase que o cartão partiu
     chips = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip"]
     series = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip_serie"]
     ganchos_m = [m for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
@@ -313,7 +705,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     # e virar ali deixava uma página de uma palavra por 0,3 s ("Ruan", sonda de 01/12); a página fica toda abaixo do título
     viradas = [a for a, _ in cartoes]
     paginas = []
-    for g in paginas_cinema(pal, por):
+    for g in paginas_cinema(pal, por, marcas, nova):
         atual = []
         for w in g:
             if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
@@ -321,7 +713,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
                 atual = []
             atual.append(w)
         paginas.append(atual)
-    paginas = [g for g in paginas if not all(_curta(w[2]) for w in g)]
+    paginas = [g for g in paginas if not all((S.vazia if nova else _curta_antes)(w[2]) for w in g)]
     camadas, antes = [], 0.0
     for n, g in enumerate(paginas):
         de = max(0.0, g[0][0] - 0.05, antes)                 # a página aparece inteira na 1a palavra
@@ -330,6 +722,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         ate = max(ate, min(g[-1][1] + 0.02, prox))
         corte_cartao = [a for a, _ in cartoes if a > de]
         ate = min([ate, dur] + corte_cartao)
+        ate = fim_no_corte(edl, cortes, g[-1], ate)          # 22/12: nem fica em cima do plano de outra pessoa
         antes = ate
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
@@ -397,6 +790,14 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
     if not pal:
         return []
+    nova = not regua_de_antes(edl)                            # 22/12: filme antigo (resolvido e montado antes) sai igual
+    marcas = marcas_de_sentido(edl) if nova else []           # 22/12: a pontuação da transcrição e as trocas de gravação da voz
+    if nova:
+        pal = sem_contagem_do_filme(edl, pal, marcas)         # a contagem de quem filma vira contador ou sai
+        pal = sem_hesitacao(pal, marcas)                      # o «é,» de quem procura a palavra não é desenhado
+        pal = sem_destaque_de_oferta(edl, pal)                # um estilo só para preço e produto: o do apoio de fala
+    if not pal:
+        return []
     if str(lg.get("modelo") or "").startswith(HF_LEGENDA):
         # 16/12 (onda 6): estilo de legenda do HyperFrames; bloco sem prova verde cai no modelo do kit que ele indica
         rec = hf_blocos().get(lg["modelo"])
@@ -413,49 +814,99 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     # 0,25 s dele) não é desenhada e continua em `legendas.palavras` para o QA; a página vira quando o cartão entra e sai
     # quando ele entra por cima.
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
-    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    todas = pal                                                  # com as que o cartão cobre: é por elas que se sabe o que é sobra
+    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)      # 22/12: nem a sobra da frase que o cartão partiu («É», «do horti»)
     est = estilo_do_acervo(edl, str(lg.get("modelo", "legenda")))      # 16/12 (onda 8): estilo do acervo (legenda e adesivo)
     por = _por_pagina(est, 3)
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     # 22/12 (referência aprovada do açougue): duas vozes, duas cores (`legendas.vozes`: [[t0, t1]] da fala de trás da câmera) e uma
     # cor só para a palavra do auge. Só quando o estilo tem essas cores; a página nunca mistura as duas vozes.
     vozes = [(float(v[0]), float(v[1])) for v in lg.get("vozes") or []] if est.get("corVoz2") else []
     fora = (lambda w: any(a - 0.02 <= w[0] < b for a, b in vozes))
     auge = palavra_do_auge(edl, pal) if est.get("corAuge") else None
-    grupos, atual = [], []
-    for w in pal:
-        if atual and (w[0] - atual[-1][1] > 0.45 or fora(w) != fora(atual[-1]) or re.search(r"[.!?]$", str(atual[-1][2]))
-                      or any(atual[-1][0] < a <= w[0] for a, _ in cartoes)):
-            grupos.append(atual)
-            atual = []
-        atual.append(w)
-    if atual:
-        grupos.append(atual)
-    camadas = []
+    cortes = cortes_para_outra(edl) if nova else []
+    M = S.forcas_das_marcas([S._v(w) for w in pal], marcas)      # a força da marca antes de cada palavra
+    grupos, mole = [], []
+    for k, w in enumerate(pal):
+        ant = grupos[-1][-1] if grupos else None
+        duro = ant is not None and (w[0] - ant[1] > 0.45 or fora(w) != fora(ant) or bool(re.search(r"[.!?]$", str(ant[2])))
+                                    or any(ant[0] < a <= w[0] for a, _ in cartoes) or M[k] >= 3)
+        if ant is None or duro or M[k] == 2:
+            grupos.append([w])
+            mole.append(ant is not None and not duro)
+        else:
+            grupos[-1].append(w)
+    # 22/12 (segunda volta): a frase de uma ou duas palavras entre dois pontos («Vinho.») piscava 0,4 s: junta na vizinha, até 3 linhas
+    grupos = S.juntar_frases_curtas(grupos, mole, 3 * por, uma_chave=False)
+    if nova:
+        # 22/12 (conserto da junção): página só de palavra vazia ou de hesitação («É» 0,21 s na tela) não é desenhada, como na cinética
+        # (bateria de 22/12: o «Oi» que é a fala inteira sumia junto) só a SOBRA sai: a página vazia com outra palavra colada nela
+        # (dita ou coberta pelo cartão); a fala de uma palavra só, isolada por pausa dos dois lados, é desenhada
+        def _sobra(g: list) -> bool:
+            if all(S.nu(w[2]) in HESITACAO for w in g):
+                return True
+            meus = {(w[0], w[1]) for w in g}
+            return any((x[0], x[1]) not in meus and (0 <= g[0][0] - x[1] <= 0.45 or 0 <= x[0] - g[-1][1] <= 0.45) for x in todas)
+        grupos = [g for g in grupos if not (all(S.vazia(w[2]) or S.nu(w[2]) in HESITACAO for w in g) and _sobra(g))]
+    camadas, antes = [], 0.0
     for n, g in enumerate(grupos):
-        de = max(0.0, g[0][0] - 0.05)
+        de = max(0.0, g[0][0] - 0.05, antes if nova else 0.0)     # 22/12: nunca duas páginas no ar ao mesmo tempo (como a cinética)
         ate = g[-1][1] + 0.25
         if n + 1 < len(grupos):
             ate = min(ate, grupos[n + 1][0][0] - 0.06)
         ate = min(max(ate, g[-1][1] + 0.02), float(edl["duracao"]))
         ate = min([ate] + [a for a, _ in cartoes if a > de])      # o cartão entra por cima: a página sai
+        ate = fim_no_corte(edl, cortes, g[-1], ate)               # 22/12: nem fica em cima do plano de outra pessoa
         if ate <= de:
             continue
-        palavras = []
-        for k, w in enumerate(g):
-            txt = str(w[2]).strip()
-            if len(w) > 3 and w[3]:
-                txt = f"*{txt}*"
-            palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % por == 0,
-                             **({"voz": 2} if fora(w) else {}), **({"auge": True} if w is auge else {})})
+        antes = ate
+        # 22/12: a linha quebra pelo sentido (`sentido.faixas`), não a cada `por` palavras contadas: «200» ficava numa página e
+        # «ml» na outra. A frase que cabe fica inteira; a que não cabe é cortada na vírgula, sem separar o que anda junto.
+        def palavras_com(inicio: set, g=g) -> list:
+            out = []
+            for k, w in enumerate(g):
+                txt = str(w[2]).strip()
+                if len(w) > 3 and w[3]:
+                    txt = f"*{txt}*"
+                # 22/12 (junção): a 1ª palavra nunca começa antes da camada (a página que espera a anterior sair). O kit punha a
+                # opacidade 1 no começo da palavra e a 0 no `de` da camada: o 0 vinha depois e a página ficava invisível a vida inteira
+                out.append({"p": txt, "i": round(max(w[0], de) if k == 0 else w[0], 3), "f": round(max(w[1], de) if k == 0 else w[1], 3), "quebra": k > 0 and k in inicio,
+                            **({"voz": 2} if fora(w) else {}), **({"auge": True} if w is auge else {})})
+            return out
         # 21/12 (prova 18, legenda_adesivo): a legenda padrão e a adesivo também seguem `y_trechos` (fora do rosto, de cima do
         # chip); antes só a cinética e a cinema seguiam e o conserto mudava a altura sem nada mudar na tela
-        props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por, "tamanho": lg.get("tamanho", 94),
-                 "largura": 0.72}
+        contadas = {k for k in range(len(g)) if k % por == 0}     # a quebra de linha de antes de 22/12 (a cada `por` palavras)
+        props = {"palavras": palavras_com({a for a, _ in S.faixas(g, por, False, marcas)} if nova else contadas),
+                 "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por, "tamanho": lg.get("tamanho", 94), "largura": 0.72}
         if est:
             props.update({k: v for k, v in est.items() if k != "porPagina"})
-        camadas.append({"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3),
-                        "props": props})
+        if nova:
+            piso_leitura_fluxo(props)                             # 22/12: a letra lê no celular
+        cam = {"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3), "props": props}
+        # 22/12 (segunda volta): a quebra pelo sentido pode juntar numa página palavras compridas que antes ficavam em duas, e o
+        # bloco de um estilo de letra grande (138 px) descia para fora da zona segura. Se isso acontece e a quebra contada de
+        # antes cabia, vale a contada naquela página
+        if nova and not _legenda_na_zona(cam, W, H):
+            contada = {**cam, "props": {**props, "palavras": palavras_com(contadas)}}
+            if _legenda_na_zona(contada, W, H):
+                cam = contada
+        camadas.append(cam)
     return camadas
+
+
+def _legenda_na_zona(cam: dict, W: int, H: int, tol: int = 16) -> bool:
+    """A camada de legenda cabe na zona segura (com a tolerância da conferência)? Sem a medida do texto, vale que sim."""
+    from motor.etapas.montagem import texto_caixas as TC
+    try:
+        y = float(cam["props"].get("y", 0.62))
+        for pg in TC.layout_legenda(cam, W, H):
+            rects = TC.posicionar(pg, y, H)
+            if rects and (min(r[1] for r in rects) < TC.ZONA["topo"] - tol or max(r[3] for r in rects) > H - TC.ZONA["base"] + tol):
+                return False
+    except Exception:  # noqa: BLE001 - estilo que a conta de caixas não mede: fica a quebra pelo sentido
+        return True
+    return True
 
 
 # ---------------------------------------------------------------- produto citado na fala (16/12/2026, onda 5b)
@@ -595,7 +1046,7 @@ def camadas_legenda_hf(edl: dict, pal: list, bloco: str, rec: dict) -> list[dict
     lg = edl.get("legendas") or {}
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
-    pags = [g for g in paginas_cineticas(pal, int(rec.get("por_pagina") or 4)) if not all(_curta(w[2]) for w in g)]
+    pags = [g for g in paginas_cineticas(pal, int(rec.get("por_pagina") or 4), marcas=marcas_de_sentido(edl)) if not all(S.vazia(w[2]) for w in g)]
     trechos, atual = [], []
     for g in pags:
         if atual and any(atual[-1][-1][0] < a <= g[0][0] for a, _ in cartoes):
@@ -797,8 +1248,17 @@ def _hf_preparar(edl: dict, cena: dict, base: pathlib.Path, escala: float, worke
             if m["modelo"] not in provados:
                 raise RuntimeError(f"{m['modelo']}: {HF_SEM_PROVA} em quadro")
             r = _hf_render(_hf_pedido(edl, m, escala, workers, provados[m["modelo"]]), base)
-            prontos.append({**r, "de": float(m["de"]), "ate": float(m["ate"]), "modelo": m["modelo"],
-                            "props": {k: v for k, v in (m.get("props") or {}).items() if k in ("y", "yPaginas")}})
+            pr = {**r, "de": float(m["de"]), "ate": float(m["ate"]), "modelo": m["modelo"],
+                  "props": {k: v for k, v in (m.get("props") or {}).items() if k in ("y", "yPaginas")}}
+            if provados[m["modelo"]].get("tipo") == "transicao":
+                # 22/12 (açougue v14: 0,8 s de tela amarela): trava de cobertura. Mede os PNG do bloco; quadro inteiro de uma
+                # cor só por mais de 0,25 s é encurtado para caber e o pico vai para cima do corte; se nem assim cabe, levanta
+                # e a camada sai pelo `except` de sempre. O aviso vai para o relatório (montagem/cobertura.py)
+                from motor.etapas.montagem import cobertura as COB
+                av = COB.travar_bloco(pr, m, provados[m["modelo"]], float((edl.get("formato") or {}).get("fps") or 30))
+                if av:
+                    avisos.append(av)
+            prontos.append(pr)
         except Exception as e:  # noqa: BLE001 - bloco que não sai nunca derruba o filme: cai para o kit, com aviso
             if str(m["modelo"]).startswith(HF_LEGENDA):
                 caiu_leg = caiu_leg or (m["modelo"], str(e))
@@ -863,11 +1323,12 @@ def _hf_colar(d: pathlib.Path, prontos: list[dict], cena: dict, escala: float, j
     H1 = int((cena.get("formato") or {}).get("h") or 1920)
     for b in sorted(prontos, key=lambda b: ordem.get((reg.get(b["modelo"]) or {}).get("tipo"), 1)):
         n0 = int(round(b["de"] * fps))
-        n1 = min(int(round(b["ate"] * fps)), n0 + int(b["quadros"]))
+        mapa = b.get("mapa")                             # 22/12 (trava de cobertura): os quadros do bloco que entram, em ordem
+        n1 = min(int(round(b["ate"] * fps)), n0 + (len(mapa) if mapa else int(b["quadros"])))
         amp = float(b.get("ampliar") or 1.0)
         for n in range(max(n0, a0), min(n1, a1)):
             dy = _hf_dy(b, n / fps, H1) if str(b["modelo"]).startswith(HF_LEGENDA) else 0.0
-            por_quadro.setdefault(n, []).append((pathlib.Path(b["dir"]) / f"quadro_{n - n0:05d}.png", int(round(b["x"] * escala)),
+            por_quadro.setdefault(n, []).append((pathlib.Path(b["dir"]) / f"quadro_{(mapa[n - n0] if mapa else n - n0):05d}.png", int(round(b["x"] * escala)),
                                                  int(round((b["y"] + dy) * escala)), amp))
 
     def um(item):
@@ -897,7 +1358,7 @@ def _hf_da_transicao(m: dict) -> dict:
     p = m.get("props") or {}
     if m.get("modelo") != "transicao" or not str(p.get("hf") or "").startswith(HF_PREFIXO):
         return m
-    props: dict = {k: p[k] for k in ("texto", "variaveis", "fx") if p.get(k)}
+    props: dict = {k: p[k] for k in ("texto", "variaveis", "fx", "corte") if p.get(k)}   # 22/12: `corte` para a trava de cobertura
     if p.get("tipo"):
         # fecho da onda 8: a reserva volta no tempo ORIGINAL da transição do kit (kit_de/kit_ate), não no do bloco
         rs = {**m, "props": {k: v for k, v in p.items() if k not in ("hf", "texto", "variaveis", "fx", "kit_de", "kit_ate")}}
@@ -1030,6 +1491,8 @@ def renderizar(edl: dict, fontes: Fontes | None, base: pathlib.Path, *, workers:
     if not cena["camadas"] and not hf_prontos:
         return {"dir": None, "stats": {"quadros": 0}, "cena": cena, "cache": False}
     hf_chave = [["hf", [p["dir"] for p in hf_prontos]]] if hf_prontos else []   # vazio: o mesmo hash de antes da onda 6
+    if any(p.get("trava") for p in hf_prontos):
+        hf_chave.append(["trava", [p.get("trava") for p in hf_prontos]])        # 22/12: sem trava agindo, a chave de sempre
     if abs(escala - 1.0) > 1e-9:
         h = hash_obj(cena, janela, "ov2", _versao_kit(), ["escala", escala], *hf_chave)
         d = base / h

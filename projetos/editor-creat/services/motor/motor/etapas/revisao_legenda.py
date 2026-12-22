@@ -303,7 +303,8 @@ def aplicar(edl: dict, aceitas: list[dict], ps: list[dict]) -> list[dict]:
         reg.append({"t": round(float(w[0]), 3), "de": antiga, "para": nova, "fonte": p.get("fonte"),
                     "s": None if s is None else round(float(s), 3)})
     if tirar:
-        edl["legendas"]["palavras"] = [w for k, w in enumerate(pal) if k not in tirar]
+        from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+        edl["legendas"]["palavras"] = sem_palavras(pal, tirar)
     return reg
 
 
@@ -473,7 +474,8 @@ def herdar(edl: dict, edl_ant: dict | None, palavras_por_fonte: dict | None) -> 
             tirar.add(k)
         reg.append({"t": round(float(w[0]), 3), "de": str(w[2]), "para": nova, "fonte": it["fonte"], "s": r["s"]})
     if tirar:
-        edl["legendas"]["palavras"] = [w for k, w in enumerate(pal) if k not in tirar]
+        from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+        edl["legendas"]["palavras"] = sem_palavras(pal, tirar)
     if reg:
         _anotar(edl, reg)
     return reg

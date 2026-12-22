@@ -9,7 +9,7 @@ Como cada item entrou: licença CC0 lida na página da própria fonte (`fontes` 
 uma, já no recorte 9:16. Ficou de fora: escura, datada, com texto, marca ou embalagem, gerada por IA e gente reconhecível (CC0 não cobre
 direito de imagem, e isto é anúncio): pessoa só de costas, em silhueta, desfocada ou só as mãos.
 
-A escolha é por CONCEITO, sem modelo e sem rede: a palavra falada e a `busca` do diretor viram conceitos (termo mais comprido primeiro),
+A escolha é por CONCEITO, sem modelo e sem rede (22/12: refeição só com comida na imagem, `so_com`): a palavra falada e a `busca` do diretor viram conceitos (termo mais comprido primeiro),
 e cada conceito diz também o que NÃO é ele («manga da camisa», «barco à vela», «pão duro»). Conceito que não está aqui segue para os bancos de
 fora, como antes. As proibições (regras.py) são do serviço, antes de chegar aqui.
 
@@ -92,6 +92,10 @@ def _catalogo(arq: str, _marca: float) -> dict:
     por: dict[str, list[dict]] = {}
     for m in itens.values():
         for c in m["conceitos"]:
+            # 22/12 (açougue v14: a mesa com velas respondeu a «ceia»): a refeição é a comida. A imagem só responde a um conceito com
+            # `so_com` quando mostra também uma das comidas da lista dele; sem isso a ficha continua valendo para os outros conceitos dela
+            if conceitos[c].get("so_com") and not set(conceitos[c]["so_com"]) & set(m["conceitos"]):
+                continue
             por.setdefault(c, []).append(m)
     x = d.get("compostos") or {}
     compostos = {lingua: frozenset(tuple(_tokens(t)) for t in x.get(lingua) or []) for lingua in indice}

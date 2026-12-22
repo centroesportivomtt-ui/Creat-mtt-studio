@@ -14,6 +14,12 @@ Onde entra:
 Como decide:
 - a gravação vai em blocos de até BLOCO_S segundos, com os trechos numerados e o texto da transcrição como rascunho;
 - a palavra que os dois ouvidos deram igual ganha confiança (0,9); a palavra trocada entra com 0,85 no tempo da antiga;
+- palavra em DISPUTA (22/12, açougue v10: a transcrição ouviu «longo», o segundo ouvido trocou por «lombo» e o rótulo afirmou
+  «LOMBO»): a troca em que os dois ouvidos ouviram palavras diferentes guarda a pista (`disputa`, na própria troca) e passa por uma
+  segunda escuta às cegas do trecho, com veredito PALAVRA POR PALAVRA (`cega_palavras`: igual, outra, nada; `cega` é o resumo). Quem
+  não foi ouvido («nada») ganha uma segunda escuta, de janela maior, antes de o veredito valer. A legenda mostra o melhor palpite;
+  texto de tela só usa a palavra com a escuta às cegas igual (`etapas/texto_dito.py`). Análise ouvida antes disto ganha a escuta às
+  cegas na rodada seguinte;
 - número e preço só valem com DUAS escutas iguais: transcrição e Gemini com o mesmo valor, ou, se discordam, uma segunda escuta às
   cegas do trecho (sem mostrar nenhum texto). Sem acordo, o número SAI do texto da fala (nem
   legenda, nem título, nem diretor podem usar) e vai para `duvidas`;
@@ -83,6 +89,19 @@ INSTRUCAO_VALOR = (
     "Ouça o áudio e escreva todos os números e preços que são ditos, na ordem, em algarismos, como a pessoa disse (9,99 ou 49 centavos "
     "ou 10 reais). Só o que se ouve com clareza; nada de deduzir. Sem número dito: lista vazia.")
 ESQUEMA_VALOR = {"type": "object", "required": ["valores"], "properties": {"valores": {"type": "array", "items": {"type": "string"}}}}
+
+# 22/12: a segunda escuta às cegas das PALAVRAS em disputa (a do número é a de cima). Vários trechos curtos numa chamada só
+INSTRUCAO_CEGA = (
+    "Você vai ouvir alguns áudios curtos, numerados. Para cada um, escreva exatamente o que é dito nele, em português do Brasil. Só o "
+    "que se ouve com clareza: não complete, não deduza, não corrija. Áudio sem fala clara: texto vazio. Um item para cada número.")
+ESQUEMA_CEGA = {"type": "object", "required": ["audios"], "properties": {"audios": {"type": "array", "items": {
+    "type": "object", "required": ["n", "texto"], "properties": {"n": {"type": "integer"}, "texto": {"type": "string"}}}}}}
+CEGA_LOTE = 8                   # trechos por chamada
+CEGA_FOLGA_S = 1.0              # de cada lado da palavra: o bastante para a frase dar sentido, sem trazer a frase seguinte
+CEGA_FOLGA_LARGA_S = 2.5        # a segunda escuta da palavra que a primeira não ouviu («nada»): mais frase em volta
+CEGA_VOLTAS = 2                 # escutas às cegas por troca, no máximo; depois disso o «nada» vale (a palavra fica fora da tela)
+CEGA_TENTATIVAS = 2             # a troca cuja escuta falhou tantas vezes fica sem veredito (a palavra não vai para a tela)
+CEGA_POR_RODADA = 12            # chamadas, no máximo, para dar a escuta às cegas às análises ouvidas antes de 22/12
 
 
 def ligado() -> bool:
@@ -393,7 +412,8 @@ def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None)
         if tks:
             no_tempo(tks, a, b, CONF_TROCA, n1, n2)
         if de or para:
-            trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para})
+            disputadas = palavras_em_disputa(de, para)          # 22/12: a pista fica na troca (antes só sobrava o 0,85 na palavra)
+            trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para, **({"disputa": disputadas} if disputadas else {})})
     pals = [[w[:4] for w in out if w[4] == n] for n in range(len(segs))]
     iguais = [[w[2] for w in pals[n]] == dele[n] and motivos[n] is not None for n in range(len(segs))]     # nada mudou neste trecho
     fila = [(w, iguais[n]) for n, pal in enumerate(pals) for w in pal]
@@ -437,6 +457,91 @@ def achar_fora(seg: dict, falas_fora) -> list[list[float]]:
         if i is not None:
             out.append([round(float(pal[i][0]), 3), round(float(pal[i + n - 1][1]), 3)])
     return sorted(out)
+
+
+def palavras_em_disputa(de, para) -> list[str]:
+    """As palavras que o segundo ouvido escreveu e a transcrição automática ouviu de outro jeito (`texto_dito.disputa`)."""
+    from motor.etapas.texto_dito import disputa
+    return disputa(de, para)
+
+
+def _por_palavra(t: dict) -> dict:
+    """{palavra disputada: veredito ou None} da troca. A troca de antes do veredito por palavra (só `cega`) vale para todas."""
+    por = t.get("cega_palavras")
+    if isinstance(por, dict):
+        return {str(x): por.get(str(x)) for x in t.get("disputa") or []}
+    return {str(x): (t.get("cega") if t.get("cega") in ("igual", "outra", "nada") else None) for x in t.get("disputa") or []}
+
+
+def _cega_falta(t: dict) -> list[str]:
+    """As palavras da troca que ainda pedem escuta às cegas: as sem veredito e, enquanto houver volta, as que deram «nada»."""
+    voltas = int(t.get("cega_voltas") or (1 if t.get("cega") else 0))
+    return [x for x, v in _por_palavra(t).items() if v is None or (v == "nada" and voltas < CEGA_VOLTAS)]
+
+
+def a_confirmar(trocas: list[dict]) -> list[dict]:
+    """As trocas em disputa que ainda pedem a segunda escuta às cegas: as que não a tiveram e as que têm palavra «nada» com volta
+    sobrando (22/12, segunda rodada: o «nada» ficava gravado para sempre na primeira escuta). A troca de análise antiga (sem
+    `disputa`) ganha a marca aqui, pela mesma conta. Só palavra de 4 letras ou mais vale a chamada («cês», «alô» ficam em disputa e
+    não vão para a tela)."""
+    out = []
+    for t in trocas or []:
+        if not isinstance(t, dict) or int(t.get("cega_falhas") or 0) >= CEGA_TENTATIVAS:
+            continue
+        if "disputa" not in t:
+            d = palavras_em_disputa(t.get("de"), t.get("para"))
+            if d:
+                t["disputa"] = d
+        if any(len(x) >= 4 for x in _cega_falta(t)):
+            out.append(t)
+    return out
+
+
+def confirmar_palavras(wav, trocas: list[dict], perguntar, cortar=None, teto: int | None = None) -> int:
+    """A segunda escuta às cegas das palavras em disputa: o trecho de cada troca vai SEM texto nenhum, vários por chamada, e o
+    veredito fica na troca, PALAVRA POR PALAVRA (`cega_palavras`: «igual» = ouviu a palavra do segundo ouvido; «outra» = ouviu a da
+    transcrição; «nada»; `cega` é o resumo da troca). A palavra que deu «nada» é ouvida mais uma vez, com mais frase em volta
+    (`CEGA_FOLGA_LARGA_S`); o «igual» e o «outra» já dados não mudam. Chamada que falha não derruba nada: a troca fica sem veredito
+    e a palavra não sobe para texto de tela. -> quantas chamadas fez."""
+    from motor.etapas.texto_dito import resumo_do_veredito, veredito_palavras
+    cortar = cortar or recorte
+    feitas = 0
+    for _ in range(CEGA_VOLTAS):
+        pend = a_confirmar(trocas)
+        if not pend:
+            break
+        for k in range(0, len(pend), CEGA_LOTE):
+            if teto is not None and feitas >= teto:
+                return feitas
+            lote = pend[k:k + CEGA_LOTE]
+            feitas += 1
+            try:
+                partes = []
+                for n, t in enumerate(lote, 1):
+                    folga = CEGA_FOLGA_LARGA_S if int(t.get("cega_voltas") or (1 if t.get("cega") else 0)) else CEGA_FOLGA_S
+                    partes += [f"Áudio {n}:", _som(cortar(wav, float(t["s"]) - folga, float(t.get("e") or t["s"]) + folga))]
+                r = perguntar(INSTRUCAO_CEGA, partes, ESQUEMA_CEGA)
+                ouvidos = {}
+                for it in r.get("audios") or []:
+                    try:
+                        ouvidos.setdefault(int(it.get("n")), str(it.get("texto") or ""))
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+            except Exception as e:  # noqa: BLE001 - sem a escuta às cegas a palavra fica em disputa
+                log.warning("escuta às cegas das palavras falhou: %s: %s", type(e).__name__, str(e)[:160])
+                for t in lote:
+                    t["cega_falhas"] = int(t.get("cega_falhas") or 0) + 1
+                continue
+            for n, t in enumerate(lote, 1):
+                if n not in ouvidos:
+                    t["cega_falhas"] = int(t.get("cega_falhas") or 0) + 1
+                    continue
+                antes, agora = _por_palavra(t), veredito_palavras(t, ouvidos[n])
+                por = {x: (antes.get(x) if antes.get(x) in ("igual", "outra") else agora.get(x, "nada")) for x in antes}
+                t["cega_voltas"] = int(t.get("cega_voltas") or (1 if t.get("cega") else 0)) + 1
+                t["cega_palavras"], t["cega"] = por, resumo_do_veredito(por)
+                t.pop("cega_falhas", None)
+    return feitas
 
 
 def blocos(segs: list[dict], teto: float = BLOCO_S, so=None) -> list[list[int]]:
@@ -527,6 +632,7 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
             if 1 <= n <= len(ids) and n not in res:
                 res[n] = it
         novos, tc, dv = juntar_bloco([segs[i] for i in ids], [res.get(n) for n in range(1, len(ids) + 1)], confirmar)
+        confirmar_palavras(wav, tc, perguntar, cortar)          # 22/12: palavra em disputa só sobe para a tela com a escuta às cegas igual
         fr = [x for n, novo in enumerate(novos, 1) for x in achar_fora(novo, (res.get(n) or {}).get("fora"))]
         return list(zip(ids, novos)), tc, dv, fr
     if ant:                                                     # só o que faltou ouvir (o alinhamento mexe no começo do trecho: vale o meio)
@@ -599,11 +705,14 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
         from motor.cerebro import gastos
         perguntar = Gemini(cfg, lambda uso: gastos.registrar(cfg, "ouvido", uso or {}, projeto=p, servico="google", ref=f"derivados/{p}#ouvido"))
     resta, ultimo, quedas = 60.0 * _num_env("EDITOR_OUVIDO_MAX_MIN", 40.0), None, 0
+    cegas_resta = CEGA_POR_RODADA
     for n, an in enumerate(alvos, 1):
         aid, tr = an["arquivo"]["id"], an["transcricao"]
         if feito(tr):
             rel["feitos"] += 1
             rel["do_cache"] += 1
+            if cegas_resta > 0:                                 # 22/12: ouvida antes da escuta às cegas das palavras em disputa
+                cegas_resta -= _cegas_da_guardada(arm, p, an, perguntar, cegas_resta)
             continue
         arq, sig = f"derivados/{p}/{aid}/ouvido_cerebro.json", assinatura(tr, dicas)
         guardado = arm.ler_json(arq, padrao={}) if arm.existe(arq) else {}
@@ -650,6 +759,55 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
         return {**rel, "estado": "queda", "frase": "O segundo ouvido não respondeu agora; segui com a transcrição que já havia."
                 if ultimo else "O material passou do teto do segundo ouvido; segui com a transcrição que já havia."}
     return {**rel, "estado": "pronto"}
+
+
+def _cegas_da_guardada(arm, p: str, an: dict, perguntar, teto: int) -> int:
+    """A análise que já tem o segundo ouvido mas não a escuta às cegas das palavras em disputa (feita antes de 22/12, ou a chamada
+    falhou): faz só essa escuta, barata, e grava o veredito nas trocas. Nunca levanta. -> chamadas feitas."""
+    try:
+        tr = an.get("transcricao") or {}
+        trocas = (tr.get("ouvido") or {}).get("trocas")
+        if not isinstance(trocas, list) or not a_confirmar(trocas):
+            return 0
+        feitas = confirmar_palavras(arm.caminho(an["derivados"]["audio_wav"]), trocas, perguntar, teto=teto)
+        aid = an["arquivo"]["id"]
+        atual = arm.ler_json(f"derivados/{p}/{aid}/analise.json", padrao=an)
+        if hash_entrada(atual.get("transcricao") or {}) != hash_entrada(tr) or not isinstance((atual.get("transcricao") or {}).get("ouvido"), dict):
+            return feitas                                       # a transcrição mudou enquanto era ouvida: fica a nova
+        atual["transcricao"]["ouvido"]["trocas"] = trocas
+        arm.gravar_json(f"derivados/{p}/{aid}/analise.json", atual)
+        return feitas
+    except Exception as e:  # noqa: BLE001 - a escuta às cegas nunca derruba o passo
+        log.warning("escuta às cegas da análise guardada falhou em %s: %s: %s", p, type(e).__name__, str(e)[:160])
+        return 1
+
+
+def cegas_que_faltam(arm, p: str, analises, cfg, *, perguntar=None, teto: int = 6) -> int:
+    """22/12: a escuta às cegas das palavras em disputa nas análises do projeto que ainda não a tiveram (ouvidas antes de 22/12, ou
+    a chamada falhou). A direção chama antes de resolver: sem o veredito, a palavra disputada não sobe para texto de tela e o filme
+    perderia rótulo certo (a marca do produto que a transcrição automática ouviu de outro jeito). Trechos de poucos segundos, no máximo
+    `teto` chamadas por vez, no livro de gastos em «ouvido»; uma vez feita, fica gravada na análise. Nunca levanta. -> chamadas."""
+    try:
+        lista = list(analises.values()) if isinstance(analises, dict) else list(analises or [])
+        alvos = [a for a in lista if (a.get("derivados") or {}).get("audio_wav") and feito(a.get("transcricao"))
+                 and a_confirmar(((a.get("transcricao") or {}).get("ouvido") or {}).get("trocas") or [])]
+        if not alvos or not ligado():
+            return 0
+        if perguntar is None:
+            from motor.cerebro import gemini_vertex as G
+            if not G.disponivel():
+                return 0
+            from motor.cerebro import gastos
+            perguntar = Gemini(cfg, lambda uso: gastos.registrar(cfg, "ouvido", uso or {}, projeto=p, servico="google", ref=f"derivados/{p}#ouvido"))
+        feitas = 0
+        for an in alvos:
+            if feitas >= teto:
+                break
+            feitas += _cegas_da_guardada(arm, p, an, perguntar, teto - feitas)
+        return feitas
+    except Exception as e:  # noqa: BLE001 - sem a escuta às cegas a palavra fica em disputa (fora da tela)
+        log.warning("escuta às cegas das análises de %s não rodou: %s: %s", p, type(e).__name__, str(e)[:160])
+        return 0
 
 
 def achado(rel: dict) -> str:

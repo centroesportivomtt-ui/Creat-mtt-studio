@@ -760,6 +760,10 @@ def etapa_montagem(ctx) -> dict:
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
+    try:        # 22/12: só o dito com certeza vai para a tela, em toda montagem (pega o EDL que não passou pelo resolvedor)
+        texto_so_dito(edl, Fontes(edl, arm, ctx.cfg.dados), _contexto(ctx, arm, p) + " | " + _ajustes_do_dono(ctx, p))
+    except Exception as e:  # noqa: BLE001 - a régua nunca derruba a montagem: a conferência mede de novo
+        print(f"[montagem] a régua do texto dito não rodou: {type(e).__name__}: {str(e)[:160]}", flush=True)
     try:                                                    # 22/12: «proibido: qualquer preço na tela» vale para a legenda também
         from motor.etapas import preco_proibido
         preco_proibido.aplicar(edl, arm.ler_json(f"projetos/{p}/pedido.json") if arm.existe(f"projetos/{p}/pedido.json") else None)
@@ -933,6 +937,26 @@ def _contexto(ctx, arm, p: str) -> str:
     except Exception:  # noqa: BLE001 - sem pedido legível: confere só pelo produto
         pass
     return f"Projeto: {nome}. Pedido do cliente: {pedido[:1500] or '(sem pedido)'}"
+
+
+def texto_so_dito(edl: dict, fontes, dono: str) -> list[str]:
+    """22/12 (batida: «OFERTAS IMBATÍVEIS HOJE» no fecho; açougue: «CHÃ DE FORA · LOMBO»): antes de montar, o texto de tela que afirma
+    o que ninguém disse ou usa palavra em que os dois ouvidos discordam sai (`etapas/texto_dito.py`, a régua do resolvedor). Aqui
+    ela pega também o EDL que não passou pelo resolvedor (conserto local, ajuste direto, EDL mandado de fora) e lê a disputa das
+    análises ao lado do áudio. Nada a tirar: o EDL fica intocado (o filme já montado continua valendo). `dono`: pedido e ajustes."""
+    from motor.etapas import texto_dito
+    an_de, ent_de = texto_dito.analises_ao_lado(fontes)
+    return texto_dito.aplicar(edl, dono, disputadas=texto_dito.disputadas_no_filme(edl, an_de, ent_de), registrar=False)
+
+
+def _ajustes_do_dono(ctx, p: str) -> str:
+    """22/12: o que o dono escreveu depois do pedido (os pedidos vivos do projeto): também é fonte do texto de tela."""
+    try:
+        from motor import pedido as PED
+        r = ctx.con.execute("SELECT dados FROM projetos WHERE id=?", (p,)).fetchone()
+        return " | ".join(str(x.get("texto")) for x in PED.vivos(json.loads((r["dados"] if r else None) or "{}")) if x.get("texto"))[:3000]
+    except Exception:  # noqa: BLE001 - sem a lista, vale o pedido do começo
+        return ""
 
 
 def _bytes_json(obj):

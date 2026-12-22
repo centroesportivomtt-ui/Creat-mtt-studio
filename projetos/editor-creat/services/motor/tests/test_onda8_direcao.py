@@ -39,6 +39,9 @@ from motor.memoria.loja import Loja
 LIC = {"tipo": "propria", "fonte": "creat.MTT", "uso_comercial": True}
 CASO_REAL = pathlib.Path("/tmp/claude-0/onda7")
 # a cena do overlay dos EDLs reais do Super Kal, medida no código de ANTES da onda 8 (sha256 do JSON com chaves ordenadas)
+# 22/12 (conserto da junção): voltaram os valores medidos no código de ANTES. A legenda pelo sentido e o piso de leitura tinham
+# mudado a legenda desses filmes já montados (os hashes foram trocados na frente da legenda); agora o filme encaixado pelo passo
+# do rosto antigo sai igual (overlay.regua_de_antes) e a cena inteira volta a bater com a de antes, byte a byte.
 CENA_ANTES = {1: "e111c478b5158671", 5: "a3cb7eef44a75753", 8: "430bb79a565a79c9", 9: "846a7129b8ff1fa1"}
 REPROVADOS = ("cinema-quente", "cinema-frio", "teal-laranja-suave", "noturno", "verao-vivo", "sepia-memoria", "neon-urbano",
               "bleach-bypass", "hora-dourada")
@@ -660,15 +663,19 @@ def test_estilo_de_legenda_do_acervo_entra_no_edl_no_overlay_e_na_medida_de_cont
     cams = OV.camadas_legenda(edl)
     assert cams and all(c["modelo"] == "legenda_cinetica" for c in cams)
     p = cams[0]["props"]
-    assert (p["tamanho"], p["tamanhoChave"], p["corChave"], p["porPagina"]) == (72, 340, "#C6F432", 4)
+    # 22/12: a letra comum do estilo (72 px) sobe para o piso de leitura (overlay.CINETICA_PISO_TAMANHO); o resto é o do estilo
+    assert (p["tamanho"], p["tamanhoChave"], p["corChave"], p["porPagina"]) == (92, 340, "#C6F432", 4)
     assert max(len(c["props"]["palavras"]) for c in cams) <= 4            # as páginas seguem o estilo (eram 5)
     assert all(TC.layout_legenda(c, 1080, 1920) for c in cams)            # a régua de texto mede o que vai ser desenhado
     # a cor da chave do estilo entra na medida de contraste da montagem, seguida das cores da casa
     assert edl["origem"]["paleta_destaque"] == ["#C6F432", "#F5B84D", "#E5231B"]
     assert [hx for _n, hx in RO.paleta_destaque(edl)][0] == "#C6F432"
-    # com o título do gancho no ar a chave encolhe como sempre (nunca maior que a da casa nessa hora)
+    # com o título do gancho no ar a página não leva palavra grande (22/12, conserto da junção: antes a chave só encolhia)...
     e2 = _edl_de_fala("legenda", motion=[{"id": "gancho", "modelo": "gancho", "de": 0.0, "ate": 2.0, "props": {"linhas": ["OI"]}}])
     D.aplicar_no_edl(d, e2, nav=nav)
+    assert not any(w.get("chave") for w in OV.camadas_legenda(e2)[0]["props"]["palavras"])
+    # ...e no filme antigo (encaixado pelo passo do rosto de antes) a chave encolhe como sempre
+    e2["origem"] = {**(e2.get("origem") or {}), "texto_rosto": {"algo": "tr3"}}
     assert OV.camadas_legenda(e2)[0]["props"]["tamanhoChave"] == OV.CINETICA_CHAVE_GANCHO
     # estilo de adesivo: uma palavra por página, tamanho e largura dele; a altura só dentro da faixa segura
     e3 = _edl_de_fala("legenda")
@@ -783,8 +790,8 @@ def test_direcao_antiga_resolve_igual_e_sem_rastro_da_onda8(dados):
 
 
 def test_legenda_sem_estilo_do_acervo_sai_como_antes():
-    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida", "tamanho", "peso", "espaco", "veu"}, 6),   # 19/12: piso de leitura
-                                ("legenda", {"palavras", "y", "porPagina", "tamanho", "largura"}, 3)):
+    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina", "tamanho"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida", "tamanho", "peso", "espaco", "veu"}, 6),   # 19/12: piso de leitura
+                                ("legenda", {"palavras", "y", "porPagina", "tamanho", "largura"}, 3)):   # 22/12: a cinética também tem piso
         edl = _edl_de_fala(modelo)
         cams = OV.camadas_legenda(edl)
         assert cams and all(set(c["props"]) == chaves and c["props"]["porPagina"] == por for c in cams), modelo

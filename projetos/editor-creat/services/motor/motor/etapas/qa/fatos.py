@@ -9,6 +9,11 @@ O dono libera um número à mão em edl.qa.numeros_confirmados.
 pago, nada novo). A fala diz outro valor = aviso "a tela diz R$ 9,99 e a fala diz R$ 10,00". Na legenda (que É a fala), preço
 que ninguém disse também avisa; em cartão, preço que a fala não cita não é erro. Sem transcrição: "preço x fala não conferido",
 sem mudar o resultado. O mesmo aviso aparece quando a verificação de fatos CORRIGIU o preço na tela: a fala continua errada.
+
+22/12 (batida: «OFERTAS IMBATÍVEIS HOJE» no fecho, que ninguém disse; açougue: «CHÃ DE FORA · LOMBO», com a palavra em que os dois
+ouvidos discordam): o fato escrito em PALAVRA também precisa de fonte. A régua é a de `etapas/texto_dito.py`, a mesma do resolvedor e
+da montagem: texto de tela que afirma oferta, superlativo, «hoje», nome de produto ou usa palavra disputada, sem a fala ou o pedido
+do dono dizerem, segura a entrega. O conserto é grátis e automático (`conserto_local`: o pedaço não dito sai do texto).
 """
 import re
 import unicodedata
@@ -25,6 +30,16 @@ def checar(c):
         p = precos_x_fala(c)
     except Exception as e:  # noqa: BLE001 - a régua nova nunca derruba a de fontes
         p = {"nota": f"preço x fala não conferido ({type(e).__name__})"}
+    try:        # 22/12: texto de tela com afirmação não dita ou palavra disputada (para o defeito não voltar por outro caminho)
+        t = textos_nao_ditos(c)
+    except Exception as e:  # noqa: BLE001 - a régua nova nunca derruba as outras duas
+        t = None
+        r["detalhe"] = f"{r.get('detalhe', '')}; texto dito não conferido ({type(e).__name__})".lstrip("; ")
+    if t and t.get("notas"):
+        r["ok"] = False
+        r["bloqueia"] = True
+        r["valor"] = {**(r.get("valor") or {}), "texto_nao_dito": t}
+        r["detalhe"] = (f"{r.get('detalhe', '')}; TEXTO DE TELA QUE NINGUÉM DISSE: " + " | ".join(t["notas"][:3])).lstrip("; ")
     if not p:
         return r
     if p.get("divergentes"):
@@ -36,11 +51,30 @@ def checar(c):
         # 22/12 (mesmo filme, v10: a legenda mostrava «R$ 49,00» numa Coca-Cola de 49 centavos; a transcrição da direção escreveu
         # o valor errado e a conferência só avisava «não ouvi na fala»). Preço da legenda que NENHUMA escuta confirmou segura
         # igual: o conserto é o mesmo, grátis (o número sai da legenda)
-        r["bloqueia"] = bool(p.get("legenda_diverge"))
+        r["bloqueia"] = bool(p.get("legenda_diverge")) or bool(r.get("bloqueia") and (r.get("valor") or {}).get("texto_nao_dito"))
     r["valor"] = {**(r.get("valor") or {}), "precos_x_fala": p}
     if p.get("nota"):
         r["detalhe"] = f"{r.get('detalhe', '')}; {p['nota']}".lstrip("; ")
     return r
+
+
+# ---------------- texto de tela x o que foi dito (22/12) ----------------
+def textos_nao_ditos(c) -> dict | None:
+    """O que a régua do texto dito (`etapas/texto_dito.py`) ainda tiraria deste EDL: {"notas", "de_fora", "disputadas"} ou None quando
+    não há nada. As fontes: a fala do filme (EDL), o pedido e os ajustes do dono (contexto da etapa), o que o resolvedor guardou em
+    `origem.texto_dito` e as palavras em disputa das análises ao lado do áudio (sem elas, as que o EDL guarda)."""
+    from motor.etapas import texto_dito as TD
+    ctx = c.contexto if isinstance(getattr(c, "contexto", None), dict) else {}
+    dono = [TD.texto_do_dono(ctx.get("pedido")), str(ctx.get("nome_projeto") or "")]
+    dono += [str(x.get("texto")) for x in ctx.get("pedidos") or [] if isinstance(x, dict) and x.get("texto")]
+    disputadas = None
+    if getattr(c, "fontes", None) is not None:
+        try:
+            disputadas = TD.disputadas_no_filme(c.edl, *TD.analises_ao_lado(c.fontes))
+        except Exception:  # noqa: BLE001 - sem as análises valem as disputadas que o EDL guarda
+            disputadas = None
+    m = TD.medir(c.edl, " | ".join(x for x in dono if x), disputadas=disputadas)
+    return m if m["notas"] else None
 
 
 # ---------------- preço na tela x preço na fala ----------------

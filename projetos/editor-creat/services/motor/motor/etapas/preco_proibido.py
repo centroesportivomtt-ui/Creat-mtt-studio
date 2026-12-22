@@ -197,7 +197,8 @@ def aplicar(edl: dict, pedido: dict | None) -> list[str]:
     fora = set(palavras([str(w[2]) for w in pal]))
     if fora:
         notas.append("legenda: " + " ".join(str(pal[i][2]) for i in sorted(fora))[:120])
-        leg["palavras"] = [w for i, w in enumerate(pal) if i not in fora]
+        from motor.etapas.montagem.sentido import sem_palavras   # 22/12: a marca de fim de frase da palavra tirada passa para a seguinte
+        leg["palavras"] = sem_palavras(pal, fora)
     for m in list(edl.get("motion") or []):
         if any(s in str(m.get("modelo") or "") for s in SEM_TEXTO_DE_TELA) or not isinstance(m.get("props"), dict):
             continue

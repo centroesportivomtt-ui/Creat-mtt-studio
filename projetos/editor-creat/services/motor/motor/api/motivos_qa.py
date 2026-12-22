@@ -27,6 +27,8 @@ TABELA: dict[str, tuple[str, str]] = {
     "regra_memoria": ("Regra da casa", "Uma regra que você ensinou ao editor não foi seguida"),
     "cor_medida": ("Cor", "A cor de algum plano saiu do padrão (pele ou luz)"),
     "fatos": ("Número na tela", "Um preço ou número na tela não foi conferido ou não bate com a fala"),
+    # 22/12: a mesma conferência também segura texto de tela que ninguém disse (`chave_da_tabela`); aí o motivo não é número
+    "fatos:texto": ("Texto que ninguém disse", "Um texto na tela afirma o que ninguém disse na fala nem está no seu pedido"),
     "estab_borda": ("Estabilização", "Um plano estabilizado ficou com borda preta ou ondulando"),
     "voz_natural": ("Fundo da voz", "O ruído de fundo da fala liga e desliga entre os trechos ou bombeia nas pausas"),
     "legenda_contraste": ("Legenda apagada", "A letra da legenda tem pouco contraste com o fundo e fica difícil de ler"),
@@ -40,8 +42,21 @@ TABELA: dict[str, tuple[str, str]] = {
     "taxa_fala": ("Fala acelerada", "A fala foi acelerada além de 1,1x sem decisão da direção"),
     # 16/12 (onda 9): regra nova da produção, "nenhuma legenda com palavra que não exista; sem certeza da transcrição, a palavra sai"
     "legenda_palavras": ("Palavra duvidosa na legenda", "A legenda tem palavra que não existe ou que a transcrição não ouviu com certeza"),
+    # 22/12 (açougue v14): a transição gráfica cobriu o filme com uma cor só
+    "tela_cor_unica": ("Tela de uma cor só", "A tela fica de uma cor só, sem o filme aparecer"),
     "olho_ia": ("Olho de IA", "A revisão por IA achou um defeito que segura a entrega"),
 }
+
+def chave_da_tabela(c: dict | None) -> str:
+    """A linha da TABELA (e das ACOES) desta checagem. É o id dela, menos em `fatos` quando o que segura é texto de tela que ninguém
+    disse e não um preço da legenda (22/12: o dono lia «Número na tela» num filme barrado por «OFERTAS IMBATÍVEIS HOJE»)."""
+    cid = str((c or {}).get("id") or "conferencia")
+    val = (c or {}).get("valor") if isinstance((c or {}).get("valor"), dict) else {}
+    td, pf = val.get("texto_nao_dito"), val.get("precos_x_fala")
+    if cid == "fatos" and isinstance(td, dict) and td.get("notas") and not (isinstance(pf, dict) and pf.get("legenda_diverge")):
+        return "fatos:texto"
+    return cid
+
 
 def nome_curto(cid: str) -> str:
     """O nome da conferência como o dono lê na faixa do projeto ("voz de fora", "logo"), nunca o código ("voz_externa")."""
@@ -92,7 +107,7 @@ def quando(valor, duracao: float | None = None) -> list[float] | None:
 
 def frase(checagem: dict, duracao: float | None = None) -> dict:
     cid = str(checagem.get("id") or "conferencia")
-    titulo, texto = TABELA.get(cid, ("Conferência técnica", f"Uma conferência técnica não passou ({cid})"))
+    titulo, texto = TABELA.get(chave_da_tabela(checagem), ("Conferência técnica", f"Uma conferência técnica não passou ({cid})"))
     return {"id": cid, "titulo": titulo, "frase": texto, "quando": quando(checagem.get("valor"), duracao)}
 
 
@@ -194,7 +209,7 @@ def frase_do_que_falta(checagens: list[dict], *, parou: bool = False, externo: b
             return f"o item «{str(it.get('texto') or it.get('item') or '?')[:80]}» do seu pedido não está no filme: refaço a versão para cumprir esse item{extra}?"
     # 17/12 (onda 11, vender sem medo): nada de «quer que eu tente outro caminho?» genérico. A frase diz O QUE aparece no filme (a
     # frase da TABELA), ONDE (o primeiro instante que a checagem gravou) e O QUE o editor recomenda fazer (ACOES).
-    return f"{_o_que(cid)}{_onde(c)}: {acao_recomendada(cid)}{extra}?"
+    return f"{_o_que(chave_da_tabela(c))}{_onde(c)}: {acao_recomendada(chave_da_tabela(c))}{extra}?"
 
 
 # ------------------------------------------------------------------ 17/12 (onda 11): pergunta com opções curtas
@@ -220,6 +235,7 @@ ACOES: dict[str, tuple[str, str]] = {
     "regra_memoria": ("aplico a regra que você ensinou", "Aplique a regra"),
     "cor_medida": ("acerto a cor desse plano", "Acerte a cor"),
     "fatos": ("tiro esse número da tela até ser conferido", "Tire o número"),
+    "fatos:texto": ("tiro esse texto da tela", "Tire o texto"),
     "estab_borda": ("refaço a estabilização com um corte um pouco maior", "Refaça a estabilização"),
     "voz_natural": ("deixo o fundo da voz constante entre os trechos", "Acerte o fundo"),
     "legenda_contraste": ("reforço o contraste da legenda", "Reforce a legenda"),
@@ -231,6 +247,7 @@ ACOES: dict[str, tuple[str, str]] = {
     "duracao_pedida": ("refaço buscando mais material para chegar na duração pedida", "Refaça no tempo pedido"),
     "taxa_fala": ("volto a fala para a velocidade natural", "Volte a velocidade"),
     "legenda_palavras": ("tiro a palavra duvidosa da legenda", "Tire a palavra"),
+    "tela_cor_unica": ("tiro ou encurto a transição que cobre a tela", "Tire a transição"),
     "olho_ia": ("corrijo o defeito que a revisão achou", "Corrija o defeito"),
 }
 ACAO_PADRAO = ("refaço esse ponto por outro caminho", "Refaça esse ponto")
@@ -273,7 +290,7 @@ def pergunta_do_que_falta(checagens: list[dict], *, parou: bool = True, externo:
         return _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_EU], "recomendo": "sim", "checagem": None})
     else:
         cid = str(c.get("id") or "")
-        sim = {"id": "sim", "rotulo": ACOES.get(cid, ACAO_PADRAO)[1]}
+        sim = {"id": "sim", "rotulo": ACOES.get(chave_da_tabela(c), ACAO_PADRAO)[1]}
     p = _para_tela({"frase": frase_, "opcoes": [sim, OPCAO_OUTRO, OPCAO_EU], "recomendo": "sim", "checagem": cid or None})
     if c is not None and cid == "pedido_atendido":
         # 18/12 (prova 7): «Refaça com o item.» fazia a conversa perguntar QUAL item antes do cartão (3 toques). O botão já

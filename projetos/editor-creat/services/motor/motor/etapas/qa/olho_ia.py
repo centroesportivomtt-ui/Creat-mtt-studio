@@ -35,7 +35,7 @@ import unicodedata
 import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
-VERSAO = "o5"                    # o5 (22/12): sabe da transição gráfica da casa no quadro; o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
+VERSAO = "o6"                    # o6 (22/12): transição gráfica é de propósito, mas tela de uma cor só sem o filme é defeito; o5 (22/12): sabe da transição gráfica da casa no quadro; o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
 REGRA = "r1"                     # como a resposta é julgada (22/12: acusação confrontada com o texto da tela); mudar só ela reconfere sem pagar de novo
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
@@ -89,6 +89,11 @@ SISTEMA = (
     "Quando a lista diz que há uma TRANSIÇÃO GRÁFICA no quadro (rabisco à mão, colagem de papel, flash de cor), o desenho que "
     "risca ou cobre a tela por instantes é a transição, feita de propósito: não é rabisco acidental nem quadro quebrado. Só "
     "aponte se ela estiver visivelmente quebrada (imagem corrompida, texto dela errado ou cortado). "
+    # 22/12 (açougue v14: o rabisco deixou a tela INTEIRA amarela por 0,8 s e o olho, avisado de que era de propósito, calou)
+    "MAS a transição existe para esconder o corte, nunca o filme: quadro com a tela INTEIRA de uma cor só (amarelo, branco, "
+    "preto, qualquer cor chapada), sem o filme e sem texto, que dura mais do que um piscar (aparece assim em mais de um "
+    "quadro seguido da lista, ou a lista diz que ali era para haver imagem) é DEFEITO, com ou sem transição gráfica na lista: "
+    "aponte como quadro_quebrado e diga «tela de uma cor só, sem o filme». "
     "Imagens com etiqueta 'Qn zoom' são recortes em TAMANHO REAL (pixels do filme, sem redução) da região de texto, "
     "legenda ou logo do quadro Qn: use para ler letra por letra, conferir acento e ver serrilhado ou borrão; o defeito "
     "achado num recorte leva a etiqueta do quadro (Qn). O quadro marcado 'gancho' é o primeiro segundo do filme: é o que "

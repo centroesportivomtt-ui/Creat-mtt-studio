@@ -53,6 +53,9 @@ def aparar(edl: dict, ta: float, tb: float, trilha: str = "deslocar", dur_trilha
     leg = edl.get("legendas") or {}
     leg["palavras"] = [[anda(w[0]), anda(w[1]), *w[2:]] for w in leg.get("palavras", []) if not (w[0] >= ta and w[1] <= tb)]
     leg["palavras"] = [w for w in leg["palavras"] if w[1] - w[0] > 0.03]
+    for campo in ("vozes", "aperto_trechos"):                 # 22/12: o que a legenda guarda pelo relógio anda com as palavras
+        if isinstance(leg.get(campo), list):
+            leg[campo] = [[anda(x[0]), anda(x[1]), *x[2:]] for x in leg[campo] if anda(x[1]) - anda(x[0]) > 0.05]
     for g in (edl.get("qa") or {}).get("logos", []):
         g["t"] = anda(g["t"])
     tr = edl.get("trilha") or {}

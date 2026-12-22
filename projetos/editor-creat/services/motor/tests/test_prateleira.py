@@ -95,8 +95,13 @@ def test_o_arquivo_da_casa_esta_inteiro_e_so_tem_metadado():
         assert m["pessoas"] in ("nenhuma", "maos", "costas", "silhueta", "desfocada", "parte do corpo") and m["porque"] and m["pt"] and m["en"], m["id"]
     for f in d["fontes"].values():
         assert f["declaracao"].startswith("https://") and f["diz"]
-    for c in ("carne", "churrasco", "brasa", "batata", "ceia", "natal", "casal", "sal", "ervas", "cerveja", "pao", "queijo", "cafe"):
+    for c in ("carne", "churrasco", "brasa", "batata", "natal", "casal", "sal", "ervas", "cerveja", "pao", "queijo", "cafe"):
         assert len(cat["por"].get(c, [])) >= 3, c
+    # 22/12 (açougue v14: a mesa com velas entrou como «ceia»): «ceia» saiu da lista de cima. Das 6 fichas, 5 eram mesa posta, velas e
+    # enfeite, sem comida; ficou a que tem comida. Poucas e certas: sem imagem certa não entra imagem (faltam ceias com comida no acervo)
+    assert 1 <= len(cat["por"]["ceia"]) and all(set(m["conceitos"]) & set(d["conceitos"]["ceia"]["so_com"]) for m in cat["por"]["ceia"])
+    for c, x in d["conceitos"].items():                                                        # `so_com` só aponta para conceito que existe
+        assert all(k in d["conceitos"] for k in x.get("so_com") or []), c
 
 
 def test_nenhum_termo_vale_para_dois_conceitos():
@@ -197,7 +202,8 @@ def test_o_produto_declarado_nunca_e_trocado_por_foto(casa, produto, busca, pala
     assert _refs(casa, [{"busca": "casal na praia", "palavra": "casal", "produtos": [produto]}]) != [None]              # o resto da fala continua com imagem
 
 
-@pytest.mark.parametrize("busca", ["ceia de Natal", "gelo", "cenoura", "mão escrevendo", "refrigerante", "dormir", "janela", "churrasco em família", "linguiça na grelha"])
+# 22/12: «ceia de Natal» saiu desta lista: sobrou uma imagem só (a que tem comida), não há o que revezar
+@pytest.mark.parametrize("busca", ["gelo", "cenoura", "mão escrevendo", "refrigerante", "dormir", "janela", "churrasco em família", "linguiça na grelha"])
 def test_o_uso_em_outros_filmes_vence_diferenca_pequena_de_nota(casa, busca):
     x, usadas = {"busca": busca}, []
     todas = prateleira.candidatos(x, projeto="p_0", cfg=casa[0])
@@ -240,6 +246,30 @@ def test_as_proibicoes_continuam_valendo(pequena, casa):
     # nem de coadjuvante: a brasa que tem picanha em cima não entra no filme que vende picanha
     assert _refs(casa, [{"busca": "brasa", "produtos": ["Picanha"]}] * 3) .count("pr-picanha") == 0
     assert _refs(casa, [{"busca": "açougue com brasa"}, {"busca": "logo na brasa"}]) == [None, None]
+
+
+def test_refeicao_so_e_respondida_por_imagem_com_comida(tmp_path, monkeypatch, casa):
+    """22/12 (açougue v14: «fazer sua ceia» recebeu a mesa com velas, sem comida). Sem a régua do `so_com` a mesa com velas responde."""
+    d = json.loads(prateleira.ARQ.read_text(encoding="utf-8"))
+    itens = [_item("mesa-com-velas", ["ceia", "mesa_posta", "vela"]), _item("ave-na-mesa", ["peru", "ceia"]), _item("chama", ["brasa", "churrasco", "fogo"]),
+             _item("bife-na-grelha", ["churrasco", "bife"])]
+    arq = tmp_path / "prateleira.json"
+    arq.write_text(json.dumps({"fontes": {"teste": {"nome": "Fonte de teste", "licenca": "cc0", "declaracao": "https://isorepublic.com/license/", "diz": "CC0"}},
+                               "conceitos": d["conceitos"], "compostos": d["compostos"], "itens": itens}), encoding="utf-8")
+    monkeypatch.setattr(prateleira, "ARQ", arq)
+    ids = lambda x, **k: [m["id"] for m in prateleira.candidatos(x, projeto="p_t", **k)]  # noqa: E731
+    assert ids({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}) == ["pr-ave-na-mesa"]
+    assert ids({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, produtos=["Peru Sadia"]) == []      # o açougue vende peru: fica quem fala
+    assert ids({"busca": "churrasco", "palavra": "churrasquinho"}) == ["pr-bife-na-grelha"]                  # chama sozinha não é churrasco
+    assert ids({"busca": "brasa", "palavra": "brasa"}) == ["pr-chama"]                                       # e continua sendo brasa
+    assert ids({"busca": "mesa posta com velas"})[0] == "pr-mesa-com-velas"                                  # a ficha vale para o que ela mostra
+    assert _refs(casa, [{"busca": "ceia de Natal", "palavra": "ceia", "produtos": ["Peru Sadia"]}]) == [None]
+
+
+def test_a_mesa_com_velas_do_acervo_nao_responde_mais_a_ceia():
+    refs = {m["id"] for m in prateleira.candidatos({"busca": "ceia de Natal", "busca_en": "christmas dinner table", "palavra": "fazer sua ceia"}, projeto="p_484280532a")}
+    assert "pr-mesa-de-festa-posta-com-velas" not in refs and refs == {"pr-ave-assada-sendo-cortada-na-mesa"}
+    assert not prateleira.candidatos({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, projeto="p_t", produtos=["Peru Sadia Especial", "Chã de fora", "Contrafilé"])
 
 
 def test_natal_so_quando_a_frase_fala_de_natal(pequena, casa):
