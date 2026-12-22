@@ -360,7 +360,7 @@ def test_gemini_poe_as_imagens_no_pedido_do_critico(monkeypatch):
     from motor.cerebro import gemini_vertex as G
     c = G.CerebroGemini.__new__(G.CerebroGemini)
     caudas = []
-    monkeypatch.setattr(G.CerebroGemini, "_direcao", lambda self, s, cat, cauda, esq, prazo_s=None: (caudas.append(cauda) or ({}, {})))
+    monkeypatch.setattr(G.CerebroGemini, "_direcao", lambda self, s, cat, cauda, esq, prazo_s=None, tempo_s=None: (caudas.append(cauda) or ({}, {})))
     c.criticar(sistema="s", catalogo_txt="cat", direcao={}, pedido_txt="p", esquema={"type": "object"},
                imagens=[{"mime": "image/png", "dados": b"\x89P", "papel": "auge", "t_filme": 4.0}])
     partes = [x for x in caudas[0] if isinstance(x, dict)]
