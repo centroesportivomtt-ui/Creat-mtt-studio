@@ -76,6 +76,7 @@ function mudarEstado(p, estado, mensagem) {
 // ---------- Cloudflare: entregas do filme aprovado e espelho do material (mesmo contrato do motor real) ----------
 // Desligados por padrão, como o motor real sem as variáveis R2_ENTREGAS_* e EDITOR_ESPELHO. O aceite liga e força os estados
 // por /v1/_falso/* (rota só deste motor falso: o proxy do site não deixa passar).
+const BANCOS = { pixabay: false };
 const ENT = { ligado: process.env.MOTOR_FALSO_ENTREGAS === '1', proximo: null };
 const ESP = { ligado: process.env.MOTOR_FALSO_ESPELHO === '1', teto_gb: 4 };
 const PUBLICO = 'https://pub-falso-entregas.r2.dev';
@@ -345,7 +346,21 @@ async function rotear(req, res) {
 
   if (r1 === 'cerebro' && pid === 'escolha' && M === 'GET') return json(res, 200, { cerebro: 'gemini', modelo: '', origem: 'servidor', cerebros: [{ id: 'gemini', nome: 'Gemini', disponivel: true }, { id: 'anthropic', nome: 'Claude', disponivel: false }], modelos_gemini: [{ id: '', nome: 'Automático' }], modelos_claude: [{ id: '', nome: 'Padrão do servidor' }], efetivo: { cerebro: 'gemini', modelo: 'gemini-4-carbon', nome: 'Gemini 4 Carbon', conversa: 'gemini', modelo_conversa: 'gemini-4-carbon', nome_conversa: 'Gemini 4 Carbon' } });
   if (r1 === 'cerebro' && pid === 'teste' && M === 'GET') return json(res, 200, { cerebro_configurado: 'gemini', gemini: { ok: true, resposta: 'ok', s: 0.4 }, claude: null });
+  // 22/12: chaves dos bancos de imagem (só entram). 'recusada' no texto da chave simula o banco dizendo não.
+  if (r1 === 'bancos' && pid === 'chaves' && (M === 'GET' || M === 'PUT')) {
+    let teste;
+    if (M === 'PUT') {
+      const c = (await lerCorpo(req)) ?? {};
+      const v = c.pixabay;
+      if (v !== null && (typeof v !== 'string' || v.length < 16)) return json(res, 422, { detail: 'a chave de pixabay está fora do formato (de 16 a 128 letras, números, - ou _)' });
+      const funciona = v === null || !v.includes('recusada');
+      if (funciona) BANCOS.pixabay = v !== null;
+      if (v !== null) teste = { pixabay: { funciona, motivo: '', guardada: funciona } };
+    }
+    return json(res, 200, { bancos: { pixabay: { ligado: BANCOS.pixabay, origem: BANCOS.pixabay ? 'tela' : null }, pexels: { ligado: false, origem: null } }, apoio_externo: true, imagem_ia: true, ...(teste ? { teste } : {}) });
+  }
   if (r1 === 'saude' && M === 'GET') return json(res, 200, { ok: true, falso: true, provedores: { armazenamento: 'local', transcricao: 'falso', visao: 'falso', cerebro: 'fixture', render: 'falso', publicacao: 'nenhuma' },
+    efeitos: { ligado: true, gravacoes: 267, no_servidor: 41, familias: { whoosh_curto: 54, impacto: 70 } },
     entregas: { ligado: ENT.ligado }, ...(ESP.ligado ? { espelho: { ligado: true, teto_gb: ESP.teto_gb } } : {}) });
   if (r1 === '_falso' && M === 'POST') {      // controle do aceite (o proxy do site não deixa passar: só quem tem o token do motor)
     const c = (await lerCorpo(req)) ?? {};

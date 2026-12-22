@@ -1,12 +1,13 @@
 'use client';
 // Tela Sistema (redesenho, seção 5.5): o resumo em uma linha ("Tudo certo" ou a cartela do que parou) e uma lista de ajustes,
-// cada um com o valor atual à direita, que abre a sua gaveta. O endereço com #backup, #cerebro, #avisos, #conversa ou
+// cada um com o valor atual à direita, que abre a sua gaveta. O endereço com #backup, #cerebro, #banco, #avisos, #conversa ou
 // #aparencia já abre a gaveta certa (o ponto de saúde do topo e os avisos usam isso).
-import { BellRing, Brain, ChevronRight, CircleAlert, HardDriveDownload, LogOut, MessageCircle, Palette } from 'lucide-react';
+import { BellRing, Brain, ChevronRight, CircleAlert, HardDriveDownload, Images, LogOut, MessageCircle, Palette } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Gaveta from '@/componentes/Gaveta';
 import AvisosNoCelular from '@/componentes/AvisosNoCelular';
 import Backup, { ROTULO_BACKUP } from '@/componentes/Backup';
+import BancoRecursos, { lerBanco, resumoBanco } from '@/componentes/BancoRecursos';
 import EscolhaCerebro, { lerCerebro, nomeCurtoCerebro } from '@/componentes/EscolhaCerebro';
 import SomClaquete from '@/componentes/SomClaquete';
 import ChaveConversa from '@/componentes/conversa/ChaveConversa';
@@ -14,8 +15,8 @@ import * as conversa from '@/lib/conversa';
 import { limparAparelho } from '@/lib/pendentes';
 import { aplicarTema, lerTema, type Tema } from '@/lib/tema';
 
-type Painel = 'aparencia' | 'cerebro' | 'conversa' | 'avisos' | 'backup';
-const PAINEIS: Painel[] = ['aparencia', 'cerebro', 'conversa', 'avisos', 'backup'];
+type Painel = 'aparencia' | 'cerebro' | 'banco' | 'conversa' | 'avisos' | 'backup';
+const PAINEIS: Painel[] = ['aparencia', 'cerebro', 'banco', 'conversa', 'avisos', 'backup'];
 type EstadoBackup = { estado: string; destino: string; ultimo_ok?: string; horas_desde_o_ultimo?: number };
 const TEMAS: { valor: Tema; rotulo: string }[] = [{ valor: 'auto', rotulo: 'Automático' }, { valor: 'escuro', rotulo: 'Escuro' }, { valor: 'claro', rotulo: 'Claro' }];
 
@@ -51,6 +52,7 @@ export default function AjustesSistema({ usuario }: { usuario?: string }) {
   const [tema, setTema] = useState<Tema>('auto');
   const [cerebro, setCerebro] = useState('');
   const [chave, setChave] = useState<string>('');
+  const [banco, setBanco] = useState('');
   const [backup, setBackup] = useState<EstadoBackup | null>(null);
   const [falhou, setFalhou] = useState(false);
 
@@ -70,6 +72,7 @@ export default function AjustesSistema({ usuario }: { usuario?: string }) {
     setTema(lerTema());
     void lerBackup();
     void lerChave();
+    void lerBanco().then((r) => setBanco(resumoBanco(r.estado, r.efeitos)));
     void lerCerebro().then((r) => { if (r.ok) setCerebro(nomeCurtoCerebro(r.dados)); });
     const pelaHash = () => { const h = window.location.hash.slice(1) as Painel; if (PAINEIS.includes(h)) setAberta(h); };
     pelaHash();
@@ -135,6 +138,12 @@ export default function AjustesSistema({ usuario }: { usuario?: string }) {
           <Gaveta titulo="Cérebro da equipe" aberta={aberta === 'cerebro'} aoMudar={mudar('cerebro')} teste="gaveta-cerebro"
             gatilho={<Linha icone={<Brain />} titulo="Cérebro da equipe" valor={cerebro} teste="sistema-cerebro-linha" />}>
             <EscolhaCerebro aoMudar={(e) => setCerebro(nomeCurtoCerebro(e))} />
+          </Gaveta>
+        </li>
+        <li>
+          <Gaveta titulo="Banco de recursos" aberta={aberta === 'banco'} aoMudar={mudar('banco')} teste="gaveta-banco"
+            gatilho={<Linha icone={<Images />} titulo="Banco de recursos" valor={banco} teste="sistema-banco" />}>
+            <BancoRecursos aoMudar={setBanco} />
           </Gaveta>
         </li>
         <li>
