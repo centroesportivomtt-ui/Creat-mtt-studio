@@ -50,6 +50,7 @@ HOST = "raw.githubusercontent.com"            # o único endereço de onde este 
 PREFIXO = "bm-"                               # todo id do banco começa assim; id sem isto nunca é apagado daqui
 TETO_MB = 900
 FOLGA_LIVRE = 1700 << 20                      # nunca deixa o volume abaixo disto (a montagem pede 1,5 GB)
+FOLGA_VOLTA = 200 << 20                        # a de um filme pronto que volta a tocar a dele
 TEMPO_REDE_S, TEMPO_TOTAL_S = 15, 60         # sem resposta; tudo somado (esperar a vez, baixar, converter)
 DESCANSO_REDE_S = 600                         # a rede falhou agora: não insiste a cada passada do resolvedor
 RECENTE_DIAS = 21                             # filme mexido há menos que isto segura o mp3 da música dele
@@ -566,8 +567,10 @@ def abrir_espaco(cfg, arm, precisa: int, agora: float | None = None, menos: str 
     em_uso = {t["id"] for t in minhas if agora - lido(t["chave"] + USO) < CARENCIA_S}
     fila = sorted((t["id"] for t in minhas if t["id"] != menos), key=mexida.get)
 
+    folga = FOLGA_LIVRE if teto else FOLGA_VOLTA            # filme pronto remontando: a montagem roda com menos que a folga de uma música nova
+
     def falta() -> bool:
-        return sum(map(sum, ocupa.values())) + precisa > _teto() or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_LIVRE
+        return sum(map(sum, ocupa.values())) + precisa > _teto() or shutil.disk_usage(cfg.dados).free - precisa < folga
     saiu, sumiu = [], []
     for i in fila:
         if falta() and i not in em_uso and ocupa[i][0] and ocupa[i][1] and agora - mexida[i] > CARENCIA_S:
@@ -584,7 +587,7 @@ def abrir_espaco(cfg, arm, precisa: int, agora: float | None = None, menos: str 
             B._gravar(cfg, "trilha", [t for t in B.ler(cfg, "trilha") if t.get("id") not in sumiu or t.get("ativo") is False])
     if saiu or sumiu:
         log.info("banco de músicas: abriu espaço com %s", ", ".join(dict.fromkeys(saiu + sumiu)))
-    if falta() and (teto or shutil.disk_usage(cfg.dados).free - precisa < FOLGA_LIVRE):
+    if falta() and (teto or shutil.disk_usage(cfg.dados).free - precisa < folga):
         raise BancoFora("sem espaço para mais uma música no servidor")
     return list(dict.fromkeys(saiu + sumiu))
 
@@ -635,8 +638,12 @@ def ficha_da_chave(chave: str | None, cfg=None) -> dict | None:
     from motor import config
     cfg = cfg or config.carregar()
     item = next((t for t in B.ler(cfg, "trilha") if t.get("chave") == chave), None)
+    if item is not None and not do_banco(m[1]):
+        # 22/12 (revisão): a trilha da casa ou do dono só volta se ainda pode tocar: sem o áudio o filme não montava
+        arm = _arm(cfg)
+        return item if B.problema_licenca(item.get("licenca")) is None and (arm is None or B._audio_ok(arm, item)) else None
     if item is not None:
-        return {**item, "no_servidor": False} if do_banco(m[1]) else item
+        return {**item, "no_servidor": False}
     return ficha(catalogo()["musicas"][m[1]]) if do_banco(m[1]) else None
 
 

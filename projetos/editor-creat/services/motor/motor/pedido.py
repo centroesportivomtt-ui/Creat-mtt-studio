@@ -177,8 +177,12 @@ def _formato_pedido(txt: str) -> str | None:
 
 
 def fala_da_musica(texto: str | None) -> bool:
-    """22/12: o texto do dono fala da música do filme (não do som em geral)?"""
-    return bool(re.search(r"\b(?:musicas?|trilhas?)\b", _n(texto)))
+    """22/12: o texto do dono fala da música do filme (não do som em geral)? Pelo nome, pelo gênero («coloca um sertanejo no fundo»), por
+    «som de fundo» ou por «essa batida» (a batida de loja, assunto de filme, não é música)."""
+    t = _n(texto)
+    return bool(re.search(r"\b(?:musicas?|trilhas?|cancao|cancoes|som (?:de|do|no|ao) fundo|(?:ess[ae]|outra|a|uma) batida(?! de\b)|"
+                          r"sertanej[oa]s?|forro|piseiro|samba|pagode|bossa|mpb|axe|reggae|rock|jazz|blues|lo ?fi|trap|rap|hip hop|funk|soul|"
+                          r"eletronica|techno|house|sax(?:ofone)?|piano|violao|orquestra|(?:uma|algo) (?:de|bem) natal(?:ina)?)\b", t))
 
 
 def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None) -> dict:

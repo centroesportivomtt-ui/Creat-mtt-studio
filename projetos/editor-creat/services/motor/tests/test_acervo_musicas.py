@@ -200,6 +200,9 @@ def test_conserto_e_ajuste_tocam_as_mesmas_musicas_da_versao_anterior(banco):
 
 @pytest.mark.parametrize("texto,mantem", [("a legenda está errada no começo", True), ("abaixa o volume da música", True),
                                           ("troca a música", False), ("quero uma música mais animada", False),
+                                          ("coloca um sertanejo no fundo", False), ("bota um rock pesado", False), ("quero um sax romântico", False),
+                                          ("não gostei dessa canção", False), ("essa batida tá chata, troca", False),
+                                          ("tira a cena da batida de loja", True), ("coloca a imagem do churrasco na brasa", True),
                                           ("refaz do zero, tudo diferente", False), ("refaz do zero, mas mantém a música", True)])
 def test_quando_a_correcao_fica_com_a_musica(texto, mantem):
     from motor.etapas import direcao as D
@@ -618,3 +621,31 @@ def test_o_texto_do_diretor_nao_explode(dados, monkeypatch):
     assert "ciranda-nova" not in txt and "trilha.clima" in txt and "tropical" in cat["banco_musicas"]
     ids = {t["id"] for t in cat["trilhas"]}
     assert ids != {t["id"] for t in catalogo.montar([an], {}, "p_b", trilhas=com)[0]["trilhas"]}      # os exemplos variam por projeto
+
+
+def test_trilha_da_casa_sem_audio_ou_sem_licenca_nao_volta_no_conserto(banco, monkeypatch):
+    """22/12 (revisão): restauro de backup leva as fichas e não o áudio; o conserto escolhia a que não existe e o filme não saía."""
+    _na_casa(banco, _codigo("casa-x", "varejo", 4), _codigo("casa-y", "varejo", 4))
+    monkeypatch.setattr(AM, "_arm", lambda cfg: banco.arm)
+    casa = B.ler(banco.cfg, "trilha")[0]
+    assert AM.ficha_da_chave(casa["chave"], banco.cfg)["id"] == casa["id"]
+    audio = banco.arm.caminho_local(casa["chave"])
+    guardado = pathlib.Path(audio).read_bytes()
+    pathlib.Path(audio).unlink()
+    assert AM.ficha_da_chave(casa["chave"], banco.cfg) is None
+    s = _so_a_musica(banco, {"clima": casa["clima"]}, {"chave": casa["chave"]})
+    t = s._trilha()
+    assert (t or {}).get("chave") != casa["chave"] and any("versão anterior" in a for a in s.avisos)
+    pathlib.Path(audio).write_bytes(guardado)
+    B._gravar(banco.cfg, "trilha", [{**t, "licenca": None} if t["id"] == casa["id"] else t for t in B.ler(banco.cfg, "trilha")])
+    assert AM.ficha_da_chave(casa["chave"], banco.cfg) is None
+
+
+def test_filme_pronto_volta_a_tocar_com_o_disco_no_minimo_da_montagem(banco, monkeypatch):
+    import collections
+    U = collections.namedtuple("U", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: U(10 << 30, 0, 1650 << 20))
+    monkeypatch.setattr(AM, "FOLGA_LIVRE", 1700 << 20)
+    AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20, teto=False)
+    with pytest.raises(AM.BancoFora):
+        AM.abrir_espaco(banco.cfg, banco.arm, 30 << 20)

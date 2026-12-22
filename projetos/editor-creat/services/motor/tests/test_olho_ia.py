@@ -473,3 +473,32 @@ def test_autoteste_e_custo_do_olho_com_cerebro_gemini(tmp_path, dados, monkeypat
             break
         time.sleep(0.05)
     assert r["estado"] == "ok" and r["provedor"] == "gemini" and r["modelo"] == "gemini-3.1-pro-preview"
+
+
+# ---------------------------------------------------------------- 22/12: a acusação de texto é confrontada com o que está na tela
+@pytest.mark.parametrize("descricao, no_ar, cai", [
+    ("A legenda no centro da tela exibe 'se você', o que não faz parte do texto esperado informado na lista.", "se você quiser por opção", True),
+    ("Na legenda, a palavra 'chã' foi digitada com o acento til em cima da letra 'h' em vez do 'a'.", "ou então chã de fora", True),
+    ("A legenda mostra 'batata doce', que não faz parte do texto esperado.", "ou então chã de fora", False),
+    ("O texto 'se você' aparece espelhado e não corresponde ao esperado.", "se você quiser", False),
+    ("O texto 'promossão' está com erro de ortografia.", "a promossão de hoje", False),
+    ("A palavra 'açucár' está com o acento agudo na letra 'a' em vez do 'u'.", "açucár cristal", False),
+    ("A legenda mostra '9,99', diferente do esperado.", "bombom 19,99", False),
+    ("Texto diferente do esperado.", "se você quiser", False),
+])
+def test_acusacao_de_texto_so_cai_quando_a_tela_desmente(descricao, no_ar, cai):
+    from motor.etapas.qa import olho_ia as O
+    d = {"tipo": "texto_invertido_ou_errado", "descricao": descricao}
+    assert bool(O.acusacao_desmentida(d, no_ar)) is cai
+    assert O.acusacao_desmentida({**d, "tipo": "texto_ilegivel"}, no_ar) is None
+
+
+def test_no_corte_o_esperado_e_a_pagina_que_esta_no_ar():
+    from motor.etapas.qa import olho_ia as O
+    ws = [[0.0, 0.5, "muito"], [0.5, 1.0, "fácil"], [1.0, 1.4, "já"], [1.4, 1.9, "vem"], [1.9, 2.45, "temperado"], [2.46, 2.54, "se"], [2.54, 2.8, "você"],
+          [2.8, 3.1, "quiser"], [3.1, 3.2, "por"], [3.2, 3.7, "opção"]]
+    edl = {"duracao": 4.0, "formato": {"w": 1080, "h": 1920, "fps": 30}, "motion": [], "fx": [],
+           "planos": [{"id": "P0", "t0": 0, "t1": 2.65}, {"id": "P1", "t0": 2.65, "t1": 4.0}],
+           "legendas": {"modelo": "legenda_cinetica", "y": 0.7, "palavras": [[*w, 0] for w in ws]}}
+    p = next(x for x in O.pontos_de_risco(edl) if "corte seco" in x["motivo"])
+    assert "se você" in p["esperado"]

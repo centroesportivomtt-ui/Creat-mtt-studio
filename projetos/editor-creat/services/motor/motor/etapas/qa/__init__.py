@@ -724,7 +724,7 @@ def reguas_das_checagens() -> dict:
         from motor.etapas.qa import legenda_palavras as _lp
         out["legenda_palavras"] = _lp.REGUA
         from motor.etapas.qa import olho_ia as _olho
-        out["olho_ia"] = _olho.VERSAO                        # 22/12: a batida v16 caiu por alarme falso e não dava para conferir de novo
+        out["olho_ia"] = f"{_olho.VERSAO}.{_olho.REGRA}"                        # 22/12: a batida v16 caiu por alarme falso e não dava para conferir de novo
     except Exception:  # noqa: BLE001
         pass
     return out

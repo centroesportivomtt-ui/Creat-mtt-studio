@@ -1090,17 +1090,19 @@ class Resolvedor:
         seq = []
         for ch in dict.fromkeys([ant["chave"]] + [f.get("chave") for f in ant.get("faixas") or [] if isinstance(f, dict)]):
             t = next((x for x in self.trilhas if x.get("chave") == ch), None)
-            if t is None:
+            if t is None or not acervo_musicas.do_banco(t.get("id")):     # a da casa: a lista não diz se o áudio ainda está lá
                 try:
-                    t = acervo_musicas.ficha_da_chave(ch)
+                    f = acervo_musicas.ficha_da_chave(ch)
                 except Exception:  # noqa: BLE001 - biblioteca ilegível: escolhe como sempre
-                    t = None
-                if t is not None:
-                    self.trilhas.append(t)
+                    f = None
+                if f is not None and t is None:
+                    self.trilhas.append(f)
+                t = (t or f) if f is not None else None
             t, av = acervo_musicas.garantir(t, self.trilhas, lambda _lista: (None, []), de_filme=True)
             if t is None:
                 if not seq:
-                    self.avisos += [a.replace("o filme sai sem música", "escolhi outra") for a in av]
+                    self.avisos += [a.replace("o filme sai sem música", "escolhi outra") for a in av] or [
+                        "a música da versão anterior não está mais no servidor (ou perdeu a licença); escolhi outra"]
                     return None                                # a principal não existe mais: escolhe de novo, avisando
                 self.avisos += [a.replace("o filme sai sem música", "o filme segue com as outras") for a in av]
                 continue

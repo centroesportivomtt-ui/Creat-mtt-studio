@@ -29,11 +29,14 @@ import itertools
 import json
 import os
 import pathlib
+import re
+import unicodedata
 
 import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
 VERSAO = "o4"                    # o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
+REGRA = "r1"                     # como a resposta é julgada (22/12: acusação confrontada com o texto da tela); mudar só ela reconfere sem pagar de novo
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
 LADO_RISCO = 1280                # quadro de risco inteiro (o recorte 1:1 cobre o detalhe)
@@ -129,6 +132,66 @@ def _frases_legenda(edl: dict, vao: float = 0.35) -> list[tuple[float, float, st
     return [(a, b, " ".join(ws)) for a, b, ws in frases if b > a]
 
 
+def _paginas_no_ar(edl: dict) -> list[tuple[float, float, str]]:
+    """(de, ate, texto) de cada página da legenda como ela é desenhada (as mesmas camadas do overlay). Vazia se não der para montar."""
+    from motor.etapas.montagem.overlay import camadas_legenda
+    out = []
+    try:
+        for m in camadas_legenda(edl):
+            pr = m.get("props") or {}
+            ws = [str(w.get("p") or w.get("t") or "") if isinstance(w, dict) else str(w) for w in pr.get("palavras") or []]
+            txt = " ".join(" ".join(ws).replace("~", "").replace("*", "").split()) or _texto_de(pr)
+            if txt:
+                out.append((float(m.get("de", 0)), float(m.get("ate", 0)), txt))
+    except Exception:  # noqa: BLE001 - EDL incompleto: fica só com as frases
+        return []
+    return out
+
+
+def _legenda_no_ar(paginas: list, t: float, folga: float = 0.07) -> str:
+    """O texto de legenda que pode aparecer no quadro do instante t (a página do instante e a vizinha a menos de dois quadros)."""
+    return " / ".join(x for a, b, x in paginas if a - folga <= t <= b + folga)
+
+
+_ASPAS = re.compile(r"[\"“”«»]([^\"“”«»]{1,80})[\"“”«»]|(?<!\w)['‘’]([^'‘’]{1,80})['‘’](?!\w)")
+_FORA_DA_LISTA = re.compile(r"n[ãa]o (?:faz parte|consta|est[áa] (?:n[ao]|entre)|corresponde|bate|era (?:o )?esperad|dev(?:ia|eria) estar)|"
+                            r"diferente d[oe] (?:texto )?esperado|fora d[ao] (?:lista|texto esperado)|texto (?:n[ãa]o previsto|inesperado)", re.I)
+_DESENHO_RUIM = re.compile(r"espelhad|invertid|tr[áa]s para (?:a )?frente|ponta[- ]cabe|s[íi]mbolo|asterisco|quadrad|ortogr|grafi|trocad|repetid|duplicad", re.I)
+
+
+def _acentuada(palavra: str, letra: str) -> bool:
+    """A palavra tem esta letra com acento? ('chã', 'a') -> True; ('chã', 'h') -> False."""
+    return any(len(d) > 1 and d[0] == letra.lower() for d in (unicodedata.normalize("NFD", ch) for ch in palavra.lower()))
+
+
+def acusacao_desmentida(d: dict, no_ar: str) -> str | None:
+    """22/12 (açougue, v3): o revisor reprovou "se você" por não estar na lista (estava: a lista é que trazia a página anterior) e
+    "chã" por "til em cima do h" (o til está no a). Antes de segurar o filme, a acusação de texto errado é confrontada com o texto
+    que o editor desenhou naquele instante. Só cai a acusação que o próprio texto desmente; espelhado, letra trocada, símbolo e
+    erro de ortografia continuam segurando. Devolve o motivo, ou None."""
+    if d.get("tipo") != "texto_invertido_ou_errado" or not no_ar:
+        return None
+    desc = unicodedata.normalize("NFC", str(d.get("descricao") or ""))
+    citados = [" ".join((a or b).split()) for a, b in _ASPAS.findall(desc)]
+    letras = [x for x in citados if len(x) == 1 and x.isalpha()]
+    trechos = [x for x in citados if len(x) > 1]
+
+    def limpo(x: str) -> str:
+        return " " + " ".join(re.findall(r"[\w$%]+(?:[.,]\d+)*", unicodedata.normalize("NFC", x).lower())) + " "
+    tela = limpo(no_ar.replace("/", " "))
+    if not trechos or any(not limpo(x).strip() or limpo(x) not in tela for x in trechos):
+        return None
+    if _DESENHO_RUIM.search(desc):
+        return None
+    if _FORA_DA_LISTA.search(desc):
+        return "o texto citado é a legenda daquele instante"
+    if len(letras) == 2 and len(trechos) == 1 and re.search(r"acento|\btil\b|cedilha|circunflexo|agudo|crase", desc, re.I):
+        errada, certa = letras
+        if _acentuada(trechos[0], certa) and not _acentuada(trechos[0], errada):
+            return f"o acento de «{trechos[0]}» está na letra certa"
+    return None
+
+
 def _espalhados(itens: list, n: int) -> list:
     """A lista com n itens espalhados (primeiro, último e os do meio) na frente e o resto depois, cada parte na ordem dela:
     a cota da 1ª volta pega o filme de ponta a ponta, não os n primeiros."""
@@ -170,10 +233,11 @@ def pontos_de_risco(edl: dict) -> list[dict]:
     from motor.etapas.montagem.fx import janela, meio
     from motor.etapas.montagem.overlay import MODELOS_LEGENDA
     from motor.etapas.montagem.texto_caixas import ELEMENTOS
-    frases = _frases_legenda(edl)
+    frases, paginas = _frases_legenda(edl), _paginas_no_ar(edl)
 
     def legenda_em(t: float) -> str | None:
-        return next((f"legenda: «{x[:90]}»" for a, b, x in frases if a - 0.05 <= t <= b + 0.3), None)
+        na_hora = _legenda_no_ar(paginas, t)                # 22/12: a página que está no ar, não a frase que acabou de sair
+        return f"legenda: «{na_hora[:90]}»" if na_hora else next((f"legenda: «{x[:90]}»" for a, b, x in frases if a - 0.05 <= t <= b + 0.3), None)
     textos = []                                             # (de, ate, texto) dos textos de tela (gancho usa o que está no ar)
     for f in edl.get("fx", []) or []:
         try:
@@ -241,6 +305,9 @@ def pontos_de_risco(edl: dict) -> list[dict]:
         for a, b, x in textos:
             if a <= p["t"] <= b and x[:90] not in (p.get("esperado") or ""):
                 p["esperado"] = " · ".join(v for v in (p.get("esperado"), f"texto de tela: «{x[:90]}»") if v)[:400]
+        leg = _legenda_no_ar(paginas, p["t"])               # e a legenda daquele instante também, senão ela é o texto "a mais"
+        if leg and p.get("esperado") and leg[:90] not in p["esperado"]:
+            p["esperado"] = f"{p['esperado']} · legenda: «{leg[:90]}»"[:500]
     return sorted(out, key=lambda p: p["t"])
 
 
@@ -672,6 +739,10 @@ def checar(c):
         reais = salvar_reais(c, todos, [None if (c.evid / nome_real(p)).is_file() else c.quadro(p["t"]) for p in todos])
     tempo = {p.get("quadro"): p["t"] for p in pontos if p.get("quadro")}
     graves, leves = [], []
+    paginas = _paginas_no_ar(c.edl)
+    from motor.etapas.montagem.overlay import MODELOS_LEGENDA
+    de_tela = [(float(m.get("de", 0)), float(m.get("ate", 0)), _texto_de(m.get("props") or {})) for m in c.edl.get("motion") or []
+               if m.get("modelo") not in MODELOS_LEGENDA]
     for d in resp.get("defeitos") or []:
         conf = float(d.get("confianca") or 0)
         item = {"quadro": d.get("quadro"), "t": tempo.get(d.get("quadro")), "tipo": d.get("tipo"), "gravidade": d.get("gravidade"),
@@ -679,7 +750,12 @@ def checar(c):
         existe = d.get("quadro") in tempo or str(d.get("quadro") or "").strip().lower() == "folha"
         if not existe:
             item["descricao"] = f"(o revisor citou um quadro que não existe: {d.get('quadro')}) " + item["descricao"]
-        (graves if d.get("gravidade") == "bloqueia" and conf >= CONFIANCA_MIN and existe else leves).append(item)
+        t = item["t"]
+        porque = None if t is None else acusacao_desmentida(d, " / ".join(x for x in (_legenda_no_ar(paginas, t), *(x for a, b, x in de_tela if x and a <= t <= b)) if x))
+        if porque:
+            item["desmentida"] = porque
+            item["descricao"] = f"(conferido no filme: {porque}) " + item["descricao"]
+        (graves if d.get("gravidade") == "bloqueia" and conf >= CONFIANCA_MIN and existe and not porque else leves).append(item)
     custo = f"custo US$ {float(uso.get('custo_usd') or 0):.2f}" + (" (revisão reaproveitada, sem gasto novo)" if reaproveitado else "")
     quem = "o Gemini" if uso.get("provedor") == "gemini" else "o Claude"
 
