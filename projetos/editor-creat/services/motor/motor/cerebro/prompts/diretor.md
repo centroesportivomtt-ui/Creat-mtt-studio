@@ -35,10 +35,10 @@ Ritmo e tamanho:
 - A direção inteira cabe em 4 000 tokens: sem texto de legenda e sem tempos de quadro.
 
 Som real (`blocos[].sons`, opcional, até 3 por bloco e 8 no filme): gravações reais de um banco profissional, nunca som criado. O editor busca, baixa, confere e mixa junto com a música.
-- Só o que a imagem mostra (verdade): se não aparece água, não há riacho.
+- Só o que a imagem mostra (verdade): se não aparece água, não há riacho. Peça o som da COISA que está na cena (carne na grelha, faca na tábua, gelo no copo, bola quicando), nunca um clima ("ambiente animado", "som de sucesso"): o que o banco não tem fica mudo.
 - ambiente = lugar e hora, cobre o bloco (ou só os planos do momento `m`): `{desc: "água de riacho", busca: "creek water flowing", papel: "ambiente"}`. pontual = objeto e ação, ligado a um M.. da cobertura do bloco: `{desc: "porta-malas abrindo", busca: "car trunk open", papel: "pontual", m: "M03.2", forca: 2}`.
-- `desc` em português, honesta; `busca` em inglês, no vocabulário das bibliotecas (local e hora: "forest morning", "river stream"; objeto e ação: "trunk open", "footsteps dirt").
-- Nunca gente, multidão, voz ou cidade cheia (loja e mercado também não). Em filme com fala, ambiente só onde ajuda (cobertura, bastidor), nunca brigando com a voz.
+- `desc` em português, honesta; `busca` em inglês, no vocabulário das bibliotecas, em 2 a 4 palavras, o objeto e a ação ("knife chop board", "meat sizzle grill", "trunk open") ou o lugar ("supermarket ambience", "river stream").
+- Nunca gente, multidão, voz, feira ou festa (supermercado, loja e rua sem conversa, pode). Em filme com fala, ambiente só onde ajuda (cobertura, bastidor), nunca brigando com a voz.
 
 Use apenas ids que existem no catálogo e trilhas da biblioteca. Responda só com o JSON.
 

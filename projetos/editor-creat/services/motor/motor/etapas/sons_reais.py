@@ -10,7 +10,8 @@ banco (o 1º + 2 reservas):
 - o som direto dos planos sob ambiente real desce 6 dB (dois "lugares" ao mesmo tempo embolam), mas isso é feito na
   MIXAGEM e só onde o ambiente de fato carregou (mix.som_direto): se o download falhar, o filme sai com o som direto como era.
   Aqui os planos não mudam. O tom de sala não muda.
-Pedido sem nenhum candidato vira o aviso "pedido sem som: <desc>": o editor não inventa som (nunca sintetiza no lugar).
+Pedido sem nenhum candidato vira o aviso "pedido sem som: <desc>", com o motivo (22/12: "o banco não tem gravação limpa de
+feira livre"): o editor não inventa som (nunca sintetiza no lugar, nunca põe um parecido só pelo nome).
 `resolver_seguro` é o que o resolvedor chama: qualquer erro inesperado vira aviso e o EDL sai sem os sons reais.
 """
 from __future__ import annotations
@@ -194,6 +195,7 @@ def resolver(R, L: dict, planos: list[dict]) -> list[dict] | None:
         return []
     com_voz = SR.ler_com_voz(SR.pasta_cache(None))
     usados: set[int] = set()
+    principais: set[int] = set()
     itens = []
     com_fala = bool(L.get("voz"))
     try:
@@ -202,11 +204,14 @@ def resolver(R, L: dict, planos: list[dict]) -> list[dict] | None:
             precisa = (r["t1"] - r["t0"]) if papel == "ambiente" else 1.0
             try:
                 cands = SR.escolher(con, s, papel=papel, necessario_s=precisa, excluir=usados, com_voz=com_voz)
+                if not cands and usados - principais:            # o mesmo conceito de novo no filme: as reservas dele ainda não tocaram
+                    cands = [c for c in SR.escolher(con, s, papel=papel, necessario_s=precisa, excluir=principais, com_voz=com_voz)
+                             if c["modo"] == "conceito"]
             except SR.IndiceIndisponivel as e:
                 sem_som(s["desc"], f"busca falhou: {e}")
                 continue
             if not cands:
-                sem_som(s["desc"], "nenhuma gravação real do banco serve")
+                sem_som(s["desc"], SR.sem_no_banco(s) or "nenhuma gravação real do banco serve")
                 continue
             principal = SR.candidato(cands[0], papel, precisa)
             if papel == "pontual":
@@ -218,7 +223,8 @@ def resolver(R, L: dict, planos: list[dict]) -> list[dict] | None:
                 ganho = NIVEL_AMB_FALA if com_fala else NIVEL_AMB_SEM_FALA
                 meia = max(0.05, (r["t1"] - r["t0"]) / 2)
                 fade = [round(min(r["fade"][0], meia), 3), round(min(r["fade"][1], meia), 3)]
-            usados.update(int(c["id"]) for c in cands[:3])          # nem as reservas se repetem: o id nunca entra duas vezes
+            usados.update(int(c["id"]) for c in cands[:3])          # nem as reservas se repetem enquanto houver outra
+            principais.add(int(cands[0]["id"]))
             top = cands[0]
             item = {"id": f"R{len(itens) + 1:02d}", "papel": papel, "desc": s["desc"][:60], "bloco": r["blocos"][0], "origem": "direcao",
                     "id_banco": int(top["id"]), "item": top["item"], "pacote": top["pacote"], "biblioteca": top["biblioteca"],

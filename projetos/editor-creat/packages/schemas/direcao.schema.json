@@ -988,7 +988,7 @@
      "sons": {
       "type": "array",
       "maxItems": 3,
-      "description": "Som REAL do banco (gravações Sonniss GDC; nada sintetizado). Só o que a imagem mostra. ambiente = lugar e hora, cobre o bloco (ou os planos do momento m); pontual = objeto e ação, cai no momento m da cobertura. Nunca gente, multidão, voz ou cidade cheia. No máximo 8 no filme.",
+      "description": "Som REAL do banco (gravações Sonniss GDC; nada sintetizado). Só a coisa que a imagem mostra. ambiente = lugar e hora, cobre o bloco (ou os planos do momento m); pontual = objeto e ação, cai no momento m da cobertura. Nunca gente, multidão ou voz. No máximo 8 no filme.",
       "items": {
        "type": "object",
        "additionalProperties": false,
@@ -1007,7 +1007,7 @@
          "type": "string",
          "minLength": 2,
          "maxLength": 60,
-         "description": "Termos em inglês, vocabulário das bibliotecas: 'creek water flowing', 'car trunk open'."
+         "description": "Inglês, 2 a 4 palavras, o objeto e a ação: 'knife chop board', 'car trunk open'."
         },
         "papel": {
          "enum": [
