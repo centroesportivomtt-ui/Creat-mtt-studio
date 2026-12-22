@@ -42,6 +42,9 @@ MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 VOLTAS_PAGAS = "voltas_pagas"            # dados[VOLTAS_PAGAS] = direções pagas de correção nesta rodada
 MAX_VOLTAS_PAGAS = 1
 TETO_USD_FILME = 4.0
+# 22/12 (batida de loja, v16): a rodada em andamento nasceu de um filme ENTREGUE (conferir a legenda dele de novo). Só conserto grátis;
+# sem versão nova, o projeto volta a «entregue» com o filme pronto, nunca a «precisa de você» nem a «erro».
+DO_ENTREGUE = "conserto_do_entregue"     # dados[DO_ENTREGUE] = a versão pronta de onde a rodada saiu
 FORA_DO_TETO = ("visao_leve", "conversa", "pauta", "ouvido")   # gastos do projeto que não são direção nem conserto do filme
 
 
@@ -49,6 +52,8 @@ def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | N
     """O motivo, numa frase, quando a correção não pode mais chamar o diretor pago; None quando pode."""
     import time as _t
     d = _dados(con, projeto)
+    if d.get(DO_ENTREGUE):
+        return "o filme pronto continua valendo; o conserto dele é só o grátis"
     if _cerebro_fixo(d):
         return None
     if int(d.get(VOLTAS_PAGAS) or 0) >= MAX_VOLTAS_PAGAS:
@@ -208,6 +213,9 @@ def depois(con, job: dict, saida: dict | None) -> None:
                                  prioridade=1)
                 banco.mudar_estado(con, projeto, "dirigindo", "Teto do filme: sem gastar mais, consertando no próprio filme o que ainda segura.")
                 return
+        if saida.get("sem_versao") and voltar_ao_entregue(con, projeto, str(saida.get("motivo") or ""),
+                                                          frase=saida.get("mensagem") if saida.get("estado_projeto") == "entregue" else None):
+            return
         if saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
             # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
             # tentativa tem defeito e não é mostrada). Para antes de gastar mais, com a frase do que falta da última tentativa.
@@ -512,6 +520,10 @@ def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:
         banco.mudar_estado(con, projeto, "dirigindo", "Última volta, sem custo: consertando no próprio filme o que ainda segura.")
         return
     d.pop(PORTAO_AUTO, None)                    # 16/12 (onda 9): a rodada parou; a próxima começa com a cota inteira
+    if interna and d.get(DO_ENTREGUE):          # 22/12: a tentativa fica escondida e o filme pronto continua
+        con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+        if voltar_ao_entregue(con, projeto, f"a versão consertada não passou na conferência ({falhou})"):
+            return
     if interna:
         _precisa_de_voce(con, projeto, alvo, saida, d, laco)
         return
@@ -632,6 +644,31 @@ def _fechar_rodada(d: dict) -> None:
     d.pop(VOLTA_FINAL, None)                    # 18/12 (prova 9): a volta final grátis é por pedido
     d.pop(VOLTA_MECANICA, None)
     d.pop(VOLTAS_PAGAS, None)                   # 19/12: o teto de voltas pagas é por pedido
+    d.pop(DO_ENTREGUE, None)
+
+
+def voltar_ao_entregue(con, projeto: str, motivo: str, *, frase: str | None = None) -> bool:
+    """A rodada que nasceu de um filme pronto terminou sem versão nova: o projeto volta a «entregue», com o porquê. A tentativa fica no
+    histórico técnico. False quando a rodada não nasceu de um filme pronto (ou ele não está mais entregue): segue o caminho de sempre."""
+    import re
+    d = _dados(con, projeto)
+    de = d.get(DO_ENTREGUE)
+    if not re.fullmatch(r"v[0-9]{1,4}", str(de or "")):
+        return False
+    r = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (projeto, de)).fetchone()
+    if r is None or r["estado"] != "entregue":
+        return False
+    parar_relogio(d)
+    _fechar_rodada(d)
+    for k in ("precisa_de_voce", "melhor_versao"):
+        d.pop(k, None)
+    con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
+    for v in d.get(INTERNAS) or []:             # a tentativa vira histórico: o próximo pedido do dono parte do filme pronto, não dela
+        if re.fullmatch(r"v[0-9]{1,4}", str(v)) and int(str(v)[1:]) > int(de[1:]):
+            con.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=? AND id=? AND estado<>'entregue'", (projeto, v))
+    banco.mudar_estado(con, projeto, "entregue", frase or "Tentei consertar a legenda do filme pronto, mas a versão nova não passou na conferência. "
+                       "O filme pronto continua no ar, como estava.", dados={"sem_versao": True, "de": de, "motivo": (motivo or "")[:300]})
+    return True
 
 
 def _relogio_novo_se_parado(d: dict) -> None:
@@ -1014,8 +1051,9 @@ def _volta_da_troca(con, job: dict, msg: str) -> bool:
     if r is None or r["estado"] != "entregue":
         return False
     if isinstance(ce, str):
-        banco.mudar_estado(con, job["projeto"], "entregue", "Não consegui conferir a legenda de novo agora. O filme pronto continua no ar, como estava.",
-                           dados={"detalhe": (msg or "")[:300]})
+        frase = "Não consegui conferir a legenda de novo agora. O filme pronto continua no ar, como estava."
+        if not voltar_ao_entregue(con, job["projeto"], msg, frase=frase):
+            banco.mudar_estado(con, job["projeto"], "entregue", frase, dados={"detalhe": (msg or "")[:300]})
         return True
     base = (msg or "").split(":", 1)[0].strip()
     if base in MOTIVOS_TROCA or re.match(r"^a v[0-9]{1,3} não tem direção guardada\Z", base):
@@ -1075,6 +1113,9 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
         return
     if etapa in ("montagem", "qa", "entrega") and alvo not in (None, "-"):
         con.execute("UPDATE versoes SET estado='erro' WHERE projeto=? AND id=? AND estado!='entregue'", (projeto, alvo))
+    if voltar_ao_entregue(con, projeto, msg, frase="Tentei consertar a legenda do filme pronto e o trabalho parou no meio. "
+                          "O filme pronto continua no ar, como estava."):
+        return
     frase = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), e=msg, vai_tentar=False)
     from motor import disco                                   # 09/12: a causa (disco) e o conserto vão na frase do dono
     if str(msg).startswith(disco.MSG):

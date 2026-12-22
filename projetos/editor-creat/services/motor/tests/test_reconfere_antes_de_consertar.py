@@ -84,7 +84,8 @@ def test_versao_entregue_com_regua_nova_e_conferida_sem_sair_do_ar(app_conversa,
         r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
         assert r.status_code == 202 and r.json()["entregue"] is True
         j = _sql("SELECT etapa, entrada FROM jobs WHERE projeto=? AND estado='pendente'", pid)
-        assert [x["etapa"] for x in j] == ["direcao"] and json.loads(j[0]["entrada"]) == {"consertar_entregue": "v1", "versao_anterior": "v1"}
+        ent = json.loads(j[0]["entrada"])
+        assert [x["etapa"] for x in j] == ["direcao"] and ent.pop("rodada") and ent == {"consertar_entregue": "v1", "versao_anterior": "v1"}
         assert _estados(pid) == ("entregue", "dirigindo")
         assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 409          # clique duplo
         # a conferência que quebra de vez devolve o projeto a «entregue»: o dono nunca perde o filme pronto
@@ -119,9 +120,14 @@ def test_legenda_certa_volta_a_entregue_e_errada_vira_versao_nova(app_conversa, 
         pid = _entregue(c)
         ctx, arm, k = _ctx(pid)
         cor = {"consertar_entregue": "v1", "versao_anterior": "v1", "pedidos": []}
-        monkeypatch.setattr(LP, "checar", lambda c: {"ok": True})
+        # sem ouvir a gravação inteira, ninguém diz ao dono que a legenda está certa
+        for valor in (None, {"ouvido": {}}, {"ouvido": {"fontes": 0, "ouvidas": 0}}, {"ouvido": {"fontes": 3, "ouvidas": 2}}):
+            monkeypatch.setattr(LP, "checar", lambda c, valor=valor: {"ok": True, "valor": valor})
+            saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 1}, "ch", cor)
+            assert saida["sem_versao"] and saida["estado_projeto"] == "entregue" and "Não consegui ouvir" in saida["mensagem"]
+        monkeypatch.setattr(LP, "checar", lambda c: {"ok": True, "valor": {"ouvido": {"fontes": 3, "ouvidas": 3}}})
         saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 1}, "ch", cor)
-        assert saida["sem_versao"] and saida["estado_projeto"] == "entregue"
+        assert saida["sem_versao"] and saida["estado_projeto"] == "entregue" and "a legenda está certa" in saida["mensagem"]
         k.execute("UPDATE projetos SET estado='dirigindo' WHERE id=?", (pid,))
         pipeline.depois(k, {"etapa": "direcao", "projeto": pid, "alvo": "-", "entrada": {}}, saida)
         assert _estados(pid) == ("entregue", "entregue")
@@ -145,3 +151,121 @@ def test_legenda_certa_volta_a_entregue_e_errada_vira_versao_nova(app_conversa, 
         saida = D.consertar_entregue(ctx, arm, {"por_entrada": {}, "ultima": 2}, "ch2", cor)
         assert saida["sem_versao"] and saida["estado_projeto"] == "entregue"
         k.close()
+
+
+def _rodada_com_v2(c, monkeypatch, estado_v2="montando"):
+    """O filme pronto (v1) sendo consertado: a v2 nasceu do conserto grátis e está na esteira, escondida."""
+    from motor.etapas.qa import olho_ia
+    pid = _entregue(c)
+    monkeypatch.setattr(olho_ia, "VERSAO", f"o-{pid}")
+    assert c.post(f"/v1/projetos/{pid}/versoes/v1/consertar").status_code == 202
+    k = con()
+    k.execute("DELETE FROM jobs WHERE projeto=?", (pid,))
+    k.execute("INSERT INTO versoes (projeto, id, estado, criado) VALUES (?, 'v2', ?, 2)", (pid, estado_v2))
+    d = json.loads(k.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()["dados"])
+    d["internas"] = ["v2"]
+    k.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+    return pid, k
+
+
+def _barra(cid="fala_cortada"):
+    return {"aprovado": False, "resumo": "x", "checagens": [{"id": cid, "ok": False, "bloqueia": True, "detalhe": "x", "valor": {}}]}
+
+
+def _dados(pid):
+    return json.loads(_sql("SELECT dados FROM projetos WHERE id=?", pid)[0]["dados"])
+
+
+def test_conserto_do_filme_pronto_que_nao_passa_volta_ao_filme_pronto(app_conversa, monkeypatch):
+    """22/12 (revisão): a v2 reprovada chamava o diretor pago e, parando, o projeto ficava em «precisa de você» com o filme pronto no ar."""
+    from motor import pipeline
+    from motor.conversa import acoes
+    with app_conversa() as c:
+        pid, k = _rodada_com_v2(c, monkeypatch, "montada")
+        cfg = config.carregar()
+        assert "grátis" in pipeline.teto_do_filme(cfg, k, pid)                # nenhum diretor pago nesta rodada
+        d = _dados(pid)
+        d["correcoes_auto"], d["volta_final_de"], d["volta_mecanica_de"] = 9, "v2", "v2"          # as voltas grátis já foram usadas
+        k.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
+        pipeline.reprovou(k, {"etapa": "qa", "projeto": pid, "alvo": "v2"}, _barra(), onde="qa")
+        assert _estados(pid) == ("entregue", "entregue") and not _sql("SELECT 1 FROM jobs WHERE projeto=?", pid)
+        d = _dados(pid)
+        assert "precisa_de_voce" not in d and pipeline.DO_ENTREGUE not in d
+        assert _sql("SELECT estado FROM versoes WHERE projeto=? AND id='v2'", pid)[0]["estado"] == "tentativa_reprovada"
+        # o dono continua mandando no filme pronto: ajuste na conversa e conferir de novo valem para a v1, não para a escondida
+        assert acoes.guarda_ajuste(k, pid, "v1") is None and acoes.atual(acoes.versoes(k, pid)) == "v1"
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/consertar")
+        assert r.status_code == 202 and _dados(pid)[pipeline.DO_ENTREGUE] == "v1"
+        k.close()
+
+
+def test_conserto_do_filme_pronto_que_quebra_no_meio_volta_ao_filme_pronto(app_conversa, monkeypatch):
+    from motor import pipeline
+    for etapa, alvo in (("montagem", "v2"), ("qa", "v2"), ("portao", "v2"), ("direcao", "-")):
+        with app_conversa() as c:
+            pid, k = _rodada_com_v2(c, monkeypatch)
+            pipeline.falha_definitiva(k, {"id": 1, "etapa": etapa, "projeto": pid, "alvo": alvo, "entrada": {"corrigir_qa": {}}}, "RuntimeError: caiu")
+            assert _estados(pid) == ("entregue", "entregue"), etapa
+            assert pipeline.DO_ENTREGUE not in _dados(pid)
+            k.close()
+
+
+def test_correcao_sem_saida_gratis_nao_chama_o_diretor(app_conversa, monkeypatch):
+    from motor import pipeline
+    from motor.etapas import direcao as D
+    with app_conversa() as c:
+        pid, k = _rodada_com_v2(c, monkeypatch, "tentativa_reprovada")
+        ctx, arm, k2 = _ctx(pid)
+        arm.gravar_json(f"projetos/{pid}/catalogo.json", {"fontes": []})
+        p = pathlib.Path(arm.caminho(f"projetos/{pid}/catalogo.json")).parent / "catalogo.txt"
+        p.write_text("x", encoding="utf-8")
+        edl = arm.ler_json(f"saidas/{pid}/v1/edl.json")
+        arm.gravar_json(f"saidas/{pid}/v2/edl.json", edl)
+        arm.gravar_json(f"projetos/{pid}/direcao_2.json", {})
+        ctx.job = {"entrada": {"corrigir_qa": _barra(), "versao_anterior": "v2"}}
+
+        def nunca(*a, **kw):
+            raise AssertionError("chamou o diretor pago")
+        monkeypatch.setattr(D, "_conserto_local", lambda *a, **kw: None)
+        monkeypatch.setattr(D, "com_reserva", nunca)
+        monkeypatch.setattr(D, "parar_sem_logo", lambda *a, **kw: None)
+        monkeypatch.setattr(D, "diretor_repetiria", lambda *a, **kw: None)
+        monkeypatch.setattr(D, "_direcao_protegida", lambda *a, **kw: False)
+        saida = D.rodar(ctx)
+        assert saida["sem_versao"] and saida["teto"]
+        pipeline.depois(k, {"etapa": "direcao", "projeto": pid, "alvo": "-", "entrada": ctx.job["entrada"]}, saida)
+        est = _estados(pid)
+        assert est[0] == "entregue"
+        fila = _sql("SELECT entrada FROM jobs WHERE projeto=? AND estado='pendente'", pid)
+        assert est[1] == "entregue" or (fila and json.loads(fila[0]["entrada"]).get("volta_final"))      # no máximo a volta final, que é grátis
+        k.close()
+        k2.close()
+
+
+def test_pedido_novo_do_dono_libera_o_diretor(app_conversa, monkeypatch):
+    from motor import pipeline
+    with app_conversa() as c:
+        pid, k = _rodada_com_v2(c, monkeypatch, "tentativa_reprovada")
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/reprovar", json={"motivo": "troca a palavra do meio"})
+        assert r.status_code == 200, r.text
+        assert pipeline.DO_ENTREGUE not in _dados(pid)
+        k.close()
+    with app_conversa() as c:
+        pid, k = _rodada_com_v2(c, monkeypatch)
+        assert c.post(f"/v1/projetos/{pid}/parar").status_code == 200
+        assert pipeline.DO_ENTREGUE not in _dados(pid)
+        k.close()
+
+
+def test_situacao_conta_so_a_gravacao_ouvida_por_inteiro(tmp_path):
+    from motor.etapas import legenda_ouvido as LO
+    from motor.etapas.ouvido_cerebro import ALGO
+    fala = [{"s": 0, "e": 1, "texto": "oi", "palavras": [[0, 1, "oi"]]}]
+    casos = {"F1": {"segmentos": fala, "ouvido": {"algo": ALGO, "falhas": 0}}, "F2": {"segmentos": fala, "ouvido": {"algo": ALGO, "falhas": 1, "tentativas": 9}},
+             "F3": {"segmentos": fala}, "F4": {"segmentos": []}}
+    for f, tr in casos.items():
+        (tmp_path / f).mkdir()
+        (tmp_path / f / "analise.json").write_text(json.dumps({"transcricao": tr}))
+    fontes = types.SimpleNamespace(audio=lambda f: tmp_path / f / "audio.wav")
+    assert LO.situacao({"voz": [{"fonte": f} for f in ("F1", "F1", "F2", "F3", "F4", "F5")]}, fontes) == {"fontes": 4, "ouvidas": 1}
+    assert LO.situacao({"voz": [{"fonte": "F1"}]}, fontes) == {"fontes": 1, "ouvidas": 1}

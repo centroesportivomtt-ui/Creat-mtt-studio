@@ -34,6 +34,24 @@ def ouvidos(edl: dict, fontes) -> dict:
     return out
 
 
+def situacao(edl: dict, fontes) -> dict:
+    """{"fontes": gravações com fala na voz do filme, "ouvidas": as que o segundo ouvido ouviu POR INTEIRO}. Só dá para dizer que a legenda
+    está certa quando as duas contas batem."""
+    import json
+    import pathlib
+    from motor.etapas.ouvido_cerebro import completo
+    n = m = 0
+    for fid in sorted({v.get("fonte") for v in edl.get("voz") or [] if v.get("fonte")}):
+        try:
+            tr = json.loads((pathlib.Path(fontes.audio(fid)).parent / "analise.json").read_text(encoding="utf-8"))["transcricao"]
+        except Exception:  # noqa: BLE001 - clipe pronto ou sem análise: ninguém ouviu
+            tr = None
+        if isinstance(tr, dict) and not any(s.get("palavras") for s in tr.get("segmentos") or []):
+            continue                                            # gravação sem fala transcrita: não há o que ouvir
+        n, m = n + 1, m + int(completo(tr))
+    return {"fontes": n, "ouvidas": m}
+
+
 def vozes_de_fora(voz: list[dict], fora_por_fonte: dict) -> list[list[float]]:
     """[[t0, t1]] no tempo do filme do que foi dito por quem está fora da câmera (`legendas.vozes`: o estilo pode dar outra cor)."""
     out = []

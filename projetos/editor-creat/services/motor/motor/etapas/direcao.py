@@ -1929,7 +1929,7 @@ def rodar(ctx) -> dict:
     entrada = ctx.job.get("entrada") or {}
     # 21/12 (prova 17): volta_final entra na correção (antes ficava de fora e a volta final grátis caía no teto do diretor pago)
     correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu",
-                                         "volta_final", "consertar_entregue") if k in entrada} or None
+                                         "volta_final", "consertar_entregue", "rodada") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -2576,6 +2576,11 @@ def consertar_entregue(ctx, arm, indice: dict, chave: str, correcao: dict) -> di
     ctx.progresso(0.1, "Ouvindo a gravação de novo para conferir a legenda.")
     rel = LP.checar(SimpleNamespace(edl=edl, fontes=Fontes(edl, _ArmLocal(), ctx.cfg.dados), cfg=ctx.cfg,
                                     contexto={"pedidos": correcao.get("pedidos") or []}))
+    sit = (rel.get("valor") or {}).get("ouvido") if isinstance(rel.get("valor"), dict) else None
+    if rel.get("ok") and not (sit and sit.get("fontes") and sit.get("ouvidas") == sit.get("fontes")):
+        # 22/12 (revisão): sem ouvir a gravação inteira ninguém pode dizer ao dono que a legenda está certa
+        return fica("o segundo ouvido não ouviu a gravação inteira", "Não consegui ouvir a gravação inteira agora, então não dá para garantir a "
+                    "legenda. O filme pronto continua como estava; peça de novo daqui a pouco.")
     if rel.get("ok"):
         return fica("a legenda confere com a gravação", "Conferi de novo o filme pronto pela gravação: a legenda está certa. Nada mudou.")
     qa = {"aprovado": False, "regua": audio_vales.REGUA_AUDIO,

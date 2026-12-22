@@ -106,8 +106,21 @@ def _frase_fila(etapa: str) -> str:
 
 
 def mais_nova(con, pid: str) -> str | None:
-    vs = acoes.versoes(con, pid)
-    return vs[-1]["id"] if vs else None
+    return acoes.atual(acoes.versoes(con, pid))
+
+
+def entregue_pode(con, pid: str, v: str) -> str | None:
+    """22/12: conferir de novo um filme ENTREGUE. None = pode; senão o porquê. Só outra versão entregue (que o dono vê) passa na frente dela:
+    a tentativa interna que não passou não prende o filme pronto."""
+    prontas = [x["id"] for x in acoes.versoes(con, pid) if x["estado"] == "entregue"]
+    if v not in prontas:
+        return f"a {v} não está entregue"
+    if prontas[-1] != v:
+        return f"a {v} foi entregue e já existe uma versão pronta mais nova"
+    if v in (acoes._dados(con, pid).get("aprovadas") or {}):
+        return f"a {v} já foi aprovada"
+    f = fila_ocupada(con, pid)
+    return _frase_fila(f) if f else None
 
 
 def _arquivos(con, pid: str) -> list[dict]:
@@ -122,7 +135,7 @@ def _comum(con, pid: str, v: str | None) -> str | None:
     alvo = next((x for x in vs if x["id"] == v), None)
     if alvo is None:
         return f"a versão {v or '(nenhuma)'} não existe" if v else "ainda não há versão deste projeto"
-    nova = vs[-1]["id"]
+    nova = acoes.atual(vs)
     if nova != v:
         return f"a {v} não é a mais nova; a mais nova é a {nova}"
     if v in (acoes._dados(con, pid).get("aprovadas") or {}):
@@ -517,6 +530,14 @@ def _correcao_auto_do_zero(d: dict) -> None:
     d["correcoes_auto"] = 0
     d.pop(PORTAO_AUTO, None)
     d.pop("precisa_de_voce", None)
+
+
+def _do_entregue(d: dict, versao: str) -> None:
+    """A rodada nasce de um filme pronto: só conserto grátis, e se não der em versão nova o projeto volta ao filme pronto."""
+    from motor.pipeline import DO_ENTREGUE, _fechar_rodada
+    _fechar_rodada(d)
+    d.pop("precisa_de_voce", None)
+    d[DO_ENTREGUE] = versao
 
 
 def executar(cfg, pid: str, de: str, *, versao: str | None = None, arquivo_id: str | None = None, segue_consertando: bool = False) -> dict:

@@ -157,8 +157,9 @@ def test_conserto_com_13_efeitos_cabe_no_contrato():
 
 def test_volta_final_chega_na_correcao():
     import pathlib
+    import re
     s = pathlib.Path(__file__).parents[1].joinpath("motor/etapas/direcao.py").read_text(encoding="utf-8")
-    assert '"repetiu",\n                                         "volta_final")' in s
+    assert re.search(r'correcao = \{k: entrada\[k\] for k in \([^)]*"repetiu",\s*"volta_final"', s)
 
 
 def test_legenda_adesivo_segue_a_altura_por_trecho():

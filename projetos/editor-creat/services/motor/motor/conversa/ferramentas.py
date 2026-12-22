@@ -508,10 +508,10 @@ def f_ver_projeto(ctx: Ctx, con, e: dict) -> tuple[dict, str, None]:
 
 # ---------------- capítulo 2: onde_esta, ver_regras e ver_trilhas ----------------
 def _versao_ou_nova(con, pid: str, v: str | None) -> str | None:
-    vs = [x["id"] for x in acoes.versoes(con, pid)]
+    vs = acoes.versoes(con, pid)
     if v:
-        return v if v in vs else None
-    return vs[-1] if vs else None
+        return v if v in [x["id"] for x in vs] else None
+    return acoes.atual(vs)
 
 
 def _edl(ctx: Ctx, v: str) -> dict | None:

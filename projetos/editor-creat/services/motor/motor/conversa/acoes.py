@@ -48,6 +48,13 @@ def versoes(con, pid: str) -> list[dict]:
     return sorted(vs, key=lambda v: _num(v["id"]))
 
 
+def atual(vs: list[dict]) -> str | None:
+    """A versão de que o próximo pedido parte: a mais nova, sem contar a tentativa que virou só histórico ('tentativa_reprovada').
+    22/12: o conserto da legenda de um filme pronto que não passou prendia o filme («a v16 não é a mais nova»)."""
+    vivas = [x for x in vs if x["estado"] != "tentativa_reprovada"]
+    return (vivas or vs)[-1]["id"] if vs else None
+
+
 def _outra_confirmacao(con, pid: str, tool_use_id: str | None) -> bool:
     r = con.execute("SELECT tool_use_id FROM conversa_espera WHERE projeto=? AND tipo='confirmacao'", (pid,)).fetchone()
     return r is not None and r["tool_use_id"] != tool_use_id
@@ -65,7 +72,7 @@ def guarda_ajuste(con, pid: str, versao: str, *, tool_use_id: str | None = None)
         return f"a {versao} ainda não está pronta (está {v['estado']})"
     if versao in (_dados(con, pid).get("aprovadas") or {}):
         return f"a {versao} já foi aprovada"
-    nova = vs[-1]["id"]
+    nova = atual(vs)
     if nova != versao:
         return f"a {versao} não é a mais nova; a mais nova é a {nova}"
     q = ",".join("?" * len(ETAPAS_EDICAO))
@@ -112,9 +119,9 @@ def pode(con, pid: str, cfg=None) -> dict:
     from motor import config as _config, refazer
     cfg = cfg or _config.carregar()
     vs = versoes(con, pid)
-    ajuste = guarda_ajuste(con, pid, vs[-1]["id"]) if vs else "ainda não há versão pronta"
+    ajuste = guarda_ajuste(con, pid, atual(vs)) if vs else "ainda não há versão pronta"
     pedido = guarda_pedido(con, pid)
-    trilha = guarda_trilha(cfg, con, pid, {"versao": vs[-1]["id"], "trilha": None}) if vs else "ainda não há versão pronta"
+    trilha = guarda_trilha(cfg, con, pid, {"versao": atual(vs), "trilha": None}) if vs else "ainda não há versão pronta"
     nota = guarda_nota(cfg, con, pid, {})
     out = {"propor_ajuste": ajuste is None, "propor_pedido": pedido is None, "propor_trilha": trilha is None, "anotar": nota is None}
     try:

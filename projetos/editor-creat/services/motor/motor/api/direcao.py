@@ -162,6 +162,7 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         dados.pop("volta_final_de", None)
         dados.pop("volta_mecanica_de", None)
         dados.pop("voltas_pagas", None)
+        dados.pop(pipeline.DO_ENTREGUE, None)
         # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
         # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
         leitura = ler_pedido(cfg, texto, formato=corpo.formato)
@@ -251,18 +252,19 @@ def _consertar_entregue(cfg, con, pid: str, versao: str) -> dict:
     A versão entregue não muda de estado em momento nenhum (o link do cliente e o download continuam); a legenda dela é conferida de novo pela
     gravação e, achando erro, nasce uma versão nova pelo conserto grátis (etapas/direcao.consertar_entregue). Sem régua nova, recusa."""
     from motor import refazer as RF
-    p = RF._comum(con, pid, versao)
+    # a tentativa escondida que não passou (v17) não conta: o filme pronto continua sendo o mais novo que o dono tem
+    p = RF.entregue_pode(con, pid, versao)
     if p:
         raise HTTPException(409, p)
-    if versao != RF.mais_nova(con, pid):
-        raise HTTPException(409, f"a {versao} foi entregue e já existe uma versão mais nova")
     if not RF._chave_mudou(RF._arm(cfg), pid, versao):
         raise HTTPException(409, f"a {versao} foi entregue e nada mudou na conferência desde então")
     if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND etapa IN ('catalogo','direcao','portao','montagem','qa','entrega') AND estado IN "
                    "('pendente','rodando') LIMIT 1", (pid,)).fetchone():
         raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar")
-    RF._gravar_dados(con, pid, RF._correcao_auto_do_zero)
-    banco.enfileirar(con, "direcao", pid, entrada={"consertar_entregue": versao, "versao_anterior": versao}, prioridade=1)
+    RF._gravar_dados(con, pid, lambda d: RF._do_entregue(d, versao))
+    # `rodada`: cada pedido é um pedido novo (sem ela, o segundo clique devolvia a tentativa anterior, já reprovada)
+    banco.enfileirar(con, "direcao", pid, entrada={"consertar_entregue": versao, "versao_anterior": versao, "rodada": banco.agora_iso()},
+                     prioridade=1)
     banco.mudar_estado(con, pid, "dirigindo", "Conferindo a legenda de novo pela gravação. O filme pronto continua no ar.")
     return {"consertando": True, "entregue": True, "versao": versao}
 
@@ -455,6 +457,7 @@ def parar(pid: str):
         _projeto(con, pid)
         cur = con.execute("UPDATE jobs SET estado='cancelado', erro='parado pelo dono', atualizado=? WHERE projeto=? AND estado IN ('pendente','rodando')",
                           (_t.time(), pid))
+        pipeline._mexer_dados(con, pid, lambda d: d.pop(pipeline.DO_ENTREGUE, None))        # 22/12: a rodada acabou aqui
         banco.mudar_estado(con, pid, "parado", "Edição parada.")
         return {"parado": True, "cancelados": cur.rowcount}
 
@@ -710,6 +713,7 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         d.pop("volta_final_de", None)      # 18/12 (prova 9): pedido novo, a volta final grátis volta a valer
         d.pop("volta_mecanica_de", None)
         d.pop("voltas_pagas", None)
+        d.pop(pipeline.DO_ENTREGUE, None)  # 22/12: pedido novo do dono: o diretor pode voltar
         novo = PED.registrar(d, corpo.motivo, leitura, de=versao, antes=antes, em=banco.agora_iso())
         con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), pid))
         avisar_leitura(con, pid, leitura, versao=versao)

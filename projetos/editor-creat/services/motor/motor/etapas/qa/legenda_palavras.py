@@ -656,11 +656,13 @@ def checar(c):
     if getattr(c, "fontes", None) is None:
         return {"ok": True, "detalhe": "sem as fontes: a confiança das palavras não se recupera aqui (vale a régua do resolvedor)"}
     pecas: list[dict] = []
+    sit: dict = {}                                              # quantas gravações da voz foram ouvidas por inteiro
     try:        # 22/12: o filme passou com «sonduria» e «temos bom garoto» porque ninguém tinha OUVIDO a gravação além da transcrição
         from motor.etapas import legenda_ouvido as LO, ouvido_cerebro as OC
         from motor.etapas.escuta import dicas_do_pedido
         ped = " ".join(str(x.get("texto") or "") for x in (getattr(c, "contexto", None) or {}).get("pedidos") or [] if isinstance(x, dict))
         OC.garantir(edl, getattr(c, "cfg", None), dicas=dicas_do_pedido({"texto": ped}) if ped.strip() else None, contexto=ped)
+        sit = LO.situacao(edl, c.fontes)
         pecas = LO.velhas(edl, LO.ouvidos(edl, c.fontes), palavras_das_fontes(edl, c.fontes))
     except Exception:  # noqa: BLE001 - sem o segundo ouvido vale a régua de sempre
         pecas = []
@@ -671,14 +673,16 @@ def checar(c):
     julgadas = sum(1 for x in mp if x["conf"] is not None)
     probs = problemas(edl, pp, segunda=_segunda_da_conferencia(c))
     det = f"{julgadas} de {len(pal)} palavra(s) da legenda com a confiança da transcrição"
+    if sit.get("ouvidas", 0) < sit.get("fontes", 0):
+        det += f"; o Gemini ouviu por inteiro {sit['ouvidas']} de {sit['fontes']} gravação(ões) da voz"
     if pecas:
         errada = "; ".join(f"«{x['de']}» em {x['t0']:.1f} s é «{x['para']}»".replace(".", ",") if x["para"] else f"«{x['de']}» não foi dito" for x in pecas[:8])
-        return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX], "pecas": pecas[:LISTA_MAX]},
+        return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX], "pecas": pecas[:LISTA_MAX], "ouvido": sit},
                 "detalhe": f"{det}; {len(pecas)} trecho(s) da legenda diferente(s) do que o Gemini ouviu na gravação: {errada}"}
     if not probs:
-        return {"ok": True, "valor": {"julgadas": julgadas, "problemas": []}, "detalhe": det + "; nenhuma sem certeza"}
+        return {"ok": True, "valor": {"julgadas": julgadas, "problemas": [], "ouvido": sit}, "detalhe": det + "; nenhuma sem certeza"}
     lista = "; ".join(f"«{p['texto']}» em {p['t0']:.2f} s (fonte {p['fonte']} {p['s']:.2f} s, confiança {p['conf']:.2f})".replace(".", ",")
                       for p in probs[:8])
-    return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX]},
+    return {"ok": False, "valor": {"julgadas": julgadas, "problemas": probs[:LISTA_MAX], "ouvido": sit},
             "detalhe": f"{det}; {len(probs)} palavra(s) que não existem ou sem certeza da transcrição na legenda: {lista} "
                        f"(sem certeza, a palavra sai da legenda)"}
