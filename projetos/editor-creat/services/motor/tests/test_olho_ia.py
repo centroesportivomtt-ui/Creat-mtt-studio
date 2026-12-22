@@ -59,6 +59,25 @@ def test_pontos_de_risco_cobrem_transicao_texto_cobertura_e_logo():
     assert sum("transição" in p["motivo"] for p in pts) < MAX_RISCO          # a cota deixa lugar para texto, cobertura e logo
 
 
+def test_legenda_guardada_pelo_titulo_nao_vira_texto_errado():
+    """22/12 (batida, v16): palavra dita com a palavra grande no ar não é desenhada; o conferente recebia a legenda como
+    esperada, via só o título e reprovava o filme."""
+    from motor.etapas.qa.olho_ia import _frases_legenda, pontos_de_risco
+    pal = [[73.0, 73.3, "de"], [73.3, 73.7, "promoção"], [73.77, 73.9, "eu"], [74.28, 74.57, "carrinho"], [74.88, 74.94, "hoje"],
+           [75.2, 75.5, "reguei"], [75.5, 75.7, "tudo"]]
+    edl = {"duracao": 77.0, "legendas": {"modelo": "legenda_cinetica", "palavras": pal}, "planos": [], "fx": [],
+           "motion": [{"id": "T", "modelo": "palavra_tela", "de": 73.94, "ate": 75.14, "props": {"texto": "ENCHER O CARRINHO"}}]}
+    assert [x for _, _, x in _frases_legenda(edl)] == ["de promoção", "reguei tudo"]
+    for p in pontos_de_risco(edl):
+        no_ar = 73.94 <= p["t"] <= 75.14
+        assert ("ENCHER O CARRINHO" in (p["esperado"] or "")) == no_ar, p
+        assert "carrinho" not in (p["esperado"] or "")
+    # rótulo por cima da cena não tira a legenda: os dois estão na tela e os dois vão na lista
+    edl["motion"] = [{"id": "R", "modelo": "rotulo", "de": 73.0, "ate": 73.9, "props": {"texto": "OFERTA"}}]
+    p = next(p for p in pontos_de_risco(edl) if p["motivo"].startswith("legenda") and p["t"] < 73.9)
+    assert "legenda: «de promoção" in p["esperado"] and "OFERTA" in p["esperado"]
+
+
 def test_sem_chave_ou_desligado_nao_roda_nem_gasta(tmp_path, dados, monkeypatch):
     from motor.etapas.qa import olho_ia
     chamou = []

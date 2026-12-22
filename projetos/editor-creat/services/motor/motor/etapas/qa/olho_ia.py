@@ -33,7 +33,7 @@ import pathlib
 import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
-VERSAO = "o2"                    # o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
+VERSAO = "o3"                    # o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
 LADO_RISCO = 1280                # quadro de risco inteiro (o recorte 1:1 cobre o detalhe)
@@ -68,7 +68,8 @@ SISTEMA = (
     "contexto. As imagens seguintes são quadros de risco em tamanho grande, etiquetados Q1, Q2... A lista no texto diz, "
     "para cada etiqueta, o instante e o motivo de o quadro estar ali. Quando vier 'esperado', são os textos que aquele "
     "elemento pode mostrar (separados por barra; pode haver troca animada de uma palavra por outra, então nem todos "
-    "aparecem no mesmo quadro).\n\n"
+    "aparecem no mesmo quadro). A legenda passa em páginas curtas: o quadro pode mostrar só um pedaço da frase esperada, ou "
+    "nenhuma legenda (entre uma página e outra). Isso não é defeito.\n\n"
     "Procure só isto:\n"
     "- rosto_manchado_transicao: no meio de uma transição, rosto de pessoa real com buraco, mancha, fantasma duplo ou "
     "pele sumindo. Borrão de movimento normal de um chicote ou de uma fusão limpa NÃO é defeito.\n"
@@ -105,17 +106,22 @@ FOLGA_CORTE = 0.12                  # corte a menos disso de uma transição é 
 
 
 def _frases_legenda(edl: dict, vao: float = 0.35) -> list[tuple[float, float, str]]:
-    """(de, ate, texto) de cada frase da legenda: palavras do EDL juntas enquanto o vão entre elas é < `vao` s."""
+    """(de, ate, texto) de cada frase da legenda: palavras do EDL juntas enquanto o vão entre elas é < `vao` s.
+    22/12 (batida, v16): a palavra dita com cartão ou palavra grande no ar NÃO é desenhada (overlay.COBRE_LEGENDA) e também não
+    entra aqui. Ela entrava, o conferente recebia "esperado: carrinho hoje eu reguei", via só o título e reprovava o filme."""
+    from motor.etapas.montagem.overlay import CINETICA_JUSTA, COBRE_LEGENDA
     from motor.etapas.qa import palavras_legenda_edl
+    cobre = [(float(m.get("de", 0)), float(m.get("ate", 0))) for m in edl.get("motion") or [] if m.get("modelo") in COBRE_LEGENDA]
     frases: list[list] = []
     for w in palavras_legenda_edl(edl):
         try:
             a, b, txt = float(w[0]), float(w[1]), " ".join(str(w[2]).replace("*", "").split())
         except (TypeError, ValueError, IndexError):
             continue
-        if not txt:
+        if not txt or any(x - CINETICA_JUSTA - 1e-6 <= a < y for x, y in cobre):
             continue
-        if frases and a - frases[-1][1] < vao and len(frases[-1][2]) < 6:
+        virou = bool(frases) and any(frases[-1][1] - 0.02 <= x <= a for x, _ in cobre)      # um cartão passou no meio
+        if frases and not virou and a - frases[-1][1] < vao and len(frases[-1][2]) < 6:
             frases[-1][1] = max(frases[-1][1], b)
             frases[-1][2].append(txt)
         else:
@@ -196,7 +202,8 @@ def pontos_de_risco(edl: dict) -> list[dict]:
         esp = " · ".join([*no_ar[:2], *([leg] if leg else [])]) or None
         grupos["gancho"].append({"t": tg, "motivo": "gancho (1º segundo do filme)", "esperado": esp})
     for a, b, x in frases:                                  # a frase inteira já na tela (70% dela), não a 1ª palavra entrando
-        grupos["legenda"].append({"t": a + min(max(0.25, (b - a) * 0.7), b - a), "motivo": "legenda", "esperado": f"legenda: «{x[:90]}»"})
+        tl = a + min(max(0.25, (b - a) * 0.7), b - a)
+        grupos["legenda"].append({"t": tl, "motivo": "legenda", "esperado": f"legenda: «{x[:90]}»"})
     for k in cortes_secos(edl):
         grupos["corte"].append({"t": k["t"], "motivo": f"corte seco ({k['de']} → {k['para']})", "esperado": legenda_em(k["t"])})
     for cb in coberturas(edl):
@@ -223,6 +230,12 @@ def pontos_de_risco(edl: dict) -> list[dict]:
                         perto["motivo"] = f"{perto['motivo']} + {p['motivo']}"[:160]
                     if p.get("esperado") and p["esperado"] not in (perto.get("esperado") or ""):
                         perto["esperado"] = " · ".join(x for x in (perto.get("esperado"), p["esperado"]) if x)[:300]
+    # 22/12: todo texto grande no ar naquele instante entra na lista do quadro, qualquer que seja o motivo de ele estar ali. O
+    # conferente compara o quadro com ESTA lista: o que falta nela vira "texto que não devia estar aqui" e segura o filme.
+    for p in out:
+        for a, b, x in textos:
+            if a <= p["t"] <= b and x[:90] not in (p.get("esperado") or ""):
+                p["esperado"] = " · ".join(v for v in (p.get("esperado"), f"texto de tela: «{x[:90]}»") if v)[:400]
     return sorted(out, key=lambda p: p["t"])
 
 
