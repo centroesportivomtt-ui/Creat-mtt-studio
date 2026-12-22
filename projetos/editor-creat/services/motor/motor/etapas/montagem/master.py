@@ -237,7 +237,7 @@ def montar_master(edl: dict, trabalho: pathlib.Path, fontes: Fontes, cfg, *, fin
     if any(e.get("tipo") == "janela_tela" and not e.get("quad") for e in edl4.get("efeitos") or []):
         try:                                                 # 18/12: a mesma região do filme (a visão já está no cache)
             from motor.etapas.montagem import janela_visao as JV
-            JV.completar_regioes(edl4, res_pl, cfg, camadas={"dir": res_ov.get("dir")}, prontas=regioes)
+            JV.completar_regioes(edl4, res_pl, cfg, camadas={"dir": res_ov.get("dir")}, prontas=regioes or [])
         except Exception:  # noqa: BLE001, S110 - sem região, o trecho sai como gravado (como no filme)
             pass
     res_comp = COMP.compor(edl4, res_pl, res_ov.get("dir"), None, video, partes=1, crf=crf(), preset=preset(),
@@ -360,9 +360,9 @@ def etapa_master(ctx) -> dict:
     final = arm.caminho_local(f"{base}/final.mp4") if arm.existe(f"{base}/final.mp4") else None
     try:
         try:                                               # 22/12: o cartão de vídeo no mesmo lugar do filme aprovado
-            regioes = arm.ler_json(f"{base}/montagem.json").get("regioes_janela")
-        except Exception:  # noqa: BLE001 - relatório antigo ou ausente: escolhe de novo pela mesma conta
-            regioes = None
+            regioes = arm.ler_json(f"{base}/montagem.json").get("regioes_janela") or []
+        except Exception:  # noqa: BLE001 - relatório antigo ou ausente: o filme aprovado não tem cartão
+            regioes = []
         rel = montar_master(edl, trabalho, Fontes(edl, arm, dados_dir), ctx.cfg, final_entregue=final, progresso=ctx.progresso,
                             cache_planos=cache_planos, regioes=regioes)
         try:

@@ -200,6 +200,8 @@ def ocupado_no_trecho(edl: dict, e: dict, camadas: dict | None, fps: float) -> t
         return None, "há palavras em movimento no mesmo instante"
     if any(m.get("atras") and float(m.get("de", 0)) < ate and float(m.get("ate", 0)) > de for m in edl.get("motion") or []):
         return None, "há um título atrás da pessoa no mesmo instante"
+    if any(p.get("cena") and float(p["t0"]) < ate and float(p["t1"]) > de for p in edl.get("planos") or []):
+        return None, "quem fala está recortado em outra cena, e o rosto muda de lugar na composição"
     pasta = (camadas or {}).get("dir")
     out = None
     for a in _pngs(pasta, max(0.0, de), ate, fps) if pasta else ():
@@ -232,6 +234,8 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas:
     fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela).
     22/12: sem tela na cena, o vídeo abre num cartão (`camadas`: os PNG já prontos, para não cobrir nada). `prontas` = o relatório
     do filme aprovado (montagem.json.regioes_janela): o master 4K põe o cartão no MESMO lugar."""
+    if prontas is not None:                                  # o master nunca ganha um cartão que o filme aprovado não tem
+        camadas = None
     lugares = {r.get("id"): r["cartao"] for r in prontas or [] if isinstance(r, dict) and isinstance(r.get("cartao"), list)}
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w") or fmt.get("largura") or 1080), int(fmt.get("h") or fmt.get("altura") or 1920)

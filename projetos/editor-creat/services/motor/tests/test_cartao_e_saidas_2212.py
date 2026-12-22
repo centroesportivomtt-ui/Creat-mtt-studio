@@ -177,11 +177,21 @@ def test_titulo_atras_ou_palavra_voando_no_mesmo_instante_nao_tem_cartao(sem_tel
     assert longe["efeitos"][0]["cartao"] is True
 
 
+def test_pessoa_recortada_em_outra_cena_nao_tem_cartao(sem_tela):
+    edl = _edl()
+    edl["planos"][0]["cena"] = {"fundo": "C09", "pos": "esq"}
+    rel = sem_tela(edl)
+    assert not edl["efeitos"][0].get("cartao") and "outra cena" in rel[0]["sem_cartao"]
+
+
 def test_o_master_usa_o_lugar_do_filme_aprovado(sem_tela):
     lugar = [[0.5, 0.2], [0.8, 0.2], [0.8, 0.4], [0.5, 0.4]]
     edl = _edl()
     sem_tela(edl, prontas=[{"id": "j1", "cartao": lugar}])
     assert edl["efeitos"][0]["quad"] == lugar and edl["efeitos"][0]["cartao"] is True
+    edl = _edl()                                                   # aprovado sem cartão: o master também sai sem
+    sem_tela(edl, prontas=[])
+    assert not edl["efeitos"][0].get("cartao")
 
 
 def test_rosto_grande_real_e_visto_na_copia_reduzida():
