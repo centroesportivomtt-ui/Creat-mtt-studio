@@ -638,6 +638,10 @@ ACERVO_CAB = ("## CAIXA DE FERRAMENTAS, parte 2: ACERVO DO SERVIDOR (o que exist
 APOIO_META_TXT = "Uso: 35% a 50% do filme coberto quando a fala dá motivo, 0,7 a 3 s cada, sem repetir imagem. "
 APOIO_SEM_BANCO_TXT = ("Neste servidor o banco de fora é pequeno e quase nunca tem a cena: conte com o `m`. Frase sem imagem fica com a gravação, sem "
                        "meta de cobertura; 0,7 a 3 s cada, sem repetir imagem. ")
+# 22/12: com a prateleira da casa (apoio_externo/prateleira.py, funciona sem chave) há imagem pronta para estas palavras: o diretor vê os nomes
+APOIO_PRATELEIRA_TXT = ("PRATELEIRA DA CASA (foto real pronta, sem depender de banco): {nomes}. A fala nomeou uma destas coisas e nenhum M.. a mostra? Peça "
+                        "o apoio com esse nome em `busca`: é para usar. {resto}")
+APOIO_PRATELEIRA_RESTO_TXT = "O que não está na lista quase nunca aparece: conte com o `m`. 0,7 a 3 s cada, sem repetir imagem. "
 APOIO_IA_TXT = "Se nenhum banco tiver a cena, o editor pode gerar uma imagem; `origem_ok`: \"banco\" impede. "
 APOIO_TXT = ("Apoio de fala: palavra concreta pede imagem. Disse «batatinha», entra batata; disse «brasa», entra brasa. Primeiro o M.. do "
              "catálogo que mostra isso (`m`). Sem ele, `busca` no lugar de `m`: {\"busca\": \"carne na grelha\", \"busca_en\": \"meat grill\", "
@@ -657,17 +661,21 @@ _USO_POR_TIPO = (("varejo", ("anuncio", "anúncio", "oferta", "produto", "varejo
                  ("bastidor", ("bastidor", "vlog", "daily", "making")))
 
 
-def texto_do_apoio(banco: bool, ia: bool) -> str:
-    return APOIO_TXT.replace("{uso}", (APOIO_META_TXT if banco else APOIO_SEM_BANCO_TXT) + (APOIO_IA_TXT if banco and ia else ""))
+def texto_do_apoio(banco: bool, ia: bool, prateleira: str = "") -> str:
+    uso = APOIO_META_TXT if banco else APOIO_SEM_BANCO_TXT
+    if prateleira:
+        uso = APOIO_PRATELEIRA_TXT.replace("{nomes}", prateleira).replace("{resto}", APOIO_META_TXT if banco else APOIO_PRATELEIRA_RESTO_TXT)
+    return APOIO_TXT.replace("{uso}", uso + (APOIO_IA_TXT if banco and ia else ""))
 
 
 def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True, fora: bool = False,
-                         banco: bool = False, ia: bool = False) -> str:
+                         banco: bool = False, ia: bool = False, prateleira: str = "") -> str:
     """O bloco do acervo para o fim do catálogo. Corta em degraus até caber no teto: nomes dos blocos HyperFrames, usos e
     climas, lista por linguagem. Acervo vazio e sem HyperFrames: só o apoio por frase (se houver) ou texto vazio.
     `hf=False`: o HyperFrames não está nesta máquina; os blocos nem são oferecidos (o diretor só vê o que pode sair).
     `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido. `fora` (22/12): e ela alcança banco de fora;
-    `banco`: um com chave (sem ele, a meta de cobertura não vai); `ia`: imagem gerada ligada no servidor."""
+    `banco`: um com chave (sem ele, a meta de cobertura não vai); `ia`: imagem gerada ligada no servidor; `prateleira`: os nomes do que a
+    casa tem pronto (Apoio.da_prateleira). A lista tem o orçamento dela e não tira espaço do acervo."""
     from motor import biblioteca as BIB
     from motor.etapas import linguagens as LING
 
@@ -685,9 +693,11 @@ def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoi
             partes.append(("" if corpo else "## CAIXA DE FERRAMENTAS, parte 2\n")
                           + "HyperFrames (blocos animados com prova em quadro; se não renderizar, fica o do kit):\n" + thf)
         if apoio:
-            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + (texto_do_apoio(banco, ia) if fora else APOIO_MATERIAL_TXT))
+            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + (texto_do_apoio(banco, ia, prateleira) if fora else APOIO_MATERIAL_TXT))
         return "\n".join(partes)
     txt = ""
+    if apoio and fora and prateleira:
+        teto += max(0, orcamento.estimar_tokens(texto_do_apoio(banco, ia, prateleira)) - orcamento.estimar_tokens(texto_do_apoio(banco, ia)))
     for degrau in ((True, True, True), (True, False, True), (False, False, True), (False, False, False)):
         txt = montar(*degrau)
         if orcamento.estimar_tokens(txt) <= teto:
@@ -1470,7 +1480,8 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         try:
             fora = getattr(buscar_broll, "fora", None)
             acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok, fora=fora is not None,
-                                                banco=fora is not None and fora.tem_banco(), ia=fora is not None and fora.tem_ia()) or None
+                                                banco=fora is not None and fora.tem_banco(), ia=fora is not None and fora.tem_ia(),
+                                                prateleira=fora.da_prateleira() if fora is not None else "") or None
             acervo_nav_txt = ELEM.juntar_no_prompt(acervo_nav_txt)      # 22/12: elementos na tela (emoji, seta, foto, ícone)
         except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
             log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)

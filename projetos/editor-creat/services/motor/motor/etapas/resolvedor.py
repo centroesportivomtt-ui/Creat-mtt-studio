@@ -966,8 +966,9 @@ class Resolvedor:
             f = (self.clipe.get(p["fonte"]) or {}).get("_apoio")
             if not f:
                 continue
-            # o recorte do meio é o que a escolha pontuou (servico._previas): a janela não anda atrás de rosto nem de assunto
-            p.update(origem="apoio", estab="nao", seguir="nao", som_direto_db=None, enquadre=AF.camera(k),
+            # o recorte do meio é o que a escolha pontuou (servico._previas), ou o ponto de foco da prateleira: a janela não anda atrás de
+            # rosto nem de assunto
+            p.update(origem="apoio", estab="nao", seguir="nao", som_direto_db=None, enquadre=AF.camera(k, *AF.foco(f)),
                      etiqueta=AF.etiqueta(f.get("busca") or "", f.get("busca_en")))
             for campo in ("flash", "rampa", "trajeto"):
                 p.pop(campo, None)

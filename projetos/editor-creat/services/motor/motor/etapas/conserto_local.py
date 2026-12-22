@@ -3309,7 +3309,7 @@ def trocar_por_apoio(edl: dict, pid: str, apoio) -> tuple[list[str], str | None]
     s0 = round(min(0.15, max(0.0, float(f["dur"]) - dur)), 3)
     novo = {k: p[k] for k in ("id", "bloco", "t0", "t1", "cor", "mblur") if k in p}
     novo.update(fonte=fid, s0=s0, vel=1.0, origem=AF.ORIGEM, estab="nao", som_direto_db=None, seguir="nao",
-                enquadre=AF.camera(n), etiqueta=AF.etiqueta(q["busca"], q.get("busca_en")))
+                enquadre=AF.camera(n, *AF.foco(f)), etiqueta=AF.etiqueta(q["busca"], q.get("busca_en")))
     p.clear()
     p.update(novo)
     from motor.etapas.broll_frase import registrar_apoio

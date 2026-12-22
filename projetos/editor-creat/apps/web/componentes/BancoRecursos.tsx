@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 type Banco = { ligado: boolean; origem?: string | null };
-type Estado = { bancos: Record<string, Banco>; apoio_externo?: boolean; imagem_ia?: boolean };
+type Estado = { bancos: Record<string, Banco>; apoio_externo?: boolean; imagem_ia?: boolean; prateleira?: number };
 type Teste = { funciona: boolean | null; motivo?: string; guardada?: boolean };
 type Efeitos = { ligado: boolean; gravacoes: number; no_servidor: number; familias?: Record<string, number> };
 
@@ -12,7 +12,7 @@ const NOMES: Record<string, string> = { pixabay: 'Pixabay', pexels: 'Pexels' };
 
 export function resumoBanco(e: Estado | null, ef: Efeitos | null): string {
   const imagens = e && Object.values(e.bancos ?? {}).some((b) => b.ligado);
-  return [ef?.gravacoes ? `${ef.gravacoes} efeitos` : '', e ? (imagens ? 'imagens ligadas' : 'falta a chave de imagens') : ''].filter(Boolean).join(' · ');
+  return [ef?.gravacoes ? `${ef.gravacoes} efeitos` : '', e ? (imagens ? 'imagens ligadas' : e.prateleira ? `${e.prateleira} imagens` : 'falta a chave de imagens') : ''].filter(Boolean).join(' · ');
 }
 
 export async function lerBanco(): Promise<{ estado: Estado | null; efeitos: Efeitos | null }> {
@@ -83,7 +83,8 @@ export default function BancoRecursos({ aoMudar }: { aoMudar?: (resumo: string) 
       {(!lido || e) && <p className="pg-nota" data-teste="banco-imagens">
         {!lido ? 'Conferindo…'
           : px?.ligado ? 'Imagens de apoio: ligadas. O editor busca foto e vídeo que combinam com a fala.'
-            : 'Imagens de apoio: falta a chave gratuita do Pixabay. Sem ela o editor só usa o que você gravou.'}
+            : e?.prateleira ? `Imagens de apoio: ${e.prateleira} prontas na casa. Com a chave gratuita do Pixabay o editor também busca vídeo.`
+              : 'Imagens de apoio: falta a chave gratuita do Pixabay. Sem ela o editor só usa o que você gravou.'}
       </p>}
       {e && (
         <form className="pg-gaveta" onSubmit={enviar('pixabay')} autoComplete="off">

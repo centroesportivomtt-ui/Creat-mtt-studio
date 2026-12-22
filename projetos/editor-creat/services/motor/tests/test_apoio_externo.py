@@ -46,6 +46,7 @@ def _isolado(monkeypatch):
         monkeypatch.delenv(n, raising=False)
     for n in ("EDITOR_APOIO_IA", "EDITOR_APOIO_LIVRE_GB", "EDITOR_APOIO_FILME_MAX", "EDITOR_APOIO_FILME_MB", "EDITOR_APOIO_CACHE_MB", "EDITOR_APOIO_ABERTOS"):
         monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("EDITOR_PRATELEIRA", "0")                  # aqui são os bancos; a prateleira da casa tem os testes dela
     monkeypatch.setenv("PIXABAY_API_KEY", CHAVE)
     monkeypatch.setenv("EDITOR_NICE", "0")
     monkeypatch.setattr(disco, "livre", lambda _d: 50 << 30)

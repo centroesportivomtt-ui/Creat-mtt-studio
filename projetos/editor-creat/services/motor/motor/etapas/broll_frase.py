@@ -467,7 +467,7 @@ def _buscar_fora(d: dict, catalogo: dict | None, sem: list, fora) -> None:
               if isinstance(c, dict) and isinstance(c.get("apoio"), dict)}
     try:
         res = fora.achar([{"busca": c.get("busca"), "busca_en": c.get("busca_en"), "origem_ok": c.get("origem_ok"),
-                           "fala": _fala_de(catalogo, c.get("sobre")),
+                           "palavra": c.get("na_palavra"), "fala": _fala_de(catalogo, c.get("sobre")),
                            "produtos": [f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]}
                           for b, c, _ in sem], usados)
     except Exception as e:  # noqa: BLE001 - o serviço já não levanta; se levantar, o filme segue como antes de 22/12
@@ -530,6 +530,23 @@ def registrar_apoio(edl: dict) -> None:
         org.pop("apoio_externo", None)
 
 
+def _trocar_ficha(d: dict | None, edl: dict, f: dict, nova: dict) -> None:
+    """O arquivo de fora `f` dá lugar a `nova` (a mesma frase, os mesmos planos): fonte, recorte e cobertura."""
+    from motor.apoio_externo import fonte as AF
+    velho, fid = AF.fonte_id(f), AF.fonte_id(nova)
+    edl["fontes"].pop(velho, None)
+    edl["fontes"][fid] = AF.fonte_edl(nova)
+    cx, cy = AF.foco(nova)
+    for p in edl.get("planos") or []:
+        if p.get("fonte") == velho:
+            p["fonte"] = fid
+            p["enquadre"] = [[kf[0], kf[1], cx, cy] for kf in p.get("enquadre") or AF.camera(0)]
+    for b in (d or {}).get("blocos") or []:
+        for c in b.get("cobertura") or []:
+            if isinstance(c.get("apoio"), dict) and AF.fonte_id(c["apoio"]) == velho:
+                c["apoio"] = nova
+
+
 def materializar_apoio(fora, d: dict | None, edl: dict | None) -> list[str]:
     """Baixa e prepara SÓ os arquivos de fora que ficaram no filme escolhido. O que não vier sai do EDL e da direção, com
     aviso; o filme nunca para por isso. Devolve os avisos. EDL sem apoio de fora: nada muda."""
@@ -544,7 +561,15 @@ def materializar_apoio(fora, d: dict | None, edl: dict | None) -> list[str]:
         try:
             if f is None or fora is None:
                 raise RuntimeError("o serviço de apoio não está disponível")
-            fora.materializar(f)
+            try:
+                fora.materializar(f)
+            except Exception:  # noqa: BLE001 - a da prateleira tem irmãs em outro site: uma troca antes de desistir
+                nova = fora.outra(f, {x["id"] for x in fichas.values()}) if hasattr(fora, "outra") else None
+                if nova is None:
+                    raise
+                fora.materializar(nova)
+                _trocar_ficha(d, edl, f, nova)
+                fichas[AF.fonte_id(nova)] = nova
         except Exception as e:  # noqa: BLE001 - rede, cota, arquivo ruim: vira aviso
             avisos += _tirar_do_filme(edl, fid, str(e)[:160])
             for b in (d or {}).get("blocos") or []:

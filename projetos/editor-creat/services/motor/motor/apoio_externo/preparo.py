@@ -56,8 +56,10 @@ def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: 
     if not b or b[0] * b[1] > PIXELS_MAX:
         raise RuntimeError("o arquivo não se lê ou passa de 64 megapixels")
     # só arquivo local (`file`): uma lista de reprodução disfarçada de vídeo não consegue abrir endereço nenhum
-    entrada = ["-protocol_whitelist", "file", *(["-loop", "1", "-framerate", "30"] if parada else []), "-i", str(origem)]
+    entrada = ["-protocol_whitelist", "file", *(["-framerate", "30"] if parada else []), "-i", str(origem)]
     vf = f"scale={w}:{h}:flags=lanczos,setsar=1,fps=30,format=yuv420p"
+    if parada:                                             # a foto é aberta e reduzida UMA vez; o quadro pronto é que se repete (abrir 24 MP a cada quadro: 50 s; assim, 9 s)
+        vf = f"scale={w}:{h}:flags=lanczos,setsar=1,format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)"
     try:
         ffmpeg([*entrada, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-map", "0:v:0", "-map", "1:a:0", "-t", f"{dur:.3f}", "-vf", vf,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", *(["-tune", "stillimage"] if parada else []), "-g", "30",

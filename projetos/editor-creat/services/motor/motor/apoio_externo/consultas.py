@@ -66,6 +66,7 @@ def para(busca: str, busca_en: str | None = None) -> list[tuple[str, str]]:
 def da_fala(texto: str) -> dict | None:
     """A frase falada pede que imagem? {"busca", "busca_en"} com as palavras de imagem forte da fala, ou None."""
     fortes = [w for w in dict.fromkeys(norm(texto).split()) if w in PT_EN and w not in FRACAS]
-    if not fortes:
-        return None
+    if not fortes:                                          # 22/12: «batata», «alho», «sal grosso»: a prateleira da casa conhece mais palavras
+        from motor.apoio_externo import ligado, prateleira
+        return prateleira.busca_na_fala(texto) if ligado() and prateleira.ligada() else None
     return {"busca": " ".join(fortes[:3])[:80], "busca_en": " ".join(dict.fromkeys(PT_EN[w] for w in fortes[:2]))[:80]}
