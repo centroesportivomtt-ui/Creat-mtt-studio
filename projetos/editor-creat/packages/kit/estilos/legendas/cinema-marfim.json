@@ -17,6 +17,15 @@
    "depoimento"
   ],
   "clima": "emocional",
-  "descricao": "Linha fina bem espaçada e chave em itálico marfim: documentário, depoimento, marca premium."
+  "descricao": "Linha fina bem espaçada e chave em itálico marfim: documentário, depoimento, marca premium.",
+  "serve": [
+   "emocional",
+   "institucional",
+   "bastidor"
+  ],
+  "nao_serve": [
+   "esporte",
+   "varejo"
+  ]
  }
 }

@@ -1,0 +1,265 @@
+{
+ "_leia": "22/12/2026: pares tipográficos do filme (título + apoio + preço). `titulo`: gancho e palavra de emoção na tela; `apoio`: nome de produto e legenda de rótulo; `preco`: texto com R$, vírgula de centavos ou %. Cada valor é um corte de assets/fonts/fontes.json. Escolha: motor/etapas/tipografia.py, pelo assunto do filme.",
+ "pares": {
+  "humor_de_balcao": {
+   "nome": "Humor de balcão",
+   "titulo": "lilita",
+   "apoio": "baloo",
+   "preco": "lilita",
+   "serve": [
+    "comida",
+    "varejo",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional",
+    "esporte"
+   ],
+   "motivo": "A referência do açougue que o dono aprovou em 22/12: Lilita One gorda e simpática no título e no preço, e a Baloo redonda no nome do produto. Popular sem virar gibi."
+  },
+  "acougue_de_bairro": {
+   "nome": "Açougue de bairro",
+   "titulo": "bowlby",
+   "apoio": "barlow_cond_black",
+   "preco": "marcador",
+   "serve": [
+    "comida",
+    "varejo"
+   ],
+   "nao_serve": [
+    "institucional",
+    "esporte",
+    "servico",
+    "emocional"
+   ],
+   "motivo": "Placa pesada no título, condensada para caber nome comprido de corte e o preço no pincel atômico, como o cartazista escreve na loja."
+  },
+  "encarte_de_atacado": {
+   "nome": "Encarte de atacado",
+   "titulo": "passion",
+   "apoio": "archivo_black",
+   "preco": "barlow_cond_black",
+   "serve": [
+    "varejo"
+   ],
+   "nao_serve": [
+    "emocional",
+    "institucional",
+    "esporte",
+    "festa"
+   ],
+   "motivo": "Passion One tem o miolo apertado de encarte; a Barlow condensada deixa o preço enorme sem estourar a largura."
+  },
+  "feira_livre": {
+   "nome": "Feira livre",
+   "titulo": "protest_strike",
+   "apoio": "carter",
+   "preco": "protest_strike",
+   "serve": [
+    "comida",
+    "varejo"
+   ],
+   "nao_serve": [
+    "institucional",
+    "esporte",
+    "servico"
+   ],
+   "motivo": "Letra de placa pintada à mão, firme e popular; a Carter dá o sotaque de caixote no nome da fruta."
+  },
+  "cardapio_de_boteco": {
+   "nome": "Cardápio de boteco",
+   "titulo": "ranchers",
+   "apoio": "carter",
+   "preco": "bebas",
+   "serve": [
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "institucional",
+    "esporte",
+    "servico"
+   ],
+   "motivo": "Ranchers é a letra pintada da parede do bar; Bebas no preço, limpa, para o número ler de longe."
+  },
+  "brasa_e_carvao": {
+   "nome": "Brasa e carvão",
+   "titulo": "shrikhand",
+   "apoio": "oswald",
+   "preco": "alfa_slab",
+   "serve": [
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "institucional",
+    "esporte",
+    "servico"
+   ],
+   "motivo": "Itálico gordo que escorre como molho, apoiado numa condensada séria; a serifa grossa dá peso de carne ao preço."
+  },
+  "armazem_antigo": {
+   "nome": "Armazém antigo",
+   "titulo": "alfa_slab",
+   "apoio": "young_serif",
+   "preco": "bowlby",
+   "serve": [
+    "varejo",
+    "comida",
+    "emocional"
+   ],
+   "nao_serve": [
+    "esporte",
+    "servico"
+   ],
+   "motivo": "Serifas de armazém e rótulo antigo: produto da roça, mercearia, tradição, com preço de placa."
+  },
+  "mesa_posta": {
+   "nome": "Mesa posta",
+   "titulo": "gloock",
+   "apoio": "familjen",
+   "preco": "gloock",
+   "serve": [
+    "comida",
+    "emocional",
+    "festa"
+   ],
+   "nao_serve": [
+    "esporte",
+    "servico"
+   ],
+   "motivo": "Serifa de cardápio bom com grotesca discreta: ceia, vinho, confeitaria fina. O preço fala baixo, na mesma voz do prato."
+  },
+  "festa_de_crianca": {
+   "nome": "Festa de criança",
+   "titulo": "dynapuff",
+   "apoio": "fredoka",
+   "preco": "titan",
+   "serve": [
+    "festa",
+    "varejo"
+   ],
+   "nao_serve": [
+    "esporte",
+    "institucional",
+    "emocional",
+    "servico"
+   ],
+   "motivo": "Balão no título, letra redonda no apoio e a Titan no preço: tudo macio, nada fino demais para o celular."
+  },
+  "treino_pesado": {
+   "nome": "Treino pesado",
+   "titulo": "teko",
+   "apoio": "saira_cond_black",
+   "preco": "kanit_corrida",
+   "serve": [
+    "esporte"
+   ],
+   "nao_serve": [
+    "comida",
+    "varejo",
+    "festa",
+    "servico",
+    "institucional",
+    "emocional"
+   ],
+   "motivo": "Quadrada de número de camisa, condensada de placar e o valor inclinado para a frente: velocidade sem precisar de efeito."
+  },
+  "clinica_clara": {
+   "nome": "Clínica clara",
+   "titulo": "nunito_black",
+   "apoio": "familjen",
+   "preco": "rubik_black",
+   "serve": [
+    "servico",
+    "institucional"
+   ],
+   "nao_serve": [
+    "comida",
+    "esporte",
+    "festa"
+   ],
+   "motivo": "Terminação redonda acolhe sem infantilizar; a grotesca de apoio mantém a seriedade de quem cuida."
+  },
+  "marca_de_valor": {
+   "nome": "Marca de valor",
+   "titulo": "abril",
+   "apoio": "outfit",
+   "preco": "dm_serif",
+   "serve": [
+    "institucional",
+    "varejo",
+    "emocional"
+   ],
+   "nao_serve": [
+    "esporte",
+    "comida"
+   ],
+   "motivo": "Alto contraste de joalheria no título, geométrica calma no apoio e o preço em serifa: caro sem gritar."
+  },
+  "manchete_de_bairro": {
+   "nome": "Manchete de bairro",
+   "titulo": "oswald",
+   "apoio": "archivo_black",
+   "preco": "bebas",
+   "serve": [
+    "institucional",
+    "servico",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "emocional",
+    "festa"
+   ],
+   "motivo": "Voz de jornal: aviso, inauguração, notícia da loja. Condensadas que cabem em uma linha só."
+  },
+  "estudio_aberto": {
+   "nome": "Estúdio aberto",
+   "titulo": "bricolage",
+   "apoio": "space_mono",
+   "preco": "bricolage",
+   "serve": [
+    "bastidor",
+    "servico",
+    "institucional"
+   ],
+   "nao_serve": [
+    "comida",
+    "esporte"
+   ],
+   "motivo": "Grotesca com sotaque e etiqueta de máquina: processo, criação, bastidor de quem faz."
+  },
+  "carta_de_familia": {
+   "nome": "Carta de família",
+   "titulo": "dm_serif_italica",
+   "apoio": "nunito_black",
+   "preco": "dm_serif",
+   "serve": [
+    "emocional",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ],
+   "motivo": "Itálica que soa como fala lembrada, com apoio redondo e quente: história, homenagem, depoimento."
+  },
+  "vitrine_de_moda": {
+   "nome": "Vitrine de moda",
+   "titulo": "syne",
+   "apoio": "outfit",
+   "preco": "unbounded",
+   "serve": [
+    "varejo",
+    "institucional",
+    "festa"
+   ],
+   "nao_serve": [
+    "comida",
+    "esporte"
+   ],
+   "motivo": "Larguíssima de editorial de moda; o preço vai na Unbounded porque a Syne tem algarismo que desce da linha."
+  }
+ }
+}

@@ -65,7 +65,7 @@ def _biblioteca(dados: pathlib.Path, *, grande: bool = True, trilhas: bool = Tru
             tex.append(item("textura", x["id"], "texturas", ".png", categoria=x["categoria"], mistura=x["mistura"], midia="imagem"))
             if x.get("video"):
                 tex.append(item("textura", x["id"] + "-loop", "texturas", ".mp4", categoria=x["categoria"], mistura=x["mistura"], midia="video"))
-    novos = {x["id"] for x in d["legendas"]}
+    novos = {x["id"] for x in d["legendas"] + G.dados_tipografia()["legendas"]}      # 22/12: os de fonte própria também vieram depois
     leg = []
     for js in sorted((config.KIT / "estilos" / "legendas").glob("*.json")):
         if grande or js.stem not in novos:
@@ -151,7 +151,7 @@ def _edl_de_fala(modelo="legenda_cinetica", motion=None, dur=8.0, blocos=None):
 
 # ================================================================ (a) o acervo inteiro, por família, dentro do teto
 def test_diretor_enxerga_o_acervo_inteiro_por_familia_dentro_do_teto(nav):
-    assert {k: len(v) for k, v in nav.items()} == {"lut": 70, "textura": 79, "legenda": 40, "trilha": 12}
+    assert {k: len(v) for k, v in nav.items()} == {"lut": 70, "textura": 79, "legenda": 94, "trilha": 12}   # 22/12: 40 + 54 com fonte própria
     txt = D.acervo_para_prompt(nav, apoio=True)
     assert orcamento.estimar_tokens(txt) <= D.ACERVO_TETO_TOKENS == 1500
     from motor.ferramentas import acervo_gerar as G
@@ -161,7 +161,7 @@ def test_diretor_enxerga_o_acervo_inteiro_por_familia_dentro_do_teto(nav):
     for cat in ("grao", "poeira", "vazamento_luz", "bokeh", "papel", "arranhado", "vhs", "crt", "vinheta", "gradiente", "halacao"):
         assert f"{cat} " in txt.split("Textura (79)")[1].split("\n")[0], cat
     linha_leg = next(l for l in txt.splitlines() if l.startswith("Legenda ("))
-    assert all(p in linha_leg for p in ("adesivo 7", "cinema 7", "cinetica 8", "classica 3")) and "letra" not in linha_leg
+    assert all(p in linha_leg for p in ("adesivo 16", "cinema 18", "cinetica 23", "classica 22")) and "letra" not in linha_leg
     linha_tri = next(l for l in txt.splitlines() if l.startswith("Trilhas (12)"))
     assert "varejo 3 (90-106 bpm)" in linha_tri and "energetico 3" in linha_tri
     assert "cinema-quente-pele" not in txt and "quente-suave" not in txt   # nenhum id de filtro: o diretor escolhe a família
@@ -709,7 +709,7 @@ def test_direcao_escolhe_legenda_por_personalidade_e_o_filme_resolve(nav):
     f = {i["id"]: i for i in nav["legenda"]}[pid]
     assert f["personalidade"] == "adesivo" and f["provado"] and edl["legendas"]["modelo"] == "legenda_adesivo"
     assert edl["legendas"]["acervo"]["id"] == pid and validar.erros("edl", edl) == [] and validar.erros("direcao", d) == []
-    assert "Legenda (25 estilos com contraste medido)" in c.catalogos[0]
+    assert "Legenda (79 estilos com contraste medido)" in c.catalogos[0]
     # a direção guardada re-resolve com o mesmo estilo (ajuste direto, troca de música)
     edl2, _ = D._resolver_uma(copy.deepcopy(d), catalogo=cat, analises={an["arquivo"]["id"]: an}, loja=Loja(),
                               pedido={"texto": "oferta do mercado", "tipo_video": "anuncio"}, trilhas=TRILHAS, acervo_nav=nav)

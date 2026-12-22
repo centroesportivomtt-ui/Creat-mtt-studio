@@ -1,0 +1,2497 @@
+{
+ "_leia": "22/12/2026: estilos de legenda com fonte própria (packages/kit/assets/fonts/fontes.json) e o assunto de TODO estilo do kit. `serve` e `nao_serve` usam os assuntos de biblioteca.ASSUNTOS: o sorteio nunca põe um estilo num filme de assunto que ele diz não servir (o estilo de academia que caiu no açougue). Os estilos são gravados no kit, com o contraste medido, por `python -m motor.ferramentas.acervo_gerar --estilos-kit`.",
+ "assuntos_antigos": {
+  "adesivo-alto-compacto": {
+   "serve": [
+    "varejo",
+    "comida",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional",
+    "esporte"
+   ]
+  },
+  "adesivo-centro-dupla": {
+   "serve": [
+    "varejo",
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional"
+   ]
+  },
+  "adesivo-grande": {
+   "serve": [
+    "varejo",
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional",
+    "esporte"
+   ]
+  },
+  "adesivo-infantil": {
+   "serve": [
+    "festa",
+    "varejo"
+   ],
+   "nao_serve": [
+    "esporte",
+    "institucional",
+    "servico",
+    "emocional"
+   ]
+  },
+  "adesivo-largo-tutorial": {
+   "serve": [
+    "comida",
+    "servico",
+    "varejo"
+   ],
+   "nao_serve": [
+    "emocional",
+    "esporte"
+   ]
+  },
+  "adesivo-oferta-gigante": {
+   "serve": [
+    "varejo",
+    "comida"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional",
+    "esporte",
+    "servico"
+   ]
+  },
+  "adesivo-preco-alto": {
+   "serve": [
+    "varejo",
+    "comida"
+   ],
+   "nao_serve": [
+    "institucional",
+    "emocional",
+    "esporte",
+    "servico"
+   ]
+  },
+  "adesivo-terco-baixo": {
+   "serve": [
+    "varejo",
+    "servico",
+    "comida"
+   ],
+   "nao_serve": [
+    "esporte"
+   ]
+  },
+  "cinema-ambar-trailer": {
+   "serve": [
+    "festa",
+    "bastidor",
+    "institucional"
+   ],
+   "nao_serve": [
+    "servico"
+   ]
+  },
+  "cinema-brasa": {
+   "serve": [
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "esporte",
+    "servico",
+    "institucional"
+   ]
+  },
+  "cinema-creme-depoimento": {
+   "serve": [
+    "emocional",
+    "servico",
+    "institucional",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "cinema-dourado-documentario": {
+   "serve": [
+    "institucional",
+    "emocional",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "cinema-gelo-tech": {
+   "serve": [
+    "servico",
+    "institucional"
+   ],
+   "nao_serve": [
+    "comida",
+    "festa",
+    "varejo"
+   ]
+  },
+  "cinema-lima-esporte": {
+   "serve": [
+    "esporte"
+   ],
+   "nao_serve": [
+    "comida",
+    "varejo",
+    "festa",
+    "servico",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "cinema-marfim": {
+   "serve": [
+    "emocional",
+    "institucional",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "cinema-pessego-gastronomia": {
+   "serve": [
+    "comida"
+   ],
+   "nao_serve": [
+    "esporte",
+    "servico",
+    "institucional"
+   ]
+  },
+  "cinema-rosa-casamento": {
+   "serve": [
+    "emocional",
+    "festa"
+   ],
+   "nao_serve": [
+    "esporte",
+    "servico",
+    "varejo",
+    "comida"
+   ]
+  },
+  "cinetica-amarelo-letra": {
+   "serve": [
+    "varejo",
+    "comida",
+    "festa"
+   ],
+   "nao_serve": [
+    "emocional",
+    "esporte"
+   ]
+  },
+  "cinetica-ambar-podcast": {
+   "serve": [
+    "bastidor",
+    "servico",
+    "institucional",
+    "comida"
+   ],
+   "nao_serve": [
+    "festa"
+   ]
+  },
+  "cinetica-ciano-tech": {
+   "serve": [
+    "servico",
+    "institucional"
+   ],
+   "nao_serve": [
+    "comida",
+    "emocional",
+    "festa"
+   ]
+  },
+  "cinetica-coral-alerta": {
+   "serve": [
+    "varejo",
+    "servico"
+   ],
+   "nao_serve": [
+    "emocional",
+    "institucional"
+   ]
+  },
+  "cinetica-laranja-comida": {
+   "serve": [
+    "comida",
+    "varejo"
+   ],
+   "nao_serve": [
+    "esporte",
+    "institucional",
+    "servico",
+    "emocional"
+   ]
+  },
+  "cinetica-lima": {
+   "serve": [
+    "esporte"
+   ],
+   "nao_serve": [
+    "comida",
+    "varejo",
+    "servico",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "cinetica-lima-treino": {
+   "serve": [
+    "esporte"
+   ],
+   "nao_serve": [
+    "comida",
+    "varejo",
+    "festa",
+    "servico",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "cinetica-oceano": {
+   "serve": [
+    "servico",
+    "institucional"
+   ],
+   "nao_serve": [
+    "comida",
+    "festa",
+    "varejo"
+   ]
+  },
+  "cinetica-palha-noticia": {
+   "serve": [
+    "institucional",
+    "servico",
+    "varejo"
+   ],
+   "nao_serve": [
+    "festa"
+   ]
+  },
+  "cinetica-rosa-moda": {
+   "serve": [
+    "varejo",
+    "servico"
+   ],
+   "nao_serve": [
+    "comida",
+    "esporte"
+   ]
+  },
+  "classica-alta-tres": {
+   "serve": [
+    "servico",
+    "institucional",
+    "varejo",
+    "bastidor"
+   ],
+   "nao_serve": []
+  },
+  "classica-ambar-grande": {
+   "serve": [
+    "varejo",
+    "comida",
+    "servico",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "emocional"
+   ]
+  },
+  "classica-compacta": {
+   "serve": [
+    "servico",
+    "institucional",
+    "bastidor",
+    "varejo"
+   ],
+   "nao_serve": []
+  },
+  "classica-uma-palavra": {
+   "serve": [
+    "varejo",
+    "festa",
+    "esporte",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "emocional",
+    "institucional"
+   ]
+  },
+  "letra-ambar-oferta": {
+   "serve": [
+    "varejo",
+    "comida"
+   ],
+   "nao_serve": [
+    "esporte",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "letra-coral-noite": {
+   "serve": [
+    "festa"
+   ],
+   "nao_serve": [
+    "servico",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "letra-lima-academia": {
+   "serve": [
+    "esporte"
+   ],
+   "nao_serve": [
+    "comida",
+    "varejo",
+    "festa",
+    "servico",
+    "institucional",
+    "emocional"
+   ]
+  },
+  "letra-neve-rosa": {
+   "serve": [
+    "varejo"
+   ],
+   "nao_serve": [
+    "comida",
+    "esporte"
+   ]
+  },
+  "letra-ouro": {
+   "serve": [
+    "varejo",
+    "institucional",
+    "servico"
+   ],
+   "nao_serve": [
+    "esporte",
+    "comida"
+   ]
+  },
+  "revelada-creme-larga": {
+   "serve": [
+    "emocional"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "revelada-estreita": {
+   "serve": [
+    "emocional",
+    "bastidor"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "revelada-tinta-papel": {
+   "serve": [
+    "emocional",
+    "festa"
+   ],
+   "nao_serve": [
+    "esporte",
+    "varejo"
+   ]
+  },
+  "revelada-vinho-claro": {
+   "serve": [
+    "institucional",
+    "emocional",
+    "comida"
+   ],
+   "nao_serve": [
+    "esporte"
+   ]
+  }
+ },
+ "legendas": [
+  {
+   "id": "classica-bebas-aviso",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "bebas",
+    "tamanho": 124,
+    "espaco": "0.02em",
+    "corChave": "#FFD23F",
+    "corContorno": "#101418",
+    "contorno": 0.07,
+    "entrada": "seca",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Bebas de aviso",
+    "clima": "corporativo",
+    "etiquetas": [
+     "classica",
+     "servico",
+     "institucional",
+     "varejo",
+     "bastidor",
+     "condensada",
+     "aviso"
+    ],
+    "descricao": "Condensada alta, sem salto: aviso da loja, horário, serviço, passo a passo.",
+    "serve": [
+     "servico",
+     "institucional",
+     "varejo",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-barlow-feirao",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "barlow_cond_black",
+    "tamanho": 128,
+    "corChave": "#FFE100",
+    "corContorno": "#7A0A0A",
+    "contorno": 0.1,
+    "sombra": "dura",
+    "corSombra": "#3A0404",
+    "entrada": "bate",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Barlow de feirão",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "varejo",
+     "comida",
+     "feirao",
+     "acougue",
+     "oferta"
+    ],
+    "descricao": "Branco e amarelo com contorno vermelho-escuro que bate na palavra: feirão, queima de estoque, açougue.",
+    "serve": [
+     "varejo",
+     "comida"
+    ],
+    "nao_serve": [
+     "institucional",
+     "emocional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-saira-placar",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "saira_cond_black",
+    "tamanho": 138,
+    "corChave": "#C6F432",
+    "corContorno": "#0B0F0A",
+    "contorno": 0.07,
+    "entrada": "bate",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Saira de placar",
+    "clima": "energetico",
+    "etiquetas": [
+     "classica",
+     "esporte",
+     "academia",
+     "treino",
+     "placar"
+    ],
+    "descricao": "Condensada de placar com verde-lima: treino, campeonato, desafio.",
+    "serve": [
+     "esporte"
+    ],
+    "nao_serve": [
+     "comida",
+     "varejo",
+     "festa",
+     "servico",
+     "institucional",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-teko-ringue",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "teko",
+    "tamanho": 146,
+    "corChave": "#FF7A2F",
+    "corContorno": "#0B0B0C",
+    "contorno": 0.06,
+    "entrada": "bate",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Teko de ringue",
+    "clima": "energetico",
+    "etiquetas": [
+     "classica",
+     "esporte",
+     "luta",
+     "corrida",
+     "treino"
+    ],
+    "descricao": "Quadrada e apertada, laranja de ringue: luta, corrida, superação.",
+    "serve": [
+     "esporte"
+    ],
+    "nao_serve": [
+     "comida",
+     "varejo",
+     "festa",
+     "servico",
+     "institucional",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-oswald-jornal",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "oswald",
+    "tamanho": 98,
+    "corChave": "#F5B84D",
+    "corContorno": "#111214",
+    "contorno": 0.07,
+    "entrada": "seca",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Oswald de jornal",
+    "clima": "corporativo",
+    "etiquetas": [
+     "classica",
+     "institucional",
+     "servico",
+     "bastidor",
+     "jornal",
+     "comunicado"
+    ],
+    "descricao": "Manchete sem firula: comunicado, notícia do bairro, explicação de serviço.",
+    "serve": [
+     "institucional",
+     "servico",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "festa",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-league-porta",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "league_gothic",
+    "tamanho": 164,
+    "espaco": "0.01em",
+    "corChave": "#F5D793",
+    "corContorno": "#15100C",
+    "contorno": 0.05,
+    "entrada": "sobe",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "League de porta de cinema",
+    "clima": "cinematografico",
+    "etiquetas": [
+     "classica",
+     "bastidor",
+     "emocional",
+     "institucional",
+     "cinema",
+     "abertura"
+    ],
+    "descricao": "Letra alta de marquise que sobe na linha: bastidor, abertura, história do negócio.",
+    "serve": [
+     "bastidor",
+     "emocional",
+     "institucional"
+    ],
+    "nao_serve": [
+     "varejo",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-bowlby-acougue",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "bowlby",
+    "tamanho": 92,
+    "cor": "#FFF3DC",
+    "corChave": "#FFC629",
+    "corContorno": "#6E0F0F",
+    "contorno": 0.11,
+    "sombra": "dura",
+    "corSombra": "#3B0707",
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Bowlby de açougue",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "comida",
+     "varejo",
+     "acougue",
+     "churrasco",
+     "placa"
+    ],
+    "descricao": "Letra gorda de placa, creme sobre vinho de carne: açougue, churrasco, padaria.",
+    "serve": [
+     "comida",
+     "varejo"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional",
+     "servico",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-lilita-balcao",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "lilita",
+    "tamanho": 118,
+    "espaco": "0.01em",
+    "cor": "#FFFFFF",
+    "corChave": "#FDBD02",
+    "corContorno": "#10223E",
+    "contorno": 0.13,
+    "corAuge": "#D61E28",
+    "corContornoAuge": "#FFFFFF",
+    "corVoz2": "#BCE2FF",
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Lilita de balcão",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "comida",
+     "varejo",
+     "bastidor",
+     "acougue",
+     "mercado",
+     "humor",
+     "oferta"
+    ],
+    "descricao": "Humor de balcão: branco e amarelo com contorno azul-escuro, vermelho só na palavra do auge, azul-claro na voz de trás da câmera.",
+    "serve": [
+     "comida",
+     "varejo",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "institucional",
+     "emocional",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "classica-ranchers-lanchonete",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "ranchers",
+    "tamanho": 122,
+    "cor": "#FFFFFF",
+    "corChave": "#FFC24B",
+    "corContorno": "#5A1607",
+    "contorno": 0.09,
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Ranchers de lanchonete",
+    "clima": "tropical",
+    "etiquetas": [
+     "classica",
+     "comida",
+     "festa",
+     "lanchonete",
+     "boteco",
+     "retro"
+    ],
+    "descricao": "Letra pintada de lanchonete antiga: hambúrguer, pastel, boteco, feirinha.",
+    "serve": [
+     "comida",
+     "festa"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-passion-atacado",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "passion",
+    "tamanho": 128,
+    "corChave": "#FFE100",
+    "corContorno": "#0A1E5E",
+    "contorno": 0.11,
+    "sombra": "dura",
+    "corSombra": "#050F33",
+    "entrada": "bate",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Passion de atacado",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "varejo",
+     "atacado",
+     "encarte",
+     "supermercado"
+    ],
+    "descricao": "Azul de encarte com amarelo: atacado, supermercado, material de construção.",
+    "serve": [
+     "varejo"
+    ],
+    "nao_serve": [
+     "emocional",
+     "institucional",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "classica-alfa-mercearia",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "alfa_slab",
+    "tamanho": 88,
+    "caixa": "natural",
+    "cor": "#FFFBEF",
+    "corChave": "#FFD35C",
+    "corContorno": "#0E3B24",
+    "contorno": 0.11,
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Alfa de mercearia",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "varejo",
+     "comida",
+     "emocional",
+     "mercearia",
+     "hortifruti",
+     "armazem"
+    ],
+    "descricao": "Serifa grossa de armazém, verde-garrafa: mercearia, hortifrúti, produto da roça.",
+    "serve": [
+     "varejo",
+     "comida",
+     "emocional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-archivo-direto",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "archivo_black",
+    "tamanho": 84,
+    "caixa": "natural",
+    "corChave": "#7FD8FF",
+    "corContorno": "#0D1B2A",
+    "contorno": 0.08,
+    "entrada": "seca",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Archivo direto",
+    "clima": "corporativo",
+    "etiquetas": [
+     "classica",
+     "servico",
+     "institucional",
+     "bastidor",
+     "explicacao",
+     "consultoria"
+    ],
+    "descricao": "Frase normal, preta e larga, sem salto: consultoria, clínica, explicação séria.",
+    "serve": [
+     "servico",
+     "institucional",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "festa",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "classica-rubik-dica",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "rubik_black",
+    "tamanho": 86,
+    "caixa": "natural",
+    "corChave": "#5CE1E6",
+    "corContorno": "#14213D",
+    "contorno": 0.09,
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Rubik de dica",
+    "clima": "corporativo",
+    "etiquetas": [
+     "classica",
+     "servico",
+     "bastidor",
+     "dica",
+     "app"
+    ],
+    "descricao": "Cantos macios e azul-petróleo: dica rápida, aplicativo, atendimento.",
+    "serve": [
+     "servico",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "comida",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "classica-unbounded-estreia",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "unbounded",
+    "tamanho": 72,
+    "caixa": "baixa",
+    "corChave": "#FF9B54",
+    "corContorno": "#17120F",
+    "contorno": 0.1,
+    "entrada": "sobe",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Unbounded de estreia",
+    "clima": "urbano",
+    "etiquetas": [
+     "classica",
+     "institucional",
+     "servico",
+     "bastidor",
+     "festa",
+     "lancamento",
+     "estudio"
+    ],
+    "descricao": "Larga e redonda, em minúsculas: lançamento, estúdio, marca jovem.",
+    "serve": [
+     "institucional",
+     "servico",
+     "bastidor",
+     "festa"
+    ],
+    "nao_serve": [
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "classica-caveat-diario",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "caveat",
+    "tamanho": 138,
+    "caixa": "natural",
+    "corChave": "#FFE08A",
+    "corContorno": "#1B1714",
+    "contorno": 0.09,
+    "entrada": "sobe",
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Caveat de diário",
+    "clima": "lofi",
+    "etiquetas": [
+     "classica",
+     "bastidor",
+     "emocional",
+     "manuscrita",
+     "diario"
+    ],
+    "descricao": "Letra de caderno que sobe na linha: diário, bastidor calmo, recado de quem faz.",
+    "serve": [
+     "bastidor",
+     "emocional"
+    ],
+    "nao_serve": [
+     "varejo",
+     "esporte",
+     "institucional"
+    ]
+   }
+  },
+  {
+   "id": "classica-abril-convite",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "abril",
+    "tamanho": 98,
+    "caixa": "natural",
+    "cor": "#FFF7F0",
+    "corChave": "#FFCFA6",
+    "corContorno": "#3B1420",
+    "contorno": 0.09,
+    "entrada": "sobe",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Abril de convite",
+    "clima": "emocional",
+    "etiquetas": [
+     "classica",
+     "festa",
+     "emocional",
+     "comida",
+     "convite",
+     "casamento",
+     "jantar"
+    ],
+    "descricao": "Serifa de convite, vinho e pêssego: festa, casamento, jantar especial.",
+    "serve": [
+     "festa",
+     "emocional",
+     "comida"
+    ],
+    "nao_serve": [
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-tinta-papel",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "young_serif",
+    "tamanho": 88,
+    "caixa": "natural",
+    "cor": "#2A1A12",
+    "corChave": "#A3200F",
+    "corContorno": "#FFF8EC",
+    "contorno": 0.14,
+    "entrada": "seca",
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Tinta no papel",
+    "clima": "lofi",
+    "etiquetas": [
+     "classica",
+     "emocional",
+     "comida",
+     "bastidor",
+     "serif",
+     "artesanal",
+     "carta"
+    ],
+    "descricao": "Letra escura com halo de papel: carta, receita de família, produto artesanal.",
+    "serve": [
+     "emocional",
+     "comida",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "esporte",
+     "varejo",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "classica-fredoka-turma",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "fredoka",
+    "tamanho": 104,
+    "caixa": "natural",
+    "corChave": "#FFE45C",
+    "corContorno": "#1F3C88",
+    "contorno": 0.12,
+    "entrada": "pulo",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Fredoka da turma",
+    "clima": "varejo",
+    "etiquetas": [
+     "classica",
+     "festa",
+     "varejo",
+     "servico",
+     "infantil",
+     "escola",
+     "brinquedo"
+    ],
+    "descricao": "Redonda e azul de recreio: escola, festa infantil, loja de brinquedo.",
+    "serve": [
+     "festa",
+     "varejo",
+     "servico"
+    ],
+    "nao_serve": [
+     "esporte",
+     "emocional",
+     "institucional"
+    ]
+   }
+  },
+  {
+   "id": "classica-space-mono-ficha",
+   "modelo": "legenda",
+   "props": {
+    "y": 0.62,
+    "fonte": "space_mono",
+    "tamanho": 80,
+    "caixa": "baixa",
+    "corChave": "#7CFFB2",
+    "corContorno": "#0C1210",
+    "contorno": 0.1,
+    "entrada": "seca",
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Space Mono de ficha",
+    "clima": "corporativo",
+    "etiquetas": [
+     "classica",
+     "servico",
+     "bastidor",
+     "institucional",
+     "mono",
+     "processo",
+     "dados"
+    ],
+    "descricao": "Letra de máquina em minúsculas: processo, dado, tecnologia, bastidor de obra.",
+    "serve": [
+     "servico",
+     "bastidor",
+     "institucional"
+    ],
+    "nao_serve": [
+     "comida",
+     "festa",
+     "emocional",
+     "varejo"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-titan-docinho",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "titan",
+    "tamanho": 98,
+    "corChave": "#FFE45C",
+    "corContorno": "#5B1233",
+    "corFita": "#E23E7E",
+    "contorno": 0.16,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Titan de docinho",
+    "clima": "varejo",
+    "etiquetas": [
+     "adesivo",
+     "comida",
+     "festa",
+     "varejo",
+     "doceria",
+     "bolo",
+     "infantil"
+    ],
+    "descricao": "Gorda e rosa-framboesa: doceria, bolo, festa infantil.",
+    "serve": [
+     "comida",
+     "festa",
+     "varejo"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-baloo-mercadinho",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "baloo",
+    "tamanho": 120,
+    "corChave": "#FFE14D",
+    "corContorno": "#083B22",
+    "corFita": "#E4531B",
+    "contorno": 0.13,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Baloo de mercadinho",
+    "clima": "varejo",
+    "etiquetas": [
+     "adesivo",
+     "varejo",
+     "comida",
+     "mercadinho",
+     "hortifruti",
+     "padaria"
+    ],
+    "descricao": "Verde de feira com fita laranja: mercadinho, hortifrúti, padaria de bairro.",
+    "serve": [
+     "varejo",
+     "comida"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-dynapuff-balao",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "dynapuff",
+    "tamanho": 96,
+    "corChave": "#FFD84A",
+    "corContorno": "#0E2E49",
+    "corFita": "#F2557A",
+    "contorno": 0.16,
+    "inclinar": 3,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "DynaPuff de balão",
+    "clima": "energetico",
+    "etiquetas": [
+     "adesivo",
+     "festa",
+     "aniversario",
+     "balao",
+     "infantil"
+    ],
+    "descricao": "Letra inflada como balão: aniversário, parque, recreação.",
+    "serve": [
+     "festa"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional",
+     "servico",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-bungee-letreiro",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "bungee",
+    "tamanho": 82,
+    "corChave": "#FFD400",
+    "corContorno": "#0B0B0C",
+    "corFita": "#1E5BD8",
+    "contorno": 0.14,
+    "inclinar": 0,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Bungee de letreiro",
+    "clima": "urbano",
+    "etiquetas": [
+     "adesivo",
+     "varejo",
+     "festa",
+     "letreiro",
+     "inauguracao",
+     "rua"
+    ],
+    "descricao": "Letreiro de rua, reto, com fita azul: inauguração, loja nova, parque de diversão.",
+    "serve": [
+     "varejo",
+     "festa"
+    ],
+    "nao_serve": [
+     "emocional",
+     "comida",
+     "institucional"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-marcador-cartaz",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "marcador",
+    "tamanho": 100,
+    "corChave": "#FFE100",
+    "corContorno": "#1B1B1B",
+    "corFita": "#D7261E",
+    "contorno": 0.13,
+    "inclinar": 3,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Marcador de cartaz",
+    "clima": "varejo",
+    "etiquetas": [
+     "adesivo",
+     "varejo",
+     "comida",
+     "bastidor",
+     "cartaz",
+     "pincel",
+     "oferta do dia"
+    ],
+    "descricao": "Pincel atômico de cartaz de mercado: preço escrito à mão, oferta do dia, bastidor da loja.",
+    "serve": [
+     "varejo",
+     "comida",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-carter-lanche",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "carter",
+    "tamanho": 100,
+    "corChave": "#FFD23F",
+    "corContorno": "#4A1505",
+    "corFita": "#C8102E",
+    "contorno": 0.15,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Carter de lanche",
+    "clima": "varejo",
+    "etiquetas": [
+     "adesivo",
+     "comida",
+     "varejo",
+     "lanche",
+     "pizza",
+     "delivery"
+    ],
+    "descricao": "Letra de cardápio pintado: lanche, pizza, marmita, delivery.",
+    "serve": [
+     "comida",
+     "varejo"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-nunito-clinica",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "nunito_black",
+    "tamanho": 98,
+    "caixa": "natural",
+    "corChave": "#9FEAFF",
+    "corContorno": "#0E3A5C",
+    "corFita": "#168C94",
+    "contorno": 0.11,
+    "inclinar": 0,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Nunito de clínica",
+    "clima": "corporativo",
+    "etiquetas": [
+     "adesivo",
+     "servico",
+     "institucional",
+     "clinica",
+     "pet",
+     "acolhimento"
+    ],
+    "descricao": "Redonda, reta e azul: clínica, pet shop, escola, atendimento que acolhe.",
+    "serve": [
+     "servico",
+     "institucional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-knewave-verao",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "knewave",
+    "tamanho": 102,
+    "corChave": "#FFE45C",
+    "corContorno": "#03202F",
+    "corFita": "#F26B0F",
+    "contorno": 0.13,
+    "inclinar": 3,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Knewave de verão",
+    "clima": "tropical",
+    "etiquetas": [
+     "adesivo",
+     "festa",
+     "comida",
+     "verao",
+     "praia",
+     "acai"
+    ],
+    "descricao": "Pincel de prancha: praia, sorvete, açaí, show de verão.",
+    "serve": [
+     "festa",
+     "comida"
+    ],
+    "nao_serve": [
+     "institucional",
+     "servico",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "adesivo-protest-feira",
+   "modelo": "legenda_adesivo",
+   "props": {
+    "y": 0.62,
+    "fonte": "protest_strike",
+    "tamanho": 112,
+    "corChave": "#FFE100",
+    "corContorno": "#143D1A",
+    "corFita": "#D9480F",
+    "contorno": 0.13,
+    "porPagina": 3
+   },
+   "ficha": {
+    "titulo": "Protest de feira",
+    "clima": "tropical",
+    "etiquetas": [
+     "adesivo",
+     "comida",
+     "varejo",
+     "feira",
+     "fruta",
+     "placa"
+    ],
+    "descricao": "Placa pintada de feira livre: fruta, verdura, peixe, produto do dia.",
+    "serve": [
+     "comida",
+     "varejo"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-marcador-preco",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "barlow_cond_black",
+    "fonteChave": "marcador",
+    "caixa": "alta",
+    "tamanho": 88,
+    "tamanhoChave": 250,
+    "chaveLargura": 0.7,
+    "corChave": "#FFE100",
+    "corContorno": "#121212",
+    "contorno": 0.07,
+    "inclinar": -3,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Preço no pincel",
+    "clima": "varejo",
+    "etiquetas": [
+     "cinetica",
+     "varejo",
+     "comida",
+     "preco",
+     "pincel",
+     "acougue"
+    ],
+    "descricao": "Placa condensada e a palavra forte no pincel atômico, inclinada: preço, oferta, açougue.",
+    "serve": [
+     "varejo",
+     "comida"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-oleo-caseiro",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "fredoka",
+    "fonteChave": "oleo",
+    "caixa": "natural",
+    "tamanho": 72,
+    "tamanhoChave": 270,
+    "chaveLargura": 0.68,
+    "corChave": "#FFC94D",
+    "corContorno": "#4A1505",
+    "contorno": 0.09,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Caseiro",
+    "clima": "lofi",
+    "etiquetas": [
+     "cinetica",
+     "comida",
+     "emocional",
+     "bastidor",
+     "caseiro",
+     "cafe",
+     "receita"
+    ],
+    "descricao": "Chave em letra de rótulo de geleia: comida caseira, café, receita de avó.",
+    "serve": [
+     "comida",
+     "emocional",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-shrikhand-brasa",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "passion",
+    "fonteChave": "shrikhand",
+    "caixa": "alta",
+    "caixaChave": "natural",
+    "tamanho": 82,
+    "tamanhoChave": 260,
+    "chaveLargura": 0.72,
+    "corChave": "#FF9A2E",
+    "corContorno": "#2A0E06",
+    "contorno": 0.08,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Brasa",
+    "clima": "tropical",
+    "etiquetas": [
+     "cinetica",
+     "comida",
+     "festa",
+     "churrasco",
+     "brasa",
+     "carne"
+    ],
+    "descricao": "Chave gorda em itálico cor de brasa: churrasco, carne na grelha, boteco cheio.",
+    "serve": [
+     "comida",
+     "festa"
+    ],
+    "nao_serve": [
+     "institucional",
+     "servico",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-kanit-arrancada",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "kanit_corrida",
+    "caixa": "alta",
+    "tamanho": 66,
+    "tamanhoChave": 230,
+    "chaveLargura": 0.74,
+    "corChave": "#C6F432",
+    "corContorno": "#0A0F08",
+    "contorno": 0.07,
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Arrancada",
+    "clima": "energetico",
+    "etiquetas": [
+     "cinetica",
+     "esporte",
+     "corrida",
+     "moto",
+     "treino"
+    ],
+    "descricao": "Tudo inclinado para a frente: corrida, moto, treino, campeonato.",
+    "serve": [
+     "esporte"
+    ],
+    "nao_serve": [
+     "comida",
+     "varejo",
+     "festa",
+     "servico",
+     "institucional",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-teko-recorde",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "teko",
+    "caixa": "alta",
+    "tamanho": 104,
+    "tamanhoChave": 380,
+    "chaveLargura": 0.7,
+    "corChave": "#FF6A2B",
+    "corContorno": "#0C0C0E",
+    "contorno": 0.05,
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Recorde",
+    "clima": "energetico",
+    "etiquetas": [
+     "cinetica",
+     "esporte",
+     "academia",
+     "recorde",
+     "treino"
+    ],
+    "descricao": "Número de camisa, enorme e laranja: marca pessoal, repetição, carga.",
+    "serve": [
+     "esporte"
+    ],
+    "nao_serve": [
+     "comida",
+     "varejo",
+     "festa",
+     "servico",
+     "institucional",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-bricolage-estudio",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "bricolage",
+    "caixa": "baixa",
+    "espaco": "-0.02em",
+    "tamanho": 74,
+    "tamanhoChave": 290,
+    "chaveLargura": 0.66,
+    "corChave": "#F5B84D",
+    "corContorno": "#131211",
+    "contorno": 0.06,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Estúdio",
+    "clima": "lofi",
+    "etiquetas": [
+     "cinetica",
+     "bastidor",
+     "institucional",
+     "servico",
+     "estudio",
+     "criacao",
+     "agencia"
+    ],
+    "descricao": "Grotesca com sotaque, em minúsculas: bastidor de criação, agência, ateliê.",
+    "serve": [
+     "bastidor",
+     "institucional",
+     "servico"
+    ],
+    "nao_serve": [
+     "comida",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-syne-vitrine",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "syne",
+    "caixa": "baixa",
+    "tamanho": 58,
+    "tamanhoChave": 210,
+    "chaveLargura": 0.78,
+    "corChave": "#FF8FB3",
+    "corContorno": "#1C0F16",
+    "contorno": 0.09,
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Vitrine",
+    "clima": "urbano",
+    "etiquetas": [
+     "cinetica",
+     "varejo",
+     "institucional",
+     "moda",
+     "beleza",
+     "provador"
+    ],
+    "descricao": "Larguíssima, de revista de moda: roupa, sapato, beleza, provador.",
+    "serve": [
+     "varejo",
+     "institucional"
+    ],
+    "nao_serve": [
+     "comida",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-dm-serif-memoria",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "familjen",
+    "fonteChave": "dm_serif_italica",
+    "caixa": "baixa",
+    "tamanho": 74,
+    "tamanhoChave": 300,
+    "chaveLargura": 0.68,
+    "corChave": "#FFD9A0",
+    "corContorno": "#1A120C",
+    "contorno": 0.06,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Memória",
+    "clima": "emocional",
+    "etiquetas": [
+     "cinetica",
+     "emocional",
+     "institucional",
+     "bastidor",
+     "historia",
+     "homenagem",
+     "depoimento"
+    ],
+    "descricao": "Serifa itálica grande no meio da fala: história do dono, homenagem, depoimento.",
+    "serve": [
+     "emocional",
+     "institucional",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "varejo",
+     "esporte"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-abril-joia",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "outfit",
+    "fonteChave": "abril",
+    "caixa": "baixa",
+    "tamanho": 72,
+    "tamanhoChave": 270,
+    "chaveLargura": 0.66,
+    "corChave": "#F2D27A",
+    "corContorno": "#17130A",
+    "contorno": 0.06,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Joia",
+    "clima": "corporativo",
+    "etiquetas": [
+     "cinetica",
+     "institucional",
+     "varejo",
+     "emocional",
+     "joia",
+     "imovel",
+     "premium"
+    ],
+    "descricao": "Serifa de contraste alto e ouro: joia, ótica, imóvel, produto de valor.",
+    "serve": [
+     "institucional",
+     "varejo",
+     "emocional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-baloo-crianca",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "baloo",
+    "caixa": "natural",
+    "tamanho": 82,
+    "tamanhoChave": 290,
+    "chaveLargura": 0.68,
+    "corChave": "#FFE14D",
+    "corContorno": "#6A1B4D",
+    "contorno": 0.1,
+    "inclinar": -2,
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Criançada",
+    "clima": "energetico",
+    "etiquetas": [
+     "cinetica",
+     "festa",
+     "varejo",
+     "crianca",
+     "brinquedo",
+     "escola"
+    ],
+    "descricao": "Redonda, roxa e amarela, com a chave torta: dia das crianças, escola, brinquedo.",
+    "serve": [
+     "festa",
+     "varejo"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional",
+     "servico",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-bebas-entrevista",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "bebas",
+    "caixa": "alta",
+    "espaco": "0.015em",
+    "tamanho": 96,
+    "tamanhoChave": 360,
+    "chaveLargura": 0.62,
+    "corChave": "#F5B84D",
+    "corContorno": "#0F0F11",
+    "contorno": 0.05,
+    "balanco": 0,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Entrevista",
+    "clima": "corporativo",
+    "etiquetas": [
+     "cinetica",
+     "bastidor",
+     "servico",
+     "institucional",
+     "podcast",
+     "entrevista"
+    ],
+    "descricao": "Bloco centrado de podcast: entrevista, corte de conversa, opinião.",
+    "serve": [
+     "bastidor",
+     "servico",
+     "institucional"
+    ],
+    "nao_serve": [
+     "festa"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-caveat-recado",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "nunito_black",
+    "fonteChave": "caveat",
+    "caixa": "natural",
+    "tamanho": 70,
+    "tamanhoChave": 360,
+    "chaveLargura": 0.68,
+    "corChave": "#FFE08A",
+    "corContorno": "#1C1512",
+    "contorno": 0.08,
+    "inclinar": -3,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Recado",
+    "clima": "lofi",
+    "etiquetas": [
+     "cinetica",
+     "emocional",
+     "bastidor",
+     "servico",
+     "recado",
+     "manuscrita",
+     "agradecimento"
+    ],
+    "descricao": "A palavra forte escrita à mão por cima da fala: agradecimento, recado, carinho.",
+    "serve": [
+     "emocional",
+     "bastidor",
+     "servico"
+    ],
+    "nao_serve": [
+     "esporte",
+     "varejo"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-passion-atacarejo",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "passion",
+    "caixa": "alta",
+    "tamanho": 90,
+    "tamanhoChave": 320,
+    "chaveLargura": 0.72,
+    "corChave": "#FFE100",
+    "corContorno": "#A30D12",
+    "contorno": 0.1,
+    "sombra": "dura",
+    "corSombra": "#4D0407",
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Atacarejo",
+    "clima": "varejo",
+    "etiquetas": [
+     "cinetica",
+     "varejo",
+     "comida",
+     "atacarejo",
+     "preco",
+     "encarte"
+    ],
+    "descricao": "Vermelho e amarelo de encarte, chave enorme: queima de preço, atacarejo.",
+    "serve": [
+     "varejo",
+     "comida"
+    ],
+    "nao_serve": [
+     "institucional",
+     "emocional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-archivo-alerta",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "archivo_black",
+    "caixa": "alta",
+    "tamanho": 64,
+    "tamanhoChave": 230,
+    "chaveLargura": 0.74,
+    "corChave": "#FF8A7A",
+    "corContorno": "#141212",
+    "contorno": 0.08,
+    "porPagina": 4
+   },
+   "ficha": {
+    "titulo": "Alerta",
+    "clima": "energetico",
+    "etiquetas": [
+     "cinetica",
+     "servico",
+     "varejo",
+     "institucional",
+     "alerta",
+     "prazo",
+     "ultimo dia"
+    ],
+    "descricao": "Preta e larga com coral: último dia, prazo, golpe para evitar.",
+    "serve": [
+     "servico",
+     "varejo",
+     "institucional"
+    ],
+    "nao_serve": [
+     "emocional",
+     "festa"
+    ]
+   }
+  },
+  {
+   "id": "cinetica-gloock-ceia",
+   "modelo": "legenda_cinetica",
+   "props": {
+    "y": 0.66,
+    "fonte": "familjen",
+    "fonteChave": "gloock",
+    "caixa": "natural",
+    "tamanho": 74,
+    "tamanhoChave": 290,
+    "chaveLargura": 0.7,
+    "corChave": "#FFD7A8",
+    "corContorno": "#3B0A12",
+    "contorno": 0.08,
+    "porPagina": 5
+   },
+   "ficha": {
+    "titulo": "Ceia",
+    "clima": "emocional",
+    "etiquetas": [
+     "cinetica",
+     "comida",
+     "emocional",
+     "festa",
+     "ceia",
+     "natal",
+     "jantar"
+    ],
+    "descricao": "Serifa de cardápio sobre vinho: ceia, vinho, jantar, produto de fim de ano.",
+    "serve": [
+     "comida",
+     "emocional",
+     "festa"
+    ],
+    "nao_serve": [
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinema-league-trailer",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "bebas",
+    "fonteChave": "league_gothic",
+    "caixaChave": "alta",
+    "tamanho": 66,
+    "tamanhoChave": 300,
+    "chaveLargura": 0.82,
+    "abaixo": 1.2,
+    "corChave": "#F5B84D",
+    "corContorno": "#0E0C0A"
+   },
+   "ficha": {
+    "titulo": "Trailer",
+    "clima": "cinematografico",
+    "etiquetas": [
+     "cinema",
+     "bastidor",
+     "festa",
+     "esporte",
+     "institucional",
+     "trailer",
+     "estreia"
+    ],
+    "descricao": "Chave altíssima de cartaz de filme: trailer, estreia, abertura de evento.",
+    "serve": [
+     "bastidor",
+     "festa",
+     "esporte",
+     "institucional"
+    ],
+    "nao_serve": [
+     "comida",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinema-dm-serif-noiva",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.05em",
+    "fonte": "familjen",
+    "fonteChave": "dm_serif_italica",
+    "tamanho": 66,
+    "tamanhoChave": 190,
+    "corChave": "#FFA9BC",
+    "corContorno": "#2A1418",
+    "contorno": 0.12
+   },
+   "ficha": {
+    "titulo": "Noiva",
+    "clima": "emocional",
+    "etiquetas": [
+     "cinema",
+     "emocional",
+     "festa",
+     "casamento",
+     "homenagem"
+    ],
+    "descricao": "Itálica clara e rosada: casamento, chá de bebê, homenagem de mãe.",
+    "serve": [
+     "emocional",
+     "festa"
+    ],
+    "nao_serve": [
+     "esporte",
+     "varejo",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinema-gloock-prato",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "oswald",
+    "fonteChave": "gloock",
+    "tamanho": 66,
+    "tamanhoChave": 210,
+    "corChave": "#FFCBA4",
+    "corContorno": "#26110A"
+   },
+   "ficha": {
+    "titulo": "Prato",
+    "clima": "cinematografico",
+    "etiquetas": [
+     "cinema",
+     "comida",
+     "emocional",
+     "chef",
+     "restaurante",
+     "cafe"
+    ],
+    "descricao": "Serifa cheia e pêssego: prato sendo montado, chef, vinho, café especial.",
+    "serve": [
+     "comida",
+     "emocional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinema-abril-premium",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.04em",
+    "fonte": "outfit",
+    "fonteChave": "abril",
+    "tamanho": 66,
+    "tamanhoChave": 190,
+    "corChave": "#EBCB7A",
+    "corContorno": "#14110A"
+   },
+   "ficha": {
+    "titulo": "Premium",
+    "clima": "corporativo",
+    "etiquetas": [
+     "cinema",
+     "institucional",
+     "varejo",
+     "servico",
+     "premium",
+     "imobiliaria"
+    ],
+    "descricao": "Ouro em serifa de alto contraste: imobiliária, joalheria, marca de valor.",
+    "serve": [
+     "institucional",
+     "varejo",
+     "servico"
+    ],
+    "nao_serve": [
+     "esporte",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "cinema-oleo-familia",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "nunito_black",
+    "fonteChave": "oleo",
+    "caixa": "natural",
+    "caixaChave": "natural",
+    "tamanho": 70,
+    "tamanhoChave": 200,
+    "corChave": "#FFDDA0",
+    "corContorno": "#33170A"
+   },
+   "ficha": {
+    "titulo": "Família",
+    "clima": "emocional",
+    "etiquetas": [
+     "cinema",
+     "emocional",
+     "comida",
+     "bastidor",
+     "familia",
+     "receita"
+    ],
+    "descricao": "Letra de rótulo e fala em minúsculas: negócio de família, receita, domingo.",
+    "serve": [
+     "emocional",
+     "comida",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "esporte",
+     "institucional"
+    ]
+   }
+  },
+  {
+   "id": "cinema-marcador-making-of",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0em",
+    "fonte": "space_mono",
+    "fonteChave": "marcador",
+    "caixa": "baixa",
+    "caixaChave": "natural",
+    "tamanho": 64,
+    "tamanhoChave": 190,
+    "corChave": "#FFE45C",
+    "corContorno": "#121212",
+    "contorno": 0.09
+   },
+   "ficha": {
+    "titulo": "Making of",
+    "clima": "lofi",
+    "etiquetas": [
+     "cinema",
+     "bastidor",
+     "servico",
+     "making of",
+     "claquete"
+    ],
+    "descricao": "Etiqueta de claquete e pincel atômico: bastidor, montagem, antes e depois.",
+    "serve": [
+     "bastidor",
+     "servico"
+    ],
+    "nao_serve": [
+     "institucional",
+     "emocional"
+    ]
+   }
+  },
+  {
+   "id": "cinema-young-serif-oficio",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "familjen",
+    "fonteChave": "young_serif",
+    "caixa": "natural",
+    "tamanho": 70,
+    "tamanhoChave": 180,
+    "corChave": "#EBCB8E",
+    "corContorno": "#1D1710"
+   },
+   "ficha": {
+    "titulo": "Ofício",
+    "clima": "lofi",
+    "etiquetas": [
+     "cinema",
+     "bastidor",
+     "emocional",
+     "institucional",
+     "artesao",
+     "marcenaria",
+     "tradicao"
+    ],
+    "descricao": "Serifa de tipografia antiga, cor de palha: artesão, marcenaria, tradição.",
+    "serve": [
+     "bastidor",
+     "emocional",
+     "institucional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "varejo"
+    ]
+   }
+  },
+  {
+   "id": "cinema-bricolage-obra",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "-0.01em",
+    "fonte": "bricolage",
+    "fonteChave": "bricolage",
+    "caixa": "natural",
+    "caixaChave": "baixa",
+    "tamanho": 70,
+    "tamanhoChave": 190,
+    "corChave": "#9BE0FF",
+    "corContorno": "#0D1820"
+   },
+   "ficha": {
+    "titulo": "Obra",
+    "clima": "corporativo",
+    "etiquetas": [
+     "cinema",
+     "servico",
+     "institucional",
+     "bastidor",
+     "arquitetura",
+     "engenharia"
+    ],
+    "descricao": "Uma voz só, com sotaque de projeto: arquitetura, engenharia, tecnologia.",
+    "serve": [
+     "servico",
+     "institucional",
+     "bastidor"
+    ],
+    "nao_serve": [
+     "festa",
+     "comida"
+    ]
+   }
+  },
+  {
+   "id": "cinema-playfair-carta",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "outfit",
+    "fonteChave": "playfair_italica",
+    "caixa": "natural",
+    "tamanho": 70,
+    "tamanhoChave": 180,
+    "corChave": "#FFDFA3",
+    "corContorno": "#1E1512"
+   },
+   "ficha": {
+    "titulo": "Carta",
+    "clima": "emocional",
+    "etiquetas": [
+     "cinema",
+     "emocional",
+     "institucional",
+     "depoimento",
+     "carta"
+    ],
+    "descricao": "Itálica encorpada, creme: depoimento de cliente, despedida, agradecimento.",
+    "serve": [
+     "emocional",
+     "institucional"
+    ],
+    "nao_serve": [
+     "esporte",
+     "varejo",
+     "festa"
+    ]
+   }
+  },
+  {
+   "id": "cinema-kaushan-boteco",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "ranchers",
+    "fonteChave": "kaushan",
+    "caixa": "alta",
+    "caixaChave": "natural",
+    "tamanho": 72,
+    "tamanhoChave": 210,
+    "corChave": "#FFB84A",
+    "corContorno": "#2E1205"
+   },
+   "ficha": {
+    "titulo": "Boteco",
+    "clima": "tropical",
+    "etiquetas": [
+     "cinema",
+     "comida",
+     "festa",
+     "boteco",
+     "petisco",
+     "samba"
+    ],
+    "descricao": "Placa de boteco e assinatura de pincel: petisco, cerveja, samba, happy hour.",
+    "serve": [
+     "comida",
+     "festa"
+    ],
+    "nao_serve": [
+     "institucional",
+     "esporte",
+     "servico"
+    ]
+   }
+  },
+  {
+   "id": "cinema-teko-atleta",
+   "modelo": "legenda_cinema",
+   "props": {
+    "espaco": "0.02em",
+    "fonte": "teko",
+    "fonteChave": "kanit_corrida",
+    "caixa": "alta",
+    "caixaChave": "alta",
+    "tamanho": 76,
+    "tamanhoChave": 180,
+    "corChave": "#D7FF3E",
+    "corContorno": "#0B0F08"
+   },
+   "ficha": {
+    "titulo": "Atleta",
+    "clima": "energetico",
+    "etiquetas": [
+     "cinema",
+     "esporte",
+     "atleta",
+     "prova",
+     "vitoria"
+    ],
+    "descricao": "Inclinada e verde-limão em cena lenta: preparação, prova, vitória.",
+    "serve": [
+     "esporte"
+    ],
+    "nao_serve": [
+     "comida",
+     "varejo",
+     "festa",
+     "servico",
+     "institucional",
+     "emocional"
+    ]
+   }
+  }
+ ]
+}

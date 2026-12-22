@@ -1,0 +1,61 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "y": 0.66,
+  "fonte": "outfit",
+  "fonteChave": "abril",
+  "caixa": "baixa",
+  "tamanho": 72,
+  "tamanhoChave": 270,
+  "chaveLargura": 0.66,
+  "corChave": "#F2D27A",
+  "corContorno": "#17130A",
+  "contorno": 0.06,
+  "porPagina": 5
+ },
+ "ficha": {
+  "titulo": "Joia",
+  "clima": "corporativo",
+  "etiquetas": [
+   "cinetica",
+   "institucional",
+   "varejo",
+   "emocional",
+   "joia",
+   "imovel",
+   "premium",
+   "qualquer fundo"
+  ],
+  "descricao": "Serifa de contraste alto e ouro: joia, ótica, imóvel, produto de valor.",
+  "serve": [
+   "institucional",
+   "varejo",
+   "emocional"
+  ],
+  "nao_serve": [
+   "esporte",
+   "comida"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Outfit",
+   "arquivos": [
+    "Outfit-VF.ttf",
+    "AbrilFatface-Regular.ttf"
+   ],
+   "caixa": "baixa",
+   "chave": "Abril Fatface",
+   "peso": 800,
+   "classe": "serifa_impacto"
+  },
+  "contraste": {
+   "claro": 12.59,
+   "escuro": 12.59,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

@@ -47,6 +47,9 @@ W, H = 1080, 1920
 LIC = {"tipo": "propria", "fonte": "creat.MTT (gerado por código: motor/ferramentas/acervo_gerar.py)", "uso_comercial": True}
 DATA = "2026-12-16"
 DADOS_GRANDE = pathlib.Path(__file__).with_name("acervo_grande.json")
+# 22/12 (tipografia variada): os 54 estilos de legenda com fonte própria e o assunto (serve / nao_serve) de TODO estilo do kit
+DADOS_TIPOGRAFIA = pathlib.Path(__file__).with_name("acervo_tipografia.json")
+DATA_TIPOGRAFIA = "2026-12-22"
 
 
 def dados_grande() -> dict:
@@ -54,6 +57,10 @@ def dados_grande() -> dict:
 
 
 # ================================================================ filtros de cor (.cube)
+def dados_tipografia() -> dict:
+    return json.loads(DADOS_TIPOGRAFIA.read_text(encoding="utf-8")) if DADOS_TIPOGRAFIA.exists() else {"legendas": [], "assuntos_antigos": {}}
+
+
 def _lum(x: np.ndarray) -> np.ndarray:
     return 0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]
 
@@ -776,6 +783,9 @@ _PAL_MEDIDA = [{"p": "essa", "i": 0.1, "f": 0.4}, {"p": "oferta", "i": 0.4, "f":
 def cores_do_estilo(modelo: str, props: dict) -> dict:
     """{papel: cor} que o modelo pinta com estes props (lido dos modelos do kit em 16/12)."""
     nome = (lambda c, pad: _NOMES_COR.get(c, c) if isinstance(c, str) and (c in _NOMES_COR or c.startswith("#")) else pad)
+    if props.get("fonte") and modelo in ("legenda", "legenda_adesivo", "legenda_cinetica", "legenda_cinema"):     # 22/12: cor e corChave do estilo
+        pad = {"legenda": "#F5B84D", "legenda_adesivo": "#FFD23F", "legenda_cinetica": "#E5231B", "legenda_cinema": "#D9B45A"}[modelo]
+        return {"comum": nome(props.get("cor"), "#FFFFFF"), "chave": nome(props.get("corChave"), pad)}
     if modelo == "legenda":
         return {"comum": "#FFFFFF", "chave": "#F5B84D"}
     if modelo == "legenda_adesivo":
@@ -916,6 +926,12 @@ def fundo_do_estilo(m: dict) -> str | None:
 
 
 def tipografia(modelo: str, props: dict, fontes: dict | None = None) -> dict:
+    if props.get("fonte"):                         # 22/12: a ficha diz a família de cada voz, lida do manifesto do kit
+        from motor.etapas.montagem.texto_caixas import cortes
+        c, k = cortes()[props["fonte"]], cortes()[props.get("fonteChave") or props["fonte"]]
+        baixa = "baixa" if modelo == "legenda_cinetica" else "alta"
+        return {"familia": c["familia"], "arquivos": list(dict.fromkeys([c["arquivo"], k["arquivo"]])), "caixa": props.get("caixa") or baixa,
+                "chave": k["familia"], "peso": c["peso"], "classe": k["classe"]}
     f = dict((fontes or dados_grande()["fontes_por_modelo"])[modelo])
     if modelo == "legenda_cinema":
         peso = int(props.get("peso", 400))
@@ -933,10 +949,21 @@ def escrever_estilos_kit(medidas: dict | None = None, pasta: pathlib.Path | None
     contraste medido). Estilo que não chega a 4,5:1 em nenhum dos dois fundos não é gravado. Nunca sobrescreve estilo que
     não foi gravado por aqui (os 9 da onda 5 ficam como estão)."""
     d = dados_grande()
+    tip = dados_tipografia()
+    novos = {e["id"] for e in tip["legendas"]}
+    todos = d["legendas"] + tip["legendas"]
     pasta = pasta or pasta_estilos_kit()
-    medidas = medidas or medir_contraste_legendas(d["legendas"])
+    medidas = medidas or medir_contraste_legendas(todos)
     res = []
-    for e in d["legendas"]:
+    for ident, ass in tip["assuntos_antigos"].items():      # 22/12: os da onda 5 (fora do acervo_grande.json) ganham só o assunto
+        arq = pasta / f"{ident}.json"
+        if arq.exists() and ident not in medidas:
+            dd = json.loads(arq.read_text(encoding="utf-8"))
+            dd["ficha"] = {**dd["ficha"], **ass}
+            arq.write_text(json.dumps(dd, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    for e in todos:
+        if e["id"] not in medidas:
+            continue
         m = medidas[e["id"]]
         arq = pasta / f"{e['id']}.json"
         if arq.exists() and "contraste" not in (json.loads(arq.read_text(encoding="utf-8")).get("ficha") or {}):
@@ -946,13 +973,13 @@ def escrever_estilos_kit(medidas: dict | None = None, pasta: pathlib.Path | None
             arq.unlink(missing_ok=True)
             res.append({"id": e["id"], "fora": f"contraste {m['claro']} no claro e {m['escuro']} no escuro (mínimo {CONTRASTE_MIN})"})
             continue
-        ficha = dict(e["ficha"])
+        ficha = {**e["ficha"], **tip["assuntos_antigos"].get(e["id"], {})}
         et = list(ficha["etiquetas"])
         if ROTULO_FUNDO[fundo] not in et:
             et.append(ROTULO_FUNDO[fundo])
         ficha.update({"etiquetas": et[:12], "fundo": fundo, "tipografia": tipografia(e["modelo"], e["props"], d["fontes_por_modelo"]),
                       "contraste": {"claro": m["claro"], "escuro": m["escuro"], "fundo_claro": FUNDO_CLARO, "fundo_escuro": FUNDO_ESCURO,
-                                    "minimo": CONTRASTE_MIN, "medido_em": DATA, "metodo": METODO_CONTRASTE}})
+                                    "minimo": CONTRASTE_MIN, "medido_em": DATA_TIPOGRAFIA if e["id"] in novos else DATA, "metodo": METODO_CONTRASTE}})
         arq.write_text(json.dumps({"modelo": e["modelo"], "props": e["props"], "ficha": ficha}, ensure_ascii=False, indent=1) + "\n",
                        encoding="utf-8")
         res.append({"id": e["id"], "fundo": fundo, "claro": m["claro"], "escuro": m["escuro"]})
@@ -1063,6 +1090,7 @@ def gerar(saida: pathlib.Path, *, so: set[str] | None = None, tamanho_lut: int =
                     "etiquetas": ficha.get("etiquetas") or [], "descricao": ficha.get("descricao")}
             if grande:
                 item.update({k: ficha[k] for k in ("fundo", "tipografia", "contraste") if k in ficha})
+            item.update({k: ficha[k] for k in ("serve", "nao_serve") if k in ficha})     # 22/12: em que assunto o estilo entra
             ind["legendas"].append(item)
     (raiz / "indice.json").write_text(json.dumps(ind, ensure_ascii=False, indent=1), encoding="utf-8")
     if grande:

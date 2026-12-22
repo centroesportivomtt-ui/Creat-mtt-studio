@@ -15,6 +15,15 @@
    "saude"
   ],
   "clima": "corporativo",
-  "descricao": "Bloco cinético com chave ciano: clínica, tecnologia, serviço limpo."
+  "descricao": "Bloco cinético com chave ciano: clínica, tecnologia, serviço limpo.",
+  "serve": [
+   "servico",
+   "institucional"
+  ],
+  "nao_serve": [
+   "comida",
+   "festa",
+   "varejo"
+  ]
  }
 }

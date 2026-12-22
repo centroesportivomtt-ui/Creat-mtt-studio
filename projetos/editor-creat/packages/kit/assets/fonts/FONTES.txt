@@ -30,3 +30,11 @@ nada vem da rede no render). Nenhuma entra no tokens.css (os modelos antigos do 
 - Outfit-VF.ttf (Outfit[wght].ttf): Copyright 2021 The Outfit Project Authors (On Brand Investments). SIL OFL 1.1. Estilos neon e partículas.
 - PlayfairDisplay-VF.ttf, PlayfairDisplay-Italic-VF.ttf: Copyright 2017 The Playfair Display Project Authors (Claus Eggers Sørensen). SIL OFL 1.1. Estilo editorial (ainda sem prova verde).
 - Montserrat-VF.ttf (Montserrat[wght].ttf): Copyright 2011 The Montserrat Project Authors (Julieta Ulanovsky). SIL OFL 1.1. Pesos 300 a 900 dos estilos destaque, degradê, neon acento e peso.
+
+Tipografia variada (22/12/2026): 35 famílias (36 arquivos) baixadas por arquivo do repositório oficial github.com/google/fonts, com o
+commit fixado, sem nenhuma alteração (o nome reservado da OFL continua valendo). O inventário é o fontes.json desta pasta: família,
+peso, arquivo, caminho de origem, commit, sha256 e licença de cada uma; o texto da licença de cada família está em licencas/. Quase
+todas são SIL OFL 1.1; Permanent Marker é Apache 2.0. Nenhuma entra no tokens.css: o kit só as carrega quando a cena pede pelo nome
+(`props.fonte`, ver kit/fontes.js), então os modelos antigos não mudam de fonte.
+Conferir sem rede: `python -m motor.ferramentas.fontes_kit --conferir` (em services/motor). Trocar um arquivo pede um nome de corte
+novo: o cache do overlay olha .js, .css e .html, não este manifesto.

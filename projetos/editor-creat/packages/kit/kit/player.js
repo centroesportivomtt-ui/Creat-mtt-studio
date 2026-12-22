@@ -1,5 +1,6 @@
 // Ponte entre a página e o renderizador: window.__mk.montar(comp, {alfa}) e window.__mk.seek(t).
 import { criarPalco } from "./nucleo.js";
+import { carregarCortes } from "./fontes.js";
 import fundo from "./modelos/fundo.js";
 import gancho from "./modelos/gancho.js";
 import legenda from "./modelos/legenda.js";
@@ -100,6 +101,7 @@ let palco = null;
 window.__mk = {
   async montar(comp, opcoes = {}) {
     await fontes();
+    await carregarCortes(comp);                  // 22/12: fontes pedidas por nome (props.fonte); cena sem elas não carrega nada
     palco = await criarPalco(comp, modelos, opcoes);
     palco.seek(0);
     return { duracao: palco.duracao, fps: palco.fps, w: palco.W, h: palco.H, cues: palco.cues, qa: palco.qa, zona: palco.zona };

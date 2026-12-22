@@ -483,7 +483,9 @@ def _faixa_legenda(edl: dict, de: float, ate: float) -> tuple[float, float] | No
               for p in leg.get("palavras") or [] if p and len(p) >= 3]
         if modelo == "legenda_cinetica":
             pags = []
-            for pg in TC.layout_cinetica({"palavras": ws}, W, H):
+            # 22/12: estilo com fonte própria tem outra largura e altura; o de sempre mede como sempre
+            est = (leg.get("acervo") or {}).get("props") if isinstance(leg.get("acervo"), dict) else None
+            for pg in TC.layout_cinetica({**(est if isinstance(est, dict) and est.get("fonte") else {}), "palavras": ws}, W, H):
                 fim = min(pg["prox"], pg["f"] + 1.2) if pg["prox"] is not None else pg["f"] + 1.2
                 if pg["i"] < ate and fim > de:
                     pags.append(pg)

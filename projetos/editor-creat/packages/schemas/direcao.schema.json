@@ -97,6 +97,18 @@
     }
    }
   },
+  "tipografia": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "22/12: par tipográfico do filme (título, apoio e preço em famílias diferentes), pelo id da caixa de ferramentas. Sem o campo o editor escolhe pelo assunto do filme e grava aqui; par que não serve ao assunto é trocado, com aviso.",
+   "properties": {
+    "par": {
+     "type": "string",
+     "minLength": 2,
+     "maxLength": 40
+    }
+   }
+  },
   "acervo": {
    "type": "object",
    "additionalProperties": false,

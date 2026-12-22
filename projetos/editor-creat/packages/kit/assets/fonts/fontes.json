@@ -1,0 +1,936 @@
+{
+ "_leia": "22/12/2026: cortes (família num peso) que `props.fonte` aceita. Gerado por motor/ferramentas/fontes_kit.py; não edite à mão. `sobe` e `desce`: medidas verticais que o kit impõe para a maiúscula ficar no meio da linha.",
+ "repositorio": "https://github.com/google/fonts",
+ "commit": "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9",
+ "cortes": {
+  "bebas": {
+   "familia": "Bebas Neue",
+   "classe": "impacto",
+   "arquivo": "BebasNeue-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "so_alta": true,
+   "sha256": "08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73",
+   "bytes": 61400,
+   "origem": "ofl/bebasneue/BebasNeue-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/bebasneue-OFL.txt"
+  },
+  "league_gothic": {
+   "familia": "League Gothic",
+   "classe": "impacto",
+   "arquivo": "LeagueGothic-VF.ttf",
+   "peso": 400,
+   "eixos": [
+    [
+     "wdth",
+     75.0,
+     100.0,
+     100.0
+    ]
+   ],
+   "maiuscula": 0.735,
+   "sobe": 0.9675,
+   "desce": 0.2325,
+   "sha256": "3b0e998c9a0034222394ffecdd383e6948259ad037b95555b139a217629ce1d0",
+   "bytes": 65972,
+   "origem": "ofl/leaguegothic/LeagueGothic[wdth].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/leaguegothic-OFL.txt"
+  },
+  "oswald": {
+   "familia": "Oswald",
+   "classe": "impacto",
+   "arquivo": "Oswald-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    200,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     200.0,
+     400.0,
+     700.0
+    ]
+   ],
+   "maiuscula": 0.81,
+   "sobe": 1.005,
+   "desce": 0.195,
+   "sha256": "5b38c246e255a12f5712d640d56bcced0472466fc68983d2d0410ec0457c2817",
+   "bytes": 172088,
+   "origem": "ofl/oswald/Oswald[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/oswald-OFL.txt"
+  },
+  "barlow_cond_black": {
+   "familia": "Barlow Condensed",
+   "classe": "impacto",
+   "arquivo": "BarlowCondensed-Black.ttf",
+   "peso": 900,
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "e74b750df582c608f35db467b711b2b60d2217618e85e60b72b42dfd00446cab",
+   "bytes": 110828,
+   "origem": "ofl/barlowcondensed/BarlowCondensed-Black.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/barlowcondensed-OFL.txt"
+  },
+  "saira_cond_black": {
+   "familia": "Saira Extra Condensed",
+   "classe": "impacto",
+   "arquivo": "SairaExtraCondensed-Black.ttf",
+   "peso": 900,
+   "maiuscula": 0.688,
+   "sobe": 0.944,
+   "desce": 0.256,
+   "sha256": "0cbb12ef1ac0b3bd1ab13f36e1de15ef37a42a3423a9718a8393d8797965888c",
+   "bytes": 96448,
+   "origem": "ofl/sairaextracondensed/SairaExtraCondensed-Black.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/sairaextracondensed-OFL.txt"
+  },
+  "teko": {
+   "familia": "Teko",
+   "classe": "impacto",
+   "arquivo": "Teko-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    300,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     300.0,
+     300.0,
+     700.0
+    ]
+   ],
+   "maiuscula": 0.642,
+   "sobe": 0.921,
+   "desce": 0.279,
+   "sha256": "d1321889f262bbbff632e7976349853399cd097b6f382d4b19790c915c13c1ae",
+   "bytes": 292108,
+   "origem": "ofl/teko/Teko[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/teko-OFL.txt"
+  },
+  "archivo_black": {
+   "familia": "Archivo Black",
+   "classe": "grotesca",
+   "arquivo": "ArchivoBlack-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.688,
+   "sobe": 0.944,
+   "desce": 0.256,
+   "sha256": "dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180",
+   "bytes": 90988,
+   "origem": "ofl/archivoblack/ArchivoBlack-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/archivoblack-OFL.txt"
+  },
+  "familjen": {
+   "familia": "Familjen Grotesk",
+   "classe": "grotesca",
+   "arquivo": "FamiljenGrotesk-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    400,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     700.0
+    ]
+   ],
+   "maiuscula": 0.651,
+   "sobe": 0.9255,
+   "desce": 0.2745,
+   "sha256": "2d25fc41321a04561fab20a90fc8bc9ed4d1c0743fe8ba76cc51cd3632138b80",
+   "bytes": 90048,
+   "origem": "ofl/familjengrotesk/FamiljenGrotesk[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/familjengrotesk-OFL.txt"
+  },
+  "bricolage": {
+   "familia": "Bricolage Grotesque",
+   "classe": "grotesca",
+   "arquivo": "BricolageGrotesque-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    200,
+    800
+   ],
+   "eixos": [
+    [
+     "opsz",
+     12.0,
+     96.0,
+     96.0
+    ],
+    [
+     "wght",
+     200.0,
+     800.0,
+     800.0
+    ],
+    [
+     "wdth",
+     75.0,
+     100.0,
+     100.0
+    ]
+   ],
+   "maiuscula": 0.66,
+   "sobe": 0.93,
+   "desce": 0.27,
+   "sha256": "413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682",
+   "bytes": 408496,
+   "origem": "ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/bricolagegrotesque-OFL.txt"
+  },
+  "rubik_black": {
+   "familia": "Rubik",
+   "classe": "grotesca",
+   "arquivo": "Rubik-VF.ttf",
+   "peso": 900,
+   "faixa": [
+    300,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     300.0,
+     300.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88",
+   "bytes": 359804,
+   "origem": "ofl/rubik/Rubik[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/rubik-OFL.txt"
+  },
+  "unbounded": {
+   "familia": "Unbounded",
+   "classe": "grotesca",
+   "arquivo": "Unbounded-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    200,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     200.0,
+     400.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.75,
+   "sobe": 0.975,
+   "desce": 0.225,
+   "sha256": "323b511be380c8d474ef030686b71aedde501f8d9cd46da558b7c40454372c3f",
+   "bytes": 778272,
+   "origem": "ofl/unbounded/Unbounded[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/unbounded-OFL.txt"
+  },
+  "kanit_corrida": {
+   "familia": "Kanit",
+   "classe": "grotesca",
+   "arquivo": "Kanit-BlackItalic.ttf",
+   "peso": 900,
+   "maiuscula": 0.644,
+   "sobe": 0.922,
+   "desce": 0.278,
+   "sha256": "7fe3f1d87e33e165eae2d664e42a31faf542d24e431a2e7da36f4e4eee5f8529",
+   "bytes": 185464,
+   "origem": "ofl/kanit/Kanit-BlackItalic.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/kanit-OFL.txt"
+  },
+  "syne": {
+   "familia": "Syne",
+   "classe": "grotesca",
+   "arquivo": "Syne-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    400,
+    800
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     800.0
+    ]
+   ],
+   "maiuscula": 0.64,
+   "sobe": 0.92,
+   "desce": 0.28,
+   "numeros_antigos": true,
+   "sha256": "ce5ac77142a65cab2248a1a2ebb740b1d4d9c20b52488877d3ff664d1356104a",
+   "bytes": 146980,
+   "origem": "ofl/syne/Syne[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/syne-OFL.txt"
+  },
+  "bowlby": {
+   "familia": "Bowlby One",
+   "classe": "cartaz",
+   "arquivo": "BowlbyOne-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.743,
+   "sobe": 0.9715,
+   "desce": 0.2285,
+   "sha256": "c46a806d7b51fd4987e5f0be449fe40a944cb407e43290ce1cdeed029a8cdc1d",
+   "bytes": 59856,
+   "origem": "ofl/bowlbyone/BowlbyOne-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/bowlbyone-OFL.txt"
+  },
+  "passion": {
+   "familia": "Passion One",
+   "classe": "cartaz",
+   "arquivo": "PassionOne-Bold.ttf",
+   "peso": 700,
+   "maiuscula": 0.621,
+   "sobe": 0.9105,
+   "desce": 0.2895,
+   "sha256": "3a7249909b2e56e831f8a357a4ee549e9c5945cd003f0e5e3bd8791a76d98b7e",
+   "bytes": 24716,
+   "origem": "ofl/passionone/PassionOne-Bold.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/passionone-OFL.txt"
+  },
+  "ranchers": {
+   "familia": "Ranchers",
+   "classe": "cartaz",
+   "arquivo": "Ranchers-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.818,
+   "sobe": 1.009,
+   "desce": 0.191,
+   "sha256": "19568aba8965664d1bc6f5a48c24d269c97501eed87af26b912f42b6e6f22adc",
+   "bytes": 167420,
+   "origem": "ofl/ranchers/Ranchers-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/ranchers-OFL.txt"
+  },
+  "protest_strike": {
+   "familia": "Protest Strike",
+   "classe": "cartaz",
+   "arquivo": "ProtestStrike-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.72,
+   "sobe": 0.96,
+   "desce": 0.24,
+   "sha256": "0dcfbc041d0c134681f93615cdcc5725eeb36854b2eb115b54421a9551840197",
+   "bytes": 84524,
+   "origem": "ofl/proteststrike/ProtestStrike-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/proteststrike-OFL.txt"
+  },
+  "carter": {
+   "familia": "Carter One",
+   "classe": "cartaz",
+   "arquivo": "CarterOne.ttf",
+   "peso": 400,
+   "maiuscula": 0.719,
+   "sobe": 0.9595,
+   "desce": 0.2405,
+   "sha256": "9267b32e571924b5977a3bfb068726603a1eecf2af8dadbc4262e943b53959c8",
+   "bytes": 66532,
+   "origem": "ofl/carterone/CarterOne.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/carterone-OFL.txt"
+  },
+  "bungee": {
+   "familia": "Bungee",
+   "classe": "cartaz",
+   "arquivo": "Bungee-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.72,
+   "sobe": 0.96,
+   "desce": 0.24,
+   "so_alta": true,
+   "sha256": "c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f",
+   "bytes": 118996,
+   "origem": "ofl/bungee/Bungee-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/bungee-OFL.txt"
+  },
+  "fredoka": {
+   "familia": "Fredoka",
+   "classe": "arredondada",
+   "arquivo": "Fredoka-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    300,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     300.0,
+     300.0,
+     700.0
+    ],
+    [
+     "wdth",
+     75.0,
+     100.0,
+     125.0
+    ]
+   ],
+   "maiuscula": 0.691,
+   "sobe": 0.9455,
+   "desce": 0.2545,
+   "sha256": "2ba02e68b152868aef9ba28e24b3648c7d457fe6f25c761f2c2c53fb61a73fc8",
+   "bytes": 159184,
+   "origem": "ofl/fredoka/Fredoka[wdth,wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/fredoka-OFL.txt"
+  },
+  "baloo": {
+   "familia": "Baloo 2",
+   "classe": "arredondada",
+   "arquivo": "Baloo2-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    400,
+    800
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     800.0
+    ]
+   ],
+   "maiuscula": 0.617,
+   "sobe": 0.9085,
+   "desce": 0.2915,
+   "sha256": "d47a6852548059b1db49a1319d06d499d546c3fa2237cf9eee9c43c8abb025c2",
+   "bytes": 683200,
+   "origem": "ofl/baloo2/Baloo2[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/baloo2-OFL.txt"
+  },
+  "titan": {
+   "familia": "Titan One",
+   "classe": "arredondada",
+   "arquivo": "TitanOne-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.71,
+   "sobe": 0.955,
+   "desce": 0.245,
+   "sha256": "563ff6de179bbd44bcd7d2a6c448d6dc3bf935834237cf1250e506e65cd86ff1",
+   "bytes": 55712,
+   "origem": "ofl/titanone/TitanOne-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/titanone-OFL.txt"
+  },
+  "dynapuff": {
+   "familia": "DynaPuff",
+   "classe": "arredondada",
+   "arquivo": "DynaPuff-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    400,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     700.0
+    ],
+    [
+     "wdth",
+     75.0,
+     100.0,
+     100.0
+    ]
+   ],
+   "maiuscula": 0.741,
+   "sobe": 0.9705,
+   "desce": 0.2295,
+   "sha256": "c3752fc6dd8aaa46a88637f061a9a4e6ab44c02c5f0afd65528b91ae8ff6f948",
+   "bytes": 212600,
+   "origem": "ofl/dynapuff/DynaPuff[wdth,wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/dynapuff-OFL.txt"
+  },
+  "nunito_black": {
+   "familia": "Nunito",
+   "classe": "arredondada",
+   "arquivo": "Nunito-VF.ttf",
+   "peso": 1000,
+   "faixa": [
+    200,
+    1000
+   ],
+   "eixos": [
+    [
+     "wght",
+     200.0,
+     200.0,
+     1000.0
+    ]
+   ],
+   "maiuscula": 0.715,
+   "sobe": 0.9575,
+   "desce": 0.2425,
+   "sha256": "bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207",
+   "bytes": 276932,
+   "origem": "ofl/nunito/Nunito[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/nunito-OFL.txt"
+  },
+  "dm_serif": {
+   "familia": "DM Serif Display",
+   "classe": "serifa_editorial",
+   "arquivo": "DMSerifDisplay-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.66,
+   "sobe": 0.93,
+   "desce": 0.27,
+   "sha256": "8cc3643535edf039aa5d95440a8542735e9197e4f4b8d9303e980fefbf5ab616",
+   "bytes": 76580,
+   "origem": "ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/dmserifdisplay-OFL.txt"
+  },
+  "dm_serif_italica": {
+   "familia": "DM Serif Display",
+   "classe": "serifa_editorial",
+   "arquivo": "DMSerifDisplay-Italic.ttf",
+   "peso": 400,
+   "maiuscula": 0.66,
+   "sobe": 0.93,
+   "desce": 0.27,
+   "sha256": "df74c0ac387baeaeb0fe4f2324e1668e6a3ed8c09cd9796fe162c71753e19e45",
+   "bytes": 71208,
+   "origem": "ofl/dmserifdisplay/DMSerifDisplay-Italic.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/dmserifdisplay-OFL.txt"
+  },
+  "young_serif": {
+   "familia": "Young Serif",
+   "classe": "serifa_editorial",
+   "arquivo": "YoungSerif-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.75,
+   "sobe": 0.975,
+   "desce": 0.225,
+   "numeros_antigos": true,
+   "sha256": "42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523",
+   "bytes": 106608,
+   "origem": "ofl/youngserif/YoungSerif-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/youngserif-OFL.txt"
+  },
+  "gloock": {
+   "familia": "Gloock",
+   "classe": "serifa_editorial",
+   "arquivo": "Gloock-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.75,
+   "sobe": 0.975,
+   "desce": 0.225,
+   "sha256": "c3a67e0212f7da01764796ae721cb9bab3e122d142354f97cf9c63fb763e6d77",
+   "bytes": 98096,
+   "origem": "ofl/gloock/Gloock-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/gloock-OFL.txt"
+  },
+  "abril": {
+   "familia": "Abril Fatface",
+   "classe": "serifa_impacto",
+   "arquivo": "AbrilFatface-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "5971d4a3758a922a9fedc7f6fb825a96341a2e718c45a4b2c9a6b417c8c4dbe9",
+   "bytes": 67364,
+   "origem": "ofl/abrilfatface/AbrilFatface-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/abrilfatface-OFL.txt"
+  },
+  "alfa_slab": {
+   "familia": "Alfa Slab One",
+   "classe": "serifa_impacto",
+   "arquivo": "AlfaSlabOne-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.778,
+   "sobe": 0.989,
+   "desce": 0.211,
+   "sha256": "28664afa698a3393bd5a29eec750230a0645c5301d62200e5f2d3a027fb2299d",
+   "bytes": 97376,
+   "origem": "ofl/alfaslabone/AlfaSlabOne-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/alfaslabone-OFL.txt"
+  },
+  "shrikhand": {
+   "familia": "Shrikhand",
+   "classe": "serifa_impacto",
+   "arquivo": "Shrikhand-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.666,
+   "sobe": 0.933,
+   "desce": 0.267,
+   "sha256": "8ba32f6d6a96fb8dbc92fc1acfbc4d2123d5348063d89b2c3dd784e7afcb81af",
+   "bytes": 220804,
+   "origem": "ofl/shrikhand/Shrikhand-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/shrikhand-OFL.txt"
+  },
+  "marcador": {
+   "familia": "Permanent Marker",
+   "classe": "manuscrita",
+   "arquivo": "PermanentMarker-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.741,
+   "sobe": 0.9705,
+   "desce": 0.2295,
+   "sha256": "28f82c8a7943cb8e9d599f8554da1d4fc75dbcf69b9885ad6c0611d20c6946c5",
+   "bytes": 74632,
+   "origem": "apache/permanentmarker/PermanentMarker-Regular.ttf",
+   "licenca": "Apache-2.0",
+   "arquivo_licenca": "licencas/permanentmarker-Apache-2.0.txt"
+  },
+  "caveat": {
+   "familia": "Caveat",
+   "classe": "manuscrita",
+   "arquivo": "Caveat-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    400,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     700.0
+    ]
+   ],
+   "maiuscula": 0.723,
+   "sobe": 0.9615,
+   "desce": 0.2385,
+   "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+   "bytes": 403648,
+   "origem": "ofl/caveat/Caveat[wght].ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/caveat-OFL.txt"
+  },
+  "knewave": {
+   "familia": "Knewave",
+   "classe": "manuscrita",
+   "arquivo": "Knewave-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.786,
+   "sobe": 0.993,
+   "desce": 0.207,
+   "numeros_antigos": true,
+   "sha256": "ed3bac761d755b89ab3082c844d4a623d63c7d6eef85d22ba1fb6c680e6a4436",
+   "bytes": 32460,
+   "origem": "ofl/knewave/Knewave-Regular.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/knewave-OFL.txt"
+  },
+  "oleo": {
+   "familia": "Oleo Script",
+   "classe": "manuscrita",
+   "arquivo": "OleoScript-Bold.ttf",
+   "peso": 700,
+   "maiuscula": 0.71,
+   "sobe": 0.955,
+   "desce": 0.245,
+   "sha256": "7e4843c9d74233f00a2815954177e33758c1c42a08d218b11c131cf7d818f1d5",
+   "bytes": 34628,
+   "origem": "ofl/oleoscript/OleoScript-Bold.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/oleoscript-OFL.txt"
+  },
+  "space_mono": {
+   "familia": "Space Mono",
+   "classe": "mono",
+   "arquivo": "SpaceMono-Bold.ttf",
+   "peso": 700,
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "405e73d41afb7e5906efce206a326af5c956f38e255f35421c260e861e599c59",
+   "bytes": 98232,
+   "origem": "ofl/spacemono/SpaceMono-Bold.ttf",
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "licencas/spacemono-OFL.txt"
+  },
+  "anton": {
+   "familia": "Anton",
+   "classe": "impacto",
+   "arquivo": "Anton-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.86,
+   "sobe": 1.03,
+   "desce": 0.17,
+   "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+   "bytes": 170812,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "inter_black": {
+   "familia": "Inter",
+   "classe": "grotesca",
+   "arquivo": "static_InterBlack.ttf",
+   "peso": 900,
+   "maiuscula": 0.727,
+   "sobe": 0.9635,
+   "desce": 0.2365,
+   "sha256": "f8bcd0ba804ce31097972a5656dd4774ec21683d29c9fdaaadeec44aef48d6d7",
+   "bytes": 342668,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "montserrat_black": {
+   "familia": "Montserrat",
+   "classe": "grotesca",
+   "arquivo": "static_MontserratBlack.ttf",
+   "peso": 900,
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "e748a3576c43965dcad1942e51877df213c6d7389d9ad54ce02bcc1d1cfb25c0",
+   "bytes": 373864,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "poppins_extra": {
+   "familia": "Poppins",
+   "classe": "grotesca",
+   "arquivo": "Poppins-ExtraBold.ttf",
+   "peso": 800,
+   "maiuscula": 0.705,
+   "sobe": 0.9525,
+   "desce": 0.2475,
+   "sha256": "f2ab17c1a63a0ecc12c2461848fc8a469395e3cd2d641803e889c643d9f958e1",
+   "bytes": 154836,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "space_grotesk": {
+   "familia": "Space Grotesk",
+   "classe": "grotesca",
+   "arquivo": "SpaceGrotesk-VF.ttf",
+   "peso": 700,
+   "faixa": [
+    300,
+    700
+   ],
+   "eixos": [
+    [
+     "wght",
+     300.0,
+     300.0,
+     700.0
+    ]
+   ],
+   "maiuscula": 0.7,
+   "sobe": 0.95,
+   "desce": 0.25,
+   "sha256": "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72",
+   "bytes": 136676,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "outfit": {
+   "familia": "Outfit",
+   "classe": "arredondada",
+   "arquivo": "Outfit-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    100,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     100.0,
+     100.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.709,
+   "sobe": 0.9545,
+   "desce": 0.2455,
+   "sha256": "fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
+   "bytes": 110884,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "gabarito": {
+   "familia": "Gabarito",
+   "classe": "arredondada",
+   "arquivo": "Gabarito-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    400,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.681,
+   "sobe": 0.9405,
+   "desce": 0.2595,
+   "sha256": "8650e2bd7747f7d74619fd7aecbcb0309e6f37b7964024f3fb15ae4833b67ca5",
+   "bytes": 158144,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "lilita": {
+   "familia": "Lilita One",
+   "classe": "arredondada",
+   "arquivo": "LilitaOne-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.701,
+   "sobe": 0.9505,
+   "desce": 0.2495,
+   "sha256": "f5b641c45c69d772ee4eda687bc9fda411d5cad6b0b45371491da4580cbc8d59",
+   "bytes": 28092,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "playfair_black": {
+   "familia": "Playfair Display",
+   "classe": "serifa_editorial",
+   "arquivo": "PlayfairDisplay-VF.ttf",
+   "peso": 900,
+   "faixa": [
+    400,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.706,
+   "sobe": 0.953,
+   "desce": 0.247,
+   "numeros_antigos": true,
+   "sha256": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+   "bytes": 300724,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "playfair_italica": {
+   "familia": "Playfair Display",
+   "classe": "serifa_editorial",
+   "arquivo": "PlayfairDisplay-Italic-VF.ttf",
+   "peso": 800,
+   "faixa": [
+    400,
+    900
+   ],
+   "eixos": [
+    [
+     "wght",
+     400.0,
+     400.0,
+     900.0
+    ]
+   ],
+   "maiuscula": 0.706,
+   "sobe": 0.953,
+   "desce": 0.247,
+   "numeros_antigos": true,
+   "sha256": "a5e26dc5e2e77fb2803a0bf02fd4f81ee136ec8dea863ccdb0c59a263b21378b",
+   "bytes": 278688,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "instrument_italica": {
+   "familia": "Instrument Serif",
+   "classe": "serifa_editorial",
+   "arquivo": "InstrumentSerif-Italic.ttf",
+   "peso": 400,
+   "maiuscula": 0.72,
+   "sobe": 0.96,
+   "desce": 0.24,
+   "sha256": "08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385",
+   "bytes": 71592,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "kaushan": {
+   "familia": "Kaushan Script",
+   "classe": "manuscrita",
+   "arquivo": "KaushanScript-Regular.ttf",
+   "peso": 400,
+   "maiuscula": 0.742,
+   "sobe": 0.971,
+   "desce": 0.229,
+   "sha256": "6d8d379d9bba98178bee476d68114c8f83812c18005ecccf679e70f60e03d8f6",
+   "bytes": 210672,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  },
+  "jetbrains": {
+   "familia": "JetBrains Mono",
+   "classe": "mono",
+   "arquivo": "JetBrainsMono-Bold.ttf",
+   "peso": 700,
+   "maiuscula": 0.73,
+   "sobe": 0.965,
+   "desce": 0.235,
+   "sha256": "587fe1c01c3c1a8c579edd0d213476b3db625269bd5f43a7ec4ead6826f64557",
+   "bytes": 270392,
+   "da_casa": true,
+   "licenca": "OFL-1.1",
+   "arquivo_licenca": "OFL.txt"
+  }
+ }
+}

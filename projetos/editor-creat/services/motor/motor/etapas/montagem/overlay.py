@@ -381,6 +381,17 @@ def camadas_legenda(edl: dict) -> list[dict]:
     return cams
 
 
+def palavra_do_auge(edl: dict, pal: list) -> list | None:
+    """A palavra com ênfase dita no bloco do auge (função de auge; sem ela, o de maior intensidade a partir de 5): uma no filme."""
+    from motor.etapas.linguagens import FUNCOES_AUGE
+    bl = edl.get("blocos") or []
+    alvos = [b for b in bl if str(b.get("funcao") or "").lower() in FUNCOES_AUGE] or [b for b in bl if (b.get("intensidade") or 0) >= 5]
+    if not alvos:
+        return None
+    alvo = max(alvos, key=lambda b: float(b.get("intensidade") or 0))      # «virada» 4 e «climax» 5: o auge é o climax
+    return next((w for w in pal if float(alvo["t0"]) - 0.05 <= w[0] < float(alvo["t1"]) and len(w) > 3 and w[3]), None)
+
+
 def _camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
@@ -405,9 +416,14 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
     est = estilo_do_acervo(edl, str(lg.get("modelo", "legenda")))      # 16/12 (onda 8): estilo do acervo (legenda e adesivo)
     por = _por_pagina(est, 3)
+    # 22/12 (referência aprovada do açougue): duas vozes, duas cores (`legendas.vozes`: [[t0, t1]] da fala de trás da câmera) e uma
+    # cor só para a palavra do auge. Só quando o estilo tem essas cores; a página nunca mistura as duas vozes.
+    vozes = [(float(v[0]), float(v[1])) for v in lg.get("vozes") or []] if est.get("corVoz2") else []
+    fora = (lambda w: any(a - 0.02 <= w[0] < b for a, b in vozes))
+    auge = palavra_do_auge(edl, pal) if est.get("corAuge") else None
     grupos, atual = [], []
     for w in pal:
-        if atual and (w[0] - atual[-1][1] > 0.45 or re.search(r"[.!?]$", str(atual[-1][2]))
+        if atual and (w[0] - atual[-1][1] > 0.45 or fora(w) != fora(atual[-1]) or re.search(r"[.!?]$", str(atual[-1][2]))
                       or any(atual[-1][0] < a <= w[0] for a, _ in cartoes)):
             grupos.append(atual)
             atual = []
@@ -429,7 +445,8 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             txt = str(w[2]).strip()
             if len(w) > 3 and w[3]:
                 txt = f"*{txt}*"
-            palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % por == 0})
+            palavras.append({"p": txt, "i": round(w[0], 3), "f": round(w[1], 3), "quebra": k > 0 and k % por == 0,
+                             **({"voz": 2} if fora(w) else {}), **({"auge": True} if w is auge else {})})
         # 21/12 (prova 18, legenda_adesivo): a legenda padrão e a adesivo também seguem `y_trechos` (fora do rosto, de cima do
         # chip); antes só a cinética e a cinema seguiam e o conserto mudava a altura sem nada mudar na tela
         props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por, "tamanho": lg.get("tamanho", 94),

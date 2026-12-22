@@ -148,7 +148,7 @@ def test_ficha_minima_de_cada_tipo_e_conferida_no_arquivo(tmp_path, midia):
                             {})["modelo"] == "legenda_cinema"
     with pytest.raises(ValueError, match="não existe no kit"):
         B.conferir_ficha("legenda", leg({"modelo": "legenda_neon", "props": {"y": 0.5}}), {})
-    with pytest.raises(ValueError, match="não lê fonte"):
+    with pytest.raises(ValueError, match="não está no kit"):          # 22/12: `fonte` passou a existir, só com corte do kit
         B.conferir_ficha("legenda", leg({"modelo": "legenda", "props": {"fonte": "Inter"}}), {})
     with pytest.raises(ValueError, match="#rrggbb"):
         B.conferir_ficha("legenda", leg({"modelo": "legenda_letra", "props": {"cor": "amarelo"}}), {})

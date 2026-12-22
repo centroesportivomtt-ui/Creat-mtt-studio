@@ -1,0 +1,60 @@
+{
+ "modelo": "legenda_cinetica",
+ "props": {
+  "y": 0.66,
+  "fonte": "bricolage",
+  "caixa": "baixa",
+  "espaco": "-0.02em",
+  "tamanho": 74,
+  "tamanhoChave": 290,
+  "chaveLargura": 0.66,
+  "corChave": "#F5B84D",
+  "corContorno": "#131211",
+  "contorno": 0.06,
+  "porPagina": 5
+ },
+ "ficha": {
+  "titulo": "Estúdio",
+  "clima": "lofi",
+  "etiquetas": [
+   "cinetica",
+   "bastidor",
+   "institucional",
+   "servico",
+   "estudio",
+   "criacao",
+   "agencia",
+   "qualquer fundo"
+  ],
+  "descricao": "Grotesca com sotaque, em minúsculas: bastidor de criação, agência, ateliê.",
+  "serve": [
+   "bastidor",
+   "institucional",
+   "servico"
+  ],
+  "nao_serve": [
+   "comida",
+   "esporte"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Bricolage Grotesque",
+   "arquivos": [
+    "BricolageGrotesque-VF.ttf"
+   ],
+   "caixa": "baixa",
+   "chave": "Bricolage Grotesque",
+   "peso": 800,
+   "classe": "grotesca"
+  },
+  "contraste": {
+   "claro": 10.55,
+   "escuro": 10.55,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

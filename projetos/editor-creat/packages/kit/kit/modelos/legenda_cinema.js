@@ -23,6 +23,10 @@
 //   tamanhoChave: px máximo da chave (163 = 8,5%)     chaveLargura: fração máxima da largura que a chave ocupa (0.80)
 //   acima, abaixo: escala das palavras de apoio da frase-chave sobre o tamanho (1.0 e 1.3: os três tamanhos)
 //   corChave: "#D9B45A"     porPagina: máximo de palavras por página (6)     veu: true
+//   22/12 (estilos com fonte própria: só valem quando `fonte` vem; o peso é o do corte):
+//   fonte (linha comum), fonteChave (frase-chave; sem ela a Instrument Serif itálica)     cor: "#FFFFFF"
+//   caixa: "alta" (padrão) | "baixa" | "natural"      caixaChave: "baixa" (padrão) | "alta" | "natural"
+//   corContorno, contorno (em), sombra, corSombra: ver cssEstilo em destaque.js
 //   saida: "corte" | "fade" (fade) só para a ÚLTIMA página: o motor manda "corte" quando a camada seguinte emenda nesta
 export const PAUSA = 0.45;      // mesma pausa da legenda cinética e do motor (overlay.py)
 export const CORTE = 0.25;      // a página seguinte nasce até 0,25 s depois: troca por corte, sem fade de saída
@@ -53,7 +57,8 @@ export function paginar(ws, porPagina = 6) {
   return out;
 }
 
-import { destaqueDaPagina, cssLeitura, contornoPara, corLegivel } from "../destaque.js";
+import { destaqueDaPagina, contornoPara, corLegivel, corDoNome, luminancia, chaveDoEstilo, cssEstilo } from "../destaque.js";
+import { corte, fonteCss, emCaixa } from "../fontes.js";
 
 export default function legenda_cinema(ctx, c) {
   const { el, tl, W, H, ZONA } = ctx;
@@ -66,6 +71,9 @@ export default function legenda_cinema(ctx, c) {
   const corK = p.corChave ?? "#D9B45A";
   const porPagina = p.porPagina ?? 6;
   const escA = p.acima ?? 1.0, escB = p.abaixo ?? 1.3;
+  const e = p.fonte ? p : {};
+  const F = corte(e.fonte), FK = corte(e.fonteChave);
+  const corBase = corDoNome(e.cor, "#FFFFFF"), ctBase = e.corContorno ?? contornoPara(corBase);
   const FONTE_L = "'Inter Fino'", FONTE_K = "'Instrument Serif'";
   const ENTRA = 0.15, SAI = 0.1, POUSO = 0.2;
 
@@ -91,8 +99,8 @@ export default function legenda_cinema(ctx, c) {
   // 3) medidas: largura no DOM (kerning e espaçamento reais), altura pela linha de base (canvas), como no cartao_tipo
   const regua = el("span", "", c.el, { position: "absolute", left: "0", top: "0", visibility: "hidden", whiteSpace: "pre" });
   const cv = document.createElement("canvas").getContext("2d");
-  const fonteL = (px) => `${peso} ${px}px ${FONTE_L}`;
-  const fonteK = (px) => `italic 400 ${px}px ${FONTE_K}`;
+  const fonteL = (px) => (F ? fonteCss(F, px) : `${peso} ${px}px ${FONTE_L}`);
+  const fonteK = (px) => (FK ? fonteCss(FK, px) : `italic 400 ${px}px ${FONTE_K}`);
   const largura = (txt, font, espaco) => {
     regua.style.font = font; regua.style.letterSpacing = espaco; regua.textContent = txt;
     return regua.getBoundingClientRect().width;
@@ -102,8 +110,8 @@ export default function legenda_cinema(ctx, c) {
     const m = cv.measureText(txt);
     return { a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent, fa: m.fontBoundingBoxAscent, fd: m.fontBoundingBoxDescent };
   };
-  const caixaAlta = (w) => (w.cru ? w.t : w.t.toLocaleUpperCase("pt-BR"));
-  const minusc = (w) => (w.cru ? w.t : w.t.toLocaleLowerCase("pt-BR"));
+  const caixaAlta = (w) => (w.cru ? w.t : emCaixa(w.t, e.caixa ?? "alta"));
+  const minusc = (w) => (w.cru ? w.t : emCaixa(w.t, e.caixaChave ?? "baixa"));
 
   const L = ZONA.esquerda + 14, R = W - ZONA.direita - 14;
   const topoZ = Math.max(ZONA.topo + 12, p.topo != null ? H * p.topo : 0);
@@ -141,6 +149,7 @@ export default function legenda_cinema(ctx, c) {
     const k = pag.findIndex((w) => w.chave);
     // 16/12 (onda 4): cor da frase-chave desta página pelo contraste medido no fundo (motor); sem medida, o dourado de sempre
     const dq = destaqueDaPagina(p, ini, fim, corK);
+    const doEstilo = chaveDoEstilo(e, dq);                 // 22/12: estilo com contorno próprio
 
     // blocos de texto (linhas) com a batida em que nascem
     const itens = [];
@@ -209,8 +218,8 @@ export default function legenda_cinema(ctx, c) {
         ...(ehK
           // 16/12 (onda 7): contorno de leitura garantido (destaque.js, cssLeitura) na chave e na linha branca. Antes a branca só
           // tinha o contorno de 1 px e a chave um traço de 2 px (1 px para fora): abaixo de 4,5:1 em camisa clara
-          ? { color: corLegivel(dq.cor, dq.contorno || contornoPara(dq.cor)), ...cssLeitura(lh, dq.contorno || contornoPara(dq.cor)) }
-          : { color: "#FFFFFF", letterSpacing: ls, ...cssLeitura(lh) }),
+          ? { color: doEstilo?.cor ?? corLegivel(dq.cor, dq.contorno || contornoPara(dq.cor)), ...cssEstilo(lh, doEstilo?.contorno ?? (dq.contorno || contornoPara(dq.cor)), e) }
+          : { color: corBase, letterSpacing: ls, ...cssEstilo(lh, ctBase, e) }),
       };
       const s = el("div", "mk-leg " + (ehK ? "mk-lcn-k" : "mk-lcn-l"), caixa, css);
       s.textContent = it.txt;
@@ -235,9 +244,9 @@ export default function legenda_cinema(ctx, c) {
   cuesK.forEach((t) => ctx.cue(t, "impacto", -16));
 
   const base = `[data-id="${c.id}"]`;
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lcn-l`, de: c.de, ate: c.ate, minimo: 0.5 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lcn-l`, de: c.de, ate: c.ate, minimo: Math.min(0.5, 0.9 * luminancia(corBase)) });
   ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lcn-l`, de: c.de, ate: c.ate });
   // dourado #D9B45A: luminância ~0,48 (contraste ~10:1 sobre preto)
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lcn-k`, de: c.de, ate: c.ate, minimo: 0.45 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lcn-k`, de: c.de, ate: c.ate, minimo: e.fonte ? Math.min(0.45, 0.9 * luminancia(corDoNome(corK, "#D9B45A"))) : 0.45 });
   regrasK.forEach((r) => ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lcn-k[data-n="${r.n}"]`, de: r.de, ate: c.ate }));
 }

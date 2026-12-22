@@ -18,6 +18,14 @@
    "familia"
   ],
   "clima": "emocional",
-  "descricao": "Frase inteira em serif, coluna estreita: história de família, homenagem, bastidor."
+  "descricao": "Frase inteira em serif, coluna estreita: história de família, homenagem, bastidor.",
+  "serve": [
+   "emocional",
+   "bastidor"
+  ],
+  "nao_serve": [
+   "esporte",
+   "varejo"
+  ]
  }
 }

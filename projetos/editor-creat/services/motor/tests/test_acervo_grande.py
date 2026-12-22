@@ -186,6 +186,12 @@ def test_estilos_novos_usam_fonte_que_existe_no_kit():
     assert faces, "tokens.css sem @font-face?"
     for ident, d in _estilos_novos():
         tip = d["ficha"]["tipografia"]
+        if d["props"].get("fonte"):                    # 22/12: estilo com fonte própria carrega pelo manifesto, não pelo tokens.css
+            man = json.loads((FONTES / "fontes.json").read_text(encoding="utf-8"))["cortes"]
+            cortes = [man[d["props"][k]] for k in ("fonte", "fonteChave") if d["props"].get(k)]
+            assert {c["arquivo"] for c in cortes} == set(tip["arquivos"]) and tip["familia"] == cortes[0]["familia"], ident
+            assert all((FONTES / a).is_file() for a in tip["arquivos"]), ident
+            continue
         js = (KIT / "kit" / "modelos" / f"{d['modelo']}.js").read_text(encoding="utf-8")
         pares = [(tip["familia"], tip["arquivos"])] + ([(tip["chave_familia"], tip["chave_arquivos"])] if "chave_familia" in tip else [])
         for fam, arqs in pares:

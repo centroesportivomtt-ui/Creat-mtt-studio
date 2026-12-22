@@ -1,0 +1,60 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "y": 0.62,
+  "fonte": "bowlby",
+  "tamanho": 92,
+  "cor": "#FFF3DC",
+  "corChave": "#FFC629",
+  "corContorno": "#6E0F0F",
+  "contorno": 0.11,
+  "sombra": "dura",
+  "corSombra": "#3B0707",
+  "entrada": "pulo",
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Bowlby de açougue",
+  "clima": "varejo",
+  "etiquetas": [
+   "classica",
+   "comida",
+   "varejo",
+   "acougue",
+   "churrasco",
+   "placa",
+   "qualquer fundo"
+  ],
+  "descricao": "Letra gorda de placa, creme sobre vinho de carne: açougue, churrasco, padaria.",
+  "serve": [
+   "comida",
+   "varejo"
+  ],
+  "nao_serve": [
+   "esporte",
+   "institucional",
+   "servico",
+   "emocional"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Bowlby One",
+   "arquivos": [
+    "BowlbyOne-Regular.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Bowlby One",
+   "peso": 400,
+   "classe": "cartaz"
+  },
+  "contraste": {
+   "claro": 7.69,
+   "escuro": 7.69,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

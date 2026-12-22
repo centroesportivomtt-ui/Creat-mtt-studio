@@ -15,6 +15,15 @@
    "imobiliaria"
   ],
   "clima": "corporativo",
-  "descricao": "Creme e ouro, corpo grande: imobiliária, joalheria, oferta de valor alto."
+  "descricao": "Creme e ouro, corpo grande: imobiliária, joalheria, oferta de valor alto.",
+  "serve": [
+   "varejo",
+   "institucional",
+   "servico"
+  ],
+  "nao_serve": [
+   "esporte",
+   "comida"
+  ]
  }
 }

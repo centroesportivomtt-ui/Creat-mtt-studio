@@ -1,0 +1,56 @@
+{
+ "modelo": "legenda",
+ "props": {
+  "y": 0.62,
+  "fonte": "passion",
+  "tamanho": 128,
+  "corChave": "#FFE100",
+  "corContorno": "#0A1E5E",
+  "contorno": 0.11,
+  "sombra": "dura",
+  "corSombra": "#050F33",
+  "entrada": "bate",
+  "porPagina": 3
+ },
+ "ficha": {
+  "titulo": "Passion de atacado",
+  "clima": "varejo",
+  "etiquetas": [
+   "classica",
+   "varejo",
+   "atacado",
+   "encarte",
+   "supermercado",
+   "qualquer fundo"
+  ],
+  "descricao": "Azul de encarte com amarelo: atacado, supermercado, material de construção.",
+  "serve": [
+   "varejo"
+  ],
+  "nao_serve": [
+   "emocional",
+   "institucional",
+   "esporte"
+  ],
+  "fundo": "qualquer",
+  "tipografia": {
+   "familia": "Passion One",
+   "arquivos": [
+    "PassionOne-Bold.ttf"
+   ],
+   "caixa": "alta",
+   "chave": "Passion One",
+   "peso": 700,
+   "classe": "cartaz"
+  },
+  "contraste": {
+   "claro": 11.78,
+   "escuro": 11.78,
+   "fundo_claro": "#F0F0F0",
+   "fundo_escuro": "#121212",
+   "minimo": 4.5,
+   "medido_em": "2026-12-22",
+   "metodo": "razão WCAG entre a cor de cada palavra (comum e chave) e a mediana da luz no anel de 2 px em volta da letra (onde ficam o contorno, a sombra e o véu do modelo), renderizado no kit sobre fundo liso; vale a pior palavra"
+  }
+ }
+}

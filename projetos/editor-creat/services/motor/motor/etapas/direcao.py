@@ -648,6 +648,9 @@ def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoi
         except Exception:  # noqa: BLE001 - registro do kit ilegível: o prompt vai sem HyperFrames
             thf = ""
         partes = [ACERVO_CAB, corpo] if corpo else []
+        if corpo and nomes:                                # 22/12: os pares tipográficos (degrau curto: o editor escolhe sozinho)
+            from motor.etapas import tipografia as TIP
+            partes += [x for x in (TIP.texto_para_prompt(),) if x]
         if thf:
             partes.append(("" if corpo else "## CAIXA DE FERRAMENTAS, parte 2\n")
                           + "HyperFrames (blocos animados com prova em quadro; se não renderizar, fica o do kit):\n" + thf)
@@ -677,18 +680,29 @@ def _cliente_do_pedido(pedido: dict | None, nome_projeto: str | None) -> str:
         return "creat"
 
 
+def _direcoes_recentes(historico: list | None, pedido: dict | None, correcao: dict | None, nome_projeto: str | None = None) -> list[dict]:
+    """As direções dos últimos filmes que este não deve repetir (a regra de `acervo_usado`, também do par tipográfico)."""
+    p, c = pedido or {}, correcao or {}
+    recriacao = (leitura_do_ajuste(c) or {}).get("classe") == "recriacao"
+    if (c and not recriacao) or MEM.pede_igual(p.get("texto"), p.get("transcricao"), c.get("reprovacao")):
+        return []
+    fontes = [c["direcao_anterior"]] if recriacao and isinstance(c.get("direcao_anterior"), dict) else []
+    return fontes + [h["direcao"] for h in MEM.janela(_cliente_do_pedido(p, nome_projeto), historico or []) if isinstance(h.get("direcao"), dict)]
+
+
+def pares_usados(historico: list | None, pedido: dict | None, correcao: dict | None, nome_projeto: str | None = None) -> list[str]:
+    """22/12: os pares tipográficos dos últimos filmes (o sorteio evita repetir)."""
+    pares = [(d.get("tipografia") or {}).get("par") for d in _direcoes_recentes(historico, pedido, correcao, nome_projeto)
+             if isinstance(d.get("tipografia"), dict)]
+    return list(dict.fromkeys(str(x) for x in pares if x))
+
+
 def acervo_usado(historico: list | None, pedido: dict | None, correcao: dict | None, nome_projeto: str | None = None) -> dict[str, list[str]]:
     """{lut, textura, legenda} -> ids que os últimos filmes usaram (a mesma janela da memória contra repetição: 3 do cliente e
     5 no geral), lidos da direção guardada de cada um. Recriação pedida pelo dono: o filme recusado deste projeto também conta.
     Correção de um filme entregue (ajuste pontual, conserto) e «igual ao anterior» não evitam nada."""
     out: dict[str, list[str]] = {"lut": [], "textura": [], "legenda": []}
-    p, c = pedido or {}, correcao or {}
-    recriacao = (leitura_do_ajuste(c) or {}).get("classe") == "recriacao"
-    if (c and not recriacao) or MEM.pede_igual(p.get("texto"), p.get("transcricao"), c.get("reprovacao")):
-        return out
-    fontes = [c["direcao_anterior"]] if recriacao and isinstance(c.get("direcao_anterior"), dict) else []
-    fontes += [h["direcao"] for h in MEM.janela(_cliente_do_pedido(p, nome_projeto), historico or []) if isinstance(h.get("direcao"), dict)]
-    for d in fontes:
+    for d in _direcoes_recentes(historico, pedido, correcao, nome_projeto):
         ac = d.get("acervo") if isinstance(d.get("acervo"), dict) else {}
         for t in out:
             i = ac[t].get("id") if isinstance(ac.get(t), dict) else None
@@ -722,12 +736,15 @@ def pessoa_no_material(catalogo: dict | None) -> bool:
 
 
 def escolher_acervo(d: dict, *, nav: dict | None, usado: dict | None = None, semente: str = "", pessoa: bool = True,
-                    anterior: dict | None = None, uso: str | None = None) -> list[dict]:
+                    anterior: dict | None = None, uso: str | None = None, assuntos: list | None = None,
+                    respeitar_id: bool = False) -> list[dict]:
     """A escolha do diretor (família, categoria, personalidade, ou um id) vira o item do servidor, NA direção (que é a
     guardada). Devolve o rastro [{tipo, onde, pedido, entrou, como, motivo}] (`motivo` não vazio vira aviso do filme).
     - sem `nav` (biblioteca ilegível): nada muda, a direção segue como veio;
     - `anterior`: a direção da versão anterior numa correção que não é recriação; a mesma família pedida de novo fica com o
       item que já estava no filme (ajuste pontual não troca o filtro);
+    - `assuntos` (22/12, tipografia.assuntos_do_filme): a legenda só sai entre os estilos que servem ao assunto do filme, e um id
+      que não serve é trocado; com `respeitar_id` (direção escrita à mão) o id pedido pelo nome fica;
     - filme sem escolha de filtro: se o padrão da linguagem foi usado nos últimos filmes (`usado`), entra outro da MESMA
       família e força (a cara da linguagem fica, o filme não sai igual ao anterior)."""
     from motor import biblioteca as BIB
@@ -763,7 +780,8 @@ def escolher_acervo(d: dict, *, nav: dict | None, usado: dict | None = None, sem
             rastro.append({"tipo": tipo, "onde": onde, "pedido": original, "entrou": herda["id"], "como": "herdado", "motivo": ""})
             return
         ficha, como, motivo = BIB.escolher_do_acervo(nav, tipo, {**ped, **({"uso": uso} if uso else {})}, evitar=usado.get(tipo),
-                                                     semente=f"{semente}|{onde}|{tipo}", pessoa=pessoa)
+                                                     semente=f"{semente}|{onde}|{tipo}", pessoa=pessoa,
+                                                     assuntos=None if tipo != "legenda" or (respeitar_id and pid) else assuntos)
         if ficha is None:
             if not pid or tipo == "legenda":
                 dono.pop(tipo, None)                      # nada serve: vale o padrão da linguagem (o resolvedor decide)
@@ -803,6 +821,25 @@ def escolher_acervo(d: dict, *, nav: dict | None, usado: dict | None = None, sem
                                "motivo": f"o filtro padrão da linguagem («{pad['id']}») foi usado nos últimos filmes deste cliente; "
                                          f"entrou «{ficha['id']}», da mesma família ({base['familia']})"})
     return rastro
+
+
+def _assuntos(d: dict | None, pedido: dict | None, nome_projeto: str | None) -> list[str]:
+    from motor.etapas import tipografia as TIP
+    return TIP.assuntos_do_filme(pedido, cliente=_cliente_do_pedido(pedido, nome_projeto), nome_projeto=nome_projeto, direcao=d)
+
+
+def _par_na_direcao(d: dict, pedido: dict | None, nome_projeto: str | None, *, evitar=(), semente: str = "", anterior: dict | None = None,
+                    rastro: list | None = None) -> None:
+    """22/12: escolhe o par tipográfico na direção (etapas/tipografia.py). Erro aqui nunca derruba a direção: fica a letra de sempre."""
+    try:
+        from motor.etapas import tipografia as TIP
+        for a in TIP.par_na_direcao(d, _assuntos(d, pedido, nome_projeto), evitar=evitar, semente=semente, anterior=anterior):
+            if rastro is not None:
+                rastro.append({"tipo": "tipografia", "onde": "filme", "pedido": None, "entrou": (d.get("tipografia") or {}).get("par"),
+                               "como": "parente", "motivo": a})
+    except Exception as e:  # noqa: BLE001
+        log.warning("o par tipográfico não entrou (%s: %s)", type(e).__name__, e)
+        d.pop("tipografia", None)
 
 
 def _sem_familia_solta(d: dict) -> list[str]:
@@ -933,7 +970,9 @@ def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=Non
                 if isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor) and not origem.get("paleta_destaque"):
                     # a cor da chave do estilo entra na MEDIDA de contraste da montagem (rostos.decidir_destaque): primeiro
                     # ela; se não ler no fundo real da página, o âmbar e o vermelho da casa, e por fim o contorno
-                    origem["paleta_destaque"] = [cor.upper(), "#F5B84D", "#E5231B"]
+                    # 22/12: estilo com fonte própria tem o contorno dele e a cor já lê nele (contraste medido na ficha): a
+                    # paleta é só a cor dele, senão uma página saía âmbar e a seguinte vermelha no mesmo filme
+                    origem["paleta_destaque"] = [cor.upper()] if props.get("fonte") else [cor.upper(), "#F5B84D", "#E5231B"]
                 rastro["legenda"] = {"pedido": pid, "entrou": pid, "modelo": item["modelo"], "de": lg["acervo"]["de"]}
     elif pid:
         avisos.append(f"estilo de legenda «{pid}» não entrou (o filme não tem legenda de fala ou já traz a legenda do formato)")
@@ -1065,6 +1104,9 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
             # apoio por frase fica em origem.broll_busca. Direção sem esses campos: o EDL sai como saía.
             try:
                 aplicar_no_edl(d, r[0], nav=acervo_nav, hf_estado=hf_estado, sem_hf=sem_hf)
+                if isinstance(d.get("tipografia"), dict):            # 22/12: a letra de cada função do texto (título, apoio, preço)
+                    from motor.etapas import tipografia as TIP
+                    TIP.aplicar_no_edl(d, r[0])
             except Exception as e:  # noqa: BLE001 - a escolha a mais nunca derruba a resolução: fica o do kit, com aviso
                 # fecho da onda 8: só o tipo do erro vai ao aviso (a tela mostra origem.avisos; a mensagem crua de um
                 # FileNotFoundError levava caminho interno do servidor), o detalhe fica no log
@@ -1473,10 +1515,15 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         if isinstance(d, dict) and isinstance(acervo, dict):
             try:
                 rastro = escolher_acervo(d, nav=acervo, usado=usado, semente=str(catalogo.get("projeto") or ""), pessoa=pessoa,
-                                         anterior=_ant if isinstance(_ant, dict) and not recriacao else None, uso=_uso_do_pedido(pedido))
+                                         anterior=_ant if isinstance(_ant, dict) and not recriacao else None, uso=_uso_do_pedido(pedido),
+                                         assuntos=_assuntos(d, pedido, nome_projeto))
             except Exception as e:  # noqa: BLE001 - a escolha no acervo nunca derruba a direção: vale o padrão da linguagem
                 rastro = [{"tipo": "acervo", "onde": "filme", "pedido": None, "entrou": None, "como": "nenhum",
                            "motivo": f"a escolha no acervo falhou ({type(e).__name__}); ficou o padrão da linguagem"}]
+            # 22/12: o par tipográfico do filme (título, apoio e preço), pelo assunto; fica gravado na direção
+            _par_na_direcao(d, pedido, nome_projeto, evitar=pares_usados(historico, pedido, correcao, nome_projeto),
+                            semente=str(catalogo.get("projeto") or ""), anterior=_ant if isinstance(_ant, dict) and not recriacao else None,
+                            rastro=rastro)
             if rastro:
                 rastros.append((d, rastro))
         t_res = time.monotonic()
@@ -2737,7 +2784,7 @@ def _direcao_manual(ctx, arm, indice: dict, chave: str, catalogo: dict, pedido: 
     if isinstance(nav, dict):
         try:
             rastro_manual = escolher_acervo(d, nav=nav, semente=str(catalogo.get("projeto") or p), pessoa=pessoa_no_material(catalogo),
-                                            uso=_uso_do_pedido(pedido))
+                                            uso=_uso_do_pedido(pedido), assuntos=_assuntos(d, pedido, nome_projeto), respeitar_id=True)
         except Exception as e:  # noqa: BLE001 - a escolha no acervo nunca derruba a direção
             log.warning("direção manual: a escolha no acervo falhou (%s: %s)", type(e).__name__, e)
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=armazem_b.trilhas(ctx.cfg),

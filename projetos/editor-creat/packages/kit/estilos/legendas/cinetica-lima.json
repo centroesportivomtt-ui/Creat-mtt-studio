@@ -15,6 +15,16 @@
    "jovem"
   ],
   "clima": "energetico",
-  "descricao": "Chave verde-lima entrando letra por letra: academia, esporte, público jovem."
+  "descricao": "Chave verde-lima entrando letra por letra: academia, esporte, público jovem.",
+  "serve": [
+   "esporte"
+  ],
+  "nao_serve": [
+   "comida",
+   "varejo",
+   "servico",
+   "institucional",
+   "emocional"
+  ]
  }
 }

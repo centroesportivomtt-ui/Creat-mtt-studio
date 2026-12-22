@@ -6,9 +6,17 @@
 //   sobrelinha: texto pequeno em mono acima do bloco (ex.: "// creat.MTT")
 //   largura: fração do quadro ocupada pelas linhas (0.80), y: centro do bloco em fração da altura (0.42)
 //   cantos: true (cantoneiras vermelhas no bloco)
+//   fonte: corte de assets/fonts/fontes.json (22/12, par tipográfico do filme); sem ela, a Anton
+//          (com ela o título também leva o contorno de leitura da legenda: lê em parede clara)
+import { corte, larguraCorte, tintaCorte } from "../fontes.js";
+import { cssEstilo, tracoEstilo } from "../destaque.js";
+
 export default function gancho(ctx, c) {
   const { el, tl, EASE, DUR, W, H, palavras, ajustar, semente } = ctx;
   const p = c.props;
+  const F = corte(p.fonte);
+  // tamanho em que a linha ocupa `larg` px, na fonte pedida (a mesma conta do ajustar do núcleo)
+  const cabe = (v, l, max, min) => (F ? Math.max(min, Math.min(max, Math.floor((l / larguraCorte(F, v.toUpperCase(), 100)) * 100))) : ajustar(v, "Anton", l, max, min));
   const modo = p.modo ?? "quadro0";
   const x0l = p.x ?? ctx.ZONA.margem;
   const larg = Math.min(W * (p.largura ?? 0.84), W - x0l - ctx.ZONA.direita - 8); // nunca invade a coluna de ícones
@@ -23,6 +31,17 @@ export default function gancho(ctx, c) {
   const sobre = p.sobrelinha ? el("div", "mk-dado", bloco, { fontSize: "28px", color: "rgba(241,235,226,0.75)", marginBottom: "18px" }) : null;
   if (sobre) { sobre.textContent = p.sobrelinha; alturaTotal += 28 + 18; }
 
+  // com fonte própria, o vão entre linhas conta a tinta e o contorno: o til do Ã nunca entra na linha de cima (erro real nosso)
+  const CT = { contorno: 0.08 };
+  let peAntes = 0;
+  const vao = (txt, px) => {
+    if (!F) return gap;
+    const [a, d] = tintaCorte(F, txt.toUpperCase()), base = (0.92 - 1.2) / 2 + F.sobe, fora = tracoEstilo(px, CT) / 2;
+    const v = Math.max(gap, Math.round(peAntes + (a - base) * px + fora + gap));
+    peAntes = (d - (0.92 - base)) * px + fora;
+    return v;
+  };
+
   let alvo = null; // span da palavra trocada
   let pontoTroca = null;
   for (const linha of p.linhas) {
@@ -30,8 +49,10 @@ export default function gancho(ctx, c) {
     // mede a linha com a versão mais larga (antes ou depois da troca)
     const versoes = [ps.map((w) => w.t).join(" ")];
     if (troca) versoes.push(ps.map((w) => (w.t === troca.de ? troca.para + (troca.ponto === false ? "" : ".") : w.t)).join(" "));
-    const tam = p.tamanho ?? Math.min(...versoes.map((v) => ajustar(v + (ps.some((w) => w.ponto) ? "." : ""), "Anton", larg / 1.03, p.maximo ?? 300, 34)));
-    const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", marginTop: (linhasEl.length ? gap : 0) + "px" });
+    const tam = p.tamanho ?? Math.min(...versoes.map((v) => cabe(v + (ps.some((w) => w.ponto) ? "." : ""), larg / 1.03, p.maximo ?? 300, 34)));
+    const v = vao(versoes.join(" ") + (ps.some((w) => w.ponto) ? "." : ""), tam);
+    const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", marginTop: (linhasEl.length ? v : 0) + "px",
+      ...(F ? { fontFamily: F.familia, fontWeight: String(F.peso), letterSpacing: "0", fontVariantLigatures: "none", ...cssEstilo(tam, "#000000", CT) } : {}) });
     ps.forEach((w, i) => {
       const s = el("span", "mk-palavra" + (w.destaque ? " mk-destaque" : ""), ln);
       s.textContent = w.t;
@@ -40,7 +61,7 @@ export default function gancho(ctx, c) {
       if (i < ps.length - 1) ln.appendChild(document.createTextNode(" "));
     });
     linhasEl.push(ln);
-    alturaTotal += tam * 0.92 + (linhasEl.length > 1 ? gap : 0);
+    alturaTotal += tam * 0.92 + (linhasEl.length > 1 ? v : 0);
   }
   const yc = H * (p.y ?? 0.42);
   bloco.style.top = Math.round(yc - alturaTotal / 2) + "px";
@@ -60,7 +81,7 @@ export default function gancho(ctx, c) {
         { y: 0, opacity: 1, filter: "blur(0px)", duration: 0.32, ease: EASE.chegadaForte }, c.de + i * DUR.entrePalavras * 1.4);
     });
     const dest = bloco.querySelector(".mk-destaque");
-    if (dest) tl.fromTo(dest, { letterSpacing: "0.25em" }, { letterSpacing: "0.005em", duration: 0.7, ease: EASE.chegada }, c.de);
+    if (dest) tl.fromTo(dest, { letterSpacing: "0.25em" }, { letterSpacing: F ? "0em" : "0.005em", duration: 0.7, ease: EASE.chegada }, c.de);
     if (sobre) tl.fromTo(sobre, { opacity: 0 }, { opacity: 1, duration: 0.3 }, c.de);
   }
 
@@ -80,8 +101,9 @@ export default function gancho(ctx, c) {
     pontoTroca.textContent = troca.ponto === false ? "" : ".";
     const corBase = getComputedStyle(alvo).color;
     // trava a largura da palavra durante o embaralhado (a linha não pulsa nem invade a zona segura)
+    const medir = (t, px) => (F ? larguraCorte(F, t.toUpperCase(), px) : ctx.medir(t, "Anton", px));
     const fs0 = parseFloat(getComputedStyle(alvo).fontSize);
-    const largPal = Math.max(ctx.medir(troca.de, "Anton", fs0), ctx.medir(troca.para + ".", "Anton", fs0)) * 1.01;
+    const largPal = Math.max(medir(troca.de, fs0), medir(troca.para + ".", fs0)) * 1.01;
     Object.assign(alvo.style, { display: "inline-block", width: largPal + "px", textAlign: "left" });
     ctx.aCada((t) => {
       const q = Math.round(t * ctx.fps);
