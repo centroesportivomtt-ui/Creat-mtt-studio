@@ -117,6 +117,14 @@ def caixa_png(p: str, descontos: tuple = ()):
     return None if len(ys) == 0 else (int(xs[0]), int(ys[0]), int(xs[-1]), int(ys[-1]))
 
 
+def _no_quadro(m: dict, n: int, fps: float) -> bool:
+    """A camada está desenhada no quadro `n`? O kit usa de <= t < ate; o bloco HyperFrames é colado do quadro round(de x fps) ao
+    round(ate x fps) (`overlay._hf_colar`). 22/12 (p_484280532a v5): transição que começa em 26,41 s aparece já no quadro de 26,40 s;
+    um quadro só dela, medido como texto, segurou o filme inteiro («1 quadro com texto fora da zona, 368 px»)."""
+    de, ate, t = float(m["de"]), float(m["ate"]), n / fps
+    return de <= t < ate or int(round(de * fps)) <= n < int(round(ate * fps))
+
+
 def checar(c):
     import cv2
     d = c.overlay_dir
@@ -136,7 +144,7 @@ def checar(c):
     for n in range(0, int(round(c.edl["duracao"] * c.FPS)), 3):
         t = n / c.FPS
         ativos = [m for m in mot if m["de"] <= t < m["ate"]]
-        if any(m["modelo"] in TELA_CHEIA for m in ativos):
+        if any(m["modelo"] in TELA_CHEIA and _no_quadro(m, n, c.FPS) for m in mot):
             continue
         p = os.path.join(d, f"quadro_{n:05d}.png")
         if not os.path.exists(p):
