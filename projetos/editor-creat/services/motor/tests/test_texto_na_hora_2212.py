@@ -54,3 +54,9 @@ def test_a_etiqueta_certa_nao_sai_do_lugar():
     assert CAM.textos_fora_da_hora(um("UVA PASSA", "uvas passas hoje" + longe + " uva passa")) == []
     fim = um("OFERTA DO DIA", "chega aqui gente" + longe + " dia de oferta", ((0.0, 5.0), (5.0, 30.0)))
     assert CAM.textos_fora_da_hora(fim) == []                              # dito só em outro bloco
+
+
+def test_a_regua_nova_deixa_conferir_de_novo_o_filme_pronto():
+    """v18 no ar: o conserto respondia «nada mudou na conferência» porque a régua não dizia que mudou."""
+    from motor.etapas import qa
+    assert "texto-na-hora" in qa.reguas_das_checagens()["legenda_palavras"]
