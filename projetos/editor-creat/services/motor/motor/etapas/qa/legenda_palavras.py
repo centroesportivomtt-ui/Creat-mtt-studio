@@ -399,6 +399,21 @@ def pode_destacar(txt) -> bool:
     return bool(fs) and not all(f in SEM_DESTAQUE for f in fs)
 
 
+_UNIDADE_DO_PRECO = frozenset(("reais", "real", "centavo", "centavos", "quilo", "quilos", "grama", "gramas", "ml", "litro", "litros"))
+
+
+def podar_destaques(pal: list) -> None:
+    """NO LUGAR: a palavra que não vende nada perde o destaque. «reais» colado no número é parte do preço («9,99 reais») e fica."""
+    for i, w in enumerate(pal or []):
+        if len(w) < 4 or not w[3] or pode_destacar(w[2]):
+            continue
+        antes = pal[i - 1] if i else None
+        if (antes is not None and "".join(fichas(w[2])) in _UNIDADE_DO_PRECO and any(ch.isdigit() for ch in str(antes[2]))
+                and float(w[0]) - float(antes[1]) <= JUNTA_NUMERO_S):
+            continue
+        w[3] = 0
+
+
 def _numero_inteiro(a: str, dec: str, un: str | None) -> str:
     """«34» + «99» + «kg» -> «34,99/kg» (preço por quilo); «2» + «5» + «kg» -> «2,5kg» (peso)."""
     return f"{a.strip()},{dec}" + ((f"/{un}" if len(dec) == 2 and un.lower() in ("kg", "l") else un) if un else "")

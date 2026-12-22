@@ -261,7 +261,9 @@ def _limpa(w: str) -> str:
     m = re.fullmatch(r"\W*R\$\s?(\d[\d.,]*\d|\d)\W*", w or "", flags=re.I)
     if m:
         return "R$ " + m.group(1)
-    return re.sub(rf"^[^{LETRA}0-9@#]+|[^{LETRA}0-9]+$", "", w, flags=re.I)
+    # 22/12: o sinal que faz parte do número fica («50%» virava «50» na legenda, «2ª unidade» virava «2 unidade»)
+    m = re.search(r"(?<=\d)([%ºª°²³])\W*$", w or "")
+    return re.sub(rf"^[^{LETRA}0-9@#½¼¾]+|[^{LETRA}0-9½¼¾]+$", "", w, flags=re.I) + (m.group(1) if m else "")
 
 
 # ---------------- resolvedor ----------------
@@ -3318,8 +3320,9 @@ class Resolvedor:
                 # 15/12 (C1): o destaque sai do perfil da peça. Casa: as palavras do modelo (creat, mtt, abas...), como antes.
                 # Cliente: nome da marca, produtos da ficha, o obrigatório do pedido e preço (a v6 do comunicado tinha 79
                 # palavras e nenhuma destacada, porque o modelo só conhecia palavras da casa)
-                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) and LP.pode_destacar(txt) else 0])
+                out.append([round(t0, 3), round(max(t1, t0 + 0.06), 3), txt, 1 if MARCA.eh_destaque(txt, self.perfil, enfase) else 0])
         out = LP.acertar_precos(out, L["voz"])                # 21/12: «R» + «49,00» e «2» + «99» partidos entre peças viram o preço inteiro
+        LP.podar_destaques(out)                               # 22/12: «sem», «quatro» e «reais» sozinhos nunca são a palavra forte
         if self.d.get("estilo") == "cinetico":                # tipografia cinética: no máximo 1 palavra-chave por página
             return {"modelo": "legenda_cinetica", "y": self._y(lm.get("y_cinetico", 0.74)), "palavras": chaves_cineticas(out)}   # 01/12: terço de baixo, rosto livre
         if self.d.get("estilo") == "cinema":                  # duas vozes: linha fina em caixa alta + frase-chave dourada

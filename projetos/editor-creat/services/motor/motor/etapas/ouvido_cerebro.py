@@ -50,6 +50,7 @@ CERTEZA_MIN = 60               # abaixo disso o trecho fica como estava
 RITMO_MAX = 6.5                # palavras por segundo: acima disso não é fala, é invenção
 SEMELHANCA_MIN = 0.45          # sem nenhuma palavra em comum e abaixo disto: não tem a ver com a transcrição confiante
 PRAZO_S = 150.0
+PAUSA_NO_NUMERO_S = 0.35        # «2 ... 99»: pausa maior que isto parte o preço no tempo
 PARALELO = 3
 TENTATIVAS_MAX = 2
 DESCANSO_S = 6 * 3600           # gravação que falhou TENTATIVAS_MAX vezes seguidas: só tenta de novo depois disto
@@ -116,6 +117,7 @@ _PRECO = re.compile(r"(\d+)\s*(?:reais|real)\s*(?:e\s*)?(\d{1,2})(?:\s*centavos)
                     r"|(\d+)\s*centavos?\b"                                                # 49 centavos
                     r"|(\d+)[.,](\d{2})\b(?!\d)"                                            # 9,99
                     r"|(\d{1,3})\s+(\d{2})\b(?!\s*(?:reais|real|%|kg|g|ml|l)\b)"               # 9 99
+                    r"|(\d{1,3})\s+(9[0589]|[1-8]9)\s*(?:reais|real)\b"                       # 2 99 reais (o transcritor parte o 2,99)
                     r"|(\d+(?:[.,]\d+)?)", re.I)
 
 
@@ -154,7 +156,7 @@ def valores(texto: str) -> list[float]:
     t = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", t)
     out = []
     for m in _PRECO.finditer(t):
-        a, b, c, d, e, f, g, h = m.groups()
+        a, b, c, d, e, f, g, p, q, h = m.groups()
         if a:
             out.append(int(a) + int(b) / 100)
         elif c:
@@ -163,6 +165,8 @@ def valores(texto: str) -> list[float]:
             out.append(int(d) + int(e) / 100)
         elif f:
             out.append(int(f) + int(g) / 100)
+        elif p:
+            out.append(int(p) + int(q) / 100)
         else:
             out.append(float(h.replace(",", ".")))
     return [round(x, 3) for x in out]
@@ -209,90 +213,171 @@ def atomos(palavras: list[list]) -> list[dict]:
     return out
 
 
-def juntar(seg: dict, texto: str, certeza: float, confirmar=None) -> tuple[dict, list[dict], list[dict]]:
-    """O trecho da transcrição com o texto que o segundo ouvido deu. `confirmar(s, e) -> list[float]`: a escuta às cegas dos números de um
-    intervalo. -> (segmento novo, trocas [{s, de, para}], dúvidas [{s, de, para, motivo}])."""
-    velhas = [list(w) for w in seg.get("palavras") or []]
-    novas = separar(texto)
-    s0, e0 = float(seg["s"]), float(seg["e"])
+def _igual(a: list[str], b: list[str]) -> bool:
+    return bool(a) and [_chave(x) for x in a] == [_chave(x) for x in b]
 
-    def fica(motivo):
-        return seg, [], [{"s": round(s0, 2), "de": str(seg.get("texto") or "")[:200], "para": str(texto or "")[:200], "motivo": motivo}]
-    if not novas or not velhas:
-        return (seg, [], []) if not novas else fica("trecho sem palavras na transcrição")
-    if certeza < CERTEZA_MIN:                                    # o texto fica; o número dele só fica com a escuta às cegas
-        s_, t_, d_ = fica(f"certeza {int(certeza)}")
-        ruins = [x for x in atomos(velhas) if x["k"].startswith("#") and _tem_numero("".join(str(w[2]) for w in x["w"]))]
-        if ruins and confirmar:
-            ouvidos = confirmar(s0 - 0.5, e0 + 0.5) or []
-            sai = {id(w) for x in ruins if not all(v in ouvidos for v in valores(" ".join(str(w[2]) for w in x["w"]))) for w in x["w"]}
-            if sai:
-                resto = [w for w in velhas if id(w) not in sai]
-                tirou = " ".join(str(w[2]) for w in velhas if id(w) in sai)
-                s_ = {**seg, "texto": " ".join(str(w[2]) for w in resto), "palavras": resto}
-                t_ = [{"s": round(s0, 2), "e": round(e0, 2), "de": tirou, "para": ""}]
-        return s_, t_, d_
-    if len(novas) > 4 and len(novas) / max(0.3, e0 - s0) > RITMO_MAX:
-        return fica("palavras demais para o tempo do trecho")
+
+def _trecho_firme(seg: dict, resp: dict | None) -> tuple[list[str], str | None]:
+    """(palavras do segundo ouvido, None) quando a resposta do trecho vale; (as dela, motivo) quando o trecho fica como estava."""
+    velhas = [w for w in seg.get("palavras") or []]
+    if not isinstance(resp, dict):
+        return [], "sem resposta"
+    novas = separar(resp.get("texto") or "")
+    try:
+        certeza = float(resp.get("certeza") or 0)
+    except (TypeError, ValueError):
+        certeza = 0.0
+    if 0 < certeza <= 1:                                        # de 0 a 1 em vez de 0 a 100
+        certeza *= 100
+    if not novas:
+        return [], "vazio"
+    if certeza < CERTEZA_MIN:
+        return novas, f"certeza {int(certeza)}"
+    if len(novas) > 4 and len(novas) / max(0.3, float(seg["e"]) - float(seg["s"])) > RITMO_MAX:
+        return novas, "palavras demais para o tempo do trecho"
     confs = [float(w[3]) for w in velhas if len(w) > 3 and w[3] is not None]
-    va, vb = atomos(velhas), atomos([[0, 0, t] for t in novas])
-    ka, kb = [x["k"] for x in va], [x["k"] for x in vb]
+    ka, kb = [x["k"] for x in atomos(velhas)], [x["k"] for x in atomos([[0, 0, t] for t in novas])]
     parec = SequenceMatcher(None, "".join(_chave(w[2]) for w in velhas), "".join(_chave(w) for w in novas), autojunk=False).ratio()
     comuns = {k for k in ka if len(k) >= 3} & set(kb)
     if not comuns and parec < SEMELHANCA_MIN and len(velhas) >= 4 and confs and sum(confs) / len(confs) >= 0.8:
-        return fica("não lembra em nada a transcrição")
-    out, trocas, duvidas = [], [], []
+        return novas, "não lembra em nada a transcrição"
+    return novas, None
+
+
+def _sem_repetir_a_vizinha(toks: list[str], proprias: list[str], vizinha: list[str], *, fim: bool) -> list[str]:
+    """O segundo ouvido às vezes escreve no trecho de cá a palavra que é do trecho vizinho. Se o vizinho fica como estava, a palavra sairia
+    duas vezes na legenda: o pedaço de `toks` igual à ponta do vizinho (e que não era daqui) sai."""
+    for m in range(min(len(toks), len(vizinha)), 0, -1):
+        ponta = toks[-m:] if fim else toks[:m]
+        dela = vizinha[:m] if fim else vizinha[-m:]
+        minha = proprias[-m:] if fim else proprias[:m]
+        if _igual(ponta, dela) and not _igual(ponta, minha):
+            return toks[:-m] if fim else toks[m:]
+    return toks
+
+
+def juntar_bloco(segs: list[dict], respostas: list[dict | None], confirmar=None) -> tuple[list[dict], list[dict], list[dict]]:
+    """Os trechos vizinhos de um bloco com o que o segundo ouvido escreveu em cada um. As palavras do bloco são casadas em FILA, não trecho
+    por trecho: a que ele pôs no trecho ao lado casa com a mesma palavra da transcrição e não sai duas vezes; o preço partido na emenda
+    («2» | «99 reais») é um número só. -> (trechos novos, trocas [{s, e, de, para}], dúvidas [{s, de, para, motivo}])."""
+    velhas: list[list] = []                                     # [s, e, texto, conf, trecho]
+    por_trecho: list[list[str]] = []
+    motivos: list[str | None] = []
+    for n, seg in enumerate(segs):
+        velhas += [[float(w[0]), float(w[1]), str(w[2]), (float(w[3]) if len(w) > 3 and w[3] is not None else None), n] for w in seg.get("palavras") or []]
+        toks, motivo = _trecho_firme(seg, respostas[n] if n < len(respostas) else None)
+        por_trecho.append(toks)
+        motivos.append(motivo)
+    dele = [[str(w[2]) for w in seg.get("palavras") or []] for seg in segs]
+    novas: list[list] = []                                      # [0, 0, texto, None, trecho]
+    for n, seg in enumerate(segs):
+        toks = dele[n]
+        if motivos[n] is None:
+            toks = por_trecho[n]
+            if n + 1 < len(segs) and motivos[n + 1] is not None:
+                toks = _sem_repetir_a_vizinha(toks, dele[n], dele[n + 1], fim=True)
+            if n and motivos[n - 1] is not None:
+                toks = _sem_repetir_a_vizinha(toks, dele[n], dele[n - 1], fim=False)
+        novas += [[0.0, 0.0, t, None, n] for t in toks]
+    trocas: list[dict] = []
+    duvidas = [{"s": round(float(seg["s"]), 2), "de": str(seg.get("texto") or "")[:200], "para": " ".join(por_trecho[n])[:200], "motivo": motivos[n]}
+               for n, seg in enumerate(segs) if motivos[n] not in (None, "vazio", "sem resposta")]
+    out: list[list] = []
 
     def por(atoms):
         return [w for x in atoms for w in x["w"]]
-    for op, i1, i2, j1, j2 in SequenceMatcher(None, ka, kb, autojunk=False).get_opcodes():
+
+    def ouvidos_perto(a, b):
+        return (confirmar(a - 1.2, b + 1.2) if confirmar else None) or []
+
+    def no_tempo(tokens, a, b, conf, de, ate):
+        """`tokens` no intervalo, cada um no trecho (entre `de` e `ate`) em que o meio dele cai."""
+        for w in _dividir(tokens, a, b, conf):
+            m = (w[0] + w[1]) / 2
+            n = min(range(de, ate + 1), key=lambda k: (max(float(segs[k]["s"]) - m, m - float(segs[k]["e"]), 0.0), k))
+            out.append([*w, n])
+    va, vb = atomos(velhas), atomos(novas)
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, [x["k"] for x in va], [x["k"] for x in vb], autojunk=False).get_opcodes():
         if op == "equal":
             for x, y in zip(va[i1:i2], vb[j1:j2]):
-                conf = max([CONF_DOIS] + [float(w[3]) for w in x["w"] if len(w) > 3 and w[3] is not None])
-                if len(x["w"]) == len(y["w"]):
-                    out += [[w[0], w[1], n[2], conf] for w, n in zip(x["w"], y["w"])]
+                firme = motivos[y["w"][0][4]] is None
+                numero = x["k"].startswith("#") and _tem_numero("".join(w[2] for w in x["w"]))
+                a, b = x["w"][0][0], x["w"][-1][1]
+                if numero and not firme:                        # o número que só a transcrição ouviu precisa da escuta às cegas
+                    vs, perto = valores(" ".join(w[2] for w in x["w"])), ouvidos_perto(a, b)
+                    if confirmar and not all(v in perto for v in vs):
+                        dito = " ".join(w[2] for w in x["w"])
+                        duvidas.append({"s": round(a, 2), "de": dito, "para": "", "motivo": "número que só a transcrição ouviu"})
+                        trocas.append({"s": round(a, 2), "e": round(b, 2), "de": dito, "para": ""})
+                        continue
+                velha = [w[3] for w in x["w"] if w[3] is not None]
+                conf = max([CONF_DOIS, *velha]) if firme else (min(velha) if velha else CONF_TROCA)
+                if not firme:
+                    out += [[w[0], w[1], w[2], w[3] if w[3] is not None else conf, w[4]] for w in x["w"]]
+                elif len(x["w"]) == len(y["w"]):
+                    out += [[w[0], w[1], q[2], conf, w[4]] for w, q in zip(x["w"], y["w"])]
                 else:                                           # o mesmo valor escrito de outro jeito
-                    out += _dividir([n[2] for n in y["w"]], float(x["w"][0][0]), float(x["w"][-1][1]), conf)
+                    # «2 ... 99 reais» com pausa no meio: a palavra fica onde o preço termina de ser dito
+                    pausas = [k for k in range(1, len(x["w"])) if x["w"][k][0] - x["w"][k - 1][1] > PAUSA_NO_NUMERO_S]
+                    if len(y["w"]) == 1 and pausas:
+                        a = x["w"][pausas[-1]][0]
+                    no_tempo([q[2] for q in y["w"]], a, b, conf, x["w"][0][4], x["w"][-1][4])
             continue
         antigas, tks = por(va[i1:i2]), [w[2] for w in por(vb[j1:j2])]
-        de, para = " ".join(str(w[2]) for w in antigas), " ".join(tks)
         if antigas:
-            a, b = float(antigas[0][0]), float(antigas[-1][1])
+            a, b, n1, n2 = antigas[0][0], antigas[-1][1], antigas[0][4], antigas[-1][4]
         else:                                                   # palavra que a transcrição não tinha: o vão entre as vizinhas
-            a = float(out[-1][1]) if out else s0
-            b = float(va[i1]["w"][0][0]) if i1 < len(va) else e0
+            n1 = n2 = vb[j1]["w"][0][4]
+            a = max(out[-1][1], float(segs[n1]["s"])) if out else float(segs[n1]["s"])
+            b = min(va[i1]["w"][0][0], float(segs[n1]["e"])) if i1 < len(va) else float(segs[n1]["e"])
             falta = 0.09 * len(tks) - (b - a)
-            if falta > 0 and out:                               # sem vão: a palavra de antes cede o fim dela
-                cede = min(falta, 0.6 * (out[-1][1] - out[-1][0]))
-                a -= cede
-                out[-1][1] = round(a, 3)
+            if falta > 0 and out:                               # sem vão: primeiro o silêncio de antes, depois a palavra de antes cede o fim
+                usa = min(falta, max(0.0, a - out[-1][1]))
+                a, falta = a - usa, falta - usa
+                if falta > 0:
+                    a -= min(falta, 0.6 * (out[-1][1] - out[-1][0]))
+                    out[-1][1] = round(a, 3)
             b = max(b, a + 0.05 * len(tks))
+        de, para = " ".join(w[2] for w in antigas), " ".join(tks)
         if _tem_numero(de) or _tem_numero(para):
             na, nb = valores(de), valores(para)
-            ouvidos = confirmar(a - 1.2, b + 1.2) if confirmar else None
-            if nb and not (ouvidos and all(v in ouvidos for v in nb)):
+            ouvidos = ouvidos_perto(a, b)
+            if nb and not all(v in ouvidos for v in nb):
                 # número em dúvida não fica no texto da fala: nem o diretor, nem a legenda, nem a tela podem usar um preço sem prova
                 duvidas.append({"s": round(a, 2), "de": de, "para": para, "motivo": "número sem duas escutas iguais"})
                 if antigas and not _tem_numero(de):             # o rascunho não tinha algarismo: fica como a transcrição ouviu
-                    out += antigas
+                    out += [[w[0], w[1], w[2], w[3] if w[3] is not None else CONF_TROCA, w[4]] for w in antigas]
                     continue
                 tks = [w[2] for x in atomos([[0, 0, t] for t in tks]) if not x["k"].startswith("#") for w in x["w"]]
                 para = " ".join(tks)
             elif na and not nb:                                 # o segundo ouvido não ouviu número nenhum ali
-                if ouvidos and all(v in ouvidos for v in na):
-                    out += [[*w[:3], CONF_DOIS] for w in antigas]
+                if all(v in ouvidos for v in na):
+                    out += [[w[0], w[1], w[2], CONF_DOIS, w[4]] for w in antigas]
                     continue
                 duvidas.append({"s": round(a, 2), "de": de, "para": para, "motivo": "número que só a transcrição ouviu"})
-        out += _dividir(tks, a, b, CONF_TROCA) if tks else []
-        trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para})
-    if not out:                                                 # só havia um número sem prova: o trecho sai do texto da fala
-        return {**seg, "texto": "", "palavras": []}, trocas, duvidas
-    ant = -1.0
-    for w in out:                                               # os tempos nunca andam para trás
-        w[0] = round(max(w[0], ant), 3)
-        w[1] = round(max(w[1], w[0] + 0.02), 3)
-        ant = w[0]
-    return {**seg, "texto": " ".join(w[2] for w in out), "palavras": out}, trocas, duvidas
+        if tks:
+            no_tempo(tks, a, b, CONF_TROCA, n1, n2)
+        if de or para:
+            trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para})
+    prontos = []
+    for n, seg in enumerate(segs):
+        pal = [w[:4] for w in out if w[4] == n]
+        ant = -1.0
+        for w in pal:                                           # os tempos nunca andam para trás
+            w[0] = round(max(w[0], ant), 3)
+            w[1] = round(max(w[1], w[0] + 0.02), 3)
+            ant = w[0]
+        if [w[2] for w in pal] == dele[n] and motivos[n] is not None:
+            prontos.append(seg)                                 # nada mudou neste trecho
+        else:
+            prontos.append({**seg, "texto": " ".join(w[2] for w in pal), "palavras": pal})
+    return prontos, trocas, duvidas
+
+
+def juntar(seg: dict, texto: str, certeza: float, confirmar=None) -> tuple[dict, list[dict], list[dict]]:
+    """Um trecho só (ver `juntar_bloco`)."""
+    segs, trocas, duvidas = juntar_bloco([seg], [{"texto": texto, "certeza": certeza}], confirmar)
+    return segs[0], trocas, duvidas
 
 
 def achar_fora(seg: dict, falas_fora) -> list[list[float]]:
@@ -387,12 +472,9 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
                 continue
             if 1 <= n <= len(ids) and n not in res:
                 res[n] = it
-        out = []
-        for n, it in res.items():
-            i = ids[n - 1]
-            novo, tc, dv = juntar(segs[i], str(it.get("texto") or ""), float(it.get("certeza") or 0), confirmar)
-            out.append((i, novo, tc, dv, achar_fora(novo, it.get("fora"))))
-        return out
+        novos, tc, dv = juntar_bloco([segs[i] for i in ids], [res.get(n) for n in range(1, len(ids) + 1)], confirmar)
+        fr = [x for n, novo in enumerate(novos, 1) for x in achar_fora(novo, (res.get(n) or {}).get("fora"))]
+        return list(zip(ids, novos)), tc, dv, fr
     lotes = blocos(segs)
     if ant:
         quais = [float(x) for x in ant.get("pendentes") or []]
@@ -406,11 +488,11 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
                 pendentes += [round(float(segs[i]["s"]), 2) for i in ids]
                 continue
             feitos += 1
-            for i, novo, tc, dv, fr in res:
+            for i, novo in res[0]:
                 segs[i] = novo
-                trocas += tc
-                duvidas += dv
-                fora += fr
+            trocas += res[1]
+            duvidas += res[2]
+            fora += res[3]
     if lotes and not feitos and not ant:
         raise falhas[-1]
     segs = [s for s in segs if s.get("palavras") or str(s.get("texto") or "").strip()]

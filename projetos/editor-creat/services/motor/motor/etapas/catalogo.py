@@ -459,8 +459,14 @@ def _segundo_ouvido(ctx, arm, p: str, analises: list[dict], pedido: dict | None)
         vocab = []
     ctx.progresso(0.14, "O Gemini está ouvindo as falas para acertar cada palavra.")
     with passos.passo("catalogo.ouvido", ferramenta="Gemini (áudio da gravação)", videos=len(analises)) as ps:
-        rel = OC.ouvir(arm, p, analises, ctx.cfg, dicas=escuta.dicas_do_pedido(pedido, None, vocab),
-                       contexto=str((pedido or {}).get("texto") or ""), progresso=lambda m, fr=0.0: ctx.progresso(0.14 + 0.01 * fr, m))
+        try:
+            rel = OC.ouvir(arm, p, analises, ctx.cfg, dicas=escuta.dicas_do_pedido(pedido, None, vocab),
+                           contexto=str((pedido or {}).get("texto") or ""), progresso=lambda m, fr=0.0: ctx.progresso(0.14 + 0.01 * fr, m))
+        except Exception as e:  # noqa: BLE001 - o segundo ouvido nunca derruba o catálogo
+            rel = {"estado": "queda", "videos": len(analises), "feitos": 0, "trocas": 0, "duvidas": 0,
+                   "frase": "O segundo ouvido falhou agora; segui com a transcrição que já havia."}
+            import logging
+            logging.getLogger("motor.catalogo").warning("segundo ouvido quebrou: %s: %s", type(e).__name__, e)
         ps.anotar(videos=rel.get("videos"), feitos=rel.get("feitos"), trocas=rel.get("trocas"), duvidas=rel.get("duvidas"))
         ps.achou(OC.achado(rel))
     return rel

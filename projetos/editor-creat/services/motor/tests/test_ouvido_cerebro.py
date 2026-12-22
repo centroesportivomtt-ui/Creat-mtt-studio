@@ -21,7 +21,7 @@ def txt(x):
 @pytest.mark.parametrize("a,b", [("9 99", [9.99]), ("9,99", [9.99]), ("9 reais e 99 centavos", [9.99]), ("49 centavos", [0.49]),
                                  ("R$ 12,99", [12.99]), ("R 2 99", [2.99]), ("10 reais", [10.0]), ("60 segundos e 10 preços", [60.0, 10.0]),
                                  ("200 ml", [200.0]), ("sem número", []), ("nove e noventa e nove", [9.99]),
-                                 ("quarenta e nove centavos", [0.49]), ("vinte e nove reais", [29.0]), ("1.000", [1000.0]), ("nove reais", [9.0])])
+                                 ("quarenta e nove centavos", [0.49]), ("vinte e nove reais", [29.0]), ("1.000", [1000.0]), ("nove reais", [9.0]), ("2 99 reais", [2.99]), ("20 reais", [20.0]), ("10 30 reais", [10.0, 30.0])])
 def test_valores_na_mesma_medida(a, b):
     assert OC.valores(a) == b
 
@@ -298,3 +298,94 @@ def test_plano_b_da_palavra_grande_nao_pega_numero_por_extenso():
     for frase in ("só sessenta reais", "leve quatro quilos", "por cinquenta centavos"):
         ws = [[i * 0.3, i * 0.3 + 0.28, w, 0] for i, w in enumerate(frase.split())]
         assert not any(w[3] for w in chaves_cineticas(ws))
+
+
+# ---------------- 22/12: o bloco inteiro em fila
+def bloco(segs, textos, confirmar=None):
+    rs = [None if t is None else {"texto": t[0], "certeza": t[1]} if isinstance(t, tuple) else {"texto": t, "certeza": 95} for t in textos]
+    novos, trocas, duv = OC.juntar_bloco(segs, rs, confirmar)
+    for n in novos:
+        ts = [w[0] for w in n["palavras"]]
+        assert ts == sorted(ts) and all(w[1] > w[0] for w in n["palavras"])
+        assert n["texto"] == " ".join(w[2] for w in n["palavras"])
+    return novos, trocas, duv
+
+
+def test_palavra_que_mudou_de_trecho_nao_sai_duas_vezes():
+    segs = [seg(0, 2, "está na ação do dia tem um"), seg(2.2, 3.4, "Coca Cola gelada")]
+    novos, _, _ = bloco(segs, ["está na ação do dia tem uma Coca Cola gelada", ""])
+    assert " ".join(n["texto"] for n in novos) == "está na ação do dia tem uma Coca Cola gelada"
+    novos, _, _ = bloco(segs, ["está na ação do dia", "tem uma Coca Cola gelada"])
+    assert " ".join(n["texto"] for n in novos) == "está na ação do dia tem uma Coca Cola gelada"
+
+
+def test_preco_partido_na_emenda_e_um_numero_so():
+    segs = [seg(33, 35, "milho verde Fugini 2"), seg(35.7, 37, "99 reais chega")]
+    novos, _, duv = bloco(segs, ["milho verde Fugini, 2,99.", "Chega"], lambda a, b: None)
+    todas = [w for n in novos for w in n["palavras"]]
+    assert [w[2] for w in todas] == ["milho", "verde", "Fugini,", "2,99.", "Chega"] and not duv
+    preco = next(w for w in todas if "2,99" in w[2])
+    assert preco[1] - preco[0] < 1.0 and preco[0] >= 35.7                                 # fica onde o preço termina de ser dito
+
+
+def test_trecho_sem_resposta_ou_incerto_fica_e_o_resto_melhora():
+    segs = [seg(0, 1, "temos bom bom garoto"), seg(1.2, 2.2, "vem pra loja"), seg(2.4, 3.4, "tá na sonduria hoje")]
+    novos, trocas, _ = bloco(segs, ["temos Bombom Garoto", None, ("tá na lojinha hoje", 0.93)])
+    assert [n["texto"] for n in novos] == ["temos Bombom Garoto", "vem pra loja", "tá na lojinha hoje"]
+    assert novos[1] is segs[1] and len(trocas) == 2
+    novos, _, duv = bloco(segs, ["temos Bombom Garoto", ("qualquer coisa", 20), "tá na lojinha hoje"])
+    assert novos[1]["texto"] == "vem pra loja" and duv
+
+
+def test_numero_de_trecho_sem_resposta_pede_a_escuta_as_cegas_uma_vez():
+    n = []
+    novos, trocas, duv = bloco([seg(0, 2, "por 7,99 hoje")], [None], lambda a, b: n.append(1) or [])
+    assert len(n) == 1 and novos[0]["texto"] == "por hoje" and duv and trocas[0]["de"] == "7,99"
+
+
+def test_palavra_nova_no_comeco_do_trecho_nao_estica_a_anterior():
+    segs = [seg(0, 1, "vem pra loja"), seg(5, 6, "maçã fuji doce")]
+    novos, _, _ = bloco(segs, ["vem pra loja", "Tem uma maçã fuji doce"])
+    assert novos[0]["palavras"][-1][1] <= 1.01 and novos[1]["texto"] == "Tem uma maçã fuji doce"
+
+
+def test_titulo_com_o_preco_dito_em_centavos_fica():
+    from motor.etapas import numero_sem_fonte as NSF
+    edl = {"voz": [{"texto": "tem uma Coca-Cola 200 ml, 49 centavos"}], "motion": [{"id": "t", "modelo": "palavra_tela", "de": 0, "ate": 1, "props": {"texto": "SÓ R$ 0,49"}}]}
+    NSF.aplicar(edl)
+    assert edl["motion"] and edl["motion"][0]["props"]["texto"] == "SÓ R$ 0,49"
+    edl["voz"][0]["texto"] = "tem uma Coca-Cola 200 ml"
+    NSF.aplicar(edl)
+    assert not edl["motion"]
+
+
+def test_exame_do_preco_confia_no_segundo_ouvido(projeto, monkeypatch):
+    from motor.etapas.qa import fatos
+    arm, an = projeto
+    an["transcricao"]["segmentos"] = [seg(8.0, 10.0, "por 10 reais hoje aqui")]
+    arm.gravar_json("derivados/p1/a001/analise.json", an)
+    fontes = types.SimpleNamespace(audio=lambda fid: arm.raiz / "derivados/p1/a001/audio.wav")
+    edl = {"voz": [{"id": "B1", "fonte": "C01", "s0": 8, "s1": 10, "t0": 0, "t1": 2, "vel": 1}]}
+    c = types.SimpleNamespace(edl=edl, fontes=fontes)
+    assert not fatos.ouvido_confirma(c, 10.0, 0, 2)                # ninguém ouviu ainda: vale a escuta de sempre
+    OC.ouvir(arm, "p1", [an], None, perguntar=lambda *a: {"trechos": [{"n": 1, "texto": "por 10 reais hoje aqui", "certeza": 95}]})
+    assert fatos.ouvido_confirma(c, 10.0, 0, 2) and not fatos.ouvido_confirma(c, 12.0, 0, 2)
+
+
+def test_reais_so_fica_grande_junto_do_numero():
+    pal = [[0, 0.3, "9,99", 1], [0.35, 0.6, "reais", 1], [2, 2.3, "reais", 1], [3, 3.2, "sem", 1], [3.3, 3.6, "tomate", 1]]
+    LP.podar_destaques(pal)
+    assert [w[3] for w in pal] == [1, 1, 0, 0, 1]
+
+
+def test_legenda_refeita_tem_uma_palavra_grande_por_pagina():
+    leg = {"modelo": "legenda_cinetica", "palavras": [[0, 0.3, "Bombom", 1], [0.32, 0.6, "Garoto", 1], [0.62, 0.9, "9,99", 1]]}
+    LO._uma_por_pagina(leg)
+    assert [w[2] for w in leg["palavras"] if w[3]] == ["9,99"]
+
+
+def test_sinal_do_numero_fica_na_legenda():
+    from motor.etapas.conserto_local import _palavra_limpa
+    from motor.etapas.resolvedor import _limpa
+    for f in (_limpa, _palavra_limpa):
+        assert [f(x) for x in ("50%,", "2ª", "10º.", "9,99,", "R$ 9,99.", "viu?")] == ["50%", "2ª", "10º", "9,99", "R$ 9,99", "viu"]

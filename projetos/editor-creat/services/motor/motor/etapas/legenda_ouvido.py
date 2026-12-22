@@ -103,6 +103,21 @@ def _destacar(antes: list, novas: list) -> None:
             max(igual or cand, key=lambda n: (any(c.isdigit() for c in n[2]), len(n[2])))[3] = 1
 
 
+def _uma_por_pagina(leg: dict) -> None:
+    """Legenda cinética e de cinema: a página nova não pode sair com duas palavras gigantes. A mesma escolha do resolvedor. No lugar."""
+    if leg.get("modelo") not in ("legenda_cinetica", "legenda_cinema"):
+        return
+    from motor.etapas.montagem.overlay import paginas_cineticas
+    pal = leg["palavras"]
+    for pag in paginas_cineticas(pal, por_chave=False):
+        grandes = [w for w in pag if len(w) > 3 and w[3] and LP.pode_destacar(w[2])]
+        if len(grandes) > 1:
+            fica = max(grandes, key=lambda w: (any(c.isdigit() for c in str(w[2])), len(str(w[2]))))
+            for w in grandes:
+                if w is not fica:
+                    w[3] = 0
+
+
 def refazer(edl: dict, ids, pp: dict) -> list[str]:
     """NO LUGAR: a legenda e o texto das peças `ids` a partir das palavras corrigidas das fontes. -> notas."""
     from motor.etapas import conserto_local as CL
@@ -143,7 +158,6 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
             notas.append(f"legenda em {float(v['t0']):.1f} s: «{x[:120]}» virou «{y[:120]}» (o Gemini ouviu a gravação)".replace(".", ",", 1))
     if notas:
         LP.acertar_precos_no_edl(edl)
-        for w in leg["palavras"]:
-            if len(w) > 3 and w[3] and not LP.pode_destacar(w[2]):
-                w[3] = 0
+        _uma_por_pagina(leg)
+        LP.podar_destaques(leg["palavras"])
     return notas

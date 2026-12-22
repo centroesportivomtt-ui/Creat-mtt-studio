@@ -67,6 +67,8 @@ def _precos_ditos(texto: str) -> set[float]:
     t = F._sem_acento(texto or "")
     for a, b in _PRECO_PARTIDO.findall(t):
         out.add(round(float(f"{int(a)}.{b}"), 4))
+    from motor.etapas.ouvido_cerebro import valores              # 22/12: «49 centavos» dito é «R$ 0,49» na tela (o título saía do filme)
+    out |= {round(v, 4) for v in valores(texto or "")}
     toks = [(w, 0.0) for w in re.findall(r"[\w,.]+", t)]
     try:
         seq = F._numeros(toks)

@@ -285,6 +285,9 @@ def precos_x_fala(c) -> dict | None:
         igual = [x for x in perto if abs(x[0] - p["valor"]) < 0.005]
         it = {"tela": p["trecho"], "onde": p["onde"], "t": round(p["de"], 2), "ate": round(p["ate"], 2), "fala": [_real(v) for v, _ in perto][:4]}
         soltos = [v for v, t in soltos_mix if j0 <= t <= j1]
+        if not igual and p["onde"] == "legenda" and ouvido_confirma(c, p["valor"], j0, j1):
+            igual = [(p["valor"], p["de"])]
+            it["confirmado_na_fonte"] = True
         if not igual and p["onde"] == "legenda":
             # 22/12: a escuta do filme pronto (com a música por baixo) não confirmou. Antes de reprovar ou de avisar, ouve o
             # trecho na GRAVAÇÃO (sem música, só a janela da frase): quem confirma fica; quem ouve outro valor reprova
@@ -332,6 +335,32 @@ def precos_x_fala(c) -> dict | None:
             # (revisão) o preço que a verificação de fatos CORRIGIU na tela fica: a legenda mostra o valor certo e a fala o errado
             "legenda_diverge": [d for d in divergentes + [n for n in nao_ouvidos if not n.get("numeros_ouvidos")]
                                 if d["onde"] == "legenda" and not d.get("corrigido_na_tela")]}
+
+
+def ouvido_confirma(c, valor: float, j0: float, j1: float) -> bool:
+    """22/12: o segundo ouvido (o Gemini na gravação; número só com duas escutas iguais) já disse este valor neste ponto do filme. Vale mais
+    que o transcritor leve da conferência, que ouve «R 49 00» onde a pessoa diz «49 centavos»."""
+    fontes = getattr(c, "fontes", None)
+    if fontes is None:
+        return False
+    try:
+        from motor.etapas import legenda_ouvido as LO, ouvido_cerebro as OC
+        from motor.etapas.qa import legenda_palavras as LP
+        ouv = LO.ouvidos(c.edl, fontes)
+        if not ouv:
+            return False
+        pp = LP.palavras_das_fontes(c.edl, fontes)
+        for v in c.edl.get("voz") or []:
+            if v.get("fonte") not in ouv:
+                continue
+            vel, s0, s1, t0 = float(v.get("vel", 1.0) or 1.0), float(v["s0"]), float(v["s1"]), float(v["t0"])
+            ws = [w for w in pp.get(v["fonte"]) or [] if s0 - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= s1 + 0.05
+                  and j0 <= t0 + ((float(w[0]) + float(w[1])) / 2 - s0) / vel <= j1]
+            if any(abs(x - valor) < 0.005 for x in OC.valores(" ".join(str(w[2]) for w in ws))):
+                return True
+    except Exception:  # noqa: BLE001 - sem o segundo ouvido vale a escuta da conferência
+        return False
+    return False
 
 
 def numeros_soltos(toks: list[tuple[str, float]]) -> list[tuple[float, float]]:
