@@ -101,7 +101,7 @@ def preparar_efeitos(edl: dict, cfg) -> dict | None:
     """22/12: as gravações dos efeitos (`sfx[].real`, motor/sfx_gravados.py) vão para o cache antes do áudio. A rede só é usada
     aqui (archive.org, grátis). Nunca levanta: o que não veio toca a reserva (o som do kit) e fica escrito no relatório."""
     from motor import sfx_gravados as SFXG
-    if not any(c.get("real") for c in edl.get("sfx") or []):
+    if not any(c.get("real") for c in edl.get("sfx") or []) and not any(p.get("origem") == "apoio" for p in edl.get("planos") or []):
         return None
     try:
         return SFXG.preparar(edl, cfg)

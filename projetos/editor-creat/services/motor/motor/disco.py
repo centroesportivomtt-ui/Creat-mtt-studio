@@ -102,7 +102,7 @@ def por_pasta(cfg, *, prazo_s: float = 20.0) -> dict:
             parcial = True
             break
         rel = pathlib.Path(d).relative_to(raiz).parts
-        nome = "/".join(p if re.fullmatch(r"[a-z][a-z0-9_-]{1,24}", p) and not p.startswith("p_") else "outros" for p in rel[:2]) or "."
+        nome = "/".join(p if re.fullmatch(r"[a-z][a-z0-9_-]{1,24}", p) and "p_" not in p else "outros" for p in rel[:2]) or "."
         for a in arqs:
             try:
                 soma[nome] = soma.get(nome, 0) + os.lstat(os.path.join(d, a)).st_blocks * 512

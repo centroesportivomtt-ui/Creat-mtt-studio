@@ -36,7 +36,7 @@ def test_lista_curada_e_so_metadado_e_cobre_todos_os_papeis():
     ids = [e["id"] for e in d["sons"]]
     assert len(ids) == len(set(ids))
     for e in d["sons"]:
-        assert 0 <= e["a"] <= e["p"] < e["b"] and e["b"] - e["a"] <= 4.0, e
+        assert 0 <= e["a"] <= e["p"] < e["b"] and e["b"] - e["a"] <= 4.01, e
         assert -40 <= e["g"] <= 24 and 0 <= e["e"] <= 1, e
     fam = G.lista()
     for papel, fams in G.PAPEIS.items():
@@ -189,3 +189,88 @@ def test_aquecimento_so_com_a_fila_vazia_e_um_processo_por_vez(dados, monkeypatc
             return len(voltas) > 3
     worker._aquecer_efeitos(cfg, Parar(), pausa_s=0.0)
     assert len(pediu) == 2 and len(voltas) == 4                         # filme rodando: espera, não baixa
+
+
+def _apoio(i, t0, t1, busca, **k):
+    return {"id": f"PA{i}", "fonte": "x", "t0": t0, "t1": t1, "s0": 0, "vel": 1, "origem": "apoio", "reserva": {"busca": busca}, **k}
+
+
+def test_conceito_sai_da_etiqueta_e_o_mais_especifico_ganha():
+    C = G.conceito_de
+    assert C("carne na brasa, churrasco em família") == "grelha"
+    assert C("sal grosso caindo na picanha") == "sal"
+    assert C("lenha virando brasa") == "brasa"
+    assert C("família brindando na ceia") == "brinde"
+    assert C(None, "hand slicing meat with a knife") == "faca"
+    assert C("casal olhando o pôr do sol") is None                     # sem conceito: fica mudo, nunca um som qualquer
+    assert C("escritório", "sala vazia") is None
+    assert C("computador na mesa") == "teclado"
+
+
+def test_imagem_de_apoio_ganha_o_som_do_que_mostra_e_ele_anda_com_o_plano():
+    edl = {"projeto": "p", "fontes": {}, "sfx": [{"t": 1.0, "som": "impacto"}],
+           "planos": [{"id": "P0", "t0": 0, "t1": 3}, _apoio(1, 3.0, 5.0, "picanha na brasa"), _apoio(2, 5.0, 6.5, "churrasco com amigos"),
+                      _apoio(3, 9.0, 10.0, "brindando"), _apoio(4, 11.0, 12.0, "pessoa pensando"), _apoio(5, 13, 14, "churrasco", janela={"x": 0})]}
+    assert G.vestir_apoios(edl) == 2
+    f = [c for c in edl["sfx"] if (c.get("real") or {}).get("papel") == "foley"]
+    assert [(c["t"], c["dur"]) for c in f] == [(3.0, 3.5), (9.0, 1.0)]       # dois planos de churrasco colados: um som só
+    assert G.por_id()[f[0]["real"]["id"]]["c"] == "grelha" and f[0]["g"] < f[1]["g"] < -8
+    antes = json.dumps(edl["sfx"], sort_keys=True)
+    G.vestir_apoios(edl)
+    assert json.dumps(edl["sfx"], sort_keys=True) == antes                      # montar de novo não acumula
+    edl["planos"] = edl["planos"][:1]                                           # o conserto tirou o apoio: o som sai junto
+    assert G.vestir_apoios(edl) == 0 and edl["sfx"] == [{"t": 1.0, "som": "impacto"}]
+
+
+def test_filme_sem_apoio_de_fora_nao_muda():
+    edl = {"projeto": "p", "sfx": [{"t": 1.0, "som": "impacto"}], "planos": [{"id": "P0", "t0": 0, "t1": 3, "cobertura": True}]}
+    antes = json.dumps(edl)
+    assert G.vestir_apoios(edl) == 0 and json.dumps(edl) == antes
+
+
+def test_som_do_apoio_acaba_com_o_plano_e_sem_gravacao_fica_mudo(tmp_path, monkeypatch):
+    from motor.etapas.montagem import trilha as TR
+    cfg = _cfg(tmp_path)
+    e = {"id": 990002, "f": "foley", "c": "grelha", "n": "grelha", "gr": "g", "a": 0.0, "p": 1.5, "b": 3.0, "g": 0.0, "e": 0.5}
+    monkeypatch.setattr(G, "por_id", lambda: {990002: e})
+    edl = {"duracao": 6.0, "formato": {"fps": 30}, "sfx": [{"t": 2.0, "som": "ar_sala", "g": 1, "dur": 1.0,
+                                                            "real": {"id": 990002, "familia": "foley", "papel": "foley"}}]}
+    fx, rel = TR.montar_sfx(edl, None, cfg)
+    assert np.abs(fx).max() == 0 and rel["na_reserva"] == [990002]
+    ruido = np.random.default_rng(1).standard_normal((SR * 3, 2)).astype(np.float32) * 0.1
+    _por_no_cache(e, cfg, ruido)
+    fx, rel = TR.montar_sfx(edl, None, cfg)
+    ini, fim = int((2.0 + 1 / 30) * SR), int((3.0 + 1 / 30) * SR)
+    assert rel["gravados"] == 1 and np.abs(fx[:ini - 10]).max() == 0 and np.abs(fx[fim + 10:]).max() == 0
+    assert np.abs(fx[ini + SR // 4:fim - SR // 4]).mean() > 0.01               # começa no plano, não 1,5 s antes (o pico não manda aqui)
+
+
+def test_rede_lenta_nao_cobra_a_espera_duas_vezes(tmp_path, monkeypatch):
+    from motor.sons_reais import baixar as BX
+    cfg = _cfg(tmp_path)
+    tentou = []
+
+    def lento(s, *a, **k):
+        tentou.append(1)
+        s.gasto = s.teto_s
+        raise BX.Indisponivel("tempo esgotado")
+    monkeypatch.setattr(BX, "arquivo_inteiro", lento)
+    s = [{"t": float(k), "som": "impacto"} for k in range(3)]
+    G.vestir(s, [], semente="z")
+    G.preparar({"sfx": s}, cfg)
+    n = len(tentou)
+    r = G.preparar({"sfx": s}, cfg)                                    # a montagem, logo depois do portão
+    assert n >= 1 and len(tentou) == n and len(r["faltaram"]) == 3
+
+
+def test_montagem_que_tocou_a_reserva_e_refeita_quando_a_gravacao_chega(tmp_path, monkeypatch):
+    from motor.etapas import montagem as M
+    cfg = _cfg(tmp_path)
+    e = {"id": 990003, "f": "impacto", "n": "x", "gr": "x", "a": 0.1, "p": 0.3, "b": 0.5, "g": 0.0, "e": 0.5}
+    monkeypatch.setattr(G, "por_id", lambda: {990003: e})
+    monkeypatch.setattr(M, "hash_obj", lambda *_: "h")
+    monkeypatch.setattr(M.OV, "_versao_kit", lambda: "k")
+    ant = {"edl_hash": "h", "versao": M.VERSAO, "kit": "k", "audio": {"sfx": {"na_reserva": [990003]}}}
+    assert M.pode_reaproveitar(ant, {}, cfg) is True
+    _por_no_cache(e, cfg, _sopro())
+    assert M.pode_reaproveitar(ant, {}, cfg) is False

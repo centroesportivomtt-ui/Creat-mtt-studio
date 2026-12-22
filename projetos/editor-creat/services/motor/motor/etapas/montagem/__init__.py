@@ -428,6 +428,12 @@ def pode_reaproveitar(ant: dict, edl: dict, cfg=None) -> bool:
     # bloco 6 (03/12): filme com plano horizontal que ficou de enquadre fixo por falta do YuNet é refeito quando o modelo chega
     if int((ant.get("reframe") or {}).get("sem_detector") or 0) and RF.ativo() and RF.modelo_rostos(cfg):
         return False
+    # 22/12: efeito que tocou na reserva (a gravação não tinha chegado) e hoje está no servidor: monta de novo, com ela
+    na_reserva = ((ant.get("audio") or {}).get("sfx") or {}).get("na_reserva") or []
+    if na_reserva:
+        from motor import sfx_gravados
+        if any(sfx_gravados.no_cache(int(i), cfg) is not None for i in na_reserva):
+            return False
     lz = resumo_limpeza((ant.get("audio") or {}).get("voz"))
     return lz["limpas"] == lz["total"] or not _dfn3_no_disco(cfg)
 
@@ -773,6 +779,11 @@ def etapa_montagem(ctx) -> dict:
     # 09/12: texto fora do rosto ANTES do render (título do gancho e legenda); a decisão fica em edl.origem.texto_rosto e o
     # resumo aparece no passo do overlay (montagem.overlay). Sem rosto, sem detector ou com erro: nada muda.
     encaixar_texto(edl, fontes_edl, ctx.cfg)
+    try:                                                    # 22/12: a imagem de apoio leva o som gravado do que mostra
+        from motor import sfx_gravados
+        sfx_gravados.vestir_apoios(edl)
+    except Exception as e:  # noqa: BLE001 - som de apoio é enriquecimento, nunca derruba a montagem
+        print(f"[montagem] som do apoio ficou de fora: {type(e).__name__}: {str(e)[:160]}", flush=True)
     if hash_obj(edl) != antes:
         arm.gravar(chave_edl, _bytes_json(edl))
     limpar_cache_planos(ctx.cfg, edl, fontes_edl)
@@ -790,6 +801,7 @@ def etapa_montagem(ctx) -> dict:
             # 16/12 (onda 8): a mesma função do portão (montagem/audio.py); nada dos sons reais derruba a montagem
             sons = AUDIO.preparar_sons_reais(edl, ctx.cfg)
             _achado_sons(ps_sr, sons, len(edl["sons_reais"]))
+    AUDIO.preparar_efeitos(edl, ctx.cfg)                    # 22/12: as gravações dos efeitos no cache, antes do render (a rede só aqui)
     rel = montar(edl, trabalho, Fontes(edl, arm, ctx.cfg.dados), ctx.cfg, progresso=ctx.progresso, sons_reais=sons,
                  seguro=modo_seguro(ctx.job))
     base = f"saidas/{p}/{v}"

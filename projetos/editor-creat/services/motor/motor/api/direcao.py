@@ -228,8 +228,9 @@ def consertar_versao(pid: str, versao: str):
         try:
             RF.executar(cfg, pid, "conferencia", versao=versao, segue_consertando=True)
             return {"consertando": True, "reconferindo": True, "versao": versao}
-        except RF.Recusa:
-            pass                                            # nada mudou na conferência: o conserto de sempre
+        except RF.Recusa:                                   # nada mudou na conferência (ou a tentativa não tem filme): o conserto de sempre
+            if con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+                raise HTTPException(409, "o editor ainda está trabalhando neste projeto; espere terminar") from None     # clique duplo
         try:
             qa = _armazem(cfg).ler_json(f"saidas/{pid}/{versao}/qa.json")
         except FileNotFoundError:

@@ -16,6 +16,9 @@ papel escolhe UMA gravação de uma lista curada (`sfx_gravados.json`), sem repe
   `ler(real, cfg)`: só o cache. Faltou no cache: toca a reserva e o relatório diz qual.
 - CACHE: <dados>/cache/efeitos, já cortado e no nível (FLAC de 50 a 300 KB). A lista inteira cabe em CACHE_MB; `aquecer` baixa o
   resto aos poucos quando o editor está parado.
+- O SOM DO QUE SE VÊ (`vestir_apoios`): a imagem de apoio entra muda (vem de banco). Pela receita do filme do açougue que o dono
+  aprovou, ela ganha o som gravado do que mostra: brasa estala, faca corta, taça brinda. O conceito sai da etiqueta do plano
+  (CONCEITOS); sem gravação daquele conceito, fica muda: nunca um som qualquer no lugar.
 Desliga com EDITOR_SFX_GRAVADOS=0 (volta ao kit e à síntese).
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ import math
 import os
 import pathlib
 import re
+import time
 
 import numpy as np
 
@@ -35,7 +39,9 @@ SR = 48000
 LISTA = pathlib.Path(__file__).with_name("sfx_gravados.json")
 ORIGEM = "https://archive.org/download/"
 CACHE_MB = 400.0
-ARQUIVO_MAX = 9_000_000            # FLAC de origem maior que isto não vale o download para 1 s de efeito
+REDE_S = 100.0                    # quanto um filme espera, no máximo, pelos efeitos que faltam
+ESPERA_S = 900.0                  # rede lenta: por este tempo ninguém tenta de novo (o portão já pagou a espera; a montagem não paga outra)
+ARQUIVO_MAX = 20_000_000           # ambiente longo (mercado, chuva, mar) passa de 10 MB; mais que isto não vale o download
 MAX_NO_FILME = 28                  # teto de gravações diferentes por filme (o resto repete a mais antiga do papel)
 VERSAO = "g1"
 
@@ -85,6 +91,16 @@ def lista() -> dict:
 
 
 @functools.lru_cache(maxsize=1)
+def por_conceito() -> dict:
+    out: dict[str, list] = {}
+    for e in lista().get("foley") or []:
+        out.setdefault(e["c"], []).append(e)
+    for pobre, vizinho in (("fritura", "grelha"), ("torcida", "palmas")):      # poucas gravações próprias: soma as do vizinho
+        out[pobre] = [*(out.get(pobre) or []), *(out.get(vizinho) or [])]
+    return out
+
+
+@functools.lru_cache(maxsize=1)
 def por_id() -> dict:
     return {int(e["id"]): e for v in lista().values() for e in v}
 
@@ -124,7 +140,7 @@ def clima_do_filme(origem: dict | None, blocos: list | None = None) -> str:
     """"calmo", "medio" ou "pancada", do que a direção gravou (emoção, ritmo) e da intensidade média dos blocos."""
     txt = " ".join(json.dumps(v, ensure_ascii=False) for k in ("clima", "emocao", "tom", "vibe", "estilo", "linguagem", "ritmo")
                    if (v := (origem or {}).get(k))).lower()
-    if re.search(r"calm|emoc|íntim|intim|suave|delicad|docum|triste|saudad|contempl|sério|serio", txt):
+    if re.search(r"calm|emocional|emotiv|emocionante|comovente|íntim|intim|suave|delicad|docum|triste|saudad|contempl|sério|serio", txt):
         return "calmo"
     ns = [float(b.get("intensidade") or 3) for b in blocos or []]
     media = sum(ns) / len(ns) if ns else 3.0
@@ -171,6 +187,120 @@ def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: s
         c["real"] = {"id": int(e["id"]), "familia": fam, "papel": papel, "nome": e["n"][:60]}
         rel["vestidos"] += 1
     return rel
+
+
+# ---------------------------------------------------------------- o som do que se vê na imagem de apoio
+# conceito -> palavras (português e inglês) que aparecem na etiqueta ou na busca do plano. A ORDEM decide: o mais específico vem
+# primeiro ("carne na brasa" é grelha, não brasa; "sal na carne" é sal). Só palavra inteira, sem acento.
+CONCEITOS = (
+    ("sal", r"sal grosso|salgando|\bsal\b|temper\w*|pimenta|\bsalt\w*|season\w*|pepper"),
+    ("afiar_faca", r"afia\w*|chaira|sharpen\w*"),
+    ("faca", r"faca|cortando|corte de carne|fatia\w*|picando|tabua|knife|chop\w*|slic\w*|cutting"),
+    ("grelha", r"churrasc\w*|grelha\w*|picanha|espet\w*|bife|assando carne|barbecue|bbq|grill\w*|steak|skewer\w*"),
+    ("brasa", r"brasa\w*|carvao|fogueira|lareira|chama\w*|fogo|ember\w*|charcoal|bonfire|campfire|fireplace|flame\w*|\bfire\b"),
+    ("fritura", r"frit\w*|frigideira|oleo quente|batata\w*|frying|fried|\bpan\b|sizzl\w*"),
+    ("brinde", r"brind\w*|tacas?|cheers|toast(?:ing)?|clink\w*"),
+    ("abrir_garrafa", r"rolha|champanhe|espumante|abrindo (?:o )?vinho|champagne|cork|opening (?:a )?bottle"),
+    ("abrir_lata", r"abrindo (?:a )?lat\w*|latinha|opening (?:a )?can"),
+    ("gelo", r"gelo|\bice\b"),
+    ("cafe", r"cafe\w*|expresso|coffee|espresso"),
+    ("servir_bebida", r"servindo|enchendo o copo|suco|refrigerante|cerveja|vinho|bebida\w*|drink\w*|pour\w*|juice|beer|wine|soda"),
+    ("pratos", r"mesa posta|mesa de natal|ceia|jantar|almoco|pratos?|talher\w*|dinner|lunch|table setting|feast|plates?|cutlery"),
+    ("panela", r"panelas?|cozinhando|fogao|cooking|stove|saucepan"),
+    ("mexer_tigela", r"mexendo|batendo massa|tigela|receita|stirr\w*|whisk\w*|bowl|dough"),
+    ("mordida", r"mordida|mordendo|comendo|crocante|bite|biting|eating|crunch\w*"),
+    ("pao", r"pao|paes|padaria|bread|bakery"),
+    ("ovo", r"ovos?|eggs?"),
+    ("agua_torneira", r"lavando|torneira|pia|washing|faucet|\bsink\b"),
+    ("carrinho", r"carrinho de compras?|shopping cart|trolley"),
+    ("caixa_registradora", r"caixa registradora|cash register|checkout"),
+    ("moedas", r"moedas?|dinheiro|troco|coins?|money"),
+    ("embalagem", r"embalagem|embalando|sacola\w*|pacote|presente|package|packaging|wrapp\w*|gift|bag"),
+    ("mercado", r"supermercado|mercado|corredor de loja|prateleira\w*|supermarket|grocery|store aisle"),
+    ("coracao", r"coracao batendo|heartbeat"),
+    ("beijo", r"beijo\w*|beijando|kiss\w*"),
+    ("fogos", r"fogos|reveillon|ano novo|firework\w*|new year"),
+    ("balao", r"baloes|balao|aniversario|balloon\w*|birthday"),
+    ("palmas", r"palmas|aplau\w*|plateia|applau\w*|audience"),
+    ("torcida", r"torcida|comemorando|comemoracao|estadio|cheering|celebrat\w*|stadium"),
+    ("foto", r"fotograf\w*|tirando foto|camera fotografica|photographer|taking (?:a )?photo"),
+    ("teclado", r"digitando|computador|notebook|typing|keyboard|laptop"),
+    ("celular", r"celular|smartphone|phone"),
+    ("escrever", r"escrevendo|caneta|lapis|writing|pencil|\bpen\b"),
+    ("folhear", r"folheando|livro|revista|jornal|\bbook|magazine|newspaper"),
+    ("tesoura", r"tesoura|scissors"),
+    ("relogio", r"relogio|clock|\bwatch\b"),
+    ("secador", r"salao de beleza|cabeleireir\w*|secador|hairdresser|hair dryer|barber\w*"),
+    ("academia", r"academia|musculacao|halter\w*|anilha\w*|\bgym\b|dumbbell\w*|weightlifting|workout"),
+    ("bola", r"futebol|bola|basquete|soccer|football|basketball|\bball\b"),
+    ("construcao", r"obra|construcao|furadeira|construction|drill\w*"),
+    ("martelo", r"martelo|marcenaria|hammer\w*|carpent\w*"),
+    ("chuveiro", r"chuveiro|banho|shower"),
+    ("mar", r"praia|\bmar\b|ondas|beach|ocean|waves?|\bsea\b"),
+    ("cachoeira", r"cachoeira|\brio\b|riacho|waterfall|river|stream"),
+    ("chuva", r"chuva|chovendo|\brain\w*"),
+    ("passarinhos", r"passar\w*|jardim|floresta|natureza|fazenda|birds?|garden|forest|nature|farm"),
+    ("moto", r"\bmotos?\b|motocicleta|entregador|motorcycle|scooter|delivery rider"),
+    ("bicicleta", r"bicicleta|bicycle|cycling"),
+    ("carro", r"carros?|estrada|transito|\bcars?\b|driving|road|traffic"),
+    ("cachorro", r"cachorro|\bcao\b|\bdogs?\b|puppy"),
+    ("passos", r"caminhando|andando|walking|footsteps"),
+    ("porta", r"abrindo (?:a )?porta|opening (?:a |the )?door|\bdoor\b"),
+)
+_RE_CONCEITOS = tuple((k, re.compile(rf"\b(?:{r})\b")) for k, r in CONCEITOS)
+EVENTOS = frozenset({"abrir_lata", "abrir_garrafa", "brinde", "gelo", "beijo", "foto", "martelo", "ovo", "balao", "porta", "moedas"})
+APOIO_G_EVENTO, APOIO_G_TEXTURA = -11.0, -15.0     # medido no filme de referência: evento 5 a 15 dB abaixo da fala, textura 13 a 20
+MAX_APOIOS = 16
+
+
+def _plano_texto(x) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(x or "").lower())
+    return re.sub(r"[^a-z0-9 ]+", " ", "".join(c for c in t if not unicodedata.combining(c)))
+
+
+def conceito_de(*textos) -> str | None:
+    """O que a imagem mostra, em um conceito que tem gravação; None se nenhuma palavra casa. O primeiro texto manda (a etiqueta
+    vale mais que a busca)."""
+    for t in textos:
+        t = _plano_texto(t)
+        for k, r in _RE_CONCEITOS:
+            if t.strip() and r.search(t) and por_conceito().get(k):
+                return k
+    return None
+
+
+def vestir_apoios(edl: dict) -> int:
+    """Refaz os sons dos planos de apoio que vieram de fora (`planos[].origem == "apoio"`), NO LUGAR. Sai da lista de planos a cada
+    montagem: plano que o conserto tirou ou moveu leva o som junto. Devolve quantos planos ganharam som."""
+    antes = edl.get("sfx") or []
+    outros = [c for c in antes if (c.get("real") or {}).get("papel") != "foley"]
+    planos = [p for p in edl.get("planos") or [] if isinstance(p, dict) and p.get("origem") == "apoio" and not p.get("janela")]
+    novos: list[dict] = []
+    if ligado() and planos and por_conceito():
+        sem = str(edl.get("projeto") or "")
+        usados: dict[int, int] = {}
+        ultimo = None
+        for p in sorted(planos, key=lambda p: float(p.get("t0") or 0)):
+            res = p.get("reserva") or {}
+            lic = (((edl.get("fontes") or {}).get(p.get("fonte")) or {}).get("licenca") or {}) if isinstance(edl.get("fontes"), dict) else {}
+            k = conceito_de(p.get("etiqueta"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
+            dur = float(p.get("t1") or 0) - float(p.get("t0") or 0)
+            if k is None or dur < 0.3 or len(novos) >= MAX_APOIOS:
+                continue
+            if ultimo is not None and ultimo[0] == k and float(p["t0"]) - ultimo[1]["t"] - ultimo[1]["dur"] < 0.06 and k not in EVENTOS:
+                ultimo[1]["dur"] = round(float(p["t1"]) - ultimo[1]["t"], 3)          # dois planos de brasa colados: um som só, sem emenda
+                continue
+            e = min(por_conceito()[k], key=lambda e: (usados.get(int(e["id"]), 0), _sorteio(sem, k, p.get("id"), e["id"])))
+            usados[int(e["id"])] = usados.get(int(e["id"]), 0) + 1
+            ev = k in EVENTOS
+            c = {"t": round(float(p["t0"]), 3), "som": "ar_sala", "g": APOIO_G_EVENTO if ev else APOIO_G_TEXTURA, "pan": 0, "dur": round(dur, 3),
+                 "real": {"id": int(e["id"]), "familia": "foley", "papel": "foley", "nome": e["n"][:60]}}
+            novos.append(c)
+            ultimo = (k, c)
+    if novos or len(outros) != len(antes):
+        edl["sfx"] = sorted([*outros, *novos], key=lambda c: float(c.get("t") or 0))
+    return len(novos)
 
 
 # ---------------------------------------------------------------- cache e download
@@ -241,9 +371,16 @@ def _baixar(ids: list[int], cfg, sessao=None) -> dict:
     faltam = [i for i in dict.fromkeys(ids) if i in por_id() and no_cache(i, cfg) is None]
     if not faltam:
         return rel
+    marca = pasta(cfg) / ".espera_ate"
+    try:
+        if sessao is None and float(marca.read_text()) > time.time():
+            rel["faltaram"] = [{"id": i, "motivo": "rede lenta há pouco: fica para depois"} for i in faltam]
+            return rel
+    except (OSError, ValueError):
+        pass
     try:
         cache = IX.pasta_cache(cfg)
-        s = sessao or BX.Sessao(cache, teto_bytes=120_000_000, teto_s=150.0)
+        s = sessao or BX.Sessao(cache, teto_bytes=120_000_000, teto_s=REDE_S)
     except OSError as err:                      # sem disco: o filme sai com a reserva
         rel["faltaram"] = [{"id": i, "motivo": f"{type(err).__name__}: {str(err)[:80]}"} for i in faltam]
         return rel
@@ -265,11 +402,18 @@ def _baixar(ids: list[int], cfg, sessao=None) -> dict:
         except Exception as err:  # noqa: BLE001 - uma gravação que não veio nunca derruba o filme
             rel["faltaram"].append({"id": i, "motivo": f"{getattr(err, 'motivo', '') or type(err).__name__}"[:120]})
     rel["bytes"] = s.bytes
+    if rel["faltaram"] and s.resta_s() <= 1.0:
+        try:
+            marca.parent.mkdir(parents=True, exist_ok=True)
+            marca.write_text(str(time.time() + ESPERA_S))
+        except OSError:
+            pass
     return rel
 
 
 def preparar(edl: dict, cfg, sessao=None) -> dict:
     """Deixa no cache as gravações que o filme usa. Só aqui a rede é usada; `montar_sfx` lê o cache."""
+    vestir_apoios(edl)
     ids = [int((c.get("real") or {}).get("id") or 0) for c in edl.get("sfx") or [] if c.get("real")]
     if not ids or not ligado():
         return {"pedidos": 0, "baixados": 0, "faltaram": []}
@@ -286,18 +430,20 @@ def ler(real: dict | None, cfg=None) -> tuple[np.ndarray, float] | None:
     p = no_cache(int(real.get("id") or 0), cfg) if e else None
     if p is None:
         return None
-    x = _abrir(str(p), p.stat().st_mtime)
+    try:
+        st = p.stat()
+        x = _abrir(str(p), st.st_size)
+        if time.time() - st.st_mtime > 3600:
+            os.utime(p)                                     # cache por uso: o mais usado fica
+    except OSError:                                         # outro processo apagou entre uma linha e outra: toca a reserva
+        return None
     if x is None:
         return None
-    try:
-        os.utime(p)
-    except OSError:
-        pass
     return x, max(0.0, float(e["p"]) - float(e["a"]))
 
 
 @functools.lru_cache(maxsize=96)
-def _abrir(arq: str, _mtime: float) -> np.ndarray | None:
+def _abrir(arq: str, _tam: int) -> np.ndarray | None:
     import soundfile as sf
     try:
         x, sr = sf.read(arq, dtype="float32", always_2d=True)

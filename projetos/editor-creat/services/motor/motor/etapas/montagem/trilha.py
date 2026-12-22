@@ -582,6 +582,10 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray,
     fps = float(edl.get("formato", {}).get("fps", 30))
     for c in edl.get("sfx", []) or []:
         gr = SFXG.ler(c.get("real"), cfg)
+        do_apoio = (c.get("real") or {}).get("papel") == "foley"
+        if do_apoio and gr is None:                         # o som do que se vê não tem reserva: imagem muda, nunca um som qualquer
+            reserva.append(int(c["real"]["id"]))
+            continue
         if gr is not None:
             x, pico_s = gr
             origem = "gravado"
@@ -592,13 +596,17 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray,
             if c.get("real"):
                 reserva.append(int(c["real"]["id"]))
             origens[c["som"]] = origem
+        if c.get("dur") and len(x) > int(float(c["dur"]) * SR) > 0:       # o som do plano acaba com ele, com saída curta
+            x = np.array(x[:int(float(c["dur"]) * SR)])
+            r = min(len(x), int(0.12 * SR))
+            x[-r:] *= np.linspace(1, 0, r, dtype=np.float32)[:, None]
         pan = float(c.get("pan", 0) or 0)
         g = 10 ** ((float(c.get("g", -8)) - 1.0) / 20)
         x = x * g * np.array([np.sqrt(0.5 - pan / 2) * 1.414, np.sqrt(0.5 + pan / 2) * 1.414], np.float32)
         t_som = c["t"] + 1 / fps                            # 1 quadro depois: o som casa com o quadro do corte
         if c.get("ancora") == "fim":                        # riser (sfx_variado): o som TERMINA no corte
             i = int(round(t_som * SR)) - len(x)
-        elif pico_s is not None:
+        elif pico_s is not None and not do_apoio:
             # o som do whip é pedido 0,12 s antes do corte (o sopro do kit não tem pico marcado); a gravação tem: pico NO corte
             adianta = 0.12 if (c.get("transicao") or {}).get("fx") == "whip" else 0.0
             i = int(round((t_som + adianta - pico_s) * SR))

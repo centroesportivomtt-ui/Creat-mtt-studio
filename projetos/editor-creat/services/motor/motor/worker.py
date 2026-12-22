@@ -134,24 +134,25 @@ AQUECE_LIVRE_GB = 2.0            # o banco de efeitos nunca disputa o disco com 
 
 def _aquecer_efeitos(cfg, parar: threading.Event | None = None, *, pausa_s: float = AQUECE_PAUSA_S) -> None:
     """22/12: traz para o servidor, aos poucos, as gravações do banco de efeitos (motor/sfx_gravados.py), para o filme não
-    esperar download. Um processo só (trava de arquivo), só com a fila vazia e disco folgado; termina quando a lista acaba."""
+    esperar download. Um processo só (trava de arquivo), só com a fila vazia e disco folgado; termina quando a lista acaba.
+    Rede fora do ar: espera cada vez mais (até 30 min), nunca desiste de vez."""
     import fcntl
+    import pathlib
     import shutil
-
-    from motor import sfx_gravados as SFXG
     try:
-        raiz = SFXG.pasta(cfg)
+        raiz = pathlib.Path(cfg.dados) / "cache" / "efeitos"
         raiz.mkdir(parents=True, exist_ok=True)
         with open(raiz / ".aquecendo.lock", "w") as trava:
             try:
                 fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 return                                           # outro worker já faz
+            from motor import sfx_gravados as SFXG               # só quem pegou a trava carrega o numpy
             con = banco.conectar(cfg.banco)
             try:
                 falhas = 0
                 parar = parar or threading.Event()
-                while falhas < 20 and not parar.wait(pausa_s):
+                while not parar.wait(min(1800.0, pausa_s * 2 ** min(falhas, 6))):
                     ativo = con.execute("SELECT 1 FROM jobs WHERE estado IN ('pendente','rodando') LIMIT 1").fetchone()
                     if ativo or shutil.disk_usage(raiz).free < AQUECE_LIVRE_GB * 1e9:
                         continue
