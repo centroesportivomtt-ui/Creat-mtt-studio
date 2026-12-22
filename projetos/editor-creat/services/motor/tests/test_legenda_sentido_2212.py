@@ -1382,3 +1382,35 @@ def test_a_placa_do_contador_e_obstaculo_para_o_passo_do_rosto():
     placar = {"id": "placar", "modelo": "placar", "de": 3.0, "ate": 60.0, "props": {"total": 10, "mostra": "contador"}}
     (de, ate, caixa), = RO._obstaculos({"motion": [placar]}, 1080, 1920)
     assert (de, ate) == (3.0, 60.0) and tuple(caixa) == tuple(TC.caixa_placar(placar["props"], 1080, 1920))
+
+
+def test_filme_antigo_com_legenda_cinema_mantem_a_paginacao_de_antes():
+    """22/12 (conferência final): 7 EDLs reais já montados, com legenda cinema, mudavam de página ao remontar («trabalhando E aí /
+    eu que» virava «trabalhando E / aí eu que»). Com a prova de filme antigo vale a conta de antes; filme novo usa a de hoje."""
+    from motor.etapas.montagem import overlay as OV
+    ditas = ["sempre", "reais", "hoje", "na", "lá", "de", "aí", "boa", "E"]
+    pal = [[round(0.25 * k, 2), round(0.25 * k + 0.2, 2), w, 0] for k, w in enumerate(ditas)]
+    edl = {"duracao": 6.0, "projeto": "p", "formato": {"w": 1080, "h": 1920}, "motion": [],
+           "legendas": {"modelo": "legenda_cinema", "palavras": pal}, "origem": {"texto_rosto": {"algo": "tr2"}}}
+    por = OV._por_pagina(OV.estilo_do_acervo(edl, "legenda_cinema"), OV.CINEMA_POR_PAGINA)
+    antes = [[w[2] for w in g] for g in OV.paginas_cinema(pal, por, None, nova=False)]
+    assert antes == [["sempre", "reais", "hoje", "na"], ["lá", "de", "aí", "boa", "E"]]
+    assert antes != [[w[2] for w in g] for g in OV.paginas_cinema(pal, por, None)]            # a régua de hoje quebra em outro lugar
+    assert OV.regua_de_antes(edl)
+    pags = [[w["p"] for w in c["props"]["palavras"]] for c in OV.camadas_legenda(edl) if c["modelo"] == "legenda_cinema"]
+    assert pags == antes                                                                       # o filme já montado sai como saía
+
+
+def test_a_fala_de_uma_palavra_so_fica_e_a_sobra_vazia_ao_lado_do_cartao_sai():
+    """22/12 (bateria): «Oi», que é a fala inteira, sumia da legenda padrão junto com a sobra («é» ao lado do cartão)."""
+    from motor.etapas.montagem import overlay as OV
+
+    def legendas(pal, motion=()):
+        edl = {"duracao": 6.0, "projeto": "p", "legendas": {"palavras": pal}, "motion": list(motion)}
+        return [[w["p"] if isinstance(w, dict) else w for w in (c["props"].get("palavras") or [])] for c in OV.cena_do_edl(edl, atras=False)["camadas"]
+                if c["modelo"] == "legenda"]
+    assert len(legendas([[0.1, 0.4, "oi", 0]])) == 1                                             # a fala inteira
+    assert len(legendas([[0.1, 0.4, "oi", 0], [1.6, 1.9, "carne", 0], [1.95, 2.3, "boa", 0]])) == 2    # isolada por pausa: fica
+    cartao = [{"id": "preco_B1_0", "modelo": "palavra_tela", "de": 1.0, "ate": 2.2, "props": {"texto": "R$ 9,99"}}]
+    com = legendas([[0.55, 0.75, "é", 0], [1.0, 1.4, "nove", 0], [1.45, 1.9, "noventa", 0], [3.2, 3.6, "carne", 0], [3.65, 4.0, "boa", 0]], cartao)
+    assert len(com) == 1                                                                         # o «é» colado no preço coberto não é desenhado

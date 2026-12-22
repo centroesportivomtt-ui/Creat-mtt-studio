@@ -386,3 +386,31 @@ def test_olho_sabe_que_tela_de_uma_cor_so_e_defeito():
     s = olho_ia.SISTEMA
     assert "feita de propósito" in s and "TRANSIÇÃO GRÁFICA" in s           # o aviso de hoje continua
     assert "tela INTEIRA de uma cor só" in s and "é DEFEITO" in s and "esconder o corte, nunca o filme" in s
+
+
+def test_a_conferencia_le_o_filme_em_lotes_e_mede_igual(tmp_path, monkeypatch):
+    """22/12 (conferência final): o filme inteiro ficava na memória; em lotes a medida é a mesma, quadro a quadro."""
+    import subprocess
+
+    import numpy as np
+
+    from motor.etapas.qa import tela_cor_unica as TCU
+    arq = tmp_path / "f.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=270x480:r=30:d=0.7",
+                    "-f", "lavfi", "-i", "color=c=0xFFB020:s=270x480:r=30:d=0.5", "-filter_complex", "[0][1]concat=n=2:v=1:a=0",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(arq)], check=True)
+    plano0, cores0 = TCU.quadros_planos(TCU.ler_reduzido(arq, 270, 480))
+    monkeypatch.setattr(TCU, "LOTE", 7)                     # 36 quadros em 6 leituras, a última incompleta
+    plano, cores = TCU.medir_reduzido(arq, 270, 480)
+    assert len(plano) == len(plano0) == 36 and (plano == plano0).all() and np.allclose(cores, cores0)
+    assert plano[-10:].all() and not plano[:15].any()
+    vazio, _ = TCU.medir_reduzido(tmp_path / "nao_existe.mp4", 270, 480)
+    assert len(vazio) == 0                                 # arquivo ilegível: nenhum quadro, sem exceção
+
+
+def test_o_conserto_da_tela_de_uma_cor_nao_cai_com_relatorio_ou_camada_tortos():
+    from motor.etapas import conserto_transicao as CT
+    edl = {"motion": [{"id": "x", "modelo": "transicao", "props": {"hf": "hf_tr_rabisco"}},                    # sem de/ate
+                      {"id": "hftr2", "modelo": "transicao", "de": 1.0, "ate": 3.0, "props": {"hf": "hf_tr_rabisco"}}]}
+    notas, falta = CT.consertar_tela_cor_unica(edl, {"trechos": [{"t": ["a", 2.0]}, {"t": [1.8, 2.4]}]})
+    assert len(notas) == 1 and not falta and [m["id"] for m in edl["motion"]] == ["x"]

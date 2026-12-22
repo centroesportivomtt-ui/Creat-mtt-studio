@@ -39,7 +39,8 @@ O que este módulo faz, tudo função pura sobre a direção, o EDL e as anális
   (`fora_da_conta`) e o resolvedor apara a fala uma palavra e resolve de novo, uma vez (`resolvedor._sem_contagem_na_ponta`);
 - a contagem que o contador mostra sai da legenda mesmo sendo uma só (`contagem_do_placar`, lida por `overlay.sem_contagem_do_filme`);
 - o nome fica até o preço entrar quando o vão é curto, e o resto de frase que o nome ou o preço engolem pela metade (uma ou duas
-  palavras soltas antes, entre ou depois deles) não é desenhado (`sem_sobra_de_produto`);
+  palavras soltas antes, entre ou depois deles) não é desenhado (na junção quem faz isso é `overlay.fora_do_cartao`, da frente da legenda;
+  `sem_sobra_de_produto` ficou só como função, sem chamada);
 - as placas saem pouco depois do último preço (ficavam em 10/10 e 0:00 até o fim do bloco).
 """
 from __future__ import annotations

@@ -24,12 +24,19 @@ def consertar_tela_cor_unica(edl: dict, valor) -> tuple[list[str], list[str]]:
     for x in trechos or []:
         if not isinstance(x, dict) or not isinstance(x.get("t"), list) or len(x["t"]) < 2:
             continue
-        a, b = float(x["t"][0]), float(x["t"][1])
+        try:
+            a, b = float(x["t"][0]), float(x["t"][1])
+        except (TypeError, ValueError):                    # 22/12 (conferência final): relatório com tempo torto não derruba o conserto
+            continue
         onde = f"{a:.2f}-{b:.2f} s".replace(".", ",")
         cam = next((m for m in motion if e_transicao(m) and x.get("camada") and str(m.get("id")) == str(x["camada"])), None)
         if cam is None:                                    # o relatório não disse a camada (ou ela mudou de nome): a que cobre o trecho
-            cam = max((m for m in motion if e_transicao(m) and min(b, float(m["ate"])) - max(a, float(m["de"])) > 0),
-                      key=lambda m: min(b, float(m["ate"])) - max(a, float(m["de"])), default=None)
+            def cobre(m) -> float:                         # camada sem `de`/`ate` legível não cobre nada
+                try:
+                    return min(b, float(m["ate"])) - max(a, float(m["de"]))
+                except (KeyError, TypeError, ValueError):
+                    return 0.0
+            cam = max((m for m in motion if e_transicao(m) and cobre(m) > 0), key=cobre, default=None)
         if cam is None:
             falta.append(f"tela de uma cor só em {onde} sem transição gráfica por cima")
             continue

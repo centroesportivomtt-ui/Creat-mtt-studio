@@ -616,11 +616,40 @@ CINEMA_BASE_CHIP = 0.66    # chip de nome no ar (topo da placa ~1300 px): o bloc
 CINEMA_BASE_SERIE = 0.69   # chip de série no ar (topo da placa ~1365 px): o bloco termina acima
 
 
-def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA, marcas=None) -> list[list]:
+def _paginas_cinema_antes(pal: list, por_pagina: int) -> list[list]:
+    """A paginação da legenda cinema de antes de 22/12, para o filme já montado sair igual (`regua_de_antes`): 7 EDLs reais
+    mudavam de 2 a 6 páginas ao remontar, entre eles um filme aprovado."""
+    frases = []
+    for w in sorted(pal, key=lambda w: w[0]):
+        fr = frases[-1] if frases else None
+        if not fr or w[0] - fr[-1][1] > CINETICA_PAUSA or re.search(r"[.!?]$", str(fr[-1][2])) or (_chave(w) and any(_chave(x) for x in fr)):
+            frases.append([w])
+        else:
+            fr.append(w)
+    out = []
+    for fr in frases:
+        k = -(-len(fr) // por_pagina)
+        pags, a = [], 0
+        for j in range(k):
+            n = len(fr) // k + (1 if j < len(fr) % k else 0)
+            pags.append(fr[a:a + n])
+            a += n
+        for j in range(len(pags) - 1):
+            ult = pags[j][-1]
+            if (len(pags[j]) > 1 and len(pags[j + 1]) < por_pagina and _curta_antes(ult[2])
+                    and not re.search(r"[.,;:!?]$", str(ult[2]).strip()) and not _chave(ult)):
+                pags[j + 1].insert(0, pags[j].pop())
+        out += pags
+    return out
+
+
+def paginas_cinema(pal: list, por_pagina: int = CINEMA_POR_PAGINA, marcas=None, nova: bool = True) -> list[list]:
     """Páginas da legenda cinema, a mesma conta do kit (`paginar` em legenda_cinema.js): frase = quebra em pausa > 0,45 s,
     pontuação final ou 2a palavra-chave; frase maior que `por_pagina` vira páginas equilibradas (7 = 4 + 3, nunca 6 + 1);
     a curta do fim de uma página (sem pontuação, não chave) passa para a seguinte se ela tem vaga. 22/12: marca de fim de frase
     (`marcas`) também abre frase."""
+    if not nova:
+        return _paginas_cinema_antes(pal, por_pagina)
     frases, mole = [], []
     pal = sorted(pal, key=lambda w: w[0])
     M = S.forcas_das_marcas([S._v(w) for w in pal], marcas or ())    # a força da marca antes de cada palavra
@@ -676,7 +705,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     # e virar ali deixava uma página de uma palavra por 0,3 s ("Ruan", sonda de 01/12); a página fica toda abaixo do título
     viradas = [a for a, _ in cartoes]
     paginas = []
-    for g in paginas_cinema(pal, por, marcas):
+    for g in paginas_cinema(pal, por, marcas, nova):
         atual = []
         for w in g:
             if atual and any(atual[-1][0] < a <= w[0] for a in viradas):
@@ -684,7 +713,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
                 atual = []
             atual.append(w)
         paginas.append(atual)
-    paginas = [g for g in paginas if not all(S.vazia(w[2]) for w in g)]
+    paginas = [g for g in paginas if not all((S.vazia if nova else _curta_antes)(w[2]) for w in g)]
     camadas, antes = [], 0.0
     for n, g in enumerate(paginas):
         de = max(0.0, g[0][0] - 0.05, antes)                 # a página aparece inteira na 1a palavra
@@ -785,6 +814,7 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     # 0,25 s dele) não é desenhada e continua em `legendas.palavras` para o QA; a página vira quando o cartão entra e sai
     # quando ele entra por cima.
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
+    todas = pal                                                  # com as que o cartão cobre: é por elas que se sabe o que é sobra
     pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)      # 22/12: nem a sobra da frase que o cartão partiu («É», «do horti»)
     est = estilo_do_acervo(edl, str(lg.get("modelo", "legenda")))      # 16/12 (onda 8): estilo do acervo (legenda e adesivo)
     por = _por_pagina(est, 3)
@@ -811,7 +841,14 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     grupos = S.juntar_frases_curtas(grupos, mole, 3 * por, uma_chave=False)
     if nova:
         # 22/12 (conserto da junção): página só de palavra vazia ou de hesitação («É» 0,21 s na tela) não é desenhada, como na cinética
-        grupos = [g for g in grupos if not all(S.vazia(w[2]) or S.nu(w[2]) in HESITACAO for w in g)]
+        # (bateria de 22/12: o «Oi» que é a fala inteira sumia junto) só a SOBRA sai: a página vazia com outra palavra colada nela
+        # (dita ou coberta pelo cartão); a fala de uma palavra só, isolada por pausa dos dois lados, é desenhada
+        def _sobra(g: list) -> bool:
+            if all(S.nu(w[2]) in HESITACAO for w in g):
+                return True
+            meus = {(w[0], w[1]) for w in g}
+            return any((x[0], x[1]) not in meus and (0 <= g[0][0] - x[1] <= 0.45 or 0 <= x[0] - g[-1][1] <= 0.45) for x in todas)
+        grupos = [g for g in grupos if not (all(S.vazia(w[2]) or S.nu(w[2]) in HESITACAO for w in g) and _sobra(g))]
     camadas, antes = [], 0.0
     for n, g in enumerate(grupos):
         de = max(0.0, g[0][0] - 0.05, antes if nova else 0.0)     # 22/12: nunca duas páginas no ar ao mesmo tempo (como a cinética)

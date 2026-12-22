@@ -107,13 +107,38 @@ def ler_reduzido(final, W: int, H: int) -> np.ndarray:
     return np.frombuffer(r.stdout[: n * w * h * 3], np.uint8).reshape(n, h, w, 3)
 
 
+LOTE = 300                 # quadros por leitura: o filme nunca fica inteiro na memória
+
+
+def medir_reduzido(final, W: int, H: int) -> tuple[np.ndarray, np.ndarray]:
+    """22/12 (conferência final: o filme inteiro na memória dava 330 MB em 3 min e 1 GB em 10): a mesma medida de `quadros_planos`
+    lendo o ffmpeg em lotes de `LOTE` quadros. Devolve (plano[n], cor[n, 3]); só esses 4 números por quadro ficam guardados."""
+    w = LARGURA
+    h = max(2, int(round(H * w / max(1, W) / 2)) * 2)
+    tam = w * h * 3
+    planos, cores = [], []
+    with subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-i", str(final), "-an", "-vf", f"scale={w}:{h}:flags=area",
+                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as pr:
+        while True:
+            buf = pr.stdout.read(tam * LOTE)
+            n = len(buf) // tam
+            if n:
+                p, c = quadros_planos(np.frombuffer(buf[: n * tam], np.uint8).reshape(n, h, w, 3))
+                planos.append(p)
+                cores.append(c)
+            if len(buf) < tam * LOTE:
+                break
+    if not planos:
+        return np.zeros(0, bool), np.zeros((0, 3))
+    return np.concatenate(planos), np.concatenate(cores)
+
+
 def checar(c):
-    pix = ler_reduzido(c.final, c.W, c.H)
-    if not len(pix):
+    plano, cores = medir_reduzido(c.final, c.W, c.H)
+    if not len(plano):
         return {"ok": False, "detalhe": "não li os quadros do filme para medir a tela de uma cor só"}
-    plano, cores = quadros_planos(pix)
     fps = float(c.FPS)
-    dur = len(pix) / fps
+    dur = len(plano) / fps
     res = julgar(trechos_planos(plano, fps), cores, c.edl, dur)
     ruins = res["trechos"]
     evid = []
