@@ -838,12 +838,22 @@ def _assuntos(d: dict | None, pedido: dict | None, nome_projeto: str | None) -> 
     return TIP.assuntos_do_filme(pedido, cliente=_cliente_do_pedido(pedido, nome_projeto), nome_projeto=nome_projeto, direcao=d)
 
 
+def _pediu_letra(texto) -> bool:
+    from motor.etapas.tipografia import pediu_letra
+    return pediu_letra(texto)
+
+
 def _par_na_direcao(d: dict, pedido: dict | None, nome_projeto: str | None, *, evitar=(), semente: str = "", anterior: dict | None = None,
-                    rastro: list | None = None) -> None:
-    """22/12: escolhe o par tipográfico na direção (etapas/tipografia.py). Erro aqui nunca derruba a direção: fica a letra de sempre."""
+                    mudar: bool = False, rastro: list | None = None) -> None:
+    """22/12: escolhe o par tipográfico na direção (etapas/tipografia.py). Erro aqui nunca derruba a direção: fica a letra de sempre.
+    Peça da própria casa fica na letra da marca dela (Anton): o par é para dar cara ao filme do cliente."""
     try:
+        from motor import marca as MARCA
         from motor.etapas import tipografia as TIP
-        for a in TIP.par_na_direcao(d, _assuntos(d, pedido, nome_projeto), evitar=evitar, semente=semente, anterior=anterior):
+        if anterior is None and _cliente_do_pedido(pedido, nome_projeto) == MARCA.SLUG_CASA:
+            d.pop("tipografia", None)
+            return
+        for a in TIP.par_na_direcao(d, _assuntos(d, pedido, nome_projeto), evitar=evitar, semente=semente, anterior=anterior, mudar=mudar):
             if rastro is not None:
                 rastro.append({"tipo": "tipografia", "onde": "filme", "pedido": None, "entrou": (d.get("tipografia") or {}).get("par"),
                                "como": "parente", "motivo": a})
@@ -1533,8 +1543,9 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                            "motivo": f"a escolha no acervo falhou ({type(e).__name__}); ficou o padrão da linguagem"}]
             # 22/12: o par tipográfico do filme (título, apoio e preço), pelo assunto; fica gravado na direção
             _par_na_direcao(d, pedido, nome_projeto, evitar=pares_usados(historico, pedido, correcao, nome_projeto),
-                            semente=str(catalogo.get("projeto") or ""), anterior=_ant if isinstance(_ant, dict) and not recriacao else None,
-                            rastro=rastro)
+                            semente=str(catalogo.get("projeto") or ""),
+                            anterior=(_ant if isinstance(_ant, dict) else {}) if correcao and not recriacao else None,
+                            mudar=_pediu_letra((correcao or {}).get("reprovacao")), rastro=rastro)
             if rastro:
                 rastros.append((d, rastro))
         t_res = time.monotonic()

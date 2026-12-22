@@ -304,3 +304,30 @@ def test_pares_dos_ultimos_filmes_nao_se_repetem():
          {"projeto": "b", "versao": 1, "cliente": "super-kal", "direcao": {}}]
     assert D.pares_usados(h, {"cliente": "Super Kal"}, None) == ["feira_livre"]
     assert D.pares_usados(h, {"cliente": "Super Kal", "texto": "igual ao anterior"}, None) == []
+
+
+# ---------------- revisão de 22/12
+def test_correcao_nunca_troca_a_letra_sem_o_dono_pedir():
+    for anterior, espera in (({"tipografia": {"par": "mesa_posta"}}, {"par": "mesa_posta"}), ({"blocos": []}, None), ({}, None)):
+        d = {"tipografia": {"par": "humor_de_balcao"}}                    # o diretor escreveu outro par num ajuste que não falou de letra
+        T.par_na_direcao(d, ["comida"], semente="p", anterior=anterior)
+        assert d.get("tipografia") == espera
+    d = {}
+    T.par_na_direcao(d, ["comida"], semente="p", anterior={"tipografia": {"par": "mesa_posta"}}, mudar=True)
+    assert d["tipografia"]["par"] != "mesa_posta"
+    assert T.pediu_letra("troca essa fonte, tá feia") and T.pediu_letra("Letra maior") and not T.pediu_letra("troca a palavra peru por frango")
+
+
+def test_titulo_de_todo_par_sai_grande():
+    from motor.etapas.montagem import texto_caixas as TC
+    for ident, par in T.pares().items():
+        assert min(TC.tamanho_gancho({"linhas": ["PROMOÇÃO DE HOJE"], "fonte": par["titulo"]})) >= 70, ident
+
+
+def test_peca_da_casa_fica_na_letra_da_marca():
+    from motor.etapas import direcao as D
+    d = {"tipografia": {"par": "humor_de_balcao"}, "gancho": {"linhas": ["OFERTA"]}}
+    D._par_na_direcao(d, {"texto": "vídeo da creat.MTT sobre promoção no açougue"}, None, semente="p")
+    casa = D._cliente_do_pedido({"texto": "vídeo da creat.MTT sobre promoção no açougue"}, None)
+    from motor import marca
+    assert (casa == marca.SLUG_CASA) == ("tipografia" not in d)

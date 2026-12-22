@@ -143,20 +143,31 @@ def escolher_par(assuntos, *, evitar=(), semente: str = "", pedido: str | None =
     return esc, f"{aviso}; entrou «{esc}»" if aviso else ""
 
 
-def par_na_direcao(d: dict, assuntos, *, evitar=(), semente: str = "", anterior: dict | None = None) -> list[str]:
-    """Grava `d.tipografia.par` numa direção NOVA e devolve os avisos. Correção de um filme entregue herda o que ele tinha: com
-    par, o mesmo par; sem par, continua sem (o filme não troca de letra num ajuste que não falou de letra)."""
+_PEDIU_LETRA = re.compile(r"\b(?:letras?|fontes?|tipografias?|letreiros?)\b")
+
+
+def pediu_letra(texto) -> bool:
+    """O dono falou da letra na correção («troca essa fonte», «letra mais grossa»): só aí o par do filme muda."""
+    return bool(_PEDIU_LETRA.search(_sem_acento(str(texto or "")).lower()))
+
+
+def par_na_direcao(d: dict, assuntos, *, evitar=(), semente: str = "", anterior: dict | None = None, mudar: bool = False) -> list[str]:
+    """Grava `d.tipografia.par` numa direção NOVA e devolve os avisos. Correção de um filme (`anterior`: a direção dele, {} quando ela
+    não existe mais) herda o que ele tinha, mesmo que o diretor escreva outro par: com par, o mesmo; sem par, continua sem. O filme só
+    troca de letra quando o dono falou de letra (`mudar`)."""
     if not isinstance(d, dict):
         return []
     t = d.get("tipografia") if isinstance(d.get("tipografia"), dict) else {}
     if isinstance(anterior, dict):
         velho = anterior.get("tipografia")
-        if not t.get("par"):
-            if isinstance(velho, dict) and velho.get("par"):
+        velho_par = velho.get("par") if isinstance(velho, dict) else None
+        if not mudar:
+            if velho_par:
                 d["tipografia"] = dict(velho)
             else:
                 d.pop("tipografia", None)
             return []
+        evitar = [*(evitar or ()), *([velho_par] if velho_par else [])]
     esc, aviso = escolher_par(assuntos, evitar=evitar, semente=semente, pedido=t.get("par"))
     if esc:
         d["tipografia"] = {"par": esc}

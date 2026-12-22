@@ -247,7 +247,7 @@
   },
   "vitrine_de_moda": {
    "nome": "Vitrine de moda",
-   "titulo": "syne",
+   "titulo": "playfair_black",
    "apoio": "outfit",
    "preco": "unbounded",
    "serve": [
@@ -259,7 +259,7 @@
     "comida",
     "esporte"
    ],
-   "motivo": "Larguíssima de editorial de moda; o preço vai na Unbounded porque a Syne tem algarismo que desce da linha."
+   "motivo": "Serifa preta de capa de revista de moda, com apoio geométrico; o preço vai na Unbounded, larga e moderna."
   }
  }
 }
