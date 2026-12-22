@@ -338,6 +338,17 @@ def palavra_dentro(pal: list | None, s: float, s0: float, onde: str) -> tuple[bo
     return True, f"«{str(w[2]).strip()}» começa depois do corte"
 
 
+def pontas_de_fora(edl: dict) -> dict:
+    """22/12: {(id da peça, "fim"|"inicio"): ponto na fonte} das pontas que o conserto aparou para fora da voz de outra pessoa
+    (`origem.pontas_firmes` com `voz_de_fora`). O que soa colado depois delas é essa voz: a marca só abre a régua do diálogo, que
+    MEDE de novo que é outra pessoa, que o corte está no vale e que a palavra ficou inteira (`colada_em_outra`)."""
+    out = {}
+    for x in (edl.get("origem") or {}).get("pontas_firmes") or []:
+        if isinstance(x, dict) and x.get("voz_de_fora") and isinstance(x.get("s"), (int, float)):
+            out[(x.get("id"), "fim" if x.get("ponta") == "s1" else "inicio")] = float(x["s"])
+    return out
+
+
 def colada_em_outra(c, v: dict, onde: str, env: dict, off: float, pal: list | None) -> tuple[bool, str]:
     """Diálogo: a ponta `onde` da peça `v` encosta na fala de OUTRA pessoa, com o corte no vale e a palavra inteira?"""
     from motor.etapas.qa import voz_externa as VE
@@ -553,11 +564,18 @@ def checar(c):
     probs = [p for p in probs if (p["id"], p["onde"]) not in pontas_pedidas]
     probs += [p for e in emendas_med for p in e.pop("_probs")]
     dialogo = []
-    if str((c.edl.get("origem") or {}).get("vozes") or "auto") == "varias" and probs:                   # diálogo: fala colada de outra pessoa com o corte no vale
+    varias = str((c.edl.get("origem") or {}).get("vozes") or "auto") == "varias"
+    de_fora = {} if varias else pontas_de_fora(c.edl)       # 22/12: a ponta que o conserto tirou de cima de voz de fora, idem
+    if probs and (varias or de_fora):                       # diálogo: fala colada de outra pessoa com o corte no vale
         vid = {v["id"]: v for v in voz}
         resto = []
         for p in probs:
             v = vid[p["id"]]
+            if not varias:
+                s_p = fim_na_fonte(v) if p["onde"] == "fim" else float(v["s0"])
+                if abs(de_fora.get((p["id"], p["onde"]), -9.0) - s_p) > 0.02:
+                    resto.append(p)
+                    continue
             if p.get("regua") == "emenda_pedida":           # a régua da emenda pedida não vira diálogo colado
                 resto.append(p)
                 continue

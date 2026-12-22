@@ -321,6 +321,42 @@ def cena_do_som_direto(c, p: dict, voz: list[dict]) -> dict:
     return fim({"aceito": True, "motivo": "a conversa do som direto é o próprio diálogo da cena", "medida": medida})
 
 
+def referencia_do_filme(pecas: list[dict], trechos: dict) -> tuple[float | None, dict]:
+    """(tom da voz principal do filme, {fonte: nível da fala dela}) medidos nas peças que se ouvem."""
+    ref = audio_fala.referencia([trechos[v["id"]] for v in pecas], SR_FALA) or {}
+    return ref.get("f0"), {fid: (audio_fala.referencia([trechos[v["id"]] for v in pecas if v["fonte"] == fid], SR_FALA) or {}).get("nivel")
+                           for fid in {v["fonte"] for v in pecas}}
+
+
+def vozes_na_peca(x: np.ndarray, f0_ref: float | None, nf: float | None) -> list[tuple]:
+    """A régua 1a numa peça (`x` = o trecho dela na fonte): [(trecho de `audio_fala`, régua, motivo, medida, é só pelo tom)]. A mesma
+    conta para a conferência e para o conserto que apara a ponta (22/12: `conserto_local.aparar_voz_de_fora` mede de novo)."""
+    out: list[tuple] = []
+
+    def ja_tem(r):
+        m = (r["a"] + r["b"]) / 2
+        return any(t["a"] - 0.055 <= m <= t["b"] + 0.055 for t, *_ in out)
+    for r in audio_fala.vozes_de_fora(x, SR_FALA, continuidade=True):
+        out.append((r, "nivel_tom", "longe do microfone" if r["motivo"] == "longe" else "tom de outra pessoa",
+                    f"{r['nivel']:.0f} dB contra {r['fala']:.0f} dB da fala, F0 {r['f0']} Hz contra {r['f0_fala']} Hz", r["motivo"] == "tom"))
+    if not f0_ref:
+        return out
+    # a peça inteira pode ser a outra pessoa: compara com a voz principal do filme (tom) e com o nível dela na fonte
+    nv = (audio_fala.referencia([x], SR_FALA) or {}).get("nivel")              # peça curta demais: sem medida, não é "longe"
+    longe_demais = nf is not None and nv is not None and nv < nf - LONGE_GLOBAL_DB
+    for r in audio_fala.vozes_de_fora(x, SR_FALA, continuidade=True, ref={"f0": f0_ref, "nivel": nf if longe_demais else None}):
+        if not ja_tem(r):
+            out.append((r, "voz_do_filme", "longe do microfone" if r["motivo"] == "longe" else "tom de outra pessoa",
+                        f"{r['nivel']:.0f} dB contra {r['fala']:.0f} dB da fala na fonte, F0 {r['f0']} Hz contra {int(f0_ref)} Hz da voz principal do filme",
+                        r["motivo"] == "tom"))
+    # voz longe que o limiar de vozeamento não pega (eco): linha de tom estável bem mais grave que a voz principal
+    for r in audio_fala.tom_estavel(x, SR_FALA, nivel_fala=nf):
+        if r["f0"] < RAZAO_TOM * f0_ref and not ja_tem(r):
+            out.append((r, "tom_fraco", "tom de outra pessoa, voz fraca (pausa ou começo da peça)",
+                        f"F0 {r['f0']} Hz contra {int(f0_ref)} Hz da voz principal, {r['b'] - r['a']:.2f} s", True))
+    return out
+
+
 def checar(c):
     from motor.etapas import falante as F
     voz = sorted(c.edl.get("voz") or [], key=lambda v: v["t0"])
@@ -348,10 +384,7 @@ def checar(c):
     for v in voz:
         x, off = c.audio_fonte(v["fonte"], SR_FALA)
         trechos[v["id"]] = _trecho(x, SR_FALA, v["s0"] - off, v["s1"] - off)
-    ref = audio_fala.referencia([trechos[v["id"]] for v in ouvidas], SR_FALA) or {}
-    nivel_fonte = {fid: (audio_fala.referencia([trechos[v["id"]] for v in ouvidas if v["fonte"] == fid], SR_FALA) or {}).get("nivel")
-                   for fid in {v["fonte"] for v in ouvidas}}
-    f0_ref = ref.get("f0")
+    f0_ref, nivel_fonte = referencia_do_filme(ouvidas, trechos)
     fatia = _fatia_principal(ouvidas, trechos, f0_ref)
     tom_reprova = modo == "uma" or (modo != "varias" and fatia >= PRINCIPAL_MIN)
 
@@ -364,34 +397,9 @@ def checar(c):
             a["razao_tom"] = round(float(r["f0"]) / float(r["f0_fala"]), 3)
         (permitidos if de_tom and not tom_reprova else achados).append(a)
 
-    def ja_tem(vid, r):
-        return any(a["id"] == vid and a["s"][0] - 0.05 <= r["s"] and r["s"] <= a["s"][1] + 0.05 for a in achados + permitidos)
-
     for v in ouvidas:
-        x = trechos[v["id"]]
-        local = audio_fala.vozes_de_fora(x, SR_FALA, continuidade=True)
-        for r in local:
-            achado(v, r, "nivel_tom", "longe do microfone" if r["motivo"] == "longe" else "tom de outra pessoa",
-                   f"{r['nivel']:.0f} dB contra {r['fala']:.0f} dB da fala, F0 {r['f0']} Hz contra {r['f0_fala']} Hz",
-                   de_tom=r["motivo"] == "tom")
-        if not f0_ref:
-            continue
-        # a peça inteira pode ser a outra pessoa: compara com a voz principal do filme (tom) e com o nível dela na fonte
-        nf = nivel_fonte.get(v["fonte"])
-        nv = (audio_fala.referencia([x], SR_FALA) or {}).get("nivel")          # peça curta demais: sem medida, não é "longe"
-        longe_demais = nf is not None and nv is not None and nv < nf - LONGE_GLOBAL_DB
-        glob = audio_fala.vozes_de_fora(x, SR_FALA, continuidade=True, ref={"f0": f0_ref, "nivel": nf if longe_demais else None})
-        for r in glob:
-            if ja_tem(v["id"], {"s": v["s0"] + (r["a"] + r["b"]) / 2}):
-                continue
-            achado(v, r, "voz_do_filme", "longe do microfone" if r["motivo"] == "longe" else "tom de outra pessoa",
-                   f"{r['nivel']:.0f} dB contra {r['fala']:.0f} dB da fala na fonte, F0 {r['f0']} Hz contra {int(f0_ref)} Hz da voz principal do filme",
-                   de_tom=r["motivo"] == "tom")
-        # voz longe que o limiar de vozeamento não pega (eco): linha de tom estável bem mais grave que a voz principal
-        for r in audio_fala.tom_estavel(x, SR_FALA, nivel_fala=nf):
-            if r["f0"] < RAZAO_TOM * f0_ref and not ja_tem(v["id"], {"s": v["s0"] + (r["a"] + r["b"]) / 2}):
-                achado(v, r, "tom_fraco", "tom de outra pessoa, voz fraca (pausa ou começo da peça)",
-                       f"F0 {r['f0']} Hz contra {int(f0_ref)} Hz da voz principal, {r['b'] - r['a']:.2f} s", de_tom=True)
+        for r, *resto in vozes_na_peca(trechos[v["id"]], f0_ref, nivel_fonte.get(v["fonte"])):
+            achado(v, r, *resto)
     # peça "sem fala que se ouça": se o que soa ali é uma voz de tom diferente, é voz de fora (motivo certo), não só NÃO VERIFICADO
     if f0_ref:
         for v in [v for v in voz if v["id"] in sem_som]:
