@@ -398,8 +398,9 @@ def trecho_wav(s: Sessao, url: str, ini_s: float, dur_s: float, tam_indice: int 
     return _wav(h["fmt"], dados), info
 
 
-def arquivo_inteiro(s: Sessao, url: str, md5: str | None, tam_indice: int | None) -> tuple[bytes, dict]:
-    """Arquivo inteiro (FLAC ou WAV pequeno do pontual), conferido pelo MD5 do índice."""
+def arquivo_inteiro(s: Sessao, url: str, md5: str | None, tam_indice: int | None, sha256: str | None = None) -> tuple[bytes, dict]:
+    """Arquivo inteiro (FLAC ou WAV pequeno do pontual), conferido pelo MD5 do índice e, quando a ficha traz (gravação CC0), pelo
+    SHA-256."""
     if not md5 or not tam_indice:
         raise Indisponivel("sem MD5 ou tamanho no índice para conferir o arquivo inteiro", pendente=False)
     resp = s.abrir(url)
@@ -414,7 +415,9 @@ def arquivo_inteiro(s: Sessao, url: str, md5: str | None, tam_indice: int | None
     dados = s.ler(resp, int(tam_indice))
     if hashlib.md5(dados).hexdigest() != str(md5).lower():
         raise Indisponivel("o MD5 do arquivo baixado não bate com o do índice: descartado")
-    return dados, {"verificacao": "md5", "bytes": len(dados)}
+    if sha256 and hashlib.sha256(dados).hexdigest() != str(sha256).lower():
+        raise Indisponivel("o SHA-256 do arquivo baixado não bate com o da ficha CC0: descartado")
+    return dados, {"verificacao": "md5", "bytes": len(dados), **({"sha256": str(sha256).lower()} if sha256 else {})}
 
 
 def decodificar(dados: bytes):

@@ -34,7 +34,8 @@ def test_nenhum_audio_no_repositorio():
 def test_toda_gravacao_dos_conceitos_existe_e_a_ficha_acompanha():
     usados = {i for i in CO.ids() if i >= 900001}
     com_ficha = {i for i in usados if IX.ficha_cc0(i)}
-    assert usados and usados == com_ficha and IX.ficha_cc0(101) is None
+    assert usados and usados == com_ficha and IX.ficha_cc0(101) is None and IX.sha256_cc0(101) is None
+    assert all(len(IX.sha256_cc0(i)) == 64 for i in usados)
 
 
 def test_licenca_de_cada_som_chega_na_entrega(tmp_path):

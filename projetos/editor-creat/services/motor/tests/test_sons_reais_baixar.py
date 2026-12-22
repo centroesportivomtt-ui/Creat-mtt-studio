@@ -1,4 +1,5 @@
 """M6: download educado e cache dos sons reais, contra um servidor HTTP LOCAL (nenhum teste sai para a internet)."""
+import hashlib
 import io
 import json
 import threading
@@ -251,3 +252,30 @@ def test_som_acusado_uma_vez_e_ouvido_de_novo_depois_da_semana(banco, cfg, ouvid
     rel = SR.preparar({"sons_reais": [it]}, cfg)
     assert [x["id_banco"] for x in rel["itens"]] == [101] and len(ouvido.chamadas) == n + 1
     assert SR.ler_com_voz(cache) == set()
+
+
+def test_limpo_pela_regua_anterior_com_fala_no_som_e_ouvido_de_novo(banco, cfg, ouvido):
+    """A régua 2 deixava passar a frase repetida: quem tinha fala medida volta a ser ouvido uma vez pela régua nova."""
+    con = _con()
+    it = item_de(con, [101])
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"]
+    p = SR.ler_cache(SR.pasta_cache(cfg), it)[0].with_suffix(".json")
+    d = json.loads(p.read_text())
+    d["voz"].update(regra=2, fala_s=1.66)
+    p.write_text(json.dumps(d))
+    ouvido.com_voz = {"101"}
+    assert SR.preparar({"sons_reais": [it]}, cfg)["itens"] == [] and SR.ler_com_voz(SR.pasta_cache(cfg)) == {101}
+
+
+@pytest.mark.parametrize("certo", [True, False])
+def test_arquivo_inteiro_cc0_confere_o_sha256_da_ficha(banco, cfg, ouvido, monkeypatch, certo):
+    con = _con()
+    it = item_de(con, [107], papel="pontual", t0=2.0, t1=4.0, desc="porta-malas abrindo")
+    assert it["trecho"] is None
+    sha = hashlib.sha256(banco["audio"][(107, "wav")][1]).hexdigest() if certo else "0" * 64
+    monkeypatch.setattr(IX, "sha256_cc0", lambda i, jsonl=None: sha)
+    rel = SR.preparar({"sons_reais": [it]}, cfg)
+    if certo:
+        assert rel["itens"] and SR.ler_cache(SR.pasta_cache(cfg), it)[1]["sha256_fonte"] == sha
+    else:
+        assert rel["itens"] == [] and "SHA-256" in rel["faltaram"][0]["motivo"] and SR.ler_cache(SR.pasta_cache(cfg), it) is None

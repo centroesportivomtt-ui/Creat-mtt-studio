@@ -6,7 +6,9 @@ ia para a lista negra para sempre. Medido em 22/12 com 40 sons sem ninguém que 
 com o transcritor) não ouviu fala em nenhum, e a segunda escuta trocou de frase.
 
 O que conta como voz:
-- PALAVRAS: as que sobram depois de tirar a confiança baixa, a frase-fantasma conhecida e o laço (a mesma frase se repetindo);
+- PALAVRAS: as que sobram depois de tirar a confiança baixa, a frase-fantasma conhecida e o laço (a mesma frase se repetindo).
+  Com fala no som, a frase parecida com fantasma é gente ("assista o vídeo da nossa loja"), e a frase repetida que as duas
+  escutas leem igual também (o pregoeiro: "Cacau em pó, gente! Cacau em pó, gente!");
 - FALA: segundos em que o Silero ouve fala humana (não entende palavra; também ouve torcida e bebê).
 Voz confirmada = duas provas: palavras críveis com a fala do Silero (duas bastam), ou três palavras que uma segunda escuta (outra
 janela, outro volume) repete. Fala gritada ou sobre música, que o Silero às vezes perde, cai na segunda escuta. Uma prova só vira
@@ -19,7 +21,7 @@ import re
 
 import numpy as np
 
-REGRA = 2                          # versão da régua: o que foi julgado por outra é ouvido de novo
+REGRA = 3                          # versão da régua: o que foi julgado por outra é ouvido de novo
 PALAVRAS = 3                       # a mesma régua do tom_sala_sem_voz
 PALAVRAS_COM_FALA = 2             # com fala ouvida pelo Silero, duas palavras já são alguém falando ("bonus points!")
 FALA_MIN_S = 0.35                  # Silero: menos que isto é estalo parecido com sílaba (o maior falso medido foi 0,1 s)
@@ -30,6 +32,10 @@ FANTASMAS = re.compile(
     r"amara ?org|\blegendas?\b|legendad[oa]|transcricao e|obrigad[oa] por (?:assistir|ver)|inscreva se|se inscreva|deixe (?:o )?seu like|ative o sininho|"
     r"ate o proximo video|(?:no|um|o|neste|nesse) (?:proximo )?video\b|o que e(?: que e)? isso|^(?:e )?(?:e )?ai(?: (?:pessoal|gente|galera))?$|tchau tchau|musica de fundo|"
     r"thanks for watching|subscribe|subtitles")
+
+
+# ninguém diz isto em voz alta: é fantasma até com fala no som
+FANTASMAS_SEMPRE = re.compile(r"amara ?org|legendas? (?:e legendas? )?(?:pela comunidade|por \w+)|subtitles by")
 
 
 def normalizar(t: str) -> str:
@@ -62,15 +68,21 @@ def _uma_so(p: str) -> bool:
     return bool(re.search(r"(.)\1{3,}", p)) or (len(p) >= 4 and len(set(p)) <= 2)
 
 
-def palavras_criveis(tr: dict | None, conf_min: float) -> tuple[list[str], list[str]]:
-    """(todas as palavras com confiança, as que sobram sem fantasma e sem laço)."""
+def palavras_criveis(tr: dict | None, conf_min: float, fala: float | None = None) -> tuple[list[str], list[str]]:
+    """(todas as palavras com confiança, as que sobram sem fantasma e sem laço). `fala`: segundos que o Silero ouviu. Sem fala, o
+    trecho com frase-fantasma cai inteiro; com fala, cai só a frase e o resto conta ("se inscreva" no sorteio da nossa loja). Trecho
+    que é só fantasma ("o que é isso?") cai sempre: a confiança corta palavra do meio e o caco pareceria fala."""
+    ouviu = fala is not None and fala >= FALA_MIN_S
     todas, boas = [], []
     for s in (tr or {}).get("segmentos") or []:
         ws = [(normalizar(str(w[2])), w[3] if len(w) > 3 and w[3] is not None else 1.0) for w in s.get("palavras") or []]
         ps = [x for w, c in ws if w and c >= conf_min for x in w.split()]
         todas += ps
-        if not FANTASMAS.search(normalizar(s.get("texto") or "")):
-            boas += [p for p in ps if not _uma_so(p)]
+        texto = normalizar(s.get("texto") or "")
+        so_fantasma = not [p for p in FANTASMAS.sub(" ", texto).split() if len(p) >= 3 and p not in ("que", "isso")]
+        if FANTASMAS_SEMPRE.search(texto) or (FANTASMAS.search(texto) and (so_fantasma or not ouviu)):
+            continue
+        boas += [p for p in FANTASMAS.sub(" ", " ".join(ps)).split() if not _uma_so(p)]
     return todas, sem_laco(boas)
 
 
@@ -122,4 +134,6 @@ def julgar(todas: list[str], boas: list[str], fala: float | None, ouvir_de_novo)
         return {**r, "veredito": "duvida", "palavras": len(boas), "texto": " ".join(boas), "motivo": "as escutas leram coisas diferentes, sem fala no som"}
     if len(boas2) >= PALAVRAS:                                      # fala clara que só a segunda escuta leu
         return {**r, "veredito": "voz", "palavras": len(boas2), "texto": " ".join(boas2), "motivo": f"{fala} s de fala e palavras na segunda escuta"}
+    if len(todas) >= PALAVRAS and concorda(todas, todas2) and not FANTASMAS_SEMPRE.search(" ".join(todas)):      # repetida, mas dita: o pregoeiro
+        return {**r, "veredito": "voz", "palavras": len(todas), "texto": " ".join(todas), "motivo": f"{fala} s de fala e a mesma frase nas duas escutas"}
     return {**r, "motivo": f"{fala} s de fala sem palavra que se entenda"}

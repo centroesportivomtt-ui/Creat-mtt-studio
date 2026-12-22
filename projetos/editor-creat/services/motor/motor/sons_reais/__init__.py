@@ -318,7 +318,7 @@ def guardar(cache: pathlib.Path, c: dict, dados: bytes, info: dict, papel: str |
     os.replace(tmp, arq)
     meta = {"id_banco": int(c["id_banco"]), "md5_fonte": c.get("md5"), "formato": c["formato"], "trecho": c.get("trecho"),
             "sha256_local": _sha256(arq), "canais": canais, "taxa": int(taxa), "bits": bits or info.get("bits"),
-            "verificacao": info.get("verificacao"), "md5": c.get("md5") if info.get("verificacao") == "md5" else None,
+            "verificacao": info.get("verificacao"), "md5": c.get("md5") if info.get("verificacao") == "md5" else None, "sha256_fonte": info.get("sha256"),
             "duracao_s": round(len(x) / SR, 3), "voz": {"palavras": None, "verificado": False}, "baixado_em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     _gravar_json(meta_p, meta)
     return arq, meta
@@ -374,7 +374,7 @@ def _lista_voz(cache: pathlib.Path) -> dict:
     ser ouvido, agora com duas provas, antes de entrar em qualquer filme."""
     try:
         d = json.loads((cache / "com_voz.json").read_text(encoding="utf-8"))
-        return {str(int(k)): dict(v) for k, v in (d.get("medidas") or {}).items()} if d.get("regra") == VZ.REGRA else {}
+        return {str(int(k)): dict(v) for k, v in (d.get("medidas") or {}).items()} if int(d.get("regra") or 0) >= 2 else {}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
 
@@ -442,16 +442,18 @@ def ouvir_voz(arq: pathlib.Path, transcritor, tmp: pathlib.Path, conf_min: float
     x = np.clip(x * g, -1, 1).astype(np.float32)
     tmp.mkdir(parents=True, exist_ok=True)
 
+    fala = VZ.fala_s(x, sr)
+
     def escutar(y, n):
         alvo = tmp / f"_voz_{arq.stem}_{os.getpid()}_{n}.wav"
         sf.write(str(alvo), y, sr, subtype="PCM_16")
         try:
-            return VZ.palavras_criveis(transcritor.transcrever(alvo, idioma="pt", palavras=True), conf_min)
+            return VZ.palavras_criveis(transcritor.transcrever(alvo, idioma="pt", palavras=True), conf_min, fala)
         finally:
             alvo.unlink(missing_ok=True)
     try:
         todas, boas = escutar(x, 1)
-        r = VZ.julgar(todas, boas, VZ.fala_s(x, sr), lambda: escutar(VZ.segunda_janela(x, sr), 2))
+        r = VZ.julgar(todas, boas, fala, lambda: escutar(VZ.segunda_janela(x, sr), 2))
     except BaseException as e:  # noqa: BLE001 - MemoryError incluso; interrupção do processo sobe
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
@@ -581,7 +583,7 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
                 try:
                     with s.trava():
                         if c.get("trecho") is None:
-                            dados, info = BX.arquivo_inteiro(s, c["url"], c.get("md5"), c.get("tam"))
+                            dados, info = BX.arquivo_inteiro(s, c["url"], c.get("md5"), c.get("tam"), sha256=IX.sha256_cc0(c["id_banco"]))
                         else:
                             if c["formato"] != "wav":
                                 raise BX.Indisponivel("trecho só existe em WAV", pendente=False)
@@ -604,7 +606,8 @@ def preparar(edl: dict, cfg, *, transcritor=None, sessao: BX.Sessao | None = Non
             arq, meta = hit
             voz = meta.get("voz") or {}
             acusado = int(voz.get("palavras") or 0) >= PALAVRAS_VOZ
-            if not voz.get("verificado") or (acusado and (voz.get("regra") != VZ.REGRA or time.time() - float(voz.get("quando") or 0) >= CONFIRMA_S)):
+            outra_regra = voz.get("regra") != VZ.REGRA and (acusado or float(voz.get("fala_s") or 0) >= VZ.FALA_MIN_S)
+            if not voz.get("verificado") or outra_regra or (acusado and time.time() - float(voz.get("quando") or 0) >= CONFIRMA_S):
                 voz = ouvir_voz(arq, tr(), cache / "tmp")       # nunca ouvido, ou acusado pela régua antiga ou noutro dia: outra escuta
                 if voz.get("verificado"):
                     meta["voz"] = {**{k: voz.get(k) for k in ("palavras", "verificado", "texto", "veredito", "fala_s", "regra")}, "quando": time.time()}

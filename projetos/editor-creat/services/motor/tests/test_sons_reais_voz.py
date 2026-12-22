@@ -21,8 +21,8 @@ def _julgar(primeira, fala, segunda=(), conf=0.8):
 
     def de_novo():
         chamou.append(1)
-        return VZ.palavras_criveis(_tr(*segunda, conf=conf), 0.4)
-    return VZ.julgar(*VZ.palavras_criveis(_tr(*primeira, conf=conf), 0.4), fala, de_novo), bool(chamou)
+        return VZ.palavras_criveis(_tr(*segunda, conf=conf), 0.4, fala)
+    return VZ.julgar(*VZ.palavras_criveis(_tr(*primeira, conf=conf), 0.4, fala), fala, de_novo), bool(chamou)
 
 
 # (gravação, 1ª escuta, fala em segundos, 2ª escuta)
@@ -60,6 +60,37 @@ def test_fala_inventada_nao_acusa_o_som(nome, a, fala, b):
 def test_voz_de_verdade_continua_barrada(a, fala, b, motivo):
     r, _ = _julgar(a, fala, b)
     assert r["veredito"] == "voz" and r["palavras"] >= VZ.PALAVRAS and motivo in r["motivo"], r
+
+
+# revisão de 22/12: com o Silero ouvindo fala, repetir não é laço e parecer fantasma não é fantasma
+@pytest.mark.parametrize("a,fala,b", [
+    (["Cacau em pó, gente!"] * 2, 1.66, ["Cacau em pó, gente! Cacau em pó, gente!"]),                          # medido com fala real repetida
+    (["Fala guerreiro!"] * 3, 1.76, ["Fala guerreiro!"] * 3),
+    (["olha a oferta olha a oferta olha a oferta"], 3.0, ["olha a oferta olha a oferta olha a oferta"]),       # pregoeiro
+    (["é dez reais é dez reais é dez reais"], 3.0, ["é dez reais é dez reais"]),
+    (["assista o vídeo da nossa loja e aproveite o desconto"], 3.0, []),
+    (["se inscreva no sorteio de natal da nossa loja"], 3.0, []),
+    (["gente o que é isso olha o preço desse arroz"], 3.0, []),
+])
+def test_repetir_ou_parecer_fantasma_com_fala_no_som_e_voz(a, fala, b):
+    r, _ = _julgar(a, fala, b)
+    assert r["veredito"] == "voz" and r["palavras"] >= VZ.PALAVRAS and r["texto"], r
+
+
+@pytest.mark.parametrize("a,fala,b", [
+    (["Legendas pela comunidade de Amara.org"], 2.0, ["Legendas pela comunidade de Amara.org"]),                # ninguém diz isto
+    (["isso, o que é isso, o que é isso, o que é isso, o que é isso"], 0.48, ["o que é isso, o que é isso"]),   # festa 900014
+    (["Cacau em pó, gente!"] * 2, 0.0, ["quente quente quente"]),                                               # sem fala, laço é laço
+])
+def test_burburinho_com_fantasma_continua_limpo(a, fala, b):
+    assert _julgar(a, fala, b)[0]["veredito"] == "limpo"
+
+
+def test_caco_de_fantasma_cortado_pela_confianca_nao_e_palavra():
+    """Festa 900014: o Silero ouve 0,48 s no burburinho e a confiança apaga pedaços de "o que é isso?"."""
+    ps = [("O", 0.16), ("que", 0.23), ("é", 0.5), ("isso?", 0.9)]
+    tr = {"segmentos": [{"s": 0, "e": 1, "texto": "O que é isso?", "palavras": [[0, 0.1, w, c] for w, c in ps]}] * 3}
+    assert VZ.palavras_criveis(tr, 0.4, 0.48)[1] == []
 
 
 def test_uma_prova_so_nao_condena_nem_absolve():

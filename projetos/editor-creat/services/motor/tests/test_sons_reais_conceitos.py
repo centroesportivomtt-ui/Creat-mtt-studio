@@ -249,6 +249,11 @@ OUTRA_CENA = [
     ("forno ligado", "oven"), ("extintor na parede", "fire extinguisher"), ("alarme de incêndio tocando", "fire alarm"), ("janela abrindo", "window opening"), ("pipoca estourando na panela", "popcorn popping"),
     ("bolo de aniversário", "birthday cake"), ("mouse em cima da mesa", "computer mouse"), ("mangueira de gasolina", "gas pump hose"), ("leitor de cartão", "card reader"), ("festa infantil", "kids party"),
     ("sabonete líquido", "liquid soap"),
+    # revisão: tampa que não é de panela, café que não é servido, dispenser de outra coisa, bip de outro aparelho
+    ("colocando a tampa na marmita", "putting lid on container"), ("colocando a tampa no copo de açaí", "lid on cup"), ("guardando as tampas dos potes", "storing lids"),
+    ("colocando café na prateleira", "stocking shelves"), ("colocando o café na gôndola", "stocking coffee"), ("colocando café no carrinho", "coffee in cart"),
+    ("dispenser de guardanapo no balcão", "napkin dispenser"), ("dispenser de papel toalha", "paper towel"), ("dispenser de água", "water dispenser"), ("apertando a válvula de gás", "gas valve"),
+    ("bip da maquininha de cartão", "card machine beep"), ("bip da maquininha", "scanner beep"), ("bip da balança", "scale beep"), ("balança bipando", "scale beep"),
 ]
 
 
@@ -289,6 +294,10 @@ CENA_CERTA = [
     ("extintor de incêndio disparando", "fire extinguisher spray", r"extinguisher"), ("lavando a calçada com mangueira", "hosing down sidewalk", r"hose"),
     ("limpando a vitrine", "window wiping", r"window, mirror"), ("café sendo servido na xícara", "pouring coffee into mug", r"coffee, into mug"),
     ("fragmentadora de papel", "paper shredder", r"shredder"), ("secadora de roupa", "clothes dryer", r"dryer"),
+    ("colocando a tampa na panela", "pot lid", r"pot lid"), ("guardando as panelas", "stacking pots", r"pot lid"), ("café na xícara", "coffee in cup", r"coffee, into mug"),
+    ("colocando café na xícara", "pouring coffee", r"coffee, into mug"), ("dispenser de sabonete", "soap dispenser", r"soap pump"), ("dispenser de álcool em gel", "hand sanitizer dispenser", r"soap pump"),
+    ("bip de mensagem no celular", "phone notification", r"notif"), ("celular bipando", "scanner beep", r"notif"), ("bip do caixa", "register beep", r"barcode scanner"),
+    ("bipando os produtos", "scanner beep", r"barcode scanner"),
 ]
 
 
@@ -298,7 +307,7 @@ def test_a_cena_certa_continua_com_som(con, desc, busca, nome):
     assert r and re.search(nome, f"{r[0]['nome']} {r[0]['biblioteca']}", re.I), r and r[0]["nome"]
 
 
-@pytest.mark.parametrize("desc,busca,nome", [("feira livre", "street market crowd", r"marketplace"), ("restaurante cheio", "restaurant ambience", r"restaurant"), ("festa animada", "party crowd", r"party walla"),
+@pytest.mark.parametrize("desc,busca,nome", [("feira livre", "street market crowd", r"outdoor crowd"), ("restaurante cheio", "restaurant ambience", r"restaurant"), ("festa animada", "party crowd", r"party walla"),
                                              ("lava-rápido", "car wash", r"car wash"), ("fila do caixa", "supermarket checkout", r"checkout"), ("bar cheio à noite", "crowded bar", r"bar walla")])
 def test_lugar_com_gente_sem_ninguem_falando(con, desc, busca, nome):
     r = _pedir(con, busca, desc, "ambiente")

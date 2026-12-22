@@ -190,14 +190,25 @@ def _sha_fontes(jsonl: pathlib.Path) -> str:
     return _sha256(jsonl) + (f"+{_sha256(extra)[:16]}" if extra.exists() else "")
 
 
-def ficha_cc0(id_banco: int, jsonl: pathlib.Path | None = None) -> dict | None:
-    """{licenca, licenca_url, autor, pagina} de uma gravação CC0; None = é da Sonniss."""
+def _som_cc0(id_banco: int, jsonl: pathlib.Path | None) -> tuple[dict, dict] | None:
     p = pathlib.Path(jsonl or JSONL).with_name(CC0)
     if int(id_banco) < 900001 or not p.exists():
         return None
     d = json.loads(p.read_text(encoding="utf-8"))
     s = next((x for x in d["sons"] if x["id"] == int(id_banco)), None)
-    return {"licenca": d["licenca"], **d["itens"][s["item"]]} if s else None
+    return (d, s) if s else None
+
+
+def ficha_cc0(id_banco: int, jsonl: pathlib.Path | None = None) -> dict | None:
+    """{licenca, licenca_url, autor, pagina} de uma gravação CC0; None = é da Sonniss."""
+    a = _som_cc0(id_banco, jsonl)
+    return {"licenca": a[0]["licenca"], **a[0]["itens"][a[1]["item"]]} if a else None
+
+
+def sha256_cc0(id_banco: int, jsonl: pathlib.Path | None = None) -> str | None:
+    """SHA-256 do WAV inteiro, da ficha CC0; None = o índice da Sonniss só tem MD5."""
+    a = _som_cc0(id_banco, jsonl)
+    return a[1]["sha256"] if a else None
 
 
 def _linha(j: dict) -> tuple:
