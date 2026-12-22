@@ -97,6 +97,18 @@ def preparar_sons_reais(edl: dict, cfg) -> dict | None:
         return sons_reais_que_faltaram(edl, e)
 
 
+def preparar_efeitos(edl: dict, cfg) -> dict | None:
+    """22/12: as gravações dos efeitos (`sfx[].real`, motor/sfx_gravados.py) vão para o cache antes do áudio. A rede só é usada
+    aqui (archive.org, grátis). Nunca levanta: o que não veio toca a reserva (o som do kit) e fica escrito no relatório."""
+    from motor import sfx_gravados as SFXG
+    if not any(c.get("real") for c in edl.get("sfx") or []):
+        return None
+    try:
+        return SFXG.preparar(edl, cfg)
+    except Exception as e:  # noqa: BLE001
+        return {"pedidos": 0, "baixados": 0, "faltaram": [], "erro": f"{type(e).__name__}: {str(e)[:120]}"}
+
+
 def montar_audio(edl: dict, fontes, cfg, pasta, *, cronometro=None) -> dict:
     """A ÚNICA função que monta o áudio do filme: voz (`voz.montar_voz`), trilha e faixas (`trilha.montar_trilha`), efeitos
     (`trilha.montar_sfx`), sons reais só do cache (`sons_reais.carregar` + `reais.pista`) e o mix (`mix.mixar`, que grava
@@ -119,7 +131,7 @@ def montar_audio(edl: dict, fontes, cfg, pasta, *, cronometro=None) -> dict:
         arquivos[f["chave"]] = a
     trilha, rel_tr = cronometro("trilha", TR.montar_trilha, edl, arq_tr, arquivos)
     from motor import biblioteca as BIB
-    sfx, rel_sfx = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)))
+    sfx, rel_sfx = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)), cfg)
     pista, rel_reais = None, None
     if edl.get("sons_reais"):                           # som real (M6): só o que já está no cache, nunca a rede
         from motor import sons_reais as SONS

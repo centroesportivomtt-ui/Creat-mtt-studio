@@ -355,6 +355,7 @@ def montar_audio(edl: dict, fontes, cfg, pasta) -> dict:
     t0 = time.time()
     pasta = pathlib.Path(pasta)
     sons = AUDIO.preparar_sons_reais(edl, cfg)
+    AUDIO.preparar_efeitos(edl, cfg)                        # 22/12: as gravações dos efeitos, antes de julgar o áudio
     rel = AUDIO.montar_audio(edl, fontes, cfg, pasta)
     out = {"mix": rel["mix"], "stems": rel["stems"], "s": round(time.time() - t0, 1)}
     if sons is not None:

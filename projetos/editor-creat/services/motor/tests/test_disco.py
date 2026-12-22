@@ -312,3 +312,18 @@ def test_item1_worker_passa_a_versao_do_job(dados, monkeypatch):
     monkeypatch.setattr(worker.pipeline, "depois", lambda *a, **k: None)
     assert worker.rodar_um(con, cfg, None, "w1", etapas=["montagem"])
     assert visto.get("atual") == ("p1", "v2")
+
+
+def test_por_pasta_diz_o_que_ocupa_sem_nome_de_projeto(tmp_path, monkeypatch):
+    """22/12: o servidor estava com 2,7 GB livres de 87 e ninguém sabia o que ocupava."""
+    import types
+
+    from motor import disco
+    monkeypatch.setattr(disco, "GB", 1000)
+    for nome, n in (("armazenamento/entrada/p_abc123/bruto.mp4", 90_000), ("cache/planos/a.mkv", 40_000), ("p_segredo/x.bin", 20_000)):
+        f = tmp_path / nome
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"x" * n)
+    r = disco.por_pasta(types.SimpleNamespace(dados=str(tmp_path)))
+    assert list(r["pastas_gb"])[:2] == ["armazenamento/entrada", "cache/planos"] and not r["parcial"]
+    assert "p_" not in json.dumps(r) and r["pastas_gb"]["outros"] >= 20

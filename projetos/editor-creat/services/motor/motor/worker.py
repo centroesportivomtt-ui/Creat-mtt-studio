@@ -128,6 +128,43 @@ def _talvez_periodicas(con) -> None:
         limpezas(con)
 
 
+AQUECE_PAUSA_S = 45.0
+AQUECE_LIVRE_GB = 2.0            # o banco de efeitos nunca disputa o disco com a montagem (mínimo dela: 1,5 GB)
+
+
+def _aquecer_efeitos(cfg, parar: threading.Event | None = None, *, pausa_s: float = AQUECE_PAUSA_S) -> None:
+    """22/12: traz para o servidor, aos poucos, as gravações do banco de efeitos (motor/sfx_gravados.py), para o filme não
+    esperar download. Um processo só (trava de arquivo), só com a fila vazia e disco folgado; termina quando a lista acaba."""
+    import fcntl
+    import shutil
+
+    from motor import sfx_gravados as SFXG
+    try:
+        raiz = SFXG.pasta(cfg)
+        raiz.mkdir(parents=True, exist_ok=True)
+        with open(raiz / ".aquecendo.lock", "w") as trava:
+            try:
+                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return                                           # outro worker já faz
+            con = banco.conectar(cfg.banco)
+            try:
+                falhas = 0
+                parar = parar or threading.Event()
+                while falhas < 20 and not parar.wait(pausa_s):
+                    ativo = con.execute("SELECT 1 FROM jobs WHERE estado IN ('pendente','rodando') LIMIT 1").fetchone()
+                    if ativo or shutil.disk_usage(raiz).free < AQUECE_LIVRE_GB * 1e9:
+                        continue
+                    r = SFXG.aquecer(cfg, n=6)
+                    if not r.get("faltam"):
+                        return
+                    falhas = 0 if r.get("baixados") else falhas + 1
+            finally:
+                con.close()
+    except Exception:  # noqa: BLE001 - aquecer é ajuda, nunca derruba o worker
+        traceback.print_exc()
+
+
 def teto_tarefas() -> int | None:
     """Teto de processos + threads do contêiner (pids.max). Sem cgroup legível, None: a fila não limita."""
     try:
@@ -417,6 +454,8 @@ def main(argv=None) -> int:
     dono = f"{socket.gethostname()}:{os.getpid()}"
     etapas = [e for e in a.etapas.split(",") if e] or None
     sem = [e for e in a.sem.split(",") if e] or None
+    if not a.ate_ocioso:
+        threading.Thread(target=_aquecer_efeitos, args=(cfg,), daemon=True, name="efeitos").start()
     while True:
         if not a.ate_ocioso:
             _talvez_periodicas(con)

@@ -84,6 +84,36 @@ def estado(cfg) -> dict:
             "ok": du.free >= m}
 
 
+_PASTAS: dict = {"em": -1e9, "raiz": None, "valor": None}
+PASTAS_VALEM_S = 600.0
+
+
+def por_pasta(cfg, *, prazo_s: float = 20.0) -> dict:
+    """22/12: o que ocupa o disco, em GB, por pasta de dois níveis (`armazenamento/entrada`, `cache/planos`...). Só número e nome de
+    pasta da casa: nunca nome de projeto, cliente ou arquivo. Para no prazo e diz que parou."""
+    raiz = pathlib.Path(cfg.dados)
+    if _PASTAS["raiz"] == str(raiz) and time.monotonic() - _PASTAS["em"] < PASTAS_VALEM_S:
+        return _PASTAS["valor"]                          # varrer custa: uma vez a cada 10 min, por mais que peçam
+    fim = time.monotonic() + prazo_s
+    soma: dict[str, int] = {}
+    parcial = False
+    for d, _, arqs in os.walk(raiz):
+        if time.monotonic() > fim:
+            parcial = True
+            break
+        rel = pathlib.Path(d).relative_to(raiz).parts
+        nome = "/".join(p if re.fullmatch(r"[a-z][a-z0-9_-]{1,24}", p) and not p.startswith("p_") else "outros" for p in rel[:2]) or "."
+        for a in arqs:
+            try:
+                soma[nome] = soma.get(nome, 0) + os.lstat(os.path.join(d, a)).st_blocks * 512
+            except OSError:
+                continue
+    itens = sorted(soma.items(), key=lambda x: -x[1])[:25]
+    valor = {"pastas_gb": {k: round(v / GB, 2) for k, v in itens if v >= 0.005 * GB}, "parcial": parcial}
+    _PASTAS.update(em=time.monotonic(), raiz=str(raiz), valor=valor)
+    return valor
+
+
 # ---------------------------------------------------------------- limpeza
 PASTAS_DE_TRABALHO = ("montagem", "qa", "master")   # só <dados>/tmp/<estas>/<p>/<v>; nunca saidas/, entrada/, backup, memória
 RECENTE_S = 120.0                                    # pasta mexida há menos que isto: alguém pode estar escrevendo nela

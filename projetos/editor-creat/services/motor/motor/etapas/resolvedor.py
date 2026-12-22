@@ -1381,7 +1381,7 @@ class Resolvedor:
         efeitos = self._efeitos(L, planos, motion)            # 17/12 (onda 11): o pulo do gato que vira imagem
         itens_ped = PA_ITENS.itens_do_pedido(d, getattr(self, "_efeitos_rastro", None))   # 17/12 (onda 11, A2): o que a conferência cobra
         self._casar_transicoes(planos, fx, sfx)
-        self._variar_sfx(L, sfx)
+        self._variar_sfx(L, sfx, motion)
         ampliados = getattr(self, "_ampliados", {})
         legendas = self._legendas(L, resolvidas)
         if self.contrato5:
@@ -2307,7 +2307,7 @@ class Resolvedor:
                 if fe is e:
                     x["pan"] = 0.4 if mvto["direcao"] == "direita" else -0.4
 
-    def _variar_sfx(self, L, sfx: list) -> None:
+    def _variar_sfx(self, L, sfx: list, motion: list | None = None) -> None:
         """Um som por transição, nunca o mesmo seguido (regra do dono, 09/12; motor/sfx_variado.py). O AUGE (bloco do drop ou
         de intensidade 5, só quando o modo deixa o pico ligado) ganha riser. Som que o modo de edição desligou não volta pela
         variação (modo sério: nada de abre, chip, embaralha… nas transições)."""
@@ -2321,6 +2321,12 @@ class Resolvedor:
         SFXV.variar(sfx, auges=auges, semente=str(self.cat.get("projeto") or ""), evitar=evitar)
         if self.contrato5:
             self._sem_som_repetido(sfx)
+        # 22/12 (comando do dono: "sound effects de verdade"): cada som ganha uma GRAVAÇÃO do banco curado; o nome antigo é a reserva
+        from motor import sfx_gravados as SFXG
+        rel = SFXG.vestir(sfx, motion or [], semente=str(self.cat.get("projeto") or ""),
+                          clima=SFXG.clima_do_filme(d, [{"intensidade": b.get("intensidade")} for b in d.get("blocos") or []]))
+        if rel["sem_gravacao"]:
+            self.avisos.append(f"{rel['sem_gravacao']} som(ns) sem gravação no banco: ficou o som do kit")
 
     def _props_texto_tela(self, modelo: str, tx: str, padrao: dict) -> dict:
         """16/12 (onda 5): props do grafismo de texto de tela escolhido (cada modelo do kit tem o seu contrato)."""

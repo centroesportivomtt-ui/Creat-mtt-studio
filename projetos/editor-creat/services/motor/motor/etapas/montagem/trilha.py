@@ -570,25 +570,53 @@ def som(nome: str, biblioteca: str | None) -> tuple[np.ndarray, str]:
     return _SFX[chave]
 
 
-def montar_sfx(edl: dict, biblioteca: str | None) -> tuple[np.ndarray, dict]:
+def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray, dict]:
+    """Os efeitos do filme numa pista. 22/12: o item com `real` toca a GRAVAÇÃO dele (motor/sfx_gravados.py, só do cache) com o
+    pico no instante do som; sem ela no cache toca o `som` antigo, e o relatório diz quais foram na reserva."""
+    from motor import sfx_gravados as SFXG
     N = int(round(edl["duracao"] * SR))
     fx = np.zeros((N, 2), np.float32)
     origens = {}
     transicoes = []
+    gravados, reserva = 0, []
     fps = float(edl.get("formato", {}).get("fps", 30))
     for c in edl.get("sfx", []) or []:
-        x, origem = som(c["som"], biblioteca)
-        origens[c["som"]] = origem
+        gr = SFXG.ler(c.get("real"), cfg)
+        if gr is not None:
+            x, pico_s = gr
+            origem = "gravado"
+            gravados += 1
+        else:
+            x, origem = som(c["som"], biblioteca)
+            pico_s = None
+            if c.get("real"):
+                reserva.append(int(c["real"]["id"]))
+            origens[c["som"]] = origem
         pan = float(c.get("pan", 0) or 0)
         g = 10 ** ((float(c.get("g", -8)) - 1.0) / 20)
         x = x * g * np.array([np.sqrt(0.5 - pan / 2) * 1.414, np.sqrt(0.5 + pan / 2) * 1.414], np.float32)
-        i = int(round(max(0.0, c["t"] + 1 / fps) * SR))   # 1 quadro depois: o som casa com o quadro do corte
+        t_som = c["t"] + 1 / fps                            # 1 quadro depois: o som casa com o quadro do corte
         if c.get("ancora") == "fim":                        # riser (sfx_variado): o som TERMINA no corte
-            ini = int(round((c["t"] + 1 / fps) * SR)) - len(x)
-            x, i = (x[-ini:], 0) if ini < 0 else (x, ini)
+            i = int(round(t_som * SR)) - len(x)
+        elif pico_s is not None:
+            # o som do whip é pedido 0,12 s antes do corte (o sopro do kit não tem pico marcado); a gravação tem: pico NO corte
+            adianta = 0.12 if (c.get("transicao") or {}).get("fx") == "whip" else 0.0
+            i = int(round((t_som + adianta - pico_s) * SR))
+        else:
+            i = int(round(max(0.0, t_som) * SR))
+        if i < 0:                                           # começo do filme: o que viria antes do 1o quadro é cortado com rampa
+            x = np.array(x[-i:])
+            r = min(len(x), int(0.004 * SR))
+            if r:
+                x[:r] *= np.linspace(0, 1, r, dtype=np.float32)[:, None]
+            i = 0
         n = min(len(x), N - i)
         if n > 0:
             fx[i:i + n] += x[:n]
         if c.get("transicao"):
-            transicoes.append({"t": c["t"], "som": c["som"], "tipo": c["transicao"].get("tipo"), "origem": origem})
-    return fx, {"sfx": len(edl.get("sfx", []) or []), "origens": origens, **({"transicoes": transicoes} if transicoes else {})}
+            transicoes.append({"t": c["t"], "som": c["som"], "tipo": c["transicao"].get("tipo"), "origem": origem,
+                               **({"gravacao": c["real"].get("nome")} if gr is not None else {})})
+    extra = {}
+    if gravados or reserva:
+        extra = {"gravados": gravados, "na_reserva": reserva}
+    return fx, {"sfx": len(edl.get("sfx", []) or []), "origens": origens, **extra, **({"transicoes": transicoes} if transicoes else {})}

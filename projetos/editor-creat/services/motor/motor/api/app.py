@@ -92,7 +92,7 @@ def criar():
     app = FastAPI(title="Motor do Editor creat.MTT", version="0.1.0", dependencies=[Depends(autorizado)], lifespan=vida)
 
     @app.get("/v1/saude")
-    def saude(chave: bool = False, direcao: bool = False, olho: bool = False, entregas: bool = False):
+    def saude(chave: bool = False, direcao: bool = False, olho: bool = False, entregas: bool = False, disco: bool = False):
         out = {"ok": True, "provedores": {t: cfg.provedor_efetivo(t) for t in ("armazenamento", "transcricao", "visao", "cerebro", "render", "publicacao")}}
         if cfg.motivo_queda("visao"):                       # bloco 3: o filtro de bastidor sem Gemini aparece na saúde, com o porquê
             out["quedas"] = {"visao": cfg.motivo_queda("visao")}
@@ -125,6 +125,11 @@ def criar():
             out["modelos"]["navegador"] = _json.loads((pasta / "navegador.json").read_text()).get("ok")
         except (OSError, ValueError):
             out["modelos"]["navegador"] = None
+        try:                                                # 22/12: banco de efeitos gravados (quantos há e quantos já estão aqui)
+            from motor import sfx_gravados as _sfxg
+            out["efeitos"] = _sfxg.estado(cfg)
+        except Exception:  # noqa: BLE001 - a saúde nunca cai por causa de um número
+            out["efeitos"] = None
         from motor import backup as _backup
         import re as _re
         _bk = _backup.estado(cfg)
@@ -134,6 +139,8 @@ def criar():
         try:                                                # espaço no disco dos dados: o material entra e é montado aqui
             from motor import disco as _disco               # 09/12: + o mínimo da montagem e se ela cabe agora (motor/disco.py)
             out["disco"] = _disco.estado(cfg)
+            if disco:                                       # 22/12: o que ocupa o disco (só nome de pasta da casa e GB)
+                out["disco"].update(_disco.por_pasta(cfg))
         except OSError:
             out["disco"] = None
         out["trabalho"] = _trabalho_agora(cfg)                # 09/12: o que o worker está fazendo agora e quantos na fila
