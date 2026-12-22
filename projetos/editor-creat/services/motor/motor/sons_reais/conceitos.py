@@ -554,7 +554,7 @@ TABELA = (
      r"motor ?cycles?|motor ?bikes?|scooter|moped|vespa scooter",
      "mover", "754@5.22+7.66 5334@7.5+7.99 755@0.16+6.73", ""),
     ("bicicleta", "bicicleta",
-     r"(corrente|pedal|roda) da bicicleta|(pedalando|andando de)( @(bicicleta|bike))?|bicicletas?(?! (ergometrica|de spinning))|\bbike\b(?! ergometrica)",
+     r"(corrente|pedal|roda) da bicicleta|pedalando|andando de @(bicicleta|bike)|bicicletas?(?! (ergometrica|de spinning))|\bbike\b(?! ergometrica)",
      r"bicycle|(?<!exercise )(?<!stationary )\bbike\b|cycling",
      "mover", "2806@4.59+7 3965@18.32+7 2805@15.35+7", "2805"),
     ("carro_partida", "carro dando partida",

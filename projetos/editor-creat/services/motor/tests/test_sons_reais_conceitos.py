@@ -316,3 +316,13 @@ def test_dois_pedidos_do_mesmo_som_nunca_tocam_a_mesma_gravacao(con):
     assert [c["id_banco"] for _, c in livres(a)] == [2174, 45] and [k for k, _ in livres(a)] == [0, 2]
     livres.pegou(45)
     assert [c["id_banco"] for _, c in livres(b)] == [568]                              # e a reserva que o 1 pegou não volta no 2
+
+
+@pytest.mark.parametrize("desc, busca, bicicleta", [("andando de carro", "driving car", False), ("andando de skate", "skateboarding", False),
+                                                    ("andando de ônibus", "riding bus", False), ("andando de bicicleta", "riding bicycle", True), ("pedalando na rua", "cycling", True)])
+def test_andar_de_outra_coisa_nao_e_bicicleta(desc, busca, bicicleta):
+    from motor import sons_reais as S
+    from motor.sons_reais import indice as IX
+    con = IX.abrir(None)
+    r = S.escolher(con, {"busca": busca, "desc": desc}, papel="ambiente", necessario_s=5)
+    assert any("bicycle" in x["nome"].lower() or "bike" in x["nome"].lower() for x in r[:1]) is bicicleta
