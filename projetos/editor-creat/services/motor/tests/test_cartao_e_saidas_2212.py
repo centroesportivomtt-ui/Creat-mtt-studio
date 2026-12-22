@@ -276,3 +276,30 @@ def test_a_conferencia_sabe_que_a_janela_virou_cartao():
     com, sem = (PA.conferir_itens_edl(copy.deepcopy(edl), mont(**k))[0] for k in ({"cartao": True}, {}))
     assert com["estado"] == sem["estado"] == "no_edl" and com["cartao"] is True and "cartao" not in sem
     assert PA.chave_item(edl, com) != PA.chave_item(edl, sem)       # o veredito de um não vale para o outro
+
+
+def test_a_transicao_que_passa_por_cima_nao_tira_o_cartao(sem_tela, tmp_path):
+    """Açougue v11 e v12: a janela ia até o fim do bloco e a transição de colagem (tela cheia) começava ali; a medida das camadas
+    respondia «não sobra canto livre» e o cartão sumia. A transição é pintada por cima do cartão: não é lugar ocupado."""
+    tr = {"id": "hftr3", "modelo": "transicao", "de": 2.5, "ate": 4.0, "props": {"hf": "hf_tr_colagem", "corte": 2.5}}
+    edl = _edl([tr])
+    rel = sem_tela(edl, _camadas(tmp_path / "ov", [(0, 0, W, H)], de=75, ate=120))        # tela cheia só durante a transição
+    assert edl["efeitos"][0]["cartao"] is True and "cartão" in rel[0]["decisao"]
+    # o caso real: a transição começa FORA da grade de quadros (39,976 s = quadro 1199,28) e o kit a cola desde o quadro round()
+    edl = _edl([{**tr, "de": 2.61}])
+    edl["efeitos"][0]["ate"] = 2.61
+    rel = sem_tela(edl, _camadas(tmp_path / "ov1", [(0, 0, W, H)], de=78, ate=120))        # round(2,61 x 30) = 78 (2,600 s, antes do `de`)
+    assert edl["efeitos"][0]["cartao"] is True, rel
+    edl = _edl()                                                                            # a mesma tela cheia SEM ser transição: não há cartão
+    rel = sem_tela(edl, _camadas(tmp_path / "ov2", [(0, 0, W, H)], de=75, ate=120))
+    assert not edl["efeitos"][0].get("cartao") and "canto livre" in rel[0]["sem_cartao"]
+    edl = _edl([{**tr, "de": 0.9}])                                                         # a transição cobre quase todo o tempo dele
+    rel = sem_tela(edl, _camadas(tmp_path / "ov3", [(0, 0, W, H)], de=27, ate=120))
+    assert not edl["efeitos"][0].get("cartao") and "transição" in rel[0]["sem_cartao"]
+
+
+def test_o_olho_sabe_que_ha_transicao_grafica_no_quadro():
+    from motor.etapas.qa import olho_ia
+    edl = {"motion": [{"id": "hftr2", "modelo": "transicao", "de": 26.4, "ate": 28.6, "props": {"hf": "hf_tr_rabisco"}}]}
+    assert "rabisco à mão" in olho_ia._grafica_em(edl, 27.4) and olho_ia._grafica_em(edl, 20.0) == ""
+    assert "TRANSIÇÃO GRÁFICA" in olho_ia.SISTEMA
