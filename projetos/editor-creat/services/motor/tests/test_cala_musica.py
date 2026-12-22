@@ -77,3 +77,16 @@ def test_contratos_aceitam_o_silencio():
     d2 = copy.deepcopy(d)
     d2["trilha"]["cala"] = [{"bloco": d["blocos"][0]["id"], "palavra": "NÃO", "ate": "frase"}]
     jsonschema.validate(d2, json.loads((config.SCHEMAS / "direcao.schema.json").read_text()))
+
+
+def test_a_piada_de_duas_palavras_tambem_cala_a_musica():
+    """22/12 (açougue): a direção pediu «pega -marido» (como a transcrição escreveu) e a música seguiu por cima da piada."""
+    from motor.etapas import cala_musica as CM
+    ws = "salzinho grosso ou chimichurri ou tempero pega marido".split()
+    edl = {"duracao": 30.0, "trilha": {"chave": "biblioteca/trilhas/x.wav"}, "blocos": [{"id": "B5", "t0": 8.0, "t1": 14.0}],
+           "legendas": {"palavras": [[8.0 + i * 0.5, 8.4 + i * 0.5, w, 0] for i, w in enumerate(ws)]}}
+    for pedida in ("pega -marido", "pega-marido", "tempero pega marido"):
+        e = {**edl, "trilha": dict(edl["trilha"])}
+        av = CM.aplicar(e, {"trilha": {"cala": [{"bloco": "B5", "palavra": pedida}]}})
+        assert e["trilha"].get("cala"), (pedida, av)
+        assert 10.3 < e["trilha"]["cala"][0][0] < 11.1

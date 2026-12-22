@@ -76,6 +76,11 @@ def aplicar(edl: dict, direcao: dict | None, catalogo: dict | None = None) -> li
         ks = [i for i, w in enumerate(pal) if a0 - 0.05 <= float(w[0]) < b0]
         alvo = _n(x.get("palavra"))
         k = next((i for i in ks if alvo and _n(pal[i][2]) == alvo), None)
+        if alvo and k is None and ks:                       # 22/12 (açougue): «pega-marido» são duas palavras na legenda, e a pausa da piada sumia
+            from motor.etapas import camadas as CAM
+            a = CAM.achar(str(x["palavra"]), [pal[i] for i in ks], perto=a0)
+            if a["achou"]:
+                k = min(ks, key=lambda i: abs(float(pal[i][0]) - a["t"]))
         if alvo and k is None:
             avisos.append(f"música calada em «{str(x['palavra'])[:30]}» ({b['id']}): a palavra não é dita nesse bloco; a música seguiu")
             continue
