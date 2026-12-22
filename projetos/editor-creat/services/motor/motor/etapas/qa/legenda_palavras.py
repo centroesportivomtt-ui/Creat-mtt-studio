@@ -45,7 +45,7 @@ import re
 import unicodedata
 
 ID, BLOQUEIA = "legenda_palavras", True
-REGUA = "ouvido-1"             # 22/12: relatório de antes do segundo ouvido não vale mais
+REGUA = "ouvido-1+texto-na-hora"             # 22/12: relatório de antes do segundo ouvido não vale mais
 CONF_CERTA = 0.5               # a mesma de r_so_dito ("palavra incerta fica fora")
 # 16/12 (fecho da onda 9, achado do revisor: "a régua pune a palavra rara, não a incerta"). Dois limites a mais, medidos no dado
 # real (a001..a004; v12, v16, v22, v23):
