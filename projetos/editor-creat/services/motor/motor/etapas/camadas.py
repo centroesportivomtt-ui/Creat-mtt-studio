@@ -309,10 +309,14 @@ _SEM_PESO = frozenset(("so", "por", "apenas", "r", "de", "da", "do", "das", "dos
 def textos_fora_da_hora(edl: dict) -> list[dict]:
     """22/12 (batida, v18): a etiqueta «MAÇÃ FUJI» entrou enquanto a fala dizia «tomate». A direção a prendeu em «uma sanfuge» (a
     transcrição errada de «maçã Fuji»); corrigida a legenda, a âncora não existia mais e a etiqueta caiu no começo do bloco. Texto sem
-    âncora achada cujas palavras a fala diz, TODAS e juntas, só em outro momento: [{"id", "texto", "de", "t"}] (t = início da palavra)."""
+    âncora achada cujas palavras a fala diz, TODAS e juntas, em outro momento do MESMO bloco, e nenhuma delas perto do texto (revisão:
+    «TOMATE R$ 7,99» em cima de «o tomate hoje na promoção a 7,99» fica, mesmo que o preço se repita no fim): [{"id", "texto", "de", "t"}] (t = início da palavra)."""
     pal = sorted(((edl.get("legendas") or {}).get("palavras") or []), key=lambda w: w[0])
     from motor.etapas.qa.legenda_palavras import fichas
-    ditas = [(f, float(w[0]), float(w[1])) for w in pal for f in fichas(w[2])]
+
+    def raiz(f: str) -> str:
+        return f[:-1] if len(f) > 3 and f.endswith("s") else f
+    ditas = [(raiz(f), float(w[0]), float(w[1])) for w in pal for f in fichas(w[2])]
     out = []
     for m in edl.get("motion") or []:
         anc = m.get("ancora")
@@ -320,15 +324,22 @@ def textos_fora_da_hora(edl: dict) -> list[dict]:
             continue
         pr = m.get("props") if isinstance(m.get("props"), dict) else {}
         texto = " ".join(str(x) for x in (pr.get("titulo"), pr.get("texto")) if x)
-        alvo = [f for f in fichas(texto) if f not in _SEM_PESO]
+        alvo = [raiz(f) for f in fichas(texto) if f not in _SEM_PESO]
         if not alvo or not any(len(f) > 2 and not f.isdigit() for f in alvo):       # só número («2,99» é dito várias vezes) não diz de quem é
+            continue
+        de, ate = float(m["de"]), float(m["ate"])
+        b = next((b for b in edl.get("blocos") or [] if _num(b.get("t0")) is not None and _num(b.get("t1")) is not None
+                  and float(b["t0"]) - 0.1 <= de < float(b["t1"])), None)
+        if b is None or any(f in alvo and not f.isdigit() and de - VIZINHA_S <= t <= ate + 0.3 for f, t, _ in ditas):
             continue
         vezes = []
         for i in range(len(ditas)):
+            if not float(b["t0"]) - 0.1 <= ditas[i][1] < float(b["t1"]) + 0.1:
+                continue
             jan = [d for d in ditas[i:i + len(alvo) + 2]]
             if ditas[i][0] in alvo and set(alvo) <= {d[0] for d in jan} and jan[-1][1] - jan[0][1] < 4.0:
                 vezes.append(ditas[i][1])
-        if vezes and not any(float(m["de"]) - VIZINHA_S <= t <= float(m["ate"]) + 0.3 for t in vezes):
+        if vezes:
             out.append({"id": m.get("id"), "texto": texto[:60], "de": round(float(m["de"]), 3), "t": min(vezes, key=lambda t: abs(t - float(m["de"])))})
     return out
 
