@@ -12,7 +12,7 @@ O caminho de uma frase (quem chama é etapas/broll_frase.py, só para o que o ma
    vertical na frente, sem texto nem marca d'água. Só a escolhida vira ficha. Nada é baixado inteiro aqui.
 5. `servico.Apoio.materializar`: só o que ficou no filme final é baixado (termos dos bancos: não espelhar catálogo), vira um
    clipe mudo (`preparo`) e é copiado para o armazenamento do projeto, para o filme remontar igual.
-6. `geracao`: imagem por IA, o ÚLTIMO recurso, com teto de imagens e de dólares por filme.
+6. `geracao`: imagem por IA, desligada por padrão; ligada, só quando um banco com chave respondeu e não tinha a cena.
 
 Nada aqui derruba um filme: rede fora, cota estourada ou arquivo ruim viram aviso e a tela volta para quem fala.
 
@@ -21,9 +21,11 @@ Variáveis (todas opcionais):
   PIXABAY_API_KEY, PEXELS_API_KEY   ou a rota PUT /v1/bancos/chaves (<dados>/segredos/bancos.json)
   EDITOR_APOIO_ABERTOS=0        não consulta Commons e Openverse
   EDITOR_APOIO_NOTA=0.10        nota mínima da prévia (probabilidade do SigLIP)
-  EDITOR_APOIO_CACHE_MB=2048    teto do cache em <dados>/cache/apoio
+  EDITOR_APOIO_CACHE_MB=300     teto do cache em <dados>/cache/apoio
+  EDITOR_APOIO_LIVRE_GB=2.0     com menos que isto livre, nada é baixado (nunca menos que o mínimo da montagem + 0,5 GB)
+  EDITOR_APOIO_FILME_MAX=20, EDITOR_APOIO_FILME_MB=250   teto de arquivos e de tamanho por filme
   EDITOR_APOIO_PRAZO_S=90       tempo máximo de uma busca (todas as frases de uma direção)
-  EDITOR_APOIO_IA=0             não gera imagem por IA (precisa também de EDITOR_VERTEX_KEY)
+  EDITOR_APOIO_IA=1             liga a imagem por IA (precisa também de EDITOR_VERTEX_KEY); sem a variável: desligada
   EDITOR_APOIO_IA_MAX=6, EDITOR_APOIO_IA_USD=0.40   teto por filme
   EDITOR_APOIO_IA_MODELO        fixa o modelo de imagem
 """
@@ -42,8 +44,7 @@ def num(nome: str, padrao: float) -> float:
 
 
 def ligado() -> bool:
-    # 22/12: desligado até a correção da revisão entrar (imagem de IA sem pedido, produto do cliente vindo de banco, disco)
-    return os.environ.get("EDITOR_APOIO_EXTERNO", "0").strip() == "1"
+    return os.environ.get("EDITOR_APOIO_EXTERNO", "1").strip() != "0"
 
 
 def pasta_cache(cfg):

@@ -958,10 +958,10 @@ class Resolvedor:
             f = (self.clipe.get(p["fonte"]) or {}).get("_apoio")
             if not f:
                 continue
-            cx, cy = (p.get("enquadre") or [[0, 1.0, 0.5, 0.5]])[0][2:4]
-            p.update(origem="apoio", estab="nao", som_direto_db=None, enquadre=AF.camera(k, cx, cy),
+            # o recorte do meio é o que a escolha pontuou (servico._previas): a janela não anda atrás de rosto nem de assunto
+            p.update(origem="apoio", estab="nao", seguir="nao", som_direto_db=None, enquadre=AF.camera(k),
                      etiqueta=AF.etiqueta(f.get("busca") or "", f.get("busca_en")))
-            for campo in ("flash", "rampa"):
+            for campo in ("flash", "rampa", "trajeto"):
                 p.pop(campo, None)
             k += 1
 
@@ -2504,9 +2504,14 @@ class Resolvedor:
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
             s0 = MV.melhor_trecho(serie, consome, lo, m["t1"], escala=self._escala_tremor(c["id"], 1.0))[0]
         extra = {"_cob": True, "_m0": float(m["t0"])}
-        if not c.get("_apoio") and cb.get("busca_en"):
-            # 22/12: com `m` do material, `busca_en` é a reserva: se a conferência reprovar o take, o conserto procura esta imagem
-            extra["reserva"] = {"busca": str(cb.get("busca") or cb["busca_en"])[:80], "busca_en": str(cb["busca_en"])[:80]}
+        if not c.get("_apoio") and (cb.get("busca_en") or cb.get("origem_ok")):
+            # 22/12: com `m` do material, `busca_en` é a reserva: se a conferência reprovar o take, o conserto procura esta imagem.
+            # Vão junto o limite que o diretor pôs (`origem_ok`) e os produtos do bloco: o que o cliente vende nunca vem de banco
+            prods = [" ".join(f"{x.get('nome') or ''} {x.get('na_palavra') or ''}".split())[:120] for x in b.get("produtos") or [] if isinstance(x, dict)]
+            extra["reserva"] = {"busca": str(cb.get("busca") or cb.get("busca_en") or "")[:80],
+                                **({"busca_en": str(cb["busca_en"])[:80]} if cb.get("busca_en") else {}),
+                                **({"origem_ok": cb["origem_ok"]} if cb.get("origem_ok") else {}),
+                                **({"produtos": [x for x in prods if x][:6]} if any(prods) else {})}
         zoom = 1.0
         if ef == "punch" or ef == "atras":
             zoom = 1.12

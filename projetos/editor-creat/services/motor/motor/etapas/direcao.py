@@ -613,16 +613,20 @@ ACERVO_CAB = ("## CAIXA DE FERRAMENTAS, parte 2: ACERVO DO SERVIDOR (o que exist
               "linguagem). Escolha FAMÍLIA + intenção, nunca um id que você não vê: o editor sorteia um item dela, não repete o "
               "dos últimos filmes deste cliente e, se a família faltar, usa a parente mais próxima e avisa.")
 # 22/12: o apoio de fora do projeto (motor/apoio_externo). Este texto entra quando o servidor busca de fora e o pedido não proíbe; senão
-# vale o de baixo, que é o de antes.
+# vale o de baixo, que é o de antes. 22/12 (revisão): só promete o que o servidor tem. Com banco com chave vai a meta de cobertura; sem ele, a
+# frase sem imagem no material fica com a gravação, e ninguém escreve cobertura contando com o que não vem. A IA só aparece se está ligada.
+APOIO_META_TXT = "Uso: 35% a 50% do filme coberto quando a fala dá motivo, 0,7 a 3 s cada, sem repetir imagem. "
+APOIO_SEM_BANCO_TXT = ("Neste servidor o banco de fora é pequeno e quase nunca tem a cena: conte com o `m`. Frase sem imagem fica com a gravação, sem "
+                       "meta de cobertura; 0,7 a 3 s cada, sem repetir imagem. ")
+APOIO_IA_TXT = "Se nenhum banco tiver a cena, o editor pode gerar uma imagem; `origem_ok`: \"banco\" impede. "
 APOIO_TXT = ("Apoio de fala: palavra concreta pede imagem. Disse «batatinha», entra batata; disse «brasa», entra brasa. Primeiro o M.. do "
              "catálogo que mostra isso (`m`). Sem ele, `busca` no lugar de `m`: {\"busca\": \"carne na grelha\", \"busca_en\": \"meat grill\", "
              "\"sobre\": \"F02.1\", \"na_palavra\": \"churrasco\", \"dur\": 2}. O editor procura no material e depois em banco de vídeo real com "
              "licença, e põe a imagem no começo da frase dessa palavra, com zoom lento. `busca` = cena que se filma (coisa, ação, lugar); "
-             "`busca_en` = 2 a 4 palavras; com `m`, `busca_en` é a reserva se o take falhar; `origem_ok`: \"material\" (só o gravado) ou "
-             "\"banco\" (sem imagem por IA). Uso: 35% a 50% do filme coberto quando a fala dá motivo, 0,7 a 3 s cada, sem repetir imagem. O rosto "
+             "`busca_en` = 2 a 4 palavras; com `m`, `busca_en` é a reserva se o take falhar; `origem_ok`: \"material\" (só o gravado). {uso}O rosto "
              "volta na piada, na reação, no auge, no preço e na chamada: nada por cima deles. O que o cliente vende (com nome ou preço), a "
-             "loja, a marca e a gente dele são sempre a gravação real (`m`); de fora só o contexto (churrasco, família, brasa, mesa de "
-             "Natal). Nunca imagem genérica para evitar tédio nem que contradiga a fala. Se o pedido proíbe cena de fora, só `m`.")
+             "loja, a equipe, a marca e o preço são sempre a gravação real (`m`); de fora só a SITUAÇÃO da fala (churrasco em família, casal "
+             "na cozinha, trânsito, criança correndo, mãos cozinhando). Nunca imagem genérica para evitar tédio nem que contradiga a fala. Se o pedido proíbe cena de fora, só `m`.")
 APOIO_MATERIAL_TXT = ("Apoio por frase: quando nenhum M.. do catálogo mostra o que a fala pede, a cobertura leva `busca` no lugar de `m`: "
              "{\"busca\": \"mão pegando fruta na gôndola\", \"sobre\": \"F02.1\", \"na_palavra\": \"fruta\", \"dur\": 2}. Frase curta e "
              "concreta do que a câmera gravou (objeto, ação, lugar); o editor acha a imagem no próprio material e, sem achado, tira "
@@ -633,11 +637,17 @@ _USO_POR_TIPO = (("varejo", ("anuncio", "anúncio", "oferta", "produto", "varejo
                  ("bastidor", ("bastidor", "vlog", "daily", "making")))
 
 
-def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True, fora: bool = False) -> str:
+def texto_do_apoio(banco: bool, ia: bool) -> str:
+    return APOIO_TXT.replace("{uso}", (APOIO_META_TXT if banco else APOIO_SEM_BANCO_TXT) + (APOIO_IA_TXT if banco and ia else ""))
+
+
+def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoio: bool = False, hf: bool = True, fora: bool = False,
+                         banco: bool = False, ia: bool = False) -> str:
     """O bloco do acervo para o fim do catálogo. Corta em degraus até caber no teto: nomes dos blocos HyperFrames, usos e
     climas, lista por linguagem. Acervo vazio e sem HyperFrames: só o apoio por frase (se houver) ou texto vazio.
     `hf=False`: o HyperFrames não está nesta máquina; os blocos nem são oferecidos (o diretor só vê o que pode sair).
-    `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido. `fora` (22/12): e ela alcança banco de fora."""
+    `apoio`: há busca por imagem nesta máquina; sem ela o apoio por frase não é oferecido. `fora` (22/12): e ela alcança banco de fora;
+    `banco`: um com chave (sem ele, a meta de cobertura não vai); `ia`: imagem gerada ligada no servidor."""
     from motor import biblioteca as BIB
     from motor.etapas import linguagens as LING
 
@@ -655,7 +665,7 @@ def acervo_para_prompt(nav: dict | None, *, teto: int = ACERVO_TETO_TOKENS, apoi
             partes.append(("" if corpo else "## CAIXA DE FERRAMENTAS, parte 2\n")
                           + "HyperFrames (blocos animados com prova em quadro; se não renderizar, fica o do kit):\n" + thf)
         if apoio:
-            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + (APOIO_TXT if fora else APOIO_MATERIAL_TXT))
+            partes.append(("" if corpo or thf else "## CAIXA DE FERRAMENTAS, parte 2\n") + (texto_do_apoio(banco, ia) if fora else APOIO_MATERIAL_TXT))
         return "\n".join(partes)
     txt = ""
     for degrau in ((True, True, True), (True, False, True), (False, False, True), (False, False, False)):
@@ -1424,8 +1434,9 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
         except Exception:  # noqa: BLE001
             hf_ok = False
         try:
-            acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok,
-                                                fora=getattr(buscar_broll, "fora", None) is not None) or None
+            fora = getattr(buscar_broll, "fora", None)
+            acervo_nav_txt = acervo_para_prompt(acervo, apoio=callable(buscar_broll), hf=hf_ok, fora=fora is not None,
+                                                banco=fora is not None and fora.tem_banco(), ia=fora is not None and fora.tem_ia()) or None
             acervo_nav_txt = ELEM.juntar_no_prompt(acervo_nav_txt)      # 22/12: elementos na tela (emoji, seta, foto, ícone)
         except Exception as e:  # noqa: BLE001 - fecho da onda 8: ficha torta no acervo nunca derruba a direção
             log.warning("o bloco do acervo não entrou no prompt (%s: %s)", type(e).__name__, e)

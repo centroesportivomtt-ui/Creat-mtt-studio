@@ -1,4 +1,5 @@
-"""Imagem de apoio por IA, o ÚLTIMO recurso (22/12): só quando nem o material nem os bancos têm a imagem.
+"""Imagem de apoio por IA (22/12): DESLIGADA por padrão. Com EDITOR_APOIO_IA=1, só para a frase em que um banco com chave respondeu e
+não tinha a imagem. Falha (rede, 429, prazo, memória do modelo, falta de chave) nunca vira imagem gerada.
 
 Modelo e preço conferidos em 22/12/2026:
 - https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/image-generation (corpo do pedido: responseModalities,
@@ -37,7 +38,8 @@ class SemImagem(RuntimeError):
 
 
 def ligada(cfg=None) -> bool:
-    return os.environ.get("EDITOR_APOIO_IA", "1").strip() != "0" and bool(os.environ.get("EDITOR_VERTEX_KEY", "").strip())
+    """DESLIGADA por padrão: só com EDITOR_APOIO_IA=1 (e a chave). Quem decide a vez dela é servico.Apoio._por_ia."""
+    return os.environ.get("EDITOR_APOIO_IA", "0").strip() == "1" and bool(os.environ.get("EDITOR_VERTEX_KEY", "").strip())
 
 
 def _modelos() -> list[tuple[str, str, float]]:

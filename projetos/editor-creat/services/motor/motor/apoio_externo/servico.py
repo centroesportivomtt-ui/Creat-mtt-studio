@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import pathlib
-import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +18,11 @@ from motor.apoio_externo.rede import ErroRede, Rede
 log = logging.getLogger("motor.apoio")
 
 PREVIAS_POR_FRASE = 14
-ARQUIVO_MAX_MB = 150.0
-LIVRE_MIN_MB = 1024                   # com menos que isto livre no volume, nada é baixado: a montagem precisa do espaço
+ARQUIVO_MAX_MB = 80.0
+FOLGA_MONTAGEM = 512 << 20            # o apoio para de baixar bem antes de a montagem ficar sem o mínimo dela
+FICHA_VALE_S = 30 * 86400
+TEXTO_MIN = 0.75                      # escolha pelo texto do banco: fração das palavras da busca que o título ou as etiquetas precisam ter
+VAZIAS = {"a", "an", "the", "in", "on", "of", "at", "with", "and", "for", "to", "de", "da", "do", "no", "na", "com", "e", "o", "um", "uma", "em"}
 DUR_MIN_S = 2.0
 # Texto por cima ou marca d'água na prévia. Medido em 22/12 com o modelo do servidor (10 fotos reais limpas, as mesmas com letreiro e
 # as mesmas com marca d'água repetida): a PROBABILIDADE do SigLIP para "watermark" ou "poster with text" fica em 0,000 até com letreiro
@@ -50,6 +52,14 @@ class Apoio:
         from motor.etapas.montagem import formatos as FMT
         self.fmt = FMT.dimensoes(self.pedido.get("formato"))
 
+    def tem_banco(self) -> bool:
+        """Há banco de imagem COM CHAVE neste servidor? Os abertos (Commons, Openverse) são procurados mesmo sem ele, mas têm pouca
+        coisa e recusam muito: o diretor não pode contar com eles (direcao.acervo_para_prompt)."""
+        return any(p.com_chave for r in provedores.todos(self.cfg, self.rede) for p in r)
+
+    def tem_ia(self) -> bool:
+        return geracao.ligada(self.cfg) and not regras.ia_proibida(self.pedido, self.recado)
+
     def proibido(self) -> str | None:
         if not ligado():
             return "o apoio de fora está desligado neste servidor"
@@ -69,20 +79,34 @@ class Apoio:
             out[i] = (None, "a direção só aceita imagem do material")
         for i in list(pend):
             x = itens[i]
-            porque = regras.so_a_gravacao(f"{x.get('busca') or ''} {x.get('busca_en') or ''}", self.pedido, x.get("produtos"))
+            # a guarda lê também o que vai ser digitado no banco: «fazendo compras» vira «grocery shopping»
+            ditas = " ".join([str(x.get("busca") or ""), str(x.get("busca_en") or ""), *[q for q, _ in consultas.para(x.get("busca") or "", x.get("busca_en"))]])
+            porque = regras.so_a_gravacao(ditas, self.pedido, x.get("produtos"))
             if porque:
                 out[i] = (None, porque)
                 pend.remove(i)
         falhas: list[str] = []
+        # por frase: um banco COM CHAVE respondeu? alguma falha impediu de saber se ele tem a cena? Só o primeiro sem o segundo abre a
+        # vez da imagem por IA (servico._por_ia)
+        estado = {i: {"respondeu": False, "impedido": False} for i in pend}
+        sem_modelo = False
         for rodada in provedores.todos(self.cfg, self.rede, self.raiz / "buscas"):
-            if not pend or not rodada or time.monotonic() > fim:
+            if not pend or not rodada:
                 continue
-            try:
-                notas = self._ranquear([itens[i] for i in pend], rodada, fim, falhas)
-            except Exception as e:  # noqa: BLE001 - modelo sem memória, filho que caiu: sem escolha medida nada entra
-                log.warning("apoio de fora: a escolha falhou (%s: %s)", type(e).__name__, e)
-                falhas.append(f"a escolha por imagem falhou ({type(e).__name__})")
-                break
+            frases, ests = [itens[i] for i in pend], [estado[i] for i in pend]
+            cands = [self._candidatos(x, rodada, fim, falhas, e) for x, e in zip(frases, ests)]
+            notas = None
+            if not sem_modelo:
+                try:
+                    notas = self._ranquear(frases, cands, fim, falhas, ests)
+                except Exception as e:  # noqa: BLE001 - sem memória, na fila do modelo, filho que caiu
+                    log.warning("apoio de fora: a escolha por imagem falhou (%s: %s)", type(e).__name__, e)
+                    falhas.append(f"a escolha por imagem falhou ({type(e).__name__})")
+                    sem_modelo = True
+            if notas is None:
+                for e in ests:
+                    e["impedido"] = True
+                notas = [self._por_texto(x, cs) for x, cs in zip(frases, cands)]
             for i, fichas in zip(list(pend), notas):
                 f = next((f for f in fichas if f["id"] not in vistos), None)
                 if f is not None:
@@ -92,7 +116,7 @@ class Apoio:
                     pend.remove(i)
         reservadas = 0
         for i in pend:
-            f, motivo = self._por_ia(itens[i], reservadas, vistos)
+            f, motivo = self._por_ia(itens[i], reservadas, vistos, estado[i])
             if f is not None:
                 vistos.add(f["id"])
                 reservadas += not self.arm.existe(f["chave"])
@@ -101,9 +125,10 @@ class Apoio:
                 out[i] = (None, f"{out[i][1]} ({'; '.join(dict.fromkeys(falhas))[:160]})")
         return out
 
-    def _por_ia(self, x: dict, reservadas: int, vistos: set) -> tuple[dict | None, str]:
+    def _por_ia(self, x: dict, reservadas: int, vistos: set, estado: dict) -> tuple[dict | None, str]:
+        """A IA nunca é saída de erro: só com ela ligada E um banco com chave tendo respondido, sem falha nenhuma, que não tem a cena."""
         busca = str(x.get("busca") or "").strip()
-        if x.get("origem_ok") == "banco" or not geracao.ligada(self.cfg):
+        if x.get("origem_ok") == "banco" or not geracao.ligada(self.cfg) or not estado["respondeu"] or estado["impedido"]:
             return None, ""
         porque = (regras.ia_proibida(self.pedido, self.recado) or regras.ia_nao_pode(f"{busca} {x.get('busca_en') or ''}", x.get("fala"), self.pedido, x.get("produtos")))
         fid = hashlib.sha1(f"ia:{self.projeto}:{busca.lower()}".encode()).hexdigest()[:10]
@@ -118,22 +143,27 @@ class Apoio:
         self._guardar(fid, {"ficha": f, "ia": True, "busca": busca, "busca_en": x.get("busca_en")})
         return f, ""
 
-    def _candidatos(self, x: dict, rodada, fim: float, falhas: list) -> list[dict]:
-        """Os achados da rodada para a frase, já com licença, forma e assunto filtrados; vertical e vídeo na frente."""
+    def _candidatos(self, x: dict, rodada, fim: float, falhas: list, estado: dict) -> list[dict]:
+        """Os achados da rodada para a frase, já com licença, forma e assunto filtrados; vertical e vídeo na frente. Anota em
+        `estado` se um banco com chave respondeu e se algum deles falhou ou ficou sem tempo."""
         vertical = self.fmt["h"] >= self.fmt["w"]
         vistos, out = set(), []
         for q, lang in consultas.para(x.get("busca") or "", x.get("busca_en")):
             for p in rodada:
                 for tipo in p.tipos:
-                    if time.monotonic() > fim:
-                        return out
+                    resta = fim - time.monotonic()
+                    if resta <= 0:
+                        estado["impedido"] = estado["impedido"] or p.com_chave
+                        return self._em_ordem(out)
                     if lang == "pt" and p.nome in ("commons", "openverse"):
                         continue
                     try:
                         achados = p.buscar(q, tipo=tipo, orientacao="vertical" if vertical else "horizontal", n=8, lang=lang)
                     except ErroRede as e:                   # este banco fica de fora desta vez; os outros seguem
                         falhas.append(str(e))
+                        estado["impedido"] = estado["impedido"] or p.com_chave
                         continue
+                    estado["respondeu"] = estado["respondeu"] or p.com_chave
                     for a in achados:
                         ch = (a["provedor"], a["id"])
                         if ch in vistos or not licencas.permitida(a) or a.get("ia") or not a.get("url_previa"):
@@ -145,26 +175,52 @@ class Apoio:
                         v = preparo.variante(a, self.fmt, ARQUIVO_MAX_MB)
                         if v is None:
                             continue
+                        de_pe = (v["h"] >= v["w"]) == vertical
+                        if tipo == "imagem" and not de_pe:      # foto deitada: o recorte joga fora dois terços dela
+                            continue
                         vistos.add(ch)
-                        out.append({**a, "variante": v, "de_pe": (v["h"] >= v["w"]) == vertical})
+                        out.append({**a, "variante": v, "de_pe": de_pe, "com_chave": p.com_chave})
             if len(out) >= PREVIAS_POR_FRASE:
                 break
+        return self._em_ordem(out)
+
+    @staticmethod
+    def _em_ordem(out: list[dict]) -> list[dict]:
         # vídeo antes de foto, de pé antes de deitado; a foto guarda 4 lugares para a frase que nenhum vídeo mostra
         out.sort(key=lambda a: not a["de_pe"])
         fotos = [a for a in out if a["tipo"] != "video"]
         videos = [a for a in out if a["tipo"] == "video"][:PREVIAS_POR_FRASE - min(4, len(fotos))]
         return videos + fotos[:PREVIAS_POR_FRASE - len(videos)]
 
-    def _ranquear(self, itens: list[dict], rodada, fim: float, falhas: list) -> list[list[dict]]:
+    def _por_texto(self, x: dict, cands: list[dict]) -> list[dict]:
+        """Sem o modelo de imagem nesta hora: a escolha pelo que o banco ESCREVEU do item, com corte alto. Só banco com chave (o título
+        dos abertos é nome de arquivo), só gravado na posição do filme, e quase todas as palavras da busca no título ou nas etiquetas."""
+        raiz = lambda w: w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else w[:-1] if w.endswith("s") and len(w) > 3 else w  # noqa: E731
+        buscas = [{raiz(w) for w in regras.norm(q).split() if w not in VAZIAS} for q, _ in consultas.para(x.get("busca") or "", x.get("busca_en"))[:1]]
+        out = []
+        for a in cands:
+            if not a.get("com_chave") or not a["de_pe"]:
+                continue
+            tem = {raiz(w) for w in regras.norm(a.get("tags")).split()}
+            n = max((len(b & tem) / len(b) for b in buscas if b and len(b & tem) >= min(2, len(b))), default=0.0)
+            if n >= TEXTO_MIN:
+                out.append(((a["tipo"] != "video", -n), {**self._ficha(a, x, n), "escolha": "texto"}))
+        return [f for _, f in sorted(out, key=lambda t: t[0])]
+
+    def _ranquear(self, itens: list[dict], cands: list[list[dict]], fim: float, falhas: list, estados: list[dict]) -> list[list[dict]]:
         """Para cada frase, as fichas que passam da nota mínima, melhor primeiro. O modelo roda uma vez para todas."""
         from motor.etapas import broll_busca as BR
-        cands = [self._candidatos(x, rodada, fim, falhas) for x in itens]
         unicos = {(a["provedor"], a["id"]): a for cs in cands for a in cs}
-        previas = self._previas(list(unicos.values()), falhas)
+        previas = self._previas(list(unicos.values()), falhas, fim)
+        for cs, e in zip(cands, estados):                 # prévia que não veio: não dá para dizer que o banco não tem a cena
+            if any(a.get("com_chave") and (a["provedor"], a["id"]) not in previas for a in cs):
+                e["impedido"] = True
         chaves = [k for k in unicos if k in previas]
         if not chaves:
             return [[] for _ in itens]
         vz = self._vz or BR.Vetorizador(self.cfg)
+        if isinstance(vz, BR.Vetorizador):
+            vz.espera_s = max(5.0, fim - time.monotonic())    # outro filme com o modelo aberto: espera a vez até o prazo desta busca
         # a frase em português e «a photo of ...» pontuam melhor que as palavras secas da busca (mesma medida: 0,75 e 0,36 contra 0,12
         # para o mesmo homem no carro); vale a maior das três
         def ditos(x):
@@ -206,18 +262,36 @@ class Apoio:
         self._brutos[fid] = {k: y for k, y in a.items() if k != "variantes"}
         return f
 
-    def _previas(self, achados: list[dict], falhas: list) -> dict:
+    def _previas(self, achados: list[dict], falhas: list, fim: float) -> dict:
+        """{(provedor, id): miniatura}, até o prazo da busca: a que não chegou a tempo fica de fora. Vídeo deitado é medido pelo recorte
+        do meio, que é o que aparece no filme (o plano dele não segue ninguém)."""
         pasta = self.raiz / "previas"
+        razao = self.fmt["w"] / self.fmt["h"]
 
         def uma(a):
-            arq = pasta / (hashlib.sha1(f"{a['provedor']}:{a['tipo']}:{a['id']}".encode()).hexdigest()[:16] + ".jpg")
+            arq = pasta / (hashlib.sha1(f"{a['provedor']}:{a['tipo']}:{a['id']}:{razao:.3f}".encode()).hexdigest()[:16] + ".jpg")
             if not arq.is_file():
+                resta = fim - time.monotonic()
+                if resta <= 0:
+                    raise ErroRede("o prazo da busca acabou antes da prévia")
                 tmp = arq.with_name(f"{arq.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
                 try:
-                    self.rede.baixar(a["url_previa"], tmp, teto_mb=4, tempo_s=15)
+                    self.rede.baixar(a["url_previa"], tmp, teto_mb=4, tempo_s=min(15.0, resta))
+                    m = preparo.medidas(tmp)
+                    if not m or m[0] * m[1] > 16_000_000:
+                        raise ErroRede("prévia que não é uma miniatura")
                     import cv2
-                    if cv2.imread(str(tmp)) is None:
+                    q = cv2.imread(str(tmp))
+                    if q is None:
                         raise ErroRede("prévia que não é imagem")
+                    h, w = q.shape[:2]
+                    if w / h > razao * 1.02:                   # só a janela que vai para a tela
+                        lw = max(8, int(h * razao))
+                        q = q[:, (w - lw) // 2:(w - lw) // 2 + lw]
+                    ok, dados = cv2.imencode(".jpg", q, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                    if not ok:
+                        raise ErroRede("prévia que não se grava")
+                    tmp.write_bytes(dados.tobytes())
                     tmp.replace(arq)
                 finally:
                     tmp.unlink(missing_ok=True)
@@ -243,37 +317,101 @@ class Apoio:
         tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         tmp.replace(arq)
 
-    def tem(self, f: dict) -> bool:
-        """A ficha é deste projeto e o arquivo existe (ou ainda pode ser baixado)?"""
-        return fonte.valida(f) and f["chave"].startswith(f"projetos/{self.projeto}/") and (
-            self.arm.existe(f["chave"]) or self._pendente(f["id"]).is_file())
+    def _registro(self, f: dict) -> str:
+        return f["chave"][:-4] + ".json"
+
+    def _guardado(self, f: dict) -> dict:
+        """O que o EDITOR gravou desta ficha: {ficha, achado} do cache ou, para o que já entrou no filme, do registro ao lado do arquivo."""
+        try:
+            return json.loads(self._pendente(f["id"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        try:
+            return self.arm.ler_json(self._registro(f), padrao={}) or {}
+        except Exception:  # noqa: BLE001 - registro ilegível é registro que não existe
+            return {}
+
+    def conferir(self, f) -> dict | None:
+        """A ficha GUARDADA desta, ou None. O texto da direção passa por um modelo: medida, licença e origem que vierem dele só valem se
+        forem as mesmas que o editor gravou."""
+        if not fonte.valida(f) or f["chave"] != f"projetos/{self.projeto}/apoio/{f['id']}.mp4":
+            return None
+        g = self._guardado(f).get("ficha")
+        if not fonte.valida(g) or any(g.get(k) != f.get(k) for k in ("id", "chave", "provedor", "ref", "tipo", "licenca", "w", "h", "dur")):
+            return None
+        return dict(g)
 
     # ------------------------------------------------------------ materializar
+    def _espaco(self, mb: float) -> None:
+        from motor import disco
+        piso = max(int(num("EDITOR_APOIO_LIVRE_GB", 2.0) * (1 << 30)), disco.minimo_bytes("montagem") + FOLGA_MONTAGEM)
+        livre = disco.livre(self.cfg.dados)
+        if livre - int(mb * (1 << 20)) < piso:
+            raise ErroApoio(f"pouco espaço no servidor ({livre / (1 << 30):.1f} GB livres)".replace(".", ","))
+
+    def _teto_do_filme(self, novos: int) -> None:
+        """Arquivos e bytes de apoio deste filme, com o que está para entrar."""
+        pref = f"projetos/{self.projeto}/apoio/"
+        tam = []
+        for k in self.arm.listar(pref):
+            if str(k).endswith(".mp4"):
+                try:
+                    prov = getattr(self.arm, "provedor", None)
+                    tam.append(prov.tamanho(k) if prov is not None else self.arm.caminho(k).stat().st_size)
+                except Exception:  # noqa: BLE001, S112 - sumiu no meio: não conta
+                    continue
+        n, mb = int(num("EDITOR_APOIO_FILME_MAX", 20)), num("EDITOR_APOIO_FILME_MB", 250)
+        if len(tam) + 1 > n:
+            raise ErroApoio(f"o filme já tem {n} arquivos de fora")
+        if sum(tam) + novos > mb * (1 << 20):
+            raise ErroApoio(f"o apoio de fora deste filme passaria de {mb:.0f} MB")
+
+    def _por_no_projeto(self, alvo: pathlib.Path, chave: str) -> None:
+        """O arquivo do cache entra no armazenamento do projeto sem ocupar em dobro (ligação física); em outro disco ou no R2, cópia.
+        Nada aqui regrava um arquivo no lugar (sempre troca), então apagar um lado nunca mexe no outro."""
+        prov = getattr(self.arm, "provedor", None)
+        if prov is None or getattr(prov, "nome", "") == "local":
+            dest = pathlib.Path(self.arm.caminho(chave))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                os.link(alvo, tmp)
+                os.replace(tmp, dest)
+                return
+            except OSError:
+                pass
+            finally:
+                tmp.unlink(missing_ok=True)
+        if prov is not None:
+            prov.gravar(chave, alvo)
+        else:
+            self.arm.gravar_bytes(chave, alvo.read_bytes())
+
     def materializar(self, f: dict) -> None:
         """Garante o arquivo da ficha no armazenamento do projeto. Levanta ErroApoio com o motivo; nada fica pela metade."""
+        g = self.conferir(f)
+        if g is None:
+            raise ErroApoio("a ficha do apoio não confere com a que o editor guardou")
+        f, p = g, self._guardado(f)
         if self.arm.existe(f["chave"]):
             return
-        try:
-            p = json.loads(self._pendente(f["id"]).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise ErroApoio("o arquivo do apoio não está mais guardado") from None
-        livre = shutil.disk_usage(self.raiz).free >> 20
-        if livre < LIVRE_MIN_MB:
-            raise ErroApoio(f"pouco espaço no servidor ({livre} MB livres)")
+        a = p.get("achado") or {}
         alvo = self.raiz / "arquivos" / f"{f['id']}_{f['w']}x{f['h']}.mp4"
         alvo.parent.mkdir(parents=True, exist_ok=True)
         bruto = alvo.with_name(f"{alvo.stem}.{os.getpid()}.bruto")
-        a = p.get("achado") or {}
         try:
-            if alvo.is_file():
-                os.utime(alvo)
-            else:
+            if not alvo.is_file():
+                # o bruto e o clipe pronto convivem por alguns segundos; banco que não diz o tamanho conta como 20 MB
+                self._espaco((float((a.get("variante") or {}).get("mb") or 0) or 20.0) * 1.5)
                 if p.get("ia"):
                     self._gerar(self.cfg, self.arm, self.projeto, p["busca"], p.get("busca_en"), bruto, razao=self._razao())
                 else:
                     self.rede.baixar(a["variante"]["url"], bruto, teto_mb=ARQUIVO_MAX_MB)
                 preparo.clipe(bruto, alvo, tipo=f["tipo"], w=int(f["w"]), h=int(f["h"]), dur=float(f["dur"]), cfg=self.cfg)
-            self.arm.gravar_bytes(f["chave"], alvo.read_bytes())
+            self._teto_do_filme(alvo.stat().st_size)
+            self._por_no_projeto(alvo, f["chave"])
+        except ErroApoio:
+            raise
         except (ErroRede, geracao.SemImagem) as e:
             raise ErroApoio(str(e)) from None
         except Exception as e:  # noqa: BLE001 - ffmpeg, disco: o detalhe fica no log
@@ -282,8 +420,10 @@ class Apoio:
         finally:
             bruto.unlink(missing_ok=True)
         reg = licencas.ficha({**a, "provedor": f["provedor"], "id": f.get("ref") or f["id"], "licenca": f["licenca"]})
-        self.arm.gravar_json(f["chave"][:-4] + ".json", {**reg, "arquivo": f["chave"], "url_arquivo": (a.get("variante") or {}).get("url"),
-                                                         "busca": f.get("busca"), "projeto": self.projeto})
+        # a ficha e o endereço ficam ao lado do arquivo: se ele sair na limpeza e o filme voltar a precisar dele, baixa de novo
+        self.arm.gravar_json(self._registro(f), {**reg, "arquivo": f["chave"], "url_arquivo": (a.get("variante") or {}).get("url"),
+                                                 "busca": p.get("busca") or f.get("busca"), "projeto": self.projeto,
+                                                 **{k: p[k] for k in ("ficha", "achado", "ia", "busca_en") if k in p}})
         limpar_cache(self.raiz)
 
     def _razao(self) -> str:
@@ -292,22 +432,43 @@ class Apoio:
 
 
 def limpar_cache(raiz: pathlib.Path, teto_mb: float | None = None) -> int:
-    """Tira os arquivos menos usados até o cache caber no teto. O que entrou em filme está no projeto, não aqui."""
-    teto = (num("EDITOR_APOIO_CACHE_MB", 2048) if teto_mb is None else teto_mb) * (1 << 20)
+    """Tira os arquivos mais antigos até o cache caber no teto. O que entrou em filme é uma ligação física: não ocupa nada a mais aqui e
+    não conta. As fichas (1 KB, o registro do que o editor escolheu) só saem depois de FICHA_VALE_S."""
+    teto = (num("EDITOR_APOIO_CACHE_MB", 300) if teto_mb is None else teto_mb) * (1 << 20)
+    agora, arqs, saiu = time.time(), [], 0
     with _TRAVA_CACHE:
-        arqs = []
         for a in pathlib.Path(raiz).rglob("*"):
             try:
-                st = a.stat()
+                st = a.lstat()
+                if not a.is_file() or a.is_symlink():
+                    continue
+                if a.parent.name == "fichas":
+                    if agora - st.st_mtime > FICHA_VALE_S:
+                        a.unlink(missing_ok=True)
+                    continue
             except OSError:
                 continue
-            if a.is_file():
-                arqs.append((st.st_mtime, st.st_size, a))
-        total, saiu = sum(x[1] for x in arqs), 0
-        for _, tam, a in sorted(arqs, key=lambda x: x[0]):
+            arqs.append((st.st_mtime, st.st_size if st.st_nlink == 1 else 0, a))
+        total = sum(x[1] for x in arqs)
+        for quando, tam, a in sorted(arqs, key=lambda x: x[0]):
             if total <= teto:
                 break
+            if not tam or agora - quando < 120:               # ligado a um filme, ou alguém ainda está escrevendo nele
+                continue
             a.unlink(missing_ok=True)
             total -= tam
             saiu += 1
     return saiu
+
+
+def ocupado(raiz: pathlib.Path) -> int:
+    """Bytes que a limpeza do cache pode devolver ao disco."""
+    n = 0
+    for a in pathlib.Path(raiz).rglob("*"):
+        try:
+            st = a.lstat()
+            if a.is_file() and not a.is_symlink() and a.parent.name != "fichas" and st.st_nlink == 1:
+                n += st.st_size
+        except OSError:
+            continue
+    return n

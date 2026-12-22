@@ -439,7 +439,7 @@
           "banco",
           "ia"
          ],
-         "description": "22/12: até onde o editor pode ir por esta imagem. material = só o gravado; banco = também banco de imagem real; ia = também imagem gerada, se nenhum banco tiver. Sem o campo: ia."
+         "description": "22/12: até onde o editor pode ir por esta imagem. material = só o gravado; banco = também banco de imagem real; ia = também imagem gerada, só se o servidor a tiver ligada (vem desligada) e um banco com chave respondeu sem ter a cena. Sem o campo, o mesmo limite do servidor."
         },
         "apoio": {
          "type": "object",
@@ -491,6 +491,9 @@
           },
           "nota": {
            "type": "number"
+          },
+          "escolha": {
+           "type": "string"
           }
          }
         },

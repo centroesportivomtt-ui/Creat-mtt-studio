@@ -26,7 +26,6 @@ def _sem_nuvem_real(monkeypatch):
     # faz a suíte gastar: todo teste começa na visão local, e quem testa o Gemini liga no próprio teste (com _gerar falso).
     monkeypatch.setenv("EDITOR_VISAO", "local")
     monkeypatch.setenv("EDITOR_ELEMENTOS", "1")                   # 22/12: desligados no servidor até a correção entrar; os testes valem ligados
-    monkeypatch.setenv("EDITOR_APOIO_EXTERNO", "1")
     monkeypatch.delenv("EDITOR_GEMINI_PENSAR", raising=False)     # 21/12: o nível de raciocínio do servidor não vaza para o teste
     # 17/12 (frente de tempo): os caches do processo (análises do projeto, busca de b-roll por frase, «existe» do acervo no R2)
     # nunca passam de um teste para o outro (nomes de projeto e de balde se repetem entre testes)

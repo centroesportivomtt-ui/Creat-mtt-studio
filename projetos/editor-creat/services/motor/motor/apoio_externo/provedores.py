@@ -18,7 +18,7 @@ import re
 import time
 
 from motor.apoio_externo import chaves, licencas
-from motor.apoio_externo.rede import ErroRede, Rede, Recuo
+from motor.apoio_externo.rede import ErroRede, Rede, Recuo, pagina_ok
 
 BUSCA_VALE_S = 24 * 3600
 
@@ -37,6 +37,7 @@ def _texto(x, n: int = 120) -> str:
 class Provedor:
     nome = ""
     tipos: tuple = ("video", "imagem")
+    com_chave = True                                         # banco de imagem com chave (Pixabay, Pexels); os abertos são False
 
     def __init__(self, cfg, rede: Rede | None = None, cache: pathlib.Path | None = None, chave: str | None = None):
         self.cfg, self.rede, self.cache, self._chave = cfg, rede or Rede(), cache, chave
@@ -80,7 +81,7 @@ class Provedor:
 
     def _achado(self, ref, tipo, previa, variantes, *, licenca, autor=None, pagina=None, dur=None, tags="", ia=False) -> dict:
         return {"provedor": self.nome, "id": str(ref), "tipo": tipo, "url_previa": previa, "url_arquivo": None, "w": 0, "h": 0,
-                "dur": float(dur) if dur else None, "licenca": licenca, "autor": _texto(autor, 80) or None, "pagina": pagina,
+                "dur": float(dur) if dur else None, "licenca": licenca, "autor": _texto(autor, 80) or None, "pagina": pagina_ok(pagina),
                 "tags": _texto(tags, 300), "ia": bool(ia),
                 "variantes": [v for v in variantes if v.get("url") and v["w"] > 0 and v["h"] > 0]}
 
@@ -136,6 +137,7 @@ class Pexels(Provedor):
 class Commons(Provedor):
     """Wikimedia Commons, sem chave: só CC0 e domínio público, e nada com restrição de marca ou de imagem de pessoa."""
     nome = "commons"
+    com_chave = False
 
     def ligado(self) -> bool:
         return os.environ.get("EDITOR_APOIO_ABERTOS", "1").strip() != "0"
@@ -169,6 +171,7 @@ class Commons(Provedor):
 class Openverse(Provedor):
     """Openverse, sem chave: só imagem, só CC0 e domínio público, e só de sites da lista de `rede.HOSTS`."""
     nome = "openverse"
+    com_chave = False
     tipos = ("imagem",)
 
     def ligado(self) -> bool:

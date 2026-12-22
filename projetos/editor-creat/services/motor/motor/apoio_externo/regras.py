@@ -27,6 +27,20 @@ _IA_NUNCA = re.compile(r"\b(logo|logotipo|marca|marcas|embalagem|embalagens|rotu
                        r"placa|letreiro|encarte|celebridade|famos[ao])\b")
 
 
+# 22/12 (revisão): a loja e quem trabalha nela. O banco mostra a SITUAÇÃO da fala (churrasco em família, casal na cozinha, trânsito);
+# lugar de venda e equipe de loja, em português ou inglês, são sempre a gravação real, seja qual for o pedido: imagem de outra loja
+# no filme de um mercado passa por ser a dele.
+_LOJA = re.compile(
+    r"\b(lojas?|lojinha|mercados?|mercadinho|mercearia|supermercados?|hipermercado|atacad\w+|acougues?|padarias?|farmacias?|"
+    r"compras|carrinhos? de compras|shopping cart|balcao|balcoes|gondolas?|prateleiras?|vitrines?|estoque|deposito|caixas? registradoras?|"
+    r"equipes?|funcionari[ao]s?|atendentes?|vendedor(a|es|as)?|gerentes?|repositor(es)?|acougueir[ao]s?|padeir[ao]s?|"
+    r"operador(a|es|as)? de caixa|empacotador(a|es)?|"
+    r"stores?|shops?|supermarkets?|grocery|markets?|butchers?|bakery|baker|pharmacy|counters?|shelf|shelves|aisles?|showcase|"
+    r"warehouse|cashiers?|checkout|staff|employees?|clerks?|sellers?|salesperson|shopkeeper)\b"
+    # «caixa» sozinha é a do mercado; caixa de som, de presente, de papelão não é
+    r"|\bcaixas?\b(?! (de|da|do) (som|presentes?|papelao|leite|ovos|bombom|ferramentas|correio|agua|madeira|surpresa))")
+
+
 def fora_proibido(pedido: dict | None, recado: str | None = None) -> str | None:
     """O motivo de não usar nada de fora, ou None. Lê `proibido` e o texto do pedido, e o recado do ajuste do dono."""
     p = pedido or {}
@@ -83,8 +97,13 @@ def so_a_gravacao(busca: str, pedido: dict | None, produtos=()) -> str | None:
     n = norm(busca)
     if _IA_NUNCA.search(n):
         return "a frase pede marca, preço, rótulo ou logo"
-    vende = {w for x in produtos or () for w in norm(x).split() if len(w) > 3}
-    if vende & set(n.split()):
+    if _LOJA.search(n):
+        return "é a loja ou a equipe: só a gravação real"
+    if re.search(r"\b(do|da|dos|das|nosso|nossa) cliente\b", n):
+        return "a frase cita o cliente ou uma pessoa de verdade"
+    raiz = lambda w: w[:-1] if w.endswith("s") else w  # noqa: E731 - «picanhas» é «picanha»
+    vende = {raiz(w) for x in produtos or () for w in norm(x).split() if len(w) > 3}
+    if vende & {raiz(w) for w in n.split()}:
         return "é o produto do cliente: só a gravação real"
     nomes = {w for w in norm(str((pedido or {}).get("cliente") or "").replace("-", " ")).split() if len(w) > 3}
     nomes |= {"marcos", "ruan", "juan", "xande", "prego"}
