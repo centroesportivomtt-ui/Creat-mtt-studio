@@ -3564,7 +3564,7 @@ def chaves_cineticas(palavras: list[list]) -> list[list]:
     from motor.etapas.qa.legenda_palavras import pode_destacar
     out = [list(w) + [0] * (4 - len(w)) for w in palavras]
     for pag in paginas_cineticas(out, por_chave=False):
-        cands = [w for w in pag if w[3] and pode_destacar(w[2])] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA]
+        cands = [w for w in pag if w[3] and pode_destacar(w[2])] or [w for w in pag if _letras(w[2]) >= 6 and norm(str(w[2])) not in FRACAS_CINETICA and pode_destacar(w[2])]
         alvo = max(enumerate(cands), key=lambda kw: (_letras(kw[1][2]), kw[0]))[1] if cands else None
         for w in pag:
             w[3] = 1 if w is alvo else 0

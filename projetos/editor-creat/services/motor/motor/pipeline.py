@@ -42,7 +42,7 @@ MECANICAS_FINAIS = frozenset({"legenda_palavras"})
 VOLTAS_PAGAS = "voltas_pagas"            # dados[VOLTAS_PAGAS] = direções pagas de correção nesta rodada
 MAX_VOLTAS_PAGAS = 1
 TETO_USD_FILME = 4.0
-FORA_DO_TETO = ("visao_leve", "conversa", "pauta")   # gastos do projeto que não são direção nem conserto do filme
+FORA_DO_TETO = ("visao_leve", "conversa", "pauta", "ouvido")   # gastos do projeto que não são direção nem conserto do filme
 
 
 def teto_do_filme(cfg, con, projeto: str, agora: float | None = None) -> str | None:

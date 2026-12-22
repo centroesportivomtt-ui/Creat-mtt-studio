@@ -23,7 +23,7 @@ Como decide:
 
 A transcrição de entrada fica guardada (`derivados/<p>/<a>/ouvido_cerebro.json`), com a assinatura: o mesmo áudio com as mesmas
 dicas não paga de novo. Nunca derruba nada: sem chave, sem resposta ou com erro, a transcrição fica como estava e a mesa diz.
-Custo: cerca de 32 fichas por segundo de áudio (um filme de 2 min de gravação: menos de US$ 0,02). EDITOR_OUVIDO_CEREBRO=0 desliga;
+Custo: cerca de 32 fichas por segundo de áudio mais o raciocínio do modelo (o livro de gastos guarda o real, em «ouvido»). EDITOR_OUVIDO_CEREBRO=0 desliga;
 EDITOR_OUVIDO_MAX_MIN (40) é o teto de minutos por rodada."""
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ import os
 import pathlib
 import re
 import subprocess
+import time
 from difflib import SequenceMatcher
 
 log = logging.getLogger("motor.ouvido")
@@ -50,6 +51,8 @@ RITMO_MAX = 6.5                # palavras por segundo: acima disso não é fala,
 SEMELHANCA_MIN = 0.45          # sem nenhuma palavra em comum e abaixo disto: não tem a ver com a transcrição confiante
 PRAZO_S = 150.0
 PARALELO = 3
+TENTATIVAS_MAX = 2
+DESCANSO_S = 6 * 3600           # gravação que falhou TENTATIVAS_MAX vezes seguidas: só tenta de novo depois disto
 
 INSTRUCAO = (
     "Você é o segundo ouvido de uma ilha de edição brasileira. OUÇA o áudio e escreva, para cada trecho numerado, exatamente o que é "
@@ -116,9 +119,39 @@ _PRECO = re.compile(r"(\d+)\s*(?:reais|real)\s*(?:e\s*)?(\d{1,2})(?:\s*centavos)
                     r"|(\d+(?:[.,]\d+)?)", re.I)
 
 
+_UNIDADES = {"zero": 0, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9}
+_DEZ_A_19 = {"dez": 10, "onze": 11, "doze": 12, "treze": 13, "quatorze": 14, "catorze": 14, "quinze": 15, "dezesseis": 16, "dezessete": 17,
+             "dezoito": 18, "dezenove": 19}
+_DEZENAS = {"vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90}
+EXTENSO = {**_UNIDADES, **_DEZ_A_19, **_DEZENAS, "cem": 100}          # «um» e «uma» quase nunca são número na fala
+
+
+def em_algarismos(texto: str) -> str:
+    """«nove e noventa e nove» -> «9 99»; «vinte e nove reais» -> «29 reais». O resto do texto fica como está."""
+    ws, out, i = str(texto or "").split(), [], 0
+    ks = [_chave(w) for w in ws]
+    while i < len(ws):
+        k = ks[i]
+        if k in _DEZENAS and i + 2 < len(ws) and ks[i + 1] == "e" and ks[i + 2] in _UNIDADES:
+            out.append(str(_DEZENAS[k] + _UNIDADES[ks[i + 2]]))
+            i += 3
+        elif k in EXTENSO:
+            out.append(str(EXTENSO[k]))
+            i += 1
+        else:
+            out.append(ws[i])
+            i += 1
+            continue
+        if i + 1 < len(ws) and ks[i] == "e" and (ks[i + 1] in _DEZENAS or ks[i + 1] in _DEZ_A_19 or re.fullmatch(r"\d{2}", ks[i + 1])):
+            i += 1                                              # o «e» entre o inteiro e os centavos
+    return " ".join(out)
+
+
 def valores(texto: str) -> list[float]:
-    """Os números ditos, em ordem, na mesma medida: «9 99», «9,99» e «9 reais e 99 centavos» são 9.99; «49 centavos» é 0.49."""
-    t = re.sub(r"\br\$?(?=\s*\d)", " ", str(texto or ""), flags=re.I)
+    """Os números ditos, em ordem, na mesma medida: «9 99», «9,99», «nove e noventa e nove» e «9 reais e 99 centavos» são 9.99; «49
+    centavos» é 0.49; «1.000» é mil."""
+    t = re.sub(r"\br\$?(?=\s*\d)", " ", em_algarismos(texto), flags=re.I)
+    t = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", t)
     out = []
     for m in _PRECO.finditer(t):
         a, b, c, d, e, f, g, h = m.groups()
@@ -159,7 +192,7 @@ def atomos(palavras: list[list]) -> list[dict]:
     ks, out, i = [_chave(w[2]) for w in palavras], [], 0
 
     def num(j):
-        return j < len(ks) and _tem_numero(ks[j])
+        return j < len(ks) and (_tem_numero(ks[j]) or ks[j] in EXTENSO)
     while i < len(ks):
         j = i
         if num(i) or (ks[i] == "r" and num(i + 1)):
@@ -167,7 +200,8 @@ def atomos(palavras: list[list]) -> list[dict]:
             while j < len(ks) and (num(j) or ks[j] in _MOEDA or (ks[j] == "e" and num(j + 1))):
                 j += 1
             w = palavras[i:j]
-            out.append({"k": "#" + "|".join(str(v) for v in valores(" ".join(str(x[2]) for x in w))), "w": w})
+            tx = " ".join(str(x[2]) for x in w)
+            out.append({"k": "#" + "|".join(str(v) for v in valores(tx)) + ("%" if "%" in tx else ""), "w": w})
         else:
             j = i + 1
             out.append({"k": ks[i], "w": palavras[i:j]})
@@ -186,8 +220,18 @@ def juntar(seg: dict, texto: str, certeza: float, confirmar=None) -> tuple[dict,
         return seg, [], [{"s": round(s0, 2), "de": str(seg.get("texto") or "")[:200], "para": str(texto or "")[:200], "motivo": motivo}]
     if not novas or not velhas:
         return (seg, [], []) if not novas else fica("trecho sem palavras na transcrição")
-    if certeza < CERTEZA_MIN:
-        return fica(f"certeza {int(certeza)}")
+    if certeza < CERTEZA_MIN:                                    # o texto fica; o número dele só fica com a escuta às cegas
+        s_, t_, d_ = fica(f"certeza {int(certeza)}")
+        ruins = [x for x in atomos(velhas) if x["k"].startswith("#") and _tem_numero("".join(str(w[2]) for w in x["w"]))]
+        if ruins and confirmar:
+            ouvidos = confirmar(s0 - 0.5, e0 + 0.5) or []
+            sai = {id(w) for x in ruins if not all(v in ouvidos for v in valores(" ".join(str(w[2]) for w in x["w"]))) for w in x["w"]}
+            if sai:
+                resto = [w for w in velhas if id(w) not in sai]
+                tirou = " ".join(str(w[2]) for w in velhas if id(w) in sai)
+                s_ = {**seg, "texto": " ".join(str(w[2]) for w in resto), "palavras": resto}
+                t_ = [{"s": round(s0, 2), "e": round(e0, 2), "de": tirou, "para": ""}]
+        return s_, t_, d_
     if len(novas) > 4 and len(novas) / max(0.3, e0 - s0) > RITMO_MAX:
         return fica("palavras demais para o tempo do trecho")
     confs = [float(w[3]) for w in velhas if len(w) > 3 and w[3] is not None]
@@ -229,6 +273,9 @@ def juntar(seg: dict, texto: str, certeza: float, confirmar=None) -> tuple[dict,
             if nb and not (ouvidos and all(v in ouvidos for v in nb)):
                 # número em dúvida não fica no texto da fala: nem o diretor, nem a legenda, nem a tela podem usar um preço sem prova
                 duvidas.append({"s": round(a, 2), "de": de, "para": para, "motivo": "número sem duas escutas iguais"})
+                if antigas and not _tem_numero(de):             # o rascunho não tinha algarismo: fica como a transcrição ouviu
+                    out += antigas
+                    continue
                 tks = [w[2] for x in atomos([[0, 0, t] for t in tks]) if not x["k"].startswith("#") for w in x["w"]]
                 para = " ".join(tks)
             elif na and not nb:                                 # o segundo ouvido não ouviu número nenhum ali
@@ -238,8 +285,8 @@ def juntar(seg: dict, texto: str, certeza: float, confirmar=None) -> tuple[dict,
                 duvidas.append({"s": round(a, 2), "de": de, "para": para, "motivo": "número que só a transcrição ouviu"})
         out += _dividir(tks, a, b, CONF_TROCA) if tks else []
         trocas.append({"s": round(a, 2), "e": round(b, 2), "de": de, "para": para})
-    if not out:
-        return fica("ficou sem palavra")
+    if not out:                                                 # só havia um número sem prova: o trecho sai do texto da fala
+        return {**seg, "texto": "", "palavras": []}, trocas, duvidas
     ant = -1.0
     for w in out:                                               # os tempos nunca andam para trás
         w[0] = round(max(w[0], ant), 3)
@@ -310,10 +357,12 @@ def _som(mp3: bytes) -> dict:
 
 
 def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, contexto: str = "", cortar=recorte) -> dict:
-    """A transcrição corrigida pelo segundo ouvido (dicionário novo, com `ouvido`). Bloco que falha fica como estava; todos falhando,
-    levanta o último erro."""
+    """A transcrição corrigida pelo segundo ouvido (dicionário novo, com `ouvido`). Bloco que falha fica como estava e entra em `pendentes`
+    (o começo de cada trecho): a próxima rodada ouve só ele. Todos falhando, levanta o último erro."""
     segs = copy.deepcopy(tr.get("segmentos") or [])
-    trocas, duvidas, fora, falhas, feitos = [], [], [], [], 0
+    ant = tr.get("ouvido") if ((tr.get("ouvido") or {}).get("algo") == ALGO) else None
+    trocas, duvidas, fora = ([list(ant.get(k) or []) for k in ("trocas", "duvidas", "fora")] if ant else ([], [], []))
+    falhas, pendentes, feitos = [], [], 0
     cab = ("Contexto do vídeo: " + contexto.strip()[:600] + "\n" if contexto.strip() else "") + (
         "Nomes que podem aparecer: " + ", ".join(dicas) + ".\n" if dicas else "")
 
@@ -345,12 +394,16 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
             out.append((i, novo, tc, dv, achar_fora(novo, it.get("fora"))))
         return out
     lotes = blocos(segs)
+    if ant:
+        quais = [float(x) for x in ant.get("pendentes") or []]
+        lotes = [b for b in lotes if any(abs(float(segs[i]["s"]) - q) < 0.3 for i in b for q in quais)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=PARALELO) as ex:
-        for fut in [ex.submit(um, ids) for ids in lotes]:
+        for ids, fut in [(ids, ex.submit(um, ids)) for ids in lotes]:
             try:
                 res = fut.result()
             except Exception as e:  # noqa: BLE001 - o bloco fica como a transcrição deu
                 falhas.append(e)
+                pendentes += [round(float(segs[i]["s"]), 2) for i in ids]
                 continue
             feitos += 1
             for i, novo, tc, dv, fr in res:
@@ -358,16 +411,21 @@ def ouvir_transcricao(wav, tr: dict, perguntar, dicas: list[str] | None = None, 
                 trocas += tc
                 duvidas += dv
                 fora += fr
-    if lotes and not feitos:
+    if lotes and not feitos and not ant:
         raise falhas[-1]
+    segs = [s for s in segs if s.get("palavras") or str(s.get("texto") or "").strip()]
     base = {k: v for k, v in tr.items() if k not in ("alinhamento", "ouvido")}
-    return {**base, "segmentos": segs, "ouvido": {"algo": ALGO, "entrada": hash_entrada(tr), "trocas": sorted(trocas, key=lambda x: x["s"])[:400],
+    return {**base, "segmentos": segs, "ouvido": {"algo": ALGO, "entrada": ant["entrada"] if ant else hash_entrada(tr), "trocas": sorted(trocas, key=lambda x: x["s"])[:400],
                                                   "duvidas": sorted(duvidas, key=lambda x: x["s"])[:200], "fora": sorted(fora)[:200],
-                                                  "blocos": len(lotes), "falhas": len(falhas)}}
+                                                  "blocos": len(lotes), "falhas": len(falhas), "pendentes": pendentes[:200],
+                                                  "tentativas": int((ant or {}).get("tentativas") or 0) + 1}}
 
 
 def hash_entrada(tr: dict) -> str:
     from motor.etapas.escuta import hash_cru
+    cru = ((tr or {}).get("alinhamento") or {}).get("cru")
+    if cru and not (tr or {}).get("ouvido"):                     # já alinhada: a entrada é a crua de que ela saiu (a que a escuta reaplica)
+        return cru
     return hash_cru({k: v for k, v in (tr or {}).items() if k != "ouvido"})
 
 
@@ -376,7 +434,14 @@ def assinatura(tr: dict, dicas: list[str] | None) -> str:
 
 
 def feito(tr: dict | None) -> bool:
-    return ((tr or {}).get("ouvido") or {}).get("algo") == ALGO
+    """Nada mais a ouvir: tudo ouvido, ou o que falhou já teve a segunda chance."""
+    o = (tr or {}).get("ouvido") or {}
+    return o.get("algo") == ALGO and (not o.get("falhas") or int(o.get("tentativas") or 1) >= TENTATIVAS_MAX)
+
+
+def completo(tr: dict | None) -> bool:
+    o = (tr or {}).get("ouvido") or {}
+    return o.get("algo") == ALGO and not o.get("falhas")
 
 
 # ------------------------------------------------------------------ o passo
@@ -405,6 +470,10 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
             continue
         arq, sig = f"derivados/{p}/{aid}/ouvido_cerebro.json", assinatura(tr, dicas)
         guardado = arm.ler_json(arq, padrao={}) if arm.existe(arq) else {}
+        falhou = guardado if guardado.get("assinatura") == sig and guardado.get("falhou") else {}
+        if int(falhou.get("falhou") or 0) >= TENTATIVAS_MAX and time.time() - float(falhou.get("quando") or 0) < DESCANSO_S:
+            ultimo = RuntimeError("em descanso")                # sem isto cada conferência pagava de novo a mesma falha
+            continue
         if guardado.get("assinatura") == sig and isinstance(guardado.get("transcricao"), dict):
             nova = guardado["transcricao"]
             rel["do_cache"] += 1
@@ -420,11 +489,17 @@ def ouvir(arm, p: str, analises: list[dict], cfg, *, dicas=None, contexto: str =
             except Exception as e:  # noqa: BLE001 - sem o segundo ouvido vale a transcrição de sempre
                 ultimo = e
                 log.warning("segundo ouvido falhou em %s/%s: %s: %s", p, aid, type(e).__name__, str(e)[:200])
+                arm.gravar_json(arq, {"assinatura": sig, "falhou": int(falhou.get("falhou") or 0) + 1, "quando": time.time()})
                 continue
             resta -= seg
             if not nova["ouvido"]["falhas"]:                    # bloco que falhou: a próxima rodada tenta de novo
                 arm.gravar_json(arq, {"assinatura": sig, "entrada": tr, "transcricao": nova})
-        obj = {**an, "transcricao": nova}
+        # ouvir leva minutos: a análise é lida de novo antes de gravar, e só a transcrição que foi ouvida é trocada
+        atual = arm.ler_json(f"derivados/{p}/{aid}/analise.json", padrao=an)
+        if hash_entrada(atual.get("transcricao") or {}) != hash_entrada(tr):
+            log.warning("segundo ouvido: a transcrição de %s/%s mudou enquanto era ouvida; fica a nova", p, aid)
+            continue
+        obj = {**atual, "transcricao": nova}
         A.validar_analise(obj)
         arm.gravar_json(f"derivados/{p}/{aid}/analise.json", obj)
         an.clear()
@@ -451,7 +526,7 @@ def _aid(edl: dict, fid: str) -> tuple[str, str] | None:
     return (m.group(1), m.group(2)) if m else None
 
 
-def garantir(edl: dict, cfg, arm=None, *, dicas=None, perguntar=None) -> dict:
+def garantir(edl: dict, cfg, arm=None, *, dicas=None, contexto: str = "", perguntar=None) -> dict:
     """As gravações que a voz deste filme usa, ouvidas pelo segundo ouvido (as que ainda não foram), com o alinhamento palavra a palavra
     refeito. Nunca levanta. -> {fonte: True se a análise dela já tem o segundo ouvido}."""
     out: dict[str, bool] = {}
@@ -472,7 +547,7 @@ def garantir(edl: dict, cfg, arm=None, *, dicas=None, perguntar=None) -> dict:
         for p, itens in por_projeto.items():
             nomes = list(dicas or [])
             nomes += [n for n in (edl.get("origem") or {}).get("legenda_nomes") or [] if isinstance(n, str) and n not in nomes][:40]
-            r = ouvir(arm, p, [a for _, a in itens], cfg, dicas=nomes, perguntar=perguntar)
+            r = ouvir(arm, p, [a for _, a in itens], cfg, dicas=nomes, contexto=contexto, perguntar=perguntar)
             if r["estado"] != "pronto":
                 continue
             novos = [a for _, a in itens if feito(a.get("transcricao"))]

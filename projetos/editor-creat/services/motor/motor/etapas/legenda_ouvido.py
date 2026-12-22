@@ -50,8 +50,23 @@ def vozes_de_fora(voz: list[dict], fora_por_fonte: dict) -> list[list[float]]:
     return sorted(out)
 
 
-def velhas(edl: dict, ouv: dict) -> list[dict]:
-    """[{peca, t0, de, para}]: o que a legenda ainda mostra do jeito que a transcrição errou."""
+def presente(v: dict, w, pp: dict | None) -> bool:
+    """A palavra da legenda está na transcrição de HOJE, no mesmo tempo da fonte: não é erro, mesmo que uma igual tenha saído ao lado."""
+    if not pp:
+        return False
+    m = (float(w[0]) + float(w[1])) / 2
+    s = float(v["s0"]) + (m - float(v["t0"])) * float(v.get("vel", 1.0) or 1.0)
+    pal = pp.get(v.get("fonte")) or []
+    if LP._par(pal, s, w[2]) is not None:
+        return True
+    if not any(ch.isdigit() for ch in str(w[2])):
+        return False
+    alvo = _junta([w[2]])                                       # o número que a legenda juntou («49» + «centavos», «9» + «99»)
+    return bool(alvo) and alvo in _junta([p[2] for p in pal if abs((float(p[0]) + float(p[1])) / 2 - s) < 0.5])
+
+
+def velhas(edl: dict, ouv: dict, pp: dict | None = None) -> list[dict]:
+    """[{peca, t0, de, para}]: o que a legenda ainda mostra do jeito que a transcrição errou. `pp`: as palavras de hoje das fontes."""
     pal = (edl.get("legendas") or {}).get("palavras") or []
     out = []
     for v in edl.get("voz") or []:
@@ -64,6 +79,7 @@ def velhas(edl: dict, ouv: dict) -> list[dict]:
             fa, fb = t0 + (a - s0) / vel - FOLGA_S, t0 + (b - s0) / vel + FOLGA_S
             perto = [w for w in pal if fa <= (float(w[0]) + float(w[1])) / 2 <= fb
                      and float(v["t0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["t1"]) + 0.05]
+            perto = [w for w in perto if not presente(v, w, pp)]
             if not perto:
                 continue
             tela, certo = _junta(w[2] for w in perto), _junta(para.split())
@@ -99,16 +115,24 @@ def refazer(edl: dict, ids, pp: dict) -> list[str]:
             continue
         a, b = float(v["s0"]) - 0.03, float(v["s1"]) + 0.03
         fala = [w for w in pp.get(v.get("fonte")) or [] if a <= (float(w[0]) + float(w[1])) / 2 <= b]
-        if not fala:
-            continue
 
         def dentro(w, v=v):
             return float(v["t0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["t1"]) + 0.05
+
+        def tirar_erradas(v=v, dentro=dentro):                  # sem palavra nova para pôr: a errada sai, a certa fica
+            fica = [w for w in leg["palavras"] if not dentro(w) or presente(v, w, pp)]
+            if len(fica) < len(leg["palavras"]):
+                notas.append(f"legenda em {float(v['t0']):.1f} s: a palavra que não foi dita saiu (o Gemini ouviu a gravação)".replace(".", ",", 1))
+                leg["palavras"] = fica
+        if not fala:
+            tirar_erradas()
+            continue
         antes = [list(w) for w in leg["palavras"] if dentro(w)]
         CL._legenda_da_peca(edl, v, fala, trocar=True, lex=lex)
         novas = [w for w in leg["palavras"] if dentro(w)]
-        if not novas:                                           # nunca deixa a fala sem legenda
+        if not novas:
             leg["palavras"] = sorted([w for w in leg["palavras"] if not dentro(w)] + antes, key=lambda w: float(w[0]))
+            tirar_erradas()
             continue
         for w in novas:
             w += [0] * (4 - len(w))

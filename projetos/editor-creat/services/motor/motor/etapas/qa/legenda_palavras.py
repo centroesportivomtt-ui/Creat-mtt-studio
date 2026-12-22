@@ -643,8 +643,10 @@ def checar(c):
     pecas: list[dict] = []
     try:        # 22/12: o filme passou com «sonduria» e «temos bom garoto» porque ninguém tinha OUVIDO a gravação além da transcrição
         from motor.etapas import legenda_ouvido as LO, ouvido_cerebro as OC
-        OC.garantir(edl, getattr(c, "cfg", None))
-        pecas = LO.velhas(edl, LO.ouvidos(edl, c.fontes))
+        from motor.etapas.escuta import dicas_do_pedido
+        ped = " ".join(str(x.get("texto") or "") for x in (getattr(c, "contexto", None) or {}).get("pedidos") or [] if isinstance(x, dict))
+        OC.garantir(edl, getattr(c, "cfg", None), dicas=dicas_do_pedido({"texto": ped}) if ped.strip() else None, contexto=ped)
+        pecas = LO.velhas(edl, LO.ouvidos(edl, c.fontes), palavras_das_fontes(edl, c.fontes))
     except Exception:  # noqa: BLE001 - sem o segundo ouvido vale a régua de sempre
         pecas = []
     pp = palavras_das_fontes(edl, c.fontes)

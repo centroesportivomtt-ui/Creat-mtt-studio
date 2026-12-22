@@ -20,7 +20,8 @@ def txt(x):
 
 @pytest.mark.parametrize("a,b", [("9 99", [9.99]), ("9,99", [9.99]), ("9 reais e 99 centavos", [9.99]), ("49 centavos", [0.49]),
                                  ("R$ 12,99", [12.99]), ("R 2 99", [2.99]), ("10 reais", [10.0]), ("60 segundos e 10 preços", [60.0, 10.0]),
-                                 ("200 ml", [200.0]), ("sem número", [])])
+                                 ("200 ml", [200.0]), ("sem número", []), ("nove e noventa e nove", [9.99]),
+                                 ("quarenta e nove centavos", [0.49]), ("vinte e nove reais", [29.0]), ("1.000", [1000.0]), ("nove reais", [9.0])])
 def test_valores_na_mesma_medida(a, b):
     assert OC.valores(a) == b
 
@@ -178,7 +179,7 @@ def test_legenda_corrigida_a_mao_nao_e_acusada(projeto):
     edl = edl_v16()
     edl["legendas"]["palavras"][6][2] = "lojinha"
     edl["legendas"]["palavras"][1:3] = [[0.8, 1.5, "Bombom Garoto", 1]]
-    assert LO.velhas(edl, {"C01": an["transcricao"]["ouvido"]}) == []
+    assert LO.velhas(edl, {"C01": an["transcricao"]["ouvido"]}, {"C01": [w for x in an["transcricao"]["segmentos"] for w in x["palavras"]]}) == []
 
 
 def test_troca_leve_nao_segura_filme():
@@ -190,3 +191,110 @@ def test_troca_leve_nao_segura_filme():
 def test_palavra_grande_que_nao_vende():
     assert not any(LP.pode_destacar(x) for x in ("sem", "quatro", "reais", "Na", "é"))
     assert all(LP.pode_destacar(x) for x in ("9,99", "Garoto", "promoção", "R$ 2,99", "tomate"))
+
+
+# ---------------- revisão de 22/12
+def test_palavra_repetida_tirada_nao_acusa_a_que_ficou():
+    s = seg(0, 2, "hoje tem picanha picanha no açougue")
+    n, trocas, _ = OC.juntar(s, "hoje tem picanha no açougue", 95)
+    assert trocas and txt(n) == "hoje tem picanha no açougue"
+    voz = [{"id": "B1", "fonte": "C01", "s0": 0, "s1": 2, "t0": 0, "t1": 2}]
+    edl = {"voz": voz, "legendas": {"palavras": [[*w[:3], 0] for w in n["palavras"]]}}
+    ouv, pp = {"C01": {"trocas": trocas}}, {"C01": n["palavras"]}
+    assert LO.velhas(edl, ouv, pp) == []
+    velha = {"voz": voz, "legendas": {"palavras": [[*w[:3], 0] for w in s["palavras"]]}}
+    LO.refazer(velha, {"B1"}, pp)
+    assert LO.velhas(velha, ouv, pp) == [] and [w[2] for w in velha["legendas"]["palavras"]].count("picanha") == 1
+
+
+def test_peca_que_ficou_sem_fala_perde_a_palavra_errada():
+    voz = [{"id": "B1", "fonte": "C01", "s0": 0, "s1": 2, "t0": 0, "t1": 2}]
+    edl = {"voz": voz, "legendas": {"palavras": [[0.2, 0.9, "sonduria", 1]]}}
+    ouv, pp = {"C01": {"trocas": [{"s": 0.2, "e": 0.9, "de": "sonduria", "para": ""}]}}, {"C01": [[9, 9.5, "outra", 0.9]]}
+    assert LO.velhas(edl, ouv, pp)
+    assert LO.refazer(edl, {"B1"}, pp) and edl["legendas"]["palavras"] == [] and LO.velhas(edl, ouv, pp) == []
+
+
+def test_numero_por_extenso_nao_se_perde():
+    n, _, duv = OC.juntar(seg(0, 2, "leva nove reais hoje"), "leva 9 reais hoje", 95, confirmar=lambda a, b: None)
+    assert txt(n) == "leva 9 reais hoje" and not duv
+    n, _, duv = OC.juntar(seg(0, 2, "tem alguns sabores"), "tem 12 sabores", 95, confirmar=lambda a, b: None)
+    assert txt(n) == "tem alguns sabores" and duv
+
+
+def test_porcentagem_nao_e_real_e_milhar_nao_e_um():
+    chamou = []
+    OC.juntar(seg(0, 2, "desconto de 50% hoje"), "desconto de 50 reais hoje", 95, confirmar=lambda a, b: chamou.append(1))
+    OC.juntar(seg(0, 2, "são 1 pontos hoje"), "são 1.000 pontos hoje", 95, confirmar=lambda a, b: chamou.append(1))
+    assert len(chamou) == 2
+
+
+def test_numero_sozinho_ou_ouvido_mal_so_com_prova():
+    n, _, duv = OC.juntar(seg(0, 1, "R 49 00"), "49 centavos", 95, confirmar=lambda a, b: [])
+    assert n["palavras"] == [] and duv
+    n, _, duv = OC.juntar(seg(0, 2, "por 12,99 aqui"), "por 13 aqui", 30, confirmar=lambda a, b: [])
+    assert txt(n) == "por aqui" and duv
+    n, _, _ = OC.juntar(seg(0, 2, "por 12,99 aqui"), "por 13 aqui", 30, confirmar=lambda a, b: [12.99])
+    assert txt(n) == "por 12,99 aqui"
+
+
+def test_bloco_que_falhou_e_refeito_uma_vez_e_so_ele(projeto, monkeypatch):
+    arm, an = projeto
+    an["transcricao"]["segmentos"].append(seg(120, 123, "outro trecho lá longe"))
+    arm.gravar_json("derivados/p1/a001/analise.json", an)
+    falha, chamadas = [True], []
+
+    def perguntar(instr, partes, esquema):
+        chamadas.append(partes[1])
+        if "lá longe" in partes[1]:
+            if falha[0]:
+                raise RuntimeError("429")
+            return {"trechos": [{"n": 1, "texto": "outro texto lá longe", "certeza": 95}]}
+        return resposta(instr, partes, esquema)
+    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    assert len(chamadas) == 2 and not OC.feito(an["transcricao"]) and not OC.completo(an["transcricao"])
+    falha[0] = False
+    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    assert len(chamadas) == 3 and OC.completo(an["transcricao"])
+    assert "outro texto lá longe" in [s["texto"] for s in an["transcricao"]["segmentos"]]
+    assert any(t["de"] == "Sonduria" for t in an["transcricao"]["ouvido"]["trocas"])      # o que já tinha sido ouvido continua
+
+
+def test_falha_total_nao_e_paga_a_cada_conferencia(projeto):
+    arm, an = projeto
+    n = []
+
+    def cai(*a):
+        n.append(1)
+        raise RuntimeError("429")
+    for _ in range(6):
+        OC.ouvir(arm, "p1", [an], None, perguntar=cai)
+    assert len(n) == OC.TENTATIVAS_MAX
+
+
+def test_filme_antigo_alinhado_nao_perde_o_segundo_ouvido(projeto):
+    from motor.etapas import escuta
+    arm, an = projeto
+    crua = json.loads(json.dumps(an["transcricao"]))
+    an["transcricao"]["alinhamento"] = {"modelo": None, "algo": "x", "termos": "y", "cru": escuta.hash_cru(crua)}
+    arm.gravar_json("derivados/p1/a001/analise.json", an)
+    OC.ouvir(arm, "p1", [an], None, perguntar=resposta)
+    assert an["transcricao"]["ouvido"]["entrada"] == escuta.hash_cru(crua)
+
+
+def test_analise_trocada_enquanto_ouvia_fica_a_nova(projeto):
+    arm, an = projeto
+
+    def perguntar(*a):
+        nova = {**an, "transcricao": {**an["transcricao"], "segmentos": [seg(0, 1, "leitura nova")]}}
+        arm.gravar_json("derivados/p1/a001/analise.json", nova)
+        return resposta(*a)
+    OC.ouvir(arm, "p1", [an], None, perguntar=perguntar)
+    assert arm.ler_json("derivados/p1/a001/analise.json")["transcricao"]["segmentos"][0]["texto"] == "leitura nova"
+
+
+def test_plano_b_da_palavra_grande_nao_pega_numero_por_extenso():
+    from motor.etapas.resolvedor import chaves_cineticas
+    for frase in ("só sessenta reais", "leve quatro quilos", "por cinquenta centavos"):
+        ws = [[i * 0.3, i * 0.3 + 0.28, w, 0] for i, w in enumerate(frase.split())]
+        assert not any(w[3] for w in chaves_cineticas(ws))
