@@ -292,4 +292,24 @@ def test_preco_reprovado_sem_palavra_na_legenda_nao_finge_conserto():
     c = {"id": "fatos", "ok": False, "bloqueia": True,
          "valor": {"precos_x_fala": {"legenda_diverge": [{"tela": "R$ 9,99", "onde": "legenda", "t": 10.0, "ate": 11.0, "fala": [], "status": "nao_ouvido"}]}}}
     novo, feitos, restantes = CL.consertar(edl, {"aprovado": False, "checagens": [c]})
+    assert "fatos" not in restantes                     # (segunda revisão) a palavra já não está na legenda: nada pendente
+    edl = _edl([[10.0, 10.3, "leva"], [10.3, 10.9, "R$9.99"]])                         # está lá, num formato que o conserto não lê
+    novo, feitos, restantes = CL.consertar(edl, {"aprovado": False, "checagens": [c]})
     assert "fatos" in restantes
+
+
+def test_peca_de_voz_longa_a_gravacao_e_ouvida_em_volta_do_preco():
+    """(segunda revisão) Numa peça de 60 s o preço falado aos 45 s ficava fora dos primeiros 30 s ouvidos e o preço certo era apagado."""
+    voz = [{"fonte": "C01", "s0": 100.0, "s1": 160.0, "t0": 0.0, "t1": 60.0}]
+    assert Q.janelas_na_fonte(voz, 45.0, 46.5) == [("C01", 143.5, 147.3)]
+
+
+def test_preco_igual_noutro_ponto_do_filme_nao_absolve_o_errado(tmp_path, dados, monkeypatch):
+    """(segunda revisão) «R$ 49,00» aos 10 s com a gravação dizendo 49 centavos reprova, mesmo que outra legenda do filme mostre
+    «R$ 0,49»: só o preço da MESMA frase é vizinho."""
+    leg = [[10.0, 10.3, "Coca"], [10.6, 11.4, "R$ 49,00"], [40.0, 40.3, "bala"], [40.4, 41.0, "R$ 0,49"]]
+    edl = _edl_voz(leg)
+    _na_fonte(monkeypatch, "tem um Coca-Cola 200ml 49 centavos")
+    c = _conf(tmp_path, monkeypatch, edl, "chega pra loja meu irmão")
+    it = {i["tela"]: i for i in c["valor"]["precos_x_fala"]["itens"]}
+    assert c["bloqueia"] and it["R$ 49,00"]["status"] == "diferente", c

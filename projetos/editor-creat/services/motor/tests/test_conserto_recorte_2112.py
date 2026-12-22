@@ -121,6 +121,24 @@ def test_pedido_de_titulo_atras_deixa_de_cobrar_quando_o_recorte_falha():
     assert PA._efeito_no_edl(edl, {"efeito": "texto_atras", "ref": "gancho"})["id"] == "gancho"
 
 
+def test_titulo_que_sai_leva_junto_o_item_do_pedido_e_nao_responde_por_defeito_alheio():
+    """(segunda revisão) O título removido marca o item «título atrás da pessoa» como desistido (senão o conserto do pedido punha
+    outro título a cada volta). E ele só responde pelos «texto sobre o rosto» que o acusam: a legenda no rosto, na mesma janela,
+    continua sem conserto local (não vira conserto total de mentira)."""
+    edl = _edl()
+    edl["origem"] = {"sem_atras": True, "itens_pedido": [{"id": "i1", "efeito": "texto_atras", "ref": "gancho", "entrou": True}]}
+    edl["motion"][0].pop("atras")
+    da_legenda = {**_defeito(1.5, "texto_sobre_rosto"), "descricao": "A legenda amarela cobre a boca do apresentador."}
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(0.5, "texto_sobre_rosto"), da_legenda]})
+    assert len(notas) == 1 and "sai do filme" in notas[0] and motivo and "1 defeito(s)" in motivo
+    assert "saiu" in edl["origem"]["itens_pedido"][0]["desistido"]
+    assert not CL._titulo_e_o_culpado({"props": {"linhas": ["OFERTAS PARA VOCÊ"]}}, {"descricao": "A legenda cobre a boca, para quem assiste"})
+    assert not CL._titulo_e_o_culpado({"props": {"linhas": ["SEM COLA"]}}, {"descricao": "A palavra COLA da legenda cobre a boca"})
+    assert not CL._titulo_e_o_culpado({"props": {"linhas": ["SEM COLA"]}}, {"descricao": "O subtítulo em destaque cobre o queixo"})
+    assert CL._titulo_e_o_culpado({"props": {"linhas": ["SEM COLA"]}}, {"descricao": "As palavras 'SEM COLA' cobrem os olhos; a legenda está livre"})
+    assert CL._titulo_e_o_culpado({"props": {"linhas": ["SEM COLA"]}}, {"descricao": "O texto de tela grande centralizado cobre o rosto"})
+
+
 def test_o_conserto_inteiro_resolve_o_olho_de_ia_sem_diretor():
     edl = {**_edl(), "voz": [], "legendas": {"palavras": []}, "origem": {}, "duracao": 75.8, "formato": {"w": 1080, "h": 1920, "fps": 30}}
     qa = {"aprovado": False, "checagens": [{"id": "olho_ia", "ok": False, "bloqueia": True, "valor": {"defeitos": [_defeito(1.0), _defeito(73.99)]}}]}

@@ -14,7 +14,7 @@ import re
 import unicodedata
 
 ID, BLOQUEIA = "fatos", False
-REGUA = "2026-12-22-preco-ouvido-na-fonte-b"       # entra na chave da conferência: relatório de antes desta régua é conferido de novo
+REGUA = "2026-12-22-preco-ouvido-na-fonte-c"       # entra na chave da conferência: relatório de antes desta régua é conferido de novo
 JANELA_LEGENDA = 3.0          # s em volta da frase da legenda onde a fala do preço é procurada
 JANELA_CARTAO = 4.0           # s em volta do cartão
 
@@ -270,7 +270,6 @@ def precos_x_fala(c) -> dict | None:
     brutas = _palavras_brutas(tr)
     falados = precos_falados(brutas)
     soltos_mix = numeros_soltos(brutas)
-    da_legenda = [x["valor"] for x in precos if x["onde"] == "legenda"]
     trocas = {str(t.get("para") or t.get("correto") or "") for t in ((c.edl.get("qa") or {}).get("fatos") or {}).get("trocas") or []}
     itens, divergentes, nao_ouvidos = [], [], []
     for p in precos:
@@ -288,7 +287,10 @@ def precos_x_fala(c) -> dict | None:
                 soltos += soltos_fonte
                 it["fonte"] = [_real(v) for v in fonte][:4]
                 # (revisão) o valor de OUTRO preço da mesma legenda não desmente este (dois preços na mesma frase)
-                outros = [v for v in fonte if not any(abs(v - o) < 0.005 for o in da_legenda)]
+                # (só os da MESMA frase: um «R$ 0,49» noutro ponto do filme não absolve o «R$ 49,00» daqui)
+                da_frase = [x["valor"] for x in precos if x["onde"] == "legenda" and x is not p
+                            and x["de"] < p["ate"] + 0.01 and x["ate"] > p["de"] - 0.01]
+                outros = [v for v in fonte if not any(abs(v - o) < 0.005 for o in da_frase)]
                 if any(abs(v - p["valor"]) < 0.005 for v in fonte):
                     igual = [(p["valor"], p["de"])]
                     it["confirmado_na_fonte"] = True
@@ -352,8 +354,15 @@ JANELA_FONTE_MAX = 30.0        # s: teto de cada janela ouvida (a escuta é por 
 def janelas_na_fonte(voz: list, de: float, ate: float) -> list[tuple[str, float, float]]:
     """Função pura: (fonte, a, b) das janelas da GRAVAÇÃO a ouvir para a frase que toca entre `de` e `ate` do filme. Peças
     vizinhas na gravação viram uma janela; peças distantes (corte de pulo) ficam cada uma na sua, e nenhuma passa do teto."""
-    pecas = sorted(((str(v["fonte"]), float(v["s0"]), float(v["s1"])) for v in voz or []
-                    if isinstance(v, dict) and v.get("fonte") and float(v.get("t0", 0)) < ate + 0.2 and float(v.get("t1", 0)) > de - 0.2))
+    pecas = []
+    for v in voz or []:
+        if not (isinstance(v, dict) and v.get("fonte") and float(v.get("t0", 0)) < ate + 0.2 and float(v.get("t1", 0)) > de - 0.2):
+            continue
+        # (revisão) só o pedaço da peça que toca a frase: numa peça de 60 s o preço do fim ficava fora dos primeiros 30 s
+        t0, t1, s0, s1 = float(v.get("t0", 0)), float(v.get("t1", 0)), float(v["s0"]), float(v["s1"])
+        esc = (s1 - s0) / (t1 - t0) if t1 - t0 > 1e-6 else 1.0
+        pecas.append((str(v["fonte"]), s0 + (max(de, t0) - t0) * esc, s0 + (min(ate, t1) - t0) * esc))
+    pecas.sort()
     grupos: list[list] = []
     for fid, s0, s1 in pecas:
         g = grupos[-1] if grupos else None

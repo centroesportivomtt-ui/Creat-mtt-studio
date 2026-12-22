@@ -672,7 +672,7 @@ def _valor_de_preco(txt: str) -> float | None:
         return None
 
 
-def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[str]:
+def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False, pendentes: list | None = None) -> list[str]:
     """21/12: a conferência achou na LEGENDA um preço diferente do que a fala diz (`fatos`, `precos_x_fala.legenda_diverge`). O preço
     partido já foi juntado por `acertar_precos_no_edl` (quem chama diz em `ja_juntou`); o trecho que ainda mostra número sem ter sido
     juntado perde os NÚMEROS da legenda (sem preço na tela é melhor que preço errado). Nunca sobra para o diretor nem para o dono.
@@ -712,6 +712,12 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False) -> list[s
             edl["legendas"]["palavras"] = [w for w in pal if not any(w is x for x in tira)]
             pal = edl["legendas"]["palavras"]
             notas.append(f"legenda: o preço de {de:.1f} s («{d.get('tela')}») não bate com a fala e sai da legenda".replace(".", ",", 1))
+        elif pendentes is not None:
+            # (revisão) sem palavra para tirar: ou outro conserto desta volta já a tirou (resolvido), ou ela está lá num formato
+            # que este conserto não reconhece (pendente: os dígitos do preço ainda aparecem no trecho)
+            digitos = re.sub(r"\D", "", str(d.get("tela") or ""))
+            if digitos and digitos in "".join(re.sub(r"\D", "", str(w[2])) for w in dentro):
+                pendentes.append(d)
     return notas
 
 
@@ -721,11 +727,22 @@ NOTA_RECORTE = "recorte da pessoa"
 def _titulo_e_o_culpado(m: dict, defeito: dict) -> bool:
     """O olho de IA usa «texto sobre o rosto» para título, rótulo E legenda. O título é o culpado quando a descrição cita palavras
     dele, ou quando ela não fala em legenda nem em rótulo (aí o texto grande no ar é ele)."""
-    desc = " ".join(_sem_acento_min(defeito.get("descricao")))
-    palavras = [w for ln in (m.get("props") or {}).get("linhas") or [] for w in _sem_acento_min(ln) if len(w) >= 4]
-    if any(w in desc.split() for w in palavras):
+    bruto = str(defeito.get("descricao") or "")
+    desc = " ".join(_sem_acento_min(bruto))
+    # (revisão) só vale a palavra do título que a descrição cita ENTRE ASPAS («As palavras 'SEM COLA' do texto de tela...»):
+    # palavra comum solta («para», «cola» dita pela legenda) não acusa o título
+    citado = " ".join(w for trecho in re.findall(r"['\"«“‘]([^'\"»”’]{2,60})['\"»”’]", bruto) for w in _sem_acento_min(trecho)).split()
+    palavras = [w for ln in (m.get("props") or {}).get("linhas") or [] for w in _sem_acento_min(ln) if len(w) >= 3]
+    if any(w in citado for w in palavras):
         return True
-    return not any(x in desc for x in ("legenda", "rotulo", "chip"))
+    return not any(x in desc for x in ("legenda", "subtitulo", "rotulo", "chip"))
+
+
+def _desistir_do_titulo_atras(edl: dict, motivo: str, ref=None) -> None:
+    """O item «título atrás da pessoa» do pedido sai da conta da conferência (não fica cobrando o que este filme não consegue)."""
+    for it in (edl.get("origem") or {}).get("itens_pedido") or []:
+        if isinstance(it, dict) and it.get("efeito") == "texto_atras" and not it.get("desistido") and (ref is None or it.get("ref") == ref):
+            it["desistido"] = motivo
 NOTA_TITULO_EFEITO = "título do efeito montado de novo"
 
 
@@ -771,7 +788,7 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
     notas, sem = [], []
     planos = [p for p in edl.get("planos") or [] if isinstance(p, dict)]
     ja_sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))   # o filme JÁ tinha sido montado sem texto atrás da pessoa?
-    tratados: list[tuple[float, float]] = []                # janelas dos títulos consertados NESTA chamada
+    tratados: list[tuple[float, float, dict, bool]] = []    # (de, ate, título, saiu) dos títulos consertados NESTA chamada
     for d in defeitos:
         try:
             t = float(d.get("t"))
@@ -793,9 +810,12 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
         # (`origem.sem_atras`): a montagem põe o título na frente num lugar livre, fora do rosto, com a legenda em volta.
         # Se MESMO assim a conferência vê o título no rosto, ele sai do filme (título nenhum é melhor que rosto tapado)
         so_texto = d.get("tipo") == "texto_sobre_rosto"
-        if any(a - 0.3 <= t <= b + 0.3 for a, b in tratados):
-            fez = True                                      # (revisão) o mesmo título reprovado em outro quadro: é o mesmo conserto
-        else:
+        # (revisão) o mesmo título reprovado em outro quadro é o mesmo conserto: o que SAIU nesta chamada responde pelos outros
+        # «texto sobre o rosto» da janela dele (se a descrição o acusa); o que só saiu de trás responde por qualquer defeito dela
+        for a, b, m_t, saiu in tratados:
+            if a - 0.3 <= t <= b + 0.3 and ((not saiu) or (so_texto and _titulo_e_o_culpado(m_t, d))):
+                fez = True
+        if not fez:
             for m in list(edl.get("motion") or []):
                 de_m, ate_m = float(m.get("de") or 0), float(m.get("ate") or 0)
                 titulo = str(m.get("modelo", "")).startswith("gancho")
@@ -804,18 +824,18 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
                 if so_texto and not _titulo_e_o_culpado(m, d):
                     continue                                # (revisão) «texto sobre o rosto» também é legenda e rótulo: título inocente fica
                 if m.get("atras") and not ja_sem_atras:
-                    origem = edl.setdefault("origem", {})
-                    origem["sem_atras"] = True
-                    for it in origem.get("itens_pedido") or []:   # (revisão) o pedido «título atrás da pessoa» não fica cobrando o impossível
-                        if isinstance(it, dict) and it.get("efeito") == "texto_atras" and not it.get("desistido"):
-                            it["desistido"] = "o recorte da pessoa falhou neste filme: o título fica na frente, fora do rosto"
+                    edl.setdefault("origem", {})["sem_atras"] = True
+                    _desistir_do_titulo_atras(edl, "o recorte da pessoa falhou neste filme: o título fica na frente, fora do rosto")
                     notas.append(f"{NOTA_RECORTE} falhou aos {t:.1f} s: o texto «{m.get('id')}» deixa de ir para trás da pessoa e entra na frente, fora do rosto".replace(".", ","))
+                    saiu = False
                 elif so_texto:
                     edl["motion"] = [x for x in edl["motion"] if x is not m]
+                    _desistir_do_titulo_atras(edl, "o título tapava o rosto neste filme e saiu", ref=m.get("id"))
                     notas.append(f"{NOTA_RECORTE}: o texto «{m.get('id')}» continuava sobre o rosto aos {t:.1f} s e sai do filme".replace(".", ","))
+                    saiu = True
                 else:
                     continue                                # rosto manchado num filme que já não usa o recorte no título: não é o título
-                tratados.append((de_m, ate_m))
+                tratados.append((de_m, ate_m, m, saiu))
                 fez = True
         if so_texto:                                        # o resto (fundo tratado, efeitos) é só do rosto manchado
             if not fez:
@@ -1168,11 +1188,12 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None) -> tupl
             restantes.append("legenda_x_fala")
             DIAGNOSTICO["legenda_x_fala"] = "a legenda está toda dentro das falas: o que a conferência estranhou é outra coisa (palavras não ouvidas no mix)"
     if "fatos" in barram:                                   # o preço da legenda diferente do falado: sempre resolvido aqui
-        notas_pl = consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco))
-        feitos += notas_pl
-        if not notas_pl and not notas_preco:                # (revisão) nada a tirar nem a juntar: não fingir conserto
+        pend_pl: list = []
+        feitos += consertar_preco_legenda(novo, barram["fatos"].get("valor"), bool(notas_preco), pend_pl)
+        if pend_pl:                                         # (revisão) o preço reprovado continua na legenda: não fingir conserto
             restantes.append("fatos")
-            DIAGNOSTICO["fatos"] = "não achei na legenda a palavra do preço reprovado"
+            DIAGNOSTICO["fatos"] = "o preço reprovado continua na legenda num formato que o conserto não reconhece: " + ", ".join(
+                str(x.get("tela")) for x in pend_pl[:3])
     cs = barram.get("cobertura_sintonia")
     if cs:
         # 15/12: o apoio fica; só o take da própria fala deslocado é ressincronizado (ver o topo)
