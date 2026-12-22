@@ -21,10 +21,11 @@ Regras (cada uma tem teste):
 5. Emoji com muita parcimônia: só nas linguagens de COM_EMOJI e no máximo 2 por filme. Nas outras vira desenho riscado à mão (coração
    ou o ícone de traço da mesma palavra); linguagem séria também não usa adesivo de figura.
 6. Peça de cliente usa a cor da marca cadastrada; sem cor cadastrada, branco (nunca o vermelho da casa). `paleta_elementos` da
-   direção (as cores que o dono deu para o filme) vence. Todo traço tem contorno: azul-escuro na cor clara, branco na escura.
+   direção (as cores que o dono deu para o filme) vence, menos o vermelho da casa em peça de cliente. Todo traço tem contorno: azul-escuro na cor clara, branco na escura.
 7. Hierarquia (receita do filme do açougue aprovada pelo dono, 22/12): no máximo UM elemento grande por bloco, e nenhum quando o
    bloco já tem palavra em tela ou cartão; UM auge gráfico no filme (`auge: true` ou a máscara de coração), maior, na cor do auge
-   com contorno branco. Marcou dois: fica o do bloco mais forte.
+   com contorno branco (azul-escuro se a cor for clara). Cliente sem cor cadastrada: o auge sai na cor de destaque da linguagem, ou em
+   branco; vermelho só na creat.MTT, na cor do cliente ou nas cores que o dono deu. Marcou dois: fica o do bloco mais forte.
 Falhou: vira aviso e o filme segue. Direção sem `elementos` (toda direção de antes de 22/12): nada muda.
 Na montagem, `encaixar_no_rosto` confere o lugar com o rosto MEDIDO no quadro e com a legenda na altura final (o texto manda;
 o elemento muda de lugar ou sai) e `preparar_na_cena` confere o arquivo e tira o quadro parado do vídeo.
@@ -75,7 +76,8 @@ CORACOES = ("coracao", "apaixonado", "carinhoso", "maos_coracao", "beijo", "casa
 COM_IMAGEM = ("emoji", "adesivo", "icone_linha", "foto_flutuante")
 CAMPO = {"foto_flutuante": "largura", "texto_balcao": "corpo", "lista_mao": "corpo"}      # os outros: "tamanho"
 GRANDES = ("palavra_tela", "palavra_cores", "palavra_contorno", "cartao_tipo", "cartao_numero", "cartao_relogio", "produto_palavra")
-TINTA, VERMELHO_AUGE = "#10223E", "#D61E28"               # azul-escuro do contorno e vermelho do auge (receita do açougue)
+TINTA = "#10223E"                                         # azul-escuro do contorno (receita do açougue)
+TEXTO_MAX, ITEM_MAX = 22, 18                              # letras do recado e do item da lista: o que se lê de relance
 RESPIRO = 14               # px livres em volta do elemento
 PASSO = 24                 # px da grade em que o lugar é procurado
 ROSTO_PERTO_S = 1.6        # a análise mede o rosto em quadros soltos: vale o mais perto até esta distância
@@ -101,6 +103,18 @@ ELEMENTOS_TXT = (
 def juntar_no_prompt(bloco: str | None) -> str | None:
     """O bloco do acervo com o texto dos elementos no fim. Sem o bloco (motor sem acervo): fica como estava."""
     return f"{bloco.rstrip()}\n{ELEMENTOS_TXT}" if bloco else bloco
+
+
+def _caber(texto, letras: int) -> str:
+    """O texto em até `letras`, sem cortar palavra no meio nem parar em «de», «com», «o». 22/12 (revisão): quem encurta é o editor; texto
+    comprido não pode virar volta paga do diretor. Uma palavra só que passe da conta não entra ("")."""
+    t = re.sub(r"\s+", " ", str(texto or "")).strip()
+    if len(t) <= letras:
+        return t
+    ps = t[:letras + 1].split(" ")[:-1]
+    while ps and ps[-1].lower().strip(".,;:!?-–—") in TC.CURTAS | {""}:
+        ps.pop()
+    return " ".join(ps).rstrip(" ,;:-–—")
 
 
 # ---------------------------------------------------------------- índice em português
@@ -279,6 +293,12 @@ class _Tela:
         return True
 
 
+def _clara(hexa: str) -> bool:
+    """Cor clara (branco, amarelo): o contorno branco sumiria nela."""
+    r, g, b = (int(hexa.lstrip("#")[k:k + 2], 16) for k in (0, 2, 4))
+    return 0.299 * r + 0.587 * g + 0.114 * b > 165
+
+
 def _camada(modelo: str, props: dict) -> dict:
     return {"modelo": modelo, "props": props}
 
@@ -335,8 +355,7 @@ def _lugar_balcao(tela: _Tela, props: dict, ponto) -> dict | None:
 
 def _coracao_cerca(w: float, cx: float, cy: float, c, folga: float = 0.88) -> bool:
     """A cabeça `c` (px) cabe no coração do kit (elementos_comum.coracao) de largura `w`? `folga`: o traço e o torto da mão."""
-    curva = [(abs(math.sin(a)) ** (2 if math.cos(a) < 0 else 2.5) / 2, 0.92 * (-(13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 29.5 - 0.07))
-             for a in (math.pi * k / 90 for k in range(91))]                       # metade direita, da covinha à ponta
+    curva = TC.metade_do_coracao()
     # a cabeça é oval: os lados contam até o meio e o queixo com 60% da largura
     for y, meia in ((c[1] + 0.3 * (c[3] - c[1]), 0.5), ((c[1] + c[3]) / 2, 0.5), (c[3], 0.3)):
         larg = max([x for (x, v), (_, v2) in zip(curva, curva[1:]) if min(v, v2) <= (y - cy) / w <= max(v, v2)] or [0.0]) * w * folga
@@ -405,7 +424,7 @@ def _resolver_arte(item: dict, modelo: str, seria: bool, momento, catalogo, exis
     if modelo in ("seta", "coracao", "mascara_coracao", "lista_mao"):
         return modelo, {}, None
     if modelo == "texto_balcao":
-        txt = re.sub(r"\s+", " ", str(item.get("texto") or q)).strip()[:22]
+        txt = _caber(item.get("texto") or q, TEXTO_MAX)
         if not txt:
             raise ValueError("sem `texto`")
         ps = txt.split()                                  # duas linhas quando a frase é comprida: letra maior, a mesma largura
@@ -461,13 +480,33 @@ def _resolver_arte(item: dict, modelo: str, seria: bool, momento, catalogo, exis
     raise ValueError(f"o acervo não tem ícone para «{q[:40]}»" + (" e linguagem séria não usa emoji" if seria and modelo != "icone_linha" else ""))
 
 
-def _no_disco(img: str) -> str | None:
-    import os
-    if img.startswith(("assets/", "kit/")):
-        return img if (config.KIT / img).is_file() else None
+def imagem_permitida(img, projeto: str, fontes=None) -> str | None:
+    """O caminho da imagem, se ela é do kit (`assets/...`) ou do armazenamento DESTE projeto; None para todo o resto. 22/12 (revisão):
+    `o_que` vem do diretor, e um caminho qualquer do servidor (o material de outro cliente, um segredo) ia parar na tela.
+    Caminho absoluto (`/...` ou `/@abs/...`) só dentro dessas mesmas pastas. Endereço da internet não entra."""
+    from motor.provedores.armazenamento_local import ChaveInvalida, validar_chave
+    img = str(img or "").strip()
+    projeto = projeto if re.fullmatch(r"[\w-]+", projeto or "") else None
+    do_kit = (config.KIT / "assets").resolve()
     if img.startswith("/"):
-        return img if os.path.isfile(img.removeprefix("/@abs")) else None
-    return img                                           # chave do armazenamento: a montagem confere (preparar_na_cena)
+        cru = pathlib.Path(img.removeprefix("/@abs"))
+        if ".." in cru.parts or not cru.is_absolute():
+            return None
+        arm = getattr(fontes, "arm", None)
+        raizes = [r for r in (getattr(arm, "raiz", None), getattr(arm, "cache", None),
+                              fontes.dados / "armazenamento" if getattr(fontes, "dados", None) else None) if r]
+        pastas = [do_kit] + [(pathlib.Path(r) / a / projeto).resolve() for r in raizes for a in ("entrada", "derivados") if projeto]
+        p = cru.resolve()                                # o atalho (link) vale pelo lugar para onde aponta
+        return img if p.is_file() and any(p.is_relative_to(x) for x in pastas) else None
+    try:
+        validar_chave(img)
+    except ChaveInvalida:                                # vazio, «..», barra invertida, caractere de controle
+        return None
+    if img.startswith("assets/"):
+        p = (config.KIT / img).resolve()
+        return img if p.is_file() and p.is_relative_to(do_kit) else None
+    # chave do armazenamento: se o arquivo existe quem confere é a montagem (preparar_na_cena)
+    return img if projeto and img.startswith((f"entrada/{projeto}/", f"derivados/{projeto}/")) else None
 
 
 def _rarear(cands: list[dict], teto: int) -> list[dict]:
@@ -518,7 +557,7 @@ def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool
     dito = {n for p in pal for n in re.findall(r"\d+", str(p[2]))}
     out, av, t = [], [], de
     for it in (item.get("itens") or [])[:5]:
-        txt = re.sub(r"\s+", " ", str((it or {}).get("texto") or "")).strip()[:18]
+        txt = _caber((it or {}).get("texto"), ITEM_MAX)
         a = CAM.achar(str(it.get("na_palavra") or txt), pal, perto=t, janela=jan, vocabulario=vocabulario, corrigir=corrigir)
         if not txt or not a["achou"] or CAM.instante(a) < t - 0.05 or a["t"] - t > 6:
             av.append(f"o item «{txt}» não está na fala, na ordem; ficou fora da lista")
@@ -534,19 +573,20 @@ def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool
 
 def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, catalogo: dict | None = None, existe=None,
                      vocabulario: list[dict] | None = None, corrigir=None, cor: str | None = None, seria: bool = False,
-                     cliente: bool = False, semente: str = "", emoji_ok: bool = False, medida=None) -> list[str]:
+                     cliente: bool = False, semente: str = "", emoji_ok: bool = False, medida=None, destaque: str | None = None) -> list[str]:
     """Põe no EDL (no lugar) os elementos de `blocos[].elementos` e devolve os avisos. Chamar DEPOIS de `camadas.arrumar`:
     os textos já estão no lugar e no tempo finais, e o elemento é quem se ajusta.
 
     `rostos(t)`: caixas em fração da tela, [] se não há rosto, None se ninguém mediu (vale a zona padrão de quem fala).
     `momento(M..)`: {"fonte", "t0", "t1"} do material. `cor`: a da marca (None = branco). `seria`: linguagem ou modo sério.
     `emoji_ok`: a linguagem do filme pede emoji (senão vira desenho à mão).
+    `destaque`: a cor de destaque da linguagem, para o auge de quem não tem cor cadastrada.
     `medida(fonte)`: (largura, altura) do quadro da gravação em pé, para levar o `ponto` do catálogo ao recorte do filme."""
     avisos: list[str] = []
     blocos = [b for b in direcao.get("blocos") or [] if b.get("elementos")]
     if not blocos:
         return avisos
-    existe = existe or _no_disco
+    existe = existe or (lambda i: imagem_permitida(i, str(edl.get("projeto") or "")))
     mot = edl.setdefault("motion", [])
     pal = sorted((list(p) for p in (edl.get("legendas") or {}).get("palavras") or [] if p and len(p) >= 3), key=lambda p: float(p[0]))
     janelas = {b.get("id"): (float(b["t0"]), float(b["t1"])) for b in edl.get("blocos") or [] if "t0" in b and "t1" in b}
@@ -556,7 +596,11 @@ def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, cat
     pf = direcao.get("paleta_elementos") if isinstance(direcao.get("paleta_elementos"), dict) else {}
     hexa = {k: v for k, v in pf.items() if re.fullmatch(r"#[0-9A-Fa-f]{6}", str(v))}
     tinta = {"cor": hexa.get("cor") or cor or "#FFFFFF", "contorno": hexa.get("contorno")}
-    tinta_auge = {"cor": hexa.get("auge") or cor or VERMELHO_AUGE, "contorno": "#FFFFFF"}
+    if cliente and str(cor or "").upper() != VERMELHO_CASA:       # o vermelho da casa só numa marca que seja dessa cor
+        hexa = {k: v for k, v in hexa.items() if v.upper() != VERMELHO_CASA}
+        destaque = None if str(destaque or "").upper() == VERMELHO_CASA else destaque
+    do_auge = hexa.get("auge") or cor or destaque or "#FFFFFF"
+    tinta_auge = {"cor": do_auge, "contorno": TINTA if _clara(do_auge) else "#FFFFFF"}
 
     # 1) o quê e quando
     cands: list[dict] = []
@@ -689,7 +733,7 @@ def _por(c: dict, edl: dict, de: float, fim: float, *, rostos, tinta, cliente, e
     props = {**c["props"], "semente": sem}
     if modelo not in ("emoji", "adesivo"):
         props.update({k: v for k, v in tinta.items() if v})
-    texto = re.sub(r"\s+", " ", str(item.get("texto") or "")).strip()[:22]
+    texto = _caber(item.get("texto"), TEXTO_MAX)
     if texto and cliente:
         from motor.marca import _tem_casa
         texto = "" if _tem_casa(texto) else texto
@@ -801,10 +845,13 @@ def do_resolvedor(R, edl: dict) -> list[str]:
     else:
         cor = VERMELHO_CASA
     ling = str((R.ling or {}).get("id") or "")
+    dest = str(((R.ling or {}).get("paleta") or {}).get("destaque") or "")
     return elementos_no_edl(d, edl, rostos=rostos_da_analise(edl, analise_da_fonte), momento=momento, catalogo=R.cat, vocabulario=voc,
                             corrigir=lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc)), cor=cor, cliente=cliente,
                             seria=ling in SERIAS or str(R.m.get("modo") or "") in MODOS_SERIOS, semente=str(R.projeto),
-                            emoji_ok=ling in COM_EMOJI, medida=medida)
+                            emoji_ok=ling in COM_EMOJI, medida=medida,
+                            destaque=dest if re.fullmatch(r"#[0-9A-Fa-f]{6}", dest) else None,
+                            existe=lambda i: imagem_permitida(i, str(R.projeto)))
 
 
 # ---------------------------------------------------------------- na montagem
@@ -859,11 +906,7 @@ def encaixar_no_rosto(edl: dict, medidos: dict[float, list]) -> list[dict]:
                 props["lado"] = "esquerda" if onde["x"] < 0.5 else "direita"
             mudou.append({"id": m.get("id"), "como": "mudou de lugar"})
         else:
-            CAM._mover_som(edl, m, None)
-            depois = {i["i"] for i in props.get("itens") or [] if i["i"] > float(m["de"]) + 0.05}
-            if depois:                                   # a lista tem um som por item
-                edl["sfx"] = [x for x in edl.get("sfx") or [] if not (x.get("som") == "risco" and x.get("t") in depois)]
-            edl["motion"] = [x for x in edl["motion"] if x is not m]
+            CAM.tirar(edl, m)                            # com o som dele (a lista tem um por item)
             mudou.append({"id": m.get("id"), "como": "saiu"})
             avs = edl.setdefault("origem", {}).setdefault("avisos", [])
             avs.append(f"{m.get('id')} ({mod}) saiu na montagem: em {CAM._br(float(m['de']))} s ele cobriria o rosto, a legenda ou um texto")
@@ -925,7 +968,8 @@ def preparar_na_cena(motion: list[dict], fontes, edl: dict) -> list[str]:
                     raise ValueError("o quadro do vídeo não saiu")
                 props.setdefault("foco", [0.5, 0.56])     # na loja o produto fica na altura das mãos, abaixo do centro
             else:
-                local = OV._imagem_produto(str(props.get("imagem") or ""), fontes) if props.get("imagem") else None
+                img = imagem_permitida(props.get("imagem"), str(edl.get("projeto") or ""), fontes)
+                local = OV._imagem_produto(img, fontes) if img else None
                 if local is None:
                     raise ValueError(f"a imagem «{str(props.get('imagem') or '-')[:80]}» não está no projeto")
                 if isinstance(local, pathlib.Path) and local.suffix.lower() == ".pdf":

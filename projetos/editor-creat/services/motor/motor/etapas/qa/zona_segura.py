@@ -2,6 +2,7 @@
 
 Mede o alfa REAL dos quadros do overlay (amostra a cada 3 quadros) nos instantes em que só há camadas de texto no ar
 (legenda, chip, gancho, rótulo, selo...). Camadas de tela cheia (fecho, fundo, transição, HUD) ficam fora da medida.
+22/12: elemento na tela entrando ou saindo e a máscara de coração têm desconto próprio (`_descontos`); pousado, o elemento é medido.
 Tolerância de 16 px (sombra do texto e cantoneiras do chip, que o kit encosta no limite). Evidência: o quadro do pior caso com a zona desenhada.
 Estilo cinema (01/12/2026): `legenda_cinema` e `chip_serie` são TEXTO e ficam fora de TELA_CHEIA, medidos como qualquer legenda.
 O véu atrás da legenda (alfa <= 0,26) e o fundo translúcido do chip (alfa 0,66) ficam abaixo do limite de alfa da medida (> 200
@@ -39,6 +40,11 @@ TELA_CHEIA |= {"cartao_numero", "cartao_relogio", "palavra_contorno"}
 TELA_CHEIA |= {"fecho_logo"}
 # minimapa da rota (01/12/2026) é TEXTO (nomes, hora): fica fora de TELA_CHEIA e é medido aqui; o fundo dele tem alfa 0,74 (< 200/255).
 TOL = 16
+# mascara_coracao (22/12/2026): o campo escuro toma 78% do quadro, abaixo do CHEIO, e a caixa do alfa virava o quadro inteiro:
+# todo filme com ela reprovava. Não vai para TELA_CHEIA porque a legenda continua por cima: ali só conta o que não é o campo
+# nem o traço do coração (`_descontos`).
+CAMPO_CHEIO = {"mascara_coracao"}
+TINTA_DIF = 64      # diferença de cor (0-255) que separa a letra do campo; a sombra preta da legenda sobre o azul-escuro fica abaixo
 CHEIO = 0.95        # quadro com >= 95% do overlay opaco é tela cheia (preto inicial, cartão): não há texto "fora" a medir
 
 
@@ -52,13 +58,59 @@ def threads_png() -> int:
     return max(1, min(n, nucleos()))
 
 
-def caixa_png(p: str):
-    """Caixa (x0, y0, x1, y1) do alfa > 200 do PNG do kit; None sem alfa, sem texto ou tela cheia (>= CHEIO opaco)."""
+def _descontos(ativos: list[dict], t: float, W: int, H: int) -> tuple | None:
+    """22/12 (revisão): o que os elementos na tela põem no quadro e que não é texto fora do lugar. () = nada a descontar (todo
+    filme sem elementos); None = quadro sem medida (a máscara abrindo ou fechando varre a tela toda).
+    - elemento entrando ou saindo (as janelas do próprio kit, `texto_caixas.pousando`): ele atravessa a borda de propósito. Sai
+      da medida só a faixa de altura dele; a legenda, embaixo, continua medida. Pousado, vale a zona como para qualquer texto;
+    - máscara de coração: o campo escuro (pela cor) e o traço do coração (pela curva do kit)."""
+    from motor.etapas.montagem import texto_caixas as TC
+    out = []
+    for m in ativos:
+        if m["modelo"] in CAMPO_CHEIO:
+            if TC.pousando(m, t):
+                return None
+            p = m.get("props") or {}
+            h = str(p.get("campo") or "#10223E").lstrip("#")
+            out.append(("campo", tuple(int(h[k:k + 2], 16) for k in (4, 2, 0)), round(W * float(p.get("x", 0.5))),
+                        round(H * float(p.get("y", 0.36))), round(W * float(p.get("tamanho") or 0.92))))
+        elif m["modelo"] in TC.ELEMENTOS and TC.pousando(m, t):
+            c = TC.caixa_elemento(m, W, H)
+            if c:
+                folga = 40 + 0.35 * (c[3] - c[1])        # o pulo, o balanço e o giro de quem ainda não pousou
+                topo = 0 if (m.get("props") or {}).get("entrada") == "queda" else c[1] - folga
+                out.append(("faixa", max(0, int(topo)), max(0, int(c[3] + folga))))
+    return tuple(out)
+
+
+def _descontar(a, img, descontos: tuple):
+    """Tira do alfa `a` (bool, no lugar) o que `_descontos` mandou."""
+    import cv2
+    from motor.etapas.montagem import texto_caixas as TC
+    for d in descontos:
+        if d[0] == "faixa":
+            a[d[1]:d[2]] = False
+            continue
+        _, bgr, cx, cy, w = d
+        a &= cv2.absdiff(img[:, :, :3], np.full_like(img[:, :, :3], bgr)).max(2) > TINTA_DIF
+        meia = [(x * w, y * w) for x, y in TC.metade_do_coracao()]
+        curva = np.int32([(cx + x, cy + y) for x, y in meia] + [(cx - x, cy + y) for x, y in reversed(meia)])
+        traco = np.zeros(a.shape, np.uint8)
+        cv2.polylines(traco, [curva], True, 1, max(3, int(0.21 * w)))      # o traço, o branco, a batida e o torto da mão (medido: até 0,083 da largura)
+        a &= traco == 0
+    return a
+
+
+def caixa_png(p: str, descontos: tuple = ()):
+    """Caixa (x0, y0, x1, y1) do alfa > 200 do PNG do kit; None sem alfa, sem texto ou tela cheia (>= CHEIO opaco).
+    `descontos`: o que não conta como texto naquele quadro (elementos na tela: `_descontos`)."""
     import cv2
     o = cv2.imread(p, cv2.IMREAD_UNCHANGED)
     if o is None or o.ndim < 3 or o.shape[2] < 4:
         return None
     a = o[:, :, 3] > 200
+    if descontos:
+        a = _descontar(a, o, descontos)
     ys, xs = np.where(a.any(1))[0], np.where(a.any(0))[0]
     if a.mean() >= CHEIO:          # caixa = quadro inteiro sempre reprovaria: é grafismo de tela cheia
         ys = xs = []
@@ -89,14 +141,17 @@ def checar(c):
         p = os.path.join(d, f"quadro_{n:05d}.png")
         if not os.path.exists(p):
             continue
-        amostra.append((n, os.stat(p).st_ino, p))
+        desc = _descontos(ativos, t, W, H)
+        if desc is None:
+            continue
+        amostra.append((n, (os.stat(p).st_ino, desc), p))        # 22/12: a chave leva o desconto (sem elementos é sempre ())
     por_ino: dict = {}
-    for _n, ino, p in amostra:
-        por_ino.setdefault(ino, p)
+    for _n, chave, p in amostra:
+        por_ino.setdefault(chave, p)
     with ThreadPoolExecutor(max_workers=threads_png(), thread_name_prefix="qa-zona") as ex:
-        cache = dict(zip(por_ino.keys(), ex.map(caixa_png, por_ino.values())))
-    for n, ino, _p in amostra:
-        bb = cache[ino]
+        cache = dict(zip(por_ino.keys(), ex.map(caixa_png, por_ino.values(), [k[1] for k in por_ino])))
+    for n, chave, _p in amostra:
+        bb = cache[chave]
         if bb is None:
             continue
         medidos += 1

@@ -6,8 +6,11 @@
 //   tamanho: lado maior em fração da largura (0.34)    contorno: px do contorno branco (3,4% do tamanho; 0 = sem)
 //   corContorno: "#FFFFFF"     giro: graus de pouso (sorteado, 3 a 8)      brilho: true      semente: n
 import { mola } from "../blocos_comum.js";
-import { rasterizar, aparar, figura, sementeDe, saiEm, clamp, novaTela, SAIDA } from "../elementos_comum.js";
+import { rasterizar, aparar, figura, sementeDe, saiEm, clamp, novaTela } from "../elementos_comum.js";
 import { decidir, tirarBranco } from "./produto_palavra.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.adesivo;
 
 // recorte: com transparência fica como está; fundo branco liso sai; foto cheia vira adesivo de canto redondo (nunca a borda
 // esfumada, que com contorno branco pareceria erro)
@@ -44,7 +47,7 @@ export default async function adesivo(ctx, c) {
   ctx.aCada((t) => {
     const a = t - c.de, k = mola(a, M), longe = clamp(1 - k);
     const bate = a > 0.13 && a < 0.33 ? Math.sin(((a - 0.13) / 0.2) * Math.PI) : 0;          // amassa no contato
-    const s = saiEm((t - (c.ate - SAIDA)) / SAIDA);
+    const s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai);
     fig.mover({ y: -longe * fig.h * 0.16 - s * fig.h * 0.12, giro: pouso + longe * 13 * sinal - s * 16 * sinal,
       sx: (1 + longe * 0.55) * (1 + bate * 0.035) * (1 + s * 0.12), sy: (1 + longe * 0.55) * (1 - bate * 0.045) * (1 + s * 0.12),
       extra: `perspective(1400px) rotateX(${(longe * 38 - s * 48).toFixed(2)}deg)`, alfa: Math.min(1, a * 16 + 0.05) * (1 - s), altura: Math.max(longe, s) });
@@ -55,5 +58,5 @@ export default async function adesivo(ctx, c) {
     }
   });
   ctx.cue(c.de, "chip", -11);
-  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-adesivo`, de: c.de + 0.5, ate: c.ate - SAIDA });
+  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-adesivo`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

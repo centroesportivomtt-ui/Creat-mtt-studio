@@ -284,6 +284,22 @@ def _mover_som(edl: dict, camada: dict, de_novo: float | None) -> None:
         s["t"] = round(de_novo, 3)
 
 
+def tirar(edl: dict, camada: dict) -> None:
+    """Tira a camada do filme com os sons dela. 22/12 (revisão): fora do encaixe do rosto (zona segura, número sem fonte) a camada
+    saía sozinha e o som dela ficava tocando sem nada na tela. A lista tem um som por item, no instante em que cada um entra."""
+    _mover_som(edl, camada, None)                        # antes de tirar: a ordem entre as que nascem juntas
+    props = camada.get("props") if isinstance(camada.get("props"), dict) else {}
+    if camada.get("modelo") == "lista_mao" and isinstance(edl.get("sfx"), list):
+        for it in props.get("itens") or []:
+            t = _num(it.get("i")) if isinstance(it, dict) else None
+            if t is not None and t > float(camada["de"]) + 0.05:
+                s = next((x for x in edl["sfx"] if x.get("som") in SOM_DA_FAMILIA["lista_mao"] and _num(x.get("t")) is not None
+                          and abs(float(x["t"]) - t) < 1e-3), None)
+                if s is not None:
+                    edl["sfx"].remove(s)
+    edl["motion"] = [x for x in edl.get("motion") or [] if x is not camada]
+
+
 def arrumar(edl: dict) -> list[str]:
     """Aplica a grade no EDL (no lugar) e devolve os avisos, em frase que o dono lê. Nesta ordem:
     1. recusa camada que termina antes de começar ou tem duração zero (sai do filme, com aviso);

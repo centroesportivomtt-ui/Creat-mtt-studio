@@ -10,8 +10,10 @@
 import { mola, cor as corDe, largura as medirTxt } from "../blocos_comum.js";
 import { rasterizar, figura, sementeDe, saiEm, suave, clamp, novaTela, coracao, tracosDoCoracao, quadroDeTraco, fervura, PINCEL } from "../elementos_comum.js";
 import { recortar } from "./adesivo.js";
+import { JANELAS } from "../janelas_elementos.js";
 
-const SAI = 0.24;
+const JANELA = JANELAS.foto_flutuante;
+
 const FORTE = { familia: "Inter", peso: 900, estilo: "normal", caixa: null, espaco: "-0.02em" };
 
 // contorno de papel rasgado: caminho ao acaso (com semente) em cima de uma ondulação larga; dente de passo igual parecia selo
@@ -111,12 +113,12 @@ export default async function foto_flutuante(ctx, c) {
 
   const M = { k: 150, c: 17, fim: 1.0 }, fora = sinal > 0 ? W - cx + fig.w * 0.75 : -(cx + fig.w * 0.75), fase = rnd() * 6.28;
   ctx.aCada((t) => {
-    const a = t - c.de, k = mola(a, M), s = saiEm((t - (c.ate - SAI)) / SAI), vivo = suave((a - 0.3) / 0.5);
+    const a = t - c.de, k = mola(a, M), s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai), vivo = suave((a - 0.3) / 0.5);
     const r1 = Math.sin((a / 3.1) * Math.PI * 2 + fase) * vivo, r2 = Math.sin((a / 2.3) * Math.PI * 2 + fase * 1.7) * vivo;
     fig.mover({ x: (1 - k) * fora + s * fora * 0.9, y: r1 * 7 - Math.sin(clamp(k) * Math.PI) * H * 0.018, giro: giro + (1 - k) * 15 * sinal + r2 * 0.8 + s * 12 * sinal,
       sx: 1, sy: 1, alfa: a >= 0 ? 1 : 0, altura: 0.22 + 0.5 * clamp(Math.abs(1 - k)) + r1 * 0.05 });
     if (dentro) dentro.style.transform = `scale(${(1.0 + 0.07 * suave(a / Math.max(0.5, c.ate - c.de))).toFixed(4)})`;
   });
   ctx.cue(c.de, "whoosh_curto", -9);
-  if (c.ate - c.de > 1.2) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-foto`, de: c.de + 0.7, ate: c.ate - SAI });
+  if (c.ate - c.de > 1.2) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-foto`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

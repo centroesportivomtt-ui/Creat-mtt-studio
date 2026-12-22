@@ -246,7 +246,7 @@
   "paleta_elementos": {
    "type": "object",
    "additionalProperties": false,
-   "description": "22/12: cores dos elementos desenhados, só quando o pedido do dono der as cores do filme. Sem o campo: a cor da marca, com contorno azul-escuro ou branco pelo contraste. O auge sai sempre com contorno branco.",
+   "description": "22/12: cores dos elementos desenhados, só quando o pedido do dono der as cores do filme. Sem o campo: a cor da marca, com contorno azul-escuro ou branco pelo contraste. O auge sai com contorno branco (azul-escuro se a cor for clara). O vermelho da casa não vale em peça de cliente.",
    "properties": {
     "cor": {
      "type": "string",
@@ -816,8 +816,8 @@
         },
         "texto": {
          "type": "string",
-         "maxLength": 22,
-         "description": "Legendinha da foto, recado na cauda da seta ou a frase do texto_balcao. Preço e número só os que a fala ou o pedido dizem."
+         "maxLength": 200,
+         "description": "Legendinha da foto, recado na cauda da seta ou a frase do texto_balcao, em até 22 letras (o editor encurta o que passar). Preço e número só os que a fala ou o pedido dizem."
         },
         "auge": {
          "type": "boolean",
@@ -839,7 +839,7 @@
            "texto": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 18
+            "maxLength": 200
            },
            "na_palavra": {
             "type": "string",

@@ -4,7 +4,10 @@
 //   x, y: centro em fração da tela (0.5, 0.35)      tamanho: largura do conjunto em fração da tela (0.24)
 //   quantos: 1 a 3 (1)      cor, contorno: "#hex"      cheio: true (tinta dentro)      semente: n
 import { cor as corDe } from "../blocos_comum.js";
-import { tracosDoCoracao, coracao as forma, quadroDeTraco, sementeDe, fervura, suave, saiEm, clamp, SAIDA } from "../elementos_comum.js";
+import { tracosDoCoracao, coracao as forma, quadroDeTraco, sementeDe, fervura, suave, saiEm, clamp } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.coracao;
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -28,7 +31,7 @@ export default async function coracao(ctx, c) {
       hw, fase: rnd() * 6.28 };
   });
   ctx.aCada((t) => {
-    const s = clamp((t - (c.ate - SAIDA)) / SAIDA);
+    const s = clamp((t - (c.ate - JANELA.sai)) / JANELA.sai);
     for (const x of pecas) {
       const a = t - c.de - x.de, k = 1 - (1 - clamp(a / 0.3)) ** 1.8;
       x.d.forEach((d, i) => x.por[i](d(k, fervura(t, c.de))));

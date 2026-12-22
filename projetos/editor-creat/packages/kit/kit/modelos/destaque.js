@@ -5,7 +5,10 @@
 //   x, y: centro em fração da tela (obrigatório)      largura, altura: área destacada em fração da tela (0.34, 0.14)
 //   cor, contorno: "#hex" (branco; o contorno sai da cor)    espessura: 18 px     voltas: 1 ou 2 (círculo; sorteado)     semente: n
 import { cor as corDe } from "../blocos_comum.js";
-import { pincel, quadroDeTraco, sementeDe, fervura, SAIDA } from "../elementos_comum.js";
+import { pincel, quadroDeTraco, sementeDe, fervura } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.destaque;
 
 export default async function destaque(ctx, c) {
   const { W, H, semente } = ctx;
@@ -48,7 +51,7 @@ export default async function destaque(ctx, c) {
   const Q = quadroDeTraco(c.el, "mk-el-destaque", [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], cor, esp, p.contorno);
   partes.forEach((x, i) => { x.d = pincel(x.pts, { semente: sem + i * 57, esp: esp * (x.fino ?? 1), tremor: forma === "circulo" ? 0.8 : 1.1 }); x.por = Q.novoTraco(); });
   ctx.aCada((t) => {
-    const a = t - c.de, s = Math.max(0, Math.min(1, (t - (c.ate - SAIDA)) / SAIDA)), quadro = fervura(t, c.de);
+    const a = t - c.de, s = Math.max(0, Math.min(1, (t - (c.ate - JANELA.sai)) / JANELA.sai)), quadro = fervura(t, c.de);
     for (const x of partes) {
       const k = Math.min(1, Math.max(0, (a - x.de) / x.dur));
       x.por(x.d(s * s, k < 1 ? 1 - (1 - k) ** 1.8 : 1, quadro));         // a mão sai rápida e freia no fim

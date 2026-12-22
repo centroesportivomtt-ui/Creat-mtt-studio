@@ -7,7 +7,10 @@
 //   x, y: centro em fração da tela (0.5, 0.35)      tamanho: largura em fração da tela (0.24)
 //   entrada: "pulo" (padrão) | "queda" | "giro"     giro: inclinação de pouso em graus (sorteada, -9 a 9)     semente: n
 import { mola } from "../blocos_comum.js";
-import { rasterizar, figura, sementeDe, saiEm, SAIDA } from "../elementos_comum.js";
+import { rasterizar, figura, sementeDe, saiEm } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.emoji;
 
 const MOLAS = { pulo: { k: 340, c: 15, fim: 0.8 }, queda: { k: 360, c: 16, fim: 0.8 }, giro: { k: 230, c: 19, fim: 0.8 } };
 
@@ -26,7 +29,7 @@ export default async function emoji(ctx, c) {
   ctx.aCada((t) => {
     const a = t - c.de, k = mola(a, M);
     const v = (mola(a + 0.012, M) - mola(a - 0.012, M)) / 0.024;             // velocidade: estica subindo, amassa voltando
-    const s = saiEm((t - (c.ate - SAIDA)) / SAIDA);
+    const s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai);
     const vivo = Math.min(1, Math.max(0, (a - 0.5) / 0.3));
     const resp = Math.sin((a / 1.5) * Math.PI * 2 + fase) * vivo;
     const estica = Math.max(-0.12, Math.min(0.16, v * 0.016));
@@ -39,5 +42,5 @@ export default async function emoji(ctx, c) {
       alfa: Math.min(1, a * 22 + 0.02) * (1 - s * s), altura: Math.max(0, Math.min(1, 1 - k)) + s * 0.5 });
   });
   ctx.cue(c.de, "chip", -12);
-  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-emoji`, de: c.de + 0.5, ate: c.ate - SAIDA });
+  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-emoji`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

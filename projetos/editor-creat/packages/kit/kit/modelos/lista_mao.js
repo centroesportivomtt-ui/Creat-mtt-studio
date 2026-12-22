@@ -4,7 +4,10 @@
 //   itens: [{texto: "contra-filé", i: 12.3}] (2 a 5; i = segundo do filme)      corpo: da letra em fração da largura (0.075)
 //   x, y: centro da lista pronta, em fração da tela (0.3, 0.35)      cor, contorno: "#hex"      semente: n
 import { cor as corDe } from "../blocos_comum.js";
-import { pincel, quadroDeTraco, linhaPintada, pintarLinha, sementeDe, fervura, saiEm, clamp, SAIDA } from "../elementos_comum.js";
+import { pincel, quadroDeTraco, linhaPintada, pintarLinha, sementeDe, fervura, saiEm, clamp } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.lista_mao;
 
 export default async function lista_mao(ctx, c) {
   const { W, H, el, semente } = ctx;
@@ -22,7 +25,7 @@ export default async function lista_mao(ctx, c) {
     return { por: Q.novoTraco(), Q, d: pincel(pts, { semente: sem + i * 17, esp, ponta0: 0.7 }), novas, de };
   });
   ctx.aCada((t) => {
-    const s = saiEm((t - (c.ate - SAIDA)) / SAIDA);
+    const s = saiEm((t - (c.ate - JANELA.sai)) / JANELA.sai);
     fila.forEach((f, i) => {
       const a = t - f.de, k = 1 - (1 - clamp((a - 0.08) / 0.24)) ** 1.6, passou = i + 1 < fila.length && t >= fila[i + 1].de;
       f.por(f.d(0, clamp(a / 0.16), fervura(t, c.de)));
@@ -36,5 +39,5 @@ export default async function lista_mao(ctx, c) {
     });
   });
   fila.forEach((f) => ctx.cue(f.de, "risco", -12));
-  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-item`, de: c.de + 0.4, ate: c.ate - SAIDA });
+  if (c.ate - c.de > 1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-item`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }

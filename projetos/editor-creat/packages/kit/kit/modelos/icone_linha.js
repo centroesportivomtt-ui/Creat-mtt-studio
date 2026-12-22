@@ -7,7 +7,10 @@
 //   fundo: "disco" (bolacha da cor da marca atrás) | "nada" (padrão)     corFundo: "#hex"     semente: n
 import { mola, cor as corDe } from "../blocos_comum.js";
 import { luminancia } from "../destaque.js";
-import { sementeDe, saiEm, suave, clamp, pincel, quadroDeTraco, fervura, SAIDA } from "../elementos_comum.js";
+import { sementeDe, saiEm, suave, clamp, pincel, quadroDeTraco, fervura } from "../elementos_comum.js";
+import { JANELAS } from "../janelas_elementos.js";
+
+const JANELA = JANELAS.icone_linha;
 
 const NS = "http://www.w3.org/2000/svg";
 const DESENHO = 0.62;                                // tempo do desenho inteiro
@@ -63,7 +66,7 @@ export default async function icone_linha(ctx, c) {
   for (const f of fila) { f.de = ac * 0.82 * DESENHO; f.dur = Math.max(0.1, (f.L / total) * DESENHO * 1.35); ac += f.L / total; }
   const inicio = disco ? 0.1 : 0;
   ctx.aCada((t) => {
-    const a = t - c.de, s = clamp((t - (c.ate - SAIDA)) / SAIDA);
+    const a = t - c.de, s = clamp((t - (c.ate - JANELA.sai)) / JANELA.sai);
     for (const f of fila) f.por(f.d(0, suave((a - inicio - f.de) / f.dur) * (1 - s), fervura(t, c.de)));
     const u = (a - inicio - DESENHO) / 0.24, pulsa = u > 0 && u < 1 ? Math.sin(u * Math.PI) * 0.06 : 0;      // fechou: uma batida
     const resp = Math.sin((a / 2.6) * Math.PI * 2) * suave((a - 0.9) / 0.4);
@@ -72,5 +75,5 @@ export default async function icone_linha(ctx, c) {
     if (bolacha) { const k = mola(a, { k: 330, c: 19, fim: 0.7 }); bolacha.style.transform = `scale(${Math.max(0, k).toFixed(4)}) rotate(${((1 - k) * -40).toFixed(2)}deg)`; }
   });
   ctx.cue(c.de, "risco", -12);
-  if (c.ate - c.de > 1.1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-icone`, de: c.de + 0.5, ate: c.ate - SAIDA });
+  if (c.ate - c.de > 1.1) ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-el-icone`, de: c.de + JANELA.entra, ate: c.ate - JANELA.sai });
 }
