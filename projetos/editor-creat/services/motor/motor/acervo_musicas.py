@@ -139,16 +139,19 @@ GENEROS: dict[str, tuple[str, ...]] = {
     "cinematico": ("cinematografic*", "cinematic*", "orquestra*", "cordas", "epic*", "trailer"),
     "corporativo": ("corporativ*", "institucional", "motivacional"),
     "latino": ("latin*", "tropical", "samba", "bossa*", "cumbia", "salsa", "reggae*", "forro", "piseiro", "brasileir*", "brasil", "axe",
-               "pagode", "afro*", "baile", "mpb", "sertanej*", "funk", "carnaval"),
+               "pagode", "afro*", "baile", "mpb", "sertanej*", "funk", "carnaval", "sanfona", "churrasco"),
     "jazz": ("jazz*", "swing", "blues"), "suspense": ("suspense", "tensao", "misterio*"),
     "comico": ("infantil", "comic*", "humor", "engracad*", "bem humorad*", "circo", "brincadeira", "divertid*"),
     "ambiente": ("ambiente", "ambient", "pads"),
+    "mundo": ("cigan*", "oriental", "indian*", "arabe", "celta", "irlandes*", "medieval", "acordeao"),
 }
-VIZINHOS = {"romantico": {"jazz", "funk_soul"}, "natal": {"comico"}, "lofi": {"hiphop", "jazz"}, "hiphop": {"lofi", "trap", "funk_soul"}, "trap": {"hiphop", "eletronica"}, "funk_soul": {"jazz", "hiphop", "pop"},
+VIZINHOS = {"romantico": {"jazz", "funk_soul"}, "natal": {"comico"}, "lofi": {"hiphop", "jazz"},
+            "hiphop": {"lofi", "trap", "funk_soul"}, "trap": {"hiphop", "eletronica"},
+            "funk_soul": {"jazz", "hiphop", "pop"},
             "eletronica": {"trap", "pop"}, "pop": {"funk_soul", "eletronica", "acustico", "corporativo"}, "rock": {"pop"}, "acustico": {"pop", "piano"},
             "piano": {"cinematico", "acustico", "ambiente"}, "cinematico": {"piano", "suspense", "ambiente"}, "corporativo": {"pop", "eletronica", "piano"},
             "latino": {"funk_soul", "pop"}, "jazz": {"funk_soul", "lofi", "romantico"}, "suspense": {"cinematico", "ambiente"}, "comico": {"pop", "jazz"},
-            "ambiente": {"cinematico", "piano", "lofi"}}
+            "ambiente": {"cinematico", "piano", "lofi"}, "mundo": {"latino", "acustico"}}
 
 
 def _limpo(s) -> str:
@@ -189,14 +192,14 @@ def sequencia(primeira: dict | None, trilhas: list[dict], dt: dict, escolher) ->
 
 
 def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
-    """{clima, genero, energia, bpm} do pedido de música. Sai de `trilha.clima` da direção (texto livre: «tropical, samba, 100 a 120
+    """{clima, genero, energia, bpm, texto} do pedido de música. Sai de `trilha.clima` da direção (texto livre: «tropical, samba, 100 a 120
     bpm, energia 4») e, no que ela não disser, da `musica_sugerida` que a leitura do material põe no catálogo, quando existe.
     Vários climas separados por «>» são várias músicas: aqui vale o primeiro (`partes`)."""
     from motor import biblioteca as B
     txt = _limpo(partes(dt)[0])
     so_clima = re.sub(r"energia\s*:?\s*[1-5]\b", " ", txt)        # «energia 4» é nível, não o clima energético
     s = sugerida if isinstance(sugerida, dict) else {}
-    out = {"clima": B.clima_canonico(so_clima), "genero": genero_de(txt), "energia": B._energia_alvo(dt), "bpm": None}
+    out = {"clima": B.clima_canonico(so_clima), "genero": genero_de(txt), "energia": B._energia_alvo(dt), "bpm": None, "texto": txt}
     if (m := re.search(r"energia\s*:?\s*([1-5])\b", txt)):
         out["energia"] = int(m[1])
     if (m := re.search(r"(\d{2,3})(?:\s*(?:a|ate)\s*(\d{2,3}))?\s*bpm", txt)):
@@ -224,6 +227,8 @@ def custo_do_pedido(t: dict, pedido: dict | None) -> float:
         g = t.get("genero")
         longe = 0.7 if p.get("clima") else 1.6                    # só o gênero foi dito («sax romântico», «rock»): ele decide
         c += 0.0 if g == p["genero"] else (longe / 2 if g in VIZINHOS.get(p["genero"], ()) else longe)
+    if any(re.search(r"\b" + re.escape(_limpo(e)) + r"\b", p.get("texto") or "") for e in t.get("etiquetas") or [] if len(e) > 2):
+        c -= 0.4                                                  # «samba», «reggae», «sax», «ukulele»: a palavra exata está na ficha
     if p.get("bpm") and t.get("bpm") and t.get("bpm_medido", True):
         r = min(abs(float(t["bpm"]) * k / p["bpm"] - 1) for k in (0.5, 1.0, 2.0))
         c += min(0.6, max(0.0, r - 0.05) * 2.5)

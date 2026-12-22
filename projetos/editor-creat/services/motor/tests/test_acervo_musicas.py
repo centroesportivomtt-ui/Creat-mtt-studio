@@ -123,11 +123,20 @@ def test_nao_repete_a_dos_ultimos_filmes_do_cliente(banco):
 
 def test_leitura_do_material_completa_o_que_a_direcao_nao_disse(banco):
     sug = {"clima": "tropical", "genero": "forró com sanfona", "bpm": 112, "curva": [{"energia": 4.0}, {"energia": 4.4}]}
-    assert AM.ler_pedido({"clima": "tropical"}, sug) == {"clima": "tropical", "genero": "latino", "energia": 4, "bpm": 112.0}
+    assert AM.ler_pedido({"clima": "tropical"}, sug) == {"clima": "tropical", "genero": "latino", "energia": 4, "bpm": 112.0, "texto": "tropical"}
     # a direção foi para outro clima: a sugestão do material não puxa o gênero de volta
     p = AM.ler_pedido({"clima": "homenagem emocionante", "curva": [2, 2]}, sug)
     assert p["clima"] == "emocional" and p["genero"] is None and p["bpm"] is None and p["energia"] == 2
-    assert AM.ler_pedido({"clima": "varejo, pop, 100 a 120 bpm, energia 4"}) == {"clima": "varejo", "genero": "pop", "energia": 4, "bpm": 110.0}
+    p = AM.ler_pedido({"clima": "varejo, pop, 100 a 120 bpm, energia 4"})
+    assert (p["clima"], p["genero"], p["energia"], p["bpm"]) == ("varejo", "pop", 4, 110.0)
+
+
+def test_a_palavra_exata_do_pedido_vence_dentro_do_mesmo_genero(banco):
+    reggae = {**AM.ficha(banco.musicas[0]), "id": "bm-reggae", "etiquetas": ["reggae"]}
+    samba = {**reggae, "id": "bm-samba", "etiquetas": ["samba"]}
+    for s in map(str, range(12)):
+        assert B.escolher_da_direcao([reggae, samba], {"clima": "samba no churrasco"}, projeto=s, recentes=[])[0]["id"] == "bm-samba"
+        assert B.escolher_da_direcao([reggae, samba], {"clima": "reggae de praia"}, projeto=s, recentes=[])[0]["id"] == "bm-reggae"
 
 
 def test_filme_pronto_nao_troca_de_musica_num_ajuste(banco):
