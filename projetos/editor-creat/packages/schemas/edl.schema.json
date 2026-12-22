@@ -152,6 +152,7 @@
         "emendas": { "type": "array", "description": "[t_filme, s_trilha_de, s_trilha_ate, xf]: trechos da trilha na ordem (V1 trilha2 / V2 corte km).", "items": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } },
         "ganho_db": { "type": "number", "default": -14 },
         "ducking": { "type": "object", "additionalProperties": false, "properties": { "db": { "type": "number", "default": 10 }, "desce": { "type": "number", "default": 0.4 }, "sobe": { "type": "number", "default": 0.55 } } },
+        "cala": { "type": "array", "maxItems": 3, "description": "22/12: [de, ate] em segundos do filme: a música some de verdade (piada, reação) e volta. Ausente = toca inteira.", "items": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 } },
         "acorde_final": { "type": ["number", "null"], "description": "t do filme onde o acorde final cai (logo)." },
         "batidas": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): tempos (s do arquivo) das batidas medidas na entrada do acervo (motor/ferramentas/batidas.py, beat_this). Com 8 ou mais, a montagem tira a grade daqui (montagem/trilha.grade_gravada) no lugar do bpm declarado; batidas que contradizem o bpm são ignoradas. Opcional: EDL antigo não tem e sai igual." },
         "tempos_fortes": { "type": "array", "items": { "type": "number" }, "description": "16/12 (onda 8): tempos (s do arquivo) do 1 de cada compasso; o primeiro vira a fase da grade quando há `batidas`." },

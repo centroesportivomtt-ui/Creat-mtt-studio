@@ -1072,7 +1072,7 @@ class Resolvedor:
     def resolver(self) -> dict:
         if SF.ativo(self.d):                                # filme sem fala (M3): a trilha é a espinha, não a voz
             return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._sem_fala_sem_conversa(SF.resolver(self))))))
-        return self._grade(self._formato_no_edl(self._marca_no_edl(self._emendar_musicas(self._resolver_com_fala()))))
+        return self._grade(self._formato_no_edl(self._marca_no_edl(self._calar_musica(self._emendar_musicas(self._resolver_com_fala())))))
 
     def _grade(self, edl: dict) -> dict:
         """16/12 (onda 4): a grade única de camadas (motor/etapas/camadas.py) no fim de todo caminho: recusa camada que termina
@@ -3299,6 +3299,15 @@ class Resolvedor:
                 # 16/12 (fechamento da onda 4): o bpm de reserva (120, não medido) vai marcado para a montagem não o usar de grade
                 **({"bpm_medido": False} if trilha.get("bpm") and trilha.get("bpm_medido") is False else {})}
 
+
+    def _calar_musica(self, edl: dict) -> dict:
+        """22/12: a música se cala na piada (ou onde a direção marcou) e volta depois da frase (etapas/cala_musica.py)."""
+        try:
+            from motor.etapas import cala_musica
+            self.avisos += cala_musica.aplicar(edl, self.d, self.cat)
+        except Exception as e:  # noqa: BLE001 - silêncio de música é enriquecimento: o filme sai com a música inteira
+            self.avisos.append(f"a música não se calou na piada ({type(e).__name__}); tocou inteira")
+        return edl
 
     # --- duas ou três músicas em sequência (M4)
     def _emendar_musicas(self, edl: dict) -> dict:

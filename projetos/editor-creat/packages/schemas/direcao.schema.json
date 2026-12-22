@@ -963,6 +963,7 @@
      "maximum": -6,
      "description": "16/12 (onda 5): volume da música (dB antes do ducking); fora de -26 a -8 vira aviso e o da linguagem."
     },
+    "cala": { "type": "array", "maxItems": 3, "description": "Onde a música SE CALA para a frase cair: na piada, na resposta seca, no susto, antes da virada. Some na `palavra` (ou na 1a fala do bloco) e volta no fim da frase, ou no fim do bloco com ate: bloco. 1 ou 2 por filme; nunca no gancho nem no auge.", "items": { "type": "object", "additionalProperties": false, "required": ["bloco"], "properties": { "bloco": { "type": "string" }, "palavra": { "type": "string", "maxLength": 40 }, "ate": { "enum": ["frase", "bloco"] } } } },
     "ducking_db": {
      "type": "number",
      "minimum": 0,

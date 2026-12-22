@@ -2737,6 +2737,8 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     tr = edl.get("trilha") or {}
     if isinstance(tr.get("acorde_final"), (int, float)):
         tr["acorde_final"] = f(tr["acorde_final"])
+    if tr.get("cala"):                                       # 22/12: o silêncio da música na piada anda com a fala
+        tr["cala"] = [[f(x[0]), f(x[1])] for x in tr["cala"] if f(x[1]) - f(x[0]) > 0.3]
     for fx_ in tr.get("faixas") or []:
         fx_["entra_em"] = max(0.0, f(fx_["entra_em"]))
         if isinstance(fx_.get("troca_em"), (int, float)):

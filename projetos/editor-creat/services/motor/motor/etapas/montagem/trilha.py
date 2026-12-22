@@ -471,7 +471,28 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
     return _saida(out, tr, N), rel
 
 
+CALA_SAI_S, CALA_VOLTA_S = 0.09, 0.16
+
+
+def calar(out: np.ndarray, trechos: list | None) -> np.ndarray:
+    """22/12: `trilha.cala` [[de, ate]]: a música some de verdade no trecho (etapas/cala_musica.py), sem estalo nas pontas."""
+    for x in trechos or []:
+        a, b = int(float(x[0]) * SR), int(float(x[1]) * SR)
+        if not 0 <= a < b or a >= len(out):
+            continue
+        s, v = int(CALA_SAI_S * SR), int(CALA_VOLTA_S * SR)
+        i0 = max(0, a - s)
+        if a > i0:
+            out[i0:a] *= (np.cos(np.linspace(0, np.pi / 2, a - i0)) ** 2)[:, None]
+        out[a:min(b, len(out))] = 0
+        z = out[b:b + v]
+        if len(z):
+            z *= (np.sin(np.linspace(0, np.pi / 2, v)) ** 2)[:len(z), None]
+    return out
+
+
 def _saida(out: np.ndarray, tr: dict, N: int) -> np.ndarray:
+    calar(out, tr.get("cala"))
     fim = int(1.4 * SR)                                # sem acorde final marcado, a música sai devagar (0,5 s soava interrompida)
     if N > fim and np.abs(out[-fim:]).max() > 0 and not tr.get("acorde_final"):
         out[-fim:] *= (np.linspace(1, 0, fim) ** 1.5)[:, None]
