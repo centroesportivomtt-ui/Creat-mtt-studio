@@ -91,13 +91,17 @@ def test_titulo_do_efeito_colado_remonta_uma_vez():
     assert "NOTA_TITULO_EFEITO" in inspect.getsource(D._conserto_local)
 
 
-def test_qualquer_transicao_que_mistura_imagens_vira_corte_seco_no_rosto_manchado():
-    """22/12 (açougue, v11): «na transição por fusão, um fantasma duplo no rosto» aos 52,6 s, num `match`. Luz por cima fica."""
-    edl = {"planos": [_plano("P33", 50.0, 52.54, 10.0, fundo=False), _plano("P34", 52.54, 55.0, 30.0, fundo=False, fonte="C05")], "motion": [],
-           "fx": [{"tipo": "match", "t": 52.5392, "dur": 0.2}, {"tipo": "bloom", "t": 52.6, "dur": 0.5}, {"tipo": "impacto", "t": 52.6, "dur": 0.2},
-                  {"tipo": "gl", "nome": "chicote", "t": 5.49, "dur": 0.3}]}
+def test_todo_efeito_na_janela_do_rosto_manchado_sai_e_os_de_fora_ficam():
+    """22/12 (açougue): v11 «fantasma duplo no rosto» aos 52,6 s num `match`; v12 o mesmo aos 53,25 s, no `bloom` com `impacto`."""
+    fx = [{"tipo": "match", "t": 52.5392, "dur": 0.2}, {"tipo": "bloom", "t": 53.0012, "dur": 0.5}, {"tipo": "impacto", "t": 53.0012, "dur": 0.2},
+          {"tipo": "gl", "nome": "chicote", "t": 5.49, "dur": 0.3}, {"tipo": "fundo_fecho", "t": 53.2, "dur": 1.0}]
+    edl = {"planos": [_plano("P34", 51.36, 53.0, 25.0, fundo=False), _plano("P35", 53.0, 54.76, 26.1, fundo=False)], "motion": [],
+           "fx": [dict(f) for f in fx]}
     notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(52.6392)]})
-    assert motivo is None and "«match», que vira corte seco" in notas[0] and CL.nota_de_imagem(notas[0])
-    assert [f["tipo"] for f in edl["fx"]] == ["bloom", "impacto", "gl"]                 # só a que mistura, e só a do ponto
-    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(52.6392)]})        # de novo no mesmo ponto: nada a tirar
+    assert motivo is None and "«match», que sai (corte seco)" in notas[0] and CL.nota_de_imagem(notas[0])
+    assert [f["tipo"] for f in edl["fx"]] == ["bloom", "impacto", "gl", "fundo_fecho"]          # só o do ponto
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(53.2512)]})
+    assert motivo is None and len(notas) == 2
+    assert [f["tipo"] for f in edl["fx"]] == ["gl", "fundo_fecho"]                              # bloom e impacto saem; longe e fecho ficam
+    notas, motivo = CL.consertar_recorte(edl, {"defeitos": [_defeito(53.2512)]})                # de novo no mesmo ponto: nada a tirar
     assert notas == [] and motivo

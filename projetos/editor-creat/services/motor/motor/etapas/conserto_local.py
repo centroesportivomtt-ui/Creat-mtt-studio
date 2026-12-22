@@ -688,10 +688,19 @@ def _titulo_do_efeito_antigo(edl: dict, t: float) -> bool:
             return True
     return False
 FX_COM_RECORTE = ("mascara", "pessoa")      # transições que usam a máscara da pessoa (fx.tipo, ou fx.nome no «gl»)
-# 22/12 (açougue, v11: «na transição por fusão, um fantasma duplo no rosto do atendente» aos 52,6 s, num `match`): o olho de IA
-# reprova o ROSTO no meio de uma transição. Toda transição que mistura duas imagens vira corte seco no ponto reprovado; os efeitos
-# de luz por cima de uma imagem só (bloom, impacto, leak) ficam
-FX_SO_LUZ = ("bloom", "impacto", "leak", "pb", "fundo_fecho", "foto")
+# 22/12 (açougue, v11: «na transição por fusão, um fantasma duplo no rosto do atendente» aos 52,6 s, num `match`; v12: o mesmo
+# fantasma aos 53,25 s, no meio do `bloom` com `impacto`): o olho de IA reprova o ROSTO no meio de um efeito. Todo efeito de
+# imagem (fx) cuja janela cobre o ponto reprovado sai, e o corte fica seco. Os de fora da janela ficam como estão
+FX_QUE_FICA = ("fundo_fecho",)              # o fundo do fecho não é efeito sobre rosto
+
+
+def _fx_no_ar(fx: dict, t: float, folga: float = 0.1) -> bool:
+    """O efeito está na tela em `t`? Os centrados (transições) valem meia duração para cada lado do `t` deles; os outros começam no `t`."""
+    from motor.etapas.montagem import fx as _FX
+    t0 = float(fx.get("t") or 0)
+    dur = float(fx.get("dur") or _FX.PADRAO_DUR.get(fx.get("tipo"), 0.3) or 0.3)
+    de, ate = (t0 - dur / 2, t0 + dur / 2) if fx.get("tipo") in _FX.CENTRADOS else (t0, t0 + dur)
+    return de - folga <= t <= ate + folga
 
 
 def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
@@ -735,8 +744,8 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
                 fez = True
         for fx in list(edl.get("fx") or []):
             com = fx.get("tipo") in FX_COM_RECORTE or (fx.get("tipo") == "gl" and fx.get("nome") in FX_COM_RECORTE)
-            mistura = fx.get("tipo") not in FX_SO_LUZ
-            perto = abs(float(fx.get("t") or 0) - t) <= (max(0.5, float(fx.get("dur") or 0)) if com else max(0.25, float(fx.get("dur") or 0)))
+            mistura = fx.get("tipo") not in FX_QUE_FICA
+            perto = (abs(float(fx.get("t") or 0) - t) <= max(0.5, float(fx.get("dur") or 0))) if com else _fx_no_ar(fx, t)
             if (com or mistura) and perto:
                 edl["fx"] = [x for x in edl["fx"] if x is not fx]
                 tirados = [m for m in edl.get("motion") or [] if m.get("modelo") == "transicao"
@@ -744,7 +753,7 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
                 if tirados:
                     edl["motion"] = [m for m in edl["motion"] if not any(m is x for x in tirados)]
                 notas.append((f"{NOTA_RECORTE} falhou aos {t:.1f} s: a transição com máscara vira corte seco" if com else
-                              f"{NOTA_RECORTE}: rosto manchado aos {t:.1f} s na transição «{fx.get('nome') or fx.get('tipo')}», que vira corte seco").replace(".", ","))
+                              f"{NOTA_RECORTE}: rosto manchado aos {t:.1f} s no efeito «{fx.get('nome') or fx.get('tipo')}», que sai (corte seco)").replace(".", ","))
                 fez = True
         if not fez:
             sem.append(d)
