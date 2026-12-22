@@ -9,7 +9,7 @@ from motor.etapas import conserto_local as CL
 from motor.etapas.qa import pedido_atendido as PA
 
 MONT_SEM_JANELA = {"composicao": {"efeitos": [{"id": "ef_B1_0", "tipo": "janela_tela", "feito": False,
-                                               "decisao": "nenhuma janela/tela achada no quadro"}]}}
+                                               "decisao": "nenhuma janela/tela achada no quadro e o cartão não coube (não sobra canto livre para o cartão)"}]}}
 
 
 def _linhas(edl, mont=MONT_SEM_JANELA):
