@@ -2005,13 +2005,16 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                     return A * f0, b * f0, sc
                 return medir_saida(cv2, quadro9, afim9, nf, W, H, p, FPS, marcas)
 
+            quebrou: list = []
+
             def liso(passos, gx=1.0, gy=1.0):
                 try:
                     return planejar_lk(caminho_de(passos, gx, gy), sel, lambda x: [janela(k / max(1, nf - 1), x) for k in range(nf)], MULTS,
                                        (m.w, m.h), (W, H), 0.12 * bw, FPS, transbordo9)
                 except Exception as e:  # noqa: BLE001 - 22/12: um caminho que não fecha não derruba o filme; ficam as outras saídas
                     log.warning("plano %s: caminho liso não saiu (%s: %s)", p.get("id"), type(e).__name__, str(e)[:160])
-                    return {"d": None, "ds": None, "mult": 1.0, "previsto": None, "transbordo_px": 0.0, "notas": [f"caminho liso não saiu ({type(e).__name__})"]}
+                    quebrou.append(f"o caminho liso não saiu ({type(e).__name__}); a estabilização usou as outras saídas")
+                    return {"d": None, "ds": None, "mult": 1.0, "previsto": None, "transbordo_px": 0.0, "notas": []}
             # sem fundo que se siga (parede lisa, borrão), o caminho dele é quase todo inventado entre os vizinhos: vale o da imagem
             # inteira. e_1520 de 5 a 8 s: 45 de 89 quadros sem medida, e nenhum LK saía melhor do que a gravação de 27 px
             medidos = sum(x is not None for x in rastro.passos) / len(rastro.passos)
@@ -2039,6 +2042,8 @@ def render_plano(p: dict, arq: str, offset: float, saida: str, fmt: dict, nice: 
                 mais=mais, limite_jit=min(info["jit_antes"], g8["jit"] + LK_FOLGA_PX if g8["jit"] is not None else info["jit_antes"]))
             peq.clear()
             info.update(res)
+            if quebrou:                                         # a falha vai no plano, não só no log do servidor
+                info["aviso_estab"] = "; ".join(x for x in (info.get("aviso_estab"), *dict.fromkeys(quebrou)) if x)
             info["estab_guarda"]["rastro"] = round(medidos, 2)
     elif medir and len(tr) > 8:
         c = np.array(tr, np.float64)

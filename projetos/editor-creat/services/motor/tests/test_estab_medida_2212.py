@@ -375,6 +375,7 @@ def test_caminho_que_nao_fecha_nao_derruba_o_plano(tmp_path, monkeypatch):
     monkeypatch.setattr(PL, "planejar_lk", lambda *a, **k: (_ for _ in ()).throw(IndexError("x")))
     info = PL.render_plano(_plano(t1=1.0, estab_v=PL.ESTAB_MEDIDA), str(src), 0.0, str(tmp_path / "o.mp4"), FMT, nice=0)
     assert (tmp_path / "o.mp4").stat().st_size > 0 and info["estab_metodo"]
+    assert "caminho liso não saiu (IndexError)" in info["aviso_estab"]            # e o plano diz o que faltou
 
 
 def test_sem_fundo_que_se_siga_vale_o_caminho_da_imagem(tmp_path, monkeypatch):
