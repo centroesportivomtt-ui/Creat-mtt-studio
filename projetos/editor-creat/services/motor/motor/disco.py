@@ -244,6 +244,94 @@ def limpar(cfg, con=None, *, precisa: int, atual=None) -> dict:
     return {"liberado": liberado, "livre": livre(cfg.dados)}
 
 
+IGUAIS_MIN = 20_000_000                               # só vale a pena para gravação; arquivo pequeno não enche disco
+
+
+def _sha(p: pathlib.Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while bloco := f.read(4 << 20):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def unir_iguais(cfg, *, prazo_s: float = 240.0) -> dict:
+    """22/12: a mesma gravação enviada em dois projetos ocupava o disco duas vezes (7,4 GB de 87 com 2,7 livres). Arquivos de
+    `armazenamento/entrada` com o MESMO conteúdo (tamanho e sha256) passam a ser um só no disco, por ligação física: cada projeto
+    continua com o seu caminho, e apagar um não mexe no outro. Nada é apagado. O original enviado nunca é reescrito no lugar (quem
+    substitui grava outro arquivo e troca), então um projeto não altera o do outro. O sha de cada arquivo fica guardado por
+    (caminho, tamanho, data): a varredura seguinte não lê tudo de novo."""
+    raiz = pathlib.Path(cfg.dados) / "armazenamento" / "entrada"
+    livro = pathlib.Path(cfg.dados) / "cache" / "iguais.json"
+    rel = {"unidos": 0, "liberado": 0, "parcial": False}
+    if not raiz.is_dir():
+        return rel
+    fim = time.monotonic() + prazo_s
+    try:
+        sabidos = json.loads(livro.read_text())
+    except (OSError, ValueError):
+        sabidos = {}
+    por_tam: dict[int, list] = {}
+    for p in raiz.rglob("*"):
+        try:
+            if p.is_symlink() or not p.is_file():
+                continue
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_size >= IGUAIS_MIN and time.time() - st.st_mtime > RECENTE_S:         # envio em andamento fica de fora
+            por_tam.setdefault(st.st_size, []).append((p, st))
+    novos: dict[str, str] = {}
+    for tam, lista in sorted(por_tam.items(), reverse=True):
+        if len({st.st_ino for _, st in lista}) < 2:
+            continue
+        por_sha: dict[str, list] = {}
+        for p, st in lista:
+            k = f"{p.relative_to(raiz)}|{tam}|{int(st.st_mtime)}"
+            if k not in sabidos:
+                if time.monotonic() > fim:
+                    rel["parcial"] = True
+                    continue
+                try:
+                    sabidos[k] = _sha(p)
+                except OSError:
+                    continue
+            novos[k] = sabidos[k]
+            por_sha.setdefault(sabidos[k], []).append((p, st))
+        for iguais in por_sha.values():
+            base, st0 = iguais[0]
+            for p, st in iguais[1:]:
+                if st.st_ino == st0.st_ino or st.st_dev != st0.st_dev:
+                    continue
+                tmp = p.with_name(f".{p.name}.{os.getpid()}.igual")
+                try:
+                    agora = p.stat()
+                    if (agora.st_size, agora.st_mtime) != (st.st_size, st.st_mtime):
+                        continue                                # mudou enquanto era lido: fica para a próxima
+                    os.link(base, tmp)
+                    os.replace(tmp, p)
+                    rel["unidos"] += 1
+                    rel["liberado"] += tam if st.st_nlink == 1 else 0
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+    try:
+        livro.parent.mkdir(parents=True, exist_ok=True)
+        livro.write_text(json.dumps({**{k: v for k, v in sabidos.items() if k in novos}, **novos}))
+    except OSError:
+        pass
+    if rel["unidos"]:
+        log.info("disco: %s gravação(ões) repetida(s) viraram uma só; %s GB liberados", rel["unidos"], _gb(rel["liberado"]))
+    return rel
+
+
+def unir_iguais_parado(con, agora: float | None = None) -> dict:
+    """Volta periódica: ler gigabytes para comparar disputa disco com a montagem, então só roda com a fila parada."""
+    from motor import config
+    n = con.execute("SELECT COUNT(*) FROM jobs WHERE estado IN ('pendente','rodando')").fetchone()[0]
+    return {"adiado": True} if n else unir_iguais(config.carregar())
+
+
 def garantir(cfg, etapa: str, con=None, *, precisa: int | None = None, atual: tuple[str, str] | None = None) -> dict:
     """Confere o espaço antes de uma etapa pesada; limpa se faltar; levanta DiscoCheio se ainda faltar.
     `atual` = (projeto, versão) do job: essa pasta nunca sai, e as OUTRAS versões paradas do mesmo projeto podem sair."""
