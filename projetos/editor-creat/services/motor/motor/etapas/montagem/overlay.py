@@ -643,18 +643,19 @@ def fim_no_corte(edl: dict, cortes: list, ult, ate: float) -> float:
 # a minúscula fica com 47 px e o número e a maiúscula com 66 px; em caixa alta, 84 px dão os 61 px do aprovado.
 CINETICA_PISO_TAMANHO = 92
 CINETICA_PISO_ALTA = 84
-CINETICA_RETA_MINIMO = 56  # 23/12: até onde a letra em caixa alta desce para a palavra mais comprida caber na largura útil
 FLUXO_PISO_TAMANHO = 84           # legenda padrão e adesivo (caixa alta); o kit já encolhe a página que não cabe
 
 
-def piso_leitura_cinetica(props: dict, W: int = 1080, H: int | None = None, teto: float | None = None) -> dict:
+def piso_leitura_cinetica(props: dict, W: int = 1080, H: int | None = None, teto: float | None = None, encolhe: bool = False) -> dict:
     """NO LUGAR: `tamanho` da letra comum da cinética nunca abaixo do piso, até onde a página cabe:
       - na LARGURA: a unidade mais larga da página tem de caber na largura útil;
       - na ALTURA (segunda volta; `H`): o bloco da página tem de caber na faixa em que o kit a desenha (zona segura, menos o chip
         ou o título no ar: `topo`/`base`). No 1:1 e no 16:9 a faixa tem 315 px e a página de 5 palavras a 92 px tinha 346: o kit
         recortava o alto do texto. No 9:16 isto também é o que acomoda a página que divide a tela com o título do gancho.
-    Se não cabe no piso, vale o maior tamanho que cabe, nunca menor que o do estilo (a página que já não cabia com o tamanho do
-    estilo fica como era). `teto`: o tamanho que o passo do rosto mandou para o plano (`legendas.aperto_trechos`), abaixo do piso."""
+    Se não cabe no piso, vale o maior tamanho que cabe, nunca menor que o do estilo: com `encolhe` (o olhar de hoje) a letra desce
+    também abaixo dele, o que a palavra mais comprida pedir («no estabelecimento» na Syne a 58 px começava em x = 7, fora da zona
+    segura); filme aprovado antes sai igual. `teto`: o tamanho que o passo do rosto mandou para o plano
+    (`legendas.aperto_trechos`), abaixo do piso."""
     try:
         atual = float(props.get("tamanho") or 72)
     except (TypeError, ValueError):
@@ -662,18 +663,17 @@ def piso_leitura_cinetica(props: dict, W: int = 1080, H: int | None = None, teto
     piso = CINETICA_PISO_ALTA if props.get("fonte") and props.get("caixa") == "alta" else CINETICA_PISO_TAMANHO
     if teto:
         piso = min(piso, max(atual, float(teto)))
-    if atual >= piso:
-        return props
     from motor.etapas.montagem import texto_caixas as TC
     try:
         larg = min(W * float(props.get("largura") or 0.78), (W - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
         maior = TC.largura_maior_cinetica(props)
-        cabe = int(larg / maior * 100) if maior > 0 else piso
+        cabe = int(larg / maior * 100) if maior > 0 else max(piso, atual)
     except Exception:  # noqa: BLE001 - sem a medida da fonte o piso vale inteiro
-        cabe = piso
-    if props.get("reta") and cabe < atual:
-        # 23/12: em caixa alta a palavra comprida passa da largura útil até no tamanho do estilo: ela desce o que precisa para caber
-        props["tamanho"] = int(max(CINETICA_RETA_MINIMO, cabe))
+        cabe = max(piso, atual)
+    if encolhe and cabe < atual:
+        props["tamanho"] = max(1, cabe)
+        return props
+    if atual >= piso:
         return props
     alvo = int(max(atual, min(piso, cabe)))
     if H and alvo > atual:
@@ -891,7 +891,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         # ela (`legendas.aperto_trechos`: a letra menor é a última saída dele). (conserto da junção) A página de 1 ou 2 palavras
         # cabe sempre e fica no piso («preços» sozinho saía pequeno sem tocar em nada)
         if nova:
-            piso_leitura_cinetica(props, W, H, teto=(ap[1] or None) if len(g) > 2 else None)
+            piso_leitura_cinetica(props, W, H, teto=(ap[1] or None) if len(g) > 2 else None, encolhe=not antigo_olhar)
         camadas.append({"id": f"leg{n + 1}", "modelo": "legenda_cinetica", "de": round(de, 3), "ate": round(ate, 3), "props": props})
     return camadas
 

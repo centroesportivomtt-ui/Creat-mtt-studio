@@ -28,7 +28,7 @@ cerebro = ["anthropic>=2.10,<3"]
 r2 = ["boto3>=1.34"]
 voz = ["deepfilternet>=0.5.6"]
 avisos = ["cryptography>=43,<47"]   # aviso no celular (Web Push/VAPID, motor/avisos_push.py); sem ele os avisos ficam desligados
-teste = ["pytest>=8"]
+teste = ["pytest>=8", "hypothesis==6.177.3"]   # hypothesis (MPL-2.0): só na bancada de testes, nunca no produto
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

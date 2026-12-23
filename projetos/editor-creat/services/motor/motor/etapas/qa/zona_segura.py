@@ -193,6 +193,15 @@ def janelas_tela_cheia(edl: dict) -> list[tuple[float, float]]:
     return [(float(m["de"]), float(m["ate"])) for m in (edl or {}).get("motion") or [] if m.get("modelo") in TELA_CHEIA]
 
 
+def rostos_no_quadro(det, q) -> list[list[float]]:
+    """As caixas do detector (frações do quadro) medidas com 540 px de lado menor, sem amassar a proporção. O YuNet não vê rosto
+    com mais de uns 650 px: no quadro cheio o close sumia. 23/12."""
+    import cv2
+    H, W = q.shape[:2]
+    e = 540 / min(H, W)
+    return det.detectar(cv2.resize(q, (round(W * e), round(H * e))))
+
+
 def rostos_fora_da_zona(final, W: int, H: int, fps: float, duracao: float, modelo: str, passo_s: float = 1.0,
                         ler=None, pular: list | None = None) -> dict:
     """Um quadro por segundo do filme (no meio de cada segundo): o maior rosto (YuNet) cabe na zona segura do formato?
@@ -200,7 +209,6 @@ def rostos_fora_da_zona(final, W: int, H: int, fps: float, duracao: float, model
     pior_px, tempos_fora, tempos_sem_rosto}. `ler(t) -> quadro BGR` troca a leitura (teste)."""
     import subprocess
 
-    import cv2
     from motor.provedores.visao_local import DetectorRostos
     det = DetectorRostos(None, modelo=modelo)
     if det.yunet is None:
@@ -221,7 +229,7 @@ def rostos_fora_da_zona(final, W: int, H: int, fps: float, duracao: float, model
         q = ler(t)
         if q is None:
             continue
-        rs = det.detectar(q)
+        rs = rostos_no_quadro(det, q)
         if not rs:
             sem.append(t)
             continue

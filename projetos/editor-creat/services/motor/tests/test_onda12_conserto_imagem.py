@@ -164,3 +164,18 @@ def test_estab_borda_relata_quais_planos_vieram_do_cache_sem_registro():
     r = EB.checar(C())
     assert r["ok"] and r["valor"]["sem_registro"] == ["P2"] and "cache" in r["detalhe"]
     json.dumps(r)
+
+
+def test_o_ponto_vermelho_do_chip_nao_e_a_palavra_chave():
+    """23/12: a legenda já sai de cima do chip; o ponto dele (#FF1A1A) era lido como a palavra-chave (#E5231B) e a cor mudava à toa."""
+    ponto = {"t": 31.0, "razao": 1.1, "letra": [255, 26, 26], "fundo": [125, 118, 113], "junto": ["chip"]}
+    edl = _edl()
+    edl["origem"] = {"texto_rosto": {"destaque": {"trechos": [[30.0, 34.0, "#E5231B", "#000000"]]}}}      # nem remonta por cor fraca
+    notas, motivo = CL.ajustar_contraste(edl, {"baixas": [ponto]})
+    assert len(notas) == 1 and "chip" in notas[0] and motivo is None
+    assert edl["legendas"]["corChave"] == "vermelho" and set(edl["origem"]) == {"texto_rosto"}
+    # a palavra-chave de verdade com o chip na faixa, e o mesmo vermelho sem chip nenhum, continuam sendo da legenda
+    for b in ({**ponto, "letra": [229, 35, 27]}, {k: v for k, v in ponto.items() if k != "junto"}):
+        edl = _edl()
+        CL.ajustar_contraste(edl, {"baixas": [b]})
+        assert edl["legendas"]["corChave"] == "ambar"

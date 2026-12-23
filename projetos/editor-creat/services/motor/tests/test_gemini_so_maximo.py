@@ -464,7 +464,7 @@ def test_prazo_da_direcao_vale_para_a_operacao_inteira(monkeypatch):
     def abrir(rq, timeout=0):
         chamadas.append(1)
         relogio[0] += 400.0                                   # cada resposta leva 400 s
-        return _ok('{"conceito": 1}', saida=900, pensou=20000)       # fora do contrato (conceito tem de ser texto): pede remendo
+        return _ok('{"conceito": ', saida=900, pensou=20000)         # JSON quebrado: não cabe no remendo curto, a direção volta inteira
     monkeypatch.setattr(G.urllib.request, "urlopen", abrir)
     esquema = {"type": "object", "properties": {"conceito": {"type": "string"}}, "required": ["conceito"]}
     d, uso = g.dirigir(sistema="s", catalogo_txt="c", pedido_txt="p", esquema=esquema)

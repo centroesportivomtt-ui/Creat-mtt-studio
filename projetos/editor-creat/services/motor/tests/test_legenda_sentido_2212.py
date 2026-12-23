@@ -390,7 +390,7 @@ def test_piso_de_leitura_da_letra_comum():
     longa = _fala("ficou extraordinariamente bonito")              # 942 px a 100 px de corpo: a 92 px passaria da largura útil
     cams = OV.camadas_legenda(_edl(longa))
     c = next(x for x in cams if any("extraordinariamente" in w["p"] for w in x["props"]["palavras"]))
-    assert OV.CINETICA_RETA_MINIMO <= c["props"]["tamanho"] < 92 and c["props"].get("reta") is True      # 23/12: em caixa alta desce até caber
+    assert 56 <= c["props"]["tamanho"] < 92 and c["props"].get("reta") is True      # 23/12: em caixa alta desce até caber
     larg = min(1080 * 0.78, (1080 - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
     assert TC.largura_maior_cinetica(c["props"]) * c["props"]["tamanho"] / 100 <= larg + 1
     # com o título do gancho no ar a página também tem a letra de leitura (segunda volta: ela ficava no tamanho velho e o filme
@@ -1838,3 +1838,25 @@ def test_a_palavra_que_sai_da_boca_nao_repete_na_legenda():
     assert "pega" not in escritas({**edl, "efeitos": [ef]}) and "marido" not in escritas({**edl, "efeitos": [ef]})
     # o texto que ENTRA na cabeça some antes de ser dito: a legenda continua escrevendo
     assert "pega marido" in escritas({**edl, "efeitos": [{**ef, "sentido": "entra"}]})
+
+
+def test_palavra_comprida_cabe_na_zona_em_todo_estilo_cinetico():
+    """23/12: a letra nunca descia abaixo da do estilo: «no estabelecimento» na Vitrine (Syne 58 px) começava em x = 7 e, com palavra
+    comprida, 7 dos 25 estilos saíam da zona (60 a 960). Filme do olhar de hoje: encolhe até caber; filme aprovado antes: igual."""
+    frases = ("carne de primeira no estabelecimento | o comprometimento com os supermercadistas | desenvolvimento e profissionalização | "
+              "pra você que é microempreendedor individual | aproveita o descongestionamento do estacionamento")
+    fichas = [json.loads(a.read_text(encoding="utf-8")) for a in sorted((KIT / "estilos" / "legendas").glob("*.json"))]
+    estilos = [f["props"] for f in fichas if f["modelo"] == "legenda_cinetica"]
+    assert len(estilos) >= 25
+
+    def fora(edl) -> list[float]:
+        xs = [r for c in OV.camadas_legenda(edl) for pg in TC.layout_cinetica(c["props"]) for r in pg["rects"]]
+        return [r[0] for r in xs if r[0] < TC.ZONA["esquerda"] or r[2] > 1080 - TC.ZONA["direita"]]
+    saem = 0
+    for props in estilos:
+        edl = _edl(_fala(frases), legendas={"acervo": {"id": "x", "modelo": "legenda_cinetica", "props": props}})
+        assert not fora(edl), props
+        antigo = {**edl, "origem": {"texto_rosto": {"algo": "tr5"}}}
+        assert all(c["props"].get("tamanho", 72) >= props["tamanho"] for c in OV.camadas_legenda(antigo))     # a letra aprovada
+        saem += bool(fora(antigo))
+    assert saem >= 5                                          # o filme de antes sai como saía (e prova que as frases apertam)

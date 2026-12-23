@@ -13,6 +13,8 @@ import validar
 
 from motor import config
 from motor.cerebro import anthropic_api as A
+from motor.cerebro import conserto
+from motor.cerebro import gemini_vertex as G
 from motor.etapas import passos
 
 ESQ = validar.esquema("direcao")
@@ -147,12 +149,11 @@ def test_conserto_local_nao_inventa_id_nem_corta_texto(monkeypatch):
     d = _direcao()
     d["blocos"][1]["cobertura"][0]["m"] = "m09.9"        # maiúsculo casa o pattern, mas não existe no catálogo
     d["blocos"][0]["falas"][0]["id"] = "f1.1"            # F1.1 não casa ^F[0-9]{2,3}: completar dígito seria chutar outra fala
-    c = _cerebro()
-    feitos = c._consertar_local(d, ESQ, A._ids_conhecidos(CATALOGO, d))
+    feitos = conserto.consertar_local(d, ESQ, conserto.ids_conhecidos(CATALOGO, d))
     assert feitos == [] and d["blocos"][1]["cobertura"][0]["m"] == "m09.9" and d["blocos"][0]["falas"][0]["id"] == "f1.1"
     d2 = _direcao()
     d2["fecho"]["cta"] = "X" * 45
-    assert c._consertar_local(d2, ESQ, None) == [] and d2["fecho"]["cta"] == "X" * 45
+    assert conserto.consertar_local(d2, ESQ, None) == [] and d2["fecho"]["cta"] == "X" * 45
 
 
 # ---------------------------------------------------------------- remendo curto
@@ -339,3 +340,170 @@ def test_mesa_mostra_xhigh_e_max():
     p = passos.Passo("x", falso=True)
     p.somar({"custo_usd": 0.1, "esforco": "xhigh"})
     assert p.esforco == "xhigh"
+
+
+# ---------------------------------------------------------------- 23/12: o mesmo conserto no Gemini
+class _Gemini(G.CerebroGemini):
+    """Gemini falso. `direcoes`: respostas das chamadas caras (a direção inteira); `remendos`: das curtas."""
+
+    def __init__(self, direcoes, remendos=()):
+        self.direcoes, self.remendos = list(direcoes), list(remendos)
+        self.caras, self.curtas = [], []
+
+    @staticmethod
+    def _uso(custo):
+        return {"modelo": "gemini-3.1-pro-preview", "custo_usd": custo, "entrada": 1000, "entrada_cache": 0, "cache_escrito": 0, "saida": 500}
+
+    def _gerar_pensando(self, sistema, partes, **kw):
+        self.caras.append(partes)
+        return self.direcoes.pop(0), self._uso(0.35)
+
+    def _gerar(self, sistema, partes, **kw):
+        self.curtas.append(partes)
+        r = self.remendos.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r, self._uso(0.02)
+
+    def dirigir_isto(self):
+        return self.dirigir(sistema="s", catalogo_txt=CATALOGO, pedido_txt="p", esquema=ESQ)
+
+
+def _j(o):
+    return json.dumps(o, ensure_ascii=False)
+
+
+def test_gemini_erro_pequeno_sai_de_graca():
+    d = _direcao()
+    certo = copy.deepcopy(d)
+    d["campo_extra"] = "x"
+    d["serie"] = None                                    # opcional vazio: o mesmo que não ter vindo
+    d["blocos"][1]["cobertura"][0]["dur"] = 9.5
+    d["conceito"] = "A vitrine abre sozinha. " + "e então " * 60
+    g = _Gemini([_j(d)])
+    obj, uso = g.dirigir_isto()
+    assert len(g.caras) == 1 and g.curtas == [] and uso["correcoes"] == 0 and "erros_finais" not in uso
+    assert not validar.erros("direcao", obj) and uso["custo_usd"] == 0.35 and len(uso["consertos"]) == 4
+    assert 250 < len(obj["conceito"]) <= 300 and d["conceito"].startswith(obj["conceito"] + " ")       # termina em palavra inteira
+    certo["blocos"][1]["cobertura"][0]["dur"] = 8
+    certo["conceito"] = obj["conceito"]
+    assert obj == certo                                  # o resto da direção intacto
+
+
+def test_gemini_texto_do_filme_nunca_e_cortado_vira_um_remendo_curto():
+    d = _direcao()
+    longo = "NÃO É SÓ FILMAR, É CONTAR A HISTÓRIA TODA"
+    d["gancho"]["texto_tela"][0] = longo
+    d["blocos"][0]["texto_tela"] = [longo]               # aqui o contrato aceita texto ou objeto: dois erros no mesmo campo
+    d["blocos"][0]["saida"] = "teletransporte"
+    g = _Gemini([_j(d)], [_j({"/gancho/texto_tela/0": "NÃO É SÓ FILMAR", "/blocos/0/texto_tela/0": "É CONTAR", "/blocos/0/saida": "whip",
+                              "/fecho/cta": "outro cta"})])
+    obj, uso = g.dirigir_isto()
+    assert len(g.caras) == 1 and len(g.curtas) == 1 and uso["correcoes"] == 1 and uso["custo_usd"] == 0.37
+    assert not validar.erros("direcao", obj) and obj["fecho"] == d["fecho"]      # caminho não pedido não entra
+    assert (obj["gancho"]["texto_tela"][0], obj["blocos"][0]["texto_tela"], obj["blocos"][0]["saida"]) == ("NÃO É SÓ FILMAR", ["É CONTAR"], "whip")
+    pedido = g.curtas[0][-1]
+    assert pedido.count("- /blocos/0/texto_tela/0:") == 1 and longo in pedido
+    assert not any("CATÁLOGO" in p for p in g.curtas[0])                         # nada de fala ou momento em jogo: sem catálogo
+
+
+def test_gemini_remendo_nao_aceita_id_que_nao_existe():
+    d = _direcao()
+    d["blocos"][1]["cobertura"][0]["m"] = "m1.2"
+    g = _Gemini([_j(d), _j(_direcao())], [_j({"/blocos/1/cobertura/0/m": "M77.7"})])
+    obj, uso = g.dirigir_isto()
+    assert any(CATALOGO in p for p in g.curtas[0])                               # para escolher o id ele precisa do catálogo
+    assert "M77.7" not in _j(obj) and len(g.caras) == 2 and not validar.erros("direcao", obj)
+    g = _Gemini([_j(d)], [_j({"/blocos/1/cobertura/0/m": "M01.2"})])
+    obj, uso = g.dirigir_isto()
+    assert obj["blocos"][1]["cobertura"][0]["m"] == "M01.2" and uso["correcoes"] == 1
+
+
+def test_gemini_valor_em_chave_de_nome_trocado_chega_ao_remendo():
+    d = _direcao()
+    d["fecho_do_filme"] = dict(d.pop("fecho"), cta="VEM PRA VITRINE")
+    g = _Gemini([_j(d)], [_j({"/fecho": dict(_direcao()["fecho"], cta="VEM PRA VITRINE")})])
+    obj, _ = g.dirigir_isto()
+    assert any("fecho_do_filme" in p for p in g.curtas[0]) and "- /fecho: falta este campo" in g.curtas[0][-1]
+    assert obj["fecho"]["cta"] == "VEM PRA VITRINE" and not validar.erros("direcao", obj)
+
+
+@pytest.mark.parametrize("onde,errada,certa,valor", [
+    ("bloco", "texto_na_tela", "texto_tela", ["TEXTO DO FILME"]),
+    ("bloco", "texto", "texto_tela", ["TEXTO DO FILME"]),
+    ("bloco", "palavra", "palavra_tela", None),
+    ("bloco", "produto", "produtos", [{"nome": "Café", "na_palavra": "daqui"}]),
+    ("bloco", "relogio_tela", "relogio", None),
+    ("fecho", "arrobas", "arroba", "@creat.mtt"),
+])
+def test_gemini_campo_opcional_de_nome_trocado_nao_some_do_filme(onde, errada, certa, valor):
+    """Nenhum erro acusa campo opcional que falta: apagar a chave tirava o conteúdo do filme sem ninguém saber."""
+    d = _direcao()
+    lugar = d["blocos"][0] if onde == "bloco" else d[onde]
+    valor = valor or {"palavra_tela": "daqui", "relogio": {"hora": "20:30"}}[certa]
+    lugar.pop(certa, None)
+    certo = copy.deepcopy(d)
+    lugar[errada] = valor
+    (certo["blocos"][0] if onde == "bloco" else certo[onde])[certa] = valor
+    assert not validar.erros("direcao", certo)
+    g = _Gemini([_j(d)])
+    obj, uso = g.dirigir_isto()
+    assert obj == certo and len(g.caras) == 1 and g.curtas == [] and len(uso["consertos"]) == 1
+
+
+def test_gemini_nome_trocado_com_valor_de_outro_formato_vai_ao_remendo():
+    d = _direcao()
+    d["blocos"][0].pop("texto_tela", None)
+    d["blocos"][0]["texto_na_tela"] = "TEXTO DO FILME"   # o campo certo é uma lista
+    g = _Gemini([_j(d)], [_j({"/blocos/0/texto_tela": ["TEXTO DO FILME"]})])
+    obj, _ = g.dirigir_isto()
+    assert "- /blocos/0/texto_tela:" in g.curtas[0][-1] and "TEXTO DO FILME" in g.curtas[0][-1]
+    assert obj["blocos"][0]["texto_tela"] == ["TEXTO DO FILME"] and len(g.caras) == 1 and not validar.erros("direcao", obj)
+
+
+def test_nome_trocado_nao_passa_por_cima_do_campo_certo_nem_muda_o_outro_cerebro():
+    d = _direcao()
+    d["blocos"][0].update(texto_tela=["O CERTO"], texto_na_tela=["OUTRO"])
+    conserto.consertar_local(d, ESQ, None, amplo=True)
+    assert d["blocos"][0]["texto_tela"] == ["O CERTO"] and "texto_na_tela" not in d["blocos"][0]
+    d["blocos"][0]["texto_na_tela"] = d["blocos"][0].pop("texto_tela")
+    conserto.consertar_local(d, ESQ, None)               # sem `amplo` a chave extra continua sendo apagada, como era
+    assert not {"texto_tela", "texto_na_tela"} & set(d["blocos"][0])
+
+
+def test_gemini_remendo_que_falha_refaz_uma_vez_com_a_resposta_inteira():
+    d = _direcao()
+    d["alem_do_pedido"] = ["n" * 190] * 5
+    d["riscos"] = ["r" * 190] * 6
+    d["itens_pedido"] = [{"descricao": "d" * 150, "verificar": "v" * 190} for _ in range(8)]
+    base = d["blocos"][0]
+    d["blocos"] = [dict(copy.deepcopy(base), id=f"B{i + 1}", sons=[{"desc": "s" * 59, "papel": "pontual", "busca": "b" * 59}] * 3) for i in range(14)]
+    d["fecho"]["cta"] = "C" * 50 + "FIM"
+    assert _j(d).index("CCC") > 12000                    # antes a resposta anterior ia cortada em 12 mil letras: o fim sumia
+    estouro = G.EstouroGemini("x", uso=_Gemini._uso(0.03), nivel="LOW")
+    g = _Gemini([_j(d), _j(_direcao())], [estouro])
+    obj, uso = g.dirigir_isto()
+    assert len(g.caras) == 2 and any(_j(d) in p for p in g.caras[1]) and not validar.erros("direcao", obj)
+    assert uso["custo_usd"] == 0.73 and uso["correcoes"] == 2                    # o remendo que estourou foi pago: entra na conta
+
+
+def test_gemini_no_maximo_um_remendo_e_uma_direcao_a_mais():
+    d = _direcao()
+    d["fecho"]["cta"] = "C" * 50
+    g = _Gemini([_j(d)] * 3, ["{}"] * 3)
+    _, uso = g.dirigir_isto()
+    assert (len(g.caras), len(g.curtas)) == (2, 1) and uso["erros_finais"]
+    d = _direcao()
+    d.pop("blocos")                                      # a lista de blocos inteira não é erro pequeno
+    g = _Gemini([_j(d), _j(_direcao())])
+    assert not validar.erros("direcao", g.dirigir_isto()[0]) and g.curtas == []
+
+
+def test_o_outro_cerebro_segue_sem_aparar_nota(monkeypatch):
+    """O módulo é comum, mas aparar nota e tirar vazio é só do Gemini: aqui o conceito longo continua indo ao remendo."""
+    d = _direcao()
+    d["conceito"] = "c " * 200
+    f = Falso([json.dumps({"/conceito": "curto"})])
+    _ligar(monkeypatch, f)
+    obj, _ = _cerebro()._conserta("claude-opus-5-5", "high", CORPO, ESQ, json.dumps(d), _uso0())
+    assert len(f.pedidos) == 1 and obj["conceito"] == "curto"

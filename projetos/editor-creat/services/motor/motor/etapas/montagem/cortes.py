@@ -277,10 +277,13 @@ PLANO_MAX_CINEMA = 5.0      # os mesmos do resolvedor (PLANO_MAX_CINEMA, PLANO_A
 PLANO_ALVO_CINEMA = 4.0
 
 
-def reenquadrar_longos(planos: list[dict], maximo: float = None, alvo: float = None, salto: float = 1.14) -> list[dict]:
+def reenquadrar_longos(planos: list[dict], maximo: float = None, alvo: float = None, salto: float = 1.14, efeitos=None) -> list[dict]:
     """01/12 (estilo cinético): a junção de frases vizinhas da mesma fonte (`aplicar`) recriava plano de 7 s. Plano de fala que passa de
     3,8 s é cortado em partes de ~2,8 s com salto de escala (1,0 <-> +14%) sobre a MESMA fonte: a imagem corta, o som não muda.
-    Estilo cinema: maximo 5,0, alvo 4,0 e salto 1,0 (cada parte recomeça o push-in lento 1,00 -> 1,06 do plano)."""
+    Estilo cinema: maximo 5,0, alvo 4,0 e salto 1,0 (cada parte recomeça o push-in lento 1,00 -> 1,06 do plano).
+    23/12: a rampa, o fundo da cena, o flash e o tremor são divididos entre as partes (`conserto_local._parte`; antes cada parte
+    repetia o movimento inteiro). `efeitos`: os do filme, já no tempo dos planos; o do plano partido passa para uma das partes."""
+    from motor.etapas.conserto_local import _efeito_num_lado, _parte
     maximo = PLANO_MAX_CINETICO if maximo is None else maximo
     alvo = PLANO_ALVO_CINETICO if alvo is None else alvo
     out = []
@@ -290,16 +293,19 @@ def reenquadrar_longos(planos: list[dict], maximo: float = None, alvo: float = N
             out.append(p)
             continue
         n = max(2, round(dur / alvo))
+        partes = []
         for k in range(n):
-            a = p["t0"] + dur * k / n
-            b = p["t0"] + dur * (k + 1) / n
-            q = copy.deepcopy(p)
+            q = _parte(p, k, p["t0"] + dur * k / n, p["t0"] + dur * (k + 1) / n)
             q["id"] = f"{p['id']}r{k}"
-            q["t0"], q["t1"] = round(a, 4), round(b, 4)
-            q["s0"] = round(p["s0"] + (a - p["t0"]) * p.get("vel", 1.0), 4)
+            if "enquadre" in p:                                 # o enquadre recomeça em cada parte, de propósito
+                q["enquadre"] = copy.deepcopy(p["enquadre"])
             if k % 2 == 1 and q.get("enquadre") and abs(salto - 1.0) > 1e-9:
                 q["enquadre"] = [[kf[0], round(kf[1] * salto, 4), *kf[2:]] for kf in q["enquadre"]]
-            out.append(q)
+            partes.append(q)
+        for ef in efeitos or []:
+            if isinstance(ef, dict) and ef.get("plano") == p["id"]:
+                _efeito_num_lado(ef, partes)
+        out += partes
     return out
 
 
@@ -459,10 +465,6 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
             pl["s0"] = round(max(0.0, pl["s0"] - (f(pl["t0"]) - t0n) * float(pl.get("vel", 1.0) or 1.0)), 4)
         pl["t0"], pl["t1"] = t0n, t1n
     novo["planos"] = [p for p in novo["planos"] if p["t1"] - p["t0"] > 0.02]
-    if (edl.get("legendas") or {}).get("modelo") == "legenda_cinetica":
-        novo["planos"] = reenquadrar_longos(novo["planos"])
-    elif (edl.get("legendas") or {}).get("modelo") == "legenda_cinema":
-        novo["planos"] = reenquadrar_longos(novo["planos"], PLANO_MAX_CINEMA, PLANO_ALVO_CINEMA, 1.0)
     novo["voz"] = []
     for g in grupos:
         v = {k: g[k] for k in g if not k.startswith("_") and k != "pecas"}
@@ -479,6 +481,10 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
     for ef in novo.get("efeitos") or []:                 # 18/12: os efeitos-assinatura (onda 11) andam com o filme, como em
         if isinstance(ef, dict) and "de" in ef and "ate" in ef:   # `conserto_local._tirar_janela`
             ef["de"], ef["ate"] = ini(ef["de"]), f(ef["ate"])
+    if (edl.get("legendas") or {}).get("modelo") == "legenda_cinetica":
+        novo["planos"] = reenquadrar_longos(novo["planos"], efeitos=novo.get("efeitos"))
+    elif (edl.get("legendas") or {}).get("modelo") == "legenda_cinema":
+        novo["planos"] = reenquadrar_longos(novo["planos"], PLANO_MAX_CINEMA, PLANO_ALVO_CINEMA, 1.0, novo.get("efeitos"))
     for it in (novo.get("origem") or {}).get("itens_pedido") or []:   # 18/12 (prova 8): o tempo pedido anda junto (o efeito
         if isinstance(it, dict) and isinstance(it.get("quando"), list) and len(it["quando"]) == 2 \
                 and all(isinstance(x, (int, float)) for x in it["quando"]):   # andava ~1 s e o item caía "fora do tempo pedido")

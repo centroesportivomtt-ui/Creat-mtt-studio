@@ -227,9 +227,9 @@ def test_a_tela_do_detector_so_vale_se_a_visao_nao_negar(tmp_path, monkeypatch, 
     # a visão vê a tela em outro lugar: vale o dela
     rel, e, _ = rodar({"achou": True, "cantos": [[0.02, 0.8], [0.2, 0.8], [0.2, 0.95], [0.02, 0.95]], "confianca": 0.9}, "C")
     assert e["quad"][0] == pytest.approx([0.02, 0.8], abs=1e-2)
-    # a visão fora do ar: vale o detector, como antes
+    # a visão fora do ar no master de um filme de antes do registro: vale o detector, como valeu no filme
     monkeypatch.setattr(JV, "perguntar", lambda *a: (_ for _ in ()).throw(TimeoutError("fora")))
-    rel, e, _ = rodar({}, "D")
+    rel, e, _ = rodar({}, "D", prontas=[])
     assert rel["decisao"].startswith("o detector acha") and not e.get("sem_tela")
     # o master de um filme aprovado antes desta regra faz o que o filme fez, sem perguntar
     n = len(visao_falsa.chamadas)
@@ -241,6 +241,48 @@ def test_a_tela_do_detector_so_vale_se_a_visao_nao_negar(tmp_path, monkeypatch, 
     assert not e.get("sem_tela") and len(visao_falsa.chamadas) == n
     rel, e, _ = rodar({}, "G", prontas=[{"id": "e1", "decisao": "o detector achou uma região lisa, mas a visão diz que a cena não tem janela/tela"}])
     assert e["sem_tela"] is True and len(visao_falsa.chamadas) == n
+
+
+def test_sem_a_confirmacao_da_visao_a_regiao_lisa_vira_cartao(tmp_path, monkeypatch, visao_falsa):
+    """23/12: com a visão fora (sem configuração, desligada, prazo estourado) o detector voltava a valer sozinho e o vídeo ia parar
+    no mármore da bancada. Sem confirmação: cartão; sem canto livre, a montagem diz o porquê e o conserto tem por onde seguir."""
+    from motor.etapas.montagem.comp import compor
+    JV = visao_falsa.JV
+    arq = _video(tmp_path, "a.mp4", [_quadro_azul()] * 30)
+    canto = [[0.05, 0.1], [0.45, 0.1], [0.45, 0.4], [0.05, 0.4]]
+    monkeypatch.setattr(JV, "ocupado_no_trecho", lambda *a, **k: (np.zeros((H // 8, W // 8), bool), ""))
+    monkeypatch.setattr(JV, "perguntar", lambda *a: visao_falsa.chamadas.append(1) or (_ for _ in ()).throw(TimeoutError("prazo")))
+
+    def rodar(cfg, lugar, **k):
+        monkeypatch.setattr(JV.EFE, "lugar_do_cartao", lugar)
+        edl = _edl_da_azul()
+        k.setdefault("camadas", {"dir": None})
+        return JV.completar_regioes(edl, {"P1": {"arquivo": arq}}, cfg, **k)[0], edl["efeitos"][0], edl
+    cabe = lambda *a, **k: (canto, "")                        # noqa: E731
+    for cfg in (None, visao_falsa.cfg):                       # sem configuração; prazo estourado
+        rel, e, _ = rodar(cfg, cabe)
+        assert e.get("cartao") is True and e["quad"] == rel["cartao"] == canto, rel
+    monkeypatch.setenv("EDITOR_JANELA_VISAO", "0")            # desligada
+    assert rodar(visao_falsa.cfg, cabe)[1].get("cartao") is True
+    monkeypatch.delenv("EDITOR_JANELA_VISAO")
+    # a legenda ocupa o canto, mas sem ela cabe: a frase que o conserto lê para reservar o lugar («cabe em»)
+    rel, e, edl = rodar(None, lambda am, ocupado, *a, **k: (None, JV.EFE.SEM_CANTO) if ocupado is not None else (canto, ""))
+    assert rel["cartao_pede"] == canto and "não confirmou a tela" in rel["decisao"] and not e.get("quad")
+    r = compor(edl, {"P1": {"arquivo": arq}, "e1~janela": {"arquivo": arq}}, None, None, tmp_path / "f.mp4", crf=20, partes=1)["efeitos"][0]
+    assert not r.get("feito") and "nenhuma janela/tela" in r["decisao"] and "o cartão não coube" in r["decisao"] and "cabe em x" in r["decisao"]
+    # rosto no quadro todo: nem sem a legenda cabe; o trecho sai como gravado, com o porquê
+    rel, e, _ = rodar(None, lambda *a, **k: (None, JV.EFE.SEM_CANTO))
+    assert e["sem_tela"] is True and "cabe em" not in rel["sem_cartao"] and "cartao_pede" not in rel
+    # o master repete, mesmo que a visão tenha voltado e dissesse outra coisa
+    n = len(visao_falsa.chamadas)
+    rel, e, _ = rodar(visao_falsa.cfg, cabe, prontas=[rel])
+    assert e["sem_tela"] is True and not e.get("quad") and len(visao_falsa.chamadas) == n
+    # a busca quebra no meio: a composição não volta a procurar sozinha
+    monkeypatch.setattr(JV.EFE, "detectar_janela_estavel", lambda *a, **k: 1 / 0)
+    edl = _edl_da_azul()
+    with pytest.raises(ZeroDivisionError):
+        JV.completar_regioes(edl, {"P1": {"arquivo": arq}}, None)
+    assert edl["efeitos"][0]["sem_tela"] is True
 
 
 def test_a_composicao_nao_procura_tela_que_a_visao_negou(tmp_path):
@@ -385,3 +427,9 @@ def test_item_completado_liga_ao_item_mesmo_com_bloco_que_nao_existe():
     it = IP.itens_do_pedido(direc, rastro)
     assert it[0]["id"] == "fone" and it[0]["entrou"] is True, it
     assert len(it) == 1
+
+
+def test_a_resposta_da_visao_de_um_projeto_nao_vale_em_outro():
+    from motor.etapas.montagem import janela_visao as JV
+    assert JV.chave_de("C01", 3.0, "p_a") != JV.chave_de("C01", 3.0, "p_b")
+    assert JV.chave_de("C01", 3.0, "p_a") == JV.chave_de("C01", 3.04, "p_a")
