@@ -276,15 +276,16 @@ def _rosto_no_plano(p: dict, t: float, med: dict, dims: tuple, W: int, H: int) -
 
 
 def decidir_planos(planos: list, fontes: Fontes, fmt: dict, modelo: str, *, pasta: pathlib.Path | None = None,
-                   nice: int = 5) -> dict:
-    """{id do plano: [decisão de cada cena de cor (ou None)]} só dos planos em que algo muda."""
+                   nice: int = 5, escuro: str | None = None) -> dict:
+    """{id do plano: [decisão de cada cena de cor (ou None)]} só dos planos em que algo muda. `escuro` = o plano da abertura em que a câmera
+    ainda acertava a luz (`Resolvedor._abertura`): ele decide sozinho, sem a média do resto do take."""
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     por_fonte: dict = {}
     for p in planos:
         for i, seg in enumerate(_segmentos(p)):
-            por_fonte.setdefault(p["fonte"], []).append((p, i, seg, _luz(seg)))
+            por_fonte.setdefault((p["fonte"], p["id"] == escuro), []).append((p, i, seg, _luz(seg)))
     out: dict = {}
-    for fid, itens in por_fonte.items():
+    for (fid, _), itens in por_fonte.items():
         luzes: list = []                                    # planos da mesma fonte com a mesma luz decidem juntos
         for it in sorted(itens, key=lambda x: (x[3] is not None, x[3] or 0.0)):
             u = luzes[-1] if luzes else None
@@ -333,7 +334,8 @@ def registrar(edl: dict, planos: list, fontes: Fontes, modelo: str | None, *, pa
     (edl.get("origem") or {}).pop("rosto_luz", None)         # a decisão de outra versão (outros planos) nunca sobra aqui
     if not ativo() or not modelo:
         return None
-    ds = decidir_planos(planos, fontes, edl.get("formato") or {}, modelo, pasta=pasta, nice=nice)
+    ds = decidir_planos(planos, fontes, edl.get("formato") or {}, modelo, pasta=pasta, nice=nice,
+                        escuro=((edl.get("origem") or {}).get("abertura") or {}).get("escuro"))
     if not ds:
         return None
     reg = edl.setdefault("origem", {})["rosto_luz"] = {"algo": ALGO, "planos": ds}

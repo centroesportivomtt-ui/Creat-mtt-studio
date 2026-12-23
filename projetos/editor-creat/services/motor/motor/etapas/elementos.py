@@ -61,9 +61,10 @@ POR_60S = 10
 TAMANHOS = {"emoji": (0.17, 0.24, 0.33), "adesivo": (0.24, 0.33, 0.45), "icone_linha": (0.16, 0.21, 0.28),
             "foto_flutuante": (0.29, 0.37, 0.47), "destaque": (0.24, 0.34, 0.48), "seta": (0.18, 0.25, 0.33),
             "coracao": (0.18, 0.26, 0.36), "mascara_coracao": (0.92, 0.92, 0.92), "texto_balcao": (0.09, 0.115, 0.15),
-            "lista_mao": (0.062, 0.074, 0.09)}
+            "lista_mao": (0.0852, 0.0852, 0.09)}
 MINIMO = {"emoji": 0.13, "adesivo": 0.17, "icone_linha": 0.12, "foto_flutuante": 0.23, "coracao": 0.13, "texto_balcao": 0.062,
-          "lista_mao": 0.052}      # menor que isto não se lê no celular
+          "lista_mao": 0.0852}     # menor que isto não se lê no celular (a lista: a letra da legenda, overlay.CINETICA_PISO_TAMANHO)
+LISTA_DE_ANTES, LISTA_DE_ANTES_MIN = (0.062, 0.074, 0.09), 0.052      # a lista de filme anterior a 23/12 (resolvedor.cena_de_hoje): sai como foi aprovada
 ESCALAS = (1.0, 0.88, 0.76, 0.66, 0.56)
 SERIAS = ("comunicado_claro", "cinema_documental", "institucional_premium")
 MODOS_SERIOS = ("serio", "clean")
@@ -315,9 +316,9 @@ def _lugar_figura(tela: _Tela, modelo: str, props: dict, campo: str, lado: str |
     z = tela.zona
     base = float(props[campo])
     r = max(tela.rostos, key=CAM._area) if tela.rostos else None
-    melhor = None
+    melhor, minimo = None, LISTA_DE_ANTES_MIN if modelo == "lista_mao" and base < MINIMO[modelo] else MINIMO[modelo]
     for esc in ESCALAS:
-        tam = max(MINIMO[modelo], base * esc)
+        tam = max(minimo, base * esc)
         p0 = {**props, campo: round(tam, 4), "x": 0.0, "y": 0.0}
         cx = TC.caixa_elemento(_camada(modelo, p0), W, H)
         mw, mh, ox, oy = (cx[2] - cx[0]) / 2, (cx[3] - cx[1]) / 2, (cx[0] + cx[2]) / 2, (cx[1] + cx[3]) / 2
@@ -339,7 +340,7 @@ def _lugar_figura(tela: _Tela, modelo: str, props: dict, campo: str, lado: str |
                         melhor = (nota, x - ox, y - oy, tam)
                 x += PASSO
             y += PASSO
-        if tam <= MINIMO[modelo] + 1e-9:
+        if tam <= minimo + 1e-9:
             break
     return {"x": round(melhor[1] / W, 4), "y": round(melhor[2] / H, 4), campo: round(melhor[3], 4)} if melhor else None
 
@@ -558,6 +559,7 @@ def _sem_grande_demais(cands: list[dict], direcao: dict, edl: dict, janelas: dic
 def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool) -> tuple[list[dict], list[str]]:
     """Itens da lista, cada um na palavra dele, em ordem. Item que a fala não diz sai; número que a fala não diz também (preço na
     tela só com a fala por trás)."""
+    from motor.etapas.montagem.overlay import _NEGA
     from motor.marca import _tem_casa
     dito = {n for p in pal for n in re.findall(r"\d+", str(p[2]))}
     out, av, t = [], [], de
@@ -570,6 +572,13 @@ def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool
             av.append(f"o item «{txt}» tem número ou nome que não podia ir para a tela; ficou fora da lista")
         else:
             t = CAM.instante(a)
+            i = next((k for k, p in enumerate(pal) if float(p[0]) >= a["t"] - 0.02), 0)
+            f = next((k for k, p in enumerate(pal) if float(p[0]) >= float(a["fim"]) - 0.02), len(pal))
+            f += str(pal[f - 1][2]).strip()[-1:] not in tuple(".,;:!?…")
+            solta = lambda k: k < 0 or str(pal[k][2]).strip()[-1:] in tuple(".,;:!?…") or float(pal[k + 1][0]) - float(pal[k][1]) > 0.35      # noqa: E731
+            ini = i if solta(i - 1) else i - 1 if solta(i - 2) else i - 2             # a negação de outra frase («Não perca! Picanha…») não conta
+            if any(w in _NEGA for p in pal[ini:f] for w in CAM.tokens(str(p[2]))):      # «sem taxa, sem juros», «sal grosso não»: a lista tem marca de certo
+                raise ValueError(f"a fala nega «{txt}»; em lista com marca de certo ela diria o contrário")
             out.append({"texto": txt, "i": round(t, 3)})
     if len(out) < 2:
         raise ValueError("a lista precisa de 2 itens ditos na fala, em ordem")
@@ -578,7 +587,7 @@ def _itens(item: dict, pal, jan, de: float, vocabulario, corrigir, cliente: bool
 
 def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, catalogo: dict | None = None, existe=None,
                      vocabulario: list[dict] | None = None, corrigir=None, cor: str | None = None, seria: bool = False,
-                     cliente: bool = False, semente: str = "", emoji_ok: bool = False, medida=None, destaque: str | None = None) -> list[str]:
+                     cliente: bool = False, semente: str = "", emoji_ok: bool = False, medida=None, destaque: str | None = None, cena_hoje: bool = True) -> list[str]:
     """Põe no EDL (no lugar) os elementos de `blocos[].elementos` e devolve os avisos. Chamar DEPOIS de `camadas.arrumar`:
     os textos já estão no lugar e no tempo finais, e o elemento é quem se ajusta.
 
@@ -586,6 +595,7 @@ def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, cat
     `momento(M..)`: {"fonte", "t0", "t1"} do material. `cor`: a da marca (None = branco). `seria`: linguagem ou modo sério.
     `emoji_ok`: a linguagem do filme pede emoji (senão vira desenho à mão).
     `destaque`: a cor de destaque da linguagem, para o auge de quem não tem cor cadastrada.
+    `cena_hoje`: False no ajuste de filme anterior a 23/12 (a lista fica na letra de antes).
     `medida(fonte)`: (largura, altura) do quadro da gravação em pé, para levar o `ponto` do catálogo ao recorte do filme."""
     avisos: list[str] = []
     blocos = [b for b in direcao.get("blocos") or [] if b.get("elementos")]
@@ -660,7 +670,7 @@ def elementos_no_edl(direcao: dict, edl: dict, *, rostos=None, momento=None, cat
             if de - ultimo_de < ESPACO_MIN - 1e-6 or de < ultimo_fim:
                 raise ValueError(f"a menos de {CAM._br(ESPACO_MIN)[:-1]} s do elemento anterior")
             c["item"] = _ponto_no_filme(c["item"], edl, de, medida)
-            camada, av = _por(c, edl, de, fim, rostos=rostos, tinta=tinta_auge if c.get("auge") else tinta, cliente=cliente, evitar=lado_ant,
+            camada, av = _por(c, edl, de, fim, rostos=rostos, tinta=tinta_auge if c.get("auge") else tinta, cliente=cliente, evitar=lado_ant, cena_hoje=cena_hoje,
                               semente=semente, n=n)
         except (ValueError, TypeError, KeyError) as ex:
             avisos.append(f"{c['quem']}: {ex}; saiu")
@@ -719,7 +729,7 @@ def _ponto_no_filme(item: dict, edl: dict, t: float, medida) -> dict:
     return {**item, "ponto": [round(min(1.0, max(0.0, x)), 4), round(min(1.0, max(0.0, y)), 4)]}
 
 
-def _por(c: dict, edl: dict, de: float, fim: float, *, rostos, tinta, cliente, evitar, semente, n) -> tuple[dict, str | None]:
+def _por(c: dict, edl: dict, de: float, fim: float, *, rostos, tinta, cliente, evitar, semente, n, cena_hoje=True) -> tuple[dict, str | None]:
     item, modelo = c["item"], c["modelo"]
     itens = c["props"].get("itens")
     ate = _janela(edl, modelo, de, item.get("dur"), fim, itens[-1]["i"] if itens else None)
@@ -733,7 +743,7 @@ def _por(c: dict, edl: dict, de: float, fim: float, *, rostos, tinta, cliente, e
     W, H = tela.W, tela.H
     lado = item.get("lado") if item.get("lado") in ("esquerda", "direita") else None
     pedido = "grande" if c.get("auge") else "medio" if c.get("medio") else str(item.get("tamanho"))
-    tam = TAMANHOS[modelo][{"pequeno": 0, "grande": 2}.get(pedido, 1)] * (1.12 if c.get("auge") and modelo in ("coracao", "seta", "destaque") else 1)
+    tam = (TAMANHOS[modelo] if cena_hoje or modelo != "lista_mao" else LISTA_DE_ANTES)[{"pequeno": 0, "grande": 2}.get(pedido, 1)] * (1.12 if c.get("auge") and modelo in ("coracao", "seta", "destaque") else 1)
     sem = _semente(semente, c["bid"], c["k"], modelo)
     props = {**c["props"], "semente": sem}
     if modelo not in ("emoji", "adesivo"):
@@ -854,7 +864,7 @@ def do_resolvedor(R, edl: dict) -> list[str]:
     return elementos_no_edl(d, edl, rostos=rostos_da_analise(edl, analise_da_fonte), momento=momento, catalogo=R.cat, vocabulario=voc,
                             corrigir=lambda t: ortografia_da_casa(aplicar_vocabulario(t, voc)), cor=cor, cliente=cliente,
                             seria=ling in SERIAS or str(R.m.get("modo") or "") in MODOS_SERIOS, semente=str(R.projeto),
-                            emoji_ok=ling in COM_EMOJI, medida=medida,
+                            emoji_ok=ling in COM_EMOJI, medida=medida, cena_hoje=getattr(R, "cena_hoje", True),
                             destaque=dest if re.fullmatch(r"#[0-9A-Fa-f]{6}", dest) else None,
                             existe=lambda i: imagem_permitida(i, str(R.projeto)))
 
