@@ -1976,6 +1976,13 @@ def _preparo_do_projeto(arm, projeto: str, analises: dict) -> dict:
     return v
 
 
+def mudanca_direta(con, projeto: str) -> bool:
+    """23/12: a correção que está rodando é de uma mudança que o dono fez na tela (`pipeline.mudanca_viva`)?"""
+    from motor import pipeline
+    r = con.execute("SELECT dados FROM projetos WHERE id=?", (projeto,)).fetchone()
+    return pipeline.mudanca_viva(json.loads((r["dados"] if r else None) or "{}")) is not None
+
+
 def escuta_as_cegas_que_falta(ctx, arm, p: str) -> int:
     """22/12: palavra em que os dois ouvidos discordam só sobe para texto de tela com a segunda escuta às cegas igual
     (`etapas/texto_dito.py`). O passo do catálogo já faz essa escuta; o projeto analisado antes disto, que volta à direção sem passar
@@ -2029,7 +2036,10 @@ def rodar(ctx) -> dict:
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
     if correcao and correcao.get("consertar_entregue"):     # 22/12: régua nova depois da entrega; nunca chama o diretor
         return consertar_entregue(ctx, arm, indice, chave, {**correcao, "pedidos": vivos})
-    escuta_as_cegas_que_falta(ctx, arm, p)                  # depois dos dois caminhos de cima, que prometem não gastar com o cérebro
+    if correcao is not None and mudanca_direta(ctx.con, p):
+        correcao["mudanca"] = True                          # 23/12: o que o dono mudou na tela promete não gastar com direção nem trocar imagem
+    else:
+        escuta_as_cegas_que_falta(ctx, arm, p)              # depois dos dois caminhos de cima, que prometem não gastar com o cérebro
     edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
@@ -2880,7 +2890,8 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
             from motor.etapas import broll_frase as BF
             novo, feitos, restantes = conserto_local.consertar(edl_ant, qa, fontes=fontes, cfg=ctx.cfg,
                                                                vetor=getattr(marca_existe(arm), "chave_logo", None),
-                                                               apoio=BF.apoio_de_fora(arm, ctx, recado=_recado_do_ajuste(correcao)),
+                                                               apoio=None if correcao.get("mudanca") else
+                                                               BF.apoio_de_fora(arm, ctx, recado=_recado_do_ajuste(correcao)),
                                                                olhar=BF.juiz_de_recorte(ctx.cfg, fontes, formato=edl_ant.get("formato")))
     except Exception as e:  # noqa: BLE001 - conserto local nunca derruba a correção: a direção normal assume
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="O conserto rápido não deu certo; o diretor assume.",

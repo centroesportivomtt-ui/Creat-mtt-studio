@@ -517,6 +517,28 @@ def test_mudanca_que_nao_passa_volta_ao_filme_de_antes_sem_gastar(pronto, monkey
     assert "mudanca_falhou" not in _dados(pid)
 
 
+@pytest.mark.parametrize("mudou", [True, False])
+def test_correcao_da_mudanca_nao_paga_escuta_nem_troca_imagem(pronto, monkeypatch, mudou):
+    """23/12: em projeto analisado antes de 22/12 a correção pagava as escutas às cegas que faltavam. Na mudança da tela, nenhuma; na
+    correção de sempre, continua igual."""
+    c, pid, *_ = pronto
+    from motor.etapas import broll_frase as BF
+    from motor.etapas import conserto_local as CL
+    from motor.etapas import direcao as D
+    from motor.etapas import ouvido_cerebro as OC
+    escutas, apoios, consertou = [], [], []
+    monkeypatch.setattr(OC, "cegas_que_faltam", lambda *a, **k: escutas.append(1) or 6)
+    monkeypatch.setattr(BF, "apoio_de_fora", lambda *a, **k: apoios.append(1))
+    de_verdade = CL.consertar
+    monkeypatch.setattr(CL, "consertar", lambda *a, **k: consertou.append(1) or de_verdade(*a, **k))
+    if not mudou:
+        monkeypatch.setattr(D, "mudanca_direta", lambda *a: False)
+    _etapas(monkeypatch, portao=CORTADA)
+    assert c.post(_url(pid), json=_corpo(c, pid, musica={"sem": True})).status_code == 202
+    _rodar(pid, ("portao", "direcao", "montagem", "qa", "entrega"))
+    assert consertou and (bool(escutas), bool(apoios)) == (not mudou, not mudou)
+
+
 def test_trabalho_que_para_no_meio_tambem_volta(pronto, monkeypatch):
     c, pid, *_ = pronto
     c.post(_url(pid), json=_corpo(c, pid, velocidade=1.2))
