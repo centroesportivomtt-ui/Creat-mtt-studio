@@ -1120,7 +1120,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
                 and g[-1][1] + S.LEITURA_SOBRA - g[k][0] >= S.LEITURA_MIN - 1e-6)
 
     le = letra(edl) if nova else None
-    vozes = [(float(v[0]), float(v[1])) for v in lg.get("vozes") or []] if le and est.get("corVoz2") else []
+    vozes = [(float(v[0]), float(v[1])) for v in [*(lg.get("vozes") or []), *(lg.get("dialogo") or [])]] if le and est.get("corVoz2") else []
     de_tras = lambda w: any(a - 0.02 <= float(w[0]) < b for a, b in vozes)       # noqa: E731
     paginas = _paginas_da_letra(edl, pal, est, por, marcas, por_de, entra_cartao, de_tras, W, H) if le else []
     for g in () if le else paginas_cineticas(pal, por, marcas=marcas, por_de=por_de) if nova else _paginas_contadas(pal, por):
@@ -1480,7 +1480,7 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
     # 22/12 (referência aprovada do açougue): duas vozes, duas cores (`legendas.vozes`: [[t0, t1]] da fala de trás da câmera) e uma
     # cor só para a palavra do auge. Só quando o estilo tem essas cores; a página nunca mistura as duas vozes.
-    vozes = [(float(v[0]), float(v[1])) for v in lg.get("vozes") or []] if est.get("corVoz2") else []
+    vozes = [(float(v[0]), float(v[1])) for v in [*(lg.get("vozes") or []), *(lg.get("dialogo") or [])]] if est.get("corVoz2") else []
     fora = (lambda w: any(a - 0.02 <= w[0] < b for a, b in vozes))
     auge = palavra_do_auge(edl, pal) if est.get("corAuge") else None
     cortes = cortes_para_outra(edl) if nova else []
