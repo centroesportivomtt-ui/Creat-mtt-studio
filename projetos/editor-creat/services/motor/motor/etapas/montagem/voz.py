@@ -18,7 +18,8 @@ from __future__ import annotations
 import numpy as np
 
 from motor.etapas import abafo
-from motor.etapas.montagem.comum import SR, Fontes, ffmpeg, ler_audio
+from motor.etapas.montagem import nivel_som as NIV
+from motor.etapas.montagem.comum import SR, Fontes, ffmpeg, ler_audio, montagem_de_hoje
 
 FOLGA = 0.04
 FADE = 0.025
@@ -201,19 +202,26 @@ def cadeia_radio(x: np.ndarray, vel: float, tmpdir, cfg=None) -> tuple[np.ndarra
     return desessar(y, SR)
 
 
+def nivel_de_referencia(ys: list, sr: int = SR) -> float | None:
+    """O nível do filme: a mediana (pesada pela duração) do nível ativo das peças. None com menos de duas peças que dê para medir."""
+    ok = [(n, len(y)) for y in ys if len(y) >= NIVEL_MIN_S * sr and (n := nivel_ativo_db(y, sr)) is not None]
+    if len(ok) < 2:
+        return None
+    meio, acc = sum(w for _, w in ok) / 2, 0
+    for ref, w in sorted(ok):
+        acc += w
+        if acc >= meio:
+            break
+    return ref
+
+
 def niveis_por_peca(ys: list, sr: int = SR) -> list[float]:
     """Correção (dB) de cada peça para a mesma sonoridade: a diferença do nível ativo dela para a mediana das peças (pesada
     pela duração), no máximo ±NIVEL_MAX_DB, zero abaixo de NIVEL_MORTO_DB e em peça curta demais para medir."""
     niv = [nivel_ativo_db(y, sr) if len(y) >= NIVEL_MIN_S * sr else None for y in ys]
-    ok = [(n, len(y)) for n, y in zip(niv, ys) if n is not None]
-    if len(ok) < 2:
+    ref = nivel_de_referencia(ys, sr)
+    if ref is None:
         return [0.0] * len(ys)
-    ordem = sorted(ok)
-    meio, acc = sum(w for _, w in ordem) / 2, 0
-    for ref, w in ordem:
-        acc += w
-        if acc >= meio:
-            break
     out = []
     for n in niv:
         d = 0.0 if n is None else ref - n
@@ -261,6 +269,7 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     # 1) trechos crus (com folga) e limpeza por IA (DeepFilterNet3 ONNX), com 1 s de contexto antes só para a IA
     L = limpador(cfg)
     crus, limpos, rel = [], [], []
+    hoje, queda = montagem_de_hoje(edl), {}                # 23/12: quanto a limpeza abaixa o fundo de cada gravação (a cama do mix precisa saber)
     for i, v in enumerate(pecas):
         off = fontes.offset(v["fonte"])
         a = v["s0"] - off - FOLGA
@@ -268,7 +277,10 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         x = ler_audio(fontes.audio(v["fonte"]), a - ctx, (v["s1"] - v["s0"]) + 2 * FOLGA + ctx, cfg=cfg)
         k = int(round(ctx * SR))
         crus.append(x[k:])
-        limpos.append(L.enhance(x)[k:] if L.disponivel else None)
+        lx = L.enhance(x) if L.disponivel else None
+        limpos.append(lx[k:] if lx is not None else None)
+        if hoje and lx is not None:
+            queda[v["fonte"]] = max(queda.get(v["fonte"], 0.0), NIV.queda_do_fundo(x, lx))
         rel.append({"id": v["id"], "fonte": v["fonte"], "limpeza_ia": bool(L.disponivel)})
         if progresso:
             progresso(0.4 * (i + 1) / len(pecas), f"Voz: limpeza {i + 1}/{len(pecas)}")
@@ -292,6 +304,11 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     for i, v in enumerate(pecas):
         m = misturas.get(i)
         y = crus[i] if m is None else (m * limpos[i] + (1 - m) * crus[i]).astype(np.float32)
+        if hoje and m:                                     # 23/12: a IA tirava 28 dB de um «aqui» dito baixo: palavra dita não some
+            y, voltaram = NIV.devolver_palavras(crus[i], limpos[i], m, NIV.palavras_da_peca(edl, v), FOLGA, float(v.get("vel", 1.0) or 1.0))
+            rel[i]["limpeza_abaixa_db"] = round(NIV.queda_na_mistura(queda.get(v["fonte"], 0.0), m), 1)
+            if voltaram:
+                rel[i]["palavras_devolvidas"] = voltaram
         brutos.append(abafo.aplicar(y, SR, float(v["s0"]) - FOLGA, v.get("abafa")))      # 22/12: murmúrio colado na palavra
         limpos[i] = None                                   # solta a memória do limpo assim que a peça está pronta
         if m is not None:
@@ -311,6 +328,7 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     # 3) cadeia + atempo (voz de rádio por padrão; EDITOR_VOZ_RADIO=0 = cadeia leve de 17/11)
     radio = radio_ligado()
     ys = []
+    antes = [NIV.baixo_e_fala(b) if hoje else None for b in brutos]
     for i, (v, x) in enumerate(zip(pecas, brutos)):
         pedido = 10 ** (float(v.get("ganho_db", 0) or 0) / 20)
         if radio:                                          # o ganho pedido no EDL entra DEPOIS do nivelamento (fica exato)
@@ -324,7 +342,14 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         # 3b) nivelamento: cada peça para a mesma sonoridade (±3 dB no máximo) e a voz inteira de volta ao alvo de -17 LUFS (a
         # compressão tirou nível; a cama e o ducking do mix contam com ele); por fim, o `ganho_db` pedido no EDL
         corr = niveis_por_peca(ys)
-        ys = [y * 10 ** (c / 20) for y, c in zip(ys, corr)]
+        ref = nivel_de_referencia(ys) if hoje else None
+        if hoje and ref is None and len(ys) == 1:          # um depoimento inteiro numa peça só: as frases se acertam pelo nível dele
+            ref = nivel_ativo_db(ys[0])
+        for i, c in enumerate(corr):                       # 23/12: peça com mais de uma frase é nivelada frase a frase, e o ganho troca na pausa
+            curva, por_frase = NIV.curva_das_frases(ys[i], ref) if ref is not None else (None, [])
+            ys[i] = ys[i] * (10 ** (c / 20) if curva is None else curva)
+            if por_frase:
+                rel[i]["frases_db"] = por_frase
         tudo = np.concatenate(ys).astype(np.float64)
         if len(tudo) < int(0.5 * SR):
             tudo = np.tile(tudo, int(np.ceil(0.5 * SR / max(1, len(tudo)))) + 1)
@@ -333,6 +358,11 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         ys = [(y * 10 ** ((gg + float(v.get("ganho_db", 0) or 0)) / 20)).astype(np.float32) for y, v in zip(ys, pecas)]
         for i, c in enumerate(corr):
             rel[i]["radio"].update(nivel_peca_db=round(c, 1), nivel_global_db=round(gg, 1))
+    for i, y in enumerate(ys if hoje else []):             # o compressor aproxima o fundo da voz: desconta do que a limpeza abaixou
+        depois = NIV.baixo_e_fala(y)
+        if antes[i] and depois:
+            perto = (depois[0] - depois[1]) - (antes[i][0] - antes[i][1])
+            rel[i]["limpeza_abaixa_db"] = round(rel[i].get("limpeza_abaixa_db", 0.0) - max(0.0, perto), 1)
     # 4) colocação
     fd = int(FADE * SR)
     for i, (v, y) in enumerate(zip(pecas, ys)):
