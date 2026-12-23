@@ -177,12 +177,14 @@ def test_ouvir_a_trilha_e_o_efeito_na_tela(tmp_path, dados, monkeypatch):
         p = c.get(u, headers={"Range": "bytes=0-1"})                                                       # o Safari pergunta assim antes de tocar
         assert p.status_code == 206 and p.content == r.content[:2] and p.headers["content-range"] == f"bytes 0-1/{len(r.content)}"
         chamadas = []
-        monkeypatch.setattr("motor.api.biblioteca.subprocess.run", lambda *a, **k: chamadas.append(a))
-        assert c.get(u).content == r.content and chamadas == []                                            # a conversão é uma só
-        monkeypatch.undo()
+        with monkeypatch.context() as m:
+            m.setattr("motor.api.biblioteca.subprocess.run", lambda *a, **k: chamadas.append(a))
+            assert c.get(u).content == r.content and chamadas == []                                        # a conversão é uma só
         casa = B.sfx_da_casa()[0]["id"]
         assert c.get(f"/v1/biblioteca/sfx/{casa}/ouvir").status_code == 200
         assert c.get("/v1/biblioteca/trilha/nao-existe/ouvir").status_code == 404
         assert c.get("/v1/biblioteca/lut/forro/ouvir").status_code == 422
+        _arm(cfg).caminho_local(t["chave"]).write_bytes(b"nada de audio")                                   # arquivo estragado: diz e não deixa resto
+        assert c.get(u).status_code == 422 and not list(pathlib.Path(cfg.dados).glob("tmp/ouvir/*parte*"))
         B.retirar(cfg, "trilha", t["id"])
         assert c.get(u).status_code == 404

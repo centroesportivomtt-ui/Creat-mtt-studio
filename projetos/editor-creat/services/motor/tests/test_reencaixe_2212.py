@@ -173,6 +173,31 @@ def test_reencaixe_pedido_que_quebra_devolve_o_filme_pronto_sem_o_diretor(pela_e
     assert not any(x in str(f) for f in frases for x in ("legenda do filme pronto", "sem custo"))
 
 
+@pytest.mark.parametrize("mudou", [True, False])
+def test_reencaixe_de_versao_antiga_respeita_o_filme_pronto_mais_novo(pela_equipe, monkeypatch, mudou):
+    """23/12: encaixar a v1 com a v2 já pronta deixava de fora o que o dono mudou na tela; e, se quebrasse, o projeto não voltava à v2."""
+    from motor import config
+    from motor.api.direcao import _armazem
+    pid, rodar, pagos = pela_equipe
+    _armazem(config.carregar()).gravar_json(f"saidas/{pid}/v2/edl.json", {"origem": {"mudancas": ["Sem legenda"]} if mudou else {}})
+    k = con()
+    try:
+        k.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v2', ?, 'entregue', '2026-12-23T00:00:00Z')", (pid,))
+    finally:
+        k.close()
+    monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    r, _ = rodar()
+    assert r.status_code == (409 if mudou else 202) and "cerebro" not in pagos
+    if mudou:
+        assert "mudanças feitas na tela" in r.json()["detail"]
+        return
+    k = con()
+    try:
+        assert k.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"] == "entregue"
+    finally:
+        k.close()
+
+
 def test_encaixe_que_nao_melhora_ou_quebra_deixa_o_caminho_de_sempre(projeto, monkeypatch):
     pid, rodar, pagos, _, _ = projeto
     monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))

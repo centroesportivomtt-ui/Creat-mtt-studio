@@ -296,7 +296,12 @@ def reencaixar_versao(pid: str, versao: str):
             raise HTTPException(404, f"a {versao} não tem a direção guardada") from None
         if not DIR.vale_reencaixar(edl, d, None, pedido_da_equipe=True):
             raise HTTPException(409, f"a {versao} já está com as regras de hoje, ou foi escrita à mão")
-        RF._gravar_dados(con, pid, (lambda x: RF._do_entregue(x, versao)) if v["estado"] == "entregue" else RF._sem_correcao_auto)
+        prontas = [r["id"] for r in con.execute("SELECT id FROM versoes WHERE projeto=? AND estado='entregue' ORDER BY CAST(substr(id, 2) AS INTEGER) DESC", (pid,))]
+        for q in prontas:                                       # a direção da versão antiga não tem o que o dono mudou na tela depois dela
+            if int(q[1:]) > int(n) and ((RF._json(arm, f"saidas/{pid}/{q}/edl.json") or {}).get("origem") or {}).get("mudancas"):
+                raise HTTPException(409, f"a {q} tem mudanças feitas na tela, e encaixar a {versao} deixaria elas de fora")
+        pronta = versao if v["estado"] == "entregue" else next(iter(prontas), None)      # se não der em filme novo, o projeto volta para este
+        RF._gravar_dados(con, pid, (lambda x: RF._do_entregue(x, pronta)) if pronta else RF._sem_correcao_auto)
         banco.enfileirar(con, "direcao", pid, entrada={"reencaixar": True, "versao_anterior": versao, "rodada": banco.agora_iso()}, prioridade=1)
         banco.mudar_estado(con, pid, "dirigindo", f"Encaixando de novo a direção da {versao.upper()} com as regras de hoje, sem nova direção.")
         return {"reencaixando": True, "versao": versao}

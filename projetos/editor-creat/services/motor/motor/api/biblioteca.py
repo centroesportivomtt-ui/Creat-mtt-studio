@@ -183,11 +183,12 @@ def ouvir(tipo: Literal["trilha", "sfx"], ident: str, range: Optional[str] = Hea
             if not alvo.is_file():
                 alvo.parent.mkdir(parents=True, exist_ok=True)
                 parte = alvo.with_suffix(".parte.mp3")
-                r = subprocess.run(["nice", "-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1", "-i", str(origem), "-vn", "-ac", "2",
-                                    "-ar", "44100", "-b:a", "128k", str(parte)], capture_output=True, timeout=60)
-                if r.returncode != 0 or not parte.is_file():
+                try:
+                    subprocess.run(["nice", "-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1", "-i", str(origem), "-vn", "-ac", "2",
+                                    "-ar", "44100", "-b:a", "128k", str(parte)], capture_output=True, timeout=60, check=True)
+                except (subprocess.SubprocessError, OSError) as e:
                     parte.unlink(missing_ok=True)
-                    raise HTTPException(422, "não consegui abrir este som")
+                    raise HTTPException(422, "não consegui abrir este som") from e
                 os.replace(parte, alvo)
     return com_range(alvo, range, "audio/mpeg", {"Cache-Control": "private, max-age=3600"})
 
