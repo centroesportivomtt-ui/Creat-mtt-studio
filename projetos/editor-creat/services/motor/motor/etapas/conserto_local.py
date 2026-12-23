@@ -2886,7 +2886,7 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     leg = edl.get("legendas") or {}
     if isinstance(leg.get("palavras"), list):
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg["palavras"] if not (a <= (float(w[0]) + float(w[1])) / 2 < b)]
-    for campo in ("y_trechos", "aperto_trechos", "vozes"):   # 22/12: o aperto da letra por plano e a voz de trás andam junto
+    for campo in ("y_trechos", "aperto_trechos", "vozes", "dialogo"):   # 22/12: o aperto da letra por plano e a voz de trás andam junto
         if isinstance(leg.get(campo), list):
             leg[campo] = [[f(x[0]), f(x[1]), *x[2:]] for x in leg[campo] if f(x[1]) - f(x[0]) > 0.05]
     for lg in (edl.get("qa") or {}).get("logos", []) or []:

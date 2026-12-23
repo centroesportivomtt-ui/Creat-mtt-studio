@@ -472,6 +472,7 @@ def musica_do_filme(d: dict, cat: dict) -> dict | None:
     """23/12: o pedido de música quando o catálogo não traz `musica_sugerida` (leitura antiga ou sem o Gemini): a emoção que mais aparece nos
     momentos de nota 3 ou mais e, em filme leve, o assunto da fala. O açougue saía com rock de 190 bpm porque a direção só dizia «energia»."""
     from motor.etapas.catalogo import norm
+    from motor.etapas.elementos import filme_que_vende
     peso: dict[str, float] = {}
     usadas = {f.get("id") for b in d.get("blocos") or [] for f in b.get("falas") or []}
     texto = " ".join(str(f.get("texto") or "") for c in cat.get("clipes") or [] for f in c.get("falas") or [] if f.get("id") in usadas)
@@ -481,7 +482,7 @@ def musica_do_filme(d: dict, cat: dict) -> dict | None:
             if e and (m.get("nota") or 0) >= 3:
                 k = norm(e["estado"])
                 peso[k] = peso.get(k, 0.0) + (m["t1"] - m["t0"]) * (m["nota"] - 2) * (0.5 if k == "neutro" else 1.0)
-    if d.get("tipo_video") == "anuncio":
+    if filme_que_vende(d):
         peso.pop("neutro", None)
         peso.setdefault("anuncio", 0.01)
     if not peso:

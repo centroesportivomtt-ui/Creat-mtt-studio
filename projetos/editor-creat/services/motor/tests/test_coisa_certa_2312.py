@@ -52,6 +52,17 @@ def test_so_o_anuncio_e_completado_mesmo_com_uma_imagem_de_fora(tipo):
     assert AC.serve_para({**d, "tipo_video": "anuncio"}, fora) and not AC.serve_para({**d, "tipo_video": tipo}, fora)
 
 
+@pytest.mark.parametrize("tipo,modelo,linguagem,vende", [
+    ("bastidor", "anuncio-produto", "bastidor_vivo", True), ("empresa", "anuncio-produto", "cinema_documental", True),
+    ("anuncio", "anuncio-produto", "institucional_premium", True), ("anuncio", "empresa-institucional", "cinema_documental", False),
+    ("anuncio", "anuncio-produto", "comunicado_claro", False), ("depoimento", "anuncio-produto", "bastidor_vivo", False),
+    ("evento", "anuncio-produto", "bastidor_vivo", False), ("bastidor", "evento-reel", "bastidor_vivo", False),
+])
+def test_o_anuncio_de_produto_vale_pelo_modelo_mesmo_que_o_diretor_o_chame_de_outra_coisa(tipo, modelo, linguagem, vende):
+    fora = types.SimpleNamespace(proibido=lambda: None)
+    assert AC.serve_para({"tipo_video": tipo, "modelo": modelo, "linguagem": linguagem, "blocos": []}, fora) is vende
+
+
 # ================================================================ 2. a imagem é do produto de que se fala, e uma para cada coisa
 def test_o_tempero_dito_do_peru_nao_mostra_bife():
     boi, pizza = {"conceitos": ["carne_crua", "temperos"]}, {"conceitos": ["forno", "pizza"]}

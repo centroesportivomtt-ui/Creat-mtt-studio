@@ -1841,6 +1841,15 @@ class Resolvedor:
                 SENT.prender_troca_de_voz(pal_l, outras)               # a página nunca mistura quem fala com quem filma
         except (KeyError, TypeError, ValueError):
             pass
+        if self.cena_hoje and getattr(self, "vozes", None) == "varias" and legendas.get("palavras"):
+            # 23/12: quem pergunta atrás da câmera tem a cor dele, como no filme aprovado, mesmo sem o segundo ouvido (a assinatura de voz do
+            # catálogo diz quem é). Fora de `vozes` de propósito: a assinatura pode errar, e um erro aqui só muda a cor, nunca tira o preço
+            from motor.etapas.legenda_ouvido import segunda_voz
+            from motor.etapas.montagem import sentido as SENT
+            dela = segunda_voz(L["voz"], {cid: c.get("falas") for cid, c in self.clipe.items()})
+            if dela:
+                legendas["dialogo"] = dela
+                SENT.prender_troca_de_voz(legendas["palavras"], dela)
         if self.contrato5:
             # 16/12 (onda 5): família (o modelo do kit, já decidido pelo estilo), cor da palavra-chave e peso da linguagem ou da
             # direção. `cor_de` diz quem decidiu: a escolha explícita da direção não deve ser desfeita por conserto automático.
@@ -2831,7 +2840,8 @@ class Resolvedor:
     def _anuncio(self) -> bool:
         """Filme novo que vende, numa linguagem de venda. A mesma linguagem serve ao evento e ao depoimento: ali a música, a câmera e os textos ficam
         como eram."""
-        return bool(self.cena_hoje and (self.d or {}).get("tipo_video") == "anuncio" and ((self.ling or {}).get("camera") or {}).get("viva"))
+        from motor.etapas.elementos import filme_que_vende
+        return bool(self.cena_hoje and filme_que_vende(self.d) and ((self.ling or {}).get("camera") or {}).get("viva"))
 
     def _vende(self) -> bool:
         """O anúncio de cliente: produto em tela cheia, letra grande, logo grande no fecho."""

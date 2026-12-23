@@ -68,6 +68,15 @@ LISTA_DE_ANTES, LISTA_DE_ANTES_MIN = (0.062, 0.074, 0.09), 0.052      # a lista 
 ESCALAS = (1.0, 0.88, 0.76, 0.66, 0.56)
 SERIAS = ("comunicado_claro", "cinema_documental", "institucional_premium")
 MODOS_SERIOS = ("serio", "clean")
+
+
+def filme_que_vende(d: dict | None) -> bool:
+    """O filme é anúncio? O tipo que o diretor marcou, ou o modelo de anúncio de produto (com o pedido em «auto» o diretor chama o açougue de
+    bastidor e ainda assim usa o modelo de anúncio). Depoimento e evento nunca são."""
+    d = d or {}
+    return d.get("tipo_video") == "anuncio" or (d.get("modelo") == "anuncio-produto" and d.get("tipo_video") not in ("depoimento", "evento"))
+
+
 SOM = {"emoji": ("chip", -13), "adesivo": ("chip", -12), "seta": ("risco", -11), "destaque": ("risco", -11),
        "icone_linha": ("risco", -13), "foto_flutuante": ("whoosh_curto", -11), "coracao": ("risco", -12),
        "mascara_coracao": ("whoosh_curto", -9), "texto_balcao": ("whoosh_curto", -12), "lista_mao": ("risco", -13)}
