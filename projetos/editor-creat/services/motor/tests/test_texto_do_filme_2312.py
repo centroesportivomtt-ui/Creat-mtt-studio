@@ -124,6 +124,55 @@ def test_a_legenda_do_filme_de_hoje_nao_deixa_a_preposicao_sozinha_e_a_de_antes_
             assert not any("semSolta" in c["props"] for c in OV.camadas_legenda(velho)), (origem, modelo)
 
 
+@pytest.mark.parametrize("texto, cor", [
+    ("deixa vermelho", "#E5231B"), ("o texto grande podia ser azul", "#1E63D6"), ("Muda a cor pra amarelo, por favor", "#FFD23F"),
+    ("coloca as letras em verde", "#1FA34A"), ("deixa vermelho. Melhor: deixa amarelo", "#FFD23F"),
+    ("sem texto vermelho", None), ("não deixa vermelho", None), ("tira o texto vermelho", None), ("deixa a legenda amarela", None),
+    ("a camisa dele é vermelha", None), ("deixa o fundo preto", None), ("o texto sobre a carne vermelha some", None), ("deixa o final com emoção", None),
+    ("quero o texto amarelo", "#FFD23F"), ("deixa VERMELHO", "#E5231B"), ("usa amarelo no texto", "#FFD23F"), ("coloca amarelo no lugar do vermelho", "#FFD23F"),
+    # troca de cor: vale a de destino
+    ("muda o texto de vermelho para amarelo", "#FFD23F"), ("troca a letra vermelha por branca", "#FFFFFF"), ("troca o vermelho por azul", "#1E63D6"), ("muda a letra vermelha", None),
+    # reclamação não é pedido
+    ("o texto vermelho some em cima da carne", None), ("o texto vermelho não dá pra ler", None), ("o texto em cima da camisa vermelha não lê", None),
+    ("esse texto deixa vermelho feio na tela", None), ("o texto vermelho não lê, deixa amarelo", "#FFD23F"),
+    # nome próprio não é cor; cor de outra coisa também não
+    ("coloca o nome Açougue Rosa na tela", None), ("troca o nome para Alho Roxo", None), ("escreve o nome Ouro Preto", None), ("coloca o nome Rosa na tela", None),
+    ("coloca vermelho na camisa", None), ("deixa a carne vermelha", None),
+])
+def test_cor_que_o_dono_pede_pelo_nome(texto, cor):
+    from motor import pedido as PED
+    assert PED.cor_do_texto([texto]) == cor
+
+
+def test_a_cor_pedida_pelo_dono_chega_ao_texto_grande_com_contorno_que_le():
+    from test_apoio_externo import _res
+    rv = _res()
+    antes = rv._props_texto_tela("palavra_tela", "OFERTA", {})["cor"]
+    rv._dono_disse = [{"texto": "reel do açougue", "_ajustes_do_dono": ["deixa vermelho", "não, deixa azul"]}, ""]
+    props = rv._props_texto_tela("palavra_tela", "OFERTA", {})
+    edl = _edl(_fala("um dois"), motion=[{"id": "t", "modelo": "palavra_tela", "de": 0.0, "ate": 1.0, "props": props}])
+    for _ in range(2):                                                              # remontar não muda a cor
+        [r] = RO.decidir_impacto(edl, {}, W, H)
+        r2, g, b = (int(r["cor"][k:k + 2], 16) for k in (1, 3, 5))
+        assert b > 150 and b > 1.8 * max(r2, g) and r["contorno"] == "#FFFFFF" and antes[0] != "#"
+        assert float(RO.razao_wcag(RO._rgb(r["cor"]), RO._rgb("#FFFFFF"))) >= RO.CONTORNO_MIN
+        edl["origem"] = {"texto_rosto": {"algo": RO.ALGO, "impacto": [r]}}
+
+
+@pytest.mark.parametrize("modelo", ["legenda_cinetica", "legenda_cinema"])
+def test_a_preposicao_que_sobra_depois_da_palavra_grande_nao_fica_sozinha(modelo):
+    def paginas(pal):
+        return [[p["p"].lower() for p in c["props"]["palavras"]] for c in OV.camadas_legenda(_edl(pal, modelo=modelo))]
+    pal = _fala("é uma pessoa* que")
+    emenda = [*pal, *_fala("trabalha muito.", t0=pal[-1][1] + 0.6 if modelo == "legenda_cinema" else pal[-1][1] + 0.05)]
+    solta = lambda ps: any(len(p) > 1 and S.solta(p[-1]) for p in ps)              # noqa: E731
+    assert paginas(pal)[-1][-1] == "pessoa que"                                     # nada depois: entra na palavra grande
+    assert not solta(paginas(emenda))
+    velho = _edl(pal, modelo=modelo)
+    velho["origem"] = {"texto_rosto": {"algo": "tr5"}}                              # filme de antes: igual
+    assert [p["p"].lower() for p in OV.camadas_legenda(velho)[-1]["props"]["palavras"]][-1] == "que"
+
+
 def test_o_artigo_sozinho_em_cima_da_palavra_grande_entra_nela():
     for modelo in ("legenda_cinetica", "legenda_cinema"):
         (c,) = OV.camadas_legenda(_edl(_fala("de churrasco* bom demais"), modelo=modelo))
@@ -301,19 +350,21 @@ def test_texto_de_impacto_segue_o_amarelo_da_legenda_em_qualquer_fundo(fundo):
 
 
 def test_vermelho_so_com_contorno_branco_e_so_onde_separa_do_fundo():
-    def cor(fundo):
-        edl = _edl(_fala(FALA_LONGA), planos=((0.0, 9.0),), motion=[_impacto()], corChave="vermelho")
+    def cor(fundo, de="direcao"):
+        edl = _edl(_fala(FALA_LONGA), planos=((0.0, 9.0),), motion=[_impacto()], corChave="vermelho", estilo={"cor_de": de})
         _encaixar(edl, lambda t: [LONGE], fundo)
         return edl["motion"][0]["props"]
+    ambar = {"cor": RO.CORES_CHAVE["ambar"], "contorno": MARINHO}
+    assert cor(JALECO, "linguagem") == {**_impacto()["props"], **ambar}           # ninguém escolheu o vermelho: vale a cor que lê, a da legenda
     j = cor(JALECO)                                                               # filme de destaque vermelho, roupa clara: contorno branco
     r, g, b = RO._rgb(j["cor"])
     assert j["contorno"] == "#FFFFFF" and r > 150 and g < 40 and b < 40
-    assert cor((150, 150, 210)) == {**j, "cor": "#FFFFFF", "contorno": MARINHO}   # na gordura da carne nem ele nem o branco separam
+    assert cor((150, 150, 210)) == {**j, **ambar}                                 # na gordura da carne ele não separa: âmbar, nunca branco
 
 
 def test_palavra_grande_da_legenda_segue_a_mesma_regra(tmp_path):
     def trecho(fundo, **origem):
-        edl = _edl(_fala("chegou picanha* boa"), planos=((0.0, 3.0),), corChave="vermelho")
+        edl = _edl(_fala("chegou picanha* boa"), planos=((0.0, 3.0),), corChave="vermelho", estilo={"cor_de": "direcao"})
         edl["origem"] = origem
         _encaixar(edl, lambda t: [LONGE], fundo)
         return edl["origem"]["texto_rosto"]["destaque"]["trechos"][0][2:]
@@ -326,6 +377,45 @@ def test_palavra_grande_da_legenda_segue_a_mesma_regra(tmp_path):
     kit = _node(f"import {{ destaqueDaPagina as d }} from '{js}'; console.log(JSON.stringify([d({{ semSolta: true }}, 0, 1, '#E5231B'), d({{}}, 0, 1, '#E5231B'),"
                 " d({ semSolta: true }, 0, 1, '#FFD23F')].map((x) => [x.cor, x.contorno])));", tmp_path)
     assert kit[0][1] == "#FFFFFF" and np.abs(RO._rgb(kit[0][0]) - RO._rgb(cor)).max() <= 6 and kit[1:] == [["#E5231B", None], [AMARELO, None]]
+
+
+@pytest.mark.parametrize("legenda", [{"corChave": "vermelho"}, {"corChave": "vermelho", "estilo": {"cor_de": "direcao"}}, {},
+                                     {"acervo": {"modelo": "legenda_cinetica", "props": {"corChave": "#7A1010"}}}])
+def test_a_palavra_que_vende_nunca_sai_da_cor_da_linha(legenda, tmp_path):
+    """23/12 (açougue: 21 páginas marcadas e nenhuma pintada): com o vermelho, que não lê no contorno preto, o kit devolvia a palavra branca."""
+    [c] = OV.camadas_legenda(_edl(_fala("chegou o tempero"), **legenda))
+    assert [w["p"] for w in c["props"]["palavras"] if w.get("cor")] == ["tempero"]
+    js = (KIT / "kit" / "destaque.js").as_uri()
+    # a conta do kit (legenda_cinetica.js): a palavra só ganha a cor se ela lê no contorno da linha
+    cor, linha, contorno = _node(f"import * as d from '{js}'; const p = {json.dumps(c['props'])}; const v = d.destaqueDaPagina(p, 0, 1, d.corDoNome(p.corChave, '#E5231B')).cor;"
+                                 " console.log(JSON.stringify([v, d.contornoPara('#FFFFFF'), d.contornoPara(v)]));", tmp_path)
+    assert contorno == linha and cor == RO.CORES_CHAVE["ambar"]
+
+
+def _cliente(pal, **k):
+    edl = _edl(pal, **k)
+    edl["origem"] = {"marca": {"dona": "cliente", "nome": "Super Boi"}, "legenda_nomes": ["super", "boi"]}
+    return edl
+
+
+@pytest.mark.parametrize("fala, grande, na_cor", [
+    ("aqui no Mercado Super* Boi", None, "Mercado Super Boi"),                     # nome de várias palavras: inteiro, nunca pela metade
+    ("chegou Jogou* o tempero", "tempero", ""),                                    # a grande é a que vende, não o verbo
+    ("top Jogou* botou", None, ""),                                                # sem pontuação, maiúscula não prova nome
+    ("tempero por 49* reais", "49", ""), ("vem pro Super* hoje", "Super", ""),      # preço e marca continuam
+])
+def test_a_palavra_grande_e_a_que_vende_e_o_nome_nao_parte(fala, grande, na_cor):
+    [c] = OV.camadas_legenda(_cliente(_fala(fala)))
+    ws = c["props"]["palavras"]
+    assert [w["p"] for w in ws if w.get("chave")] == ([grande] if grande else [])
+    assert " ".join(w["p"] for w in ws if w.get("cor")) == na_cor
+    if fala.startswith("top"):                                                     # troca de voz não é pontuação; a vírgula da transcrição é
+        for marca, fica in ((3, []), (1, ["Jogou"])):
+            pal = [[*w, 0] for w in _fala(fala)] + [[9.0, 9.3, "tchau", 0, marca]]
+            assert [w["p"] for c in OV.camadas_legenda(_cliente(pal)) for w in c["props"]["palavras"] if w.get("chave")] == fica
+    velho = _cliente(_fala(fala))
+    velho["origem"]["olhar_legenda"] = OV.OLHAR_2212                               # filme de antes: a palavra marcada, como saiu
+    assert [w["p"] for w in OV.camadas_legenda(velho)[0]["props"]["palavras"] if w.get("chave")] == [x[2] for x in _fala(fala) if x[3]]
 
 
 def test_cor_pedida_em_hex_fica_e_o_filme_de_antes_nao_muda():
@@ -433,9 +523,47 @@ def test_concordancia_so_na_legenda():
         assert " ".join(w[2] for w in pal) == (escrito or dito) and bool(notas) == bool(escrito)
         assert edl["voz"] == voz and [w[:2] for w in pal] == tempos                   # o áudio e o tempo não mudam
         assert OV.arrumar_palavras(edl) == []                                         # duas vezes dá o mesmo
+    # sem pontuação na transcrição: a maiúscula ou a respirada (0,19 s) antes do «nós» abre a oração, e a página vira ali
+    colada = [*_fala("ou tempero da casa"), *_fala("nós tem tudo", 1.34)]
+    for pal in (_fala("aqui é o básico Nós tem tudo"), colada):
+        edl = _edl(copy.deepcopy(pal))
+        OV.arrumar_palavras(edl)
+        assert "nós temos tudo" in " ".join(w[2] for w in edl["legendas"]["palavras"]).lower()
+        assert any(c["props"]["palavras"][0]["p"].lower().startswith("nós") for c in OV.camadas_legenda(edl)) and OV.arrumar_palavras(edl) == []
+    for frase in ("quem atende", "mais barato que", "vem conhecer", "igual"):         # objeto ou comparação: nem com a pausa
+        edl = _edl([*(a := _fala(frase)), *_fala("nós tem carinho", a[-1][1] + 0.2)])
+        assert OV.arrumar_palavras(edl) == []
+    # gaguejo: «É uma É opção», com 0,06 s entre a do meio e a repetida
+    edl = _edl([[1.0, 1.06, "É", 0], [1.02, 1.08, "uma", 0], [1.08, 1.14, "É", 0], [1.14, 1.5, "opção", 0]])
+    OV.arrumar_palavras(edl)
+    assert [w[2] for w in edl["legendas"]["palavras"]] == ["É", "uma", "opção"]
     # a graça do filme (outro texto da tela escreve igual) e o filme de antes ficam
     edl = _edl(_fala("nós vai chegar"), motion=[{"id": "g", "modelo": "rotulo", "de": 5.0, "ate": 6.0, "props": {"titulo": "NÓS VAI, SIM"}}])
     assert OV.arrumar_palavras(edl) == [] and edl["legendas"]["palavras"][1][2] == "vai"
     velho = _edl(_fala("nós tem tudo"))
     velho["origem"] = {"texto_rosto": {"algo": "tr4"}}
     assert OV.arrumar_palavras(velho) == [] and velho["legendas"]["palavras"][1][2] == "tem"
+
+
+@pytest.mark.parametrize("rosto,dito,como", [((150, 300, 400, 600), False, "direita"), ((300, 100, 800, 700), True, "sai"),
+                                             ((300, 100, 800, 700), False, "sai"), ((700, 700, 900, 980), True, "fica")])
+def test_etiqueta_nao_fica_na_boca_de_quem_fala(rosto, dito, como):
+    """23/12 (açougue): a pessoa chegou perto da câmera e a etiqueta ficou em cima da boca, repetindo a legenda. Passa para a direita; sem
+    lugar, sai com o som, diga a fala o mesmo ou não («RECEITA DO …» colada no boné); longe do rosto, nada muda."""
+    edl = {"motion": [{"id": "r", "modelo": "rotulo", "de": 1.0, "ate": 3.0,
+                       "props": {"titulo": "NOVIDADE", "x": 60, "y": 330, "tam": 56, "fonte": "barlow_cond_black"}}],
+           "sfx": [{"t": 1.0, "som": "texto_tela"}], "legendas": {"palavras": [[1.1, 1.5, "novidade" if dito else "outra", 0, 0]]}}
+    RO.tirar_rotulo_do_rosto(edl, {1.0: [rosto], 2.0: [rosto]}, 1080, 1920)
+    if como == "sai":
+        assert not edl["motion"] and not edl["sfx"]
+    else:
+        assert (edl["motion"][0]["props"]["x"] > 500) is (como == "direita") and len(edl["sfx"]) == 1
+
+
+def test_etiqueta_que_entra_num_plano_livre_sai_no_corte_antes_do_rosto():
+    def rodar(corte):
+        edl = {"motion": [{"id": "r", "modelo": "rotulo", "de": 1.0, "ate": 3.0, "props": {"titulo": "NOVIDADE", "x": 60, "y": 330, "tam": 56, "fonte": "barlow_cond_black"}}],
+               "sfx": [{"t": 1.0, "som": "texto_tela"}], "planos": [{"id": "P1", "t0": 0.0, "t1": corte}, {"id": "P2", "t0": corte, "t1": 5.0}]}
+        RO.tirar_rotulo_do_rosto(edl, {corte - 0.3: [], corte + 0.1: [(300, 100, 800, 700)]}, 1080, 1920)
+        return [m["ate"] for m in edl["motion"]]
+    assert rodar(2.4) == [2.4] and rodar(1.6) == []

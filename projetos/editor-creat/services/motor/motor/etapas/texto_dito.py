@@ -179,6 +179,17 @@ _SEPARA = re.compile(r"\s*(?:[·•|]|\n)\s*")
 _SEPARA_GUARDA = re.compile(r"(\s*(?:[·•|]|\n)\s*)")           # o mesmo, guardando o separador (para juntar de volta igual)
 
 
+# a palavra sem peso que ainda é do nome da coisa («churrasco DO fim de semana», «carne NA SUA mesa»); as outras abrem outra oração
+SEGUE_O_NOME = frozenset("""a o as os um uma uns umas de da do das dos em no na nos nas num numa com sem ao aos meu minha meus minhas seu sua seus
+suas nosso nossa nossos nossas""".split())
+
+
+def abre_oracao(palavra) -> bool:
+    """«que nós temos», «e a gente», «pra você»: dali em diante a frase já não fala da coisa que acabou de nomear."""
+    f = _ficha(palavra)
+    return f in SEM_PESO and (f not in SEGUE_O_NOME or "nós" in str(palavra).lower())
+
+
 def fichas(txt) -> list[str]:
     """Minúsculas, sem acento, pontuação vira espaço (a mesma conta de `qa.legenda_palavras.fichas`)."""
     t = unicodedata.normalize("NFKD", str(txt or "").lower())

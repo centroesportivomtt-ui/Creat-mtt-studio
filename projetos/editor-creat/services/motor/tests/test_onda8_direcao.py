@@ -790,7 +790,7 @@ def test_direcao_antiga_resolve_igual_e_sem_rastro_da_onda8(dados):
 
 
 def test_legenda_sem_estilo_do_acervo_sai_como_antes():
-    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina", "tamanho", "reta", "semSolta"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida", "tamanho", "peso", "espaco", "veu", "semSolta"}, 6),   # 19/12: piso de leitura; 23/12: a linha sem artigo sozinho
+    for modelo, chaves, por in (("legenda_cinetica", {"palavras", "y", "porPagina", "tamanho", "reta", "semSolta", "corChave"}, 5), ("legenda_cinema", {"palavras", "y", "porPagina", "saida", "tamanho", "peso", "espaco", "veu", "semSolta"}, 6),   # 19/12: piso de leitura; 23/12: a linha sem artigo sozinho
                                 ("legenda", {"palavras", "y", "porPagina", "tamanho", "largura", "semSolta"}, 3)):   # 22/12: a cinética também tem piso
         edl = _edl_de_fala(modelo)
         cams = OV.camadas_legenda(edl)

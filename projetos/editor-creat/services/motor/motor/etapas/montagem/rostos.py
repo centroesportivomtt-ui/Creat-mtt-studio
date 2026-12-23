@@ -589,14 +589,19 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     from motor.etapas import elementos as ELEM            # 22/12: o rosto também é medido onde há elemento na tela
     tempos.update(ELEM.instantes(edl))
     fundos: dict = {}
-    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos)
     uma = not OV.olhar_de_antes(edl)                     # 23/12: o olhar de hoje (uma altura de legenda, texto de impacto medido)
+    mud_rot: list = []
+    if uma:
+        for m in _rotulos(edl):
+            tempos.update(round(float(m["de"]) + (float(m["ate"]) - float(m["de"])) * k / 5, 3) for k in range(5))
+    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos)
     if uma:
         rostos = sem_fantasma(edl, rostos)
+        mud_rot = tirar_rotulo_do_rosto(edl, rostos, W, H)
         _lista_no_piso(edl)                              # antes de decidir a legenda: ela só cala os itens da lista que se lê
     chips = subir_chips(edl, rostos, W, H) if uma and tem_leg else []
     if not any(rostos.values()) and not (uma and tem_leg):          # (23/12: sem rosto, a altura única do filme também é decidida)
-        rel = {"algo": ALGO, "amostras": len(rostos), "rostos": 0, "mudou": [], "s": round(time.time() - t_ini, 2),
+        rel = {"algo": ALGO, "amostras": len(rostos), "rostos": 0, "mudou": mud_rot, "s": round(time.time() - t_ini, 2),
                "resumo": None}
         if tem_leg:                                      # 16/12: sem rosto, a altura e a cor do destaque ainda valem
             alinhados = _alinhar_no_edl(edl, None, W, H)
@@ -615,7 +620,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
 
     obst = _obstaculos(edl, W, H)
     antes = _cruzamentos(OV, edl, rostos, W, H)
-    mudou, como_g = [], None
+    mudou, como_g = list(mud_rot), None
     # 22/12 (conferência do açougue v17: o conserto subiu a legenda para 0,44 para sair do cartão, este passo viu rosto ali, apagou o
     # trecho e a legenda voltou para cima do cartão): a altura que o conserto escreveu por causa do cartão (`origem.cartao_legenda`) é
     # provisória, medida sem rosto. Ela sai da conta e o plano é decidido de novo aqui, com o rosto e com o cartão como obstáculo duro
@@ -823,6 +828,9 @@ def _resumo(como_g, leg, mudou) -> str | None:
     er = sum(len(m.get("paginas") or []) for m in mudou if m.get("como") == "espera o rótulo sair")
     if er:                                                 # 22/12: sem lugar fora do rosto e longe do rótulo
         partes.append(f"legenda espera o rótulo sair em {er} página{'s' if er > 1 else ''}")
+    rt = sum(1 for m in mudou if m.get("texto") == "rotulo")
+    if rt:
+        partes.append(f"{rt} etiqueta{'s saíram' if rt > 1 else ' saiu'} de cima do rosto")
     return "Texto encaixado fora do rosto: " + ", ".join(partes)
 
 
@@ -943,6 +951,41 @@ def subir_chips(edl: dict, rostos: dict, W: int, H: int) -> list[str]:
     return out
 
 
+def _rotulos(edl: dict) -> list[dict]:
+    return [m for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") == "rotulo" and isinstance(m.get("props"), dict)]
+
+
+ROTULO_MIN_S = 1.2         # menos que isto ninguém lê a etiqueta
+
+
+def tirar_rotulo_do_rosto(edl: dict, rostos: dict, W: int, H: int) -> list[dict]:
+    """NO LUGAR, 23/12 (açougue): a pessoa chega perto da câmera e a etiqueta do alto fica em cima da boca, ou do boné, dela. Passa para a direita
+    quando ali não há rosto nem outra peça; sem lugar, sai com o som dela: etiqueta colada no boné parece erro de montagem."""
+    from motor.etapas import camadas as CAM
+    out = []
+    for m in _rotulos(edl):
+        p, de, ate = m["props"], float(m["de"]), float(m["ate"])
+        cx = TC.caixa_rotulo(p, W)
+        rs = [(t, (a, r[1] - 0.4 * (r[3] - r[1]), b, c)) for t, lista in _rostos_entre(rostos, de, ate) for r in lista for a, _, b, c in (protegido(r, H),)]
+        bate = min((t for t, r in rs if sobrepoe(cx, r) > 0), default=None)
+        if bate is None:
+            continue
+        outros = [c for a, b, c in _obstaculos({**edl, "motion": [o for o in edl["motion"] if o is not m]}, W, H) if a < ate and b > de]
+        x = cx[0] + W - TC.ZONA["direita"] - cx[2]
+        if not any(sobrepoe(TC.caixa_rotulo({**p, "x": x}, W), r) > 0 for r in [r for _, r in rs] + outros):
+            p["x"] = int(x)
+            out.append({"texto": "rotulo", "como": "foi para a direita", "id": m.get("id")})
+            continue
+        corte = max((float(q["t0"]) for q in edl.get("planos") or [] if float(q["t0"]) <= bate + 1e-3), default=0.0)
+        if corte - de >= ROTULO_MIN_S:                         # o plano em que ela entrou tem espaço: sai no corte, antes do rosto
+            m["ate"] = round(corte, 3)
+            out.append({"texto": "rotulo", "como": "sai no corte, antes do rosto", "id": m.get("id")})
+        else:
+            CAM.tirar(edl, m)
+            out.append({"texto": "rotulo", "como": "saiu: ficaria em cima do rosto", "id": m.get("id")})
+    return out
+
+
 def _lista_no_piso(edl: dict) -> list[dict]:
     """As listas do filme, NO LUGAR com o corpo no piso da letra da legenda ou acima dele."""
     from motor.etapas.montagem import overlay as OV
@@ -959,17 +1002,9 @@ def encaixar_elementos(edl: dict, rostos: dict) -> list[dict]:
     from motor.etapas import camadas as CAM
     from motor.etapas import elementos as ELEM
     from motor.etapas.montagem import overlay as OV
-    if OV.olhar_de_antes(edl):
-        return ELEM.encaixar_no_rosto(edl, rostos)
-    listas = _lista_no_piso(edl)
-    mud = ELEM.encaixar_no_rosto(edl, rostos)
-    for m in listas:
-        if not OV.lista_se_le(m) and any(x is m for x in edl["motion"]):
-            CAM.tirar(edl, m)
-            mud = [x for x in mud if x.get("id") != m.get("id")] + [{"id": m.get("id"), "como": "saiu"}]
-            edl.setdefault("origem", {}).setdefault("avisos", []).append(
-                f"{m.get('id')} (lista) saiu na montagem: só cabia com a letra menor que a da legenda, e não se lê no celular")
-    return mud
+    if not OV.olhar_de_antes(edl):
+        _lista_no_piso(edl)
+    return ELEM.encaixar_no_rosto(edl, rostos)
 
 
 def _ler(ler, tp):
@@ -1475,6 +1510,8 @@ def paleta_destaque(edl: dict) -> list[tuple[str, str]]:
     if atual in nomes:
         nomes.remove(atual)
         nomes.insert(0, atual)
+    if not _olhar_de_antes(edl) and (lg.get("estilo") or {}).get("cor_de") != "direcao":      # 23/12: a que lê no contorno da linha primeiro
+        nomes.sort(key=lambda n: float(razao_wcag(_rgb(CORES_CHAVE[n]), _rgb("#000000"))) < CONTORNO_MIN)
     return [(n, CORES_CHAVE[n]) for n in nomes]
 
 
@@ -1610,7 +1647,7 @@ def decidir_impacto(edl: dict, fundos: dict, W: int, H: int) -> list[dict]:
     lg = edl.get("legendas") or {}
     ct = str(OV.estilo_do_acervo(edl, str(lg.get("modelo") or "legenda")).get("corContorno") or "")
     escuro = ct if len(ct) == 7 and ct[0] == "#" and float(_lum(_rgb(ct))) < 0.1 else CONTORNO_FAMILIA
-    familia = [_tinta_no_contorno(hx, escuro) for hx in (paleta_destaque(edl)[0][1], "#FFFFFF")]
+    familia = [_tinta_no_contorno(hx, escuro) for hx in (paleta_destaque(edl)[0][1], CORES_CHAVE["ambar"], "#FFFFFF")]
 
     def fundo(m: dict) -> np.ndarray | None:
         cx, (fh, fw) = TC.caixa_palavra_tela(m["props"], W, H), next(iter(fundos.values())).shape[:2]

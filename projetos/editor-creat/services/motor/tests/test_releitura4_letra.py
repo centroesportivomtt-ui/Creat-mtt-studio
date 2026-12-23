@@ -187,7 +187,7 @@ def test_fundo_escuro_troca_a_chave_para_ambar_antes_do_render():
     assert edl["legendas"]["corChave"] == "ambar"                            # o campo que o overlay já leva ao kit
     assert edl["origem"]["texto_rosto"]["destaque"]["trechos"] == dq["trechos"]
     cam = OV.camadas_legenda(edl)[0]
-    assert cam["props"]["corChave"] == "ambar"
+    assert cam["props"]["corChave"] == RO.CORES_CHAVE["ambar"]
 
 
 def test_fundo_misto_cada_pagina_com_a_sua_cor():

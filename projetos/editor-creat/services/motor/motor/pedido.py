@@ -335,6 +335,36 @@ def _razao(w, h) -> str | None:
     return FMT.razao(w, h) or f"{w}x{h}"
 
 
+# 23/12: a cor que o dono pede para o texto grande da tela, pelo nome («deixa vermelho», «quero o texto amarelo»). Só vale verbo de pedir seguido
+# da cor de DESTINO: «troca a letra vermelha por branca» é branca. Reclamação («o texto vermelho some»), nome próprio («Açougue Rosa») e cor de
+# outra coisa (legenda, fundo, camisa) não contam.
+CORES_DE_TEXTO = {"vermelh": "#E5231B", "amarel": "#FFD23F", "azu": "#1E63D6", "verde": "#1FA34A", "branc": "#FFFFFF", "pret": "#111111", "laranja": "#FF7A1A",
+                  "rosa": "#FF4F9A", "rox": "#7B3FE4", "dourad": "#E0A526"}
+_COR = r"(?:" + "|".join(CORES_DE_TEXTO) + r")(?:[oa]s?|l|is|s)?\b"
+_TEXTO = r"(?:textos?|letras?|palavras?|titulos?|letreiros?|nomes?|escritas?)"
+_ENCHE = rf"(?:\s+(?:tudo|ele|ela|isso|os?|as?|em|de|da|do|na|no|tela|grandes?|ser|ficar|cor|{_TEXTO})\b){{0,6}}?"
+_COR_PEDIDA = re.compile(rf"\b(?:(?P<troca>(?:mud|troc|pass|alter|substitu)\w+)|(?:deix|coloc|bot|ponh|pint|quer|prefir|us[ae]|fa[zc])\w*|poe|{_TEXTO}{_ENCHE}\s+pod\w+)"
+                         rf"{_ENCHE}(?P<para>\s+(?:para|pra|pro|por)(?:\s+(?:o|a|cor))?)?\s+(?P<cor>{_COR})(?:\s+(?:para|pra|pro|por)(?:\s+(?:o|a|cor))?\s+(?P<destino>{_COR}))?")
+_RECLAMA = re.compile(r"\b(?:nao|nada|nunca|tir\w+|evit\w+|some[m]?|sum\w+|fei[oa]s?|ruim|ruins|horrive\w+|pessim\w+|ilegive\w+|dificil|apagad\w+|atrapalh\w+)\b")
+
+
+def cor_do_texto(textos) -> str | None:
+    """O #hex da última cor pedida para o texto grande, ou None. Na dúvida, None: o filme segue a cor da família."""
+    ult = None
+    for t in textos or []:
+        for f in re.split(r"[.!?;\n,]+", str(t or "")):
+            n = _n(f)
+            for m in _COR_PEDIDA.finditer(n):
+                qual = "destino" if m["destino"] else "cor"
+                resto = re.match(rf"\s+(?:[oa]s?|n[oa]s?)\s+(?!{_TEXTO}|tela\b|lugar\b|filme\b|video\b)\w", n[m.end():])
+                if (m["troca"] and not (m["para"] or m["destino"])) or _RECLAMA.search(n) or re.search(r"\bsem\b", n[:m.end()]) or (resto and not re.search(_TEXTO, m[0])):
+                    continue
+                if any(w[:1].isupper() and not w.isupper() for w in re.findall(r"\w+", f)[1:] if _n(w) == m[qual]):
+                    continue                                    # maiúscula no meio da frase: é nome, não cor
+                ult = next(h for k, h in CORES_DE_TEXTO.items() if m[qual].startswith(k))
+    return ult
+
+
 def formato_da_peca(pedido: dict | None, pedidos_vivos: list[dict] | None = None) -> str:
     """15/12 (onda 2, item 11): em que formato a próxima versão sai. Manda o pedido vivo MAIS NOVO com item de formato possível
     (o dono escreveu «Manter 4:5» na reprovação); sem ele, o formato do formulário do pedido; sem nada, 9:16. A direção decide

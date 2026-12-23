@@ -406,7 +406,39 @@ def _movimentos(arm: armazem_b.Armazem, analises: dict) -> dict:
                 out[aid] = arm.ler_json(chave)
             except (OSError, ValueError):
                 pass
+    out["_rosto"] = _rosto_medido(arm, analises)
     return out
+
+
+def _rosto_medido(arm: armazem_b.Armazem, analises: dict):
+    """23/12: `medir(arquivo)` -> [(t, nitidez, luz, olhos abertos)] do maior rosto em cada quadro-chave já guardado pela análise. O começo do
+    clipe em que a câmera ainda acertava foco e luz não vira capa (`Resolvedor._capa`), nem a piscada. `olhos`: os dois achados pelo detector do
+    próprio OpenCV; None em rosto pequeno demais para saber. Só o arquivo perguntado é lido; sem os quadros, lista vazia."""
+    ler = _ler_quadro(arm)
+
+    def medir(aid: str) -> list[tuple]:
+        import cv2
+        import numpy as np
+        a, out = analises.get(aid) or {}, []
+        rostos = {round(float(r["t"]), 1): r["caixas"] for r in (a.get("sinais") or {}).get("rostos") or [] if r.get("caixas")}
+        for q in (a.get("derivados") or {}).get("quadros_chave") or []:
+            cs, b = rostos.get(round(float(q["t"]), 1)), ler(str(q.get("chave") or ""))
+            g = cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_GRAYSCALE) if cs and b else None
+            if g is None:
+                continue
+            x, y, w, h = max(cs, key=lambda c: c[2] * c[3])[:4]
+            m = g[int(max(0, y) * g.shape[0]):int((y + h) * g.shape[0]) + 1, int(max(0, x) * g.shape[1]):int((x + w) * g.shape[1]) + 1]
+            if min(m.shape) >= 8:
+                olhos = None
+                if m.shape[1] >= 40:
+                    g2 = cv2.equalizeHist(cv2.resize(m, (200, int(200 * m.shape[0] / m.shape[1])), interpolation=cv2.INTER_CUBIC))
+                    g2 = g2[int(0.12 * g2.shape[0]):int(0.58 * g2.shape[0])]
+                    olho = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye_tree_eyeglasses.xml")
+                    olhos = len(olho.detectMultiScale(g2, 1.05, 4, minSize=(26, 26), maxSize=(80, 80))) >= 2
+                m = cv2.resize(m, (48, 48), interpolation=cv2.INTER_AREA)
+                out.append((float(q["t"]), float(cv2.Laplacian(m, cv2.CV_64F).var()), float(m.mean()), olhos))
+        return out
+    return medir
 
 
 def ouvinte(arm: armazem_b.Armazem, analises: dict):
@@ -1142,6 +1174,12 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
     # 16/12 (onda 8): apoio por frase. `busca` vira `m` antes do resolvedor (que exige `m`); cobertura sem `m` que não achou
     # imagem sai com aviso. Vale para toda direção que passa aqui (a guardada já vem com `m`: nada muda).
     rastro_apoio = apoio_por_frase(d, catalogo, buscar_broll)
+    if nova and cena_hoje is not False:             # 23/12: e a fala de comida que ficou sem imagem ganha a da prateleira da casa, de graça
+        from motor.etapas import broll_frase as BF
+        try:
+            rastro_apoio = [*rastro_apoio, *BF.oferecer_apoio(d, catalogo, getattr(buscar_broll, "fora", None))]
+        except Exception as e:  # noqa: BLE001 - a oferta é a mais: a direção segue com o apoio que tem
+            log.warning("a oferta de apoio não rodou (%s: %s)", type(e).__name__, e)
     soltas = _sem_familia_solta(d)                  # fecho da onda 8: escolha do acervo sem id que ninguém sorteou sai, com aviso
     # 16/12 (fechamento da onda 6, achado do revisor): o corte no vale ouve com o Silero só na direção NOVA, e o EDL leva a marca
     # (origem.ouvido_onda6) para a montagem e a conferência ouvirem igual. Direção guardada re-resolve por volume, como foi entregue.
@@ -2017,7 +2055,7 @@ def rodar(ctx) -> dict:
     entrada = ctx.job.get("entrada") or {}
     # 21/12 (prova 17): volta_final entra na correção (antes ficava de fora e a volta final grátis caía no teto do diretor pago)
     correcao = {k: entrada[k] for k in ("corrigir_qa", "reprovacao", "versao_anterior", "trocar_trilha", "t_player", "repetiu",
-                                         "volta_final", "consertar_entregue", "rodada") if k in entrada} or None
+                                         "volta_final", "consertar_entregue", "reencaixar", "rodada") if k in entrada} or None
     indice = arm.ler_json(f"projetos/{p}/direcoes.json", padrao={"por_entrada": {}, "ultima": 0})
     indice["ultima"] = max(int(indice.get("ultima", 0)), maior_versao(ctx.con, p))   # 29/11: nunca reaproveita o número de uma versão que existe
     chave = _hash(orcamento.estimar_tokens(cat_txt), armazem_b_hash(cat_txt), pedido, correcao)
@@ -2041,7 +2079,9 @@ def rodar(ctx) -> dict:
         return _trocar_trilha(ctx, arm, indice, chave, correcao, catalogo=catalogo, pedido=pedido_res, nome_projeto=nome)
     if correcao and correcao.get("consertar_entregue"):     # 22/12: régua nova depois da entrega; nunca chama o diretor
         return consertar_entregue(ctx, arm, indice, chave, {**correcao, "pedidos": vivos})
-    escuta_as_cegas_que_falta(ctx, arm, p)                  # depois dos dois caminhos de cima, que prometem não gastar com o cérebro
+    pedido_da_equipe = bool((correcao or {}).get("reencaixar"))      # 23/12: a mesma direção com as regras de hoje; nunca gasta
+    if not pedido_da_equipe:
+        escuta_as_cegas_que_falta(ctx, arm, p)              # depois dos dois caminhos de cima, que prometem não gastar com o cérebro
     edl_ant = None
     if correcao and correcao.get("versao_anterior"):
         n_ant = int(str(correcao["versao_anterior"]).lstrip("v") or 0)
@@ -2071,7 +2111,11 @@ def rodar(ctx) -> dict:
     if edl_ant is not None and classe != "recriacao":       # 23/12: correção de filme de antes não troca a abertura nem a piada dele
         correcao["cena_hoje"] = cena_de_hoje(edl_ant)
     reencaixada = None                                        # 22/12: a direção já paga, encaixada de novo com a régua de hoje
-    if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
+    if pedido_da_equipe:
+        reencaixada = _reencaixar(ctx, arm, correcao, catalogo=catalogo, cat_txt=cat_txt, pedido=pedido_res, edl_ant=edl_ant, nome_projeto=nome)
+        if reencaixada is None:
+            return sem_versao(ctx, p, correcao, "encaixar de novo a direção desta versão não deu num filme melhor", DirecaoGuardada.nome)
+    elif correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
         # 17/12 (onda 12): só imagem, legenda, cor ou som de fundo barraram: nenhuma volta troca a lista de voz (o conserto local
         # age sem diretor; se o diretor for inevitável, ele recebe a fala travada). Lida do relatório completo da versão.
         if fala_travada_da_correcao(arm, p, correcao):
@@ -2577,13 +2621,18 @@ def itens_perdidos(edl: dict | None) -> list[str]:
             and (i.get("entrou") is False or i.get("desistido") or PA._efeito_no_edl(edl, i) is None)]
 
 
-def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None) -> bool:
-    """O filme barrou por ideia que a direção escreveu e o encaixe de antes perdeu? Uma vez por régua (`resolvedor.ENCAIXE`)."""
+def vale_reencaixar(edl_ant: dict | None, d_ant: dict | None, qa: dict | None, *, pedido_da_equipe: bool = False) -> bool:
+    """O filme barrou por ideia que a direção escreveu e o encaixe de antes perdeu? Uma vez por régua (`resolvedor.ENCAIXE`).
+    23/12: quando a equipe pede (rota `reencaixar`), basta a régua ser outra e a direção não ser escrita à mão: ela sabe que o que foi
+    mexido direto no EDL é refeito."""
     from motor.etapas import conserto_local
     from motor.etapas import resolvedor as RES
     o = (edl_ant or {}).get("origem") or {}
-    if not isinstance(d_ant, dict) or not d_ant.get("blocos") or o.get("manual") or o.get("encaixe") == RES.ENCAIXE or \
-            str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or o.get("editado_no_lugar") or conserto_local.veio_de_fora(edl_ant):
+    if not isinstance(d_ant, dict) or not d_ant.get("blocos") or o.get("manual") or o.get("encaixe") == RES.ENCAIXE:
+        return False
+    if pedido_da_equipe:
+        return True
+    if str(o.get("cerebro") or "") not in CEREBROS_DA_DIRECAO or o.get("editado_no_lugar") or conserto_local.veio_de_fora(edl_ant):
         return False
     return "pedido_atendido" in conserto_local.checagens_que_barram(qa or {}) and bool(itens_perdidos(edl_ant))
 
@@ -2595,8 +2644,11 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
     from motor.etapas import conserto_local as CL
     p, d_ant = ctx.projeto, correcao.get("direcao_anterior")
     try:
-        if not vale_reencaixar(edl_ant, d_ant, _qa_da_versao(arm, p, correcao)):
+        pedido_da_equipe = bool(correcao.get("reencaixar"))
+        if not vale_reencaixar(edl_ant, d_ant, _qa_da_versao(arm, p, correcao), pedido_da_equipe=pedido_da_equipe):
             return None
+        # 23/12: a abertura e a piada de hoje entram, a não ser que o dono já tenha aprovado um filme deste projeto com as de antes
+        correcao = {**correcao, "cena_hoje": cena_de_hoje(edl_ant) or not _tem_aprovada(ctx.con, p)}
         r = _dirigir(DirecaoGuardada(d_ant), Loja(), catalogo, cat_txt, pedido, ler_analises(arm, p), arm, ctx, correcao, nome_projeto=nome_projeto)
         # a fala que o encaixe de antes tirava por estar colada (e que hoje espera o diretor, por causa da janela) sai como saía: esta
         # volta é grátis e não abre outra direção paga
@@ -2627,14 +2679,23 @@ def _reencaixar(ctx, arm, correcao: dict, *, catalogo: dict, cat_txt: str, pedid
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem="Tentei encaixar de novo a direção que já existe e não deu; sigo com o conserto.",
                      dados={"detalhe": f"{type(e).__name__}: {str(e)[:400]}"})
         return None
-    fica = not nao and set(sao) < set(eram)                    # nenhuma ideia que já estava no filme sai para outra entrar
+    fica = not nao and (set(sao) < set(eram) or (pedido_da_equipe and set(sao) <= set(eram)))      # nenhuma ideia que já estava no filme sai para outra entrar
     por = {str(i.get("id")): i for i in (r["edl"].get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict)}
     banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao",
-                 mensagem=("A direção que já existe foi encaixada de novo, sem custo: " + f"{len(eram) - len(sao)} ideia(s) que faltavam entraram.") if fica
+                 mensagem=("A direção que já existe foi encaixada de novo, sem custo" + (f": {len(eram) - len(sao)} ideia(s) que faltavam entraram."
+                                                                                         if len(sao) < len(eram) else ", com as regras de hoje.")) if fica
                  else "Encaixar de novo a direção que já existe " + (nao or "não traria as ideias que faltam") + "; sigo com o conserto.",
                  dados={"reencaixe": {"faltavam": eram, "faltam": {k: str((por.get(k) or {}).get("motivo") or (por.get(k) or {}).get("desistido") or "")[:200] for k in sao},
                                       "entraram": [{"id": k, "quando": i.get("quando")} for k, i in por.items() if i.get("entrou") and k not in sao]}})
     return r if fica else None
+
+
+def _tem_aprovada(con, p: str) -> bool:
+    from motor.conversa import acoes
+    try:
+        return bool(acoes._dados(con, p).get("aprovadas"))
+    except Exception:  # noqa: BLE001 - sem saber, o filme fica como era
+        return True
 
 
 def _herdar_fala_da_linhagem(arm, p: str, edl: dict, edl_ant: dict, correcao: dict, cfg) -> None:
@@ -2920,7 +2981,7 @@ def _conserto_local(ctx, arm, indice: dict, chave: str, correcao: dict, teto: in
     so_remontar = PASSOU_HOJE in feitos or any(str(f).startswith("pico real") or conserto_local.NOTA_MEDIR_ESTAB in str(f)
                                                  or conserto_local.NOTA_COR_DESTAQUE in str(f)
                                                  or conserto_local.NOTA_TITULO_EFEITO in str(f)
-                                                 or conserto_local.NOTA_CARTAO in str(f)
+                                                 or conserto_local.NOTA_CARTAO in str(f) or conserto_local.NOTA_NOME in str(f)
                                                  or conserto_local.NOTA_RECORTE in str(f) for f in feitos)   # 17/12: medir de novo; 21/12: cor do destaque; 22/12: sem texto atrás (só a origem muda)
     if not so_remontar and {k: x for k, x in novo.items() if k != "origem"} == {k: x for k, x in edl_ant.items() if k != "origem"}:
         banco.emitir(ctx.con, p, "etapa_progresso", etapa="direcao", mensagem=f"O conserto rápido não mudaria nada ({_rotulo(ctx, p, n_ant)}); o diretor assume.",

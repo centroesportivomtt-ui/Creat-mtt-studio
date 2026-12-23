@@ -43,7 +43,7 @@ def resolver(dados):
     from motor.etapas import catalogo
     from motor.memoria.loja import Loja
 
-    def rodar(clipes, *, hoje=True, mov=None, piada=True, efeito=True, funcao="piada", humor=False, resposta=RESPOSTA, ultima="F01.4", ate=None, sem_convite=False, **filme):
+    def rodar(clipes, *, hoje=True, mov=None, piada=True, efeito=True, funcao="piada", humor=False, resposta=RESPOSTA, ultima="F01.4", ate=None, sem_convite=False, saida=None, **filme):
         cat, _ = catalogo.montar(clipes, {"texto": "reel"}, "p_t")
         d = copy.deepcopy(direcao())
         d.update(gancho={"texto_tela": ["ASSADO OU GRELHADO?", "A CASA RESOLVE"], "troca": {"risca": "NADA A VER", "para": "OUTRA"}}, duracao_alvo=14, vel_fala=1.0)
@@ -53,6 +53,7 @@ def resolver(dados):
                        {"id": "B3", "funcao": "convite", "intensidade": 3, "falas": [{"id": ultima, **F}], "cobertura": [], "texto_tela": [], "chips": [], "saida": "corte_batida"}]
         if sem_convite:
             d["blocos"].pop()
+        d["blocos"][0]["saida"] = saida or "corte_batida"
         d["trilha"].update(drop_em=None, cala=[{"bloco": "B2", "palavra": "molho o quê"}] if piada else [])
         d["tipografia"] = dict(PAR)                      # o par existe desde 22/12: ele não diz que a direção é nova
         d.update(filme)
@@ -111,6 +112,34 @@ def test_o_produto_de_perto_sem_rosto_ja_prende_e_a_cena_vazia_nao(resolver):
     for tipo, fonte in (("produto", "C01"), ("ambiente", "C02")):
         fala = _clipe("a001", FALAS, 0.12, vazio_ate=6.0, cena={"t0": 0.0, "t1": 6.0, "tipo": tipo, "desc": "peça na bancada", "nota": 3})
         assert resolver([fala, entra])["planos"][0]["fonte"] == fonte, tipo
+
+
+def _medida(ruim_ate, *, nitidez=100.0, luz=50.0):
+    """A câmera ainda acertava foco e luz até `ruim_ate` no clipe da fala; o resto (e os outros clipes) é bom."""
+    return {"_rosto": lambda aid: [(k * 0.5, *((nitidez, luz) if aid == "a001" and k * 0.5 < ruim_ate else (500.0, 95.0))) for k in range(40)]}
+
+
+def test_capa_mole_ganha_um_trecho_calado_e_nitido_por_cima_e_a_voz_nao_perde_nada(resolver):
+    fala, calado = _clipe("a001", FALAS, 0.12), _clipe("a002", None, 0.24, dur=8.0)
+    edl = resolver([fala, calado], mov=_medida(3.0))
+    p, q = edl["planos"][:2]
+    assert (p["fonte"], q["fonte"]) == ("C02", "C01") and p["t1"] == q["t0"] and q["s0"] == pytest.approx(3.0)      # volta no primeiro quadro bom
+    v = edl["voz"][0]
+    assert v["s0"] < 2.0 and q["s0"] - q["t0"] == pytest.approx(v["s0"] - v["t0"], abs=0.02)                        # a sílaba e a boca no lugar
+    assert _altura(q, 0.12) >= 0.17 and "C02" in edl["origem"]["abertura"]["capa"]
+    assert resolver([fala, calado], mov=_medida(3.0), hoje=False)["planos"][0]["fonte"] == "C01"                    # filme de antes sai como era
+    assert resolver([fala, calado], mov=_medida(0.0))["planos"][0]["fonte"] == "C01"                                # capa boa: nada muda
+    moles = {"_rosto": lambda aid: [(k * 0.5, *((100.0, 50.0) if k < (6 if aid == "a001" else 14) else (500.0, 95.0))) for k in range(40)]}
+    assert resolver([fala, calado], mov=moles)["planos"][0]["fonte"] == "C01"                                       # o trecho calado também é mole: não serve
+
+
+@pytest.mark.parametrize("medida", [{"nitidez": 100.0, "luz": 95.0}, {"nitidez": 500.0, "luz": 50.0}])
+def test_capa_mole_sem_trecho_calado_parte_o_plano_e_nao_amplia_o_borrado(resolver, medida):
+    edl = resolver([_clipe("a001", FALAS, 0.09)], mov=_medida(3.0, **medida))
+    p, q = edl["planos"][:2]
+    assert (p["fonte"], q["fonte"]) == ("C01", "C01") and q["s0"] == pytest.approx(3.0) and q["s0"] - q["t0"] == pytest.approx(p["s0"], abs=0.02)
+    assert _altura(p, 0.09) < 0.12 and _altura(q, 0.09) >= 0.17                     # aberto enquanto está mole; aproxima no quadro bom
+    assert edl["origem"]["abertura"]["escuro"] == p["id"]                           # a luz dele é decidida só por ele (luz_rosto)
 
 
 def test_titulo_pronto_no_quadro_zero_em_linhas_curtas(resolver):
@@ -307,6 +336,108 @@ def test_sem_silencio_depois_da_resposta_entra_a_reacao_do_material(resolver):
             assert w["s0"] - w["t0"] == pytest.approx(v["s0"] - v["t0"], abs=0.02)
 
 
+def _so_sorri(desc="colega", emocao="AUGE: humor·energia 3·sorri", **cena):
+    fala = _clipe("a001", [*FALAS[:3], (13.95, "segura sogra que tem mais"), (18.6, "ei"), FALAS[3]], 0.12, dur=21.0)
+    fala["sinais"]["rostos"] = [r for r in fala["sinais"]["rostos"] if r["t"] < 16]
+    return fala, _clipe("a002", None, 0.2, dur=5.0, cena={"t0": 0.5, "t1": 4.5, "tipo": "impacto", "desc": desc, "nota": 4, "emocao": emocao, **cena})
+
+
+def test_a_reacao_de_outra_pessoa_e_rosto_inteiro_de_olhos_abertos_e_sem_mostrar_a_marca(resolver):
+    """23/12 (açougue, 52,3 s): o auge da piada cortava para o colega de olhos fechados, abrindo o jaleco para mostrar a camisa da loja."""
+    olhos = lambda aberto: {"_rosto": lambda aid: [(k * 0.5, 500.0, 95.0, aberto or aid != "a002") for k in range(40)]}      # noqa: E731
+
+    def reage(ri, **k):
+        return any("o riso da piada segue" in a and "sobre C02" in a for a in resolver([_so_sorri()[0], ri], ate="segura sogra", **k)["origem"]["avisos"])
+    assert reage(_so_sorri()[1]) and reage(_so_sorri()[1], mov=olhos(True))
+    assert not reage(_so_sorri()[1], mov=olhos(False))
+    assert not reage(_so_sorri("colega abre o casaco e revela a camisa com logo da loja")[1])
+    assert not reage(_so_sorri(emocao="AUGE: humor·energia 3·olha")[1])               # humor na cena, mas ninguém diz que ela ri
+    canto = _so_sorri()[1]
+    for r in canto["sinais"]["rostos"]:
+        r["caixas"][0][0] = 0.8                                                      # meio rosto fora do quadro
+    assert not reage(canto)
+
+
+@pytest.mark.parametrize("desc, segue", [("quem filma repete o nome e ele ri", True), ("conta a história e ri", False)])
+def test_o_riso_fica_em_quem_contou_quando_a_voz_seguinte_e_de_quem_filma(resolver, desc, segue):
+    fala, ri = _so_sorri()
+    fala["visao"]["momentos"] = [{"t0": 12.0, "t1": 18.0, "tipo": "impacto", "desc": desc, "nota": 5, "emocao": "AUGE: humor·energia 4·sorriso aberto"}]
+    edl = resolver([fala, ri], ate="segura sogra")
+    e, riso, p = _resposta(edl)
+    assert p["fonte"] == "C01" and riso >= 1.0 and (p["t1"] >= e["ate"] - 0.3) == segue
+    if segue:                                                                       # e só enquanto o rosto está inteiro no quadro
+        for r in fala["sinais"]["rostos"]:
+            if r["t"] >= 14.0:
+                r["caixas"][0][0] = 0.95
+        assert _resposta(resolver([fala, ri], ate="segura sogra"))[2]["t1"] < e["ate"] - 0.3
+
+
+def test_a_aproximacao_acompanha_o_rosto_que_anda_e_abre_quando_ele_nao_cabe():
+    """23/12 (açougue, 40,4 a 41,9 s): zoom parado de 1,18 e a pessoa andando para a esquerda; meio rosto ficou fora por 1,5 s."""
+    def plano(anda, kf=((0, 1.0, 0.6, 0.4), (0.1, 1.15, 0.6, 0.4), (1, 1.2, 0.6, 0.4)), w=0.16, x=0.55):
+        r = _r({}, [])
+        r.formato = {"w": 1080, "h": 1920}
+        r.an["a1"]["sinais"]["rostos"] = [{"t": k * 0.5, "caixas": [[max(0.02, x - anda * k * 0.5), 0.3, w, 0.14]]} for k in range(20)]
+        p = {"id": "P1", "fonte": "C01", "t0": 0.0, "t1": 3.0, "s0": 0.0, "vel": 1.0, "enquadre": [list(k) for k in kf]}
+        antes = r._rosto_cortado("C01", 0.0, 3.0, p["enquadre"])
+        r._rosto_inteiro({"planos": [p]})
+        return antes, r._rosto_cortado("C01", 0.0, 3.0, p["enquadre"]), p["enquadre"], r.avisos
+    antes, depois, kf, av = plano(0.14)
+    assert antes > 0.03 and depois <= 0.005 and max(k[1] for k in kf) == 1.2 and "acompanha" in av[0]
+    antes, depois, kf, av = plano(0.0, w=0.5, x=0.25)
+    assert antes > depois and max(k[1] for k in kf) == 1.0 and "aberto" in av[0]
+    assert plano(0.0)[2] == [[0, 1.0, 0.6, 0.4], [0.1, 1.15, 0.6, 0.4], [1, 1.2, 0.6, 0.4]]      # ninguém cortado: nada muda
+
+
+def test_a_capa_foge_da_piscada(resolver):
+    """23/12 (açougue): o trecho calado da capa abria nos quadros em que a pessoa piscava."""
+    fala, calado = _clipe("a001", FALAS, 0.12), _clipe("a002", None, 0.24, dur=8.0)
+
+    def capa(fechados):
+        base = _medida(3.0)["_rosto"]
+        return resolver([fala, calado], mov={"_rosto": lambda aid: [(*m, not (aid == "a002" and fechados(m[0]))) for m in base(aid)]})["planos"][0]["s0"]
+    assert capa(lambda t: False) == pytest.approx(0.0) and capa(lambda t: t < 2.0) == pytest.approx(2.0)      # há outro quadro: olhos abertos primeiro
+    assert capa(lambda t: True) == pytest.approx(0.3)                                                        # não há: começa depois da piscada
+
+
+def test_os_olhos_da_capa_sao_medidos_no_quadro_guardado(tmp_path):
+    import cv2
+    from motor.etapas import direcao as DIR
+    q = np.full((640, 360, 3), 90, np.uint8)
+    cv2.imwrite(str(tmp_path / "q.jpg"), q)
+    arm = type("A", (), {"caminho": lambda s, c: tmp_path / c, "caminho_local": lambda s, c: tmp_path / c, "provedor": None})()
+    an = {"a": {"sinais": {"rostos": [{"t": 1.0, "caixas": [[0.3, 0.3, w, 0.2]]}]}, "derivados": {"quadros_chave": [{"t": 1.0, "chave": "q.jpg"}]}} for w in (0.3,)}
+    [m] = DIR._rosto_medido(arm, an)("a")
+    assert m[0] == 1.0 and m[3] is False                                             # rosto grande sem olho nenhum achado
+    an["a"]["sinais"]["rostos"][0]["caixas"][0][2] = 0.08
+    assert DIR._rosto_medido(arm, an)("a")[0][3] is None                             # pequeno demais para saber
+
+
+def test_o_clarao_do_auge_nao_lava_o_quadro_que_ja_e_claro():
+    from motor.etapas.montagem import fx as FX
+    e = {"tipo": "bloom", "t": 0.0, "dur": 0.5, "forca": 0.7}
+    claro, escuro = (np.full((400, 300, 3), v, np.uint8) for v in (205, 60))
+    sobe = lambda q, x: float(FX.aplicar(q.copy(), 0.25, [x], []).mean()) - float(q.mean())      # noqa: E731
+    novo = {**e, "params": {"claro": 0.3}}
+    assert sobe(claro, novo) < 0.5 * sobe(claro, e) and sobe(escuro, novo) == sobe(escuro, e)
+
+
+def test_reacao_de_quem_vem_andando_comeca_com_o_rosto_perto(resolver):
+    """23/12 (açougue): a reação abria com a pessoa ainda longe, o rosto atrás da letra gigante. Parada, segue no melhor quadro."""
+    fala = _clipe("a001", [*FALAS[:3], (13.95, "segura sogra que tem mais"), (18.6, "ei"), FALAS[3]], 0.12, dur=21.0)
+    fala["sinais"]["rostos"] = [r for r in fala["sinais"]["rostos"] if r["t"] < 16]
+
+    def comeco(anda):
+        ri = _clipe("a002", None, 0.2, dur=5.0, cena={"t0": 0.5, "t1": 4.5, "tipo": "impacto", "desc": "colega", "nota": 4, "emocao": "AUGE: humor·energia 3·sorri"})
+        for r in ri["sinais"]["rostos"] if anda else ():
+            r["caixas"][0][2:] = [v * (0.7 + 0.4 * r["t"]) for v in r["caixas"][0][2:]]
+            r["caixas"][0][0] = 0.5 - r["caixas"][0][2] / 2                           # no meio do quadro
+        edl = resolver([fala, ri], ate="segura sogra")
+        q = next(x for x in edl["planos"] if abs(x["t0"] - _resposta(edl)[2]["t1"]) < 0.02 and x["fonte"] == "C02")
+        return q["s0"], q["s0"] + q["t1"] - q["t0"]
+    assert comeco(True)[0] > comeco(False)[0] + 0.2 and comeco(True)[1] <= 5.0
+
+
 def test_resposta_dita_duas_vezes_vale_a_ultima(resolver):
     clipe = _clipe("a001", [*FALAS[:2], (12.0, "tem segura sogra sim então segura sogra"), FALAS[3]], 0.12)
     e, riso, _ = _resposta(resolver([clipe]))
@@ -369,19 +500,23 @@ def test_troca_de_musica_e_ajuste_seguem_a_versao_de_onde_vieram(app_conversa, t
 
 
 # ---------------------------------------------------------------- 6. o trecho morto
+PARADO = [[0, 1.0, 0.5, 0.45], [1, 1.0, 0.5, 0.45]]
+
+
 def _planos():
-    return [{"_clipe": "C01", "fonte": "C01", "t0": 0.0, "t1": 2.0, "s0": 1.0, "vel": 1.0, "bloco": "B1", "_cob": True},
-            {"_clipe": "C01", "fonte": "C01", "t0": 2.0, "t1": 2.4, "s0": 7.0, "vel": 1.0, "bloco": "B1"},
-            {"_clipe": "C02", "fonte": "C02", "t0": 2.4, "t1": 5.0, "s0": 6.0, "vel": 1.0, "bloco": "B2"},
-            {"_clipe": "C02", "fonte": "C02", "t0": 5.0, "t1": 7.0, "s0": 9.0, "vel": 1.0, "bloco": "B2"}]
+    return [{"_clipe": "C01", "fonte": "C01", "t0": 0.0, "t1": 2.0, "s0": 1.0, "vel": 1.0, "bloco": "B1", "_cob": True, "enquadre": PARADO},
+            {"_clipe": "C01", "fonte": "C01", "t0": 2.0, "t1": 2.4, "s0": 7.0, "vel": 1.0, "bloco": "B1", "enquadre": PARADO},
+            {"_clipe": "C02", "fonte": "C02", "t0": 2.4, "t1": 5.0, "s0": 6.0, "vel": 1.0, "bloco": "B2", "enquadre": PARADO},
+            {"_clipe": "C02", "fonte": "C02", "t0": 5.0, "t1": 7.0, "s0": 9.0, "vel": 1.0, "bloco": "B2", "enquadre": PARADO}]
 
 
-def _r(mov, ditas):
+def _r(mov, ditas, falas={}):
     r = object.__new__(R.Resolvedor)
     r.avisos, r.mov = [], mov
     r.clipe = {c: {"id": c, "arquivo": f"a{i}"} for i, c in enumerate(("C01", "C02"), 1)}
     r.an = {a: {"midia": {"duracao": 30.0, "w": 1080, "h": 1920}, "derivados": {}, "sinais": {}} for a in ("a1", "a2")}
     r._palavras_filme = lambda L: ditas
+    r.pal = lambda cid: falas.get(cid, [])
     return r
 
 
@@ -406,6 +541,46 @@ def test_cauda_borrada_depois_da_ultima_palavra_tambem_sai():
     pl[0].update(t0=0.0, t1=2.4, s0=5.0)
     _r({"a1": _serie(30, [(6.5, 8.0)]), "a2": _serie(30)}, DITAS[:1] + DITAS[1:])._sem_trecho_morto(pl, None)
     assert pl[0]["t1"] == pytest.approx(1.88) and pl[1]["t0"] == pytest.approx(1.88) and pl[1]["s0"] == pytest.approx(6.0 - 0.52)
+
+
+def test_a_imagem_que_cobre_a_fala_nao_comeca_na_camera_virando():
+    pl = [dict(_planos()[0], s0=6.6), _planos()[2]]
+    r = _r({"a1": _serie(30, [(6.5, 7.0)])}, DITAS)
+    r._cobertura_sem_chicote(pl)
+    assert pl[0]["s0"] == pytest.approx(7.0) and pl[1]["s0"] == 6.0                  # a fala não anda
+    pl[0]["s0"] = 6.6
+    r.an["a1"]["midia"]["duracao"] = 8.7                                            # a gravação acaba antes: fica como estava
+    r._cobertura_sem_chicote(pl)
+    assert pl[0]["s0"] == 6.6
+    for dita, s0 in ((8.8, 6.6), (9.4, 7.0)):                                       # andar traria a boca dizendo o que o filme não toca
+        pl[0]["s0"] = 6.6
+        _r({"a1": _serie(30, [(6.5, 7.0)])}, DITAS, {"C01": [[dita, dita + 0.4, "outra", 0.9]]})._cobertura_sem_chicote(pl)
+        assert pl[0]["s0"] == pytest.approx(s0), dita
+
+
+def test_o_trecho_morto_nunca_e_coberto_por_boca_falando_sem_voz():
+    mov = {"a1": _serie(30, [(6.5, 8.0)]), "a2": _serie(30)}
+    fontes = lambda falas: (lambda pl: (_r(mov, DITAS, falas)._sem_trecho_morto(pl, None), [(p["fonte"], p["t1"]) for p in pl])[1])(_planos())      # noqa: E731
+    frase = [5.5, 5.95, "outra", 0.9]                         # quem entra diria, mudo, uma frase que o filme não toca: o de antes segura
+    assert fontes({"C02": [frase]})[:2] == [("C01", 2.4), ("C02", 5.0)]
+    assert len(fontes({"C02": [frase], "C01": [[3.1, 3.5, "mais", 0.9]]})) == 4      # nenhum dos dois está calado: fica como estava
+
+
+def test_pedaco_de_fala_de_um_olhar_nao_troca_de_escala():
+    pl = _planos()[2:]
+    pl[0].update(t0=0.0, t1=4.6, enquadre=[[0, 1.08, 0.5, 0.4], [1, 1.08, 0.5, 0.4]])
+    pl.insert(1, dict(pl[0], t0=4.6, t1=5.0, s0=8.4, enquadre=[[0, 1.0, 0.6, 0.4], [1, 1.0, 0.6, 0.4]]))
+    pl[2]["enquadre"] = [[0, 1.14, 0.5, 0.4], [1, 1.0, 0.5, 0.4]]
+    _r({}, [[0.1, 4.9, "um", "B2"], DITAS[2]])._sem_trecho_morto(pl, None)
+    assert [p["enquadre"][0][1] for p in pl] == [1.08, 1.14, 1.14] and pl[1]["enquadre"][0][2] == 0.6      # o rosto dele fica no centro dele
+
+
+def test_lasca_de_arredondamento_nao_vira_plano():
+    pl = _planos()
+    pl[1].update(t0=2.0, t1=2.0004)
+    pl[2].update(t0=2.0004)
+    _r({}, DITAS)._sem_trecho_morto(pl, None)
+    assert [p["t0"] for p in pl] == [0.0, 2.0, 5.0]
 
 
 def test_o_que_tem_fala_o_riso_e_o_apoio_nao_sao_trecho_morto():
@@ -451,6 +626,19 @@ def test_resposta_gigante_na_zona_segura_e_fora_do_rosto(rosto):
     assert len(pi["figuras"]) >= 6
     if rosto:
         assert not [f for f in pi["figuras"] if rosto[0] < f["x"] < rosto[2] and rosto[1] < f["y"] < rosto[3]]
+
+
+@pytest.mark.parametrize("texto", ["SEGURA SOGRA", "FOGE SOBRINHO", "TOMA PADRINHO"])
+def test_nenhuma_linha_da_resposta_corta_o_pe_da_outra_e_a_graca_e_a_maior(texto):
+    """23/12 (açougue, 52,2 s): giradas para lados opostos, o contorno da linha de baixo passava sobre o pé da de cima, e a última saía menor."""
+    c = EF.compor_piada(texto, "MOLHO", "bowlby", EF.cores_da_piada(EDL), 1080, 1920, [(360, 400, 660, 840)])
+    for a, b in zip(c["itens"], c["itens"][1:]):
+        for x in (-1, 1):
+            x *= min(a["w"], b["w"]) / 2 - max(a["fora"], b["fora"])
+            tan = lambda i: x * np.tan(np.radians(i["giro"]))      # noqa: E731, B023
+            assert b["y"] - b["h"] / 2 + tan(b) >= a["y"] + a["h"] / 2 - a["fora"] + tan(a), (a["txt"], b["txt"])
+            assert b["y"] - b["h"] / 2 - tan(b) >= a["y"] + a["h"] / 2 - a["fora"] - tan(a), (a["txt"], b["txt"])
+    assert c["itens"][-1]["px"] >= max(i["px"] for i in c["itens"][1:])
 
 
 def test_o_master_4k_sorteia_os_mesmos_lugares():
@@ -518,6 +706,15 @@ def test_linhas_e_figuras():
 
 
 # ---------------------------------------------------------------- o texto do diretor
+def test_as_regras_do_dono_chegam_ao_diretor_dentro_do_teto():
+    from motor.cerebro import orcamento
+    from motor.etapas import direcao as DIR
+    from motor.memoria.loja import Loja
+    sistema, _, _ = DIR.montar_prompt(Loja(), "", {"texto": "reel"})
+    assert "gancho nos 2 primeiros segundos" in sistema and "a cronologia do dia fica coerente" in sistema and "quadro 0" in sistema
+    assert orcamento.estimar_tokens(sistema) <= DIR.TETO_SISTEMA
+
+
 def test_o_diretor_so_le_sobre_piada_quando_o_material_tem_uma():
     from motor.etapas import direcao as DIR
     from motor.etapas import leitura_fala as LF
@@ -526,3 +723,22 @@ def test_o_diretor_so_le_sobre_piada_quando_o_material_tem_uma():
     _, _, com = DIR.montar_prompt(Loja(), cat, {"texto": "reel"})
     _, _, sem = DIR.montar_prompt(Loja(), cat.replace(" · piada", ""), {"texto": "reel"})
     assert com == sem + "\n" + DIR.PIADA_TXT or DIR.PIADA_TXT in com and DIR.PIADA_TXT not in sem
+
+
+def test_transicao_do_bloco_toca_no_corte_e_nao_antes_dele(resolver):
+    """23/12 (açougue): o bloco seguinte anda até a batida; a transição tocava 0,15 s antes e o plano que saía voltava à tela."""
+    def longe(hoje):
+        edl = resolver([_clipe("a001", FALAS, 0.2)], hoje=hoje, piada=False, saida="chicote")
+        t = next(f["t"] for f in edl["fx"] if f.get("nome") == "chicote")
+        return min(abs(p["t0"] - t) for p in edl["planos"])
+    assert longe(True) < 0.002 < 0.03 < longe(False)
+
+
+def test_legenda_nao_escreve_por_cima_da_resposta_gigante():
+    """23/12 (açougue): a palavra solta antes da resposta («ou ENTÃO segura sogra») segurava a página inteira no ar, em cima dela."""
+    from motor.etapas.montagem import overlay as OV
+    pal = [[9.0, 9.4, "tem", 0, 0], [9.4, 9.9, "molho", 0, 0], [10.0, 10.1, "então", 0, 2], [10.1, 10.4, "segura", 0, 0], [10.4, 11.0, "sogra", 0, 0], [12.5, 12.9, "gostou", 0, 2]]
+    edl = {"origem": {"piada": {"efeito": "ef_B2_0"}}, "efeitos": [E_], "motion": [], "planos": [],
+           "legendas": {"palavras": pal, "leitura": "2212"}}
+    assert OV.ditas_na_tela(edl, pal) == {2, 3, 4}
+    assert 2 not in OV.ditas_na_tela({**edl, "origem": {}}, pal)          # sem a piada marcada, a conta de sempre

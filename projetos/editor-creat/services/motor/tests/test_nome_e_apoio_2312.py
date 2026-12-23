@@ -5,7 +5,6 @@ import types
 
 import pytest
 
-from motor.etapas import broll_frase as BF
 from motor.etapas import camadas as CAM
 from motor.etapas import produto_falado as PF
 from motor.etapas import texto_dito as TD
@@ -177,69 +176,80 @@ def test_nomes_de_produto_le_o_nome_partido_e_o_outro_nome_do_corte():
 
 
 # ---------------------------------------------------------------- a imagem sai com a palavra dela
-def _com_apoio(rabo=("que", "nós", "temos"), t1=6.0):
-    pal, t = [], 3.0
-    for w in ("aquele", "churrasquinho", "brasileiro", *rabo):
-        pal.append([round(t, 2), round(t + 0.4, 2), w])
-        t += 0.4
-    return {"duracao": 8.0, "origem": {}, "legendas": {"palavras": pal}, "motion": [], "fontes": {},
-            "voz": [{"id": "V1", "fonte": "C01", "s0": 10.0, "s1": 16.0, "t0": 0.0, "t1": 6.0, "vel": 1.0, "texto": "x"}],
-            "planos": [{"id": "P1", "bloco": "B1", "fonte": "C01", "t0": 0.0, "t1": 3.2, "s0": 10.0, "vel": 1.0},
-                       {"id": "P2", "bloco": "B1", "fonte": "Aaaaaaaaaaa", "origem": "apoio", "t0": 3.2, "t1": t1, "s0": 0.15, "vel": 0.95, "etiqueta": {"pt": "churrasco"}}]}
+def test_a_cauda_da_imagem_para_onde_a_frase_abre_outra_oracao():
+    from test_apoio_externo import _res
+    rv = _res()
+    for hoje, rabo, z in (
+            (True, "que nós temos", 4.15),          # a frase abre outra oração: a tela volta para quem fala, 0,25 s depois de «brasileiro»
+            (False, "que nós temos", 4.8),          # filme de antes sai como era: a imagem ia até o fim da frase
+            (True, "do seu domingo.", 4.8),         # a frase inteira ainda é da coisa: a imagem fica até o fim dela
+            (True, "na mesa e a gente", 4.5),       # «na mesa» é da coisa; «e a gente», não
+            (True, "", 4.15)):
+        rv.cena_hoje = hoje
+        ws = [[round(3.0 + 0.3 * i, 2), round(3.3 + 0.3 * i, 2), w, "B1"] for i, w in enumerate(("aquele churrasquinho brasileiro " + rabo).split())]
+        rv._palavras_filme = lambda L, ws=ws: ws
+        assert rv._faixa_do_apoio("apoio", 3.3, 3.3, 5.3, 2.0, 9.0, None, fim=3.9, coisa="churrasco")[1] == pytest.approx(z), rabo
 
 
-def test_a_imagem_sai_no_fim_da_expressao_e_quem_fala_volta_em_sincronia():
-    edl = _com_apoio()
-    [nota] = BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"})
-    p, volta = edl["planos"][1:]
-    assert p["origem"] == "apoio" and p["t1"] == pytest.approx(4.45) and "4,45 s" in nota        # a palavra acaba em 4,2 s
-    assert volta["fonte"] == "C01" and "origem" not in volta and (volta["t0"], volta["t1"]) == (p["t1"], 6.0)
-    assert volta["s0"] == pytest.approx(10.0 + volta["t0"])                                       # a boca bate com a voz
-
-
-def test_o_resto_do_nome_da_coisa_ainda_e_da_imagem():
-    """«churrasquinho brasileiro do fim de semana.»: a frase inteira é da coisa, e a imagem vai até o fim dela, como o resolvedor manda."""
-    for rabo in (("do", "fim", "de", "semana."), ("na", "sua", "casa")):
-        edl = _com_apoio(rabo, t1=4.2 + 0.4 * len(rabo))
-        antes = copy.deepcopy(edl)
-        assert BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"}) == [] and edl == antes
-    edl = _com_apoio(("na", "brasa", "e", "a", "gente"))                                           # «na brasa» é da imagem; «e a gente» não
-    BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"})
-    assert edl["planos"][1]["t1"] == pytest.approx(5.25)
-
-
-def test_entre_duas_imagens_coladas_nao_nasce_um_pisca_de_rosto():
-    def filme(t1):
-        edl = _com_apoio(t1=t1)
-        edl["planos"].append({**edl["planos"][1], "id": "P3", "fonte": "Abbbbbbbbbb", "t0": t1, "t1": 6.0})
-        return edl
-    edl = filme(5.05)                                                                             # sobrariam 0,6 s de rosto
-    antes = copy.deepcopy(edl)
-    assert BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"}) == [] and edl == antes
-    edl = filme(5.2)                                                                              # 0,75 s: é uma volta de verdade
-    assert BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"}) and [p["t1"] for p in edl["planos"]] == [3.2, 4.45, 5.2, 6.0]
-
-
-def test_a_imagem_fica_quando_a_sobra_e_so_um_respiro():
-    for edl in (_com_apoio((), t1=4.6), _com_apoio(("aí",), t1=4.8)):
-        antes = copy.deepcopy(edl)
-        assert BF.sair_com_a_palavra(edl, {"Aaaaaaaaaaa": "churrasquinho brasileiro"}) == [] and edl == antes
-    sem_voz = _com_apoio()
-    sem_voz["voz"] = []                                                                           # ninguém fala por baixo: não há a quem voltar
-    antes = copy.deepcopy(sem_voz)
-    assert BF.sair_com_a_palavra(sem_voz, {"Aaaaaaaaaaa": "churrasquinho brasileiro"}) == [] and sem_voz == antes
-
-
-def test_o_resolvedor_chama_as_duas_reguas_antes_da_grade():
-    edl = _com_apoio()
-    edl["formato"] = {"w": 1080, "h": 1920}
-    edl["motion"] = _close("PICANHA")["motion"]
-    ler = _leitura("Peças de Picanha na bancada")
-    ler["visao"]["momentos"][0].update(t0=10.0, t1=16.0)
-    R = types.SimpleNamespace(d={"blocos": []}, cat={}, _ancoras=[{"quem": "apoio de fora M901.1 (B1)", "achou": True, "ouvida": "churrasquinho brasileiro"}],
-                              mom={"M901.1": ({"id": "Aaaaaaaaaaa"}, {})}, clipe={"C01": {"arquivo": "a001"}}, an={"a001": ler})
+@pytest.mark.parametrize("hoje", [True, False])
+def test_o_resolvedor_chama_a_regua_do_nome_antes_da_grade_so_no_filme_de_hoje(hoje):
+    edl = {**_close("PICANHA"), "formato": {"w": 1080, "h": 1920}, "legendas": {"palavras": []}, "fontes": {}}
+    ler, f = _leitura("Peças de Picanha na bancada"), edl["planos"][0]["fonte"]
+    R = types.SimpleNamespace(d={"blocos": []}, cat={}, cena_hoje=hoje, clipe={f: {"arquivo": "a001"}}, an={"a001": ler})
     avisos = CAM.arrumar_com_tarjas(R, edl)
-    assert edl["planos"][1]["t1"] == pytest.approx(4.45) and any("PICANHA" in a and "saiu" in a or "fica só" in a for a in avisos)
+    assert any("PICANHA" in a and "saiu" in a or "fica só" in a for a in avisos) == hoje
+
+
+def test_o_close_do_produto_vem_para_a_palavra_escrita_na_tela():
+    """23/12 (açougue, 9,7 s): o nome gigante do peru entrava sobre quem fala e o peru só aparecia 1,3 s depois."""
+    def filme(desc="Close na embalagem da Picanha", **q):
+        planos = [{"id": "P1", "fonte": "C01", "t0": 0.0, "t1": 3.2, "s0": 5.0, "vel": 1.0}, {"id": "P2", "fonte": "C02", "t0": 3.2, "t1": 5.0, "s0": 0.5, "vel": 1.0, **q}]
+        edl = {**_close(planos=planos), "fx": [{"tipo": "gl", "t": 3.2}], "voz": [{"id": "V1", "fonte": "C01", "t0": 0.0, "t1": 5.0, "s0": 5.0, "s1": 10.0}]}
+        an = {**_leitura(desc), "midia": {"w": 1080, "h": 1920, "duracao": 6.0}}
+        av = PF.adiantar_produto(edl, lambda f: an if f == "C02" else None)
+        return [(p["t0"], p["t1"], p["s0"]) for p in edl["planos"]], edl["fx"][0]["t"], av
+    planos, t_fx, [aviso] = filme()
+    assert planos == [(0.0, 2.0, 5.0), (2.0, 5.0, 0.5)] and t_fx == 2.0 and "PICANHA" in aviso
+    parado = [(0.0, 3.2, 5.0), (3.2, 5.0, 0.5)]
+    assert filme("Close em um pacote de linguiça") == (parado, 3.2, [])              # o plano seguinte é de outro produto
+    assert filme(s0=4.5)[0][1] == (2.0, 5.0, pytest.approx(2.9))                     # a gravação acaba: começa antes na fonte
+    assert filme(fonte="C01")[2] == []                                              # sem leitura, ou a própria fala: fica
+
+
+def test_a_fala_sem_imagem_ganha_a_da_prateleira_e_nada_pago_e_chamado():
+    """23/12 (açougue: 4 apoios em 72 s): a oferta local, só com a prateleira da casa."""
+    from motor.etapas import broll_frase as BF
+    pedidos = []
+
+    class Fora:
+        pedido = {}
+
+        def proibido(self):
+            return None
+
+        def _na_prateleira(self, x, vistos):
+            pedidos.append(x["busca"])
+            return {"id": f"{len(pedidos):010d}", "provedor": "prateleira", "licenca": "cc0", "dur": 6.0}
+
+        def achar(self, *a):
+            raise AssertionError("a oferta não procura fora da casa")
+    enche = " ".join(["palavra"] * 20)
+    cat = {"clipes": [{"id": "C01", "falas": [{"id": "F1", "texto": f"olha o tempero {enche} chegou churrasco {enche} e tem batata"},
+                                               {"id": "F2", "texto": f"{enche} pega a cerveja"}, {"id": "F3", "texto": f"{enche} bom Natal"}]}]}
+
+    def dire(**k):
+        fala = lambda i, de, ate: {"id": i, "de": de, "ate": ate}      # noqa: E731
+        return {"tipo_video": "anuncio", "blocos": [{"id": "B1", "falas": [fala("F1", "olha o", "tem batata")], "cobertura": []},
+                                                    {"id": "B2", "falas": [fala("F2", "palavra", "a cerveja"), fala("F3", "palavra", "Natal")], "cobertura": []}], **k}
+    d = dire()
+    rastro = BF.oferecer_apoio(d, cat, Fora())
+    na = [(b["id"], c["sobre"], c["na_palavra"]) for b in d["blocos"] for c in b["cobertura"]]
+    assert na == [("B1", "F1", "churrasco"), ("B1", "F1", "batata"), ("B2", "F2", "cerveja")]      # nem na abertura, nem na despedida
+    assert len(rastro) == 3 and all(c["m"].startswith("M9") and c["apoio"] for b in d["blocos"] for c in b["cobertura"])
+    assert BF.oferecer_apoio(d, cat, Fora()) == []                                  # duas vezes não dobra
+    for outro in (dire(linguagem="comunicado_claro"), dire(tipo_video="depoimento")):
+        assert BF.oferecer_apoio(outro, cat, Fora()) == []
+    assert BF.oferecer_apoio(dire(), cat, None) == []
 
 
 # ---------------------------------------------------------------- o olho de IA pergunta no mesmo pedido
@@ -255,8 +265,7 @@ def test_o_olho_pergunta_do_nome_do_produto_antes_do_texto_criativo():
     assert not any("nome de produto" in p["motivo"] for p in olho_ia.pontos_de_risco(antes))
 
 
-def test_o_nome_sobre_outro_produto_e_aviso_ate_ter_conserto_local(tmp_path, dados, monkeypatch):
-    """Sem conserto local, a acusação com «bloqueia» iria para o diretor, que é pago: ela aparece no relatório e não segura o filme."""
+def test_o_nome_sobre_outro_produto_segura_o_filme_e_o_conserto_e_de_graca(tmp_path, dados, monkeypatch):
     import numpy as np
 
     from motor import config
@@ -267,7 +276,7 @@ def test_o_nome_sobre_outro_produto_e_aviso_ate_ter_conserto_local(tmp_path, dad
     monkeypatch.setenv("EDITOR_ANTHROPIC_KEY", "chave-de-teste-nao-usada")
     for k in ("EDITOR_REVISAO_IA", "EDITOR_REVISAO_TETO_USD", "EDITOR_MODELO_REVISAO", "EDITOR_VERTEX_KEY", "EDITOR_REVISAO_IA_PROVEDOR"):
         monkeypatch.delenv(k, raising=False)
-    defeito = {"quadro": "Q1", "tipo": "nome_no_produto_errado", "gravidade": "bloqueia", "confianca": 0.95, "descricao": "o nome está em cima da peça vizinha"}
+    defeito = {"quadro": "Q2", "tipo": "nome_no_produto_errado", "gravidade": "bloqueia", "confianca": 0.95, "descricao": "o nome está em cima da peça vizinha"}
     monkeypatch.setattr(olho_ia, "perguntar", lambda *a, **k: ({"resumo": "ok", "defeitos": [defeito]}, {"modelo": "x", "entrada": 1, "entrada_cache": 0, "saida": 1, "custo_usd": 0.01}))
     final = tmp_path / "final.mp4"
     final.write_bytes(b"filme")
@@ -275,5 +284,36 @@ def test_o_nome_sobre_outro_produto_e_aviso_ate_ter_conserto_local(tmp_path, dad
     c = qa.Conferencia(final, edl, config.carregar(), evidencias=tmp_path / "ev")
     c.quadro = lambda t: np.full((1920, 1080, 3), 90, np.uint8)
     r = olho_ia.checar(c)
-    assert r["ok"] and "em cima da peça vizinha" in r["detalhe"] and r["valor"]["defeitos"][0]["gravidade"] == "aviso"
-    assert CL.consertar_recorte(edl, r["valor"])[0] == [] and edl["motion"]        # nada vai para conserto nem para o diretor
+    assert not r["ok"] and r["valor"]["defeitos"][0]["gravidade"] == "bloqueia"
+    edl["sfx"] = [{"t": edl["motion"][0]["de"], "som": "chip", "g": -12}]
+    notas, sem = CL.consertar_recorte(edl, {"defeitos": [dict(r["valor"]["defeitos"][0], t=t) for t in (2.0, 2.4)]})
+    assert sem is None and len(notas) == 1 and edl["motion"] == []                 # dois quadros do mesmo nome: um conserto, nada para o diretor
+    r = olho_ia.checar(c)                                                          # acusou de novo e não há mais o que tirar: aviso, o filme sai
+    assert r["ok"] and r["valor"]["defeitos"][0]["gravidade"] == "aviso"
+
+
+# ---------------------------------------------------------------- a legenda também é nome em cima de peça
+def _fala_o_nome(**origem):
+    edl = {**_close(), "motion": [], "origem": origem,
+           "legendas": {"modelo": "legenda_cinetica", "y": 0.62, "palavras": [[1.9, 2.1, "aqui", 0, 0], [2.2, 2.4, "contra", 0, 0], [2.4, 2.7, "filé", 1, 0], [2.8, 3.0, "bovino", 0, 0]]}}
+    return edl, edl["planos"][0]
+
+
+def test_legenda_com_nome_de_produto_sobe_no_close_que_nao_diz_qual_peca_e():
+    edl, p = _fala_o_nome()
+    [aviso] = PF.nome_no_produto_certo(edl, lambda f: _leitura("Várias peças de contra filé e coxão duro"))
+    lg = edl["legendas"]
+    assert lg["y_trechos"] == [[p["t0"], p["t1"], PF.LEGENDA_ALTO_Y]] and "«contra filé»" in aviso
+    assert [w[3] for w in lg["palavras"]] == [0, 0, 0, 0]                          # o nome não é a palavra gigante
+    for texto in ("Close em contra filé", None):                                   # só a peça certa em quadro, ou ninguém leu: nada muda
+        edl, _ = _fala_o_nome()
+        assert PF.nome_no_produto_certo(edl, lambda f, x=texto: _leitura(x) if x else None) == [] and "y_trechos" not in edl["legendas"]
+    # o olho acusou a legenda: sobe de graça; acusou de novo e não há mais o que mudar: não segura o filme nem vai ao diretor pago
+    from motor.etapas import conserto_local as CL
+    edl, p = _fala_o_nome()
+    acusa = {"defeitos": [{"tipo": "nome_no_produto_errado", "t": 2.5, "gravidade": "bloqueia"}]}
+    assert CL.consertar_recorte(edl, acusa)[1] is None and edl["legendas"]["y_trechos"][0][2] == PF.LEGENDA_ALTO_Y
+    antes = copy.deepcopy(edl)
+    for ac in (acusa, {"defeitos": [{**acusa["defeitos"][0], "t": None}]}):
+        notas, sem = CL.consertar_recorte(edl, ac)
+        assert sem is None and edl == antes and all(CL.NOTA_NOME in n for n in notas)

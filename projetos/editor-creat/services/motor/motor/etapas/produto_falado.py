@@ -739,6 +739,43 @@ def _volta_para_quem_diz(edl: dict, p: dict) -> bool:
     return True
 
 
+ADIANTA_S, FICA_S = 1.6, 0.6         # até onde o close do produto anda para a palavra dele, e o que sobra do plano de quem fala
+
+
+def adiantar_produto(edl: dict, analise_de) -> list[str]:
+    """23/12 (açougue, 9,7 s): o nome do produto, gigante, sobre quem fala, com o balcão vazio, e o produto só aparecia 1,3 s depois. Quando o plano
+    seguinte é a cobertura que mostra o produto escrito na tela, o corte dela vem para a palavra dita. No lugar; -> avisos."""
+    avisos, planos = [], edl.get("planos") or []
+    for m in edl.get("motion") or []:
+        pr = m.get("props")
+        nomes = _nomes_de_produto(str(pr.get("titulo") or pr.get("texto") or "")) if m.get("modelo") in NOME_EM_TELA and isinstance(pr, dict) else set()
+        i = next((i for i, p in enumerate(planos[:-1]) if float(p["t0"]) <= float(m.get("de") or 0) < float(p["t1"])), None) if nomes else None
+        if i is None:
+            continue
+        p, q, t = planos[i], planos[i + 1], float(m["de"])
+        anda, vel, an = float(q["t0"]) - t, float(q.get("vel") or 1.0), analise_de(q.get("fonte")) if q.get("origem") != "apoio" else None
+        if not 0.15 < anda <= ADIANTA_S or t - float(p["t0"]) < FICA_S or not isinstance(an, dict) or any(x.get("rampa") or x.get("janela") for x in (p, q)):
+            continue
+        emenda = lambda v, x: v.get("fonte") == x.get("fonte") and abs((float(v["s0"]) - float(v["t0"])) - (float(x["s0"]) - float(x["t0"]))) < 0.1      # noqa: E731
+        mostra = lambda x, s: next((k for k in (an.get("visao") or {}).get("momentos") or [] if float(k.get("t0") or 0) <= s < float(k.get("t1") or 0)      # noqa: E731, B023
+                                    and k.get("tipo") == "produto" and _nomes_de_produto(str(k.get("desc") or "")) & nomes), None)      # noqa: B023
+        k, leva = mostra(q, float(q["s0"]) + 0.2), (float(q["t1"]) - t) * vel
+        if k is None or any(emenda(v, q) and float(v["t0"]) < float(q["t1"]) and float(v["t1"]) > float(q["t0"]) for v in edl.get("voz") or []):
+            continue
+        lim = min(float(k["t1"]) + 0.5, float((an.get("midia") or {}).get("duracao") or 0) - 0.1)
+        s0 = max(float(k["t0"]), min(float(q["s0"]), lim - leva))
+        a0, a1 = float(q["s0"]), float(q["s0"]) + (float(q["t1"]) - float(q["t0"])) * vel      # o que já estava no filme; no resto, nada de boca falando
+        if s0 + leva > lim + 1e-6 or any(min(b, y) - max(a, x) > 0.05 for a, b in _boca_falando(an) for x, y in ((s0, a0), (a1, s0 + leva))):
+            continue
+        for lista in ("fx", "sfx"):
+            for x in edl.get(lista) or []:
+                if abs(float(x.get("t") or -9) - float(q["t0"])) < 0.05:
+                    x["t"] = round(t, 3)
+        p["t1"], q["t0"], q["s0"] = t, t, round(s0, 4)
+        avisos.append(f"o plano {q['id']} entrou {_br(anda)} s antes: mostra o que «{pr.get('titulo') or pr.get('texto')}» diz")
+    return avisos
+
+
 def nome_no_produto_certo(edl: dict, analise_de) -> list[str]:
     """O texto de tela que nomeia um produto só fica onde a leitura do material garante que é ele: com quem fala em quadro, em cima do
     `ponto` do produto, ou num close que só mostra ele. Em close de outro produto, ou de vários sem saber qual é qual: o apoio que cobria a
@@ -811,7 +848,80 @@ def nome_no_produto_certo(edl: dict, analise_de) -> list[str]:
         else:
             CAM.tirar(edl, m)
             avisos.append(f"{m.get('id')} («{txt}») saiu: {porque}; a legenda diz a palavra")
+    return avisos + _legenda_no_produto(edl, analise_de)
+
+
+LEGENDA_ALTO_Y = 0.2                 # logo abaixo do topo da zona segura: no close da bancada é parede, não peça
+
+
+def _produtos_na_legenda(edl: dict):
+    """Cada produto que a legenda diz: (palavras dele, texto, {produto})."""
+    pal = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if len(w) >= 3]
+    dito = lambda a, b: " ".join(str(w[2]) for w in pal[a:b])      # noqa: E731
+    i = 0
+    while i < len(pal):
+        k = next((k for k in (1, 2, 3, 4) if i + k <= len(pal) and _nomes_de_produto(dito(i, i + k)) - _nomes_de_produto(dito(i + 1, i + k))), 0)
+        if k:
+            yield pal[i:i + k], dito(i, i + k), _nomes_de_produto(dito(i, i + k))
+        i += max(1, k)
+
+
+def _legenda_sobe(edl: dict, p: dict, ws: list) -> bool:
+    """A legenda do plano vai para o alto da tela e o nome do produto sai no tamanho das outras palavras. False: já estava, ou há outro texto lá."""
+    lg = edl["legendas"]
+    grande = [w for w in ws if len(w) > 3 and w[3]]
+    for w in grande:
+        w[3] = 0
+    a, b = round(float(p["t0"]), 3), round(float(p["t1"]), 3)
+    if any(x[2] <= LEGENDA_ALTO_Y and x[0] <= a and x[1] >= b for x in lg.get("y_trechos") or []) or any(
+            m.get("modelo") in (*NOME_EM_TELA, "gancho", "chip") and float(m["de"]) < b and float(m["ate"]) > a for m in edl.get("motion") or []):
+        return bool(grande)
+    from motor.etapas.montagem.rostos import _trocar_y_do_plano
+    lg["y_trechos"] = _trocar_y_do_plano(lg.get("y_trechos") or [], a, b, LEGENDA_ALTO_Y, float(lg.get("y") or 0.62))
+    return True
+
+
+def _legenda_no_produto(edl: dict, analise_de) -> list[str]:
+    """23/12 (açougue v23, 38,8 e 39,5 s): sem o rótulo, a própria legenda escrevia CONTRAFILÉ, gigante, em cima da peça vizinha. No close em
+    que não se sabe qual peça é a do nome, volta o take de quem diz, se ele mostra a pessoa ou a peça certa; senão a legenda do plano sobe
+    para o alto, fora das peças. No lugar; -> avisos."""
+    avisos, fmt = [], CAM._fmt(edl)
+    for ws, txt, nomes in list(_produtos_na_legenda(edl)):
+        t = (float(ws[0][0]) + float(ws[-1][1])) / 2
+
+        def onde(t=t, nomes=nomes):
+            p = next((p for p in edl.get("planos") or [] if float(p["t0"]) <= t < float(p["t1"])), None)
+            return p, _sobre_o_que({**p, "_fmt": fmt}, t, nomes, analise_de)[0] if p else "fala"
+        p, que = onde()
+        if que in ("fala", "certo"):
+            continue
+        planos = edl["planos"]
+        if _volta_para_quem_diz(edl, p):
+            if onde()[1] in ("fala", "certo"):
+                avisos.append(f"apoio do plano {p['id']} saiu: a legenda diz «{txt}» e a imagem não garante que é essa peça")
+                continue
+            edl["planos"] = planos
+        if _legenda_sobe(edl, p, ws):
+            avisos.append(f"legenda no alto em {_br(t)} s: a fala diz «{txt}» e a imagem mostra mais de uma peça")
     return avisos
+
+
+def tirar_nome_errado(edl: dict, t: float) -> list[str]:
+    """A conferência viu, em `t`, o nome de um produto em cima de outro: o rótulo ou a palavra grande daquele instante sai com o som dela, e a
+    legenda que escreve o nome sobe para o alto. De graça (`conserto_local.consertar_recorte`). -> notas ([] = nada a mudar ali)."""
+    notas = []
+    for m in [m for m in edl.get("motion") or [] if m.get("modelo") in NOME_EM_TELA and isinstance(m.get("props"), dict)
+              and float(m["de"]) - 0.1 <= t <= float(m["ate"]) + 0.1]:
+        txt = str(m["props"].get("titulo") or m["props"].get("texto") or "")
+        if _nomes_de_produto(txt):
+            CAM.tirar(edl, m)
+            notas.append(f"«{txt}» estava em cima de outro produto aos {_br(t)} s: sai, e a legenda diz a palavra")
+    p = next((p for p in edl.get("planos") or [] if float(p["t0"]) <= t < float(p["t1"])), None)
+    if p:                                                      # sem o rótulo, quem escreve o nome ali é a legenda: sobe na mesma volta
+        for ws, txt, _ in _produtos_na_legenda(edl):
+            if float(p["t0"]) <= float(ws[0][0]) < float(p["t1"]) and _legenda_sobe(edl, p, ws):
+                notas.append(f"a legenda «{txt}» estava em cima de outro produto aos {_br(t)} s: vai para o alto da tela")
+    return notas
 
 
 # ---------------------------------------------------------------- apoio de cena do próprio material

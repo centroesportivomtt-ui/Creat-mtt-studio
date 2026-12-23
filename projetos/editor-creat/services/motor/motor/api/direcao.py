@@ -269,6 +269,39 @@ def _consertar_entregue(cfg, con, pid: str, versao: str) -> dict:
     return {"consertando": True, "entregue": True, "versao": versao}
 
 
+@rotas.post("/projetos/{pid}/versoes/{versao}/reencaixar", status_code=202)
+def reencaixar_versao(pid: str, versao: str):
+    """23/12: a equipe pede a MESMA direção (já paga) encaixada com as regras de hoje. Nunca chama o diretor e não mexe em versão aprovada; se
+    a conferência reprovar o resultado, o editor para e espera. A versão de partida fica como está."""
+    from motor import refazer as RF
+    from motor.conversa import acoes
+    if not RF.RE_V.fullmatch(versao):
+        raise HTTPException(422, "versão inválida")
+    with _con() as (cfg, con):
+        _projeto(con, pid)
+        v = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, versao)).fetchone()
+        if v is None:
+            raise HTTPException(404, "versão não encontrada")
+        if versao in (acoes._dados(con, pid).get("aprovadas") or {}) or v["estado"] not in ("entregue", "reprovada_qa", "tentativa_reprovada"):
+            raise HTTPException(409, f"a {versao} já foi aprovada ou não está pronta (está {v['estado']})")
+        f = RF.fila_ocupada(con, pid)
+        if f:
+            raise HTTPException(409, RF._frase_fila(f))
+        arm = _armazem(cfg)
+        from motor.etapas import direcao as DIR
+        n = versao[1:]
+        try:
+            edl, d = arm.ler_json(f"saidas/{pid}/{versao}/edl.json"), arm.ler_json(f"projetos/{pid}/direcao_{n}.json")
+        except FileNotFoundError:
+            raise HTTPException(404, f"a {versao} não tem a direção guardada") from None
+        if not DIR.vale_reencaixar(edl, d, None, pedido_da_equipe=True):
+            raise HTTPException(409, f"a {versao} já está com as regras de hoje, ou foi escrita à mão")
+        RF._gravar_dados(con, pid, (lambda x: RF._do_entregue(x, versao)) if v["estado"] == "entregue" else RF._sem_correcao_auto)
+        banco.enfileirar(con, "direcao", pid, entrada={"reencaixar": True, "versao_anterior": versao, "rodada": banco.agora_iso()}, prioridade=1)
+        banco.mudar_estado(con, pid, "dirigindo", f"Encaixando de novo a direção da {versao.upper()} com as regras de hoje, sem nova direção.")
+        return {"reencaixando": True, "versao": versao}
+
+
 class EscolhaCerebro(BaseModel):
     cerebro: Literal["gemini", "anthropic"]
     modelo: str = ""

@@ -1120,6 +1120,8 @@ def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple,
     """Onde e em que tamanho cada linha pousa. `rostos` = [(x0, y0, x1, y1) px] do trecho inteiro. A resposta ocupa a largura útil da
     zona segura e fica o mais perto do centro que o rosto deixa: embaixo do queixo ou, sem altura ali, acima da cabeça."""
     from motor.etapas.montagem import texto_caixas as TC
+    k4 = W / 1080.0                                            # a conta é no quadro de 1080: o master 4K compõe igual, só maior
+    W, H, rostos = 1080, H / k4, [tuple(float(v) / k4 for v in r) for r in rostos]
     z, ex, ey = TC.ZONA, W / TC.W_PADRAO, H / TC.H_PADRAO
     esq, dir_ = (z["esquerda"] + 16) * ex, W - (z["direita"] + 16) * ex
     topo, pe = z["topo"] * ey, H - z["base"] * ey
@@ -1134,11 +1136,18 @@ def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple,
         cab, queixo = min(r[1] - 0.45 * (r[3] - r[1]) for r in rostos), max(r[3] + 0.06 * (r[3] - r[1]) for r in rostos)
         faixas = [(max(topo, queixo), pe), (topo, max(topo, min(pe, cab)))]
 
+    def passo(a: dict, b: dict) -> float:
+        """De meio a meio de duas linhas seguidas. Elas giram para lados opostos: a ponta que desce ganha o lugar dela, e o contorno da de
+        baixo nunca passa por cima da letra de cima (23/12: o pé de TEMPERO saía cortado)."""
+        ponta = min(a["w"], b["w"]) / 2 * math.sin(math.radians(abs(a["giro"] - b["giro"])))
+        return (a["h"] + b["h"]) / 2 + ponta - (0 if a["sobre"] else 0.5 * min(a["fora"], b["fora"]))
+
     def montar(k: float) -> float:
-        soma = 0.0
-        for it in itens:
+        ultima = 1e9                                           # a última linha é a graça: nenhuma da resposta fica mais alta que ela
+        for i, it in reversed(list(enumerate(itens))):
             f100 = _fonte_piada(ident, 100).getbbox(it["txt"])
             px = int(max(24, k * min(it["teto"], 100 * (dir_ - esq) * 0.93 / max(1, f100[2] - f100[0]))))
+            px = ultima = min(px, ultima)
             claro = _e_clara(it["cor"])
             fino, grosso = max(3, round(px * 0.03)), max(5, round(px * (0.075 if claro else 0.06)))
             it["px"], it["contornos"] = px, ((grosso, AZUL),) if claro else ((grosso, BRANCO), (fino, AZUL))
@@ -1146,8 +1155,8 @@ def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple,
             it["rgba"] = None
             b = _fonte_piada(ident, px).getbbox(it["txt"])
             it["w"], it["h"] = b[2] - b[0] + 2 * it["fora"], b[3] - b[1] + 2 * it["fora"]
-            soma += it["h"]
-        return soma - sum(0.5 * min(a["fora"], b["fora"]) for a, b in zip(itens, itens[1:]))
+            it["giro"] = (-2.5, 2.0, -1.5)[i % 3] * (0.6 if it["w"] > 0.75 * (dir_ - esq) else 1.0)
+        return (itens[0]["h"] + itens[-1]["h"]) / 2 + sum(passo(a, b) for a, b in zip(itens, itens[1:]))
     alt = montar(1.0)
     a, b = faixas[0]
     if b - a < 0.72 * alt and len(faixas) > 1 and faixas[1][1] - faixas[1][0] > b - a:
@@ -1162,13 +1171,13 @@ def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple,
         alt = montar(k)
     y = min(max(0.5 * H, a + alt / 2), b - alt / 2) - alt / 2
     cx = (esq + dir_) / 2
-    giro = (-2.5, 2.0, -1.5)
     for i, it in enumerate(itens):
-        it["x"], it["y"], it["giro"] = cx, y + it["h"] / 2, giro[i % 3] * (0.6 if it["w"] > 0.75 * (dir_ - esq) else 1.0)
+        it["x"], it["y"] = cx, itens[i - 1]["y"] + passo(itens[i - 1], it) if i else y + it["h"] / 2
+    caixa = (min(cx - it["w"] / 2 for it in itens), y, max(cx + it["w"] / 2 for it in itens), y + alt)
+    for it in itens:
+        it.update({c: it[c] * k4 for c in ("x", "y", "w", "h", "fora")}, px=round(it["px"] * k4), contornos=tuple((round(n * k4), c) for n, c in it["contornos"]))
         it["rgba"] = adesivo_rgba(it["txt"], _fonte_piada(ident, it["px"]), it["px"], it["cor"], it["contornos"])
-        y += it["h"] - (0.5 * min(it["fora"], itens[i + 1]["fora"]) if i + 1 < len(itens) else 0)
-    return {"itens": itens, "zona": (esq, topo, dir_, pe), "caixa": (min(cx - it["w"] / 2 for it in itens), itens[0]["y"] - itens[0]["h"] / 2,
-                                                                     max(cx + it["w"] / 2 for it in itens), y)}
+    return {"itens": itens, "zona": tuple(v * k4 for v in (esq, topo, dir_, pe)), "caixa": tuple(v * k4 for v in caixa)}
 
 
 def espalhar_figuras(comp: dict, figura: str, cores: tuple, ident, W: int, H: int, rostos: list, semente: int) -> list[dict]:
@@ -1419,7 +1428,8 @@ class Efeitos:
             prep = {"caminho": caminho}
             if self.piada.get("efeito") == eid and (e.get("sentido") or "sai") == "sai":
                 try:
-                    prep["piada"] = self._armar_piada(e, [primeiro, *self._amostras(arq, off, n), *self._amostras_depois(e)], n)
+                    neste = min(n, int(round((float(self._plano_de(e)["t1"]) - float(e["de"])) * self.FPS)))      # o efeito passa do corte: a cabeça no fim DESTE plano
+                    prep["piada"] = self._armar_piada(e, [primeiro, *self._amostras(arq, off, neste), *self._amostras_depois(e)], n)
                 except Exception as ex:  # noqa: BLE001 - o desenho novo nunca derruba o filme: fica o título de sempre
                     rel["piada"] = f"não desenhada ({type(ex).__name__}): saiu o título de sempre"
             rel.update(ancora=dec, ponto=[round(float(p0[0]) / self.W, 4), round(float(p0[1]) / self.H, 4)],

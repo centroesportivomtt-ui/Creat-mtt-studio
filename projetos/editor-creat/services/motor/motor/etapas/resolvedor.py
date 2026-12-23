@@ -26,6 +26,7 @@ from motor.etapas import sons_reais as SONS
 from motor import marca as MARCA
 from motor import itens_pedido as PA_ITENS
 from motor.etapas.montagem import formatos as FMT
+from motor.etapas.montagem.comum import interp_kf
 from motor.etapas.catalogo import EQUIPE, norm, tokens
 
 LETRA = "a-zà-öø-ÿ"
@@ -382,7 +383,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
 # 22/12 (v10 do mesmo filme): a régua nova é a do TEMPO do efeito (o texto na palavra dele, a janela no trecho em que algo acontece)
 # 23/12 (açougue v15 a v18): a imagem de apoio guardada é perguntada de novo à prateleira e o texto que perde palavra sai bem formado
-ENCAIXE = "2026-12-23-apoio-guardado-texto-limpo"
+# 23/12 (retorno da produção sobre o v23): capa nítida, piada com preparo, apoio que sai com a palavra, nome só no produto certo
+ENCAIXE = "2026-12-23-capa-piada-nome-certo"
 
 
 class Resolvedor:
@@ -1057,6 +1059,7 @@ class Resolvedor:
         imagem mostra (texto ou `regras.radicais`); `textos` = [(de, até, texto, radicais)] dos textos de tela presos na palavra.
         Não cabe: faixa vazia (o plano não nasce) e aviso."""
         from motor.apoio_externo import regras as RG
+        from motor.etapas import texto_dito as TD
         ws = [w for w in self._palavras_filme(L) if w[1] > f0 - 0.05 and w[0] < f1 + 0.05]
         dur = min(self.APOIO_MAX_S, max(self.APOIO_MIN_S, z - a))
         k = min(range(len(ws)), key=lambda i: abs(ws[i][0] - alvo)) if alvo is not None and ws else None
@@ -1077,9 +1080,11 @@ class Resolvedor:
             a = f0 if a - f0 < 0.35 else a                        # lasca de rosto de poucos quadros antes da imagem pisca na tela
             z = max(fim_pal + self.APOIO_RESPIRO_S, a + self.APOIO_MIN_S)
             j = kf
-            while j + 1 < len(ws) and not pausa(j) and ws[j + 1][1] - fim_pal <= self.APOIO_CAUDA_S and not outra(ws[j + 1]):
+            # 23/12 (a foto da churrasqueira seguia enquanto a fala já era «que nós temos»): a cauda para onde a frase abre outra oração
+            abre = lambda i: getattr(self, "cena_hoje", False) and i < len(ws) and TD.abre_oracao(ws[i][2])      # noqa: E731
+            while j + 1 < len(ws) and not pausa(j) and ws[j + 1][1] - fim_pal <= self.APOIO_CAUDA_S and not outra(ws[j + 1]) and not abre(j + 1):
                 j += 1
-            if j > kf and (j + 1 == len(ws) or pausa(j)):         # o fim da frase está perto: a imagem vai até ele
+            if j > kf and (j + 1 == len(ws) or pausa(j) or abre(j + 1)):      # o fim da frase está perto: a imagem vai até ele
                 z = max(z, ws[j][1])
             z = min(z, a + self.APOIO_MAX_S)
             if z < fim_pal - 0.02 and kf > k:                     # expressão de mais de 3 s: cobre a palavra da coisa e o respiro
@@ -1319,7 +1324,10 @@ class Resolvedor:
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
         for bi, b in enumerate(self.d["blocos"]):
             if bi > 0:
-                t = self._na_batida(t, trilha)
+                solto, t = round(t, 4), self._na_batida(t, trilha)
+                # 23/12: a batida empurrava só o bloco seguinte, e a transição tocava antes do corte (o plano que saía voltava à tela)
+                if getattr(self, "cena_hoje", False) and blocos[-1]["t1"] == solto:
+                    blocos[-1]["t1"] = round(t, 4)
             b0 = t
             for kf, fd in enumerate(b["falas"]):
                 rf = resolvidas.get((b["id"], kf))
@@ -1412,6 +1420,8 @@ class Resolvedor:
         n = len(self.avisos)
         if self.contrato5:
             self._linguagem_no_edl(edl)
+        if getattr(self, "cena_hoje", False):
+            self._rosto_inteiro(edl)                        # depois da linguagem, que põe o soco de câmera
         self._acervo_no_edl(edl)
         self._so_o_dito(edl)                                # 22/12: antes da grade (o texto que sai não empurra os outros)
         # 16/12 (fechamento da 5b, achado do revisor): o produto citado na fala (bloco.produtos -> produto_palavra do kit) é
@@ -2511,6 +2521,7 @@ class Resolvedor:
                 out[-1]["enquadre"] = LING.enquadre("afastar", k0[2], k0[3])
         if self.cena_hoje:                                 # 23/12: a abertura e o trecho morto, com medida (filme de antes sai igual)
             self._abertura(out)
+            self._cobertura_sem_chicote(out)
             self._sem_trecho_morto(out, L)
         self._cabe_na_fonte(out)
         self._qualidade_planos(out)
@@ -2664,10 +2675,17 @@ class Resolvedor:
     ABRE_AGITO = 0.28         # alturas de quadro por segundo: quem aparece, levanta ou entra passa disto; quem fala parado faz 0,1
     ABRE_TROCA_S = 1.5        # o trecho que entra no lugar do plano parado
     ABRE_TIPOS = ("produto", "impacto", "humor", "emocao", "torcida", "levantamento", "premiacao")
+    # 23/12 (o quadro 0 é a capa): rosto com menos da metade da nitidez do meio do clipe, ou bem mais escuro, é a câmera ainda acertando foco
+    # e luz. Filme real: 0,30 e 0,52 no quadro mole; 0,53 e 0,85 no pior dos bons
+    CAPA_NITIDEZ, CAPA_LUZ, CAPA_COBRE_S = 0.42, 0.7, (0.7, 2.4)
     MORTO_MIN = 0.2           # s: sobra de plano sem palavra que já se nota
     MORTO_PISCA = 0.6         # sobra muda menor que isto entre dois cortes é imagem que pisca, mesmo nítida
     MORTO_PUXA = 1.2          # até onde o plano seguinte começa antes da voz dele
     PIADA_RESPIRO = 1.2       # a resposta fica na tela isto depois de dita: ler e rir (o aprovado segura 1,6 s)
+    ROSTO_AR = 0.5            # larguras de rosto de cada lado: a aba do boné de perfil e o corte da estabilização ficam fora da caixa do detector
+    RISO = re.compile(r"\b(?:ri|rindo|riso|risos|risada|gargalhada|sorri\w*)\b")
+    QUEM_FILMA = re.compile(r"\b(?:cinegrafista|quem filma|fora d[oea] (?:quadro|c[aâ]mera)|atr[aá]s da c[aâ]mera|voz de fundo)\b")
+    GESTO_DA_MARCA = re.compile(r"\b(?:logo\w*|marca|camis\w+|uniforme|fachada|crach[aá])\b")
     PIADA_ANTES = 0.35        # e isto de silêncio antes dela, quando ela abre uma fala
     PIADA_PERGUNTA_S = 6.0    # a pergunta que prepara a resposta está até aqui atrás
     INTERROGA = frozenset(tokens("que quê qual quais quem como onde quando quanto quanta quantos quantas cadê"))
@@ -2702,14 +2720,83 @@ class Resolvedor:
             return True, [p + (q - p) * u for p, q in zip(a[1], b[1])]
         return True, r[1]
 
-    def _na_tela(self, cid: str, caixa: list, kf: list) -> tuple[float, float, float, float]:
-        """O rosto da fonte no quadro do filme (x0, y0, x1, y1 em fração), pela mesma janela que o render usa."""
+    def _capa(self, cid: str, s: float) -> float:
+        """Quanto o rosto em `s` tem da nitidez e da luz que se pede da capa (1,0 ou mais: serve). Sem medida perto não acusa."""
+        memo = self.__dict__.setdefault("_capa_memo", {})
+        if cid not in memo:
+            medir = self.mov.get("_rosto")
+            ms = medir(self.clipe[cid]["arquivo"]) if medir and not self.clipe[cid].get("_apoio") else []
+            meio = lambda k: sorted(m[k] for m in ms)[len(ms) // 2] or 1.0      # noqa: E731
+            memo[cid] = [(t, min(n / meio(1) / self.CAPA_NITIDEZ, z / meio(2) / self.CAPA_LUZ)) for t, n, z, *_ in ms] if len(ms) >= 3 else []
+            self.__dict__.setdefault("_olhos_memo", {})[cid] = [(m[0], m[3]) for m in ms if len(m) > 3 and m[3] is not None]
+        t, nota = min(memo[cid], key=lambda m: abs(m[0] - s), default=(s, 1.0))
+        return nota if abs(t - s) <= 0.6 else 1.0
+
+    def _olhos_fechados(self, cid: str, a: float, b: float) -> bool:
+        """Algum quadro medido de [a, b] mostra os olhos fechados ou o rosto virado? Sem medida não acusa."""
+        self._capa(cid, a)
+        return any(a - 0.05 <= t <= b + 0.05 and not aberto for t, aberto in self._olhos_memo[cid])
+
+    def _quadro_bom(self, cid: str, s0: float, s1: float) -> float | None:
+        """O primeiro segundo de [s0, s1) em que o rosto serve de capa: `s0` se já serve, o quadro medido que serve depois, ou None."""
+        if self._capa(cid, s0) >= 1.0:
+            return s0
+        return next((t for t, nota in self._capa_memo[cid] if s0 < t < s1 and nota >= 1.0), None)
+
+    def _na_tela(self, cid: str, caixa: list, kf: list, u: float = 0.0) -> tuple[float, float, float, float]:
+        """O rosto da fonte no quadro do filme (x0, y0, x1, y1 em fração) em `u` (0 a 1) do plano, pela mesma janela que o render usa."""
         from motor.etapas.montagem import rostos as RO
         m = self.an[self.clipe[cid]["arquivo"]]["midia"]
         fw, fh = float(m.get("w") or self.formato["w"]), float(m.get("h") or self.formato["h"])
-        x0, y0, ww, wh = RO.janela_plano({"t0": 0.0, "t1": 1.0, "enquadre": kf, "seguir": "rosto"}, 0.0, fw, fh, self.formato["w"], self.formato["h"],
+        x0, y0, ww, wh = RO.janela_plano({"t0": 0.0, "t1": 1.0, "enquadre": kf, "seguir": "rosto"}, u, fw, fh, self.formato["w"], self.formato["h"],
                                          rosto_cx=caixa[0] + caixa[2] / 2, rosto_cy=caixa[1] + caixa[3] / 2)
         return ((caixa[0] * fw - x0) / ww, (caixa[1] * fh - y0) / wh, ((caixa[0] + caixa[2]) * fw - x0) / ww, ((caixa[1] + caixa[3]) * fh - y0) / wh)
+
+    def _rosto_cortado(self, cid: str, s0: float, leva: float, kf: list) -> float:
+        """Quanto do rosto (com a testa e o boné) a borda da tela corta no PIOR instante do plano, em fração do quadro. 0 = inteiro sempre."""
+        pior = 0.0
+        for k in range(n := max(2, math.ceil(leva / 0.2)) + 1):
+            u = k / (n - 1)
+            cx = self._rosto_perto(cid, s0 + u * leva)[1]
+            if cx and cx[3] >= 0.06:
+                x0, y0, x1, y1 = self._na_tela(cid, cx, kf, u)
+                ar = 0.7 * self.ROSTO_AR * (x1 - x0)
+                pior = max(pior, ar - x0, x1 + ar - 1.0, 0.25 * (y1 - y0) - y0, y1 - 1.0)
+        return round(pior, 4)
+
+    def _rosto_inteiro(self, edl: dict) -> None:
+        """A aproximação nunca corta o rosto de quem está na tela. Filme real: zoom de 1,18 parado, a pessoa andou para a esquerda e ficou 1,5 s
+        com meio boné e um olho de fora. O centro acompanha os pontos medidos, só o que precisa; se nem assim cabe, o plano fica aberto."""
+        for p in edl.get("planos") or []:
+            cid, kf = str(p.get("fonte") or "").partition("_")[0], p.get("enquadre") or []
+            if cid not in self.clipe or self.clipe[cid].get("_apoio") or p.get("rampa") or p.get("janela") or p.get("cena") or max((k[1] for k in kf), default=1.0) <= 1.02:
+                continue
+            m = self.an[self.clipe[cid]["arquivo"]]["midia"]
+            if float(m.get("w") or 9) / float(m.get("h") or 16) > self.formato["w"] / self.formato["h"] + 0.02:
+                continue                                        # fonte larga: o reenquadre já segue o rosto
+            s0, leva = float(p["s0"]), (float(p["t1"]) - float(p["t0"])) * float(p.get("vel") or 1.0)
+            aberto = [[0, 1.0, *kf[0][2:4]], [1, 1.0, *kf[-1][2:4]]]
+            est = 1.1 if p.get("estab") == "sim" else 1.0       # a estabilização aproxima mais um tanto
+            corta = lambda ks: self._rosto_cortado(cid, s0, leva, [[k[0], k[1] * est, *k[2:4]] for k in ks])      # noqa: E731, B023
+            piso = corta(aberto) + 0.004                        # o que a própria gravação corta
+            if corta(kf) <= piso:
+                continue
+            segue = None
+            for partes in (1, 2, 3):                            # poucos pontos: a câmera para em cada um
+                novo = []
+                for u in sorted({round(k[0], 3) for k in kf} | {round(k / partes, 3) for k in range(partes + 1)}):
+                    z, x, y = interp_kf([k[:4] for k in kf], u)
+                    cx = self._rosto_perto(cid, s0 + u * leva)[1]
+                    if cx:
+                        meia, r = 0.5 / (z * est), lambda v, a, b: max(b, min(v, a)) if b <= a else (a + b) / 2      # noqa: E731
+                        x = r(min(1 - meia, max(meia, x)), cx[0] - self.ROSTO_AR * cx[2] + meia, cx[0] + (1 + self.ROSTO_AR) * cx[2] - meia)
+                        y = r(min(1 - meia, max(meia, y)), cx[1] - 0.27 * cx[3] + meia, cx[1] + cx[3] + 0.02 - meia)
+                    novo.append([u, round(z, 3), round(x, 3), round(y, 3)])
+                if corta(novo) <= piso:
+                    segue = novo
+                    break
+            p["enquadre"] = segue or aberto
+            self.avisos.append(f"{p.get('id')}: a aproximação cortava o rosto ({cid} @ {_br(s0, 1)} s); " + ("o quadro acompanha" if segue else "ficou aberto"))
 
     def _agito(self, cid: str, a: float, b: float) -> float:
         """Quanto a pessoa se mexe em [a, b] (alturas de quadro por segundo); 1,0 quando alguém ENTRA em cena depois de dois quadros
@@ -2752,17 +2839,50 @@ class Resolvedor:
         """O primeiro quadro é ação ou rosto grande. A direção que abre num plano aberto e parado (filme real: rosto com 9% da altura,
         meia tela de balcão) ganha, nesta ordem: a aproximação no rosto de quem já fala ali, se a fonte aguenta; o melhor trecho do
         MATERIAL que o filme ainda não usa (alguém entrando em cena, um rosto grande), por 1,5 s e mudo; o que der de aproximação. Sem
-        medida do rosto não mexe. O rastro fica em `origem.abertura`."""
+        medida do rosto não mexe. O rastro fica em `origem.abertura`.
+        Antes de tudo a capa é nítida e tem luz (`_capa`): o plano mudo começa no primeiro quadro bom; o de quem já fala ganha por cima, até
+        ali, um trecho calado do material, ou, sem ele, se parte ali: o pedaço ruim fica aberto e com a luz decidida só para ele."""
         p = planos[0] if planos else None
         cid = p.get("_clipe") if p else None
         c = self.clipe.get(cid)
         if c is None or c.get("_apoio") or p.get("_cena_ref") is not None or p.get("rampa") or p.get("janela") or p.get("cena"):
             return
+        vel, dur = float(p.get("vel") or 1.0), float(p["t1"]) - float(p["t0"])
+
+        def por_cima(q: dict) -> bool:
+            """`q` abre o filme e `p` segue depois dele, com a boca na voz. False: não sobrou `p`."""
+            planos.insert(0, q)
+            if p["t1"] - q["t1"] < self.MORTO_PISCA:
+                q["t1"] = p["t1"]
+                planos.remove(p)
+                return False
+            p["s0"], p["t0"] = round(p["s0"] + (q["t1"] - p["t0"]) * vel, 4), q["t1"]
+            return True
+        reg = self._abre = {}                                    # vazio não vai ao EDL
+        bom = self._quadro_bom(cid, p["s0"], p["s0"] + dur * vel)
+        if bom != p["s0"]:
+            falta = dur if bom is None else (bom - p["s0"]) / vel
+            fim, q = self._fim_da_fonte(cid, p["s0"]), None
+            if p.get("_cob"):
+                if bom is not None and (not fim or bom + dur * vel <= fim - MARGEM_FIM_FONTE):
+                    p["s0"], reg["capa"] = round(bom, 4), "começou no quadro bom"
+            else:
+                q = self._trecho_para_abrir(planos, p, max(falta, self.CAPA_COBRE_S[0])) if falta <= self.CAPA_COBRE_S[1] else None
+                if q is not None:
+                    q.pop("_medida")
+                    reg["capa"] = f"entrou um trecho calado de {q['_clipe']} @ {_br(q['s0'], 1)} s"
+                elif bom is not None and falta >= 0.4:
+                    q = dict(p, t1=round(float(p["t0"]) + falta, 4))
+                    reg.update(capa="o pedaço ruim fica aberto e com a luz corrigida só nele", escuro="P00")
+            self.avisos.append(f"a capa sairia mole ou escura ({cid}, {_br(falta, 1)} s de foco e luz se acertando): "
+                               + reg.get("capa", "o material não tem trecho calado e nítido para cobrir"))
+            if q is not None and not por_cima(q):
+                return
         if p.get("_cob"):                                       # apoio que a direção escolheu para abrir: o produto e a ação ficam
             m = next((m for m in c["momentos"] if abs(float(m["t0"]) - float(p.get("_m0", -9))) < 1e-6), None)
             if m is not None and (m.get("tipo") in self.ABRE_TIPOS or float(m.get("nota") or 0) >= 4):
                 return
-        vel, dur = float(p.get("vel") or 1.0), float(p["t1"]) - float(p["t0"])
+        dur = float(p["t1"]) - float(p["t0"])
         medido, caixa = self._rosto_perto(cid, p["s0"] + 0.1)
         if not medido:
             return
@@ -2771,27 +2891,19 @@ class Resolvedor:
         alt = lambda cx, kf: (lambda r: r[3] - r[1])(self._na_tela(cid, cx, kf))      # noqa: E731
         antes = round(alt(caixa, p["enquadre"]), 3) if caixa else 0.0
         agito = self._agito(cid, p["s0"], p["s0"] + min(0.6, dur * vel))
-        reg = self._abre = {"rosto": antes, "movimento": agito, "como": "ficou"}
+        reg.update(rosto=antes, movimento=agito, como="ficou")
         if antes >= self.ABRE_ROSTO or agito >= self.ABRE_AGITO:
             return
         kf = self._aproximar_no_rosto(cid, p["s0"], dur * vel) if caixa else None
         perto = round(alt(caixa, kf), 3) if kf else 0.0
-        if perto >= self.ABRE_ROSTO:
+        q = self._trecho_para_abrir(planos, p) if perto < self.ABRE_ROSTO and planos[0] is p else None
+        if q is not None:
+            medida = q.pop("_medida")
+            por_cima(q)
+            reg.update(como="trocou", por=[q["_clipe"], round(q["s0"], 2)], **medida)
+        elif perto >= self.ABRE_ROSTO or perto > antes * 1.1:
             p["enquadre"] = kf
             reg.update(como="aproximou", rosto_depois=perto)
-        else:
-            q = self._trecho_para_abrir(planos, p)
-            if q is not None:
-                planos.insert(0, q)
-                if p["t1"] - q["t1"] < self.MORTO_PISCA:
-                    q["t1"] = p["t1"]
-                    planos.remove(p)
-                else:
-                    p["s0"], p["t0"] = round(p["s0"] + (q["t1"] - p["t0"]) * vel, 4), q["t1"]
-                reg.update(como="trocou", por=[q["_clipe"], round(q["s0"], 2)], **q.pop("_medida"))
-            elif perto > antes * 1.1:
-                p["enquadre"] = kf
-                reg.update(como="aproximou", rosto_depois=perto)
         fim = {"aproximou": f"aproximada no rosto (agora {_br(100 * reg.get('rosto_depois', 0), 0)}%)",
                "trocou": f"trocada por {reg['por'][0]} @ {_br(reg['por'][1], 1)} s do material" if reg.get("por") else ""}
         self.avisos.append(f"abertura em plano aberto e parado (rosto com {_br(100 * antes, 0)}% da altura): "
@@ -2799,11 +2911,11 @@ class Resolvedor:
 
     def _aproximar_no_rosto(self, cid: str, s0: float, dur_fonte: float) -> list | None:
         """Enquadre que leva o rosto a ABRE_ALVO no quadro 0, no terço de cima (o título lê embaixo), e recua se a pessoa vem para a
-        câmera: o rosto não estoura o quadro. None quando a fonte não tem pixel para isso."""
+        câmera: o rosto não estoura o quadro. Rosto mole aproxima menos (`_capa`). None quando a fonte não tem pixel para isso."""
         m = self.an[self.clipe[cid]["arquivo"]]["midia"]
         fw, fh = float(m.get("w") or self.formato["w"]), float(m.get("h") or self.formato["h"])
         janela = min(1.0, fw * self.formato["h"] / self.formato["w"] / fh)           # quanto da altura da fonte cabe na tela com zoom 1
-        teto = min(self.ABRE_ZOOM, self.ABRE_AMPLIA / max(1e-6, self._ampliacao(cid) or 1.0))
+        teto = 1.0 + (min(self.ABRE_ZOOM, self.ABRE_AMPLIA / max(1e-6, self._ampliacao(cid) or 1.0)) - 1.0) * min(1.0, self._capa(cid, s0))
         kf: list = []
         for u in (0.0, 0.35, 0.7, 1.0):
             _, c = self._rosto_perto(cid, s0 + u * dur_fonte)
@@ -2818,10 +2930,10 @@ class Resolvedor:
             kf.append([1.0, *kf[-1][1:]])
         return kf
 
-    def _trecho_para_abrir(self, planos: list, p: dict) -> dict | None:
+    def _trecho_para_abrir(self, planos: list, p: dict, dur: float = ABRE_TROCA_S) -> dict | None:
         """O melhor trecho livre do material para o quadro 0: rosto grande ou alguém entrando em cena, nítido e firme, sem ninguém
         falando nele (a boca não casaria com a voz) e que o filme não usa."""
-        dur = min(self.ABRE_TROCA_S, float(p["t1"]) - float(p["t0"]))
+        dur = min(dur, float(p["t1"]) - float(p["t0"]))
         usado = [(r[0], r[1] - 0.3, r[1] + 2.3) for r in [(getattr(self, "_piada", None) or {}).get("reacao")] if r]
         usado += [(q["_clipe"], q["s0"] - 0.3, q["s0"] + (q["t1"] - q["t0"]) * float(q.get("vel") or 1.0) + 0.3) for q in planos if q.get("_clipe")]
         melhor = None
@@ -2829,11 +2941,15 @@ class Resolvedor:
             if h < self.ABRE_ROSTO and ag < self.ABRE_AGITO:
                 continue
             nota = min(1.0, h / self.ABRE_ALVO) + 1.2 * min(1.0, ag / (2 * self.ABRE_AGITO)) + 0.1 * float(m.get("nota") or 0)
+            nota -= 0.6 * self._olhos_fechados(cid, s, s + 0.2)      # a capa é este quadro: piscando, só sem outro
             if melhor is None or nota > melhor[0] + 1e-6:
                 melhor = (nota, cid, s, kf, {"rosto_depois": round(h, 3), "movimento_depois": ag})
         if melhor is None:
             return None
         _, cid, s, kf, medida = melhor
+        if self._olhos_fechados(cid, s, s + 0.2):               # o quadro medido é a piscada: começa depois dela, se há imagem calada para isso
+            sobra = min((self._limites_da_fonte(cid, s)[1] or 1e9) - MARGEM_FIM_FONTE - s - dur, self._sem_voz(cid, s + dur, True))
+            s = round(s + next((d for d in (0.3, 0.25, 0.2) if d <= sobra), 0.0), 3)
         q = self._plano("C", p["bloco"], float(p["t0"]), float(p["t0"]) + dur, cid, s, kf=kf, _cob=True)
         q["_medida"] = medida
         return q
@@ -2853,7 +2969,7 @@ class Resolvedor:
             for s in [x[0] for x in ms if x[1]] + entra:
                 b = s + dur
                 if (fim and b > fim - MARGEM_FIM_FONTE) or any(q == cid and s < z and b > a for q, a, z in usado) \
-                        or any(w[0] < b + 0.1 and w[1] > s - 0.1 for w in pal) or self._borrado(cid, s, b):
+                        or any(w[0] < b + 0.1 and w[1] > s - 0.1 for w in pal) or self._borrado(cid, s, b) or self._quadro_bom(cid, s, b) != s:
                     continue
                 cx = self._rosto_perto(cid, s + 0.5)[1]
                 kf = self._enquadre(cid, s, 1.0, 1.0)
@@ -2861,11 +2977,27 @@ class Resolvedor:
                 ag = self._agito(cid, s, s + 0.6)
                 yield cid, s, cx, h, ag, next((m for m in c["momentos"] if m["t0"] <= s < m["t1"]), {}), kf
 
+    def _cobertura_sem_chicote(self, planos: list) -> None:
+        """A imagem do material que cobre a fala não começa com a câmera ainda virando: até 1 s mais adiante, se a gravação tem e segue calada."""
+        for p in planos:
+            c = self.clipe.get(p.get("_clipe"))
+            if not p.get("_cob") or c is None or c.get("_apoio") or p.get("rampa"):
+                continue
+            leva, fim = (p["t1"] - p["t0"]) * float(p.get("vel") or 1.0), self._fim_da_fonte(c["id"], p["s0"]) or 1e9
+            mudo = self._sem_voz(c["id"], p["s0"] + leva, True)      # andar não pode trazer a boca dizendo o que o filme não toca
+            for s in [p["s0"] + k / 10 for k in range(11)]:
+                if s - p["s0"] > mudo:
+                    break
+                if s + leva <= fim - MARGEM_FIM_FONTE and not self._borrado(c["id"], s, s + min(0.5, leva)):
+                    p["s0"] = round(s, 4)
+                    break
+
     def _sem_trecho_morto(self, planos: list, L) -> None:
         """Sobra de plano sem palavra nenhuma (logo, sem legenda) que é borrada ou só pisca não fica. Filme real, 0,36 s: o bloco
         seguinte espera a batida, e o vão mostrava a câmera virando. O plano seguinte entra mais cedo, no corte, com a voz dele no lugar
-        de sempre; se a fonte dele não tem de onde (ou também é borrada ali), é o anterior que segura. Apoio escolhido pela direção, o
-        respiro da piada e o fundo do fecho não são sobra."""
+        de sempre; se a fonte dele não tem de onde (ou também é borrada ali), é o anterior que segura. Nenhum dos dois pode mostrar a pessoa
+        dizendo o que o filme não toca (`_sem_voz`, a régua da reação da piada). Apoio escolhido pela direção, o respiro da piada e o fundo
+        do fecho não são sobra."""
         pal = self._palavras_filme(L)
         riso = (L or {}).get("riso") or (0.0, 0.0, False)   # (fim da voz da resposta, até onde o take dela segue mudo)
         for p in list(planos[:-1]):
@@ -2874,12 +3006,23 @@ class Resolvedor:
             if p.get("_cob") or p.get("rampa") or p.get("_cena_ref") is not None or cid not in self.clipe or i + 1 >= len(planos):
                 continue
             a, b, vel = float(p["t0"]), float(p["t1"]), float(p.get("vel") or 1.0)
+            if b - a < 0.03 and planos[i + 1].get("_clipe") in self.clipe and not planos[i + 1].get("rampa"):      # lasca de arredondamento: nem um quadro
+                n = planos[i + 1]
+                n["t0"], n["s0"] = a, round(max(0.0, n["s0"] - (b - a) * float(n.get("vel") or 1.0)), 4)
+                planos.remove(p)
+                continue
             ditas = [w for w in pal if w[1] > a + 0.03 and w[0] < b - 0.03]
             ini = min(b, max(w[1] for w in ditas) + 0.08) if ditas else a
             ini = next((float(x["t1"]) for x in (L or {}).get("blocos") or [] if ini < float(x["t1"]) < b), ini)      # no corte da transição do bloco
             fala_muda = a <= riso[0] + 0.05 and 0 < riso[1] < b - 0.05      # dali em diante a pessoa volta a falar (ou a gravação acaba): sem voz no filme
             if fala_muda and riso[2]:             # reação: nada anda na voz, o plano mudo entra no lugar da sobra
                 cr, sr, kf = self._piada["reacao"]
+                dur_r, alto = b - riso[1], lambda t: (self._rosto_perto(cr, t)[1] or [0.0] * 4)[3]      # noqa: E731
+                livre = self.PIADA_RESPIRO + 0.8 if any(x.get("_clipe") == cr for x in planos) else self._sem_voz(cr, sr, True)
+                tarde = round(sr + max(0.0, livre - dur_r), 3)
+                # quem vem andando para a câmera começa pequeno, atrás da letra gigante: a reação pega o fim do trecho
+                if alto(sr + dur_r) > 1.3 * alto(sr):
+                    sr, kf = tarde, self._enquadre(cr, tarde, 1.0, 1.0)
                 q = self._plano("R", p["bloco"], riso[1], b, cr, sr, kf=kf, _cob=True)
                 q["_m0"], p["t1"] = sr, riso[1]
                 planos.insert(i + 1, q)
@@ -2901,12 +3044,14 @@ class Resolvedor:
             if falta <= self.MORTO_PUXA and cn in self.clipe and not n.get("rampa") and n.get("_cena_ref") is None:
                 s = n["s0"] - falta * vn
                 piso = max(self._limites_da_fonte(cn, n["s0"])[0], float(n.get("_m0", 0.0)))
-                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]):
+                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]) and (fala_muda or n["s0"] - s <= self._sem_voz(cn, n["s0"], False) + 0.05):
                     n["t0"], n["s0"], como = ini, round(s, 4), "o plano seguinte entrou mais cedo"
             if como is None and ant is not None and not ant.get("rampa") and ant.get("_cena_ref") is None:
                 s1 = ant["s0"] + (ant["t1"] - ant["t0"]) * float(ant.get("vel") or 1.0)
                 fim = self._limites_da_fonte(ant["_clipe"], ant["s0"])[1] if ant.get("_clipe") in self.clipe else None
-                if (not fim or s1 + falta * float(ant.get("vel") or 1.0) <= fim - MARGEM_FIM_FONTE) and not self._borrado(ant.get("_clipe"), s1, s1 + falta):
+                mais = falta * float(ant.get("vel") or 1.0)
+                if (not fim or s1 + mais <= fim - MARGEM_FIM_FONTE) and not self._borrado(ant.get("_clipe"), s1, s1 + falta) \
+                        and (ant.get("_clipe") not in self.clipe or mais <= self._sem_voz(ant["_clipe"], s1, True) + 0.05):
                     ant["t1"], como = b, "o plano de antes segurou"
             if como is None:
                 if borra and not fala_muda:
@@ -2918,6 +3063,17 @@ class Resolvedor:
                 planos.remove(p)
             self.avisos.append(f"o riso da piada segue em {_br(ini)} s por cima do plano seguinte: em {cid} a fala continua ou a gravação acaba" if fala_muda
                                else f"trecho morto fora em {_br(ini)} s ({_br(falta)} s de {cid} sem fala{', borrado' if borra else ''}): {como}")
+
+        # o pedaço de fala que dura menos que um olhar não ganha enquadre só dele: segue o do vizinho do mesmo take (a escala muda uma vez)
+        for i in range(len(planos) - 1, 0, -1):                # (o primeiro é da abertura: `_abertura` decide)
+            p = planos[i]
+            if p["t1"] - p["t0"] >= self.MORTO_PISCA or p.get("_cob") or p.get("rampa") or p.get("_cena_ref") is not None:
+                continue
+            for k, q in ((0, planos[i + 1] if i + 1 < len(planos) else None), (-1, planos[i - 1])):
+                if q and q.get("_clipe") == p.get("_clipe") and not q.get("_cob") and not q.get("rampa") and abs(q["s0"] - p["s0"]) < 6.0:
+                    z = q["enquadre"][k][1]
+                    p["enquadre"] = [[0, z, *p["enquadre"][0][2:]], [1, z, *p["enquadre"][0][2:]]]
+                    break
 
     # --- a piada
     def _marcar_piada(self, resolvidas: dict) -> None:
@@ -2984,6 +3140,24 @@ class Resolvedor:
         return any(m["t0"] <= s < m["t1"] and (m.get("tipo") == "humor" or re.search(r"\b(humor|riso|gargalhada)", str(m.get("emocao") or "").split("·")[0].lower()))
                    for m in (self.clipe.get(cid) or {}).get("momentos") or [])
 
+    def _leitura_diz(self, cid, a: float, b: float, ache) -> list[str]:
+        """O que a leitura do material diz (desc e emoção) nos momentos que cruzam [a, b] e casam com `ache`."""
+        ditos = [f"{m.get('desc') or ''} · {m.get('emocao') or ''}" for m in (self.clipe.get(cid) or {}).get("momentos") or [] if m["t0"] < b and m["t1"] > a]
+        return [d for d in ditos if ache.search(d.lower())]
+
+    def _segue_rindo(self, cid: str, s: float) -> float:
+        """Segundos (até 1,5) em que o take da resposta continua servindo de imagem embora a transcrição tenha voz ali: a leitura diz que quem
+        aparece ri e que quem fala é outro (quem filma), e o rosto segue inteiro no quadro. No filme real o motor largava o sorriso por outro take."""
+        fora = self._leitura_diz(cid, s, s + 0.1, self.RISO)
+        if not self._momento_de_humor(cid, s) or not fora or not any(self.QUEM_FILMA.search(d.lower()) for d in fora):
+            return 0.0
+        m = next(m for m in self.clipe[cid]["momentos"] if m["t0"] <= s < m["t1"])
+        fim, t = min(s + 1.5, float(m["t1"]), (self._limites_da_fonte(cid, s)[1] or 1e9) - MARGEM_FIM_FONTE), s
+        inteiro = [[0, 1.0, 0.5, 0.5], [1, 1.0, 0.5, 0.5]]
+        while t + 0.1 <= fim and (cx := self._rosto_perto(cid, t + 0.1)[1]) and 0.0 <= cx[0] and self._na_tela(cid, cx, inteiro)[2] <= 1.0:
+            t += 0.1
+        return round(t - s, 3)
+
     def _ultima_frase(self, ws: list) -> str:
         """A última frase dita, sem a palavra de ligação da frente, se cabe numa resposta em letra gigante (até 3 palavras, 20 letras)."""
         i = max((k + 1 for k in range(len(ws) - 1) if re.search(r"[.!?…]$", str(ws[k][2])) or ws[k + 1][0] - ws[k][1] > 0.45), default=0)
@@ -3029,15 +3203,17 @@ class Resolvedor:
         dur = self.PIADA_RESPIRO + 0.8                          # o riso mais a espera da batida
         usado = [(rf["clipe"], a - 0.3, b + 0.3) for rf in resolvidas.values() for a, b in rf["pecas"]]
         usado += [(self.mom[c["m"]][0]["id"], self.mom[c["m"]][1]["t0"], self.mom[c["m"]][1]["t1"]) for b in self.d["blocos"] for c in b.get("cobertura") or [] if c.get("m") in self.mom]
+        # outra pessoa só entra rindo o trecho inteiro, e nunca no gesto que mostra a marca (o fecho precisa dele)
         bons = [(self._momento_de_humor(q, s) + (q == cid) + h, q, s, kf) for q, s, cx, h, _, _, kf in self._trechos_livres(cid, dur, usado)
-                if cx and (q == cid or self._momento_de_humor(q, s))]
+                if cx and not self._olhos_fechados(q, s, s + dur) and self._rosto_cortado(q, s, dur, kf) <= 0.004
+                and (q == cid or (self._momento_de_humor(q, s) and self._leitura_diz(q, s, s + dur, self.RISO) and not self._leitura_diz(q, s, s + dur, self.GESTO_DA_MARCA)))]
         return max(bons, key=lambda x: (x[0], -x[2]))[1:] if bons else None
 
     def _imagem_do_riso(self, resolvidas: dict) -> tuple[float, float]:
         """(quanto o take segue mudo depois da resposta, quanto o take da fala seguinte tem de silêncio antes da voz), em s da fonte."""
         pi = self._piada
         rf = resolvidas[(pi["bloco"], pi["fala"])]
-        livre = self._sem_voz(rf["clipe"], rf["pecas"][-1][1], True)
+        livre = max(f(rf["clipe"], rf["pecas"][-1][1]) for f in (lambda c, s: self._sem_voz(c, s, True), self._segue_rindo))
         ordem = [(b["id"], k, fd) for b in self.d["blocos"] for k, fd in enumerate(b.get("falas") or []) if (b["id"], k) in resolvidas]
         i = next(k for k, x in enumerate(ordem) if x[:2] == (pi["bloco"], pi["fala"]))
         b0 = next(b for b in self.d["blocos"] if b["id"] == pi["bloco"])
@@ -3336,7 +3512,10 @@ class Resolvedor:
         if modelo == "rotulo":
             return {**padrao, "cor": cor}
         if modelo == "palavra_tela":
-            return {"texto": tx, "cor": "vermelho" if cor == "vermelho" else "creme"}
+            from motor import pedido as PED                      # 23/12: a cor que o dono pediu pelo nome vence a da família (rostos.decidir_impacto)
+            dono = (self._dono_disse or [{}])[0]
+            pedida = PED.cor_do_texto([dono.get("texto"), *(dono.get("_ajustes_do_dono") or [])])
+            return {"texto": tx, "cor": pedida or ("vermelho" if cor == "vermelho" else "creme")}
         if modelo == "palavra_cores":
             return {"texto": tx}
         if modelo == "carimbo":
@@ -4133,7 +4312,8 @@ class Resolvedor:
                     if tr["fx"] == "whip":
                         self._whips.append((fx[-1], sfx[-1]))   # o som deste whip (casar_transicoes ajusta o pan)
             if b["intensidade"] >= 5 and m["intensidade"]["5"].get("fx", "bloom"):      # modo sóbrio desliga o efeito de pico (fx None)
-                fx.append({"tipo": m["intensidade"]["5"].get("fx", "bloom"), "t": round(bl["t0"], 3), "dur": 0.5, "forca": 0.7})
+                fx.append({"tipo": m["intensidade"]["5"].get("fx", "bloom"), "t": round(bl["t0"], 3), "dur": 0.5, "forca": 0.7,
+                           **({"params": {"claro": 0.3}} if self.cena_hoje and m["intensidade"]["5"].get("fx", "bloom") == "bloom" else {})})      # a força onde o quadro já é claro
             if (d.get("trilha") or {}).get("drop_em") == b["id"]:
                 fx.append({"tipo": "impacto", "t": round(bl["t0"], 3), "dur": 0.2, "forca": 1.0})
                 sfx.append({"t": round(bl["t0"], 3), "som": m["sfx"]["drop"], "g": -3, "pan": 0})

@@ -29,6 +29,7 @@ Gemini, não roda e diz "NÃO VISTO" (aviso, não segura). Falha da API vira avi
 checagens continuam valendo.
 """
 import base64
+import copy
 import itertools
 import json
 import os
@@ -51,8 +52,6 @@ NOME_TIPO = {"rosto_manchado_transicao": "rosto manchado na transição", "texto
              "texto_ilegivel": "texto ilegível", "texto_sobre_rosto": "texto sobre rosto", "falante_desconectado": "falante desconectado",
              "logo_baixa_qualidade": "logo em baixa qualidade", "cobertura_fora_do_assunto": "cobertura fora do assunto",
              "nome_no_produto_errado": "nome do produto sobre outro produto", "quadro_quebrado": "quadro quebrado", "outro": "outro defeito"}
-# a acusação que ainda não tem conserto local não segura o filme: iria para o diretor, que é pago. Sai daqui quando `conserto_local` a tratar
-SO_AVISO = ("nome_no_produto_errado",)
 
 CHAVES_DE_TEXTO = ("linhas", "texto", "titulo", "sub", "apoio", "cta", "nome", "cargo", "itens", "rotulo", "sobrelinha", "rodape",
                    "arroba", "troca", "de", "para", "abas", "valor")
@@ -988,13 +987,16 @@ def checar(c):
         listados = []
     for d in resp.get("defeitos") or []:
         conf = float(d.get("confianca") or 0)
-        item = {"quadro": d.get("quadro"), "t": tempo.get(d.get("quadro")), "tipo": d.get("tipo"),
-                "gravidade": "aviso" if d.get("tipo") in SO_AVISO else d.get("gravidade"),
+        item = {"quadro": d.get("quadro"), "t": tempo.get(d.get("quadro")), "tipo": d.get("tipo"), "gravidade": d.get("gravidade"),
                 "confianca": round(conf, 2), "descricao": str(d.get("descricao") or "")[:240]}
         existe = d.get("quadro") in tempo or str(d.get("quadro") or "").strip().lower() == "folha"
         if not existe:
             item["descricao"] = f"(o revisor citou um quadro que não existe: {d.get('quadro')}) " + item["descricao"]
         t = item["t"]
+        if d.get("tipo") == "nome_no_produto_errado":           # 23/12: só segura o filme o que o conserto de graça ainda pode mudar; nunca vai ao diretor pago
+            from motor.etapas.produto_falado import tirar_nome_errado
+            if t is None or not tirar_nome_errado(copy.deepcopy(c.edl), t):
+                item["gravidade"] = "aviso"
         porque = None if t is None else acusacao_desmentida(d, " / ".join(x for x in (_legenda_no_ar(paginas, t), *(x for a, b, x in de_tela if x and a <= t <= b)) if x))
         if not porque:                                      # 22/12: grafia de texto que a lista traz é leitura do revisor, não defeito
             porque = grafia_de_texto_listado(d, listados)
