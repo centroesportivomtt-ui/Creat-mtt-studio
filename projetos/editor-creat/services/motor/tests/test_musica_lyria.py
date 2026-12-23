@@ -217,3 +217,11 @@ def test_musica_por_ia_tem_teto_por_dia(monkeypatch, dados):
 def test_ritmo_brasileiro_chega_descrito_ao_gerador():
     for clima, sinal in (("forró", "accordion"), ("piseiro", "keyboard"), ("arrocha", "Bahia"), ("samba", "cavaquinho")):
         assert sinal in L.descrever_clima(clima)
+
+
+def test_audio_vem_no_campo_da_api_de_verdade():
+    """23/12: o lyria-002 responde em `bytesBase64Encoded` (a documentação diz `audioContent`); 4 faixas pagas se perderam."""
+    som = _wav_batida(dur=2)
+    for campo in ("audioContent", "bytesBase64Encoded"):
+        assert L._audio_de({"predictions": [{campo: base64.b64encode(som).decode(), "mimeType": "audio/wav"}]}) == (som, "audio/wav")
+    assert L._audio_de({"predictions": [{"bytesBase64Encoded": "aGk=", "mimeType": "image/png"}]}) is None

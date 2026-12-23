@@ -173,8 +173,10 @@ def _audio_de(d) -> tuple[bytes, str] | None:
         tipo = str(d.get("type") or "")
         if tipo == "audio" and isinstance(d.get("data"), str):
             return base64.b64decode(d["data"]), str(d.get("mime_type") or d.get("mimeType") or "audio/mpeg")
-        if isinstance(d.get("audioContent"), str):
-            return base64.b64decode(d["audioContent"]), str(d.get("mimeType") or "audio/wav")
+        # 23/12: a documentação diz `audioContent`, a API responde `bytesBase64Encoded`. As 4 primeiras faixas pagas foram jogadas fora aqui
+        for campo in ("audioContent", "bytesBase64Encoded"):
+            if isinstance(d.get(campo), str) and d[campo] and not str(d.get("mimeType") or "audio").startswith(("image", "video")):
+                return base64.b64decode(d[campo]), str(d.get("mimeType") or "audio/wav")
         inl = d.get("inlineData") or d.get("inline_data")
         if isinstance(inl, dict) and str(inl.get("mimeType") or inl.get("mime_type") or "").startswith("audio") and inl.get("data"):
             return base64.b64decode(inl["data"]), str(inl.get("mimeType") or inl.get("mime_type"))
@@ -285,7 +287,8 @@ class MusicaLyria:
                      "parameters": {"sample_count": 1}}, cab)
         a = _audio_de(d)
         if not a:
-            raise RuntimeError("o lyria-002 respondeu sem áudio")
+            forma = sorted(d)[:6] if isinstance(d, dict) else type(d).__name__      # só os nomes dos campos: diz o que veio, sem o conteúdo
+            raise RuntimeError(f"o lyria-002 respondeu sem áudio (veio {forma}; pode ter sido cobrado)")
         return a[0], a[1], MODELO_LYRIA2
 
     def gerar(self, clima: str | None, bpm: float | None, duracao_s: float, curva: list[int] | None = None, *,
