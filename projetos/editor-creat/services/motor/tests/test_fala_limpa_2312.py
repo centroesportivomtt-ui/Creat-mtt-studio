@@ -563,7 +563,7 @@ def test_palavra_de_ligacao_gaguejada_fica_uma_vez(dados, tmp_path):
     assert _dito(_filme([(5.0, "está procurando / algumas / algumas frutas maduras.")], [("prova", ["F01.2"], {})], hoje=False)).count("algumas") == 2
 
 
-def test_gagueira_que_o_segundo_ouvido_escreveu_uma_vez_sai_do_som(dados, tmp_path):
+def test_gagueira_que_o_segundo_ouvido_escreveu_uma_vez_sai_do_som(dados, tmp_path, monkeypatch):
     """O texto já vem limpo («algumas frutas») e o som continua com as duas: a troca anotada diz onde está a segunda."""
     a = _clipe("a001", [ABRE, (5.0, "aqui você está procurando algumas / algumas / frutas maduras da feira."), *FIM], pasta=tmp_path)
     ws = a["transcricao"]["segmentos"][1]["palavras"]
@@ -573,7 +573,29 @@ def test_gagueira_que_o_segundo_ouvido_escreveu_uma_vez_sai_do_som(dados, tmp_pa
     bl = [("gancho", ["F01.1"], {}), ("prova", ["F01.2"], {}), ("convite", ["F01.3", "F01.4"], {})]
     sem = _resolver([copy.deepcopy(a)], bl, ouvido=AV.ouvido())
     a["transcricao"]["ouvido"] = {"trocas": [{"s": s, "e": ws[k][1], "de": "algumas fruta", "para": "frutas"}]}
-    edl = _resolver([a], bl, ouvido=AV.ouvido())
+    # a transcrição dobrou uma palavra dita uma vez só: o som dali é o começo da seguinte, e nada sai
+    monkeypatch.setattr(FL, "distancia_do_som", lambda x, y: 2.6)
+    assert not (_resolver([copy.deepcopy(a)], bl, ouvido=AV.ouvido())["origem"].get("fala_limpa") or {}).get("tirados")
+    monkeypatch.setattr(FL, "distancia_do_som", lambda x, y: 1.9)
+    edl = _resolver([copy.deepcopy(a)], bl, ouvido=AV.ouvido())
+    de_novo = _resolver([a], bl, ouvido=AV.ouvido(), **FL.do_filme(edl)["fala"])
+    assert [(v["s0"], v["s1"]) for v in de_novo["voz"]] == [(v["s0"], v["s1"]) for v in edl["voz"]]
     meio = (segunda[0] + segunda[1]) / 2
     assert any(v["s0"] < meio < v["s1"] for v in sem["voz"]) and not any(v["s0"] < meio < v["s1"] for v in edl["voz"])
     assert "procurando algumas frutas maduras" in _legenda(edl) and [x["regra"] for x in edl["origem"]["fala_limpa"]["tirados"]] == ["gagueira"]
+
+
+@pytest.mark.parametrize("fala", ["quem compra leva um / um é de graça na feira", "o cliente pergunta quando? / quando quiser pode vir na feira", "você quer que. / que bom ver você na feira"])
+def test_palavra_repetida_que_diz_alguma_coisa_fica(dados, fala):
+    assert _dito(_filme([(5.0, fala)], [("prova", ["F01.2"], {})])).count(fala.split(" / ")[1]) == 1
+    assert not (_filme([(5.0, fala)], [("prova", ["F01.2"], {})])["origem"].get("fala_limpa") or {}).get("tirados")
+
+
+def test_o_som_da_mesma_palavra_fica_perto_e_o_de_outra_longe():
+    x = np.random.default_rng(1).standard_normal(16000).astype(np.float32)
+    def fala(hz, n):                                           # dois timbres que mudam no tempo
+        k = np.arange(n) / 16000
+        return sum((np.sin(2 * np.pi * f * k + 3 * np.sin(2 * np.pi * 3 * k * n / 8000)) * np.linspace(a, b, n) for f, a, b in hz), 0.01 * x[:n]).astype(np.float32)
+    um, outro = [(300, 1, 0.1), (900, 0.1, 1), (2500, 0.5, 0.2)], [(600, 0.1, 1), (1800, 1, 0.1), (4000, 0.1, 0.8)]
+    assert FL.distancia_do_som(fala(um, 8000), fala(um, 6500)) < FL.distancia_do_som(fala(um, 8000), fala(outro, 6500))
+    assert FL.distancia_do_som(x[:100], x) is None

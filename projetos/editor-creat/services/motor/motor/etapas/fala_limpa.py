@@ -139,9 +139,34 @@ def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
 
 
 # palavra de ligação que ninguém repete para dar força (ao contrário de «muito muito», «vem vem», «oferta, oferta»)
-_GAGA = frozenset("algum alguns alguma algumas um uns uma umas para pra pro com que porque quando como essa esse essas esses esta este nosso minha meu seu sua "
+_GAGA = frozenset("algum alguns alguma algumas para pra pro com que porque quando como essa esse essas esses esta este nosso minha meu seu sua "
                   "do da dos das no na nos nas".split())
 GAGA_VAO_S = 0.6
+# medido em 8.572 pares de palavras de gravações reais: a mesma palavra fica em 1,6 a 2,9 (metade abaixo de 2,2); de 100 pares diferentes, 1 fica abaixo de 2,1
+SOM_IGUAL, SOM_IGUAL_ESCRITO = 2.05, 2.5      # só no som (a pista é fraca) e quando as duas escutas escreveram a palavra duas vezes
+
+
+def distancia_do_som(a, b) -> float | None:
+    """O quanto dois trechos de fala (16 kHz) soam diferentes: os coeficientes do timbre alinhados no tempo, sem o nível nem a voz de quem fala."""
+    import numpy as np
+    from scipy.fft import dct
+    from motor.etapas.falante import fbank
+    fa, fb = fbank(np.asarray(a)), fbank(np.asarray(b))
+    if min(len(fa), len(fb)) < 8 or max(len(fa), len(fb)) > 200:
+        return None
+
+    def timbre(f):
+        c = dct(f, axis=1, norm="ortho")[:, 1:14]
+        return (c - c.mean(0)) / (c.std(0) + 1e-6)
+    A, B = timbre(fa), timbre(fb)
+    D = np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
+    n, m = D.shape
+    C = np.full((n + 1, m + 1), np.inf)
+    C[0, 0] = 0.0
+    for i in range(n):
+        for j in range(m):
+            C[i + 1, j + 1] = D[i, j] + min(C[i, j], C[i, j + 1], C[i + 1, j])
+    return float(C[n, m] / (n + m))
 
 
 def tropeco(ts: list[str]) -> list[str] | None:
@@ -481,16 +506,16 @@ class _Limpeza:
         dar força (_GAGA). O segundo ouvido escreve a repetida uma vez só e o som continua com as duas: ali a pista está na troca que ele anotou."""
         for ch in self.ordem():
             rf = self.res[ch]
-            pal, piada = self.r.pal(rf["clipe"]), self.da_piada(ch)
+            cid, pal, piada = rf["clipe"], self.r.pal(rf["clipe"]), self.da_piada(ch)
             fs = self.fica(rf)
             for i in fs[1:-1]:                                # a ponta da fala não: ali quem manda é o começo e o fim da frase
-                if i + 1 not in fs or _t(pal[i]) not in _GAGA or i in piada:
+                if i + 1 not in fs or _t(pal[i]) not in _GAGA or i in piada or re.search(r"[?!]$|(?<!\.)\.$", str(pal[i][2]).strip()):      # «quando? quando quiser»
                     continue
                 if self.trava is not None and not self.ja_saiu(ch, [i]) and not any(
-                        x.get("regra") == "gagueira" and 0 <= float(x["s0"]) - float(pal[i][1]) <= GAGA_VAO_S for x in self.trava.get("tirados") or []):
+                        x.get("regra") == "gagueira" and -0.05 <= float(x["s0"]) - float(pal[i][1]) <= GAGA_VAO_S for x in self.trava.get("tirados") or []):
                     continue
                 if _t(pal[i + 1]) == _t(pal[i]) and float(pal[i + 1][0]) - float(pal[i][1]) <= GAGA_VAO_S:
-                    if self.tirar(ch, [i], "gagueira", "a palavra foi dita duas vezes seguidas"):
+                    if self._mesmo_som(cid, pal[i], pal[i + 1], SOM_IGUAL_ESCRITO) is not False and self.tirar(ch, [i], "gagueira", "a palavra foi dita duas vezes seguidas"):
                         break
                 elif self._gagueira_escondida(ch, i):
                     break
@@ -505,7 +530,7 @@ class _Limpeza:
             if not de or de[0] != _t(pal[i]) or de[0] in para[:1] or not -0.05 <= s - float(pal[i][1]) <= GAGA_VAO_S or float(pal[i + 1][0]) < s - 0.05:
                 continue
             fim, ini = ponto(self.r, cid, i, "fim"), self._volta_do_som(cid, s, float(pal[i][1]) - float(pal[i][0]))
-            if fim is None or ini is None or not 0.12 <= ini - fim[0] <= 1.2:
+            if fim is None or ini is None or not 0.12 <= ini - fim[0] <= 1.2 or self._mesmo_som(cid, pal[i], (s, ini), SOM_IGUAL) is not True:
                 continue
             prox = list(pal[i + 1])
             if float(prox[1]) < ini + 0.1:
@@ -518,6 +543,18 @@ class _Limpeza:
             self.anotar("gagueira", ch, [[s, ini, pal[i][2]]], f"fala {rf['id']}: «{pal[i][2]}» foi dita duas vezes seguidas; ficou uma")
             return True
         return False
+
+    def _mesmo_som(self, cid: str, a, b, teto: float) -> bool | None:
+        """Os dois trechos (tempo da fonte) soam como a mesma palavra? None: sem som para comparar. A transcrição também dobra palavra que foi dita uma vez
+        só, e aí o que vem depois é o começo da palavra seguinte."""
+        fid = self.r.fonte_de(cid, float(a[0]))
+        ev, audio = self.r._env(fid) if self.r.ouvido is not None else None, getattr(self.r.ouvido, "audio", None)
+        x = audio(ev[2]) if ev is not None and audio is not None else None
+        if x is None:
+            return None
+        ta, tb = (x[max(0, int((float(p[0]) - ev[1]) * AV.SR)):max(0, int((float(p[1]) - ev[1]) * AV.SR))] for p in (a, b))
+        d = distancia_do_som(ta, tb)
+        return None if d is None else d <= teto
 
     def _volta_do_som(self, cid: str, s: float, dur: float) -> float | None:
         """O primeiro silêncio depois da palavra que começa em `s` e dura perto de `dur` (tempo da fonte). Sem som para medir, None."""
