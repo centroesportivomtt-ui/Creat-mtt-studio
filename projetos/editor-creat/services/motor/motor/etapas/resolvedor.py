@@ -2831,7 +2831,8 @@ class Resolvedor:
     def _anuncio(self) -> bool:
         """Filme novo que vende, numa linguagem de venda. A mesma linguagem serve ao evento e ao depoimento: ali a música, a câmera e os textos ficam
         como eram."""
-        return bool(self.cena_hoje and (self.d or {}).get("tipo_video") == "anuncio" and ((self.ling or {}).get("camera") or {}).get("viva"))
+        from motor.etapas.elementos import filme_que_vende
+        return bool(self.cena_hoje and filme_que_vende(self.d) and ((self.ling or {}).get("camera") or {}).get("viva"))
 
     def _vende(self) -> bool:
         """O anúncio de cliente: produto em tela cheia, letra grande, logo grande no fecho."""

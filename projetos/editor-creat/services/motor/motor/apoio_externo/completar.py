@@ -87,11 +87,13 @@ def registrar(edl: dict) -> None:
 
 # ---------------------------------------------------------------- onde cabe
 def serve_para(d: dict, fora) -> bool:
-    """Anúncio, com a prateleira valendo. Depoimento, evento, comunicado e documental ficam como o diretor fez, mesmo com uma imagem de fora."""
-    from motor.etapas.elementos import SERIAS
-    if fora is None or fora.proibido() or d.get("linguagem") in SERIAS:
+    """Anúncio, com a prateleira valendo. Depoimento, evento e comunicado ficam como o diretor fez, mesmo com uma imagem de fora. A linguagem
+    documental ou institucional só fica de fora quando o filme não é de produto: açougue filmado como documentário também mostra a carne."""
+    from motor.etapas.elementos import SERIAS, filme_que_vende
+    if fora is None or fora.proibido() or not filme_que_vende(d):
         return False
-    return d.get("tipo_video") == "anuncio"
+    lg = d.get("linguagem")
+    return lg not in SERIAS or (lg != "comunicado_claro" and d.get("modelo") == "anuncio-produto")
 
 
 def _textos(d: dict, catalogo: dict | None) -> list[tuple[str, list[str]]]:
