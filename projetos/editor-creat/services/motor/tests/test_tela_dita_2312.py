@@ -371,3 +371,46 @@ def test_o_chromium_desenha_a_palavra_na_tela_onde_o_motor_mediu():
         assert len(q) == len(ps) == 2
         for a, b in zip(ps, sorted(q, key=lambda r: r[1])):
             assert abs((a[2] - a[0]) / (b[2] - b[0]) - 1) <= 2 * ERRO_MAX and abs(a[1] - b[1]) <= 10 and abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2) <= 8, (a, b)
+
+
+# ---------------------------------------------------------------- pelo resolvedor inteiro
+def _pelo_resolvedor(hoje: bool):
+    from b_sintetico import TRILHAS, analise, direcao
+
+    from motor.etapas import catalogo
+    from motor.etapas import resolvedor as R
+    from motor.memoria.loja import Loja
+    f = {"de": None, "ate": None, "corrigir": None, "imagem": "falante"}
+    falas = [(2.0, "aqui no Novo Mercado Azul tem carne para o seu churrasco"), (8.0, "coloca pra grelhar com calma e fica pronto na hora"), (14.0, "vem no Novo Mercado Azul")]
+    clipe = analise(aid="a001", nome="20261118_101000.mov", falas=falas, dur=30.0)
+    cat, _ = catalogo.montar([clipe], {"texto": "reel do Mercado Azul"}, "p_t")
+    d = copy.deepcopy(direcao())
+    d.update(tipo_video="anuncio", modelo="anuncio-produto", gancho={"texto_tela": ["TEM CARNE BOA?"]}, duracao_alvo=14, vel_fala=1.0)
+    bl = lambda i, func, texto: {"id": f"B{i}", "funcao": func, "intensidade": 3, "falas": [{"id": f"F01.{i}", **f}], "cobertura": [], "texto_tela": texto, "chips": [], "saida": "corte_batida"}      # noqa: E731
+    d["blocos"] = [bl(1, "gancho", []), bl(2, "prova", [{"texto": "DIRETO NA CHAMA", "na_palavra": "coloca pra grelhar"}]), bl(3, "convite", [])]
+    d["blocos"][1]["grafismo"] = "palavra_tela"
+    d["trilha"].update(drop_em=None, cala=[])
+    d["fecho"] = {"cta": "PASSE NO AÇOUGUE DO MERCADO AZUL", "apoio": None, "arroba": None, "logo_cliente": "mercado-azul"}
+    d["tipografia"] = {"par": "acougue_de_bairro"}
+    d["linguagem"] = "bastidor_vivo"
+    loja = Loja()
+
+    def existe(slug):
+        return True
+    existe.chave_logo = lambda slug: f"marcas/{slug}/logo.svg"
+    existe.listar = lambda: [{"slug": "mercado-azul", "nome": "Mercado Azul"}]
+    existe.ficha = lambda slug: {"slug": "mercado-azul", "nome": "Mercado Azul"}
+    return R.resolver(d, cat, [clipe], loja.modelo("evento-reel"), TRILHAS, vocabulario=loja.vocabulario(), cena_hoje=hoje, cliente="mercado-azul",
+                      marca_existe=existe, pedido={"texto": "reel do Mercado Azul", "cliente": "mercado-azul"}, nome_projeto="reel")
+
+
+def test_o_resolvedor_escreve_a_fala_e_o_nome_inteiro_so_no_filme_novo(dados):
+    novo, velho = _pelo_resolvedor(True), _pelo_resolvedor(False)
+    fecho = lambda e: " ".join(next(m for m in e["motion"] if m["id"] == "fecho")["props"]["cta"]).replace("*", "")      # noqa: E731
+    texto = lambda e: [str(m["props"].get("texto") or m["props"].get("titulo")) for m in e["motion"] if m["id"].startswith("texto_")]      # noqa: E731
+    assert OV.tela_dita(novo) and not OV.tela_dita(velho)
+    assert fecho(novo) == "PASSE NO AÇOUGUE DO NOVO MERCADO AZUL" and fecho(velho) == "PASSE NO AÇOUGUE DO MERCADO AZUL"
+    m = next(m for m in novo["motion"] if m["id"].startswith("texto_"))
+    assert m["modelo"] == "palavra_tela" and texto(novo) == ["COLOCA PRA GRELHAR"] and any("a fala não diz isso ali" in a for a in novo["origem"]["avisos"])
+    assert texto(velho) == ["DIRETO NA CHAMA"]
+    assert not OV.fala_sem_letra(novo)
