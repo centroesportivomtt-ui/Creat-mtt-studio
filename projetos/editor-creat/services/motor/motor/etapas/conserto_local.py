@@ -3731,7 +3731,7 @@ REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma
 EFEITO_MIN_S = 1.2
 EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
 NOTA_CARTAO = "a cena não tem tela, o vídeo abre num cartão no canto livre"      # remonta o mesmo EDL (direcao: so_remontar)
-REGUA_CONSERTO = "2026-12-22-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
+REGUA_CONSERTO = "2026-12-23-lugar-do-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
 MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
 # 18/12 (prova 7, p_8edfdec0d1 v7->v8->v9): item do conceito sem saída local cedia a volta INTEIRA ao diretor, os consertos de
 # imagem ficavam "para a volta em que a versão sair", o diretor refazia o filme com os mesmos defeitos e o item de novo fora:

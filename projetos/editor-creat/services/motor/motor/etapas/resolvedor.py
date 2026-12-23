@@ -375,7 +375,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 22/12 (p_484280532a v5): muda quando o resolvedor passa a encaixar o que antes perdia. A direção já paga de um filme que barrou por
 # isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
 # 22/12 (v10 do mesmo filme): a régua nova é a do TEMPO do efeito (o texto na palavra dele, a janela no trecho em que algo acontece)
-ENCAIXE = "2026-12-22b-produto-legenda-dito"
+# 23/12 (açougue v15 a v18): a imagem de apoio guardada é perguntada de novo à prateleira e o texto que perde palavra sai bem formado
+ENCAIXE = "2026-12-23-apoio-guardado-texto-limpo"
 
 
 class Resolvedor:
