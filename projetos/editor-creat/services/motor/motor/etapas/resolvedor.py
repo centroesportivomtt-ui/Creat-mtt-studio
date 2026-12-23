@@ -20,8 +20,8 @@ from motor import musica as MU
 from motor.etapas import audio_vales as AV
 from motor.etapas import camadas as CAM
 from motor.etapas import cobertura_livre as COBL
-from motor.etapas import cor as COR
 from motor.etapas import entrada_em_cena as ENTRA
+from motor.etapas import cor as COR
 from motor.etapas import linguagens as LING
 from motor.etapas import produto_falado as PF
 from motor.etapas import sem_fala as SF
