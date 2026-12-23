@@ -1801,7 +1801,7 @@ def test_palavra_repetida_no_mesmo_instante_e_nome_partido_entre_paginas():
     pal = [[1.978, 2.114, "ou", 0, 1], [2.114, 2.511, "tempero", 0, 0], [2.526, 2.732, "pega", 0, 0], [2.732, 3.179, "marido", 0, 0], [3.369, 3.481, "nós", 0, 1],
            [3.521, 3.637, "tem", 0, 0], [3.642, 3.803, "tudo", 0, 0], [3.803, 3.923, "aqui", 0, 0]]
     # (no filme o passo do rosto apertou a página para 3 palavras neste plano)
-    juntas = lambda e: any({"pega", "marido"} <= {w[2].lower() for w in pg} for pg in S.paginar(e["legendas"]["palavras"], 3, marcas=S.marcas_das_palavras(e["legendas"]["palavras"])))   # noqa: E731
+    juntas = lambda e: any({"pega", "marido"} <= {w[2].lower() for w in pg} for pg in OV.S.paginar(e["legendas"]["palavras"], 3, marcas=OV.S.marcas_das_palavras(e["legendas"]["palavras"])))   # noqa: E731
     edl = _edl(copy.deepcopy(pal))
     assert not juntas(edl)                                     # sem a regra: partido
     edl["motion"] = [*(edl.get("motion") or []), {"id": "l", "modelo": "lista_mao", "de": 9.0, "ate": 10.0, "props": {"itens": [{"texto": "Sal grosso", "i": 9.0}, {"texto": "Pega marido", "i": 9.2}]}}]
