@@ -448,7 +448,7 @@ def _sequencias_ditas(seg: list, falas: list, L: list, k0: int, k1: int) -> list
 def arrumar_palavras(edl: dict) -> list[str]:
     """NO LUGAR, no começo da montagem de filme do olhar de hoje. Dois defeitos que o açougue v22 mostrou e nenhuma conferência viu:
     - gaguejo colapsado: a transcrição põe duas palavras no mesmo instante e repete a de antes («É uma É opção», «uma» e «É» aos
-      25,864 s). A repetição que nasce junto da vizinha (menos de 0,03 s) sai;
+      25,864 s). Só com as TRÊS palavras no mesmo instante a repetição sai («que tem que falar» é fala: ali a primeira nasce 0,16 s antes);
     - nome partido entre páginas («pega | marido»): o termo que outro texto da tela escreve inteiro (item de lista, palavra que sai da
       boca) vai com maiúscula nas palavras dele, e a regra do nome próprio nunca o separa."""
     lg = edl.get("legendas")
@@ -456,7 +456,7 @@ def arrumar_palavras(edl: dict) -> list[str]:
         return []
     pal, notas = lg["palavras"], []
     fora = {k for k in range(2, len(pal)) if S.nu(pal[k][2]) and S.nu(pal[k][2]) == S.nu(pal[k - 2][2])
-            and abs(float(pal[k][0]) - float(pal[k - 1][0])) < 0.03}
+            and abs(float(pal[k][0]) - float(pal[k - 1][0])) < 0.03 and float(pal[k - 1][0]) - float(pal[k - 2][0]) < 0.06}
     if fora:
         notas.append("legenda: palavra repetida no mesmo instante saiu (" + ", ".join(str(pal[k][2]) for k in sorted(fora)) + ")")
         pal = S.sem_palavras(pal, fora)

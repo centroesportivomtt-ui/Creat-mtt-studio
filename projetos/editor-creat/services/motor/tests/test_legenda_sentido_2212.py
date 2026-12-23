@@ -1796,6 +1796,8 @@ def test_palavra_repetida_no_mesmo_instante_e_nome_partido_entre_paginas():
     edl = _edl(pal)
     assert OV.arrumar_palavras(edl) and [w[2] for w in edl["legendas"]["palavras"]] == ["É", "uma", "opção", "massa"]
     assert OV.arrumar_palavras(edl) == []                      # a segunda montagem não mexe
+    dito = _edl([[4.0, 4.1, "gente", 0, 0], [4.1, 4.2, "que", 0, 0], [4.26, 4.32, "tem", 0, 0], [4.26, 4.4, "que", 0, 0], [4.45, 4.8, "falar", 0, 0]])
+    assert OV.arrumar_palavras(dito) == [] and len(dito["legendas"]["palavras"]) == 5       # «que tem que falar»: tempos reais, fala de verdade
     certo = _edl(_fala("é bom é barato"))
     assert OV.arrumar_palavras(certo) == [] and len(certo["legendas"]["palavras"]) == 4      # repetição dita de verdade fica
     pal = [[1.978, 2.114, "ou", 0, 1], [2.114, 2.511, "tempero", 0, 0], [2.526, 2.732, "pega", 0, 0], [2.732, 3.179, "marido", 0, 0], [3.369, 3.481, "nós", 0, 1],

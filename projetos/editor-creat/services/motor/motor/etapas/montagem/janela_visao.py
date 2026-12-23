@@ -334,6 +334,8 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas:
             continue
         q, det = EFE.detectar_janela_estavel(amostras)
         chave = chave_de(p.get("fonte"), float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0), edl.get("projeto"))
+        if prontas is not None:                              # o master lê a MESMA resposta do filme aprovado, com a chave que ele gravou
+            chave = ((antigas.get(e.get("id")) or {}).get("visao") or {}).get("chave") or chave
         t_ia, achada = time.monotonic(), q is not None
         if achada:
             rel["deteccao"] = det

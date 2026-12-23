@@ -341,15 +341,15 @@ def gerar_e_registrar(cfg, arm, *, clima: str | None, bpm: float | None, duracao
     prov = provedor or MusicaLyria(cfg)
     with tempfile.TemporaryDirectory() as d:
         g = prov.gerar(clima, bpm, duracao_s, curva, destino_dir=d)
+        try:                                                # antes do registro: faixa gerada já foi cobrada, mesmo que a biblioteca falhe
+            from motor.cerebro import gastos
+            gastos.registrar(cfg, "musica_ia", {"modelo": g["modelo"], "custo_usd": g["custo_usd"], "estimado": True},
+                             projeto=projeto, servico="google")
+        except Exception:  # noqa: BLE001 - livro de gastos nunca derruba quem chamou
+            pass
         tit = titulo or f"IA {(clima or 'trilha').strip()[:30]} {int(round(bpm)) if bpm else ''} bpm".replace("  ", " ")
         item = biblioteca.registrar(cfg, arm, pathlib.Path(g["arquivo"]), tipo="trilha", titulo=tit, licenca=licenca_de(g),
                                     clima=clima, geracao={k: v for k, v in g.items() if k != "arquivo"})
-    try:
-        from motor.cerebro import gastos
-        gastos.registrar(cfg, "musica_ia", {"modelo": g["modelo"], "custo_usd": g["custo_usd"], "estimado": True},
-                         projeto=projeto, servico="google")
-    except Exception:  # noqa: BLE001 - livro de gastos nunca derruba quem chamou
-        pass
     try:
         # 16/12 (onda 8, regra do dono: todo uso de ferramenta registrado com o custo): a linha de uso do roteador (conta no
         # teto da versão). O livro de gastos já foi lançado acima: `livro=False` não lança de novo.
