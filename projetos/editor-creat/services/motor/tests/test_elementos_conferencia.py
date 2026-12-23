@@ -190,7 +190,7 @@ def test_figura_sem_palavras_nao_toma_vaga_de_texto_no_olho():
     assert OLHO.pontos_de_risco(edl) == ref
     edl["motion"].append({"id": "s", "modelo": "seta", "de": 50.0, "ate": 52.0, "props": {"texto": "olha essa"}})
     assert any("olha essa" in str(p.get("esperado")) for p in OLHO.pontos_de_risco({**edl, "motion": edl["motion"][-1:]}))
-    assert OLHO.VERSAO == "o6"   # 22/12: o6 = tela de uma cor só é defeito (test_transicao_cobertura_2212)
+    assert OLHO.VERSAO == "o7"   # 22/12: o7 = recebe a lista dos textos do filme (test_olho_ia); o6 = tela de uma cor só é defeito
 
 
 # ================================================================ 5) de onde a imagem pode vir

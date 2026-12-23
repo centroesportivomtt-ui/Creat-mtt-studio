@@ -24,6 +24,19 @@ def valida(f) -> bool:
         return False
 
 
+def nao_serve_mais(f, *, palavra=None, produtos=()) -> str:
+    """22/12: a ficha GUARDADA ainda responde à busca dela? "" = sim (ou não dá para saber); senão o porquê. Só a ficha da prateleira
+    da casa é perguntada de novo (regra muda sem rede: `so_com`, produto do cliente, ficha que perdeu o conceito); a de banco de fora
+    foi escolhida pela prévia e fica. Com a prateleira desligada ninguém pergunta: o filme sai como saía. Nunca levanta."""
+    from motor.apoio_externo import prateleira
+    try:
+        if not isinstance(f, dict) or f.get("provedor") != prateleira.PROVEDOR or not prateleira.ligada():
+            return ""
+        return prateleira.responde(f.get("ref"), {"busca": f.get("busca"), "busca_en": f.get("busca_en"), "palavra": palavra}, produtos)
+    except Exception:  # noqa: BLE001 - a pergunta nova nunca derruba a resolução: na dúvida a imagem fica
+        return ""
+
+
 def m_livre(usados) -> str:
     return next(f"M{n}.1" for n in range(900, 1000) if f"M{n}.1" not in usados)
 

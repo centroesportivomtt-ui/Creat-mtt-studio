@@ -671,6 +671,7 @@ CARTAO_LADOS_ROSTO = (270, 360, 720)
 CARTAO_GRADE = 270                       # células no lado menor do quadro
 CARTAO_ENTRA_S, CARTAO_SAI_S = 0.30, 0.18
 CARTAO_GIRO = 2.0                        # graus: pousa levemente torto para fora, como foto posta na mesa
+SEM_CANTO = "não sobra canto livre para o cartão"
 
 
 def rostos_do_quadro(img: np.ndarray, detector=None) -> list[tuple] | None:
@@ -729,7 +730,7 @@ def lugar_do_cartao(amostras: list, ocupado: np.ndarray | None, W: int, H: int, 
         if livres:
             _, y, x = min(livres)
             return [[round(a / gw, 4), round(b / gh, 4)] for a, b in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))], ""
-    return None, "não sobra canto livre para o cartão"
+    return None, SEM_CANTO
 
 
 def aplicar_cartao(img: np.ndarray, conteudo: np.ndarray, q: np.ndarray, t: float, dur: float) -> np.ndarray:

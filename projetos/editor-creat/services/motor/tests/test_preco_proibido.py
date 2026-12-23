@@ -47,7 +47,13 @@ def test_palavras_do_preco(frase, sai):
                                          ("A PARTIR DE 8 DE MARÇO", "A PARTIR DE 8 DE MARÇO"), ("A PARTIR DE 2026", "A PARTIR DE 2026"), ("DE 39 POR 29", ""),
                                          ("100% FRESCA", "100% FRESCA"), ("POR 3 MOTIVOS", "POR 3 MOTIVOS"), ("CARNE A PARTIR DE 34 O QUILO", "CARNE"),
                                          ("R$34.9 o kg", ""), ("ENTREGA EM 24 HORAS", "ENTREGA EM 24 HORAS"), ("VÁLIDO POR 3 DIAS", "VÁLIDO POR 3 DIAS"),
-                                         ("O *MELHOR* DE 2026", "O *MELHOR* DE 2026")])
+                                         ("O *MELHOR* DE 2026", "O *MELHOR* DE 2026"),
+                                         # 22/12: o que sobra passa pela conferência única do texto aparado (antes: «COSTELA A E ALCATRA»)
+                                         ("COSTELA R$ 19,90 E ALCATRA", "COSTELA E ALCATRA"),
+                                         # 22/12: o preço fecha igual ao número: a ligação que era dele sai junto (antes a camada saía inteira)
+                                         ("COSTELA A R$ 19,90 E ALCATRA", "COSTELA E ALCATRA"), ("PICANHA A R$ 39,90", "PICANHA"),
+                                         ("PICANHA A R$ 39,90 NA BRASA", "PICANHA NA BRASA"), ("PICANHA *R$ 39,90* O KG", "PICANHA"),
+                                         ("*PICANHA* *R$ 39,90*", "*PICANHA*"), ("TUDO A R$ 1,99", "")])
 def test_texto_do_cartao(texto, fica):
     assert P._sem_preco(texto) == fica
 

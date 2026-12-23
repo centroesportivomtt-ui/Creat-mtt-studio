@@ -298,13 +298,11 @@ SOBRA_PALAVRAS = 3
 SOBRA_CONTEUDO = 2
 
 
-def fora_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -> list:
-    """As palavras da legenda que são desenhadas com estes cartões no filme: sai a que começa sob o cartão ou a menos de 0,25 s
-    dele (ficaria 0 a poucos quadros) e, com `sobras`, a sobra da frase que o cartão partiu (ver acima). `pal` em ordem de tempo.
-    Todas continuam em `legendas.palavras` para o QA."""
+def _tira_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -> set[int]:
+    """Índices de `pal` que os cartões tiram da legenda (ver `fora_do_cartao`)."""
     tampada = [any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes) for w in pal]
     if not any(tampada):
-        return pal
+        return set()
     tira = {k for k, x in enumerate(tampada) if x}
     if sobras:
         ws = [S._v(w) for w in pal]
@@ -332,7 +330,215 @@ def fora_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -
                 tira.update(range(b, j))
                 k = j
             ini = fim
-    return [w for k, w in enumerate(pal) if k not in tira]
+    return tira
+
+
+def fora_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -> list:
+    """As palavras da legenda que são desenhadas com estes cartões no filme: sai a que começa sob o cartão ou a menos de 0,25 s
+    dele (ficaria 0 a poucos quadros) e, com `sobras`, a sobra da frase que o cartão partiu (ver acima). `pal` em ordem de tempo.
+    Todas continuam em `legendas.palavras` para o QA."""
+    tira = _tira_do_cartao(pal, cartoes, marcas, sobras)
+    return [w for k, w in enumerate(pal) if k not in tira] if tira else pal
+
+
+# O TEXTO DE TELA QUE ESCREVE A PALAVRA DITA É A LEGENDA DELA (22/12, açougue v18, de 2,7 a 4,2 s). Quem fala diz «carnes
+# selecionadas»; o rótulo «CARNES SELECIONADAS» entra na palavra e a página de legenda escrevia as mesmas duas palavras 16 px
+# abaixo dele, na testa de quem fala. Só os cartões e a palavra grande (COBRE_LEGENDA) tiravam palavra da legenda; o rótulo, que
+# não cobre a tela, não tirava nada. No filme aprovado da produção o texto de apoio É a legenda daquela palavra («ALCATRA
+# MAMINHA», «RECEITA DIFERENTE!», «TEMPERO O QUÊ? PEGA MARIDO»: sem legenda embaixo) e a legenda segue com o resto da fala
+# («PREGO» grande, «AGORA EU QUERO» na legenda).
+# Regra (23/12, segunda volta, depois de três filmes reais desmontados pela primeira): o rótulo só é a legenda quando a fala DIZ
+# o texto dele, em SEQUÊNCIA e na ordem (palavra vazia no meio pode faltar ou ser outra: «TEMPERO DE CHURRASCO» / «tempero pra
+# churrasco»), todas as palavras com conteúdo dele, com o rótulo no ar (ou até 0,25 s antes de ele entrar). Sai da legenda só
+# essa sequência, com a palavra vazia do próprio texto na ponta («EU vou lá e crio») e o artigo ou a preposição colados nela («O
+# chã de fora»). O resto da frase fica inteiro: a regra de sobra do cartão não vale aqui (ela apagava «39 centavos», dito 1 s
+# antes de «NÃO É VALIDADE» entrar). O rótulo que é paráfrase ou placa não tira nada: «NÃO É VALIDADE» sobre «não é data de
+# validade», «CARNE FRESCA» com as duas palavras em frases diferentes, «RECEITA DO PREGO» sobre «já vem temperado», e o de uma
+# palavra só («VARIEDADE», «CHEGA · CONVERSA · ENTREGA»). E quando tirar deixaria um nome partido («no Smart | SUPER KAL», «uma
+# boa | CARNE FRESCA», «CARNE FRESCA | do dia») ou um pedaço de frase que não se sustenta («hoje | A CARNE FRESCA»), também não
+# tira nada: a palavra repetida é o defeito menor. Só na régua de hoje (`regua_de_antes`).
+TEXTO_QUE_DIZ = {"rotulo": ("titulo", "sub")}                # modelo -> campos escritos na tela (os de COBRE_LEGENDA já cobrem tudo)
+_SEPARA_TEXTO = r"[·•|/\n]+|\s[-–—]+\s"                      # «CHÃ DE FORA · LOMBO»: dois textos, cada um com a sua fala
+_COLA_NO_NOME = frozenset(x for x in S.LIGA_FRENTE if x not in ("e", "ou", "mas", "nem", "que", "se", "me", "te", "lhe", "não", "é", "tá"))
+_NOME_SEGUE = frozenset(("de", "do", "da", "dos", "das"))   # «carne fresca DO dia»: o nome não acabou
+_DETERMINANTE = frozenset(("a", "o", "as", "os", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas",
+                           "nosso", "nossa", "esse", "essa", "esses", "essas", "este", "esta", "aquele", "aquela", "cada"))   # «UMA boa | carne fresca»
+DITA_CONTEUDO = 2                                            # o texto de tela só é a legenda com duas palavras com conteúdo ou mais
+DITA_RESTO_PALAVRAS = 2                                      # o que fica da frase de cada lado da sequência: 2 palavras, 1 com conteúdo
+DITA_RESTO_CONTEUDO = 1
+
+
+def _partes(t) -> list[str]:
+    """A palavra em pedaços sem caixa nem acento: «pós-ceia,» -> [pos, ceia] (o rótulo «PÓS-CEIA» é lido do mesmo jeito)."""
+    import unicodedata
+    cru = unicodedata.normalize("NFD", S._cru(t).lower())
+    return [x for x in re.split(r"[\W_]+", "".join(c for c in cru if not unicodedata.combining(c))) if x]
+
+
+def _textos_da_camada(m: dict) -> list[list[tuple[str, bool]]]:
+    """Os textos que a camada escreve, cada um como [(pedaço, é palavra vazia?)]: o campo inteiro e, quando ele tem separador
+    («CHÃ DE FORA · LOMBO»), cada parte. Só entra o texto com DUAS palavras com conteúdo ou mais: o rótulo de uma palavra
+    («VARIEDADE», «CHEGA · CONVERSA · ENTREGA») é placa, e tirar a palavra dele do meio da fala deixava um buraco na frase."""
+    pr = m.get("props") if isinstance(m.get("props"), dict) else {}
+    out = []
+    for c in TEXTO_QUE_DIZ.get(m.get("modelo")) or ():
+        v = pr.get(c)
+        if not isinstance(v, str):
+            continue
+        partes = [[(p, S.vazia(t)) for t in seg.split() for p in _partes(t)] for seg in re.split(_SEPARA_TEXTO, v)]
+        partes = [x for x in partes if x]
+        for toks in ([[y for x in partes for y in x]] if len(partes) > 1 else []) + partes:
+            if sum(1 for _, vz in toks if not vz) >= DITA_CONTEUDO:
+                out.append(toks)
+    return out
+
+
+def _sequencias_ditas(seg: list, falas: list, L: list, k0: int, k1: int) -> list[tuple[int, int]]:
+    """Onde a fala [k0, k1) diz o texto `seg` em sequência: [(primeira palavra, última)]. `falas[k]`: os pedaços da palavra k e
+    se ela é vazia. Vale a sequência que diz TODAS as palavras com conteúdo do texto, na ordem, só com palavra vazia entre elas
+    (a do texto pode faltar na fala e a da fala pode não estar no texto), sem fim de frase no meio."""
+    cheias = sum(1 for _, vz in seg if not vz)
+    p0 = next(p for p, (_, vz) in enumerate(seg) if not vz)   # começa na primeira palavra com conteúdo; a vazia da ponta entra depois
+    out, livre = [], k0
+    for i in range(k0, k1):
+        if i < livre:
+            continue
+        s, t, ult, ditas = i, p0, None, 0
+        while s < k1 and t < len(seg):
+            if s > i and L[s] >= 2:
+                break                                         # a frase acabou (pausa, ponto, outra voz) no meio do texto
+            ps, vz = falas[s]
+            if ps and [x for x, _ in seg[t:t + len(ps)]] == ps:
+                ditas += sum(1 for _, v in seg[t:t + len(ps)] if not v)
+                ult, s, t = s, s + 1, t + len(ps)
+            elif seg[t][1]:
+                t += 1                                        # a palavra vazia do texto que a fala não disse
+            elif vz and ult is not None:
+                s += 1                                        # a palavra vazia da fala que o texto não tem
+            else:
+                break
+        if ult is None or ditas < cheias:
+            continue
+        a, s, tp, outro = i, i - 1, p0, False                 # a palavra vazia do próprio texto na ponta («EU vou lá e crio», «TV de 75»)
+        while s >= max(k0, livre) and L[s + 1] < 2 and tp > 0:
+            ps, vz = falas[s]
+            if ps and tp - len(ps) >= 0 and [x for x, _ in seg[tp - len(ps):tp]] == ps:
+                a, tp = s, tp - len(ps)
+            elif not vz:
+                # a ponta do texto está na fala, mas com outra palavra no meio: «SÓ NO SUPER KAL» sobre «no SMART Super Kal» é
+                # outro nome, não a fala escrita
+                outro = s - 1 >= k0 and L[s] < 2 and falas[s - 1][0] == [seg[tp - 1][0]]
+                break
+            s -= 1
+        if not outro:
+            out.append((a, ult))
+        livre = ult + 1
+    return out
+
+
+def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
+    """Índices de `pal` (em ordem de tempo) que não são desenhados na legenda porque um texto de tela os escreve enquanto são
+    ditos (ver acima): a sequência, o artigo ou a preposição colados antes dela e o «né» colado depois. `marcas`: as de
+    `marcas_de_sentido` (sem elas, as do EDL); `fora`: os índices que os cartões já tiraram (valem como fim de frase)."""
+    ws = [S._v(w) for w in pal]
+    if not ws:
+        return set()
+    L = S.limites(ws, marcas_de_sentido(edl) if marcas is None else marcas)
+    fora = set(fora or ())
+    falas = [(_partes(w[0]), S.vazia(w[0])) for w in ws]
+    n = len(ws)
+    tira: set[int] = set()
+
+    def borda(k: int) -> bool:                                # entre a palavra k-1 e a k a frase acaba (ou um cartão, ou outro texto)
+        return k <= 0 or k >= n or L[k] >= 2 or k in fora or (k - 1) in fora or k in tira or (k - 1) in tira
+
+    def sustenta(a: int, b: int) -> bool:
+        return b - a >= DITA_RESTO_PALAVRAS and sum(1 for x in range(a, b) if not falas[x][1]) >= DITA_RESTO_CONTEUDO
+
+    for m in edl.get("motion") or []:
+        if not isinstance(m, dict) or m.get("modelo") not in TEXTO_QUE_DIZ:
+            continue
+        try:
+            de, ate = float(m["de"]), float(m["ate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        dentro = [k for k in range(n) if de - CINETICA_JUSTA - 1e-6 <= ws[k][1] < ate and k not in fora]
+        if not dentro:
+            continue
+        k0, k1 = dentro[0], dentro[-1] + 1
+        for seg in _textos_da_camada(m):
+            for a, b in _sequencias_ditas(seg, falas, L, k0, k1):
+                if any(k in fora or k in tira for k in range(a, b + 1)) or ate - ws[b][1] < CINETICA_JUSTA:
+                    continue                                  # (o texto sai antes de a última palavra dele ser lida)
+                sai = set(range(a, b + 1))
+                # antes da sequência: o artigo ou a preposição dela saem junto; o que fica da frase tem de se sustentar
+                e = a
+                while not borda(e) and not ws[e - 1][3] and not S.tem_digito(ws[e - 1][0]) and S.nu(ws[e - 1][0]) in _COLA_NO_NOME:
+                    e -= 1
+                ini = e
+                while not borda(ini):
+                    ini -= 1
+                if e > ini:
+                    colada = e == a and L[a] == 0             # palavra com conteúdo grudada na sequência, sem vírgula
+                    nome = colada and ((S.maiuscula(ws[a - 1][0]) and S.maiuscula(ws[a][0]) and a - 1 > ini)
+                                       or (a - 2 >= ini and S.nu(ws[a - 2][0]) in _DETERMINANTE and not falas[a - 1][1]))
+                    if nome or not sustenta(ini, e):
+                        continue                              # «no Smart | SUPER KAL», «uma boa | CARNE FRESCA», «hoje | A CARNE FRESCA»
+                # depois dela: o «né» sai junto; o nome que continua («carne fresca DO dia», «Mercado Bom ATACADO») não é partido
+                d = b + 1
+                while not borda(d) and S.nu(ws[d][0]) in S.LIGA_TRAS:
+                    d += 1
+                fim = d
+                while not borda(fim):
+                    fim += 1
+                if fim > d:
+                    segue = d == b + 1 and L[d] == 0 and (S.nu(ws[d][0]) in _NOME_SEGUE or (S.maiuscula(ws[b][0]) and S.maiuscula(ws[d][0])))
+                    if segue or not sustenta(d, fim):
+                        continue
+                tira |= sai | set(range(e, a)) | set(range(b + 1, d))
+    return tira
+
+
+def fora_da_tela(edl: dict, pal: list, cartoes: list, marcas=None, nova: bool = True) -> tuple[list, list[float]]:
+    """(as palavras que a legenda desenha, a vez do texto de tela): fora do cartão (`fora_do_cartao`) e, na régua de hoje, sem as
+    que um texto de tela já escreve (`ditas_na_tela`); a vez = o começo de cada palavra que saiu por isso (`da_a_vez`). O mesmo
+    para os quatro modelos (padrão, adesivo, cinética, cinema). Falhou: vale só o cartão."""
+    tira = _tira_do_cartao(pal, cartoes, marcas, sobras=nova)
+    try:
+        ditas = (ditas_na_tela(edl, pal, marcas, tira) - tira) if nova else set()
+    except Exception:  # noqa: BLE001 - nada novo derruba a montagem: a legenda sai como antes
+        ditas = set()
+    fora = tira | ditas
+    return ([w for k, w in enumerate(pal) if k not in fora] if fora else pal), sorted(float(pal[k][0]) for k in ditas)
+
+
+def tempos_ditos_na_tela(edl: dict) -> set[float]:
+    """Os começos (3 casas) das palavras de `legendas.palavras` que a legenda NÃO desenha porque um texto de tela as escreve
+    (`ditas_na_tela`), com as mesmas palavras e os mesmos cartões do filme. É para quem confere o filme: o olho não pode
+    esperar na legenda a palavra que só o rótulo mostra (`qa/olho_ia._frases_legenda`). Régua de antes ou qualquer falha: vazio."""
+    try:
+        pal = sorted((edl.get("legendas") or {}).get("palavras") or [], key=lambda w: w[0])
+        if not pal or regua_de_antes(edl):
+            return set()
+        marcas = marcas_de_sentido(edl)
+        pal = sem_destaque_de_oferta(edl, sem_hesitacao(sem_contagem_do_filme(edl, pal, marcas), marcas))
+        cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA)
+        tira = _tira_do_cartao(pal, cartoes, marcas)
+        return {round(float(pal[k][0]), 3) for k in ditas_na_tela(edl, pal, marcas, tira) - tira}
+    except Exception:  # noqa: BLE001 - a conferência segue com o que já sabia
+        return set()
+
+
+def da_a_vez(g: list, de: float, ate: float, vez: list) -> float:
+    """O fim da página `g` quando a palavra seguinte da fala é escrita por um texto de tela: a página dá a vez a ele na hora em
+    que a palavra é dita (como no filme aprovado: «COMO POR EXEMPLO» sai quando «ALCATRA» entra), mas a última palavra dela fica
+    pelo menos 0,25 s na tela. Sem isso a página ficava os 0,6 s de sobra por cima da palavra que o rótulo já mostra (açougue
+    v18: «que tá procurando algumas» ainda no ar, 0,2 s dentro do plano fechado seguinte, com «CARNES SELECIONADAS» na tela)."""
+    t = next((v for v in vez if v > g[-1][0]), None)
+    if t is None:
+        return ate
+    fim = min(ate, max(t - 0.04, g[-1][1] + CINETICA_JUSTA))  # 0,04 s antes da palavra, como a página que dá lugar à seguinte
+    return fim if fim > de else ate
 
 
 def cortes_para_outra(edl: dict) -> list[tuple[float, str]]:
@@ -369,6 +575,7 @@ def fim_no_corte(edl: dict, cortes: list, ult, ate: float) -> float:
 # a minúscula fica com 47 px e o número e a maiúscula com 66 px; em caixa alta, 84 px dão os 61 px do aprovado.
 CINETICA_PISO_TAMANHO = 92
 CINETICA_PISO_ALTA = 84
+CINETICA_RETA_MINIMO = 56  # 23/12: até onde a letra em caixa alta desce para a palavra mais comprida caber na largura útil
 FLUXO_PISO_TAMANHO = 84           # legenda padrão e adesivo (caixa alta); o kit já encolhe a página que não cabe
 
 
@@ -396,6 +603,10 @@ def piso_leitura_cinetica(props: dict, W: int = 1080, H: int | None = None, teto
         cabe = int(larg / maior * 100) if maior > 0 else piso
     except Exception:  # noqa: BLE001 - sem a medida da fonte o piso vale inteiro
         cabe = piso
+    if props.get("reta") and cabe < atual:
+        # 23/12: em caixa alta a palavra comprida passa da largura útil até no tamanho do estilo: ela desce o que precisa para caber
+        props["tamanho"] = int(max(CINETICA_RETA_MINIMO, cabe))
+        return props
     alvo = int(max(atual, min(piso, cabe)))
     if H and alvo > atual:
         def na_faixa(t: int) -> bool:
@@ -510,7 +721,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     # sob o cartão opaco (ou o fecho) a legenda não é desenhada; a palavra que começa a menos de 0,25 s dele também não
     # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra. 22/12: a
     # sobra da frase que o cartão partiu também não («um litro», «do horti»)
-    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)
+    pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova)  # 22/12: nem a palavra que o rótulo no ar já escreve
     chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") == "chip"]
     ganchos_m = [m for m in edl.get("motion", []) if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
     ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
@@ -565,6 +776,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         ate = max(ate, min(g[-1][1] + 0.02, lim))           # a última palavra fica inteira até acabar de ser dita
         ate = min([ate, dur] + [a for a, _ in cartoes if a > de])   # o cartão opaco entra por cima: a página sai
         ate = fim_no_corte(edl, cortes, g[-1], ate)         # 22/12: nem fica em cima do plano de outra pessoa
+        ate = da_a_vez(g, de, ate, vez)                     # 22/12: nem por cima da palavra que o rótulo escreve
         antes = ate
         # a palavra-chave gigante não pousa em cima do chip nem do título do gancho; com os dois no ar (raro, poucos
         # quadros), vale o que fica mais tempo junto da página
@@ -590,6 +802,10 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
             props["letras"] = True
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima (tamanho, cor da chave...)
             props.update({k: v for k, v in est.items() if k != "porPagina"})
+        if nova and not props.get("caixa"):
+            # 23/12 (açougue v18 contra o filme aprovado): linha reta e caixa alta. A produção reprovou a legenda «minúscula» e, a
+            # 92 px, o degrau da segunda palavra lia como desalinho. O estilo que traz a própria `caixa` continua mandando
+            props["reta"] = True
         if com_chip > 0 and com_chip >= com_gancho:
             props["base"] = CINETICA_BASE_CHIP
         elif com_gancho > 0:
@@ -694,7 +910,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") in COBRE_LEGENDA)
     nova = not regua_de_antes(edl)                            # 22/12: filme antigo sai igual
     marcas, cortes = (marcas_de_sentido(edl), cortes_para_outra(edl)) if nova else ([], [])   # frase nova na marca; a página sai no corte
-    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)   # 22/12: nem a sobra da frase que o cartão partiu
+    pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova)  # 22/12: nem a sobra da frase que o cartão partiu, nem a palavra do rótulo
     chips = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip"]
     series = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip_serie"]
     ganchos_m = [m for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
@@ -723,6 +939,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         corte_cartao = [a for a, _ in cartoes if a > de]
         ate = min([ate, dur] + corte_cartao)
         ate = fim_no_corte(edl, cortes, g[-1], ate)          # 22/12: nem fica em cima do plano de outra pessoa
+        ate = da_a_vez(g, de, ate, vez)                      # 22/12: nem por cima da palavra que o rótulo escreve
         antes = ate
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
@@ -815,7 +1032,9 @@ def _camadas_legenda(edl: dict) -> list[dict]:
     # quando ele entra por cima.
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
     todas = pal                                                  # com as que o cartão cobre: é por elas que se sabe o que é sobra
-    pal = fora_do_cartao(pal, cartoes, marcas, sobras=nova)      # 22/12: nem a sobra da frase que o cartão partiu («É», «do horti»)
+    # 22/12: nem a sobra da frase que o cartão partiu («É», «do horti»), nem a palavra que o rótulo escreve (a página corrida já
+    # sai 0,25 s depois da última palavra dela: não precisa de `da_a_vez`)
+    pal = fora_da_tela(edl, pal, cartoes, marcas, nova)[0]
     est = estilo_do_acervo(edl, str(lg.get("modelo", "legenda")))      # 16/12 (onda 8): estilo do acervo (legenda e adesivo)
     por = _por_pagina(est, 3)
     fmt = edl.get("formato") or {}
@@ -1047,6 +1266,8 @@ def camadas_legenda_hf(edl: dict, pal: list, bloco: str, rec: dict) -> list[dict
     lg = edl.get("legendas") or {}
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
     pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    if not regua_de_antes(edl):                               # 22/12: nem a palavra que o rótulo no ar já escreve
+        pal = fora_da_tela(edl, pal, [], marcas_de_sentido(edl))[0]
     pags = [g for g in paginas_cineticas(pal, int(rec.get("por_pagina") or 4), marcas=marcas_de_sentido(edl)) if not all(S.vazia(w[2]) for w in g)]
     trechos, atual = [], []
     for g in pags:

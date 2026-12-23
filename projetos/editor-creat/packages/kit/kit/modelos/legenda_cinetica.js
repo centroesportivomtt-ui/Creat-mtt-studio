@@ -58,7 +58,11 @@ export default async function legenda_cinetica(ctx, c) {
   const fonte = (ehK, px) => { const f = ehK ? FK : F; return f ? fonteCss(f, px) : `900 ${px}px 'Inter'`; };
   const corBase = corDoNome(e.cor, "#FFFFFF"), ctBase = e.corContorno ?? contornoPara(corBase);
   const gira = Math.max(-4, Math.min(4, e.inclinar ?? 0)), balanco = e.balanco ?? 0.7;
-  const naCaixa = (t, chave) => emCaixa(t, (chave ? e.caixaChave ?? e.caixa : e.caixa) ?? "baixa");
+  // 23/12 (açougue v18 contra o filme aprovado da produção): `reta` = linha reta e caixa alta. A 92 px o degrau de 20 px lia como
+  // desalinho e a produção reprovou a legenda «minúscula»; o filme feito à mão usa caixa alta, na mesma altura. Estilo com `caixa`
+  // própria continua mandando; filme antigo não traz `reta` e sai como saía.
+  const reta = !!p.reta;
+  const naCaixa = (t, chave) => emCaixa(t, (chave ? e.caixaChave ?? e.caixa : e.caixa) ?? (reta ? "alta" : "baixa"));
   const SOCO = 0.17;   // 5 quadros a 30 fps
   const LETRA_DUR = 0.12;                    // letra por letra: cada letra pousa (1,3 -> 1) em 0,12 s
   const porLetra = [];                       // chaves que entram letra por letra: divididas depois de montar a página
@@ -70,7 +74,7 @@ export default async function legenda_cinetica(ctx, c) {
     const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
     if (m) { chave = true; t = m[1] + m[2]; }
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);
-    return { t: cru ? t : e.fonte ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+    return { t: cru ? t : e.fonte || reta ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
   }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
   if (!cruas.length) return;
   cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
@@ -118,7 +122,7 @@ export default async function legenda_cinetica(ctx, c) {
   const pL = cx - larg / 2, pR = cx + larg / 2;
   const hb = tam * 1.08;           // caixa de uma palavra pequena (line-height 1.08)
   const passo = tam * 1.12;        // linhas coladas, como bloco
-  const degrau = tam * 0.22;       // a 2ª palavra da linha sobe um degrau
+  const degrau = reta ? 0 : tam * 0.22;       // a 2ª palavra da linha sobe um degrau (com `reta`, não)
   const folgaK = tam * 0.12;       // respiro entre pequenas e chave
   const vao = tam * 0.32;          // vão entre duas palavras da mesma linha
   const LS = F ? em(e.espaco) + "em" : "-0.035em", LSK = FK ? em(e.espacoChave ?? e.espaco) + "em" : "-0.055em";

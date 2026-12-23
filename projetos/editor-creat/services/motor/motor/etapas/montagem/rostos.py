@@ -39,7 +39,7 @@ import numpy as np
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
-ALGO = "tr5"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás; tr4 = aperto da legenda no plano em que a letra de leitura não cabe fora do rosto; tr5 = no aperto a letra menor é a última saída (um tamanho só no filme)
+ALGO = "tr6"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás; tr4 = aperto da legenda no plano em que a letra de leitura não cabe fora do rosto; tr5 = no aperto a letra menor é a última saída (um tamanho só no filme); tr6 = a legenda não fica colada no rótulo (respiro; se não há outro lugar, espera ele sair)
 ALGO_ANTES = "tr3"          # o passo de antes de 22/12: o filme antigo já encaixado por ele não é encaixado de novo (sai igual)
 EPS = 0.004                # cobertura abaixo disto é zero (borda de sombra)
 PASSO_GANCHO = 0.45        # amostra do título a cada 0,45 s
@@ -59,6 +59,13 @@ CONTORNO_MIN = 5.5         # 21/12: letra com contorno precisa ler contra o cont
 FUNDO_PCT = 20             # o fundo de uma página vale o percentil 20 da razão: 80% do fundo sob a letra passa
 FOLGA_FUNDO = 12           # px em volta das caixas da página que também contam como fundo (a borda da letra)
 MODELOS_PRONTOS = ("legenda", "legenda_revelada", "legenda_adesivo", "legenda_cinetica", "legenda_cinema")
+# 22/12 (açougue v18, de 2,7 a 4,2 s): a legenda subiu para sair do rosto e parou 16 px abaixo do rótulo «CARNES SELECIONADAS»:
+# dois textos empilhados na testa de quem fala. O rótulo só era obstáculo se a letra pisasse NELE. Agora, para a legenda, a placa
+# do rótulo vale com um respiro de duas linhas de legenda acima e abaixo: a página dentro do respiro custa como página em cima
+# da placa, e a altura do plano vai para baixo do rosto quando há lugar. Se nem assim sai (rosto fechado, chip embaixo), a
+# página espera o rótulo sair (`coladas_no_rotulo`): um editor escolhe um dos dois textos.
+RESPIRO_ROTULO = 200       # px no quadro de 1920 de altura
+COLADA_MIN_S = 0.1         # página e rótulo juntos no ar por menos disto (a troca de um pelo outro) não contam
 
 
 # ---------------------------------------------------------------- rostos nos instantes do texto
@@ -289,11 +296,13 @@ def _legenda_do_overlay(edl: dict) -> bool:
     return bool(lg.get("palavras")) and not any(m.get("modelo") in MODELOS_PRONTOS for m in edl.get("motion") or [])
 
 
-def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
+def _obstaculos(edl: dict, W: int, H: int, respiro: float = 0.0) -> list[tuple[float, float, tuple]]:
+    """`respiro` (px): quanto a placa do rótulo cresce para cima e para baixo (só na conta da legenda: `_obstaculos_legenda`)."""
     out = []
     for m in edl.get("motion") or []:
         if m.get("modelo") == "rotulo":
-            out.append((float(m["de"]), float(m["ate"]), TC.caixa_rotulo(m.get("props") or {}, W)))
+            cx = TC.caixa_rotulo(m.get("props") or {}, W)
+            out.append((float(m["de"]), float(m["ate"]), (cx[0], cx[1] - respiro, cx[2], cx[3] + respiro) if respiro else cx))
         elif m.get("modelo") in ("chip", "chip_serie"):
             out.append((float(m["de"]), float(m["ate"]), TC.caixa_chip(m.get("props") or {}, W, H)))
         elif m.get("modelo") == "placar":
@@ -310,6 +319,90 @@ def _obstaculos(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
             cx = caixa_produto(m.get("props") or {}, W, H)
             if cx is not None:
                 out.append((float(m["de"]), float(m["ate"]), cx))
+    try:                                                     # 22/12: o lugar RESERVADO do cartão da janela (pedido do dono) também
+        from motor.etapas.camadas import caixa_do_cartao
+        for e in edl.get("efeitos") or []:
+            cx = caixa_do_cartao(e, W, H)
+            if cx is not None:
+                out.append((float(e["de"]) - 0.1, float(e["ate"]) + 0.1, CaixaCartao(cx)))
+    except Exception:  # noqa: BLE001 - sem a caixa do cartão o passo segue como antes
+        pass
+    return out
+
+
+class CaixaCartao(tuple):
+    """22/12 (conferência do açougue v17): a caixa do lugar reservado do cartão da janela. É obstáculo DURO para a legenda: rótulo e
+    chip somam à conta do rosto (a legenda pode encostar neles para sair do rosto), o cartão pedido pelo dono não (`PESO_CARTAO`)."""
+
+
+PESO_CARTAO = 100.0        # a página que toca o cartão custa mais que qualquer rosto coberto: só fica ali se não houver outra altura
+CARTAO_LEGENDA = "cartao_legenda"       # edl.origem[...] = os `y_trechos` que o conserto escreveu para tirar a legenda do cartão
+
+
+def _cartoes_no_ar(obst: list) -> list[tuple[float, float, tuple]]:
+    return [(a, b, o) for a, b, o in obst or [] if isinstance(o, CaixaCartao)]
+
+
+def paginas_no_cartao(OV, edl: dict, obst: list, W: int, H: int) -> list[tuple[float, float]]:
+    """[de, ate] das páginas da legenda que, na altura final, ainda tocam o lugar reservado de um cartão no ar."""
+    cart = _cartoes_no_ar(obst)
+    if not cart:
+        return []
+    out = []
+    for pg in _paginas(OV, edl, W, H):
+        rects = TC.posicionar(pg, float(pg["camada"]["props"].get("y", 0.62)), H)
+        if any(a < pg["ate"] and b > pg["de"] and any(sobrepoe(r, o) > 0 for r in rects) for a, b, o in cart):
+            out.append((float(pg["de"]), float(pg["ate"])))
+    return out
+
+
+def _marca_do_cartao(edl: dict) -> list:
+    """22/12: o lugar reservado do cartão da janela (e a altura que o conserto escreveu por ele) também decide o lugar da legenda.
+    Filme sem cartão reservado: lista vazia, a marca de sempre (o filme antigo sai igual)."""
+    cart = [[e.get("id"), e.get("de"), e.get("ate"), e.get("quad")] for e in edl.get("efeitos") or []
+            if isinstance(e, dict) and e.get("tipo") == "janela_tela" and e.get("cartao") and e.get("quad")]
+    return [["cartao", cart, (edl.get("origem") or {}).get(CARTAO_LEGENDA)]] if cart else []
+
+
+def _obstaculos_legenda(edl: dict, W: int, H: int) -> list[tuple[float, float, tuple]]:
+    """Os obstáculos como a LEGENDA os vê: o rótulo com o respiro (ver RESPIRO_ROTULO). Filme da régua de antes: sem respiro."""
+    from motor.etapas.montagem import overlay as OV
+    return _obstaculos(edl, W, H, respiro=0.0 if OV.regua_de_antes(edl) else RESPIRO_ROTULO * H / 1920.0)
+
+
+def coladas_no_rotulo(OV, edl: dict, W: int, H: int, rostos: dict | None = None) -> list[dict]:
+    """As páginas de legenda que, com a altura já decidida, não têm lugar com um rótulo no ar junto delas:
+    - "colada": a página fica dentro do respiro do rótulo;
+    - "sem lugar" (só com `rostos`): a página cruza o rosto e colada no rótulo cruzaria menos (o respiro não pode empurrar a
+      letra para cima do rosto: a regra do dono vem antes).
+    -> [{de, ate, rotulo: [de, ate], como, palavras: [início de cada palavra]}]. Filme da régua de antes: nenhuma."""
+    if OV.regua_de_antes(edl):
+        return []
+    rot = _obstaculos({"motion": [m for m in edl.get("motion") or [] if m.get("modelo") == "rotulo"]}, W, H,
+                      respiro=RESPIRO_ROTULO * H / 1920.0)
+    out = []
+    if not rot:
+        return out
+    for pg in _paginas(OV, edl, W, H):
+        cam = pg["camada"]
+        y_pg = float(cam["props"].get("y", 0.62))
+        juntos = [(a, b, cx) for a, b, cx in rot if min(pg["ate"], b) - max(pg["de"], a) > COLADA_MIN_S]
+        if not juntos:
+            continue
+
+        def colada(y: float, pg=pg, juntos=juntos) -> bool:
+            rects = TC.posicionar(pg, y, H)
+            return any(sobrepoe(x, cx) > 0 for x in rects for _a, _b, cx in juntos)
+
+        como = "colada" if colada(y_pg) else None
+        if como is None and rostos:
+            c_pg = _custo_pagina(pg, y_pg, rostos, [], [], H)   # só o rosto
+            if c_pg > APERTO_OK and any(colada(y) and _custo_pagina(pg, y, rostos, [], [], H) < c_pg - GANHO_TRECHO for y in GRADE_Y):
+                como = "sem lugar"                              # colada no rótulo ela cobria menos rosto: o respiro custou rosto
+        if como:
+            ws = [float(w["i"]) for w in cam["props"].get("palavras") or [] if isinstance(w, dict) and "i" in w]
+            out.append({"de": round(pg["de"], 3), "ate": round(pg["ate"], 3), "rotulo": [round(juntos[0][0], 3), round(juntos[0][1], 3)],
+                        "como": como, "palavras": ws})
     return out
 
 
@@ -329,7 +422,8 @@ def marca(edl: dict, algo: str | None = None) -> str:
     campos = ("modelo", "y", "y_trechos", "palavras") + (() if algo == ALGO_ANTES else ("aperto_trechos",))
     return hash_obj(algo, mot, {k: lg.get(k) for k in campos}, pl, edl.get("fontes"),
                     (edl.get("origem") or {}).get("paleta_destaque"), REGUA_DESTAQUE,
-                    *(["sem_atras"] if (edl.get("origem") or {}).get("sem_atras") else []))
+                    *(["sem_atras"] if (edl.get("origem") or {}).get("sem_atras") else []),
+                    *_marca_do_cartao(edl))
 
 
 def mascara_pessoa_no_disco(cfg) -> bool:
@@ -458,8 +552,13 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     obst = _obstaculos(edl, W, H)
     antes = _cruzamentos(OV, edl, rostos, W, H)
     mudou, como_g = [], None
+    # 22/12 (conferência do açougue v17: o conserto subiu a legenda para 0,44 para sair do cartão, este passo viu rosto ali, apagou o
+    # trecho e a legenda voltou para cima do cartão): a altura que o conserto escreveu por causa do cartão (`origem.cartao_legenda`) é
+    # provisória, medida sem rosto. Ela sai da conta e o plano é decidido de novo aqui, com o rosto e com o cartão como obstáculo duro
+    do_cartao = [[round(float(v), 3) for v in x] for x in origem.get(CARTAO_LEGENDA) or [] if isinstance(x, list) and len(x) == 3]
     trechos_antigos = [tr for tr in ((edl.get("legendas") or {}).get("y_trechos") or [])
-                       if list(tr) not in [list(x) for x in (ant.get("trechos_escritos") or [])]]
+                       if list(tr) not in [list(x) for x in (ant.get("trechos_escritos") or [])]
+                       and [round(float(v), 3) for v in tr] not in do_cartao]
     # 2) título do gancho (conta a legenda que divide a tela com ele)
     if g is not None:
         cands = _candidatos_gancho(g, rostos, obst, W, H, atras_possivel)
@@ -494,6 +593,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         r0 = reserva_frente(m, rostos, obst_res, [], W, H)
         if r0 is not None:
             obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
+    # 22/12 (açougue v18): para a legenda o rótulo vale com respiro (a página não fica colada nele); o título segue com a placa
+    obst_leg = _obstaculos_legenda(edl, W, H) + obst_tit[len(obst):]
     leg_orig = copy.deepcopy(edl.get("legendas")) if tem_leg else None
 
     def decidir_legenda() -> tuple[dict, dict, list]:
@@ -507,7 +608,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         lg_t.pop("aperto_trechos", None)                 # 22/12: o aperto é deste passo e é decidido de novo, do zero
         edl["legendas"] = lg_t
         paginas = _paginas(OV, edl, W, H)
-        y_novo, escritos = _decidir_legenda(edl, paginas, rostos, obst_tit, y_antes, trechos_antigos, W, H)
+        y_novo, escritos = _decidir_legenda(edl, paginas, rostos, obst_leg, y_antes, trechos_antigos, W, H)
         lg_t["y"] = y_novo
         if trechos_antigos or escritos:
             lg_t["y_trechos"] = trechos_antigos + escritos
@@ -518,14 +619,14 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         # 4) 16/12: altura estável (cada plano com uma altura, troca só no corte) e cor do destaque pelo fundo de cada página
         ex: dict = {}
         av_alt: list = []
-        alinhados = _alinhar_no_edl(edl, rostos, W, H, obst=obst_tit, avisos=av_alt)
+        alinhados = _alinhar_no_edl(edl, rostos, W, H, obst=obst_leg, avisos=av_alt)
         if alinhados is not None:
             ex["trechos_alinhados"] = alinhados
         if av_alt:
             ex["avisos_altura"] = av_alt
         # 22/12 (segunda volta; açougue v10: com a letra no piso de leitura de 92 px a página de 5 palavras ficou mais alta e 4
         # páginas caíram na testa do açougueiro): onde a página do tamanho de leitura ainda cruza o rosto, o plano aperta
-        apertos, y_ap = _apertar_legenda(OV, edl, rostos, obst_tit, trechos_antigos, W, H)
+        apertos, y_ap = _apertar_legenda(OV, edl, rostos, obst_leg, trechos_antigos, W, H)
         if apertos:
             ex["aperto"] = apertos
             rel_y["trechos"] = list(rel_y["trechos"]) + y_ap
@@ -551,6 +652,45 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             tem_leg = _legenda_do_overlay(edl)
             leg_rel, extra_rel, mud_leg = decidir_legenda() if tem_leg else (None, {}, [])
             mudou.append({"texto": "legenda", "como": "espera o título sair", **leg_titulo})
+    # 22/12 (conferência do açougue v17): o cartão da janela pedido pelo dono vale mais que a legenda. Se, DEPOIS de decidida a altura
+    # (subir, descer, menos palavras por página), uma página ainda toca o lugar reservado dele, ela espera o cartão sair: as palavras
+    # daquelas páginas não são desenhadas e o resto do filme é decidido de novo sem elas
+    leg_cartao = None
+    if tem_leg and _cartoes_no_ar(obst):
+        tocam = paginas_no_cartao(OV, edl, obst, W, H)
+        todas = (edl.get("legendas") or {}).get("palavras") or []
+        fora = {k for k, w in enumerate(todas) if any(a - 1e-3 <= float(w[0]) < b - 1e-3 for a, b in tocam)}
+        if fora:
+            base = dict(leg_orig, palavras=todas)             # as palavras de agora (o título pode já ter tirado as dele)
+            edl["legendas"] = {**base, "palavras": OV.S.sem_palavras(todas, fora)}
+            leg_cartao = {"de": round(min(a for a, _ in tocam), 3), "ate": round(max(b for _, b in tocam), 3), "tiradas": len(fora)}
+            tem_leg = _legenda_do_overlay(edl)
+            leg_rel, extra_rel, mud_leg = decidir_legenda() if tem_leg else (None, {}, [])
+            mudou.append({"texto": "legenda", "como": "espera o cartão sair", **leg_cartao})
+    # 22/12 (açougue v18): a página que, com a altura já decidida, ainda fica colada num rótulo, ou que só sairia do rosto
+    # colando nele (rosto fechado, chip embaixo), espera o rótulo sair: as palavras dela não são desenhadas e o resto do filme
+    # é decidido de novo. Como na espera do título, saem de `legendas.palavras` com a marca de fim de frase passando para a
+    # palavra seguinte. No máximo duas voltas.
+    leg_rotulo = []
+    for _volta in range(2):
+        if not tem_leg:
+            break
+        try:
+            col = coladas_no_rotulo(OV, edl, W, H, rostos)
+        except Exception:  # noqa: BLE001 - sem a medida da página a legenda fica onde foi decidida
+            col = []
+        if not col:
+            break
+        base = {**leg_orig, "palavras": edl["legendas"].get("palavras") or []}     # já sem as que esperam o título
+        ts = [t for c in col for t in c["palavras"]]
+        fora = {k for k, w in enumerate(base["palavras"]) if any(abs(float(w[0]) - t) < 2e-3 for t in ts)}
+        if not fora:
+            break
+        edl["legendas"] = {**base, "palavras": OV.S.sem_palavras(base["palavras"], fora)}
+        leg_rotulo += [{"de": c["de"], "ate": c["ate"], "rotulo": c["rotulo"], "como": c["como"]} for c in col]
+        tem_leg = _legenda_do_overlay(edl)
+        leg_rel, extra_rel, mud_leg = decidir_legenda() if tem_leg else (None, {}, [])
+        mudou.append({"texto": "legenda", "como": "espera o rótulo sair", "paginas": [[c["de"], c["ate"]] for c in col], "tiradas": len(fora)})
     mudou += mud_leg
     # 22/12 (batida de loja do Super Kal, filme 1 v8 e v10: «10 OFERTAS SEM COLA EM 60S» em cima do rosto): o título de trás
     # que a composição não consegue deixar legível (ou cujo recorte a conferência reprovou) entra NA FRENTE. Antes entrava no
@@ -567,7 +707,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
            "rostos": sum(1 for v in rostos.values() if v), "mudou": mudou,
            "cruzamentos_previstos": {"antes": antes, "depois": depois},
            "trechos_escritos": (leg_rel or {}).get("trechos") or [], "s": round(time.time() - t_ini, 2), "resumo": resumo,
-           **({"legenda_no_titulo": leg_titulo} if leg_titulo else {}), **extra_rel}
+           **({"legenda_no_titulo": leg_titulo} if leg_titulo else {}), **({"legenda_no_rotulo": leg_rotulo} if leg_rotulo else {}),
+           **({"legenda_no_cartao": leg_cartao} if leg_cartao else {}), **extra_rel}
     origem["texto_rosto"] = {**rel, "marca": marca(edl)}
     return rel
 
@@ -592,6 +733,12 @@ def _resumo(como_g, leg, mudou) -> str | None:
     if ap:                                                 # 22/12: a letra de leitura não cabia fora do rosto naquele plano
         n = len(ap.get("trechos") or [])
         partes.append(f"legenda com menos palavras por página ou sem palavra grande em {n} plano{'s' if n > 1 else ''}")
+    ct = next((m for m in mudou if m.get("como") == "espera o cartão sair"), None)
+    if ct:                                                 # 22/12: nenhuma altura da legenda ficava fora do cartão da janela
+        partes.append(f"legenda espera o cartão da janela sair ({ct.get('tiradas')} palavra{'s' if (ct.get('tiradas') or 0) > 1 else ''} fora da tela)")
+    er = sum(len(m.get("paginas") or []) for m in mudou if m.get("como") == "espera o rótulo sair")
+    if er:                                                 # 22/12: sem lugar fora do rosto e longe do rótulo
+        partes.append(f"legenda espera o rótulo sair em {er} página{'s' if er > 1 else ''}")
     return "Texto encaixado fora do rosto: " + ", ".join(partes)
 
 
@@ -746,7 +893,8 @@ def _custo_pagina(pg: dict, y: float, rostos: dict, obst: list, extra: list, H: 
     bate = 0.0
     for a, b, o in list(obst) + list(extra):
         if a < pg["ate"] and b > pg["de"]:
-            bate += sum(sobrepoe(r, o) for r in rects)
+            toca = sum(sobrepoe(r, o) for r in rects)
+            bate += toca + (PESO_CARTAO if toca > 0 and isinstance(o, CaixaCartao) else 0.0)      # 22/12: o cartão do dono não se cobre
     return c + bate
 
 
@@ -792,7 +940,9 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     # 22/12 (batida de loja, filme 1 v11: a legenda do filme inteiro desceu de 0,63 para 0,72 por causa do título do começo e
     # saiu da zona segura aos 52 s): a altura do FILME é decidida pelas páginas sem título na tela; as do título ganham a
     # altura própria do plano delas, logo abaixo
-    sem_titulo = [pg for pg in livres if not any(a < pg["ate"] and b > pg["de"] for a, b, _cx in extra)] or livres
+    # (22/12, o mesmo para o cartão da janela: o trecho dele ganha a altura própria do plano, o filme não muda de altura por ele)
+    so_la = list(extra) + _cartoes_no_ar(obst)
+    sem_titulo = [pg for pg in livres if not any(a < pg["ate"] and b > pg["de"] for a, b, _cx in so_la)] or livres
     y_glob = escolhe(sem_titulo, y_antes)
     if soma(sem_titulo, y_antes) <= soma(sem_titulo, y_glob) + EPS:
         y_glob = y_antes                                   # não cruza (ou não melhora): fica a altura da direção
@@ -1062,7 +1212,7 @@ def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list |
         p = _plano_da_pagina(edl, pg)
         if p is not None:
             por_plano.setdefault(p["id"], []).append(pg)
-    obst = _obstaculos(edl, W, H) if obst is None else obst
+    obst = _obstaculos_legenda(edl, W, H) if obst is None else obst      # 22/12: o rótulo com respiro, como em `encaixar`
     extra = _extra_gancho(edl, W, H)
 
     def custo(p, y):

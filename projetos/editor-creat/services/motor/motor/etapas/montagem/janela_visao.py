@@ -223,6 +223,10 @@ def ocupado_no_trecho(edl: dict, e: dict, camadas: dict | None, fps: float) -> t
     return (out if out is not None else np.zeros((16, 9), bool)), ""
 
 
+# o motivo que o conserto lê (pedido_atendido corta em 160 caracteres: a frase é curta de propósito)
+PEDE_LUGAR = "não sobra canto livre com as camadas; sem elas cabe em x {x:.3f} y {y:.3f} l {l:.3f}"
+
+
 def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int, camadas: dict | None) -> None:
     """Sem janela na cena: o vídeo abre num cartão na frente, num canto livre. Sem lugar, fica como antes (o trecho como gravado).
     `camadas` = {"dir": pasta dos PNG da frente} (None: quem chama não tem as camadas, não arrisca). EDITOR_JANELA_CARTAO=0 desliga."""
@@ -236,6 +240,16 @@ def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int, c
     except Exception as ex:  # noqa: BLE001 - sem medir o que está na tela, não arrisca cobrir
         lugar, porque = None, f"não deu para medir a tela ({type(ex).__name__}: {str(ex)[:100]})"
     if lugar is None:
+        # 22/12 (açougue v17 e v18: a legenda ocupava o único canto sem rosto, o cartão «não coube» e o conserto apagou o pedido do
+        # dono): o cartão vale mais que a legenda e o texto de tela do trecho. Se ele cabe SEM as camadas (só os rostos decidem), a
+        # montagem diz onde: o conserto reserva esse lugar no EDL e a legenda e o texto dão a vez (conserto_local.abrir_lugar_ao_cartao)
+        try:
+            pede, _ = EFE.lugar_do_cartao(amostras, None, W, H) if ocupado is not None and porque == EFE.SEM_CANTO else (None, "")
+        except Exception:  # noqa: BLE001 - sem a segunda medida, o motivo de sempre
+            pede = None
+        if pede:
+            rel["cartao_pede"] = pede
+            porque = PEDE_LUGAR.format(x=pede[0][0], y=pede[0][1], l=pede[1][0] - pede[0][0]).replace(".", ",")
         e["sem_cartao"] = rel["sem_cartao"] = porque
         return
     e.update(quad=lugar, cartao=True, regiao_origem="cartão num canto livre (a cena não tem tela)")

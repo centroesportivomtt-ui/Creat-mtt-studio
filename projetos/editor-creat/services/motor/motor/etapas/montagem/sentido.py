@@ -18,7 +18,8 @@ Regras, na ordem (as do kit):
   5. LEITURA MÍNIMA (22/12, segunda volta: a regra 2 sozinha fazia a legenda piscar, «Então gente» 0,17 s no ar): a página que fica
      menos de 0,6 s (ou 0,2 s por palavra) até a seguinte nascer junta na vizinha da mesma fala corrida quando as duas cabem em
      `por_pagina`; se não cabem e ela fica menos de 0,6 s, a vizinha cede as palavras que faltam (o mínimo que resolve), num ponto que não
-     separa nada que anda junto. Nunca atravessa limite duro (pausa, outra gravação);
+     separa nada que anda junto. Nunca atravessa limite duro (pausa, outra gravação). 23/12, só no motor: a página que o aperto
+     por plano encurtou e fica 0,5 s no ar fecha na marca de frase e não pega palavra do outro lado dela;
   6. segunda palavra-chave: a página quebra antes dela e do artigo que anda com ela.
 `marcas`: [[t, força]] no tempo do filme (a pontuação que o resolvedor prende a cada palavra da legenda, 5º campo, mais as trocas
 de gravação da voz): 1 = vírgula, 2 = fim de frase, 3 = outra gravação (outra pessoa, outro lugar). A marca vale para o limite
@@ -34,6 +35,7 @@ PAUSA_LIGADA = 1.0        # depois de artigo ou preposição a pausa só é fim 
 LEITURA_MIN = 0.6         # 22/12: a página fica pelo menos isto no ar (do nascimento até a seguinte nascer)...
 LEITURA_PALAVRA = 0.2     # ...ou isto por palavra, o que for maior
 LEITURA_SOBRA = 0.45      # depois da última palavra, a página sem vizinha colada ainda fica isto no ar (a pausa mínima)
+LEITURA_NA_MARCA = 0.5    # 23/12: a página que o aperto do plano encurtou e fica isto no ar não atravessa a marca de frase
 VAZIAS = frozenset(("a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "um", "uma", "que",
                     "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"))
 LIGA_FRENTE = frozenset(("a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos",
@@ -380,6 +382,7 @@ def _leitura_minima(ws, L, pags, por, por_chave) -> list[list[int]]:
     do kit)"""
     out = _juntar_curtas(ws, pags, por, por_chave)
     P = por if callable(por) else (lambda _i: por)
+    geral = getattr(por, "geral", None)                       # as palavras por página do filme; só existe com o aperto por plano
 
     def chaves(a, b):
         return sum(1 for k in range(a, b) if ws[k][3])
@@ -391,9 +394,17 @@ def _leitura_minima(ws, L, pags, por, por_chave) -> list[list[int]]:
         if not _curta_no_ar(ws, out, n, False):
             continue
         feito = False
+        # 23/12 (açougue v18, de 3,5 a 5,9 s): o aperto do plano cortou «pra você fazer | sua ceia» e a segunda, com 0,59 s no
+        # ar, foi buscar o «aqui» da frase seguinte: «sua ceia aqui | no Smart Super Kal». A página que o aperto encurtou (ela
+        # ou a de antes abre num plano apertado) e fica meio segundo no ar não pisca: fecha na marca (vírgula ou fim de frase)
+        # e não pega palavra do outro lado dela. Abaixo de meio segundo vale a regra de sempre. Só o motor: o kit não aperta.
+        na_marca = (geral is not None and (P(out[n][0]) < geral or (n > 0 and P(out[n - 1][0]) < geral))
+                    and _no_ar(ws, out, n, False) * LEITURA_MIN >= LEITURA_NA_MARCA - 1e-9)
         for lado in (-1, 1):                                  # primeiro a de antes, depois a de depois
             v = n + lado
             if feito or not 0 <= v < len(out):
+                continue
+            if na_marca and L[out[n][0] if lado < 0 else out[n][1]] >= 1:
                 continue
             for j in range(1, max(P(out[n][0]), P(out[v][0]))):   # quantas palavras a vizinha cede: o mínimo que resolve
                 c = out[v][1] - j if lado < 0 else out[v][0] + j          # o novo limite entre as duas
@@ -429,6 +440,7 @@ def faixas(pal: list, por_pagina: int = 5, por_chave: bool = True, marcas=(), po
             except (TypeError, ValueError):
                 n = 0
             return max(1, min(_geral, n)) if n > 0 else _geral
+        por.geral = geral                                      # 23/12: a leitura mínima sabe qual página o aperto encurtou
     L = limites(ws, marcas)
     out, bloco = [], 0
     for fb in range(1, len(ws) + 1):
