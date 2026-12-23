@@ -531,6 +531,119 @@ def arrumar(edl: dict) -> list[str]:
 # fala; o texto que a cruza espera (até 1 s); a próxima fala da mesma pessoa com espaço; e só então sai, com aviso.
 # A tarja nunca entra junto com o título do gancho, mesmo sem cruzar a caixa dele: a abertura é do título (a mesma regra do
 # resolvedor), e a tarja ali viraria obstáculo na hora de achar a altura do título (ele encolhia para caber).
+# ---------------------------------------------------------------- 22/12: o cartão da janela pedido pelo dono
+CARTAO_RESPIRO_PX = 24                                    # o mesmo respiro da montagem (efeitos.CARTAO_RESPIRO), em px de 1080
+CEDEM_AO_CARTAO = ("rotulo", "palavra_tela", "palavra_cores")
+ESPERA_CARTAO = 1.0                                       # quanto o texto de tela pode esperar o cartão sair (o mesmo da tarja)
+CARTAO_LEGENDA = "cartao_legenda"                         # edl.origem[...]: os y_trechos escritos aqui (montagem/rostos.CARTAO_LEGENDA)
+GRADE_Y_LEGENDA = [round(0.30 + 0.01 * k, 2) for k in range(51)]      # as alturas do passo do rosto (montagem/rostos.GRADE_Y)
+
+
+def caixa_do_cartao(e: dict, W: int, H: int) -> tuple[float, float, float, float] | None:
+    """A caixa (px) do lugar RESERVADO do cartão, com o respiro; None quando o efeito não é um cartão com lugar marcado."""
+    q = e.get("quad") if isinstance(e, dict) else None
+    if not isinstance(e, dict) or e.get("tipo") != "janela_tela" or not e.get("cartao") or not isinstance(q, list) or len(q) != 4:
+        return None
+    r = CARTAO_RESPIRO_PX * W / 1080.0
+    xs, ys = [float(x) * W for x, _ in q], [float(y) * H for _, y in q]
+    return min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r
+
+
+def _cruza(a: tuple, b: tuple) -> bool:
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def dar_lugar_ao_cartao(edl: dict, e: dict) -> list[str]:
+    """22/12 (açougue v17 e v18: a legenda ocupava o único canto sem rosto e o cartão do Prego saiu do filme): o cartão pedido pelo
+    dono vale mais que a legenda e o texto de tela do trecho dele. Com o lugar do cartão já marcado no efeito (`quad` + `cartao`), o
+    texto de tela que cruza a caixa ESPERA o cartão sair (até `ESPERA_CARTAO`), sai antes dele, ou sai do filme; a legenda das páginas
+    daquele trecho SOBE ou DESCE para a altura livre mais perto da de agora (`legendas.y_trechos`), medida com as caixas do kit e sem
+    sair da zona segura. Nada no caminho: nada muda. Mexe em `edl`. -> notas."""
+    W, H = _fmt(edl)
+    cx = caixa_do_cartao(e, W, H)
+    if cx is None:
+        return []
+    de, ate = float(e["de"]) - 0.1, float(e["ate"]) + 0.1
+    fim = float(edl.get("duracao") or 1e9)
+    notas: list[str] = []
+    for m in list(edl.get("motion") or []):
+        if m.get("modelo") not in CEDEM_AO_CARTAO or float(m["de"]) >= ate or float(m["ate"]) <= de:
+            continue
+        try:
+            c = _caixa(m, W, H)
+        except Exception:  # noqa: BLE001 - camada que não se mede não é mexida
+            c = None
+        if c is None or not _cruza(tuple(c), cx):
+            continue
+        pr = m.get("props") or {}
+        nome = str(pr.get("titulo") or pr.get("texto") or m.get("id"))[:40]
+        dur, novo = float(m["ate"]) - float(m["de"]), round(float(e["ate"]) + 0.15, 3)
+        if novo - float(m["de"]) <= ESPERA_CARTAO and novo + TEXTO_MIN <= fim:
+            _mover_som(edl, m, novo)
+            m["de"], m["ate"] = novo, round(min(novo + dur, fim), 3)
+            notas.append(f"texto de tela «{nome}» espera o cartão sair (entra em {_br(novo)} s)")
+        elif float(e["de"]) - 0.15 - float(m["de"]) >= TEXTO_MIN:
+            m["ate"] = round(float(e["de"]) - 0.15, 3)
+            notas.append(f"texto de tela «{nome}» sai antes do cartão entrar ({_br(m['ate'])} s)")
+        else:
+            tirar(edl, m)
+            notas.append(f"texto de tela «{nome}» sai: não havia como esperar o cartão nem acabar antes dele")
+    lg = edl.get("legendas") if isinstance(edl.get("legendas"), dict) else None
+    if not lg or not lg.get("palavras"):
+        return notas
+    try:
+        from motor.etapas.montagem import overlay as OV
+        from motor.etapas.montagem import texto_caixas as TC
+
+        def paginas():
+            out = []
+            for cam in OV.camadas_legenda(edl):
+                for pg in TC.layout_legenda(cam, W, H):
+                    if float(pg["de"]) < ate and float(pg["ate"]) > de:
+                        out.append((pg, float((cam.get("props") or {}).get("y", lg.get("y", 0.62)))))
+            return out
+
+        def bate(pgs, y=None) -> bool:
+            return any(_cruza(tuple(r), cx) for pg, y0 in pgs for r in TC.posicionar(pg, y0 if y is None else y, H))
+
+        def na_zona(pgs, y) -> bool:
+            rs = [r for pg, _ in pgs for r in TC.posicionar(pg, y, H)]
+            return not rs or (min(r[1] for r in rs) >= TC.ZONA["topo"] - 16 and max(r[3] for r in rs) <= H - TC.ZONA["base"] + 16)
+        pgs = paginas()
+        if not pgs or not bate(pgs):
+            return notas
+        atual = pgs[0][1]
+        livres = [y for y in GRADE_Y_LEGENDA if not bate(pgs, y) and na_zona(pgs, y)]
+        if not livres:
+            return notas + ["a legenda não tem altura livre fora do cartão neste trecho: fica onde está"]
+        y = min(livres, key=lambda v: (abs(v - atual), v))
+        a0, b0 = min(float(pg["de"]) for pg, _ in pgs), max(float(pg["ate"]) for pg, _ in pgs)
+        antes = [list(t) for t in lg.get("y_trechos") or []]
+        resto = []
+        for t0, t1, yy in antes:                                 # o que já havia fica fora do trecho do cartão
+            if t0 < a0 - 0.05:
+                resto.append([t0, round(min(t1, a0), 3), yy])
+            if t1 > b0 + 0.05:
+                resto.append([round(max(t0, b0), 3), t1, yy])
+        lg["y_trechos"] = [[round(a0, 3), round(b0, 3), y]] + [t for t in resto if t[1] - t[0] > 0.05]
+        if bate(paginas()):                                      # o modelo desta legenda não troca de altura por trecho: como estava
+            lg["y_trechos"] = antes
+            if not antes:
+                lg.pop("y_trechos", None)
+            return notas + ["a legenda deste modelo não troca de altura por trecho: fica onde está"]
+        # (conferência de 22/12) esta altura é PROVISÓRIA, medida só com a caixa do cartão: fica marcada, e o passo do rosto da
+        # pré-montagem decide de novo a altura do plano, com o rosto e com o cartão como obstáculo duro (montagem/rostos.encaixar).
+        # Sem a marca ele tratava o trecho como decisão da direção, via rosto ali, apagava e a legenda voltava para cima do cartão
+        o = edl.setdefault("origem", {})
+        vivos = [[round(float(v), 3) for v in t] for t in lg["y_trechos"]]
+        o[CARTAO_LEGENDA] = [t for t in (o.get(CARTAO_LEGENDA) or []) if isinstance(t, list) and [round(float(v), 3) for v in t] in vivos
+                             and t != lg["y_trechos"][0]] + [list(lg["y_trechos"][0])]
+        notas.append(f"legenda {'sobe' if y < atual else 'desce'} de {_br(atual)} para {_br(y)} enquanto o cartão está na tela ({_br(a0)} a {_br(b0)} s)")
+    except Exception as ex:  # noqa: BLE001 - a régua nova nunca derruba o conserto: a legenda fica onde está
+        notas.append(f"a legenda não foi medida contra o cartão ({type(ex).__name__})")
+    return notas
+
+
 TARJA = "chip"
 TARJA_MIN = 1.6            # menos que isto no ar ninguém lê nome e cargo
 TARJA_ENTRA = 0.05         # num plano novo, a tarja entra logo depois do corte, nunca antes dele

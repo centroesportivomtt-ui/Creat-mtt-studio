@@ -143,14 +143,16 @@ def palavras(textos: list[str]) -> list[int]:
 
 
 def _sem_preco(txt: str) -> str:
-    from motor.etapas.numero_sem_fonte import _diz_algo
-    if "*" in txt and re.search(r"\d", txt) and RE_PRECO.search(txt.replace("*", "")):
-        txt = txt.replace("*", "")                          # «R$ *34*,99»: o destaque parte o número no meio
-    novo = RE_PRECO.sub(" ", txt)
-    if novo == txt:
+    # 22/12: o que sobra passa pela conferência única do texto aparado (`texto_dito.bem_formado`; «COSTELA A E ALCATRA» não fica).
+    # 22/12 (conferência da frente): o preço que sai fecha igual ao número que sai (`numero_sem_fonte.fechar`): a ligação que só
+    # existia por causa dele vai junto («PICANHA A R$ 39,90» -> «PICANHA», antes a camada inteira saía) e a marcação não fica vazia
+    from motor.etapas.numero_sem_fonte import _BURACO, _diz_algo, fechar
+    if "*" in txt and re.search(r"\d", txt) and len(RE_PRECO.findall(txt.replace("*", ""))) > len(RE_PRECO.findall(txt)):
+        txt = txt.replace("*", "")                          # «R$ *34*,99»: o destaque parte o número no meio (o inteiro, «*R$ 39,90*», fecha com a marca dele)
+    novo, n = RE_PRECO.subn(f" {_BURACO} ", txt)
+    if not n:
         return txt
-    novo = re.sub(r"\*\s*\*", "", re.sub(r"\s{2,}", " ", novo))
-    novo = re.sub(r"^[\s·|\-–—:,/]+|[\s·|\-–—:,/]+$", "", novo)
+    novo = fechar(novo, txt)
     return novo if _diz_algo(novo) else ""
 
 

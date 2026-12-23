@@ -377,11 +377,21 @@ def _do_acervo(achados: list, piso: float) -> dict | None:
     return None
 
 
-def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> None:
+def _produtos_do_bloco(b: dict) -> list[str]:
+    return [f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]
+
+
+def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> list[dict]:
     """22/12: a ficha do apoio de fora é do editor. A que não confere (o modelo copiou pela metade, é de outro projeto, o
-    arquivo sumiu) sai, e a frase volta a ser procurada; `m` reservado sem ficha também sai."""
+    arquivo sumiu) sai, e a frase volta a ser procurada; `m` reservado sem ficha também sai.
+    22/12 (açougue v15: a direção já paga trazia a mesa com velas presa a «ceia», e a prateleira de hoje não responde «ceia» com ela):
+    a ficha inteira que a prateleira de HOJE não escolheria para a busca NÃO ENTRA, e a frase não é procurada de novo: o item sai da
+    cobertura e fica quem fala (o pedido da produção; procurar de novo punha outra imagem no mesmo lugar, o rótulo de outra coisa saía
+    da tela outra vez e o encaixe grátis podia ir à rede atrás de banco de fora). -> os itens do rastro, com o porquê."""
     from motor.apoio_externo import fonte as AF
+    recusadas: list[dict] = []
     for b in d.get("blocos") or []:
+        saem: list = []
         for c in (b.get("cobertura") or []) if isinstance(b, dict) else []:
             if not isinstance(c, dict):
                 continue
@@ -390,6 +400,14 @@ def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> None:
             if f is not None:
                 # vale a ficha GUARDADA pelo editor, inteira: medida, licença, autor e página nunca vêm do texto do modelo
                 boa = None if not reservado else (fora.conferir(f) if fora is not None else (f if AF.valida(f) else None))
+                porque = AF.nao_serve_mais(boa, palavra=c.get("na_palavra"), produtos=_produtos_do_bloco(b)) if boa is not None else ""
+                if porque:
+                    busca = str(c.get("busca") or boa.get("busca") or "")[:40]
+                    recusadas.append({"bloco": b.get("id"), "busca": busca or None, "m": None,
+                                      "motivo": f"apoio de fora «{busca}» no bloco {b.get('id')}: a imagem guardada "
+                                                f"({boa.get('ref') or boa.get('id')}) não entra de novo ({porque}); fica quem fala"})
+                    saem.append(c)
+                    continue
                 if boa is None:
                     c.pop("apoio")
                 else:
@@ -398,6 +416,9 @@ def _limpar_apoio(d: dict, catalogo: dict | None, fora) -> None:
                 c.pop("m")
             if not c.get("m") and not c.get("busca") and c.get("busca_en"):
                 c["busca"] = c["busca_en"]
+        if saem:
+            b["cobertura"] = [x for x in b["cobertura"] if not any(x is y for y in saem)]
+    return recusadas
 
 
 def _fala_de(catalogo: dict | None, fid) -> str:
@@ -415,7 +436,7 @@ def apoio_por_frase(d: dict, catalogo: dict | None, buscar=None, *, piso: float 
     if not isinstance(d, dict):
         return rastro
     fora = fora if fora is not None else getattr(buscar, "fora", None)
-    _limpar_apoio(d, catalogo, fora)
+    rastro += _limpar_apoio(d, catalogo, fora) or []
     pend = [(b, c) for b in d.get("blocos") or [] if isinstance(b, dict)
             for c in b.get("cobertura") or [] if isinstance(c, dict) and not c.get("m")]
     if not pend:
@@ -512,6 +533,65 @@ def _tirar_do_filme(edl: dict, fid: str, motivo: str) -> list[str]:
     if not any(p.get("fonte") == fid for p in planos):
         (edl.get("fontes") or {}).pop(fid, None)
     return [f"apoio de fora no plano {pid} não entrou ({motivo}); a tela segue com quem fala" for pid in fora]
+
+
+TEXTO_DE_TELA_S = 2.2        # o tempo do rótulo nos modelos de vídeo (memoria/modelos/*.json, texto_tela.dur)
+
+
+def _devolver_texto(edl: dict, t0s: list[float]) -> list[str]:
+    """O texto de tela que saiu mais cedo para a imagem entrar (`resolvedor._texto_cede_ao_apoio`) volta inteiro: o `ate` gravado em
+    `origem.texto_cedeu` ou, no filme de antes de 22/12, o tempo do rótulo. Nunca passa por cima do texto seguinte da mesma caixa."""
+    from motor.etapas import camadas as CAM
+    cedeu = {str(x.get("id")): x for x in (edl.get("origem") or {}).get("texto_cedeu") or [] if isinstance(x, dict)}
+    notas = []
+    for c in edl.get("motion") or []:
+        if not str(c.get("id") or "").startswith("texto_") or not any(abs(float(c["ate"]) - t) < 0.002 for t in t0s):
+            continue
+        antes = float(c["ate"])
+        ate = float((cedeu.get(str(c["id"])) or {}).get("ate") or 0.0) or (float(c["de"]) + TEXTO_DE_TELA_S if c.get("modelo") == "rotulo" else 0.0)
+        if ate <= antes + 0.05:
+            continue
+        ja = {(id(x), id(y)) for x, y in CAM.colisoes(edl)}
+        c["ate"] = round(min(ate, float(edl.get("duracao") or ate)), 3)
+        for x, y in CAM.colisoes(edl):                           # o texto seguinte da mesma caixa manda: este acaba antes dele
+            if (id(x), id(y)) not in ja and c in (x, y):
+                outro = y if x is c else x
+                c["ate"] = round(max(antes, min(float(c["ate"]), float(outro["de"]) - CAM.FOLGA_COLISAO)), 3)
+        if c["ate"] > antes + 0.05:
+            pr = c.get("props") or {}
+            notas.append(f"texto de tela «{pr.get('titulo') or pr.get('texto') or c['id']}» volta inteiro ({antes:.2f} -> {c['ate']:.2f} s)".replace(".", ","))
+    return notas
+
+
+def apoio_que_nao_serve(edl: dict | None) -> list[str]:
+    """22/12 (açougue v16 a v18: o conserto local mexe no EDL de antes e a mesma foto seguia no filme): a imagem da prateleira da casa
+    que a prateleira de HOJE não escolheria para a busca do plano sai do EDL; a tela volta para quem fala e o texto de tela que tinha
+    saído para ela entrar volta inteiro. EDL sem apoio da prateleira, ou com tudo em ordem: nada muda. Nunca levanta. -> notas."""
+    from motor.apoio_externo import fonte as AF
+    from motor.apoio_externo import prateleira
+    notas: list[str] = []
+    try:
+        if not isinstance(edl, dict) or not prateleira.ligada():
+            return notas
+        for fid, f in list((edl.get("fontes") or {}).items()):
+            lic = (f or {}).get("licenca") or {}
+            if (f or {}).get("origem") != AF.ORIGEM or not str(lic.get("fonte") or "").startswith(prateleira.PROVEDOR):
+                continue
+            planos = [p for p in edl.get("planos") or [] if p.get("fonte") == fid]
+            et = next((p["etiqueta"] for p in planos if isinstance(p.get("etiqueta"), dict)), None)
+            if not planos or not et:
+                continue                                         # sem a busca do plano não dá para perguntar: fica como está
+            porque = prateleira.responde(lic.get("id"), {"busca": et.get("pt"), "busca_en": et.get("en")})
+            if not porque:
+                continue
+            t0s = [float(p["t0"]) for p in planos]
+            notas += _tirar_do_filme(edl, fid, f"a imagem guardada de «{str(et.get('pt'))[:40]}» não entra de novo: {porque}")
+            notas += _devolver_texto(edl, t0s)
+        if notas:
+            registrar_apoio(edl)
+    except Exception as e:  # noqa: BLE001 - a varredura nova nunca derruba o conserto
+        log.warning("a conferência do apoio guardado não rodou (%s: %s)", type(e).__name__, e)
+    return notas
 
 
 def registrar_apoio(edl: dict) -> None:

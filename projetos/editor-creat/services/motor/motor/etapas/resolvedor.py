@@ -375,7 +375,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 22/12 (p_484280532a v5): muda quando o resolvedor passa a encaixar o que antes perdia. A direção já paga de um filme que barrou por
 # isso é encaixada de novo, de graça, antes de qualquer conserto ou diretor (direcao._reencaixar); uma vez por régua.
 # 22/12 (v10 do mesmo filme): a régua nova é a do TEMPO do efeito (o texto na palavra dele, a janela no trecho em que algo acontece)
-ENCAIXE = "2026-12-22b-produto-legenda-dito"
+# 23/12 (açougue v15 a v18): a imagem de apoio guardada é perguntada de novo à prateleira e o texto que perde palavra sai bem formado
+ENCAIXE = "2026-12-23-apoio-guardado-texto-limpo"
 
 
 class Resolvedor:
@@ -460,7 +461,7 @@ class Resolvedor:
         self._clipes_de_cena(direcao)
         self._pal = {}
         self.problemas: list[str] = []
-        self.avisos: list[str] = []
+        self.avisos: list[str] = list(getattr(self, "_apoio_recusado", None) or [])
         self._usadas_por: dict[str, str] = {}             # repetição -> id do ditado que o diretor escolheu
         self.r = modelo["ritmo"]
         self._chaves_logo: dict[str, str] = {}               # 09/12: slug -> logo.svg (o fecho usa o vetor)
@@ -972,10 +973,23 @@ class Resolvedor:
     def _clipes_de_apoio(self, direcao: dict) -> None:
         """Cada `cobertura[].apoio` (a ficha de um arquivo de banco) vira um clipe com um momento só, o do `m` reservado do item.
         Fica fora de `self.cat`: ninguém escolhe um apoio de banco no lugar de um momento do material, nem o contrário."""
+        from motor.apoio_externo import fonte as AF
+        # 22/12 (açougue v15: a mesa com velas, presa a «ceia» pela direção antiga, voltou ao filme e ainda tirou «CARNES SELECIONADAS»
+        # da tela): a direção guardada re-resolve sem buscar de novo, mas a ficha da prateleira que a prateleira de HOJE não escolheria
+        # para a busca (`so_com`, produto do cliente, ficha que perdeu o conceito) não vira clipe: o item sai, fica quem fala
+        self._apoio_recusado: list[str] = []
+        for b in direcao.get("blocos", []):
+            for cb in [x for x in b.get("cobertura") or [] if isinstance(x, dict) and x.get("apoio") and x.get("m")]:
+                porque = AF.nao_serve_mais(cb["apoio"], palavra=cb.get("na_palavra"),
+                                           produtos=[f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]) \
+                    if AF.valida(cb["apoio"]) else ""
+                if porque:
+                    b["cobertura"] = [x for x in b["cobertura"] if x is not cb]
+                    self._apoio_recusado.append(f"apoio de fora {cb['m']} ({b.get('id')}), «{str(cb.get('busca') or cb['apoio'].get('busca') or '')[:40]}»: "
+                                                f"a imagem guardada não entra de novo ({porque}); fica quem fala")
         fichas = [(cb["m"], cb["apoio"]) for b in direcao.get("blocos", []) for cb in b.get("cobertura", []) if cb.get("apoio") and cb.get("m")]
         if not fichas:
             return
-        from motor.apoio_externo import fonte as AF
         self.an = dict(self.an)
         for m, f in fichas:
             if not AF.valida(f) or m in self.mom:
@@ -1155,6 +1169,7 @@ class Resolvedor:
                         if RG.mesma_coisa(r["coisa"], rad) or not self._nomeia_coisa(txt, rad):
                             continue
                         if p["t0"] - c["de"] >= self.TEXTO_LIDO_S - 0.06:
+                            self.__dict__.setdefault("_texto_cedeu", []).append({"id": c.get("id"), "ate": c["ate"], "plano": p.get("id")})
                             c["ate"] = round(p["t0"], 3)
                             self.avisos.append(f"texto de tela «{txt}»: sai em {_br(p['t0'])} s, quando entra a imagem de «{r['nome']}» (outra coisa)")
                         else:
@@ -1763,6 +1778,7 @@ class Resolvedor:
                        "catalogo": self.cat.get("projeto"), "modelo": self.m["id"], "vel_aplicada": vel, "avisos": self.avisos,
                        "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []),
                        **({"efeitos_assinatura": self._efeitos_rastro} if getattr(self, "_efeitos_rastro", None) else {}),
+                       **({"texto_cedeu": self._texto_cedeu} if getattr(self, "_texto_cedeu", None) else {}),      # 22/12: broll_frase._devolver_texto
                        **({"itens_pedido": itens_ped} if itens_ped else {}),
                        **({"vozes": self.vozes} if getattr(self, "vozes", None) else {}),
                        **({"ampliacao": ampliados} if ampliados else {}),

@@ -1217,3 +1217,186 @@ def test_ficha_e_cartao_ficam_com_as_regras_e_conferencias_deles():
     assert TD.aplicar(e, registrar=False) == []
     e = _edl([{**ficha, "props": {"titulo": "Arroz", "linhas": ["Pacote imbatível"]}}])      # a afirmação de anúncio continua barrada
     assert TD.aplicar(e) and "imbat" not in json.dumps(e["motion"], ensure_ascii=False).lower()
+
+
+# ---------------------------------------------------------------- 22/12, quarta rodada: o que sobra do texto aparado é frase limpa
+COZINHA = "o molho de tucupi vai na panela com a pimenta e o caldo fica pronto"
+TUCUPI = [{"palavra": "tucupi", "outra": "tu cupim", "t": 1.0, "fonte": "C01"}]
+
+
+@pytest.mark.parametrize("texto,fica", [
+    ("MOLHO DE TUCUPI NA PANELA", "MOLHO NA PANELA"),            # a ligação que só existia por causa da palavra sai com ela
+    ("CALDO COM O TUCUPI NA PANELA", "CALDO NA PANELA"),         # as duas ligações da frente («com o»)
+    ("MOLHO DE TUCUPI", "MOLHO"),                                # no fim, como antes
+    ("PIMENTA E TUCUPI NA PANELA", "PIMENTA NA PANELA"),
+    ("MOLHO *TUCUPI* NA PANELA", "MOLHO NA PANELA"),             # sem ligação nenhuma: só a palavra
+])
+def test_a_palavra_que_sai_leva_junto_a_ligacao_que_so_existia_por_causa_dela(texto, fica):
+    e = _edl([_rot(texto)], fala=COZINHA)
+    notas = TD.aplicar(e, disputadas=TUCUPI)
+    assert e["motion"][0]["props"]["titulo"] == fica and len(notas) == 1 and f"-> «{fica}»" in notas[0]
+    assert TD.bem_formado(fica, texto) and TD.medir(e, disputadas=TUCUPI)["notas"] == []
+
+
+@pytest.mark.parametrize("sobra,era,limpa", [
+    ("MOLHO NA PANELA", "MOLHO DE TUCUPI NA PANELA", True),
+    ("MOLHO DE NA PANELA", "MOLHO DE TUCUPI NA PANELA", False),   # duas ligações emendadas pelo corte
+    ("MOLHO DE NA PANELA", None, False),                         # sem o texto de antes: duas preposições seguidas
+    ("TUDO POR", "TUDO POR R$ 1,99", False),                     # acaba em preposição
+    ("MOLHO DE", "MOLHO DE TUCUPI", False),
+    ("E PIMENTA", "TUCUPI E PIMENTA", False),                    # começa pendurado no que saiu
+    ("ARROZ KG", "ARROZ 5 KG", False),                           # a unidade sem o número
+    ("ARROZ TIPO", "ARROZ TIPO 1", False),
+    ("O KG", "R$ 34,99 O KG", False),                            # não diz nada
+    ("TUDO", "TUDO POR R$ 1,99", False),
+    ("", "TUCUPI", False),
+    # o que o diretor escreveu assim, e o corte não criou, passa
+    ("QUEM TEM O", "QUEM TEM O", True),
+    ("E O PREÇO CAIU", "E O PREÇO CAIU DE NOVO", True),
+    ("COM O MELHOR CALDO", "COM O MELHOR CALDO DE TUCUPI", True),
+    ("VITAMINA A", "TUCUPI · VITAMINA A", True),
+    ("R$ 9,99 O KG", "PICANHA R$ 9,99 O KG", True),              # «O KG» ao lado do preço é unidade de preço
+    ("R$ 9,99", "R$ 9,99 CADA", True),
+    ("@mercadobom", "OFERTAS · @mercadobom", True),              # o arroba sozinho é texto inteiro
+    ("TUDO", "TUDO · FILMAGEM", True),                           # a parte que o diretor escreveu inteira
+    ("MOLHO · NA PANELA", "MOLHO · TUCUPI · NA PANELA", True),    # partes são frases à parte
+])
+def test_bem_formado_e_a_conferencia_unica_do_texto_aparado(sobra, era, limpa):
+    assert TD.bem_formado(sobra, era) is limpa
+
+
+def test_o_que_sobra_sem_ser_frase_limpa_sai_inteiro():
+    # a parte que sai deixa a vizinha pendurada: antes ficava «FEITO COM» na tela
+    e = _edl([_rot("FEITO COM · TUCUPI")], fala=BASTIDOR)
+    notas = TD.aplicar(e, disputadas=TUCUPI)
+    assert e["motion"] == [] and any("não era uma frase inteira" in n for n in notas) and any("saiu do filme" in n for n in notas)
+    # a negação continua saindo inteira, e o texto sem palavra em disputa não muda uma letra
+    e = _edl([_rot("FEITO COM · CARINHO"), _rot("DE NOITE NA ILHA", i="t2")], fala=BASTIDOR)
+    antes = copy.deepcopy(e)
+    assert TD.aplicar(e, disputadas=TUCUPI, registrar=False) == [] and e == antes
+
+
+def test_resto_de_frase_que_a_regua_de_antes_gravou_e_julgado_de_novo():
+    # o EDL já montado pela régua de antes: o rótulo guarda «MOLHO DE NA PANELA» e a nota do corte guarda o texto inteiro
+    nota = "t1: «MOLHO DE TUCUPI NA PANELA» -> «MOLHO DE NA PANELA» («tucupi» é palavra em que os dois ouvidos discordam)"
+    boa = "t2: «CALDO PREMIUM» -> «CALDO» (fala de «caldo» e junta «premium», que ninguém disse na fala nem está no pedido)"
+
+    def velho():
+        e = _edl([_rot("MOLHO DE NA PANELA"), _rot("CALDO", i="t2")], fala=COZINHA)
+        e["origem"] = {"texto_dito": {"regua": TD.REGUA, "tirados": [nota, boa], "disputadas": TUCUPI}}
+        return e
+    e = velho()
+    assert len(TD.medir(e)["notas"]) == 1                                   # a conferência acusa o resto de frase
+    notas = TD.aplicar(e, registrar=False)                                  # o caminho da montagem (e o do conserto) refaz o corte
+    assert [m["props"]["titulo"] for m in e["motion"]] == ["MOLHO NA PANELA", "CALDO"]
+    assert len(notas) == 1 and "«MOLHO DE TUCUPI NA PANELA» -> «MOLHO NA PANELA»" in notas[0]
+    assert e["origem"]["texto_dito"]["tirados"] == [boa, notas[0]]          # a nota do corte refeito dá lugar à de hoje
+    assert TD.medir(e)["notas"] == [] and TD.aplicar(e, registrar=False) == []
+    # a palavra deixou de estar em disputa (a imagem mostrou): o texto inteiro volta, com aviso
+    e = velho()
+    e["origem"]["texto_dito"]["disputadas"] = [dict(TUCUPI[0], vista=True)]
+    notas = TD.aplicar(e, registrar=False)
+    assert e["motion"][0]["props"]["titulo"] == "MOLHO DE TUCUPI NA PANELA" and len(notas) == 1 and "voltou a ser" in notas[0]
+    # o corte de antes que deixou frase limpa não é mexido: o filme já montado sai igual, byte a byte
+    e = velho()
+    e["motion"][0]["props"]["titulo"] = "MOLHO"
+    e["origem"]["texto_dito"]["tirados"] = [boa]
+    antes = copy.deepcopy(e)
+    assert TD.aplicar(e, registrar=False) == [] and e == antes
+
+
+# ---------------------------------------------------------------- 22/12 (conferência da frente)
+@pytest.mark.parametrize("sobra,era,limpa", [
+    # a marcação do kit vazia ou sem o par: no kit ela abre o destaque e não fecha (a linha inteira saía na cor de destaque)
+    ("ARROZ * *", "ARROZ *5 KG*", False),
+    ("* * CORTES PRA CEIA", "*3* CORTES PRA CEIA", False),
+    ("PICANHA ~ ~", "PICANHA ~R$ 49,90~", False),
+    ("*MOLHO NA PANELA", "*MOLHO DE TUCUPI* NA PANELA", False),
+    ("*MOLHO* NA PANELA", "*MOLHO* DE TUCUPI NA PANELA", True),
+    ("MOLHO *BOM NA PANELA", "MOLHO *BOM DE TUCUPI NA PANELA", True),          # a marcação que já vinha torta não é obra do corte
+    # a medida de tempo, distância e temperatura que perdeu o número, a letra que sobrou de um código e a moeda sem o valor
+    ("ABERTO H", "ABERTO ATÉ 22H", False),
+    ("DAS H ÀS H", "DAS 7H ÀS 22H", False),
+    ("MIN NO FORNO", "30 MIN NO FORNO", False),
+    ("FORNO POR MIN", "FORNO POR 40 MIN", False),
+    ("FORNO A °C", "FORNO A 200°C", False),
+    ("GRAUS NO FORNO", "200 GRAUS NO FORNO", False),
+    ("ABERTO HORAS", "ABERTO 24 HORAS", False),
+    ("PANELA · HORAS DE FORNO", "PANELA 4 KG · 3 HORAS DE FORNO", False),
+    ("HÁ ANOS", "HÁ 20 ANOS", False),
+    ("VITAMINA B", "VITAMINA B12", False),
+    ("MOLHO R$", "MOLHO R$ 39,90", False),
+    ("ABERTO H", None, False),
+    # a medida que já vinha sem número, ou que ficou com o dela, passa
+    ("HORA DO CALDO", "HORA DO CALDO DE TUCUPI", True),
+    ("3 HORAS DE FORNO", "3 HORAS DE FORNO · TUCUPI", True),
+    ("VITAMINA C", "VITAMINA C · 500 MG", True),
+    ("O ANO DO CALDO", "O ANO DO CALDO · 2026", True),
+    ("CALDO E PIMENTA", "CALDO R$ 19,90 E PIMENTA", True),                       # o «e» que vinha depois do preço não é letra de código
+    ("CALDO R$ 9,99 O KG", "CALDO 5 KG R$ 9,99 O KG", True),                     # «O KG» ao lado do preço é unidade de preço, não resto do peso
+    ("CALDO KG", "CALDO 5 KG R$ 9,99 O KG", False),
+    # a parte que o diretor escreveu inteira e ninguém aparou vale sozinha; só «e», «ou», «nem» e «mas» continuam pendurados
+    ("DE DOMINGO A DOMINGO", "TUCUPI · DE DOMINGO A DOMINGO", True),
+    ("QUE TAL UM CALDO?", "TUCUPI · QUE TAL UM CALDO?", True),
+    ("COM PIMENTA", "TUCUPI · COM PIMENTA", True),
+    ("E MUITO MAIS", "TUCUPI · E MUITO MAIS", False),
+    ("OU PIMENTA", "TUCUPI · OU PIMENTA", False),
+    ("MAS SÓ HOJE", "TUCUPI · MAS SÓ HOJE", False),
+    ("DE PIMENTA", "TUCUPI DE PIMENTA", False),                                 # a parte aparada que começa pendurada continua saindo
+])
+def test_bem_formado_marcacao_medida_sem_numero_e_parte_intocada(sobra, era, limpa):
+    assert TD.bem_formado(sobra, era) is limpa
+
+
+def test_marcas_fechadas_tira_o_par_vazio_e_a_marca_sem_par():
+    assert TD.marcas_fechadas("ARROZ * *", "ARROZ *5 KG*") == "ARROZ"
+    assert TD.marcas_fechadas("* * CORTES PRA CEIA", "*3* CORTES PRA CEIA") == "CORTES PRA CEIA"
+    assert TD.marcas_fechadas("*TOP * GRÃOS", "*TOP 3* GRÃOS") == "*TOP* GRÃOS"
+    assert TD.marcas_fechadas("*PÃO* * *", "*PÃO* *R$ 5*") == "*PÃO*"              # o par vazio é o segundo, não o que fecha o primeiro
+    assert TD.marcas_fechadas("*MOLHO NA PANELA", "*MOLHO DE TUCUPI* NA PANELA") == "MOLHO NA PANELA"
+    for igual in ("MOLHO NA PANELA", "O *MELHOR*  CALDO", "MOLHO *BOM", ""):         # sem defeito de marca, não muda uma letra
+        assert TD.marcas_fechadas(igual, igual) == igual
+
+
+def test_a_palavra_que_sai_nao_deixa_o_asterisco_dela_aberto():
+    # «*MOLHO DE TUCUPI* NA PANELA»: a palavra em dúvida fecha o destaque. Antes ficava «*MOLHO NA PANELA»: no kit, a linha toda em destaque
+    e = _edl([_rot("*MOLHO DE TUCUPI* NA PANELA")], fala=COZINHA)
+    notas = TD.aplicar(e, disputadas=TUCUPI)
+    fica = e["motion"][0]["props"]["titulo"]
+    assert fica == "MOLHO NA PANELA" and len(notas) == 1 and TD.bem_formado(fica, "*MOLHO DE TUCUPI* NA PANELA")
+
+
+def test_parte_intocada_que_comeca_por_de_fica_quando_a_vizinha_sai():
+    # antes desta rodada o texto inteiro saía (o começo «DE» contava como resto da parte que saiu)
+    e = _edl([_rot("TUCUPI · DE DOMINGO A DOMINGO"), _rot("TUCUPI · E MUITO MAIS", i="t2")], fala=COZINHA + " de domingo a domingo e muito mais")
+    TD.aplicar(e, disputadas=TUCUPI)
+    assert [m["props"]["titulo"] for m in e["motion"]] == ["DE DOMINGO A DOMINGO"]
+
+
+def test_resto_de_frase_gravado_em_lista_e_em_efeito_tambem_e_julgado_de_novo():
+    def nota(quem):
+        return f"{quem}: «MOLHO DE TUCUPI NA PANELA» -> «MOLHO DE NA PANELA» («tucupi» é palavra em que os dois ouvidos discordam)"
+    e = _edl([{"id": "g1", "modelo": "cartao_lista", "de": 1.0, "ate": 3.0, "props": {"titulo": "PANELA", "itens": ["MOLHO DE NA PANELA", {"texto": "MOLHO DE NA PANELA"}]}},
+              {"id": "g2", "modelo": "gancho", "de": 4.0, "ate": 6.0, "props": {"linhas": ["O CALDO", "MOLHO DE NA PANELA"]}}], fala=COZINHA)
+    e["efeitos"] = [{"id": "ef1", "tipo": "texto_atras", "de": 7.0, "ate": 8.0, "texto": "MOLHO DE NA PANELA"},
+                    {"id": "ef2", "tipo": "texto_atras", "de": 8.0, "ate": 9.0, "props": {"texto": "MOLHO DE NA PANELA"}}]
+    e["origem"] = {"texto_dito": {"regua": TD.REGUA, "tirados": [nota("g1"), nota("g2"), nota("ef1"), nota("ef2")], "disputadas": TUCUPI}}
+    voltam = TD._desfazer_mal_aparados(e)
+    assert sorted(q for q, *_ in voltam) == ["ef1", "ef2", "g1", "g1", "g2"]
+    assert e["motion"][0]["props"]["itens"] == ["MOLHO DE TUCUPI NA PANELA", {"texto": "MOLHO DE TUCUPI NA PANELA"}]
+    assert e["motion"][1]["props"]["linhas"] == ["O CALDO", "MOLHO DE TUCUPI NA PANELA"]
+    assert e["efeitos"][0]["texto"] == e["efeitos"][1]["props"]["texto"] == "MOLHO DE TUCUPI NA PANELA"
+    # e a régua de hoje julga de novo: em lugar nenhum fica o resto de frase
+    TD.aplicar(e, registrar=False)
+    assert "MOLHO DE NA PANELA" not in json.dumps(e, ensure_ascii=False).replace(nota("g1")[4:], "")
+
+
+def test_nota_do_corte_refeito_sai_dos_avisos_e_dos_riscos():
+    velha = "t1: «MOLHO DE TUCUPI NA PANELA» -> «MOLHO DE NA PANELA» («tucupi» é palavra em que os dois ouvidos discordam)"
+    e = _edl([_rot("MOLHO DE NA PANELA")], fala=COZINHA)
+    e["origem"] = {"texto_dito": {"regua": TD.REGUA, "tirados": [velha], "disputadas": TUCUPI}, "avisos": [velha, "outro aviso"]}
+    e["qa"] = {"riscos": [f"TEXTO NÃO DITO TIRADO DA TELA: {velha}", "outro risco"]}
+    notas = TD.aplicar(e)
+    assert e["motion"][0]["props"]["titulo"] == "MOLHO NA PANELA" and len(notas) == 1
+    assert e["origem"]["avisos"] == ["outro aviso", notas[0]] and "MOLHO DE NA PANELA" not in json.dumps(e["origem"]["avisos"], ensure_ascii=False)
+    assert e["qa"]["riscos"] == ["outro risco", f"TEXTO NÃO DITO TIRADO DA TELA: {notas[0]}"]

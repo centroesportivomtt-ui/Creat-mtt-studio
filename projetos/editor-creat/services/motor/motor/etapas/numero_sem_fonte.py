@@ -4,12 +4,23 @@
 
 Roda na montagem, ANTES da verificação de fatos, de graça: em todo texto de tela (camadas e efeitos, menos a legenda, que É a
 fala, e o crédito do chip), o número (com %, R$, x, mil...) que nem a fala do filme nem o pedido do cliente dizem sai do texto. A
-camada que fica sem texto sai, com o som dela (elemento na tela com desenho próprio perde só o recado). O número dito na fala ou escrito no pedido fica (e a conferência de fatos só avisa)."""
+camada que fica sem texto sai, com o som dela (elemento na tela com desenho próprio perde só o recado). O número dito na fala ou escrito no pedido fica (e a conferência de fatos só avisa).
+
+22/12 (conferência final do açougue): o número que sai leva junto o que só existia por causa dele. «ARROZ 5 KG» virava «ARROZ KG» e
+«ARROZ TIPO 1» virava «ARROZ TIPO»: a unidade, a moeda e o «tipo» saem com o número («ARROZ»), e a ligação que ficaria pendurada
+também («ARROZ DE 5 KG» -> «ARROZ»). O que sobra passa pela conferência única do texto aparado (`texto_dito.bem_formado`): se não é
+uma frase limpa, o texto sai inteiro.
+
+22/12 (conferência da frente): o número destacado que saía deixava a marcação vazia («*3* CORTES» -> «* * CORTES»), e no kit isso
+pinta a linha inteira na cor de destaque: a marcação vazia sai com ele. E a família «unidade sem número» fecha para hora, minuto,
+grau, km, ano, «off» e a letra de código («ABERTO ATÉ 22H» -> «ABERTO», nunca «ABERTO H»). As linhas de uma lista (`linhas`, `cta`)
+são uma frase só: a que sai não deixa a vizinha pendurada, e o fecho que perde o convite fica com o nome da marca."""
 from __future__ import annotations
 
 import re
 
 from motor.etapas import camadas as CAM
+from motor.etapas import texto_dito as TD
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.qa import fatos as F
 
@@ -40,19 +51,173 @@ def _valor(tok: str) -> float | None:
     return round(v, 4)
 
 
+# 22/12: o que só existe por causa do número e sai com ele. Antes: «TIPO», «Nº». Depois: a moeda e a unidade de medida, com o
+# artigo dela («5 KG», «R$ 34,99 O KG», «9 REAIS CADA»). O nome que vem depois («3 LOJAS», «3 CORTES») não é unidade: fica
+_UNIDADES = "|".join(sorted({w for w, g in TD.UNIDADE.items() if g in ("kg", "g", "l", "ml", "un") and w != "cada"} | {"gr"}, key=len, reverse=True))
+# 22/12 (conferência da frente: «ABERTO ATÉ 22H» virava «ABERTO H», «FORNO POR 40 MIN» virava «FORNO POR MIN», «FORNO A 200°C»
+# virava «FORNO A °C», «HÁ 20 ANOS» virava «HÁ ANOS», «PICANHA COM 10% OFF» virava «PICANHA COM OFF», «VITAMINA B12» virava
+# «VITAMINA B»): a medida de tempo, distância e temperatura, o «off» do desconto e a letra do código também só existem por causa
+# do número. Sem ele, dizem uma coisa que ninguém disse («há anos») ou não dizem nada
+_MEDIDAS = "horas|hora|hrs|hr|hs|h|minutos|minuto|mins|min|segundos|segundo|segs|seg|graus|grau|km|cm|mm|m|anos|ano|meses|mes|semanas|semana|dias|dia"
+# (no número ficam a hora com minutos e o grau, que vêm colados: «22h30», «200°C», «2ª»; a medida escrita como palavra sai em
+# `_fechar_buracos`, que também a alcança do outro lado de uma marcação: «*10%* OFF», «ARROZ *5* KG»)
+_RE_NUM_INTEIRO = re.compile(
+    rf"(?P<pre>\b(?:tipo|n[º°]\.?|n[uú]mero)\s*|\b[^\W\d_]{{1,3}}(?=\d)|\b(?:{_UNIDADES})\s+(?=R\$\s*\d))?(?P<num>{RE_NUM.pattern})"
+    rf"(?P<pos>(?::\d{{2}}\b)?(?:\s*(?:reais|real|centavos?)\b)?"
+    rf"(?:\s*(?:/\s*|(?:o|a|por)\s+)?(?:{_UNIDADES})\b|\s*\bcada\b|\s*(?:h|hs|hrs?)\s?\d{{2}}\b|\s*[°ºª]\s*[cf]?(?![^\W_]))?)", re.I)
+_RE_SOLTA = re.compile(rf"(?:{_UNIDADES}|{_MEDIDAS}|reais|real|centavos?|cada|desconto|off)$")      # (casa com a ficha: sem acento)
+_BURACO = "\x00"
+_ANTES_DO_NUMERO = TD.LIGACAO | frozenset(("so", "somente", "apenas", "partir", "ha", "faz", "fazem", "cada"))
+_CONTA = (("mais", "de"), ("menos", "de"), ("acima", "de"), ("abaixo", "de"), ("cerca", "de"), ("quase",), ("ate",))
+_SO_CONTA = frozenset(("so", "somente", "apenas", "partir", "ha", "faz", "fazem", "ate"))   # não regem a medida: só contam («SÓ 2 KG DE PICANHA»)
+_SEGUE_SAI = frozenset("de da do das dos".split())          # «4 KG DE PERU»: o «de» era do peso, e sem ele fica «PERU»
+# o que vem depois do buraco do começo e não se sustenta sem o número; o resto fica («30 MIN NO FORNO» -> «NO FORNO», «R$ 5 O PACOTE» -> «O PACOTE»)
+_SEGUE_QUEBRA = frozenset("e ou que nem mas com ate entre desde".split())
+_DIA = frozenset("segunda terca quarta quinta sexta sabado domingo seg ter qua qui sex sab dom feira".split())
+_FAIXA = frozenset("a e ou ate as ao aos".split())          # «DE 1 A 2 KG»: os dois números são uma medida só
+_NAO_NOME = frozenset("so somente apenas hoje amanha agora aqui ja tambem".split())    # depois do buraco não vem nome: «PICANHA A ␀ SÓ HOJE»
+_RE_SO_UNIDADE = re.compile(rf"(?:{_UNIDADES})$")
+
+
+def _liga(w: str, conjunto=TD.LIGACAO) -> bool:
+    fs = TD.fichas(w)
+    return bool(fs) and all(f in conjunto for f in fs)
+
+
+def _tem_algarismo(w: str) -> bool:
+    return any(ch.isdigit() for ch in w)
+
+
+def _marca_inteira(w: str) -> bool:
+    return w.count("*") % 2 == 0 and w.count("~") % 2 == 0
+
+
+def _buracos_fora_da_marca(txt: str) -> str:
+    """22/12: o número destacado («*3* CORTES», «ARROZ *5 KG*») que sai não deixa a marcação vazia para trás. O buraco na ponta de
+    um trecho marcado passa para fora dele: «*␀*» vira «␀», «*TOP ␀*» vira «*TOP* ␀». Marcação que já vinha torta não se mexe."""
+    for c in "*~":
+        if c not in txt or txt.count(c) % 2:
+            continue
+        ps = txt.split(c)
+        for k in range(1, len(ps), 2):
+            ws = ps[k].split()
+            ini = 0
+            while ini < len(ws) and ws[ini] == _BURACO:
+                ini += 1
+            fim = len(ws)
+            while fim > ini and ws[fim - 1] == _BURACO:
+                fim -= 1
+            if ini == 0 and fim == len(ws):
+                ps[k] = c + ps[k] + c                        # nenhum buraco na ponta: fica como estava
+            else:
+                meio = f"{c}{' '.join(ws[ini:fim])}{c}" if fim > ini else ""
+                ps[k] = " " + " ".join([_BURACO] * ini + ([meio] if meio else []) + [_BURACO] * (len(ws) - fim)) + " "
+        txt = "".join(ps)
+    return txt
+
+
+def _fechar_buracos(parte: str) -> str:
+    """O lugar de onde o número saiu, dentro de uma parte do texto. Se depois dele não vem um nome (acabou a parte, ou vem outra
+    ligação), a ligação que vinha antes só existia por causa do número e sai junto: «ARROZ DE 5 KG» -> «ARROZ», «PICANHA POR R$ 9,99»
+    -> «PICANHA». Se vem um nome, a ligação é dele e fica («OS 3 MELHORES CORTES» -> «OS MELHORES CORTES»); só a conta sai («MAIS DE
+    500 CLIENTES» -> «CLIENTES»).
+    22/12 (conferência da frente): a unidade que uma marcação separava do número sai com ele («*10%* OFF», «ARROZ *5* KG»); o
+    número que ficou de uma faixa sai com o outro («PICANHA DE 1 A 2 KG» -> «PICANHA», antes «PICANHA DE 1»); e o buraco no COMEÇO
+    leva o «de» que era da medida («4 KG DE PERU» -> «PERU», «3 HORAS DE FORNO» -> «FORNO»; «30 MIN NO FORNO» -> «NO FORNO»). A
+    parte montada em volta da medida («A 5 KM DE VOCÊ», «2ª A SÁBADO», «3 EM 1», «DE 2 A 3 KG» com um número só) não tem conserto:
+    volta vazia."""
+    def solta(w: str) -> bool:
+        return _marca_inteira(w) and bool(_RE_SOLTA.fullmatch("".join(TD.fichas(w))))
+    cru, ws, k = parte.split(), [], 0
+    while k < len(cru):                                     # os buracos seguidos e a unidade solta logo depois do buraco
+        w, depois = cru[k], (cru[k + 1] if k + 1 < len(cru) else "")
+        if ws and ws[-1] == _BURACO and (w == _BURACO or solta(w)):
+            k += 1
+        elif ws and ws[-1] == _BURACO and _marca_inteira(w) and solta(depois) and (
+                (TD.fichas(w) == ["de"] and TD.fichas(depois) == ["desconto"]) or (TD.fichas(w) in (["o"], ["a"], ["por"]) and TD.fichas(depois) != ["desconto"])):
+            k += 2                                          # «*10%* DE DESCONTO», «*R$ 39,90* O KG»
+        else:
+            ws.append(w)
+            k += 1
+    out, tirar_de = [], False
+    for i, w in enumerate(ws):
+        if w != _BURACO:
+            if tirar_de and _liga(w, _SEGUE_SAI):
+                tirar_de = False
+                continue
+            tirar_de = False
+            out.append(w)
+            continue
+        segue = next((x for x in ws[i + 1:] if x != _BURACO), None)
+        depois = ws[i + 2] if i + 2 < len(ws) else None
+        if segue is not None and _liga(segue, _FAIXA) and depois is not None and _tem_algarismo(depois):
+            return ""                                       # «DE ␀ A 3 KG»: metade de uma faixa
+        regia = False                                       # saiu uma preposição que regia a medida («A 5 KM», «EM 2 HORAS»)
+        fim = tuple(f for x in out[-2:] for f in TD.fichas(x))
+        for conta in _CONTA:
+            if fim[-len(conta):] == conta and len(out) >= len(conta):
+                del out[-len(conta):]
+                break
+        if segue is None or _liga(segue) or _liga(segue, _NAO_NOME):
+            faixa = saiu = False
+            while out:
+                if _liga(out[-1], _ANTES_DO_NUMERO):
+                    faixa, saiu = _liga(out[-1], _FAIXA), True
+                    regia = regia or not _liga(out[-1], _SO_CONTA)
+                elif faixa and _tem_algarismo(out[-1]):
+                    faixa = False                           # «DE 1 A ␀»: o número que ficou era da mesma medida
+                elif saiu and _RE_SO_UNIDADE.fullmatch("".join(TD.fichas(out[-1]))) and not (len(out) >= 2 and _tem_algarismo(out[-2])):
+                    faixa = False                           # «PICANHA O KG POR ␀»: a unidade era do preço («ARROZ 5 KG POR ␀» fica «ARROZ 5 KG»)
+                else:
+                    break
+                out.pop()
+        if not out and segue is not None and _liga(segue):
+            if _liga(segue, _SEGUE_SAI) and not regia:
+                tirar_de = True
+            elif _liga(segue, _SEGUE_QUEBRA) or (depois is not None and (_tem_algarismo(depois) or (_liga(segue, _FAIXA) and _liga(depois, _DIA)))):
+                return ""                                   # «2ª A SÁBADO», «3 EM 1», «10% E MAIS»: o que sobra dependia do número
+    return " ".join(out)
+
+
+def fechar(com_buracos: str, era: str) -> str:
+    """22/12: o fechamento único do texto de onde saiu número ou preço (`_limpar` daqui e `preco_proibido._sem_preco`). `com_buracos`
+    é o texto com `_BURACO` no lugar de cada um. Fecha os buracos parte por parte, tira a parte que ficou vazia (e a vizinha que
+    só dizia a unidade dela: «PICANHA|R$ 39,90|O KG» -> «PICANHA»), arruma a marcação do kit e passa o que sobra pela conferência
+    única (`texto_dito.bem_formado`): se não é frase limpa, volta vazio."""
+    cacos = TD._SEPARA_GUARDA.split(_buracos_fora_da_marca(com_buracos))
+    # o separador volta como o diretor escreveu: o espaço em volta do buraco não entra nele («A|R$ 5 B» ficava «A| B») e a quebra
+    # de linha não vira espaço («A\n3 B» ficava «A B», uma linha só)
+    do_diretor = TD._SEPARA_GUARDA.findall(era)
+    if len(do_diretor) != len(cacos) // 2:
+        do_diretor = ["\n" if "\n" in x else re.sub(r"[ \t]{2,}", " ", x) for x in cacos[1::2]]    # (o número que atravessava uma quebra)
+    partes = [[do_diretor[i // 2 - 1] if i else "", _fechar_buracos(cacos[i]), _BURACO in cacos[i]] for i in range(0, len(cacos), 2)]
+    vazia = [not any(ch.isalnum() for ch in parte) for _sep, parte, _b in partes]           # «09/12 · X» sem a data: a barra não fica
+    ficam = [(sep, parte) for k, (sep, parte, buraco) in enumerate(partes)
+             if not vazia[k] and (buraco or _diz_algo(parte) or not ((k > 0 and vazia[k - 1] and partes[k - 1][2]) or (k + 1 < len(partes) and vazia[k + 1] and partes[k + 1][2])))]
+    novo = "".join((sep if k else "") + parte for k, (sep, parte) in enumerate(ficam))
+    novo = re.sub(r"[ \t]{2,}", " ", re.sub(r"^[\s·|\-–—:,/=+]+|[\s·|\-–—:,/=+]+$", "", novo)).strip()
+    novo = TD.marcas_fechadas(novo, era)
+    return novo if novo and TD.bem_formado(novo, era) else ""     # («LEVE PAGUE» não se detecta; «TUDO», «ARROZ KG», «ABERTO H», sim)
+
+
 def _limpar(txt: str, ditos: set[float]) -> tuple[str, list[str]]:
     tirados = []
 
     def troca(m):
-        tok = m.group(0)
+        tok = m.group("num")
         v = _valor(tok)
         if v is None or v in ditos:
-            return tok
+            return m.group(0)
         tirados.append(tok.strip())
-        return ""
-    novo = RE_NUM.sub(troca, txt)
-    novo = re.sub(r"\s{2,}", " ", re.sub(r"^\s*[·|\-–—:,]\s*|\s*[·|\-–—:,]\s*$", "", novo.strip())).strip()
-    return novo, tirados
+        return f" {_BURACO} "
+    sem_marca = txt.replace("*", "").replace("~", "")
+    if sem_marca != txt and len(_RE_NUM_INTEIRO.findall(sem_marca)) < len(_RE_NUM_INTEIRO.findall(txt)):
+        novo = _RE_NUM_INTEIRO.sub(troca, sem_marca)         # «R$ *39*,90»: o destaque parte o número no meio; ele é julgado inteiro
+    else:
+        novo = _RE_NUM_INTEIRO.sub(troca, txt)
+    if not tirados:
+        return txt, tirados                                  # nada saiu: o texto fica como estava, letra por letra
+    return fechar(novo, txt), tirados
 
 
 _PRECO_PARTIDO = re.compile(r"(?<![\d,.])(\d{1,4})\s*(?:reais|real)?\s*(?:e|com|v[ií]rgula)?\s+[,.]?(\d{2})(?!\d|[,.]\d)", re.I)
@@ -164,7 +329,7 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
                     notas.append(f"{m.get('id')}: «{v}» -> «{novo}» (número que a fala e o pedido não dizem: {', '.join(tir)})")
                 sobrou_texto = sobrou_texto or bool(pr[k].strip())
             elif isinstance(v, list):
-                nl = []
+                nl, mexeu_aqui = [], False
                 for x in v:
                     if isinstance(x, str):
                         x2, comp = _completar(x, cortados)
@@ -175,12 +340,25 @@ def aplicar(edl: dict, pedido: str = "") -> list[str]:
                         if tir and not _diz_algo(novo):
                             novo = ""
                         if tir:
-                            mexeu = True
+                            mexeu = mexeu_aqui = True
                             notas.append(f"{m.get('id')}: «{x}» -> «{novo}» (número que a fala e o pedido não dizem: {', '.join(tir)})")
                         if novo.strip():
                             nl.append(novo)
                     else:
                         nl.append(x)
+                # 22/12 (conferência da frente): as linhas são uma frase só. A que saiu não deixa a de cima pendurada («PICANHA COM» /
+                # «*10%* OFF» ficava «PICANHA COM» no fecho): o que sobra das linhas juntas passa pela mesma conferência
+                fica, era = " ".join(x for x in nl if isinstance(x, str)), " ".join(x for x in v if isinstance(x, str))
+                if mexeu_aqui and fica.strip() and not TD.bem_formado(fica, era):
+                    notas.append(f"{m.get('id')}: «{fica}» saiu inteiro (sem o número, as linhas que sobravam não eram uma frase inteira)")
+                    nl = [x for x in nl if not isinstance(x, str)]
+                if k == "cta" and mexeu_aqui and v and not nl and lista == "motion" and str(m.get("modelo") or "").startswith("fecho"):
+                    # o fecho fica (é o convite e a logo). Sem `cta` o kit desenha o apoio solto no alto do quadro: entra o nome da
+                    # marca ou o convite que não afirma nada, como a régua do texto dito já faz
+                    marca = (edl.get("origem") or {}).get("marca") if isinstance(edl.get("origem"), dict) else None
+                    marca = str(marca.get("nome") or "").strip() if isinstance(marca, dict) else ""
+                    nl = [f"*{marca.upper()}*"] if marca else list(TD.CONVITE_NEUTRO)
+                    notas.append(f"{m.get('id')}: o convite do fecho virou «{' '.join(nl).replace('*', '')}»")
                 pr[k] = nl
                 sobrou_texto = sobrou_texto or any(str(x).strip() for x in nl)
         if mexeu and not sobrou_texto and lista == "motion" and m.get("modelo") in COM_DESENHO:

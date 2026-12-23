@@ -405,9 +405,9 @@ def test_cerebro_gemini_olha_pelo_gemini(tmp_path, dados, monkeypatch):
     assert olho_ia.revisores(c.cfg) == ["gemini"]
     visto = []
     defeito = {"quadro": "Q1", "tipo": "texto_invertido_ou_errado", "gravidade": "bloqueia", "confianca": 0.92,
-               "descricao": "o gancho diz NÃO E SÓ, sem o acento"}
+               "descricao": "o gancho NÃO É SÓ está espelhado, de trás para frente"}   # (22/12: «sem o acento» de texto da lista não segura mais)
     _gemini_falso(monkeypatch, ['{"resumo": "x", "defeitos": [{"quadro": "Q1"}]}',              # fora do contrato: 1 remendo
-                                json.dumps({"resumo": "acento faltando", "defeitos": [defeito]})], visto)
+                                json.dumps({"resumo": "texto espelhado", "defeitos": [defeito]})], visto)
     r = olho_ia.checar(c)
     assert not r["ok"] and "texto invertido ou errado aos 1.0 s" in r["detalhe"] and r["valor"]["uso"]["provedor"] == "gemini"
     imagens = [x for x in visto[0]["partes"] if isinstance(x, dict)]
@@ -532,3 +532,141 @@ def test_a_tela_do_instante_nunca_e_o_filme_inteiro(modelo):
     d["descricao"] = "A legenda mostra '29,90', que não faz parte do texto esperado."
     assert O.acusacao_desmentida(d, O._legenda_no_ar(pg, 6 * 0.6 + 0.4))
     assert all(any(a - 0.07 <= i * 0.6 + 0.2 <= b + 0.07 and w.strip(".") in x.lower() for a, b, x in pg) for i, w in enumerate(txt))   # sem buraco
+
+
+# ---------------------------------------------------------------- 22/12: a grafia do texto que a lista traz não segura a entrega
+LISTA = ["LOUÇARIA", "FEIRA DO BAIRRO", "PÃO QUENTINHO · TODA MANHÃ", "o pão sai às seis"]
+
+
+@pytest.mark.parametrize("descricao, cai", [
+    # a leitura errada do revisor: o texto apontado é o da lista sem o acento, ou a uma letra dele
+    ("A palavra no rótulo no canto inferior esquerdo está escrita sem cedilha, exibindo 'LOUCARIA' em vez do esperado 'LOUÇARIA'.", True),
+    ("O texto 'PAO QUENTINHO' está sem o til, deveria ser 'PÃO QUENTINHO'.", True),
+    ("A palavra LOUÇARIA aparece grafada como LOUCARIA, com letra trocada.", True),              # sem aspas: as maiúsculas
+    ("O rótulo mostra 'LOUÇARlA', com erro de grafia em relação a 'LOUÇARIA'.", True),           # a uma letra
+    ("A legenda mostra 'o pao sai as seis', sem os acentos de 'o pão sai às seis'.", True),
+    # continua segurando: o texto que NÃO está na lista
+    ("O rótulo mostra 'LOUÇARIA FINA', escrito diferente do esperado 'LOUÇARIA'.", False),
+    ("O texto 'PADARIA' está com letra trocada.", False),
+    ("O rótulo mostra 'LOUCURA' em vez de 'LOUÇARIA'.", False),                                  # duas letras: outra palavra
+    # continua segurando: defeito de desenho, mesmo citando texto da lista
+    ("O texto 'LOUÇARIA' está espelhado, com as letras de trás para frente.", False),
+    ("O texto 'LOUÇARIA' está cortado pela borda esquerda, faltando a primeira letra.", False),
+    ("O texto 'LOUCARIA' está sem cedilha e ilegível por falta de contraste.", False),
+    ("O texto 'LOUÇARIA' aparece duas vezes, uma em cima da outra, com letra errada.", False),
+    ("Sobrou um asterisco ao lado de 'LOUÇARIA', texto escrito errado.", False),
+    ("O texto 'LOUÇARI' aparece faltando a última letra.", False),                              # letra que some é texto cortado
+    ("O texto 'OUÇARIA' está sem a primeira letra.", False),
+    ("A legenda mostra 'o pão sai', diferente do texto esperado.", False),                      # pode ser a linha pela metade
+    ("O texto 'LOUÇARIA' está errado.", False),                                                 # não diz que é grafia
+    ("O texto de tela está errado, com letra trocada.", False),                                 # não diz qual: nada a confrontar
+    # 22/12 (conferência da frente): o defeito de desenho dito com outra palavra virava aviso só por trazer «escrito», «letra» ou
+    # «grafia». Queixa de grafia é a que diz acento, ou o par «X em vez de Y» do MESMO texto da lista
+    ("O texto 'FEIRA DO BAIRRO' está escrito ao contrário.", False),
+    ("As letras de 'FEIRA DO BAIRRO' estão viradas.", False),
+    ("A letra do texto 'LOUÇARIA' está rotacionada 90 graus.", False),
+    ("O texto 'LOUÇARIA' está escrito de lado.", False),
+    ("As letras de 'PÃO QUENTINHO' estão encavaladas, uma por cima da outra.", False),
+    ("No rótulo está escrito 'FEIRA DO BAIRRO', frase sem sentido, falta uma palavra.", False),
+    ("As letras de 'FEIRA DO BAIRRO' saem da tela pela direita.", False),
+    ("O texto 'FEIRA DO BAIRRO' está escrito parcialmente fora do quadro.", False),
+    ("'FEIRA DO BAIRRO' está escrito em letras brancas sobre fundo branco.", False),
+    ("Texto 'FEIRA DO BAIRRO' escrito com letras minúsculas demais para ler.", False),
+    ("O texto 'FEIRA DO BAIRRO' foi escrito por cima do rosto.", False),
+    # o símbolo citado é resto que a lista não tem (antes o `_plano` apagava o símbolo e os dois textos ficavam iguais)
+    ("O texto 'LOUÇARIA' aparece com a grafia '*LOUÇARIA*'.", False),
+    ("O título tem um * sobrando antes de 'LOUÇARIA', grafia incorreta.", False),
+    ("A palavra está grafada 'LOUÇARI□' em vez de 'LOUÇARIA'.", False),
+    # a camada trocada: os dois textos são da lista, mas não são o mesmo
+    ("Está escrito 'FEIRA DO BAIRRO' no rótulo, mas o esperado era 'LOUÇARIA'.", False),
+    ("O rótulo mostra 'TODA MANHÃ' em vez de 'FEIRA DO BAIRRO'.", False),
+    ("A legenda mostra a palavra 'pão' escrita no lugar de 'PÃO QUENTINHO'.", False),            # um pedaço no lugar do todo não é grafia
+    ("O rótulo mostra 'TODA MANHÃ' em vez de 'PÃO QUENTINHA'.", False),                          # um deles a uma letra da lista, e ainda são dois textos
+    ("Está escrito 'FEIRA DO BAIRRO' sem acento, mas o esperado era 'LOUÇARIA'.", False),        # dizer «acento» não salva a camada trocada
+    # e a leitura errada continua virando aviso, dita de qualquer jeito
+    ("LOUCARIA em vez de LOUÇARIA", True),
+    ("A palavra 'LOUCARIA' no rótulo 'LOUÇARIA' está sem cedilha.", True),
+    ("Na linha 'PÃO QUENTINHO' a palavra 'PAO' está sem til.", True),                            # a palavra e a linha em que ela está
+    ("Texto 'LOUCARIA' sem cedilha", True),
+])
+def test_grafia_de_texto_listado_e_leitura_do_revisor(descricao, cai):
+    from motor.etapas.qa.olho_ia import grafia_de_texto_listado
+    d = {"tipo": "texto_invertido_ou_errado", "descricao": descricao}
+    assert bool(grafia_de_texto_listado(d, LISTA)) is cai
+    assert grafia_de_texto_listado(dict(d, tipo="texto_ilegivel"), LISTA) is None                # só a acusação de texto errado
+    assert grafia_de_texto_listado(d, []) is None                                               # sem lista, nada cai
+
+
+def test_dois_textos_da_lista_a_uma_letra_um_do_outro_sao_camada_trocada():
+    from motor.etapas.qa.olho_ia import grafia_de_texto_listado
+    d = {"tipo": "texto_invertido_ou_errado", "descricao": "O rótulo mostra 'PRATO FEITO' em vez de 'PRETO FEITO'."}
+    assert grafia_de_texto_listado(d, ["PRATO FEITO", "PRETO FEITO"]) is None                   # os dois existem: apareceu o texto errado
+    assert grafia_de_texto_listado(d, ["PRETO FEITO", "FEIJÃO"])                                # só um existe: é leitura a uma letra
+
+
+def _edl_tarja():
+    edl = _edl()
+    edl["motion"].append({"id": "chip_B1_0", "modelo": "chip", "de": 6.0, "ate": 8.0, "props": {"nome": "LOUÇARIA", "cargo": "FEIRA DO BAIRRO"}})
+    return edl
+
+
+def _acusa(descricao, visto=None):
+    def falso(cfg, imagens, texto):
+        if visto is not None:
+            visto["texto"] = texto
+        q = next(ln.split(" ·")[0][2:] for ln in texto.splitlines() if ln.startswith("- Q") and "LOUÇARIA" in ln)
+        return _resposta({"quadro": q, "tipo": "texto_invertido_ou_errado", "gravidade": "bloqueia", "confianca": 1.0, "descricao": descricao}), dict(USO)
+    return falso
+
+
+def test_olho_recebe_a_lista_dos_textos_e_a_cedilha_mal_lida_vira_aviso(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    assert olho_ia.VERSAO == "o7" and olho_ia.REGRA == "r2"                                   # o filme já visto é conferido de novo
+    visto = {}
+    monkeypatch.setattr(olho_ia, "perguntar", _acusa("A palavra no rótulo está escrita sem cedilha, exibindo 'LOUCARIA' em vez do esperado 'LOUÇARIA'.", visto))
+    c = _conf(tmp_path, monkeypatch, edl=_edl_tarja())
+    r = olho_ia.checar(c)
+    # o pedido leva a lista dos textos do filme, com a grafia exata, e diz que ela está certa por construção
+    lista = next(ln for ln in visto["texto"].splitlines() if ln.startswith("TEXTOS DE TELA DO FILME"))
+    assert "«LOUÇARIA»" in lista and "«FEIRA DO BAIRRO»" in lista and "certos por construção" in lista
+    assert all(f"«{x}»" in lista for x in olho_ia.textos_do_filme({"motion": [m for m in c.edl["motion"] if "legenda" not in m["modelo"]]}))
+    assert "DESENHADOS POR FONTE" in olho_ia.SISTEMA and "NUNCA aponte grafia, acento, cedilha" in olho_ia.SISTEMA
+    assert "conferir acento" not in olho_ia.SISTEMA and "letra trocada, asterisco" not in olho_ia.SISTEMA
+    # 22/12: «texto que não está na lista» é o texto posto pela edição; o da cena filmada (embalagem, placa, etiqueta) e a logo não se apontam
+    assert "IMAGEM FILMADA (embalagem, etiqueta de preço, placa" in olho_ia.SISTEMA and "posto pela EDIÇÃO" in olho_ia.SISTEMA
+    # o julgamento: não segura, vira aviso com o motivo
+    assert r["ok"] and "não achou defeito que segure" in r["detalhe"] and "observações" in r["detalhe"]
+    d = r["valor"]["defeitos"][0]
+    assert "desenhado por fonte" in d["desmentida"] and "«LOUÇARIA»" in d["desmentida"] and d["descricao"].startswith("(conferido no filme:")
+
+
+@pytest.mark.parametrize("descricao", [
+    "O rótulo mostra 'LOUÇARIA FINA', escrito diferente do esperado 'LOUÇARIA'.",                # texto que não está na lista
+    "O texto 'LOUÇARIA' está espelhado, de trás para frente.",                                   # defeito de desenho
+    "O texto 'LOUÇARIA' está cortado pela borda, com letra faltando.",
+    # 22/12 (conferência da frente): antes estas três viravam aviso com o motivo «grafia certa por construção»
+    "O texto 'LOUÇARIA' está escrito ao contrário.",
+    "O texto 'LOUÇARIA' aparece com a grafia '*LOUÇARIA*'.",
+    "Está escrito 'FEIRA DO BAIRRO' na tarja, mas o esperado era 'LOUÇARIA'.",
+])
+def test_texto_fora_da_lista_e_defeito_de_desenho_continuam_segurando(tmp_path, dados, monkeypatch, descricao):
+    from motor.etapas.qa import olho_ia
+    monkeypatch.setattr(olho_ia, "perguntar", _acusa(descricao))
+    r = olho_ia.checar(_conf(tmp_path, monkeypatch, edl=_edl_tarja()))
+    assert not r["ok"] and "texto invertido ou errado" in r["detalhe"] and "desmentida" not in r["valor"]["defeitos"][0]
+
+
+def test_lista_do_olho_traz_a_grafia_exata_e_nunca_derruba_a_revisao(tmp_path, dados, monkeypatch):
+    from motor.etapas.qa import olho_ia
+    edl = {"motion": [{"id": "g", "modelo": "gancho", "de": 0, "ate": 2, "props": {"linhas": ["PÃO *QUENTINHO*", "TODA MANHÃ"]}},
+                      {"id": "c", "modelo": "chip", "de": 3, "ate": 5, "props": {"nome": "LOUÇARIA", "cargo": "FEIRA DO BAIRRO", "cor": "#fff"}},
+                      {"id": "f", "modelo": "figura", "de": 6, "ate": 7, "props": {"x": 0.3}}],
+           "efeitos": [{"id": "e1", "tipo": "texto_atras", "props": {"texto": "AÇÚCAR"}}]}
+    assert olho_ia.textos_do_filme(edl) == ["PÃO QUENTINHO", "TODA MANHÃ", "LOUÇARIA", "FEIRA DO BAIRRO", "AÇÚCAR"]
+    assert olho_ia.lista_para_o_olho({"motion": []}) == ""
+    # a lista que quebra não derruba a revisão: o olho roda com o «esperado» de cada quadro, como antes
+    monkeypatch.setattr(olho_ia, "lista_para_o_olho", lambda edl: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    visto = {}
+    monkeypatch.setattr(olho_ia, "perguntar", lambda cfg, im, tx: visto.update(texto=tx) or (_resposta(resumo="limpo"), dict(USO)))
+    r = olho_ia.checar(_conf(tmp_path, monkeypatch, edl=_edl_tarja()))
+    assert r["ok"] and "TEXTOS DE TELA DO FILME" not in visto["texto"] and "esperado:" in visto["texto"]

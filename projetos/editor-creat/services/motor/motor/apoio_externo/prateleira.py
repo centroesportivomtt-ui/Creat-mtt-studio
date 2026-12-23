@@ -346,10 +346,11 @@ def descansar(cfg, ref: str, *, mudou: bool = True) -> None:
 NOTA_PERTO = 1.5                                           # a imagem que é mais disto e a que também tem isto: pouco para repetir a mesma em todo filme
 
 
-def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=()) -> list[dict]:
+def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal_vale: bool = False) -> list[dict]:
     """Os itens que servem para a frase, melhor primeiro. `usados` = refs já no filme. Entre os que servem quase igual
     (até NOTA_PERTO da melhor), o que outros filmes não usaram, ou usaram há mais tempo, vem antes; depois a nota, e o resto é sorteado
-    pelo projeto. O que este filme já usou continua sendo o dele."""
+    pelo projeto. O que este filme já usou continua sendo o dele. `natal_vale` = quem pergunta não sabe a palavra falada (`responde`
+    sobre o EDL já montado): a imagem com cara de Natal não é barrada por isso."""
     cs, principal = entender(x)
     if not principal:
         return []
@@ -358,7 +359,7 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=()) -> li
     vende = vendidos(produtos)
     if principal in vende:
         return []
-    de_natal = bool(NATAL & set(cs)) or bool(NATAL & set(conceitos_de(x.get("palavra"))))
+    de_natal = natal_vale or bool(NATAL & set(cs)) or bool(NATAL & set(conceitos_de(x.get("palavra"))))
     out = []
     # conceito sem item próprio aponta para o parente que não engana (picanha: bife grelhado; chimichurri: ervas frescas)
     onde = principal if cat["por"].get(principal) else str(cat["conceitos"][principal].get("parente") or principal)
@@ -376,6 +377,37 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=()) -> li
         out.append((nota, quando, sorte, m))
     melhor = max((nota for nota, *_ in out), default=0.0)
     return [m for *_, m in sorted(out, key=lambda t: (melhor - t[0] > NOTA_PERTO, t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
+
+
+def responde(ref, x: dict, produtos=()) -> str:
+    """22/12 (açougue v15 a v18: a mesa com velas, presa ao projeto pela direção antiga, voltou ao filme por «ceia» depois de a ficha
+    perder o conceito): a prateleira de HOJE ainda escolheria a imagem `ref` para esta frase? "" = sim; senão o porquê, em frase curta.
+    Só as regras (conceito, `so_com`, produto do cliente, o que a frase exige, Natal): descanso e uso em outros filmes não contam.
+    Sem `palavra` (o EDL já montado não a guarda), vale qualquer conceito da busca como principal: na dúvida a imagem fica.
+    (conferência de 22/12) Também sem `palavra` a regra do Natal não é aplicada: ela depende da palavra FALADA («presente» dito em
+    «presente de Natal»), e sem ela o conserto tirava do filme de Natal a imagem de Natal escolhida hoje para «presente», «biscoito»,
+    «mesa posta», «pipoca» e «vela» (11 imagens do acervo). Com a palavra (a direção guardada), a regra vale como na escolha."""
+    cat = catalogo()
+    m = cat["itens"].get(str(ref or ""))
+    if m is None:
+        return "a imagem saiu da prateleira da casa"
+    x = {k: x.get(k) for k in ("busca", "busca_en", "palavra") if x.get(k)}
+    cs, principal = entender(x)
+    if not cs:
+        return "a busca não nomeia nada que a prateleira da casa tenha"
+    frases = [x] if x.get("palavra") and principal else [x, *({**x, "palavra": cat["conceitos"][c]["nome"]} for c in cs)]
+    if any(m["id"] == y["id"] for f in frases for y in candidatos(f, projeto="", produtos=produtos, natal_vale=not x.get("palavra"))):
+        return ""
+    c = principal or cs[0]
+    nome = str(cat["conceitos"][c].get("nome") or c)
+    if c in vendidos(produtos) or set(m["conceitos"]) & vendidos(produtos):
+        return f"«{nome}» é o que o cliente vende: só a gravação mostra"
+    onde = c if cat["por"].get(c) else str(cat["conceitos"][c].get("parente") or c)
+    if onde in m["conceitos"] and cat["conceitos"][onde].get("so_com"):
+        return f"«{nome}» é a comida, e a imagem não mostra comida"
+    if onde not in m["conceitos"]:
+        return f"a imagem não é mais de «{nome}» na prateleira da casa"
+    return f"a prateleira da casa não escolheria esta imagem para «{nome}»"
 
 
 def achado(m: dict) -> dict:

@@ -212,8 +212,9 @@ def _palavras_cineticas(props: dict) -> list[dict]:
     """As palavras da camada como o kit as lê (passo 1 de legenda_cinetica.js): `t` na caixa do estilo, `b` como veio."""
     cruas = []
     proprio = bool(props.get("fonte"))                 # os campos do estilo só valem com `fonte` (a regra do kit)
-    cx_p = str(props.get("caixa") or "baixa") if proprio else "baixa"
-    cx_k = str(props.get("caixaChave") or cx_p) if proprio else "baixa"
+    padrao = "alta" if props.get("reta") else "baixa"     # 23/12: `reta` = linha reta e caixa alta (a mesma conta do kit)
+    cx_p = str(props.get("caixa") or padrao) if proprio else padrao
+    cx_k = str(props.get("caixaChave") or cx_p) if proprio else padrao
     for w in props.get("palavras") or []:
         t = str(w.get("p", "")).strip()
         chave = bool(w.get("chave"))
@@ -284,7 +285,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     ls, lsK = (-0.035, -0.055) if F == INTER_BLACK else (_em(props.get("espaco")), _em(props.get("espacoChave"), _em(props.get("espaco"))))
     balanco = 0.7 if F == INTER_BLACK or props.get("balanco") is None else float(props["balanco"])
     gira = 0.0 if F == INTER_BLACK else max(-4.0, min(4.0, float(props.get("inclinar") or 0)))
-    hb, passo, degrau, folgaK, vao = tam * 1.08, tam * 1.12, tam * 0.22, tam * 0.12, tam * 0.32
+    hb, passo, degrau, folgaK, vao = tam * 1.08, tam * 1.12, (0.0 if props.get("reta") else tam * 0.22), tam * 0.12, tam * 0.32
     out = []
     pags = paginas_cineticas_kit(props)
     for n, pag in enumerate(pags):

@@ -160,6 +160,8 @@ def test_rota_da_api_gera_em_segundo_plano_e_recusa_sem_credencial(monkeypatch, 
     from fastapi.testclient import TestClient
     monkeypatch.setenv("MOTOR_TOKEN", "tok-teste")
     from motor.api.app import criar
+    from motor.api import biblioteca as BAPI
+    monkeypatch.setattr(BAPI, "_ANDAMENTO", {})            # 22/12: a fila em andamento é do processo; outro teste deixava «Trilha boa» nela
     cli = TestClient(criar())
     cli.headers.update({"Authorization": "Bearer tok-teste"})
     corpo = {"clima": "energia", "bpm": 110, "duracao_s": 20, "curva": [2, 4]}

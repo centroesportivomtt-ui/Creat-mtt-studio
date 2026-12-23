@@ -41,6 +41,14 @@ palavra em outra ordem, o nome da marca e as palavras da ficha dela, o vocabulá
    de bloco (criativo é só o título do gancho e o convite) e, por ser uma frase, sai inteiro quando perde um pedaço. O cartão
    (ficha, número, lista) não entra nesta regra: tem as conferências dele (`numero_sem_fonte`, `fatos`);
 6. a unidade DEPOIS de um preço («O QUILO», «CADA», «100 G») só fica se a fala traz a mesma unidade em qualquer forma.
+7. (22/12, quarta rodada; açougue v18: «SAL DE PARRILLA NA BRASA» sem a palavra em dúvida foi para a tela «SAL DE NA BRASA») o que
+   sobra de um texto aparado tem de ser uma frase limpa, e quem diz isso é uma função só, `bem_formado`: a palavra que sai leva
+   junto a ligação que só existia por causa dela («SAL NA BRASA»); o que ainda fica com preposição, artigo ou conjunção pendurados,
+   com duas palavras de ligação emendadas ou com a unidade sem o número («ARROZ KG») sai inteiro. Todo caminho que apara texto
+   passa por ela: `julgar` (resolvedor, direção, montagem, conserto e conferência chegam por `aplicar`), `numero_sem_fonte` e
+   `preco_proibido`. 22/12 (conferência da frente): também não é frase limpa a marcação do kit que ficou vazia ou sem o par
+   («* *» pintava a linha inteira de destaque), a medida de tempo, distância ou temperatura sem o número («ABERTO H», «FORNO POR
+   MIN») e a letra que sobrou de um código («VITAMINA B» de «B12»).
 
 O que NÃO julga (está no relatório da frente): título só de palavras que não estão em lista nenhuma («DIRETO PRO FORNO», «DESAFIO
 ACEITO») passa como título criativo, dito ou não; marca que não está no vocabulário e aparece sem produto ao lado passa; «só no X»
@@ -65,6 +73,7 @@ concordam.
 from __future__ import annotations
 
 import copy
+import itertools
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -757,6 +766,108 @@ def motivo(pedaco: str, ctx: dict, criativo: bool = False, vizinhanca: str | Non
 
 _PREPOSICAO = frozenset("de da do das dos com pra para por em no na nos nas ao aos".split())
 _PONTA_SOLTA = frozenset("de da do das dos e ou que com pra para por em no na nos nas a o as os um uma ao aos".split())
+# 22/12 (quarta rodada): palavra de LIGAÇÃO (preposição, artigo, conjunção e as contrações): sozinha na ponta ou emendada em outra
+# depois de um corte, é resto de frase
+LIGACAO = _PONTA_SOLTA | frozenset("""uns umas num numa nuns numas dum duma pelo pela pelos pelas pro pros pras sem sob sobre entre ate
+desde nem mas""".split())
+_SO_PREPOSICAO = LIGACAO - frozenset("a o as os um uma uns umas e ou que nem mas".split())
+_COMECO_SOLTO = frozenset("de da do das dos e ou que com nem mas".split())     # começo que só existe pendurado no que vinha antes
+_UNIDADE_CURTA = frozenset("kg g gr ml l lt un und h hs hr hrs min mins seg segs km cm mm".split())   # sem o número do lado não diz nada («ARROZ KG», «ABERTO H»)
+# 22/12: a medida por extenso. Só é resto quando o corte levou o número que ela tinha («ABERTO 24 HORAS» -> «ABERTO HORAS»); a «HORA
+# DO CHURRASCO» e os «3 ANOS» que ficaram com o número passam
+_MEDIDA_LONGA = frozenset("""hora horas minuto minutos segundo segundos grau graus dia dias semana semanas mes meses ano anos m c
+quilo quilos kilo kilos grama gramas litro litros unidade unidades""".split())
+_ANTES_DA_UNIDADE = frozenset("o a por cada ao no de em".split())             # «O KG», «POR KG»: unidade de preço, não resto de peso
+_NAO_DIZ = LIGACAO | frozenset(w for w, g in UNIDADE.items() if g in ("kg", "g", "l", "ml", "un")) | frozenset(
+    "gr r rs reais real centavos centavo so somente apenas tipo".split())
+
+
+def _tinha_numero(f: str, antes: list[str]) -> bool:
+    """No texto de antes esta unidade vinha com um número: logo depois dele («5 KG», «200 °C») ou colada nele («22h», «5kg»)."""
+    return any((a == f and k > 0 and any(ch.isdigit() for ch in antes[k - 1])) or re.fullmatch(rf"\d[\d.,]*{re.escape(f)}(?:\d\d)?", a)
+               for k, a in enumerate(antes))
+
+
+def marcas_fechadas(sobra, era=None) -> str:
+    """22/12 (conferência da frente): a marcação do kit (*destaque*, ~risco~) depois de um corte. O número destacado que saía
+    deixava «* *», e no kit isso abre o destaque e nunca fecha: a linha inteira ia para a tela na cor de destaque (no rótulo, os
+    asteriscos apareciam escritos). O par que ficou vazio some; a marca que ficou sem o par (a palavra que saiu levou o asterisco
+    dela) sai e o texto fica sem destaque. A marcação que já vinha torta do diretor não se mexe, e o texto sem marca volta igual."""
+    s = antes = str(sobra or "")
+    for c in "*~":
+        if c not in s or (era is not None and str(era).count(c) % 2):
+            continue
+        if s.count(c) % 2:
+            s = s.replace(c, "")
+            continue
+        ps = s.split(c)
+        for k in range(1, len(ps), 2):
+            ps[k] = f"{c}{ps[k].strip()}{c}" if ps[k].strip() else ""
+        s = "".join(ps)
+    return antes if s == antes else re.sub(r"[ \t]{2,}", " ", s).strip(" \t")
+
+
+def bem_formado(sobra, era=None) -> bool:
+    """22/12 (açougue v18: «SAL DE NA BRASA» na tela, em letra grande): o texto que SOBROU depois de aparado ainda é uma frase
+    limpa? A conferência do resultado é uma só, para todo caminho que tira palavra ou número de um texto de tela (`julgar` e
+    `numero_sem_fonte`). `era`: o texto de antes; com ele, só é defeito o que o corte criou (o título que já acabava em «O», a
+    «VITAMINA A» e o «E O PREÇO» que o diretor escreveu passam). Não é frase limpa:
+    - o que não diz nada (só ligação, unidade ou moeda: «O KG», «POR», «DE»);
+    - a ponta solta: acaba em preposição, artigo ou conjunção, ou começa por «de», «e», «ou», «que», «com» («TUDO POR», «E ALCATRA»);
+    - a emenda: duas palavras de ligação seguidas que não vinham juntas («SAL DE NA BRASA»; sem `era`, duas preposições);
+    - a unidade, a medida ou o «tipo» que perdeu o número («ARROZ KG», «ABERTO H», «FORNO POR MIN», «ARROZ TIPO») e a letra que
+      sobrou de um código («VITAMINA B» de «B12»);
+    - a marcação do kit vazia ou sem o par («ARROZ * *», «*SAL NA BRASA»): no kit ela abre o destaque e não fecha.
+    As partes separadas por «·», «|» ou quebra de linha são frases à parte: a emenda não conta de uma para a outra. 22/12: a
+    parte que o diretor escreveu inteira e ninguém aparou pode começar por «de», «que», «com» («PREÇO BAIXO · DE DOMINGO A
+    DOMINGO» sem a primeira parte); só «e», «ou», «nem» e «mas» continuam pendurados no que saiu."""
+    for c in "*~":                                           # (a marcação que já vinha torta do diretor não é obra do corte)
+        ps = str(sobra or "").split(c)
+        if not (era is not None and str(era).count(c) % 2) and (len(ps) % 2 == 0 or any(not ps[k].strip() for k in range(1, len(ps), 2))):
+            return False
+    if re.search(r"R\$(?![\s*~]*\d)", str(sobra or ""), re.I) and not (era is not None and re.search(r"R\$(?![\s*~]*\d)", str(era), re.I)):
+        return False                                        # a moeda que perdeu o valor («PICANHA R$»)
+    cruas = [p for p in _SEPARA.split(str(sobra or "")) if p.strip()]
+    arroba = any(w.startswith(("@", "#")) and len(w) > 1 for p in cruas for w in p.split())     # o arroba sozinho é texto inteiro
+    partes = [fs for fs in (_palavras(p) for p in cruas) if fs]
+    if not partes:
+        return arroba
+    antes = _palavras(era) if era is not None else None
+    juntas = set(itertools.pairwise(antes)) if antes else set()
+    # a medida ou a letra que no texto de antes já aparecia SEM número do lado («HORA DO CHURRASCO», «VITAMINA C») não é resto
+    antes_soltas = {a for k, a in enumerate(antes or []) if not (k > 0 and any(ch.isdigit() for ch in antes[k - 1]))}
+    # a parte que o diretor escreveu inteira e ninguém aparou («TUDO · FILMAGEM» sem a segunda) diz o que ele quis dizer
+    inteiras = {tuple(_palavras(p)) for p in _SEPARA.split(str(era))} if era is not None else set()
+    if not arroba and not any(tuple(fs) in inteiras or any(any(ch.isdigit() for ch in f) or (f not in _NAO_DIZ and f not in SEM_PESO) for f in fs)
+                              for fs in partes):
+        return False                                        # «TUDO», «O KG», «POR»: sem nome nem número, não diz nada
+    fim, ini = partes[-1][-1], partes[0][0]
+    if fim in LIGACAO and not (antes and antes[-1] == fim):
+        return False
+    if ini in _COMECO_SOLTO and not (antes and antes[0] == ini) and not (tuple(partes[0]) in inteiras and ini not in ("e", "ou", "nem", "mas")):
+        return False
+    for fs in partes:
+        for x, y in itertools.pairwise(fs):
+            if x in LIGACAO and y in LIGACAO and (((x, y) not in juntas) if antes is not None else (x in _SO_PREPOSICAO and y in _SO_PREPOSICAO)):
+                return False
+        for i, f in enumerate(fs):
+            tem_num = i > 0 and any(ch.isdigit() for ch in fs[i - 1])
+            # «O KG», «POR KG» ao lado do preço é unidade de preço. 22/12: com o texto de antes, só quando já vinha escrito assim
+            # («FORNO POR 40 MIN» sem o número não é «POR MIN»)
+            de_preco = i > 0 and fs[i - 1] in _ANTES_DA_UNIDADE and (antes is None or (fs[i - 1], f) in juntas)
+            # a unidade solta: sem `era` já é defeito; com ele, só se o corte levou o número que ela tinha
+            if f in _UNIDADE_CURTA and not tem_num and not de_preco and (antes is None or _tinha_numero(f, antes)):
+                return False
+            # 22/12: a medida por extenso que perdeu o número («ABERTO HORAS», «GRAUS NO FORNO») e a letra que sobrou de um código
+            # («B» de «B12», «H» de «22H»): só com o texto de antes, que diz que o número estava ali
+            if antes is not None and not tem_num and (
+                    (f in _MEDIDA_LONGA and f not in antes_soltas and _tinha_numero(f, antes) and not de_preco)
+                    or (len(f) == 1 and f.isalpha() and f not in LIGACAO and f not in antes)):
+                return False
+            if f == "tipo" and antes is not None and not (i + 1 < len(fs) and any(ch.isdigit() for ch in fs[i + 1])) \
+                    and any(a == "tipo" and k + 1 < len(antes) and any(ch.isdigit() for ch in antes[k + 1]) for k, a in enumerate(antes)):
+                return False
+    return True
 
 
 def _so_o_nome(pedaco: str, m: tuple, ctx: dict, criativo: bool, viz: str | None, antes, segue) -> tuple[str, list[str]] | None:
@@ -780,20 +891,29 @@ def _so_o_nome(pedaco: str, m: tuple, ctx: dict, criativo: bool, viz: str | None
         tipos.add(m[0])
         fora = set(m[1])
         cai = [any(f in fora for f in fichas(w.replace("*", " ").replace("~", " "))) for w in texto.split()]
+        # 22/12 (açougue v18: «SAL DE PARRILLA NA BRASA» virou «SAL DE NA BRASA»): a ligação logo ANTES da palavra que sai só existia
+        # por causa dela e sai junto («SAL NA BRASA»). Antes, só a ponta do texto era limpa; o meio ficava com o resto pendurado
+        for i in [i for i, c in enumerate(cai) if c]:
+            j = i - 1
+            while j >= 0 and not cai[j] and (fl := fichas(texto.split()[j])) and all(f in LIGACAO for f in fl):
+                cai[j] = True
+                j -= 1
         ws = [w for w, c in zip(texto.split(), cai) if not c]
         if m[0] == "fato":
             # o fato não dito num filme de venda: fica só o COMEÇO dito («GOIABA PALUMA GRAÚDA» -> «GOIABA PALUMA»); tirar a palavra
             # do meio faria outra frase («PREÇO BAIXO TODO DIA» -> «PREÇO TODO DIA»)
             ws = texto.split()[:cai.index(True)]
-        while ws and all(f in _PONTA_SOLTA for f in fichas(ws[-1])):
+        while ws and all(f in LIGACAO for f in fichas(ws[-1])):
             ws.pop()
         while ws and all(f in _PONTA_SOLTA for f in fichas(ws[0])):
             ws.pop(0)
-        texto = " ".join(ws).strip(" ,;:-·")
+        texto = marcas_fechadas(" ".join(ws).strip(" ,;:-·"), pedaco)     # 22/12: a palavra que sai não deixa o asterisco dela aberto
         m = _motivo(texto, ctx, criativo, viz, antes, segue) if texto else ("afirma", [], "")
     fs = [f for f in _palavras(texto) if _conteudo(f)]
     if m is not None or not texto:
         return None
+    if not bem_formado(texto, pedaco):
+        return None                                         # o que sobra não é frase limpa («SAL DE NA BRASA»): a parte sai inteira
     if tipos == {"unidade"}:
         return texto, motivos                               # só a unidade saiu: o preço (ou o nome com o preço) fica como estava
     if not any(_tem(raiz(f), ctx["ditas"]) for f in fs):
@@ -844,7 +964,11 @@ def julgar(texto, ctx: dict, criativo: bool = False, vizinhanca: str | None = No
             ficam.append((seps[i], novo.strip()))
     if not motivos:
         return txt, []
-    return "".join((sep if k else "") + parte for k, (sep, parte) in enumerate(ficam)), motivos
+    novo = marcas_fechadas("".join((sep if k else "") + parte for k, (sep, parte) in enumerate(ficam)), txt)
+    if novo.strip() and not bem_formado(novo, txt):
+        # 22/12: a parte que saiu deixou a vizinha pendurada («TUDO POR · R$ 1,99» sem o preço): meia frase na tela é pior que nenhuma
+        return "", motivos + [f"o que sobrava, «{novo}», não era uma frase inteira"]
+    return novo, motivos
 
 
 def pendurado(linhas: list) -> bool:
@@ -967,6 +1091,47 @@ def _nomes_repetidos(edl: dict, esvaziados: list, saem: list) -> list[str]:
     return notas
 
 
+_RE_NOTA_APARO = re.compile(r"^(?P<id>[^:«»]+): «(?P<era>[^«»]*)» -> «(?P<novo>[^«»]+)» [(]")
+
+
+def _desfazer_mal_aparados(edl: dict) -> list[tuple]:
+    """22/12 (açougue v18): o EDL que a régua de ANTES aparou e deixou com resto de frase («SAL DE NA BRASA» já gravado no rótulo)
+    não tem mais a palavra que saiu, e a régua de hoje não acharia nada para tirar ali. A nota do corte guarda o texto de antes
+    (`origem.texto_dito.tirados`: «id: «era» -> «ficou» (...)»): quando o que ficou ainda está na camada e não é frase limpa, o texto
+    de antes volta para ser julgado de novo, pela régua de hoje. -> [(id, era, ficou, nota)] do que voltou."""
+    org = edl.get("origem") if isinstance(edl.get("origem"), dict) else {}
+    td = org.get("texto_dito") if isinstance(org.get("texto_dito"), dict) else {}
+    voltam = []
+    for nota in td.get("tirados") or []:
+        mt = _RE_NOTA_APARO.match(str(nota))
+        if not mt or bem_formado(mt["novo"], mt["era"]):
+            continue
+        quem, era, ficou = mt["id"].strip(), mt["era"], mt["novo"]
+        for m in edl.get("motion") or []:
+            pr = m.get("props")
+            if str(m.get("id") or m.get("modelo") or "") != quem or not isinstance(pr, dict):
+                continue
+            for k in TEXTOS:
+                if pr.get(k) == ficou:
+                    pr[k] = era
+                    voltam.append((quem, era, ficou, nota))
+            for k in LISTAS:
+                v = pr.get(k)
+                for i, x in enumerate(v if isinstance(v, list) else []):
+                    if x == ficou:
+                        v[i] = era
+                        voltam.append((quem, era, ficou, nota))
+                    elif isinstance(x, dict) and x.get("texto") == ficou:
+                        x["texto"] = era
+                        voltam.append((quem, era, ficou, nota))
+        for e in edl.get("efeitos") or []:
+            alvo = e.get("props") if isinstance(e, dict) and isinstance(e.get("props"), dict) else e
+            if isinstance(alvo, dict) and alvo.get("texto") == ficou and str(e.get("id") or e.get("tipo") or e.get("efeito") or "efeito") == quem:
+                alvo["texto"] = era
+                voltam.append((quem, era, ficou, nota))
+    return voltam
+
+
 def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario=None, avisar: bool = True, registrar: bool = True) -> list[str]:
     """Tira do EDL (no lugar) todo texto de tela que afirma o que ninguém disse ou usa palavra disputada. Devolve as notas, em frase
     que o dono lê. O que foi decidido fica em `origem.texto_dito` (régua, o que saiu, as palavras de fora da fala que os textos usam e
@@ -976,6 +1141,10 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
     ctx = contexto(edl, pedido, conhecidas=conhecidas, disputadas=disputadas, vocabulario=vocabulario)
     notas: list[str] = []
     saem = []
+    try:
+        voltaram = _desfazer_mal_aparados(edl)             # o resto de frase que a régua de antes deixou gravado é julgado de novo
+    except Exception:  # noqa: BLE001 - nota antiga em formato que não se lê nunca derruba a régua
+        voltaram = []
     esvaziados: list = []                                    # nome de produto na palavra que perdeu palavra nesta passada
     marca = str(((edl.get("origem") or {}).get("marca") or {}).get("nome") or "").strip() if isinstance((edl.get("origem") or {}).get("marca"), dict) else ""
     try:
@@ -1062,12 +1231,16 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
         fica.append(e)
     if edl.get("efeitos") is not None and len(fica) != len(edl.get("efeitos") or []):
         edl["efeitos"] = fica
+    for quem, era, ficou, _nota in voltaram:
+        if not any(n.startswith(f"{quem}: «{era}» -> ") for n in notas):
+            notas.append(f"{quem}: «{ficou}» voltou a ser «{era}» (o corte de antes deixava resto de frase na tela e hoje nada impede o texto inteiro)")
     if not notas and not registrar:
         return notas
     o = edl.setdefault("origem", {})
     ant = o.get("texto_dito") if isinstance(o.get("texto_dito"), dict) else {}
     td = {"regua": REGUA}
-    tirados = list(dict.fromkeys(list(ant.get("tirados") or []) + notas))[:LISTA_MAX]
+    refeitas = {n for _q, _e, _f, n in voltaram}             # a nota do corte que foi refeito dá lugar à de hoje
+    tirados = list(dict.fromkeys([n for n in ant.get("tirados") or [] if n not in refeitas] + notas))[:LISTA_MAX]
     if tirados:
         td["tirados"] = tirados
     fora = sorted(set(ant.get("de_fora") or []) | ctx["usadas"])[:120]
@@ -1076,6 +1249,10 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
     if ctx["lista"]:
         td["disputadas"] = ctx["lista"]                    # inteira: com o corte em 40, a 41ª palavra em disputa voltava para a tela
     o["texto_dito"] = td
+    if refeitas and avisar and isinstance(o.get("avisos"), list):
+        o["avisos"] = [n for n in o["avisos"] if n not in refeitas]     # 22/12: a nota do corte refeito não fica ao lado da de hoje
+    if refeitas and avisar and isinstance((edl.get("qa") or {}).get("riscos"), list):
+        edl["qa"]["riscos"] = [r for r in edl["qa"]["riscos"] if r not in {f"TEXTO NÃO DITO TIRADO DA TELA: {n}" for n in refeitas}]
     if notas and avisar:
         av = o.setdefault("avisos", [])
         if isinstance(av, list):

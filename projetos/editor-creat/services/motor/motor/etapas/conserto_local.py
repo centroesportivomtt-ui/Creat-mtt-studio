@@ -1120,6 +1120,10 @@ def consertar(edl: dict, qa: dict, *, fontes=None, cfg=None, vetor=None, apoio=N
     DIAGNOSTICO.clear()
     barram = checagens_que_barram(qa)
     feitos, restantes = [], [i for i in barram if i not in IDS_CONSERTAVEIS]
+    # 22/12 (açougue v16 a v18): o conserto parte do EDL de antes; a imagem da prateleira que a prateleira de hoje não escolheria para
+    # a busca do plano sai aqui (a tela volta para quem fala e o texto de tela volta inteiro), sem rede e sem modelo
+    from motor.etapas import broll_frase as _BF
+    feitos += _BF.apoio_que_nao_serve(novo)
     com_o_dono: set[str] = set()            # 16/12 (onda 9): o que sobra só por decisão do dono (o diretor já teve a vez)
     fc_outro_resto = False
     # 16/12 (onda 8, item c): o relatório pode ser de régua antiga. Mede de novo com a de hoje e só age no que ela confirma. O que
@@ -3727,7 +3731,7 @@ REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma
 EFEITO_MIN_S = 1.2
 EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
 NOTA_CARTAO = "a cena não tem tela, o vídeo abre num cartão no canto livre"      # remonta o mesmo EDL (direcao: so_remontar)
-REGUA_CONSERTO = "2026-12-22-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
+REGUA_CONSERTO = "2026-12-23-lugar-do-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
 MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
 # 18/12 (prova 7, p_8edfdec0d1 v7->v8->v9): item do conceito sem saída local cedia a volta INTEIRA ao diretor, os consertos de
 # imagem ficavam "para a volta em que a versão sair", o diretor refazia o filme com os mesmos defeitos e o item de novo fora:
@@ -4008,10 +4012,92 @@ def mudar_janela(edl: dict, it: dict, e: dict, fontes, detectar=None, ler=None) 
             continue
         de = round(min(max(a + 0.1, alvo), b - JANELA_DUR_MIN), 3)
         ate = round(min(b - 0.05, de + dur), 3)
+        # 22/12: de onde a direção a tirou fica anotado (uma vez): se lá na frente o cartão não couber, ela volta para a frase dela
+        edl.setdefault("origem", {}).setdefault(JANELA_VEIO, {}).setdefault(str(e.get("id")), [e.get("de"), e.get("ate"), e.get("plano")])
         e.update(de=de, ate=ate, plano=p["id"], quad=None)
         it.update(quando=[de, ate], plano=p["id"], entrou=True)
         it.pop("motivo", None)
         return f"{de:.1f}-{ate:.1f} s no plano {p['id']} (a janela aparece nos quadros da fonte)".replace(".", ",")
+    return None
+
+
+JANELA_VEIO = "janela_veio"          # edl.origem[JANELA_VEIO] = {id do efeito: [de, ate, plano] de antes de `mudar_janela`}
+CARTAO_NAO_COUBE = "o cartão não coube"
+_RE_CABE_EM = re.compile(r"cabe em x (\d,\d+) y (\d,\d+) l (\d,\d+)")      # montagem/janela_visao.PEDE_LUGAR
+
+
+def _lugar_do_cartao_sem_camadas(edl: dict, p: dict, de: float, ate: float, fontes, ler=None) -> list | None:
+    """Onde o cartão cabe no plano `p` entre `de` e `ate` olhando só os ROSTOS dos quadros da fonte (a legenda e o texto de tela dão
+    lugar depois). None = sem as fontes, sem quadro, sem detector ou rosto no quadro todo."""
+    if fontes is None or p is None or not p.get("fonte"):
+        return None
+    try:
+        from motor.etapas.montagem import efeitos as EFE
+        arq = fontes.video(p["fonte"])
+        s0, vel, t0 = float(p.get("s0") or 0.0), float(p.get("vel") or 1.0), float(p["t0"])
+        amostras = [x for x in ((ler or _quadro_da_fonte)(str(arq), s0 + (de + f * (ate - de) - t0) * vel, p) for f in (0.05, 0.3, 0.5, 0.7, 0.95)) if x is not None]
+        if len(amostras) < 2:
+            return None
+        fmt = edl.get("formato") or {}
+        lugar, _ = EFE.lugar_do_cartao(amostras, None, int(fmt.get("w") or 1080), int(fmt.get("h") or 1920))
+        return lugar
+    except Exception:  # noqa: BLE001 - sem medir, o conserto não inventa um lugar
+        return None
+
+
+def abrir_lugar_ao_cartao(edl: dict, it: dict, e: dict, motivo: str, fontes=None, ler=None) -> str | None:
+    """22/12 (açougue v17 e v18: «o cartão não coube (não sobra canto livre)» e o conserto apagou a janela pedida pelo dono). O cartão
+    vale mais que a legenda e o texto de tela do trecho: o conserto RESERVA o lugar dele no efeito (`quad` + `cartao`: a montagem
+    desenha ali sem procurar de novo) e a legenda e o texto dão a vez (`camadas.dar_lugar_ao_cartao`). A janela que `mudar_janela`
+    tinha levado para outro plano volta antes para a frase dela, se lá o cartão cabe. O lugar vem da própria montagem («cabe em x .. y ..
+    l ..») ou dos rostos nos quadros da fonte. -> a nota, ou None quando nem sem legenda e texto há canto (rosto no quadro todo)."""
+    from motor.etapas import camadas as CAM
+    o = edl.setdefault("origem", {})
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w") or 1080), int(fmt.get("h") or 1920)
+    onde = []                                                 # (de, ate, plano, lugar já medido pela montagem)
+    veio = (o.get(JANELA_VEIO) or {}).get(str(e.get("id")))
+    if not veio:
+        # (conferência de 22/12, açougue v17 de verdade) a janela que mudou de plano ANTES de haver `janela_veio` também volta: o rastro
+        # do resolvedor (`origem.efeitos_assinatura`) guarda o plano em que a direção a pôs (a frase do pedido). Sem isto o cartão era
+        # reservado no plano para onde o conserto antigo a tinha levado («pra um pós-ceia», não «contrafilé»)
+        r = next((x for x in o.get("efeitos_assinatura") or [] if isinstance(x, dict) and x.get("id") == e.get("id") and x.get("plano")), None)
+        p0 = _plano_de(edl, r["plano"]) if r else None
+        if p0 is not None and r["plano"] != e.get("plano"):
+            try:
+                dur = max(float(e["ate"]) - float(e["de"]), float((r.get("spec") or {}).get("dur") or 0.0))
+                veio = [float(p0["t0"]), min(float(p0["t1"]), float(p0["t0"]) + dur), r["plano"]]
+            except (TypeError, ValueError):
+                veio = None
+    if isinstance(veio, list) and len(veio) == 3 and _plano_de(edl, veio[2]) is not None and veio[2] != e.get("plano"):
+        p0 = _plano_de(edl, veio[2])
+        try:
+            a, b = max(float(veio[0]), float(p0["t0"])), min(float(veio[1]), float(p0["t1"]))
+            if b - a >= EFEITO_MIN_S:
+                onde.append((round(a, 3), round(b, 3), p0, None))
+        except (TypeError, ValueError):
+            pass
+    m = _RE_CABE_EM.search(str(motivo or ""))
+    medido = None
+    if m:
+        x, y, lar = (float(v.replace(",", ".")) for v in m.groups())
+        from motor.etapas.montagem import efeitos as EFE
+        alt = lar * EFE.CARTAO_ASPECTO * W / H
+        if 0 <= x and x + lar <= 1 and 0 <= y and y + alt <= 1 and lar > 0.1:
+            medido = [[round(x, 4), round(y, 4)], [round(x + lar, 4), round(y, 4)], [round(x + lar, 4), round(y + alt, 4)], [round(x, 4), round(y + alt, 4)]]
+    onde.append((float(e["de"]), float(e["ate"]), _plano_de(edl, e.get("plano")), medido))
+    for de, ate, p, lugar in onde:
+        lugar = lugar or _lugar_do_cartao_sem_camadas(edl, p, de, ate, fontes, ler)
+        if not lugar:
+            continue
+        voltou = p is not None and p.get("id") != e.get("plano")
+        e.update(de=de, ate=ate, plano=p["id"] if p else e.get("plano"), quad=lugar, cartao=True,
+                 regiao_origem="cartão pedido pelo dono: a legenda e o texto de tela dão lugar")
+        it.update(quando=[de, ate], plano=e.get("plano"), entrou=True)
+        it.pop("motivo", None)
+        cederam = CAM.dar_lugar_ao_cartao(edl, e)
+        return ((f"a janela volta para a frase dela (plano {p['id']}) e " if voltou else "") + f"o cartão ganha lugar reservado de {de:.1f} a {ate:.1f} s "
+                f"(x {lugar[0][0]:.2f}, y {lugar[0][1]:.2f})".replace(".", ",") + ": " + ("; ".join(cederam) if cederam else "nada precisou sair do caminho"))
     return None
 
 
@@ -4052,6 +4138,23 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
             falta.append(f"«{desc}»: item fora da lista desta versão")
             continue
         n_antes = len(falta)
+        motivo_y = str(y.get("motivo") or "")
+        if it.get("efeito") == "janela_tela" and CARTAO_NAO_COUBE in motivo_y and not it.get("desistido"):
+            # 22/12 (açougue v18): «o cartão não coube» por causa de legenda ou texto de tela nunca se resolve apagando o efeito pedido
+            # pelo dono: o lugar dele é reservado e a legenda e o texto dão a vez; uma vez por efeito. Só quando nem com a tela limpa
+            # há canto (rosto no quadro todo: a montagem não diz «cabe em» e os quadros da fonte confirmam) o item segue o caminho
+            # de sempre (outro plano; o diretor; e, se ele já tentou, sai com o aviso de núcleo à vista)
+            from motor.etapas.qa import pedido_atendido as PA
+            e_c = PA._efeito_no_edl(edl, it)
+            mem = o.setdefault(MEMORIA_PEDIDO, {})
+            nota = None
+            if e_c is not None and not mem.get("lugar:" + str(e_c.get("id"))):
+                nota = abrir_lugar_ao_cartao(edl, it, e_c, motivo_y, fontes)
+                if nota:
+                    mem["lugar:" + str(e_c.get("id"))] = 1
+            if nota:
+                notas.append(f"pedido «{desc}»: {nota}")
+                continue
         if o.get(VOLTA_FINAL_ORIGEM):
             # 18/12 (prova 10): na volta final não há mais reforço nem nova tentativa: o item que ainda falha sai da conta.
             # 21/12 (prova 16, v51): a janela também (regra da produção: «o núcleo nunca some calado; se o material não deixar,
@@ -4067,6 +4170,19 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
                 notas.append(f"pedido «{desc}»: a janela vai para outro plano ({onde})")
                 continue
         if len(falta) > n_antes and (dir_correcao or chave_item_pedido(it) in ja_diretor):
+            if it.get("efeito") == "janela_tela":
+                # 22/12 (açougue v16): antes de tirar a janela que o olho não vê e que não tem outro plano, ela vira um cartão com o
+                # lugar marcado (a montagem desenha ali sem depender de detector nem de visão); uma vez por efeito
+                from motor.etapas.qa import pedido_atendido as PA
+                e_c = PA._efeito_no_edl(edl, it)
+                mem = o.setdefault(MEMORIA_PEDIDO, {})
+                if e_c is not None and not e_c.get("quad") and not mem.get("lugar:" + str(e_c.get("id"))):
+                    nota = abrir_lugar_ao_cartao(edl, it, e_c, "", fontes)
+                    if nota:
+                        mem["lugar:" + str(e_c.get("id"))] = 1
+                        falta.pop()
+                        notas.append(f"pedido «{desc}»: {nota}")
+                        continue
             motivo = falta.pop().split(": ", 1)[-1]
             notas.append(desistir_do_item(edl, it, desc, motivo))
     marcar_nucleo(edl)

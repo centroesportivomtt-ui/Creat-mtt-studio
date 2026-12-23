@@ -389,7 +389,7 @@ def test_piso_de_leitura_da_letra_comum():
     longa = _fala("ficou extraordinariamente bonito")              # 942 px a 100 px de corpo: a 92 px passaria da largura útil
     cams = OV.camadas_legenda(_edl(longa))
     c = next(x for x in cams if any("extraordinariamente" in w["p"] for w in x["props"]["palavras"]))
-    assert 72 <= c["props"]["tamanho"] < 92
+    assert OV.CINETICA_RETA_MINIMO <= c["props"]["tamanho"] < 92 and c["props"].get("reta") is True      # 23/12: em caixa alta desce até caber
     larg = min(1080 * 0.78, (1080 - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
     assert TC.largura_maior_cinetica(c["props"]) * c["props"]["tamanho"] / 100 <= larg + 1
     # com o título do gancho no ar a página também tem a letra de leitura (segunda volta: ela ficava no tamanho velho e o filme
@@ -609,10 +609,11 @@ def test_piso_de_leitura_cede_onde_a_pagina_nao_cabe_na_faixa_do_formato():
         tam[(w, h)] = c["props"]["tamanho"]
         for pg in TC.layout_cinetica(c["props"], w, h):
             assert pg["base"] - pg["topo"] <= pg["baseZ"] - pg["topoZ"] + 0.5, (w, h, tam)
-    assert tam[(1080, 1920)] == 92 and 72 <= tam[(1080, 1080)] < 92 and 72 <= tam[(1920, 1080)] < 92, tam
+    # 23/12: em linha reta (sem o degrau) o bloco é mais baixo; o 16:9 passou a caber no piso, o 1:1 ainda cede
+    assert tam[(1080, 1920)] == 92 and 72 <= tam[(1080, 1080)] < 92 and 72 <= tam[(1920, 1080)] <= 92, tam
     # a página que já não cabia com a letra do estilo (palavra gigante no 1:1) fica como era: o piso não piora
     (c,) = OV.camadas_legenda({**_edl(_fala("essa promoção* é de arrasar")), "formato": {"w": 1080, "h": 1080, "fps": 30}})
-    assert c["props"].get("tamanho", 72) == 72
+    assert 72 <= c["props"].get("tamanho", 72) < 92             # 23/12: sem o degrau o bloco é mais baixo e a letra sobe um pouco
     # direto na função: sem a altura (H) a conta antiga deixava 92
     props = {"palavras": [{"p": w[2], "i": w[0], "f": w[1]} for w in pal], "porPagina": 5}
     assert OV.piso_leitura_cinetica(dict(props), 1080)["tamanho"] == 92
@@ -1414,3 +1415,344 @@ def test_a_fala_de_uma_palavra_so_fica_e_a_sobra_vazia_ao_lado_do_cartao_sai():
     cartao = [{"id": "preco_B1_0", "modelo": "palavra_tela", "de": 1.0, "ate": 2.2, "props": {"texto": "R$ 9,99"}}]
     com = legendas([[0.55, 0.75, "é", 0], [1.0, 1.4, "nove", 0], [1.45, 1.9, "noventa", 0], [3.2, 3.6, "carne", 0], [3.65, 4.0, "boa", 0]], cartao)
     assert len(com) == 1                                                                         # o «é» colado no preço coberto não é desenhado
+    sobre = legendas([[0.5, 1.01, "cerveja.", 0], [1.0, 1.2, "e", 0], [3.2, 3.6, "carne", 0], [3.65, 4.0, "boa", 0]])
+    assert ["e"] not in [[str(w).lower() for w in g] for g in sobre]                             # tempos sobrepostos: a sobra não volta
+
+
+# ------------------------------------------------------------------ 10. a legenda não repete o rótulo que está na tela
+# 22/12 (açougue v18, de 2,7 a 4,2 s): quem fala diz «carnes selecionadas»; o rótulo «CARNES SELECIONADAS» e a página «carnes
+# selecionadas» ficavam um em cima do outro, 16 px de vão, na testa de quem fala. No filme aprovado o texto de apoio É a legenda
+# daquela palavra. Tudo aqui com fala sintética.
+MODELOS_DE_LEGENDA = ["legenda", "legenda_adesivo", "legenda_cinetica", "legenda_cinema"]
+
+
+def _rotulo(titulo, de, ate, **props):
+    return {"id": "texto_B1_0", "modelo": "rotulo", "de": de, "ate": ate, "props": {"titulo": titulo, "x": 60, "y": 330, "tam": 56, **props}}
+
+
+def _no_ar_em(edl, t) -> str:
+    """O que a legenda mostra no instante t (as palavras da página no ar que já nasceram ou vão nascer nela)."""
+    return " ".join(w["p"].strip("*~").lower() for c in OV.camadas_legenda(edl) if c["de"] <= t < c["ate"] for w in c["props"]["palavras"])
+
+
+@pytest.mark.parametrize("modelo", MODELOS_DE_LEGENDA)
+def test_a_palavra_que_o_rotulo_escreve_nao_se_repete_na_legenda(modelo):
+    pal = _fala("hoje chegou na banca muita | laranja doce pra você fazer seu suco | amanhã tem laranja de novo", t0=0.3)
+    k = {w[2]: w for w in pal}
+    t_lar = pal[5][0]                                               # a primeira «laranja» (a segunda é dita com o rótulo já fora)
+    rot = _rotulo("LARANJA DOCE", t_lar - 0.1, t_lar + 1.6)
+    com = _edl(pal, [rot], legendas={"modelo": modelo})
+    sem = _edl(pal, [], legendas={"modelo": modelo})
+    todas = " ".join(_paginas_do_filme(com)).lower()
+    # as duas palavras do rótulo não são desenhadas enquanto ele está no ar; o resto da fala segue inteiro
+    assert "doce" not in todas and todas.count("laranja") == 1 and "doce" in " ".join(_paginas_do_filme(sem)).lower()
+    for t in (t_lar + 0.05, k["doce"][0] + 0.1):
+        assert "laranja" not in _no_ar_em(com, t) and "doce" not in _no_ar_em(com, t), (modelo, t, _no_ar_em(com, t))
+    assert "pra você fazer seu suco" in todas and "hoje chegou na banca muita" in todas.replace(" | ", " ")
+    assert "laranja" in _no_ar_em(com, pal[-3][0] + 0.1)            # dita depois de o rótulo sair: é da legenda
+    # o rótulo que diz OUTRA coisa não tira nada, nem o que só tem a preposição em comum
+    for titulo in ("OFERTA DA SEMANA", "SUCO DE UVA · DE CASA"):
+        outro = _edl(_fala("hoje tem laranja de primeira pra você", t0=0.3), [_rotulo(titulo, 0.0, 4.0)], legendas={"modelo": modelo})
+        assert " ".join(_paginas_do_filme(outro)).lower().replace("*", "") == "hoje tem laranja de primeira pra você", titulo
+    # a placa do produto que só tem UMA palavra em comum com a frase não é a legenda dela (batida: «BISCOITO MINI»)
+    placa = _edl(_fala("é biscoito bom não é biscoito ruim", t0=0.3), [_rotulo("BISCOITO MINI", 0.0, 4.0)], legendas={"modelo": modelo})
+    assert " ".join(_paginas_do_filme(placa)).lower().replace("*", "") == "é biscoito bom não é biscoito ruim"
+    # acento e caixa não separam a palavra dita da escrita; a preposição do próprio rótulo sai junto («chã DE fora»)
+    cha = _edl(_fala("temos também aqui o chã de fora que é o coxão duro", t0=0.3), [_rotulo("CHA DE FORA · LOMBO", 1.4, 3.6)], legendas={"modelo": modelo})
+    assert " | ".join(_paginas_do_filme(cha)).lower().replace(" | ", " ") == "temos também aqui que é o coxão duro"
+    # 23/12: o que fica da frase não se sustenta («tem», «hoje» sozinhos)? Então nada sai: a regra de sobra do cartão não vale
+    # para o rótulo (ela apagava o resto da frase) e a palavra repetida é o defeito menor
+    sobra = _edl(_fala("tem laranja doce hoje | e a banana chegou madura agora", t0=0.3), [_rotulo("LARANJA DOCE", 0.5, 2.2)], legendas={"modelo": modelo})
+    assert " ".join(_paginas_do_filme(sobra)).lower() == "tem laranja doce hoje e a banana chegou madura agora"
+    # filme antigo (resolvido e montado antes): sai igual, com a palavra repetida como foi aprovado
+    antigo = {**com, "origem": {"texto_rosto": {"algo": "tr3"}}}
+    assert OV.regua_de_antes(antigo) and "doce" in " ".join(_paginas_do_filme(antigo)).lower()
+    assert _paginas_do_filme(antigo) == _paginas_do_filme({**sem, "origem": {"texto_rosto": {"algo": "tr3"}}})
+
+
+def _ditas(fala, *rotulos, **k) -> str:
+    """As palavras que `ditas_na_tela` tira desta fala, em ordem, numa frase só."""
+    pal = fala if isinstance(fala, list) else _fala(fala, t0=1.0)
+    return " ".join(pal[i][2] for i in sorted(OV.ditas_na_tela({"motion": list(rotulos)}, pal, **k)))
+
+
+def test_ditas_na_tela_um_caso_por_regra():
+    R = lambda titulo, de=0.0, ate=20.0, **p: _rotulo(titulo, de, ate, **p)   # noqa: E731, N806
+    # a fala diz o texto em sequência: sai a sequência (a palavra vazia do meio pode ser outra) e o resto da frase fica
+    assert _ditas("aqui nós tem tempero pra churrasco e sal grosso", R("TEMPERO DE CHURRASCO")) == "tempero pra churrasco"
+    # o artigo colado na sequência sai junto; o «é» e o «que» ficam com a frase («a mídia dele é | SÓ NO BOCA A BOCA»)
+    assert _ditas("temos também aqui o chã de fora que é o coxão duro", R("CHÃ DE FORA · LOMBO")) == "o chã de fora"
+    assert _ditas("a mídia dele é boca a boca mesmo viu gente", R("SÓ NO BOCA A BOCA")) == "boca a boca"
+    # a palavra vazia do próprio texto na ponta sai com ele («Eu» ficava pendurado na página de antes)
+    assert _ditas("esperando que alguma coisa Eu vou lá e crio trago energia do espaço", R("EU VOU LÁ E CRIO")) == "Eu vou lá e crio"
+    # paráfrase: as palavras do texto ditas com outra no meio, ou repetidas em volta, não são o texto
+    assert _ditas("trinta centavos não é prazo de garantia não | aqui no prazo de garantia meu amigo", R("NÃO É GARANTIA")) == ""
+    assert _ditas("a carne daqui é sempre macia | ela chega fresca todo dia cedo", R("CARNE FRESCA")) == ""
+    assert _ditas("o sal de parrilla de hoje é do bom", R("SAL DE NA BRASA")) == "" and _ditas("o sal de hoje é do bom", R("DE HOJE EM DIANTE O PRA")) == ""
+    # o rótulo de uma palavra é placa: tirar a palavra dele do meio da fala deixa um buraco na frase
+    assert _ditas("claro nós temos uma variedade de opções aqui no balcão", R("VARIEDADE")) == ""
+    assert _ditas("ou você chega ali conversa entrega e pronto meu amigo", R("CHEGA · CONVERSA · ENTREGA")) == ""
+    assert _ditas("todo dia ele se comunica se mostra pra você ver", R("SE COMUNICA · SE MOSTRA")) == "se comunica se mostra"   # as partes juntas, ditas em sequência
+    # nome partido: o nome próprio que a fala diz maior, com ou sem maiúscula; o adjetivo de antes; o complemento de depois
+    assert _ditas("e aqui você só encontra aqui ó no Grande Mercado Bom", R("SÓ NO MERCADO BOM")) == ""
+    assert _ditas("e aqui você só encontra aqui ó no grande mercado bom", R("SÓ NO MERCADO BOM")) == ""
+    assert _ditas("vem conhecer hoje Grande Mercado Bom aqui do lado", R("MERCADO BOM")) == ""
+    assert _ditas("vem conhecer hoje grande mercado bom aqui do lado", R("MERCADO BOM")) == "mercado bom"   # sem maiúscula não é nome
+    assert _ditas("vem ver o Mercado Bom Atacado aqui do lado", R("MERCADO BOM")) == ""
+    assert _ditas("hoje tem uma boa carne fresca pra você levar", R("CARNE FRESCA")) == ""
+    assert _ditas("hoje tem carne fresca do dia pra você", R("CARNE FRESCA")) == "" and _ditas("hoje tem carne fresca pra você", R("CARNE FRESCA")) == "carne fresca"
+    # o que fica da frase tem de se sustentar (2 palavras, 1 com conteúdo), senão nada sai; o pedaço distante fica inteiro
+    assert _ditas("tem laranja doce hoje", R("LARANJA DOCE")) == "" and _ditas("hoje a laranja doce chegou cedo aqui", R("LARANJA DOCE")) == ""
+    assert _ditas("hoje tem laranja doce aqui", R("LARANJA DOCE")) == "" and _ditas("hoje tem laranja doce aqui embaixo", R("LARANJA DOCE")) == "laranja doce"
+    assert _ditas("39 centavos laranja doce pra você levar", R("LARANJA DOCE")) == "laranja doce"
+    # hífen e pontuação não separam a fala do texto; acento e caixa também não
+    assert _ditas("hoje tem pós-ceia, gostoso aqui pra você", R("PÓS-CEIA GOSTOSO")) == "pós-ceia, gostoso"
+    assert _ditas("hoje tem pos ceia gostoso aqui pra você", R("Pós-Ceia Gostoso")) == "pos ceia gostoso"
+    # a janela: dita com o rótulo no ar, até 0,25 s antes de ele entrar, e com ele ainda 0,25 s no ar depois da última palavra
+    pal = _fala("hoje tem carne fresca pra você", t0=1.0)
+    t_carne, t_fresca = pal[2][0], pal[3][0]
+    assert _ditas(pal, R("CARNE FRESCA", t_carne + 0.2)) == "carne fresca" and _ditas(pal, R("CARNE FRESCA", t_carne + 0.3)) == ""
+    assert _ditas(pal, R("CARNE FRESCA", 0.0, t_fresca + 0.3)) == "carne fresca" and _ditas(pal, R("CARNE FRESCA", 0.0, t_fresca + 0.2)) == ""
+    # o campo `sub` também é texto de tela; o chip não é; a camada torta não derruba
+    assert _ditas("o nosso açougueiro é o João da Silva que corta tudo", R("JOÃO DA SILVA", sub="açougueiro")) == "o João da Silva"
+    assert _ditas("o prêmio de hoje é o sal de parrilla que chegou", R("OFERTA", sub="sal de parrilla")) == "o sal de parrilla"
+    assert _ditas(pal, {"id": "c", "modelo": "chip", "de": 0.0, "ate": 9.0, "props": {"nome": "CARNE FRESCA"}}) == ""
+    assert _ditas(pal, {"modelo": "rotulo", "props": None}, _rotulo(None, 0.0, 9.0), {"modelo": "rotulo", "de": "x", "ate": 9, "props": {"titulo": ["a"]}}, "torto", None) == ""
+    # a palavra que o cartão já tirou vale como fim de frase (o que fica ao lado dela tem de se sustentar)
+    assert _ditas(pal, R("CARNE FRESCA"), fora={4, 5}) == "carne fresca" and _ditas(pal, R("CARNE FRESCA"), fora={0}) == ""
+    # fora_do_cartao é a de sempre (a regra do rótulo não passa por ela)
+    assert OV.fora_do_cartao(pal, []) is pal and OV.fora_da_tela({"motion": []}, pal, [])[0] is pal
+
+
+@pytest.mark.parametrize("modelo", MODELOS_DE_LEGENDA)
+def test_o_rotulo_que_e_parafrase_ou_nome_maior_nao_desmonta_a_legenda(modelo):
+    """23/12 (conferência da primeira volta, três filmes reais; aqui com fala sintética nos mesmos tempos relativos): a regra
+    casava palavra solta dentro da janela do rótulo e depois aplicava a sobra da frase inteira. «NÃO É VALIDADE» sobre «39
+    centavos não é data de validade não, aqui na data de validade» deixava só «aqui na data» e apagava o preço; «SÓ NO SUPER
+    KAL» partia o nome da loja; «EU VOU LÁ E CRIO» deixava o «Eu» pendurado na página de antes."""
+    def filme(pal, *rot, dur=40.0):
+        com, sem = ({**_edl(pal, m, legendas={"modelo": modelo}), "duracao": dur} for m in (list(rot), []))
+        return " ".join(_paginas_do_filme(com)).replace("*", ""), _paginas_do_filme(com), _paginas_do_filme(sem)
+
+    # 1) paráfrase com as palavras repetidas em volta: a legenda sai igual à do filme sem rótulo, com o preço
+    pal = [[5.5, 6.2, "29", 0], [6.2, 6.47, "centavos", 1], [6.47, 6.58, "não", 0], [6.58, 6.64, "é", 0], [6.61, 6.84, "prazo", 0],
+           [6.84, 6.9, "de", 0], [6.88, 7.25, "garantia", 1], [7.25, 7.45, "não", 0], [7.87, 8.0, "aqui", 0], [8.0, 8.11, "no", 0],
+           [8.11, 8.31, "prazo", 0], [8.31, 8.37, "de", 0], [8.36, 8.83, "garantia", 1], [8.83, 8.91, "meu", 0], [8.91, 9.09, "amigo", 0]]
+    txt, com, sem = filme(pal, _rotulo("NÃO É GARANTIA", 6.51, 8.71))
+    assert com == sem and "29 centavos" in txt and txt.count("garantia") == 2
+    # 2) o nome da loja dito maior que o rótulo não é partido («aqui ó no Grande» sozinho)
+    pal = _fala("e aqui você só encontra aqui ó", t0=67.0) + _fala("no Grande Mercado* Bom", t0=69.44)
+    txt, com, sem = filme(pal, _rotulo("SÓ NO MERCADO BOM", 69.46, 70.8), dur=72.0)
+    assert com == sem and "Grande Mercado Bom" in txt
+    # 3) a frase do rótulo sai inteira, com o «Eu» dela; a página de antes fecha em «coisa» e a de depois começa em «trago»
+    pal = _fala("atrás esperando que se alguma coisa", t0=71.5, passo=0.33) + _fala("Eu vou lá e faço trago energia do espaço", t0=73.52, passo=0.2, dur=0.15)
+    txt, com, sem = filme(pal, _rotulo("EU VOU LÁ E FAÇO", 73.42, 75.62), dur=80.0)
+    assert txt == "atrás esperando que se alguma coisa trago energia do espaço" and not any(p.endswith("Eu") for p in com)
+    assert any(p.endswith("coisa") for p in com) and any(p.startswith("trago") for p in com)
+    # 4) duas palavras do rótulo em frases diferentes e rótulo de uma palavra: a legenda sai igual
+    pal = _fala("a carne daqui é sempre macia |", t0=2.0) + _fala("ela chega fresca todo dia cedo", t0=4.6)
+    assert filme(pal, _rotulo("CARNE FRESCA", 1.8, 7.0))[1] == filme(pal)[2]
+    pal = _fala("claro nós temos uma variedade de opções aqui no balcão do mercado mas", t0=6.5, passo=0.33)
+    txt, com, sem = filme(pal, _rotulo("VARIEDADE", 7.3, 9.5))
+    assert com == sem and not any(p.startswith("de opções") and "variedade" not in txt for p in com)
+
+
+def test_no_plano_apertado_a_pagina_fecha_na_marca_de_frase():
+    """23/12 (açougue v18 com o respiro do rótulo, de 3,5 a 5,9 s): o aperto do plano (4 palavras por página) cortou «pra você
+    fazer | sua ceia» e a leitura mínima, por 0,01 s, foi buscar o «aqui» da frase seguinte: «sua ceia aqui | no Smart Super
+    Kal». A página que o aperto encurtou e fica meio segundo no ar fecha na marca. Fala sintética com os mesmos vãos."""
+    pal = [[1.0, 1.15, "pra", 0, 0], [1.16, 1.36, "você", 0, 0], [1.4, 1.58, "levar", 0, 0], [1.62, 1.78, "seu", 0, 0], [1.86, 2.09, "suco", 0, 0],
+           [2.21, 2.42, "aqui", 0, 1], [2.42, 2.53, "na", 0, 0], [2.56, 2.78, "Feira", 0, 0], [2.84, 3.05, "Boa", 1, 0], [3.07, 3.34, "Vista", 0, 0]]
+    S = OV.S                                                          # noqa: N806
+    marcas = S.marcas_das_palavras(pal)
+    textos = lambda pags: [" ".join(w[2] for w in g) for g in pags]   # noqa: E731
+    aperto = lambda t: 4 if 0.15 <= t < 1.41 else 0                   # noqa: E731 - o plano apertado acaba em 1,66 s
+    assert textos(S.paginar(pal, 5, marcas=marcas)) == ["pra você levar seu suco", "aqui na Feira Boa Vista"]
+    assert textos(S.paginar(pal, 5, marcas=marcas, por_de=aperto)) == ["pra você levar", "seu suco", "aqui na Feira Boa Vista"]
+    # pelo caminho do filme (a camada de cada página), com o aperto que o passo do rosto escreve
+    edl = _edl(pal, legendas={"aperto_trechos": [[0.2, 1.66, 4, 0]]})
+    assert _paginas_do_filme(edl) == ["pra você levar", "seu suco", "aqui na Feira Boa Vista"]
+    # a que ficaria menos de meio segundo no ar pisca de verdade: aí vale a regra de sempre (pega a palavra que falta)
+    curta = [list(w) for w in pal]
+    curta[4][1], curta[5][0] = 1.98, 2.05                              # «seu suco» só 0,43 s até «aqui» nascer
+    assert textos(S.paginar(curta, 5, marcas=S.marcas_das_palavras(curta), por_de=aperto)) == ["pra você levar", "seu suco aqui", "na Feira Boa Vista"]
+    # sem marca entre as duas (fala corrida) e fora do plano apertado nada muda
+    lisa = [[*w[:4], 0] for w in pal]
+    assert textos(S.paginar(lisa, 5, por_de=aperto)) == textos(S.paginar([[*w[:4], 0] for w in pal], 5, por_de=aperto))
+    # filme com aperto NOUTRO plano: a página que o aperto não encurtou segue a regra de sempre (aqui, 4 por página no filme)
+    longe = lambda t: 2 if 20.0 <= t < 21.0 else 0                    # noqa: E731
+    solta = [[*w[:3], 0, w[4]] for w in pal[:9]]
+    assert textos(S.paginar(solta, 4, marcas=marcas, por_de=longe)) == textos(S.paginar(solta, 4, marcas=marcas)) == ["pra você levar", "seu suco aqui", "na Feira Boa"]
+
+
+@pytest.mark.parametrize("modelo", MODELOS_DE_LEGENDA)
+def test_a_pagina_da_a_vez_ao_rotulo_quando_a_palavra_dele_e_dita(modelo):
+    """A página de antes ficava os 0,6 s de sobra por cima da palavra que o rótulo já mostra (açougue v18: «que tá procurando
+    algumas» ainda no ar, dentro do plano fechado seguinte). Ela sai 0,04 s antes de a palavra ser dita, e a última palavra dela
+    fica pelo menos 0,25 s."""
+    pal = _fala("hoje chegou na banca", t0=0.3) + _fala("laranja doce pra você fazer seu suco", t0=1.9)
+    fim_banca, t_lar = pal[3][1], pal[4][0]
+    assert 0.25 < t_lar - fim_banca < 0.6
+    rot = _rotulo("LARANJA DOCE", t_lar - 0.1, t_lar + 1.6)
+    pag = lambda edl: next(c for c in OV.camadas_legenda(edl) if c["props"]["palavras"][-1]["p"] == "banca")   # noqa: E731
+    if modelo in ("legenda", "legenda_adesivo"):                    # a página corrida já sai 0,25 s depois da última palavra dela
+        assert pag(_edl(pal, [rot], legendas={"modelo": modelo}))["ate"] == pytest.approx(fim_banca + OV.CINETICA_JUSTA, abs=2e-3)
+        return
+    assert pag(_edl(pal, [rot], legendas={"modelo": modelo}))["ate"] == pytest.approx(t_lar - 0.04, abs=2e-3)
+    # o rótulo que diz outra coisa não encurta a página de ninguém
+    outro = _edl(pal, [_rotulo("OFERTA DA SEMANA", t_lar - 0.1, t_lar + 1.6)], legendas={"modelo": modelo})
+    assert [(c["de"], c["ate"]) for c in OV.camadas_legenda(outro)] == [(c["de"], c["ate"]) for c in OV.camadas_legenda(_edl(pal, [], legendas={"modelo": modelo}))]
+    # palavra do rótulo colada na última da página: a última ainda fica 0,25 s
+    junto = _fala("hoje chegou na banca laranja doce pra você fazer seu suco", t0=0.3)
+    c = pag(_edl(junto, [_rotulo("LARANJA DOCE", junto[4][0] - 0.1, junto[4][0] + 1.6)], legendas={"modelo": modelo}))
+    assert c["ate"] == pytest.approx(junto[3][1] + OV.CINETICA_JUSTA, abs=2e-3)
+
+
+def test_quem_confere_sabe_quais_palavras_o_rotulo_escreve():
+    """`tempos_ditos_na_tela`: os começos das palavras que só o texto de tela mostra, iguais aos que o filme tira."""
+    pal = _fala("hoje chegou na banca muita | laranja doce pra você fazer seu suco", t0=0.3)
+    rot = _rotulo("LARANJA DOCE", pal[5][0] - 0.1, pal[5][0] + 1.6)
+    for modelo in MODELOS_DE_LEGENDA:
+        edl = _edl(pal, [rot], legendas={"modelo": modelo})
+        desenhadas = {w["i"] for c in OV.camadas_legenda(edl) for w in c["props"]["palavras"]}
+        assert OV.tempos_ditos_na_tela(edl) == {pal[5][0], pal[6][0]} == {round(w[0], 3) for w in pal} - desenhadas
+    assert OV.tempos_ditos_na_tela(_edl(pal, [])) == set() == OV.tempos_ditos_na_tela({**_edl(pal, [rot]), "origem": {"texto_rosto": {"algo": "tr3"}}})
+    assert OV.tempos_ditos_na_tela({}) == set() == OV.tempos_ditos_na_tela({"legendas": {"palavras": [["x"]]}, "motion": [rot]})
+    # a palavra que o cartão já cobre não é contada duas vezes
+    cartao = {"id": "c", "modelo": sorted(OV.COBRE_LEGENDA)[0], "de": pal[5][0] - 0.1, "ate": pal[6][1] + 0.1, "props": {}}
+    assert OV.tempos_ditos_na_tela(_edl(pal, [rot, cartao])) == set()
+
+
+def test_o_olho_nao_espera_na_legenda_a_palavra_que_so_o_rotulo_mostra():
+    """23/12 (açougue v18 com a regra do rótulo, 45,45 s): o olho recebia «esperado: legenda: aqui nós tem tempero pra churrasco»
+    num instante em que só o rótulo estava na tela (a legenda já não repete a palavra dele) e reprovaria o filme."""
+    from motor.etapas.qa import olho_ia as O
+    pal = _fala("hoje chegou na banca muita | laranja doce pra você fazer seu suco | amanhã tem mais", t0=0.3)
+    t_lar, t_doce = pal[5][0], pal[6][0]
+    edl = {**_edl(pal, [_rotulo("LARANJA DOCE", t_lar - 0.1, t_lar + 1.6)]), "duracao": 9.0}
+    frases = O._frases_legenda(edl)
+    assert "laranja" not in " ".join(x for _, _, x in frases) and any(x.startswith("pra você") for _, _, x in frases)
+    assert "laranja doce" in " ".join(x for _, _, x in O._frases_legenda({**edl, "motion": []}))
+    paginas = O._paginas_no_ar(edl)
+    for p in O.pontos_de_risco(edl):                                # nenhum ponto espera legenda onde não há página no ar
+        if "legenda:" in (p.get("esperado") or ""):
+            assert "laranja" not in p["esperado"] and (p["tipo"] != "legenda" or O._legenda_no_ar(paginas, p["t"])), p
+    assert not O._legenda_no_ar(paginas, t_doce + 0.1)             # ali só o rótulo: e nenhuma frase de legenda cobre o instante
+    assert not any(a - 0.05 <= t_doce + 0.1 <= b + 0.3 for a, b, _ in frases)
+    # filme antigo: a legenda repete a palavra e o olho continua esperando por ela
+    assert "laranja doce" in " ".join(x for _, _, x in O._frases_legenda({**edl, "origem": {"texto_rosto": {"algo": "tr3"}}}))
+
+
+def test_a_legenda_hyperframes_tambem_nao_repete_o_rotulo():
+    pal = _fala("hoje chegou na banca muita | laranja doce pra você fazer seu suco", t0=0.3)
+    edl = _edl(pal, [_rotulo("LARANJA DOCE", pal[5][0] - 0.1, pal[5][0] + 1.6)])
+    texto = lambda e: " ".join(w["p"] for c in OV.camadas_legenda_hf(e, e["legendas"]["palavras"], "hf_leg_teste", {"por_pagina": 4}) for w in c["props"]["palavras"])   # noqa: E731
+    assert texto(edl) == "hoje chegou na banca muita pra você fazer seu suco"
+    assert "laranja doce" in texto({**edl, "motion": []}) and "laranja doce" in texto({**edl, "origem": {"texto_rosto": {"algo": "tr3"}}})
+
+
+def _filme_com_rotulo_no_alto(rosto):
+    """Rosto que só deixa a legenda livre no alto do quadro, e um rótulo lá enquanto a primeira frase é dita."""
+    pal = _fala("banana madura chegou", t0=0.4, passo=0.4, dur=0.35) + _fala("vem buscar a sua", t0=4.2, passo=0.4, dur=0.35)
+    edl = _filme_com_rosto()
+    edl["legendas"]["palavras"] = pal
+    edl["motion"] = [_rotulo("OFERTA DA SEMANA", 0.2, 3.0)]
+    return edl
+
+
+def test_a_legenda_nao_fica_colada_no_rotulo_nem_vai_para_o_rosto_por_causa_dele(monkeypatch):
+    """A legenda sobe para sair do rosto e há um rótulo lá: sem a regra ela para dentro do respiro dele (os dois textos
+    empilhados). Com a regra: ou acha lugar fora do rosto e longe do rótulo, ou espera o rótulo sair. Nunca colada, e o respiro
+    nunca empurra a letra para cima do rosto."""
+    import numpy as np
+    from test_texto_fora_do_rosto import Detector
+
+    from motor.etapas.montagem import rostos as RO
+    rosto = (0.2, 0.44, 0.6, 0.3)                                   # da testa (845 px) ao queixo (1421 px): sem lugar embaixo, livre no alto
+    W, H = 1080, 1920
+
+    def encaixado():
+        edl = _filme_com_rotulo_no_alto(rosto)
+        rel = RO.encaixar(edl, None, None, detector=Detector([rosto]), ler=lambda fid, s: np.zeros((960, 540, 3), np.uint8), atras_possivel=False)
+        return edl, rel
+
+    def medida(edl):
+        """(páginas coladas no rótulo, páginas em cima do rosto com o rótulo no ar), pela régua de verdade (respiro de 200 px)."""
+        caixa = TC.caixa_rotulo(edl["motion"][0]["props"], W)
+        zona = (caixa[0], caixa[1] - 200, caixa[2], caixa[3] + 200)
+        x, y, w, h = rosto
+        r = (x * W, y * H, (x + w) * W, (y + h) * H)
+        coladas, no_rosto = [], []
+        for c in OV.camadas_legenda(edl):
+            if not (c["de"] < 3.0 and c["ate"] > 0.2):
+                continue
+            for pg in TC.layout_legenda(c, W, H):
+                rects = TC.posicionar(pg, c["props"]["y"], H)
+                if any(RO.sobrepoe(q, zona) > 0 for q in rects):
+                    coladas.append(c["id"])
+                if RO.custo_rosto(rects, r, H) > RO.APERTO_OK:
+                    no_rosto.append(c["id"])
+        return coladas, no_rosto
+
+    with monkeypatch.context() as m:                                # sem a regra (o passo de antes): a página para colada no rótulo
+        m.setattr(RO, "RESPIRO_ROTULO", 0)
+        antes, rel_antes = encaixado()
+    assert medida(antes)[0] and "banana madura chegou" in " ".join(_paginas_do_filme(antes))
+    assert not any(x.get("como") == "espera o rótulo sair" for x in rel_antes["mudou"])
+    edl, rel = encaixado()
+    assert medida(edl) == ([], [])                                  # nem colada, nem no rosto
+    espera = [x for x in rel["mudou"] if x.get("como") == "espera o rótulo sair"]
+    paginas = " | ".join(_paginas_do_filme(edl))
+    # neste rosto não há lugar: longe do rótulo a página cobria a testa. Ela esperou (as palavras dela saem, o resto fica)
+    assert "banana" not in paginas and espera[0]["tiradas"] == 3 and espera[0]["paginas"] == [[0.4, 2.15]]
+    assert rel["legenda_no_rotulo"] == [{"de": 0.4, "ate": 2.15, "rotulo": [0.2, 3.0], "como": "sem lugar"}] and "espera o rótulo sair em 1 página" in rel["resumo"]
+    assert [w[2] for w in edl["legendas"]["palavras"]] == ["vem", "buscar", "a", "sua"]
+    assert paginas == "vem buscar a sua"                            # a frase dita depois de o rótulo sair é desenhada
+    assert RO.encaixar(edl, None, None, detector=Detector([rosto]), ler=lambda fid, s: np.zeros((960, 540, 3), np.uint8), atras_possivel=False).get("pulado")
+    # filme da régua de antes: o rótulo vale só a placa (sem respiro) e nenhuma página espera
+    velho = _filme_com_rotulo_no_alto(rosto)
+    velho["legendas"]["leitura"] = "antes"
+    assert RO._obstaculos_legenda(velho, W, H) == RO._obstaculos(velho, W, H) and RO.coladas_no_rotulo(OV, velho, W, H) == []
+    # a página colada de verdade (o filme encaixado sem a regra): na régua de hoje é achada; no filme antigo, nunca (ele não perde palavra)
+    assert [c["como"] for c in RO.coladas_no_rotulo(OV, antes, W, H)] == ["colada"]
+    assert RO.coladas_no_rotulo(OV, {**antes, "legendas": {**antes["legendas"], "leitura": "antes"}}, W, H) == []
+    # o passo novo tem nome novo (o filme encaixado pelo tr5 é encaixado de novo) e o alinhamento sem obstáculos pede os da legenda
+    assert rel["algo"] == RO.ALGO == "tr6" and RO.ALGO not in OV.ALGOS_DE_ANTES
+    pedidos = []
+    with monkeypatch.context() as m:
+        m.setattr(RO, "_obstaculos_legenda", lambda e, w, h: pedidos.append(1) or [])
+        m.setattr(RO, "_obstaculos", lambda *a, **k: pytest.fail("o alinhamento da legenda usou a placa sem respiro"))
+        RO._alinhar_no_edl({**antes, "legendas": {**antes["legendas"], "y_trechos": [[0.0, 3.0, 0.3]]}}, None, W, H)
+    assert pedidos == [1]
+    (_, _, com), (_, _, sem) = RO._obstaculos_legenda(edl, W, H)[0], RO._obstaculos(edl, W, H)[0]
+    assert (com[0], com[2]) == (sem[0], sem[2]) and com[1] == sem[1] - 200 and com[3] == sem[3] + 200
+
+
+def test_legenda_animada_da_regua_de_hoje_sai_em_linha_reta_e_caixa_alta():
+    """23/12 (açougue v18 contra o filme aprovado): a produção reprovou a legenda «minúscula» e, a 92 px, o degrau da segunda palavra
+    lia como desalinho. Filme de hoje: `reta` (caixa alta, sem degrau). Estilo com caixa própria manda; filme antigo sai como saía."""
+    pal = _fala("o chã de fora chegou")
+    (c,) = OV.camadas_legenda(_edl(pal))
+    assert c["props"].get("reta") is True
+    escritas = [w["t"] for pg in TC.paginas_cineticas_kit(c["props"]) for w in pg]
+    assert escritas and all(t == t.upper() for t in escritas)
+
+    def desalinhadas(props) -> int:                           # pares de palavras da mesma linha em alturas diferentes
+        n = 0
+        for pg in TC.layout_cinetica(props):
+            rs = pg["rects"]
+            for a in range(len(rs)):
+                for b in range(a + 1, len(rs)):
+                    comum = min(rs[a][3], rs[b][3]) - max(rs[a][1], rs[b][1])
+                    if comum > 0.5 * (rs[a][3] - rs[a][1]) and abs(rs[a][1] - rs[b][1]) > 1.0:
+                        n += 1
+        return n
+    assert desalinhadas(c["props"]) == 0
+    sem = dict(c["props"]); sem.pop("reta")
+    assert desalinhadas(sem) > 0                              # sem `reta`: o degrau de antes
+    assert all(w["t"] == w["t"].lower() for pg in TC.paginas_cineticas_kit(sem) for w in pg)
+    ac = {"id": "x", "modelo": "legenda_cinetica", "props": {"fonte": "anton", "caixa": "natural"}}
+    (c2,) = OV.camadas_legenda(_edl(pal, legendas={"acervo": ac}))
+    assert "reta" not in c2["props"]                           # o estilo com caixa própria continua mandando
+    antigo = _edl(pal); antigo["origem"] = {"texto_rosto": {"algo": "tr2"}}
+    assert all("reta" not in x["props"] for x in OV.camadas_legenda(antigo))
