@@ -206,14 +206,34 @@ def _recentes(cfg, edl: dict, pid: str) -> list[str]:
 OLHO_PEDIDO_TETO = 0.15                  # o padrão de EDITOR_PEDIDO_TETO_USD (qa/pedido_atendido.py)
 
 
-def _custo(cfg, dados: dict) -> dict | None:
+OUVIDO_GRAVACAO = 0.06                   # 23/12, medido no ar: 4 gravações ouvidas pela primeira vez custaram US$ 0,21
+
+
+def _falta_ouvir(cfg, arm, edl: dict) -> int:
+    """Gravações da voz deste filme que o segundo ouvido ainda não ouviu: a conferência do filme novo ouve, uma vez cada, e é pago."""
+    from motor.cerebro import gemini_vertex as G
+    from motor.etapas import ouvido_cerebro as OC
+    if not OC.ligado() or not G.disponivel():
+        return 0
+    falta = 0
+    for fid in {v.get("fonte") for v in edl.get("voz") or [] if v.get("fonte")}:
+        x = OC._aid(edl, fid)
+        tr = (_json(arm, f"derivados/{x[0]}/{x[1]}/analise.json") or {}).get("transcricao") if x else None      # sem análise ninguém ouve
+        falta += bool(tr and any(q.get("palavras") for q in tr.get("segmentos") or []) and not OC.completo(tr))
+    return falta
+
+
+def _custo(cfg, dados: dict, arm=None, edl: dict | None = None) -> dict | None:
     """{"usd", "ate"}: quanto a conferência do filme novo deve custar (a mesma conta da tela de hoje, `refazer.custo_olho`), mais o olhar
-    dos pedidos que ainda valem. None = não custa nada. `ate` = sem histórico, é o teto."""
+    dos pedidos que ainda valem e as gravações que falta ouvir. None = não custa nada. `ate` = é teto (sem histórico, ou falta ouvir)."""
     from motor import refazer
     try:
         usd, ate = refazer.custo_olho(cfg)
         if usd > 0 and PED.vivos(dados):
             usd += refazer._media_gastos(cfg, "pedido_atendido_olho") or (OLHO_PEDIDO_TETO if ate else 0.0)
+        falta = _falta_ouvir(cfg, arm, edl) if edl else 0
+        if falta:
+            usd, ate = usd + falta * OUVIDO_GRAVACAO, True
     except Exception as e:  # noqa: BLE001 - sem a conta, a tela não mostra número
         log.warning("custo da conferência não saiu: %s", type(e).__name__)
         return None
@@ -234,7 +254,7 @@ def ver_mudar(pid: str, v: str):
     try:
         lista = [{k: f[k] for k in ("id", "inicio", "fim", "leva", "texto", "pode_tirar", "porque")} for f in MUD.frases(edl)]
         out.update(base=MUD.base_de(edl), pode=True, duracao=round(float(edl["duracao"]), 3), fim_util=MUD.fim_util(edl), frases=lista,
-                   respiros=MUD.respiros(edl), fita={"url": f"/v1/projetos/{pid}/versoes/{v}/fita", "quadros": FITA_N}, custo=_custo(cfg, dados),
+                   respiros=MUD.respiros(edl), fita={"url": f"/v1/projetos/{pid}/versoes/{v}/fita", "quadros": FITA_N}, custo=_custo(cfg, dados, arm, edl),
                    **MUD.opcoes(edl, _trilhas(cfg), _recentes(cfg, edl, pid), pid))
         return out
     except (KeyError, TypeError, ValueError, IndexError) as e:      # edição de outra época, com um campo que esta conta não conhece
