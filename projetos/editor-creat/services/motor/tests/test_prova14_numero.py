@@ -107,6 +107,8 @@ def test_inteiro_dito_sozinho_ou_com_centavos_diferentes_nao_e_completado():
     ("ARROZ TIPO 1 · 5 KG", "ARROZ"),                     # a parte que fica vazia sai com o separador dela
     ("09/12 · ARROZ NA GÔNDOLA", "ARROZ NA GÔNDOLA"),     # antes: «/· ARROZ NA GÔNDOLA»
     ("OS 3 MELHORES GRÃOS", "OS MELHORES GRÃOS"),         # o artigo é do nome que vem depois: fica
+    ("PARCELE EM ATÉ 3 VEZES SEM JUROS", "PARCELE SEM JUROS"),   # 23/12: sem o número, «VEZES» não diz nada
+    ("LEVE 3 PICANHAS", "LEVE PICANHAS"),
     ("MAIS DE 500 CLIENTES", "CLIENTES"),                 # a conta sai com o número
 ])
 def test_o_numero_que_sai_leva_a_unidade_o_tipo_e_a_ligacao_dele(titulo, fica):
@@ -274,3 +276,11 @@ def test_marcacao_que_perde_o_par_e_metade_de_faixa_no_meio_do_texto():
     assert e["motion"][0]["props"]["titulo"] == "ARROZ"
     e = _edl("ARROZ DE 2 A 3 KG", fala="o arroz de 3 quilos")                # nunca «ARROZ A 3 KG»: metade de uma faixa não tem conserto
     assert N.aplicar(e) and [m["id"] for m in e["motion"]] == ["c1"]
+
+
+@pytest.mark.parametrize("texto", ["EM 10 PARCELAS", "LEVE 3 PAGUE 2", "COMPRE 2 LEVE 3"])
+def test_frase_que_so_existe_com_o_numero_sai_inteira(texto):
+    """23/12: sem os números sobrava «EM PARCELAS» e «LEVE PAGUE» na tela."""
+    from motor.etapas.numero_sem_fonte import _limpar
+    assert _limpar(texto, set())[0] == ""
+    assert _limpar(texto, {2.0, 3.0, 10.0}) == (texto, [])       # ditos: ficam
