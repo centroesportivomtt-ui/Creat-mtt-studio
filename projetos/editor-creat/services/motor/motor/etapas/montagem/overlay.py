@@ -505,6 +505,84 @@ def concordancia(pal: list, na_tela: str = "") -> dict[int, str]:
     return out
 
 
+# 23/12 (noite): a forma FALADA que, escrita, lê como erro de digitação, e a palavra que o Brasil escreve com «lh». Só o texto muda, com nota; o
+# áudio fica. Lista curta de propósito: trocar todo «ll» quebraria marca, nome próprio e «tortilla», e gíria («pra», «tá») e diminutivo certo
+# («temperozinho») são o jeito de quem fala.
+_COMO_SE_ESCREVE = {"poucozinho": "pouquinho", "poucozinha": "pouquinha", "poucozinhos": "pouquinhos", "poucozinhas": "pouquinhas",
+                    "parrilla": "parrilha", "parrillas": "parrilhas"}
+_CHAMA = frozenset(("ó", "olha", "olhe", "aqui", "aí", "daí", "agora", "então", "e"))      # «ó, aqui bota uma batatinha»: o que pode vir antes do verbo
+FALA_PERTO_S = 12.0
+
+
+def _nomes_que_ficam(edl: dict, pal: list) -> set[str]:
+    """As palavras que são nome neste filme e não mudam de grafia: a marca e os nomes do projeto, a que a imagem do material mostra escrita
+    e a dita com maiúscula no meio da frase."""
+    o = edl.get("origem") or {}
+    marca = o.get("marca") if isinstance(o.get("marca"), dict) else {}
+    vistas = [d.get("palavra") for d in (o.get("texto_dito") or {}).get("disputadas") or [] if isinstance(d, dict) and d.get("vista")]
+    fora = {p for t in (marca.get("nome"), *(o.get("legenda_nomes") or []), *vistas) for p in _partes(t or "")}
+    for a, b in zip(pal, pal[1:]):
+        if S.maiuscula(str(b[2])) and not S.fim_forte(a[2]) and not (len(b) > 4 and b[4]) and float(b[0]) - float(a[1]) < PAUSA_ORACAO:
+            fora.update(_partes(b[2]))
+    return fora
+
+
+def como_se_escreve(texto: str, ficam=()) -> str:
+    """O texto com as palavras de `_COMO_SE_ESCREVE` na forma escrita, na caixa em que vieram."""
+    def por(m: re.Match) -> str:
+        novo = _COMO_SE_ESCREVE.get(m[0].lower())
+        if not novo or set(_partes(m[0])) & set(ficam):
+            return m[0]
+        return novo.upper() if m[0].isupper() else novo.capitalize() if m[0][0].isupper() else novo
+    return re.sub(r"[^\W\d_]+", por, texto)
+
+
+def infinitivo_solto(pal: list) -> dict[int, str]:
+    """{índice: a forma sem o «r»} do infinitivo que abre a oração como ordem («ó, aqui botar uma batatinha»). Só depois do chamado que o
+    anuncia («ó», «aqui», «aí», aberto por um limite de frase ou por «ó»/«olha»), sem auxiliar nem preposição antes, e quando a mesma fala
+    já disse o verbo sem o «r» («bota pra assar»): aí é o jeito de falar, e o texto escreve a ordem."""
+    ws, out = [S._v(w) for w in pal], {}
+    L, nus = S.limites(ws, S.marcas_das_palavras(pal)), [S.nu(w[0]) for w in ws]
+    for k in range(1, len(ws) - 1):
+        v = nus[k]
+        if not re.fullmatch(r"[^\W\d_]{2,}ar", v) or L[k] >= 2 or L[k + 1] >= 2 or nus[k - 1] not in _CHAMA - {"e"}:
+            continue
+        a = k - 1
+        while a > 0 and L[a] < 2 and nus[a] not in ("ó", "olha", "olhe") and nus[a - 1] in _CHAMA:
+            a -= 1
+        if not (a == 0 or L[a] >= 2 or nus[a] in ("ó", "olha", "olhe")):
+            continue
+        if not any(nus[j] == v[:-1] and abs(ws[j][1] - ws[k][1]) <= FALA_PERTO_S for j in range(len(ws)) if j != k):
+            continue
+        cru = str(pal[k][2]).strip()
+        n = len(cru.rstrip(".,;:!?…"))
+        out[k] = cru[:n - 1] + cru[n:]
+    return out
+
+
+def _escrita_certa(edl: dict, pal: list) -> tuple[list, list[str]]:
+    """(as palavras da legenda como se escrevem, notas); os textos da tela mudam NO LUGAR, pela mesma tabela."""
+    notas, ficam = [], _nomes_que_ficam(edl, pal)
+    trocas = {k: n for k, w in enumerate(pal) if (n := como_se_escreve(str(w[2]), ficam)) != str(w[2])}
+    soltos = infinitivo_solto(pal)
+    if trocas or soltos:
+        notas.append("legenda: escrito como se escreve (" + ", ".join(f"{str(pal[k][2]).strip()} -> {n.strip()}" for k, n in sorted({**trocas, **soltos}.items()))
+                     + "); o áudio não muda")
+        pal = [[*w[:2], {**trocas, **soltos}[k], *w[3:]] if k in trocas or k in soltos else w for k, w in enumerate(pal)]
+
+    def nos(v):
+        if isinstance(v, str):
+            return como_se_escreve(v, ficam)
+        return [nos(x) for x in v] if isinstance(v, list) else {k: nos(x) if k == "texto" else x for k, x in v.items()} if isinstance(v, dict) else v
+    for m in [*(edl.get("motion") or []), *(edl.get("efeitos") or [])]:
+        alvo = m.get("props") if isinstance(m, dict) and isinstance(m.get("props"), dict) else m
+        for c in ("texto", "titulo", "sub", "linhas", "partes", "itens", "cta", "apoio") if isinstance(alvo, dict) else ():
+            if alvo.get(c) and (novo := nos(alvo[c])) != alvo[c]:
+                notas.append(f"texto de tela: «{alvo[c]}» escrito «{novo}»")
+                alvo[c] = novo
+    return pal, notas
+
+
 def arrumar_palavras(edl: dict) -> list[str]:
     """NO LUGAR, no começo da montagem de filme do olhar de hoje. O que o açougue v22 e o v23 mostraram e nenhuma conferência viu:
     - concordância: «nós tem» sai escrito «nós temos» (`concordancia`);
@@ -524,6 +602,9 @@ def arrumar_palavras(edl: dict) -> list[str]:
     if fora:
         notas.append("legenda: palavra repetida no mesmo instante saiu (" + ", ".join(str(pal[k][2]) for k in sorted(fora)) + ")")
         pal = S.sem_palavras(pal, fora)
+    if tela_dita(edl):
+        pal, escritas = _escrita_certa(edl, pal)
+        notas += escritas
     trocas = concordancia(pal, " | ".join(str(v) for m in edl.get("motion") or [] if isinstance(m, dict)
                                           for v in (m.get("props") or {}).values() if isinstance(v, (str, list))))
     if trocas:
@@ -757,7 +838,7 @@ def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
     # 23/12 (açougue): a palavra que sai da boca («PEGA MARIDO», efeito texto_objeto) também é texto de tela: a legenda não a repete
     voam = [{"modelo": "texto_objeto", "de": x.get("de"), "ate": x.get("ate"), "props": {"texto": x.get("texto")}}
             for x in edl.get("efeitos") or [] if isinstance(x, dict) and x.get("tipo") == "texto_objeto" and x.get("sentido") != "entra"
-            and not olhar_de_antes(edl)]                      # (o que ENTRA na cabeça some antes de a palavra ser dita: a legenda a escreve)
+            and not olhar_de_antes(edl) and not (tela_dita(edl) and x.get("id") == ((edl["origem"].get("piada") or {}).get("efeito")))]      # (o que ENTRA na cabeça some antes de a palavra ser dita: a legenda a escreve)
     for m in [*(edl.get("motion") or []), *voam]:
         if not isinstance(m, dict) or m.get("modelo") not in TEXTO_QUE_DIZ:
             continue
@@ -801,23 +882,154 @@ def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
                 tira |= sai | set(range(e, a)) | set(range(b + 1, d))
     # a resposta gigante da piada ocupa a faixa da legenda: nada dito enquanto ela cresce é escrito por cima («ou ENTÃO pega marido»)
     da_piada = ((edl.get("origem") or {}).get("piada") or {}).get("efeito")
-    for x in edl.get("efeitos") or [] if da_piada and voam else ():
+    for x in edl.get("efeitos") or [] if da_piada and voam and not tela_dita(edl) else ():
         if isinstance(x, dict) and x.get("id") == da_piada:
             tira |= {k for k in range(n) if float(x["de"]) - 0.02 <= ws[k][1] < float(x["ate"]) and k not in fora}
     return tira
 
 
-def fora_da_tela(edl: dict, pal: list, cartoes: list, marcas=None, nova: bool = True) -> tuple[list, list[float]]:
+# 23/12 (noite): O TEXTO GRANDE SÓ CALA O QUE ELE ESCREVE. A palavra na tela e a resposta da piada ocupam o lugar da legenda, e tudo o que era
+# dito com elas no ar sumia: «que é o coxão duro» com «CHÃ DE FORA», a resposta com a pergunta ainda na tela. No filme novo
+# (`origem.tela_dita`, resolvedor) a legenda perde só as palavras que o texto escreve; o resto da fala é desenhado antes de ele entrar ou
+# logo que ele sai. O tempo do texto é acertado antes, em `etapas/texto_tela.acertar_tempos`, para essa espera ser curta.
+TEXTO_GRANDE = ("palavra_tela", "palavra_cores")
+ESPERA_DO_TEXTO = 0.65      # quanto a palavra dita sob o texto pode atrasar na legenda; mais que isso o texto vale como cartão (`_tira_do_cartao`)
+EMENDA_NO_TEXTO = 0.15      # a palavra que começa até isto depois de o texto entrar ainda cabe na página de antes («ou ENTÃO»)
+FORA_DO_TEXTO = 0.6         # a palavra do texto dita até isto antes de ele entrar já é dele («no» de «SÓ NO MERCADO»)
+
+
+def tela_dita(edl: dict) -> bool:
+    """O filme nasceu com a régua «o texto grande só cala o que ele escreve»? O filme encaixado antes dela remonta igual."""
+    return montagem_de_hoje(edl) and bool((edl.get("origem") or {}).get("tela_dita"))
+
+
+def texto_e_fala(m: dict) -> bool:
+    """O texto grande que escreve a fala (`sob_os_textos`). O de nome e preço (`produto_falado`) e o que tem número continuam valendo como
+    cartão: o «R$ 10,99» da tela é o «dez e noventa e nove» da fala, e palavra por palavra ninguém diria que é o mesmo."""
+    return (isinstance(m, dict) and m.get("modelo") in TEXTO_GRANDE and not str(m.get("id") or "").startswith(("oferta_", "preco_"))
+            and not S.tem_digito((m.get("props") or {}).get("texto") or ""))
+
+
+def textos_grandes(edl: dict) -> list[tuple[float, float, str]]:
+    """[(de, ate, o que está escrito)] dos textos que tomam o lugar da legenda: a palavra na tela e a resposta gigante da piada."""
+    out = [(float(m["de"]), float(m["ate"]), str(m["props"].get("texto") or "")) for m in edl.get("motion") or [] if texto_e_fala(m)]
+    da_piada = ((edl.get("origem") or {}).get("piada") or {}).get("efeito")
+    out += [(float(x["de"]), float(x["ate"]), str(x.get("texto") or "")) for x in edl.get("efeitos") or []
+            if isinstance(x, dict) and da_piada and x.get("id") == da_piada]
+    return sorted(out)
+
+
+def trechos_escritos(texto: str, ws: list, L: list, k0: int, k1: int) -> list[tuple[int, int]]:
+    """[(primeira, última)] das palavras ditas [k0, k1) que o texto escreve, com a palavra de ligação colada antes e o «né» depois. O melhor
+    trecho precisa ter metade das palavras com conteúdo do texto; os outros («pega marido, pega marido») todas. Entre duas palavras do texto
+    cabe uma da fala que ele não tem («não é data de validade» / «NÃO É VALIDADE»)."""
+    toks = [(p, S.vazia(t)) for t in re.split(r"[\s|·•]+", str(texto)) if t for p in _partes(t)]
+    cheias = [p for p, vz in toks if not vz] or [p for p, _ in toks]
+    escreve = {p for p, _ in toks}
+    if not cheias:
+        return []
+
+    def bate(k: int, t: int) -> int:                          # quantas palavras do texto a palavra k escreve a partir da t (0 = nenhuma)
+        ps = _partes(ws[k][0])
+        return len(ps) if ps and t + len(ps) <= len(cheias) and all(_mesma_coisa(a, b) for a, b in zip(ps, cheias[t:])) else 0
+    achados = []
+    for i in range(k0, k1):
+        for t in range(len(cheias)):
+            n = bate(i, t)
+            if not n:
+                continue
+            fim, soma, t2, soltas, j = i, n, t + n, 0, i + 1
+            while j < k1 and t2 < len(cheias) and L[j] < 3:
+                pulo = next(((u, m) for u in range(t2, len(cheias)) if (m := bate(j, u))), None)
+                if pulo:
+                    fim, soma, t2, soltas = j, soma + pulo[1], pulo[0] + pulo[1], 0
+                elif not S.vazia(ws[j][0]):
+                    soltas += 1
+                    if soltas > 1:
+                        break
+                j += 1
+            achados.append((soma, i, fim))
+            break
+    achados.sort(key=lambda x: (-x[0], x[1]))
+    out: list[tuple[int, int]] = []
+    for soma, i, fim in achados:
+        if any(i <= b and fim >= a for a, b in out) or soma < (len(cheias) if out else (len(cheias) + 1) // 2):
+            continue
+        while i > 0 and L[i] < 2 and ws[i][1] - ws[i - 1][2] < 0.35 and not S.tem_digito(ws[i - 1][0]) and (
+                S.nu(ws[i - 1][0]) in _COLA_NO_NOME or (S.vazia(ws[i - 1][0]) and set(_partes(ws[i - 1][0])) <= escreve)):
+            i -= 1
+        while fim + 1 < len(ws) and L[fim + 1] < 2 and S.nu(ws[fim + 1][0]) in S.LIGA_TRAS:
+            fim += 1
+        out.append((i, fim))
+    return sorted(out)
+
+
+def sob_os_textos(edl: dict, pal: list, marcas=None) -> tuple[set[int], dict[int, float], list[tuple[float, float]]]:
+    """(índices que os textos grandes escrevem, {índice: quando a palavra dita sob eles aparece}, os textos que valem como cartão porque a fala
+    sob eles esperaria demais). `pal` em ordem de tempo."""
+    ws, tira, novo, cartao = [S._v(w) for w in pal], set(), {}, []
+    if not ws:
+        return tira, novo, cartao
+    L = S.limites(ws, marcas or ())
+    for de, ate, texto in textos_grandes(edl):
+        k0 = next((k for k, w in enumerate(ws) if w[1] >= de - FORA_DO_TEXTO), len(ws))
+        k1 = next((k for k, w in enumerate(ws) if w[1] >= ate - 1e-6), len(ws))
+        dele = {k for a, b in trechos_escritos(texto, ws, L, k0, k1) if ws[b][1] >= de - CINETICA_JUSTA for k in range(a, b + 1)}
+        tira |= dele
+        sob = [k for k in range(k0, k1) if ws[k][1] >= de - 1e-6 and k not in dele]
+        emenda = 0
+        while sob and ws[sob[0]][1] < de + EMENDA_NO_TEXTO and sob[0] and sob[0] - 1 not in tira and ws[sob[0] - 1][1] < de and L[sob[0]] < 2 \
+                and ws[sob[0]][1] - ws[sob[0] - 1][2] < 0.3:
+            novo[sob[0]] = max(ws[sob[0] - 1][1] + 0.02, de - 0.2)
+            emenda = sob.pop(0)
+        c = z = max((k + 1 for k in range(k0, k1) if ws[k][1] < de and k not in dele), default=k0)
+        while not emenda and c > k0 and S.vazia(ws[c - 1][0]) and c - 1 not in tira:      # o que nasce colado no texto e não diz nada («é» | O TEMPERO)
+            c -= 1
+            if L[c] >= 2:
+                tira.update(range(c, z))
+                break
+        while not emenda and z > k0 and z - 1 not in tira and S.vazia(ws[z - 1][0]) and S.nu(ws[z - 1][0]) in S.LIGA_FRENTE and L[z - 1] < 2:
+            z -= 1                                            # a ligação que só existia por causa da palavra que o texto escreve
+            tira.add(z)
+        seguinte = any(x[0] <= ate + 0.05 < x[1] for x in textos_grandes(edl) if x[0] > de)      # outro texto entra na hora: não há onde escrever
+        if sob and (seguinte or any(ate - ws[k][1] > ESPERA_DO_TEXTO and not S.vazia(ws[k][0]) for k in sob)):
+            cartao.append((de, ate))
+            continue
+        novo.update({k: round(ate + 0.05 + 0.001 * n, 3) for n, k in enumerate(sob)})
+    return tira, {k: t for k, t in novo.items() if k not in tira}, cartao
+
+
+def adiar_sob_texto(edl: dict, pal: list, novo: dict[float, float]) -> list:
+    """`pal` com as palavras de `novo` ({começo: quando aparece}) no tempo em que a legenda as desenha."""
+    return [[t, max(float(w[1]), t + 0.05), *w[2:]] if (t := novo.get(round(float(w[0]), 3))) is not None else w for w in pal] if novo else pal
+
+
+def fora_da_tela(edl: dict, pal: list, cartoes: list, marcas=None, nova: bool = True, adiadas: dict | None = None) -> tuple[list, list[float]]:
     """(as palavras que a legenda desenha, a vez do texto de tela): fora do cartão (`fora_do_cartao`) e, na régua de hoje, sem as
     que um texto de tela já escreve (`ditas_na_tela`); a vez = o começo de cada palavra que saiu por isso (`da_a_vez`). O mesmo
-    para os quatro modelos (padrão, adesivo, cinética, cinema). Falhou: vale só o cartão."""
-    tira = _tira_do_cartao(pal, cartoes, marcas, sobras=nova)
+    para os quatro modelos (padrão, adesivo, cinética, cinema). Falhou: vale só o cartão. `adiadas`: quem recebe os tempos novos da fala dita
+    sob o texto grande para aplicar depois (`adiar_sob_texto`); sem ele, já voltam aplicados."""
+    escritas, tempos = set(), {}
+    if nova and tela_dita(edl):
+        try:
+            escritas, atraso, velhos = sob_os_textos(edl, pal, marcas)
+            dos_textos = {(a, b) for a, b, _ in textos_grandes(edl)}
+            cartoes = sorted([c for c in cartoes if tuple(c) not in dos_textos] + velhos)
+            tempos = {round(float(pal[k][0]), 3): t for k, t in atraso.items()}
+        except Exception:  # noqa: BLE001 - nada novo derruba a montagem: o texto grande volta a valer como cartão
+            escritas, tempos = set(), {}
+    tira = _tira_do_cartao(pal, cartoes, marcas, sobras=nova) | escritas
     try:
         ditas = (ditas_na_tela(edl, pal, marcas, tira) - tira) if nova else set()
     except Exception:  # noqa: BLE001 - nada novo derruba a montagem: a legenda sai como antes
         ditas = set()
     fora = tira | ditas
-    return ([w for k, w in enumerate(pal) if k not in fora] if fora else pal), sorted(float(pal[k][0]) for k in ditas)
+    fica = [w for k, w in enumerate(pal) if k not in fora] if fora else pal
+    if adiadas is not None:
+        adiadas.update(tempos)
+    else:
+        fica = adiar_sob_texto(edl, fica, tempos)
+    return fica, sorted(float(pal[k][0]) for k in ditas)
 
 
 def tempos_ditos_na_tela(edl: dict) -> set[float]:
@@ -831,11 +1043,43 @@ def tempos_ditos_na_tela(edl: dict) -> set[float]:
         marcas = marcas_de_sentido(edl)
         pal = sem_hesitacao(sem_contagem_do_filme(edl, pal, marcas), marcas)
         pal = sem_destaque_de_oferta(edl, sem_gaguejo(pal) if letra(edl) else pal)
-        cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA)
+        cartoes = cartoes_da_legenda(edl)
         tira = _tira_do_cartao(pal, cartoes, marcas)
+        if tela_dita(edl):
+            escritas = sob_os_textos(edl, pal, marcas)[0]
+            return {round(float(pal[k][0]), 3) for k in escritas | (ditas_na_tela(edl, pal, marcas, tira | escritas) - tira)}
         return {round(float(pal[k][0]), 3) for k in ditas_na_tela(edl, pal, marcas, tira) - tira}
     except Exception:  # noqa: BLE001 - a conferência segue com o que já sabia
         return set()
+
+
+def fala_sem_letra(edl: dict) -> list[tuple[float, float, str]]:
+    """[(de, ate, o que é dito)] dos trechos de fala do filme novo com duas palavras de conteúdo ou mais que nem a legenda nem outro texto escreve:
+    quem vê sem som perde a frase. É aviso, com o tempo, para quem confere o filme."""
+    pal = sorted((edl.get("legendas") or {}).get("palavras") or [], key=lambda w: w[0])
+    if not pal or not tela_dita(edl):
+        return []
+    marcas = marcas_de_sentido(edl)
+    pal = sem_destaque_de_oferta(edl, sem_gaguejo(sem_hesitacao(sem_contagem_do_filme(edl, pal, marcas), marcas)))
+    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA)
+    escrita = {round(float(w[0]), 3) for w in fora_da_tela(edl, pal, cartoes, marcas, adiadas={})[0]} | tempos_ditos_na_tela(edl)
+    out, grupo = [], []
+    for w in [*pal, None]:
+        if w is not None and round(float(w[0]), 3) not in escrita:
+            grupo.append(w)
+            continue
+        if sum(1 for x in grupo if not S.vazia(x[2])) >= 2:
+            out.append((float(grupo[0][0]), float(grupo[-1][1]), " ".join(str(x[2]) for x in grupo)))
+        grupo = []
+    return out
+
+
+def cartoes_da_legenda(edl: dict) -> list[tuple[float, float]]:
+    """[(de, ate)] das camadas que calam a legenda inteira enquanto estão no ar. No filme novo a palavra na tela não entra: ela cala só o que
+    escreve (`sob_os_textos`)."""
+    novo = tela_dita(edl)
+    return sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA
+                  and not (novo and texto_e_fala(m)))
 
 
 def da_a_vez(g: list, de: float, ate: float, vez: list) -> float:
@@ -1055,7 +1299,7 @@ def _paginas_da_letra(edl: dict, pal: list, est: dict, por: int, marcas, por_de,
     def linhas_de(a: int, b: int) -> int:
         ws = [{"p": _texto_cinetico(str(w[2]).strip()), "i": w[0], "f": w[1]} for w in pal[a:b]]
         try:
-            return len({round(w[1]) for pg in TC.layout_cinetica({**est, "palavras": ws, "inteira": True, "semSolta": True}, W, H) for w in pg["rects"]})
+            return len({round(w[1]) for pg in TC.layout_cinetica({**est, "palavras": ws, "inteira": True, "semSolta": 2 if tela_dita(edl) else True}, W, H) for w in pg["rects"]})
         except Exception:  # noqa: BLE001 - sem a medida da fonte, valem só as palavras
             return 1
     quebras = {k for k in range(1, len(pal)) if any(pal[k - 1][0] < a <= pal[k][0] for a in entra_cartao) or de_tras(pal[k]) != de_tras(pal[k - 1])}
@@ -1076,7 +1320,8 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra. 22/12: a
     # sobra da frase que o cartão partiu também não («um litro», «do horti»)
     inteira = pal
-    pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova)  # 22/12: nem a palavra que o rótulo no ar já escreve
+    adiadas: dict = {}
+    pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova, adiadas)  # 22/12: nem a palavra que o rótulo no ar já escreve
     if nova and letra(edl):                                    # 23/12: «filé | mignon»: o fim do nome que o texto grande cobriu não abre página sozinho
         fica, nomes = {round(float(w[0]), 3) for w in pal}, nomes_inteiros(edl, inteira)
         orfa = set()
@@ -1084,6 +1329,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
             if round(float(inteira[k - 1][0]), 3) not in fica or k - 1 in orfa:
                 orfa.add(k)
         pal = [w for w in pal if round(float(w[0]), 3) not in {round(float(inteira[k][0]), 3) for k in orfa}]
+    pal = adiar_sob_texto(edl, pal, adiadas)                  # 23/12: a fala dita sob o texto grande aparece quando ele sai
     chips = chips_na_faixa(edl)
     ganchos_m = [m for m in edl.get("motion", []) if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
     ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
@@ -1136,9 +1382,11 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     camadas, antes, antigo_olhar = [], 0.0, olhar_de_antes(edl)
     if nova and not antigo_olhar and not le:
         _solta_adiante(paginas, por)
+    grandes = textos_grandes(edl) if tela_dita(edl) else []
     nasce = (lambda g: abre_a_pagina(g)[0]) if le else (lambda g: nasce_pagina(g, not nova))      # noqa: E731
     for n, g in enumerate(paginas):
         de = max(0.0, nasce(g) - 0.05, antes)                 # nunca duas páginas no ar ao mesmo tempo
+        de = next((b for a, b, _ in grandes if a < de < b <= de + 0.1), de)      # nem a página e o texto grande que está saindo
         lim = nasce(paginas[n + 1]) if n + 1 < len(paginas) else dur
         ate = min(g[-1][1] + CINETICA_SOBRA, lim - 0.04)
         ate = max(ate, min(g[-1][1] + 0.02, lim))           # a última palavra fica inteira até acabar de ser dita
@@ -1187,8 +1435,12 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
             if grande is None and (le or not so_gancho):
                 for k in vende:                               # 23/12: a palavra que vende, na cor, no mesmo tamanho
                     palavras[k]["cor"] = True
+            if tela_dita(edl) and est.get("caixa") == "alta":  # «COXÃO | DURO»: a maiúscula que a caixa alta esconde diz à quebra de linha que é um nome só
+                for k in nomes_inteiros(edl, g):
+                    for x in (k - 1, k):
+                        palavras[x]["p"] = palavras[x]["p"][:1].upper() + palavras[x]["p"][1:]
             _solta_na_chave(palavras)
-            props["semSolta"] = True                          # 23/12: nenhuma linha com artigo ou preposição sozinho (S.linhas)
+            props["semSolta"] = 2 if tela_dita(edl) else True                          # 23/12: nenhuma linha com artigo ou preposição sozinho (S.linhas)
         if hoje and not props.get("caixa"):
             # 23/12 (açougue v18 contra o filme aprovado): linha reta e caixa alta. A produção reprovou a legenda «minúscula» e, a
             # 92 px, o degrau da segunda palavra lia como desalinho. O estilo que traz a própria `caixa` continua mandando
@@ -1340,7 +1592,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima
             props.update({k: v for k, v in est.items() if k != "porPagina"})
         if not olhar_de_antes(edl):
-            props["semSolta"] = True                          # 23/12: ver a cinética
+            props["semSolta"] = 2 if tela_dita(edl) else True                          # 23/12: ver a cinética
         piso_leitura_cinema(props)                            # 19/12 (prova 11): nunca letra fina, pequena e espaçada
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
         bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
@@ -1543,7 +1795,7 @@ def _camadas_legenda(edl: dict) -> list[dict]:
         if nova:
             piso_leitura_fluxo(props)                             # 22/12: a letra lê no celular
         if nova and not olhar_de_antes(edl):
-            props["semSolta"] = True                              # 23/12: ver a cinética
+            props["semSolta"] = 2 if tela_dita(edl) else True                              # 23/12: ver a cinética
         cam = {"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3), "props": props}
         # 22/12 (segunda volta): a quebra pelo sentido pode juntar numa página palavras compridas que antes ficavam em duas, e o
         # bloco de um estilo de letra grande (138 px) descia para fora da zona segura. Se isso acontece e a quebra contada de
@@ -1706,7 +1958,7 @@ def camadas_legenda_hf(edl: dict, pal: list, bloco: str, rec: dict) -> list[dict
     dur = float(edl["duracao"])
     lg = edl.get("legendas") or {}
     cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") in COBRE_LEGENDA)
-    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes)]
+    pal = [w for w in pal if not any(a - CINETICA_JUSTA - 1e-6 <= w[0] < b for a, b in cartoes_da_legenda(edl))]
     if not regua_de_antes(edl):                               # 22/12: nem a palavra que o rótulo no ar já escreve
         pal = fora_da_tela(edl, pal, [], marcas_de_sentido(edl))[0]
     pags = [g for g in paginas_cineticas(pal, int(rec.get("por_pagina") or 4), marcas=marcas_de_sentido(edl)) if not all(S.vazia(w[2]) for w in g)]

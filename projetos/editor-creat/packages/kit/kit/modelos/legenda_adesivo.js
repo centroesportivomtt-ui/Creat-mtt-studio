@@ -115,7 +115,7 @@ export default function legenda_adesivo(ctx, c) {
       caixa.style.display = "block";
       const ss = [...caixa.children], ls_ = ss.map((s, k) => s.offsetWidth + 2 * 0.26 * tamPag * (pag[k].chave ? esc : 1));
       caixa.style.display = antes;
-      quebrarLinhas(pag.map((w) => ({ t: w.b })), (a, b) => ls_.slice(a, b).reduce((x, y) => x + y, 0), larg + 0.5).slice(1).forEach(([a]) => caixa.insertBefore(document.createElement("br"), ss[a]));
+      quebrarLinhas(pag.map((w) => ({ t: w.b })), (a, b) => ls_.slice(a, b).reduce((x, y) => x + y, 0), larg + 0.5, p.semSolta === 2).slice(1).forEach(([a]) => caixa.insertBefore(document.createElement("br"), ss[a]));
     }
   });
   function gsap_inicial(caixa) { caixa.style.display = "none"; }

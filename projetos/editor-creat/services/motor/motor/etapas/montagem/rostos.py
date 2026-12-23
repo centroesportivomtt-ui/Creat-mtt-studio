@@ -38,6 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from motor.etapas.montagem import lugar_texto as LT
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
@@ -488,6 +489,29 @@ def guardar_palavras_do_titulo(edl: dict, g: dict, todas: list, sai: set) -> Non
         "seguinte": list(todas[dep]) if dep < len(todas) else ja.get("seguinte") if antes else None}
 
 
+TITULO_ESPERA_S = 0.6       # tela sem texto nenhum por menos que isto entre o título e o próximo texto: o título segura até ele
+
+
+def esticar_titulo(OV, edl: dict, rostos: dict, H: int) -> list[dict]:
+    """NO LUGAR, 23/12 (noite): o título saía, a fala dizia uma palavra que não segura página sozinha («algumas») e a tela ficava 0,4 s sem
+    letra até o texto grande. O título que fica sozinho na tela, já no lugar dele, vai até o texto quando ali também não cobre rosto; a palavra
+    solta espera com as outras (`guardar_palavras_do_titulo`)."""
+    g = _gancho(edl)
+    if g is None or not _legenda_do_overlay(edl):
+        return []
+    de, ate = float(g["de"]), float(g["ate"])
+    prox = min((float(m["de"]) for m in edl.get("motion") or [] if isinstance(m, dict) and m is not g and OV.texto_e_fala(m) and float(m["de"]) >= ate), default=None)
+    if prox is None or not 0.02 < prox - ate < TITULO_ESPERA_S or not TITULO_SOZINHO_MIN <= prox - de <= TITULO_SOZINHO_MAX:
+        return []
+    soltas = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if ate <= float(w[0]) < prox]
+    if any(OV.S.tem_digito(w[2]) for w in soltas) or sum(1 for w in soltas if not OV.S.vazia(w[2])) > 1:
+        return []                                             # sobra fala que faz página: a legenda a escreve
+    if not _rostos_entre(rostos, ate, prox) or _custo_gancho({**g, "de": ate, "ate": prox}, rostos, H) > EPS:
+        return []
+    g["ate"] = round(prox, 3)
+    return [{"texto": "gancho", "como": "segura até o próximo texto", "antes": round(ate, 3), "ate": g["ate"]}]
+
+
 def devolver_palavras_do_titulo(edl: dict) -> int:
     """NO LUGAR, no começo da montagem (antes das réguas de número, preço proibido e texto dito, que julgam a palavra devolvida como
     qualquer outra): o título saiu do filme ou mudou de tempo -> as palavras que esperavam por ele voltam para a legenda, e o encaixe
@@ -588,16 +612,26 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             tempos.add(t)
     from motor.etapas import elementos as ELEM            # 22/12: o rosto também é medido onde há elemento na tela
     tempos.update(ELEM.instantes(edl))
+    novo = OV.tela_dita(edl)                             # 23/12 (noite): a palavra na tela sai de cima do queixo e da letra da cena
+    if novo:
+        tempos.update(LT.instantes(edl))
+        if g is not None:                                # (e onde o título pode esperar o próximo texto: `esticar_titulo`)
+            tempos.update(round(float(g["ate"]) + 0.1 * k, 3) for k in range(1, 6))
+    letras: dict = {}
     fundos: dict = {}
     uma = not OV.olhar_de_antes(edl)                     # 23/12: o olhar de hoje (uma altura de legenda, texto de impacto medido)
     mud_rot: list = []
     if uma:
         for m in _rotulos(edl):
             tempos.update(round(float(m["de"]) + (float(m["ate"]) - float(m["de"])) * k / 5, 3) for k in range(5))
-    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos)
+    rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos, **({"letras": letras, "ler_letra": set(LT.instantes(edl))} if novo else {}))
     if uma:
         rostos = sem_fantasma(edl, rostos)
         mud_rot = tirar_rotulo_do_rosto(edl, rostos, W, H)
+        if novo:
+            mud_pt, av_pt = LT.por_no_lugar(edl, rostos, letras, W, H, EPS)
+            mud_rot += mud_pt
+            origem.setdefault("avisos", []).extend(a for a in av_pt if a not in origem["avisos"])
         _lista_no_piso(edl)                              # antes de decidir a legenda: ela só cala os itens da lista que se lê
     chips = subir_chips(edl, rostos, W, H) if uma and tem_leg else []
     if not any(rostos.values()) and not (uma and tem_leg):          # (23/12: sem rosto, a altura única do filme também é decidida)
@@ -661,6 +695,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             como_g = nome
             mudou.append({"texto": "gancho", "como": nome, "y_antes": y0, "y": props.get("y"),
                           **({"tamanho": props["tamanho"]} if props.get("tamanho") else {}), **({"atras": True} if atras else {})})
+        if novo and sozinho and not g.get("atras"):
+            mudou += esticar_titulo(OV, edl, rostos, H)
     # 22/12: o título de trás pode ter de entrar na frente (a composição decide quadro a quadro). O lugar dele na frente é
     # escolhido já, sem a legenda, e a legenda é posta em volta desse lugar: os dois planos (atrás e na frente) cabem na tela
     obst_res = list(obst) + _extra_gancho(edl, W, H)       # (revisão) o título da frente também é obstáculo para a reserva
@@ -790,6 +826,12 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     if mud_elem:
         extra_rel["elementos"] = mud_elem
     extra_rel["impacto"] = decidir_impacto(edl, fundos, W, H)
+    if novo and tem_leg:
+        try:
+            avs = [f"fala sem letra na tela de {a:.1f} a {b:.1f} s: «{t}»".replace(".", ",", 2) for a, b, t in OV.fala_sem_letra(edl)]
+            origem.setdefault("avisos", []).extend(x for x in avs if x not in origem["avisos"])
+        except Exception:  # noqa: BLE001 - o aviso nunca derruba o encaixe
+            pass
     depois = _cruzamentos(OV, edl, rostos, W, H)
     resumo = _resumo(como_g, leg_rel, mudou)
     rel = {"algo": ALGO, "detector": getattr(detector, "nome", "?"), "amostras": len(rostos),
@@ -884,7 +926,7 @@ def fundo_no_filme(quadro, janela: tuple, W: int, H: int) -> np.ndarray | None:
     return cv2.resize(quadro[c:d, a:b], (max(1, W // REDUZ), max(1, H // REDUZ)), interpolation=cv2.INTER_AREA)
 
 
-def _medir_rostos(edl, tempos, ler, detector, W, H, threads, fundos: dict | None = None) -> dict[float, list]:
+def _medir_rostos(edl, tempos, ler, detector, W, H, threads, fundos: dict | None = None, letras: dict | None = None, ler_letra=()) -> dict[float, list]:
     pedidos = []
     for t in tempos:
         p = plano_em(edl, t)
@@ -900,6 +942,12 @@ def _medir_rostos(edl, tempos, ler, detector, W, H, threads, fundos: dict | None
             out[t] = [] if q is None else rostos_no_quadro(p, t, q, detector, W, H, janela_out=jan)
         except Exception:  # noqa: BLE001
             out[t] = []
+        if letras is not None and t in ler_letra and q is not None and jan:
+            try:                                             # 23/12: a letra que a cena já mostra (nome na roupa, placa), no que o filme mostra
+                x0, y0, ww, wh = (int(round(v)) for v in jan[0])
+                letras[t] = LT.letra_na_cena(q[max(0, y0):y0 + wh, max(0, x0):x0 + ww], W, H)
+            except Exception:  # noqa: BLE001 - sem essa medida a palavra só desvia do rosto
+                pass
         if fundos is not None and q is not None and jan:
             try:
                 f = fundo_no_filme(q, jan[0], W, H)

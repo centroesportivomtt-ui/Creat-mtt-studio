@@ -1501,6 +1501,7 @@ class Resolvedor:
             self.avisos.append(f"elementos na tela ficaram de fora (erro: {str(ex)[:80]})")
         self._lista_nao_conta_a_piada(edl)
         self._so_o_dito(edl)                                # e depois dos elementos, que também escrevem na tela
+        self._tela_com_a_fala(edl)
         self._gravar_sfx(edl)
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
@@ -1509,6 +1510,34 @@ class Resolvedor:
         if self._ancoras:
             org["ancoras"] = list(self._ancoras)
         return self._avisos_em_riscos(edl, n)
+
+    def _tela_com_a_fala(self, edl: dict) -> None:
+        """23/12 (noite): o texto grande com o tempo da fala, sem calar nem repetir o que é dito (`etapas/texto_tela.py`). Só o filme novo."""
+        if not getattr(self, "cena_hoje", False):
+            return
+        try:
+            from motor.etapas import texto_tela as TT
+            self.avisos.extend(a for a in TT.no_edl(edl) if a not in self.avisos)
+        except Exception as ex:  # noqa: BLE001 - a régua nova nunca derruba a resolução: o texto fica no tempo da direção
+            self.avisos.append(f"o texto grande ficou no tempo da direção (erro: {type(ex).__name__})")
+
+    def _nome_da_casa(self, texto: str, L, onde: str) -> str:
+        """23/12 (o fecho mandava para «MERCADO AZUL» e a voz só diz «Novo Mercado Azul»): o texto com o nome da loja como a fala o diz, quando
+        ela diz assim todas as vezes, duas ou mais. O texto que o dono escreveu no pedido fica como ele escreveu."""
+        nome = (getattr(self, "perfil", None) or {}).get("nome")
+        if not getattr(self, "cena_hoje", False) or not nome or not texto:
+            return texto
+        from motor.etapas import texto_dito as TD
+        from motor.etapas import texto_tela as TT
+        completo, vezes = TT.nome_completo_dito(self._palavras_filme(L), nome)
+        novo = TT.com_nome_completo(texto, nome, completo, TD.texto_do_dono((getattr(self, "_dono_disse", None) or [{}])[0]))
+        if novo == texto:
+            return texto
+        if vezes < 2:
+            self.avisos.append(f"{onde} «{texto}»: a fala diz «{completo}» (uma vez só); confira o nome da loja")
+            return texto
+        self.avisos.append(f"{onde}: «{texto}» virou «{novo}», o nome da loja como a fala diz as {vezes} vezes")
+        return novo
 
     def _so_o_dito(self, edl: dict) -> None:
         """22/12 (batida de loja: o fecho «OFERTAS IMBATÍVEIS HOJE», que ninguém disse; açougue: o rótulo «CHÃ DE FORA · LOMBO», com a
@@ -4509,6 +4538,7 @@ class Resolvedor:
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["chip"], "g": -10, "pan": 0})
             for k, item in enumerate(b.get("texto_tela") or []):
                 tx, na = item_texto_tela(item)
+                tx = self._nome_da_casa(tx, L, f"texto de tela ({b['id']})")
                 if nome_de_ajuste(tx, [v.get("texto") for v in L["voz"]]):
                     self.avisos.append(f"texto de tela «{tx}» ({b['id']}): é nome de cor ou de ajuste, e ninguém fala isso; não vai para a tela")
                     continue
@@ -4542,6 +4572,15 @@ class Resolvedor:
                             forte = [x for x in tokens(tx) if len(x) > 2 and not palavra_fraca(x)]
                             if forte and all(x in dita for x in forte):
                                 modelo_tt = "palavra_tela"
+                        if self.cena_hoje and self._vende() and modelo_tt in ("palavra_tela", "palavra_cores"):
+                            # 23/12 (noite; «DIRETO PRO FORNO» por cima de «bota pra assar»): o texto grande que a fala não diz ali calava a legenda
+                            # da fala verdadeira. Vira o trecho dito em que a direção o prendeu; sem trecho que sirva, desce para a etiqueta
+                            from motor.etapas import texto_tela as TT
+                            dito = TT.fala_do_texto(tx, na, self._palavras_filme(L), de, palavra_fraca)
+                            if dito is not None:
+                                self.avisos.append(f"texto de tela «{tx}» ({b['id']}): a fala não diz isso ali; " + (f"foi escrito o que ela diz, «{dito}»" if dito else "ficou na etiqueta do alto, e a legenda segue"))
+                                tx, modelo_tt = dito or tx, modelo_tt if dito else "rotulo"
+                                props_tt["titulo"], self._tt_ant = tx, modelo_tt
                     props_tt = self._props_texto_tela(modelo_tt, tx, props_tt)
                     if modelo_tt in ("palavra_tela", "palavra_cores"):
                         ate = min(ate, de + TIPO_DUR["palavra_tela" if modelo_tt == "palavra_tela" else "cores"])
@@ -4568,6 +4607,7 @@ class Resolvedor:
                 fx.append({"tipo": "impacto", "t": round(bl["t0"], 3), "dur": 0.2, "forca": 1.0})
                 sfx.append({"t": round(bl["t0"], 3), "som": m["sfx"]["drop"], "g": -3, "pan": 0})
         fe = d["fecho"]
+        fe = {**fe, "cta": self._nome_da_casa(fe["cta"], L, "fecho")}
         arroba = fe.get("arroba")
         if self.perfil.get("dona") == MARCA.CLIENTE:
             # 15/12: em peça de cliente o @ só fica se é do cliente (o da ficha da marca, ou um que o diretor escreveu e não é

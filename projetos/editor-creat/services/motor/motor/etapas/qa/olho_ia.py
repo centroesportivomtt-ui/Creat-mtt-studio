@@ -143,9 +143,9 @@ def _frases_legenda(edl: dict, vao: float = 0.35) -> list[tuple[float, float, st
     entra aqui. Ela entrava, o conferente recebia "esperado: carrinho hoje eu reguei", via só o título e reprovava o filme.
     23/12: nem a palavra que o rótulo no ar escreve (overlay.ditas_na_tela): a legenda não a repete, e esperá-la na legenda era
     o mesmo engano («esperado: aqui nós tem tempero pra churrasco» com só o rótulo «TEMPERO DE CHURRASCO» na tela)."""
-    from motor.etapas.montagem.overlay import CINETICA_JUSTA, COBRE_LEGENDA, tempos_ditos_na_tela
+    from motor.etapas.montagem.overlay import CINETICA_JUSTA, cartoes_da_legenda, tempos_ditos_na_tela
     from motor.etapas.qa import palavras_legenda_edl
-    cobre = [(float(m.get("de", 0)), float(m.get("ate", 0))) for m in edl.get("motion") or [] if m.get("modelo") in COBRE_LEGENDA]
+    cobre = cartoes_da_legenda(edl)                          # (no filme novo a palavra na tela só tira as que ela escreve: vêm em `escritas`)
     escritas = tempos_ditos_na_tela(edl)
     frases: list[list] = []
     for w in palavras_legenda_edl(edl):

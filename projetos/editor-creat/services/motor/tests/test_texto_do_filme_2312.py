@@ -241,7 +241,7 @@ def test_com_a_caixa_alta_do_estilo_o_kit_e_o_motor_quebram_a_linha_no_mesmo_lug
                                                                                                     for k, w in enumerate(ws)], "y": 0.5, "semSolta": True, **extra}})
     quebra, previsto = S.linhas, {}
 
-    def espia(textos, mede, larg):
+    def espia(textos, mede, larg, forte=False):
         out = quebra(textos, mede, larg)
         if quebra(textos, mede, larg - 3) == out == quebra(textos, mede, larg + 3):   # (a menos de 3 px do limite a fonte do navegador decide)
             previsto[cam["id"]] = [" ".join(textos[a:b]).lower() for a, b in out]

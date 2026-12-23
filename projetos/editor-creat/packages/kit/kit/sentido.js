@@ -267,16 +267,17 @@ export function colas(pag, cola = PAUSA) {
 // LINHA (23/12): onde a linha quebra dentro da página, nos filmes do olhar de hoje (`semSolta`). A quebra gulosa punha o artigo ou a
 // preposição sozinho («DE | UM TEMPEROZINHO»). Vale a divisão de menor custo: caber na largura; nenhuma linha com UMA palavra de
 // ligação só; o menor número de linhas; não acabar a linha no meio do que anda junto; linhas parecidas.
+// `forte` (23/12 à noite, `semSolta: 2`): acabar a linha na preposição pesa dez vezes mais («AQUELA CEIA DE | NATAL»), ainda abaixo de uma linha a mais.
 // `ws[k].t`: como veio, antes da caixa alta do estilo (a maiúscula diz o que é nome). `mede(a, b)`: a largura de [a, b). Devolve [[a, b), ...]. (a mesma conta de sentido.py)
 export const solta = (t) => SOLTAS.has(nu(t));
-export function linhas(ws, mede, larg) {
+export function linhas(ws, mede, larg, forte = false) {
   const n = ws.length;
   if (!n) return [];
   const custo = (a, b) => {
     const w = mede(a, b);
     let c = 1000.0 + (w > larg ? (b - a > 1 ? 1e6 : 0.0) : 20.0 * ((larg - w) / larg) ** 2);
     if (b - a === 1 && n > 1 && solta(ws[a].t)) c += 5000.0;
-    if (b < n) { const g = gruda(ws, b, 0, n); c += g === 2 ? 200.0 : g ? 30.0 : 0.0; }
+    if (b < n) { const g = gruda(ws, b, 0, n); c += forte ? (g === 2 ? 600.0 : g ? 300.0 : 0.0) : g === 2 ? 200.0 : g ? 30.0 : 0.0; }
     return c;
   };
   const melhor = [new Array(n + 1).fill(Infinity)], de = [new Array(n + 1).fill(0)];     // melhor[l][j]: palavras 0..j-1 em l linhas
