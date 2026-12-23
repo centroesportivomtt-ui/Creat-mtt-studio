@@ -647,6 +647,173 @@ def rotulos_de_celular(edl: dict) -> None:
             pr["tamSub"] = ROTULO_SUB
 
 
+# ---------------------------------------------------------------- o nome do produto só em cima do produto certo
+# 23/12 (açougue v23, 38,8 s: «CONTRAFILÉ» grande em cima da peça vizinha, com o contrafilé etiquetado atrás; leu como rótulo trocado).
+# Com a pessoa em quadro o texto é a fala dela. No close do balcão ele vira etiqueta do que está embaixo: só entra com certeza.
+NOME_EM_TELA = ("rotulo", "palavra_tela", "palavra_cores", "carimbo")
+PONTO_VALE_S = 1.5                   # o `ponto` do produto é o do meio do momento: longe disso a câmera já andou
+NOME_MIN_S = 1.0                     # o nome que só cabe num pedaço do tempo dele precisa disto para ser lido
+_VARIOS = re.compile(r"\b(pecas|carnes|cortes|produtos|itens|opcoes|vari[oa]s|divers[oa]s)\b")
+_MESMO_CORTE = {"chadefora": "coxaoduro", "chadedentro": "coxaomole"}
+
+
+def _nomes_de_produto(texto) -> set[str]:
+    """Os produtos que o texto nomeia, cada um numa palavra só («Contra Filé» e «contrafilé» são o mesmo; chã de fora é o coxão duro)."""
+    from motor.apoio_externo import prateleira
+    from motor.etapas import texto_dito as TD
+    ws, out, i, pt = TD._palavras(str(texto or "")), set(), 0, prateleira.catalogo()["indice"]["pt"]
+    while i < len(ws):
+        n = 1
+        for k in (4, 3, 2):
+            junto, corte = "".join(ws[i:i + k]), pt.get(tuple(prateleira._tokens(" ".join(ws[i:i + k])))) == "corte_boi"
+            if i + k <= len(ws) and (corte or TD.raiz(junto) in TD.VAREJO):
+                out.add(_MESMO_CORTE.get(junto, junto) if corte else TD.raiz(junto))
+                n = k
+                break
+        else:
+            if TD.raiz(ws[i]) in TD.VAREJO:
+                out.add(TD.raiz(ws[i]))
+        i += n
+    return out
+
+
+def _y_na_tela(p: dict, t: float, ponto: dict, proporcao: float, fmt: tuple[int, int]) -> float | None:
+    """A altura (fração da tela) do `ponto` do quadro da gravação no instante `t` do plano; None quando ele cai fora do miolo da tela."""
+    e = p.get("enquadre") or [[0, 1.0, 0.5, 0.5], [1, 1.0, 0.5, 0.5]]
+    k = min(1.0, max(0.0, (t - float(p["t0"])) / max(1e-6, float(p["t1"]) - float(p["t0"]))))
+    z, cx, cy = (float(e[0][i]) + (float(e[-1][i]) - float(e[0][i])) * k for i in (1, 2, 3))
+    tela = fmt[0] / fmt[1]
+    lw, lh = (min(1.0, tela / proporcao) / z, min(1.0, proporcao / tela) / z)      # a janela da tela, em fração da gravação
+    x = (float(ponto["x"]) - min(max(cx - lw / 2, 0.0), 1.0 - lw)) / lw
+    y = (float(ponto["y"]) - min(max(cy - lh / 2, 0.0), 1.0 - lh)) / lh
+    return round(y, 3) if 0.25 <= x <= 0.75 and 0.15 <= y <= 0.85 else None
+
+
+def _sobre_o_que(p: dict, t: float, nomes: set, analise_de) -> tuple[str, float | None]:
+    """O que o nome teria embaixo no instante `t` do plano: («certo», altura do produto ou None), («errado», None), («incerto», None) ou
+    («fala», None) quando não é close de produto (pessoa em quadro, momento de fala, material sem leitura)."""
+    an = analise_de(p.get("fonte")) if p.get("origem") != "apoio" else None
+    if not isinstance(an, dict):
+        return "fala", None
+    s = float(p["s0"]) + (t - float(p["t0"])) * float(p.get("vel") or 1.0)
+    m = next((m for m in (an.get("visao") or {}).get("momentos") or [] if isinstance(m, dict)
+              and float(m.get("t0") or 0) <= s < float(m.get("t1") or 0)), None)
+    if m is None or (m.get("tipo") != "produto" and not m.get("aparece")):
+        return "fala", None
+    pessoa = any(abs(float(r.get("t") or -9) - s) <= 0.6 and any(len(c) >= 4 and float(c[2]) >= ROSTO_MIN and float(c[3]) >= ROSTO_MIN for c in r.get("caixas") or [])
+                 for r in (an.get("sinais") or {}).get("rostos") or [] if isinstance(r, dict))
+    if pessoa:
+        return "fala", None
+    vistos = _nomes_de_produto(" · ".join(str(m.get(k) or "") for k in ("desc", "produto", "texto_tela")))
+    if vistos and not vistos & nomes:
+        return "errado", None
+    mi = an.get("midia") or {}
+    if isinstance(m.get("ponto"), dict) and _nomes_de_produto(m.get("produto")) & nomes and mi.get("w") and mi.get("h") \
+            and abs(s - (float(m["t0"]) + float(m["t1"])) / 2) <= PONTO_VALE_S:
+        y = _y_na_tela(p, t, m["ponto"], float(mi["w"]) / float(mi["h"]), p.get("_fmt") or (1080, 1920))
+        return ("certo", y) if y is not None else ("incerto", None)
+    if vistos == nomes and not _VARIOS.search(_plano(m.get("desc"))):
+        return "certo", None
+    return "incerto", None
+
+
+def _volta_para_quem_diz(edl: dict, p: dict) -> bool:
+    """O apoio em cima da hora em que o nome é dito sai, e volta o take da própria fala (em sincronia: é ali que quem fala aponta o
+    produto). O plano novo fica com o mesmo id, que os efeitos citam. False quando não há take da fala para voltar."""
+    from motor.etapas import conserto_local as CL
+    antes = edl["planos"]
+    if p.get("janela") or not CL.tirar_plano(edl, p["id"]):
+        return False
+    novos = [q for q in edl["planos"] if str(q["id"]).startswith(f"{p['id']}p") and not any(q is x for x in antes)]
+    maior = max(novos, key=lambda q: float(q["t1"]) - float(q["t0"]))
+    maior["id"] = p["id"]
+    for q in [q for q in novos if q is not maior and float(q["t1"]) - float(q["t0"]) < CENA_MIN_S]:      # a lasca do apoio na ponta seria um pisca
+        if abs(float(q["t0"]) - float(maior["t1"])) < 1e-3:
+            maior["t1"] = q["t1"]
+        elif abs(float(q["t1"]) - float(maior["t0"])) < 1e-3:
+            maior["s0"] = round(max(0.0, float(maior["s0"]) - (float(maior["t0"]) - float(q["t0"])) * float(maior.get("vel") or 1.0)), 4)
+            maior["t0"] = q["t0"]
+        else:
+            continue
+        edl["planos"] = [x for x in edl["planos"] if x is not q]
+    return True
+
+
+def nome_no_produto_certo(edl: dict, analise_de) -> list[str]:
+    """O texto de tela que nomeia um produto só fica onde a leitura do material garante que é ele: com quem fala em quadro, em cima do
+    `ponto` do produto, ou num close que só mostra ele. Em close de outro produto, ou de vários sem saber qual é qual: o apoio que cobria a
+    fala sai e volta o take em que o nome é dito (`_volta_para_quem_diz`), só quando ali o nome ganha NOME_MIN_S de certeza; sem isso o
+    apoio fica, e o nome fica só no pedaço certo do tempo dele ou sai (a legenda, que ele cobria, volta a dizer a palavra).
+    `analise_de(fonte)` -> análise ou None.
+    No lugar; -> avisos."""
+    avisos = []
+    fmt = CAM._fmt(edl)
+    for m in list(edl.get("motion") or []):
+        pr = m.get("props")
+        if m.get("modelo") not in NOME_EM_TELA or not isinstance(pr, dict):
+            continue
+        txt = str(pr.get("titulo") or pr.get("texto") or "")
+        nomes = _nomes_de_produto(txt)
+        if not nomes or e_preco(txt):
+            continue                                         # (o nome que divide a camada com o preço diz de quem é o preço)
+        fora = ("errado",) if str(m.get("id") or "").startswith("oferta_") else ("errado", "incerto")
+        de, ate = float(m["de"]), float(m["ate"])
+        n = max(3, round((ate - de) / 0.1))
+
+        def ler(de=de, ate=ate, n=n, nomes=nomes) -> list[tuple]:
+            out = []
+            for i in range(n):
+                t = de + (i + 0.5) * (ate - de) / n
+                p = next((p for p in edl.get("planos") or [] if float(p["t0"]) <= t < float(p["t1"])), None)
+                out.append((t, *(_sobre_o_que({**p, "_fmt": fmt}, t, nomes, analise_de) if p else ("fala", None)), p))
+            return out
+
+        passo = (ate - de) / n
+
+        def certo(serie, de=de, ate=ate, passo=passo, fora=fora) -> tuple[float, float, float]:
+            """O maior trecho seguido em que o nome está certo: (duração, de, até)."""
+            melhor, ini = (0.0, de, de), None
+            for i, x in enumerate([*serie, (ate, fora[0], None, None)]):
+                if x[1] not in fora:
+                    ini = de + i * passo if ini is None else ini
+                elif ini is not None:
+                    fim = de + i * passo
+                    melhor, ini = max(melhor, (fim - ini, ini, fim)), None
+            return melhor
+        serie = de_antes = ler()
+        planos, trocas = edl.get("planos"), []
+        for p in {x[3]["id"]: x[3] for x in serie if x[1] in fora and x[3]}.values():
+            guardado, antes = edl["planos"], sum(x[1] == "errado" for x in serie)
+            if not _volta_para_quem_diz(edl, p):
+                continue
+            nova = ler()
+            if sum(x[1] == "errado" for x in nova) > antes:
+                edl["planos"] = guardado                       # o take da fala mostra outro produto: fica como estava
+                continue
+            serie = nova
+            trocas.append(f"apoio do plano {p['id']} saiu: enquanto a fala diz «{txt}» a tela mostra o take de quem diz")
+        if trocas and certo(serie)[0] < NOME_MIN_S - 1e-6:
+            edl["planos"], serie, trocas = planos, de_antes, []     # nem o take da fala dá certeza: o filme não perde a imagem à toa
+        avisos += trocas
+        ruins = [x for x in serie if x[1] in fora]
+        ys = [x[2] for x in serie if x[2] is not None]
+        if ys and not ruins and m["modelo"] != "rotulo":
+            pr["y"] = round(sum(ys) / len(ys), 3)              # em cima dele, não na altura de sempre
+        if not ruins:
+            continue
+        melhor = certo(serie)
+        porque = "a imagem ali é de outro produto" if any(x[1] == "errado" for x in ruins) else "a imagem ali mostra mais de uma peça e a leitura não diz qual é a dele"
+        if melhor[0] >= NOME_MIN_S:
+            if abs(melhor[1] - de) > 1e-6:
+                CAM._mover_som(edl, m, melhor[1])
+            m["de"], m["ate"] = round(melhor[1], 3), round(melhor[2], 3)
+            avisos.append(f"{m.get('id')} («{txt}») fica só de {_br(melhor[1])} a {_br(melhor[2])} s: no resto do tempo {porque}")
+        else:
+            CAM.tirar(edl, m)
+            avisos.append(f"{m.get('id')} («{txt}») saiu: {porque}; a legenda diz a palavra")
+    return avisos
+
+
 # ---------------------------------------------------------------- apoio de cena do próprio material
 def _raizes(texto) -> list[str]:
     out = []

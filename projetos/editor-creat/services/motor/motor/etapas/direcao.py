@@ -25,7 +25,7 @@ from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
 from motor.etapas import duracao_pedida as DPED
 from motor.etapas import elementos as ELEM
-from motor.etapas.resolvedor import ErroResolucao, resolver, tem_ancora
+from motor.etapas.resolvedor import ErroResolucao, cena_de_hoje, resolver, tem_ancora
 from motor.memoria import variedade as MEM
 from motor.memoria.loja import Loja
 
@@ -162,6 +162,15 @@ def _casos_txt(loja, pedido: dict | None, tipo: str) -> str:
         return loja.casos_para_prompt(tipo) if hasattr(loja, "casos_para_prompt") else ""
 
 
+# 23/12: vai no PEDIDO, só no filme em que a leitura do material achou uma piada (a fala sai marcada no catálogo). Um filme real tinha a
+# piada certa e a direção a espalhou: a resposta na lista escrita, a pergunta sem texto, dois efeitos disputando
+PIADA_TXT = ("PIADA (o catálogo marca a fala «piada»): é o auge do filme, uma só. No mesmo bloco, a fala com a PERGUNTA («o molho o quê?») e a fala "
+             "com a RESPOSTA, sem nada depois dela; `efeitos`: {\"tipo\": \"texto_objeto\", \"texto\": só a resposta, 1 a 3 palavras, \"sobre\": a fala "
+             "dela, \"na_palavra\": como foi dita}; `trilha.cala` com a palavra da pergunta. O editor escreve a pergunta, segura o riso, põe a "
+             "resposta em letra gigante e escolhe a figura de humor: não repita a resposta em texto de tela, lista, elemento nem no gancho, "
+             "não cubra o rosto de quem conta e não marque outro `auge`.")
+_TEM_PIADA = re.compile(r"^.*\bF\d{2,3}\.\d+.*(?:·|[^\w«]) ?piada(?: ·.*)?$", re.M)      # só na linha de uma FALA (a legenda do catálogo cita a palavra)
+
 TETO_SISTEMA = 5600          # 16/12: fichas do sistema do diretor (o teste guarda 6 000; a folga é para a regra nova do dono)
 
 
@@ -207,6 +216,8 @@ def montar_prompt(loja: Loja, catalogo_txt: str, pedido: dict, *, correcao: dict
     # tem preço na fala ou é lista/desafio. O sistema está no teto (TETO_SISTEMA): uma linha a mais ali cortava os casos aprovados.
     from motor.etapas import produto_falado as _PF
     linhas += _PF.para_prompt(catalogo_txt, p)
+    if _TEM_PIADA.search(catalogo_txt or ""):
+        linhas.append(PIADA_TXT)
     modo = MODOS.get(p.get("modo") or "auto")
     if modo:
         linhas.append(f"modo de edição: {modo}")
@@ -1115,7 +1126,7 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
                   marca_existe=None, ouvido=None, nome_projeto: str | None = None,
                   trilha_do_dono: bool = False, nova: bool = False, exigir_ancora: bool | None = None,
                   buscar_broll=None, acervo_nav: dict | None = None, hf_estado=None, sem_hf: bool = False,
-                  musica_anterior: dict | None = None, manter_musica: bool | None = None) -> tuple[dict | None, list]:
+                  musica_anterior: dict | None = None, manter_musica: bool | None = None, cena_hoje: bool | None = None) -> tuple[dict | None, list]:
     """Uma passada do resolvedor (direção -> EDL) dentro do passo da mesa. Devolve (edl, []) ou (None, problemas).
     Usada pela direção de sempre (dirigir_e_resolver) e pela troca de música sem cérebro (onda 3, _trocar_trilha).
     15/12 (onda 2): o pedido inteiro e o nome do projeto vão ao resolvedor (de quem é a peça, formato pedido).
@@ -1124,7 +1135,8 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
     troca de música, conserto local) re-resolve como foi entregue: sem âncora é aviso e a velocidade é a de sempre, para o
     filme não mudar inteiro (cortes, legenda, grafismos) num pedido pontual.
     22/12: `musica_anterior` = edl.trilha da versão de onde este filme veio (`musica_do_filme`): toca a mesma. `manter_musica`
-    None: direção guardada fica com a música que o livro diz que o projeto toca."""
+    None: direção guardada fica com a música que o livro diz que o projeto toca.
+    23/12: `cena_hoje` = a versão de onde este filme veio já tinha a abertura e a piada de hoje (`resolvedor.cena_de_hoje`). None: só a nova."""
     voc = loja.vocabulario() if vocabulario is None else vocabulario
     modelo = loja.modelo_com_modo(d.get("modelo") or "evento-reel", (pedido or {}).get("modo"))
     # 16/12 (onda 8): apoio por frase. `busca` vira `m` antes do resolvedor (que exige `m`); cobertura sem `m` que não achou
@@ -1147,7 +1159,7 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
                             marca_existe=marca_existe, cliente=(pedido or {}).get("cliente"), ouvido=ouvido,
                             nomes_confirmados=nomes_no_pedido(pedido), pedido=pedido or {}, nome_projeto=nome_projeto,
                             trilha_do_dono=trilha_do_dono, exigir_ancora=exigir, musica_anterior=musica_anterior,
-                            manter_musica=manter_musica), []
+                            manter_musica=manter_musica, cena_hoje=nova if cena_hoje is None else cena_hoje), []
         except ErroResolucao as e:
             return None, e.problemas
 
@@ -1613,7 +1625,7 @@ def dirigir_e_resolver(*, cerebro, loja: Loja, catalogo: dict, catalogo_txt: str
                           movimentos=movimentos, vocabulario=voc, ouvinte=ouvinte, marca_existe=marca_existe, ouvido=ouvido,
                           nome_projeto=nome_projeto, nova=True, exigir_ancora=exigir, buscar_broll=buscar_broll,
                           acervo_nav=acervo, hf_estado=hf_estado, sem_hf=sem_hf, manter_musica=False,
-                          musica_anterior=(correcao or {}).get("musica_anterior"))
+                          musica_anterior=(correcao or {}).get("musica_anterior"), cena_hoje=(correcao or {}).get("cena_hoje"))
         rel.somar("resolvedor", time.monotonic() - t_res)
         feito = [x for dd, rs in rastros if dd is d for x in rs]
         if isinstance(r[0], dict) and (correcao or {}).get("fala_travada"):
@@ -2056,6 +2068,8 @@ def rodar(ctx) -> dict:
             correcao["leitura"] = PED.ler(correcao["reprovacao"], t_player=correcao.get("t_player"), n_trilhas=n_trilhas)
         correcao["musica_anterior"] = musica_do_filme(correcao, edl_ant)
     classe = (leitura_do_ajuste(correcao) or {}).get("classe")
+    if edl_ant is not None and classe != "recriacao":       # 23/12: correção de filme de antes não troca a abertura nem a piada dele
+        correcao["cena_hoje"] = cena_de_hoje(edl_ant)
     reencaixada = None                                        # 22/12: a direção já paga, encaixada de novo com a régua de hoje
     if correcao and correcao.get("corrigir_qa") and correcao.get("versao_anterior"):
         # 17/12 (onda 12): só imagem, legenda, cor ou som de fundo barraram: nenhuma volta troca a lista de voz (o conserto local
@@ -2474,7 +2488,7 @@ def _ajuste_direto(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
             return _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas, energias=energias,
                                  movimentos=movimentos, vocabulario=voc, ouvinte=ouv, marca_existe=existe, ouvido=ouvido,
                                  ferramenta="resolvedor do editor (ajuste direto, sem nova direção)", nome_projeto=nome_projeto,
-                                 musica_anterior=musica_do_filme(correcao, edl_ant))
+                                 musica_anterior=musica_do_filme(correcao, edl_ant), cena_hoje=cena_de_hoje(edl_ant))
         consertos = consertos_da_linhagem(arm.ler_json, p, edl_ant)
         kw = dict(pedido=correcao["reprovacao"], direcao_ant=d_ant, edl_ant=edl_ant, catalogo=catalogo, resolver=resolver,
                   t_player=correcao.get("t_player"), versao_ant=str(correcao.get("versao_anterior") or ""), ao_usar=gastou,
@@ -3174,16 +3188,17 @@ def _trocar_trilha(ctx, arm, indice: dict, chave: str, correcao: dict, *, catalo
             analises[a["arquivo"]["id"]] = a
     ctx.progresso(0.2, f"Trocando a música da {de}, sem nova direção.")
     loja = Loja()
+    edl_ant = arm.ler_json(f"saidas/{p}/{de}/edl.json", padrao={})
     edl, problemas = _resolver_uma(d, catalogo=catalogo, analises=analises, loja=loja, pedido=pedido, trilhas=trilhas,
                                    energias=_energias(arm, analises), movimentos=_movimentos(arm, analises),
                                    ferramenta="resolvedor do editor (troca de música, sem nova direção)",
                                    ouvinte=ouvinte(arm, analises), marca_existe=marca_existe(arm), ouvido=audio_vales.ouvido(arm, ctx.cfg),
-                                   nome_projeto=nome_projeto, trilha_do_dono=True)   # 15/12: o dono escolheu esta pelo nome
+                                   nome_projeto=nome_projeto, trilha_do_dono=True, cena_hoje=cena_de_hoje(edl_ant))   # 15/12: o dono escolheu esta pelo nome
     if edl is None:
         raise ErroDefinitivo("a música nova não encaixou no filme: " + "; ".join(str(x) for x in problemas[:3]))
     try:                        # 09/12: o volume que o dono pediu antes vale também para a música nova
         from motor.etapas import ajuste_direto
-        ajuste_direto.herdar(edl, arm.ler_json(f"saidas/{p}/{de}/edl.json"), None, so_volume=True)
+        ajuste_direto.herdar(edl, edl_ant, None, so_volume=True)
     except (FileNotFoundError, ValueError):
         pass
     validar.validar("edl", edl)

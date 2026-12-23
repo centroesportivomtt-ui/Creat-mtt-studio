@@ -12,6 +12,10 @@ Três efeitos que a direção pede por bloco (`blocos[].efeitos`) e a montagem e
   texto_atras   título atrás da pessoa: a camada do kit com `atras: true` (o recorte da onda 6). Não passa por aqui: o
                 resolvedor põe a camada em `motion[]` e a composição já sabe escolher altura e escala legíveis.
 
+  a piada       (23/12) o texto_objeto que o resolvedor marca em `origem.piada`: a resposta sai da boca e bate na tela em letra
+                gigante, palavra a palavra na hora em que é dita, fora do rosto medido, treme de riso e solta a figura de humor
+                (coração, moeda, traço de impacto). Um por filme; sem a marca, o texto_objeto é desenhado como sempre.
+
 Contrato no EDL: `efeitos[]` (packages/schemas/edl.schema.json). Tudo aqui é função pura sobre quadros BGR (testável com
 material sintético), mais a classe `Efeitos`, que a composição (comp.py) chama quadro a quadro. Efeito que não dá para fazer
 (região não achada, plano sem arquivo) NUNCA derruba o filme: o quadro sai como gravado e o motivo fica no relatório
@@ -961,6 +965,301 @@ def pulso(img: np.ndarray, P, forca: float, tam: int) -> np.ndarray:
     return img
 
 
+# ---------------------------------------------------------------- a piada (23/12)
+# O filme aprovado feito à mão para na piada: a pergunta na tela, a resposta enorme no peito de quem conta e corações em volta. O do
+# editor punha a resposta pequena no alto por 1 s. Aqui a resposta é o maior texto do filme.
+AZUL = (16, 34, 62)                       # o contorno da casa para cor clara (#10223E)
+BRANCO, AMARELO = (255, 255, 255), (253, 189, 2)
+PIADA_ALT = 0.135                         # corpo máximo da letra (fração da altura); a largura útil costuma mandar antes
+PIADA_SOBRE = 0.056                       # o começo da frase que a resposta completa («MOLHO» o quê? «SEGURA SOGRA»)
+PIADA_VOO = 0.2                           # s da boca até o lugar
+PIADA_FIGURAS = 14
+
+
+def _rgb(hexa: str) -> tuple[int, int, int]:
+    h = str(hexa).lstrip("#")
+    return tuple(int(h[k:k + 2], 16) for k in (0, 2, 4))      # type: ignore[return-value]
+
+
+def _e_clara(c) -> bool:
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 140
+
+
+def cores_da_piada(edl: dict) -> tuple[tuple, tuple | None]:
+    """(cor clara, cor forte ou None) da peça: a paleta de destaque que a legenda já usa (a da marca, em peça de cliente)."""
+    try:
+        from motor.etapas.montagem import rostos as RO
+        cs = [_rgb(h) for _, h in RO.paleta_destaque(edl)]
+    except Exception:  # noqa: BLE001 - paleta ilegível: o amarelo da legenda
+        cs = []
+    clara = next((c for c in cs if _e_clara(c) and min(c) < 200), AMARELO)
+    return clara, next((c for c in cs if not _e_clara(c) and max(c) > 90), None)
+
+
+def _fonte_piada(ident: str | None, px: int):
+    """A fonte de título do filme (corte de fontes.json) neste corpo; sem ela, a Anton."""
+    from PIL import ImageFont
+    from motor.etapas.montagem import texto_caixas as TC
+    ch = (ident, px)
+    if ch not in _FONTE:
+        c = TC.cortes().get(ident or "")
+        try:
+            f = ImageFont.truetype(str(TC.FONTES / (c["arquivo"] if c else TC.ANTON)), px)
+            if c and c.get("eixos"):
+                f.set_variation_by_axes([min(mx, max(mn, c["peso"])) if tag == "wght" else min(mx, max(mn, px)) if tag == "opsz" else pad
+                                         for tag, mn, pad, mx in c["eixos"]])
+            _FONTE[ch] = f
+        except Exception:  # noqa: BLE001 - fonte ausente: a de sempre deste módulo
+            _FONTE[ch] = _fonte(px)
+    return _FONTE[ch]
+
+
+def adesivo_rgba(txt: str, fonte, px: int, cor, contornos: tuple) -> np.ndarray:
+    """A palavra recortada como adesivo (BGR + alfa): `contornos` = ((espessura px, cor), ...) de dentro para fora, e sombra dura."""
+    ch = ("adesivo", txt, id(fonte), px, tuple(cor), tuple(contornos))
+    if ch in _PALAVRA:
+        return _PALAVRA[ch]
+    from PIL import Image, ImageDraw
+    fora = sum(e for e, _ in contornos)
+    x0, y0, x1, y1 = fonte.getbbox(txt)
+    cai = max(2, px // 22)
+    pad = fora + cai + 3
+    im = Image.new("RGBA", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), (0, 0, 0, 0))
+    d, em = ImageDraw.Draw(im), (pad - x0, pad - y0)
+    d.text((em[0], em[1] + cai), txt, font=fonte, fill=(*AZUL, 255), stroke_width=fora, stroke_fill=(*AZUL, 255))      # a sombra dura
+    acum = fora
+    for e, c in reversed(contornos):
+        d.text(em, txt, font=fonte, fill=(*c, 255), stroke_width=acum, stroke_fill=(*c, 255))
+        acum -= e
+    d.text(em, txt, font=fonte, fill=(*cor, 255))
+    out = np.asarray(im)[..., [2, 1, 0, 3]].copy()
+    _PALAVRA[ch] = out
+    return out
+
+
+def figura_rgba(nome: str, tam: int, cor, contorno, fonte=None) -> np.ndarray:
+    """A figura de humor (BGR + alfa) de `tam` px: o coração do acervo do kit, a moeda ou o traço de impacto (deitado, para fora)."""
+    ch = ("figura", nome, tam, tuple(cor), tuple(contorno))
+    if ch in _PALAVRA:
+        return _PALAVRA[ch]
+    from PIL import Image, ImageDraw
+    cv2 = _cv2()
+    k, esp = 3, max(3, tam // 9)
+    L = (tam + 4 * esp) * k
+    masc, c = Image.new("L", (L, L), 0), L / 2
+    d = ImageDraw.Draw(masc)
+    if nome == "coracao":
+        from motor.etapas.montagem import texto_caixas as TC
+        meia = [(c + x * tam * k, c + y * tam * k) for x, y in TC.metade_do_coracao()]
+        d.polygon(meia + [(2 * c - x, y) for x, y in reversed(meia)], fill=255)
+    elif nome == "moeda":
+        d.ellipse((c - tam / 2 * k, c - tam / 2 * k, c + tam / 2 * k, c + tam / 2 * k), fill=255)
+    else:
+        d.rounded_rectangle((c - 0.45 * tam * k, c - 0.13 * tam * k, c + 0.45 * tam * k, c + 0.13 * tam * k), radius=0.13 * tam * k, fill=255)
+    m = np.asarray(masc)
+    tela = np.zeros((L, L, 4), np.uint8)
+    for fora, tinta in ((int(1.6 * esp * k), AZUL), (esp * k, contorno), (0, cor)):       # de fora para dentro: azul fino, contorno, tinta
+        q = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * fora + 1, 2 * fora + 1))) if fora else m
+        tela[q > 127] = (*tinta, 255)
+    im = Image.fromarray(tela, "RGBA")
+    d = ImageDraw.Draw(im)
+    if nome == "moeda":
+        f = fonte.font_variant(size=int(tam * 0.62 * k)) if hasattr(fonte, "font_variant") else _fonte(int(tam * 0.62 * k))
+        d.text((c, c), "$", font=f, fill=(*AZUL, 255), anchor="mm")
+    out = np.asarray(im.resize((L // k, L // k), Image.LANCZOS))[..., [2, 1, 0, 3]].copy()
+    _PALAVRA[ch] = out
+    return out
+
+
+def colar_girado(img: np.ndarray, rgba: np.ndarray, cx: float, cy: float, escala: float, graus: float, alfa: float) -> np.ndarray:
+    """Cola `rgba` centrado em (cx, cy), com escala e giro (sem franja escura: a mistura é em alfa pré-multiplicado). NO LUGAR."""
+    if escala <= 0.01 or alfa <= 0.003:
+        return img
+    cv2 = _cv2()
+    h, w = rgba.shape[:2]
+    H, W = img.shape[:2]
+    M = cv2.getRotationMatrix2D((w / 2, h / 2), -graus, escala)
+    ca, sa = abs(M[0, 0]), abs(M[0, 1])
+    nw, nh = int(math.ceil(h * sa + w * ca)) + 2, int(math.ceil(h * ca + w * sa)) + 2
+    x0, y0 = int(math.floor(cx - nw / 2)), int(math.floor(cy - nh / 2))
+    M[0, 2] += cx - x0 - w / 2
+    M[1, 2] += cy - y0 - h / 2
+    xa, ya, xb, yb = max(0, x0), max(0, y0), min(W, x0 + nw), min(H, y0 + nh)
+    if xb <= xa or yb <= ya:
+        return img
+    pre = rgba.astype(np.float32)
+    pre[..., :3] *= pre[..., 3:4] / 255.0
+    r = cv2.warpAffine(pre, M, (nw, nh), flags=cv2.INTER_AREA if escala < 0.7 else cv2.INTER_LINEAR)[ya - y0:yb - y0, xa - x0:xb - x0]
+    reg = img[ya:yb, xa:xb].astype(np.float32)
+    img[ya:yb, xa:xb] = np.clip(reg * (1 - r[..., 3:4] / 255.0 * alfa) + r[..., :3] * alfa, 0, 255).astype(np.uint8)
+    return img
+
+
+_CURTA = frozenset("a o as os um uma e de da do das dos em no na nos nas com sem por pra que me te se é ao à meu seu sua".split())
+
+
+def linhas_da_piada(texto: str) -> list[str]:
+    """A resposta em até 3 linhas, uma palavra forte por linha; palavra curta vai com a seguinte («ME LIVRE»)."""
+    ps = str(texto or "").split()
+    out: list[str] = []
+    junta = ""
+    for p in ps:
+        junta = f"{junta} {p}".strip()
+        if p.lower() not in _CURTA:
+            out.append(junta)
+            junta = ""
+    if junta:
+        out = [*out[:-1], f"{out[-1]} {junta}"] if out else [junta]
+    while len(out) > 3:
+        k = min(range(len(out) - 1), key=lambda i: len(out[i]) + len(out[i + 1]))
+        out[k:k + 2] = [f"{out[k]} {out[k + 1]}"]
+    return [x.upper() for x in out]
+
+
+def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple, W: int, H: int, rostos: list) -> dict:
+    """Onde e em que tamanho cada linha pousa. `rostos` = [(x0, y0, x1, y1) px] do trecho inteiro. A resposta ocupa a largura útil da
+    zona segura e fica o mais perto do centro que o rosto deixa: embaixo do queixo ou, sem altura ali, acima da cabeça."""
+    from motor.etapas.montagem import texto_caixas as TC
+    z, ex, ey = TC.ZONA, W / TC.W_PADRAO, H / TC.H_PADRAO
+    esq, dir_ = (z["esquerda"] + 16) * ex, W - (z["direita"] + 16) * ex
+    topo, pe = z["topo"] * ey, H - z["base"] * ey
+    clara, forte = cores
+    linhas = linhas_da_piada(texto)
+    itens = [{"txt": sobre.upper(), "teto": PIADA_SOBRE * H, "cor": BRANCO, "sobre": True}] if sobre else []
+    for i, ln in enumerate(linhas):
+        ult = i == len(linhas) - 1
+        itens.append({"txt": ln, "teto": PIADA_ALT * H, "cor": (forte or clara) if ult else clara if forte else BRANCO, "sobre": False})
+    faixas = [(topo, pe)]
+    if rostos:
+        cab, queixo = min(r[1] - 0.45 * (r[3] - r[1]) for r in rostos), max(r[3] + 0.06 * (r[3] - r[1]) for r in rostos)
+        faixas = [(max(topo, queixo), pe), (topo, max(topo, min(pe, cab)))]
+
+    def montar(k: float) -> float:
+        soma = 0.0
+        for it in itens:
+            f100 = _fonte_piada(ident, 100).getbbox(it["txt"])
+            px = int(max(24, k * min(it["teto"], 100 * (dir_ - esq) * 0.93 / max(1, f100[2] - f100[0]))))
+            claro = _e_clara(it["cor"])
+            fino, grosso = max(3, round(px * 0.03)), max(5, round(px * (0.075 if claro else 0.06)))
+            it["px"], it["contornos"] = px, ((grosso, AZUL),) if claro else ((grosso, BRANCO), (fino, AZUL))
+            it["fora"] = grosso + (0 if claro else fino)
+            it["rgba"] = None
+            b = _fonte_piada(ident, px).getbbox(it["txt"])
+            it["w"], it["h"] = b[2] - b[0] + 2 * it["fora"], b[3] - b[1] + 2 * it["fora"]
+            soma += it["h"]
+        return soma - sum(0.5 * min(a["fora"], b["fora"]) for a, b in zip(itens, itens[1:]))
+    alt = montar(1.0)
+    a, b = faixas[0]
+    if b - a < 0.72 * alt and len(faixas) > 1 and faixas[1][1] - faixas[1][0] > b - a:
+        a, b = faixas[1]
+    if b - a < 0.35 * alt:                                     # rosto na tela inteira: a piada passa por cima do peito, no pé da zona
+        a, b = pe - 0.6 * alt, pe
+    k = 1.0
+    for _ in range(4):                                         # o arredondamento da letra pede uma volta ou duas
+        if alt <= b - a:
+            break
+        k *= (b - a) / alt * 0.995
+        alt = montar(k)
+    y = min(max(0.5 * H, a + alt / 2), b - alt / 2) - alt / 2
+    cx = (esq + dir_) / 2
+    giro = (-2.5, 2.0, -1.5)
+    for i, it in enumerate(itens):
+        it["x"], it["y"], it["giro"] = cx, y + it["h"] / 2, giro[i % 3] * (0.6 if it["w"] > 0.75 * (dir_ - esq) else 1.0)
+        it["rgba"] = adesivo_rgba(it["txt"], _fonte_piada(ident, it["px"]), it["px"], it["cor"], it["contornos"])
+        y += it["h"] - (0.5 * min(it["fora"], itens[i + 1]["fora"]) if i + 1 < len(itens) else 0)
+    return {"itens": itens, "zona": (esq, topo, dir_, pe), "caixa": (min(cx - it["w"] / 2 for it in itens), itens[0]["y"] - itens[0]["h"] / 2,
+                                                                     max(cx + it["w"] / 2 for it in itens), y)}
+
+
+def espalhar_figuras(comp: dict, figura: str, cores: tuple, ident, W: int, H: int, rostos: list, semente: int) -> list[dict]:
+    """As figuras de humor em volta da resposta: fora das letras, do rosto e umas das outras, dentro da zona segura. A conta é no quadro de
+    1080 de largura, com as caixas arredondadas: o master 4K sorteia os mesmos lugares."""
+    import random
+    r = random.Random(semente)
+    k = W / 1080.0
+    arred = lambda q: tuple(8 * round(float(v) / k / 8) for v in q)      # noqa: E731
+    comp = {"zona": arred(comp["zona"]), "caixa": arred(comp["caixa"]), "itens": [dict(zip("xywh", arred((i["x"], i["y"], i["w"], i["h"])))) for i in comp["itens"]]}
+    rostos, W, H = [arred(q) for q in rostos], 1080, round(H / k)
+    x0, y0, x1, y1 = comp["zona"]
+    x0, y1 = x0 - 0.035 * W, y1 + 0.035 * H                    # enfeite pode encostar na borda da zona; a letra não
+    clara, forte = cores
+    cxb, cyb = (comp["caixa"][0] + comp["caixa"][2]) / 2, (comp["caixa"][1] + comp["caixa"][3]) / 2
+    presas = [(it["x"] - it["w"] / 2, it["y"] - it["h"] / 2, it["x"] + it["w"] / 2, it["y"] + it["h"] / 2) for it in comp["itens"]]
+    presas += [(q[0] - 0.1 * (q[2] - q[0]), q[1] - 0.45 * (q[3] - q[1]), q[2] + 0.1 * (q[2] - q[0]), q[3]) for q in rostos]
+    perto = (max(y0, comp["caixa"][1] - 0.16 * H), min(y1, comp["caixa"][3] + 0.08 * H))
+    out: list[dict] = []
+    for _ in range(900):
+        if len(out) >= PIADA_FIGURAS:
+            break
+        tam = W * (0.11 if len(out) < 4 else 0.08 if len(out) < 9 else 0.055)
+        x, y = r.uniform(x0 + tam / 2, x1 - tam / 2), r.uniform(perto[0] + tam / 2, max(perto[0] + tam / 2, perto[1] - tam / 2))
+        m = 0.3 * tam                                           # encosta na letra, sem tampar
+        if any(a - m < x < c + m and b - m < y < d + m for a, b, c, d in presas) or any(math.hypot(x - q["x"], y - q["y"]) < 0.62 * (tam + q["tam"]) for q in out):
+            continue
+        cor = clara if len(out) % 2 or not forte else forte
+        if figura == "moeda":
+            cor = AMARELO
+        ang = math.degrees(math.atan2(y - cyb, x - cxb)) if figura == "tracos" else r.uniform(-18, 18)
+        out.append({"x": x, "y": y, "tam": tam, "giro": ang, "atraso": 0.05 * len(out), "fase": r.uniform(0, 6.28), "cor": cor})
+    return [{**q, "x": q["x"] * k, "y": q["y"] * k, "tam": q["tam"] * k, "rgba": figura_rgba(figura, int(q["tam"] * k), q["cor"], BRANCO, _fonte_piada(ident, 100))}
+            for q in out]
+
+
+def tempos_da_piada(edl: dict, e: dict, linhas: list[str]) -> list[float]:
+    """Quando cada linha bate na tela (s desde o começo do efeito): na primeira palavra dela, como foi dita; sem achar a fala, em fila."""
+    import unicodedata
+
+    def nu(x) -> str:
+        return "".join(c for c in unicodedata.normalize("NFD", str(x).lower()) if c.isalnum())
+    de, ate = float(e["de"]), float(e["ate"])
+    pal = [(float(w[0]), nu(w[2])) for w in sorted((edl.get("legendas") or {}).get("palavras") or [], key=lambda w: w[0]) if de - 0.15 <= float(w[0]) < ate]
+    out, k, ant = [], 0, 0.0
+    for i, ln in enumerate(linhas):
+        alvo = nu(ln.split()[0])
+        j = next((j for j in range(k, len(pal)) if alvo and pal[j][1] and (pal[j][1].startswith(alvo) or alvo.startswith(pal[j][1]))), None)
+        t = max(0.02, pal[j][0] - de - 0.05) if j is not None else (ant + 0.22 if i else 0.05)
+        k = j + 1 if j is not None else k
+        ant = min(max(t, ant + 0.12 if i else t), max(0.05, ate - de - 0.5))
+        out.append(round(ant, 3))
+    return out
+
+
+def desenhar_piada(img: np.ndarray, pi: dict, t: float, ponto) -> np.ndarray:
+    """Quadro da piada no tempo t (s desde o começo do efeito): cada linha sai da boca e bate no lugar com um repique; depois da última,
+    o bloco treme de riso (amortecido) e as figuras pulam em volta e sobem devagar."""
+    H, W = img.shape[:2]
+    P = np.asarray(ponto, np.float64)
+    fim = _suave((pi["dur"] - t) / 0.1) if t > pi["dur"] - 0.1 else 1.0
+    riso = t - pi["tempos"][-1] - PIADA_VOO - 0.08
+    for f in pi["figuras"]:
+        u = (riso - f["atraso"]) / 0.22
+        if u <= 0:
+            continue
+        esc = 1.0 + 0.35 * math.sin(math.pi * u) if u < 1 else 1.0 + 0.05 * math.sin(6.0 * riso + f["fase"])
+        img = colar_girado(img, f["rgba"], f["x"] + 0.004 * W * math.sin(3 * riso + f["fase"]), f["y"] - 0.018 * H * (1 - math.exp(-1.2 * max(0.0, riso - f["atraso"]))),
+                           esc * min(1.0, 0.3 + u), f["giro"] + (0 if pi["figura"] == "tracos" else 5 * math.sin(2.4 * riso + f["fase"])), min(1.0, 3 * u) * fim)
+    k = 0
+    for it in pi["comp"]["itens"]:
+        if it["sobre"]:
+            esc, pos, ang, al = 1.0, (it["x"], it["y"]), it["giro"], 1.0      # já estava na tela, na pergunta
+        else:
+            u = (t - pi["tempos"][k]) / PIADA_VOO
+            k += 1
+            if u <= 0:
+                continue
+            v = 1 - (1 - min(1.0, u)) ** 3
+            pos = (P[0] + (it["x"] - P[0]) * v, P[1] + (it["y"] - P[1]) * v)
+            q = (t - pi["tempos"][k - 1] - PIADA_VOO)
+            esc = 0.2 + 0.94 * v if u < 1 else 1.0 + 0.14 * math.exp(-14 * q) * math.cos(22 * q)
+            ang, al = it["giro"], min(1.0, 5 * u)
+        if riso > 0 and not it["sobre"]:
+            tr = math.exp(-1.5 * riso)
+            ang += 2.2 * tr * math.sin(2 * math.pi * 5.0 * riso)
+            pos = (pos[0], pos[1] - 0.006 * H * tr * abs(math.sin(math.pi * 5.0 * riso)))
+        img = colar_girado(img, it["rgba"], pos[0], pos[1], esc, ang, al * fim)
+    return img
+
+
 # ---------------------------------------------------------------- a composição chama isto
 def _encerrar(gen, rd) -> None:
     """Fecha o fluxo de quadros e o leitor (o gerador que nunca começou não roda o próprio finally)."""
@@ -980,6 +1279,8 @@ class Efeitos:
         self.res = planos_res
         self.planos = {p["id"]: p for p in edl.get("planos") or []}
         self.lista = [e for e in (edl.get("efeitos") or []) if e.get("tipo") in TIPOS]
+        self.edl = edl
+        self.piada = (edl.get("origem") or {}).get("piada") or {}      # 23/12: qual texto_objeto é a resposta da piada (só filme novo)
         self.prep: dict = {}
         self.rel: dict = {}
         self._leitores: dict = {}
@@ -990,10 +1291,11 @@ class Efeitos:
         return bool(self.lista)
 
     def k_janela(self, e: dict) -> tuple[int, int]:
-        """[a, b) do efeito em quadros, cortado no fim do plano anfitrião (o efeito nunca vaza para o plano seguinte)."""
+        """[a, b) do efeito em quadros, cortado no fim do plano anfitrião (o efeito nunca vaza para o plano seguinte). A resposta da piada
+        é a exceção: depois de pousar ela é da tela, não da cena, e segue por cima do corte até o tempo dela."""
         a, b = int(round(float(e["de"]) * self.FPS)), int(round(float(e["ate"]) * self.FPS))
         p = self._plano_de(e)
-        if p is not None:
+        if p is not None and e["id"] != self.piada.get("efeito"):
             b = min(b, int(round(p["t1"] * self.FPS)))
         return a, b
 
@@ -1115,11 +1417,34 @@ class Efeitos:
                 _encerrar(quadros, rd)
                 caminho, inf = [p0], {"quadros": 1, "parados": 0, "segurados": 0, "andou_px": 0.0}
             prep = {"caminho": caminho}
+            if self.piada.get("efeito") == eid and (e.get("sentido") or "sai") == "sai":
+                try:
+                    prep["piada"] = self._armar_piada(e, [primeiro, *self._amostras(arq, off, n), *self._amostras_depois(e)], n)
+                except Exception as ex:  # noqa: BLE001 - o desenho novo nunca derruba o filme: fica o título de sempre
+                    rel["piada"] = f"não desenhada ({type(ex).__name__}): saiu o título de sempre"
             rel.update(ancora=dec, ponto=[round(float(p0[0]) / self.W, 4), round(float(p0[1]) / self.H, 4)],
                        rastreio=inf, feito=True, decisao=f"palavras {'saem do' if (e.get('sentido') or 'sai') == 'sai' else 'entram no'} ponto")
+        if prep.get("piada"):
+            c = prep["piada"]["comp"]["caixa"]
+            rel.update(decisao=rel["decisao"] + " e batem na tela em letra gigante",
+                       piada={"caixa": [round(c[0] / self.W, 3), round(c[1] / self.H, 3), round(c[2] / self.W, 3), round(c[3] / self.H, 3)],
+                              "figuras": len(prep["piada"]["figuras"]), "corpo_px": max(i["px"] for i in prep["piada"]["comp"]["itens"])})
         rel["quadros"] = 0
         self.prep[eid] = prep
         return prep
+
+    def _armar_piada(self, e: dict, amostras: list, n: int) -> dict:
+        import hashlib
+        ident = (self.edl.get("tipografia") or {}).get("titulo")
+        caixas = [r for q in amostras for r in (rostos_do_quadro(q) or [])]
+        maior = max((r[3] for r in caixas), default=0.0)       # só quem conta: o rosto pequeno do fundo não manda no lugar da piada
+        rostos = [(x, y, x + w, y + h) for x, y, w, h in caixas if h >= 0.6 * maior]
+        cores = cores_da_piada(self.edl)
+        comp = compor_piada(e["texto"], self.piada.get("sobre"), ident, cores, self.W, self.H, rostos)
+        fig = self.piada.get("figura")
+        sem = int(hashlib.sha256(str(e["texto"]).encode()).hexdigest()[:7], 16)
+        return {"comp": comp, "dur": n / self.FPS, "figura": fig, "tempos": tempos_da_piada(self.edl, e, [i["txt"] for i in comp["itens"] if not i["sobre"]]),
+                "figuras": espalhar_figuras(comp, fig, cores, ident, self.W, self.H, rostos, sem) if fig else []}
 
     def _amostras(self, arq: str, off: int, n: int) -> list[np.ndarray]:
         """Quadros do meio e do fim do trecho do efeito (para a janela ser a que fica no plano, não um reflexo de passagem)."""
@@ -1136,6 +1461,23 @@ class Efeitos:
                 q = None
             if q is not None:
                 out.append(q)
+        return out
+
+    def _amostras_depois(self, e: dict) -> list[np.ndarray]:
+        """Quadros dos planos que passam por baixo da resposta depois do corte: a letra também não pode cair no rosto deles."""
+        out, host = [], self._plano_de(e)
+        for p in self.planos.values():
+            arq = (self.res.get(p["id"]) or {}).get("arquivo")
+            if p is not host and float(e["de"]) < p["t0"] < float(e["ate"]) - 1.0 / self.FPS and arq and os.path.exists(arq):
+                try:
+                    rd = self.ler(arq, 0.0)
+                    q = next(iter(rd), None)
+                    if hasattr(rd, "close"):
+                        rd.close()
+                except Exception:  # noqa: BLE001 - amostra que não lê não vota
+                    q = None
+                out += [q] if q is not None else []
+                out += self._amostras(arq, 0, int(round((min(p["t1"], float(e["ate"])) - p["t0"]) * self.FPS)))
         return out
 
     def _conteudo(self, e: dict, j: int, arq: str):
@@ -1234,7 +1576,7 @@ class Efeitos:
             a = self.k_janela(e)[0]
             j = k - a
             p = pr["caminho"][min(j, len(pr["caminho"]) - 1)]
-            img = desenhar_texto_objeto(img, e, j / self.FPS, p)
+            img = desenhar_piada(img, pr["piada"], j / self.FPS, p) if pr.get("piada") else desenhar_texto_objeto(img, e, j / self.FPS, p)
             self.rel[e["id"]]["quadros"] += 1
         return img
 

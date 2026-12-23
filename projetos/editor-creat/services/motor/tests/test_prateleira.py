@@ -350,7 +350,24 @@ def test_o_recorte_segue_o_ponto_de_foco(pequena, casa):
     _, edl, _ = _filme(casa, Internet(), {**ITEM, "busca": "praia"})
     p = next(p for p in edl["planos"] if p.get("origem") == "apoio")
     assert [kf[2:] for kf in p["enquadre"]] == [[0.8, 0.4], [0.8, 0.4]]
-    assert fonte.foco({"provedor": "pixabay", "ref": "1"}) == (0.5, 0.5) == fonte.foco({"provedor": "prateleira", "ref": "sumiu"})
+    assert fonte.foco({"provedor": "pixabay", "ref": "1"}) == (0.5, 0.5, False) == fonte.foco({"provedor": "prateleira", "ref": "sumiu"})
+
+
+def test_a_foto_parada_ganha_movimento_e_o_video_segue_o_zoom_de_antes():
+    """23/12: as 4 imagens de apoio do filme eram fotos com 8% de zoom em 2 s: liam como paradas."""
+    assert fonte.camera(0, 0.5, 0.5, False) == [[0, 1.0, 0.5, 0.5], [1, 1.08, 0.5, 0.5]]
+    quatro = [fonte.camera(k, *fonte.foco({"provedor": "pixabay", "tipo": "imagem"})) for k in range(4)]
+    assert len({str(q) for q in quatro}) == 4                                                    # nenhum movimento igual ao vizinho
+    for (_, z0, x0, y0), (_, z1, x1, y1) in quatro:
+        assert abs(z1 - z0) >= 0.15 or (min(z0, z1) >= 1.15 and abs(x1 - x0) + abs(y1 - y0) >= 0.05)
+    assert all(0 <= v <= 1 for q in (fonte.camera(k, 0.99, 0.01, True) for k in range(4)) for kf in q for v in kf[2:])
+
+
+@pytest.mark.parametrize("busca,palavra", [("churrasco", "churrasquinho"), ("sal grosso", "salzinho"), ("batata", "batatinha"), ("vinho", "vinho")])
+def test_o_que_da_fome_vem_antes_da_coisa_parada(casa, busca, palavra):
+    ordem = [prateleira.apetite(m) for p in range(12) for m in prateleira.candidatos({"busca": busca, "palavra": palavra}, projeto=f"p_{p}")[:1]]
+    melhor = min(prateleira.apetite(m) for m in prateleira.candidatos({"busca": busca, "palavra": palavra}, projeto="p_t"))
+    assert melhor < 2 and set(ordem) == {melhor}
 
 
 def test_conserto_troca_o_take_pela_imagem_da_casa(pequena, casa, monkeypatch):

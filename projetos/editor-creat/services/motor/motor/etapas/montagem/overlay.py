@@ -445,8 +445,43 @@ def _sequencias_ditas(seg: list, falas: list, L: list, k0: int, k1: int) -> list
     return out
 
 
+# 23/12 (açougue v23: «NÓS TEM TUDO» na tela). A legenda escreve a concordância certa do verbo colado no «nós»; o áudio não muda.
+# Só o «nós», e só quando ele é o sujeito sem dúvida: abre a oração (começo de frase ou vírgula) ou vem depois de uma palavra de
+# `_ANTES_DO_NOS`. No resto ele pode ser o objeto ou o termo da comparação: «quem atende nós tem carinho», «pra nós tem desconto»,
+# «mais barato que nós não tem». «Vocês», «eles» e «a gente» ficaram de fora por isso («atender vocês é»), e «é», «tá» e «foi»
+# também («quem fez foi»). Se um texto da tela escreve a mesma expressão, ela é a graça do filme e fica.
+_VERBO_DO_NOS = {"tem": "temos", "vai": "vamos", "faz": "fazemos", "vende": "vendemos", "trabalha": "trabalhamos", "quer": "queremos",
+                 "pode": "podemos", "tinha": "tínhamos", "fez": "fizemos", "entrega": "entregamos", "atende": "atendemos",
+                 "prepara": "preparamos", "corta": "cortamos"}
+_NO_MEIO = frozenset(("já", "só", "também", "aqui", "sempre", "não", "ainda"))           # «nós também tem»
+_ANTES_DO_NOS = frozenset(("aqui", "lá", "hoje", "agora", "então", "mas", "porque", "onde", "quando", "se"))
+
+
+def concordancia(pal: list, na_tela: str = "") -> dict[int, str]:
+    """{índice em `pal`: o verbo certo} do verbo que discorda do «nós» que é o sujeito dele."""
+    ws, out = [S._v(w) for w in pal], {}
+    L, tela = S.limites(ws, S.marcas_das_palavras(pal)), f" {' '.join(_partes(na_tela))} "
+    nus = [S.nu(w[0]) for w in ws]
+
+    def abre(k: int) -> bool:
+        return k == 0 or L[k] >= 1
+    for k in range(1, len(ws)):
+        a = k - 2 if nus[k - 1] in _NO_MEIO and k > 1 and L[k - 1] < 1 else k - 1
+        certo = _VERBO_DO_NOS.get(nus[k])
+        if not certo or nus[a] != "nós" or L[k] >= 1:
+            continue
+        if not (abre(a) or nus[a - 1] in _ANTES_DO_NOS or (nus[a - 1] == "e" and abre(a - 1))):
+            continue
+        if f" {' '.join(_partes(' '.join(w[0] for w in ws[a:k + 1])))} " in tela:
+            continue
+        cru = str(pal[k][2]).strip()
+        out[k] = (certo[:1].upper() + certo[1:] if S.maiuscula(cru) else certo) + cru[len(cru.rstrip(".,;:!?…")):]
+    return out
+
+
 def arrumar_palavras(edl: dict) -> list[str]:
-    """NO LUGAR, no começo da montagem de filme do olhar de hoje. Dois defeitos que o açougue v22 mostrou e nenhuma conferência viu:
+    """NO LUGAR, no começo da montagem de filme do olhar de hoje. O que o açougue v22 e o v23 mostraram e nenhuma conferência viu:
+    - concordância: «nós tem» sai escrito «nós temos» (`concordancia`);
     - gaguejo colapsado: a transcrição põe duas palavras no mesmo instante e repete a de antes («É uma É opção», «uma» e «É» aos
       25,864 s). Só com as TRÊS palavras no mesmo instante a repetição sai («que tem que falar» é fala: ali a primeira nasce 0,16 s antes);
     - nome partido entre páginas («pega | marido»): o termo que outro texto da tela escreve inteiro (item de lista, palavra que sai da
@@ -460,6 +495,11 @@ def arrumar_palavras(edl: dict) -> list[str]:
     if fora:
         notas.append("legenda: palavra repetida no mesmo instante saiu (" + ", ".join(str(pal[k][2]) for k in sorted(fora)) + ")")
         pal = S.sem_palavras(pal, fora)
+    trocas = concordancia(pal, " | ".join(str(v) for m in edl.get("motion") or [] if isinstance(m, dict)
+                                          for v in (m.get("props") or {}).values() if isinstance(v, (str, list))))
+    if trocas:
+        pal = [[*w[:2], trocas[k], *w[3:]] if k in trocas else w for k, w in enumerate(pal)]
+        notas.append("legenda: concordância escrita certa (" + ", ".join(trocas[k] for k in sorted(trocas)) + "); o áudio não muda")
     termos = [str(i.get("texto") or "") for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") == "lista_mao"
               for i in (m.get("props") or {}).get("itens") or [] if isinstance(i, dict)]
     termos += [str(x.get("texto") or "") for x in edl.get("efeitos") or [] if isinstance(x, dict) and x.get("tipo") == "texto_objeto"]
@@ -500,6 +540,79 @@ def palavras_que_vendem(edl: dict, g: list) -> list[int]:
     return max(cand, key=lambda ks: (sum(len(S.nu(g[k][2])) for k in ks), -ks[0])) if cand else []
 
 
+# o texto da lista só cala a legenda quando a fala é afirmação: «sem taxa, sem juros», «sal grosso não» e «tudo menos mel» ficam escritos
+_NEGA = frozenset(("sem", "nao", "nem", "nunca", "jamais", "nada", "nenhum", "nenhuma", "zero", "menos", "exceto"))
+_PLURAL = (("oes", "ao"), ("aes", "ao"), ("ais", "al"), ("eis", "el"), ("ois", "ol"), ("ns", "m"), ("res", "r"), ("zes", "z"), ("s", ""))
+
+
+def _mesma_coisa(dita: str, item: str) -> bool:
+    """A palavra da fala é a do item: igual, no plural ou no diminutivo («salzinho» / «sal»). Nunca por começo («melhores» / «mel»).
+    As duas já sem caixa nem acento (`_partes`)."""
+    def singular(p: str) -> set[str]:
+        return {p} | {p[:-len(f)] + b for f, b in _PLURAL if p.endswith(f) and len(p) > 3}
+    formas = singular(dita)
+    for p in tuple(formas):
+        if m := re.fullmatch(r"(.{2,})zinh[oa]", p):
+            formas.add(m[1])                                  # «pãozinho», «cafezinho»
+        if m := re.fullmatch(r"(.{3,})inh([oa])", p):         # «queijinho», «carninha», «franguinho», «porquinho»
+            r = re.sub("qu$", "c", re.sub("gu$", "g", m[1]))
+            formas |= {m[1], r + m[2], m[1] + "e"}
+    return bool(formas & singular(item))
+
+
+def lista_se_le(m: dict) -> bool:
+    """A lista na tela está em letra de legenda (`CINETICA_PISO_TAMANHO`)? Abaixo disso ela não substitui a legenda."""
+    from motor.etapas.montagem import texto_caixas as TC
+    return float((m.get("props") or {}).get("corpo") or 0) >= round(CINETICA_PISO_TAMANHO / TC.W_PADRAO, 4) - 1e-6
+
+
+def _ditas_na_lista(edl: dict, ws: list, L: list, fora: set) -> set[int]:
+    """23/12 (açougue v23: a lista dos temperos no alto e a legenda escrevendo as mesmas palavras embaixo): com a lista no ar e em
+    letra que se lê, a legenda não escreve os itens. Saem só as palavras do item e o «e»/«ou» entre dois itens seguidos; o resto da
+    frase fica. A frase com negação fica inteira, e o item também quando tirá-lo deixaria um pedaço solto: preposição ou artigo
+    antes dele («com mel»), ou o nome que continua («queijo coalho»)."""
+    n, tira = len(ws), set()
+    partes = [_partes(w[0]) for w in ws]
+    for m in edl.get("motion") or []:
+        if not isinstance(m, dict) or m.get("modelo") != "lista_mao" or not lista_se_le(m):
+            continue
+        achados, k = [], 0
+        for it in m["props"].get("itens") or []:
+            alvo = [p for p in _partes(it.get("texto")) if not S.vazia(p)] if isinstance(it, dict) else []
+            t = float(it.get("i", m["de"])) if alvo else 0.0
+            for a in [x for x in range(k, n) if t - 0.15 <= ws[x][1] < min(float(m["ate"]), t + 1.5)] if alvo else ():
+                x, p = a, 0
+                while x < n and p < len(alvo) and x not in fora and (x == a or L[x] < 3):
+                    ps = partes[x]
+                    if ps and all(q < len(alvo) and _mesma_coisa(y, alvo[q]) for q, y in enumerate(ps, p)):
+                        p += len(ps)
+                    elif x == a or not S.vazia(ws[x][0]):
+                        break
+                    x += 1
+                if p == len(alvo):
+                    achados.append((a, x))
+                    k = x
+                    break
+        if not achados:
+            continue
+        ini, fim = achados[0][0], achados[-1][1]              # as frases inteiras em que os itens são ditos
+        while ini > 0 and L[ini] < 2:
+            ini -= 1
+        while fim < n and L[fim] < 2:
+            fim += 1
+        if any(p in _NEGA for ps in partes[ini:fim] for p in ps):
+            continue
+        comecos = {a for a, _ in achados}
+        for a, b in achados:
+            e = a - 1 if a >= 2 and S.nu(ws[a - 1][0]) in ("e", "ou") and a - 2 in tira else a
+            if e and L[e] < 2 and e - 1 not in tira | fora and S.nu(ws[e - 1][0]) in S.LIGA_FRENTE:
+                continue
+            if b < n and L[b] < 1 and b not in comecos and S.nu(ws[b][0]) not in ("e", "ou"):
+                continue
+            tira.update(range(e, b))
+    return tira
+
+
 def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
     """Índices de `pal` (em ordem de tempo) que não são desenhados na legenda porque um texto de tela os escreve enquanto são
     ditos (ver acima): a sequência, o artigo ou a preposição colados antes dela e o «né» colado depois. `marcas`: as de
@@ -511,7 +624,7 @@ def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
     fora = set(fora or ())
     falas = [(_partes(w[0]), S.vazia(w[0])) for w in ws]
     n = len(ws)
-    tira: set[int] = set()
+    tira: set[int] = set() if olhar_de_antes(edl) else _ditas_na_lista(edl, ws, L, fora)
 
     def borda(k: int) -> bool:                                # entre a palavra k-1 e a k a frase acaba (ou um cartão, ou outro texto)
         return k <= 0 or k >= n or L[k] >= 2 or k in fora or (k - 1) in fora or k in tira or (k - 1) in tira
@@ -778,6 +891,22 @@ def _por_pagina(est: dict, padrao: int) -> int:
         return padrao
 
 
+def chips_na_faixa(edl: dict) -> list[tuple[float, float]]:
+    """[(de, ate)] das tarjas de nome que dividem a faixa de baixo com a legenda. 23/12: a que o encaixe pôs no alto
+    (`rostos.subir_chips`) não empurra mais a legenda; no filme de antes, toda tarja conta, como contava."""
+    H, antes = int((edl.get("formato") or {}).get("h", 1920)), olhar_de_antes(edl)
+    return [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if m.get("modelo") == "chip"
+            and (antes or (m.get("props") or {}).get("y") is None or float(m["props"]["y"]) > H * 0.45)]
+
+
+def _solta_na_chave(palavras: list[dict]) -> None:
+    """NO LUGAR, 23/12: o artigo ou a preposição que ficaria sozinho na linha de cima da palavra grande («DE» / «CHURRASCO») entra nela."""
+    if len(palavras) > 1 and palavras[1].get("chave") and not palavras[0].get("chave") and S.solta(palavras[0]["p"]):
+        a, b = palavras[:2]
+        palavras[:2] = [{**b, "p": f"{'~' if '~' in a['p'] + b['p'] else ''}{a['p'].lstrip('~')} {b['p'].lstrip('~')}",
+                         "i": b["i"] if b["i"] - a["i"] <= CINETICA_COLA else a["i"]}]
+
+
 def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     lg = edl.get("legendas") or {}
     est = estilo_do_acervo(edl, "legenda_cinetica")
@@ -790,7 +919,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
     # (ficaria 0 a poucos quadros e a chave perderia o soco); a página que começa antes dele sai quando ele entra. 22/12: a
     # sobra da frase que o cartão partiu também não («um litro», «do horti»)
     pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova)  # 22/12: nem a palavra que o rótulo no ar já escreve
-    chips = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion", []) if m.get("modelo") == "chip"]
+    chips = chips_na_faixa(edl)
     ganchos_m = [m for m in edl.get("motion", []) if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
     ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
     fmt = edl.get("formato") or {}
@@ -873,6 +1002,9 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         if nova and not antigo_olhar and not any(w.get("chave") for w in palavras) and not so_gancho:
             for k in palavras_que_vendem(edl, g):             # 23/12: a palavra que vende, na cor, no mesmo tamanho
                 palavras[k]["cor"] = True
+        if nova and not antigo_olhar:
+            _solta_na_chave(palavras)
+            props["semSolta"] = True                          # 23/12: nenhuma linha com artigo ou preposição sozinho (S.linhas)
         if nova and not antigo_olhar and not props.get("caixa"):
             # 23/12 (açougue v18 contra o filme aprovado): linha reta e caixa alta. A produção reprovou a legenda «minúscula» e, a
             # 92 px, o degrau da segunda palavra lia como desalinho. O estilo que traz a própria `caixa` continua mandando
@@ -982,7 +1114,7 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
     nova = not regua_de_antes(edl)                            # 22/12: filme antigo sai igual
     marcas, cortes = (marcas_de_sentido(edl), cortes_para_outra(edl)) if nova else ([], [])   # frase nova na marca; a página sai no corte
     pal, vez = fora_da_tela(edl, pal, cartoes, marcas, nova)  # 22/12: nem a sobra da frase que o cartão partiu, nem a palavra do rótulo
-    chips = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip"]
+    chips = chips_na_faixa(edl)
     series = [(float(m["de"]), float(m["ate"])) for m in mot if m.get("modelo") == "chip_serie"]
     ganchos_m = [m for m in mot if str(m.get("modelo", "")).startswith("gancho") and not m.get("atras")]
     ganchos = [(float(m["de"]), float(m["ate"])) for m in ganchos_m]
@@ -1014,11 +1146,15 @@ def camadas_legenda_cinema(edl: dict, pal: list) -> list[dict]:
         antes = ate
         palavras = [{"p": _texto_cinetico(str(w[2]).strip()), "i": round(w[0], 3), "f": round(w[1], 3), **({"chave": True} if _chave(w) else {})}
                     for w in g]
+        if not olhar_de_antes(edl):
+            _solta_na_chave(palavras)
         # corte quando a seguinte emenda (ou o cartão/fecho entra por cima); fade curto quando vem silêncio
         emenda = (n + 1 < len(paginas) and prox - ate < CINEMA_CORTE) or any(abs(ate - a) < 1e-6 for a in corte_cartao) or ate >= dur - 1e-6
         props = {"palavras": palavras, "y": _y_trecho(lg, de, ate, lg.get("y", 0.72)), "porPagina": por, "saida": "corte" if emenda else "fade"}
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima
             props.update({k: v for k, v in est.items() if k != "porPagina"})
+        if not olhar_de_antes(edl):
+            props["semSolta"] = True                          # 23/12: ver a cinética
         piso_leitura_cinema(props)                            # 19/12 (prova 11): nunca letra fina, pequena e espaçada
         junto = lambda xs: sum(max(0.0, min(ate, b) - max(de, a)) for a, b in xs)   # noqa: E731
         bases = ([CINEMA_BASE_CHIP] if junto(chips) > 0 else []) + ([CINEMA_BASE_SERIE] if junto(series) > 0 else [])
@@ -1174,6 +1310,8 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             props.update({k: v for k, v in est.items() if k != "porPagina"})
         if nova:
             piso_leitura_fluxo(props)                             # 22/12: a letra lê no celular
+        if nova and not olhar_de_antes(edl):
+            props["semSolta"] = True                              # 23/12: ver a cinética
         cam = {"id": f"leg{n + 1}", "modelo": lg.get("modelo", "legenda"), "de": round(de, 3), "ate": round(ate, 3), "props": props}
         # 22/12 (segunda volta): a quebra pelo sentido pode juntar numa página palavras compridas que antes ficavam em duas, e o
         # bloco de um estilo de letra grande (138 px) descia para fora da zona segura. Se isso acontece e a quebra contada de
@@ -1682,6 +1820,10 @@ def cena_do_edl(edl: dict, fontes: Fontes | None = None, atras: bool | None = No
         avs = edl.setdefault("origem", {}).setdefault("avisos", [])
         avs += [a for a in ELEM.preparar_na_cena(motion, fontes, edl) if a not in avs]
     motion = _fixa_caminhos(motion, fontes)
+    if not olhar_de_antes(edl):                           # 23/12: nenhuma linha com artigo ou preposição sozinho (blocos_comum.quebrar)
+        for m in motion:
+            if m.get("modelo") in ("marca_texto", "corte_vertical"):
+                m["props"] = {**(m.get("props") or {}), "semSolta": True}
     for m in motion:
         m.pop("atras", None)                              # o kit não conhece a marca: quem decide a ordem é a composição
         m.pop("ancora", None)                             # 16/12: rastro da âncora na palavra (resolvedor); o kit não usa

@@ -535,6 +535,54 @@ def _tirar_do_filme(edl: dict, fid: str, motivo: str) -> list[str]:
     return [f"apoio de fora no plano {pid} não entrou ({motivo}); a tela segue com quem fala" for pid in fora]
 
 
+APOIO_FICA_S, APOIO_RESPIRO_S, VOLTA_MIN_S = 0.45, 0.25, 0.4      # medido no filme aprovado à mão: a imagem fica de 0 a 0,45 s depois da palavra dela
+ROSTO_ENTRE_S = 0.7                                               # entre duas imagens o rosto precisa disto (o APOIO_MIN_S do resolvedor): menos é um pisca
+# a palavra sem peso que ainda é do nome da coisa («churrasco DO fim de semana», «carne NA SUA mesa»); as outras abrem outra oração
+SEGUE_O_NOME = frozenset("""a o as os um uma uns umas de da do das dos em no na nos nas num numa com sem ao aos meu minha meus minhas seu sua seus
+suas nosso nossa nossos nossas""".split())
+
+
+def sair_com_a_palavra(edl: dict, ditas: dict) -> list[str]:
+    """23/12 (açougue v23: a foto da churrasqueira seguia enquanto a fala já era «que nós temos»): a imagem de apoio sai no fim da
+    expressão dela («churrasquinho brasileiro») e um respiro, quando a frase abre outra oração («que nós temos», «e a gente»): a tela
+    volta para quem fala. O resto que ainda é da coisa («churrasco do fim de semana») fica com a imagem até o fim da frase, como o
+    resolvedor manda. `ditas` = {fonte do apoio: a expressão em que ele está preso}. A sobra que não dá VOLTA_MIN_S de rosto
+    (ROSTO_ENTRE_S quando a imagem seguinte vem colada) fica com a imagem, e nunca sobra imagem de menos de 0,7 s. No lugar; -> notas."""
+    from motor.etapas import camadas as CAM
+    from motor.etapas import conserto_local as CL
+    from motor.etapas import texto_dito as TD
+    from motor.etapas.catalogo import tokens
+    pal = sorted((w for w in (edl.get("legendas") or {}).get("palavras") or [] if len(w) >= 3), key=lambda w: float(w[0]))
+    notas = []
+    for p in [p for p in edl.get("planos") or [] if p.get("origem") == "apoio" and ditas.get(p.get("fonte")) and not p.get("rampa")]:
+        t0, t1 = float(p["t0"]), float(p["t1"])
+        alvo = str(ditas[p["fonte"]])
+        a = CAM.achar(alvo, pal, perto=t0, janela=(t0 - 0.3, t1 + 0.3))
+        if not a.get("achou"):
+            continue
+        daqui = [w for w in pal if float(w[0]) >= float(a["t"]) - 0.02]
+        n = max(1, len(tokens(alvo)))
+        fim, ant = max(float(w[1]) for w in daqui[:n]), daqui[:n][-1]
+        for w in daqui[n:]:
+            f = TD._ficha(w[2])
+            if str(ant[2]).strip()[-1:] in tuple(".,;:!?…") or float(w[0]) - float(ant[1]) >= 0.35 \
+                    or (f in TD.SEM_PESO and (f not in SEGUE_O_NOME or "nós" in str(w[2]).lower())):
+                break
+            ant, fim = w, fim if f in TD.SEM_PESO else float(w[1])
+        sai = max(fim + APOIO_RESPIRO_S, t0 + 0.7)
+        colada = any(q is not p and q.get("origem") == "apoio" and abs(float(q["t0"]) - t1) < 0.05 for q in edl["planos"])
+        if t1 - fim <= APOIO_FICA_S or t1 - sai < (ROSTO_ENTRE_S if colada else VOLTA_MIN_S):
+            continue
+        rabo = {**p, "id": f"{p['id']}v", "t0": round(sai, 4), "s0": round(float(p["s0"]) + (sai - t0) * float(p.get("vel") or 1.0), 4)}
+        planos, p["t1"] = edl["planos"], round(sai, 4)
+        edl["planos"] = sorted([*planos, rabo], key=lambda q: float(q["t0"]))
+        if not CL.tirar_plano(edl, rabo["id"]) or any(q.get("fonte") == p["fonte"] and float(q["t0"]) >= sai - 1e-6 for q in edl["planos"]):
+            edl["planos"], p["t1"] = planos, t1                  # ninguém fala por baixo: a imagem fica
+            continue
+        notas.append(f"imagem de apoio do plano {p['id']}: sai em {sai:.2f} s, no fim de «{alvo}» (ia até {t1:.2f} s)".replace(".", ","))
+    return notas
+
+
 TEXTO_DE_TELA_S = 2.2        # o tempo do rótulo nos modelos de vídeo (memoria/modelos/*.json, texto_tela.dur)
 
 
@@ -616,11 +664,10 @@ def _trocar_ficha(d: dict | None, edl: dict, f: dict, nova: dict) -> None:
     velho, fid = AF.fonte_id(f), AF.fonte_id(nova)
     edl["fontes"].pop(velho, None)
     edl["fontes"][fid] = AF.fonte_edl(nova)
-    cx, cy = AF.foco(nova)
-    for p in edl.get("planos") or []:
+    for k, p in enumerate(q for q in edl.get("planos") or [] if q.get("origem") == AF.ORIGEM):
         if p.get("fonte") == velho:
             p["fonte"] = fid
-            p["enquadre"] = [[kf[0], kf[1], cx, cy] for kf in p.get("enquadre") or AF.camera(0)]
+            p["enquadre"] = AF.camera(k, *AF.foco(nova))
     for b in (d or {}).get("blocos") or []:
         for c in b.get("cobertura") or []:
             if isinstance(c.get("apoio"), dict) and AF.fonte_id(c["apoio"]) == velho:

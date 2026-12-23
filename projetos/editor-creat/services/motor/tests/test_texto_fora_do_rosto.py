@@ -97,12 +97,18 @@ def test_legenda_tambem_sai_do_rosto_e_fica_na_zona():
                 assert all(RO.sobrepoe(r, TC.caixa_gancho(g["props"])) == 0.0 for r in rects)
 
 
+def alturas(edl) -> list[float]:
+    """As alturas (centro do bloco, fração da tela) em que o kit desenha a legenda, já com as travas dele."""
+    return sorted({round(RO._meio(pg, float(cam["props"]["y"]), H), 2) for cam in OV.camadas_legenda(edl) for pg in TC.layout_legenda(cam)})
+
+
 def test_sem_rosto_nada_muda():
     edl = edl_base()
     ref = copy.deepcopy(edl)
     rel = RO.encaixar(edl, None, None, detector=Detector([]), ler=ler_vertical, atras_possivel=False)
-    assert rel["mudou"] == [] and rel["rostos"] == 0
-    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+    assert rel["rostos"] == 0 and edl["motion"] == ref["motion"]
+    # 23/12: sem rosto a altura única do filme também é decidida (a da direção caía no fim da zona: 1 linha embaixo, 3 linhas em cima)
+    assert not edl["legendas"].get("y_trechos") and alturas(edl) == [edl["legendas"]["y"]]
 
 
 def test_rosto_fora_do_caminho_do_texto_nada_muda():
@@ -111,15 +117,14 @@ def test_rosto_fora_do_caminho_do_texto_nada_muda():
     rosto_alto = (0.36, 0.155, 0.28, 0.075)       # rosto pequeno lá em cima (entre o rótulo e o título)
     RO.encaixar(edl, None, None, detector=Detector([rosto_alto]), ler=ler_vertical, atras_possivel=False)
     assert edl["motion"] == ref["motion"]
-    assert edl["legendas"]["y"] == ref["legendas"]["y"] and not edl["legendas"].get("y_trechos")
+    assert abs(edl["legendas"]["y"] - ref["legendas"]["y"]) <= 0.08 and not edl["legendas"].get("y_trechos") and alturas(edl) == [edl["legendas"]["y"]]
 
 
 def test_detector_quebrado_nao_muda_nada():
     edl = edl_base()
     ref = copy.deepcopy(edl)
     rel = RO.encaixar(edl, None, None, detector=Quebrado(), ler=ler_vertical, atras_possivel=False)
-    assert rel["mudou"] == []
-    assert edl["motion"] == ref["motion"] and edl["legendas"] == ref["legendas"]
+    assert rel["rostos"] == 0 and edl["motion"] == ref["motion"] and alturas(edl) == [edl["legendas"]["y"]]     # como o filme sem rosto
 
 
 def test_erro_no_passo_nao_derruba_a_montagem(monkeypatch):

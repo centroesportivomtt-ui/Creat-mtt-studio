@@ -196,8 +196,8 @@ def test_fundo_misto_cada_pagina_com_a_sua_cor():
     edl = _edl_legenda()
     rel = RO.encaixar(edl, None, None, detector=SemRosto(), ler=ler, atras_possivel=False)
     cores = [t[2] for t in rel["destaque"]["trechos"]]
-    assert cores == ["#E5231B", "#F5B84D", "#F5B84D"], rel["destaque"]      # vermelho no claro, âmbar no escuro
-    assert all(t[3] is None for t in rel["destaque"]["trechos"])
+    assert cores == ["#CA1F17", "#F5B84D", "#F5B84D"], rel["destaque"]      # vermelho no claro (23/12: a tinta que lê no contorno branco), âmbar no escuro
+    assert [t[3] for t in rel["destaque"]["trechos"]] == ["#FFFFFF", None, None]
 
 
 def test_kit_le_destaque_trechos_por_pagina():

@@ -956,6 +956,25 @@ def _quem_fala(cat: dict) -> dict:
     return {"falas": falas, "clipes": clipes, "cameras": cameras}
 
 
+def _imagem_e_nome(R, edl: dict) -> list[str]:
+    """23/12, antes da grade, com o que só o resolvedor sabe: a imagem de apoio sai com a palavra dela (`broll_frase.sair_com_a_palavra`)
+    e o nome do produto só fica em cima do produto certo (`produto_falado.nome_no_produto_certo`)."""
+    from motor.etapas import broll_frase, produto_falado
+    mom, clipe, an = (getattr(R, k, None) or {} for k in ("mom", "clipe", "an"))
+    avisos: list[str] = []
+    try:
+        ditas = {}
+        for a in getattr(R, "_ancoras", None) or []:
+            q = re.match(r"apoio de fora (M\d+\.\d+) ", str(a.get("quem") or ""))
+            if q and a.get("achou") and q[1] in mom:
+                ditas[mom[q[1]][0]["id"]] = a.get("ouvida") or a.get("na_palavra")
+        avisos += broll_frase.sair_com_a_palavra(edl, ditas)
+        avisos += produto_falado.nome_no_produto_certo(edl, lambda f: an.get((clipe.get(_camera(f)) or {}).get("arquivo")))
+    except Exception as ex:  # noqa: BLE001 - régua de imagem e de texto nunca derruba a resolução
+        avisos.append(f"a régua da imagem de apoio e do nome do produto não rodou ({type(ex).__name__}: {str(ex)[:80]})")
+    return avisos
+
+
 def arrumar_com_tarjas(R, edl: dict) -> list[str]:
     """A chamada única do resolvedor: a grade (`arrumar`) e, depois dela, a regra da tarja de nome com o que ele sabe (a fala que a
     direção apontou, o catálogo e os rostos da análise). O aviso da grade sobre a tarja que a regra mudou depois sai: não vale mais."""
@@ -965,7 +984,7 @@ def arrumar_com_tarjas(R, edl: dict) -> list[str]:
             som = next((s for s in edl.get("sfx") or [] if s.get("som") in SOM_DA_FAMILIA[TARJA] and _num(s.get("t")) is not None
                         and abs(float(s["t"]) - float(m["de"])) < 1e-3), None)
             pedidas.append({"camada": m, "de": m["de"], "ate": m["ate"], "som": dict(som) if som else None})
-    avisos = arrumar(edl)
+    avisos = _imagem_e_nome(R, edl) + arrumar(edl)
     if not pedidas:
         return avisos
     d = R.d if isinstance(getattr(R, "d", None), dict) else {}

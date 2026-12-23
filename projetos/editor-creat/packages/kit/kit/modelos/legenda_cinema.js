@@ -36,7 +36,7 @@ const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da",
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
 // 22/12: número nunca é palavra curta («49» é o preço, não um artigo)
 const curta = (t) => { const s = nu(t); return s.length > 0 && !/[0-9]/.test(s) && (s.length <= 2 || CURTAS.has(s)); };
-import { gruda } from "../sentido.js";
+import { gruda, linhas as quebrarLinhas } from "../sentido.js";
 
 export function paginar(ws, porPagina = 6) {
   const frases = [];
@@ -129,9 +129,10 @@ export default function legenda_cinema(ctx, c) {
 
   // quebra gulosa de palavras em linhas de até `larg` (caixa alta e espaçada)
   function linhas(ws, px) {
-    const out = [];
+    let out = [];
     let atual = [];
-    for (const w of ws) {
+    if (p.semSolta) out = quebrarLinhas(ws, (a, b) => largura(ws.slice(a, b).map(caixaAlta).join(" "), fonteL(px), ls) - lsPx(px), larg).map(([a, b]) => ws.slice(a, b));
+    else for (const w of ws) {
       const tenta = [...atual, w].map(caixaAlta).join(" ");
       if (atual.length && largura(tenta, fonteL(px), ls) - lsPx(px) > larg) { out.push(atual); atual = [w]; } else atual.push(w);
     }
