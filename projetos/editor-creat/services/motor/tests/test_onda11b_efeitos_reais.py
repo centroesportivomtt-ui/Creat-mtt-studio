@@ -236,6 +236,11 @@ def test_a_tela_do_detector_so_vale_se_a_visao_nao_negar(tmp_path, monkeypatch, 
     monkeypatch.setattr(JV, "perguntar", lambda *a: (visao_falsa.chamadas.append(1) or {"achou": False, "cantos": []}, {"custo_usd": 0.003}))
     rel, e, _ = rodar({}, "E", prontas=[{"id": "e1", "decisao": "o detector acha a janela (a composição refaz o mesmo)"}])
     assert not e.get("sem_tela") and len(visao_falsa.chamadas) == n
+    # no filme a visão falhou e valeu o detector; no filme a visão negou: o master repete a decisão, sem nova pergunta
+    rel, e, _ = rodar({}, "F", prontas=[{"id": "e1", "decisao": "o detector acha a janela (a composição refaz o mesmo)", "visao": {"motivo": "a visão não respondeu"}}])
+    assert not e.get("sem_tela") and len(visao_falsa.chamadas) == n
+    rel, e, _ = rodar({}, "G", prontas=[{"id": "e1", "decisao": "o detector achou uma região lisa, mas a visão diz que a cena não tem janela/tela"}])
+    assert e["sem_tela"] is True and len(visao_falsa.chamadas) == n
 
 
 def test_a_composicao_nao_procura_tela_que_a_visao_negou(tmp_path):

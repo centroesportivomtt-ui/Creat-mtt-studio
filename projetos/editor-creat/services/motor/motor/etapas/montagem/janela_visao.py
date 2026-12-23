@@ -264,8 +264,12 @@ def _confirmar(cfg, img: np.ndarray, q: np.ndarray, chave: str, projeto, W: int,
     (região lisa de quatro lados) «achar» uma tela no mármore; o vídeo pedido pelo dono era colado ali e ninguém o via. A região do
     detector só vale se a visão não disser que NÃO há tela (uma pergunta por fonte e tempo, guardada). Sem resposta da visão, vale o
     detector, como antes. `antiga`: a decisão do filme aprovado (o master 4K faz o mesmo que ele). -> (True | False | cantos em px, info)."""
-    if antiga is not None and "visao" not in antiga and str(antiga.get("decisao") or "").startswith("o detector acha"):
+    # (no filme a visão pode ter falhado e valido o detector: o master repete a DECISÃO, não a pergunta)
+    dec = str((antiga or {}).get("decisao") or "")
+    if dec.startswith("o detector acha "):
         return True, {}
+    if dec.startswith("o detector achou uma região lisa"):
+        return False, {"motivo": SEM_TELA}
     if sem_visao or cfg is None:
         return True, {}
     try:

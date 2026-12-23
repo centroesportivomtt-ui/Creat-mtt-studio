@@ -275,6 +275,7 @@ def test_no_encaixe_a_legenda_que_ainda_toca_o_titulo_movido_espera_e_o_filme_fi
 
 def test_legenda_que_cabe_com_o_titulo_fica():
     edl = edl_base()                                                # título de uma linha: sobra lugar para a legenda
+    edl["motion"][0]["ate"] = 4.2                                   # título comprido (o curto fica sozinho: teste abaixo)
     antes = [w[2] for w in edl["legendas"]["palavras"]]
     rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
     assert "legenda_no_titulo" not in rel and [w[2] for w in edl["legendas"]["palavras"]] == antes
@@ -284,9 +285,23 @@ def test_legenda_que_ja_nao_tinha_lugar_sem_o_titulo_nao_sai_por_causa_dele():
     """(revisão) Selfie colado: a legenda não tem altura «de custo zero» com ou sem o título. A culpa não é dele: nada sai."""
     edl = edl_base()
     edl["motion"] = edl["motion"][:1]
+    edl["motion"][0]["ate"] = 4.2
     antes = [w[2] for w in edl["legendas"]["palavras"]]
     rel = RO.encaixar(edl, None, None, detector=Detector([(0.2, 0.15, 0.6, 0.45)]), ler=ler_vertical, atras_possivel=False)
     assert "legenda_no_titulo" not in rel and [w[2] for w in edl["legendas"]["palavras"]] == antes
+
+
+def test_titulo_da_abertura_fica_sozinho_na_tela():
+    """23/12 (o filme aprovado da produção): com lugar de sobra ou não, a legenda espera o título curto da abertura sair; o resto do
+    filme continua legendado. Título de trás da pessoa e filme da régua de antes: como sempre."""
+    edl = edl_base()
+    rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert rel["legenda_no_titulo"] == {"de": 0.0, "ate": 2.3, "tiradas": 5}
+    assert [w[2] for w in edl["legendas"]["palavras"]] == ["lá", "do", "centro"]
+    velho = edl_base()
+    velho["legendas"]["leitura"] = "antes"
+    rel = RO.encaixar(velho, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert "legenda_no_titulo" not in rel and len(velho["legendas"]["palavras"]) == 8
 
 
 def test_marca_muda_quando_o_filme_fica_sem_recorte():

@@ -1717,7 +1717,7 @@ def test_a_legenda_nao_fica_colada_no_rotulo_nem_vai_para_o_rosto_por_causa_dele
     assert [c["como"] for c in RO.coladas_no_rotulo(OV, antes, W, H)] == ["colada"]
     assert RO.coladas_no_rotulo(OV, {**antes, "legendas": {**antes["legendas"], "leitura": "antes"}}, W, H) == []
     # o passo novo tem nome novo (o filme encaixado pelo tr5 é encaixado de novo) e o alinhamento sem obstáculos pede os da legenda
-    assert rel["algo"] == RO.ALGO == "tr6" and RO.ALGO not in OV.ALGOS_DE_ANTES
+    assert rel["algo"] == RO.ALGO == "tr7" and RO.ALGO not in OV.ALGOS_DE_ANTES
     pedidos = []
     with monkeypatch.context() as m:
         m.setattr(RO, "_obstaculos_legenda", lambda e, w, h: pedidos.append(1) or [])
@@ -1756,3 +1756,55 @@ def test_legenda_animada_da_regua_de_hoje_sai_em_linha_reta_e_caixa_alta():
     assert "reta" not in c2["props"]                           # o estilo com caixa própria continua mandando
     antigo = _edl(pal); antigo["origem"] = {"texto_rosto": {"algo": "tr2"}}
     assert all("reta" not in x["props"] for x in OV.camadas_legenda(antigo))
+
+
+def _cores(edl):
+    return [[p["p"] for p in c["props"]["palavras"] if p.get("cor")] for c in OV.camadas_legenda(edl)]
+
+
+def test_a_palavra_que_vende_sai_na_cor_no_mesmo_tamanho():
+    """23/12, a régua do filme aprovado da produção («DA CEIA DO NATAL», «NO SMART SUPER KAL»): uma coisa por página, a que se vende;
+    nome composto e marca inteiros; página sem nada concreto fica branca; o tamanho e o lugar das palavras não mudam."""
+    assert _cores(_edl(_fala("botar uma batatinha do lado"))) == [["batatinha"]]
+    assert _cores(_edl(_fala("que é o coxão duro"))) == [["coxão", "duro"]]
+    assert _cores(_edl(_fala("você vai encontrar aqui"))) == [[]]
+    casa = _edl(_fala("no Smart Super Kal"))
+    casa["origem"] = {**(casa.get("origem") or {}), "marca": {"nome": "Super Kal"}, "legenda_nomes": ["super", "kal"]}
+    casa["motion"] = [*(casa.get("motion") or []), {"id": "chip", "modelo": "chip", "de": 20.0, "ate": 21.0, "props": {"nome": "Ruan", "cargo": "Smart Super Kal"}}]
+    assert _cores(casa) == [["Smart", "Super", "Kal"]]
+    # filme com nome + preço na tela: um estilo só para produto, a legenda não pinta nada
+    oferta = _edl(_fala("botar uma batatinha do lado"))
+    oferta["motion"] = [*(oferta.get("motion") or []), {"id": "oferta_1", "modelo": "rotulo", "de": 20.0, "ate": 21.0, "props": {"titulo": "BATATA"}}]
+    assert _cores(oferta) == [[]]
+    antigo = _edl(_fala("botar uma batatinha do lado")); antigo["origem"] = {"texto_rosto": {"algo": "tr2"}}
+    assert not any(x for x in _cores(antigo))
+    (c,) = OV.camadas_legenda(_edl(_fala("botar uma batatinha do lado")))
+    sem = {**c["props"], "palavras": [{k: v for k, v in p.items() if k != "cor"} for p in c["props"]["palavras"]]}
+    assert [pg["rects"] for pg in TC.layout_cinetica(c["props"])] == [pg["rects"] for pg in TC.layout_cinetica(sem)]
+
+
+def test_linhas_da_legenda_reta_ficam_centradas():
+    """23/12: as linhas saíam jogadas para os lados. Com `reta`, todas têm o mesmo meio: o da faixa livre dos botões do Reels."""
+    (c,) = OV.camadas_legenda(_edl(_fala("você vai encontrar as melhores")))
+
+    def meios(props):
+        linhas = {}
+        for pg in TC.layout_cinetica(props):
+            for r in pg["rects"]:
+                linhas.setdefault(round(r[1]), []).append(r)
+        assert len(linhas) >= 2
+        return [(min(r[0] for r in rs) + max(r[2] for r in rs)) / 2 for rs in linhas.values()]
+    meio = (TC.ZONA["esquerda"] + 1080 - TC.ZONA["direita"]) / 2
+    assert all(abs(m - meio) < 1 for m in meios(c["props"]))
+    assert any(abs(m - meio) > 10 for m in meios({k: v for k, v in c["props"].items() if k != "reta"}))
+
+
+def test_a_palavra_que_sai_da_boca_nao_repete_na_legenda():
+    """23/12 (açougue, «PEGA MARIDO»): o efeito texto_objeto escreve as palavras; a legenda não as escreve de novo enquanto ele está no ar."""
+    pal = _fala("ou então pega marido eu indicaria")
+    i = [w[2] for w in pal].index("pega")
+    edl = _edl(pal)
+    ef = {"id": "e1", "tipo": "texto_objeto", "texto": "PEGA MARIDO", "de": pal[i][0] - 0.1, "ate": pal[i + 1][1] + 0.3}
+    escritas = lambda e: " ".join(p["p"] for c in OV.camadas_legenda(e) for p in c["props"]["palavras"])   # noqa: E731
+    assert "pega marido" in escritas(edl)
+    assert "pega" not in escritas({**edl, "efeitos": [ef]}) and "marido" not in escritas({**edl, "efeitos": [ef]})

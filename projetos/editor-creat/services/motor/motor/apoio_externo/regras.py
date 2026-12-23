@@ -207,6 +207,18 @@ def mesma_coisa(a, b) -> bool:
     return any(_parecem(x, y) for x in ra for y in rb)
 
 
+def nome_composto(palavras) -> bool:
+    """As palavras seguidas são o nome composto de algo que se vê («coxão duro», «chã de fora», «sal grosso»)? Só a prateleira diz."""
+    try:
+        from motor.apoio_externo import prateleira
+        cat = prateleira.catalogo()
+        chave = tuple(norm(" ".join(str(p or "") for p in palavras).replace("-", " ")).split())
+        c = cat["indice"]["pt"].get(chave) if len(chave) > 1 else None
+        return bool(c and not cat["conceitos"].get(c, {}).get("classe"))
+    except Exception:  # noqa: BLE001 - régua de apoio nunca derruba a montagem
+        return False
+
+
 def coisa_concreta(palavra) -> bool:
     """A palavra dita, sozinha, nomeia algo que se vê (carne, ceia, brasa)? Vale o dicionário de busca e a prateleira da casa; gente, lugar
     e sentimento não contam. Na dúvida, não: aqui o engano só faz a imagem entrar na palavra dela em vez do começo da frase."""
