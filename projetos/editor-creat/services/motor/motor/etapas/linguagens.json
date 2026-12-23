@@ -107,7 +107,8 @@
      "deriva",
      "troca_eixo"
     ],
-    "punch_no_auge": true
+    "punch_no_auge": true,
+    "viva": true
    },
    "fx_pico": "bloom",
    "densidade": {
@@ -120,6 +121,14 @@
      "db": 10,
      "desce": 0.4,
      "sobe": 0.55
+    },
+    "hoje": {
+     "musica_db": -11,
+     "ducking": {
+      "db": 6,
+      "desce": 0.25,
+      "sobe": 0.32
+     }
     }
    },
    "trilha": {
@@ -354,7 +363,8 @@
      "parado",
      "afastar"
     ],
-    "punch_no_auge": true
+    "punch_no_auge": true,
+    "viva": true
    },
    "fx_pico": "bloom",
    "densidade": {
@@ -367,6 +377,14 @@
      "db": 9,
      "desce": 0.3,
      "sobe": 0.45
+    },
+    "hoje": {
+     "musica_db": -10.5,
+     "ducking": {
+      "db": 6,
+      "desce": 0.25,
+      "sobe": 0.32
+     }
     }
    },
    "trilha": {

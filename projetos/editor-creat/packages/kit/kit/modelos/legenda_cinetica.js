@@ -34,11 +34,16 @@
 //   fonte, fonteChave: cortes de assets/fonts/fontes.json      caixa, caixaChave: "baixa" (padrão) | "alta" | "natural"
 //   espaco, espacoChave: letter-spacing em em ("0em")          balanco: quanto a linha foge do centro (0.7; 0 = centrada)
 //   cor (branca), corContorno, contorno (em), sombra, corSombra: ver cssEstilo em destaque.js      inclinar: graus da chave (0 a 4)
+//   23/12 (a letra do filme, motor/etapas/tipografia.vestir; também só com `fonte`):
+//   inteira: true -> as palavras da camada são UMA página, desenhada como chegou (o motor já dividiu a fala)
+//   vao: espaço entre duas palavras, em em (0.32), o mesmo dentro e fora da cola: contorno grosso pede mais ar
+//   entrelinha: passo entre linhas em em (1.12)      escalaCor: quanto a palavra em cor cresce (1)
+//   corVoz2: a cor das palavras de quem fala de trás da câmera (palavras[].voz = 2)
 export const CURTAS = new Set(["a", "o", "as", "os", "e", "é", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas",
   "um", "uma", "que", "pra", "pro", "se", "eu", "me", "te", "ao", "à", "às", "aos", "por", "com", "sem", "mas", "nem", "já", "só"]);
 export const COLA = 0.45;   // a curta cola na seguinte se a seguinte começa até 0,45 s depois
 const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-import { destaqueDaPagina, luminancia, contornoPara, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo } from "../destaque.js";
+import { destaqueDaPagina, luminancia, contornoPara, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo, corLegivel } from "../destaque.js";
 import { corte, fonteCss, em, emCaixa, tintaCorte } from "../fontes.js";
 
 import { paginar, colas, vazia, linhas as quebrarLinhas } from "../sentido.js";
@@ -76,14 +81,14 @@ export default async function legenda_cinetica(ctx, c) {
     const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
     if (m) { chave = true; t = m[1] + m[2]; }
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);
-    return { t: cru ? t : e.fonte || reta ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, cor: !!w.cor, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+    return { t: cru ? t : e.fonte || reta ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, cor: !!w.cor, voz: w.voz, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
   }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
   if (!cruas.length) return;
   cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
 
   // 2) páginas pelo sentido (22/12), sobre o texto como veio (a caixa alta do estilo não entra na conta): frase inteira quando
   //    cabe, corte na vírgula, nada separado do que anda junto, pausa > 0,45 s, pontuação final e segunda chave
-  const porSentido = paginar(cruas.map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w })), porPagina, { marcas: p.marcas ?? [] })
+  const porSentido = e.inteira ? [cruas.map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w }))] : paginar(cruas.map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w })), porPagina, { marcas: p.marcas ?? [] })
     .filter((pag) => !pag.every((w) => vazia(w.t)));
 
   // 3) cola dentro da página: curta + seguinte (não chave, sem pontuação no meio, até 0,45 s) viram UMA unidade, nascida no
@@ -127,11 +132,15 @@ export default async function legenda_cinetica(ctx, c) {
   const larg = Math.min(W * (p.largura ?? 0.78), R - L);
   const pL = cx - larg / 2, pR = cx + larg / 2;
   const hb = tam * 1.08;           // caixa de uma palavra pequena (line-height 1.08)
-  const passo = tam * 1.12;        // linhas coladas, como bloco
+  const passo = tam * (e.entrelinha ?? 1.12);        // linhas coladas, como bloco (o contorno grosso da letra do filme abre mais)
   const degrau = reta ? 0 : tam * 0.22;       // a 2ª palavra da linha sobe um degrau (com `reta`, não)
   const folgaK = tam * 0.12;       // respiro entre pequenas e chave
-  const vao = tam * 0.32;          // vão entre duas palavras da mesma linha
+  const vao = tam * (F && e.vao != null ? e.vao : 0.32);          // vão entre duas palavras da mesma linha
   const LS = F ? em(e.espaco) + "em" : "-0.035em", LSK = FK ? em(e.espacoChave ?? e.espaco) + "em" : "-0.055em";
+
+  // 23/12 (a letra do filme): a unidade é feita de palavras medidas uma a uma, com o mesmo vão e a que vende maior
+  const escCor = F ? e.escalaCor ?? 1 : 1, porPalavra = !!F && (e.vao != null || escCor !== 1);
+  const medirU = (u) => (porPalavra ? u.partes.reduce((s, x) => s + medir(x.t, tam * (x.cor ? escCor : 1), LS), 0) + vao * (u.partes.length - 1) : medir(u.t, tam, LS));
 
   // 23/12 (`semSolta`): a linha é decidida palavra a palavra e as unidades (a cola) são feitas dentro de cada linha
   if (p.semSolta) paginas.forEach((pag, n) => {
@@ -139,7 +148,7 @@ export default async function legenda_cinetica(ctx, c) {
     let r = 0;
     for (const lado of k < 0 ? [pag] : [pag.slice(0, k), [pag[k]], pag.slice(k + 1)]) {
       const ws = lado.flatMap((w) => w.partes).map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w }));
-      const mede = (a, b) => { const us = unidades(ws.slice(a, b)); return us.reduce((s, u) => s + medir(u.t, tam, LS), 0) + vao * (us.length - 1); };
+      const mede = (a, b) => { const us = unidades(ws.slice(a, b)); return us.reduce((s, u) => s + medirU(u), 0) + vao * (us.length - 1); };
       for (const [a, b] of k >= 0 && lado[0] === pag[k] ? [[0, 1]] : quebrarLinhas(ws, mede, larg)) { nova.push(...unidades(ws.slice(a, b)).map((u) => ({ ...u, linha: r }))); r++; }
     }
     nova[0].i = nasce;
@@ -199,7 +208,7 @@ export default async function legenda_cinetica(ctx, c) {
         const cabe = Math.floor(((R - L - 8) / w100) * 100);
         sk = Math.min(cabe, Math.max(tam * 1.8, Math.min(tamK, Math.floor((alvo / w100) * 100))));
         w.w = medir(w.t, sk, LSK, true); w.h = sk * 0.96;
-      } else { w.w = medir(w.t, tam, LS); w.h = hb; }
+      } else { w.w = medirU(w); w.h = hb; }
     });
 
     // layout: pequenas antes da chave acima, depois abaixo; sem chave, um bloco só; tudo ancorado no centro da chave
@@ -219,6 +228,9 @@ export default async function legenda_cinetica(ctx, c) {
     }
     lD.forEach((ln) => { const d = ln.length === 2 ? degrau : 0; porLinha(ln, r++, y + d); y += passo + d; });
 
+    // 23/12 (a letra do filme): a linha entra inteira e centrada, na primeira palavra dela, e cada palavra pulsa na vez dela. Palavra por palavra, o
+    // lugar das que faltavam ficava vazio e a linha aparecia torta («FAZER / SUA ____»)
+    if (porPalavra) for (const ln of [...lA, ...lD]) for (const w of ln) w.nasce = ln[0].i;
     // centraliza o bloco em y e prende na zona segura
     const topo = Math.min(...pag.map((w) => w.y)), base = Math.max(...pag.map((w) => w.y + w.h));
     let dy = H * (p.y ?? 0.6) - (topo + base) / 2;
@@ -243,11 +255,16 @@ export default async function legenda_cinetica(ctx, c) {
       const s = el("span", "mk-palavra mk-leg " + (ehK ? "mk-lc-k" : "mk-lc-p"), caixa, css);
       // 23/12 (o filme aprovado da produção): a palavra que vende sai na cor de destaque, no MESMO tamanho da linha. Só a palavra, não
       // o artigo colado nela
-      if (!ehK && w.partes?.some((x) => x.cor)) {
+      if (!ehK && (porPalavra || w.partes?.some((x) => x.cor))) {
         w.partes.forEach((x, m) => {
-          if (m) s.append(" ");
+          if (m && !porPalavra) s.append(" ");
           const b = document.createElement("span");
           b.textContent = x.t;
+          if (porPalavra) {
+            if (m) b.style.marginLeft = vao + "px";
+            if (x.cor && escCor !== 1) Object.assign(b.style, { fontSize: escCor + "em", lineHeight: "0" }, cssEstilo(tam * escCor, ctBase, e));
+            if (x.voz === 2 && e.corVoz2) b.style.color = corLegivel(corDoNome(e.corVoz2, corBase), ctBase);
+          }
           // cor de marca escura sobre o contorno preto da linha não se lê: fica branca como o resto
           const v = doEstilo?.cor ?? dq.cor;
           if (x.cor && (doEstilo ? doEstilo.contorno : contornoPara(v)) === ctBase) b.style.color = v;
@@ -255,13 +272,14 @@ export default async function legenda_cinetica(ctx, c) {
         });
       } else s.textContent = w.t;
       const sai = j < pag.length - 1 ? pag[j + 1].i : fim;
-      s.dataset.i = w.i; s.dataset.f = sai;
+      const nasce = w.nasce ?? w.i;
+      s.dataset.i = nasce; s.dataset.f = sai;
       if (ehK) s.dataset.n = `${n}`;
       if (ehK && gira) tl.set(s, { rotation: gira }, c.de);
 
       // nasce visível no tempo exato (opacidade 1 desde o primeiro quadro)
       tl.set(s, { opacity: 0 }, c.de);
-      tl.set(s, { opacity: 1 }, w.i);
+      tl.set(s, { opacity: 1 }, nasce);
       if (ehK && p.letras) {
         porLetra.push({ s, w, caixa, n });
         cueChaves.push(w.i);
@@ -272,9 +290,13 @@ export default async function legenda_cinetica(ctx, c) {
         tl.fromTo(s, { scale: 1.18 }, { scale: 1, duration: 0.12, ease: EASE.chegadaForte, immediateRender: false }, w.i);
         cueChaves.push(w.i);
       } else {
-        // pequena: sobe 14 px e assenta, sem fade nem blur
-        tl.fromTo(s, { y: 14, scale: 1.06 }, { y: 0, scale: 1, duration: 0.15, ease: EASE.chegadaForte, immediateRender: false }, w.i);
-        if (j < pag.length - 1) tl.to(s, { opacity: 0.92, duration: 0.1, ease: "none", immediateRender: false }, sai);
+        // pequena: sobe 14 px e assenta, sem fade nem blur. A letra do filme pula (cresce, passa um pouco e assenta) e fica acesa
+        if (porPalavra) {
+          tl.fromTo(s, { y: 16, scale: 0.72 }, { y: 0, scale: 1, duration: 0.2, ease: "back.out(2.2)", immediateRender: false }, nasce);
+          if (w.i > nasce + 0.2) tl.fromTo(s, { scale: 1 }, { scale: 1.09, duration: 0.07, ease: "power1.out", yoyo: true, repeat: 1, immediateRender: false }, w.i);
+        }
+        else tl.fromTo(s, { y: 14, scale: 1.06 }, { y: 0, scale: 1, duration: 0.15, ease: EASE.chegadaForte, immediateRender: false }, w.i);
+        if (j < pag.length - 1 && !porPalavra) tl.to(s, { opacity: 0.92, duration: 0.1, ease: "none", immediateRender: false }, sai);
       }
     });
   });

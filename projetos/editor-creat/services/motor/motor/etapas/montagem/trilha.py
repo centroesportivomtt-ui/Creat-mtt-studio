@@ -591,9 +591,22 @@ def som(nome: str, biblioteca: str | None) -> tuple[np.ndarray, str]:
     return _SFX[chave]
 
 
-def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray, dict]:
+def no_agudo(x: np.ndarray, alvo_db: float) -> np.ndarray:
+    """23/12: a gravação do que se vê (chiado, faca, sal) no nível em que ela é OUVIDA: a energia acima de 5 kHz vai para `alvo_db` no filme
+    pronto (a voz já entra no mix a -14 LUFS: o master quase não mexe). O corpo abaixo de 1,8 kHz desce 8 dB: ali mora a voz, e o que faz a boca salivar está em cima."""
+    from scipy.signal import butter, sosfilt
+    x = x - 0.6 * sosfilt(butter(2, 1800, "lp", fs=SR, output="sos"), x, axis=0).astype(np.float32)
+    h = sosfilt(butter(4, 5000, "hp", fs=SR, output="sos"), x.mean(1))
+    n = max(1, len(h) // int(0.05 * SR))
+    q = np.sqrt(np.mean(h[:n * (len(h) // n)].reshape(n, -1) ** 2, axis=1))
+    g = 10 ** (alvo_db / 20) / max(1e-6, float(np.percentile(q, 60)))
+    return (x * min(g, 0.4 / max(1e-6, float(np.abs(x).max())))).astype(np.float32)
+
+
+def montar_sfx(edl: dict, biblioteca: str | None, cfg=None, apoio: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """Os efeitos do filme numa pista. 22/12: o item com `real` toca a GRAVAÇÃO dele (motor/sfx_gravados.py, só do cache) com o
-    pico no instante do som; sem ela no cache toca o `som` antigo, e o relatório diz quais foram na reserva."""
+    pico no instante do som; sem ela no cache toca o `som` antigo, e o relatório diz quais foram na reserva. 23/12: o som do que se vê com
+    nível próprio (`real.agudo`) vai para a pista `apoio`, que o mix não abaixa sob a fala."""
     from motor import sfx_gravados as SFXG
     N = int(round(edl["duracao"] * SR))
     fx = np.zeros((N, 2), np.float32)
@@ -623,6 +636,9 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray,
             x[-r:] *= np.linspace(1, 0, r, dtype=np.float32)[:, None]
         pan = float(c.get("pan", 0) or 0)
         g = 10 ** ((float(c.get("g", -8)) - 1.0) / 20)
+        agudo = (c.get("real") or {}).get("agudo") if gr is not None and apoio is not None else None
+        if agudo is not None:
+            x, g = no_agudo(x, float(agudo)), 1.0
         x = x * g * np.array([np.sqrt(0.5 - pan / 2) * 1.414, np.sqrt(0.5 + pan / 2) * 1.414], np.float32)
         t_som = c["t"] + 1 / fps                            # 1 quadro depois: o som casa com o quadro do corte
         if c.get("ancora") == "fim":                        # riser (sfx_variado): o som TERMINA no corte
@@ -641,7 +657,7 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None) -> tuple[np.ndarray,
             i = 0
         n = min(len(x), N - i)
         if n > 0:
-            fx[i:i + n] += x[:n]
+            (fx if agudo is None else apoio)[i:i + n] += x[:n]
         if c.get("transicao"):
             transicoes.append({"t": c["t"], "som": c["som"], "tipo": c["transicao"].get("tipo"), "origem": origem,
                                **({"gravacao": c["real"].get("nome")} if gr is not None else {})})

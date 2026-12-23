@@ -23,6 +23,8 @@ import os
 import pathlib
 import shutil
 
+import numpy as np
+
 from motor.etapas import ErroDefinitivo
 from motor.etapas.montagem import cortes as CORTES
 from motor.etapas.montagem import mix as MIX
@@ -131,7 +133,8 @@ def montar_audio(edl: dict, fontes, cfg, pasta, *, cronometro=None) -> dict:
         arquivos[f["chave"]] = a
     trilha, rel_tr = cronometro("trilha", TR.montar_trilha, edl, arq_tr, arquivos)
     from motor import biblioteca as BIB
-    sfx, rel_sfx = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)), cfg)
+    apoio = np.zeros((int(round(edl["duracao"] * SR)), 2), np.float32) if any((c.get("real") or {}).get("agudo") for c in edl.get("sfx") or []) else None
+    sfx, rel_sfx = TR.montar_sfx(edl, getattr(cfg, "som", "") or os.environ.get("MK_SOM") or str(BIB.pasta_sfx(cfg)), cfg, apoio)
     pista, rel_reais = None, None
     if edl.get("sons_reais"):                           # som real (M6): só o que já está no cache, nunca a rede
         from motor import sons_reais as SONS
@@ -145,7 +148,7 @@ def montar_audio(edl: dict, fontes, cfg, pasta, *, cronometro=None) -> dict:
             except Exception as e:  # noqa: BLE001 - conta que quebra na pista não derruba o áudio: sai sem os sons reais
                 pista, rel_reais = None, {"sons": [], "erro": f"{type(e).__name__}: {str(e)[:120]}"}
         rel_reais = rel_reais or {"sons": []}
-    rel_mix = cronometro("mix", MIX.mixar, edl, voz, trilha, sfx, fontes, pasta / "audio", cfg, reais=pista)
+    rel_mix = cronometro("mix", MIX.mixar, edl, voz, trilha, sfx, fontes, pasta / "audio", cfg, reais=pista, apoio=apoio)
     shutil.rmtree(pasta / "tmp_audio", ignore_errors=True)
     return {"voz": rel_voz, "trilha": rel_tr, "sfx": rel_sfx, **({"reais": rel_reais} if rel_reais is not None else {}), **rel_mix}
 

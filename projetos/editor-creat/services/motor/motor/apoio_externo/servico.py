@@ -50,6 +50,7 @@ class Apoio:
         self.rede, self._vz, self._gerar = rede or Rede(), vetorizador, gerador or geracao.gerar
         self.raiz = pasta_cache(cfg)
         self._brutos: dict[str, dict] = {}
+        self.prazo: float | None = None                      # até quando (monotonic) os arquivos de um filme podem ser baixados (`abrir_prazo`)
         from motor.etapas.montagem import formatos as FMT
         self.fmt = FMT.dimensoes(self.pedido.get("formato"))
 
@@ -57,6 +58,11 @@ class Apoio:
         """Há banco de imagem COM CHAVE neste servidor? Os abertos (Commons, Openverse) são procurados mesmo sem ele, mas têm pouca
         coisa e recusam muito: o diretor não pode contar com eles (direcao.acervo_para_prompt)."""
         return any(p.com_chave for r in provedores.todos(self.cfg, self.rede) for p in r)
+
+    def abrir_prazo(self) -> None:
+        """23/12: os arquivos de um filme vinham um por um, até 60 s cada: com 14 vídeos e rede lenta eram vários minutos sem ninguém saber. Dali em
+        diante o que não chegou em EDITOR_APOIO_BAIXAR_S não entra: a tela fica com quem fala."""
+        self.prazo = time.monotonic() + num("EDITOR_APOIO_BAIXAR_S", 240)
 
     def da_prateleira(self) -> str:
         """Os nomes do que a prateleira da casa tem, para o diretor pedir pelo nome; vazio com ela desligada."""
@@ -93,12 +99,19 @@ class Apoio:
             if porque:
                 out[i] = (None, porque)
                 pend.remove(i)
+        # 23/12: vídeo antes de foto. O da casa responde na hora; onde ela só tem foto e há banco com chave, a foto fica de reserva enquanto
+        # o banco procura um vídeo (antes a foto da casa tirava a frase da fila e o banco nem era perguntado)
+        tem_banco, reserva = self.tem_banco(), {}
         for i in list(pend):
             f = self._na_prateleira(itens[i], vistos)
-            if f is not None:
-                vistos.add(f["id"])
-                out[i] = (f, "")
-                pend.remove(i)
+            if f is None:
+                continue
+            vistos.add(f["id"])
+            if f["tipo"] == "imagem" and tem_banco:
+                reserva[i] = f
+                continue
+            out[i] = (f, "")
+            pend.remove(i)
         falhas: list[str] = []
         # por frase: um banco COM CHAVE respondeu? alguma falha impediu de saber se ele tem a cena? Só o primeiro sem o segundo abre a
         # vez da imagem por IA (servico._por_ia)
@@ -122,12 +135,20 @@ class Apoio:
                     e["impedido"] = True
                 notas = [self._por_texto(x, cs) for x, cs in zip(frases, cands)]
             for i, fichas in zip(list(pend), notas):
-                f = next((f for f in fichas if f["id"] not in vistos), None)
+                f = next((f for f in fichas if f["id"] not in vistos and (i not in reserva or f["tipo"] == "video")), None)
+                if f is None and i in reserva:
+                    out[i] = (reserva.pop(i), "")
+                    pend.remove(i)
+                    continue
                 if f is not None:
                     vistos.add(f["id"])
                     self._guardar(f["id"], {"ficha": f, "achado": self._brutos[f["id"]]})      # só a escolhida pode ser baixada
                     out[i] = (f, "")
                     pend.remove(i)
+        for i, f in reserva.items():                         # o prazo acabou antes de o banco responder
+            if i in pend:
+                out[i] = (f, "")
+                pend.remove(i)
         reservadas = 0
         for i in pend:
             f, motivo = self._por_ia(itens[i], reservadas, vistos, estado[i])
@@ -139,15 +160,17 @@ class Apoio:
                 out[i] = (None, f"{out[i][1]} ({'; '.join(dict.fromkeys(falhas))[:160]})")
         return out
 
-    def _na_prateleira(self, x: dict, vistos: set, site_fora: str | None = None) -> dict | None:
+    def _na_prateleira(self, x: dict, vistos: set, *, tipo: str | None = None) -> dict | None:
         """A imagem da casa para esta frase (prateleira.py), já conferida no recorte: nem prévia nem modelo. Site que pediu para esperar,
-        ou que acabou de falhar (`site_fora`), fica de fora."""
+        ou que acabou de não responder (`_baixar`), fica de fora. `tipo`: só "video" ou só "imagem". `x.situacao`: a ficha leva a marca (AF.nao_serve_mais)."""
         if not prateleira.ligada():
             return None
         try:
             for m in prateleira.candidatos(x, projeto=self.projeto, cfg=self.cfg, produtos=x.get("produtos")):
+                if tipo and m["tipo"] != tipo:
+                    continue
                 a, site = prateleira.achado(m), urllib.parse.urlsplit(m["url"]).hostname
-                if site == site_fora or self.rede.descansando(site):
+                if self.rede.descansando(site):
                     continue
                 # no filme deitado a foto em pé vira uma faixa: não serve. O contrário serve, porque a ficha diz onde está o assunto
                 if (self.fmt["w"] > self.fmt["h"] and a["w"] < a["h"]) or self._fid(a) in vistos or not licencas.permitida(a):
@@ -155,19 +178,20 @@ class Apoio:
                 v = preparo.variante(a, self.fmt, ARQUIVO_MAX_MB)
                 if v is None:
                     continue
-                f = self._ficha({**a, "variante": v}, x, 1.0)
-                self._guardar(f["id"], {"ficha": f, "achado": self._brutos[f["id"]], "frase": {k: x[k] for k in ("busca", "busca_en", "palavra", "produtos") if x.get(k)}})
+                f = {**self._ficha({**a, "variante": v}, x, 1.0), **({"situacao": True} if x.get("situacao") else {})}
+                self._guardar(f["id"], {"ficha": f, "achado": self._brutos[f["id"]], "frase": {k: x[k] for k in ("busca", "busca_en", "palavra", "produtos", "situacao") if x.get(k)}})
                 return f
         except Exception as e:  # noqa: BLE001 - ficha torta, disco: a frase segue para os bancos de fora
             log.warning("prateleira: a frase não foi atendida (%s: %s)", type(e).__name__, e)
         return None
 
     def outra(self, f: dict, vistos) -> dict | None:
-        """A ficha da prateleira não veio: outra imagem do mesmo conceito, de outro site. None quando não é da prateleira ou não há."""
+        """A ficha da prateleira não veio: outra imagem do mesmo conceito (de outro site, se o dela não respondeu). None quando não é da
+        prateleira ou não há."""
         p = self._guardado(f)
         if f.get("provedor") != prateleira.PROVEDOR or not p.get("frase"):
             return None
-        return self._na_prateleira(p["frase"], {*vistos, f["id"]}, urllib.parse.urlsplit(str(((p.get("achado") or {}).get("variante") or {}).get("url"))).hostname)
+        return self._na_prateleira(p["frase"], {*vistos, f["id"]})
 
     def _por_ia(self, x: dict, reservadas: int, vistos: set, estado: dict) -> tuple[dict | None, str]:
         """A IA nunca é saída de erro: só com ela ligada E um banco com chave tendo respondido, sem falha nenhuma, que não tem a cena."""
@@ -306,6 +330,8 @@ class Apoio:
              "w": w, "h": h, "dur": round(dur - (0.1 if a["tipo"] == "video" else 0), 2), "licenca": a["licenca"], "autor": a.get("autor"),
              "pagina": a.get("pagina"), "busca": str(x.get("busca") or "")[:80],
              "busca_en": str(x.get("busca_en") or "")[:80] or None, "nota": round(nota, 3)}
+        if a["tipo"] == "video":
+            f["trecho"] = "melhor"                          # 23/12: entra o melhor pedaço, não o começo do arquivo (a ficha de antes remonta do começo)
         f = {k: y for k, y in f.items() if y is not None}
         self._brutos[fid] = {k: y for k, y in a.items() if k != "variantes"}
         return f
@@ -387,6 +413,12 @@ class Apoio:
         g = self._guardado(f).get("ficha")
         if not fonte.valida(g) or any(g.get(k) != f.get(k) for k in ("id", "chave", "provedor", "ref", "tipo", "licenca", "w", "h", "dur")):
             return None
+        if "luz" not in g:                                   # escolhida de novo depois de baixada: o que se mediu está no registro ao lado do arquivo
+            try:
+                medido = (self.arm.ler_json(self._registro(g), padrao={}) or {}).get("ficha") or {}
+            except Exception:  # noqa: BLE001 - sem registro, vale a ficha
+                medido = {}
+            g = {**g, **{k: medido[k] for k in ("luz", "parado") if k in medido}}
         return dict(g)
 
     # ------------------------------------------------------------ materializar
@@ -408,7 +440,7 @@ class Apoio:
                     tam.append(prov.tamanho(k) if prov is not None else self.arm.caminho(k).stat().st_size)
                 except Exception:  # noqa: BLE001, S112 - sumiu no meio: não conta
                     continue
-        n, mb = int(num("EDITOR_APOIO_FILME_MAX", 20)), num("EDITOR_APOIO_FILME_MB", 250)
+        n, mb = int(num("EDITOR_APOIO_FILME_MAX", 45)), num("EDITOR_APOIO_FILME_MB", 350)
         if len(tam) + 1 > n:
             raise ErroApoio(f"o filme já tem {n} arquivos de fora")
         if sum(tam) + novos > mb * (1 << 20):
@@ -435,17 +467,19 @@ class Apoio:
         else:
             self.arm.gravar_bytes(chave, alvo.read_bytes())
 
-    def materializar(self, f: dict) -> None:
-        """Garante o arquivo da ficha no armazenamento do projeto. Levanta ErroApoio com o motivo; nada fica pela metade."""
+    def materializar(self, f: dict) -> dict:
+        """Garante o arquivo da ficha no armazenamento do projeto. -> a ficha, com o que só o arquivo na mão diz (`parado`, `luz`). Levanta
+        ErroApoio com o motivo; nada fica pela metade."""
         g = self.conferir(f)
         if g is None:
             raise ErroApoio("a ficha do apoio não confere com a que o editor guardou")
         f, p = g, self._guardado(f)
         da_casa = f["provedor"] == prateleira.PROVEDOR
         if self.arm.existe(f["chave"]):
-            return
+            return f
         a = p.get("achado") or {}
-        alvo = self.raiz / "arquivos" / f"{f['id']}_{f['w']}x{f['h']}.mp4"
+        marcado = prateleira.comeco(f["ref"]) if da_casa and f.get("trecho") else None
+        alvo = self.raiz / "arquivos" / f"{f['id']}_{f['w']}x{f['h']}{'' if not f.get('trecho') else '_m' if marcado is None else f'_{marcado:.1f}'}.mp4"
         alvo.parent.mkdir(parents=True, exist_ok=True)
         bruto = alvo.with_name(f"{alvo.stem}.{os.getpid()}.bruto")
         try:
@@ -456,7 +490,12 @@ class Apoio:
                     self._gerar(self.cfg, self.arm, self.projeto, p["busca"], p.get("busca_en"), bruto, razao=self._razao())
                 else:
                     self._baixar(a, bruto, f["ref"] if da_casa else None)
-                preparo.clipe(bruto, alvo, tipo=f["tipo"], w=int(f["w"]), h=int(f["h"]), dur=float(f["dur"]), cfg=self.cfg)
+                ini = 0.0
+                if f.get("trecho"):
+                    ini = preparo.melhor_pedaco(bruto, float(f["dur"])) if marcado is None else min(marcado, max(0.0, preparo.duracao(bruto) - float(f["dur"]) - 0.1))
+                preparo.clipe(bruto, alvo, tipo=f["tipo"], w=int(f["w"]), h=int(f["h"]), dur=float(f["dur"]), cfg=self.cfg, ini=ini)
+            f.update(luz=preparo.luz(alvo, *fonte.foco(f)[:2], self.fmt["w"] / self.fmt["h"]), parado=f["tipo"] == "video" and preparo.parado(alvo))
+            f = {k: y for k, y in f.items() if y is not None and y is not False}
             self._teto_do_filme(alvo.stat().st_size)
             self._por_no_projeto(alvo, f["chave"])
         except ErroApoio:
@@ -469,6 +508,8 @@ class Apoio:
         finally:
             bruto.unlink(missing_ok=True)
         reg = licencas.ficha({**a, "provedor": f["provedor"], "id": f.get("ref") or f["id"], "licenca": f["licenca"]})
+        p = {**p, "ficha": f}
+        self._guardar(f["id"], p)
         # a ficha e o endereço ficam ao lado do arquivo: se ele sair na limpeza e o filme voltar a precisar dele, baixa de novo
         self.arm.gravar_json(self._registro(f), {**reg, "arquivo": f["chave"], "url_arquivo": (a.get("variante") or {}).get("url"),
                                                  **({"declaracao_url": a["declaracao_url"]} if a.get("declaracao_url") else {}),
@@ -477,12 +518,16 @@ class Apoio:
         if da_casa:
             prateleira.usou(self.cfg, f["ref"], self.projeto)
         limpar_cache(self.raiz)
+        return f
 
     def _baixar(self, a: dict, bruto: pathlib.Path, ref: str | None) -> None:
         """Da prateleira, o arquivo só entra se for byte a byte o que foi olhado; o que não veio ou mudou descansa, e o próximo filme pega
         outro do mesmo conceito. Banco que pediu para esperar não é defeito do item."""
         try:
-            self.rede.baixar(a["variante"]["url"], bruto, teto_mb=ARQUIVO_MAX_MB)
+            resta = self.prazo - time.monotonic() if self.prazo else 60.0
+            if resta < 3:
+                raise ErroApoio("o tempo de baixar as imagens deste filme acabou")
+            self.rede.baixar(a["variante"]["url"], bruto, teto_mb=ARQUIVO_MAX_MB, tempo_s=min(60.0, resta))
             if ref:
                 with open(bruto, "rb") as g:
                     veio = hashlib.file_digest(g, "sha256").hexdigest()
@@ -490,7 +535,10 @@ class Apoio:
                     raise ErroRede("a imagem da prateleira mudou na origem (o sha256 não confere)")
         except ErroRede as e:
             if ref and not isinstance(e, Recuo):
-                prateleira.descansar(self.cfg, ref, mudou="sha256" in str(e) or "respondeu 4" in str(e))
+                mudou = "sha256" in str(e) or "respondeu 4" in str(e)
+                prateleira.descansar(self.cfg, ref, mudou=mudou)
+                if not mudou:                                # 23/12: o site não respondeu; os outros vídeos do filme não esperam o mesmo tempo, um por um
+                    self.rede.recuar(urllib.parse.urlsplit(a["variante"]["url"]).hostname)
             raise
 
     def _razao(self) -> str:

@@ -4138,7 +4138,7 @@ def abrir_lugar_ao_cartao(edl: dict, it: dict, e: dict, motivo: str, fontes=None
 def marcar_nucleo(edl: dict) -> list[str]:
     """Itens do núcleo que saíram do filme viram risco da versão, em frase simples (a produção decide). -> os riscos novos."""
     itens = [i for i in (edl.get("origem") or {}).get("itens_pedido") or [] if isinstance(i, dict)]
-    fora = [i for i in itens if i.get("desistido") and i.get("efeito") == "janela_tela"]
+    fora = [i for i in itens if i.get("desistido") and i.get("efeito") == "janela_tela" and not i.get("de_proposito")]
     textos = [i for i in itens if i.get("efeito") in NUCLEO_TEXTO]
     if textos and all(i.get("desistido") for i in textos):
         fora += textos

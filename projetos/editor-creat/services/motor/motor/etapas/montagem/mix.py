@@ -23,7 +23,7 @@ import pathlib
 
 import numpy as np
 
-from motor.etapas.montagem.comum import CODEC_AUDIO, SR, Fontes, ler_audio
+from motor.etapas.montagem.comum import CODEC_AUDIO, SR, Fontes, ler_audio, montagem_de_hoje
 
 MARGEM_CODEC = 0.3          # dB abaixo de master.tp que o áudio DEPOIS do AAC precisa ficar (a conferência mede o filme)
 PASSADAS_CODEC = 4          # ida e volta pelo codec, no máximo; a última garantia é ganho global
@@ -358,6 +358,24 @@ def niveis_da_cama(pecas: list[dict], fundos: dict) -> dict:
     return {i: round(min(float(f) + CAMA_FOLGA_DB, TETO_CAMA_DB), 1) for i, f in (fundos or {}).items()}
 
 
+SALA_NA_PAUSA_DB, SALA_SOBE_MAX_DB = -41.0, 12.0
+
+
+def sala_na_pausa(amb: np.ndarray, edl: dict, N: int) -> np.ndarray:
+    """23/12: onde a música se cala para a piada, o som da sala sobe até SALA_NA_PAUSA_DB. O vazio de -52 dB por meio segundo soava como falha no celular;
+    no filme aprovado a pausa nunca passa de -45 dB."""
+    trechos = [(float(a), float(b)) for a, b in (edl.get("trilha") or {}).get("cala") or []]
+    atual = _rms_mono_db(amb) if trechos else 0.0
+    sobe = min(SALA_SOBE_MAX_DB, SALA_NA_PAUSA_DB - atual)
+    if not trechos or sobe <= 0.5 or atual < -75:
+        return amb
+    tt = np.arange(N) / SR
+    k = np.zeros(N, np.float32)
+    for a, b in trechos:
+        k = np.maximum(k, np.interp(tt, [a - 0.1, a + 0.1, b - 0.1, b + 0.15], [0.0, 1.0, 1.0, 0.0]).astype(np.float32))
+    return (amb * (10 ** (sobe * k / 20))[:, None]).astype(np.float32)
+
+
 def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int) -> tuple[np.ndarray, dict]:
     """A cama de ambiente (tom de sala + piso rosa) segue o fundo de cada trecho de fala (fundo local, no máximo TETO_CAMA_DB) e,
     sem tom de sala, nasce do fundo de cada fonte. Devolve (cama, relatório "cama")."""
@@ -496,10 +514,11 @@ def som_direto(edl: dict, fontes: Fontes, N: int, cfg=None, ambiente_em=None) ->
 
 
 def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes: Fontes, saida: pathlib.Path, cfg=None,
-          reais: dict | None = None, codec=None) -> dict:
+          reais: dict | None = None, codec=None, apoio: np.ndarray | None = None) -> dict:
     """Soma voz + cama + SFX (cartões, transições, pixelado, chips) + tom de sala + som direto (+ sons reais), leva a -14 LUFS e
     passa SEMPRE pelos dois limitadores no fim, depois de tudo somado e do fade: pico real do mix (teto - 0,8 dB) e pico real
-    medido depois do codec (teto - MARGEM_CODEC). `codec` troca a ida e volta do AAC (testes)."""
+    medido depois do codec (teto - MARGEM_CODEC). `codec` troca a ida e volta do AAC (testes). `apoio`: o som do que se vê já no nível do
+    filme pronto (trilha.no_agudo): entra sem ducking, e quem cede lugar à voz é a música."""
     import pyloudnorm as pyln
     import soundfile as sf
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
@@ -556,7 +575,7 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
     # folga extra onde a voz está fraca: cama desce até a voz ficar >= 9 dB acima na banda da fala
     sosb = butter(2, [250, 4000], "bp", fs=SR, output="sos")
     vb = sosfilt(sosb, voz).astype(np.float32)
-    cb = sosfilt(sosb, (trilha + fx + (rr if rr is not None else 0)).mean(1)).astype(np.float32)
+    cb = sosfilt(sosb, (trilha + fx + (rr if rr is not None else 0) + (apoio if apoio is not None else 0)).mean(1)).astype(np.float32)
     hw = int(0.2 * SR)
     nh = N // hw
     extra_max = 0.0
@@ -564,16 +583,23 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
         rv = np.sqrt(np.mean(vb[:nh * hw].reshape(nh, hw) ** 2, 1) + 1e-12)
         rc = np.sqrt(np.mean(cb[:nh * hw].reshape(nh, hw) ** 2, 1) + 1e-12)
         marg = 20 * np.log10(rv / rc)
-        extra = np.where(rv > 10 ** (-52 / 20), np.clip(9.0 - marg, 0, 6.0), 0.0)
+        # 23/12: na respiração entre duas palavras a voz está a -45 dB e a conta mandava descer mais 6 dB: a música sumia justo no buraco que ela
+        # tapa. No filme novo a folga extra só vale enquanto alguém fala (o mesmo piso do ducking)
+        piso_v = -38 if montagem_de_hoje(edl) else -52
+        extra = np.where(rv > 10 ** (piso_v / 20), np.clip(9.0 - marg, 0, 6.0), 0.0)
         extra = uniform_filter1d(maximum_filter1d(extra, 5), 4)
         ge = np.interp(tt, (np.arange(nh) + 0.5) * 0.2, 10 ** (-extra / 20)).astype(np.float32)[:, None]
         trilha, fx = trilha * ge, fx * ge
         if rr is not None:
             rr = rr * ge
         extra_max = float(extra.max())
+    if apoio is not None:
+        fx = fx + apoio
 
     amb, rel_amb = tom_de_sala(edl, fontes, N, cfg)
     amb, rel_cama = casar_cama(amb, voz, edl, N)           # 15/12: o fundo não some nem salta entre os trechos de fala
+    if montagem_de_hoje(edl):
+        amb = sala_na_pausa(amb, edl, N)
     rel_amb.update(rel_cama)
     ambiente_em = (reais or {}).get("ambiente_em") if reais is not None else None
     direto = _st(som_direto(edl, fontes, N, cfg, ambiente_em))

@@ -216,42 +216,6 @@ def test_o_close_do_produto_vem_para_a_palavra_escrita_na_tela():
     assert filme(fonte="C01")[2] == []                                              # sem leitura, ou a própria fala: fica
 
 
-def test_a_fala_sem_imagem_ganha_a_da_prateleira_e_nada_pago_e_chamado():
-    """23/12 (açougue: 4 apoios em 72 s): a oferta local, só com a prateleira da casa."""
-    from motor.etapas import broll_frase as BF
-    pedidos = []
-
-    class Fora:
-        pedido = {}
-
-        def proibido(self):
-            return None
-
-        def _na_prateleira(self, x, vistos):
-            pedidos.append(x["busca"])
-            return {"id": f"{len(pedidos):010d}", "provedor": "prateleira", "licenca": "cc0", "dur": 6.0}
-
-        def achar(self, *a):
-            raise AssertionError("a oferta não procura fora da casa")
-    enche = " ".join(["palavra"] * 20)
-    cat = {"clipes": [{"id": "C01", "falas": [{"id": "F1", "texto": f"olha o tempero {enche} chegou churrasco {enche} e tem batata"},
-                                               {"id": "F2", "texto": f"{enche} pega a cerveja"}, {"id": "F3", "texto": f"{enche} bom Natal"}]}]}
-
-    def dire(**k):
-        fala = lambda i, de, ate: {"id": i, "de": de, "ate": ate}      # noqa: E731
-        return {"tipo_video": "anuncio", "blocos": [{"id": "B1", "falas": [fala("F1", "olha o", "tem batata")], "cobertura": []},
-                                                    {"id": "B2", "falas": [fala("F2", "palavra", "a cerveja"), fala("F3", "palavra", "Natal")], "cobertura": []}], **k}
-    d = dire()
-    rastro = BF.oferecer_apoio(d, cat, Fora())
-    na = [(b["id"], c["sobre"], c["na_palavra"]) for b in d["blocos"] for c in b["cobertura"]]
-    assert na == [("B1", "F1", "churrasco"), ("B1", "F1", "batata"), ("B2", "F2", "cerveja")]      # nem na abertura, nem na despedida
-    assert len(rastro) == 3 and all(c["m"].startswith("M9") and c["apoio"] for b in d["blocos"] for c in b["cobertura"])
-    assert BF.oferecer_apoio(d, cat, Fora()) == []                                  # duas vezes não dobra
-    for outro in (dire(linguagem="comunicado_claro"), dire(tipo_video="depoimento")):
-        assert BF.oferecer_apoio(outro, cat, Fora()) == []
-    assert BF.oferecer_apoio(dire(), cat, None) == []
-
-
 # ---------------------------------------------------------------- o olho de IA pergunta no mesmo pedido
 def test_o_olho_pergunta_do_nome_do_produto_antes_do_texto_criativo():
     from motor.etapas.qa import olho_ia

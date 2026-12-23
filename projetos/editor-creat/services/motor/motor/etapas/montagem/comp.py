@@ -20,7 +20,7 @@ from motor.etapas import pessoa as PESSOA
 from motor.etapas.montagem import efeitos as EFE
 from motor.etapas.montagem import fx as FX
 from motor.etapas.montagem import maos as MAOS
-from motor.etapas.montagem.comum import CODEC_AUDIO, _sem_recurso, quadro
+from motor.etapas.montagem.comum import CODEC_AUDIO, _sem_recurso, montagem_de_hoje, quadro
 
 
 def _cv2():
@@ -1028,6 +1028,12 @@ def _compor(edl: dict, planos_res: dict, dir_overlay: str | None, mix_wav: str |
     planos = sorted(edl["planos"], key=lambda p: p["t0"])
     # 09/12: o fundo do fecho desfocado vem ANTES dos outros efeitos (a íris da aba71 abre já sobre o fundo borrado)
     efeitos = FX.efeitos_fecho(edl) + FX.preparar(list(edl.get("fx", []) or []), planos)
+    if montagem_de_hoje(edl):
+        # 23/12: o plano troca no quadro mais perto do corte, e a transição comparava o segundo exato: corte em 14,438 s, quadro em 14,433 s. Um quadro do
+        # plano novo passava por «ainda não cortou» e mostrava o plano SEGUINTE a ele, um lampejo de outra cena. O corte da transição é o do quadro
+        efeitos = [{**e, "t": quadro(float(e["t"]), FPS) / FPS - 1e-6} if e["tipo"] in ("salto", "gl", "whip", "mascara", "aba71") else e for e in efeitos]
+        # e sem o aro: o fio de cor em volta não acompanhava a silhueta e parecia recorte malfeito
+        efeitos = [{**e, "params": {"borda": [0.0, 0.0, 0.0, 0.0], **(e.get("params") or {})}} if e.get("nome") == "pessoa" else e for e in efeitos]
     saltos = [e for e in efeitos if e["tipo"] in ("salto", "gl")]
     um_cache: dict = {}
     # 16/12 (onda 5b): filtro de cor e textura do acervo (edl.acervo). Sem o campo: None, e nada abaixo muda (filme de hoje)

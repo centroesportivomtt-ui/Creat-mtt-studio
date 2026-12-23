@@ -223,3 +223,161 @@ def texto_para_prompt() -> str:
         return ""
     return ("Par tipográfico (título, apoio e preço em famílias diferentes), `tipografia` = {\"par\"}; sem ele o editor escolhe pelo assunto: "
             + "; ".join(f"{k} ({', '.join(v['serve'][:2])})" for k, v in ps.items()) + ".")
+
+
+# ---------------------------------------------------------------- 23/12: UMA LETRA NO FILME
+# O açougue aprovado à mão e o do editor, medidos lado a lado: lá, uma letra gorda só (legenda, pergunta e resposta da piada, título), a
+# maiúscula com 59 px e a palavra que vende com 70, contorno azul-escuro de 9 a 10 px para fora, amarelo vivo e azul-claro em quem fala de
+# trás da câmera. Aqui, a legenda na Inter com 3 px de contorno (some na parede branca), a palavra em mostarda, o título noutra família e
+# o rótulo numa terceira. O estilo certo já estava no acervo; ninguém garantia que o filme saísse com ele, nem que o resto o seguisse.
+# Aqui a letra é decidida UMA vez, no começo da montagem, e escrita no EDL: quem desenha, mede e confere lê o mesmo lugar.
+VAREJO_FORTE = {"id": "varejo-forte", "fonte": "lilita", "cor": "#FFFFFF", "corChave": "#FDBD02", "corContorno": "#10223E", "corVoz2": "#BCE2FF",
+                "corAuge": "#D61E28"}
+# como a legenda de encarte é escrita, qualquer que seja a fonte dela: palavra por palavra, linha reta, a que vende maior e em cor
+ENCARTE_MAIUSCULA, ENCARTE_ESCALA = 60, 1.18                 # px da maiúscula comum; quanto a palavra que vende cresce
+ENCARTE = {"reta": True, "caixa": "alta", "sombra": "suave", "vao": 0.46, "entrelinha": 1.4, "largura": 0.8, "porPagina": 5, "escalaCor": ENCARTE_ESCALA}
+CONTORNO_FORA = 9.5                                         # px do contorno para fora da letra comum no encarte...
+CONTORNO_MIN_FORA = 6.0                                     # ... e o mínimo em qualquer filme (a letra de antes tinha 3)
+CLASSES_DE_ENCARTE = ("arredondada", "cartaz", "impacto")
+SEM_ENCARTE = ("treino_energia", "tech_preciso", "vlog_leve")      # e as sérias (elementos.SERIAS): cada uma com a letra dela
+# a mesma fonte que o modelo do kit usa quando o estilo não traz fonte, agora como corte (só assim o contorno e a medida dela mudam)
+FONTE_DO_MODELO = {"legenda_cinetica": "inter_black", "legenda": "anton", "legenda_adesivo": "lilita", "legenda_cinema": "outfit"}      # (a de cinema era a Inter fina)
+CORPO_DO_MODELO = {"legenda_cinetica": 92, "legenda": 94, "legenda_adesivo": 94, "legenda_cinema": 66}
+TITULO_ENCARTE = 1.15                                      # a letra de encarte é estreita: o título cresce sem ficar mais largo que o de antes
+PRETO = "#0B0D12"
+AMARELO_VIVO, MOSTARDA = "#FFC629", (None, "", "ambar", "vermelho", "dourado", "#F5B84D")      # o âmbar de antes, lavado no branco
+
+
+def _fala(edl: dict) -> str:
+    return " ".join(str(w[2]) for w in (edl.get("legendas") or {}).get("palavras") or [] if len(w) > 2)
+
+
+def assuntos_do_edl(edl: dict) -> list[str]:
+    """`assuntos_do_filme` com o que o EDL sabe: a marca da peça, a fala, o conceito e o que está escrito na tela."""
+    o = edl.get("origem") or {}
+    marca = o.get("marca") if isinstance(o.get("marca"), dict) else {}
+    tela = [str(v) for m in edl.get("motion") or [] if isinstance(m, dict) for v in (m.get("props") or {}).values() if isinstance(v, (str, list))]
+    return assuntos_do_filme({"transcricao": _fala(edl)}, cliente=f"{marca.get('nome') or ''} {marca.get('slug') or ''}" if marca.get("dona") == "cliente" else "",
+                             direcao={"conceito": f"{o.get('conceito') or ''} {' '.join(tela)}"})
+
+
+def e_encarte(edl: dict) -> bool:
+    """O filme vende produto (anúncio de varejo ou de comida)? Evento, depoimento e recado de empresa não ganham cara de encarte, nem quando
+    o cliente é um supermercado."""
+    from motor.etapas.elementos import SERIAS
+    o = edl.get("origem") or {}
+    ling = str((o.get("linguagem") or {}).get("id") or "")
+    if ling in SERIAS + SEM_ENCARTE or not (ling == "oferta_varejo" or o.get("modelo") == "anuncio-produto"):
+        return False
+    return bool(set(assuntos_do_edl(edl)[:1]) & {"varejo", "comida"})
+
+
+def _contorno_em(fora: float, corpo: float) -> float:
+    return round(min(20.0, 2 * fora) / max(1.0, corpo), 3)
+
+
+def letra_do_filme(edl: dict) -> dict | None:
+    """{id, modelo, encarte, props: os do estilo de legenda, e as cores e o corte que os outros textos usam}; None = não há o que vestir
+    (legenda de outro mundo: HyperFrames, camada pronta do formato, estilo escuro sobre claro)."""
+    from motor.etapas.montagem import texto_caixas as TC
+    lg = edl.get("legendas") or {}
+    modelo = str(lg.get("modelo") or "legenda")
+    if modelo not in FONTE_DO_MODELO:
+        return None
+    ac = lg.get("acervo") if isinstance(lg.get("acervo"), dict) else {}
+    est = dict(ac.get("props") or {}) if ac.get("modelo") in (None, modelo) else {}
+    cortes = TC.cortes()
+    pedida = (lg.get("estilo") or {}).get("cor") if (lg.get("estilo") or {}).get("cor_de") == "direcao" else None
+    pedida = pedida.upper() if isinstance(pedida, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", pedida) else None      # a cor que o dono disse
+    if e_encarte(edl):
+        # o estilo do acervo que já é de encarte (letra gorda, contorno próprio) fica, para dois clientes não saírem iguais
+        forte = (cortes.get(est.get("fonte")) or {}).get("classe") in CLASSES_DE_ENCARTE and est.get("corContorno") and not est.get("fonteChave")
+        base = {**VAREJO_FORTE, **({"id": ac.get("id"), **{k: est[k] for k in ("fonte", "cor", "corChave", "corContorno", "corVoz2", "corAuge") if est.get(k)}}
+                                   if forte else {})}
+        corpo = round(ENCARTE_MAIUSCULA / float(cortes[base["fonte"]]["maiuscula"]))
+        props = {**ENCARTE, **{k: v for k, v in base.items() if k != "id"}, "tamanho": corpo, "contorno": _contorno_em(CONTORNO_FORA, corpo)}
+        if pedida:
+            props["corChave"] = pedida
+        return {"id": base["id"], "modelo": "legenda_cinetica", "encarte": True, "props": props}
+    fonte = est.get("fonte") if est.get("fonte") in cortes else FONTE_DO_MODELO[modelo]
+    corpo = max(float(est.get("tamanho") or 0), 60.0) if est.get("tamanho") else float(CORPO_DO_MODELO[modelo])
+    atual = float(est.get("contorno") or 0.0)
+    props = {**est, "fonte": fonte, "corContorno": est.get("corContorno") or PRETO, "contorno": max(atual, _contorno_em(CONTORNO_MIN_FORA, corpo)),
+             "corChave": pedida or (est["corChave"] if est.get("corChave") not in MOSTARDA else AMARELO_VIVO), "tamanho": round(corpo)}
+    if modelo == "legenda_cinetica":
+        props.update(reta=True, balanco=0, **({} if est.get("fonte") else {"caixa": "alta", "vao": 0.4, "entrelinha": 1.3, "espaco": "-0.02em"}))
+    return {"id": str(ac.get("id") or f"{modelo}-forte"), "modelo": modelo, "encarte": False, "props": props}
+
+
+def vestir(edl: dict) -> dict | None:
+    """NO LUGAR: a letra do filme novo (`origem.cena_hoje`), escolhida uma vez e guardada em `origem.letra`; toda camada de texto usa a mesma.
+    O filme que já foi encaixado sem ela não muda de letra: pode ter sido aprovado assim. -> a letra ou None."""
+    o = edl.get("origem") or {}
+    letra = o.get("letra") if isinstance(o.get("letra"), dict) else None
+    if letra is None:
+        if not o.get("cena_hoje") or (o.get("texto_rosto") or {}).get("algo") or not (edl.get("legendas") or {}).get("palavras"):
+            return None
+        from motor.etapas.montagem.overlay import MODELOS_LEGENDA
+        if any(m.get("modelo") in MODELOS_LEGENDA for m in edl.get("motion") or [] if isinstance(m, dict)):
+            return None
+        nova = letra_do_filme(edl)
+        if nova is None:
+            return None
+        p = nova["props"]
+        letra = o["letra"] = {"id": nova["id"], "encarte": nova["encarte"], "fonte": p["fonte"], "cor": p.get("cor") or "#FFFFFF",
+                              "corChave": p["corChave"], "corContorno": p["corContorno"], "corAuge": p.get("corAuge")}
+        lg = edl["legendas"]
+        lg["modelo"], lg["acervo"] = nova["modelo"], {"id": nova["id"], "modelo": nova["modelo"], "props": p}
+        if nova["encarte"]:
+            lg.pop("letras", None)
+        o["paleta_destaque"] = [c for c in (p["corChave"], p.get("corAuge")) if c]
+        if isinstance(edl.get("tipografia"), dict):
+            edl["tipografia"].update({k: p["fonte"] for k in ("titulo", "apoio", "preco")})
+    for m in edl.get("motion") or []:
+        if isinstance(m, dict) and isinstance(m.get("props"), dict):
+            _vestir_camada(m, letra)
+    return letra
+
+
+def _vestir_camada(m: dict, letra: dict) -> None:
+    """O corte, as cores e o contorno da letra do filme numa camada de texto. A cor do `palavra_tela` é medida no fundo pelo passo do rosto."""
+    p, modelo = m["props"], m.get("modelo")
+    if modelo not in ("gancho", "rotulo", "palavra_tela", "palavra_cores", "fecho") or p.get("letra") == letra["id"]:
+        return
+    p.update(letra=letra["id"], fonte=letra["fonte"])
+    p.pop("fonteApoio", None)
+    if modelo == "palavra_cores":
+        return
+    p.update(corContorno=letra["corContorno"], corDestaque=letra["corChave"], corTexto=letra["cor"])
+    if not letra["encarte"]:
+        return
+    if modelo in ("gancho", "fecho"):
+        p["cantos"] = False                                  # a cantoneira vermelha é da casa: em peça de encarte ela briga com a letra
+    if modelo == "gancho":
+        p["centro"] = True
+        if p.get("maximo"):
+            p["maximo"] = round(float(p["maximo"]) * TITULO_ENCARTE)
+    if modelo == "palavra_tela":
+        p.update(realce_da_tela(str(p.get("texto") or "")))
+
+
+def realce_da_tela(texto: str) -> dict:
+    """As linhas do texto grande e qual delas leva a cor. No filme aprovado a linha que carrega a ideia é maior e amarela, a outra é branca:
+    «MOLHO / QUAL?». Nome de uma coisa só («SAL DE ERVAS») sai inteiro em cor."""
+    from motor.apoio_externo.regras import coisa_concreta, nome_composto
+    from motor.etapas.montagem import sentido as S
+    ps = texto.replace("|", " ").split()
+    if len(ps) < 2 or nome_composto(ps) or (len(ps) == 3 and S.nu(ps[1]) in ("de", "do", "da", "dos", "das")):
+        return {"realce": "tudo"}
+    if "|" in texto:
+        linhas = [x.strip() for x in texto.split("|") if x.strip()][:2]
+    else:
+        def custo(k: int) -> float:
+            a, b = " ".join(ps[:k]), " ".join(ps[k:])
+            return abs(len(a) - len(b)) + 30 * (S.solta(ps[k - 1]) or all(S.solta(w) for w in ps[k:])) + 6 * coisa_concreta(ps[k - 1])
+        k = min(range(1, len(ps)), key=custo)
+        linhas = [" ".join(ps[:k]), " ".join(ps[k:])]
+    if len(linhas) < 2:
+        return {"realce": "tudo"}
+    vale = [("?" in x or "!" in x, any(coisa_concreta(w) for w in x.split()), i) for i, x in enumerate(linhas)]
+    return {"texto": "|".join(linhas), "realce": max(vale)[2]}

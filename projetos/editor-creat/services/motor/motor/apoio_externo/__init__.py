@@ -13,7 +13,10 @@ O caminho de uma frase (quem chama é etapas/broll_frase.py, só para o que o ma
    vertical na frente, sem texto nem marca d'água. Só a escolhida vira ficha. Nada é baixado inteiro aqui.
 5. `servico.Apoio.materializar`: só o que ficou no filme final é baixado (termos dos bancos: não espelhar catálogo), vira um
    clipe mudo (`preparo`) e é copiado para o armazenamento do projeto, para o filme remontar igual.
-6. `geracao`: imagem por IA, desligada por padrão; ligada, só quando um banco com chave respondeu e não tinha a cena.
+   O vídeo entra pelo melhor pedaço (movimento e nitidez), com a luz perto da do filme.
+6. `completar` (23/12): com o filme já encaixado, mede quanto tempo ele fica só com gente falando e completa com o material do cliente e a
+   prateleira até a cobertura do filme aprovado. A medida vai para `origem.apoio_medida`. `juntar` põe fichas novas na prateleira.
+7. `geracao`: imagem por IA, desligada por padrão; ligada, só quando um banco com chave respondeu e não tinha a cena.
 
 Nada aqui derruba um filme: rede fora, cota estourada ou arquivo ruim viram aviso e a tela volta para quem fala.
 
@@ -25,8 +28,9 @@ Variáveis (todas opcionais):
   EDITOR_APOIO_NOTA=0.10        nota mínima da prévia (probabilidade do SigLIP)
   EDITOR_APOIO_CACHE_MB=300     teto do cache em <dados>/cache/apoio
   EDITOR_APOIO_LIVRE_GB=2.0     com menos que isto livre, nada é baixado (nunca menos que o mínimo da montagem + 0,5 GB)
-  EDITOR_APOIO_FILME_MAX=20, EDITOR_APOIO_FILME_MB=250   teto de arquivos e de tamanho por filme
+  EDITOR_APOIO_FILME_MAX=45, EDITOR_APOIO_FILME_MB=350   teto de arquivos e de tamanho por projeto (a versão entregue e a nova: 10 a 14 cada)
   EDITOR_APOIO_PRAZO_S=90       tempo máximo de uma busca (todas as frases de uma direção)
+  EDITOR_APOIO_BAIXAR_S=240     tempo máximo para baixar os arquivos de um filme (dois por vez)
   EDITOR_APOIO_IA=1             liga a imagem por IA (precisa também de EDITOR_VERTEX_KEY); sem a variável: desligada
   EDITOR_APOIO_IA_MAX=6, EDITOR_APOIO_IA_USD=0.40   teto por filme
   EDITOR_APOIO_IA_MODELO        fixa o modelo de imagem

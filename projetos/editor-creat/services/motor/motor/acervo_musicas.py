@@ -56,6 +56,7 @@ DESCANSO_REDE_S = 600                         # a rede falhou agora: não insist
 RECENTE_DIAS = 21                             # filme mexido há menos que isto segura o mp3 da música dele
 CARENCIA_S = 24 * 3600                        # chegou ou tocou agora há pouco: pode estar sendo montada, o WAV não sai
 USO = ".uso"                                   # marca ao lado do WAV: a hora em que uma montagem pediu o áudio
+CAMA_CHEIA_DB = 5.0                           # `cama`: quanto o som cai (dB, percentil 10 de 0,2 s) abaixo da mediana dela nos primeiros 80 s
 EMPATE = 0.55                                 # custo: dentro disto da melhor é empate, e o projeto sorteia
 _PRAZO = threading.local()                    # até quando a chamada de agora pode esperar
 _TRAVA = threading.RLock()
@@ -127,7 +128,7 @@ def ficha(m: dict) -> dict:
            "licenca": _licenca(m), "origem_url": _url(m), "bpm": m.get("bpm") or 120.0, "bpm_medido": bool(m.get("bpm")),
            "fase": m.get("fase") or 0.0, "clima": m["clima"], "genero": m["genero"], "energia": m["energia"], "lufs": -14.0,
            "etiquetas": list(m.get("etiquetas") or []), "origem": "banco", "autor": m["autor"], "no_servidor": False}
-    for k in ("virada", "tom", "compasso", "certeza"):
+    for k in ("virada", "tom", "compasso", "certeza", "cama"):
         if m.get(k) is not None:
             out[k] = m[k]
     out["secoes"] = [{"t0": a, "t1": b, "energia": e} for a, b, e in m.get("secoes") or []]
@@ -234,6 +235,9 @@ _FORTE = re.compile(r"\b(animad|agitad|agito|festa|explosiv|pesad|intens|rapid|e
 _FRACA = re.compile(r"\b(calm|relax|suave|tranquil|seren|delicad|intimist|homenagem)")
 
 
+_SO_FORCA = re.compile(r"\b(energia|energetic[oa]|animad[oa]|alta|forte|pra cima|para cima|alto astral|e)\b")
+
+
 def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
     """{clima, genero, energia, bpm, texto} do pedido de música. Sai de `trilha.clima` da direção (texto livre: «tropical, samba, 100 a 120
     bpm, energia 4») e, no que ela não disser, da `musica_sugerida` que a leitura do material põe no catálogo, quando existe.
@@ -248,6 +252,12 @@ def ler_pedido(dt: dict | None, sugerida: dict | None = None) -> dict:
     if (m := re.search(r"(\d{2,3})(?:\s*(?:a|ate)\s*(\d{2,3}))?\s*bpm", txt)):
         out["bpm"] = (int(m[1]) + int(m[2] or m[1])) / 2
     c_s = B.clima_canonico(s.get("clima"))
+    if c_s and s.get("estado") and not _SO_FORCA.sub(" ", so_clima).strip(" ,.;"):      # 23/12: «energia» diz a força, não a música: o clima é o do material
+        out["clima"], out["energia"] = None, out["energia"] or 4
+    if s.get("estado"):
+        out["sob_fala"] = True
+        if out["clima"] is None and not out["genero"]:
+            out["texto"] = f"{txt} {_limpo(s.get('genero'))}"      # «samba» do assunto vale como a palavra dita pela direção
     if c_s and out["clima"] in (None, c_s):                    # a direção que foi para outro clima manda sozinha
         out["clima"] = c_s
         out["genero"] = out["genero"] or genero_de(s.get("genero")) or genero_de(s.get("instrumentos"))
@@ -281,6 +291,8 @@ def custo_do_pedido(t: dict, pedido: dict | None) -> float:
         c += min(0.6, max(0.0, r - 0.05) * 2.5)
     if t.get("genero") == "natal" and p.get("genero") != "natal" and not p.get("natal"):
         c += 9.0                                                  # sino de Natal em março entrega que ninguém ouviu a música
+    if p.get("sob_fala") and t.get("cama") is not None:         # 23/12: música que some entre uma batida e outra deixa buraco debaixo da fala
+        c += min(1.5, 0.15 * max(0.0, -float(t["cama"]) - CAMA_CHEIA_DB)) + (0.0 if t.get("bpm_medido", True) else 0.6)      # sem batida medida o corte não cai no ritmo
     if p.get("par"):
         from motor import musica
         c += 0.0 if musica.razao_de_tempo(p["par"].get("bpm"), t.get("bpm"))[1] else 0.35
