@@ -173,7 +173,7 @@ class Apoio:
                 if self.rede.descansando(site):
                     continue
                 # no filme deitado a foto em pé vira uma faixa: não serve. O contrário serve, porque a ficha diz onde está o assunto
-                if (self.fmt["w"] > self.fmt["h"] and a["w"] < a["h"]) or self._fid(a) in vistos or not licencas.permitida(a):
+                if (self.fmt["w"] > self.fmt["h"] and a["w"] < a["h"]) or {self._fid(a), self._fid(a, antes=True)} & set(vistos) or not licencas.permitida(a):
                     continue
                 v = preparo.variante(a, self.fmt, ARQUIVO_MAX_MB)
                 if v is None:
@@ -184,6 +184,19 @@ class Apoio:
         except Exception as e:  # noqa: BLE001 - ficha torta, disco: a frase segue para os bancos de fora
             log.warning("prateleira: a frase não foi atendida (%s: %s)", type(e).__name__, e)
         return None
+
+    def corrida(self, f: dict) -> dict:
+        """23/12: a ficha guardada de um vídeo da prateleira, na cadência de hoje (preparo.corrida). Outro arquivo, com outro nome: o que o filme
+        entregue usa fica como está. A própria ficha quando não é vídeo da casa, já é dela ou a prateleira não a tem mais."""
+        m = prateleira.item(f.get("ref")) if f.get("provedor") == prateleira.PROVEDOR and f.get("tipo") == "video" and not f.get("corrido") else None
+        a = prateleira.achado(m) if m else None
+        v = preparo.variante(a, self.fmt, ARQUIVO_MAX_MB) if a else None
+        if v is None:
+            return f
+        nova = {**self._ficha({**a, "variante": v}, f, float(f.get("nota") or 1.0)), **({"situacao": True} if f.get("situacao") else {})}
+        frase = {**{k: f[k] for k in ("busca", "busca_en", "situacao") if f.get(k)}, **(self._guardado(f).get("frase") or {})}
+        self._guardar(nova["id"], {"ficha": nova, "achado": self._brutos[nova["id"]], "frase": frase})
+        return nova
 
     def outra(self, f: dict, vistos) -> dict | None:
         """A ficha da prateleira não veio: outra imagem do mesmo conceito (de outro site, se o dela não respondeu). None quando não é da
@@ -318,8 +331,9 @@ class Apoio:
         return out
 
     @staticmethod
-    def _fid(a: dict) -> str:
-        return hashlib.sha1(f"{a['provedor']}:{a['tipo']}:{a['id']}".encode()).hexdigest()[:10]
+    def _fid(a: dict, antes: bool = False) -> str:
+        """O vídeo de hoje é preparado em outra cadência (`corrido`) e por isso tem outro nome de arquivo; `antes`: o nome que ele tinha."""
+        return hashlib.sha1(f"{a['provedor']}:{a['tipo']}:{a['id']}{':corrido' if a['tipo'] == 'video' and not antes else ''}".encode()).hexdigest()[:10]
 
     def _ficha(self, a: dict, x: dict, nota: float) -> dict:
         fid = self._fid(a)
@@ -331,6 +345,7 @@ class Apoio:
              "pagina": a.get("pagina"), "busca": str(x.get("busca") or "")[:80],
              "busca_en": str(x.get("busca_en") or "")[:80] or None, "nota": round(nota, 3)}
         if a["tipo"] == "video":
+            f["corrido"] = True                             # 23/12: nenhum quadro repetido (preparo.corrida)
             f["trecho"] = "melhor"                          # 23/12: entra o melhor pedaço, não o começo do arquivo (a ficha de antes remonta do começo)
         f = {k: y for k, y in f.items() if y is not None}
         self._brutos[fid] = {k: y for k, y in a.items() if k != "variantes"}
@@ -479,7 +494,7 @@ class Apoio:
             return f
         a = p.get("achado") or {}
         marcado = prateleira.comeco(f["ref"]) if da_casa and f.get("trecho") else None
-        alvo = self.raiz / "arquivos" / f"{f['id']}_{f['w']}x{f['h']}{'' if not f.get('trecho') else '_m' if marcado is None else f'_{marcado:.1f}'}.mp4"
+        alvo = self.raiz / "arquivos" / f"{f['id']}_{f['w']}x{f['h']}{'' if not f.get('trecho') else '_m' if marcado is None else f'_{marcado:.1f}'}{'_c' if f.get('corrido') else ''}.mp4"
         alvo.parent.mkdir(parents=True, exist_ok=True)
         bruto = alvo.with_name(f"{alvo.stem}.{os.getpid()}.bruto")
         try:
@@ -490,10 +505,11 @@ class Apoio:
                     self._gerar(self.cfg, self.arm, self.projeto, p["busca"], p.get("busca_en"), bruto, razao=self._razao())
                 else:
                     self._baixar(a, bruto, f["ref"] if da_casa else None)
-                ini = 0.0
+                ini, passo = 0.0, preparo.corrida(bruto, float(f["dur"])) if f.get("corrido") else 1.0
+                gasta = float(f["dur"]) * passo                # quanto da origem o clipe lê
                 if f.get("trecho"):
-                    ini = preparo.melhor_pedaco(bruto, float(f["dur"])) if marcado is None else min(marcado, max(0.0, preparo.duracao(bruto) - float(f["dur"]) - 0.1))
-                preparo.clipe(bruto, alvo, tipo=f["tipo"], w=int(f["w"]), h=int(f["h"]), dur=float(f["dur"]), cfg=self.cfg, ini=ini)
+                    ini = preparo.melhor_pedaco(bruto, gasta) if marcado is None else min(marcado, max(0.0, preparo.duracao(bruto) - gasta - 0.1))
+                preparo.clipe(bruto, alvo, tipo=f["tipo"], w=int(f["w"]), h=int(f["h"]), dur=float(f["dur"]), cfg=self.cfg, ini=ini, corrido=passo > 1.0)
             f.update(luz=preparo.luz(alvo, *fonte.foco(f)[:2], self.fmt["w"] / self.fmt["h"]), parado=f["tipo"] == "video" and preparo.parado(alvo))
             f = {k: y for k, y in f.items() if y is not None and y is not False}
             self._teto_do_filme(alvo.stat().st_size)

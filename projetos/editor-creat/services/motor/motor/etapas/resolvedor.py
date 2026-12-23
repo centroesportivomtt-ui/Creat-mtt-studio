@@ -999,7 +999,8 @@ class Resolvedor:
         for b in direcao.get("blocos", []):
             for cb in [x for x in b.get("cobertura") or [] if isinstance(x, dict) and x.get("apoio") and x.get("m")]:
                 porque = AF.nao_serve_mais(cb["apoio"], palavra=cb.get("na_palavra"),
-                                           produtos=[f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]) \
+                                           produtos=[f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)],
+                                           hoje=self.cena_hoje) \
                     if AF.valida(cb["apoio"]) else ""
                 if porque:
                     b["cobertura"] = [x for x in b["cobertura"] if x is not cb]

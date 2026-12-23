@@ -70,7 +70,7 @@ def _serve(m: dict, fontes: dict, conceitos: dict) -> bool:
         return bool(RE_ID.match(m["id"]) and RE_SHA.match(m["sha256"]) and host_ok(m["url"]) and pagina_ok(m["pagina"]) and m["fonte"] in fontes
                     and m["licenca"] in licencas.POR_PROVEDOR[PROVEDOR] and m["tipo"] in ("imagem", "video") and int(m["w"]) > 0 and int(m["h"]) > 0
                     and 0 <= float(m["cx"]) <= 1 and 0 <= float(m["cy"]) <= 1 and int(m["bytes"]) > 0 and m["conceitos"]
-                    and all(c in conceitos for c in m["conceitos"]) and (m["tipo"] == "imagem" or float(m["dur"]) >= 2))
+                    and all(c in conceitos for c in [*m["conceitos"], *(m.get("aparece") or [])]) and (m["tipo"] == "imagem" or float(m["dur"]) >= 2))
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -100,12 +100,14 @@ def _catalogo(arq: str, _marca: float) -> dict:
             por.setdefault(c, []).append(m)
     x = d.get("compostos") or {}
     compostos = {lingua: frozenset(tuple(_tokens(t)) for t in x.get(lingua) or []) for lingua in indice}
-    exige = {c: {tuple(_tokens(t)): tuple(ps) for t, ps in (x.get("exige") or {}).items()} for c, x in conceitos.items()}
+    exige = {c: {tuple(_tokens(t)): tuple(ps) for t, ps in {**(x.get("exige") or {}), **(x.get("exige_hoje") or {})}.items()} for c, x in conceitos.items()}
+    # 23/12: exigência nova (`exige_hoje`) não tira a imagem de filme já entregue (`responde`)
+    exige_hoje = {c: {tuple(_tokens(t)) for t in x["exige_hoje"]} for c, x in conceitos.items() if x.get("exige_hoje")}
     # nomes que não têm imagem aqui, mas são o mesmo produto quando é ele que o cliente vende («Muçarela» e queijo)
     vende = {tuple(_tokens(t)): c for c, x in conceitos.items() for t in x.get("vende") or []}
     miudos = {k: frozenset(_raiz(w) for w in x.get(k) or []) for k in ("partes", "bichos")}
     return {"fontes": d["fontes"], "conceitos": conceitos, "itens": itens, "indice": indice, "nao": nao, "por": por, "compostos": compostos, "miudos": miudos,
-            "exige": exige, "vende": vende}
+            "exige": exige, "exige_hoje": exige_hoje, "vende": vende}
 
 
 def catalogo() -> dict:
@@ -308,9 +310,11 @@ def _pede(x: dict, c: str) -> list[tuple[str, ...]]:
     exige, out = catalogo()["exige"].get(c) or {}, []
     for t in (x.get("busca"), x.get("palavra")) if exige else ():
         termos: dict = {}
-        _ler(t, termos=termos)
-        ts = _tokens(t)
-        out += [exige[k] for i, (n, d) in termos.items() if d == c and (k := tuple(ts[i:i + n])) in exige]
+        conhece = frozenset(w for chave in catalogo()["indice"]["pt"] for w in chave)
+        ts = [_raiz(_como_se_escreve(w, conhece)) for w in _tokens(t)]                      # «salzinho de parrilla» é sal de parrilla
+        _ler(" ".join(ts), termos=termos)
+        novas = (catalogo().get("exige_hoje") or {}).get(c, ()) if x.get("de_antes") else ()
+        out += [exige[k] for i, (n, d) in termos.items() if d == c and (k := tuple(ts[i:i + n])) in exige and k not in novas]
     return out
 
 
@@ -399,11 +403,13 @@ _PRATOS = frozenset(x for g in _ASSUNTOS for x in g) - {"marinada"} | {"pizza", 
 
 
 def _outro_prato(m: dict, c: str, da_vez) -> bool:
-    """A fala está no peru: «tempero» e «bota pra assar» não mostram bife, ovo nem pizza. A refeição («ceia») é a mesa inteira: fica com a regra dela."""
-    if not da_vez or catalogo()["conceitos"].get(c, {}).get("so_com"):
+    """A fala está no peru: «tempero» e «bota pra assar» não mostram bife, ovo nem pizza. A refeição («ceia») é a mesa inteira: fica com a regra dela.
+    `aparece` (23/12, o sal rosa com macarrão atrás no filme de carne): a comida que se vê no quadro sem ser o que a ficha oferece."""
+    if not da_vez or c == "ceia":
         return False
-    vale = _vale_no_filme(da_vez)
-    return any(x in _PRATOS and x not in vale and x != c for x in m["conceitos"])
+    vale, ve = _vale_no_filme(da_vez), list(m.get("aparece") or [])
+    # o churrasco já diz com que comida ele vale (`so_com`): ali só conta o que se vê sem ter sido oferecido (o hambúrguer na grelha das linguiças)
+    return any(x in _PRATOS and x not in vale and x != c for x in (ve if catalogo()["conceitos"].get(c, {}).get("so_com") else [*m["conceitos"], *ve]))
 
 
 def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal_vale: bool = False) -> list[dict]:
@@ -447,19 +453,20 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal
                                                       apetite(t[3]) if t[1] <= 0 else 0, longe(t[3]), t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
 
 
-def responde(ref, x: dict, produtos=()) -> str:
+def responde(ref, x: dict, produtos=(), hoje: bool = False) -> str:
     """22/12 (açougue v15 a v18: a mesa com velas, presa ao projeto pela direção antiga, voltou ao filme por «ceia» depois de a ficha
     perder o conceito): a prateleira de HOJE ainda escolheria a imagem `ref` para esta frase? "" = sim; senão o porquê, em frase curta.
     Só as regras (conceito, `so_com`, produto do cliente, o que a frase exige, Natal): descanso e uso em outros filmes não contam.
     Sem `palavra` (o EDL já montado não a guarda), vale qualquer conceito da busca como principal: na dúvida a imagem fica.
     (conferência de 22/12) Também sem `palavra` a regra do Natal não é aplicada: ela depende da palavra FALADA («presente» dito em
     «presente de Natal»), e sem ela o conserto tirava do filme de Natal a imagem de Natal escolhida hoje para «presente», «biscoito»,
-    «mesa posta», «pipoca» e «vela» (11 imagens do acervo). Com a palavra (a direção guardada), a regra vale como na escolha."""
+    «mesa posta», «pipoca» e «vela» (11 imagens do acervo). Com a palavra (a direção guardada), a regra vale como na escolha.
+    `hoje` (23/12): o filme é do jeito de hoje; sem isso as exigências novas da ficha (`exige_hoje`) não tiram a imagem do filme entregue."""
     cat = catalogo()
     m = cat["itens"].get(str(ref or ""))
     if m is None:
         return "a imagem saiu da prateleira da casa"
-    x = {k: x.get(k) for k in ("busca", "busca_en", "palavra") if x.get(k)}
+    x = {**{k: x.get(k) for k in ("busca", "busca_en", "palavra") if x.get(k)}, **({} if hoje else {"de_antes": True})}
     cs, principal = entender(x)
     if not cs:
         return "a busca não nomeia nada que a prateleira da casa tenha"

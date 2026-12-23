@@ -105,6 +105,21 @@ def duracao(arq) -> float:
         return 0.0
 
 
+def corrida(origem, dur: float) -> float:
+    """23/12 (soluço cinco vezes por segundo): o vídeo de 24 ou 25 quadros posto em 30 repetia um quadro a cada 5. Quantos segundos da origem cabem
+    em 1 s do filme quando cada quadro dela vira um quadro dele (25: 1,2; 24: 1,25). 1,0 = fica o de antes: taxa que já serve, que varia no
+    meio do arquivo, ou origem curta demais para `dur` segundos assim."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate,avg_frame_rate",
+                        "-of", "default=nk=1:nw=1", str(origem)], capture_output=True, text=True, timeout=30)
+    try:
+        base, media = (float(a) / float(b) for a, b in (x.split("/") for x in r.stdout.split()[:2]))
+    except (ValueError, ZeroDivisionError):
+        return 1.0
+    if not 23.0 <= media <= 29.0 or abs(base - media) > 0.05 * media or duracao(origem) < dur * 30.0 / media + 0.05:
+        return 1.0
+    return 30.0 / media
+
+
 def luz(arq, cx: float = 0.5, cy: float = 0.5, razao: float = 9 / 16) -> dict | None:
     """A cor do que vai para a tela (o recorte em volta do assunto), na mesma conta das cenas do filme (etapas/cor.medir)."""
     import cv2
@@ -128,8 +143,8 @@ def luz(arq, cx: float = 0.5, cy: float = 0.5, razao: float = 9 / 16) -> dict | 
     return {k: m[k] for k in ("p50", "p98", "ganho_wb")} if m else None
 
 
-def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: int, dur: float, cfg=None, ini: float = 0.0) -> dict:
-    """Prepara (a partir de `ini` segundos do original) e confere. Levanta RuntimeError se o arquivo não se lê ou saiu mais curto que o combinado."""
+def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: int, dur: float, cfg=None, ini: float = 0.0, corrido: bool = False) -> dict:
+    """Prepara (a partir de `ini` segundos do original; `corrido`: ver `corrida`) e confere. Levanta RuntimeError se o arquivo não se lê ou saiu mais curto que o combinado."""
     destino = pathlib.Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_name(f"{destino.stem}.{os.getpid()}.tmp.mp4")          # dois workers preparando o mesmo arquivo não se atropelam
@@ -140,6 +155,8 @@ def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: 
     # só arquivo local (`file`): uma lista de reprodução disfarçada de vídeo não consegue abrir endereço nenhum
     entrada = ["-protocol_whitelist", "file", *(["-framerate", "30"] if parada else ["-ss", f"{ini:.3f}"] if ini > 0 else []), "-i", str(origem)]
     vf = f"scale={w}:{h}:flags=lanczos,setsar=1,fps=30,format=yuv420p"
+    if corrido and not parada:                             # cada quadro da origem é um quadro do filme, nenhum repetido
+        vf = f"scale={w}:{h}:flags=lanczos,setsar=1,setpts=N/(30*TB),fps=30,format=yuv420p"
     if parada:                                             # a foto é aberta e reduzida UMA vez; o quadro pronto é que se repete (abrir 24 MP a cada quadro: 50 s; assim, 9 s)
         vf = f"scale={w}:{h}:flags=lanczos,setsar=1,format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)"
     try:

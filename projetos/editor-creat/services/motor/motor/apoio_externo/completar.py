@@ -28,7 +28,7 @@ REPETE_S = 12.0                       # a mesma coisa de novo só depois disto, 
 PASSADAS = 4
 # a coisa dita sem vídeo próprio aceita o vídeo desta outra, que mostra a mesma coisa (nunca outro produto nem outro preparo)
 TAMBEM = {"carne": ("carne_crua", "bife", "cortar"), "carne_crua": ("carne",), "churrasco": ("brasa",), "brasa": ("churrasco", "fogo"), "chimichurri": ("ervas",),
-          "corte_boi": ("carne_crua",), "peru": ("ceia",), "batata": ("batata_frita",)}
+          "corte_boi": ("carne_crua",), "peru": ("ceia",)}
 
 
 # ---------------------------------------------------------------- a medida
@@ -128,21 +128,21 @@ def da_vez(d: dict, catalogo: dict | None):
 
 
 def foto_vira_video(d: dict, fora, catalogo: dict | None = None) -> list[str]:
-    """A foto da prateleira que a direção trazia dá lugar ao vídeo da mesma coisa, quando hoje há um."""
+    """A foto da prateleira que a direção trazia dá lugar ao vídeo da MESMA coisa, quando hoje há um. Vídeo de coisa parente não serve (23/12: a
+    batata assada do peru virou batata frita): ali fica a foto, com a câmera andando."""
     from motor.apoio_externo import prateleira
     notas = []
     itens = [(b, c) for b in d.get("blocos") or [] for c in b.get("cobertura") or [] if isinstance(c, dict) and isinstance(c.get("apoio"), dict)]
+    for _, c in itens:                                         # o vídeo guardado entra na cadência de hoje
+        if hasattr(fora, "corrida"):
+            c["apoio"] = fora.corrida(c["apoio"])
     vistos, falado, vez = {c["apoio"].get("id") for _, c in itens}, assunto(d, catalogo) if itens else [], da_vez(d, catalogo)
-    cat = prateleira.catalogo()["conceitos"]
     for b, c in itens:
         f = c["apoio"]
         if f.get("provedor") != prateleira.PROVEDOR or f.get("tipo") != "imagem":
             continue
         q = {"busca": c.get("busca") or f.get("busca"), "busca_en": c.get("busca_en") or f.get("busca_en"), "palavra": c.get("na_palavra")}
-        parentes = [{"busca": cat[x]["nome"], "busca_en": (cat[x].get("en") or [None])[0], "palavra": cat[x]["nome"]}
-                    for x in TAMBEM.get(prateleira.entender(q)[1], ()) if x in cat]
-        nova = next((n for x in (q, *parentes) if (n := fora._na_prateleira({**x, "produtos": _produtos(b), "assunto": falado, "da_vez": vez(c.get("sobre"), c.get("na_palavra"))},
-                                                                              vistos, tipo="video"))), None)
+        nova = fora._na_prateleira({**q, "produtos": _produtos(b), "assunto": falado, "da_vez": vez(c.get("sobre"), c.get("na_palavra"))}, vistos, tipo="video")
         if nova:
             vistos.add(nova["id"])
             c["apoio"] = nova
