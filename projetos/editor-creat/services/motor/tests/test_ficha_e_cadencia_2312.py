@@ -76,11 +76,12 @@ def test_a_foto_so_da_lugar_ao_video_da_mesma_coisa(acervo, casa):  # noqa: F811
 
 # ================================================================ 3. a cadência
 def _filmar(arq, fps, s=6, w=180, h=320):
-    """Uma textura que anda o mesmo tanto a cada quadro: quadro repetido aparece como diferença zero."""
+    """Uma textura que anda o mesmo tanto a cada quadro: quadro repetido aparece como diferença zero. O relógio do arquivo é grosso
+    (1/fps), como o dos vídeos do banco: conta arredondada nele repetia quadro."""
     fundo = np.kron(np.random.default_rng(7).integers(40, 200, (h // 20, w // 20), np.uint8), np.ones((20, 20), np.uint8))
     q = b"".join(np.roll(fundo, 5 * i, axis=1).tobytes() for i in range(int(s * fps)))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", str(fps), "-i", "pipe:", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(arq)],
-                   input=q, check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", str(fps), "-i", "pipe:", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-video_track_timescale", str(fps), str(arq)], input=q, check=True)
     return arq
 
 

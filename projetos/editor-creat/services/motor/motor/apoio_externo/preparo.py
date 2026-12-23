@@ -156,7 +156,7 @@ def clipe(origem: pathlib.Path, destino: pathlib.Path, *, tipo: str, w: int, h: 
     entrada = ["-protocol_whitelist", "file", *(["-framerate", "30"] if parada else ["-ss", f"{ini:.3f}"] if ini > 0 else []), "-i", str(origem)]
     vf = f"scale={w}:{h}:flags=lanczos,setsar=1,fps=30,format=yuv420p"
     if corrido and not parada:                             # cada quadro da origem é um quadro do filme, nenhum repetido
-        vf = f"scale={w}:{h}:flags=lanczos,setsar=1,setpts=N/(30*TB),fps=30,format=yuv420p"
+        vf = f"scale={w}:{h}:flags=lanczos,setsar=1,settb=1/30,setpts=N,fps=30,format=yuv420p"
     if parada:                                             # a foto é aberta e reduzida UMA vez; o quadro pronto é que se repete (abrir 24 MP a cada quadro: 50 s; assim, 9 s)
         vf = f"scale={w}:{h}:flags=lanczos,setsar=1,format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)"
     try:
