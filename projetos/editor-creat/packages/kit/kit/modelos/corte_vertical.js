@@ -26,7 +26,7 @@ export default function corte_vertical(ctx, c) {
   const f = fonte(p.fonte);
   const cor = corDe(p.cor, "#F4EFE4");
   const { L, R, cx, larg } = faixa(ctx);
-  const { linhas, px } = arrumar(p.texto ?? "o seu pedido|manda", f, p.tamanho ?? 150, larg, { semSolta: p.semSolta });
+  const { linhas, px } = arrumar(p.texto ?? "o seu pedido|manda", f, p.tamanho ?? 150, larg);
   const m = metricas(f, px);
   const padT = Math.ceil(px * 0.14), padB = Math.ceil(px * 0.1);          // folga do acento e da descendente
   const altLinha = Math.ceil(m.asc + m.desc) + padT + padB;

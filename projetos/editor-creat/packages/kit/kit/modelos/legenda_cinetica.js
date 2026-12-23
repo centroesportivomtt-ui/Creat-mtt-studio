@@ -24,8 +24,6 @@
 //   corChave: "vermelho" (#E5231B, padrão) | "ambar" (#F5B84D)
 //   porPagina: máximo de palavras por página, chave incluída (5). A página também troca em pausa > 0,45 s, em pontuação
 //              final e quando chega uma 2ª chave (máximo 1 por página).
-//   semSolta: true -> filme do olhar de hoje (23/12): a linha enche pela palavra e nenhuma fica com um artigo ou preposição sozinho
-//             (kit/sentido.js, `linhas`; a mesma conta em texto_caixas.py)
 //   marcas: [[t, força]] opcional, a pontuação que as palavras não mostram (1 vírgula, 2 fim de frase): ver kit/sentido.js
 //   letras: true -> a palavra-chave entra LETRA POR LETRA (SplitText, ctx.dividir): 1 letra a cada quadro, cada letra com
 //           escala 1,3 -> 1 em 0,12 s, sem borrão e sem rastro (lição do v138: borrão virava barra). O resto da página
@@ -41,7 +39,7 @@ const nu = (t) => String(t).toLowerCase().replace(/^[~*]+|[*]+$/g, "").replace(/
 import { destaqueDaPagina, luminancia, contornoPara, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo } from "../destaque.js";
 import { corte, fonteCss, em, emCaixa, tintaCorte } from "../fontes.js";
 
-import { paginar, colas, vazia, linhas as quebrarLinhas } from "../sentido.js";
+import { paginar, colas, vazia } from "../sentido.js";
 
 // 22/12: número nunca é palavra curta («49» é o preço, não um artigo)
 export const curta = (t) => { const s = nu(t); return !/\s/.test(String(t).trim()) && s.length > 0 && !/[0-9]/.test(s) && (s.length <= 2 || CURTAS.has(s)); };
@@ -88,7 +86,7 @@ export default async function legenda_cinetica(ctx, c) {
 
   // 3) cola dentro da página: curta + seguinte (não chave, sem pontuação no meio, até 0,45 s) viram UMA unidade, nascida no
   //    tempo da curta. A unidade («ml») e a que anda com a de antes («lá») não colam; ver `colas` em kit/sentido.js
-  const unidades = (pag) => {
+  const paginas = porSentido.map((pag) => {
     const g = colas(pag, COLA), lista = [];
     for (let k = 0; k < pag.length; k++) {
       const w = pag[k].o;
@@ -96,8 +94,7 @@ export default async function legenda_cinetica(ctx, c) {
       else lista.push({ t: w.t, i: w.i, f: w.f, chave: w.chave, partes: [w] });
     }
     return lista;
-  };
-  const paginas = porSentido.map(unidades);
+  });
   // página só de palavras vazias (sobra de uma frase cortada) não é desenhada: seria texto solto (filtrada acima, mesma regra do motor)
   if (!paginas.length) return;
   // a página nunca nasce com uma curta sozinha: ela espera a seguinte (só acontece quando a seguinte é a chave)
@@ -133,26 +130,9 @@ export default async function legenda_cinetica(ctx, c) {
   const vao = tam * 0.32;          // vão entre duas palavras da mesma linha
   const LS = F ? em(e.espaco) + "em" : "-0.035em", LSK = FK ? em(e.espacoChave ?? e.espaco) + "em" : "-0.055em";
 
-  // 23/12 (`semSolta`): a linha é decidida palavra a palavra e as unidades (a cola) são feitas dentro de cada linha
-  if (p.semSolta) paginas.forEach((pag, n) => {
-    const nasce = pag[0].i, k = pag.findIndex((w) => w.chave), nova = [];
-    let r = 0;
-    for (const lado of k < 0 ? [pag] : [pag.slice(0, k), [pag[k]], pag.slice(k + 1)]) {
-      const ws = lado.flatMap((w) => w.partes).map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w }));
-      const mede = (a, b) => { const us = unidades(ws.slice(a, b)); return us.reduce((s, u) => s + medir(u.t, tam, LS), 0) + vao * (us.length - 1); };
-      for (const [a, b] of k >= 0 && lado[0] === pag[k] ? [[0, 1]] : quebrarLinhas(ws, mede, larg)) { nova.push(...unidades(ws.slice(a, b)).map((u) => ({ ...u, linha: r }))); r++; }
-    }
-    nova[0].i = nasce;
-    paginas[n] = nova;
-  });
-
   // linhas gulosas: até 2 unidades por linha, se couberem na largura
   function emLinhas(ws) {
     const linhas = [];
-    if (p.semSolta) {
-      for (const w of ws) { const ult = linhas[linhas.length - 1]; if (ult && ult[0].linha === w.linha) ult.push(w); else linhas.push([w]); }
-      return linhas;
-    }
     for (const w of ws) {
       const ult = linhas[linhas.length - 1];
       if (ult && ult.length < 2 && ult[0].w + vao + w.w <= larg) ult.push(w); else linhas.push([w]);
@@ -166,7 +146,7 @@ export default async function legenda_cinetica(ctx, c) {
     const meio = ancora ?? cx;
     let x0 = meio + lado * tam * balanco - rw / 2;
     x0 = Math.min(Math.max(x0, pL), pR - rw);
-    linha.forEach((w, j) => { w.x = x0; w.y = y - (j === 1 && linha.length === 2 ? degrau : 0); x0 += w.w + vao; });
+    linha.forEach((w, j) => { w.x = x0; w.y = y - (j === 1 ? degrau : 0); x0 += w.w + vao; });
   }
 
   const cueChaves = [];
@@ -312,7 +292,7 @@ export default async function legenda_cinetica(ctx, c) {
   ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate, minimo: Math.min(0.5, 0.9 * luminancia(corBase)) });
   ctx.exigir({ tipo: "seguro", alvo: `${base} .mk-lc-p`, de: c.de, ate: c.ate });
   // chave: âmbar passa no 0.5; o vermelho Aba 71 tem luminância ~0.18 (contraste ~4.6:1 sobre preto), então a régua é 0.15
-  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: luminancia(corK) >= 0.5 ? 0.5 : p.semSolta ? 0.05 : e.fonte ? Math.min(0.15, 0.9 * luminancia(corK)) : 0.15 });
+  ctx.exigir({ tipo: "legenda-clara", alvo: `${base} .mk-lc-k`, de: c.de, ate: c.ate, minimo: luminancia(corK) >= 0.5 ? 0.5 : e.fonte ? Math.min(0.15, 0.9 * luminancia(corK)) : 0.15 });
   paginas.forEach((pag, n) => {
     const ch = pag.find((w) => w.chave);
     // letra por letra: a regra vale depois que a última letra pousou (a escala 1,3 de uma letra da ponta é recortada na zona)

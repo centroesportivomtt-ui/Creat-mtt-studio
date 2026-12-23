@@ -204,21 +204,3 @@ def test_a_montagem_decide_antes_de_gravar_o_edl_e_de_olhar_o_cache():
     import motor.etapas.montagem as M
     fonte = inspect.getsource(M)
     assert 0 < fonte.index("PL.registrar_luz_rosto(") < fonte.index("if hash_obj(edl) != antes:") < fonte.index("limpar_cache_planos(ctx.cfg, edl, fontes_edl)")
-
-
-def test_o_pedaco_escuro_da_abertura_decide_a_luz_sozinho(monkeypatch):
-    """23/12: a câmera ainda acertava a luz no começo do take. Na média do take inteiro o pedaço continuava escuro."""
-    import types
-
-    from motor.etapas.montagem import luz_rosto as LR
-    grupos = []
-    monkeypatch.setattr(LR, "meta", lambda v: types.SimpleNamespace(w=2160, h=3840, tem_video=True))
-    monkeypatch.setattr(LR, "_decidir_luz", lambda grupo, *a: grupos.append([p["id"] for p, *_ in grupo]))
-    planos = [{"id": i, "fonte": "C01", "t0": k, "t1": k + 1, "s0": k, "cor": "neutro"} for k, i in enumerate(("P00", "P01", "P02"))]
-    edl = {"formato": {}, "planos": planos, "origem": {"abertura": {"escuro": "P00"}}}
-    fontes = types.SimpleNamespace(video=lambda f: "x")
-    LR.registrar(edl, planos, fontes, "modelo")
-    assert sorted(grupos) == [["P00"], ["P01", "P02"]]
-    grupos.clear()
-    LR.registrar({**edl, "origem": {}}, planos, fontes, "modelo")
-    assert grupos == [["P00", "P01", "P02"]]

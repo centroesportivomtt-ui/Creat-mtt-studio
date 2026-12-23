@@ -371,4 +371,4 @@ def test_direcao_carrega_as_series(tmp_path):
     an = {"a001": {"sinais": {"movimento": {"chave": "derivados/p/a001/movimento.json"}}},
           "a002": {"sinais": {}}, "a003": {"sinais": {"movimento": {"chave": "derivados/p/a003/sumiu.json"}}}}
     out = DI._movimentos(arm, an)
-    assert [k for k in out if k != "_rosto"] == ["a001"] and out["a001"]["passo"] == 0.5
+    assert list(out) == ["a001"] and out["a001"]["passo"] == 0.5

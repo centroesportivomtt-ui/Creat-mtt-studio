@@ -43,10 +43,6 @@ LIGA_FRENTE = frozenset(("a", "o", "as", "os", "um", "uma", "uns", "umas", "de",
                          "sem", "ao", "à", "às", "aos", "e", "ou", "mas", "nem", "que", "se", "me", "te", "lhe", "meu", "minha", "meus",
                          "minhas", "seu", "sua", "seus", "suas", "nosso", "nossa", "esse", "essa", "esses", "essas", "este", "esta",
                          "aquele", "aquela", "cada", "não", "é", "tá"))
-# artigo, preposição e conjunção: a palavra que nunca fica sozinha numa linha (`linhas`)
-SOLTAS = frozenset(("a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "num",
-                    "numa", "por", "pra", "pro", "pras", "pros", "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "ao", "à", "às",
-                    "aos", "e", "ou", "mas", "nem", "que", "se"))
 LIGA_TRAS = frozenset(("né", "lá", "cá", "aí", "ó", "viu", "hein"))
 UNIDADES = frozenset(("ml", "l", "lt", "litro", "litros", "kg", "g", "gr", "quilo", "quilos", "kilo", "kilos", "grama", "gramas",
                       "centavo", "centavos", "real", "reais", "cm", "mm", "m", "km", "metro", "metros", "un", "unidade", "unidades",
@@ -464,54 +460,6 @@ def faixas(pal: list, por_pagina: int = 5, por_chave: bool = True, marcas=(), po
 
 def paginar(pal: list, por_pagina: int = 5, por_chave: bool = True, marcas=(), por_de=None) -> list[list]:
     return [pal[a:b] for a, b in faixas(pal, por_pagina, por_chave, marcas, por_de)]
-
-
-def solta(t) -> bool:
-    """Artigo, preposição ou conjunção: palavra que não fica sozinha numa linha."""
-    return nu(t) in SOLTAS
-
-
-def linhas(textos: list, mede, larg: float) -> list[list[int]]:
-    """LINHA (23/12): onde a linha quebra dentro da página, nos filmes do olhar de hoje (`semSolta`). A quebra gulosa punha o artigo ou
-    a preposição sozinho («DE | UM TEMPEROZINHO»). Vale a divisão de menor custo: caber na largura; nenhuma linha com UMA palavra de
-    ligação só; o menor número de linhas; não acabar a linha no meio do que anda junto; linhas parecidas. `mede(a, b)`: a largura da
-    linha com as palavras [a, b). -> [[a, b), ...]. `textos`: como vieram, antes da caixa alta do estilo (a maiúscula diz o que é nome).
-    (a mesma conta de kit/sentido.js)"""
-    ws = [(str(t), 0.0, 0.0, False) for t in textos]
-    n = len(ws)
-    if not n:
-        return []
-    inf = float("inf")
-
-    def custo(a: int, b: int) -> float:
-        w = mede(a, b)
-        c = 1000.0 + ((1e6 if b - a > 1 else 0.0) if w > larg else 20.0 * ((larg - w) / larg) ** 2)
-        if b - a == 1 and n > 1 and solta(ws[a][0]):
-            c += 5000.0
-        if b < n:
-            c += (0.0, 30.0, 200.0)[gruda(ws, b, 0, n)]
-        return c
-
-    melhor, de = [[0.0] + [inf] * n], [[0] * (n + 1)]           # melhor[l][j]: as palavras 0..j-1 em l linhas
-    for k in range(1, n + 1):
-        melhor.append([inf] * (n + 1))
-        de.append([0] * (n + 1))
-        for j in range(k, n + 1):
-            for i in range(k - 1, j):
-                if melhor[k - 1][i] == inf:
-                    continue
-                c = melhor[k - 1][i] + custo(i, j)
-                if c < melhor[k][j] - 1e-9:
-                    melhor[k][j], de[k][j] = c, i
-    k = 1
-    for x in range(2, n + 1):
-        if melhor[x][n] < melhor[k][n] - 1e-9:
-            k = x
-    out, j = [], n
-    while k > 0:
-        out.append([de[k][j], j])
-        j, k = de[k][j], k - 1
-    return out[::-1]
 
 
 def colas(pag: list, cola: float = PAUSA) -> list[bool]:

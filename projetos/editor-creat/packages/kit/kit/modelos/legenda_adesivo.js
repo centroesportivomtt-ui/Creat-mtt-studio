@@ -17,7 +17,6 @@
 //   cor (branca), corChave (#FFD23F), corContorno (#241612), contorno (0.16 em), corFita (#E3121B), fita (true), escalaChave (1.18)
 import { corDoNome, luminancia, cssAdesivo } from "../destaque.js";
 import { corte, larguraCorte, em, emCaixa, entrelinhaCom } from "../fontes.js";
-import { linhas as quebrarLinhas, solta } from "../sentido.js";
 
 export default function legenda_adesivo(ctx, c) {
   const { el, tl, EASE, DUR, W, H } = ctx;
@@ -51,7 +50,7 @@ export default function legenda_adesivo(ctx, c) {
     const chave = !!mch;
     if (chave) t = mch[1] + mch[2];
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);   // ~creat.MTT: mantém a caixa da marca
-    return { ...w, b: t + (ponto ? "." : ""), t: cru ? t : caixaTxt === "alta" ? t.toUpperCase() : emCaixa(t, caixaTxt), ponto, chave, cru };
+    return { ...w, t: cru ? t : caixaTxt === "alta" ? t.toUpperCase() : emCaixa(t, caixaTxt), ponto, chave, cru };
   });
 
   // 2) páginas
@@ -67,8 +66,7 @@ export default function legenda_adesivo(ctx, c) {
   const larg = F ? Math.min(W * (p.largura ?? 0.78), W - 2 * Math.round(W * 0.111)) : W * (p.largura ?? 0.78);
   const emDe = (w) => { const f = w.chave ? FK : F; return (larguraCorte(f, w.t + (w.ponto ? "." : ""), 100, ls) / 100 + 0.52) * (w.chave ? esc : 1); };
   paginas.forEach((pag, n) => {
-    // 23/12 (`semSolta`): a preposição sempre cabe com a palavra seguinte
-    const maior = F ? Math.max(...pag.map(emDe), ...(p.semSolta ? pag.slice(1).map((w, k) => (solta(pag[k].t) ? emDe(pag[k]) + emDe(w) : 0)) : [])) : 0;
+    const maior = F ? Math.max(...pag.map(emDe)) : 0;
     const tamPag = maior * tam > larg ? Math.floor(larg / maior) : tam;
     // a sombra do adesivo desce 0,07 em: as linhas abrem até o contorno de uma não encostar na outra
     const lh = !F ? "1.08" : Math.max(e.entrelinha ?? 1, entrelinhaCom(pag.map((w) => ({ f: w.chave ? FK : F, t: w.t })), traco / 2, 0.07)).toFixed(4);
@@ -108,15 +106,6 @@ export default function legenda_adesivo(ctx, c) {
       if (sai !== null) tl.to(fita, { scaleX: 0, transformOrigin: "100% 50%", duration: 0.12, ease: "power2.in", immediateRender: false }, sai);
       s.classList.add("mk-leg");
     });
-    // 23/12 (`semSolta`, filme do olhar de hoje): a linha é decidida aqui (kit/sentido.js), não pelo navegador: artigo ou preposição
-    // nunca fica sozinho («DE | UM TEMPEROZINHO»)
-    if (p.semSolta) {
-      const antes = caixa.style.display;
-      caixa.style.display = "block";
-      const ss = [...caixa.children], ls_ = ss.map((s, k) => s.offsetWidth + 2 * 0.26 * tamPag * (pag[k].chave ? esc : 1));
-      caixa.style.display = antes;
-      quebrarLinhas(pag.map((w) => ({ t: w.b })), (a, b) => ls_.slice(a, b).reduce((x, y) => x + y, 0), larg + 0.5).slice(1).forEach(([a]) => caixa.insertBefore(document.createElement("br"), ss[a]));
-    }
   });
   function gsap_inicial(caixa) { caixa.style.display = "none"; }
 

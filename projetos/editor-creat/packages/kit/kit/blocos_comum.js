@@ -5,7 +5,6 @@
 // sem halo). Também a mola analítica: a curva do "spring" dos blocos de fora (motion/react) virou função pura de t, porque o
 // render é por seek (nada de relógio, nada de requestAnimationFrame).
 import { luminancia } from "./destaque.js";
-import { solta } from "./sentido.js";
 
 export const CORES = { creme: "#F4EFE4", branco: "#FFFFFF", vermelho: "#E5231B", ambar: "#F5B84D", dourado: "#D9B45A",
   breu: "#0B0B0C", lima: "#C6F432", ciano: "#4FD1E8", rosa: "#FF5C8A" };
@@ -60,17 +59,16 @@ export function faixa(ctx) {
   return { L, R, cx: (L + R) / 2, larg: R - L };
 }
 
-// melhor quebra de uma frase em n linhas (2 ou 3): a que deixa a linha mais larga menor. `semSolta` (23/12, filme do olhar de hoje):
-// nenhuma linha com um artigo ou preposição sozinho
-export function quebrar(txt, n, f, semSolta = false) {
+// melhor quebra de uma frase em n linhas (2 ou 3): a que deixa a linha mais larga menor
+export function quebrar(txt, n, f) {
   const ps = String(txt).trim().split(/\s+/);
   if (n <= 1 || ps.length < 2) return [ps.join(" ")];
-  let melhor = [ps.join(" ")], wMin = semSolta ? 1e6 : Infinity;
+  let melhor = [ps.join(" ")], wMin = Infinity;
   const tenta = (cortes) => {
     const linhas = [];
     let a = 0;
     for (const k of [...cortes, ps.length]) { linhas.push(ps.slice(a, k).join(" ")); a = k; }
-    const w = Math.max(...linhas.map((s) => largura(s, f, 100) + (semSolta && solta(s) ? 1e6 : 0)));
+    const w = Math.max(...linhas.map((s) => largura(s, f, 100)));
     if (w < wMin) { wMin = w; melhor = linhas; }
   };
   for (let i = 1; i < ps.length; i++) {
@@ -81,12 +79,12 @@ export function quebrar(txt, n, f, semSolta = false) {
 }
 
 // linhas e corpo: "|" força a quebra; senão quebra (até `maxLinhas`) antes de encolher abaixo de 80% do alvo
-export function arrumar(texto, f, alvoPx, larguraUtil, { maxLinhas = 3, folga = 1.0, semSolta = false } = {}) {
+export function arrumar(texto, f, alvoPx, larguraUtil, { maxLinhas = 3, folga = 1.0 } = {}) {
   const cru = caixaDe(f, String(texto ?? "").trim());
   const cabe = (linhas) => Math.floor(Math.min(...linhas.map((s) => (larguraUtil * 0.98) / folga / (Math.max(1, largura(s, f, 100)) / 100))));
   let linhas = cru.includes("|") ? cru.split("|").map((s) => s.trim()).filter(Boolean).slice(0, maxLinhas) : [cru];
   if (!cru.includes("|")) {
-    for (let n = 2; n <= maxLinhas && cabe(linhas) < alvoPx * 0.8 && /\s/.test(cru); n++) linhas = quebrar(cru, n, f, semSolta);
+    for (let n = 2; n <= maxLinhas && cabe(linhas) < alvoPx * 0.8 && /\s/.test(cru); n++) linhas = quebrar(cru, n, f);
   }
   return { linhas, px: Math.max(12, Math.min(alvoPx, cabe(linhas))) };
 }

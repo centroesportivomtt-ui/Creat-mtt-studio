@@ -309,7 +309,7 @@ def test_frase_sem_material_vira_fonte_e_plano_mudo_no_edl_valido(casa):
     # da frase («a gente trabalha com automação») está a mais de 1 s da palavra, longe demais para a imagem nascer lá
     ancora = next(a for a in edl["origem"]["ancoras"] if a["na_palavra"] == "automação" and "apoio" in a["quem"])
     assert p["t0"] == pytest.approx(ancora["t_palavra"] - 0.2, abs=0.02) and p["t1"] >= ancora["t_palavra"] + 0.3 / edl["vel_fala"] and 0.7 <= p["t1"] - p["t0"] <= 3.0
-    assert abs(p["enquadre"][-1][1] - p["enquadre"][0][1]) == pytest.approx(0.16) and p["etiqueta"] == {"pt": "churrasco no quintal", "en": "backyard barbecue"}
+    assert abs(p["enquadre"][-1][1] - p["enquadre"][0][1]) == pytest.approx(0.08) and p["etiqueta"] == {"pt": "churrasco no quintal", "en": "backyard barbecue"}
     assert validar.erros("edl", edl) == [] and CHAVE not in json.dumps([d, edl])
     assert not net.baixou("g2.jpg")                                                          # diretor rival não baixa arquivo
     assert BF.materializar_apoio(s, d, edl) == [] and len(net.baixou("g2.jpg")) == 1
@@ -751,7 +751,7 @@ def test_video_de_banco_vira_clipe_mudo_a_30_qps(casa, tmp_path):
     src = tmp_path / "b.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=720x1280:r=25:d=5", "-f", "lavfi", "-i", "sine=d=5",
                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(src)], check=True)
-    assert preparo.dims(2160, 3840, {"w": 1080, "h": 1920}) == (1252, 2228)                  # 4K desce até sobrar o zoom da foto (1,16x)
+    assert preparo.dims(2160, 3840, {"w": 1080, "h": 1920}) == (1188, 2112)                  # 4K desce até sobrar 1,1x
     w, h = preparo.dims(720, 1280, {"w": 1080, "h": 1920})
     assert (w, h) == (720, 1280)                                                             # nunca aumenta a origem
     preparo.clipe(src, tmp_path / "c.mp4", tipo="video", w=w, h=h, dur=4.0, cfg=casa[0])

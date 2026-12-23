@@ -346,22 +346,10 @@ def descansar(cfg, ref: str, *, mudou: bool = True) -> None:
 NOTA_PERTO = 1.5                                           # a imagem que é mais disto e a que também tem isto: pouco para repetir a mesma em todo filme
 
 
-# 23/12 (açougue v23 contra o filme feito à mão): o que dá fome é a ação (a mão que tempera, a fumaça na grelha, o vinho caindo na taça); depois a
-# comida pronta; por último a coisa parada. A descrição da ficha (`pt`) diz qual é
-_RE_ACAO = re.compile(r"\b(sendo|\w{3,}(?:ando|endo|indo)|derramad\w+|fumaca|vapor|labaredas?|chamas?|faiscas|brasa viva|chapa quente|pinca|maos?)\b")
-_RE_PRONTA = re.compile(r"\b(assad|grelhad|dourad|frit|crocant|suculent|gratinad|derretid)\w*\b")
-
-
-def apetite(m: dict) -> int:
-    """0 = a imagem mostra a ação (ou é vídeo); 1 = a comida pronta; 2 = a coisa parada."""
-    pt = norm(m.get("pt"))
-    return 0 if m.get("tipo") == "video" or _RE_ACAO.search(pt) else 1 if _RE_PRONTA.search(pt) else 2
-
-
 def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal_vale: bool = False) -> list[dict]:
     """Os itens que servem para a frase, melhor primeiro. `usados` = refs já no filme. Entre os que servem quase igual
-    (até NOTA_PERTO da melhor), o que nenhum filme usou vem antes, primeiro o que mostra a ação (`apetite`); usados todos, o de há mais
-    tempo (a mesma imagem não vira a de todo filme); depois a nota, e o resto é sorteado pelo projeto. O que este filme já usou continua sendo o dele. `natal_vale` = quem pergunta não sabe a palavra falada (`responde`
+    (até NOTA_PERTO da melhor), o que outros filmes não usaram, ou usaram há mais tempo, vem antes; depois a nota, e o resto é sorteado
+    pelo projeto. O que este filme já usou continua sendo o dele. `natal_vale` = quem pergunta não sabe a palavra falada (`responde`
     sobre o EDL já montado): a imagem com cara de Natal não é barrada por isso."""
     cs, principal = entender(x)
     if not principal:
@@ -388,8 +376,7 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal
         sorte = hashlib.sha1(f"{projeto}:{m['id']}".encode()).hexdigest()
         out.append((nota, quando, sorte, m))
     melhor = max((nota for nota, *_ in out), default=0.0)
-    return [m for *_, m in sorted(out, key=lambda t: (melhor - t[0] > NOTA_PERTO, (t[1] > 0) - (t[1] < 0) if melhor - t[0] <= NOTA_PERTO else 0,
-                                                      apetite(t[3]) if t[1] == 0 else 0, t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
+    return [m for *_, m in sorted(out, key=lambda t: (melhor - t[0] > NOTA_PERTO, t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
 
 
 def responde(ref, x: dict, produtos=()) -> str:

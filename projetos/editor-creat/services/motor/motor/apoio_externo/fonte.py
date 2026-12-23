@@ -70,24 +70,14 @@ def etiqueta(busca: str, busca_en: str | None) -> dict:
     return {"pt": str(busca)[:80], "en": (str(busca_en or "").strip() or consultas.traduzir(busca) or str(busca))[:80]}
 
 
-FOTO_ZOOM, FOTO_ANDA = 1.16, 0.03
+def camera(k: int, cx: float = 0.5, cy: float = 0.5) -> list[list[float]]:
+    """Zoom lento de 8% em todo plano de fora, foto ou vídeo, alternando aproximar e afastar (receita do filme aprovado pelo dono:
+    5 a 10%, nunca parada)."""
+    a, b = (1.0, 1.08) if k % 2 == 0 else (1.08, 1.0)
+    return [[0, a, cx, cy], [1, b, cx, cy]]
 
 
-def camera(k: int, cx: float = 0.5, cy: float = 0.5, foto: bool = False) -> list[list[float]]:
-    """Movimento em todo plano de fora, nunca o mesmo duas vezes seguidas. O vídeo já se mexe: zoom lento de 8%, aproximando e afastando
-    (receita do filme aprovado pelo dono: 5 a 10%). A FOTO com 8% em 2 s lia como parada (23/12, açougue v23: as 4 imagens de apoio
-    eram fotos): 16%, em rodízio de aproximar, correr de lado, afastar e subir, sempre em volta do assunto (`cx`, `cy`)."""
-    if not foto:
-        a, b = (1.0, 1.08) if k % 2 == 0 else (1.08, 1.0)
-        return [[0, a, cx, cy], [1, b, cx, cy]]
-    z, d = FOTO_ZOOM, FOTO_ANDA
-    a, b = (((1.0, 0, 0), (z, 0, 0)), ((z, -d, 0), (z, d, 0)), ((z, 0, 0), (1.0, 0, 0)), ((z, 0, d), (z, 0, -d)))[k % 4]
-    return [[t, q[0], round(min(1.0, max(0.0, cx + q[1])), 4), round(min(1.0, max(0.0, cy + q[2])), 4)] for t, q in ((0, a), (1, b))]
-
-
-def foco(f: dict) -> tuple[float, float, bool]:
-    """Onde o recorte da tela é centrado, e se é foto (o que `camera` precisa). Banco de fora: o meio, que é o que a escolha pontuou.
-    Prateleira: o ponto marcado na ficha."""
+def foco(f: dict) -> tuple[float, float]:
+    """Onde o recorte da tela é centrado. Banco de fora: o meio, que é o que a escolha pontuou. Prateleira: o ponto marcado na ficha."""
     from motor.apoio_externo import prateleira
-    cx, cy = prateleira.foco(f.get("ref")) if f.get("provedor") == prateleira.PROVEDOR else (0.5, 0.5)
-    return cx, cy, f.get("tipo") == "imagem"
+    return prateleira.foco(f.get("ref")) if f.get("provedor") == prateleira.PROVEDOR else (0.5, 0.5)

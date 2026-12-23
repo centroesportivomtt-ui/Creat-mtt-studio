@@ -345,20 +345,6 @@ def test_diz_quanto_custa_conferir_o_filme_novo(pronto, monkeypatch):
     for usd in (0.02, 0.04):
         gastos.registrar(cfg, "olho_ia", {"modelo": "m", "custo_usd": usd}, projeto="p", versao="v1", servico="vertex")
     assert c.get(_url(pid)).json()["custo"] == {"usd": 0.03, "ate": False} == R._custo(cfg, {"pedidos": [{"estado": "revogado"}]})
-    # 23/12, no ar: a tela prometeu US$ 0,14 e a conferência gastou US$ 0,31, porque 4 gravações nunca tinham sido ouvidas
-    from motor.etapas import ouvido_cerebro as OC
-    _, _, arm, _ = pronto
-    edl = arm.ler_json(f"saidas/{pid}/v1/edl.json")
-    fontes = sorted({v["fonte"] for v in edl["voz"]})
-    fala = {"segmentos": [{"palavras": [[0.0, 0.3, "oi"]]}]}
-    monkeypatch.setattr(OC, "_aid", lambda edl, fid: (pid, fid))
-    assert c.get(_url(pid)).json()["custo"] == {"usd": 0.03, "ate": False}      # sem análise ninguém ouve
-    for fid in fontes:
-        arm.gravar_json(f"derivados/{pid}/{fid}/analise.json", {"transcricao": fala})
-    assert c.get(_url(pid)).json()["custo"] == {"usd": round(0.03 + 0.06 * len(fontes), 3), "ate": True}
-    for fid in fontes:
-        arm.gravar_json(f"derivados/{pid}/{fid}/analise.json", {"transcricao": {**fala, "ouvido": {"algo": OC.ALGO}}})
-    assert c.get(_url(pid)).json()["custo"] == {"usd": 0.03, "ate": False}
     monkeypatch.setattr(refazer, "custo_olho", lambda cfg: 1 / 0)
     assert c.get(_url(pid)).json()["custo"] is None and c.get(_url(pid)).json()["pode"] is True
 

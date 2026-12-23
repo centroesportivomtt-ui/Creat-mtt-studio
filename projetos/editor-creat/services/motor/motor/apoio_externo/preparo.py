@@ -11,7 +11,7 @@ from motor.etapas.montagem.comum import ffmpeg, meta
 
 DUR_VIDEO_MAX_S = 6.0                 # nenhum plano de apoio passa de 3 s (3,7 no conserto); o resto é folga. Disco do servidor é curto
 DUR_IMAGEM_S = 6.0
-SOBRA = 1.16                          # pixels a mais que a saída: o que o zoom do plano consome (fonte.FOTO_ZOOM)
+SOBRA = 1.10                          # pixels a mais que a saída: o que o zoom de 8% do plano consome
 PIXELS_MAX = 64_000_000               # foto ou vídeo maior que isto não é aberto: a memória do servidor não é para isso
 AMPLIA_MAX = 1.6                      # acima disto a imagem fica mole (o mesmo teto do reenquadre do conserto)
 

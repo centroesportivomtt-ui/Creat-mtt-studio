@@ -38,7 +38,7 @@ export default function marca_texto(ctx, c) {
   const estilo = ["pincel", "sublinhado", "fundo"].includes(p.estilo) ? p.estilo : "pincel";
   const { cx, larg } = faixa(ctx);
   const limpo = String(p.texto ?? "o filme tem *a sua cara*").replace(/\*/g, "");
-  const { linhas: lsLimpas, px } = arrumar(limpo, f, p.tamanho ?? 104, larg / ENTRA, { semSolta: p.semSolta });
+  const { linhas: lsLimpas, px } = arrumar(limpo, f, p.tamanho ?? 104, larg / ENTRA);
   // reaplica as marcas nas linhas escolhidas (a quebra foi medida sem os asteriscos)
   const marcadas = (() => {
     const fonteTxt = caixaDe(f, String(p.texto ?? "o filme tem *a sua cara*")).split(/[\s|]+/).filter(Boolean);

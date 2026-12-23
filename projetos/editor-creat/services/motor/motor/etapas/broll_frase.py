@@ -512,75 +512,6 @@ def _buscar_fora(d: dict, catalogo: dict | None, sem: list, fora) -> None:
 
 
 # ================================================================ 3. o apoio de fora no EDL (22/12)
-APOIO_A_CADA_S, APOIO_ABRE_S, APOIO_LONGE_S, PALAVRAS_POR_S = 6.0, 6.0, 2.5, 2.8      # o aprovado mostra um apoio a cada 8 a 9 s; o começo é de quem fala
-
-
-def oferecer_apoio(d: dict, catalogo: dict | None, fora) -> list[dict]:
-    """23/12 (açougue: 4 imagens em 72 s, e nenhuma de comida nos 22 s da abertura; o aprovado mostra 10): onde a direção nova deixa a fala
-    correr sem imagem, a coisa que ela nomeia ganha a da prateleira da casa. Só a prateleira: sem banco de fora e sem imagem paga. Muda `d` no
-    lugar; -> rastro no formato de `apoio_por_frase`."""
-    from motor.apoio_externo import fonte as AF
-    from motor.apoio_externo import prateleira, regras
-    from motor.etapas.elementos import SERIAS
-    from motor.etapas.produto_falado import _nomes_de_produto
-    blocos = [b for b in d.get("blocos") or [] if isinstance(b, dict)]
-    ja = [c for b in blocos for c in b.get("cobertura") or [] if isinstance(c, dict)]
-    if fora is None or fora.proibido() or d.get("linguagem") in SERIAS or not (d.get("tipo_video") == "anuncio" or any(c.get("apoio") for c in ja)):
-        return []
-    textos = {f["id"]: str(f.get("texto") or "") for c in (catalogo or {}).get("clipes") or [] for f in c.get("falas") or []}
-    limpo = lambda t: [regras.norm(w).strip(".,;:!?…") for w in str(t or "").split()]      # noqa: E731
-
-    def acha(ws: list, frase, i0: int = 0) -> int | None:
-        fr = limpo(frase)
-        return next((i for i in range(i0, len(ws) - len(fr) + 1) if ws[i:i + len(fr)] == fr), None) if fr else None
-    # a linha do tempo estimada pelas palavras: (bloco, fala, palavras ditas, começo) e onde já há imagem, efeito ou o nome do produto
-    linha, cheios, t = [], [], 0.0
-    for b in blocos:
-        for fd in b.get("falas") or []:
-            ws = textos.get(fd.get("id"), "").split()
-            ini = acha(limpo(" ".join(ws)), fd.get("de")) or 0
-            fim = acha(limpo(" ".join(ws)), fd.get("ate"), ini)
-            ws = ws[ini:fim + len(limpo(fd.get("ate"))) if fim is not None else None]
-            linha.append((b, fd, ws, t))
-            for c in [*(b.get("cobertura") or []), *(b.get("efeitos") or [])]:
-                if isinstance(c, dict) and c.get("sobre") == fd.get("id"):
-                    cheios.append((t + (acha(limpo(" ".join(ws)), c.get("na_palavra")) or 0) / PALAVRAS_POR_S, bool(c.get("apoio"))))
-            cheios += [(t + k / PALAVRAS_POR_S, False) for x in b.get("texto_tela") or [] if isinstance(x, dict) and _nomes_de_produto(str(x.get("texto") or ""))
-                       for k in [acha(limpo(" ".join(ws)), x.get("na_palavra"))] if k is not None]
-            t += len(ws) / PALAVRAS_POR_S
-    vistos = {str(c["apoio"].get("id")) for c in ja if isinstance(c.get("apoio"), dict)}
-    ditas = {x for c in ja for x in prateleira.conceitos_de(f"{c.get('busca') or ''} {c.get('na_palavra') or ''}")}
-    ms, rastro = momentos_usados(d), []
-    for b, fd, ws, t0 in linha[:-1]:                           # a última fala é a despedida: fica com quem fala
-        if fd.get("imagem") == "cobertura" or fd.get("fundo_de") or regras.fala_de_oferta(" ".join(ws)):
-            continue
-        produtos = [f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]
-        k = 0
-        while k < len(ws):
-            n = next((n for n in (3, 2, 1) if k + n <= len(ws) and (regras.nome_composto(ws[k:k + n]) if n > 1 else regras.coisa_concreta(ws[k]))), 0)
-            frase, t = " ".join(ws[k:k + n]).strip(".,;:!?…"), t0 + k / PALAVRAS_POR_S
-            k += max(1, n)
-            if not n or t < APOIO_ABRE_S or any(abs(t - x) < (APOIO_A_CADA_S if apoio else APOIO_LONGE_S) for x, apoio in cheios):
-                continue
-            x = prateleira.busca_na_fala(frase)
-            cs = set(prateleira.conceitos_de(x["busca"])) if x else set()
-            if not x or cs & ditas or regras.so_a_gravacao(f"{x['busca']} {x['busca_en']}", fora.pedido, produtos):
-                continue
-            f = fora._na_prateleira({**x, "palavra": frase, "fala": " ".join(ws), "produtos": produtos}, vistos)
-            if f is None:
-                continue
-            c = {"m": AF.m_livre(ms), "apoio": f, "sobre": fd["id"], "dur": 1.6, "efeito": "nenhum", "na_palavra": frase, **x}
-            b.setdefault("cobertura", []).append(c)
-            ms.add(c["m"])
-            vistos.add(str(f["id"]))
-            ditas |= cs
-            cheios.append((t, True))
-            rastro.append({"bloco": b.get("id"), "busca": x["busca"], "m": c["m"], "fonte": AF.fonte_id(f), "t0": 0.0, "t1": f["dur"], "nota": f.get("nota"),
-                           "motivo": f"imagem da casa oferecida em «{frase}» ({b.get('id')}): a fala corria sem imagem de apoio",
-                           "apoio": {"id": f["id"], "provedor": f["provedor"], "licenca": f["licenca"], "pagina": f.get("pagina")}})
-    return rastro
-
-
 def _tirar_do_filme(edl: dict, fid: str, motivo: str) -> list[str]:
     """O arquivo de fora não veio: a tela volta para quem fala no trecho dele; sem ninguém falando ali, o plano vizinho segue."""
     from motor.etapas import conserto_local as CL
@@ -685,10 +616,11 @@ def _trocar_ficha(d: dict | None, edl: dict, f: dict, nova: dict) -> None:
     velho, fid = AF.fonte_id(f), AF.fonte_id(nova)
     edl["fontes"].pop(velho, None)
     edl["fontes"][fid] = AF.fonte_edl(nova)
-    for k, p in enumerate(q for q in edl.get("planos") or [] if q.get("origem") == AF.ORIGEM):
+    cx, cy = AF.foco(nova)
+    for p in edl.get("planos") or []:
         if p.get("fonte") == velho:
             p["fonte"] = fid
-            p["enquadre"] = AF.camera(k, *AF.foco(nova))
+            p["enquadre"] = [[kf[0], kf[1], cx, cy] for kf in p.get("enquadre") or AF.camera(0)]
     for b in (d or {}).get("blocos") or []:
         for c in b.get("cobertura") or []:
             if isinstance(c.get("apoio"), dict) and AF.fonte_id(c["apoio"]) == velho:

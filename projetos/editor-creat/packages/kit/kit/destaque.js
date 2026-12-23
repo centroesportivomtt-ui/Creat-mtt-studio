@@ -24,21 +24,14 @@ export function luminancia(hex) {
 // { cor, contorno } da página que fica no ar de `ini` a `fim`
 export function destaqueDaPagina(props, ini, fim, corPadrao) {
   const dur = Math.max(1e-6, fim - ini);
-  const deHoje = (dq) => (props?.semSolta && !(props.fonte && props.corContorno) ? doContorno(dq) : dq);   // (o estilo com contorno próprio tem a conta dele)
   for (const tr of props?.destaqueTrechos ?? []) {
     const [a, b, cor, contorno] = tr;
     if (Math.min(fim, b) - Math.max(ini, a) >= 0.5 * dur) {
-      return deHoje({ cor: corDoNome(cor, corPadrao), contorno: /^#[0-9a-f]{6}$/i.test(contorno ?? "") ? contorno : null, medido: true });
+      return { cor: corDoNome(cor, corPadrao), contorno: /^#[0-9a-f]{6}$/i.test(contorno ?? "") ? contorno : null, medido: true };
     }
   }
-  return deHoje({ cor: corPadrao, contorno: null, medido: false });
+  return { cor: corPadrao, contorno: null, medido: false };
 }
-
-// 23/12 (`semSolta`, filme do olhar de hoje): vermelho com contorno preto (4,6:1) some na carne e pesa na roupa clara. A cor que não lê
-// com folga no preto sai com contorno BRANCO e a tinta escurecida no mesmo tom (a mesma conta de rostos.py, `_tinta_no_contorno`)
-const FOLGA_CONTORNO = 5.5;
-const doContorno = (dq) => (razaoHex(dq.cor, dq.contorno ?? "#000000") >= FOLGA_CONTORNO ? dq
-  : { ...dq, cor: corLegivel(dq.cor, "#FFFFFF", FOLGA_CONTORNO), contorno: "#FFFFFF" });
 
 // LEITURA GARANTIDA (16/12, onda 7 "nada sai errado"). Super Kal v9: legenda_contraste mediu 13 de 24 amostras abaixo de 3:1.
 // Causa, conferida renderizando este kit sobre os quadros reais da v9: o motor mandava "vermelho COM contorno preto" para a

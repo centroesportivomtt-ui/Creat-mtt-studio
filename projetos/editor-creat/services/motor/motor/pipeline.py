@@ -215,8 +215,7 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 banco.mudar_estado(con, projeto, "dirigindo", "Teto do filme: sem gastar mais, consertando no próprio filme o que ainda segura.")
                 return
         if saida.get("sem_versao") and voltar_ao_entregue(con, projeto, str(saida.get("motivo") or ""),
-                                                          frase=saida.get("mensagem") if saida.get("estado_projeto") == "entregue" else
-                                                          f"Nada montado: {saida.get('motivo')}. O filme pronto continua no ar, como estava."):
+                                                          frase=saida.get("mensagem") if saida.get("estado_projeto") == "entregue" else None):
             return
         if saida.get("sem_versao") and versao_interna(_dados(con, projeto), saida.get("de")):
             # 16/12 (onda 7): a correção de uma tentativa interna não mudaria o filme: nada de "a V8 fica para você olhar" (a
@@ -699,7 +698,7 @@ def voltar_ao_entregue(con, projeto: str, motivo: str, *, frase: str | None = No
     for v in d.get(INTERNAS) or []:             # a tentativa vira histórico: o próximo pedido do dono parte do filme pronto, não dela
         if re.fullmatch(r"v[0-9]{1,4}", str(v)) and int(str(v)[1:]) > int(de[1:]):
             con.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=? AND id=? AND estado<>'entregue'", (projeto, v))
-    banco.mudar_estado(con, projeto, "entregue", frase or "Tentei uma versão nova do filme pronto, mas ela não passou na conferência. "
+    banco.mudar_estado(con, projeto, "entregue", frase or "Tentei consertar a legenda do filme pronto, mas a versão nova não passou na conferência. "
                        "O filme pronto continua no ar, como estava.", dados={"sem_versao": True, "de": de, "motivo": (motivo or "")[:300]})
     if mudanca:
         avisos_push.avisar(None, projeto, "precisa", estado="entregue", motivo=frase)      # quem pediu e fechou o aplicativo precisa saber
@@ -1076,7 +1075,7 @@ def _volta_da_troca(con, job: dict, msg: str) -> bool:
         except ValueError:
             ent = {}
     tt = (ent or {}).get("trocar_trilha") if isinstance(ent, dict) else None
-    ce = ((ent or {}).get("consertar_entregue") or ((ent or {}).get("reencaixar") and ent.get("versao_anterior"))) if isinstance(ent, dict) else None
+    ce = (ent or {}).get("consertar_entregue") if isinstance(ent, dict) else None      # 22/12: conferir de novo um filme entregue
     if not isinstance(tt, dict) and not isinstance(ce, str):
         return False
     de = str(tt.get("de") or "") if isinstance(tt, dict) else ce
@@ -1086,7 +1085,7 @@ def _volta_da_troca(con, job: dict, msg: str) -> bool:
     if r is None or r["estado"] != "entregue":
         return False
     if isinstance(ce, str):
-        frase = "Não consegui terminar a versão nova agora. O filme pronto continua no ar, como estava."
+        frase = "Não consegui conferir a legenda de novo agora. O filme pronto continua no ar, como estava."
         if not voltar_ao_entregue(con, job["projeto"], msg, frase=frase):
             banco.mudar_estado(con, job["projeto"], "entregue", frase, dados={"detalhe": (msg or "")[:300]})
         return True
@@ -1148,7 +1147,7 @@ def falha_definitiva(con, job: dict, mensagem: str) -> None:
         return
     if etapa in ("montagem", "qa", "entrega") and alvo not in (None, "-"):
         con.execute("UPDATE versoes SET estado='erro' WHERE projeto=? AND id=? AND estado!='entregue'", (projeto, alvo))
-    if voltar_ao_entregue(con, projeto, msg, frase="Tentei uma versão nova do filme pronto e o trabalho parou no meio. "
+    if voltar_ao_entregue(con, projeto, msg, frase="Tentei consertar a legenda do filme pronto e o trabalho parou no meio. "
                           "O filme pronto continua no ar, como estava."):
         return
     frase = passos.frase_erro(etapa, n=nums.get("n"), versao=nums.get("versao"), e=msg, vai_tentar=False)

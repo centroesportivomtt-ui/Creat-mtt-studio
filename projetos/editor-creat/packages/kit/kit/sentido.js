@@ -30,10 +30,6 @@ export const LIGA_FRENTE = new Set(["a", "o", "as", "os", "um", "uma", "uns", "u
   "nos", "nas", "num", "numa", "por", "pra", "pro", "pras", "pros", "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "ao", "à",
   "às", "aos", "e", "ou", "mas", "nem", "que", "se", "me", "te", "lhe", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas",
   "nosso", "nossa", "esse", "essa", "esses", "essas", "este", "esta", "aquele", "aquela", "cada", "não", "é", "tá"]);
-// artigo, preposição e conjunção: a palavra que nunca fica sozinha numa linha (`linhas`)
-export const SOLTAS = new Set(["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos",
-  "nas", "num", "numa", "por", "pra", "pro", "pras", "pros", "para", "pelo", "pela", "pelos", "pelas", "com", "sem", "ao", "à", "às",
-  "aos", "e", "ou", "mas", "nem", "que", "se"]);
 // andam com a palavra de ANTES («vamos lá», «tá bom né», «meninada aí», «chega pra cá»)
 export const LIGA_TRAS = new Set(["né", "lá", "cá", "aí", "ó", "viu", "hein"]);
 export const UNIDADES = new Set(["ml", "l", "lt", "litro", "litros", "kg", "g", "gr", "quilo", "quilos", "kilo", "kilos", "grama",
@@ -262,36 +258,4 @@ export function colas(pag, cola = PAUSA) {
       && nx.i - w.i <= cola && !g[k + 1];
   }
   return g;
-}
-
-// LINHA (23/12): onde a linha quebra dentro da página, nos filmes do olhar de hoje (`semSolta`). A quebra gulosa punha o artigo ou a
-// preposição sozinho («DE | UM TEMPEROZINHO»). Vale a divisão de menor custo: caber na largura; nenhuma linha com UMA palavra de
-// ligação só; o menor número de linhas; não acabar a linha no meio do que anda junto; linhas parecidas.
-// `ws[k].t`: como veio, antes da caixa alta do estilo (a maiúscula diz o que é nome). `mede(a, b)`: a largura de [a, b). Devolve [[a, b), ...]. (a mesma conta de sentido.py)
-export const solta = (t) => SOLTAS.has(nu(t));
-export function linhas(ws, mede, larg) {
-  const n = ws.length;
-  if (!n) return [];
-  const custo = (a, b) => {
-    const w = mede(a, b);
-    let c = 1000.0 + (w > larg ? (b - a > 1 ? 1e6 : 0.0) : 20.0 * ((larg - w) / larg) ** 2);
-    if (b - a === 1 && n > 1 && solta(ws[a].t)) c += 5000.0;
-    if (b < n) { const g = gruda(ws, b, 0, n); c += g === 2 ? 200.0 : g ? 30.0 : 0.0; }
-    return c;
-  };
-  const melhor = [new Array(n + 1).fill(Infinity)], de = [new Array(n + 1).fill(0)];     // melhor[l][j]: palavras 0..j-1 em l linhas
-  melhor[0][0] = 0.0;
-  for (let l = 1; l <= n; l++) {
-    melhor.push(new Array(n + 1).fill(Infinity)); de.push(new Array(n + 1).fill(0));
-    for (let j = l; j <= n; j++) for (let i = l - 1; i < j; i++) {
-      if (melhor[l - 1][i] === Infinity) continue;
-      const c = melhor[l - 1][i] + custo(i, j);
-      if (c < melhor[l][j] - 1e-9) { melhor[l][j] = c; de[l][j] = i; }
-    }
-  }
-  let l = 1;
-  for (let k = 2; k <= n; k++) if (melhor[k][n] < melhor[l][n] - 1e-9) l = k;
-  const out = [];
-  for (let j = n; l > 0; j = de[l][j], l--) out.push([de[l][j], j]);
-  return out.reverse();
 }

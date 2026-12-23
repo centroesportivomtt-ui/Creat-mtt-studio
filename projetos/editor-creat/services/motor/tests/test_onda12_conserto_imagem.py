@@ -53,7 +53,7 @@ def test_v36_as_cinco_falhas_saem_na_mesma_volta_sem_diretor_e_a_fala_nao_muda()
     assert novo["origem"]["medir_estab"] == ["P2"]                                  # do cache sem registro: refeito e medido
     # legenda_contraste: a chave ganha a cor escura que lê no fundo claro; a legenda sai de cima do chip enquanto ele está no ar
     # (revisão: a paleta do modelo fica inteira, com o âmbar que lê no fundo escuro, e a escura entra no fim)
-    assert novo["origem"]["paleta_destaque"][:2] == ["#F5B84D", "#E5231B"] and len(novo["origem"]["paleta_destaque"]) == 3      # 23/12: a que lê no contorno da linha vem primeiro
+    assert novo["origem"]["paleta_destaque"][:2] == ["#E5231B", "#F5B84D"] and len(novo["origem"]["paleta_destaque"]) == 3
     assert novo["origem"]["paleta_destaque"][2] in dict(CL.PALETA_CONTRASTE[2:]).values()
     assert [30.0, 34.0, CL.Y_ACIMA_DO_CHIP] in novo["legendas"]["y_trechos"]
     # legenda_sobre_rosto: só no plano do cruzamento

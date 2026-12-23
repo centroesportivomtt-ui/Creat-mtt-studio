@@ -1,7 +1,6 @@
 """Biblioteca da casa (trilhas e efeitos) com licença registrada.
 GET  /v1/biblioteca                   -> fichas (com licença, se pode tocar e por quê) e o que está entrando
 POST /v1/biblioteca {url, tipo, titulo, nome?, clima?, licenca{...}} -> baixa pelo link (Dropbox/Drive) e registra em segundo plano
-GET  /v1/biblioteca/{trilha|sfx}/{id}/ouvir -> o som em MP3 leve, com Range (o botão de ouvir da tela)
 POST /v1/biblioteca/{tipo}/{id}/retirar -> tira de uso (a ficha fica, para histórico)
 POST /v1/biblioteca/gerar {clima, bpm?, duracao_s, curva?, titulo?} -> trilha original por IA (Google Lyria), `gerada_ia`, em segundo plano
 
@@ -20,14 +19,13 @@ from __future__ import annotations
 
 import os
 import pathlib
-import subprocess
 import tempfile
 import threading
 import time
 import uuid
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from motor import biblioteca as BIB
@@ -149,47 +147,6 @@ def gerar(corpo: NovaTrilhaIA):
     _ANDAMENTO[rid] = {"id": rid, "titulo": corpo.titulo or f"IA {corpo.clima}", "estado": "gerando", "estimativa": ML.estimar()}
     threading.Thread(target=_gerar, args=(corpo.model_dump(), rid), daemon=True).start()
     return {"id": rid, "estado": "gerando", "estimativa": ML.estimar()}
-
-
-_OUVIR = threading.Lock()                       # uma conversão por vez: tocar várias seguidas não ocupa a máquina que monta
-
-
-@rotas.get("/biblioteca/{tipo}/{ident}/ouvir")
-def ouvir(tipo: Literal["trilha", "sfx"], ident: str, range: Optional[str] = Header(default=None)):
-    """23/12: a tela mostrava as músicas e não deixava ouvir. O original é WAV (uns 35 MB numa faixa de 3 min): vai um MP3 leve, feito
-    uma vez por arquivo."""
-    from motor.api.projetos import com_range
-    from motor.provedores import armazenamento_de
-    if not BIB.ID_OK.match(ident):
-        raise HTTPException(422, "identificador inválido")
-    cfg, sem = config.carregar(), HTTPException(404, "som não encontrado")
-    item = next((i for i in BIB.ler(cfg, tipo) if i.get("id") == ident and i.get("ativo") is not False), None)
-    try:
-        if item is not None:
-            origem = pathlib.Path(armazenamento_de(cfg).caminho_local(str(item.get("chave") or "")))
-        else:
-            casa = next((s for s in BIB.sfx_da_casa() if s.get("id") == ident), None) if tipo == "sfx" else None
-            if casa is None:
-                raise sem
-            origem = config.KIT / "assets" / "sfx" / casa["arquivo"]
-        st = origem.stat()
-    except HTTPException:
-        raise
-    except Exception as e:  # noqa: BLE001 - ficha sem o arquivo (ou armazenamento fora do ar): não há o que ouvir
-        raise sem from e
-    alvo = pathlib.Path(cfg.dados) / "tmp" / "ouvir" / f"{tipo}-{ident}-{st.st_size}-{int(st.st_mtime)}.mp3"
-    if not alvo.is_file():
-        with _OUVIR:
-            if not alvo.is_file():
-                alvo.parent.mkdir(parents=True, exist_ok=True)
-                parte = alvo.with_suffix(".parte.mp3")
-                r = subprocess.run(["nice", "-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1", "-i", str(origem), "-vn", "-ac", "2",
-                                    "-ar", "44100", "-b:a", "128k", str(parte)], capture_output=True, timeout=60)
-                if r.returncode != 0 or not parte.is_file():
-                    parte.unlink(missing_ok=True)
-                    raise HTTPException(422, "não consegui abrir este som")
-                os.replace(parte, alvo)
-    return com_range(alvo, range, "audio/mpeg", {"Cache-Control": "private, max-age=3600"})
 
 
 @rotas.post("/biblioteca/{tipo}/{ident}/retirar")

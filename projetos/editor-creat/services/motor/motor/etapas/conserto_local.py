@@ -728,7 +728,6 @@ def consertar_preco_legenda(edl: dict, valor, ja_juntou: bool = False, pendentes
 
 
 NOTA_RECORTE = "recorte da pessoa"
-NOTA_NOME = "nome de produto conferido de novo"      # nada a mudar no EDL: volta à conferência, que já não segura por isso (olho_ia.checar)
 
 
 def _titulo_e_o_culpado(m: dict, defeito: dict) -> bool:
@@ -795,7 +794,6 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
     notas, sem = [], []
     planos = [p for p in edl.get("planos") or [] if isinstance(p, dict)]
     ja_sem_atras = bool((edl.get("origem") or {}).get("sem_atras"))   # o filme JÁ tinha sido montado sem texto atrás da pessoa?
-    nome_fora: list[float] = []
     tratados: list[tuple[float, float, dict, bool]] = []    # (de, ate, título, saiu) dos títulos consertados NESTA chamada
     for d in defeitos:
         try:
@@ -807,16 +805,6 @@ def consertar_recorte(edl: dict, valor) -> tuple[list[str], str | None]:
             # o espaço. Montar de novo resolve (uma vez por régua)
             edl.setdefault("origem", {})["titulo_efeito"] = _EF_REGUA()
             notas.append(f"{NOTA_TITULO_EFEITO} aos {t:.1f} s: a montagem nova escreve o título com o espaço entre as palavras".replace(".", ","))
-            continue
-        if d.get("tipo") == "nome_no_produto_errado":                         # 23/12: de graça, sem mexer em fala nem em corte
-            if t is None:
-                continue
-            from motor.etapas import produto_falado as _PF
-            nomes = [] if any(abs(t - x) < 1.0 for x in nome_fora) else _PF.tirar_nome_errado(edl, t)
-            if not nomes and not any(abs(t - x) < 1.0 for x in nome_fora):     # dois quadros do mesmo nome: um conserto só
-                nomes = [f"{NOTA_NOME} aos {t:.1f} s: nada mais a tirar nem a subir ali, fica como aviso".replace(".", ",")]
-            nome_fora.append(t)                                                # este tipo nunca vai ao diretor, que é pago (olho_ia.checar)
-            notas += nomes
             continue
         if d.get("tipo") not in ("rosto_manchado_transicao", "texto_sobre_rosto") or t is None:
             sem.append(d)

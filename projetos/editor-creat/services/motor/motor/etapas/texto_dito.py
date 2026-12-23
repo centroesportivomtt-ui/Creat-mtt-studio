@@ -50,11 +50,6 @@ palavra em outra ordem, o nome da marca e as palavras da ficha dela, o vocabulá
    («* *» pintava a linha inteira de destaque), a medida de tempo, distância ou temperatura sem o número («ABERTO H», «FORNO POR
    MIN») e a letra que sobrou de um código («VITAMINA B» de «B12»).
 
-8. (23/12; açougue v23: «SAL NA BRASA» com a fala «salzinho de parrilla, top. Jogou, temperou, botou na brasa») no filme de varejo, o
-   rótulo e a palavra grande escrevem o nome inteiro que a fala deu à coisa («SAL DE PARRILLA») em vez de ligá-la por preposição a outra
-   que a fala diz longe dela (`JUNTO` palavras, ou `NA_FRASE` dentro da frase). Lista, produto dito e coisa sem nome melhor na fala ficam
-   como o diretor escreveu. Vale para o filme que nasceu com a régua de hoje: o de antes sai igual (`regua_de_hoje`).
-
 O que NÃO julga (está no relatório da frente): título só de palavras que não estão em lista nenhuma («DIRETO PRO FORNO», «DESAFIO
 ACEITO») passa como título criativo, dito ou não; marca que não está no vocabulário e aparece sem produto ao lado passa; «só no X»
 num filme que não fala de venda é jeito de falar. Medido em 22/12 nos 181 EDLs reais com fala guardados na máquina de trabalho,
@@ -83,13 +78,11 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
-REGUA = "2026-12-23-dito-junto"
+REGUA = "2026-12-22-so-o-dito"
 JANELA_DISPUTA_S = 2.0         # a troca guarda o tempo de antes do alinhamento: a palavra dela é procurada até isto de distância
 SOM_IGUAL = 0.8                # só para NOME PRÓPRIO (maiúscula no texto do segundo ouvido): acima disto é a mesma palavra com outra
                                # grafia («Zirbal» / «zirbel»). Palavra comum tem de soar igual (`chave_som`): «caminho» não é «carrinho»
-PAUSA_S = 0.45                 # a pausa que parte a frase (a mesma da legenda, camadas.PAUSA_FRASE)
 JUNTO = 4                      # a afirmação e o complemento dela valem ditos juntos até esta distância, em palavras
-NA_FRASE = 8                   # as palavras do rótulo valem ditas juntas até esta distância dentro da MESMA frase
 LISTA_MAX = 20
 
 # palavras sem peso: artigo, preposição, pronome, verbo de ligação, unidade. Nunca são a afirmação nem a prova
@@ -177,17 +170,6 @@ TEXTOS = ("titulo", "texto", "apoio", "linha", "frase", "palavra", "sub")
 LISTAS = ("linhas", "partes", "cta", "pontos", "itens")
 _SEPARA = re.compile(r"\s*(?:[·•|]|\n)\s*")
 _SEPARA_GUARDA = re.compile(r"(\s*(?:[·•|]|\n)\s*)")           # o mesmo, guardando o separador (para juntar de volta igual)
-
-
-# a palavra sem peso que ainda é do nome da coisa («churrasco DO fim de semana», «carne NA SUA mesa»); as outras abrem outra oração
-SEGUE_O_NOME = frozenset("""a o as os um uma uns umas de da do das dos em no na nos nas num numa com sem ao aos meu minha meus minhas seu sua seus
-suas nosso nossa nossos nossas""".split())
-
-
-def abre_oracao(palavra) -> bool:
-    """«que nós temos», «e a gente», «pra você»: dali em diante a frase já não fala da coisa que acabou de nomear."""
-    f = _ficha(palavra)
-    return f in SEM_PESO and (f not in SEGUE_O_NOME or "nós" in str(palavra).lower())
 
 
 def fichas(txt) -> list[str]:
@@ -310,8 +292,6 @@ def mesma_escuta(a: str, b: str, proprio: bool = False) -> bool:
         return False
     if fa == fb or chave_som(a) == chave_som(b) or raiz(fa) == raiz(fb):
         return True
-    if "ll" in fa + fb and chave_som(a.lower().replace("ll", "lh")) == chave_som(b.lower().replace("ll", "lh")):
-        return True                                         # 23/12: o «ll» do espanhol é o nosso «lh»: «parrilla» e «parrilha», «tortilla» e «tortilha»
     return proprio and len(fa) >= 5 and _razao(fa, fb) >= SOM_IGUAL
 
 
@@ -345,12 +325,7 @@ def disputa(de, para) -> list[str]:
 
 def _disputa_da(troca: dict) -> list[str]:
     d = troca.get("disputa")
-    return [str(x) for x in d if not _so_grafia(x, troca.get("de"))] if isinstance(d, list) else disputa(troca.get("de"), troca.get("para"))
-
-
-def _so_grafia(palavra, outra) -> bool:
-    """A disputa guardada (análise ou EDL de antes) que a régua de hoje sabe ser a mesma palavra com outra grafia."""
-    return any(mesma_escuta(str(palavra), w) for w in _cruas(outra))
+    return [str(x) for x in d] if isinstance(d, list) else disputa(troca.get("de"), troca.get("para"))
 
 
 def veredito_palavras(troca: dict, ouvido: str) -> dict[str, str]:
@@ -582,111 +557,14 @@ def contexto(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulari
             con |= {raiz(f) for k in ("nome", "cargo", "serie") for f in fichas(m["props"].get(k))}
     lista = disputadas if disputadas is not None else (td.get("disputadas") or [])
     # a palavra em disputa que a imagem do material mostra escrita (`vista`) vale como confirmada: fica na lista, não na disputa
-    dis = {raiz(str(d.get("palavra"))): d for d in lista if isinstance(d, dict) and d.get("palavra") and not d.get("vista")
-           and not _so_grafia(d["palavra"], d.get("outra"))}
+    dis = {raiz(str(d.get("palavra"))): d for d in lista if isinstance(d, dict) and d.get("palavra") and not d.get("vista")}
     marca = org.get("marca") if isinstance(org.get("marca"), dict) else {}
     cruas = [str(v.get("texto") or "") for v in edl.get("voz") or []] + [str(w[2]) for w in ((edl.get("legendas") or {}).get("palavras") or []) if len(w) >= 3]
     falas = [f for fs in voz for f in fs] + leg
     return {"ditas": ditas, "conhecidas": con, "disputadas": dis, "usadas": set(), "lista": [d for d in lista if isinstance(d, dict)],
             "marca": {raiz(f) for k in ("nome", "slug") for f in fichas(marca.get(k))},
-            "fala": [[f for fs in voz for f in fs], leg], "fora": [fs for fs in fora if fs], "frases": _frases(edl), "junto": False,
+            "fala": [[f for fs in voz for f in fs], leg], "fora": [fs for fs in fora if fs],
             "venda": _nivel_de_venda(edl, cruas, falas, ditas), "unidades": _unidades_em(falas) | _unidades_em([f for fs in fora for f in fs])}
-
-
-def _frases(edl: dict) -> list[list[str]]:
-    """As frases da fala do filme, com as palavras como foram escritas: cada peça de voz (cortada numa pausa); sem o texto delas, a
-    legenda partida na pontuação e na pausa."""
-    out = [_cruas(v.get("texto")) for v in edl.get("voz") or []]
-    if any(out):
-        return [f for f in out if f]
-    atual: list[str] = []
-    fim = None
-    for w in ((edl.get("legendas") or {}).get("palavras") or []):
-        if len(w) < 3:
-            continue
-        if atual and fim is not None and float(w[0]) - fim >= PAUSA_S:
-            out.append(atual)
-            atual = []
-        atual = atual + _cruas(w[2])
-        fim = float(w[1])
-        if str(w[2]).strip()[-1:] in tuple(".!?…"):
-            out.append(atual)
-            atual = []
-    return [f for f in [*out, atual] if f]
-
-
-def _ditas_juntas(a: str, b: str, ctx: dict) -> bool:
-    """As duas palavras do rótulo foram ditas juntas em algum ponto da fala (em qualquer ordem)?"""
-    ra, rb = raiz(a), raiz(b)
-    for seqs, longe in ((ctx.get("fala") or [], JUNTO), ([[_ficha(w) for w in f] for f in ctx.get("frases") or []], NA_FRASE)):
-        for seq in seqs:
-            rs = [raiz(f) for f in seq]
-            ia, ib = ([i for i, r in enumerate(rs) if r and _tem(r, (x,))] for x in (ra, rb))
-            if any(i != j and abs(i - j) <= longe for i in ia for j in ib):
-                return True
-    return False
-
-
-def _nome_como_foi_dito(f: str, ctx: dict) -> str | None:
-    """O complemento que a fala dá a esta coisa: «de parrilla» para «sal», com a fala «salzinho de parrilla». None quando ela não dá
-    nenhum, quando dá mais de um (não se sabe de qual o rótulo fala) ou quando ele não é coisa que se vê («carne de hoje»)."""
-    from motor.apoio_externo.regras import coisa_concreta
-    if raiz(f) not in VAREJO and not coisa_concreta(f):
-        return None
-    ditos = {}
-    for frase in ctx.get("frases") or []:
-        for x, de, y in zip(frase, frase[1:], frase[2:]):
-            fy = _ficha(y)
-            if raiz(_ficha(x)) == raiz(f) and _ficha(de) in ("de", "da", "do") and _conteudo(fy):
-                ditos.setdefault(raiz(fy), (f"{de} {y}", raiz(fy) not in ctx["disputadas"] and coisa_concreta(fy)))
-    return next((nome for nome, vale in ditos.values() if vale), None) if len(ditos) == 1 else None
-
-
-def _com_o_nome_dito(texto: str, ctx: dict) -> str:
-    """Regra 8: a coisa que a fala chama pelo nome inteiro («salzinho de parrilla»), ligada por preposição a outra que a fala diz longe
-    dela («SAL NA BRASA»), volta com o nome dito. É o único caso: sem nome melhor na fala o rótulo fica como o diretor escreveu, cada item
-    de uma lista («PICANHA E FRANGO», «CARNE + SAL») vale sozinho, e produto de varejo dito nunca sai. Nada a trocar: o mesmo texto."""
-    ws = str(texto).split()
-    if any(f in _NEGA for f in _palavras(texto)):
-        return texto
-    itens: list[list[tuple[int, str]]] = [[]]
-    for i, w in enumerate(ws):
-        fs = _palavras(w)
-        if len(fs) != 1 or fs[0] in ("e", "ou"):
-            itens.append([])
-            continue
-        itens[-1].append((i, fs[0]))
-        if w.rstrip("*~")[-1:] in tuple(",;:+&/"):
-            itens.append([])
-    for item in reversed(itens):                             # de trás para a frente: a troca de um não muda a posição dos de antes
-        ini = None
-        pesam = [k for k, (_i, f) in enumerate(item) if _conteudo(f)]
-        for x, y in itertools.pairwise(pesam):
-            if not any(f in _PREPOSICAO for _i, f in item[x + 1:y]):
-                ini = None
-                continue
-            ini = x if ini is None else ini
-            a, b = item[x][1], item[y][1]
-            if raiz(a) == raiz(b) or any(raiz(f) in ctx["conhecidas"] or not _tem(raiz(f), ctx["ditas"]) for f in (a, b)) or _ditas_juntas(a, b, ctx):
-                continue
-            nome = _nome_como_foi_dito(item[ini][1], ctx)
-            if nome is None or any(raiz(f) in VAREJO and raiz(f) not in map(raiz, fichas(nome)) for _i, f in item[ini + 1:]):
-                break
-            fim = re.search(r"[,;:+&/*~]*$", ws[item[-1][0]])[0]
-            ws[item[ini][0] + 1:item[-1][0] + 1] = [(nome.upper() if texto.isupper() else nome) + fim]
-            break
-    novo = " ".join(ws)
-    return texto if novo.split() == str(texto).split() else novo
-
-
-def regua_de_hoje(edl: dict) -> bool:
-    """Este filme nasceu com a régua de 23/12 (a regra 8 e a pergunta do olho de IA sobre o nome do produto)? O filme já aprovado
-    remontado sai como o dono viu."""
-    td = (edl.get("origem") or {}).get("texto_dito") if isinstance(edl.get("origem"), dict) else None
-    if isinstance(td, dict) and td.get("regua"):
-        return td["regua"] == REGUA
-    from motor.etapas.montagem.overlay import olhar_de_antes
-    return not olhar_de_antes(edl)
 
 
 def _nivel_de_venda(edl: dict, cruas: list[str], falas: list[str], ditas: set) -> int:
@@ -866,10 +744,6 @@ def _motivo(pedaco: str, ctx: dict, criativo: bool = False, vizinhanca: str | No
         if venda >= 2 or (venda == 1 and any(raiz(t) in COMERCIO for t in fs)):
             onde = "num filme de oferta" if venda >= 2 else "de comércio num filme de varejo"
             return ("fato", faltam, f"escreve {onde} «{' '.join(faltam)}», que ninguém disse na fala nem está no pedido")
-    if not criativo and ctx.get("junto") and ctx.get("venda", 0) >= 1:
-        dito = _com_o_nome_dito(pedaco, ctx)
-        if dito != pedaco:
-            return ("longe", [], f"junta coisas que a fala diz longe uma da outra; o nome que ela diz é «{dito}»")
     if not criativo and ctx.get("bloco", True) and ctx.get("venda", 0) >= 2 and len(fs) >= 2 and fs[-1] in _PREPOSICAO and not segue:
         # o texto de bloco do filme de oferta que acaba em preposição perdeu o fim («TUDO POR R$ 1,99» sem o preço que ninguém
         # disse, tirado por `numero_sem_fonte` na montagem, vira «TUDO POR»): meia frase na tela é pior que nenhuma
@@ -1015,10 +889,6 @@ def _so_o_nome(pedaco: str, m: tuple, ctx: dict, criativo: bool, viz: str | None
             return None                                     # (a unidade sai do lado do preço mesmo sem nome nenhum: «R$ 9,99|CADA»)
         motivos.append(m[2])
         tipos.add(m[0])
-        if m[0] == "longe":
-            texto = marcas_fechadas(_com_o_nome_dito(texto, ctx), pedaco)
-            m = _motivo(texto, ctx, criativo, viz, antes, segue)
-            continue
         fora = set(m[1])
         cai = [any(f in fora for f in fichas(w.replace("*", " ").replace("~", " "))) for w in texto.split()]
         # 22/12 (açougue v18: «SAL DE PARRILLA NA BRASA» virou «SAL DE NA BRASA»): a ligação logo ANTES da palavra que sai só existia
@@ -1271,7 +1141,6 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
     ctx = contexto(edl, pedido, conhecidas=conhecidas, disputadas=disputadas, vocabulario=vocabulario)
     notas: list[str] = []
     saem = []
-    junto = regua_de_hoje(edl)
     try:
         voltaram = _desfazer_mal_aparados(edl)             # o resto de frase que a régua de antes deixou gravado é julgado de novo
     except Exception:  # noqa: BLE001 - nota antiga em formato que não se lê nunca derruba a régua
@@ -1290,7 +1159,6 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
         cta_antes = copy.deepcopy(pr.get("cta")) if isinstance(pr.get("cta"), list) else None
         itens_antes = [x.get("i") for x in pr.get("itens") or [] if isinstance(x, dict)] if modelo == "lista_mao" else []
         era, nome_era = str(pr.get("texto") or pr.get("titulo") or ""), _nome_de(m)[0]
-        ctx["junto"] = junto and modelo in BLOCO_DE_VENDA and modelo != "transicao"
         ctx["bloco"] = modelo in BLOCO_DE_VENDA or modelo.startswith("fecho")      # a regra do filme de venda só julga o texto de bloco
         ns, sobrou, tiradas = _limpar_props(pr, ctx, _criativo(modelo), str(m.get("id") or modelo), apoio_e_bloco=modelo.startswith("fecho"))
         if not ns:
@@ -1348,7 +1216,7 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
             if not any(n.startswith(f"{m.get('id')}:") for n in repetidos):
                 notas.append(f"{m.get('id')}: ficou sem texto e saiu do filme")
     fica = []
-    ctx["bloco"], ctx["junto"] = True, False
+    ctx["bloco"] = True
     for e in edl.get("efeitos") or []:
         alvo = e.get("props") if isinstance(e, dict) and isinstance(e.get("props"), dict) else e
         if isinstance(alvo, dict) and isinstance(alvo.get("texto"), str) and alvo["texto"].strip():
@@ -1370,7 +1238,7 @@ def aplicar(edl: dict, pedido="", *, conhecidas=(), disputadas=None, vocabulario
         return notas
     o = edl.setdefault("origem", {})
     ant = o.get("texto_dito") if isinstance(o.get("texto_dito"), dict) else {}
-    td = {"regua": ant.get("regua") or (REGUA if junto else "antes")}       # o filme fica com a régua com que nasceu
+    td = {"regua": REGUA}
     refeitas = {n for _q, _e, _f, n in voltaram}             # a nota do corte que foi refeito dá lugar à de hoje
     tirados = list(dict.fromkeys([n for n in ant.get("tirados") or [] if n not in refeitas] + notas))[:LISTA_MAX]
     if tirados:

@@ -2,9 +2,9 @@
 // Trilhas e efeitos (redesenho, seção 5.9): a resposta numa linha, os chips Trilhas · Efeitos e uma linha por som (nome,
 // duração em mono, se pode tocar e o selo curto da licença). O texto inteiro da licença fica na gaveta do ⓘ; registrar um
 // som novo, na gaveta "Registrar som". Só toca no filme o que tem licença registrada para uso comercial.
-// Cada linha tem o botão de ouvir (um som por vez).
-import { CircleAlert, Info, Pause, Play, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+// Sem botão "ouvir": o motor ainda não serve o áudio da biblioteca para o navegador (dependência registrada).
+import { CircleAlert, Info, Plus } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import Gaveta from '@/componentes/Gaveta';
 
 type Licenca = { tipo: string; fonte: string; autor?: string | null; termos_url?: string | null; atribuicao?: string | null };
@@ -23,22 +23,6 @@ export default function Biblioteca() {
   const [indo, setIndo] = useState(false);
   const [registrar, setRegistrar] = useState(false);
   const [info, setInfo] = useState<Som | null>(null);
-  const som = useRef<HTMLAudioElement | null>(null);
-  const [tocando, setTocando] = useState<string | null>(null);
-  const [mudo, setMudo] = useState<string | null>(null);      // o que não abriu
-  const parar = useCallback(() => { som.current?.pause(); som.current = null; setTocando(null); }, []);
-  useEffect(() => parar, [parar]);
-  const ouvir = (s: Som) => {
-    const k = `${s.tipo}/${s.id}`, era = tocando;
-    parar(); setMudo(null);
-    if (era === k) return;
-    const a = new Audio(`/api/motor/v1/biblioteca/${k}/ouvir`);
-    som.current = a; setTocando(k);
-    const falhou = () => { if (som.current === a) { parar(); setMudo(k); } };
-    a.onended = () => { if (som.current === a) parar(); };
-    a.onerror = falhou;
-    a.play().catch(falhou);
-  };
   const carregar = useCallback(async () => {
     try {
       const r = await fetch('/api/motor/v1/biblioteca', { cache: 'no-store' });
@@ -58,8 +42,8 @@ export default function Biblioteca() {
         {l && <p className="resumo__apoio">{naoTocam ? `${naoTocam} ainda não ${naoTocam === 1 ? 'toca' : 'tocam'}: falta licença ou o áudio.` : 'Todos liberados para usar em vídeo de cliente e anúncio.'}</p>}
       </div>
       <div className="segmentos pg-segmentos" role="group" aria-label="Mostrar">
-        <button type="button" className="pg-alvo" aria-pressed={ver === 'trilha'} onClick={() => { parar(); setVer('trilha'); }} data-teste="bib-ver-trilhas"><span className="chip">Trilhas</span></button>
-        <button type="button" className="pg-alvo" aria-pressed={ver === 'sfx'} onClick={() => { parar(); setVer('sfx'); }} data-teste="bib-ver-efeitos"><span className="chip">Efeitos</span></button>
+        <button type="button" className="pg-alvo" aria-pressed={ver === 'trilha'} onClick={() => setVer('trilha')} data-teste="bib-ver-trilhas"><span className="chip">Trilhas</span></button>
+        <button type="button" className="pg-alvo" aria-pressed={ver === 'sfx'} onClick={() => setVer('sfx')} data-teste="bib-ver-efeitos"><span className="chip">Efeitos</span></button>
       </div>
       <ul className="lista" data-teste="biblioteca-lista">
         {l && itens.length === 0 && (
@@ -67,13 +51,11 @@ export default function Biblioteca() {
         )}
         {itens.map((s, i) => (
           <li key={`${s.tipo}-${s.id}-${i}`} className="pg-som" data-pode={s.pode_tocar ? 'sim' : 'nao'}>
-            <button type="button" className="pg-info pg-ouvir" aria-pressed={tocando === `${s.tipo}/${s.id}`} aria-label={`${tocando === `${s.tipo}/${s.id}` ? 'Parar' : 'Ouvir'} ${s.titulo}`} onClick={() => ouvir(s)} data-teste="bib-ouvir">{tocando === `${s.tipo}/${s.id}` ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}</button>
             <span className="pg-som__texto">
               <span className="pg-som__titulo">{s.titulo}</span>
               <span className="pg-som__meta">
                 {s.dur ? <span className="pg-contador">{tempo(s.dur)}</span> : null}
                 {s.pode_tocar ? <span>pode tocar</span> : <span className="pg-som__nao">não toca: {s.problema ?? 'áudio não encontrado'}</span>}
-                {mudo === `${s.tipo}/${s.id}` && <span className="pg-som__nao" role="alert">não consegui abrir</span>}
                 {s.tipo === 'sfx' ? <span>{s.id}</span> : s.clima ? <span>{s.clima}</span> : null}
               </span>
             </span>

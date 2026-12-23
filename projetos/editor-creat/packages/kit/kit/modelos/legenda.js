@@ -18,7 +18,6 @@
 //   escalaChave: 1.22      entrada: "pulo" (padrão) | "bate" | "sobe" | "seca"
 import { destaqueDaPagina, contornoPara, corLegivel, luminancia, corDoNome, chaveDoEstilo, cssEstilo, tracoEstilo } from "../destaque.js";
 import { corte, larguraCorte, em, emCaixa, entrelinhaCom } from "../fontes.js";
-import { linhas as quebrarLinhas, solta } from "../sentido.js";
 
 export default function legenda(ctx, c) {
   const { el, tl, EASE, DUR, W, H } = ctx;
@@ -54,7 +53,7 @@ export default function legenda(ctx, c) {
     const chave = !!mch;
     if (chave) t = mch[1] + mch[2];
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);   // ~creat.MTT: mantém a caixa da marca
-    return { ...w, b: t + (ponto ? "." : ""), t: cru ? t : caixaTxt === "alta" ? t.toUpperCase() : emCaixa(t, caixaTxt), ponto, chave, cru };
+    return { ...w, t: cru ? t : caixaTxt === "alta" ? t.toUpperCase() : emCaixa(t, caixaTxt), ponto, chave, cru };
   });
 
   // 2) páginas
@@ -75,8 +74,7 @@ export default function legenda(ctx, c) {
   const emDe = (w) => { const f = w.chave ? FK : F;
     return (f ? larguraCorte(f, w.t + (w.ponto ? "." : ""), 100, ls) / 100 + 0.24 : (w.t.length + (w.ponto ? 0.4 : 0) + 0.24) * LETRA_EM) * (w.chave ? esc : 1); };
   paginas.forEach((pag, n) => {
-    // 23/12 (`semSolta`): a preposição sempre cabe com a palavra seguinte
-    const maior = Math.max(...pag.map(emDe), ...(p.semSolta ? pag.slice(1).map((w, k) => (solta(pag[k].t) ? emDe(pag[k]) + emDe(w) : 0)) : []));
+    const maior = Math.max(...pag.map(emDe));
     const tamPag = maior * tam > larg ? Math.floor(larg / maior) : tam;
     const lh = !F ? "1.0" : Math.max(e.entrelinha ?? 1, entrelinhaCom(pag.map((w) => ({ f: w.chave ? FK : F, t: w.t })),
       tracoEstilo(tamPag, e) / 2 / tamPag, e.sombra === "dura" ? 0.05 : 0)).toFixed(4);
@@ -135,15 +133,6 @@ export default function legenda(ctx, c) {
       if (sai !== null && !w.chave) tl.to(s, { color: parada, duration: 0.1, ease: "none", immediateRender: false }, sai);
       s.classList.add("mk-leg");
     });
-    // 23/12 (`semSolta`, filme do olhar de hoje): a linha é decidida aqui (kit/sentido.js), não pelo navegador: artigo ou preposição
-    // nunca fica sozinho («DE | UM TEMPEROZINHO»)
-    if (p.semSolta) {
-      const antes = caixa.style.display;
-      caixa.style.display = "block";
-      const ss = [...caixa.children], ls_ = ss.map((s, k) => s.offsetWidth + 2 * 0.12 * tamPag * (pag[k].chave ? esc : 1));
-      caixa.style.display = antes;
-      quebrarLinhas(pag.map((w) => ({ t: w.b })), (a, b) => ls_.slice(a, b).reduce((x, y) => x + y, 0), larg + 0.5).slice(1).forEach(([a]) => caixa.insertBefore(document.createElement("br"), ss[a]));
-    }
   });
   function gsap_inicial(caixa) { caixa.style.display = "none"; }
 

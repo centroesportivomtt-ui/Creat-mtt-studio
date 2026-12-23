@@ -105,7 +105,7 @@ html:has(.lp-app) { overscroll-behavior: none; }
 .lp-fala { font-size: var(--t-fala); line-height: 1.2; font-weight: 650; letter-spacing: -.014em; }
 .lp-convite { font-size: var(--t-convite); line-height: 1.08; font-weight: 700; letter-spacing: -.018em; text-wrap: balance; }
 .lp-apoio { font-size: var(--t-apoio); color: var(--tinta-2); }
-.lp-cartaz { font-family: var(--cartaz); font-weight: 400; text-transform: uppercase; line-height: 1.22; letter-spacing: .002em; }
+.lp-cartaz { font-family: var(--cartaz); font-weight: 400; text-transform: uppercase; line-height: 1.13; letter-spacing: .002em; }
 
 /* ---------- a mesa: filme em cima (sempre escura) ---------- */
 .lp-mesa {
