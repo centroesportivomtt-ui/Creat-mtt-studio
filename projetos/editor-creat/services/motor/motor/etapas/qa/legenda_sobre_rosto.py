@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from motor.etapas.qa.zona_segura import rostos_no_quadro
+
 # 15/12 (onda 3): só avisa até a calibragem no gabarito (ver docs/releitura-editor-2026-12-15.md, onda 3). Para segurar a entrega,
 # troque BLOQUEIO_LIGADO para True (uma linha; o conserto rápido já tem o conserto: conserto_local.afastar_legenda_do_rosto).
 # Calibrado em 15/12 nos casos reais: 2 de 2 quadros de evidência mostram a letra sobre o rosto (Super Kal v5 34,0 s, "música"
@@ -47,9 +49,8 @@ def _alfa(p: str):
 
 
 def _achados_no_quadro(det, q, a, c, t) -> list[dict]:
-    import cv2
     out = []
-    for x, y, w, h, _ in det.detectar(cv2.resize(q, (540, 960))):
+    for x, y, w, h, _ in rostos_no_quadro(det, q):
         x0, x1 = int((x + w * 0.2) * c.W), int((x + w * 0.8) * c.W)
         y0, y1 = int((y + h * 0.25) * c.H), int((y + h * 0.85) * c.H)
         cob = a[max(0, y0):y1, max(0, x0):x1].mean() if (x1 > x0 and y1 > y0) else 0

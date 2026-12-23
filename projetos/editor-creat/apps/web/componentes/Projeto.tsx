@@ -7,6 +7,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import LinkCliente from '@/componentes/LinkCliente';
 import { type CSSProperties, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import AvisosNoCelular from './AvisosNoCelular';
 import ApagarProjeto from './ApagarProjeto';
 import { avisar } from './Avisos';
@@ -333,6 +334,36 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
     : importacao.indo ? { texto: 'esperar a conferência do link', alvo: 'importar' }
     : importacao.pendente ? { texto: 'importar (ou apagar) o link colado', alvo: 'importar' }
     : null;
+
+  // A edição começou: pede ao servidor a tela da vez. Quem escolhe é o page.tsx (?tela=atual, ?tela=envio e o cookie ec_tela
+  // continuam valendo: volta esta mesma tela, sem perder nada). Uma vez só, e nunca no meio de um envio, de um pedido sendo
+  // escrito ou da conversa aberta. Quem já abriu com a edição andando fica como está.
+  const router = useRouter();
+  const comecou = !aberto || (fechado && temPedido);
+  // o começo pode vir da conversa ou de outro aparelho, com vídeo ainda subindo. Parado só segura enquanto o motor aceita material
+  const subindo = enviando > 0 || importacao.indo || (aberto && interrompidos > 0);
+  const trocou = useRef(comecou);
+  const podeTrocar = comecou && temPedido && !subindo && !comecando && !(aberto && rascunho) && !conversa.aberta;
+  useEffect(() => {
+    if (!podeTrocar || trocou.current) return;
+    let vivo = true;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // servidor reiniciando ou celular sem sinal bem nesta hora: a tela de agora fica de pé e a troca espera ele responder
+    const trocar = async () => {
+      const ok = await fetch(`/api/motor/v1/projetos/${inicial.id}`, { cache: 'no-store' }).then((r) => r.ok, () => false);
+      if (!vivo || trocou.current) return;
+      if (!ok) { t = setTimeout(trocar, 5000); return; }
+      trocou.current = true;
+      if (interrompidos > 0) avisar.info(interrompidos > 1 ? `${interrompidos} vídeos não terminaram a tempo e ficaram fora deste filme.` : 'Um vídeo não terminou a tempo e ficou fora deste filme.');
+      router.refresh();
+    };
+    void trocar();
+    return () => { vivo = false; clearTimeout(t); };
+  }, [podeTrocar, router, interrompidos, inicial.id]);
+  // a tela seguinte começa do topo, não na altura em que ele tocou em Começar
+  useLayoutEffect(() => () => {
+    if (window.location.pathname === `/projetos/${inicial.id}`) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [inicial.id]);
 
   // "Começar a edição" num toque: grava o pedido e SÓ depois fecha o envio. Fechar primeiro dispararia a direção com o
   // pedido antigo (quando já havia um); e se o fechar falhar, fica "pedido gravado, envio aberto", que a barra já trata.
@@ -744,7 +775,6 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   // cartão sem remontar (um envio em andamento não se perde).
   // onda 3: depois que a edição começa, Material e Pedido viram uma linha de resumo ("Material · 4 vídeos, 2,3 GB · ver").
   // O conteúdo continua no DOM (dentro do <details>); abre sozinho quando um vídeo ficou de fora.
-  const comecou = !aberto || (fechado && temPedido);
   const totalBytes = p.arquivos.reduce((t, a) => t + (a.bytes > 1 ? a.bytes : 0), 0);
   const resumoMaterial = `${p.arquivos.length} vídeo${p.arquivos.length === 1 ? '' : 's'}${totalBytes ? `, ${bytesLegiveis(totalBytes)}` : ''}`;
   // o mesmo <details> antes e depois (só muda o "aberto"): trocar de fase não remonta o cartão, nada do pedido se perde
@@ -764,8 +794,8 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
   };
   const blocoMaterial = (
     <section key="material" className={`cartao bloco-material${comecou ? ' cartao--resumo' : ''}`} aria-labelledby="t-material">
-      {recolher('t-material', 'Material', resumoMaterial, temFora, <>
-      {aberto && !fechado ? (
+      {recolher('t-material', 'Material', resumoMaterial, temFora || subindo, <>
+      {(aberto && !fechado) || subindo ? (   // desmontar no meio largaria o vídeo sem barra e sem retomada
         <>
           <Envio projeto={p.id} parteMB={parteMB} aberto={aberto} aoConcluir={recarregar} aoMudarAtivos={setEnviando} aoMudarInterrompidos={setInterrompidos} />
           <Importar aberto={aberto} projeto={p.id} aoTerminar={recarregar} aoMudar={setImportacao} />

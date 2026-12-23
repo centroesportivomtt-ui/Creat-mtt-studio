@@ -183,12 +183,10 @@ def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
             continue
         t0, t1 = float(p["t0"]), float(p["t1"])
         trechos = []                                         # [a, b, voz] sem sobreposição
-        for x in cruz:
-            if trechos and x["a"] < trechos[-1][1] + 1e-6:
-                if x["voz"] == trechos[-1][2]:
-                    trechos[-1][1] = max(trechos[-1][1], x["b"])
-                continue                                      # duas câmeras no mesmo trecho: fica o primeiro
-            trechos.append([x["a"], x["b"], x["voz"]])
+        for x in cruz:                                        # duas falas no mesmo trecho: a segunda começa onde a primeira acaba
+            a = max(x["a"], trechos[-1][1]) if trechos else x["a"]
+            if a == x["a"] or x["b"] - a >= CS.CRUZAMENTO_MIN_S:
+                trechos.append([a, x["b"], x["voz"]])
         for tr in trechos:                                    # sobra pequena nas pontas é absorvida pelo trecho trocado
             if tr[0] - t0 < MIN_SOBRA_S:
                 tr[0] = t0
@@ -1803,6 +1801,7 @@ def afastar_legenda_do_rosto(edl: dict, achados: list) -> tuple[list[str], str |
 
 
 VERMELHO_CHAVE, AMBAR_CHAVE = (229, 35, 27), (245, 184, 77)     # as cores da palavra-chave do kit (RGB)
+PONTO_CHIP = (255, 26, 26)                                      # o ponto final do chip (`--mk-ponto` do kit)
 
 
 def _schema_legenda_aceita(campo: str) -> bool:
@@ -1972,15 +1971,17 @@ def ajustar_contraste(edl: dict, valor: dict) -> tuple[list[str], str | None]:
         return [], "sem as amostras baixas no relatório"
     bgr = lambda rgb: list(rgb)[::-1]                                    # noqa: E731 - razao() recebe BGR
     eh = lambda letra, cor: max(abs(int(x) - int(y)) for x, y in zip(letra, cor)) <= 40   # noqa: E731
-    chave = [b for b in baixas if eh(b["letra"], VERMELHO_CHAVE) or eh(b["letra"], AMBAR_CHAVE)]
     no_chip = [b for b in baixas_todas if any("chip" in str(j) for j in b.get("junto") or [])]
+    # 23/12: com o chip na faixa, a tinta da cor do ponto dele é o ponto, não a palavra-chave: não troca a cor da legenda
+    do_ponto = [b for b in no_chip if b.get("letra") and max(abs(int(x) - y) for x, y in zip(b["letra"], PONTO_CHIP)) <= 8]
+    chave = [b for b in baixas if b not in do_ponto and (eh(b["letra"], VERMELHO_CHAVE) or eh(b["letra"], AMBAR_CHAVE))]
     resto = [b for b in baixas if b not in chave and b not in no_chip]
     notas, motivos = [], []
     # 0. 21/12 (açougue do Super Kal, v8: vermelho com contorno preto media 4,48:1 e 2,0:1 sobre a carne; o conserto trocava
     # `corChave`, que a montagem não lê quando a peça tem paleta própria, e o filme parava com pergunta ao dono): a tinta que
     # falha é uma cor da paleta que não lê nem contra o próprio contorno. A montagem de hoje não a escolhe mais com contorno
     # (rostos.escolher_cor_destaque): montar de novo resolve. Uma vez por régua; paleta só de cores fracas ganha o âmbar.
-    troca, nota0 = trocar_cor_fraca(edl, baixas)
+    troca, nota0 = trocar_cor_fraca(edl, [b for b in baixas if b not in do_ponto])
     if troca:
         notas.append(nota0)
         baixas = [b for b in baixas if b not in troca]
@@ -2763,22 +2764,44 @@ def pode_tirar(edl: dict, v: dict, *, diretor_ja: bool = False) -> tuple[bool, s
                 continue
             if m.get("modelo") in TELA_CHEIA or any(pr.get(k) for k in ("logo_cliente", "logo_parceiro", "logo")):
                 return False, f"a camada {m.get('id')} ({m.get('modelo')}) mora nesse trecho"
-    # 20/12 (prova 13, P34): o plano com rampa ou janela cortado ao meio não segura mais o trecho: ao tirar, a rampa vira a
-    # velocidade média dela (_achatar_rampa) e a janela fica com o pedaço que sobra
+    # 20/12 (prova 13, P34): o plano com rampa ou janela cortado ao meio não segura mais o trecho: fica o pedaço que sobra dele
     return True, ""
 
 
-def _achatar_rampa(p: dict) -> None:
-    """A rampa de velocidade do plano (keyframes [u, vel] em 0..1) vira a velocidade média constante: o plano aparado não deforma
-    a curva nem desloca a fonte."""
-    r = sorted((x for x in p.get("rampa") or [] if isinstance(x, (list, tuple)) and len(x) >= 2), key=lambda x: float(x[0]))
-    if not r:
-        p.pop("rampa", None)
-        return
-    pts = [(0.0, float(r[0][1]))] + [(min(1.0, max(0.0, float(u))), float(v)) for u, v, *_ in r] + [(1.0, float(r[-1][1]))]
-    area = sum((u1 - u0) * (v0 + v1) / 2 for (u0, v0), (u1, v1) in zip(pts, pts[1:]))
-    p["vel"] = round(max(0.1, area), 4)
-    p.pop("rampa", None)
+def _sem_a_janela(p: dict, a: float, b: float, f, fala_antes: bool, fala_depois: bool, ids: set) -> list[dict]:
+    """O plano `p` sem a janela [a, b) do filme (`f` = tempo de antes -> de depois), sempre no relógio da fonte que já tinha
+    (`_parte`). `fala_antes`, `fala_depois`: o plano mostra a boca de uma fala que fica daquele lado da janela. Só quem mostra as
+    duas é partido em `a` (senão a voz anda e a boca não: 122 de 3.946 aparos em EDLs reais, 23/12). Só a de depois: o plano
+    inteiro anda na fonte. Só a de antes, ou nenhuma (apoio): continua corrido e perde o rabo. Nenhum dos dois ganha corte seco."""
+    t0, t1 = float(p["t0"]), float(p["t1"])
+    if t1 <= a or t0 >= b:
+        p["t0"], p["t1"] = f(t0), f(t1)
+        return [p]
+    antes, depois = max(0.0, a - t0), t1 - b
+    partir = fala_antes and fala_depois and min(antes, depois) >= MIN_SOBRA_S - 1e-6      # sobra pequena não vira plano
+    so_depois = not partir and depois > 0 and (antes < TOL_JANELA + 1e-9 or fala_depois and (not fala_antes or antes < depois))
+    partes = []
+    if antes > 0 and not so_depois:
+        corrido = depois > 0 and not partir
+        q = _parte(p, 0, t0, t1 - (b - a) if corrido else a)
+        q.update(id=p["id"], t0=f(t0), t1=f(t1 if corrido else a))
+        partes.append(q)
+    if so_depois or partir:
+        q = _parte(p, 1, b if partes else b - antes, t1, ids=ids)
+        q.update(t0=f(a if partes else a - antes), t1=f(t1))
+        if not partes:                                         # o clarão do corte é do começo do plano: segue nele
+            q["id"] = p["id"]
+            for campo in ("flash", "tremor"):
+                if p.get(campo):
+                    q[campo] = [e for e in p[campo] if float(e[0]) <= 1e-6] + q[campo]
+        partes.append(q)
+    return partes
+
+
+def _efeito_num_lado(ef: dict, partes: list[dict]) -> None:
+    """O efeito mora num plano só (é rastreado nele). Partido o plano, fica na parte em que passa mais tempo."""
+    p = max(partes, key=lambda q: min(float(ef["ate"]), q["t1"]) - max(float(ef["de"]), q["t0"]))
+    ef.update(plano=p["id"], de=max(float(ef["de"]), p["t0"]), ate=min(float(ef["ate"]), p["t1"]))
 
 
 def _tirar_janela(edl: dict, a: float, b: float) -> float:
@@ -2792,19 +2815,15 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     def f(t: float) -> float:
         t = float(t)
         return round(t if t <= a else (a if t < b else t - d), 4)
-    planos = []
+    fala_antes, fala_depois = ({pid for v in edl.get("voz") or [] for pid in _planos_em_sincronia(edl, v, *lado)}
+                               for lado in ((0.0, a), (b, math.inf)))
+    ids = {p["id"] for p in edl.get("planos") or []}
+    planos, partidos = [], {}
     for p in edl.get("planos") or []:
-        t0, t1 = float(p["t0"]), float(p["t1"])
-        if p.get("rampa") and t0 < b and t1 > a and not (t0 >= a - 1e-6 and t1 <= b + 1e-6):
-            _achatar_rampa(p)                                  # 20/12 (prova 13): cortado ao meio, a rampa vira a média
-        if a - TOL_JANELA <= t0 < b and t1 > b:                # começa dentro e segue: o que ficou na janela sai da fonte também
-            # 16/12 (fecho da onda 8, achado do revisor): o plano em sincronia nasce milésimos ANTES da peça (arredondamento a
-            # 4 casas; edl_v3 real: plano em 21,7450 e voz em 21,7454). Na comparação exata ele não era reconhecido, não andava
-            # na fonte e ficava mostrando o trecho retirado, com a boca 1 s fora da voz.
-            p["s0"] = round(float(p["s0"]) + (b - max(t0, a)) * float(p.get("vel", 1.0) or 1.0), 4)
-        p["t0"], p["t1"] = f(t0), f(t1)
-        if p["t1"] - p["t0"] > 0.02:
-            planos.append(p)
+        partes = _sem_a_janela(p, a, b, f, p["id"] in fala_antes, p["id"] in fala_depois, ids)
+        if len(partes) == 2:
+            partidos[p["id"]] = partes
+        planos += [q for q in partes if q["t1"] - q["t0"] > 0.02]
     edl["planos"] = planos
     for x in edl.get("voz") or []:
         x["t0"], x["t1"] = f(x["t0"]), f(x["t1"])
@@ -2837,6 +2856,8 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
             if a <= float(ef["de"]) and float(ef["ate"]) <= b:
                 continue
             ef["de"], ef["ate"] = f(ef["de"]), f(ef["ate"])
+            if ef.get("plano") in partidos:
+                _efeito_num_lado(ef, partidos[ef["plano"]])
             if ef["ate"] - ef["de"] > 0.3:
                 efs.append(ef)
         edl["efeitos"] = efs
@@ -2879,11 +2900,12 @@ def _fonte_no_tempo(x: dict, t: float) -> float:
     return float(x["s0"]) + (float(t) - float(x["t0"])) * float(x.get("vel", 1.0) or 1.0)
 
 
-def _planos_em_sincronia(edl: dict, v: dict) -> list[str]:
-    """Os planos que mostram a própria fala `v` (mesma fonte, a menos de 0,25 s do som dela no meio do trecho em comum)."""
+def _planos_em_sincronia(edl: dict, v: dict, desde: float = 0.0, ate: float = math.inf) -> list[str]:
+    """Os planos que mostram a própria fala `v` entre `desde` e `ate` (mesma fonte, a menos de 0,25 s do som dela no meio do
+    trecho em comum)."""
     out = []
     for p in edl.get("planos") or []:
-        a, b = max(float(p["t0"]), float(v["t0"])), min(float(p["t1"]), float(v["t1"]))
+        a, b = max(float(p["t0"]), float(v["t0"]), desde), min(float(p["t1"]), float(v["t1"]), ate)
         if p.get("fonte") == v.get("fonte") and b - a > 0.05 and not p.get("rampa") \
                 and abs(_fonte_no_tempo(p, (a + b) / 2) - _fonte_no_tempo(v, (a + b) / 2)) < 0.25:
             out.append(p["id"])
@@ -2993,34 +3015,15 @@ def aparar_ponta(edl: dict, vid: str, lado: str, s: float, *, firme: bool = True
     """A ponta `lado` ("s0" ou "s1") da peça `vid` vai para `s` (tempo da fonte) PARA DENTRO da peça (tira o começo ou o fim
     dela), NO LUGAR e exato: o pedaço que sai é uma janela do filme tirada por `_tirar_janela` (a legenda e os planos do resto
     da peça não se mexem um quadro). Ponta que iria para fora da peça não é aqui (`cortes.ajustar_edl`). -> segundos tirados.
-    Fecho da onda 8: a ponta fica firme (`firmar_ponta`), a marca dos cortes pelo som acompanha a voz nova, e o plano que
-    mostrava a própria fala continua em sincronia com ela (o que escapou do remapeamento é trazido de volta)."""
+    Fecho da onda 8: a ponta fica firme (`firmar_ponta`) e a marca dos cortes pelo som acompanha a voz nova."""
     v = next(q for q in edl.get("voz") or [] if q.get("id") == vid)
     vel = float(v.get("vel", 1.0) or 1.0)
-    sinc = _planos_em_sincronia(edl, v)
-    if lado == "s0":
-        d = (float(s) - float(v["s0"])) / vel
-        if d <= 0.005 or float(s) >= float(v["s1"]) - 0.2:
-            return 0.0
-        a = float(v["t0"])
-        v["s0"] = round(float(s), 4)
-        _tirar_janela(edl, a, a + d)
-    else:
-        d = (float(v["s1"]) - float(s)) / vel
-        if d <= 0.005 or float(s) <= float(v["s0"]) + 0.2:
-            return 0.0
-        b = float(v["t1"])
-        v["s1"] = round(float(s), 4)
-        _tirar_janela(edl, b - d, b)
-    for p in edl.get("planos") or []:                        # o plano da própria fala que saiu de sincronia volta para ela
-        if p["id"] not in sinc:
-            continue
-        a2, b2 = max(float(p["t0"]), float(v["t0"])), min(float(p["t1"]), float(v["t1"]))
-        if b2 - a2 <= 0.05 or float(p["t0"]) < float(v["t0"]) - 0.05:
-            continue                                          # plano que vem de antes da peça: mexer nele tiraria a sincronia do resto
-        delta = _fonte_no_tempo(p, (a2 + b2) / 2) - _fonte_no_tempo(v, (a2 + b2) / 2)
-        if abs(delta) >= 0.25:
-            p["s0"] = round(float(p["s0"]) - delta, 4)
+    d = (float(s) - float(v["s0"]) if lado == "s0" else float(v["s1"]) - float(s)) / vel
+    if d <= 0.005 or float(v["s1"]) - float(v["s0"]) - d * vel <= 0.2:
+        return 0.0
+    a = float(v["t0"]) if lado == "s0" else float(v["t1"]) - d
+    _tirar_janela(edl, a, a + d)                             # antes de mexer na fonte da voz: é por ela que se vê quem mostra a fala
+    v[lado] = round(float(s), 4)
     _limpar_legenda(edl)
     if firme:
         firmar_ponta(edl, vid, lado, s)
@@ -3376,24 +3379,39 @@ def _remapear_eventos(evt, D: float, a_rel: float, b_rel: float):
     return out
 
 
-def _parte(p: dict, k: int, a: float, b: float, s0: float, vel: float) -> dict:
+def _recortar_relogio(x: dict, D: float, a_rel: float, b_rel: float) -> None:
+    """`x` (plano de D s, ou o fundo da cena dele) passa a mostrar só [a_rel, b_rel] s: o começo na fonte, a rampa [u, s da fonte]
+    e o enquadre são os daquele pedaço."""
+    s0 = float(x["s0"]) + a_rel * float(x.get("vel", 1.0) or 1.0)
+    if x.get("rampa"):
+        r = _remapear_enquadre(x["rampa"], a_rel / D, b_rel / D)
+        s0 = float(x["s0"]) + r[0][1] - float(min(x["rampa"], key=lambda k: k[0])[1])
+        x["rampa"] = r
+    x["s0"] = round(s0, 4)
+    if x.get("enquadre"):
+        x["enquadre"] = _remapear_enquadre(x["enquadre"], a_rel / D, b_rel / D)
+
+
+def _parte(p: dict, k: int, a: float, b: float, s0: float | None = None, vel: float | None = None, ids=()) -> dict:
+    """O pedaço [a, b] (tempo do filme) do plano `p`, como plano novo. `s0` e `vel`: outro relógio da fonte (o da peça de voz).
+    `ids`: os planos que o filme já tem (o nome da parte não repete nenhum)."""
     q = copy.deepcopy(p)
     D = float(p["t1"]) - float(p["t0"])
     a_rel, b_rel = a - float(p["t0"]), b - float(p["t0"])
-    q.update({"id": f"{p['id']}p{k}", "t0": round(a, 4), "t1": round(b, 4), "s0": round(s0, 4), "vel": vel})
-    if p.get("enquadre") and D > 0:
-        q["enquadre"] = _remapear_enquadre(p["enquadre"], a_rel / D, b_rel / D)
-    for campo in ("flash", "tremor"):                   # fecho da onda 9: os eventos não se repetem nas duas partes
-        if p.get(campo) and D > 0:
-            q[campo] = _remapear_eventos(p[campo], D, a_rel, b_rel)
-    fundo = (p.get("cena") or {}).get("fundo") if isinstance(p.get("cena"), dict) else None
-    if isinstance(fundo, dict) and D > 0:
-        # fecho da onda 9: o fundo da pessoa recortada CONTINUA na 2a parte (o relógio dele anda junto; antes voltava ao s0 dele,
-        # um salto no fundo no meio do take) e o enquadre dele é o da parte
-        fq = q["cena"]["fundo"]
-        fq["s0"] = round(float(fundo["s0"]) + a_rel * float(fundo.get("vel", 1.0) or 1.0), 4)
-        if fundo.get("enquadre"):
-            fq["enquadre"] = _remapear_enquadre(fundo["enquadre"], a_rel / D, b_rel / D)
+    if D > 0:
+        _recortar_relogio(q, D, a_rel, b_rel)
+        fundo = (q.get("cena") or {}).get("fundo") if isinstance(q.get("cena"), dict) else None
+        if isinstance(fundo, dict):
+            # fecho da onda 9: o fundo da pessoa recortada CONTINUA na 2a parte (o relógio dele anda junto; antes voltava ao s0
+            # dele, um salto no fundo no meio do take) e o enquadre dele é o da parte
+            _recortar_relogio(fundo, D, a_rel, b_rel)
+        for campo in ("flash", "tremor"):               # fecho da onda 9: os eventos não se repetem nas duas partes
+            if p.get(campo):
+                q[campo] = _remapear_eventos(p[campo], D, a_rel, b_rel)
+    nome = next(n for n in (f"{p['id']}p{j}" for j in itertools.count(k)) if n not in ids)
+    q.update({"id": nome, "t0": round(a, 4), "t1": round(b, 4)})
+    if s0 is not None:
+        q.update({"s0": round(s0, 4), "vel": vel})
     return q
 
 
@@ -3439,10 +3457,13 @@ def partir_na_emenda(edl: dict, pid: str) -> list[str]:
             s0, vel = _src(ant, a), float(ant.get("vel", 1.0) or 1.0)
         if s0 < 0 or abs(s0 - _src(p, a)) > RESSINC_MAX_S:
             return []
-        pecas.append(_parte(p, k, a, b, s0, vel))
+        pecas.append(_parte(p, k, a, b, s0, vel, ids={q["id"] for q in (*planos, *pecas)}))
     if any(not x["sincronizado"] for x in CS.cruzamentos(pecas, vozes)):
         return []
     planos[i:i + 1] = pecas
+    for ef in edl.get("efeitos") or []:
+        if ef.get("plano") == pid:                  # senão o efeito aponta para um plano que não existe mais
+            _efeito_num_lado(ef, pecas)
     desc = ", ".join(f"{q['id']} {float(q['t0']):.2f}-{float(q['t1']):.2f} s com {next(x['voz'] for x in CS.cruzamentos([q], vozes))}"
                      for q in pecas if CS.cruzamentos([q], vozes))
     return [f"{pid}: o take atravessa a emenda da voz e foi partido nela; cada parte volta à sincronia da sua peça ({desc})".replace(".", ",")]
@@ -3650,7 +3671,7 @@ def trocar_por_apoio(edl: dict, pid: str, apoio) -> tuple[list[str], str | None]
     fid = AF.fonte_id(f)
     if float(p["t1"]) - float(p["t0"]) > APOIO_FORA_MAX_S + 0.7:      # plano comprido: 3 s de imagem e, no resto, quem fala volta
         i, corte = edl["planos"].index(p), float(p["t0"]) + APOIO_FORA_MAX_S
-        resto = _parte(p, 9, corte, float(p["t1"]), _src(p, corte), float(p.get("vel", 1.0) or 1.0))
+        resto = _parte(p, 9, corte, float(p["t1"]))
         p["t1"] = round(corte, 4)
         edl["planos"].insert(i + 1, resto)
         consertar_cobertura(edl, [resto["id"]])

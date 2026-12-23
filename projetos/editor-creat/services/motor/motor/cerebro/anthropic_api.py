@@ -19,11 +19,11 @@ import copy
 import json
 import logging
 import os
-import re
 import time
 
 from motor import config
-from motor.cerebro import orcamento
+from motor.cerebro import conserto, orcamento
+from motor.cerebro.conserto import LIMITES_DIRECAO, contrato_texto, json_do_texto as _json_do_texto
 
 BETAS = ["server-side-fallback-2026-07-01"]
 log = logging.getLogger("motor.cerebro.anthropic")
@@ -46,33 +46,6 @@ def velocidade() -> str | None:
 _FORA = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern",
          "minItems", "maxItems", "uniqueItems", "default", "$schema", "$id", "title", "prefixItems"}
 
-
-# 27/11: no modo texto a API não restringe nada, então o contrato vai COM os limites (maxLength, maximum, maxItems,
-# pattern...). Antes ia sem eles (esquema_para_api tira) e o modelo errava limite que nunca viu: 2 correções por direção.
-_FORA_DO_TEXTO = {"description", "examples", "title", "$comment", "$schema", "$id", "default"}
-
-
-def _enxuto(s, _props: bool = False):
-    """Contrato sem descrições, exemplos e padrões, com todos os limites (para ir no texto do pedido quando o modo
-    estrito não cabe). Dentro de "properties" as chaves são nomes de campo e ficam."""
-    if isinstance(s, list):
-        return [_enxuto(x) for x in s]
-    if not isinstance(s, dict):
-        return s
-    if _props:
-        return {k: _enxuto(v) for k, v in s.items()}
-    return {k: _enxuto(v, _props=(k in ("properties", "$defs"))) for k, v in s.items() if k not in _FORA_DO_TEXTO}
-
-
-def contrato_texto(esquema: dict) -> str:
-    return json.dumps(_enxuto(copy.deepcopy(esquema)), ensure_ascii=False, separators=(",", ":"))
-
-
-# Os limites mais violados, em frase (o modelo segue frase melhor que palavra-chave de schema). Conferidos contra o
-# direcao.schema.json em tests/test_cerebro_conserto.py.
-LIMITES_DIRECAO = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela e cta com no máximo 40 caracteres cada; "
-                   "de/ate com no máximo 60 caracteres; no máximo 14 blocos, 4 textos de tela, 3 chips e 3 sons por bloco; "
-                   "dur da cobertura entre 0.3 e 8; ids exatamente como no catálogo, em maiúscula (B1, F03.2, M12.1).")
 
 ESFORCOS = config.ESFORCOS
 # campos internos: o remendo deles vai no esforço de correção; o resto (o que aparece na tela, de/ate) no mínimo medium
@@ -105,60 +78,6 @@ class _Estourou(RuntimeError):
     def __init__(self, msg: str, uso: dict):
         super().__init__(msg)
         self.uso = self.uso_pago = uso          # uso_pago: o nome que o livro de gastos lê quando uma chamada falha
-
-
-def _ponteiro(caminho) -> str:
-    return "/" + "/".join(str(x) for x in caminho)
-
-
-def _por(obj, caminho, valor) -> bool:
-    caminho = list(caminho)
-    if not caminho:
-        return False
-    alvo = obj
-    for k in caminho[:-1]:
-        alvo = alvo[k]
-    if isinstance(alvo, list) and not (isinstance(caminho[-1], int) and 0 <= caminho[-1] < len(alvo)):
-        raise IndexError(caminho[-1])
-    alvo[caminho[-1]] = valor
-    return True
-
-
-def _ler_ponteiro(p: str) -> list:
-    t = str(p).strip().lstrip("/")
-    partes = [x.replace("~1", "/").replace("~0", "~") for x in t.split("/")] if t else []
-    return [int(x) if x.isdigit() else x for x in partes]
-
-
-def _ids_conhecidos(catalogo_txt: str | None, obj) -> set[str] | None:
-    """Ids que existem (catálogo + blocos da própria direção). None = sem catálogo: não confere existência."""
-    if catalogo_txt is None:
-        return None
-    ids = set(re.findall(r"\b[A-Z][0-9]+(?:\.[0-9]+)?\b", catalogo_txt))
-    if isinstance(obj, dict):
-        for b in obj.get("blocos") or []:
-            if isinstance(b, dict) and isinstance(b.get("id"), str):
-                ids.add(b["id"].strip().upper())
-    return ids
-
-
-def _remendavel(e) -> bool:
-    """Texto ou lista curta acima do limite: o modelo devolve só aquele campo. A lista de blocos inteira não."""
-    if e.validator == "maxLength":
-        return isinstance(e.instance, str)
-    if e.validator == "maxItems":
-        return len(e.absolute_path) > 0 and list(e.absolute_path)[-1] != "blocos"
-    return False
-
-
-def _json_do_texto(t: str) -> str:
-    """Tira cercas de código e texto ao redor, se o modelo puser; devolve só o objeto JSON."""
-    t = (t or "").strip()
-    if t.startswith("```"):
-        t = t.split("\n", 1)[1] if "\n" in t else t
-        t = t.rsplit("```", 1)[0]
-    a, b = t.find("{"), t.rfind("}")
-    return t[a:b + 1] if a >= 0 and b > a else t
 
 
 def esquema_para_api(s):
@@ -294,100 +213,19 @@ class CerebroAnthropic:
         return int(self.cli.messages.count_tokens(model=self.cfg.modelo_direcao, **corpo).input_tokens)
 
     # --- interface Cerebro
-    def _erros_brutos(self, obj, esquema: dict) -> list:
-        try:
-            import jsonschema
-        except ImportError:
-            return []
-        v = jsonschema.Draft202012Validator(esquema)
-        return sorted(v.iter_errors(obj), key=lambda e: list(map(str, e.absolute_path)))
-
-    @staticmethod
-    def _fmt(e) -> str:
-        return f"{'/'.join(map(str, e.absolute_path)) or '(raiz)'}: {e.message[:160]}"
-
-    def _validar(self, obj, esquema: dict) -> list[str]:
-        return [self._fmt(e) for e in self._erros_brutos(obj, esquema)][:25]
-
-    def _consertar_local(self, obj, esquema: dict, conhecidos: set[str] | None) -> list[str]:
-        """27/11: conserta no código, sem chamar o modelo, só o que não muda conteúdo: id em maiúscula quando ele existe
-        (catálogo ou bloco da direção), número preso na faixa, enum sem diferenciar maiúscula, chave extra apagada.
-        Nunca completa dígito (F3.2 pode ser outra fala) nem corta texto. Devolve o que mudou."""
-        feitos: list[str] = []
-        for _ in range(60):                     # um conserto por volta: o caminho dos outros erros pode mudar
-            achou = None
-            for e in self._erros_brutos(obj, esquema):
-                cam, x = list(e.absolute_path), e.instance
-                if not cam and e.validator != "additionalProperties":
-                    continue                    # valor na raiz não tem onde trocar
-                if e.validator == "pattern" and isinstance(x, str) and x != x.upper():
-                    up = x.upper()
-                    if re.search(e.validator_value, up) and (conhecidos is None or up in conhecidos):
-                        achou = (cam, up, f"{_ponteiro(cam)}: {x!r} → {up!r}")
-                elif e.validator in ("minimum", "maximum") and isinstance(x, (int, float)) and not isinstance(x, bool) \
-                        and isinstance(e.validator_value, (int, float)) and not isinstance(e.validator_value, bool):
-                    achou = (cam, e.validator_value, f"{_ponteiro(cam)}: {x} → {e.validator_value}")
-                elif e.validator == "enum" and isinstance(x, str):
-                    iguais = [o for o in e.validator_value if isinstance(o, str) and o.lower() == x.strip().lower()]
-                    if len(iguais) == 1 and iguais[0] != x:
-                        achou = (cam, iguais[0], f"{_ponteiro(cam)}: {x!r} → {iguais[0]!r}")
-                elif e.validator == "additionalProperties" and e.validator_value is False and isinstance(x, dict) \
-                        and not e.schema.get("patternProperties"):
-                    validos = set((e.schema.get("properties") or {}).keys())
-                    extras = [k for k in x if k not in validos]
-                    if extras:                  # e.instance é o próprio dict dentro de obj: apaga ali mesmo
-                        for k in extras:
-                            del x[k]
-                        achou = (None, None, f"{_ponteiro(cam)}: chave extra apagada ({', '.join(map(str, extras))[:80]})")
-                if achou:
-                    break
-            if not achou:
-                break
-            if achou[0] is not None:
-                _por(obj, achou[0], achou[1])
-            feitos.append(achou[2])
-        return feitos
-
     def _remendo(self, modelo: str, esforco: str, corpo: dict, obj: dict, erros: list) -> tuple[dict | None, dict | None]:
         """27/11: texto ou lista curta acima do limite: o modelo devolve só {caminho: valor} (centenas de tokens, não o
         JSON inteiro), com o mesmo prefixo em cache. Devolve (objeto remendado ou None, uso)."""
-        linhas, caminhos = [], set()
-        for e in erros:
-            p = _ponteiro(e.absolute_path)
-            caminhos.add(p)
-            if e.validator == "maxLength":
-                linhas.append(f"- {p}: texto com {len(e.instance)} caracteres, o máximo é {e.validator_value}: {json.dumps(e.instance, ensure_ascii=False)}")
-            else:
-                linhas.append(f"- {p}: lista com {len(e.instance)} itens, o máximo é {e.validator_value}: {json.dumps(e.instance, ensure_ascii=False)[:600]}")
+        pedido, caminhos = conserto.pedido_de_remendo(erros)
         c2 = copy.deepcopy(corpo)
         c2["messages"].append({"role": "assistant", "content": [{"type": "text", "text": json.dumps(obj, ensure_ascii=False)}]})
-        c2["messages"].append({"role": "user", "content": [{"type": "text", "text":
-            "Estes campos passaram do limite do contrato. Devolva SOMENTE um objeto JSON {caminho: novo_valor}, uma chave para "
-            "cada caminho abaixo (o caminho exatamente como está escrito), sem texto fora dele e sem repetir o resto da direção. "
-            "Texto: reescreva mais curto com o mesmo sentido e o mesmo tom, nunca cortado no meio; em de/ate, use menos palavras "
-            "do mesmo começo ou do mesmo fim da fala. Lista: devolva a lista inteira já dentro do limite, ficando com o melhor.\n"
-            + "\n".join(linhas)}]})
+        c2["messages"].append({"role": "user", "content": [{"type": "text", "text": pedido}]})
         try:
             # teto de 4000 (e não ~2000): o pensamento adaptativo conta no teto e um remendo cortado se perde; paga-se só o que sai
             texto, uso = self._chamar_uma(modelo, esforco, c2, None, 4000, estrito=False)
         except _Estourou as ex:                 # o remendo é o caminho barato: se não coube, o conserto completo assume
             return None, ex.uso
-        try:
-            troca = json.loads(_json_do_texto(texto))
-        except json.JSONDecodeError:
-            return None, uso
-        if not isinstance(troca, dict) or not troca:
-            return None, uso
-        novo = copy.deepcopy(obj)
-        for p, v in troca.items():
-            cam = _ler_ponteiro(p)
-            if _ponteiro(cam) not in caminhos:
-                continue                        # só os caminhos pedidos: o remendo nunca mexe no resto da direção
-            try:
-                _por(novo, cam, v)
-            except (KeyError, IndexError, TypeError):
-                return None, uso
-        return novo, uso
+        return conserto.aplicar_remendo(obj, texto, caminhos), uso
 
     def _conserta(self, modelo: str, esforco: str, corpo: dict, esquema: dict, texto: str, uso: dict, tentativas: int = 2, *,
                   esforco_correcao: str | None = None, catalogo_txt: str | None = None, remendo: bool | None = None) -> tuple[dict, dict]:
@@ -406,13 +244,13 @@ class CerebroAnthropic:
                 o = json.loads(t)
             except json.JSONDecodeError as e:
                 return None, [], [f"JSON inválido: {e}"]
-            b = self._erros_brutos(o, esquema)
-            return o, b, [self._fmt(x) for x in b][:25]
+            b = conserto.erros_brutos(o, esquema)
+            return o, b, conserto.frases(b)
 
         def _local(o):
-            feitos = self._consertar_local(o, esquema, _ids_conhecidos(catalogo_txt, o))
-            b = self._erros_brutos(o, esquema)
-            return feitos, b, [self._fmt(x) for x in b][:25]
+            feitos = conserto.consertar_local(o, esquema, conserto.ids_conhecidos(catalogo_txt, o))
+            b = conserto.erros_brutos(o, esquema)
+            return feitos, b, conserto.frases(b)
 
         def _passo(caminho, u, esf, pedido, depois):
             u = u or {}             # cache_lido: confere se a troca de esforço da correção não quebrou o cache do prefixo
@@ -426,7 +264,7 @@ class CerebroAnthropic:
             feitos, brutos, erros = _local(obj)
             if feitos:
                 detalhe.append({"caminho": "local", "consertos": feitos[:25], "erros_depois": erros[:25]})
-        if remendo and obj is not None and brutos and all(_remendavel(e) for e in brutos):
+        if remendo and obj is not None and brutos and all(conserto.remendavel(e) for e in brutos):
             interno = all(len(e.absolute_path) and e.absolute_path[0] in _CAMPOS_INTERNOS for e in brutos)
             esf = _menor(corr if interno else _maior(corr, "medium"), esforco)   # na tela, no mínimo medium
             pedido = erros
@@ -434,9 +272,9 @@ class CerebroAnthropic:
             if u:
                 usos.append(u)
             if novo is not None:
-                b2 = self._erros_brutos(novo, esquema)
+                b2 = conserto.erros_brutos(novo, esquema)
                 if len(b2) < len(brutos):
-                    obj, brutos, erros = novo, b2, [self._fmt(x) for x in b2][:25]
+                    obj, brutos, erros = novo, b2, conserto.frases(b2)
             _passo("remendo", u, esf, pedido, erros)
         for i in range(tentativas):
             if not erros:

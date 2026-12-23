@@ -278,7 +278,7 @@ def test_marcacao_que_perde_o_par_e_metade_de_faixa_no_meio_do_texto():
     assert N.aplicar(e) and [m["id"] for m in e["motion"]] == ["c1"]
 
 
-@pytest.mark.parametrize("texto", ["EM 10 PARCELAS", "LEVE 3 PAGUE 2", "COMPRE 2 LEVE 3"])
+@pytest.mark.parametrize("texto", ["EM 10 PARCELAS", "LEVE 3 PAGUE 2", "COMPRE 2 LEVE 3", "LEVE 3, PAGUE 2", "LEVE 3|PAGUE 2", "LEVE 3 KG E PAGUE 2", "PARCELE EM 3 VEZES"])
 def test_frase_que_so_existe_com_o_numero_sai_inteira(texto):
     """23/12: sem os números sobrava «EM PARCELAS» e «LEVE PAGUE» na tela."""
     from motor.etapas.numero_sem_fonte import _limpar

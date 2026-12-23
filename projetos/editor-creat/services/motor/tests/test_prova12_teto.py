@@ -112,7 +112,7 @@ def test_tirar_trecho_com_plano_de_rampa_cortado_ao_meio():
     assert ok, porque
     CL.tirar_trecho(edl, edl["voz"][3])
     p = edl["planos"][0]
-    assert "rampa" not in p and abs(p["vel"] - 1.5) < 1e-6 and abs((p["t1"] - p["t0"]) - 8.0) < 1e-3
+    assert p["rampa"][0] == [0.0, 1.0] and 1.0 < p["rampa"][-1][1] <= 2.0 and abs((p["t1"] - p["t0"]) - 8.0) < 1e-3
 
 
 def test_rota_le_o_pedido_gravado_inteiro(app_conversa):

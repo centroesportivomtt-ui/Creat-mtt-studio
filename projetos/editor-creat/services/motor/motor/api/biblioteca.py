@@ -17,9 +17,11 @@ DELETE /v1/biblioteca/acervo/envio/{sessao}       -> aborta
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import tempfile
 import threading
+import time
 import uuid
 from typing import Literal, Optional
 
@@ -117,6 +119,21 @@ def _gerar(corpo: dict, rid: str):
         return None
 
 
+def _teto_do_dia() -> int:
+    """23/12: a rota passou a ser aberta no site e cada faixa custa US$ 0,08. O teto do dia segura toque repetido e laço."""
+    try:
+        return max(0, int(os.environ.get("EDITOR_MUSICA_IA_DIA", "4")))
+    except ValueError:
+        return 4
+
+
+def _faixas_de_hoje(cfg) -> int:
+    from motor.cerebro import gastos
+    hoje = time.strftime("%Y-%m-%d", time.gmtime())
+    feitas = sum(1 for g in gastos.ler(cfg) if g.get("o_que") == "musica_ia" and str(g.get("quando") or "").startswith(hoje))
+    return feitas + sum(1 for a in _ANDAMENTO.values() if a.get("estado") == "gerando")
+
+
 @rotas.post("/biblioteca/gerar", status_code=202)
 def gerar(corpo: NovaTrilhaIA):
     from motor.provedores import musica_lyria as ML
@@ -124,6 +141,8 @@ def gerar(corpo: NovaTrilhaIA):
         raise HTTPException(422, "curva vai de 1 a 5 por bloco")
     if not ML.rotas_disponiveis():
         raise HTTPException(503, "música por IA desligada: falta a credencial do Google (projeto + OAuth no Vertex, ou GEMINI_API_KEY)")
+    if _faixas_de_hoje(config.carregar()) >= _teto_do_dia():
+        raise HTTPException(429, f"já foram {_teto_do_dia()} músicas por IA hoje, o limite do dia; amanhã dá para gerar mais")
     rid = uuid.uuid4().hex[:10]
     _ANDAMENTO[rid] = {"id": rid, "titulo": corpo.titulo or f"IA {corpo.clima}", "estado": "gerando", "estimativa": ML.estimar()}
     threading.Thread(target=_gerar, args=(corpo.model_dump(), rid), daemon=True).start()

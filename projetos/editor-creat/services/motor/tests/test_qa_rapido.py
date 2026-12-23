@@ -339,3 +339,51 @@ def test_cobertura_sintonia_lote_igual_ao_seek(rosto_material):
         else:
             assert antigo["quadro"][0] == novo["quadro"][0] and np.array_equal(antigo["quadro"][1], c.quadro(novo["quadro"][0]))
     assert any(CS.medir_rosto_de(caixas, ts)["fracao"] for ts in planos.values())
+
+
+# ---------------------------------------------------------------- o rosto grande no quadro cheio (23/12)
+class _YunetFalso:
+    """Os dois limites medidos no YuNet de verdade: não vê rosto com mais de ~650 px nem rosto amassado."""
+    yunet, nome = True, "yunet"
+
+    def __init__(self, *a, **k):
+        pass
+
+    def detectar(self, q):
+        ys, xs = np.flatnonzero((q[..., 2] > 200).any(1)), np.flatnonzero((q[..., 2] > 200).any(0))
+        h, w = ys[-1] - ys[0] + 1, xs[-1] - xs[0] + 1
+        if h > 650 or not 0.6 < w / h < 0.9:
+            return []
+        return [[xs[0] / q.shape[1], ys[0] / q.shape[0], w / q.shape[1], h / q.shape[0], 0.9]]
+
+
+@pytest.mark.parametrize("w,h,rosto", [(1080, 1920, 900), (1920, 1080, 900), (1920, 1080, 400), (1080, 1350, 900), (540, 960, 300)])
+def test_close_nao_some_da_conferencia(monkeypatch, w, h, rosto):
+    from motor.provedores import visao_local as VL
+    monkeypatch.setattr(VL, "DetectorRostos", _YunetFalso)
+    q, lr = np.zeros((h, w, 3), np.uint8), int(rosto * 0.75)
+    y0, x0 = (h - rosto) // 2, (w - lr) // 2
+    q[y0:y0 + rosto, x0:x0 + lr] = 255
+    assert ZS.rostos_fora_da_zona(None, w, h, 30.0, 1.0, "m", ler=lambda t: q)["com_rosto"] == 1
+    c, letra = types.SimpleNamespace(W=w, H=h), np.ones((h, w), bool)
+    (a,) = ROSTO._achados_no_quadro(_YunetFalso(), q, letra, c, 1.0)
+    assert a["rosto"] == pytest.approx([y0 / h, (y0 + rosto) / h], abs=0.005)            # a caixa volta na escala do quadro
+
+
+@pytest.mark.real
+def test_close_nao_some_com_o_yunet_de_verdade():
+    modelo = _yunet()
+    if not modelo:
+        pytest.skip("YuNet não está nesta máquina (o teste não baixa modelo)")
+    pytest.importorskip("skimage")
+    import cv2
+    from motor.provedores.visao_local import DetectorRostos
+    det = DetectorRostos(None, modelo=modelo)
+    for w, h in ((1080, 1920), (1920, 1080), (1080, 1350)):
+        f = _rosto()[20:220, 20:180]
+        e = min(h / f.shape[0], w / f.shape[1])
+        g = cv2.resize(f, None, fx=e, fy=e)[:h, :w]
+        q = np.full((h, w, 3), 90, np.uint8)
+        y0, x0 = (h - g.shape[0]) // 2, (w - g.shape[1]) // 2
+        q[y0:y0 + g.shape[0], x0:x0 + g.shape[1]] = g
+        assert ZS.rostos_no_quadro(det, q), (w, h)

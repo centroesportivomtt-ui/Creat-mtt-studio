@@ -31,11 +31,12 @@ def test_gemini_dirige_valida_e_remenda(monkeypatch):
     monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.teste")
     monkeypatch.delenv("EDITOR_VERTEX_MODELO", raising=False)
     monkeypatch.setattr(G.CerebroGemini, "_melhor", None)
-    respostas = iter([_resposta('{"conceito": "um conceito comprido demais para o limite"}'), _resposta('```json\n{"conceito": "curto"}\n```')])
+    respostas = iter([_resposta('{"cta": "uma chamada comprida demais para o limite"}'), _resposta('```json\n{"/cta": "curto"}\n```')])
+    esquema = {"type": "object", "required": ["cta"], "additionalProperties": False, "properties": {"cta": {"type": "string", "maxLength": 20}}}
     chamadas = []
     monkeypatch.setattr(G.urllib.request, "urlopen", lambda rq, timeout=0: chamadas.append(rq) or next(respostas))
-    d, uso = G.CerebroGemini().dirigir(sistema="s", catalogo_txt="cat", pedido_txt="p", esquema=ESQUEMA)
-    assert d == {"conceito": "curto"} and uso["correcoes"] == 1 and uso["cerebro"] == "gemini" and uso["custo_usd"] > 0
+    d, uso = G.CerebroGemini().dirigir(sistema="s", catalogo_txt="cat", pedido_txt="p", esquema=esquema)
+    assert d == {"cta": "curto"} and uso["correcoes"] == 1 and uso["cerebro"] == "gemini" and uso["custo_usd"] > 0
     # 21/12: a chave vai só no cabeçalho (nunca na URL, que pode aparecer em log de erro)
     assert chamadas[0].get_header("X-goog-api-key") == "AQ.teste" and "AQ.teste" not in chamadas[0].full_url
     assert G.MODELOS[0] in chamadas[0].full_url

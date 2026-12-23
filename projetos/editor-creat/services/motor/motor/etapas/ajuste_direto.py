@@ -732,6 +732,10 @@ def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, s
         edl_novo.setdefault("origem", {})["estab_onda7"] = True
         if edl_ant["origem"].get("estab_medida"):           # 22/12: idem, a estabilização que mede e escolhe a melhor saída
             edl_novo["origem"]["estab_medida"] = True
+    if isinstance(edl_novo, dict) and isinstance(edl_ant, dict):
+        from motor.etapas.montagem import overlay as OV    # 23/12: ajuste de filme aprovado em 22/12 mantém a legenda aprovada
+        if OV.olhar_de_antes(edl_ant) and not OV.regua_de_antes(edl_ant):
+            edl_novo.setdefault("origem", {})["olhar_legenda"] = OV.OLHAR_2212
     aj = _ajustes(edl_ant)
     if not aj or (pedido and _FALA_MUSICA.search(str(pedido).lower())):
         return edl_novo

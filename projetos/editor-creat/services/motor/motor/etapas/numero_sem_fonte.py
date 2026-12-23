@@ -205,6 +205,10 @@ def fechar(com_buracos: str, era: str) -> str:
     novo = "".join((sep if k else "") + parte for k, (sep, parte) in enumerate(ficam))
     novo = re.sub(r"[ \t]{2,}", " ", re.sub(r"^[\s·|\-–—:,/=+]+|[\s·|\-–—:,/=+]+$", "", novo)).strip()
     novo = TD.marcas_fechadas(novo, era)
+    # 23/12: a promoção com dois números («LEVE 3, PAGUE 2», «LEVE 3|PAGUE 2») e o parcelamento só existem com eles
+    verbos = {f for f in TD.fichas(novo) if [f] in _TROCA_POR}
+    if len(verbos) > 1 or TD.fichas(novo) in (["parcele"], ["divida"], ["parcelado"]):
+        return ""
     return novo if novo and TD.bem_formado(novo, era) else ""     # («LEVE PAGUE» não se detecta; «TUDO», «ARROZ KG», «ABERTO H», sim)
 
 

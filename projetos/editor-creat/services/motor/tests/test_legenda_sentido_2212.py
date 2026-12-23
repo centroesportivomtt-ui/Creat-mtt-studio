@@ -14,6 +14,7 @@ Segunda volta (o conferente barrou a primeira; cada grupo novo prova um defeito 
   - a letra de leitura punha a página no rosto e passava da faixa do 1:1 e do 16:9 -> o piso cede onde não cabe (grupo 7);
   - a frase curta piscava (0,17 s no ar) -> leitura mínima da página (grupo 8);
   - regras sem teste que falhe sem elas -> um caso por regra (grupo 9)."""
+import copy
 import json
 import pathlib
 import random
@@ -389,7 +390,7 @@ def test_piso_de_leitura_da_letra_comum():
     longa = _fala("ficou extraordinariamente bonito")              # 942 px a 100 px de corpo: a 92 px passaria da largura útil
     cams = OV.camadas_legenda(_edl(longa))
     c = next(x for x in cams if any("extraordinariamente" in w["p"] for w in x["props"]["palavras"]))
-    assert OV.CINETICA_RETA_MINIMO <= c["props"]["tamanho"] < 92 and c["props"].get("reta") is True      # 23/12: em caixa alta desce até caber
+    assert 56 <= c["props"]["tamanho"] < 92 and c["props"].get("reta") is True      # 23/12: em caixa alta desce até caber
     larg = min(1080 * 0.78, (1080 - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
     assert TC.largura_maior_cinetica(c["props"]) * c["props"]["tamanho"] / 100 <= larg + 1
     # com o título do gancho no ar a página também tem a letra de leitura (segunda volta: ela ficava no tamanho velho e o filme
@@ -1789,6 +1790,29 @@ def test_a_palavra_que_vende_sai_na_cor_no_mesmo_tamanho():
     assert [pg["rects"] for pg in TC.layout_cinetica(c["props"])] == [pg["rects"] for pg in TC.layout_cinetica(sem)]
 
 
+def test_palavra_repetida_no_mesmo_instante_e_nome_partido_entre_paginas():
+    """23/12 (açougue v22, os tempos reais): «É UMA É OPÇÃO» e «OU TEMPERO PEGA | MARIDO NÓS TEM TUDO»."""
+    pal = [[1.842, 1.902, "É", 0, 2], [1.864, 1.924, "uma", 0, 1], [1.864, 1.924, "É", 0, 0], [1.986, 2.386, "opção", 0, 1], [2.386, 2.666, "massa", 0, 0]]
+    edl = _edl(pal)
+    assert OV.arrumar_palavras(edl) and [w[2] for w in edl["legendas"]["palavras"]] == ["É", "uma", "opção", "massa"]
+    assert OV.arrumar_palavras(edl) == []                      # a segunda montagem não mexe
+    dito = _edl([[4.0, 4.1, "gente", 0, 0], [4.1, 4.2, "que", 0, 0], [4.26, 4.32, "tem", 0, 0], [4.26, 4.4, "que", 0, 0], [4.45, 4.8, "falar", 0, 0]])
+    assert OV.arrumar_palavras(dito) == [] and len(dito["legendas"]["palavras"]) == 5       # «que tem que falar»: tempos reais, fala de verdade
+    certo = _edl(_fala("é bom é barato"))
+    assert OV.arrumar_palavras(certo) == [] and len(certo["legendas"]["palavras"]) == 4      # repetição dita de verdade fica
+    pal = [[1.978, 2.114, "ou", 0, 1], [2.114, 2.511, "tempero", 0, 0], [2.526, 2.732, "pega", 0, 0], [2.732, 3.179, "marido", 0, 0], [3.369, 3.481, "nós", 0, 1],
+           [3.521, 3.637, "tem", 0, 0], [3.642, 3.803, "tudo", 0, 0], [3.803, 3.923, "aqui", 0, 0]]
+    # (no filme o passo do rosto apertou a página para 3 palavras neste plano)
+    juntas = lambda e: any({"pega", "marido"} <= {w[2].lower() for w in pg} for pg in OV.S.paginar(e["legendas"]["palavras"], 3, marcas=OV.S.marcas_das_palavras(e["legendas"]["palavras"])))   # noqa: E731
+    edl = _edl(copy.deepcopy(pal))
+    assert not juntas(edl)                                     # sem a regra: partido
+    edl["motion"] = [*(edl.get("motion") or []), {"id": "l", "modelo": "lista_mao", "de": 9.0, "ate": 10.0, "props": {"itens": [{"texto": "Sal grosso", "i": 9.0}, {"texto": "Pega marido", "i": 9.2}]}}]
+    OV.arrumar_palavras(edl)
+    assert juntas(edl)
+    antigo = _edl(copy.deepcopy(pal)); antigo["origem"] = {"texto_rosto": {"algo": "tr5"}}
+    assert OV.arrumar_palavras(antigo) == []
+
+
 def test_linhas_da_legenda_reta_ficam_centradas():
     """23/12: as linhas saíam jogadas para os lados. Com `reta`, todas têm o mesmo meio: o da faixa livre dos botões do Reels."""
     (c,) = OV.camadas_legenda(_edl(_fala("você vai encontrar as melhores")))
@@ -1816,3 +1840,25 @@ def test_a_palavra_que_sai_da_boca_nao_repete_na_legenda():
     assert "pega" not in escritas({**edl, "efeitos": [ef]}) and "marido" not in escritas({**edl, "efeitos": [ef]})
     # o texto que ENTRA na cabeça some antes de ser dito: a legenda continua escrevendo
     assert "pega marido" in escritas({**edl, "efeitos": [{**ef, "sentido": "entra"}]})
+
+
+def test_palavra_comprida_cabe_na_zona_em_todo_estilo_cinetico():
+    """23/12: a letra nunca descia abaixo da do estilo: «no estabelecimento» na Vitrine (Syne 58 px) começava em x = 7 e, com palavra
+    comprida, 7 dos 25 estilos saíam da zona (60 a 960). Filme do olhar de hoje: encolhe até caber; filme aprovado antes: igual."""
+    frases = ("carne de primeira no estabelecimento | o comprometimento com os supermercadistas | desenvolvimento e profissionalização | "
+              "pra você que é microempreendedor individual | aproveita o descongestionamento do estacionamento")
+    fichas = [json.loads(a.read_text(encoding="utf-8")) for a in sorted((KIT / "estilos" / "legendas").glob("*.json"))]
+    estilos = [f["props"] for f in fichas if f["modelo"] == "legenda_cinetica"]
+    assert len(estilos) >= 25
+
+    def fora(edl) -> list[float]:
+        xs = [r for c in OV.camadas_legenda(edl) for pg in TC.layout_cinetica(c["props"]) for r in pg["rects"]]
+        return [r[0] for r in xs if r[0] < TC.ZONA["esquerda"] or r[2] > 1080 - TC.ZONA["direita"]]
+    saem = 0
+    for props in estilos:
+        edl = _edl(_fala(frases), legendas={"acervo": {"id": "x", "modelo": "legenda_cinetica", "props": props}})
+        assert not fora(edl), props
+        antigo = {**edl, "origem": {"texto_rosto": {"algo": "tr5"}}}
+        assert all(c["props"].get("tamanho", 72) >= props["tamanho"] for c in OV.camadas_legenda(antigo))     # a letra aprovada
+        saem += bool(fora(antigo))
+    assert saem >= 5                                          # o filme de antes sai como saía (e prova que as frases apertam)

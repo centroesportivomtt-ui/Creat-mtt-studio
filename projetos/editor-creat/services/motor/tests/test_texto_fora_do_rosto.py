@@ -315,6 +315,26 @@ def test_titulo_da_abertura_fica_sozinho_na_tela():
     assert RO.encaixar(igual, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False).get("pulado")
 
 
+def test_titulo_tirado_do_filme_devolve_a_legenda_dele():
+    """23/12: com o título sozinho na tela, tirar o título deixava os primeiros segundos sem título e sem legenda."""
+    ler = dict(detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    antes = [w[2] for w in edl_base()["legendas"]["palavras"]]
+    edl = edl_base()
+    edl["voz"] = [{"id": "V1", "t0": 0.0, "t1": 6.0, "fonte": "C01", "s0": 0.0, "s1": 6.0}]
+    RO.encaixar(edl, None, None, **ler)
+    assert len(edl["legendas"]["palavras"]) == 3 and RO.devolver_palavras_do_titulo(edl) == 0      # o título está lá: nada volta
+    edl["legendas"]["y"] = 0.7                                       # outro conserto no meio não perde a memória
+    RO.encaixar(edl, None, None, **ler)
+    mexido = copy.deepcopy(edl)
+    edl["motion"] = [m for m in edl["motion"] if m["id"] != "gancho"]
+    assert RO.devolver_palavras_do_titulo(edl) == 5 and [w[2] for w in edl["legendas"]["palavras"]] == antes
+    assert edl["legendas"]["palavras"] == [list(w) for w in edl_base()["legendas"]["palavras"]] and RO.devolver_palavras_do_titulo(edl) == 0
+    # a fala mudou de lugar: os tempos guardados não valem, nada volta
+    mexido["motion"] = [m for m in mexido["motion"] if m["id"] != "gancho"]
+    mexido["voz"][0]["s0"] = 1.0
+    assert RO.devolver_palavras_do_titulo(mexido) == 0 and len(mexido["legendas"]["palavras"]) == 3
+
+
 def test_preco_dito_com_o_titulo_nao_some_nem_sai_cortado():
     """23/12 (biscoito): «a partir de 39 | centavos»: com o título sozinho o número sumia e a legenda voltava em «centavos é o nosso»."""
     fala = [[0.25, 0.6, "a", 0], [0.6, 1.0, "partir", 0], [1.0, 1.4, "de", 0], [1.9, 2.25, "39", 0], [2.35, 2.9, "centavos", 0], [3.2, 3.5, "é", 0], [3.5, 4.0, "nosso", 1]]

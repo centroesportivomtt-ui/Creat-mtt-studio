@@ -2,7 +2,9 @@
 
 Pedido do Marcos (29/11): ele tem crédito do Google parado e o editor só sabia usar o Claude. A direção é a mesma de sempre:
 sistema + catálogo + pedido entram, sai o JSON da direção, validado contra o direcao.schema.json COMPLETO (o Vertex não aceita
-pattern/maxLength no responseSchema; então o contrato vai no texto e o erro de validação volta ao modelo em até 2 remendos).
+pattern/maxLength no responseSchema; então o contrato vai no texto). Erro de contrato (23/12, motor/cerebro/conserto.py): primeiro
+o conserto no código, de graça; o que sobrar vira um remendo curto, só com os campos errados; a direção inteira só volta ao modelo
+se nem isso resolver.
 Mesma interface do CerebroAnthropic: dirigir/criticar/leve devolvem (resultado, uso). O custo é estimado pela tabela abaixo
 (US$ por milhão de tokens; conferir no console do Google, é só para o livro de gastos)."""
 from __future__ import annotations
@@ -16,7 +18,8 @@ import time
 import urllib.error
 import urllib.request
 
-from motor.cerebro import orcamento
+from motor.cerebro import conserto, orcamento
+from motor.cerebro.conserto import LIMITES_DIRECAO, json_do_texto as _json
 
 log = logging.getLogger("motor.cerebro.gemini")
 
@@ -46,7 +49,7 @@ PRECOS_GEMINI = {"gemini-4-argon": (4.00, 20.00), "gemini-4-carbon": (4.00, 20.0
                  "gemini-3.5-flash": (0.30, 2.50), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50)}
 PRECOS_DATADOS = {"gemini-3.8-flash": ((datetime.date(2027, 1, 1), (1.50, 7.50)),)}   # (a partir de, preço)
 PRECO_DESCONHECIDO = (4.00, 20.00)      # modelo fora da tabela: o maior preço da tabela (o livro erra para cima, nunca para baixo)
-REMENDOS = 2
+REMENDOS = 2                 # chamadas a mais, no máximo, para acertar o contrato: um remendo curto e a direção inteira
 
 
 def _hoje() -> datetime.date:
@@ -76,11 +79,6 @@ COBERTURA = ("COBERTURA DA DURAÇÃO (o Gemini tende a ficar curto): some o temp
              "que foi dito (em `cobertura`, com `sobre` = id da fala e `dur` de 1 a 3 s), voltando para o rosto de quem fala depois; use "
              "texto_tela curto com o nome do produto ou do lugar na hora em que ele é dito; nunca deixe mais de 6 s seguidos só no rosto "
              "(alterne enquadre, cobertura e reação); closes do rosto só de quem está falando naquele momento.")
-
-LIMITES = ("LIMITES DO CONTRATO (a validação reprova o que passar): texto_tela e cta com no máximo 40 caracteres cada; de/ate com no "
-           "máximo 60 caracteres; no máximo 14 blocos, 4 textos de tela, 3 chips e 3 sons por bloco; dur da cobertura entre 0.3 e 8; "
-           "ids exatamente como no catálogo, em maiúscula (B1, F03.2, M12.1).")
-
 
 # 09/12: a aba Atualizações pôs "gemini-3.5-transcribe" na frente da fila; ele recusa JSON e a direção caía no Claude sem crédito.
 _NAO_CEREBRO = re.compile(r"(transcri|tts|speech|audio|image|imagen|veo|embed|live|lite|nano|robotics|computer-use|aqa)")
@@ -119,8 +117,8 @@ SAIDA_DIRECAO = 64000
 SAIDA_RESERVA = 32000        # modelo que recusa 64000 (400 citando maxOutputTokens) refaz com este teto
 TEMPO_CHAMADA_PENSANDO_S = 540   # chamada que pensa no máximo e escreve uma direção inteira leva mais que uma comum
 PRAZO_DIRECAO_S = 900        # direção: o teto da chamada inteira cabe uma chamada pensando e uma troca de modelo
-REMENDO_MIN_S = 240          # um remendo da direção inteira leva 3 a 6 min: com menos que isto ele só estouraria o prazo
-RESTO_MIN_S = 90             # sobra mínima do prazo para ainda valer outra chamada (refazer um nível abaixo, remendar o contrato)
+REMENDO_MIN_S = 240          # refazer a direção inteira leva 3 a 6 min: com menos que isto ele só estouraria o prazo
+RESTO_MIN_S = 90             # sobra mínima do prazo para ainda valer outra chamada (refazer um nível abaixo, o remendo curto)
 # 21/12: o crítico reescreve a direção inteira (3 a 6 min); com 150 s ele quase nunca chegava.
 # 22/12 (p_484280532a, Gemini 4): o 1º modelo pendurou 540 s dos 600 e o seguinte ficou com 60 s: 10 min parados e crítica nenhuma.
 # Agora cabem as duas chamadas: a 1ª desiste em TEMPO_CRITICO_S e a 2ª (outro modelo, um nível de raciocínio abaixo) tem tempo.
@@ -206,17 +204,6 @@ def ordenar_fila(extra) -> tuple:
 
 def disponivel() -> bool:
     return bool(os.environ.get("EDITOR_VERTEX_KEY", "").strip())
-
-
-def _json(t: str) -> str:
-    t = (t or "").strip()
-    if t.startswith("```"):
-        t = t.split("\n", 1)[1] if "\n" in t else t
-        t = t.rsplit("```", 1)[0]
-    a, b = t.find("{"), t.rfind("}")
-    return t[a:b + 1] if a >= 0 and b > a else t
-
-
 
 
 class CerebroGemini:
@@ -468,36 +455,50 @@ class CerebroGemini:
 
     def _direcao(self, sistema: str, catalogo_txt: str, cauda: list[str], esquema: dict, prazo_s: float | None = None,
                  tempo_s: float | None = None) -> tuple[dict, dict]:
-        from motor.cerebro.anthropic_api import contrato_texto
-        import jsonschema
-        partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES, COBERTURA,
-                  "Responda APENAS com um objeto JSON da direção que cumpra este contrato:\n" + contrato_texto(esquema)]
+        partes = ["CATÁLOGO DO MATERIAL\n" + catalogo_txt, *cauda, LIMITES_DIRECAO, COBERTURA,
+                  "Responda APENAS com um objeto JSON da direção que cumpra este contrato:\n" + conserto.contrato_texto(esquema)]
         usos = []
         # 21/12: o prazo é da direção INTEIRA (1ª resposta + remendos). Antes cada remendo ganhava o prazo todo de novo: no pior
         # caso a direção levava 3 x 900 s e o crítico 3 x 600 s, e o filme ficava parado em «o diretor está lendo o catálogo»
         fim = time.monotonic() + float(prazo_s or PRAZO_PADRAO_S)
         texto, u = self._gerar_pensando(sistema, partes, max_saida=SAIDA_DIRECAO, prazo_s=prazo_s, **({"tempo_s": tempo_s} if tempo_s else {}))
         usos.append(u)
+        feitos: list[str] = []          # o que o código consertou de graça: vai no uso, para medir com que frequência acontece
 
         def total(**extra) -> dict:
             tot = orcamento.somar(usos)
-            return dict(usos[0], custo_usd=tot["custo_usd"], entrada=tot["entrada"], saida=tot["saida"], correcoes=len(usos) - 1, **extra)
-        for volta in range(REMENDOS + 1):
+            return dict(usos[0], custo_usd=tot["custo_usd"], entrada=tot["entrada"], saida=tot["saida"], correcoes=len(usos) - 1,
+                        **({"consertos": feitos[:25]} if feitos else {}), **extra)
+
+        def validar(o) -> tuple[list, list[str]]:
+            feitos.extend(conserto.consertar_local(o, esquema, conserto.ids_conhecidos(catalogo_txt, o), amplo=True))
+            b = conserto.erros_brutos(o, esquema)
+            return b, conserto.frases(b)
+        remendou = False
+        while True:
             try:
                 obj = json.loads(_json(texto))
-                erros = [f"{'/'.join(map(str, e.absolute_path))}: {e.message[:140]}" for e in list(jsonschema.Draft202012Validator(esquema).iter_errors(obj))[:8]]
+                brutos, erros = validar(obj)
             except json.JSONDecodeError as e:
-                obj, erros = None, [f"JSON inválido: {e}"]
+                obj, brutos, erros = None, [], [f"JSON inválido: {e}"]
+            if brutos and not remendou and fim - time.monotonic() >= RESTO_MIN_S:
+                remendou = True
+                novo = self._remendo(obj, texto, brutos, catalogo_txt, usos, fim - time.monotonic())
+                if novo is not None:
+                    b2, e2 = validar(novo)
+                    if len(b2) < len(brutos):
+                        obj, brutos, erros = novo, b2, e2
             if not erros:
                 return obj, total()
-            if volta == REMENDOS:
+            if len(usos) > REMENDOS:
                 break
             resta = fim - time.monotonic()
-            if resta < REMENDO_MIN_S:                   # sem prazo para outro remendo: vale o que veio, com os erros ditos
-                log.warning("Gemini: a direção gastou o prazo (%s erro(s) de contrato sem remendo)", len(erros))
+            if resta < REMENDO_MIN_S:                   # sem prazo para outra direção inteira: vale o que veio, com os erros ditos
+                log.warning("Gemini: a direção gastou o prazo (%s erro(s) de contrato sem conserto)", len(erros))
                 break
+            anterior = texto if obj is None else json.dumps(obj, ensure_ascii=False)
             try:
-                texto, u = self._gerar_pensando(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + texto[:12000],
+                texto, u = self._gerar_pensando(sistema, [*partes, "SUA RESPOSTA ANTERIOR:\n" + anterior,
                                                           "A validação reprovou:\n- " + "\n- ".join(erros) + "\nDevolva o JSON COMPLETO corrigido."],
                                                 max_saida=SAIDA_DIRECAO, prazo_s=resta, **({"tempo_s": tempo_s} if tempo_s else {}))
             except Exception as e:  # noqa: BLE001 - 09/12 (revisão): as chamadas anteriores já foram cobradas; o custo viaja na exceção
@@ -507,6 +508,28 @@ class CerebroGemini:
                 raise
             usos.append(u)
         return obj if isinstance(obj, dict) else {}, total(erros_finais=erros)
+
+    def _remendo(self, obj, texto: str, erros: list, catalogo_txt: str, usos: list[dict], resta: float) -> dict | None:
+        """23/12: só os campos com erro voltam ao modelo, com a resposta dele para contexto (centavos, no lugar da direção inteira):
+        a resposta como veio, porque o valor certo pode estar numa chave de nome trocado que o conserto local apagou. O catálogo só vai
+        junto quando o campo pede id de fala ou de momento: sem ele o modelo chutaria. O gasto entra em `usos`."""
+        pedido, caminhos = conserto.pedido_de_remendo(erros)
+        if not conserto.cabe_em_remendo(caminhos):
+            return None
+        com_id = "^F[" in pedido or "^M[" in pedido
+        partes = [*(["CATÁLOGO DO MATERIAL\n" + catalogo_txt] if com_id else []), "SUA RESPOSTA ANTERIOR:\n" + _json(texto),
+                  pedido + "\nde, ate e na_palavra são palavras DITAS na fala: use só palavras que já estão no valor, na mesma ordem. "
+                  "id de fala (F) e de momento (M): só os que estão no catálogo."]
+        try:
+            resposta, u = self._gerar(None, partes, max_saida=LEVE_SAIDA, prazo_s=min(resta, PRAZO_LEVE_S), tempo_s=PRAZO_OPCIONAL_S,
+                                       pensar=True, rebaixar=1)            # um nível abaixo, como o remendo do outro cérebro
+        except Exception as e:  # noqa: BLE001 - o remendo é o caminho barato: se falhar, a direção inteira ainda pode ser refeita
+            log.warning("Gemini: o remendo curto não veio (%s: %s)", type(e).__name__, str(e)[:200])
+            if isinstance(getattr(e, "uso_pago", None), dict):
+                usos.append(e.uso_pago)
+            return None
+        usos.append(u)
+        return conserto.aplicar_remendo(obj, resposta, caminhos, conserto.ids_conhecidos(catalogo_txt, obj))
 
     # --- interface do cérebro
     def dirigir(self, *, sistema: str, catalogo_txt: str, pedido_txt: str, esquema: dict, maximo_saida: int = 4000) -> tuple[dict, dict]:
@@ -537,7 +560,6 @@ class CerebroGemini:
         # máximo, e o contrato vai escrito no pedido: o Gemini não recebe o esquema por fora como o Claude
         partes = [f"{instr}\n\n{texto}"]
         if esquema:
-            from motor.cerebro.anthropic_api import contrato_texto
-            partes.append("Responda APENAS com um objeto JSON que cumpra este contrato:\n" + contrato_texto(esquema))
+            partes.append("Responda APENAS com um objeto JSON que cumpra este contrato:\n" + conserto.contrato_texto(esquema))
         t, u = self._gerar_pensando(None, partes, max_saida=LEVE_SAIDA, json_saida=bool(esquema), prazo_s=PRAZO_LEVE_S)
         return (json.loads(_json(t)) if esquema else t.strip()), u

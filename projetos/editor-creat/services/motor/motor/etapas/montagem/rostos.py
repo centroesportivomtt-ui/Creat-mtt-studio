@@ -465,6 +465,48 @@ def _so_elementos(edl: dict, fontes, cfg, detector, ler, W: int, H: int, threads
     return rel
 
 
+def _voz(edl: dict) -> str:
+    from motor.etapas.montagem.cortes import hash_voz
+    try:
+        return hash_voz(edl.get("voz") or [])
+    except (KeyError, TypeError, ValueError):                 # voz incompleta: sem assinatura não há devolução
+        return ""
+
+
+def guardar_palavras_do_titulo(edl: dict, g: dict, todas: list, sai: set) -> None:
+    """23/12: as palavras que esperaram o título sair ficam em `origem.palavras_do_titulo`, com a voz do momento."""
+    dep = max(sai) + 1
+    ja = (edl.get("origem") or {}).get("palavras_do_titulo") or {}
+    antes = ja.get("palavras") or [] if ja.get("voz") == _voz(edl) else []     # (o título cresceu: as que já tinham saído continuam guardadas)
+    edl.setdefault("origem", {})["palavras_do_titulo"] = {
+        "de": round(float(g["de"]), 3), "ate": round(float(g["ate"]), 3), "voz": _voz(edl),
+        "palavras": sorted([*antes, *(list(todas[k]) for k in sorted(sai))], key=lambda w: float(w[0])),
+        "seguinte": list(todas[dep]) if dep < len(todas) else ja.get("seguinte") if antes else None}
+
+
+def devolver_palavras_do_titulo(edl: dict) -> int:
+    """NO LUGAR, no começo da montagem (antes das réguas de número, preço proibido e texto dito, que julgam a palavra devolvida como
+    qualquer outra): o título saiu do filme ou mudou de tempo -> as palavras que esperavam por ele voltam para a legenda, e o encaixe
+    decide de novo. Com a fala mexida (outra voz) os tempos guardados não valem mais: nada volta. -> quantas voltaram."""
+    o = edl.get("origem") or {}
+    m = o.get("palavras_do_titulo")
+    lg = edl.get("legendas")
+    if not isinstance(m, dict) or not isinstance(lg, dict):
+        return 0
+    g = _gancho(edl)
+    if g is not None and abs(float(g["de"]) - float(m["de"])) < 0.02 and abs(float(g["ate"]) - float(m["ate"])) < 0.02:
+        return 0
+    o.pop("palavras_do_titulo")
+    if not m.get("voz") or m["voz"] != _voz(edl):
+        return 0
+    seg = m.get("seguinte")
+    pal = [list(seg) if seg and abs(float(w[0]) - float(seg[0])) < 1e-3 and w[2] == seg[2] else w for w in lg.get("palavras") or []]
+    tem = {round(float(w[0]), 3) for w in pal}
+    volta = [w for w in m.get("palavras") or [] if round(float(w[0]), 3) not in tem]
+    lg["palavras"] = sorted([*pal, *volta], key=lambda w: float(w[0]))
+    return len(volta)
+
+
 def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_possivel: bool | None = None,
              threads: int = 4) -> dict:
     """Ajusta o EDL NO LUGAR (gancho e legenda fora do rosto). Devolve o relatório (também gravado em origem.texto_rosto)."""
@@ -664,6 +706,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         tiradas = len(todas) - len(fica)
         if tiradas:
             edl["legendas"] = {**leg_orig, "palavras": fica}
+            guardar_palavras_do_titulo(edl, g, todas, sai)
             leg_titulo = {"de": round(de_g, 3), "ate": round(ate_g, 3), "tiradas": tiradas}
             tem_leg = _legenda_do_overlay(edl)
             leg_rel, extra_rel, mud_leg = decidir_legenda() if tem_leg else (None, {}, [])
