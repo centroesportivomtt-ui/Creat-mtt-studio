@@ -377,7 +377,14 @@ def sala_na_pausa(amb: np.ndarray, edl: dict, N: int) -> np.ndarray:
     return (amb * (10 ** (sobe * k / 20))[:, None]).astype(np.float32)
 
 
-def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int, fontes: Fontes | None = None, cfg=None) -> tuple[np.ndarray, dict]:
+def _avisar(edl: dict, nota: str) -> None:
+    avs = edl.setdefault("origem", {}).setdefault("avisos", [])
+    if isinstance(avs, list) and nota not in avs:
+        avs.append(nota)
+
+
+def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int, fontes: Fontes | None = None, cfg=None,
+               limpeza: dict | None = None) -> tuple[np.ndarray, dict]:
     """A cama de ambiente (tom de sala + piso rosa) segue o fundo de cada trecho de fala (fundo local, no máximo TETO_CAMA_DB) e,
     sem tom de sala, nasce do fundo de cada fonte. Devolve (cama, relatório "cama")."""
     pecas = sorted(edl.get("voz") or [], key=lambda v: float(v["t0"]))
@@ -387,7 +394,7 @@ def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int, fontes: Font
     if not fd["pecas"]:
         return amb, {"cama": {"motivo": "fundo da voz não medido"}}
     if montagem_de_hoje(edl):                              # 23/12: peça curta não tem pausa e media a própria fala como fundo
-        fd = NIV.corrigir_fundos(fd, voz, pecas, fontes, cfg, _rms_mono_db(amb))
+        fd = NIV.corrigir_fundos(fd, voz, pecas, fontes, cfg, _rms_mono_db(amb), limpeza)
     alvos = niveis_da_cama(pecas, fd["pecas"])
     maior = float(max(fd["pecas"].values()))
     alvo = float(max(alvos.values()))
@@ -397,6 +404,9 @@ def casar_cama(amb: np.ndarray, voz: np.ndarray, edl: dict, N: int, fontes: Font
     rel = {"fundos_fontes_db": fd["fontes"], "maior_fundo_db": round(maior, 1), "alvo_db": round(alvo, 1),
            "alvos_pecas_db": alvos, "antes_db": round(atual, 1),
            **({"fundos_corrigidos_db": fd["corrigidas"]} if fd.get("corrigidas") else {})}
+    if montagem_de_hoje(edl) and (saltos := NIV.saltos_da_cama(pecas, alvos, atual)):
+        rel["saltos_db"] = saltos
+        _avisar(edl, "som: o fundo muda muito de um corte para o outro em " + ", ".join(f"{t:.1f} s ({abs(d):.0f} dB)" for t, d in saltos[:4]).replace(".", ","))
     if maior > TETO_CAMA_DB:
         rel["teto"] = f"fundo da fonte a {maior:.1f} dB, acima do teto da cama ({TETO_CAMA_DB:.0f} dB): sobra {maior - TETO_CAMA_DB:.1f} dB de salto"
     if not tem_tom or atual < -62.0:                       # sem tom de sala (ou só o piso rosa, -69 dB na soma mono): a cama vem do fundo da voz
@@ -518,11 +528,11 @@ def som_direto(edl: dict, fontes: Fontes, N: int, cfg=None, ambiente_em=None) ->
 
 
 def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes: Fontes, saida: pathlib.Path, cfg=None,
-          reais: dict | None = None, codec=None, apoio: np.ndarray | None = None) -> dict:
+          reais: dict | None = None, codec=None, apoio: np.ndarray | None = None, limpeza: dict | None = None) -> dict:
     """Soma voz + cama + SFX (cartões, transições, pixelado, chips) + tom de sala + som direto (+ sons reais), leva a -14 LUFS e
     passa SEMPRE pelos dois limitadores no fim, depois de tudo somado e do fade: pico real do mix (teto - 0,8 dB) e pico real
     medido depois do codec (teto - MARGEM_CODEC). `codec` troca a ida e volta do AAC (testes). `apoio`: o som do que se vê já no nível do
-    filme pronto (trilha.no_agudo): entra sem ducking, e quem cede lugar à voz é a música."""
+    filme pronto (trilha.no_agudo): entra sem ducking, e quem cede lugar à voz é a música. `limpeza`: {id da peça: dB que a limpeza tirou do fundo dela}."""
     import pyloudnorm as pyln
     import soundfile as sf
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
@@ -606,27 +616,24 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
         fx = fx + apoio
 
     amb, rel_amb = tom_de_sala(edl, fontes, N, cfg)
-    amb, rel_cama = casar_cama(amb, voz, edl, N, fontes, cfg)           # 15/12: o fundo não some nem salta entre os trechos de fala
+    amb, rel_cama = casar_cama(amb, voz, edl, N, fontes, cfg, limpeza)  # 15/12: o fundo não some nem salta entre os trechos de fala
+    ambiente_em = (reais or {}).get("ambiente_em") if reais is not None else None
+    direto = _st(som_direto(edl, fontes, N, cfg, ambiente_em))
     if hoje:
         amb = sala_na_pausa(amb, edl, N)
         if np.abs(trilha).max() > 0:
-            gp, rel_novo["pausas"] = NIV.piso_da_pausa(trilha, fx + amb + (rr if rr is not None else 0), voz, tr.get("cala"))
+            gp, rel_novo["pausas"] = NIV.piso_da_pausa(trilha, fx + amb + direto + (rr if rr is not None else 0), voz, tr.get("cala"))
             gm = gm[:, 0] * (gp if gp is not None else 1.0)
             gm, rel_novo["fecho"] = NIV.fecho_da_musica(solta, gm, voz)
             trilha = solta * gm[:, None]
     rel_amb.update(rel_cama)
-    ambiente_em = (reais or {}).get("ambiente_em") if reais is not None else None
-    direto = _st(som_direto(edl, fontes, N, cfg, ambiente_em))
     vz = _st(voz)
     mix = (vz + trilha + fx + amb + direto).astype(np.float32)
     if rr is not None:
         mix = (mix + rr).astype(np.float32)
     if hoje and np.abs(trilha).max() > 0 and (sobrou := NIV.buracos(mix, voz, tr.get("cala"))):
         rel_novo["buracos"] = sobrou
-        avs = edl.get("origem", {}).setdefault("avisos", [])
-        nota = "som: quase silêncio entre as falas em " + ", ".join(f"{a:.1f} s ({d:.1f} s)" for a, d in sobrou[:4]).replace(".", ",") + ": a música some nesse ponto"
-        if isinstance(avs, list) and nota not in avs:
-            avs.append(nota)
+        _avisar(edl, "som: quase silêncio entre as falas em " + ", ".join(f"{a:.1f} s ({d:.1f} s)" for a, d in sobrou[:4]).replace(".", ",") + ": a música some nesse ponto")
 
     master = {"lufs": -14.0, "tp": -1.0, **(edl.get("master") or {})}
     teto = float(master["tp"]) - 0.8

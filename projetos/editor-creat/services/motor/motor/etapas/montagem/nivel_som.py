@@ -1,8 +1,8 @@
 """NÍVEL DO SOM no filme novo (23/12, noite): as contas que faltavam para a mixagem soar como a do filme feito à mão. Só entram com
 `comum.montagem_de_hoje(edl)`; o filme já entregue monta de novo igual. Funções puras, em arrays de 48 kHz:
 
-- fundo da peça curta (`fundo_no_bruto`, `corrigir_fundos`): em 0,7 s de fala não há micro pausa, e o "fundo" medido era a própria voz: a
-  cama subia 15 dB na despedida;
+- fundo da peça sem pausa (`mediu_fundo`, `fundo_no_bruto`, `corrigir_fundos`): em fala corrida não há pausa, e o "fundo" medido era a própria
+  voz: a cama subia 15 a 30 dB no corte;
 - frase a frase (`pedacos`, `curva_das_frases`): numa peça de 9 s com frase baixa e frase gritada, um ganho só deixa o salto dentro dela;
 - palavra apagada (`devolver_palavras`): a limpeza que tira mais de APAGA_DB de uma palavra dita devolve o original só ali;
 - pausa sem buraco (`piso_da_pausa`): a música sobe o que falta para o filme não ficar quase mudo entre duas frases (`buracos`: o que sobrou);
@@ -48,17 +48,52 @@ def _ganho(pontos: list, N: int) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- fundo da peça curta (S3)
-CURTA_S = 1.5              # abaixo disto a peça não tem pausa que chegue ao fundo
-CONFERE_S = 3.0            # até aqui o fundo medido na peça é conferido com o do bruto em volta
+CURTA_S = 1.5              # abaixo disto o fundo das outras peças da mesma gravação vale mais que o medido na peça
+CONFERE_S = 3.0            # daqui para cima a fala quase sempre tem uma pausa: a peça não leva o teto das outras
 EM_VOLTA_S = 3.0
-ACIMA_DAS_OUTRAS_DB = 6.0  # a cama de uma peça curta não passa disto acima da mediana das outras
+ACIMA_DAS_OUTRAS_DB = 6.0  # a cama de uma peça sem medida própria não passa disto acima da mediana das outras
+FUNDO_S, FUNDO_IGUAL_DB = 0.2, 5.0      # fundo de verdade é um trecho parado deste tamanho; o fecho de um "p" ou "t" dura no máximo 0,15 s
+SALTO_AVISO_DB, OUVE_DB = 12.0, -50.0      # cama abaixo de OUVE_DB (33 dB sob a voz) ninguém ouve mudar
 
 
-def fundo_no_bruto(voz: np.ndarray, v: dict, fontes, cfg=None) -> float | None:
-    """O fundo da peça medido na GRAVAÇÃO em volta dela (3 s para cada lado), no nível em que a voz dela entrou no filme. A limpeza só abaixa o
-    fundo: este valor é teto, nunca piso. None quando não dá para medir."""
+def _sem_ronco(x: np.ndarray) -> np.ndarray:
+    """Sem o que fica abaixo de 80 Hz, que a cadeia da voz também tira."""
     from scipy.signal import butter, sosfilt
+    return sosfilt(butter(2, 80, "hp", fs=SR, output="sos"), x)
 
+
+def queda_do_fundo(cru: np.ndarray, limpo: np.ndarray) -> float:
+    """Quantos dB a limpeza tira do fundo neste trecho (peça + o que vem antes dela), com a limpeza inteira."""
+    a, b = (_quadros(_sem_ronco(x), 0.02, 0.02)[5:-2] for x in (cru, limpo))
+    ok = a > -90
+    return max(0.0, float(np.percentile(a[ok], 5) - np.percentile(b[ok], 5))) if ok.sum() >= 10 else 0.0
+
+
+def queda_na_mistura(queda_db: float, mistura: float) -> float:
+    """A mesma queda quando só `mistura` do limpo entra: o resto do original segura o fundo (80% de limpo tira no máximo 14 dB)."""
+    return float(-20 * np.log10(max(1e-3, mistura * 10 ** (-queda_db / 20) + 1 - mistura)))
+
+
+def baixo_e_fala(x: np.ndarray) -> tuple[float, float] | None:
+    """(o que há de mais baixo na peça, o nível da fala dela), em dB."""
+    from motor.etapas.montagem.voz import nivel_ativo_db
+    y = _sem_ronco(x)
+    e = _quadros(y, 0.02, 0.02)
+    e, n = e[e > -100], nivel_ativo_db(y)
+    return (float(np.percentile(e, 5)), n) if len(e) >= 10 and n is not None else None
+
+
+def mediu_fundo(voz: np.ndarray, v: dict) -> bool:
+    """A peça tem uma pausa de verdade? Sem ela, o "fundo" medido é o vão entre duas sílabas."""
+    a, b = int((float(v["t0"]) + 0.06) * SR), int((float(v["t1"]) - 0.06) * SR)
+    e = _quadros(voz[max(0, a):max(0, b)], 0.02, 0.02)
+    e = e[e > -100]
+    return len(e) >= 10 and bool(trechos(e <= np.percentile(e, 5) + FUNDO_IGUAL_DB, 0.02, FUNDO_S))
+
+
+def fundo_no_bruto(voz: np.ndarray, v: dict, fontes, cfg=None, limpeza_db: float = 0.0) -> float | None:
+    """O fundo da peça medido na GRAVAÇÃO em volta dela (3 s para cada lado), no nível em que a voz dela entrou no filme e já sem o que a limpeza
+    tirou (`limpeza_db`). É teto, nunca piso. None quando não dá para medir."""
     from motor.etapas.montagem.comum import ler_audio
     from motor.etapas.montagem.voz import nivel_ativo_db
     try:
@@ -70,46 +105,52 @@ def fundo_no_bruto(voz: np.ndarray, v: dict, fontes, cfg=None) -> float | None:
     x = x[:int(np.flatnonzero(x)[-1]) + 1] if np.any(x) else x[:0]          # depois do fim do arquivo a leitura completa com zeros: não é fundo
     if len(x) < int(0.5 * SR):
         return None
-    # sem o ronco abaixo de 80 Hz, que a cadeia da voz também tira
-    x = sosfilt(butter(2, 80, "hp", fs=SR, output="sos"), x)
+    x = _sem_ronco(x)
     e = _quadros(x, 0.02, 0.02)[5:-2]
     e = e[e > -90]
     dita, no_filme = nivel_ativo_db(x[int((s0 - a) * SR):int((s1 - a) * SR)]), nivel_ativo_db(voz[int(float(v["t0"]) * SR):int(float(v["t1"]) * SR)])
     if len(e) < 25 or dita is None or no_filme is None:
         return None
-    return float(np.percentile(e, 5)) + no_filme - dita
+    return float(np.percentile(e, 5)) + no_filme - dita - limpeza_db
 
 
-def corrigir_fundos(fd: dict, voz: np.ndarray, pecas: list[dict], fontes, cfg=None, sala_db: float = -120.0) -> dict:
-    """`mix.fundos_da_voz` sem a peça curta medindo fala: ela herda o fundo das peças longas da mesma gravação; sem peça longa, vale o que a
-    gravação mostra em volta dela, e no máximo ACIMA_DAS_OUTRAS_DB acima do que se ouve nas outras (o fundo delas ou o tom de sala, `sala_db`)."""
+def corrigir_fundos(fd: dict, voz: np.ndarray, pecas: list[dict], fontes, cfg=None, sala_db: float = -120.0, limpeza: dict | None = None) -> dict:
+    """`mix.fundos_da_voz` sem a peça que mede a própria fala. Quem tem pausa de verdade fica com a medida dela. Quem não tem herda o fundo das OUTRAS
+    peças da mesma gravação e o que a gravação mostra em volta (já limpa: `limpeza`, {id: dB}). Peça curta sem nenhuma outra da gravação dela fica
+    no máximo ACIMA_DAS_OUTRAS_DB acima do que se ouve no resto do filme (o fundo ou o tom de sala, `sala_db`)."""
     por, corrigidas, sozinhas = dict(fd["pecas"]), {}, set()
     dur = {v["id"]: float(v["t1"]) - float(v["t0"]) for v in pecas}
+    certa = {v["id"] for v in pecas if v["id"] in por and mediu_fundo(voz, v)}
     for v in pecas:
         i = v["id"]
-        if i not in por or dur[i] >= CONFERE_S:
+        if i not in por or (i in certa and dur[i] >= CURTA_S):
             continue
-        longas = [fd["pecas"][w["id"]] for w in pecas if w.get("fonte") == v.get("fonte") and w["id"] in fd["pecas"] and dur[w["id"]] >= CURTA_S]
-        tetos = [min(longas)] if longas and dur[i] < CURTA_S else []
-        if not longas:
+        irmas = [fd["pecas"][w["id"]] for w in pecas if w["id"] != i and w.get("fonte") == v.get("fonte") and w["id"] in certa]
+        if not irmas and i not in certa and dur[i] < CONFERE_S:
             sozinhas.add(i)
-        b = fundo_no_bruto(voz, v, fontes, cfg)
-        tetos += [b] if b is not None else []
-        por[i] = min([por[i], *tetos])
-    for v in pecas:
-        i, outras = v["id"], [max(f, sala_db) for k, f in por.items() if k not in sozinhas]
-        if i in sozinhas and outras:
-            por[i] = min(por[i], float(np.median(outras)) + ACIMA_DAS_OUTRAS_DB)
-        if i in por:
-            por[i] = round(por[i], 1)
-            if por[i] < fd["pecas"][i] - 0.5:
-                corrigidas[i] = [fd["pecas"][i], por[i]]
+        b = fundo_no_bruto(voz, v, fontes, cfg, float((limpeza or {}).get(i) or 0.0))
+        por[i] = min([por[i], *([min(irmas)] if irmas else []), *([b] if b is not None else [])])
+    resto = [max(f, sala_db) for k, f in por.items() if k not in sozinhas]
+    # filme só de cortes rápidos: nenhuma peça mediu pausa, e a referência é a mais baixa delas
+    ref = float(np.median(resto)) if resto else max(sala_db, min(por.values()))
+    for i in por:
+        if i in sozinhas:
+            por[i] = min(por[i], ref + ACIMA_DAS_OUTRAS_DB)
+        por[i] = round(por[i], 1)
+        if por[i] < fd["pecas"][i] - 0.5:
+            corrigidas[i] = [fd["pecas"][i], por[i]]
     fontes_db: dict = {}
     for v in pecas:
         if v["id"] in por:
             f = v.get("fonte", "?")
             fontes_db[f] = min(fontes_db.get(f, 99.0), por[v["id"]])
     return {"pecas": por, "fontes": fontes_db, **({"corrigidas": corrigidas} if corrigidas else {})}
+
+
+def saltos_da_cama(pecas: list[dict], alvos: dict, sala_db: float = -120.0) -> list[list[float]]:
+    """[[t, dB]]: onde a cama ainda muda mais de SALTO_AVISO_DB de uma peça para a seguinte (dois lugares de barulho muito diferente). Vira aviso."""
+    ps = [(float(v["t0"]), max(float(alvos[v["id"]]), sala_db)) for v in pecas if v["id"] in alvos]
+    return [[round(q[0], 1), round(q[1] - p[1], 1)] for p, q in zip(ps, ps[1:]) if abs(q[1] - p[1]) > SALTO_AVISO_DB and max(p[1], q[1]) > OUVE_DB]
 
 
 # ---------------------------------------------------------------- frase a frase (S7, S8)

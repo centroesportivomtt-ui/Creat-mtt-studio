@@ -500,12 +500,18 @@ ACABA_S = 0.3
 def _saida(out: np.ndarray, tr: dict, N: int, hoje: bool = False, acaba: bool = False) -> np.ndarray:
     """`hoje` (23/12): o resolvedor marca `acorde_final` em todo filme, sem ouvir a música, e ela era cortada em volume cheio. No filme novo ela sai
     devagar sempre, menos quando a gravação de fato termina no fim do filme (`acaba`)."""
+    toca = out
+    if hoje and len(out):                              # a gravação pode acabar um pouco antes do filme: a saída termina com ela, não no vazio
+        p = np.abs(out[-int(3 * SR):]).max(1)
+        soa = np.flatnonzero(p > 1e-3 * p.max())
+        vazio = len(p) - 1 - int(soa[-1]) if len(soa) else 0
+        toca = out[:len(out) - vazio] if vazio < int(1.4 * SR) else out
     calar(out, tr.get("cala"))
     fim = int(1.4 * SR)                                # sem acorde final marcado, a música sai devagar (0,5 s soava interrompida)
     if acaba:                                          # arquivo cortado no meio da música também "acaba": só vale se o som já vem morrendo
-        acaba = _rms(out[-int(0.3 * SR):]) < 0.3 * _rms(out[-int(3 * SR):])
-    if N > fim and np.abs(out[-fim:]).max() > 0 and not (acaba if hoje else tr.get("acorde_final")):
-        out[-fim:] *= (np.linspace(1, 0, fim) ** (1.0 if hoje else 1.5))[:, None]      # no filme novo ela é ouvida até quase o fim, como no aprovado
+        acaba = _rms(toca[-int(0.3 * SR):]) < 0.3 * _rms(toca[-int(3 * SR):])
+    if len(toca) > fim and np.abs(toca[-fim:]).max() > 0 and not (acaba if hoje else tr.get("acorde_final")):
+        toca[-fim:] *= (np.linspace(1, 0, fim) ** (1.0 if hoje else 1.5))[:, None]      # no filme novo ela é ouvida até quase o fim, como no aprovado
     return out
 
 

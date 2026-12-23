@@ -269,6 +269,7 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     # 1) trechos crus (com folga) e limpeza por IA (DeepFilterNet3 ONNX), com 1 s de contexto antes só para a IA
     L = limpador(cfg)
     crus, limpos, rel = [], [], []
+    hoje, queda = montagem_de_hoje(edl), {}                # 23/12: quanto a limpeza abaixa o fundo de cada gravação (a cama do mix precisa saber)
     for i, v in enumerate(pecas):
         off = fontes.offset(v["fonte"])
         a = v["s0"] - off - FOLGA
@@ -276,7 +277,10 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         x = ler_audio(fontes.audio(v["fonte"]), a - ctx, (v["s1"] - v["s0"]) + 2 * FOLGA + ctx, cfg=cfg)
         k = int(round(ctx * SR))
         crus.append(x[k:])
-        limpos.append(L.enhance(x)[k:] if L.disponivel else None)
+        lx = L.enhance(x) if L.disponivel else None
+        limpos.append(lx[k:] if lx is not None else None)
+        if hoje and lx is not None:
+            queda[v["fonte"]] = max(queda.get(v["fonte"], 0.0), NIV.queda_do_fundo(x, lx))
         rel.append({"id": v["id"], "fonte": v["fonte"], "limpeza_ia": bool(L.disponivel)})
         if progresso:
             progresso(0.4 * (i + 1) / len(pecas), f"Voz: limpeza {i + 1}/{len(pecas)}")
@@ -297,12 +301,12 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
                 misturas[i] = float((v.get("limpeza") or {}).get("mistura", 0.8))
                 medidas[i] = {"antes": None, "depois": None}
     brutos = []
-    hoje = montagem_de_hoje(edl)
     for i, v in enumerate(pecas):
         m = misturas.get(i)
         y = crus[i] if m is None else (m * limpos[i] + (1 - m) * crus[i]).astype(np.float32)
         if hoje and m:                                     # 23/12: a IA tirava 28 dB de um «aqui» dito baixo: palavra dita não some
             y, voltaram = NIV.devolver_palavras(crus[i], limpos[i], m, NIV.palavras_da_peca(edl, v), FOLGA, float(v.get("vel", 1.0) or 1.0))
+            rel[i]["limpeza_abaixa_db"] = round(NIV.queda_na_mistura(queda.get(v["fonte"], 0.0), m), 1)
             if voltaram:
                 rel[i]["palavras_devolvidas"] = voltaram
         brutos.append(abafo.aplicar(y, SR, float(v["s0"]) - FOLGA, v.get("abafa")))      # 22/12: murmúrio colado na palavra
@@ -324,6 +328,7 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
     # 3) cadeia + atempo (voz de rádio por padrão; EDITOR_VOZ_RADIO=0 = cadeia leve de 17/11)
     radio = radio_ligado()
     ys = []
+    antes = [NIV.baixo_e_fala(b) if hoje else None for b in brutos]
     for i, (v, x) in enumerate(zip(pecas, brutos)):
         pedido = 10 ** (float(v.get("ganho_db", 0) or 0) / 20)
         if radio:                                          # o ganho pedido no EDL entra DEPOIS do nivelamento (fica exato)
@@ -353,6 +358,11 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         ys = [(y * 10 ** ((gg + float(v.get("ganho_db", 0) or 0)) / 20)).astype(np.float32) for y, v in zip(ys, pecas)]
         for i, c in enumerate(corr):
             rel[i]["radio"].update(nivel_peca_db=round(c, 1), nivel_global_db=round(gg, 1))
+    for i, y in enumerate(ys if hoje else []):             # o compressor aproxima o fundo da voz: desconta do que a limpeza abaixou
+        depois = NIV.baixo_e_fala(y)
+        if antes[i] and depois:
+            perto = (depois[0] - depois[1]) - (antes[i][0] - antes[i][1])
+            rel[i]["limpeza_abaixa_db"] = round(rel[i].get("limpeza_abaixa_db", 0.0) - max(0.0, perto), 1)
     # 4) colocação
     fd = int(FADE * SR)
     for i, (v, y) in enumerate(zip(pecas, ys)):

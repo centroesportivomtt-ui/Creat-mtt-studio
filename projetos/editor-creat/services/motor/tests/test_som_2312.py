@@ -74,6 +74,82 @@ def test_peca_curta_nao_leva_a_propria_fala_como_fundo(tmp_path, hoje):
     assert abs(salto) < 6.0 if hoje else salto > 12.0, salto
 
 
+def _dois_lugares(tmp_path, dur, sala_b, voz_b, hoje=True, pausa=False):
+    """Peça A longa, com pausa, fundo a -60 dB no filme; peça B de `dur` s, única da gravação dela (sala a `sala_b` dB no bruto e `voz_b` dB depois da
+    limpeza). Devolve (salto da cama no corte, relatório, avisos)."""
+    b0 = 0.0 if not pausa else 0.5
+    fala = _fala(dur)
+    if pausa:
+        fala[int(0.6 * SR):int((0.6 + b0) * SR)] = 0
+    for n, x in (("a", _ruido(20 * SR, -46, 1)), ("b", _ruido(9 * SR, sala_b, 2))):
+        if n == "b":
+            x[3 * SR:3 * SR + len(fala)] += fala
+        else:
+            x[SR:3 * SR] += _fala(2.0)
+            x[4 * SR:6 * SR] += _fala(2.0)
+        sf.write(tmp_path / f"{n}.wav", x, SR)
+    N = 10 * SR
+    voz = np.zeros(N, np.float32)
+    voz[SR // 2:SR // 2 + 5 * SR] = _ruido(5 * SR, -60, 3)
+    voz[SR // 2:SR // 2 + 2 * SR] += _fala(2.0)
+    voz[int(3.5 * SR):int(5.5 * SR)] += _fala(2.0)
+    voz[int(5.6 * SR):int(5.6 * SR) + len(fala)] = fala + _ruido(len(fala), voz_b, 4)
+    e = _edl(10.0, hoje, voz=[{"id": "V0", "fonte": "A", "s0": 1.0, "s1": 6.0, "t0": 0.5, "t1": 5.5}, {"id": "V1", "fonte": "B", "s0": 3.0, "s1": 3.0 + dur, "t0": 5.6, "t1": 5.6 + dur}],
+             fontes={k: {"chave": str(tmp_path / f"{n}.wav"), "audio": str(tmp_path / f"{n}.wav")} for k, n in (("A", "a"), ("B", "b"))})
+    r, st, _ = _mixar(e, voz, None, tmp_path / "m")
+    return _db(_pega(st["ambiente"], 5.8, 5.5 + dur)) - _db(_pega(st["ambiente"], 1.0, 5.0)), r["cama"], e["origem"]["avisos"]
+
+
+@pytest.mark.parametrize("dur", [1.7, 2.5])
+def test_peca_media_sem_pausa_nao_serve_de_referencia_para_ela_mesma(tmp_path, dur):
+    """De 1,5 a 3 s, dita sem pausa e única da gravação: a peça contava como referência dela, e a gravação em volta era medida antes da limpeza."""
+    salto, _, avisos = _dois_lugares(tmp_path, dur, -38, -60)
+    assert abs(salto) < 7.5 and not avisos, salto
+    antigo, _, avisos = _dois_lugares(tmp_path, dur, -38, -60, hoje=False)
+    assert antigo > 15 and not avisos                                                                        # o filme entregue monta igual
+
+
+def test_peca_com_pausa_de_verdade_fica_com_o_fundo_do_lugar_dela_e_o_salto_vira_aviso(tmp_path):
+    salto, cama, avisos = _dois_lugares(tmp_path, 2.5, -40, -40, pausa=True)                                 # salão cheio: o barulho é do lugar
+    assert 17 < salto < 23 and "fundos_corrigidos_db" not in cama
+    assert len(avisos) == 1 and "o fundo muda muito de um corte para o outro em 5,6 s" in avisos[0]
+
+
+def test_o_fundo_da_gravacao_em_volta_e_medido_ja_limpo(tmp_path):
+    """A gravação tem a sala a -38 dB; a limpeza tirou 20 dB: o fundo da peça é -58, não -38."""
+    x, fala = _ruido(9 * SR, -38, 2), _fala(1.7)
+    x[3 * SR:3 * SR + len(fala)] += fala
+    sf.write(tmp_path / "b.wav", x, SR)
+    fontes = Fontes({"fontes": {"B": {"chave": str(tmp_path / "b.wav"), "audio": str(tmp_path / "b.wav")}}})
+    v = {"id": "V1", "fonte": "B", "s0": 3.0, "s1": 4.7, "t0": 0.0, "t1": 1.7}
+    assert abs(NIV.fundo_no_bruto(fala, v, fontes) + 38) < 2.5 and abs(NIV.fundo_no_bruto(fala, v, fontes, None, 20.0) + 58) < 2.5
+    assert 32 < NIV.queda_do_fundo(x, 0.02 * x) < 36 and 12.5 < NIV.queda_na_mistura(34.0, 0.8) < 14.0 and NIV.queda_na_mistura(34.0, 0.0) == 0
+
+
+def test_filme_so_de_cortes_rapidos_nao_tem_salto_de_fundo(tmp_path, monkeypatch):
+    """Varejo: nenhuma peça chega a 1,5 s nem tem pausa. Voz montada e limpa de verdade, da gravação ao stem de ambiente."""
+    monkeypatch.setattr(VZ, "limpador", lambda cfg: _Apaga())
+    monkeypatch.delenv("EDITOR_VOZ_RADIO", raising=False)
+    for n, sala in (("a", -52), ("b", -50)):
+        x = _ruido(16 * SR, sala, sum(map(ord, n)))
+        for k in range(4):
+            x[(2 + 3 * k) * SR:(2 + 3 * k) * SR + int(1.6 * SR)] += _fala(1.6, 0.25)
+        sf.write(tmp_path / f"{n}.wav", x, SR)
+    pecas, t = [], 0.3
+    for k, (fo, s0, d) in enumerate((("A", 2.2, 0.9), ("A", 5.2, 1.2), ("B", 2.2, 0.8), ("B", 5.2, 1.1), ("A", 8.2, 1.2))):
+        pecas.append({"id": f"V{k}", "fonte": fo, "s0": s0, "s1": s0 + d, "t0": round(t, 3), "t1": round(t + d, 3), "vel": 1.0, "limpeza": {"mistura": 0.8}})
+        t += d
+    piso = {}
+    for hoje in (True, False):
+        e = _edl(6.5, hoje, voz=copy.deepcopy(pecas), fontes={k: {"chave": str(tmp_path / f"{n}.wav"), "audio": str(tmp_path / f"{n}.wav")} for k, n in (("A", "a"), ("B", "b"))})
+        voz, rel = VZ.montar_voz(e, Fontes(e), tmp_path / "t", config.carregar())
+        assert all(r.get("limpeza_abaixa_db", 0) > 10 for r in rel) is hoje
+        _, st, _ = _mixar(e, voz, None, tmp_path / "m", limpeza={r["id"]: r.get("limpeza_abaixa_db", 0.0) for r in rel})
+        piso[hoje] = [_db(_pega(st["ambiente"], v["t0"] + 0.15, v["t1"] - 0.15)) for v in pecas]
+    assert max(piso[True]) - min(piso[True]) < 7 and max(piso[True]) < -50, piso
+    assert max(piso[False]) > -40
+
+
 # ---------------------------------------------------------------- S4
 def _trilha(tmp_path, hoje, dur_musica=30.0, morre=False):
     m = _ruido(int(dur_musica * SR), -16, 7, 2)
@@ -99,6 +175,19 @@ def test_musica_que_termina_sozinha_no_fim_do_filme_nao_leva_fade_e_arquivo_cort
     m[-SR:] *= (np.linspace(1, 0, SR) ** 3)[:, None].astype(np.float32)
     assert np.allclose(_trilha(tmp_path, True, 12.0, morre=True)[-SR // 2:], m[-SR // 2:], atol=1e-4)
     assert _db(_trilha(tmp_path, True, 12.0)[-SR // 20:]) < -45                                              # o arquivo acaba ali, mas em volume cheio
+
+
+@pytest.mark.parametrize("falta", [0.05, 0.2, 0.28, 0.6])
+def test_arquivo_cheio_que_acaba_pouco_antes_do_filme_tambem_sai_devagar(tmp_path, falta):
+    """O vazio depois do arquivo era lido como «a música já vem morrendo», e ela cortava seco."""
+    x, fim = _trilha(tmp_path, True, 12.0 - falta), 12.0 - falta
+    cheio = _db(_pega(x, 5, 10))
+    niveis = [_db(_pega(x, fim - q, fim - q + 0.05)) - cheio for q in (1.0, 0.5, 0.06)]
+    assert -5 < niveis[0] < -1 and niveis[0] > niveis[1] > niveis[2] and niveis[2] < -24 and len(x) == 12 * SR
+    m = _ruido(int(fim * SR), -16, 7, 2)
+    m[-SR:] *= (np.linspace(1, 0, SR) ** 3)[:, None].astype(np.float32)
+    if falta < 0.3:                                                                                         # a que já vem morrendo fica como foi gravada
+        assert np.allclose(_trilha(tmp_path, True, fim, morre=True)[len(m) - SR // 2:len(m)], m[-SR // 2:], atol=1e-4)
 
 
 # ---------------------------------------------------------------- S5 e S6
@@ -148,6 +237,22 @@ def test_a_pausa_entre_frases_nao_vira_buraco_e_a_da_piada_continua_muda(tmp_pat
     calada = TR.calar(mus.copy(), e["trilha"]["cala"])
     _, st, _ = _mixar(e, voz, calada, tmp_path / "piada")
     assert np.abs(_pega(st["trilha"], a + 0.05, b - 0.05)).max() == 0
+
+
+def test_pausa_que_o_som_direto_ja_preenche_nao_levanta_a_musica(tmp_path):
+    """Risada ou resposta gravada na pausa: não é buraco, e a música subia até 8 dB por cima dela."""
+    voz, a, b, _ = _duas_frases()
+    mus = _ruido(len(voz), -14, 3, 2)
+    sf.write(tmp_path / "d.wav", _ruido(6 * SR, -20, 4), SR)
+    nivel = {}
+    for direto in (None, 23.0):                                                                              # 23 dB: o som do plano entra como foi gravado
+        e = _edl(14.0, fontes={"A": {"chave": str(tmp_path / "d.wav"), "audio": str(tmp_path / "d.wav")}},
+                 planos=[{"id": "P1", "fonte": "A", "t0": a, "t1": b, "s0": 1.0, "s1": 1.0 + b - a, "som_direto_db": direto}])
+        e["trilha"]["ganho_db"] = -20
+        r, st, _ = _mixar(e, voz, mus, tmp_path / "m")
+        nivel[direto] = _db(_pega(st["trilha"], a + 0.1, b - 0.1))
+        assert bool(r["pausas"]) is (direto is None)
+    assert nivel[23.0] < nivel[None] - 5
 
 
 def test_quase_silencio_que_sobra_vira_aviso(tmp_path):
