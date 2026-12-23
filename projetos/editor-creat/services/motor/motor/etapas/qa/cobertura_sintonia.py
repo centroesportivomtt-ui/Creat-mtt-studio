@@ -227,13 +227,15 @@ REPETIDO_MIN_S = 0.3           # menos que isto em comum é a emenda de dois pla
 def repetidos(edl: dict) -> list[dict]:
     """23/12: o mesmo trecho da mesma gravação em dois planos -> [{"id": o que sobra, "de": o outro, "s"}]. Repetição pedida (rampa, congela, janela), o
     que passa por baixo do fecho e a fala que o diretor repetiu inteira (os dois planos em sincronia com a voz deles) não contam. O plano da fala
-    nunca é o que sobra; entre dois mudos, é o segundo. Filme sem fala tem a régua dele."""
+    nunca é o que sobra; entre dois mudos, é o que tem fala por baixo (ali quem fala pode voltar) e, se não, o segundo. `sem_voz`: ninguém fala por
+    baixo do que sobra. Filme sem fala tem a régua dele."""
     vozes = edl.get("voz") or []
     if not vozes:
         return []
     fecho = min((float(m["de"]) for m in edl.get("motion") or [] if m.get("id") == "fecho" and m.get("de") is not None), default=1e9)
     planos = sorted((p for p in edl.get("planos") or [] if not p.get("rampa") and not p.get("janela") and not p.get("cena") and float(p["t0"]) < fecho), key=lambda p: float(p["t0"]))
-    da_fala = {x["plano"] for x in cruzamentos(planos, vozes) if x["sincronizado"]}
+    cruz = cruzamentos(planos, vozes)
+    da_fala, com_voz = {x["plano"] for x in cruz if x["sincronizado"]}, {x["plano"] for x in cruz}
     faixa = lambda p: (float(p["s0"]), _src(p, min(float(p["t1"]), fecho)))      # noqa: E731
     out, fora = [], set()
     for i, p in enumerate(planos):
@@ -243,14 +245,15 @@ def repetidos(edl: dict) -> list[dict]:
             (a, b), (x, y) = faixa(p), faixa(q)
             comum = min(b, y) - max(a, x)
             if comum > REPETIDO_MIN_S:
-                sobra, outro = (p, q) if q["id"] in da_fala else (q, p)
+                sobra, outro = (p, q) if q["id"] in da_fala or (p["id"] in com_voz - da_fala and q["id"] not in com_voz) else (q, p)
                 fora.add(sobra["id"])
-                out.append({"id": sobra["id"], "de": outro["id"], "s": round(comum, 2)})
+                out.append({"id": sobra["id"], "de": outro["id"], "s": round(comum, 2), **({} if sobra["id"] in com_voz else {"sem_voz": True})})
     return out
 
 
 def _reprovar_repetidos(edl: dict, reprov: list[dict]) -> list[dict]:
-    """As reprovações com as dos trechos repetidos, sem dizer duas vezes o mesmo plano. Só no filme de hoje."""
+    """As reprovações com as dos trechos repetidos, sem dizer duas vezes o mesmo plano. Só no filme de hoje. O repetido sem fala por baixo não segura:
+    não há quem ponha no lugar, e o filme ficava preso (sai em `_avisos_de_hoje`)."""
     from motor.etapas.montagem.comum import montagem_de_hoje
     if not montagem_de_hoje(edl):
         return reprov
@@ -258,7 +261,43 @@ def _reprovar_repetidos(edl: dict, reprov: list[dict]) -> list[dict]:
     return reprov + [{"id": r["id"], "fracao": None, "olhar": None, "primeiro_plano": None, "repetido": r["de"],
                       "trechos": [(round(float(pid[r["id"]]["t0"]), 3), round(float(pid[r["id"]]["t1"]), 3))],
                       "motivo": f"o mesmo trecho da gravação já aparece no plano {r['de']} ({r['s']:.1f} s iguais)".replace(".", ",")}
-                     for r in repetidos(edl) if r["id"] not in ja]
+                     for r in repetidos(edl) if r["id"] not in ja and not r.get("sem_voz")]
+
+
+BOCA_AVISA_S = 0.5             # rosto grande falando por mais que isto, por cima da voz de outra pessoa
+
+
+def _avisos_de_hoje(edl: dict, cob: dict, an, fora=()) -> dict:
+    """23/12: o que a conferência viu e não segura, no filme de hoje: {"repetidos_sem_fala": [...], "boca_sem_som": {plano: s}}. A segunda é a boca de
+    quem não dá voz a nenhuma fala do filme (a vendedora por cima da voz do dono): a medida do som não a acusa, porque a voz não é de ninguém daqui.
+    `cob`: {plano com rosto na tela e sem anotação de quem olhou: trechos}; `an(fonte)` -> análise. Medida que falha não derruba a conferência."""
+    from motor.etapas import cobertura_livre as COBL
+    from motor.etapas import produto_falado as PF
+    from motor.etapas.montagem.comum import montagem_de_hoje
+    if not montagem_de_hoje(edl):
+        return {}
+    out, bocas = {}, {}
+    rep = [f"{r['id']} (de {r['de']}, {r['s']:.1f} s)".replace(".", ",") for r in repetidos(edl) if r.get("sem_voz")]
+    for p in edl.get("planos") or []:
+        if p["id"] not in cob or p["id"] in fora or p.get("rampa"):
+            continue
+        try:
+            a = an(p["fonte"]) or {}
+            ambiente = [(float(m["t0"]), float(m["t1"])) for m in (a.get("visao") or {}).get("momentos") or [] if COBL.voz_do_ambiente(a, m)]
+            falando = PF._tirar(COBL.uniao(COBL.boca(a)), ambiente)
+            s = sum(COBL.comum(_src(p, i), _src(p, j), falando) for i, j in cob[p["id"]])
+        except Exception:  # noqa: BLE001 - análise incompleta: sem aviso
+            continue
+        if s > BOCA_AVISA_S:
+            bocas[p["id"]] = round(s, 2)
+    return {**({"repetidos_sem_fala": rep} if rep else {}), **({"boca_sem_som": bocas} if bocas else {})}
+
+
+def _dizer(av: dict) -> list[str]:
+    """Os avisos de `_avisos_de_hoje` em frase."""
+    return [*(["AVISO: trecho repetido em imagem sem fala por baixo: " + ", ".join(av["repetidos_sem_fala"])] if av.get("repetidos_sem_fala") else []),
+            *(["AVISO: alguém de frente aparece falando por cima da voz de outro: " + ", ".join(f"{i} ({s:.1f} s)".replace(".", ",") for i, s in av["boca_sem_som"].items())]
+              if av.get("boca_sem_som") else [])]
 
 
 def _cos(a, b) -> float | None:
@@ -631,8 +670,9 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
     cob = coberturas(planos, vozes, deltas)
     outra = sorted({x["plano"] for x in cruzamentos(planos, vozes, deltas) if x.get("camera") == "outra"})
     if not cob and not _reprovar_repetidos(c.edl, []):
-        return {"ok": True, "valor": {"antes_do_render": True, "reprovados": [], "sincronizados_outra_camera": outra},
-                "detalhe": "antes do render: nenhuma cobertura (todo trecho com fala mostra o take da fala)"}
+        av = _avisos_de_hoje(c.edl, {}, None)
+        return {"ok": True, "valor": {"antes_do_render": True, "reprovados": [], "sincronizados_outra_camera": outra, **av},
+                "detalhe": "; ".join(["antes do render: nenhuma cobertura (todo trecho com fala mostra o take da fala)", *_dizer(av)])}
     pid = {p["id"]: p for p in planos}
     cache: dict = {}
 
@@ -677,7 +717,8 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
     linhas = [f"{r['id']} ({', '.join(f'{a:.2f}-{b:.2f} s' for a, b in r['trechos'])}"
               + (f", rosto em {r['fracao']:.0%} das amostras pela análise" if r["fracao"] is not None else "") + f"): {r['motivo']}"
               for r in segura]
-    d = [f"antes do render: {len(cob)} plano(s) de cobertura sobre fala; rosto pela análise das fontes em {sum(1 for i in medir if fracao.get(i) is not None)}"]
+    av = _avisos_de_hoje(c.edl, {i: cob[i] for i in fala_tela}, an, {r["id"] for r in segura})
+    d = [f"antes do render: {len(cob)} plano(s) de cobertura sobre fala; rosto pela análise das fontes em {sum(1 for i in medir if fracao.get(i) is not None)}", *_dizer(av)]
     if linhas:
         d.append(f"{len(segura)} reprovado(s): " + "; ".join(linhas))
     return {"ok": not segura,
@@ -686,7 +727,7 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i), "rosto_por": "analise"} for i in cob},
                       "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None},
-                      **({"nao_verificados": nao_verif} if nao_verif else {})},
+                      **({"nao_verificados": nao_verif} if nao_verif else {}), **av},
             "detalhe": "; ".join(d)}
 
 
@@ -702,7 +743,9 @@ def checar(c, detector=None):
     if n_banco:
         sinc_txt += f"; {n_banco} plano(s) de imagem de banco (sem boca para conferir)" + ("; AVISO: " + "; ".join(oferta) if oferta else "")
     if not cob and not _reprovar_repetidos(c.edl, []):
-        val = {**({"sincronizados_outra_camera": outra} if outra else {}), **({"apoio_sobre_oferta": oferta} if oferta else {})}
+        av = _avisos_de_hoje(c.edl, {}, None)
+        sinc_txt += "".join("; " + x for x in _dizer(av))
+        val = {**({"sincronizados_outra_camera": outra} if outra else {}), **({"apoio_sobre_oferta": oferta} if oferta else {}), **av}
         return {"ok": True, "valor": val or None,
                 "detalhe": f"nenhuma cobertura: {len(planos)} plano(s), todo trecho com fala mostra o take da fala (ou nenhuma imagem por cima de fala)" + sinc_txt}
     pid = {p["id"]: p for p in planos}
@@ -759,7 +802,8 @@ def checar(c, detector=None):
               + (f", {seguidas[r['id']]} amostras seguidas" if seguidas.get(r["id"], 0) >= SEGUIDAS_ROSTO_MIN else "")
               + f"): {r['motivo']}" for r in reprov]
     nome = getattr(det, "nome", "detector") if det is not None else "sem detector"
-    d = [f"{len(cob)} plano(s) de cobertura sobre fala; rosto medido em {len(medir)} ({nome})" + sinc_txt]
+    av = _avisos_de_hoje(c.edl, {i: cob[i] for i in fala_tela}, lambda fid: analise_da_fonte(c.fontes, fid), {r["id"] for r in reprov})
+    d = [f"{len(cob)} plano(s) de cobertura sobre fala; rosto medido em {len(medir)} ({nome})" + sinc_txt, *_dizer(av)]
     if linhas:
         d.append(f"{len(reprov)} reprovado(s): " + "; ".join(linhas))
     apoio = [i for i, ft in fala_tela.items() if ft is not None and not ft.get("fala") and i not in {r["id"] for r in reprov}]
@@ -774,6 +818,6 @@ def checar(c, detector=None):
                                          "seguidas": seguidas.get(i), "rosto_largura": (med.get(i) or {}).get("larguras"),
                                          "primeiro_plano": primeiro.get(i)} for i in cob},
                       "reprovados": [r["id"] for r in reprov], "sincronizados_outra_camera": outra,
-                      **({"apoio_sobre_oferta": oferta} if oferta else {}),
+                      **({"apoio_sobre_oferta": oferta} if oferta else {}), **av,
                       "fala_na_tela": {i: ft for i, ft in fala_tela.items() if ft is not None}},
             "detalhe": "; ".join(d)}

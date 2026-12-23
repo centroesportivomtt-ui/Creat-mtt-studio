@@ -1369,10 +1369,10 @@ class Resolvedor:
     # --- linha do tempo
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
-        self._entrada = ENTRA.achar(self, resolvidas) if getattr(self, "cena_hoje", False) else None
+        self._entrada = ENTRA.achar(self, resolvidas) if getattr(self, "cena_hoje", False) and not getattr(self, "_sem_entrada", False) else None
         if self._entrada:                                       # 23/12: quem abre surge em cena antes de falar: a voz espera
             t = max(t, self._entrada["leva"] / (self._vel_da_fala(self.d["blocos"][0]["falas"][0], vel) or 1.0))
-        blocos, voz, cobs = [], [], []
+        blocos, voz, cobs, reserva = [], [], [], {}
         janelas_fala, janelas_chave, riso = {}, {}, None
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
         for bi, b in enumerate(self.d["blocos"]):
@@ -1429,6 +1429,11 @@ class Resolvedor:
                     cobs.append((cb, b, None))
                 else:
                     d = cb.get("dur") or cob_padrao
+                    if getattr(self, "cena_hoje", False):   # 23/12: o tempo cede quando o material não tem mais o que mostrar sem repetir
+                        d = COBL.reservar(self, cb, d, resolvidas, reserva, ultima=cb is b["cobertura"][-1],
+                                          sozinha=not b["falas"] and cb is b["cobertura"][-1] and not any(x[1] is b for x in cobs))
+                        if d is None:
+                            continue
                     cobs.append((cb, b, (t, t + d)))
                     t += d
             if not b["falas"] and not b["cobertura"]:
@@ -1440,7 +1445,7 @@ class Resolvedor:
         fecho_t = t
         dur = round(fecho_t + self.m["fecho"]["dur"], 4)
         return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "janelas_chave": janelas_chave, "fecho_t": fecho_t, "duracao": dur,
-                **({"riso": riso} if riso else {})}
+                **({"riso": riso} if riso else {}), **({"reserva": reserva} if reserva else {})}
 
     # --- principal
     def _equipe_confirmada(self) -> set:
@@ -1810,7 +1815,7 @@ class Resolvedor:
                 L = self._layout(vel, resolvidas, trilha)
         if abs(L["duracao"] - alvo) > 0.1 * alvo:
             self.avisos.append(f"duração {L['duracao']:.1f} s fora de ±10% do alvo {alvo:.0f} s")
-        planos = self._planos(L)
+        L, planos = ENTRA.planos(self, L, lambda: self._layout(vel, resolvidas, trilha))
         sons = SONS.resolver_seguro(self, L, planos)              # som real pedido pela direção (M6); sem pedido: None, EDL igual
         motion, fx, sfx = self._motion(L)
         self._titulo_em_batidas(planos, motion, sfx)
@@ -2516,6 +2521,8 @@ class Resolvedor:
                                             pushes.get(v["bloco"], 1.02), **extra))
                 continue
             base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], zoom, pushes.get(v["bloco"], 1.02), **extra))
+        if getattr(self, "_entrada", None) and base and base[0]["t0"] > 0:      # 23/12: a entrada é do plano de quem fala, não da cobertura que vier por cima
+            base[0].update(s0=round(max(0.0, base[0]["s0"] - base[0]["t0"] * base[0]["vel"]), 4), t0=0.0)
         cobertos = []
         som = self.m.get("cobertura", {}).get("som_direto_db", {})
         lento = self.m.get("cobertura", {}).get("lento_vel", 0.5)
@@ -2551,6 +2558,7 @@ class Resolvedor:
         planos = base
         if self.cena_hoje:
             self._sem_lasca(cobertos, base, L)
+            COBL.acertar(self, base, cobertos, L)
         for c in sorted(cobertos, key=lambda p: p["t0"]):
             novos = []
             for p in planos:
@@ -2590,6 +2598,7 @@ class Resolvedor:
                 k0 = out[-1]["enquadre"][0]
                 out[-1]["enquadre"] = LING.enquadre("afastar", k0[2], k0[3])
         if self.cena_hoje:                                 # 23/12: a abertura e o trecho morto, com medida (filme de antes sai igual)
+            self._voz_no_ar = L["voz"]
             self._abertura(out)
             self._cobertura_sem_chicote(out)
             self._sem_trecho_morto(out, L)
@@ -3164,7 +3173,8 @@ class Resolvedor:
         usado += [(q["_clipe"], q["s0"] - 0.3, q["s0"] + (q["t1"] - q["t0"]) * float(q.get("vel") or 1.0) + 0.3) for q in planos if q.get("_clipe")]
         melhor = None
         for cid, s, _, h, ag, m, kf in self._trechos_livres(p["_clipe"], dur, usado):
-            if h and self._outra_pessoa(cid, p["_clipe"]):       # 23/12: o rosto calado de um por cima da voz do outro
+            # 23/12: o rosto calado de um por cima da voz do outro, ou da própria
+            if h and (self._outra_pessoa(cid, p["_clipe"]) or COBL.voz_do_filme(self, self.clipe[cid], {"voz": getattr(self, "_voz_no_ar", None)})):
                 continue
             if h < self.ABRE_ROSTO and ag < self.ABRE_AGITO:
                 continue
@@ -3277,13 +3287,14 @@ class Resolvedor:
             if falta <= self.MORTO_PUXA and cn in self.clipe and not n.get("rampa") and n.get("_cena_ref") is None:
                 s = n["s0"] - falta * vn
                 piso = max(self._limites_da_fonte(cn, n["s0"])[0], float(n.get("_m0", 0.0)))
-                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]) and (fala_muda or n["s0"] - s <= self._sem_voz(cn, n["s0"], False) + 0.05):
+                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]) and not COBL.no_filme(self, planos, (p, n), cn, s, n["s0"]) and (fala_muda or n["s0"] - s <= self._sem_voz(cn, n["s0"], False) + 0.05):
                     n["t0"], n["s0"], como = ini, round(s, 4), "o plano seguinte entrou mais cedo"
             if como is None and ant is not None and not ant.get("rampa") and ant.get("_cena_ref") is None:
                 s1 = ant["s0"] + (ant["t1"] - ant["t0"]) * float(ant.get("vel") or 1.0)
                 fim = self._limites_da_fonte(ant["_clipe"], ant["s0"])[1] if ant.get("_clipe") in self.clipe else None
                 mais = falta * float(ant.get("vel") or 1.0)
                 if (not fim or s1 + mais <= fim - MARGEM_FIM_FONTE) and not self._borrado(ant.get("_clipe"), s1, s1 + falta) \
+                        and not COBL.no_filme(self, planos, (p, ant), ant.get("_clipe"), s1, s1 + mais) \
                         and (ant.get("_clipe") not in self.clipe or mais <= self._sem_voz(ant["_clipe"], s1, True) + 0.05):
                     ant["t1"], como = b, "o plano de antes segurou"
             if como is None:
@@ -3807,13 +3818,18 @@ class Resolvedor:
         extra = {"_cob": True, "_m0": float(m["t0"])}
         if livre and self.cena_hoje and not c.get("_apoio"):
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
-            s, leva, porque = COBL.trecho(self, c, m, consome, lo, t0, t1, *livre[:3], sobre=livre[3], encolhe=ef not in ("rampa", "congela"))
-            if s is None:
+            s, leva, porque = COBL.trecho(self, c, m, consome, lo, t0, t1, *livre[:3], sobre=livre[3], encolhe=livre[3] and ef not in ("rampa", "congela"), eu=id(cb))
+            fala = COBL.no_take(self, c, m, t0, t1, livre[0]) if s is None and livre[3] and ef == "punch" else None
+            extra["_livre"] = {"m": m, "sobre": livre[3], "lo": lo, "fixo": s is None}
+            if fala is not None:                             # zoom de impacto em quem fala: o próprio take, em sincronia
+                t1, vel = min(t1, fala["t1"]), fala["vel"]
+                s0, dur = fala["s0"] + (t0 - fala["t0"]) * vel, t1 - t0
+            elif s is None:
                 self.avisos.append(f"cobertura {m['id']} ({b['id']}, {_br(t0, 1)} s): " + (f"não entrou, {porque}; fica quem fala" if livre[3] else porque))
                 if livre[3]:
                     return None
             else:
-                s0, extra["_livre"] = s, True
+                s0 = s
                 if leva < consome - 1e-6:                    # o pedaço livre é menor que o pedido: a imagem sai antes
                     t1 = t0 + leva / vel
                     dur = t1 - t0

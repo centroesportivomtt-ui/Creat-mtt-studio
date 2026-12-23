@@ -235,7 +235,7 @@ def test_carne_logo_depois_do_nome_da_peca_e_essa_peca():
 # ================================================================ 4. a entrada em cena
 def test_o_filme_abre_com_a_pessoa_entrando_em_cena(resolver):  # noqa: F811
     clipe = _clipe("a001", FALAS, 0.12, vazio_ate=1.5)
-    edl = resolver([clipe], piada=False)
+    edl = resolver([clipe], piada=False, mov={"a001": _serie(30)})
     p, q, v = edl["planos"][0], edl["planos"][1], edl["voz"][0]
     assert edl["origem"]["abertura"]["como"] == "entrou" and p["fonte"] == "C01" and p["s0"] == pytest.approx(1.0, abs=0.02)      # o último quadro vazio
     assert 0.4 < v["t0"] < R.Resolvedor.ABRE_TROCA_S + 0.1 and v["t0"] - v["s0"] == pytest.approx(p["t0"] - p["s0"], abs=0.02)      # a voz espera, a boca casa
@@ -259,14 +259,18 @@ def test_o_corte_para_perto_espera_o_titulo_sair():
 
 
 def test_so_ha_entrada_quando_alguem_entra_mesmo(resolver):  # noqa: F811
-    como = lambda c, **k: (resolver([c], piada=False, **k)["origem"].get("abertura") or {}).get("como")      # noqa: E731
+    como = lambda c, **k: (resolver([c], piada=False, mov={"a001": _serie(30)}, **k)["origem"].get("abertura") or {}).get("como")      # noqa: E731
     assert como(_clipe("a001", FALAS, 0.12)) != "entrou"
-    # um quadro vazio só é o detector que piscou, a não ser que a leitura diga que alguém surge
-    def piscou(desc):
-        c = _clipe("a001", FALAS, 0.12, cena={"t0": 0.0, "t1": 3.0, "tipo": "outro", "desc": desc, "nota": 3})
-        c["sinais"]["rostos"] = [r for r in c["sinais"]["rostos"] if r["t"] != 1.0]
+    # um quadro vazio só é o detector que piscou, a não ser que seja o primeiro da gravação e a leitura diga que alguém surge
+    def so_um(desc, t=0.0, falas=FALAS):
+        c = _clipe("a001", falas, 0.12, cena={"t0": 0.0, "t1": 3.0, "tipo": "outro", "desc": desc, "nota": 3})
+        c["sinais"]["rostos"] = [r for r in c["sinais"]["rostos"] if r["t"] != t]
         return c
-    assert como(piscou("pessoa parada no balcão")) != "entrou" and como(piscou("pessoa surge de trás do balcão")) == "entrou"
+    cedo = [(1.0, FALAS[0][1]), *FALAS[1:]]
+    assert como(so_um("pessoa parada no balcão", falas=cedo)) != "entrou" and como(so_um("pessoa surge de trás do balcão", falas=cedo)) == "entrou"
+    # quem já estava na tela não entra em cena, diga a leitura o que disser
+    for desc in ("pessoa na entrada da loja", "pessoa levanta a peça e mostra", "pessoa chega o rosto perto", "pessoa surge de trás do balcão"):
+        assert como(so_um(desc, 0.5)) != "entrou", desc
     # quem filma dá o comando antes da entrada: a imagem não passa por cima dele
     c = _clipe("a001", [(1.2, "vai"), *FALAS], 0.12, vazio_ate=1.5)
     assert como(c, blocos=None or [{**b, "falas": [{"id": f"F01.{i + 2}", **F}], "cobertura": []} for i, b in enumerate(_blocos()[:3])]) != "entrou"

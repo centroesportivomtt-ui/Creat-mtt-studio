@@ -70,7 +70,7 @@ def _serve(m: dict, fontes: dict, conceitos: dict) -> bool:
         return bool(RE_ID.match(m["id"]) and RE_SHA.match(m["sha256"]) and host_ok(m["url"]) and pagina_ok(m["pagina"]) and m["fonte"] in fontes
                     and m["licenca"] in licencas.POR_PROVEDOR[PROVEDOR] and m["tipo"] in ("imagem", "video") and int(m["w"]) > 0 and int(m["h"]) > 0
                     and 0 <= float(m["cx"]) <= 1 and 0 <= float(m["cy"]) <= 1 and int(m["bytes"]) > 0 and m["conceitos"]
-                    and all(c in conceitos for c in [*m["conceitos"], *(m.get("aparece") or [])]) and (m["tipo"] == "imagem" or float(m["dur"]) >= 2))
+                    and all(c in conceitos for c in [*m["conceitos"], *(m.get("aparece") or []), *(m.get("era") or [])]) and (m["tipo"] == "imagem" or float(m["dur"]) >= 2))
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -461,7 +461,8 @@ def responde(ref, x: dict, produtos=(), hoje: bool = False) -> str:
     (conferência de 22/12) Também sem `palavra` a regra do Natal não é aplicada: ela depende da palavra FALADA («presente» dito em
     «presente de Natal»), e sem ela o conserto tirava do filme de Natal a imagem de Natal escolhida hoje para «presente», «biscoito»,
     «mesa posta», «pipoca» e «vela» (11 imagens do acervo). Com a palavra (a direção guardada), a regra vale como na escolha.
-    `hoje` (23/12): o filme é do jeito de hoje; sem isso as exigências novas da ficha (`exige_hoje`) não tiram a imagem do filme entregue."""
+    `hoje` (23/12): o filme é do jeito de hoje; sem isso as exigências novas da ficha (`exige_hoje`) não tiram a imagem do filme entregue, nem o conceito que ela
+    perdeu (`era`)."""
     cat = catalogo()
     m = cat["itens"].get(str(ref or ""))
     if m is None:
@@ -478,6 +479,8 @@ def responde(ref, x: dict, produtos=(), hoje: bool = False) -> str:
     if c in vendidos(produtos) or set(m["conceitos"]) & vendidos(produtos):
         return f"«{nome}» é o que o cliente vende: só a gravação mostra"
     onde = c if cat["por"].get(c) else str(cat["conceitos"][c].get("parente") or c)
+    if not hoje and set(m.get("era") or []) & {onde, *cs}:     # o conceito que a ficha perdeu na revisão de 23/12: no filme entregue ela fica
+        return ""
     if onde in m["conceitos"] and cat["conceitos"][onde].get("so_com"):
         return f"«{nome}» é a comida, e a imagem não mostra comida"
     if onde not in m["conceitos"]:
