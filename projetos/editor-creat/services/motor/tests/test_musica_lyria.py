@@ -188,3 +188,32 @@ def test_rota_da_api_gera_em_segundo_plano_e_recusa_sem_credencial(monkeypatch, 
     assert r.status_code == 202 and r.json()["estimativa"]["rota"] == "expressa" and feitos
     lista = cli.get("/v1/biblioteca").json()
     assert lista["trilhas"][0]["licenca"]["tipo"] == "gerada_ia" and lista["trilhas"][0]["pode_tocar"] and not lista["andamento"]
+
+
+def test_musica_por_ia_tem_teto_por_dia(monkeypatch, dados):
+    """23/12: a rota paga foi aberta no site. Com o teto do dia batido, nada é gerado (nem cobrado); no dia seguinte volta."""
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("MOTOR_TOKEN", "tok-teste")
+    monkeypatch.setenv("EDITOR_VERTEX_KEY", "AQ.falsa")
+    monkeypatch.setenv("EDITOR_MUSICA_IA_DIA", "2")
+    from motor import config
+    from motor.api import biblioteca as BAPI
+    from motor.api.app import criar
+    from motor.cerebro import gastos
+    monkeypatch.setattr(BAPI, "_ANDAMENTO", {})
+    pedidos = []
+    monkeypatch.setattr(BAPI, "_gerar", lambda corpo, rid: pedidos.append(rid))
+    cli = TestClient(criar())
+    cli.headers.update({"Authorization": "Bearer tok-teste"})
+    corpo = {"clima": "forró", "bpm": 110, "duracao_s": 60}
+    gastos.registrar(config.carregar(), "musica_ia", {"custo_usd": 0.08, "modelo": "x"}, servico="google", quando="2020-01-01T10:00:00Z")
+    gastos.registrar(config.carregar(), "musica_ia", {"custo_usd": 0.08, "modelo": "x"}, servico="google")
+    assert cli.post("/v1/biblioteca/gerar", json=corpo).status_code == 202      # 1 no livro de hoje + esta
+    r = cli.post("/v1/biblioteca/gerar", json=corpo)
+    assert r.status_code == 429 and "limite do dia" in r.json()["detail"] and len(pedidos) <= 1
+
+
+def test_ritmo_brasileiro_chega_descrito_ao_gerador():
+    for clima, sinal in (("forró", "accordion"), ("piseiro", "keyboard"), ("arrocha", "Bahia"), ("samba", "cavaquinho")):
+        assert sinal in L.descrever_clima(clima)

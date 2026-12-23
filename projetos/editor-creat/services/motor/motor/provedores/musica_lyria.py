@@ -73,6 +73,11 @@ CLIMAS = {
     "funk": "brazilian funk inspired groove, tamborzao percussion, heavy bass, party energy",
     "tecnologia": "futuristic tech, glitchy synth arpeggios, clean electronic beat, innovative",
     "divertido": "playful, quirky, fun pizzicato and marimba, comedic timing",
+    # 23/12 (pedido do dono): ritmos do Nordeste e do samba, que quase não existem com licença livre
+    "forro": "traditional Brazilian forro pe de serra, accordion lead (sanfona), zabumba drum and steel triangle, swinging xote-baiao groove, joyful",
+    "piseiro": "Brazilian piseiro, catchy electronic keyboard lead, programmed forro drums with punchy kick, bouncy party dance groove",
+    "arrocha": "Brazilian arrocha from Bahia, romantic electric keyboard and clean guitar, slow sensual bolero-like beat, warm bass",
+    "samba": "Brazilian samba, cavaquinho, seven-string guitar, pandeiro, surdo and tamborim, live roda de samba feel, festive",
     "nostalgico": "nostalgic, warm retro synthwave, soft drums, bittersweet",
     "dramatico": "dramatic cinematic, deep percussion hits, swelling strings, intense",
 }
