@@ -3734,6 +3734,8 @@ def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual:
         n, _ = ressincronizar_cobertura(edl, [pid])
         if not n:
             n = partir_na_emenda(edl, pid)
+        if not n and not manual and any(r["id"] == pid for r in CS.repetidos(edl)):
+            n = tirar_plano(edl, pid)                         # 23/12: trecho que o filme já mostrou não se troca por vizinho: volta quem fala
         if not n and not manual and ouvido is None:
             # sem as fontes não dá para saber se há trecho sem fala: tirar o plano às cegas pularia a 2a saída (o diretor decide)
             porque[pid] = "sem as fontes para ouvir o take: o conserto não troca o apoio às cegas"

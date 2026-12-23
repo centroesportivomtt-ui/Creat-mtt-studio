@@ -19,7 +19,9 @@ from motor import movimento as MV
 from motor import musica as MU
 from motor.etapas import audio_vales as AV
 from motor.etapas import camadas as CAM
+from motor.etapas import cobertura_livre as COBL
 from motor.etapas import cor as COR
+from motor.etapas import entrada_em_cena as ENTRA
 from motor.etapas import linguagens as LING
 from motor.etapas import produto_falado as PF
 from motor.etapas import sem_fala as SF
@@ -1367,6 +1369,9 @@ class Resolvedor:
     # --- linha do tempo
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
+        self._entrada = ENTRA.achar(self, resolvidas) if getattr(self, "cena_hoje", False) else None
+        if self._entrada:                                       # 23/12: quem abre surge em cena antes de falar: a voz espera
+            t = max(t, self._entrada["leva"] / (self._vel_da_fala(self.d["blocos"][0]["falas"][0], vel) or 1.0))
         blocos, voz, cobs = [], [], []
         janelas_fala, janelas_chave, riso = {}, {}, None
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
@@ -2520,7 +2525,7 @@ class Resolvedor:
         for chave, itens in por_fala.items():
             if itens[0][2] is not None:
                 cb, b, (t0, t1) = itens[0]
-                cobertos.append(self._cob(cb, b, t0, t1, som, lento))
+                cobertos.append(self._cob(cb, b, t0, t1, som, lento, (base, cobertos, L, False)))
                 continue
             f0, f1, imagem, b = L["janelas"][chave]
             span = f1 - f0
@@ -2536,8 +2541,12 @@ class Resolvedor:
                     t += d
             faixas = self._cob_na_palavra(itens, faixas, f0, f1, L)
             for (cb, b, _), (t0, t1) in zip(itens, faixas):
+                if self.cena_hoje and not cb.get("apoio"):
+                    t1 = COBL.fim_da_frase(self, cb, t0, t1, L)
                 if t1 - t0 >= 0.25:
-                    cobertos.append(self._cob(cb, b, t0, t1, som, lento))
+                    c = self._cob(cb, b, t0, t1, som, lento, (base, cobertos, L, True))
+                    if c is not None:
+                        cobertos.append(c)
         # cobertura recorta o plano do falante (o depois continua a fonte no ponto certo)
         planos = base
         if self.cena_hoje:
@@ -2590,6 +2599,7 @@ class Resolvedor:
         for k, p in enumerate(out):
             p["id"] = f"P{k:02d}"
             p.pop("_cob", None)
+            p.pop("_livre", None)
             p.pop("_m0", None)
             p.pop("_clipe", None)
             ref = p.pop("_cena_ref", None)
@@ -2855,6 +2865,9 @@ class Resolvedor:
     ROSTO_MEDIO, ROSTO_PERTO = 0.18, 0.29                     # a altura do rosto na tela (fração), no plano médio e no fechado
     ANDA_S, ANDA_MAX, ANDA_TREME = 0.04, 0.12, 0.02           # quanto a câmera anda por segundo, até quanto, e quando a gravação treme
     SOCO_CADA_S, SOCO_S, SOCO_MIN = 6.0, 0.13, 1.18           # a aproximação na palavra: espaço entre duas, quanto dura, quanto fecha no mínimo
+    # 23/12 (noite): 0,3 s de plano aberto e a imagem dobrando de tamanho em 2 quadros lia como corte errado. Antes disto o plano já entra fechado; e
+    # o salto não passa deste tamanho (o resto do caminho a câmera anda)
+    SOCO_ABERTO_MIN, SOCO_MAX = 0.8, 1.7
     BORDA = 0.14                                              # o meio do rosto mais perto que isto da borda da gravação: a pessoa está saindo do quadro
     SALTO_MIN = 1.15                                          # dois planos seguidos da mesma gravação mudam de tamanho pelo menos isto
 
@@ -2882,8 +2895,9 @@ class Resolvedor:
                 ant = None
                 continue
             kf, fixo = p.get("enquadre") or [], p.get("rampa") or p.get("janela") or p.get("cena") or b.get("push") or b.get("camera")
-            if fixo or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou") and max(q[1] for q in kf) > 1.1):
+            if fixo or (i == 0 and abre.get("como") == "entrou") or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou") and max(q[1] for q in kf) > 1.1):
                 ant = (cid, max(q[1] for q in kf) if kf else 1.0)
+                k = 2 if i == 0 and abre.get("como") == "entrou" else k      # quem entrou em cena de longe fala de perto no corte seguinte
                 continue
             dur, vel, s0 = t1 - t0, float(p.get("vel") or 1.0), float(p["s0"])
             leva = dur * vel
@@ -2925,10 +2939,11 @@ class Resolvedor:
             alto = max(0.03, r[3] - r[1])
             medio, perto = (min(teto / 1.03, max(1.0, alvo / alto)) for alvo in (self.ROSTO_MEDIO, self.ROSTO_PERTO))
             t = next((w for w in fortes if t0 + 0.3 <= w <= t1 - 0.45 and w - ult_soco >= self.SOCO_CADA_S), None)
-            soco = t is not None and perto >= self.SOCO_MIN
+            entra = t is not None and perto >= self.SOCO_MIN and t < t0 + self.SOCO_ABERTO_MIN
+            soco = t is not None and perto >= self.SOCO_MIN and not entra
             if not soco:
                 medio, perto = (min(z, max(1.0, teto / (1 + anda))) for z in (medio, perto))      # sobra para a câmera andar
-            base = 1.0 if soco or perto < self.SOCO_MIN else (medio, 1.0, perto)[k % 3]
+            base = 1.0 if soco or perto < self.SOCO_MIN else perto if entra else (medio, 1.0, perto)[k % 3]
             salta = bool(ant) and len(ant) > 2 and abs(s0 - ant[2]) > 0.1      # um pedaço da gravação saiu entre os dois: no mesmo quadro o corpo pula de lugar
             if ant and ant[0] == cid and dur < self.MORTO_PISCA and not salta:      # pedaço de fala menor que um olhar segue o quadro do anterior
                 base = min(ant[1], teto)
@@ -2936,6 +2951,10 @@ class Resolvedor:
                 base = max((1.0, medio, perto), key=lambda z: max(z, ant[1]) / min(z, ant[1]))      # noqa: B023
             k += 1
             pts = [(0.0, base), (1.0, min(teto, base * (1 + anda)))]
+            if entra and base == perto:                        # a palavra cai logo depois do corte: é o corte que fecha
+                ult_soco = t
+                reg["fechou_na_palavra"].append(round(t, 2))
+            perto = min(perto, self.SOCO_MAX * base * (1 + anda * (t - t0) / dur)) if soco else perto
             if soco and perto / base >= self.SOCO_MIN:
                 u = (t - t0) / dur
                 pts = [(0.0, base), (max(0.01, u - 0.04 / dur), min(teto, base * (1 + anda * u))), (u + (self.SOCO_S - 0.04) / dur, perto), (1.0, min(teto, perto * 1.03))]
@@ -3053,6 +3072,8 @@ class Resolvedor:
         c = self.clipe.get(cid)
         if c is None or c.get("_apoio") or p.get("_cena_ref") is not None or p.get("rampa") or p.get("janela") or p.get("cena"):
             return
+        if getattr(self, "_entrada", None) and ENTRA.abrir(self, planos, self._entrada):
+            return
         vel, dur = float(p.get("vel") or 1.0), float(p["t1"]) - float(p["t0"])
 
         def por_cima(q: dict) -> bool:
@@ -3144,6 +3165,8 @@ class Resolvedor:
         usado += [(q["_clipe"], q["s0"] - 0.3, q["s0"] + (q["t1"] - q["t0"]) * float(q.get("vel") or 1.0) + 0.3) for q in planos if q.get("_clipe")]
         melhor = None
         for cid, s, _, h, ag, m, kf in self._trechos_livres(p["_clipe"], dur, usado):
+            if h and self._outra_pessoa(cid, p["_clipe"]):       # 23/12: o rosto calado de um por cima da voz do outro
+                continue
             if h < self.ABRE_ROSTO and ag < self.ABRE_AGITO:
                 continue
             nota = min(1.0, h / self.ABRE_ALVO) + 1.2 * min(1.0, ag / (2 * self.ABRE_AGITO)) + 0.1 * float(m.get("nota") or 0)
@@ -3159,6 +3182,11 @@ class Resolvedor:
         q = self._plano("C", p["bloco"], float(p["t0"]), float(p["t0"]) + dur, cid, s, kf=kf, _cob=True)
         q["_medida"] = medida
         return q
+
+    def _outra_pessoa(self, a: str, b: str) -> bool:
+        """As vozes conhecidas das duas gravações (`voz`, a mesma letra no projeto inteiro) são de gente diferente? Na dúvida, não."""
+        va, vb = ({str(f.get("voz") or "") for f in (self.clipe.get(c) or {}).get("falas") or []} - {""} for c in (a, b))
+        return bool(va and vb and not va & vb)
 
     def _trechos_livres(self, de: str, dur: float, usado: list):
         """Trechos de `dur` s do material com medida de rosto, nítidos, sem ninguém falando e fora de `usado` [(clipe, de, até)]; nunca mais
@@ -3187,7 +3215,7 @@ class Resolvedor:
         """A imagem do material que cobre a fala não começa com a câmera ainda virando: até 1 s mais adiante, se a gravação tem e segue calada."""
         for p in planos:
             c = self.clipe.get(p.get("_clipe"))
-            if not p.get("_cob") or c is None or c.get("_apoio") or p.get("rampa"):
+            if not p.get("_cob") or c is None or c.get("_apoio") or p.get("rampa") or p.get("_livre"):      # `_livre`: já escolhida sem chicote
                 continue
             leva, fim = (p["t1"] - p["t0"]) * float(p.get("vel") or 1.0), self._fim_da_fonte(c["id"], p["s0"]) or 1e9
             mudo = self._sem_voz(c["id"], p["s0"] + leva, True)      # andar não pode trazer a boca dizendo o que o filme não toca
@@ -3748,7 +3776,9 @@ class Resolvedor:
         if trocas:
             self.avisos.append(f"{trocas} som(ns) iguais seguidos trocados pelo próximo do banco (nenhum som igual duas vezes seguidas)")
 
-    def _cob(self, cb, b, t0, t1, som, lento) -> dict:
+    def _cob(self, cb, b, t0, t1, som, lento, livre=None) -> dict | None:
+        """O plano da cobertura. `livre` = (planos da fala, coberturas já decididas, L, há fala embaixo): no filme de hoje o pedaço do material sai
+        de `cobertura_livre` (nem boca dizendo outra coisa, nem trecho que o filme já mostra); None = não entrou, e fica quem fala."""
         c, m = self.mom[cb["m"]]
         dur = t1 - t0
         ef = cb.get("efeito", "nenhum")
@@ -3776,6 +3806,18 @@ class Resolvedor:
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
             s0 = MV.melhor_trecho(serie, consome, lo, m["t1"], escala=self._escala_tremor(c["id"], 1.0))[0]
         extra = {"_cob": True, "_m0": float(m["t0"])}
+        if livre and self.cena_hoje and not c.get("_apoio"):
+            lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
+            s, leva, porque = COBL.trecho(self, c, m, consome, lo, t0, t1, *livre[:3], sobre=livre[3], encolhe=ef not in ("rampa", "congela"))
+            if s is None:
+                self.avisos.append(f"cobertura {m['id']} ({b['id']}, {_br(t0, 1)} s): " + (f"não entrou, {porque}; fica quem fala" if livre[3] else porque))
+                if livre[3]:
+                    return None
+            else:
+                s0, extra["_livre"] = s, True
+                if leva < consome - 1e-6:                    # o pedaço livre é menor que o pedido: a imagem sai antes
+                    t1 = t0 + leva / vel
+                    dur = t1 - t0
         if not c.get("_apoio") and (cb.get("busca_en") or cb.get("origem_ok")):
             # 22/12: com `m` do material, `busca_en` é a reserva: se a conferência reprovar o take, o conserto procura esta imagem.
             # Vão junto o limite que o diretor pôs (`origem_ok`) e os produtos do bloco: o que o cliente vende nunca vem de banco

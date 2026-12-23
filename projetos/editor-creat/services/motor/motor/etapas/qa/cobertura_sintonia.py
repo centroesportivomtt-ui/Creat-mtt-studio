@@ -42,7 +42,12 @@ está na frente; se essa for a voz da peça, a checagem reprova o take de quem o
 
 22/12 (apoio de fora do projeto): o plano `origem: "apoio"` (imagem de banco, muda) não é take de ninguém da peça: rosto nele não
 é boca fora de sincronia, então ele não entra na régua. O que se olha nele é outra coisa, e só avisa (`apoio_sobre_oferta`):
-imagem de banco sobre fala de preço ou oferta passa por ser o produto anunciado."""
+imagem de banco sobre fala de preço ou oferta passa por ser o produto anunciado.
+
+23/12 (noite; o filme do açougue saiu com a boca de um açougueiro na voz do outro e com o mesmo pedaço de gravação duas vezes): no filme montado do
+jeito de hoje (`montagem_de_hoje`), venha da direção ou da mão, reprovam também: o take em que se vê alguém dizendo QUALQUER fala que o filme usa
+daquela gravação (não só a que toca ali); o take em que fala outra pessoa DO filme (a voz de quem não fala no filme, o locutor de um evento, segue
+valendo); e o trecho de gravação que já apareceu noutro plano (`repetidos`). Filme de antes: a régua de sempre."""
 from __future__ import annotations
 
 import math
@@ -216,6 +221,46 @@ def mesmo_trecho(p: dict, v: dict, a: float, b: float) -> bool:
     return dentro >= MESMO_TRECHO_MIN * (s1 - s0)
 
 
+REPETIDO_MIN_S = 0.3           # menos que isto em comum é a emenda de dois planos vizinhos
+
+
+def repetidos(edl: dict) -> list[dict]:
+    """23/12: o mesmo trecho da mesma gravação em dois planos -> [{"id": o que sobra, "de": o outro, "s"}]. Repetição pedida (rampa, congela, janela), o
+    que passa por baixo do fecho e a fala que o diretor repetiu inteira (os dois planos em sincronia com a voz deles) não contam. O plano da fala
+    nunca é o que sobra; entre dois mudos, é o segundo. Filme sem fala tem a régua dele."""
+    vozes = edl.get("voz") or []
+    if not vozes:
+        return []
+    fecho = min((float(m["de"]) for m in edl.get("motion") or [] if m.get("id") == "fecho" and m.get("de") is not None), default=1e9)
+    planos = sorted((p for p in edl.get("planos") or [] if not p.get("rampa") and not p.get("janela") and not p.get("cena") and float(p["t0"]) < fecho), key=lambda p: float(p["t0"]))
+    da_fala = {x["plano"] for x in cruzamentos(planos, vozes) if x["sincronizado"]}
+    faixa = lambda p: (float(p["s0"]), _src(p, min(float(p["t1"]), fecho)))      # noqa: E731
+    out, fora = [], set()
+    for i, p in enumerate(planos):
+        for q in planos[i + 1:]:
+            if p["id"] in fora or q["id"] in fora or _base(p["fonte"]) != _base(q["fonte"]) or {p["id"], q["id"]} <= da_fala:
+                continue
+            (a, b), (x, y) = faixa(p), faixa(q)
+            comum = min(b, y) - max(a, x)
+            if comum > REPETIDO_MIN_S:
+                sobra, outro = (p, q) if q["id"] in da_fala else (q, p)
+                fora.add(sobra["id"])
+                out.append({"id": sobra["id"], "de": outro["id"], "s": round(comum, 2)})
+    return out
+
+
+def _reprovar_repetidos(edl: dict, reprov: list[dict]) -> list[dict]:
+    """As reprovações com as dos trechos repetidos, sem dizer duas vezes o mesmo plano. Só no filme de hoje."""
+    from motor.etapas.montagem.comum import montagem_de_hoje
+    if not montagem_de_hoje(edl):
+        return reprov
+    pid, ja = {p["id"]: p for p in edl.get("planos") or []}, {r["id"] for r in reprov}
+    return reprov + [{"id": r["id"], "fracao": None, "olhar": None, "primeiro_plano": None, "repetido": r["de"],
+                      "trechos": [(round(float(pid[r["id"]]["t0"]), 3), round(float(pid[r["id"]]["t1"]), 3))],
+                      "motivo": f"o mesmo trecho da gravação já aparece no plano {r['de']} ({r['s']:.1f} s iguais)".replace(".", ",")}
+                     for r in repetidos(edl) if r["id"] not in ja]
+
+
 def _cos(a, b) -> float | None:
     import numpy as np
     if a is None or b is None:
@@ -237,6 +282,32 @@ def com_rosto_na_tela(cruz: list[tuple[dict, float, float]], vistos: list[float]
     return [(v, max(a, j0), min(b, j1)) for v, a, b in cruz for j0, j1 in janelas if min(b, j1) - max(a, j0) >= CRUZAMENTO_MIN_S]
 
 
+def _de_quem_fala_no_filme(c, p: dict, v: dict, voz_tela, sr: int, s0: float, s1: float) -> str | None:
+    """23/12: a voz ouvida no take é de outra pessoa DO filme? -> o id de uma fala dela, ou None (é de fora do filme, ou de quem está atrás da câmera).
+    Com a assinatura, compara com uma fala de cada gravação do filme; sem ela, vale a gravação que também dá voz ao filme."""
+    from motor.etapas import falante as F
+    from motor.etapas.qa import voz_externa as VE
+    fora = (((analise_da_fonte(c.fontes, p["fonte"]) or {}).get("transcricao") or {}).get("ouvido") or {}).get("fora") or []
+    if sum(max(0.0, min(s1, float(b)) - max(s0, float(a))) for a, b in fora) > 0.5 * (s1 - s0):
+        return None
+    por_fonte: dict[str, dict] = {}
+    for u in c.edl.get("voz") or []:
+        b = _base(u["fonte"])
+        if b not in por_fonte or float(u["s1"]) - float(u["s0"]) > float(por_fonte[b]["s1"]) - float(por_fonte[b]["s0"]):
+            por_fonte[b] = u
+    ass = VE._assinador(c)
+    dela = ass.assinar(voz_tela, sr) if getattr(ass, "disponivel", False) else None
+    if dela is None:
+        u = por_fonte.get(_base(p["fonte"]))
+        return u["id"] if u else None
+    for u in por_fonte.values():
+        x, off = c.audio_fonte(u["fonte"], sr)
+        cs = _cos(dela, ass.assinar(VE._trecho(x, sr, float(u["s0"]) - off, float(u["s1"]) - off), sr))
+        if cs is not None and cs >= F.LIMIAR:
+            return u["id"]
+    return None
+
+
 def fala_na_tela(c, p: dict, cruz: list[tuple[dict, float, float]]) -> dict | None:
     """15/12: quem fala aparece falando outra coisa no take `p`? `cruz` = [(peça de voz, a, b)] cruzamentos fora de sincronia.
     -> {"fala": bool, "motivo"} ou None (não medido: sem as fontes, áudio que não se lê, voz no take sem como identificar)."""
@@ -249,6 +320,12 @@ def fala_na_tela(c, p: dict, cruz: list[tuple[dict, float, float]]) -> dict | No
         if mesmo_trecho(p, v, a, b):
             return {"fala": True, "motivo": f"o take mostra o trecho da própria fala {v['id']} deslocado "
                                             f"({_src(p, a) - _src(v, a):+.2f} s)".replace(".", ",")}
+    from motor.etapas.montagem.comum import montagem_de_hoje
+    hoje = montagem_de_hoje(getattr(c, "edl", None))
+    for v, a, b in cruz if hoje else ():
+        u = next((u for u in c.edl.get("voz") or [] if u["id"] != v["id"] and mesmo_trecho(p, u, a, b)), None)
+        if u is not None:
+            return {"fala": True, "motivo": f"a pessoa aparece dizendo a fala {u['id']} por cima da fala {v['id']}"}
     if getattr(c, "fontes", None) is None:
         return None
     sr = VE.SR_FALA
@@ -290,6 +367,13 @@ def fala_na_tela(c, p: dict, cruz: list[tuple[dict, float, float]]) -> dict | No
         dur = sum(tb - ta for ta, tb in trechos)
         if mesma:
             return {"fala": True, "motivo": f"a voz de {v['id']} fala no take mostrado ({dur:.1f} s, {como})".replace(".", ",")}
+        if hoje:
+            try:
+                u = _de_quem_fala_no_filme(c, p, v, voz_tela, sr, s0, s1)
+            except Exception:  # noqa: BLE001 - não deu para saber de quem é: vale a régua antiga
+                return None
+            if u:
+                return {"fala": True, "motivo": f"outra pessoa do filme (a voz de {u}) aparece falando por cima de {v['id']} ({dur:.1f} s)".replace(".", ",")}
         outras.append(f"outra voz fala no take ({como})")
     return {"fala": False, "motivo": "; ".join(outras) or "ninguém fala no take mostrado"}
 
@@ -546,7 +630,7 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
     deltas = deltas_medidos(c, planos, vozes)
     cob = coberturas(planos, vozes, deltas)
     outra = sorted({x["plano"] for x in cruzamentos(planos, vozes, deltas) if x.get("camera") == "outra"})
-    if not cob:
+    if not cob and not _reprovar_repetidos(c.edl, []):
         return {"ok": True, "valor": {"antes_do_render": True, "reprovados": [], "sincronizados_outra_camera": outra},
                 "detalhe": "antes do render: nenhuma cobertura (todo trecho com fala mostra o take da fala)"}
     pid = {p["id"]: p for p in planos}
@@ -589,6 +673,7 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
                 d = _src(pid[r["id"]], x["a"]) - _src(v, x["a"])           # o deslocamento do MESMO cruzamento da voz (nit)
                 nao_verif.append({"id": r["id"], "motivo": (f"o take mostra o trecho da própria fala {v['id']} deslocado ({d:+.2f} s), "
                                                             f"mas o rosto não foi medido antes do render: a conferência julga").replace(".", ",")})
+    segura = _reprovar_repetidos(c.edl, segura)
     linhas = [f"{r['id']} ({', '.join(f'{a:.2f}-{b:.2f} s' for a, b in r['trechos'])}"
               + (f", rosto em {r['fracao']:.0%} das amostras pela análise" if r["fracao"] is not None else "") + f"): {r['motivo']}"
               for r in segura]
@@ -616,7 +701,7 @@ def checar(c, detector=None):
     n_banco = sum(1 for p in planos if de_banco(p))
     if n_banco:
         sinc_txt += f"; {n_banco} plano(s) de imagem de banco (sem boca para conferir)" + ("; AVISO: " + "; ".join(oferta) if oferta else "")
-    if not cob:
+    if not cob and not _reprovar_repetidos(c.edl, []):
         val = {**({"sincronizados_outra_camera": outra} if outra else {}), **({"apoio_sobre_oferta": oferta} if oferta else {})}
         return {"ok": True, "valor": val or None,
                 "detalhe": f"nenhuma cobertura: {len(planos)} plano(s), todo trecho com fala mostra o take da fala (ou nenhuma imagem por cima de fala)" + sinc_txt}
@@ -658,7 +743,7 @@ def checar(c, detector=None):
             fala_tela[i] = fala_na_tela(c, pid[i], cruz)
         except Exception:  # noqa: BLE001 - medida que quebra: régua antiga (não passa calado)
             fala_tela[i] = None
-    reprov = decidir(planos, vozes, fracao, seguidas, primeiro, deltas, fala_tela)
+    reprov = _reprovar_repetidos(c.edl, decidir(planos, vozes, fracao, seguidas, primeiro, deltas, fala_tela))
     evid = []
     for r in reprov:
         t, q = (med.get(r["id"]) or {}).get("quadro") or (None, None)
