@@ -1778,6 +1778,12 @@ def test_a_palavra_que_vende_sai_na_cor_no_mesmo_tamanho():
     assert _cores(oferta) == [[]]
     antigo = _edl(_fala("botar uma batatinha do lado")); antigo["origem"] = {"texto_rosto": {"algo": "tr2"}}
     assert not any(x for x in _cores(antigo))
+    # o filme aprovado em 22/12 (tr4/tr5) sai no master como foi aprovado: em escada, sem cor; a marca vale depois do encaixe novo
+    for o in ({"texto_rosto": {"algo": "tr5"}}, {"olhar_legenda": "2212", "texto_rosto": {"algo": "tr7"}}):
+        ontem = _edl(_fala("botar uma batatinha do lado")); ontem["origem"] = o
+        (c,) = OV.camadas_legenda(ontem)
+        assert "reta" not in c["props"] and not any("cor" in p for p in c["props"]["palavras"])
+    assert _cores(_edl(_fala("um abraço pra você"))) == [[]]         # gesto tem foto na prateleira, mas não se vende
     (c,) = OV.camadas_legenda(_edl(_fala("botar uma batatinha do lado")))
     sem = {**c["props"], "palavras": [{k: v for k, v in p.items() if k != "cor"} for p in c["props"]["palavras"]]}
     assert [pg["rects"] for pg in TC.layout_cinetica(c["props"])] == [pg["rects"] for pg in TC.layout_cinetica(sem)]
@@ -1808,3 +1814,5 @@ def test_a_palavra_que_sai_da_boca_nao_repete_na_legenda():
     escritas = lambda e: " ".join(p["p"] for c in OV.camadas_legenda(e) for p in c["props"]["palavras"])   # noqa: E731
     assert "pega marido" in escritas(edl)
     assert "pega" not in escritas({**edl, "efeitos": [ef]}) and "marido" not in escritas({**edl, "efeitos": [ef]})
+    # o texto que ENTRA na cabeça some antes de ser dito: a legenda continua escrevendo
+    assert "pega marido" in escritas({**edl, "efeitos": [{**ef, "sentido": "entra"}]})

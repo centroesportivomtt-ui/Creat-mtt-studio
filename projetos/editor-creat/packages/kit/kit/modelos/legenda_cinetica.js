@@ -228,7 +228,9 @@ export default async function legenda_cinetica(ctx, c) {
           if (m) s.append(" ");
           const b = document.createElement("span");
           b.textContent = x.t;
-          if (x.cor) b.style.color = doEstilo?.cor ?? dq.cor;
+          // cor de marca escura sobre o contorno preto da linha não se lê: fica branca como o resto
+          const v = doEstilo?.cor ?? dq.cor;
+          if (x.cor && (doEstilo ? doEstilo.contorno : contornoPara(v)) === ctBase) b.style.color = v;
           s.append(b);
         });
       } else s.textContent = w.t;

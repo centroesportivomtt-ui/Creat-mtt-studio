@@ -302,6 +302,37 @@ def test_titulo_da_abertura_fica_sozinho_na_tela():
     velho["legendas"]["leitura"] = "antes"
     rel = RO.encaixar(velho, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
     assert "legenda_no_titulo" not in rel and len(velho["legendas"]["palavras"]) == 8
+    # filme aprovado em 22/12 (passo tr4/tr5): o conserto pontual o encaixa de novo e o título continua acompanhado, hoje e na volta seguinte
+    ontem = edl_base()
+    ontem["origem"] = {"texto_rosto": {"algo": "tr5", "marca": "outra"}}
+    rel = RO.encaixar(ontem, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert "legenda_no_titulo" not in rel and len(ontem["legendas"]["palavras"]) == 8
+    assert ontem["origem"]["texto_rosto"]["algo"] == RO.ALGO and OV.olhar_de_antes(ontem)
+    # e, sem nada mudado desde o encaixe dele, não é encaixado de novo
+    igual = edl_base()
+    igual["origem"] = {"texto_rosto": {"algo": "tr5"}}
+    igual["origem"]["texto_rosto"]["marca"] = RO.marca(igual, "tr5")
+    assert RO.encaixar(igual, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False).get("pulado")
+
+
+def test_preco_dito_com_o_titulo_nao_some_nem_sai_cortado():
+    """23/12 (biscoito): «a partir de 39 | centavos»: com o título sozinho o número sumia e a legenda voltava em «centavos é o nosso»."""
+    fala = [[0.25, 0.6, "a", 0], [0.6, 1.0, "partir", 0], [1.0, 1.4, "de", 0], [1.9, 2.25, "39", 0], [2.35, 2.9, "centavos", 0], [3.2, 3.5, "é", 0], [3.5, 4.0, "nosso", 1]]
+    edl = edl_base()
+    edl["legendas"]["palavras"] = copy.deepcopy(fala)
+    RO.encaixar(edl, None, None, detector=Detector([ROSTO_MEIO]), ler=ler_vertical, atras_possivel=False)
+    assert [w[2] for w in edl["legendas"]["palavras"]] == [w[2] for w in fala]
+    # quando a legenda toca o título e tem de esperar, a unidade sai junto com o número dela
+    edl = _edl_tras()
+    edl["origem"] = {"sem_atras": True}
+    edl["legendas"].update(y=0.63, modelo="legenda_adesivo", palavras=copy.deepcopy(fala))
+    toca = RO.legenda_toca_o_titulo
+    RO.legenda_toca_o_titulo = lambda *a: True
+    try:
+        rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+    finally:
+        RO.legenda_toca_o_titulo = toca
+    assert rel["legenda_no_titulo"]["tiradas"] == 5 and [w[2] for w in edl["legendas"]["palavras"]] == ["é", "nosso"]
 
 
 def test_marca_muda_quando_o_filme_fica_sem_recorte():
