@@ -157,3 +157,13 @@ def test_regua_da_checagem_entra_na_chave_da_conferencia(monkeypatch):
     a = qa.chave_conferencia("sha", {"x": 1})
     monkeypatch.setattr(LC, "REGUA", "outra")
     assert qa.chave_conferencia("sha", {"x": 1}) != a          # medida nova: o relatório guardado não vale e dá para conferir de novo
+
+
+def test_palavra_grande_no_quadro_em_que_entra_nao_e_medida_como_legenda():
+    """23/12: a letra gigante desenhada 1 quadro antes do `de` do EDL era lida como legenda e segurava o filme."""
+    import types
+    from motor.etapas.qa import legenda_contraste
+    c = types.SimpleNamespace(FPS=30, H=1920, edl={"motion": [{"modelo": "palavra_tela", "de": 47.48, "ate": 49.44}], "legendas": {"palavras": [[47, 48, "a"]]}})
+    fora = (-1, -1)
+    assert legenda_contraste._faixa(c, 1424 / 30) == fora and legenda_contraste._faixa(c, 48.0) == fora and legenda_contraste._faixa(c, 49.46) == fora
+    assert legenda_contraste._faixa(c, 47.3) is None and legenda_contraste._faixa(c, 49.6) is None
