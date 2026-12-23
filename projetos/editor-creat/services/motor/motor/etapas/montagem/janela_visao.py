@@ -146,7 +146,7 @@ def cantos_janela(cfg, img: np.ndarray, chave: str, *, projeto: str | None = Non
     r = resp.get("resposta") or {}
     cantos = r.get("cantos") or []
     if not r.get("achou") or len(cantos) != 4:
-        info["motivo"] = "a visão não viu janela/tela no fundo"
+        info["motivo"] = SEM_TELA
         return None, info
     q = EFE.quad_px(np.clip(np.asarray(cantos, np.float32), -0.2, 1.2), W, H)
     if not EFE.quad_valido(q, W, H):
@@ -256,6 +256,27 @@ def _num_cartao(edl: dict, e: dict, rel: dict, amostras: list, W: int, H: int, c
     rel.update(cartao=lugar, decisao="a cena não tem tela: o vídeo abre num cartão no canto livre")
 
 
+SEM_TELA = "a visão não viu janela/tela no fundo"
+
+
+def _confirmar(cfg, img: np.ndarray, q: np.ndarray, chave: str, projeto, W: int, H: int, antiga: dict | None, sem_visao: bool):
+    """23/12, DEFEITO REAL (açougue v15, v16, v19 e v20): numa bancada sem tela nenhuma, a cor 10% mais viva bastava para o detector
+    (região lisa de quatro lados) «achar» uma tela no mármore; o vídeo pedido pelo dono era colado ali e ninguém o via. A região do
+    detector só vale se a visão não disser que NÃO há tela (uma pergunta por fonte e tempo, guardada). Sem resposta da visão, vale o
+    detector, como antes. `antiga`: a decisão do filme aprovado (o master 4K faz o mesmo que ele). -> (True | False | cantos em px, info)."""
+    if antiga is not None and "visao" not in antiga and str(antiga.get("decisao") or "").startswith("o detector acha"):
+        return True, {}
+    if sem_visao or cfg is None:
+        return True, {}
+    try:
+        qv, inf = cantos_janela(cfg, img, chave, projeto=projeto)
+    except Exception as ex:  # noqa: BLE001 - visão fora: vale o detector
+        return True, {"motivo": f"a visão não respondeu ({type(ex).__name__})"}
+    if qv is None:
+        return inf.get("motivo") != SEM_TELA, inf
+    return (True if EFE.iou_quads(q, qv, W, H) >= 0.15 else qv), inf
+
+
 def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas: dict | None = None, prontas: list | None = None) -> list[dict]:
     """Para cada janela_tela sem região: detector estável nos quadros do plano; falhou, a visão diz os cantos (uma vez por
     fonte e tempo). A região da visão entra no efeito. Devolve o relatório por efeito ([] sem janela_tela).
@@ -264,6 +285,7 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas:
     if prontas is not None:                                  # o master nunca ganha um cartão que o filme aprovado não tem
         camadas = None
     lugares = {r.get("id"): r["cartao"] for r in prontas or [] if isinstance(r, dict) and isinstance(r.get("cartao"), list)}
+    antigas = {r.get("id"): r for r in prontas or [] if isinstance(r, dict)}
     fmt = edl.get("formato") or {}
     W, H = int(fmt.get("w") or fmt.get("largura") or 1080), int(fmt.get("h") or fmt.get("altura") or 1920)
     ler = quadro or _quadro
@@ -291,10 +313,25 @@ def completar_regioes(edl: dict, planos_res: dict, cfg, *, quadro=None, camadas:
             rel["decisao"] = "o clipe do plano não leu"
             continue
         q, det = EFE.detectar_janela_estavel(amostras)
-        if q is not None:
-            rel.update(decisao="o detector acha a janela (a composição refaz o mesmo)", deteccao=det)
-            continue
         t_fonte = float(p.get("s0") or 0) + a * float(p.get("vel") or 1.0)
+        if q is not None:
+            aceito, inf = _confirmar(cfg, amostras[0], q, chave_de(p.get("fonte"), t_fonte), edl.get("projeto"), W, H,
+                                     antigas.get(e.get("id")) if prontas is not None else None, desistiu)
+            rel["deteccao"] = det
+            if inf:
+                rel["visao"] = inf
+            if aceito is True:
+                rel["decisao"] = "o detector acha a janela (a composição refaz o mesmo)"
+                continue
+            if aceito is not False:                          # a visão vê a tela em OUTRO lugar: vale o dela
+                e["quad"] = [[round(float(x) / W, 4), round(float(y) / H, 4)] for x, y in aceito]
+                e["regiao_origem"] = "cantos pela visão (IA): o detector tinha achado outra região"
+                rel["decisao"] = "região pela visão"
+                continue
+            e["sem_tela"] = True                             # a composição não procura de novo
+            rel["decisao"] = "o detector achou uma região lisa, mas a visão diz que a cena não tem janela/tela"
+            _num_cartao(edl, e, rel, no_cartao(), W, H, camadas)
+            continue
         if desistiu:
             rel["decisao"] = "a visão não respondeu na janela anterior: o trecho sai como gravado"
             _num_cartao(edl, e, rel, no_cartao(), W, H, camadas)

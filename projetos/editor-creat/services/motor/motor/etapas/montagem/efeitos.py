@@ -1074,6 +1074,8 @@ class Efeitos:
                 q0 = quad_px(e["quad"], self.W, self.H)
                 origem = e.get("regiao_origem") or "região da direção"
                 auto = bool(e.get("regiao_origem"))      # região da direção é o que ela pediu: o detector não a corrige
+            elif e.get("sem_tela"):                      # 23/12: a visão disse que a cena não tem tela (o detector inventava uma)
+                q0, origem, auto = None, "", False
             else:
                 # 18/12: a janela que FICA no plano (começo, meio e fim do trecho), clara ou de cor forte (o azul do filme 1)
                 amostras = [primeiro] + self._amostras(arq, off, n)

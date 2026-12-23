@@ -253,3 +253,35 @@ def test_sem_janela_veio_o_rastro_do_resolvedor_diz_o_plano_da_frase(monkeypatch
         outro["origem"]["efeitos_assinatura"] = [{"id": "j1", "plano": plano, "spec": {"dur": 2.2}}]
         CL.consertar_itens_pedido(outro, _linha(NAO_COUBE.format("não sobra canto livre para o cartão")), fontes)
         assert (outro["efeitos"][0]["de"], outro["efeitos"][0]["ate"], outro["efeitos"][0]["plano"]) == (0.5, 2.5, "P1") and outro["efeitos"][0]["cartao"] is True
+
+
+def test_o_olho_nao_viu_a_janela_vira_cartao_ja_na_primeira_volta(monkeypatch):
+    """23/12 (açougue v19 e v20): reforçar a janela colada numa tela que não existe custava uma montagem inteira, e a volta seguinte
+    ainda levava a janela para cima da foto de banco do churrasco (v21)."""
+    monkeypatch.setattr(CL, "_lugar_do_cartao_sem_camadas", lambda *a, **k: CANTO)
+    olho = [{"id": "jan", "descricao": "janela com o Prego", "efeito": "janela_tela", "estado": "nao_atendido", "por": "olho",
+             "justificativa": "não há janela", "motivo": "não aparece no filme"}]
+    edl = _filme()
+    plano = edl["efeitos"][0]["plano"]
+    notas, falta = CL.consertar_itens_pedido(edl, olho, fontes=object())
+    e = edl["efeitos"][0]
+    assert not falta and e["quad"] == CANTO and e["cartao"] is True and e["plano"] == plano and "lugar reservado" in notas[0]
+    # sem as fontes (não dá para medir o canto), segue o caminho de sempre: reforça
+    sem = _filme()
+    notas, _ = CL.consertar_itens_pedido(sem, olho, fontes=None)
+    assert not sem["efeitos"][0].get("cartao") and "reforçado" in notas[0]
+
+
+def test_a_janela_nunca_vai_para_cima_da_imagem_de_apoio():
+    edl = _filme()
+    e = edl["efeitos"][0]
+    foto = {"id": "PF", "t0": 6.0, "t1": 9.0, "fonte": "A1", "s0": 0.0, "vel": 1.0, "origem": "apoio"}
+    fala = {**foto, "id": "PG", "t0": 9.0, "t1": 12.0, "fonte": "C05", "origem": None}
+    edl["planos"] = [p for p in edl["planos"] if p["id"] == e["plano"]] + [foto, fala]
+
+    class F:
+        def video(self, f):
+            return f
+    acha = lambda am: (np.zeros((4, 2)), {})  # noqa: E731
+    onde = CL.mudar_janela(edl, {"quando": [e["de"], e["ate"]]}, e, F(), detectar=acha, ler=lambda *a: np.zeros((4, 4, 3), np.uint8))
+    assert onde and e["plano"] == "PG"                          # a foto estava mais perto, mas não serve

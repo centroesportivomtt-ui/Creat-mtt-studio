@@ -3731,7 +3731,7 @@ REFORCO_PEDIDO_MAX = 1          # o efeito que o olho não viu é reforçado uma
 EFEITO_MIN_S = 1.2
 EFEITO_DUR_PADRAO = {"janela_tela": 4.0, "texto_objeto": 2.6, "texto_atras": 2.4}
 NOTA_CARTAO = "a cena não tem tela, o vídeo abre num cartão no canto livre"      # remonta o mesmo EDL (direcao: so_remontar)
-REGUA_CONSERTO = "2026-12-23-lugar-do-cartao"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
+REGUA_CONSERTO = "2026-12-23b-cartao-na-primeira-volta"   # muda quando o conserto aprende algo novo: o mesmo pedido não devolve o conserto de antes
 MEMORIA_PEDIDO = "memoria_pedido"  # edl.origem[MEMORIA_PEDIDO] = {ref do efeito: reforços já feitos}
 # 18/12 (prova 7, p_8edfdec0d1 v7->v8->v9): item do conceito sem saída local cedia a volta INTEIRA ao diretor, os consertos de
 # imagem ficavam "para a volta em que a versão sair", o diretor refazia o filme com os mesmos defeitos e o item de novo fora:
@@ -3992,7 +3992,8 @@ def mudar_janela(edl: dict, it: dict, e: dict, fontes, detectar=None, ler=None) 
     q = it.get("quando") or [e.get("de"), e.get("ate")]
     alvo = float(q[0] if q and q[0] is not None else e.get("de") or 0.0)
     dur = max(JANELA_DUR_MIN, min(float(e.get("ate") or 0) - float(e.get("de") or 0), 4.0))
-    cands = [p for p in edl.get("planos") or [] if p.get("id") != e.get("plano") and p.get("fonte")
+    # 23/12 (açougue v21): a janela foi parar em cima da FOTO de banco do churrasco: plano de apoio não tem quem apresente nada
+    cands = [p for p in edl.get("planos") or [] if p.get("id") != e.get("plano") and p.get("fonte") and p.get("origem") != "apoio"
              and float(p["t1"]) - float(p["t0"]) >= JANELA_DUR_MIN + 0.2]
     def dist(p):
         a, b = float(p["t0"]), float(p["t1"])
@@ -4161,6 +4162,19 @@ def consertar_itens_pedido(edl: dict, linhas: list[dict], fontes=None) -> tuple[
             # entrega com aviso visível»): o efeito torto sai do filme e `marcar_nucleo` põe o NÚCLEO FORA DO FILME nos riscos
             notas.append(desistir_do_item(edl, it, desc, str(y.get("motivo") or y.get("justificativa") or "não apareceu no filme")))
             continue
+        if it.get("efeito") == "janela_tela" and y.get("por") == "olho" and not y.get("cartao") and fontes is not None:
+            # 23/12 (açougue v19 e v20): a montagem colou o vídeo numa «tela» que não existe e o olho não viu janela nenhuma. Reforçar o
+            # mesmo lugar errado custava uma montagem inteira e a volta seguinte levava a janela para outra frase. O cartão com lugar
+            # marcado resolve já na primeira volta; uma vez por efeito
+            from motor.etapas.qa import pedido_atendido as PA
+            e_c = PA._efeito_no_edl(edl, it)
+            mem = o.setdefault(MEMORIA_PEDIDO, {})
+            if e_c is not None and not e_c.get("quad") and not mem.get("lugar:" + str(e_c.get("id"))):
+                nota = abrir_lugar_ao_cartao(edl, it, e_c, "", fontes)
+                if nota:
+                    mem["lugar:" + str(e_c.get("id"))] = 1
+                    notas.append(f"pedido «{desc}»: {nota}")
+                    continue
         _um_item(edl, o, it, y, desc, notas, falta)
         if len(falta) > n_antes and it.get("efeito") == "janela_tela":
             from motor.etapas.qa import pedido_atendido as PA
