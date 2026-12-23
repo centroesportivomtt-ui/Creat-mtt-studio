@@ -29,6 +29,7 @@ Gemini, não roda e diz "NÃO VISTO" (aviso, não segura). Falha da API vira avi
 checagens continuam valendo.
 """
 import base64
+import copy
 import itertools
 import json
 import os
@@ -46,11 +47,11 @@ MAX_RISCO = 14
 LADO_RISCO = 1280                # quadro de risco inteiro (o recorte 1:1 cobre o detalhe)
 GANCHO_T = 1.0                   # o gancho: o quadro do 1º segundo (entre 0,5 e 1,5 s)
 TIPOS = ["rosto_manchado_transicao", "texto_invertido_ou_errado", "texto_ilegivel", "texto_sobre_rosto", "falante_desconectado",
-         "logo_baixa_qualidade", "cobertura_fora_do_assunto", "quadro_quebrado", "outro"]
+         "logo_baixa_qualidade", "cobertura_fora_do_assunto", "nome_no_produto_errado", "quadro_quebrado", "outro"]
 NOME_TIPO = {"rosto_manchado_transicao": "rosto manchado na transição", "texto_invertido_ou_errado": "texto invertido ou errado",
              "texto_ilegivel": "texto ilegível", "texto_sobre_rosto": "texto sobre rosto", "falante_desconectado": "falante desconectado",
              "logo_baixa_qualidade": "logo em baixa qualidade", "cobertura_fora_do_assunto": "cobertura fora do assunto",
-             "quadro_quebrado": "quadro quebrado", "outro": "outro defeito"}
+             "nome_no_produto_errado": "nome do produto sobre outro produto", "quadro_quebrado": "quadro quebrado", "outro": "outro defeito"}
 
 CHAVES_DE_TEXTO = ("linhas", "texto", "titulo", "sub", "apoio", "cta", "nome", "cargo", "itens", "rotulo", "sobrelinha", "rodape",
                    "arroba", "troca", "de", "para", "abas", "valor")
@@ -91,6 +92,9 @@ SISTEMA = (
     "dizendo aquilo (olhando para outro lado, boca parada ou em outra conversa).\n"
     "- logo_baixa_qualidade: logo serrilhada, borrada, esticada, com fundo quadrado aparecendo ou cortada.\n"
     "- cobertura_fora_do_assunto: imagem de apoio que não tem relação com a fala que cobre (a fala vem na lista).\n"
+    "- nome_no_produto_errado: só no quadro em que a lista diz 'nome de produto': o nome está desenhado em cima de OUTRO produto ou "
+    "de outra peça, e quem assiste leria como a etiqueta dela (a embalagem embaixo diz outro nome; ou o produto do nome está visível "
+    "em outro ponto do quadro). Com a pessoa falando em quadro e sem produto embaixo do nome, não é defeito.\n"
     "- quadro_quebrado: quadro preto, verde, congelado com defeito de compressão ou imagem corrompida.\n\n"
     "No meio de um fade, de uma íris (aba71) ou de uma máscara, tela escura ou parcialmente coberta é intencional. "
     "Quando a lista diz que há uma TRANSIÇÃO GRÁFICA no quadro (rabisco à mão, colagem de papel, flash de cor), o desenho que "
@@ -434,6 +438,19 @@ def cortes_secos(edl: dict) -> list[dict]:
     return out
 
 
+def nomes_de_produto_na_tela(edl: dict) -> set[int]:
+    """Os ids (de objeto) das camadas de texto que nomeiam um produto, no filme que nasceu com a régua de hoje. O filme de antes não tem
+    a pergunta nova: o pedido dele é o mesmo e a revisão já paga continua valendo (por isso `VERSAO` não muda)."""
+    try:
+        from motor.etapas import produto_falado as PF
+        from motor.etapas import texto_dito as TD
+        if not TD.regua_de_hoje(edl):
+            return set()
+        return {id(m) for m in edl.get("motion") or [] if m.get("modelo") in PF.NOME_EM_TELA and PF._nomes_de_produto(_texto_de(m.get("props") or {}))}
+    except Exception:  # noqa: BLE001 - a pergunta a mais nunca derruba a revisão
+        return set()
+
+
 def pontos_de_risco(edl: dict) -> list[dict]:
     """[{t, motivo, esperado, tipo, ordem}] em ordem de tempo, sem repetir instante (0,25 s). Prioridade: gancho, transição,
     legenda, texto de tela, corte seco, cobertura, logo; cada grupo com a sua cota e depois o que sobrou, até MAX_RISCO."""
@@ -448,6 +465,7 @@ def pontos_de_risco(edl: dict) -> list[dict]:
     def legenda_em(t: float) -> str | None:
         na_hora = _legenda_no_ar(paginas, t)                # 22/12: a página que está no ar, não a frase que acabou de sair
         return f"legenda: «{na_hora[:90]}»" if na_hora else next((f"legenda: «{x[:90]}»" for a, b, x in frases if a - 0.05 <= t <= b + 0.3), None)
+    produto = nomes_de_produto_na_tela(edl)
     textos = []                                             # (de, ate, texto) dos textos de tela (gancho usa o que está no ar)
     for f in edl.get("fx", []) or []:
         try:
@@ -471,7 +489,10 @@ def pontos_de_risco(edl: dict) -> list[dict]:
         if txt:
             textos.append((de, ate, txt))
         grupos[g].append({"t": de + min(max(0.9, (ate - de) * 0.6), ate - de - 0.1),
-                          "motivo": f"{'logo/fecho' if g == 'logo' else 'texto de tela'} ({m.get('modelo')})", "esperado": txt or None})
+                          "motivo": f"{'logo/fecho' if g == 'logo' else 'texto de tela'} ({m.get('modelo')})"
+                                    + (f" com nome de produto: «{txt[:60]}» está sobre o produto certo?" if id(m) in produto else ""), "esperado": txt or None})
+        if id(m) in produto:                                # a cota é de 4: o nome de produto é olhado antes do texto criativo
+            grupos[g].insert(sum("nome de produto" in x["motivo"] for x in grupos[g][:-1]), grupos[g].pop())
     if dur > 0:                                             # gancho: o 1º segundo (ou o meio do filme, se ele for curtinho)
         tg = GANCHO_T if dur > GANCHO_T + 0.1 else dur / 2
         no_ar = [x for a, b, x in textos if a <= tg <= b]
@@ -972,13 +993,17 @@ def checar(c):
         if not existe:
             item["descricao"] = f"(o revisor citou um quadro que não existe: {d.get('quadro')}) " + item["descricao"]
         t = item["t"]
+        if d.get("tipo") == "nome_no_produto_errado":           # 23/12: só segura o filme o que o conserto de graça ainda pode mudar; nunca vai ao diretor pago
+            from motor.etapas.produto_falado import tirar_nome_errado
+            if t is None or not tirar_nome_errado(copy.deepcopy(c.edl), t):
+                item["gravidade"] = "aviso"
         porque = None if t is None else acusacao_desmentida(d, " / ".join(x for x in (_legenda_no_ar(paginas, t), *(x for a, b, x in de_tela if x and a <= t <= b)) if x))
         if not porque:                                      # 22/12: grafia de texto que a lista traz é leitura do revisor, não defeito
             porque = grafia_de_texto_listado(d, listados)
         if porque:
             item["desmentida"] = porque
             item["descricao"] = f"(conferido no filme: {porque}) " + item["descricao"]
-        (graves if d.get("gravidade") == "bloqueia" and conf >= CONFIANCA_MIN and existe and not porque else leves).append(item)
+        (graves if item["gravidade"] == "bloqueia" and conf >= CONFIANCA_MIN and existe and not porque else leves).append(item)
     custo = f"custo US$ {float(uso.get('custo_usd') or 0):.2f}" + (" (revisão reaproveitada, sem gasto novo)" if reaproveitado else "")
     quem = "o Gemini" if uso.get("provedor") == "gemini" else "o Claude"
 

@@ -96,7 +96,10 @@ def test_direcao_sem_elementos_nao_muda_nada():
                                   {"tipo": "seta", "na_palavra": "alvo10", "ponto": [0.5, 0.6]}])
 def test_nunca_cobre_rosto_legenda_nem_sai_da_zona_segura(rosto, item):
     edl = filme()
-    E.elementos_no_edl(dire(item), edl, rostos=lambda t: [rosto])
+    avisos = E.elementos_no_edl(dire(item), edl, rostos=lambda t: [rosto])
+    if item["tipo"] == "lista" and not elems(edl):                                # 23/12: sem espaço para a letra da legenda ela não entra
+        assert "nenhum lugar livre" in avisos[-1] and edl["sfx"] == []
+        return
     [m] = elems(edl)
     cabeca = E._cabeca((rosto[0] * 1080, rosto[1] * 1920, rosto[2] * 1080, rosto[3] * 1920), 1080, 1920)
     leg = CAM._faixa_legenda(edl, m["de"], m["ate"])
@@ -307,6 +310,42 @@ def test_lista_entra_item_a_item_na_palavra_e_so_com_o_que_foi_dito():
     tudo = (40.0, 300.0, 1040.0, 1300.0)
     E.encaixar_no_rosto(edl, {t: [tudo] for t in E.instantes(edl)})
     assert elems(edl) == [] and edl["sfx"] == []                                  # saiu com todos os riscos dela
+
+
+def _enumera(frase, *itens):
+    edl = filme()
+    edl["legendas"]["palavras"] = [[10.0 + 0.5 * k, 10.4 + 0.5 * k, w, 0] for k, w in enumerate(frase.split())]
+    av = E.elementos_no_edl(dire({"tipo": "lista", "na_palavra": itens[0], "itens": [{"texto": x} for x in itens]}), edl, rostos=lambda t: [])
+    return elems(edl), av
+
+
+def test_lista_nasce_na_letra_da_legenda():
+    assert E.MINIMO["lista_mao"] == round(OV.CINETICA_PISO_TAMANHO / TC.W_PADRAO, 4)
+    [m], _ = _enumera("tem picanha alcatra e fraldinha", "picanha", "alcatra", "fraldinha")
+    assert OV.lista_se_le(m)
+
+
+@pytest.mark.parametrize("frase, itens", [
+    ("sem taxa, sem juros e sem entrada", ("taxa", "juros", "entrada")),
+    ("aqui não tem fila nem demora", ("fila", "demora")),
+    ("tem picanha alcatra não só fraldinha", ("picanha", "alcatra")),
+])
+def test_fala_negada_nao_vira_lista_com_marca_de_certo(frase, itens):
+    ms, av = _enumera(frase, *itens)
+    assert ms == [] and "a fala nega" in av[-1]
+    assert len(_enumera("sem demora aqui você leva picanha alcatra, não perca", "picanha", "alcatra")[0]) == 1      # nega outra coisa: a lista fica
+    assert len(_enumera("Não perca! Picanha, linguiça e carvão", "picanha", "linguiça")[0]) == 1             # a negação é da frase de antes
+    assert len(_enumera("nada mais. Picanha, linguiça e carvão", "picanha", "linguiça")[0]) == 1
+
+
+def test_a_lista_do_filme_de_antes_continua_na_letra_que_foi_aprovada():
+    item = {"tipo": "lista", "na_palavra": "alvo10", "itens": [{"texto": "alvo10"}, {"texto": "alvo11"}]}
+    corpo = {}
+    for hoje in (True, False):
+        edl = filme()
+        E.elementos_no_edl(dire(item), edl, rostos=lambda t: [], cena_hoje=hoje)
+        corpo[hoje] = elems(edl)[0]["props"]["corpo"]
+    assert corpo[False] == E.LISTA_DE_ANTES[1] == 0.074 and corpo[True] == E.MINIMO["lista_mao"]
 
 
 def test_texto_sai_de_tras_da_borda_apontada_e_desenha_a_borda_quando_ninguem_apontou():

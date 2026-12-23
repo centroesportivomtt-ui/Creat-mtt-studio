@@ -19,7 +19,7 @@
   },
   {
    "id": "r_retencao",
-   "texto": "Retenção sempre: gancho nos 2 primeiros segundos, nada de ar morto, novidade para o olho ou o ouvido a cada 2-4 s, cada bloco puxa o seguinte, final com convite claro. Entre bonito e interessante, vence o interessante.",
+   "texto": "Retenção sempre: gancho nos 2 primeiros segundos, quadro 0 com rosto grande ou ação; nada de ar morto, novidade para o olho ou o ouvido a cada 2-4 s, cada bloco puxa o seguinte, convite claro no fim. Entre bonito e interessante, vence o interessante.",
    "origem": "dono 10/11/2026",
    "data": "2026-11-17",
    "tipos": null
@@ -168,7 +168,7 @@
   {
    "id": "r_auge",
    "texto": "AUGE de cada bloco = zoom + efeito sonoro + música sobe + corte na batida. Estímulo novo (enquadre, zoom, ângulo, texto ou efeito) a cada 3-4 s; rosto falando sem momento forte vira cobertura.",
-   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 03/12/2026",
+   "origem": "skill direcao-ultra-criativa (dono); 23/12/2026",
    "data": "2026-12-03",
    "tipos": null
   },
@@ -209,8 +209,8 @@
   },
   {
    "id": "r_causa_efeito",
-   "texto": "Causa antes do efeito: pergunta antes da resposta, preparação antes da piada, o que explica antes do que mostra; a cronologia do dia fica coerente.",
-   "origem": "skill direcao-ultra-criativa (dono), levada ao editor em 09/12/2026",
+   "texto": "Causa antes do efeito: pergunta antes da resposta, o que explica antes do que mostra; a cronologia do dia fica coerente.",
+   "origem": "skill direcao-ultra-criativa (dono); 23/12/2026",
    "data": "2026-12-09",
    "tipos": null
   },

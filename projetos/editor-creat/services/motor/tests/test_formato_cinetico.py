@@ -144,7 +144,8 @@ def test_overlay_cinetico_gera_uma_camada_por_pagina(base):
         nasce = OV.nasce_pagina([[w["i"], w["f"], w["p"], 1 if w.get("chave") else 0] for w in pal])
         assert c["de"] <= nasce and c["ate"] >= pal[-1]["f"] and nasce - pal[0]["i"] <= OV.CINETICA_COLA + 1e-6
     assert all(a["ate"] <= b["de"] + 1e-6 for a, b in zip(cam, cam[1:]))   # nunca duas páginas ao mesmo tempo
-    assert sum(len(c["props"]["palavras"]) for c in cam) == len(edl["legendas"]["palavras"])
+    # (23/12: o artigo que ficaria sozinho em cima da palavra grande entra nela: conta as palavras escritas)
+    assert sum(len(w["p"].split()) for c in cam for w in c["props"]["palavras"]) == len(edl["legendas"]["palavras"])
     cena = OV.cena_do_edl(edl)
     assert sum(1 for c in cena["camadas"] if c["modelo"] == "legenda_cinetica") == len(cam)
     assert "legenda_cinetica" in OV.MODELOS_LEGENDA
@@ -349,7 +350,7 @@ def test_curta_nunca_fica_sozinha_na_pagina():
     # curta seguida da chave: a página nasce na chave e a anterior segura até lá (nada de "e" sozinho, nem tela vazia)
     pal = [[0.0, 0.3, "a", 0], [0.3, 0.6, "gente", 0], [0.6, 1.0, "edita", 0], [1.5, 1.6, "em", 0], [1.75, 2.2, "horas", 1]]
     cam = OV.camadas_legenda(_edl_sintetico(pal, []))
-    assert [w["p"] for w in cam[1]["props"]["palavras"]] == ["em", "horas"]
+    assert [(w["p"], w["i"]) for w in cam[1]["props"]["palavras"]] == [("em horas", 1.75)]       # 23/12: e entra nela, não fica sozinha na linha de cima
     assert OV.nasce_pagina([[1.5, 1.6, "em", 0], [1.75, 2.2, "horas", 1]]) == 1.75
     assert cam[1]["de"] == pytest.approx(1.75 - 0.05) and cam[0]["ate"] <= cam[1]["de"] + 1e-6
     # curta que cola na seguinte (não chave): a página nasce na curta (o kit desenha "a gente" junto)

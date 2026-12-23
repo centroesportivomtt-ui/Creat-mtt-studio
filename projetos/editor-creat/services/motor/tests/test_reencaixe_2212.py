@@ -98,6 +98,106 @@ def test_so_uma_vez_por_regua_e_so_quando_a_ideia_se_perdeu(projeto):
     assert not DIR.vale_reencaixar(edl, None, qa) and not DIR.vale_reencaixar(com(itens_pedido=[]), d, qa)
 
 
+@pytest.fixture()
+def pela_equipe(projeto, app_conversa, monkeypatch):  # noqa: F811
+    """A rota da equipe sobre a v1, já consertada à mão, sem ideia perdida (o caminho automático não a encaixaria)."""
+    from motor import banco, config, worker
+    from motor.api.direcao import _armazem
+    pid, _, pagos, edl, qa = projeto
+    c = app_conversa()
+    arm = _armazem(config.carregar())
+    e = copy.deepcopy(edl)
+    e["origem"].update({"cerebro": "conserto_local", "de": "v0", "conserto_externo": {"de": "v0"}, "itens_pedido": []})
+
+    def rodar(estado="reprovada_qa", dados=None, **origem):
+        arm.gravar_json(f"saidas/{pid}/v1/edl.json", {**e, "origem": {**e["origem"], **origem}})
+        arm.gravar_json(f"saidas/{pid}/v1/qa.json", qa)
+        k = con()
+        try:
+            k.execute("UPDATE versoes SET estado=? WHERE projeto=? AND id='v1'", (estado, pid))
+            k.execute("UPDATE projetos SET estado=? WHERE id=?", ("entregue" if estado == "entregue" else "reprovado_qa", pid))
+            if dados is not None:
+                banco.atualizar_dados(k, pid, lambda d: d.update(dados))
+        finally:
+            k.close()
+        r = c.post(f"/v1/projetos/{pid}/versoes/v1/reencaixar")
+        if r.status_code == 202:
+            assert worker.main(["--ate-ocioso", "--etapas", "direcao"]) == 0
+        return r, arm.ler_json(f"saidas/{pid}/v2/edl.json") if arm.existe(f"saidas/{pid}/v2/edl.json") else None
+    from motor.etapas import ouvido_cerebro
+    monkeypatch.setattr(ouvido_cerebro, "cegas_que_faltam", lambda *a, **k: pagos.append("ouvido"))
+    yield pid, rodar, pagos
+
+
+@pytest.mark.parametrize("estado", ["reprovada_qa", "entregue"])
+def test_a_equipe_pede_e_a_direcao_guardada_ganha_as_regras_de_hoje_de_graca(pela_equipe, estado):
+    from motor import config
+    from motor.cerebro import gastos
+    pid, rodar, pagos = pela_equipe
+    r, v2 = rodar(estado)
+    assert r.status_code == 202 and v2["origem"]["cerebro"] == "reencaixe" and v2["origem"]["encaixe"] == RES.ENCAIXE
+    assert v2["origem"]["cena_hoje"] is True                                                           # a abertura e a piada novas
+    assert "cerebro" not in pagos and "ouvido" not in pagos and not [x for x in gastos.ler(config.carregar()) if x.get("projeto") == pid]
+    k = con()
+    try:
+        assert k.execute("SELECT estado FROM versoes WHERE projeto=? AND id='v1'", (pid,)).fetchone()["estado"] == estado      # a de partida fica como está
+    finally:
+        k.close()
+
+
+def test_reencaixe_pedido_nao_toca_versao_aprovada_nem_troca_a_cena_de_quem_ja_aprovou(pela_equipe):
+    pid, rodar, _ = pela_equipe
+    assert rodar(dados={"aprovadas": {"v1": {}}})[0].status_code == 409
+    r, v2 = rodar(dados={"aprovadas": {"v0": {}}})                                                      # outra foi aprovada: a abertura e a piada ficam as dela
+    assert r.status_code == 202 and "cena_hoje" not in v2["origem"]
+
+
+def test_reencaixe_pedido_recusa_o_que_ja_esta_na_regua_ou_foi_escrito_a_mao(pela_equipe):
+    _, rodar, _ = pela_equipe
+    assert rodar(encaixe=RES.ENCAIXE)[0].status_code == 409 and rodar(manual=True)[0].status_code == 409
+
+
+def test_reencaixe_pedido_que_quebra_devolve_o_filme_pronto_sem_o_diretor(pela_equipe, monkeypatch):
+    pid, rodar, pagos = pela_equipe
+    monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    r, v2 = rodar("entregue")
+    k = con()
+    try:
+        est = k.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"]
+        frases = [x["mensagem"] for x in k.execute("SELECT mensagem FROM eventos WHERE projeto=?", (pid,))]
+    finally:
+        k.close()
+    assert r.status_code == 202 and v2 is None and "cerebro" not in pagos and est == "entregue"
+    # a frase diz o que aconteceu: nada foi conferido, ninguém mexeu na legenda, e a conferência da versão nova pode ser paga
+    assert any("Nada montado: encaixar de novo" in str(f) and "continua no ar" in str(f) for f in frases)
+    assert not any(x in str(f) for f in frases for x in ("legenda do filme pronto", "sem custo"))
+
+
+@pytest.mark.parametrize("mudou", [True, False])
+def test_reencaixe_de_versao_antiga_respeita_o_filme_pronto_mais_novo(pela_equipe, monkeypatch, mudou):
+    """23/12: encaixar a v1 com a v2 já pronta deixava de fora o que o dono mudou na tela; e, se quebrasse, o projeto não voltava à v2."""
+    from motor import config
+    from motor.api.direcao import _armazem
+    pid, rodar, pagos = pela_equipe
+    _armazem(config.carregar()).gravar_json(f"saidas/{pid}/v2/edl.json", {"origem": {"mudancas": ["Sem legenda"]} if mudou else {}})
+    k = con()
+    try:
+        k.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v2', ?, 'entregue', '2026-12-23T00:00:00Z')", (pid,))
+    finally:
+        k.close()
+    monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    r, _ = rodar()
+    assert r.status_code == (409 if mudou else 202) and "cerebro" not in pagos
+    if mudou:
+        assert "mudanças feitas na tela" in r.json()["detail"]
+        return
+    k = con()
+    try:
+        assert k.execute("SELECT estado FROM projetos WHERE id=?", (pid,)).fetchone()["estado"] == "entregue"
+    finally:
+        k.close()
+
+
 def test_encaixe_que_nao_melhora_ou_quebra_deixa_o_caminho_de_sempre(projeto, monkeypatch):
     pid, rodar, pagos, _, _ = projeto
     monkeypatch.setattr(DIR, "_dirigir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quebrou")))
@@ -264,7 +364,7 @@ def test_o_mesmo_pedido_nao_devolve_o_conserto_de_antes(projeto, monkeypatch):
     from motor.etapas import conserto_local as CL
     with monkeypatch.context() as m:                              # como era antes desta régua: só o conserto
         m.setattr(CL, "REGUA_CONSERTO", "antes")
-        m.setattr(DIR, "vale_reencaixar", lambda *a: False)
+        m.setattr(DIR, "vale_reencaixar", lambda *a, **k: False)
         arm = rodar()
     assert arm.ler_json(f"saidas/{pid}/v2/edl.json")["origem"]["cerebro"] == "conserto_local"
     rodar()
