@@ -149,7 +149,7 @@ export default async function legenda_cinetica(ctx, c) {
     for (const lado of k < 0 ? [pag] : [pag.slice(0, k), [pag[k]], pag.slice(k + 1)]) {
       const ws = lado.flatMap((w) => w.partes).map((w) => ({ t: w.b, i: w.i, f: w.f, chave: w.chave, o: w }));
       const mede = (a, b) => { const us = unidades(ws.slice(a, b)); return us.reduce((s, u) => s + medirU(u), 0) + vao * (us.length - 1); };
-      for (const [a, b] of k >= 0 && lado[0] === pag[k] ? [[0, 1]] : quebrarLinhas(ws, mede, larg)) { nova.push(...unidades(ws.slice(a, b)).map((u) => ({ ...u, linha: r }))); r++; }
+      for (const [a, b] of k >= 0 && lado[0] === pag[k] ? [[0, 1]] : quebrarLinhas(ws, mede, larg, p.semSolta === 2)) { nova.push(...unidades(ws.slice(a, b)).map((u) => ({ ...u, linha: r }))); r++; }
     }
     nova[0].i = nasce;
     paginas[n] = nova;

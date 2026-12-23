@@ -143,17 +143,18 @@ def _frases_legenda(edl: dict, vao: float = 0.35) -> list[tuple[float, float, st
     entra aqui. Ela entrava, o conferente recebia "esperado: carrinho hoje eu reguei", via só o título e reprovava o filme.
     23/12: nem a palavra que o rótulo no ar escreve (overlay.ditas_na_tela): a legenda não a repete, e esperá-la na legenda era
     o mesmo engano («esperado: aqui nós tem tempero pra churrasco» com só o rótulo «TEMPERO DE CHURRASCO» na tela)."""
-    from motor.etapas.montagem.overlay import CINETICA_JUSTA, COBRE_LEGENDA, tempos_ditos_na_tela
+    from motor.etapas.montagem.overlay import CINETICA_JUSTA, COBRE_LEGENDA, palavras_desenhadas, tela_dita, tempos_ditos_na_tela
     from motor.etapas.qa import palavras_legenda_edl
     cobre = [(float(m.get("de", 0)), float(m.get("ate", 0))) for m in edl.get("motion") or [] if m.get("modelo") in COBRE_LEGENDA]
-    escritas = tempos_ditos_na_tela(edl)
+    novo = tela_dita(edl)                                    # filme novo: a lista já é só o que a legenda desenha, na hora em que aparece
+    escritas = set() if novo else tempos_ditos_na_tela(edl)
     frases: list[list] = []
-    for w in palavras_legenda_edl(edl):
+    for w in palavras_desenhadas(edl) if novo else palavras_legenda_edl(edl):
         try:
             a, b, txt = float(w[0]), float(w[1]), " ".join(str(w[2]).replace("*", "").split())
         except (TypeError, ValueError, IndexError):
             continue
-        if not txt or any(x - CINETICA_JUSTA - 1e-6 <= a < y for x, y in cobre) or round(a, 3) in escritas:
+        if not txt or round(a, 3) in escritas or (not novo and any(x - CINETICA_JUSTA - 1e-6 <= a < y for x, y in cobre)):
             continue
         virou = bool(frases) and any(frases[-1][1] - 0.02 <= x <= a for x, _ in cobre)      # um cartão passou no meio
         if frases and not virou and a - frases[-1][1] < vao and len(frases[-1][2]) < 6:

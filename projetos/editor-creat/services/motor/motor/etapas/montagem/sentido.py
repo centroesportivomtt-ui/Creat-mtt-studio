@@ -471,12 +471,13 @@ def solta(t) -> bool:
     return nu(t) in SOLTAS
 
 
-def linhas(textos: list, mede, larg: float) -> list[list[int]]:
+def linhas(textos: list, mede, larg: float, forte: bool = False) -> list[list[int]]:
     """LINHA (23/12): onde a linha quebra dentro da página, nos filmes do olhar de hoje (`semSolta`). A quebra gulosa punha o artigo ou
     a preposição sozinho («DE | UM TEMPEROZINHO»). Vale a divisão de menor custo: caber na largura; nenhuma linha com UMA palavra de
     ligação só; o menor número de linhas; não acabar a linha no meio do que anda junto; linhas parecidas. `mede(a, b)`: a largura da
     linha com as palavras [a, b). -> [[a, b), ...]. `textos`: como vieram, antes da caixa alta do estilo (a maiúscula diz o que é nome).
-    (a mesma conta de kit/sentido.js)"""
+    `forte` (23/12 à noite, `semSolta: 2`): acabar a linha na preposição pesa dez vezes mais («AQUELA CEIA DE | NATAL»), ainda abaixo de uma
+    linha a mais. (a mesma conta de kit/sentido.js)"""
     ws = [(str(t), 0.0, 0.0, False) for t in textos]
     n = len(ws)
     if not n:
@@ -489,7 +490,7 @@ def linhas(textos: list, mede, larg: float) -> list[list[int]]:
         if b - a == 1 and n > 1 and solta(ws[a][0]):
             c += 5000.0
         if b < n:
-            c += (0.0, 30.0, 200.0)[gruda(ws, b, 0, n)]
+            c += ((0.0, 300.0, 600.0) if forte else (0.0, 30.0, 200.0))[gruda(ws, b, 0, n)]
         return c
 
     melhor, de = [[0.0] + [inf] * n], [[0] * (n + 1)]           # melhor[l][j]: as palavras 0..j-1 em l linhas

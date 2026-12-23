@@ -316,7 +316,7 @@ def largura_maior_cinetica(props: dict) -> float:
     return max(larguras, default=0.0)
 
 
-def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float) -> list[dict]:
+def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float, forte: bool = False) -> list[dict]:
     """23/12 (`semSolta`): a página com a linha decidida palavra a palavra e a cola feita dentro de cada linha (o mesmo passo de
     legenda_cinetica.js). Cada unidade sai com o número da `linha`."""
     from motor.etapas.montagem import sentido as S
@@ -328,7 +328,7 @@ def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float) -> list[
         def da_linha(a, b, ws=ws):
             us = _unidades(ws[a:b])
             return sum(mede(u) for u in us) + vao * (len(us) - 1)
-        for a, b in [[0, 1]] if k >= 0 and lado and lado[0] is pag[k] else S.linhas([w["b"] for w in ws], da_linha, larg):
+        for a, b in [[0, 1]] if k >= 0 and lado and lado[0] is pag[k] else S.linhas([w["b"] for w in ws], da_linha, larg, forte):
             nova += [{**u, "linha": r} for u in _unidades(ws[a:b])]
             r += 1
     nova[0]["i"] = pag[0]["i"]
@@ -357,7 +357,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     out = []
     pags = paginas_cineticas_kit(props)
     if props.get("semSolta"):
-        pags = [_em_linhas_inteiras(pag, mede, vao, larg) for pag in pags]
+        pags = [_em_linhas_inteiras(pag, mede, vao, larg, props.get("semSolta") == 2) for pag in pags]
     for n, pag in enumerate(pags):
         k = next((j for j, w in enumerate(pag) if w["chave"]), -1)
         sk = tamK
@@ -526,7 +526,7 @@ def layout_fluxo(props: dict, modelo: str, W: int = W_PADRAO, H: int = H_PADRAO)
             w["w"] = largura(w["t"], w["fonte"], w["px"], ls)
         if props.get("semSolta"):                        # 23/12: a divisão do kit (`linhas`), não a gulosa do navegador
             from motor.etapas.montagem import sentido as S
-            linhas = [pag[a:b] for a, b in S.linhas([w["b"] for w in pag], lambda a, b, pag=pag: sum(w["w"] + 2 * marg * w["px"] for w in pag[a:b]), larg + 0.5)]
+            linhas = [pag[a:b] for a, b in S.linhas([w["b"] for w in pag], lambda a, b, pag=pag: sum(w["w"] + 2 * marg * w["px"] for w in pag[a:b]), larg + 0.5, props["semSolta"] == 2)]
         for w in pag if not linhas else ():
             cheio = w["w"] + 2 * marg * w["px"]
             if linhas and usado + cheio <= larg + 0.5:
@@ -591,7 +591,7 @@ def layout_cinema(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dic
         if props.get("semSolta"):                        # 23/12: a divisão do kit (`linhas`), não a gulosa
             from motor.etapas.montagem import sentido as S
             ts = [w["t"] for w in itens]
-            out = [ts[a:b] for a, b in S.linhas([w["b"] for w in itens], lambda a, b: largura(" ".join(ts[a:b]), F, px, ls) - ls * px, larg)]
+            out = [ts[a:b] for a, b in S.linhas([w["b"] for w in itens], lambda a, b: largura(" ".join(ts[a:b]), F, px, ls) - ls * px, larg, props["semSolta"] == 2)]
         for w in itens if not out else ():
             if out and largura(" ".join(out[-1] + [w["t"]]), F, px, ls) - ls * px <= larg:
                 out[-1].append(w["t"])
@@ -775,6 +775,26 @@ def _alt_desenho(txt: str, arquivo: str, px: float) -> float:
 def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
     """palavra_tela.js: letras com 9% da altura, quebra em 2 linhas antes de encolher abaixo de 80%, centro em y 0,70, preso
     na zona segura. A caixa inclui o respiro (pd) das linhas."""
+    rs, torto, _alt = _palavra_tela(props, W, H)
+    cx4 = (min(r[0] for r in rs), rs[0][1], max(r[2] for r in rs), rs[-1][3])
+    return _girado(cx4, 2.5) if torto else cx4
+
+
+def linhas_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[tuple[float, float, float, float]]:
+    """23/12: a caixa de cada linha da palavra na tela, já com o giro do bloco: a linha curta de cima não ocupa a largura da de baixo."""
+    rs, torto, _alt = _palavra_tela(props, W, H)
+    meio = ((min(r[0] for r in rs) + max(r[2] for r in rs)) / 2, (rs[0][1] + rs[-1][3]) / 2)
+    return [_girado(r, 2.5, meio) if torto else r for r in rs]
+
+
+def altura_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> float:
+    """23/12: a altura que a letra tem de fato, na unidade de `props.altura`: a palavra comprida é a largura que manda, e pedir menos altura sem
+    saber disto não muda nada."""
+    return _palavra_tela(props, W, H)[2] / H
+
+
+def _palavra_tela(props: dict, W: int, H: int) -> tuple[list[tuple[float, float, float, float]], bool, float]:
+    """(as caixas das linhas sem o giro, se o bloco pousa torto, a altura da maiúscula em px): a conta de palavra_tela.js."""
     cru = str(props.get("texto") or "").strip().upper()
     L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
     F = corte_ou(props, "fonte", ANTON)
@@ -795,15 +815,19 @@ def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tup
         if medido:                                      # nenhum artigo ou preposição sozinho na linha; sem jeito, uma linha só, menor
             pares = [par for par in pares if not any(S.solta(x) for x in par)] or [linhas]
         linhas = min(pares,
-                     key=lambda par: max(largura(par[0], F, 100), largura(par[-1], F, 100)))
+                     key=lambda par: max(largura(par[0], F, 100), largura(par[-1], F, 100))
+                     + (1e5 if props.get("semSolta") == 2 and len(par) > 1 and S.solta(par[0].split()[-1]) else 0))
     px = min(alvo, cabe(linhas))
     pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.18, "tetoTraco": 36} if com_realce else {"contorno": 0.12 if medido else 0.09}) if F != ANTON or medido else 0)
     alt = sum(_alt_desenho(s, F, px * corpo(i, len(linhas))) for i, s in enumerate(linhas)) + vao * (len(linhas) - 1)
     topo = round(H * float(props.get("y") or 0.7) - alt / 2)
     topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * (0.3 if com_realce else 0.06))))      # (o pulo de entrada e o giro ficam na zona)
-    w = max(largura(s, F, px * corpo(i, len(linhas))) for i, s in enumerate(linhas))
-    cx4 = (cx - w / 2 - pd, topo - pd, cx + w / 2 + pd, topo + alt + pd)
-    return _girado(cx4, 2.5) if com_realce and "?" not in cru else cx4
+    out, y = [], float(topo)
+    for i, s in enumerate(linhas):
+        w, h = largura(s, F, px * corpo(i, len(linhas))), _alt_desenho(s, F, px * corpo(i, len(linhas)))
+        out.append((cx - w / 2 - pd, y - pd, cx + w / 2 + pd, y + h + pd))
+        y += h + vao
+    return out, com_realce and "?" not in cru, px * h100 / 100
 
 
 def caixa_palavra_cores(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:

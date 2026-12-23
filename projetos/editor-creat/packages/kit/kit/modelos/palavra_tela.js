@@ -13,6 +13,7 @@
 //   y: centro do bloco em fração da altura (0.70)       altura: alvo da altura das letras em fração da tela (0.09)
 //   letra, corTexto, realce   23/12, a letra do filme (motor/etapas/tipografia.vestir): `realce` = a linha que leva `cor` ("tudo", 0 ou 1),
 //             maior que a outra, que sai em `corTexto`; o bloco entra num pulo e pousa levemente torto (a pergunta, reta)
+//   semSolta: 2 -> 23/12 à noite: a primeira linha também não ACABA em artigo ou preposição («SAL | DE ERVAS», nunca «SAL DE | ERVAS»)
 //   fonte: corte de assets/fonts/fontes.json (22/12, par tipográfico do filme); sem ela, a Anton. A altura das letras é a mesma
 import { corte, fonteCss } from "../fontes.js";
 import { solta } from "../sentido.js";
@@ -31,13 +32,13 @@ function desenho(texto, px, F) {
 }
 
 // melhor quebra em 2 linhas: a que deixa a linha mais larga menor (`semSolta`: nunca um artigo ou preposição sozinho na linha)
-function emDuas(txt, F, semSolta) {
+function emDuas(txt, F, semSolta, inteira) {
   const ps = txt.split(/\s+/);
   let melhor = [txt];
   let wMin = semSolta ? 1e6 : Infinity;      // sem jeito de não deixar uma sozinha: fica numa linha só, menor
   for (let k = 1; k < ps.length; k++) {
     const a = ps.slice(0, k).join(" "), b = ps.slice(k).join(" ");
-    const w = Math.max(desenho(a, 100, F).w, desenho(b, 100, F).w) + (semSolta && (solta(a) || solta(b)) ? 1e6 : 0);
+    const w = Math.max(desenho(a, 100, F).w, desenho(b, 100, F).w) + (semSolta && (solta(a) || solta(b)) ? 1e6 : 0) + (inteira && solta(ps[k - 1]) ? 1e5 : 0);
     if (w < wMin) { wMin = w; melhor = [a, b]; }
   }
   return melhor;
@@ -61,7 +62,7 @@ export default function palavra_tela(ctx, c) {
   // cabe já com o soco de entrada (escala 1,08): nem o 1º quadro sai da zona segura
   const cabe = (linhas) => Math.floor(Math.min(...linhas.map((s, i) => (larg * 0.98) / ENTRA / (corpo(i, linhas.length) * desenho(s, 100, F).w / 100))));
   let linhas = cru.includes("|") ? cru.split("|").map((s) => s.trim()).filter(Boolean).slice(0, 2) : [cru];
-  if (linhas.length === 1 && cabe(linhas) < alvo * 0.8 && /\s/.test(cru)) linhas = emDuas(cru, F, !!p.contorno);
+  if (linhas.length === 1 && cabe(linhas) < alvo * 0.8 && /\s/.test(cru)) linhas = emDuas(cru, F, !!p.contorno, p.semSolta === 2);
   const px = Math.min(alvo, cabe(linhas));
   const ms = linhas.map((s, i) => desenho(s, px * corpo(i, linhas.length), F));
 
