@@ -1004,6 +1004,7 @@ def _rotulos(edl: dict) -> list[dict]:
 
 
 ROTULO_MIN_S = 1.2         # menos que isto ninguém lê a etiqueta
+ETIQUETA_NO_PEITO = (0.44, 0.48, 0.52)      # topo da etiqueta, em frações da altura: abaixo do queixo e acima da legenda
 
 
 def tirar_rotulo_do_rosto(edl: dict, rostos: dict, W: int, H: int) -> list[dict]:
@@ -1024,6 +1025,15 @@ def tirar_rotulo_do_rosto(edl: dict, rostos: dict, W: int, H: int) -> list[dict]
             p["x"] = int(x)
             out.append({"texto": "rotulo", "como": "foi para a direita", "id": m.get("id")})
             continue
+        desceu = m.get("id") in ((edl.get("origem") or {}).get("texto_desceu") or ())
+        # 23/12 (noite): a etiqueta que era o texto grande da direção (`texto_tela.fala_do_texto`) pode ser a oferta ou a data: antes de sair, ela
+        # procura lugar no peito da pessoa, entre o queixo e a legenda
+        livre = next(((x2, y2) for y2 in (ETIQUETA_NO_PEITO if desceu else ()) for x2 in (cx[0], x)
+                      if not any(sobrepoe(TC.caixa_rotulo({**p, "x": x2, "y": y2 * H}, W), r) > 0 for r in [r for _, r in rs] + outros)), None)
+        if livre:
+            p["x"], p["y"] = int(livre[0]), int(livre[1] * H)
+            out.append({"texto": "rotulo", "como": "desceu para baixo do queixo", "id": m.get("id")})
+            continue
         corte = max((float(q["t0"]) for q in edl.get("planos") or [] if float(q["t0"]) <= bate + 1e-3), default=0.0)
         if corte - de >= ROTULO_MIN_S:                         # o plano em que ela entrou tem espaço: sai no corte, antes do rosto
             m["ate"] = round(corte, 3)
@@ -1031,6 +1041,9 @@ def tirar_rotulo_do_rosto(edl: dict, rostos: dict, W: int, H: int) -> list[dict]
         else:
             CAM.tirar(edl, m)
             out.append({"texto": "rotulo", "como": "saiu: ficaria em cima do rosto", "id": m.get("id")})
+            if desceu:
+                av = f"o texto «{p.get('titulo')}» saiu da tela: o rosto ocupa todos os lugares dele, e a fala não diz isso"
+                edl["origem"].setdefault("avisos", []).extend([av] if av not in edl["origem"].get("avisos", []) else [])
     return out
 
 

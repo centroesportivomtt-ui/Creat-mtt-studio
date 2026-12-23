@@ -95,9 +95,9 @@ def _le_sozinho(dito: list[str]) -> bool:
 def fala_do_texto(texto: str, na_palavra: str | None, palavras: list, de: float, fraca=None, *, ate: float | None = None, troca: bool = True,
                   pedido: str = "", nomes=()) -> str | None:
     """O que o texto grande vira quando a fala não diz as palavras dele ali e ele a esconderia. None: fica como está (é dito, com o número por
-    extenso ou não, ou não há fala embaixo dele). "": desce para a etiqueta com o texto INTEIRO e a legenda segue. Outro texto: o trecho dito em
-    que a direção o prendeu («BOTA PRA ASSAR»), só com `troca` (o filme que vende) e só para a frase de efeito: a que o dono escreveu no
-    `pedido` e a que informa alguma coisa (`traz_informacao`) nunca perdem as palavras. `palavras`: [t0, t1, texto]."""
+    extenso ou não; não há fala embaixo dele; ou o dono o escreveu no `pedido`). "": desce para a etiqueta com o texto INTEIRO e a legenda segue.
+    Outro texto: o trecho dito em que a direção o prendeu («BOTA PRA ASSAR»), só com `troca` (o filme que vende) e só para a frase de efeito: a
+    que informa alguma coisa (`traz_informacao`) nunca perde as palavras. `palavras`: [t0, t1, texto]."""
     perto = [w for w in palavras if de - 0.6 <= float(w[0]) < de + 2.6]
     ali = {p for ps in _fichas_ditas([w[2] for w in perto]) for p in ps}
     crus = str(texto).split()
@@ -119,7 +119,9 @@ def fala_do_texto(texto: str, na_palavra: str | None, palavras: list, de: float,
     sob = [w for w in palavras if de - 0.05 <= float(w[0]) < (de + MAXIMO / 2 if ate is None else ate) and not S.vazia(w[2])]
     if sum(1 for w in sob if not all(any(OV._mesma_coisa(p, d) for d in dele) for p in _fichas(w[2]))) < COBRE_PALAVRAS:
         return None                                           # nada que faça falta é dito embaixo dele
-    if not troca or no_pedido(texto, pedido) or traz_informacao(texto, nomes):
+    if no_pedido(texto, pedido):
+        return None                                           # o dono mandou escrever: fica grande, e `overlay.fala_sem_letra` avisa o que ele cobre
+    if not troca or traz_informacao(texto, nomes):
         return ""
     alvo = _fichas(na_palavra)
     ws = sorted((w for w in palavras if de - 0.3 <= float(w[0]) < de + 3.0), key=lambda w: float(w[0]))

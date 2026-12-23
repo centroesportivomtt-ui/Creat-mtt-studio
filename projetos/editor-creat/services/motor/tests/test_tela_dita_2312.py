@@ -221,11 +221,11 @@ def test_oferta_data_e_condicao_nunca_viram_um_pedaco_de_fala(texto, na, fala, f
     assert TT.fala_do_texto(texto, na, _pal(fala), 0.0) == fica
 
 
-def test_o_texto_que_o_dono_escreveu_e_o_de_filme_que_nao_vende_descem_inteiros():
+def test_o_texto_que_o_dono_escreveu_fica_e_o_de_filme_que_nao_vende_desce_inteiro():
     pal = _pal("bota pra grelhar e fica pronto na hora")
     f = lambda **k: TT.fala_do_texto("DIRETO NA CHAMA", "bota pra grelhar", pal, 0.0, **k)      # noqa: E731
     assert f() == "BOTA PRA GRELHAR"
-    assert f(pedido="Escreve na tela «direto na chama», por favor") == "" and f(troca=False) == ""
+    assert f(pedido="Escreve na tela «direto na chama», por favor") is None and f(troca=False) == ""
     assert f(pedido="quero a chama aparecendo") == "BOTA PRA GRELHAR"
     assert TT.fala_do_texto("CHAMA DO SOL", "bota pra grelhar", pal, 0.0, nomes=("Casa do Sol",)) == ""
 
@@ -386,6 +386,19 @@ def test_a_palavra_na_tela_encolhe_ou_espera_para_sair_do_queixo():
     assert any("em cima do rosto" in a or "de cima do rosto" in a for a in avs)
 
 
+@pytest.mark.parametrize("rosto,desceu,como", [((250, 250, 850, 760), True, "peito"), ((250, 250, 850, 760), False, "saiu"), ((60, 250, 960, 1200), True, "avisa")])
+def test_a_oferta_que_desceu_para_a_etiqueta_procura_lugar_antes_de_sair(rosto, desceu, como):
+    e = _edl(_pal("leva três bandejas de carne moída fresca"), [{"id": "r", "modelo": "rotulo", "de": 0.2, "ate": 2.4,
+                                                                "props": {"titulo": "LEVE 3 PAGUE 2", "x": 60, "y": 330, "tam": 56, "fonte": "barlow_cond_black"}}],
+             **({"texto_desceu": ["r"]} if desceu else {}))
+    RO.tirar_rotulo_do_rosto(e, {0.3: [rosto], 1.5: [rosto]}, W, H)
+    if como == "peito":
+        c = TC.caixa_rotulo(e["motion"][0]["props"], W)
+        assert c[1] > rosto[3] and c[3] < 0.6 * H
+    else:
+        assert not e["motion"] and any("LEVE 3 PAGUE 2" in a for a in e["origem"].get("avisos") or []) is (como == "avisa")
+
+
 def test_a_palavra_na_tela_sai_de_cima_do_nome_que_a_cena_mostra():
     e = _com_tela()
     topo = TC.linhas_palavra_tela({**e["motion"][0]["props"], "contorno": "#10223E"})[0][1]
@@ -525,18 +538,18 @@ def test_pelo_resolvedor_a_oferta_e_a_data_ficam_inteiras(dados, texto, na, fala
     def mexe(d):
         d["blocos"][1]["texto_tela"] = [{"texto": texto, "na_palavra": na}]
     e = _pelo_resolvedor(True, mexe, [(2.0, "aqui no Novo Mercado Azul tem carne para o seu churrasco"), (8.0, fala), (14.0, "vem no Novo Mercado Azul")],
-                         "reel com 3 cortes por 50, leve 3 pague 2, sábado 28/12 às 9h")
+                         "reel com 3 cortes por 50, quem leve 3 só pague 2, sábado dia 28/12 às 9h")
     assert _texto(e) == esperado and not OV.fala_sem_letra(e)
 
 
 def test_pelo_resolvedor_o_texto_do_dono_e_o_do_filme_que_nao_vende_ficam_inteiros(dados):
     e = _pelo_resolvedor(True, pedido="Reel do Mercado Azul. Escreve na tela \"DIRETO NA CHAMA\"")
-    assert _texto(e) == ("rotulo", "DIRETO NA CHAMA") and not OV.fala_sem_letra(e)
+    assert _texto(e) == ("palavra_tela", "DIRETO NA CHAMA") and "texto_desceu" not in e["origem"]
 
     def evento(d):
         d.update(tipo_video="evento", modelo="evento-reel")
     e = _pelo_resolvedor(True, evento)
-    assert _texto(e) == ("rotulo", "DIRETO NA CHAMA") and not OV.fala_sem_letra(e)
+    assert _texto(e) == ("rotulo", "DIRETO NA CHAMA") and not OV.fala_sem_letra(e) and e["origem"]["texto_desceu"] == ["texto_B2_0"]
     assert _texto(_pelo_resolvedor(False, evento)) == ("palavra_tela", "DIRETO NA CHAMA")
 
 

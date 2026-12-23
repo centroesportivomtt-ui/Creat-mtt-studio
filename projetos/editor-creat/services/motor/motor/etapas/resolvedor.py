@@ -1518,6 +1518,8 @@ class Resolvedor:
         try:
             from motor.etapas import texto_tela as TT
             self.avisos.extend(a for a in TT.no_edl(edl) if a not in self.avisos)
+            if desceram := sorted(m["id"] for m in edl["motion"] if m.get("modelo") == "rotulo" and m.get("id") in getattr(self, "_desceram", ())):
+                edl["origem"]["texto_desceu"] = desceram
         except Exception as ex:  # noqa: BLE001 - a régua nova nunca derruba a resolução: o texto fica no tempo da direção
             self.avisos.append(f"o texto grande ficou no tempo da direção (erro: {type(ex).__name__})")
 
@@ -4579,7 +4581,7 @@ class Resolvedor:
                         if self.cena_hoje and modelo_tt in ("palavra_tela", "palavra_cores"):
                             # 23/12 (noite; «DIRETO PRO FORNO» por cima de «bota pra assar»): o texto grande que a fala não diz ali calava a legenda
                             # da fala verdadeira. No filme que vende a frase de efeito vira o trecho dito em que a direção a prendeu; o que informa
-                            # (oferta, data, condição), o que o dono escreveu e o texto dos outros filmes descem inteiros para a etiqueta
+                            # (oferta, data, condição) e o texto dos outros filmes descem inteiros para a etiqueta; o que o dono escreveu fica como está
                             from motor.etapas import texto_dito as TD
                             from motor.etapas import texto_tela as TT
                             dito = TT.fala_do_texto(tx, na, self._palavras_filme(L), de, palavra_fraca, ate=min(ate, de + TIPO_DUR["palavra_tela"]),
@@ -4588,6 +4590,8 @@ class Resolvedor:
                             if dito is not None:
                                 self.avisos.append(f"texto de tela «{tx}» ({b['id']}): a fala não diz isso ali; " + (f"foi escrito o que ela diz, «{dito}»" if dito else "ficou na etiqueta do alto, e a legenda segue"))
                                 tx, modelo_tt = dito or tx, modelo_tt if dito else "rotulo"
+                                if not dito:                  # o encaixe procura mais lugares para ela antes de desistir (rostos.tirar_rotulo_do_rosto)
+                                    self.__dict__.setdefault("_desceram", set()).add(f"texto_{b['id']}_{k}")
                                 props_tt["titulo"], self._tt_ant = tx, modelo_tt
                     props_tt = self._props_texto_tela(modelo_tt, tx, props_tt)
                     if modelo_tt in ("palavra_tela", "palavra_cores"):
