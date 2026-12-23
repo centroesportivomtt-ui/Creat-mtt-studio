@@ -18,7 +18,8 @@ from __future__ import annotations
 import numpy as np
 
 from motor.etapas import abafo
-from motor.etapas.montagem.comum import SR, Fontes, ffmpeg, ler_audio
+from motor.etapas.montagem import nivel_som as NIV
+from motor.etapas.montagem.comum import SR, Fontes, ffmpeg, ler_audio, montagem_de_hoje
 
 FOLGA = 0.04
 FADE = 0.025
@@ -201,19 +202,26 @@ def cadeia_radio(x: np.ndarray, vel: float, tmpdir, cfg=None) -> tuple[np.ndarra
     return desessar(y, SR)
 
 
+def nivel_de_referencia(ys: list, sr: int = SR) -> float | None:
+    """O nível do filme: a mediana (pesada pela duração) do nível ativo das peças. None com menos de duas peças que dê para medir."""
+    ok = [(n, len(y)) for y in ys if len(y) >= NIVEL_MIN_S * sr and (n := nivel_ativo_db(y, sr)) is not None]
+    if len(ok) < 2:
+        return None
+    meio, acc = sum(w for _, w in ok) / 2, 0
+    for ref, w in sorted(ok):
+        acc += w
+        if acc >= meio:
+            break
+    return ref
+
+
 def niveis_por_peca(ys: list, sr: int = SR) -> list[float]:
     """Correção (dB) de cada peça para a mesma sonoridade: a diferença do nível ativo dela para a mediana das peças (pesada
     pela duração), no máximo ±NIVEL_MAX_DB, zero abaixo de NIVEL_MORTO_DB e em peça curta demais para medir."""
     niv = [nivel_ativo_db(y, sr) if len(y) >= NIVEL_MIN_S * sr else None for y in ys]
-    ok = [(n, len(y)) for n, y in zip(niv, ys) if n is not None]
-    if len(ok) < 2:
+    ref = nivel_de_referencia(ys, sr)
+    if ref is None:
         return [0.0] * len(ys)
-    ordem = sorted(ok)
-    meio, acc = sum(w for _, w in ordem) / 2, 0
-    for ref, w in ordem:
-        acc += w
-        if acc >= meio:
-            break
     out = []
     for n in niv:
         d = 0.0 if n is None else ref - n
@@ -289,9 +297,14 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
                 misturas[i] = float((v.get("limpeza") or {}).get("mistura", 0.8))
                 medidas[i] = {"antes": None, "depois": None}
     brutos = []
+    hoje = montagem_de_hoje(edl)
     for i, v in enumerate(pecas):
         m = misturas.get(i)
         y = crus[i] if m is None else (m * limpos[i] + (1 - m) * crus[i]).astype(np.float32)
+        if hoje and m:                                     # 23/12: a IA tirava 28 dB de um «aqui» dito baixo: palavra dita não some
+            y, voltaram = NIV.devolver_palavras(crus[i], limpos[i], m, NIV.palavras_da_peca(edl, v), FOLGA, float(v.get("vel", 1.0) or 1.0))
+            if voltaram:
+                rel[i]["palavras_devolvidas"] = voltaram
         brutos.append(abafo.aplicar(y, SR, float(v["s0"]) - FOLGA, v.get("abafa")))      # 22/12: murmúrio colado na palavra
         limpos[i] = None                                   # solta a memória do limpo assim que a peça está pronta
         if m is not None:
@@ -324,7 +337,14 @@ def montar_voz(edl: dict, fontes: Fontes, tmpdir, cfg=None, progresso=None) -> t
         # 3b) nivelamento: cada peça para a mesma sonoridade (±3 dB no máximo) e a voz inteira de volta ao alvo de -17 LUFS (a
         # compressão tirou nível; a cama e o ducking do mix contam com ele); por fim, o `ganho_db` pedido no EDL
         corr = niveis_por_peca(ys)
-        ys = [y * 10 ** (c / 20) for y, c in zip(ys, corr)]
+        ref = nivel_de_referencia(ys) if hoje else None
+        if hoje and ref is None and len(ys) == 1:          # um depoimento inteiro numa peça só: as frases se acertam pelo nível dele
+            ref = nivel_ativo_db(ys[0])
+        for i, c in enumerate(corr):                       # 23/12: peça com mais de uma frase é nivelada frase a frase, e o ganho troca na pausa
+            curva, por_frase = NIV.curva_das_frases(ys[i], ref) if ref is not None else (None, [])
+            ys[i] = ys[i] * (10 ** (c / 20) if curva is None else curva)
+            if por_frase:
+                rel[i]["frases_db"] = por_frase
         tudo = np.concatenate(ys).astype(np.float64)
         if len(tudo) < int(0.5 * SR):
             tudo = np.tile(tudo, int(np.ceil(0.5 * SR / max(1, len(tudo)))) + 1)
