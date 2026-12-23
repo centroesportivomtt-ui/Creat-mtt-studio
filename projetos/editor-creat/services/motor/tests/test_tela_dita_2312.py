@@ -561,3 +561,11 @@ def test_pelo_resolvedor_o_perfil_no_fecho_nao_muda(dados):
                                       (14.0, "vem na Barbearia Navalha")], "reel da Navalha", "Navalha")
     cta = " ".join(next(m for m in e["motion"] if m["id"] == "fecho")["props"]["cta"]).replace("*", "")
     assert "@navalha" in cta and "Barbearia" not in cta and "BARBEARIA" not in _texto(e)[1]
+
+
+def test_a_palavra_dita_quando_o_texto_sai_nao_passa_na_frente_das_adiadas():
+    """23/12: «é especial pra» esperava o texto grande sair e «churrasco», dito na mesma hora, era desenhado antes: «CHURRASCO É ESPECIAL PRA»."""
+    pal = [[1.0, 1.1, "é", 0, 2], [1.1, 1.4, "especial", 0, 0], [1.4, 1.6, "pra", 0, 0], [1.6, 2.0, "churrasco", 0, 0], [2.4, 2.8, "leva", 0, 2]]
+    out = OV.adiar_sob_texto({}, pal, {1.0: 1.65, 1.1: 1.651, 1.4: 1.652})
+    assert [w[2] for w in sorted(out, key=lambda w: w[0])] == ["é", "especial", "pra", "churrasco", "leva"]
+    assert out[3][0] < 1.7 and out[4] == pal[4] and OV.adiar_sob_texto({}, pal, {}) is pal
