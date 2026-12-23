@@ -757,6 +757,10 @@ def etapa_montagem(ctx) -> dict:
         broll_frase.limpar_apoio_substituido(ctx.con, arm, p, v)
     except Exception as e:  # noqa: BLE001 - arrumação de apoio nunca derruba a montagem
         print(f"[montagem] arrumação do apoio de fora falhou: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    try:                                                    # 23/12: o título saiu? a legenda que esperava por ele volta
+        ROSTOS.devolver_palavras_do_titulo(edl)
+    except Exception as e:  # noqa: BLE001 - melhoria: sem ela o filme sai como estava
+        print(f"[montagem] a legenda do título não voltou: {type(e).__name__}: {str(e)[:160]}", flush=True)
     # 21/12 (prova 14): número na tela que nem a fala nem o pedido dizem sai antes da verificação de fatos (de graça)
     from motor.etapas import numero_sem_fonte
     numero_sem_fonte.aplicar(edl, pedido=_contexto(ctx, arm, p))
