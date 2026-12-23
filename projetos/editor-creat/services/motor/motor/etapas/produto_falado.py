@@ -765,12 +765,25 @@ def adiantar_produto(edl: dict, analise_de) -> list[str]:
         lim = min(float(k["t1"]) + 0.5, float((an.get("midia") or {}).get("duracao") or 0) - 0.1)
         s0 = max(float(k["t0"]), min(float(q["s0"]), lim - leva))
         a0, a1 = float(q["s0"]), float(q["s0"]) + (float(q["t1"]) - float(q["t0"])) * vel      # o que já estava no filme; no resto, nada de boca falando
+        troca = [(float(q["t0"]), t)]
         if s0 + leva > lim + 1e-6 or any(min(b, y) - max(a, x) > 0.05 for a, b in _boca_falando(an) for x, y in ((s0, a0), (a1, s0 + leva))):
-            continue
+            # 23/12 (noite): esticar traria a boca falando outra coisa. A cobertura vem inteira para a palavra, e quem fala volta mais cedo, em sincronia
+            r = planos[i + 2] if i + 2 < len(planos) else None
+            fim = round(t + float(q["t1"]) - float(q["t0"]), 4)
+            if r is None or r.get("rampa") or r.get("janela") or abs(float(r["t0"]) - float(q["t1"])) > 0.02 \
+                    or not any(emenda(v, r) and float(v["t0"]) - 0.02 <= fim and float(v["t1"]) >= float(r["t0"]) - 0.02 for v in edl.get("voz") or []):
+                continue
+            s0, troca = float(q["s0"]), [*troca, (float(q["t1"]), fim)]
+            r["s0"] = round(float(r["s0"]) - (float(r["t0"]) - fim) * float(r.get("vel") or 1.0), 4)
+            r["t0"] = q["t1"] = fim
+            kf = r.get("enquadre") or []
+            if kf and max(k[1] for k in kf) > 1.02:             # o quadro foi medido no pedaço de antes: no que entrou agora ele cortaria o rosto
+                r["enquadre"] = [[0, 1.0, *kf[0][2:4]], [1, 1.04, *kf[0][2:4]]]
         for lista in ("fx", "sfx"):
             for x in edl.get(lista) or []:
-                if abs(float(x.get("t") or -9) - float(q["t0"])) < 0.05:
-                    x["t"] = round(t, 3)
+                novo = next((b for a, b in troca if abs(float(x.get("t") or -9) - a) < 0.05), None)
+                if novo is not None:
+                    x["t"] = round(novo, 3)
         p["t1"], q["t0"], q["s0"] = t, t, round(s0, 4)
         avisos.append(f"o plano {q['id']} entrou {_br(anda)} s antes: mostra o que «{pr.get('titulo') or pr.get('texto')}» diz")
     return avisos
