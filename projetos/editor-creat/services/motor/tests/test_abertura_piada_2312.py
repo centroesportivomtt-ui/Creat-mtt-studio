@@ -342,6 +342,13 @@ def _so_sorri(desc="colega", emocao="AUGE: humor·energia 3·sorri", **cena):
     return fala, _clipe("a002", None, 0.2, dur=5.0, cena={"t0": 0.5, "t1": 4.5, "tipo": "impacto", "desc": desc, "nota": 4, "emocao": emocao, **cena})
 
 
+def test_medida_do_rosto_que_quebra_nao_para_o_filme(resolver):
+    """23/12, no ar: a biblioteca de imagem do servidor não tinha uma função e a direção já paga parava no meio."""
+    def quebra(aid):
+        raise AttributeError("module 'cv2' has no attribute 'CascadeClassifier'")
+    assert resolver([*_so_sorri()], mov={"_rosto": quebra})["planos"] == resolver([*_so_sorri()], mov={})["planos"]
+
+
 def test_a_reacao_de_outra_pessoa_e_rosto_inteiro_de_olhos_abertos_e_sem_mostrar_a_marca(resolver):
     """23/12 (açougue, 52,3 s): o auge da piada cortava para o colega de olhos fechados, abrindo o jaleco para mostrar a camisa da loja."""
     olhos = lambda aberto: {"_rosto": lambda aid: [(k * 0.5, 500.0, 95.0, aberto or aid != "a002") for k in range(40)]}      # noqa: E731

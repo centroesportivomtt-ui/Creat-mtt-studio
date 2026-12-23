@@ -6,6 +6,7 @@ fala em vel_fala (atempo), blocos começando na batida da trilha, legenda só co
 """
 from __future__ import annotations
 
+import logging
 import os
 
 import difflib
@@ -28,6 +29,8 @@ from motor import itens_pedido as PA_ITENS
 from motor.etapas.montagem import formatos as FMT
 from motor.etapas.montagem.comum import interp_kf
 from motor.etapas.catalogo import EQUIPE, norm, tokens
+
+log = logging.getLogger("motor.resolvedor")
 
 LETRA = "a-zà-öø-ÿ"
 
@@ -2725,7 +2728,11 @@ class Resolvedor:
         memo = self.__dict__.setdefault("_capa_memo", {})
         if cid not in memo:
             medir = self.mov.get("_rosto")
-            ms = medir(self.clipe[cid]["arquivo"]) if medir and not self.clipe[cid].get("_apoio") else []
+            try:
+                ms = medir(self.clipe[cid]["arquivo"]) if medir and not self.clipe[cid].get("_apoio") else []
+            except Exception as e:  # noqa: BLE001 - 23/12: a medida é um capricho a mais; uma falha nela parava a direção já paga
+                log.warning("medida do rosto de %s não saiu: %s: %s", cid, type(e).__name__, str(e)[:160])
+                ms = []
             meio = lambda k: sorted(m[k] for m in ms)[len(ms) // 2] or 1.0      # noqa: E731
             memo[cid] = [(t, min(n / meio(1) / self.CAPA_NITIDEZ, z / meio(2) / self.CAPA_LUZ)) for t, n, z, *_ in ms] if len(ms) >= 3 else []
             self.__dict__.setdefault("_olhos_memo", {})[cid] = [(m[0], m[3]) for m in ms if len(m) > 3 and m[3] is not None]
