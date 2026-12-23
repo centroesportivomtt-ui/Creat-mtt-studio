@@ -192,14 +192,64 @@ def test_completar_regioes_pela_visao_com_custo_e_cache(tmp_path, visao_falsa):
     assert len(visao_falsa.chamadas) == 1 and len(visao_falsa.livro) == 1 and edl2["efeitos"][0]["quad"]
 
 
-def test_completar_regioes_nao_pergunta_quando_o_detector_acha(tmp_path, visao_falsa):
+def _edl_da_azul():
+    return {"projeto": "p_t", "formato": {"w": W, "h": H, "fps": FPS}, "duracao": 1.0, "fx": [], "motion": [],
+            "efeitos": [{"id": "e1", "tipo": "janela_tela", "de": 0.0, "ate": 1.0, "plano": "P1", "quad": None, "brilho": 0.0, "reflexo": 0.0,
+                         "conteudo": {"fonte": "c", "s0": 0}}],
+            "planos": [{"id": "P1", "t0": 0.0, "t1": 1.0, "fonte": "C01", "s0": 0.0}]}
+
+
+def test_a_tela_do_detector_so_vale_se_a_visao_nao_negar(tmp_path, monkeypatch, visao_falsa):
+    """23/12 (açougue v15 a v20): o detector inventou uma tela no mármore da bancada e o vídeo pedido foi colado ali, sem ninguém ver."""
     JV = visao_falsa.JV
     arq = _video(tmp_path, "a.mp4", [_quadro_azul()] * 30)
-    edl = {"formato": {"w": W, "h": H, "fps": FPS}, "duracao": 1.0,
-           "efeitos": [{"id": "e1", "tipo": "janela_tela", "de": 0.0, "ate": 1.0, "plano": "P1", "quad": None}],
-           "planos": [{"id": "P1", "t0": 0.0, "t1": 1.0, "fonte": "C01", "s0": 0.0}]}
-    rel = JV.completar_regioes(edl, {"P1": {"arquivo": arq}}, visao_falsa.cfg)
-    assert "detector" in rel[0]["decisao"] and edl["efeitos"][0]["quad"] is None and not visao_falsa.chamadas
+    q, _ = JV.EFE.detectar_janela_estavel([_quadro_azul()] * 3)
+    certo = [[float(x) / W, float(y) / H] for x, y in q]
+    resp = {}
+    monkeypatch.setattr(JV, "perguntar", lambda *a: (visao_falsa.chamadas.append(1) or resp["r"], {"custo_usd": 0.003}))
+
+    def rodar(r, nome, **k):
+        resp["r"] = r
+        edl = _edl_da_azul()
+        edl["planos"][0]["fonte"] = nome                      # outra fonte: outra pergunta (o cache é por fonte e tempo)
+        return JV.completar_regioes(edl, {"P1": {"arquivo": arq}}, visao_falsa.cfg, **k)[0], edl["efeitos"][0], edl
+    # a visão confirma: fica como era (a composição refaz a detecção)
+    rel, e, _ = rodar({"achou": True, "cantos": certo, "confianca": 0.9}, "A")
+    assert rel["decisao"].startswith("o detector acha") and e["quad"] is None and not e.get("sem_tela")
+    # a visão nega: a região inventada cai; com as camadas à mão o vídeo abre num cartão
+    rel, e, edl = rodar({"achou": False, "cantos": [], "confianca": 0.9}, "B")
+    assert e["sem_tela"] is True and not e.get("quad") and "não tem janela/tela" in rel["decisao"]
+    canto = [[0.05, 0.1], [0.45, 0.1], [0.45, 0.4], [0.05, 0.4]]
+    monkeypatch.setattr(JV, "ocupado_no_trecho", lambda *a, **k: (np.zeros((H // 8, W // 8), bool), ""))
+    monkeypatch.setattr(JV.EFE, "lugar_do_cartao", lambda *a, **k: (canto, ""))
+    rel, e, _ = rodar({"achou": False, "cantos": [], "confianca": 0.9}, "B", camadas={"dir": None})
+    assert e.get("cartao") is True and e["quad"] == canto, rel
+    # a visão vê a tela em outro lugar: vale o dela
+    rel, e, _ = rodar({"achou": True, "cantos": [[0.02, 0.8], [0.2, 0.8], [0.2, 0.95], [0.02, 0.95]], "confianca": 0.9}, "C")
+    assert e["quad"][0] == pytest.approx([0.02, 0.8], abs=1e-2)
+    # a visão fora do ar: vale o detector, como antes
+    monkeypatch.setattr(JV, "perguntar", lambda *a: (_ for _ in ()).throw(TimeoutError("fora")))
+    rel, e, _ = rodar({}, "D")
+    assert rel["decisao"].startswith("o detector acha") and not e.get("sem_tela")
+    # o master de um filme aprovado antes desta regra faz o que o filme fez, sem perguntar
+    n = len(visao_falsa.chamadas)
+    monkeypatch.setattr(JV, "perguntar", lambda *a: (visao_falsa.chamadas.append(1) or {"achou": False, "cantos": []}, {"custo_usd": 0.003}))
+    rel, e, _ = rodar({}, "E", prontas=[{"id": "e1", "decisao": "o detector acha a janela (a composição refaz o mesmo)"}])
+    assert not e.get("sem_tela") and len(visao_falsa.chamadas) == n
+    # no filme a visão falhou e valeu o detector; no filme a visão negou: o master repete a decisão, sem nova pergunta
+    rel, e, _ = rodar({}, "F", prontas=[{"id": "e1", "decisao": "o detector acha a janela (a composição refaz o mesmo)", "visao": {"motivo": "a visão não respondeu"}}])
+    assert not e.get("sem_tela") and len(visao_falsa.chamadas) == n
+    rel, e, _ = rodar({}, "G", prontas=[{"id": "e1", "decisao": "o detector achou uma região lisa, mas a visão diz que a cena não tem janela/tela"}])
+    assert e["sem_tela"] is True and len(visao_falsa.chamadas) == n
+
+
+def test_a_composicao_nao_procura_tela_que_a_visao_negou(tmp_path):
+    from motor.etapas.montagem.comp import compor
+    arq = _video(tmp_path, "a.mp4", [_quadro_azul()] * 30)
+    edl = _edl_da_azul()
+    edl["efeitos"][0]["sem_tela"] = True
+    r = compor(edl, {"P1": {"arquivo": arq}, "e1~janela": {"arquivo": arq}}, None, None, tmp_path / "f.mp4", crf=20, partes=1)
+    assert r["efeitos"][0].get("feito") is not True and "nenhuma janela/tela" in r["efeitos"][0]["decisao"]
 
 
 def test_visao_sem_janela_tambem_fica_no_cache(tmp_path, monkeypatch, visao_falsa):

@@ -228,6 +228,7 @@ def sem_contagem_do_filme(edl: dict, pal: list, marcas) -> list:
 # saía com 55 páginas no lugar de 49, a letra de 70 para 92 px e a palavra grande na testa do açougueiro, sem ninguém olhar.
 LEITURA_NOVA = "2212"
 LEITURA_ANTES = "antes"
+ALGOS_2212, OLHAR_2212 = ("tr4", "tr5"), "2212"
 ALGOS_DE_ANTES = ("tr1", "tr2", "tr3")                      # `rostos.ALGO` até a manhã de 22/12
 
 
@@ -238,6 +239,14 @@ def regua_de_antes(edl: dict) -> bool:
     if lg.get("leitura"):
         return lg.get("leitura") == LEITURA_ANTES
     return ((edl.get("origem") or {}).get("texto_rosto") or {}).get("algo") in ALGOS_DE_ANTES
+
+
+def olhar_de_antes(edl: dict) -> bool:
+    """23/12: o filme encaixado em 22/12 (passo tr4 ou tr5) foi aprovado com a legenda em escada, sem cor e com o título
+    acompanhado. O master 4K e o conserto pontual dele saem como o dono aprovou; a linha reta e centrada, a palavra em cor e o
+    título sozinho valem para filme novo. A marca (`origem.olhar_legenda`) fica no EDL porque o encaixe seguinte troca o `algo`."""
+    o = edl.get("origem") or {}
+    return regua_de_antes(edl) or o.get("olhar_legenda") == OLHAR_2212 or (o.get("texto_rosto") or {}).get("algo") in ALGOS_2212
 
 
 def _paginas_contadas(pal: list, por_pagina: int = CINETICA_POR_PAGINA) -> list[list]:
@@ -357,7 +366,7 @@ def fora_do_cartao(pal: list, cartoes: list, marcas=None, sobras: bool = True) -
 # palavra só («VARIEDADE», «CHEGA · CONVERSA · ENTREGA»). E quando tirar deixaria um nome partido («no Smart | SUPER KAL», «uma
 # boa | CARNE FRESCA», «CARNE FRESCA | do dia») ou um pedaço de frase que não se sustenta («hoje | A CARNE FRESCA»), também não
 # tira nada: a palavra repetida é o defeito menor. Só na régua de hoje (`regua_de_antes`).
-TEXTO_QUE_DIZ = {"rotulo": ("titulo", "sub")}                # modelo -> campos escritos na tela (os de COBRE_LEGENDA já cobrem tudo)
+TEXTO_QUE_DIZ = {"rotulo": ("titulo", "sub"), "texto_objeto": ("texto",)}                # modelo -> campos escritos na tela (os de COBRE_LEGENDA já cobrem tudo)
 _SEPARA_TEXTO = r"[·•|/\n]+|\s[-–—]+\s"                      # «CHÃ DE FORA · LOMBO»: dois textos, cada um com a sua fala
 _COLA_NO_NOME = frozenset(x for x in S.LIGA_FRENTE if x not in ("e", "ou", "mas", "nem", "que", "se", "me", "te", "lhe", "não", "é", "tá"))
 _NOME_SEGUE = frozenset(("de", "do", "da", "dos", "das"))   # «carne fresca DO dia»: o nome não acabou
@@ -436,6 +445,31 @@ def _sequencias_ditas(seg: list, falas: list, L: list, k0: int, k1: int) -> list
     return out
 
 
+_GESTO = frozenset(("abraço", "abraços", "abraco", "beijo", "beijos", "aperto", "sorriso"))      # têm foto na prateleira, mas não se vendem
+
+
+def palavras_que_vendem(edl: dict, g: list) -> list[int]:
+    """23/12, a régua do filme aprovado da produção («DA CEIA DO NATAL», «NO SMART SUPER KAL», «UMA BATATINHA DO LADO»): em cada página,
+    a palavra que nomeia o que se vende sai na cor de destaque, no tamanho da linha. Uma por página: a marca inteira (as palavras do
+    nome da casa seguidas) ou, sem ela, a coisa concreta mais comprida, com o nome composto inteiro («coxão duro»). Filme com o apoio nome + preço na tela: nenhuma (um estilo só
+    para produto, `sem_destaque_de_oferta`). -> índices em `g`."""
+    from motor.apoio_externo.regras import coisa_concreta, nome_composto
+    if any(str(m.get("id") or "").startswith(("oferta_", "preco_")) for m in edl.get("motion") or [] if isinstance(m, dict)):
+        return []
+    o = edl.get("origem") or {}
+    marca = o.get("marca") if isinstance(o.get("marca"), dict) else {}
+    casa = {S.nu(p) for t in (marca.get("nome"), *[m["props"].get("cargo") for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") == "chip"
+                                                    and isinstance(m.get("props"), dict)]) if t for p in re.split(r"[\s·•|]+", str(t)) if S.nu(p)}
+    nomes = casa & {S.nu(x) for x in o.get("legenda_nomes") or []}
+    if nomes:                                                 # «Smart Super Kal»: o nome conhecido e o que anda colado nele no nome da casa
+        com = [k for k, w in enumerate(g) if S.nu(w[2]) in casa and S.maiuscula(str(w[2]))]
+        if any(S.nu(g[k][2]) in nomes for k in com):
+            return com
+    cand = [[k] for k, w in enumerate(g) if not S.vazia(w[2]) and not S.tem_digito(w[2]) and S.nu(w[2]) not in _GESTO and coisa_concreta(w[2])]
+    cand += [list(range(a, b)) for a in range(len(g)) for b in range(a + 2, min(len(g), a + 4) + 1) if nome_composto([w[2] for w in g[a:b]])]
+    return max(cand, key=lambda ks: (sum(len(S.nu(g[k][2])) for k in ks), -ks[0])) if cand else []
+
+
 def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
     """Índices de `pal` (em ordem de tempo) que não são desenhados na legenda porque um texto de tela os escreve enquanto são
     ditos (ver acima): a sequência, o artigo ou a preposição colados antes dela e o «né» colado depois. `marcas`: as de
@@ -455,7 +489,11 @@ def ditas_na_tela(edl: dict, pal: list, marcas=None, fora=()) -> set[int]:
     def sustenta(a: int, b: int) -> bool:
         return b - a >= DITA_RESTO_PALAVRAS and sum(1 for x in range(a, b) if not falas[x][1]) >= DITA_RESTO_CONTEUDO
 
-    for m in edl.get("motion") or []:
+    # 23/12 (açougue): a palavra que sai da boca («PEGA MARIDO», efeito texto_objeto) também é texto de tela: a legenda não a repete
+    voam = [{"modelo": "texto_objeto", "de": x.get("de"), "ate": x.get("ate"), "props": {"texto": x.get("texto")}}
+            for x in edl.get("efeitos") or [] if isinstance(x, dict) and x.get("tipo") == "texto_objeto" and x.get("sentido") != "entra"
+            and not olhar_de_antes(edl)]                      # (o que ENTRA na cabeça some antes de a palavra ser dita: a legenda a escreve)
+    for m in [*(edl.get("motion") or []), *voam]:
         if not isinstance(m, dict) or m.get("modelo") not in TEXTO_QUE_DIZ:
             continue
         try:
@@ -768,7 +806,7 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
         paginas.append(atual)
     # página só de palavras vazias ("e" que sobrou quando a chave seguinte caiu sob o cartão) não é desenhada: seria texto solto
     paginas = [g for g in paginas if not all((S.vazia if nova else _curta_antes)(w[2]) for w in g)]
-    camadas, antes = [], 0.0
+    camadas, antes, antigo_olhar = [], 0.0, olhar_de_antes(edl)
     for n, g in enumerate(paginas):
         de = max(0.0, nasce_pagina(g, not nova) - 0.05, antes)        # nunca duas páginas no ar ao mesmo tempo
         lim = nasce_pagina(paginas[n + 1], not nova) if n + 1 < len(paginas) else dur
@@ -802,7 +840,10 @@ def camadas_legenda_cinetica(edl: dict, pal: list) -> list[dict]:
             props["letras"] = True
         if est:                                               # 16/12 (onda 8): estilo do acervo por cima (tamanho, cor da chave...)
             props.update({k: v for k, v in est.items() if k != "porPagina"})
-        if nova and not props.get("caixa"):
+        if nova and not antigo_olhar and not any(w.get("chave") for w in palavras) and not so_gancho:
+            for k in palavras_que_vendem(edl, g):             # 23/12: a palavra que vende, na cor, no mesmo tamanho
+                palavras[k]["cor"] = True
+        if nova and not antigo_olhar and not props.get("caixa"):
             # 23/12 (açougue v18 contra o filme aprovado): linha reta e caixa alta. A produção reprovou a legenda «minúscula» e, a
             # 92 px, o degrau da segunda palavra lia como desalinho. O estilo que traz a própria `caixa` continua mandando
             props["reta"] = True

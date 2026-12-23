@@ -39,7 +39,8 @@ import numpy as np
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
 
-ALGO = "tr6"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás; tr4 = aperto da legenda no plano em que a letra de leitura não cabe fora do rosto; tr5 = no aperto a letra menor é a última saída (um tamanho só no filme); tr6 = a legenda não fica colada no rótulo (respiro; se não há outro lugar, espera ele sair)
+ALGO = "tr7"                # 16/12: tr2 = altura alinhada aos cortes + cor do destaque pelo contraste; 22/12: tr3 = reserva na frente do título de trás; tr4 = aperto da legenda no plano em que a letra de leitura não cabe fora do rosto; tr5 = no aperto a letra menor é a última saída (um tamanho só no filme); tr6 = a legenda não fica colada no rótulo (respiro; se não há outro lugar, espera ele sair); tr7 = o título da abertura fica sozinho
+TITULO_SOZINHO_MIN, TITULO_SOZINHO_MAX = 0.8, 3.5
 ALGO_ANTES = "tr3"          # o passo de antes de 22/12: o filme antigo já encaixado por ele não é encaixado de novo (sai igual)
 EPS = 0.004                # cobertura abaixo disto é zero (borda de sombra)
 PASSO_GANCHO = 0.45        # amostra do título a cada 0,45 s
@@ -477,7 +478,9 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     antigo = OV.regua_de_antes(edl)
     if antigo and isinstance(edl.get("legendas"), dict) and not edl["legendas"].get("leitura"):
         edl["legendas"]["leitura"] = OV.LEITURA_ANTES
-    vale = (ALGO, ALGO_ANTES) if antigo else (ALGO,)
+    elif OV.olhar_de_antes(edl):
+        origem["olhar_legenda"] = OV.OLHAR_2212          # 23/12: o filme aprovado em 22/12 continua com a legenda que foi aprovada
+    vale = (ALGO, ALGO_ANTES) if antigo else (ALGO, *OV.ALGOS_2212) if origem.get("olhar_legenda") == OV.OLHAR_2212 else (ALGO,)
     if ant.get("algo") in vale and ant.get("marca") and ant.get("marca") == marca(edl, ant.get("algo")):
         return {"pulado": True, "motivo": "já encaixado"}
     fmt = edl.get("formato") or {}
@@ -641,10 +644,23 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # altura, a legenda ainda toca o título que este passo moveu, ela espera o título sair (ele já diz o que a fala diz) e a
     # altura do resto do filme é decidida de novo, sem as palavras que saíram
     leg_titulo = None
-    if tem_leg and g is not None and como_g is not None and not g.get("atras") and legenda_toca_o_titulo(OV, edl, g, W, H):
+    # 23/12 (o filme aprovado da produção): o título da abertura fica SOZINHO na tela. A legenda colada em cima dele (quatro linhas de
+    # dois estilos) lia como amontoado. Título comprido (mais de 3,5 s) segue a regra de antes: só espera se tocar nele
+    # O preço dito junto com o título não some da tela (biscoito: «a partir de 39 | centavos»): com número na fala, a regra de antes
+    ditas = [w for w in (leg_orig or {}).get("palavras") or [] if g is not None and float(g["de"]) - 0.05 <= float(w[0]) < float(g["ate"])]
+    sozinho = (g is not None and not g.get("atras") and not OV.olhar_de_antes(edl) and not any(OV.S.tem_digito(w[2]) for w in ditas)
+               and TITULO_SOZINHO_MIN <= float(g["ate"]) - float(g["de"]) <= TITULO_SOZINHO_MAX)
+    if tem_leg and g is not None and not g.get("atras") and (sozinho or (como_g is not None and legenda_toca_o_titulo(OV, edl, g, W, H))):
         de_g, ate_g = float(g["de"]), float(g["ate"])
         todas = leg_orig.get("palavras") or []                # (22/12: a marca de fim de frase da palavra tirada passa para a seguinte)
-        fica = OV.S.sem_palavras(todas, {k for k, w in enumerate(todas) if de_g - 0.05 <= float(w[0]) < ate_g})
+        sai = {k for k, w in enumerate(todas) if de_g - 0.05 <= float(w[0]) < ate_g}
+        if not OV.regua_de_antes(edl):                        # a unidade do número que saiu sai com ele («39 | centavos é o nosso»)
+            while sai and max(sai) + 1 < len(todas) and OV.S.tem_digito(todas[max(sai)][2]) | (OV.S.nu(todas[max(sai)][2]) == "e" and OV.S.tem_digito(todas[max(sai) - 1][2])):
+                k = max(sai) + 1
+                if not (OV.S.tem_digito(todas[k][2]) or OV.S.nu(todas[k][2]) in OV._UNIDADE_DE_PRECO | {"e"}) or float(todas[k][0]) - float(todas[k - 1][1]) > 0.6:
+                    break
+                sai.add(k)
+        fica = OV.S.sem_palavras(todas, sai)
         tiradas = len(todas) - len(fica)
         if tiradas:
             edl["legendas"] = {**leg_orig, "palavras": fica}

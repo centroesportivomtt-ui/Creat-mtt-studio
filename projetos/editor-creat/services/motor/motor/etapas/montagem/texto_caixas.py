@@ -261,12 +261,16 @@ def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
     return pags
 
 
+AR_RETA = 0.1          # 23/12: o ar a mais no espaço dentro da unidade (word-spacing do kit) com `reta` e a Inter Black apertada
+
+
 def largura_maior_cinetica(props: dict) -> float:
     """22/12 (piso de leitura): a largura, em px a 100 px de corpo, da unidade comum mais larga da camada (a chave tem a conta dela).
     O overlay usa para o piso do tamanho nunca passar da largura útil."""
     F = corte_ou(props, "fonte", INTER_BLACK)
     ls = -0.035 if F == INTER_BLACK else _em(props.get("espaco"))
-    return max((largura(w["t"], F, 100, ls) for pag in paginas_cineticas_kit(props) for w in pag if not w["chave"]), default=0.0)
+    ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
+    return max((largura(w["t"], F, 100, ls) + 100 * ar * w["t"].count(" ") for pag in paginas_cineticas_kit(props) for w in pag if not w["chave"]), default=0.0)
 
 
 def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dict]:
@@ -283,9 +287,10 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     F = corte_ou(props, "fonte", INTER_BLACK)           # 22/12: o corte do estilo; sem ele, a Inter Black apertada de sempre
     FK = corte_ou(props, "fonteChave", F) if F != INTER_BLACK else INTER_BLACK
     ls, lsK = (-0.035, -0.055) if F == INTER_BLACK else (_em(props.get("espaco")), _em(props.get("espacoChave"), _em(props.get("espaco"))))
-    balanco = 0.7 if F == INTER_BLACK or props.get("balanco") is None else float(props["balanco"])
+    balanco = (0.0 if props.get("reta") else 0.7) if F == INTER_BLACK or props.get("balanco") is None else float(props["balanco"])
     gira = 0.0 if F == INTER_BLACK else max(-4.0, min(4.0, float(props.get("inclinar") or 0)))
     hb, passo, degrau, folgaK, vao = tam * 1.08, tam * 1.12, (0.0 if props.get("reta") else tam * 0.22), tam * 0.12, tam * 0.32
+    ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
     out = []
     pags = paginas_cineticas_kit(props)
     for n, pag in enumerate(pags):
@@ -303,7 +308,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
                     linha, fora = float(cortes()[FK]["sobe"]) - 0.12, traco_estilo(sk, props) / 2
                     w["ar"] = (max(0.0, (ta - linha) * sk + fora), max(0.0, (td - (0.96 - linha)) * sk + fora))
             else:
-                w["w"], w["h"] = largura(w["t"], F, tam, ls), hb
+                w["w"], w["h"] = largura(w["t"], F, tam, ls) + ar * tam * w["t"].count(" "), hb
 
         def em_linhas(ws):
             linhas = []

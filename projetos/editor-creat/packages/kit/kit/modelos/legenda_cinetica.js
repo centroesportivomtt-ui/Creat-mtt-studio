@@ -57,7 +57,7 @@ export default async function legenda_cinetica(ctx, c) {
   const F = corte(e.fonte), FK = corte(e.fonteChave) ?? F;
   const fonte = (ehK, px) => { const f = ehK ? FK : F; return f ? fonteCss(f, px) : `900 ${px}px 'Inter'`; };
   const corBase = corDoNome(e.cor, "#FFFFFF"), ctBase = e.corContorno ?? contornoPara(corBase);
-  const gira = Math.max(-4, Math.min(4, e.inclinar ?? 0)), balanco = e.balanco ?? 0.7;
+  const gira = Math.max(-4, Math.min(4, e.inclinar ?? 0)), balanco = e.balanco ?? (p.reta ? 0 : 0.7);   // 23/12: `reta` = centrada
   // 23/12 (açougue v18 contra o filme aprovado da produção): `reta` = linha reta e caixa alta. A 92 px o degrau de 20 px lia como
   // desalinho e a produção reprovou a legenda «minúscula»; o filme feito à mão usa caixa alta, na mesma altura. Estilo com `caixa`
   // própria continua mandando; filme antigo não traz `reta` e sai como saía.
@@ -74,7 +74,7 @@ export default async function legenda_cinetica(ctx, c) {
     const m = t.match(/^\*(.+)\*([,;:!?.]*)$/);
     if (m) { chave = true; t = m[1] + m[2]; }
     const cru = t.startsWith("~"); if (cru) t = t.slice(1);
-    return { t: cru ? t : e.fonte || reta ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
+    return { t: cru ? t : e.fonte || reta ? naCaixa(t, chave) : emCaixa(t, "baixa"), b: t, cor: !!w.cor, i: +(w.i ?? w.start), f: +(w.f ?? w.end), chave };
   }).filter((w) => w.t && Number.isFinite(w.i)).sort((a, b) => a.i - b.i);
   if (!cruas.length) return;
   cruas.forEach((w) => { if (!Number.isFinite(w.f) || w.f <= w.i) w.f = w.i + 0.25; });
@@ -90,8 +90,8 @@ export default async function legenda_cinetica(ctx, c) {
     const g = colas(pag, COLA), lista = [];
     for (let k = 0; k < pag.length; k++) {
       const w = pag[k].o;
-      if (g[k]) { const nx = pag[k + 1].o; lista.push({ t: w.t + " " + nx.t, i: w.i, f: nx.f, chave: false }); k++; }
-      else lista.push({ t: w.t, i: w.i, f: w.f, chave: w.chave });
+      if (g[k]) { const nx = pag[k + 1].o; lista.push({ t: w.t + " " + nx.t, i: w.i, f: nx.f, chave: false, partes: [w, nx] }); k++; }
+      else lista.push({ t: w.t, i: w.i, f: w.f, chave: w.chave, partes: [w] });
     }
     return lista;
   });
@@ -100,12 +100,15 @@ export default async function legenda_cinetica(ctx, c) {
   // a página nunca nasce com uma curta sozinha: ela espera a seguinte (só acontece quando a seguinte é a chave)
   paginas.forEach((pag) => { if (pag.length > 1 && curta(pag[0].t) && pag[1].i - pag[0].i <= COLA) pag[0].i = pag[1].i; });
 
+  // 23/12: com o aperto de letra da Inter Black, em caixa alta «DE PARRILLA» lia «DEPARRILLA»: o espaço dentro da unidade ganha ar
+  const ar = reta && !F ? "0.1em" : "0em";
   // 4) medida real no DOM (fontes já carregadas pelo player antes de montar)
   const regua = el("span", "", c.el, { position: "absolute", left: "0", top: "0", visibility: "hidden", whiteSpace: "nowrap" });
   if (F) regua.style.fontVariantLigatures = "none";
   const medir = (txt, px, ls, ehK) => {
     regua.style.font = fonte(ehK, px);
     regua.style.letterSpacing = ls;
+    regua.style.wordSpacing = ar;
     regua.textContent = txt;
     return regua.getBoundingClientRect().width;
   };
@@ -207,7 +210,7 @@ export default async function legenda_cinetica(ctx, c) {
       const ehK = j === k;
       const css = {
         position: "absolute", left: w.x.toFixed(1) + "px", top: w.y.toFixed(1) + "px", whiteSpace: "nowrap",
-        font: fonte(ehK, ehK ? sk : tam).replace("px ", `px/${ehK ? 0.96 : 1.08} `), letterSpacing: ehK ? LSK : LS,
+        font: fonte(ehK, ehK ? sk : tam).replace("px ", `px/${ehK ? 0.96 : 1.08} `), letterSpacing: ehK ? LSK : LS, wordSpacing: ar,
         // (a cor da chave fica a da página, exata: tests/test_releitura5_kit.py confere o #E5231B; a tinta de leitura de
         // destaque.js, corLegivel, ainda não entra aqui — ver o relatório da onda 7)
         color: ehK ? doEstilo?.cor ?? dq.cor : corBase, transformOrigin: "50% 55%", ...(F ? { fontVariantLigatures: "none" } : {}),
@@ -218,7 +221,19 @@ export default async function legenda_cinetica(ctx, c) {
         ...cssEstilo(ehK ? sk : tam, ehK ? doEstilo?.contorno ?? (dq.contorno || contornoPara(dq.cor)) : ctBase, e),
       };
       const s = el("span", "mk-palavra mk-leg " + (ehK ? "mk-lc-k" : "mk-lc-p"), caixa, css);
-      s.textContent = w.t;
+      // 23/12 (o filme aprovado da produção): a palavra que vende sai na cor de destaque, no MESMO tamanho da linha. Só a palavra, não
+      // o artigo colado nela
+      if (!ehK && w.partes?.some((x) => x.cor)) {
+        w.partes.forEach((x, m) => {
+          if (m) s.append(" ");
+          const b = document.createElement("span");
+          b.textContent = x.t;
+          // cor de marca escura sobre o contorno preto da linha não se lê: fica branca como o resto
+          const v = doEstilo?.cor ?? dq.cor;
+          if (x.cor && (doEstilo ? doEstilo.contorno : contornoPara(v)) === ctBase) b.style.color = v;
+          s.append(b);
+        });
+      } else s.textContent = w.t;
       const sai = j < pag.length - 1 ? pag[j + 1].i : fim;
       s.dataset.i = w.i; s.dataset.f = sai;
       if (ehK) s.dataset.n = `${n}`;

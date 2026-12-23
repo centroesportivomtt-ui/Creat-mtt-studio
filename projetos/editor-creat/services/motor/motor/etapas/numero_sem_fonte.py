@@ -116,6 +116,10 @@ def _buracos_fora_da_marca(txt: str) -> str:
     return txt
 
 
+_SO_COM_NUMERO = (["vezes"], ["vez"], ["parcelas"], ["prestacoes"])          # contam: sem o número não dizem nada
+_TROCA_POR = (["compre"], ["leve"], ["pague"], ["ganhe"], ["comprando"], ["pagando"])
+
+
 def _fechar_buracos(parte: str) -> str:
     """O lugar de onde o número saiu, dentro de uma parte do texto. Se depois dele não vem um nome (acabou a parte, ou vem outra
     ligação), a ligação que vinha antes só existia por causa do número e sai junto: «ARROZ DE 5 KG» -> «ARROZ», «PICANHA POR R$ 9,99»
@@ -133,6 +137,8 @@ def _fechar_buracos(parte: str) -> str:
         w, depois = cru[k], (cru[k + 1] if k + 1 < len(cru) else "")
         if ws and ws[-1] == _BURACO and (w == _BURACO or solta(w)):
             k += 1
+        elif ws and ws[-1] == _BURACO and TD.fichas(w) in _SO_COM_NUMERO:
+            k += 1                                          # 23/12: «EM ATÉ 3 VEZES» sem o número não é «EM VEZES»
         elif ws and ws[-1] == _BURACO and _marca_inteira(w) and solta(depois) and (
                 (TD.fichas(w) == ["de"] and TD.fichas(depois) == ["desconto"]) or (TD.fichas(w) in (["o"], ["a"], ["por"]) and TD.fichas(depois) != ["desconto"])):
             k += 2                                          # «*10%* DE DESCONTO», «*R$ 39,90* O KG»
@@ -150,6 +156,8 @@ def _fechar_buracos(parte: str) -> str:
             continue
         segue = next((x for x in ws[i + 1:] if x != _BURACO), None)
         depois = ws[i + 2] if i + 2 < len(ws) else None
+        if out and segue is not None and TD.fichas(out[-1]) in _TROCA_POR and TD.fichas(segue) in _TROCA_POR:
+            return ""                                       # 23/12: «LEVE 3 PAGUE 2» sem os números não é «LEVE PAGUE»
         if segue is not None and _liga(segue, _FAIXA) and depois is not None and _tem_algarismo(depois):
             return ""                                       # «DE ␀ A 3 KG»: metade de uma faixa
         regia = False                                       # saiu uma preposição que regia a medida («A 5 KM», «EM 2 HORAS»)
