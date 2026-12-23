@@ -118,7 +118,9 @@ function trocarArray(s, nome, valorJs, emSet = false) {
   if (s[ini] !== "[") return [s, false];
   const fim = fimDoLiteral(s, ini);
   if (fim < 0) return [s, false];
-  return [s.slice(0, ini) + valorJs + s.slice(fim), true];
+  // 23/12: o valor mora dentro de um <script>; "<" vira \u003c (a mesma letra para o JavaScript) para nenhum texto de legenda, venha
+  // da tela, da conversa ou da transcrição, fechar a marca e virar código no navegador que monta o filme
+  return [s.slice(0, ini) + valorJs.replace(/</g, "\\u003c") + s.slice(fim), true];
 }
 
 function limpa(p) {

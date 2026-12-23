@@ -169,6 +169,7 @@ function tentarDirigir(p) {
 const SEGURAR = { ligado: false };
 async function etapa(p, nome, alvo, mensagens) {
   while (SEGURAR.ligado) await dormir(150);
+  if (ehLapis(p)) await comecouEtapaL(p, nome, alvo);   // telas do lápis: o trabalho aparece em `jobs`, e o cenário pode segurar uma etapa
   emitir(p.id, 'etapa_inicio', { etapa: nome, alvo, mensagem: mensagens[0] });
   const m = mesaInicio(p, nome, alvo);                 // mesa ao vivo: os passos de dentro correm no mesmo tempo de antes
   for (let i = 1; i < mensagens.length; i++) {
@@ -177,6 +178,7 @@ async function etapa(p, nome, alvo, mensagens) {
   }
   await m.trecho(mensagens.length - 1, mensagens.length, PASSO);
   m.fim();
+  p.etapaL = null;
   emitir(p.id, 'etapa_fim', { etapa: nome, alvo, progresso: 1, mensagem: `${mensagens[0].replace(/…$/, '')}: pronto` });
 }
 
@@ -203,11 +205,13 @@ function gravarCorFalsa(pid, v) {
 async function rodarVersao(p) {
   const n = p.versoes.length + 1;
   const v = `v${n}`;
+  if (ehLapis(p)) p.prontoL = Date.now() + 7 * 60e3;
   mudarEstado(p, 'dirigindo', 'O diretor está lendo o catálogo e o pedido.');
   await etapa(p, 'catalogo', null, ['Montando o catálogo compacto…', `${p.arquivos.length} arquivo(s), falas e momentos em texto curto`]);
   await etapa(p, 'direcao', null, ['Direção: escolhendo gancho, falas e ritmo…', 'Crítico conferindo a direção', 'Resolvendo a direção em EDL']);
   const versao = { id: v, estado: 'montando', video: null, qa: null, link: null, reprovacao: null, criado: agora() };
   p.versoes.push(versao);
+  if (ehLapis(p)) p.dados.internas = [...(p.dados.internas ?? []), v];      // como o motor de hoje: só aparece depois da conferência
   mudarEstado(p, 'montando', `Montando a versão ${v}.`);
   await fimDaVersao(p, versao, true);
 }
@@ -215,10 +219,12 @@ async function rodarVersao(p) {
 async function fimDaVersao(p, versao, montar, msgConferindo) {
   const v = versao.id;
   if (montar) {
+  if (ehLapis(p)) await etapa(p, 'portao', v, ['Escutando os cortes da fala…']);      // o motor de verdade escuta os cortes antes de montar
   await etapa(p, 'montagem', v, ['Cortando os planos…', 'Planos 1080x1920 prontos (12 de 12)', 'Legendas e motion renderizados', 'Mix: voz, trilha com ducking e tom de sala']);
   const chave = `saidas/${p.id}/${v}/final.mp4`;
   const destino = path.join(ARM, chave);
   fs.mkdirSync(path.dirname(destino), { recursive: true });
+  if (ehLapis(p)) filmeL(p, versao); else
   try { fs.rmSync(destino, { force: true }); fs.linkSync(AMOSTRA, destino); } catch { fs.copyFileSync(AMOSTRA, destino); }
   versao.video = chave;
   gravarCorFalsa(p.id, v);
@@ -240,6 +246,7 @@ async function fimDaVersao(p, versao, montar, msgConferindo) {
     ],
   });
   versao.estado = 'aprovada_qa';
+  if (p.dados.internas) p.dados.internas = p.dados.internas.filter((x) => x !== v);
   emitir(p.id, 'versao_pronta', { alvo: v, mensagem: `Versão ${v} pronta e aprovada no QA.` });
   await etapa(p, 'entrega', v, ['Gerando link e capa…']);
   versao.estado = 'entregue';
@@ -271,8 +278,9 @@ function chaveValida(chave) {
 }
 
 function verProjeto(p) {
-  const { rodando, nuvemEstados, ...resto } = p;
-  const out = { ...resto, arquivos: p.arquivos.map((a) => ({ ...a })), versoes: p.versoes.map((v) => ({ ...v })), jobs: [] };
+  const { rodando, nuvemEstados, lapis, etapaL, prontoL, pedidoInteiro, ...resto } = p;
+  const out = { ...resto, arquivos: p.arquivos.map((a) => ({ ...a })), versoes: p.versoes.filter((v) => !internaL(p, v)).map((v) => ({ ...v })), jobs: [] };
+  if (ehLapis(p)) verProjetoL(p, out);
   if (ESP.ligado) {          // igual ao motor real: com o espelho desligado, nenhum destes campos existe
     out.arquivos.forEach((a, i) => { a.nuvem = nuvemEstados?.[i] ?? null; });
     const conta = (e) => out.arquivos.filter((a) => a.nuvem === e);
@@ -339,6 +347,7 @@ async function rotear(req, res) {
   if (partes[0] !== 'v1') return falha(res, 404, 'rota não encontrada');
   const [, r1, pid, r3, r4, r5] = partes;
   const M = req.method;
+  if (M === 'POST' && r1 !== '_falso' && r1 !== '_teste') contarL(partes);
   // conversa com o editor (bloco novo, no fim do arquivo): rotas R1 a R8, SSE v2 e as rotas de teste do aceite
   if (r1 === 'conversa' || r1 === '_teste' || (r1 === 'projetos' && pid && (r3 === 'conversa' || (r3 === 'eventos' && url.searchParams.get('v') === '2')))) {
     return rotearConversa(req, res, url, partes);
@@ -362,6 +371,7 @@ async function rotear(req, res) {
   if (r1 === 'saude' && M === 'GET') return json(res, 200, { ok: true, falso: true, provedores: { armazenamento: 'local', transcricao: 'falso', visao: 'falso', cerebro: 'fixture', render: 'falso', publicacao: 'nenhuma' },
     efeitos: { ligado: true, gravacoes: 267, no_servidor: 41, familias: { whoosh_curto: 54, impacto: 70 } },
     entregas: { ligado: ENT.ligado }, ...(ESP.ligado ? { espelho: { ligado: true, teto_gb: ESP.teto_gb } } : {}) });
+  if (r1 === '_falso' && pid === 'contagem') return rotaContagemL(res, url, M);
   if (r1 === '_falso' && M === 'POST') {      // controle do aceite (o proxy do site não deixa passar: só quem tem o token do motor)
     const c = (await lerCorpo(req)) ?? {};
     if (pid === 'entregas') {
@@ -374,6 +384,7 @@ async function rotear(req, res) {
     if (pid === 'cenario') {                  // onda 3: põe o projeto em erro, com a conferência segurando ou com vídeo de fora
       const p = projetos.get(c.projeto);
       if (!p) return falha(res, 404, 'projeto não encontrado');
+      if (String(c.cenario ?? '').startsWith('lapis_')) return json(res, 200, cenarioL(p, c));
       return json(res, 200, cenarioF(p, c));
     }
     if (pid === 'memoria') return json(res, 200, semearMemoriaF(c));
@@ -500,7 +511,7 @@ async function rotear(req, res) {
   if (!pid) {
     if (M === 'GET') {
       const lista = [...projetos.values()].sort((a, b) => b.atualizado.localeCompare(a.atualizado))
-        .map((p) => ({ id: p.id, nome: p.nome, estado: p.estado, tipo_video: p.tipo_video, criado: p.criado, atualizado: p.atualizado, arquivos: p.arquivos.length, espera: CONVERSA.espera.get(p.id)?.tipo ?? null }));
+        .map((p) => ({ id: p.id, nome: p.nome, estado: p.estado, tipo_video: p.tipo_video, criado: p.criado, atualizado: p.atualizado, arquivos: p.arquivos.length, espera: CONVERSA.espera.get(p.id)?.tipo ?? null, titulo: tituloL(p) }));
       return json(res, 200, lista);
     }
     if (M === 'POST') {
@@ -510,10 +521,11 @@ async function rotear(req, res) {
       const tipo = c?.tipo_video ?? 'auto';
       if (!TIPOS.includes(tipo)) return falha(res, 422, `tipo_video deve ser um de ${TIPOS.join(', ')}`);
       const id = 'p_' + randomBytes(5).toString('hex');
-      const p = { id, nome, estado: 'recebendo', tipo_video: tipo, criado: agora(), atualizado: agora(), dados: {}, arquivos: [], versoes: [], rodando: false };
+      const p = { id, nome, estado: 'recebendo', tipo_video: tipo, criado: agora(), atualizado: agora(), dados: c?.nome_auto === true ? { nome_auto: true } : {}, arquivos: [], versoes: [], rodando: false };
       projetos.set(id, p);
       emitir(id, 'projeto_criado', { estado: 'recebendo', mensagem: `Projeto criado: ${nome}` });
-      return json(res, 201, verProjeto(p));
+      const { arquivos: _a, versoes: _v, jobs: _j, ...so } = verProjeto(p);       // como o motor: só a linha do projeto, sem as listas
+      return json(res, 201, so);
     }
     return falha(res, 405, 'método não permitido');
   }
@@ -523,11 +535,18 @@ async function rotear(req, res) {
   if (!p) return falha(res, 404, 'projeto não encontrado');
   if (!r3 && M === 'GET') return json(res, 200, verProjeto(p));
   if (r3 === 'refazer' && !r4) return rotaRefazer(req, res, p, M);                  // R11 / R12 (onda 3)
+  if (r3 === 'roteiro' && !r4 && M === 'GET') return json(res, 200, roteiroL(p));
+  if (r3 === 'pedido' && !r4 && M === 'GET') {          // o pedido inteiro, como o motor guarda em pedido.json
+    const g = p.dados.pedido;
+    return g ? json(res, 200, { versao: '1', projeto: pid, ...g, duracao_alvo: null, ...p.pedidoInteiro, formato: g.respostas?.formato ?? null }) : falha(res, 404, 'o projeto ainda não tem pedido');
+  }
+  if (r3 === 'versoes' && r4 && r5 === 'mudar' && !partes[6]) return rotaMudarL(req, res, p, r4, M);
+  if (r3 === 'versoes' && r4 && r5 === 'fita' && !partes[6] && (M === 'GET' || M === 'HEAD')) return rotaFitaL(req, res, p, r4);
   if (r3 === 'apagar' && !r4) return rotaApagar(req, res, p, M);                    // R13 / R14 (onda 3)
   if (r3 === 'versoes' && r4 && r5 === 'retirar' && M === 'POST') return rotaRetirar(res, p, r4);   // R15 (onda 3)
   if (r3 === 'eventos' && M === 'GET') return sse(req, res, pid, url);
   // mesmo formato do motor real ({projeto, versoes}); "entregas" só com as entregas ligadas
-  if (r3 === 'versoes' && !r4 && M === 'GET') return json(res, 200, { projeto: pid, versoes: p.versoes.map((v) => ({ ...v, segurada: seguradaF(p, v), ...(ENT.ligado && p.dados.entregas?.[v.id] ? { entregas: entPublico(p.dados.entregas[v.id]) } : {}) })) });
+  if (r3 === 'versoes' && !r4 && M === 'GET') return json(res, 200, { projeto: pid, versoes: p.versoes.filter((v) => !internaL(p, v)).map((v) => ({ ...v, segurada: seguradaF(p, v), ...(ENT.ligado && p.dados.entregas?.[v.id] ? { entregas: entPublico(p.dados.entregas[v.id]) } : {}) })) });
   if (r3 === 'versoes' && r4 && r5 === 'segurada' && (M === 'GET' || M === 'HEAD')) return rotaSegurada(req, res, p, r4, partes[6]);   // onda 4, item 6
   if (r3 === 'links-cliente' && M === 'GET') return json(res, 200, { links: LINKS.filter((l) => l.projeto === pid).map(linkDono).reverse() });
   if (M !== 'POST') return falha(res, 405, 'método não permitido');
@@ -605,6 +624,7 @@ async function rotear(req, res) {
       if (!RE_CLIENTE_F.test(cliente)) return falha(res, 422, 'nome de cliente inválido');
     }
     p.dados.pedido = { texto: texto.slice(0, 200), tipo_video: c.tipo_video ?? 'auto', modo: c.modo ?? 'auto', ...(cliente ? { cliente } : {}) };
+    p.pedidoInteiro = { texto, duracao_alvo: c.duracao_alvo ?? null };
     p.dados.pedido.respostas = { formato: c.formato ?? null, destino: c.destino ?? null, obrigatorio: c.obrigatorio ?? [], proibido: c.proibido ?? [] };
     emitir(pid, 'estado', { mensagem: 'Pedido recebido.', dados: { pedido: texto.slice(0, 200) } });
     const dirigindo = tentarDirigir(p);
@@ -1945,4 +1965,369 @@ function rotaSegurada(req, res, p, vid, resto) {
   });
   return json(res, 200, { versao: v.id, estado: 'reprovada_qa', nao_entregue: true, video: `/v1/projetos/${p.id}/versoes/${v.id}/segurada/video`,
     duracao: dur, motivos, regra: 'Só para assistir aqui. Não foi entregue: não baixa, não compartilha e não vai para o cliente.' });
+}
+
+// =====================================================================================================================
+// 23/12: telas do lápis (?tela=lapis). Mesmo contrato das rotas novas do motor (motor/api/mudancas.py, motor/previsao.py):
+//   GET|POST /projetos/{p}/versoes/{v}/mudar · GET /projetos/{p}/versoes/{v}/fita · GET /projetos/{p}/roteiro
+//   e, no projeto, `titulo`, `previsao`, `arquivos[].duracao_s` e `arquivos[].quadros`.
+// Só vale para projeto criado com `nome_auto` (é o que a tela nova manda) ou posto num cenário `lapis_*`; os outros respondem como antes.
+// Cenários (POST /v1/_falso/cenario {projeto, cenario}): lapis_pronto · lapis_aprovado · lapis_sem_voz · lapis_sem_edicao ·
+//   lapis_mudanca_falhou {id?, proxima?} (proxima: true = a próxima mudança é que não passa) · lapis_falta · lapis_pergunta ·
+//   lapis_confirmacao · lapis_video_falhou {todos?} · lapis_sem_previsao · lapis_editando {etapa?} (segura a edição nessa etapa;
+//   etapa null solta) · lapis_vestir {titulo?, quadros?, aprovado_em?} · lapis_base_mudou (o filme ganhou outra versão enquanto a tela estava aberta)
+// GET /v1/_falso/contagem[?projeto=p_x] -> {total: {aprovar: 1, …}, por_rota: {"projetos/p_x/versoes/v1/aprovar": 1}} · POST zera
+// =====================================================================================================================
+const ehLapis = (p) => Boolean(p.lapis || p.dados?.nome_auto);
+const internaL = (p, v) => (p.dados?.internas ?? []).includes(v.id);
+const entreguesL = (p) => p.versoes.filter((v) => v.estado === 'entregue' && !internaL(p, v));
+const tituloL = (p) => (p.dados?.nome_auto && entreguesL(p).length ? p.lapis?.titulo ?? 'O pão sai às cinco' : null);
+const r3L = (x) => Math.round(x * 1000) / 1000;
+const LAPIS_V = new Map();          // `${pid}|${versao}` -> o que dá para mudar naquele filme
+const CONTAGEM_L = new Map();
+function contarL(partes) { const k = partes.slice(1).join('/'); CONTAGEM_L.set(k, (CONTAGEM_L.get(k) ?? 0) + 1); }
+function rotaContagemL(res, url, M) {
+  if (M === 'POST') { CONTAGEM_L.clear(); return json(res, 200, { total: {}, por_rota: {} }); }
+  const alvo = url.searchParams.get('projeto');
+  const por_rota = {}, total = {};
+  for (const [k, n] of CONTAGEM_L) {
+    const x = k.split('/');
+    if (alvo && x[1] !== alvo) continue;
+    const nome = x[0] !== 'projetos' ? x[0] : x.length === 1 ? 'projetos' : x[2] === 'versoes' ? x[4] : x[2];
+    por_rota[k] = n;
+    total[nome] = (total[nome] ?? 0) + n;
+  }
+  return json(res, 200, { total, por_rota });
+}
+
+// ---------- a amostra de 24 s, a capa, os quadros e a fita (feitos uma vez; a de 5 s continua a das outras telas) ----------
+const AMOSTRA_L = path.join(ARM, '_amostras', 'lapis_24s.mp4');
+const ffL = (...a) => execFileSync('nice', ['-n', '5', 'ffmpeg', '-nostdin', '-v', 'error', '-y', ...a]);
+function garantirAmostraL() {
+  if (!fs.existsSync(AMOSTRA_L)) {
+    fs.mkdirSync(path.dirname(AMOSTRA_L), { recursive: true });
+    const tmp = AMOSTRA_L + '.tmp.mp4';
+    ffL('-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=24', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=24',
+      '-vf', 'hue=H=t/4:s=0.6', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k',
+      '-movflags', '+faststart', '-threads', '2', '-shortest', tmp);
+    fs.renameSync(tmp, AMOSTRA_L);
+  }
+  const dir = path.join(ARM, 'derivados', '_amostras');
+  if (!fs.existsSync(path.join(dir, 'q6.jpg'))) { fs.mkdirSync(dir, { recursive: true }); ffL('-i', AMOSTRA_L, '-vf', 'fps=1/4,scale=270:480', '-frames:v', '6', path.join(dir, 'q%d.jpg')); }
+}
+const QUADROS_L = Array.from({ length: 6 }, (_, i) => `derivados/_amostras/q${i + 1}.jpg`);
+
+const FRASES_L = [
+  ['B1.0.0', 0.3, 3.9, 'Cinco da manhã. A cidade dorme e o forno já tá quente.'], ['B1.1.0', 4.3, 6.8, 'Aqui sai pão de hora em hora.'],
+  ['B2.0.0', 7.0, 10.6, 'Esse mês o horário mudou por causa da reforma.'], ['B2.1.0', 12.0, 14.8, 'Farinha boa, mão boa e ninguém com pressa.'],
+  ['B3.0.0', 15.6, 18.0, 'Quem prova uma vez volta no outro dia.'], ['B4.0.0', 18.2, 21.2, 'Passa aqui cedo. O primeiro café é por nossa conta.']];
+const TRILHAS_L = [{ trilha: 'mare-alta', titulo: 'Maré alta' }, { trilha: 'varejo-pulso', titulo: 'Varejo pulso' }, { trilha: 'primeira-vez', titulo: 'Primeira vez' }];
+const LUGARES_L = ['cima', 'meio', 'baixo', 'sem'], TAMANHOS_L = [0.85, 1, 1.2], VELOCIDADES_L = [1, 1.1, 1.2];
+function dadosNovosL() {
+  return { duracao: 24, fim_util: 21.4, frases: FRASES_L.map(([id, inicio, fim, texto]) => ({ id, inicio, fim, texto })), musica: 'mare-alta', ganho: 0,
+    lugar: 'baixo', tamanho: 1, velocidade: 1 };
+}
+const baseL = (d) => createHash('sha256').update(JSON.stringify(d)).digest('hex').slice(0, 12);
+const levaL = (d, i) => [d.frases[i].inicio, d.frases[i + 1]?.inicio ?? d.frases[i].fim];
+function respirosL(d) {
+  if (!d.frases.length) return [[0, d.fim_util]];
+  const out = [], pontas = [0, ...d.frases.flatMap((f) => [f.inicio, f.fim]), d.fim_util];
+  for (let i = 0; i < pontas.length; i += 2) if (pontas[i + 1] - pontas[i] >= 0.4) out.push([r3L(pontas[i]), r3L(pontas[i + 1])]);
+  return out;
+}
+function mudarL(p, v) {
+  const vazio = { versao: v.id, base: null, pode: false, porque: null, codigo: null, duracao: null, fim_util: null, frases: [], respiros: [],
+    musica: null, legenda: null, velocidade: null, fita: null, custo: null };
+  const nao = (codigo) => ({ ...vazio, codigo, porque: FRASES_ERRO_L[codigo] });
+  const d = LAPIS_V.get(`${p.id}|${v.id}`);
+  if (v.estado !== 'entregue') return nao('nao_entregue');
+  if (!d || p.lapis?.semEdicao) return nao('sem_edicao');
+  if (entreguesL(p).at(-1)?.id !== v.id) return nao('base_mudou');
+  if (p.rodando) return nao('ocupado');
+  const ultima = d.frases.length - 1;
+  const outras = [['animada', TRILHAS_L[1]], ['calma', TRILHAS_L[2]]].filter(([, t]) => t.trilha !== d.musica).map(([id, t]) => ({ id, ...t }));
+  return { ...vazio, base: baseL(d), pode: true, duracao: d.duracao, fim_util: d.fim_util,
+    frases: d.frases.map((f, i) => ({ ...f, leva: levaL(d, i), pode_tirar: ultima > 0 && f.id !== 'B4.0.0',
+      porque: ultima === 0 ? 'É a única fala do filme.' : f.id === 'B4.0.0' ? 'A logo aparece nesta hora.' : null })),
+    respiros: respirosL(d),
+    musica: d.musica ? { atual: TRILHAS_L.find((t) => t.trilha === d.musica), opcoes: outras, pode_tirar: true, volumes: [-3, 3].filter((x) => Math.abs(d.ganho + x) <= 6) }
+      : { atual: null, opcoes: outras, pode_tirar: false, volumes: [] },
+    legenda: d.frases.length ? { lugar: d.lugar, lugares: LUGARES_L, tamanho: d.tamanho, tamanhos: TAMANHOS_L } : null,
+    velocidade: { atual: d.velocidade, opcoes: VELOCIDADES_L }, fita: { url: `/v1/projetos/${p.id}/versoes/${v.id}/fita`, quadros: 24 }, custo: { usd: 0.031, ate: false } };
+}
+const FRASES_ERRO_L = {
+  base_mudou: 'Este filme já mudou. Abra o novo para continuar.', ocupado: 'O editor está trabalhando neste filme. Espere terminar.',
+  nao_entregue: 'Este filme ainda não está pronto.', sem_edicao: 'Este filme é antigo e não guardou a edição. Peça a mudança falando.',
+  desligado: 'As mudanças diretas estão desligadas agora.', nada_mudou: 'Nada mudou no filme.', curto_demais: 'Deixe pelo menos 5 segundos de filme.',
+  corta_fala: 'Esse pedaço corta uma frase no meio.', frase_nao_existe: 'Não achei essa frase no filme.',
+  logo_no_trecho: 'A logo aparece nesta hora e precisa ficar.', valor_fora: 'Essa opção não está mais disponível.' };
+const erroL = (res, status, codigo, extra = {}) => json(res, status, { detail: { codigo, frase: FRASES_ERRO_L[codigo], ...extra } });
+
+/** Aplica o pedido (mesma conta do motor). -> {erro, extra} ou {novo, itens, mudancas} */
+function aplicarL(d, c) {
+  const fora = (campo) => ({ erro: 'valor_fora', extra: { campo } });
+  const conhecidos = ['id', 'base', 'tirar_frases', 'tirar_trechos', 'corrigir', 'musica', 'volume_db', 'legenda', 'velocidade'];
+  const estranho = Object.keys(c).find((k) => !conhecidos.includes(k));
+  if (estranho) return fora(estranho);
+  const tirar = c.tirar_frases ?? [], trechos = c.tirar_trechos ?? [], corrigir = c.corrigir ?? [];
+  if (!Array.isArray(tirar) || tirar.length > 60 || new Set(tirar).size !== tirar.length) return fora('tirar_frases');
+  if (!Array.isArray(trechos) || trechos.length > 10) return fora('tirar_trechos');
+  if (!Array.isArray(corrigir) || corrigir.length > 20) return fora('corrigir');
+  const ultima = d.frases.length - 1;
+  for (const id of [...tirar, ...corrigir.map((x) => x?.frase)]) if (!d.frases.some((f) => f.id === id)) return { erro: 'frase_nao_existe', extra: { frase_id: id } };
+  if (tirar.includes('B4.0.0')) return { erro: 'logo_no_trecho', extra: {} };
+  const frases = d.frases.map((f) => ({ ...f }));
+  let corrigidas = 0;
+  for (const x of corrigir) {
+    const t = String(x.texto ?? '').trim();
+    if (!t || t.length > 400 || /[<>]/.test(t)) return fora('corrigir');
+    const f = frases.find((y) => y.id === x.frase);
+    if (f.texto !== t) { f.texto = t; corrigidas++; }
+  }
+  let janelas = tirar.map((id) => levaL(d, d.frases.findIndex((f) => f.id === id)));
+  for (const t of trechos) {
+    if (!Array.isArray(t) || t.length !== 2 || !t.every(Number.isFinite) || t[0] < 0 || t[1] - t[0] < 0.299) return fora('tirar_trechos');
+    if (t[1] > d.fim_util + 0.05) return { erro: 'logo_no_trecho', extra: {} };
+    for (const f of d.frases) {
+      if (tirar.includes(f.id)) continue;
+      const dentro = f.inicio >= t[0] - 0.05 && f.fim <= t[1] + 0.05, longe = f.fim <= t[0] + 0.05 || f.inicio >= t[1] - 0.05;
+      if (!dentro && !longe) return { erro: 'corta_fala', extra: { trecho: t } };
+      if (dentro && f.id === 'B4.0.0') return { erro: 'logo_no_trecho', extra: {} };
+    }
+    janelas.push([...t]);
+  }
+  janelas = janelas.sort((a, b) => a[0] - b[0]).reduce((l, j) => { const u = l.at(-1); if (u && j[0] <= u[1] + 0.05) u[1] = Math.max(u[1], j[1]); else l.push([...j]); return l; }, []);
+  const itens = [], novo = { ...d };
+  let n = tirar.length + trechos.length + corrigidas;
+  const conta = (q, um, varios) => { if (q) itens.push(`${q} ${q === 1 ? um : varios}`); };
+  conta(tirar.length, 'frase fora', 'frases fora'); conta(trechos.length, 'trecho fora', 'trechos fora'); conta(corrigidas, 'legenda corrigida', 'legendas corrigidas');
+  if (c.musica != null) {
+    if (c.musica.sem === true && c.musica.trilha === undefined) { if (!d.musica) return fora('musica'); novo.musica = null; itens.push('Sem música'); n++; }
+    else {
+      const t = TRILHAS_L.find((x) => x.trilha === c.musica.trilha);
+      if (!t || c.musica.sem !== undefined) return fora('musica');
+      if (t.trilha !== d.musica) { novo.musica = t.trilha; itens.push(`Música: ${t.titulo}`); n++; }
+    }
+  }
+  if (c.volume_db != null) {
+    if (![-3, 3].includes(c.volume_db) || !novo.musica || Math.abs(d.ganho + c.volume_db) > 6) return fora('volume_db');
+    novo.ganho = d.ganho + c.volume_db; itens.push(`Música mais ${c.volume_db < 0 ? 'baixa' : 'alta'}`); n++;
+  }
+  if (c.legenda != null) {
+    const { lugar, tamanho, ...resto } = c.legenda;
+    if (Object.keys(resto).length || (lugar != null && !LUGARES_L.includes(lugar)) || (tamanho != null && !TAMANHOS_L.includes(tamanho))) return fora('legenda');
+    if (lugar != null && lugar !== d.lugar) { novo.lugar = lugar; itens.push({ cima: 'Legenda em cima', meio: 'Legenda no meio', baixo: 'Legenda embaixo', sem: 'Sem legenda' }[lugar]); n++; }
+    if (tamanho != null && tamanho !== d.tamanho) { novo.tamanho = tamanho; itens.push(`Legenda ${tamanho > d.tamanho ? 'maior' : 'menor'}`); n++; }
+  }
+  if (c.velocidade != null && c.velocidade !== d.velocidade) {
+    if (!VELOCIDADES_L.includes(c.velocidade)) return fora('velocidade');
+    novo.velocidade = c.velocidade; itens.push(c.velocidade > d.velocidade ? 'Mais rápido' : 'Mais devagar'); n++;
+  }
+  if (!n) return { erro: 'nada_mudou', extra: {} };
+  const k = novo.velocidade / d.velocidade;
+  const f = (t) => r3L((t - janelas.reduce((s, [a, b]) => s + Math.max(0, Math.min(t, b) - a), 0)) / k);
+  novo.duracao = f(d.duracao); novo.fim_util = f(d.fim_util);
+  novo.frases = frases.filter((x) => !janelas.some(([a, b]) => x.inicio >= a - 0.05 && x.fim <= b + 0.05)).map((x) => ({ ...x, inicio: f(x.inicio), fim: f(x.fim) }));
+  if (ultima >= 0 && !novo.frases.length) return { erro: 'curto_demais', extra: { duracao: novo.duracao }, frase: 'Deixe pelo menos uma fala no filme.' };
+  if (novo.duracao < 5) return { erro: 'curto_demais', extra: { duracao: novo.duracao } };
+  return { novo, itens, mudancas: n };
+}
+const RE_UUID_L = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function rotaMudarL(req, res, p, vid, M) {
+  const v = p.versoes.find((x) => x.id === vid);
+  if (!v) return falha(res, 404, 'versão não encontrada');
+  if (internaL(p, v)) return falha(res, 409, 'esta versão é uma tentativa interna do editor: não é mostrada (só versão que passou em tudo que bloqueia aparece)');
+  if (M === 'GET') return json(res, 200, mudarL(p, v));
+  if (M !== 'POST') return falha(res, 405, 'método não permitido');
+  const c = await lerCorpo(req);
+  if (!c || typeof c !== 'object' || !RE_UUID_L.test(String(c.id ?? ''))) return erroL(res, 422, 'valor_fora', { campo: 'id' });
+  const feitas = (p.lapis ??= {}).feitas ??= new Map();
+  if (feitas.has(c.id)) return json(res, 202, { ...feitas.get(c.id), repetida: true });
+  const m = mudarL(p, v);
+  if (!m.pode) return erroL(res, 409, m.codigo, m.codigo === 'base_mudou' ? { versao_atual: entreguesL(p).at(-1)?.id ?? null } : {});
+  if (c.base !== m.base) return erroL(res, 409, 'base_mudou', { versao_atual: v.id });
+  const d = LAPIS_V.get(`${p.id}|${v.id}`);
+  const r = aplicarL(d, c);
+  if (r.erro) return json(res, 422, { detail: { codigo: r.erro, frase: r.frase ?? FRASES_ERRO_L[r.erro], ...r.extra } });
+  const resposta = { feito: true, id: c.id, repetida: false, mudancas: r.mudancas, itens: r.itens, duracao_prevista: r.novo.duracao, estado: 'montando' };
+  feitas.set(c.id, resposta);
+  rodarMudancaL(p, v, r, c).catch(() => { p.rodando = false; });
+  return json(res, 202, resposta);
+}
+async function rodarMudancaL(p, de, r, c) {
+  p.rodando = true;
+  const nova = { id: `v${p.versoes.length + 1}`, estado: 'montando', video: null, qa: null, link: null, reprovacao: null, criado: agora(),
+    origem: { de: de.id, direto: true, cerebro: 'ajuste_direto', quem: 'Ajuste direto, sem nova direção', mudancas: r.itens } };
+  p.versoes.push(nova);
+  p.dados.internas = [...(p.dados.internas ?? []), nova.id];
+  delete p.dados.mudanca_falhou; delete p.dados.precisa_de_voce;
+  p.dados.mudanca_em_curso = { id: c.id, de: de.id, itens: r.itens, tirar_frases: c.tirar_frases ?? [], em: agora() };
+  p.lapis.roteiro = { linhas: LAPIS_V.get(`${p.id}|${de.id}`).frases.map((f) => ({ id: f.id, texto: f.texto, fica: !(c.tirar_frases ?? []).includes(f.id) })) };
+  p.prontoL = Date.now() + 4 * 60e3;
+  mudarEstado(p, 'montando', 'Fazendo as mudanças que você pediu.');
+  await etapa(p, 'portao', nova.id, ['Conferindo o som…']);
+  await etapa(p, 'montagem', nova.id, ['Cortando os planos…', 'Legendas prontas', 'Som pronto']);
+  LAPIS_V.set(`${p.id}|${nova.id}`, r.novo);
+  filmeL(p, nova);
+  mudarEstado(p, 'conferindo', 'Conferência automática (áudio, logo, legendas, zona segura).');
+  await etapa(p, 'qa', nova.id, ['Conferindo o filme…']);
+  delete p.dados.mudanca_em_curso;
+  p.rodando = false; p.prontoL = null;
+  if (p.lapis.falhar) {
+    p.lapis.falhar = false;
+    nova.estado = 'tentativa_reprovada';
+    falhouL(p, c.id, de.id);
+    return;
+  }
+  p.dados.internas = p.dados.internas.filter((x) => x !== nova.id);
+  Object.assign(nova, { estado: 'entregue', link: `/v1/arquivos/${nova.video}`, qa: JSON.stringify({ versao: '1', projeto: p.id, video: nova.video, aprovado: true, tempo_s: 40,
+    checagens: ['fala_cortada', 'voz_externa', 'legenda_x_fala', 'lufs', 'zona_segura', 'quadros_pretos'].map((id) => ({ id, ok: true, bloqueia: true })) }) });
+  p.estado = 'entregue';
+  emitir(p.id, 'versao_pronta', { alvo: nova.id, mensagem: 'O filme novo passou na conferência.' });
+  emitir(p.id, 'entregue', { alvo: nova.id, estado: 'entregue', mensagem: 'Vídeo pronto.', dados: { video: nova.video } });
+}
+function falhouL(p, id, versao) {
+  p.dados.mudanca_falhou = { id, versao, motivo: 'fala cortada no meio', em: agora() };
+  p.estado = 'entregue';
+  emitir(p.id, 'estado', { estado: 'entregue', mensagem: 'As mudanças não passaram na conferência (fala cortada no meio). O filme de antes continua valendo.' });
+}
+/** O arquivo do filme (do tamanho que a conta deu), a capa e, na 1ª vez, o que dá para mudar nele. */
+function filmeL(p, v) {
+  garantirAmostraL();
+  const chave = `saidas/${p.id}/${v.id}/final.mp4`, destino = path.join(ARM, chave), k = `${p.id}|${v.id}`;
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  if (!LAPIS_V.has(k)) LAPIS_V.set(k, p.lapis?.semVoz ? { ...dadosNovosL(), frases: [] } : dadosNovosL());
+  const dur = LAPIS_V.get(k).duracao;
+  fs.rmSync(destino, { force: true });
+  if (Math.abs(dur - 24) < 0.01) fs.copyFileSync(AMOSTRA_L, destino);
+  else ffL('-stream_loop', '1', '-i', AMOSTRA_L, '-t', String(dur), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '32', '-c:a', 'aac', '-movflags', '+faststart', '-threads', '2', destino);
+  fs.copyFileSync(path.join(ARM, QUADROS_L[2]), path.join(path.dirname(destino), 'capa.jpg'));
+  v.video = chave;
+}
+async function rotaFitaL(req, res, p, vid) {
+  const v = p.versoes.find((x) => x.id === vid);
+  if (!v) return falha(res, 404, 'versão não encontrada');
+  if (v.estado !== 'entregue' || internaL(p, v)) return erroL(res, 409, 'nao_entregue');
+  if (!LAPIS_V.has(`${p.id}|${vid}`)) return falha(res, 404, 'sem a fita deste filme');
+  const f = path.join(ARM, '_amostras', 'lapis_fita.jpg');
+  if (!fs.existsSync(f)) { garantirAmostraL(); ffL('-i', AMOSTRA_L, '-vf', 'fps=1,scale=90:160,tile=24x1', '-frames:v', '1', '-q:v', '5', f); }
+  const b = fs.readFileSync(f);
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': b.length, 'cache-control': 'private, max-age=86400' });
+  return res.end(req.method === 'HEAD' ? undefined : b);
+}
+
+// ---------- o projeto e o roteiro ----------
+async function comecouEtapaL(p, nome, alvo) {
+  p.etapaL = { etapa: nome, alvo };
+  if (p.lapis?.segurar === nome) emitir(p.id, 'etapa_inicio', { etapa: nome, mensagem: 'Trabalhando…' });
+  while (p.lapis?.segurar === nome) await dormir(150);
+}
+function verProjetoL(p, out) {
+  out.titulo = tituloL(p);
+  const vale = ['dirigindo', 'montando', 'conferindo'].includes(p.estado) && p.prontoL && !p.lapis?.semPrevisao;
+  out.previsao = vale ? { pronto_em: new Date(p.prontoL).toISOString().replace(/\.\d{3}Z$/, 'Z'), falta_min: Math.max(1, Math.ceil((p.prontoL - Date.now()) / 60e3)), amostras: 5 } : null;
+  out.arquivos.forEach((a, i) => { const lido = ['ingerido', 'analisado'].includes(a.estado); a.duracao_s = lido ? 12.4 + i * 7 : null; a.quadros = lido ? p.lapis?.quadros ?? QUADROS_L : []; });
+  if (out.arquivos.length) garantirAmostraL();
+  const e = p.etapaL;
+  out.jobs = e ? [{ id: `j_${e.etapa}`, etapa: e.etapa, alvo: null, estado: 'rodando', tentativas: 1, erro: null }] : [];
+}
+const BRUTO_L = ['Tá gravando? Já posso falar?', FRASES_L[0][3], 'É… peraí, deixa eu começar de novo.', FRASES_L[1][3], FRASES_L[2][3], FRASES_L[3][3], 'Ih, errei. Corta essa.', FRASES_L[4][3], FRASES_L[5][3]];
+const FORA_L = [0, 2, 6];
+function roteiroL(p) {
+  if (p.dados.mudanca_em_curso && p.lapis?.roteiro) {
+    const { linhas } = p.lapis.roteiro;
+    return { fase: 'mudanca', lidas: linhas.length, escolhidas: linhas.filter((x) => x.fica).length, linhas };
+  }
+  const lendo = !p.arquivos.length || ABERTOS.includes(p.estado) || (p.estado === 'dirigindo' && p.etapaL?.etapa === 'catalogo');
+  if (lendo || !ehLapis(p)) return { fase: 'lendo', lidas: 0, escolhidas: 0, linhas: [] };
+  const escolheu = p.estado !== 'dirigindo';
+  if (p.lapis?.semVoz) return { fase: escolheu ? 'escolhido' : 'lido', lidas: 0, escolhidas: 0, linhas: [] };
+  return { fase: escolheu ? 'escolhido' : 'lido', lidas: 63, escolhidas: escolheu ? 6 : 0,
+    linhas: BRUTO_L.map((texto, i) => ({ id: `F01.${i + 1}`, texto, fica: escolheu ? !FORA_L.includes(i) : null })) };
+}
+
+// ---------- cenários ----------
+function cenarioL(p, c) {
+  const qual = String(c.cenario);
+  const L = (p.lapis ??= {});
+  const sinal = (mensagem) => emitir(p.id, 'estado', { estado: p.estado, mensagem });
+  const material = () => {
+    if (!p.arquivos.length) for (const [i, nome] of ['VID_20261221_0512.mp4', 'VID_20261221_0530.mp4'].entries()) {
+      p.arquivos.push({ id: `a00${i + 1}`, nome, chave: `entrada/${p.id}/a00${i + 1}.mp4`, bytes: 48e6, estado: 'analisado', criado: agora() });
+    }
+    p.dados.envio_fechado = true;
+    p.dados.pedido ??= { texto: 'Quero um vídeo curto, mostrando o pão saindo do forno. No fim, chama o pessoal para o café.', tipo_video: 'auto', modo: 'auto' };
+  };
+  const pronto = () => {
+    material();
+    if (!entreguesL(p).length) {
+      const v = { id: `v${p.versoes.length + 1}`, estado: 'entregue', video: null, link: null, reprovacao: null, criado: agora(), qa: JSON.stringify({ versao: '1', projeto: p.id, aprovado: true, tempo_s: 41,
+        checagens: ['fala_cortada', 'voz_externa', 'legenda_x_fala', 'lufs', 'zona_segura', 'quadros_pretos'].map((id) => ({ id, ok: true, bloqueia: true })) }) };
+      p.versoes.push(v);
+      filmeL(p, v);
+      v.link = `/v1/arquivos/${v.video}`;
+    }
+    p.dados.nome_auto = true; p.estado = 'entregue'; p.prontoL = null;
+    return entreguesL(p).at(-1);
+  };
+  if (qual === 'lapis_pronto') { const v = pronto(); sinal('Vídeo pronto.'); return { ok: true, versao: v.id }; }
+  if (qual === 'lapis_aprovado') { const v = pronto(); p.dados.aprovadas = { ...(p.dados.aprovadas ?? {}), [v.id]: { em: agora(), nota: null } }; sinal('Versão aprovada.'); return { ok: true, versao: v.id }; }
+  if (qual === 'lapis_sem_voz') { L.semVoz = true; const v = pronto(); LAPIS_V.set(`${p.id}|${v.id}`, { ...dadosNovosL(), frases: [] }); sinal('Vídeo pronto.'); return { ok: true, versao: v.id }; }
+  if (qual === 'lapis_sem_edicao') { L.semEdicao = true; const v = pronto(); sinal('Vídeo pronto.'); return { ok: true, versao: v.id }; }
+  if (qual === 'lapis_base_mudou') {
+    const v = pronto(), n = { ...v, id: `v${p.versoes.length + 1}`, criado: agora() };
+    p.versoes.push(n); filmeL(p, n); n.link = `/v1/arquivos/${n.video}`;
+    sinal('Vídeo pronto.');
+    return { ok: true, versao: n.id };
+  }
+  if (qual === 'lapis_mudanca_falhou') {
+    const v = pronto();
+    if (c.proxima === true) { L.falhar = true; return { ok: true, versao: v.id }; }
+    falhouL(p, String(c.id ?? '00000000-0000-4000-8000-000000000000'), v.id);
+    return { ok: true, versao: v.id };
+  }
+  if (qual === 'lapis_falta') {
+    material();
+    const frase = 'Uma fala ficou cortada no meio. Recomendo tirar essa fala do filme.';
+    p.dados.precisa_de_voce = { frase: `Parei antes de gastar mais: ${frase}`, falta: frase, em: agora(), versao_tecnica: null,
+      pergunta: { frase, pergunta: frase, sim: 'Tire a fala', opcoes: [{ id: 'sim', rotulo: 'Tire a fala' }, { id: 'outro', rotulo: 'Tente outro caminho' }, { id: 'eu', rotulo: 'Eu digo o que fazer' }], recomendo: 'sim', checagem: 'fala_cortada' } };
+    p.estado = 'reprovado_qa'; sinal(p.dados.precisa_de_voce.frase);
+    return { ok: true };
+  }
+  if (qual === 'lapis_pergunta' || qual === 'lapis_confirmacao') {
+    material();
+    if (ABERTOS.includes(p.estado)) pronto();
+    const ctx = { turno: novoTurno() };
+    emitirC(p.id, 'fala_dono', { turno: ctx.turno, texto: 'Vê se dá para abrir de outro jeito.', via: 'texto' });
+    if (qual === 'lapis_pergunta') {
+      const tid = novaFerramenta('per');
+      const dados = { turno: ctx.turno, tool_use_id: tid, texto: 'Abro com o pão saindo do forno ou com você falando?',
+        opcoes: [{ id: 'forno', rotulo: 'Com o pão', efeito: 'abre com o forno abrindo' }, { id: 'fala', rotulo: 'Comigo falando', efeito: 'abre com a primeira fala' }], aceita_texto: true, sugestao: 'forno' };
+      CONVERSA.espera.set(p.id, { tipo: 'pergunta', tool_use_id: tid, turno: ctx.turno, desde: agora(), dados });
+      emitirC(p.id, 'pergunta', dados);
+    } else {
+      abrirCartaoF(p.id, ctx, 'not', cartaoNotaF('O cliente prefere o começo com o pão.', null, null), { texto: 'O cliente prefere o começo com o pão.' });
+    }
+    return { ok: true };
+  }
+  if (qual === 'lapis_video_falhou') {
+    material();
+    if (c.todos === true) { p.arquivos.forEach((a) => { a.estado = 'falhou'; }); p.estado = 'erro'; sinal('Nenhum arquivo do envio pôde ser lido. Mande o material de novo.'); return { ok: true }; }
+    p.arquivos.at(-1).estado = 'falhou';
+    emitir(p.id, 'aviso', { etapa: 'analise', alvo: p.arquivos.at(-1).id, mensagem: 'O vídeo não pôde ser lido e ficou de fora. O resto do material segue.' });
+    return { ok: true, arquivo_id: p.arquivos.at(-1).id };
+  }
+  if (qual === 'lapis_vestir') {          // para os prints: o título, os quadros do material e o dia da aprovação
+    if (c.titulo) L.titulo = c.titulo;
+    if (c.quadros) L.quadros = c.quadros;
+    if (c.aprovado_em) for (const a of Object.values(p.dados.aprovadas ?? {})) a.em = c.aprovado_em;
+    return { ok: true };
+  }
+  if (qual === 'lapis_sem_previsao') { L.semPrevisao = c.ligado !== false; sinal(null); return { ok: true }; }
+  if (qual === 'lapis_editando') {        // começa (ou continua) a edição e para na etapa pedida: catalogo, direcao, portao, montagem, qa ou entrega
+    L.segurar = c.etapa === undefined ? 'montagem' : c.etapa;
+    if (!p.rodando && L.segurar && !entreguesL(p).length) { material(); p.dados.nome_auto = true; p.estado = 'lendo'; tentarDirigir(p); }
+    return { ok: true, etapa: L.segurar ?? null };
+  }
+  return { ok: false };
 }

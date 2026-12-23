@@ -171,7 +171,8 @@ def criar():
     # 16/12 (onda 8): editavel (projeto para Premiere/Resolve), ferramentas (painel do roteador e fila de geração) e acervo
     # (por família) entram atrás do MESMO token (a dependência `autorizado` vale para o app inteiro)
     for nome in ("projetos", "direcao", "versoes", "referencias", "backup", "gastos", "biblioteca", "cliente", "conversa",
-                 "refazer", "apagar", "memoria", "marcas", "envio_r2", "avisos", "editavel", "ferramentas", "acervo", "bancos"):
+                 "refazer", "apagar", "memoria", "marcas", "envio_r2", "avisos", "editavel", "ferramentas", "acervo", "bancos",
+                 "mudancas"):               # 23/12: as telas do lápis (mudar o filme pronto, o roteiro e a fita)
         try:
             mod = importlib.import_module(f"motor.api.{nome}")
         except ModuleNotFoundError as e:

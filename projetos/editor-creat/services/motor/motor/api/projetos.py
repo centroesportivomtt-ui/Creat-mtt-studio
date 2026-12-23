@@ -65,6 +65,7 @@ def _projeto(con, pid: str) -> dict:
 class NovoProjeto(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     tipo_video: Optional[str] = "auto"
+    nome_auto: bool = False          # 23/12: o nome é a data que a tela pôs; o filme pronto ganha o do título de abertura
 
     @field_validator("nome")
     @classmethod
@@ -107,7 +108,7 @@ def criar_projeto(corpo: NovoProjeto, x_editor_usuario: Optional[str] = Header(d
     agora = banco.agora_iso()
     with _con() as con:
         con.execute("INSERT INTO projetos (id, nome, estado, tipo_video, criado, atualizado, dados) VALUES (?,?,?,?,?,?,?)",
-                    (pid, corpo.nome, "recebendo", corpo.tipo_video, agora, agora, json.dumps({"usuario": _usuario(x_editor_usuario)})))
+                    (pid, corpo.nome, "recebendo", corpo.tipo_video, agora, agora, json.dumps({"usuario": _usuario(x_editor_usuario), **({"nome_auto": True} if corpo.nome_auto else {})})))
         banco.emitir(con, pid, "projeto_criado", estado="recebendo", mensagem=f"Projeto criado: {corpo.nome}")
         return _projeto(con, pid)
 
@@ -124,6 +125,7 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
                       (SELECT COUNT(*) FROM arquivos a WHERE a.projeto=p.id) AS arquivos,
                       ce.tipo AS espera, COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') AS usuario,
                       json_extract(p.dados, '$.serie') AS serie, json_extract(p.dados, '$.aprovadas') AS aprovadas,
+                      json_extract(p.dados, '$.nome_auto') AS nome_auto,
                       (SELECT v.id FROM versoes v WHERE v.projeto=p.id AND v.estado='entregue'
                        ORDER BY CAST(substr(v.id, 2) AS INTEGER) DESC LIMIT 1) AS filme
                FROM projetos p LEFT JOIN conversa_espera ce ON ce.projeto=p.id
@@ -135,7 +137,13 @@ def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
             p["serie"] = _serie(con, p["id"], p["estado"], s)
             filme, apr = p.pop("filme"), json.loads(p.pop("aprovadas") or "{}")      # o filme mais novo entregue já foi aprovado pelo dono?
             p["aprovado"] = bool(filme and filme in apr)
+            p["titulo"] = _telas().titulo(_config()[1], p["id"], {"nome_auto": p.pop("nome_auto")}, filme)      # 23/12
         return out
+
+
+def _telas():
+    from motor.api import mudancas
+    return mudancas
 
 
 def _serie(con, pid: str, estado: str, s: dict | None) -> dict | None:
@@ -198,7 +206,7 @@ def separar_versoes(dados: dict | None, linhas: list[dict]) -> tuple[list[dict],
     return visiveis, tecnicas, internas
 
 
-CAMPOS_TECNICOS = ("laco", "tentativas")      # histórico das tentativas internas: engenharia, nunca texto para o dono
+CAMPOS_TECNICOS = ("laco", "tentativas", "mudancas_ids")      # histórico das tentativas internas: engenharia, nunca texto para o dono
 
 
 def _limpo(x, internas: set[str], numeros: dict[str, int] | None = None):
@@ -267,6 +275,20 @@ def ver_projeto(pid: str):
                 j["versao_tecnica"], j["alvo"] = j["alvo"], None
             if j["erro"]:
                 j["erro"] = banco.para_o_dono(j["erro"], internas, numeros)
+        # 23/12 (telas do lápis): o nome do filme, a hora em que ele sai (só com tempo medido) e os quadros do material
+        arm, entregue = _config()[1], max((v["id"] for v in p["versoes"] if v["estado"] == "entregue"), key=lambda x: int(x[1:]), default=None)
+        p["titulo"] = _telas().titulo(arm, pid, dd, entregue)
+        for a in p["arquivos"]:
+            a.update(_telas().do_material(arm if a["estado"] in ("ingerido", "analisado") else None, pid, a["id"]))      # antes de lido não há o que perguntar ao armazenamento
+        try:
+            from motor import previsao
+            p["previsao"] = previsao.do_projeto(con, pid, p["estado"], dd)
+        except Exception:  # noqa: BLE001 - a hora é conforto: sem ela a tela mostra a etapa
+            p["previsao"] = None
+        em_curso = pipeline.mudanca_viva(dd)
+        dd.pop(pipeline.MUDANCA, None)
+        if em_curso:
+            dd[pipeline.MUDANCA] = {k: x for k, x in em_curso.items() if k != "pedidos_antes"}
         _texto_do_dono(p, internas, numeros)
         from motor.etapas import espelho
         nuvem = espelho.resumo(con, pid)

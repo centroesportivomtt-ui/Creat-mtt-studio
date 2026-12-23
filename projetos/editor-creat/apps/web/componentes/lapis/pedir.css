@@ -1,0 +1,140 @@
+/* TELAS DO LÁPIS · Filmes, Pedir, Editando e Parada. Monta em cima de lapis.css (tokens, botões, folha, mesa) e não redefine nada de lá.
+   Medidas da maquete (obra/modelo.html). Cor nova: nenhuma; só tokens. */
+
+.lp-escolher { position: relative; cursor: pointer; }
+.lp-escolher > input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
+.lp-escolher:has(:focus-visible) { outline: 3px solid var(--foco); outline-offset: 2px; }
+
+/* ---------- 1. Filmes ---------- */
+.lp-filmes { padding: 10px 16px 120px; }
+.lp-filmes h1 { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.01em; margin-bottom: 14px; text-wrap: balance; }
+.lp-filmes h2 { font-size: var(--t-titulo); line-height: 1.2; font-weight: 700; margin: 26px 0 12px; }
+.lp-mural { display: grid; grid-template-columns: minmax(0, 1fr) calc((100% - 46px) / 3); gap: 10px; align-items: start; }
+.lp-mural > .lp-capa:first-child { grid-row: span 2; }
+.lp-tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+.lp-capa { position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; transition: transform 160ms var(--entra); }
+.lp-capa:active { transform: scale(.97); }
+.lp-capa__foto { position: relative; display: block; aspect-ratio: 9 / 16; border-radius: var(--r-quadro); overflow: hidden; background: var(--papel-2); isolation: isolate; color: #fff; }
+.lp-capa__foto > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lp-capa__foto:has(> img)::after { content: ''; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / .78)); }
+.lp-capa__foto:not(:has(> img)) { color: var(--tinta); }
+.lp-capa__nome { position: absolute; z-index: 1; left: 9px; right: 8px; bottom: 8px; padding-top: .16em; font: 400 17px/1.13 var(--cartaz); text-transform: uppercase; text-wrap: balance; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-capa--grande .lp-capa__nome { left: 14px; right: 14px; bottom: 14px; font-size: 37px; line-height: 1.13; }
+.lp-mural > .lp-capa--grande { align-self: stretch; height: calc(100% - 25px); }
+.lp-mural > .lp-capa--grande .lp-capa__foto { aspect-ratio: auto; height: 0; min-height: 100%; }
+/* com menos de três filmes não há coluna do lado para dar a altura: a grande tem a dela */
+.lp-mural[data-poucos] > .lp-capa--grande { height: auto; align-self: start; }
+.lp-mural[data-poucos] > .lp-capa--grande .lp-capa__foto { aspect-ratio: 9 / 16; height: auto; min-height: 0; }
+.lp-capa__estado { display: block; margin-top: 6px; font-size: var(--t-apoio); line-height: 1.25; color: var(--tinta-2); min-height: 19px; }
+.lp-capa__toca { position: absolute; z-index: 1; right: 12px; top: 12px; width: 52px; height: 52px; border-radius: 50%; background: #fff; color: #111; display: grid; place-items: center; }
+.lp-capa__toca .lp-i { fill: currentColor; stroke: none; margin-left: 3px; width: 24px; height: 24px; }
+.lp-capa[data-andando] .lp-capa__foto > img { filter: saturate(.25) brightness(.8); }
+.lp-capa__barra { position: absolute; z-index: 2; left: 0; bottom: 0; height: 5px; background: #fff; width: var(--p, 0%); transition: width 1s linear; }
+.lp-capa__foto:not(:has(> img)) .lp-capa__barra { background: var(--tinta); }
+.lp-capa__marca { position: absolute; z-index: 1; left: 0; top: 0; max-width: calc(100% - 4px); padding: 7px 10px 7px 8px; border-radius: 0 0 var(--r-quadro) 0; background: #0B0A0A; color: #fff; font-size: var(--t-apoio); line-height: 1.15; font-weight: 600; }
+.lp-capa__marca[data-lapis] { border-left: 4px solid var(--lapis); }
+.lp-capa--grande .lp-capa__marca { max-width: calc(100% - 76px); }
+.lp-capa__abrindo { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; background: rgb(10 9 9 / .62); color: #fff; font-size: var(--t-apoio); font-weight: 650; animation: lp-surge .15s linear .18s backwards; }
+.lp-mais { margin-top: 14px; }
+
+/* ---------- 2. Pedir ---------- */
+.lp-videos { display: flex; gap: 8px; width: 100%; flex: none; padding: 4px 16px 0; align-items: stretch; }
+.lp-video { position: relative; height: clamp(118px, 27dvh, 232px); flex: 1 1 0; min-width: 0; max-width: calc(clamp(118px, 27dvh, 232px) * .6); border-radius: var(--r-quadro); overflow: hidden; background: var(--mesa-2); color: #fff; }
+.lp-video > :is(video, img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.lp-video > :is(video, img):not([data-abriu]) { opacity: 0; }
+.lp-video__nome { position: absolute; z-index: 1; left: 7px; right: 7px; top: 8px; font-size: 15px; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-video__veu { position: absolute; inset: 0 0 auto; height: calc(100% - var(--p, 0%)); background: rgb(10 9 9 / .62); transition: height .35s linear; }
+.lp-video__tempo { position: absolute; left: 7px; bottom: 5px; font-size: 15px; font-weight: 650; text-shadow: 0 1px 4px #000; }
+.lp-video--mais { flex: 0 0 88px; max-width: none; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; background: var(--papel-2); color: var(--tinta); font-size: var(--t-apoio); font-weight: 600; line-height: 1.2; }
+.lp-videos--vazio .lp-video { max-width: none; flex: 1; }
+.lp-envio { flex: none; padding: 8px 16px 0; font-size: var(--t-apoio); color: var(--tinta-2); }
+.lp-envio:empty { display: none; }
+.lp-acoes { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.lp-envio .lp-leve { color: var(--tinta); font-size: var(--t-apoio); }
+.lp-pedido { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 18px 16px 0; }
+.lp-dito { flex: 1; min-height: 0; overflow: auto; font-size: var(--t-convite); line-height: 1.08; font-weight: 700; letter-spacing: -.018em; text-wrap: balance; overflow-wrap: anywhere; }
+.lp-dito[data-escrito] { font-size: var(--t-fala); line-height: 1.22; font-weight: 600; letter-spacing: -.008em; text-wrap: pretty; }
+.lp-dito small { display: block; margin-top: 12px; font-size: var(--t-corpo); line-height: 1.4; font-weight: 400; letter-spacing: 0; color: var(--tinta-2); text-wrap: pretty; }
+.lp-dito textarea { display: block; width: 100%; height: 100%; min-height: 96px; border: 0; background: none; color: inherit; resize: none; outline: 0; padding: 0; font: 600 var(--t-fala)/1.22 var(--texto); }
+.lp-dito textarea::placeholder { color: var(--tinta-2); opacity: 1; }
+.lp-pe--pedir { padding-top: 4px; }
+.lp-pe--pedir > p { margin: 6px 0 0; }
+.lp-pe--pedir > p + .lp-botao, .lp-pe--pedir > .lp-acoes + .lp-botao { margin-top: 8px; }
+.lp-pe .lp-leve { color: var(--tinta); }
+.lp-recado { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 4px 0 8px; }
+.lp-recado > p { margin: 0; line-height: 1.3; }
+.lp-recado > .lp-leve { flex: none; }
+.lp-erro { color: var(--tinta); font-size: var(--t-apoio); font-weight: 600; }
+
+/* folha dos vídeos */
+.lp-arquivo { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.lp-arquivo > span { flex: 1 1 140px; min-width: 0; }
+.lp-arquivo b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-arquivo small { display: block; font-size: var(--t-apoio); color: var(--tinta-2); }
+.lp-dizer { margin-top: 10px; font-size: var(--t-apoio); line-height: 1.4; overflow-wrap: anywhere; }
+
+/* folha «Para quem»: a mesma lista de escolha, com a marca do cliente no lugar da bola */
+.lp-clientes button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 0; border-top: 1px solid var(--linha); font-size: 19px; font-weight: 600; line-height: 1.2; color: var(--tinta-2); }
+.lp-clientes button:first-child { border-top: 0; }
+.lp-clientes button[aria-checked='true'] { color: var(--tinta); }
+.lp-clientes button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lp-clientes button > small { font-size: var(--t-apoio); font-weight: 400; color: var(--tinta-2); }
+.lp-selo-cliente { font-style: normal; background: var(--papel-2); color: var(--tinta); }
+.lp-selo-cliente > img { width: 100%; height: 100%; object-fit: contain; padding: 4px; }
+.lp-campo { display: block; font-size: var(--t-corpo); color: var(--tinta-2); }
+.lp-campo input { margin-top: 8px; color: var(--tinta); }
+
+/* ---------- 3. Editando ---------- */
+.lp-tempo--frase { font: 700 var(--t-titulo)/1.2 var(--texto); letter-spacing: 0; margin: 6px 0; }
+.lp-agora { flex: none; padding: 18px 16px 12px; }
+.lp-passos { display: flex; gap: 5px; margin-bottom: 14px; }
+.lp-passos i { flex: 1; height: 5px; border-radius: 3px; background: var(--papel-2); overflow: hidden; }
+.lp-passos i::after { content: ''; display: block; height: 100%; background: var(--tinta); transform: scaleX(var(--f, 0)); transform-origin: left; transition: transform .5s linear; }
+.lp-agora h1 { font-size: var(--t-titulo); line-height: 1.18; font-weight: 700; }
+.lp-agora p { color: var(--tinta-2); margin-top: 3px; }
+.lp-roteiro { flex: 1 0 5.2em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 16px 0; margin: 0; list-style: none; -webkit-mask: linear-gradient(#000 82%, transparent); mask: linear-gradient(#000 82%, transparent); }
+.lp-roteiro::-webkit-scrollbar { display: none; }
+.lp-roteiro__fala { position: relative; font-size: 19px; line-height: 1.26; font-weight: 600; letter-spacing: -.005em; padding: 5px 34px 6px 0; color: var(--tinta); display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows .5s var(--entra), opacity .4s, padding .5s, color .3s; animation: lp-entra 420ms var(--entra) backwards; animation-delay: calc(var(--i) * 90ms); }
+.lp-roteiro__fala > div { min-height: 0; }
+.lp-roteiro__fala:last-child { padding-bottom: 40px; }
+.lp-roteiro__fala[data-fora] { color: var(--tinta-2); }
+.lp-roteiro__fala[data-sumiu] { grid-template-rows: 0fr; opacity: 0; padding-top: 0; padding-bottom: 0; }
+.lp-roteiro__fala[data-sumiu] > div { overflow: hidden; }
+.lp-filme > .lp-filme__entra { animation: lp-surge .6s linear both; }
+@keyframes lp-surge { from { opacity: 0; } }
+.lp-filme__nome { position: absolute; left: 10px; right: 10px; bottom: 12px; font: 400 22px/1.13 var(--cartaz); text-transform: uppercase; overflow-wrap: anywhere; color: var(--mesa-tinta); }
+
+/* letra do celular aumentada: o que não couber rola, e o roteiro não some */
+.lp-app[data-tela='editando'] .lp-papel { overflow-y: auto; scrollbar-width: none; }
+
+/* ---------- 4. Parada ---------- */
+.lp-parada { padding: 22px 16px 16px; }
+.lp-parada > p { margin-top: 8px; overflow-wrap: anywhere; }
+.lp-parada > .lp-apoio { margin-top: 10px; }
+.lp-ao-lado > .lp-ouvi { -webkit-line-clamp: var(--linhas, 5); }
+/* a mesa aqui é mais baixa que a de Editando: a pergunta e as respostas precisam caber */
+.lp-app[data-tela='parada'] .lp-bancada .lp-vaga { height: clamp(150px, 26dvh, 240px); }
+.lp-parada__nome { padding-top: .16em; margin-top: -.16em; font: 400 28px/1.13 var(--cartaz); text-transform: uppercase; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-pilha { display: grid; gap: 10px; }
+.lp-pilha > p { margin: 0; }
+.lp-pilha .lp-botao > span { text-align: center; }
+.lp-segurada { display: block; width: 100%; max-height: 62dvh; border-radius: var(--r-quadro); background: #000; }
+.lp-falando { display: grid; justify-items: center; gap: 12px; padding: 12px 0 6px; text-align: center; }
+
+@media (max-height: 740px) {
+  .lp-pedido { padding-top: 14px; }
+  .lp-video { height: 22dvh; min-height: 104px; }
+  .lp-dito[data-escrito] { font-size: 21px; }
+}
+@media (max-height: 700px) { .lp-agora { padding: 12px 16px 6px; } .lp-passos { margin-bottom: 10px; } }
+@media (max-height: 600px) {
+  .lp-dito small { font-size: var(--t-apoio); margin-top: 6px; line-height: 1.3; }
+  .lp-pedido { padding-top: 8px; }
+  .lp-envio { padding-top: 5px; }
+  .lp-video { height: 104px; }
+}
+/* o teclado aberto encolhe a tela (Android): fica o campo e o botão; vídeos e escolhas voltam quando ele fecha */
+@media (max-height: 480px) { .lp-coluna:has(.lp-dito textarea:focus) :is(.lp-videos, .lp-envio, .lp-linhas) { display: none; } }
+@media (max-width: 359px) { .lp-capa--grande .lp-capa__nome { font-size: 30px; } }

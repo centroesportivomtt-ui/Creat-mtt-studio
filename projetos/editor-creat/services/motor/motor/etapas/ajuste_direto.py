@@ -713,6 +713,8 @@ def aplicar_no_edl(edl: dict, ajustes: dict, base: dict | None = None) -> dict:
         delta = float(aj.get("trilha_db") or 0) - float(ja.get("trilha_db") or 0)
         if delta and tr.get("chave"):
             tr["ganho_db"] = round(float(tr.get("ganho_db", -14)) + delta, 2)
+    if isinstance(aj.get("legenda"), dict) and aj["legenda"] != ja.get("legenda"):
+        legenda_no_edl(edl, aj["legenda"])                  # 23/12: o lugar e o tamanho da legenda que o dono escolheu
     o = edl.setdefault("origem", {})
     if aj:
         o["ajustes"] = aj
@@ -721,7 +723,57 @@ def aplicar_no_edl(edl: dict, ajustes: dict, base: dict | None = None) -> dict:
     return edl
 
 
+# 23/12 (telas do lápis): a legenda que o dono escolheu na tela Mudar. `y` pensado no 9:16; embaixo é a altura de cada modelo.
+Y_LEGENDA = {"cima": 0.27, "meio": 0.47}
+Y_EMBAIXO = {"legenda_cinetica": 0.74, "legenda_cinema": 0.72}
+
+
+def legenda_no_edl(edl: dict, escolha: dict) -> None:
+    """NO LUGAR: `escolha` {"lugar": cima|meio|baixo|sem, "tamanho": 0,85 a 1,2} em `edl.legendas`. As palavras ficam sempre (a conferência
+    e a tela Mudar leem); sem legenda, só não são desenhadas. A altura por trecho sai: o passo do rosto decide de novo na montagem."""
+    from motor.etapas.montagem import formatos as FMT
+    from motor.etapas.montagem import overlay as OV
+    lg = edl.get("legendas")
+    if not isinstance(lg, dict) or not lg.get("palavras"):
+        return
+    o, fmt = edl.setdefault("origem", {}), edl.get("formato") or {}
+    if OV.regua_de_antes(edl):                               # a prova de que o filme é antigo mora no registro que sai daqui
+        lg["leitura"] = OV.LEITURA_ANTES
+    elif OV.olhar_de_antes(edl):
+        o["olhar_legenda"] = OV.OLHAR_2212
+    lugar, tamanho = escolha.get("lugar"), escolha.get("tamanho")
+    if lugar:
+        lg.pop("oculta", None)
+        if lugar == "sem":
+            # altura 0: a faixa dela não ocupa lugar nenhum. Senão a conferência de contraste mediria o título como se fosse a legenda
+            lg["oculta"], lg["y"] = True, 0.0
+        elif lugar != "baixo" or float(lg.get("y", 0.62)) < 0.55:
+            y = Y_LEGENDA.get(lugar) or Y_EMBAIXO.get(str(lg.get("modelo")), 0.62)
+            lg["y"] = FMT.y_no_formato(y, int(fmt.get("w", 1080)), int(fmt.get("h", 1920)))
+    if tamanho:
+        lg.pop("escala", None)
+        if abs(float(tamanho) - 1.0) > 1e-6:
+            lg["escala"] = float(tamanho)
+    for k in ("y_trechos", "aperto_trechos"):
+        lg.pop(k, None)
+    o.pop("texto_rosto", None)
+
+
 _FALA_MUSICA = re.compile(r"m[uú]sic|trilha|som de fundo")
+# 23/12: o que o dono escolheu na tela Mudar (lugar, tamanho, sem legenda) só cai quando o pedido novo fala DISSO, na mesma frase:
+# tirar, pôr, mover ou mudar o tamanho da legenda. «A legenda ficou com uma palavra errada» não mexe na escolha.
+_LEG = r"(?:com\s+)?(?:[aà]s?|n[ao]s?|d[ao]s?|ess[ae]s?|est[ae]s?|todas?|minhas?|umas?|de)?\s*(?:\w+\s+)?legendas?\b(?!\s+(?:d[aeo]|onde|em que|que)\b)"
+_VERBO_LEG = (r"(?:tir[ae]\w*|remov\w+|apag\w+|desativ\w+|deslig\w+|escond\w+|p[oõô]\w*|coloc\w+|colo[cq]u\w+|bot[ae]\w*|inclu\w+|adicion\w+|volt\w+|traz\w*|"
+              r"quer\w*|lig[au]\w*|mov\w+|mex\w+|sob\w+|sub\w+|desc\w+|abaix\w+|levant\w+|pass\w+|aument\w+|diminu\w+|encolh\w+|sem|falt\w+|cad[eê])")
+_ONDE_TAMANHO = (r"(?:em\s*cima|embaixo|em\s*baixo|acima|abaixo|no\s+meio(?!\s+d[aeo]s?\s+(?:filme|v[ií]deo|fala|frase|palavra))|no\s+centro|no\s+topo|no\s+alto|no\s+rodap[eé]|"
+                 r"mais\s+(?:alt|baix|pra|para)\w*|maior\w*|menor\w*|grand\w+|pequen\w+|enorme|min[uú]scul\w*|tamanho|posi[cç]\w+|lugar|cobr\w+|tamp\w+|sumi\w*|de\s+volta|"
+                 r"sub[ai]\w*|desc\w+|aument\w+|diminu\w+)")
+_FALA_LEGENDA = re.compile(rf"\blegendas?\b.*\batrapalh\w+|\bn[aã]o\s+(?:precisa|quero|quer|p[oõ]e|ponha|coloca|bota)\w*\s+(?:de\s+|a\s+|com\s+)?legendas?\b|\b{_VERBO_LEG}\s+{_LEG}|\blegendas?\b.*\b{_ONDE_TAMANHO}|\b{_ONDE_TAMANHO}.*\blegendas?\b")
+
+
+def fala_do_lugar_da_legenda(dito: str) -> bool:
+    """O pedido decide se há legenda, onde ela fica ou de que tamanho? Lido frase por frase."""
+    return any(_FALA_LEGENDA.search(f) for f in re.split(r"[.!?;,\n]+|\s+(?:e|mas|só que)\s+(?=\w+\s+(?:a|o|as|os|uma?|essa?|esse)\b)", str(dito or "").lower()))
 
 
 def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, so_volume: bool = False) -> dict:
@@ -737,7 +789,12 @@ def herdar(edl_novo: dict, edl_ant: dict | None, pedido: str | None = None, *, s
         if OV.olhar_de_antes(edl_ant) and not OV.regua_de_antes(edl_ant):
             edl_novo.setdefault("origem", {})["olhar_legenda"] = OV.OLHAR_2212
     aj = _ajustes(edl_ant)
-    if not aj or (pedido and _FALA_MUSICA.search(str(pedido).lower())):
+    dito = str(pedido or "").lower()
+    if fala_do_lugar_da_legenda(dito):
+        aj.pop("legenda", None)
+    if _FALA_MUSICA.search(dito):                           # 23/12: a legenda escolhida continua, mesmo com a música decidida de novo
+        aj = {k: v for k, v in aj.items() if k == "legenda"}
+    if not aj:
         return edl_novo
     if so_volume:
         aj.pop("sem_trilha", None)

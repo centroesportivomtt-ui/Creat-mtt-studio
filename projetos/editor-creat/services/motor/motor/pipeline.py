@@ -45,6 +45,7 @@ TETO_USD_FILME = 4.0
 # 22/12 (batida de loja, v16): a rodada em andamento nasceu de um filme ENTREGUE (conferir a legenda dele de novo). Só conserto grátis;
 # sem versão nova, o projeto volta a «entregue» com o filme pronto, nunca a «precisa de você» nem a «erro».
 DO_ENTREGUE = "conserto_do_entregue"     # dados[DO_ENTREGUE] = a versão pronta de onde a rodada saiu
+MUDANCA = "mudanca_em_curso"             # 23/12: {id, de, itens, tirar_frases, em, pedidos_antes}: a mudança direta do dono que está sendo feita
 FORA_DO_TETO = ("visao_leve", "conversa", "pauta", "ouvido")   # gastos do projeto que não são direção nem conserto do filme
 
 
@@ -645,6 +646,25 @@ def _fechar_rodada(d: dict) -> None:
     d.pop(VOLTA_MECANICA, None)
     d.pop(VOLTAS_PAGAS, None)                   # 19/12: o teto de voltas pagas é por pedido
     d.pop(DO_ENTREGUE, None)
+    d.pop(MUDANCA, None)
+
+
+def mudanca_viva(d: dict | None) -> dict | None:
+    """23/12: a mudança direta que está rodando. Sem a marca da rodada (o dono parou, ou mandou outro pedido), a anotação é resto."""
+    m = (d or {}).get(MUDANCA)
+    return m if isinstance(m, dict) and m.get("de") and m["de"] == d.get(DO_ENTREGUE) else None
+
+
+def _o_que_segurou(d: dict, motivo: str) -> str:
+    """O que a conferência não deixou passar na última tentativa, com o nome que o dono lê ("" = não foi a conferência que parou)."""
+    import re
+    from motor.api.motivos_qa import nome_curto
+    tent = [t for t in (d.get("laco") or {}).get("tentativas") or [] if isinstance(t, dict)]
+    ids = [f.get("id") for f in (tent[-1].get("falhas") or []) if isinstance(f, dict) and f.get("id")] if tent else []
+    if ids:
+        return ", ".join(dict.fromkeys(nome_curto(i) for i in ids))[:120]
+    m = re.search(r"não passou na conferência \(([^()]{2,120})\)", motivo or "")
+    return m.group(1) if m else ""
 
 
 def voltar_ao_entregue(con, projeto: str, motivo: str, *, frase: str | None = None) -> bool:
@@ -659,15 +679,29 @@ def voltar_ao_entregue(con, projeto: str, motivo: str, *, frase: str | None = No
     if r is None or r["estado"] != "entregue":
         return False
     parar_relogio(d)
+    mudanca, segurou = mudanca_viva(d), _o_que_segurou(d, motivo)      # lidos antes: fechar a rodada apaga os dois
     _fechar_rodada(d)
     for k in ("precisa_de_voce", "melhor_versao"):
         d.pop(k, None)
+    if mudanca:
+        # 23/12: as mudanças que o dono fez na tela não viraram filme. O filme de antes vale, os pedidos dele voltam a ser os de antes
+        # e a tela devolve as mudanças para ele tirar a que não coube
+        falta = segurou or "o trabalho parou no meio"
+        frase = (f"As mudanças não passaram na conferência ({falta}). O filme de antes continua valendo." if segurou else
+                 "As mudanças não ficaram prontas: o trabalho parou no meio. O filme de antes continua valendo.")
+        d["mudanca_falhou"] = {"id": mudanca.get("id"), "versao": de, "motivo": falta, "em": banco.agora_iso()}
+        if isinstance(mudanca.get("pedidos_antes"), list):
+            d["pedidos"] = mudanca["pedidos_antes"]
+        else:
+            d.pop("pedidos", None)
     con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
     for v in d.get(INTERNAS) or []:             # a tentativa vira histórico: o próximo pedido do dono parte do filme pronto, não dela
         if re.fullmatch(r"v[0-9]{1,4}", str(v)) and int(str(v)[1:]) > int(de[1:]):
             con.execute("UPDATE versoes SET estado='tentativa_reprovada' WHERE projeto=? AND id=? AND estado<>'entregue'", (projeto, v))
     banco.mudar_estado(con, projeto, "entregue", frase or "Tentei consertar a legenda do filme pronto, mas a versão nova não passou na conferência. "
                        "O filme pronto continua no ar, como estava.", dados={"sem_versao": True, "de": de, "motivo": (motivo or "")[:300]})
+    if mudanca:
+        avisos_push.avisar(None, projeto, "precisa", estado="entregue", motivo=frase)      # quem pediu e fechou o aplicativo precisa saber
     return True
 
 
