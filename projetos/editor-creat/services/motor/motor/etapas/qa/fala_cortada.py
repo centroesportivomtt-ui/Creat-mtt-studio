@@ -153,7 +153,7 @@ def sem_cabeca(edl: dict, voz: list[dict]) -> list[dict]:
         v = next((v for v in voz if v.get("fala") == x.get("fala") and v["fonte"] == x.get("fonte") and abs(float(v["s0"]) - float(x["s"])) < 0.2), None)
         if v is not None:
             out.append({"id": v["id"], "onde": "inicio", "t": round(float(v["t0"]), 2), "fonte": v["fonte"], "s": round(float(v["s0"]), 2), "regua": "frase",
-                        "palavra": _palavra(v.get("texto"), ultima=False), "motivo": f"a fala começa no meio da frase («{x.get('texto')}»): comece antes ou troque o trecho"})
+                        "palavra": _palavra(v.get("texto"), ultima=False), "motivo": f"a fala começa no meio da frase («{x.get('texto')}»)"})
     return out
 
 
@@ -654,7 +654,8 @@ def checar(c):
             obs.append(o)
         fins.append(item)
     probs = _juntar(probs)
-    probs += [p for p in sem_cabeca(c.edl, voz) if (p["id"], p["onde"]) not in {(q["id"], q["onde"]) for q in probs}]
+    # só avisa: segurando, o conserto grátis tirava a fala inteira, e com ela o produto; quem volta ao começo da frase é o resolvedor
+    obs = [_linha(p) for p in sem_cabeca(c.edl, voz)] + obs
     confirmados = set((c.edl.get("qa") or {}).get("cortes_confirmados") or [])
     falhas = [p for p in probs if p["id"] not in confirmados]
     dispensados = [p for p in probs if p["id"] in confirmados]
