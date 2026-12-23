@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
 import Projeto from '@/componentes/Projeto';
+import TentarDeNovo from '@/componentes/TentarDeNovo';
 import ChaveTela from '@/componentes/nova/ChaveTela';
 import ProjetoNovo from '@/componentes/nova/ProjetoNovo';
 import { COOKIE_TELA } from '@/lib/telaNova';
@@ -33,6 +34,7 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
     return (
       <main className="pagina">
         <p className="erro" role="alert">Não deu para abrir o projeto: {r.erro}.</p>
+        <TentarDeNovo />
       </main>
     );
   }
