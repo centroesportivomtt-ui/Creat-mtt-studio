@@ -155,10 +155,9 @@ def test_a_palavra_aparece_quando_e_dita():
             assert k < 2 or w["i"] == round(a, 3)
 
 
-@pytest.mark.parametrize("campo", ["vozes", "dialogo"])
-def test_quem_fala_de_tras_da_camera_e_a_segunda_pessoa_tem_o_tom_dele(campo):
+def test_quem_fala_de_tras_da_camera_tem_o_tom_dele():
     pal = _fala("lança o molho pra gente") + _fala("o molho aqui é simples", 1.6)
-    edl = _edl(pal, leg={campo: [[0.0, 1.55]]})
+    edl = _edl(pal, leg={"vozes": [[0.0, 1.55]]})
     OV.arrumar_palavras(edl)
     cs = OV.camadas_legenda(edl)
     for c in cs:
@@ -264,38 +263,3 @@ def test_no_fecho_do_anuncio_a_linha_de_apoio_fica_no_eixo_do_convite():
     ap, cta = _kit({"comp": _comp([c], 7), "tempos": [[5.8, '[data-id="f"] .mk-apoio'], [5.8, '[data-id="f"] .mk-display .mk-palavra']]})["quadros"]
     assert len(ap) == 1 and abs((ap[0][0] + ap[0][2]) / 2 - W / 2) <= 1 and ap[0][0] >= TC.ZONA["esquerda"] and ap[0][2] <= W - TC.ZONA["direita"]
     assert ap[0][3] - ap[0][1] < 80 and cta                                                                 # uma linha só, sem quebrar
-
-
-# ================================================================ quem pergunta atrás da câmera tem a cor dele
-def _peca(i, t0, t1, fala, fonte):
-    return {"id": f"v{i}", "fonte": fonte, "fala": fala, "s0": t0, "s1": t1, "t0": t0, "t1": t1}
-
-
-def _dita(i, t0, t1, voz):
-    return {"id": i, "t0": t0, "t1": t1, "voz": voz}
-
-
-def test_so_quem_pergunta_muda_de_cor_e_os_dois_apresentadores_ficam_iguais():
-    from motor.etapas.legenda_ouvido import segunda_voz
-    falas = {"C1": [_dita("a", 0, 10, "A"), _dita("p", 10, 12, "B")], "C2": [_dita("b", 0, 9, "B"), _dita("q", 9, 11, "A"), _dita("r", 11, 12, None)]}
-    voz = [_peca(0, 0, 6, "a", "C1"), _peca(1, 6, 8, "p", "C1"), _peca(2, 8, 14, "b", "C2"), _peca(3, 14, 15, "q", "C2"), _peca(4, 15, 16, "q", "C2"),
-           _peca(5, 16, 17, "r", "C2")]
-    assert segunda_voz(voz, falas) == [[6, 8], [14, 16]]
-
-
-def test_dois_na_mesma_cena_ou_sem_assinatura_de_voz_uma_cor_so():
-    from motor.etapas.legenda_ouvido import segunda_voz
-    voz = [_peca(0, 0, 5, "a", "C1"), _peca(1, 5, 9, "b", "C1")]
-    assert segunda_voz(voz, {"C1": [_dita("a", 0, 5, "A"), _dita("b", 5, 9, "B")]}) == []
-    assert segunda_voz(voz, {"C1": [_dita("a", 0, 5, None), _dita("b", 5, 9, None)]}) == [] and segunda_voz(voz, {}) == [] and segunda_voz([], {}) == []
-
-
-def test_a_marca_da_segunda_voz_anda_com_o_tempo_do_filme():
-    from motor.etapas import mudancas
-    import inspect
-    from motor.etapas import conserto_local
-    from motor.etapas.montagem import cortes
-    from motor.ferramentas import aparar
-    from motor.cerebro import edl_fixo
-    for m in (mudancas, conserto_local, cortes, aparar, edl_fixo):
-        assert '"dialogo"' in inspect.getsource(m), m.__name__

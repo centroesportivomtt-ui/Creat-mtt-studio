@@ -500,9 +500,8 @@ def aplicar(edl: dict, vz: list[dict], duracao_musica=None, juntar_tudo: bool = 
         # (o trecho da voz de trás, o aperto da letra por plano) vai pelo mesmo mapa. Antes as palavras andavam 0,2 a 0,5 s e a
         # marca ficava no tempo velho: a página voltava a quebrar no meio da frase («é tenho», «ml 49 centavos chega»)
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg.get("palavras", [])]
-    for campo in ("vozes", "dialogo"):
-        if isinstance(leg.get(campo), list):
-            leg[campo] = [[f(v[0]), f(v[1])] for v in leg[campo]]
+    if isinstance(leg.get("vozes"), list):
+        leg["vozes"] = [[f(v[0]), f(v[1])] for v in leg["vozes"]]
     if isinstance(leg.get("aperto_trechos"), list):
         leg["aperto_trechos"] = [[ini(x[0]), f(x[1]), *x[2:]] for x in leg["aperto_trechos"] if f(x[1]) - ini(x[0]) > 0.05]
     for lg in (novo.get("qa") or {}).get("logos", []):
