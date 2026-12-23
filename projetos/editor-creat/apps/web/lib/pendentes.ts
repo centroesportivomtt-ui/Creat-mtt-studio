@@ -86,15 +86,28 @@ export function irEntrar(pid: string) {
   window.location.assign(`/entrar?volta=${encodeURIComponent(`/projetos/${pid}`)}`);
 }
 
-/** Sair: apaga do aparelho tudo o que a conversa guardou (texto do campo, fila de mensagens, conversa aberta e os
- *  áudios guardados no IndexedDB). Celular emprestado ou perdido não fica com o que o dono escreveu ou gravou. */
+// o que as telas do lápis guardam: pedido em andamento e fala na aba; mudanças do filme e aprovação interrompida no aparelho
+const DA_ABA = ['ec-conversa', 'ec-pedido-lapis', 'ec-falar'];
+const DO_APARELHO = ['ec-mudar', 'ec-aprovar'];
+function apagarPorPrefixo(loja: Storage, prefixos: string[]) {
+  for (let i = loja.length - 1; i >= 0; i--) {
+    const k = loja.key(i);
+    if (k && prefixos.some((x) => k.startsWith(x))) loja.removeItem(k);
+  }
+}
+/** O filme foi apagado: o que o aparelho guardava dele (frases marcadas, pedido, conversa, fala gravada) vai junto. */
+export async function esquecerFilme(pid: string): Promise<void> {
+  const meu = [`ec-mudar|${pid}|`, `ec-aprovar|${pid}|`, `ec-pedido-lapis-${pid}`, `ec-falar-${pid}`, chaveCampo(pid), chaveFila(pid)];
+  try { apagarPorPrefixo(sessionStorage, meu); } catch { /* sem armazenamento */ }
+  try { apagarPorPrefixo(localStorage, meu); } catch { /* sem armazenamento */ }
+  // nunca segura a saída da tela
+  await Promise.race([audiosGuardados(pid).then((l) => Promise.all(l.map((a) => apagarAudio(a.chave)))), new Promise((ok) => setTimeout(ok, 800))]);
+}
+/** Sair: apaga do aparelho tudo o que a conversa e as telas do lápis guardaram (texto do campo, fila de mensagens, conversa
+ *  aberta, pedido e mudanças por mandar) e os áudios guardados no IndexedDB. Celular emprestado ou perdido não fica com o que o dono escreveu ou gravou. */
 export function limparAparelho(): Promise<void> {
-  try {
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const k = sessionStorage.key(i);
-      if (k && k.startsWith('ec-conversa')) sessionStorage.removeItem(k);
-    }
-  } catch { /* sem armazenamento */ }
+  try { apagarPorPrefixo(sessionStorage, DA_ABA); } catch { /* sem armazenamento */ }
+  try { apagarPorPrefixo(localStorage, DO_APARELHO); } catch { /* sem armazenamento */ }
   return new Promise((ok) => {
     try {
       if (typeof indexedDB === 'undefined') return ok();

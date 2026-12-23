@@ -3,11 +3,14 @@ import Link from 'next/link';
 import { OctagonPause } from 'lucide-react';
 import ListaProjetos, { type CartaoDados } from '@/componentes/ListaProjetos';
 import { motor, motorJson } from '@/lib/motor';
-import { exigirSessao, usuarioAtual } from '@/lib/sessao';
+import { USUARIOS, exigirSessao, usuarioAtual } from '@/lib/sessao';
 import type { Evento, Projeto, ResumoProjeto } from '@/lib/estados';
 import { caminhoDoFio, noPrazo, quemAbrir, resumoDoFio, UM_MS } from '@/lib/inicio';
 import AtualizaLista from '@/componentes/AtualizaLista';
+import { AvisaAoAbrir, Filmes } from '@/componentes/lapis/Porta';
+import ChaveTela from '@/componentes/nova/ChaveTela';
 import { trabalhoAtivo } from '@/lib/estadoUnico';
+import { escolherTela, janelaDaTela, type Busca } from '@/lib/telaServidor';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Projetos' };
@@ -51,8 +54,11 @@ async function detalhar(lista: ResumoProjeto[]): Promise<CartaoDados[]> {
   return lista.map((resumo) => ({ resumo, ...abertos.get(resumo.id) }));
 }
 
-export default async function Projetos({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  await exigirSessao('/projetos');
+export const generateViewport = ({ searchParams }: { searchParams: Busca }) => janelaDaTela(searchParams);
+
+export default async function Projetos({ searchParams }: { searchParams: Busca }) {
+  const { pedida, tela, chave } = await escolherTela(searchParams);
+  await exigirSessao(`/projetos${chave}`);
   const usuario = (await usuarioAtual()) ?? 'marcos';
   const busca = await searchParams;
   const apagado = busca.apagado === '1';   // volta do "Apagar projeto"
@@ -60,9 +66,22 @@ export default async function Projetos({ searchParams }: { searchParams: Promise
   const andando = r.ok && r.dados.some((p) => !['recebendo', 'entregue', 'reprovado_qa', 'parado', 'erro'].includes(p.estado));
   const lista = r.ok ? r.dados : [];
   const cartoes = r.ok ? await detalhar(lista) : [];
+  const relendo = <AtualizaLista aCada={!r.ok ? 20 : andando ? 30 : 0} />;
+  if (tela === 'lapis') {
+    // 23/12: a releitura mora aqui (a tela não precisa cuidar disso); com o editor fora do ar, a tela recebe `erro` e nenhum cartão
+    return (
+      <>
+        {pedida && <ChaveTela valor={pedida} />}
+        {relendo}
+        {apagado && <AvisaAoAbrir texto="Filme apagado" tirar="apagado" />}
+        <Filmes cartoes={cartoes} erro={r.ok ? undefined : r.erro} usuario={USUARIOS[usuario]} lidoEm={Date.now()} />
+      </>
+    );
+  }
   return (
     <main className="pagina">
-      <AtualizaLista aCada={!r.ok ? 20 : andando ? 30 : 0} />
+      {pedida && <ChaveTela valor={pedida} />}
+      {relendo}
       <div className="pg-cabeca">
         <h1 className="pg-titulo">Projetos</h1>
         {lista.length > 0 && <span className="pg-contador" data-teste="projetos-resumo">{lista.length} {lista.length === 1 ? 'projeto' : 'projetos'}</span>}

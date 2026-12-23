@@ -1052,7 +1052,7 @@ def camadas_legenda(edl: dict) -> list[dict]:
     """As camadas de legenda do filme. 16/12 (fechamento da onda 4): cada camada leva `destaqueTrechos` (só os trechos que
     cruzam o tempo dela) para os três modelos do kit (cinética, cinema e a padrão) pintarem a palavra-chave da página com a
     cor medida no fundo e, quando nenhuma cor da paleta lê, com o contorno. Antes a medida ficava só no relatório."""
-    cams = _camadas_legenda(edl)
+    cams = _na_escala(edl, _camadas_legenda(edl))
     tr = trechos_de_destaque(edl)
     if tr:
         for c in cams:
@@ -1060,6 +1060,51 @@ def camadas_legenda(edl: dict) -> list[dict]:
             if meu:
                 c.setdefault("props", {})["destaqueTrechos"] = meu
     return cams
+
+
+# modelo do kit -> (piso de leitura, letra comum e palavra grande que o kit usa sem o tamanho nas props)
+_LETRA = {"legenda_cinetica": (CINETICA_PISO_TAMANHO, 72, 330), "legenda_cinema": (CINEMA_PISO_TAMANHO, 42, 163)}
+
+
+def _na_escala(edl: dict, cams: list[dict]) -> list[dict]:
+    """23/12: a legenda maior ou menor que o dono escolheu (`legendas.escala`). Menor nunca passa do piso de leitura; maior cresce até
+    onde a página cabe na zona segura. Bloco do HyperFrames não tem tamanho para mexer. Sem o campo, nada muda."""
+    try:
+        e = min(1.3, max(0.8, float((edl.get("legendas") or {}).get("escala") or 1.0)))
+    except (TypeError, ValueError):
+        e = 1.0
+    if abs(e - 1.0) < 1e-6:
+        return cams
+    fmt = edl.get("formato") or {}
+    W, H = int(fmt.get("w", 1080)), int(fmt.get("h", 1920))
+    for c in cams:
+        if str(c["modelo"]).startswith(HF_LEGENDA):
+            continue
+        p = c["props"]
+        piso, letra, grande = _LETRA.get(c["modelo"], (FLUXO_PISO_TAMANHO, 94, None))
+        if c["modelo"] == "legenda_cinetica" and p.get("fonte") and p.get("caixa") == "alta":
+            piso = CINETICA_PISO_ALTA
+        base = float(p.get("tamanho") or letra)
+        alvo = max(min(piso, base), base * e)
+        while alvo > base + 1 and not _cabe_a_letra(c, alvo, W, H):
+            alvo -= 3
+        p["tamanho"] = int(round(max(alvo, min(piso, base))))
+        if grande or p.get("tamanhoChave"):
+            p["tamanhoChave"] = int(round(float(p.get("tamanhoChave") or grande) * e))      # o kit encolhe a que não cabe
+    return cams
+
+
+def _cabe_a_letra(cam: dict, tamanho: float, W: int, H: int) -> bool:
+    from motor.etapas.montagem import texto_caixas as TC
+    props = {**cam["props"], "tamanho": tamanho}
+    if cam["modelo"] != "legenda_cinetica":
+        return _legenda_na_zona({**cam, "props": props}, W, H)
+    try:
+        larg = min(W * float(props.get("largura") or 0.78), (W - TC.ZONA["direita"] - 14) - (TC.ZONA["esquerda"] + 14))
+        return TC.largura_maior_cinetica(props) * tamanho / 100 <= larg and all(
+            pg["base"] - pg["topo"] <= pg["baseZ"] - pg["topoZ"] + 0.5 for pg in TC.layout_cinetica(props, W, H))
+    except Exception:  # noqa: BLE001 - sem a medida da fonte, vale o que o dono pediu
+        return True
 
 
 def palavra_do_auge(edl: dict, pal: list) -> list | None:
@@ -1076,7 +1121,7 @@ def palavra_do_auge(edl: dict, pal: list) -> list | None:
 def _camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
-    if not pal:
+    if not pal or lg.get("oculta"):                           # 23/12: o dono tirou a legenda; as palavras ficam para a conferência
         return []
     nova = not regua_de_antes(edl)                            # 22/12: filme antigo (resolvido e montado antes) sai igual
     marcas = marcas_de_sentido(edl) if nova else []           # 22/12: a pontuação da transcrição e as trocas de gravação da voz

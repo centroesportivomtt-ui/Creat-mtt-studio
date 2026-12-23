@@ -6,12 +6,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as A from '@/lib/acoes';
 import { bytesLegiveis } from '@/lib/estados';
-import { irEntrar } from '@/lib/pendentes';
+import { esquecerFilme, irEntrar } from '@/lib/pendentes';
 
 type Fase = 'fechado' | 'abrindo' | 'aberto' | 'apagando';
 const NOME_NAO_CONFERE = 'Digite o nome do projeto exatamente como aparece no topo.';
+const NOME_NAO_CONFERE_FILME = 'Digite o nome igual ao que está escrito acima.';     // nas telas do lápis o topo mostra o título do filme, não o nome
 
-export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; nome: string; enviando: number }) {
+/** `filme`: as telas do lápis falam em filme, nunca em projeto nem em versão. Sem ele, tudo como sempre. */
+export default function ApagarProjeto({ pid, nome, enviando, filme = false }: { pid: string; nome: string; enviando: number; filme?: boolean }) {
+  const oque = filme ? 'filme' : 'projeto', naoConfere = filme ? NOME_NAO_CONFERE_FILME : NOME_NAO_CONFERE;
   const [fase, setFase] = useState<Fase>('fechado');
   const [previa, setPrevia] = useState<A.Previa | null>(null);
   const [digitado, setDigitado] = useState('');
@@ -62,12 +65,12 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
 
   async function apagar() {
     if (trava.current || !previa?.pode) return;
-    if (!A.mesmoNome(digitado, previa.nome)) { setErro(NOME_NAO_CONFERE); return; }
+    if (!A.mesmoNome(digitado, previa.nome)) { setErro(naoConfere); return; }
     trava.current = true;
     setFase('apagando'); setErro('');
     try {
       const r = await A.apagar(pid, digitado);
-      if (r.ok) { window.location.assign('/projetos?apagado=1'); return; }
+      if (r.ok) { await esquecerFilme(pid); window.location.assign('/projetos?apagado=1'); return; }
       if (r.status === 401) { irEntrar(pid); return; }
       setErro(r.erro);
       setFase('aberto');
@@ -76,7 +79,7 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
   }
 
   const cabeca = (
-    <h2 className="cartao__titulo" id="t-apagar" ref={titulo} tabIndex={-1}>Apagar projeto</h2>
+    <h2 className="cartao__titulo" id="t-apagar" ref={titulo} tabIndex={-1}>{`Apagar ${oque}`}</h2>
   );
   if (fase === 'fechado' || fase === 'abrindo') {
     return (
@@ -88,9 +91,10 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
           <p className="aviso" role="status">Conferindo o que será apagado…</p>
         ) : (
           <>
-            <p className="aviso">Apaga do editor, para sempre, o material, as versões, a conversa e as cópias de trabalho deste projeto. Antes, mostro o que vai e o que fica.</p>
+            <p className="aviso">{filme ? 'Apaga do editor, para sempre, os seus vídeos, o filme e a conversa. Antes, mostro o que vai e o que fica.'
+              : 'Apaga do editor, para sempre, o material, as versões, a conversa e as cópias de trabalho deste projeto. Antes, mostro o que vai e o que fica.'}</p>
             <button type="button" className="botao botao--perigo botao--pequeno apagar__abrir" onClick={() => void abrir()} data-teste="apagar-abrir">
-              Apagar projeto…
+              {`Apagar ${oque}…`}
             </button>
           </>
         )}
@@ -129,7 +133,7 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
         <form className="apagar__form" noValidate onSubmit={(e) => { e.preventDefault(); void apagar(); }}>
           <p className="apagar__vai" data-teste="apagar-vai">
             Vai apagar para sempre: {n.videos} vídeo{n.videos === 1 ? '' : 's'} enviado{n.videos === 1 ? '' : 's'}{n.bytes > 0 ? ` (${bytesLegiveis(n.bytes)})` : ''},
-            {' '}{n.versoes} {n.versoes === 1 ? 'versão' : 'versões'}, a conversa e a mesa deste projeto.
+            {' '}{filme ? 'o filme montado e a conversa.' : <>{n.versoes} {n.versoes === 1 ? 'versão' : 'versões'}, a conversa e a mesa deste projeto.</>}
           </p>
           {(n.respostas_cliente_sem_ver ?? 0) > 0 && (
             <p className="apagar__vai" data-teste="apagar-respostas">
@@ -155,12 +159,12 @@ export default function ApagarProjeto({ pid, nome, enviando }: { pid: string; no
             </p>
           ) : null}
           <label className="campo">
-            <span className="campo__rotulo">Digite o nome do projeto para confirmar: <b className="apagar__nome">{p.nome}</b></span>
+            <span className="campo__rotulo">{filme ? 'Para confirmar, digite' : 'Digite o nome do projeto para confirmar'}: <b className="apagar__nome">{p.nome}</b></span>
             <input ref={campo} className="entrada" value={digitado} onChange={(e) => { setDigitado(e.currentTarget.value); setErro(''); }}
               autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done" maxLength={200}
               /* com o botão apagado o navegador não envia o formulário no Enter (nem no "ok" do teclado do celular): aqui o
                  Enter com o nome incompleto diz o que falta, em vez de não fazer nada */
-              onKeyDown={(e) => { if (e.key === 'Enter' && !A.mesmoNome(e.currentTarget.value, p.nome)) { e.preventDefault(); setErro(NOME_NAO_CONFERE); } }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !A.mesmoNome(e.currentTarget.value, p.nome)) { e.preventDefault(); setErro(naoConfere); } }}
               disabled={fase === 'apagando'} data-teste="apagar-nome" aria-describedby={erro ? 'apagar-erro' : undefined} />
           </label>
           <div className="linha-acoes apagar__botoes">

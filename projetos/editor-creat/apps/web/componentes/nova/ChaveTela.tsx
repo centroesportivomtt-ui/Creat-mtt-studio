@@ -1,16 +1,14 @@
 'use client';
-// A chave da tela nova (preferência deste aparelho): `?tela=nova` liga e grava o cookie ec_tela; `?tela=atual` volta para a
-// tela antiga e grava ec_tela=atual. Sem nada no endereço, vale o cookie; sem cookie, a tela NOVA (padrão desde 18/12, pedido do dono).
+// A chave da tela (preferência deste aparelho): `?tela=lapis`, `?tela=nova` ou `?tela=atual` grava o cookie ec_tela com o próprio
+// valor. Sem nada no endereço, vale o cookie; sem cookie, a tela NOVA (padrão desde 18/12, pedido do dono).
 import { useEffect } from 'react';
-import { COOKIE_TELA } from '@/lib/telaNova';
+import { COOKIE_TELA, type ChaveDaTela } from '@/lib/telaNova';
 
-export default function ChaveTela({ valor }: { valor: 'nova' | 'atual' }) {
+export default function ChaveTela({ valor }: { valor: ChaveDaTela }) {
   useEffect(() => {
     try {
       const seg = location.protocol === 'https:' ? '; secure' : '';
-      document.cookie = valor === 'nova'
-        ? `${COOKIE_TELA}=nova; path=/; max-age=${365 * 24 * 3600}; samesite=lax${seg}`
-        : `${COOKIE_TELA}=atual; path=/; max-age=${365 * 24 * 3600}; samesite=lax${seg}`;   // 18/12: a nova é o padrão
+      document.cookie = `${COOKIE_TELA}=${valor}; path=/; max-age=${365 * 24 * 3600}; samesite=lax${seg}`;
     } catch { /* sem cookie: a chave vale só por este endereço */ }
   }, [valor]);
   return null;

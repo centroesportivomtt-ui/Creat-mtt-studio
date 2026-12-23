@@ -21,6 +21,7 @@ import Fio from './conversa/Fio';
 import MesaAoVivo, { AgoraNaMesa } from './conversa/MesaAoVivo';
 import { useConversa } from './conversa/useConversa';
 import { useFioAoVivo } from '@/lib/fio';
+import { ehPastaDrive, extrairLinks, importarLink, rotuloLink } from '@/lib/importar';
 import { irEntrar } from '@/lib/pendentes';
 import { baterClaquete } from '@/lib/som';
 import { comEstadoVivo, estadoDoProjeto, ETAPAS_GERUNDIO, restoDoRecado, versoesVisiveis, type ProjetoParaEstado } from '@/lib/estadoUnico';
@@ -1058,32 +1059,7 @@ export default function Projeto({ inicial, parteMB, usuario }: { inicial: TProje
 
 // Links do Dropbox ou do Drive: um ou VÁRIOS de uma vez (o dono compartilha 4 vídeos e cola os 4 links juntos). Cada link entra
 // na fila do motor; o resultado aparece aqui mesmo, embaixo do botão (no celular o topo da página fica fora da vista).
-export function extrairLinks(texto: string): string[] {
-  const achados = texto.match(/https:\/\/[^\s<>"'”“]+/g) ?? [];
-  return [...new Set(achados.map((u) => u.replace(/[),.;!?]+$/, '')))].slice(0, 30);
-}
-
-// Pasta do Google Drive (o motor lista os vídeos de dentro): /drive/folders/<id>, /drive/u/0/folders, /drive/mobile/folders,
-// folderview?id= e embeddedfolderview?id=. Serve só para o texto de espera ("Lendo a pasta…"); quem decide é o motor.
-export function ehPastaDrive(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return /(^|\.)drive\.google\.com$/i.test(u.hostname) && (/\/folders\//.test(u.pathname) || /^\/(embedded)?folderview\/?$/.test(u.pathname));
-  } catch { return false; }
-}
-
-// nome curto do link para a mensagem: o arquivo do caminho (C0016.MP4) ou o site
-function rotuloLink(url: string): string {
-  if (ehPastaDrive(url)) return 'pasta do Drive';
-  try {
-    const u = new URL(url);
-    const ultimo = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() ?? '');
-    return /\.[a-z0-9]{2,4}$/i.test(ultimo) ? ultimo.slice(0, 40) : `${u.hostname}${u.pathname}`.slice(0, 40);
-  } catch {
-    return url.slice(0, 40);
-  }
-}
-
+// Achar, reconhecer e mandar o link: lib/importar.ts.
 function Importar({ aberto, projeto, aoTerminar, aoMudar }: {
   aberto: boolean; projeto: string; aoTerminar: () => void;
   /** link colado e ainda não importado (ou conferindo): a barra não deixa fechar o envio e perder o link em silêncio */
@@ -1113,29 +1089,11 @@ function Importar({ aberto, projeto, aoTerminar, aoMudar }: {
       const avisos = new Set<string>();
       const pastas: string[] = [];   // o que o motor achou em cada pasta do Drive ("Pasta “X”: 4 vídeos na fila…")
       const um = async (url: string) => {
-        let host = '';
-        try { host = new URL(url).hostname.toLowerCase(); } catch { /* inválido */ }
-        if (!/(^|\.)(dropbox\.com|dropboxusercontent\.com|drive\.google\.com|docs\.google\.com)$/.test(host)) {
-          falhar(url, 'não é link do Dropbox nem do Google Drive.');
-          return;
-        }
-        try {
-          const r = await fetch(`/api/motor/v1/projetos/${projeto}/importar`, {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }),
-          });
-          if (r.status === 401) { saiu = true; return; }
-          const c = await r.json().catch(() => null);
-          if (r.ok) {
-            if (typeof c?.detalhe === 'string' && c.detalhe) pastas.push(c.detalhe);   // pasta: o resumo já diz quantos vídeos
-            else ok += 1;
-            if (typeof c?.aviso === 'string') avisos.add(c.aviso);
-          }
-          else falhar(url, typeof c?.detail === 'string' ? erroSemVersao(c.detail)
-            : r.status === 422 ? 'esse link está grande demais ou veio quebrado. Copie de novo e cole aqui.'
-              : `o editor não conseguiu agora (erro ${r.status}). Toque em Importar de novo.`);
-        } catch {
-          falhar(url, 'sem conexão com o editor agora. Confira a internet e toque em Importar de novo.');
-        }
+        const r = await importarLink(projeto, url);
+        if (!r.ok) { if (r.sessao) saiu = true; else falhar(url, r.erro); return; }
+        if (r.detalhe) pastas.push(r.detalhe);   // pasta: o resumo já diz quantos vídeos
+        else ok += 1;
+        if (r.aviso !== undefined) avisos.add(r.aviso);
       };
       // o motor confere cada link na hora (até ~15 s cada): 4 de cada vez, para 30 links não virarem minutos de espera
       let saiu = false;
