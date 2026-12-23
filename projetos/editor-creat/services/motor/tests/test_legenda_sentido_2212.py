@@ -14,6 +14,7 @@ Segunda volta (o conferente barrou a primeira; cada grupo novo prova um defeito 
   - a letra de leitura punha a página no rosto e passava da faixa do 1:1 e do 16:9 -> o piso cede onde não cabe (grupo 7);
   - a frase curta piscava (0,17 s no ar) -> leitura mínima da página (grupo 8);
   - regras sem teste que falhe sem elas -> um caso por regra (grupo 9)."""
+import copy
 import json
 import pathlib
 import random
@@ -1787,6 +1788,27 @@ def test_a_palavra_que_vende_sai_na_cor_no_mesmo_tamanho():
     (c,) = OV.camadas_legenda(_edl(_fala("botar uma batatinha do lado")))
     sem = {**c["props"], "palavras": [{k: v for k, v in p.items() if k != "cor"} for p in c["props"]["palavras"]]}
     assert [pg["rects"] for pg in TC.layout_cinetica(c["props"])] == [pg["rects"] for pg in TC.layout_cinetica(sem)]
+
+
+def test_palavra_repetida_no_mesmo_instante_e_nome_partido_entre_paginas():
+    """23/12 (açougue v22, os tempos reais): «É UMA É OPÇÃO» e «OU TEMPERO PEGA | MARIDO NÓS TEM TUDO»."""
+    pal = [[1.842, 1.902, "É", 0, 2], [1.864, 1.924, "uma", 0, 1], [1.864, 1.924, "É", 0, 0], [1.986, 2.386, "opção", 0, 1], [2.386, 2.666, "massa", 0, 0]]
+    edl = _edl(pal)
+    assert OV.arrumar_palavras(edl) and [w[2] for w in edl["legendas"]["palavras"]] == ["É", "uma", "opção", "massa"]
+    assert OV.arrumar_palavras(edl) == []                      # a segunda montagem não mexe
+    certo = _edl(_fala("é bom é barato"))
+    assert OV.arrumar_palavras(certo) == [] and len(certo["legendas"]["palavras"]) == 4      # repetição dita de verdade fica
+    pal = [[1.978, 2.114, "ou", 0, 1], [2.114, 2.511, "tempero", 0, 0], [2.526, 2.732, "pega", 0, 0], [2.732, 3.179, "marido", 0, 0], [3.369, 3.481, "nós", 0, 1],
+           [3.521, 3.637, "tem", 0, 0], [3.642, 3.803, "tudo", 0, 0], [3.803, 3.923, "aqui", 0, 0]]
+    # (no filme o passo do rosto apertou a página para 3 palavras neste plano)
+    juntas = lambda e: any({"pega", "marido"} <= {w[2].lower() for w in pg} for pg in S.paginar(e["legendas"]["palavras"], 3, marcas=S.marcas_das_palavras(e["legendas"]["palavras"])))   # noqa: E731
+    edl = _edl(copy.deepcopy(pal))
+    assert not juntas(edl)                                     # sem a regra: partido
+    edl["motion"] = [*(edl.get("motion") or []), {"id": "l", "modelo": "lista_mao", "de": 9.0, "ate": 10.0, "props": {"itens": [{"texto": "Sal grosso", "i": 9.0}, {"texto": "Pega marido", "i": 9.2}]}}]
+    OV.arrumar_palavras(edl)
+    assert juntas(edl)
+    antigo = _edl(copy.deepcopy(pal)); antigo["origem"] = {"texto_rosto": {"algo": "tr5"}}
+    assert OV.arrumar_palavras(antigo) == []
 
 
 def test_linhas_da_legenda_reta_ficam_centradas():

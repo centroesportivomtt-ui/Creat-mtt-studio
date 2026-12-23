@@ -445,6 +445,36 @@ def _sequencias_ditas(seg: list, falas: list, L: list, k0: int, k1: int) -> list
     return out
 
 
+def arrumar_palavras(edl: dict) -> list[str]:
+    """NO LUGAR, no começo da montagem de filme do olhar de hoje. Dois defeitos que o açougue v22 mostrou e nenhuma conferência viu:
+    - gaguejo colapsado: a transcrição põe duas palavras no mesmo instante e repete a de antes («É uma É opção», «uma» e «É» aos
+      25,864 s). A repetição que nasce junto da vizinha (menos de 0,03 s) sai;
+    - nome partido entre páginas («pega | marido»): o termo que outro texto da tela escreve inteiro (item de lista, palavra que sai da
+      boca) vai com maiúscula nas palavras dele, e a regra do nome próprio nunca o separa."""
+    lg = edl.get("legendas")
+    if not isinstance(lg, dict) or not lg.get("palavras") or olhar_de_antes(edl):
+        return []
+    pal, notas = lg["palavras"], []
+    fora = {k for k in range(2, len(pal)) if S.nu(pal[k][2]) and S.nu(pal[k][2]) == S.nu(pal[k - 2][2])
+            and abs(float(pal[k][0]) - float(pal[k - 1][0])) < 0.03}
+    if fora:
+        notas.append("legenda: palavra repetida no mesmo instante saiu (" + ", ".join(str(pal[k][2]) for k in sorted(fora)) + ")")
+        pal = S.sem_palavras(pal, fora)
+    termos = [str(i.get("texto") or "") for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") == "lista_mao"
+              for i in (m.get("props") or {}).get("itens") or [] if isinstance(i, dict)]
+    termos += [str(x.get("texto") or "") for x in edl.get("efeitos") or [] if isinstance(x, dict) and x.get("tipo") == "texto_objeto"]
+    for chave in {tuple(S.nu(p) for p in t.split()) for t in termos}:
+        if not 2 <= len(chave) <= 3 or any(S.vazia(p) for p in chave):
+            continue
+        for a in range(len(pal) - len(chave) + 1):
+            if tuple(S.nu(w[2]) for w in pal[a:a + len(chave)]) == chave and not all(S.maiuscula(str(w[2])) for w in pal[a:a + len(chave)]):
+                pal = [([*w[:2], str(w[2])[:1].upper() + str(w[2])[1:], *w[3:]] if a <= k < a + len(chave) else w) for k, w in enumerate(pal)]
+                notas.append("legenda: «" + " ".join(str(w[2]) for w in pal[a:a + len(chave)]) + "» não se separa")
+    if notas:
+        lg["palavras"] = pal
+    return notas
+
+
 _GESTO = frozenset(("abraço", "abraços", "abraco", "beijo", "beijos", "aperto", "sorriso"))      # têm foto na prateleira, mas não se vendem
 
 
