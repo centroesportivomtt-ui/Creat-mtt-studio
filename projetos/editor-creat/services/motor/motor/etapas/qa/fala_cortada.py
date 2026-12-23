@@ -98,6 +98,28 @@ def _palavra(texto, ultima: bool = True) -> str:
     return (ws[-1] if ultima else ws[0]) if ws else "—"
 
 
+# ------------------------------------------------------------------ corte na fala corrida, entre duas palavras (23/12)
+VALE_PALAVRA_DB = 12.0        # o mesmo limite da emenda pedida pelo dono (EMENDA_LIMITE_DB, medido em fonte real)
+
+
+def vale_entre_palavras(env: dict, s_arq: float) -> bool:
+    """O corte em `s_arq` (tempo do arquivo) está no fundo entre duas palavras: abaixo do limiar da fala e pelo menos `VALE_PALAVRA_DB` abaixo do p90
+    dos 250 ms de cada lado? No meio da vogal nunca está."""
+    e, j = env["db"], int(round(s_arq / audio_fala.PASSO))
+    viz = e[max(0, j - 25):j + 26]
+    if j < 1 or j + 1 >= len(e) or len(viz) < 20:
+        return False
+    aqui = float(max(e[j - 1:j + 1]))
+    return aqui <= env["limiar"] and aqui <= float(np.percentile(viz, 90)) - VALE_PALAVRA_DB
+
+
+def _vale_marcado(env: dict, v: dict, onde: str, s_fonte: float, off: float) -> bool:
+    """A ponta que o resolvedor cortou de propósito entre duas palavras, para a frase não se repetir (`voz[].corte_vale`, fala_limpa). A marca só vale no
+    ponto marcado e quando o som confirma o vale: sozinha ela não aprova nada."""
+    m = (v.get("corte_vale") or {}).get(onde)
+    return m is not None and abs(float(m) - s_fonte) < 0.02 and vale_entre_palavras(env, s_fonte - off)
+
+
 # ------------------------------------------------------------------ régua 1 (audio_fala, arquivo inteiro)
 def conferir_pecas(voz: list[dict], envelopes: dict, offsets: dict | None = None) -> list[dict]:
     """Função pura: peças de voz + envelope de cada fonte (audio_fala.envelope do arquivo inteiro) -> problemas.
@@ -112,14 +134,26 @@ def conferir_pecas(voz: list[dict], envelopes: dict, offsets: dict | None = None
         if v["id"] not in sem_fim:
             fim = fim_na_fonte(v)
             ok, motivo = audio_fala.corte_final_ok(env, fim - off)
-            if not ok:
+            if not ok and not _vale_marcado(env, v, "fim", fim, off):
                 out.append({"id": v["id"], "onde": "fim", "t": round(float(v["t1"]), 2), "fonte": v["fonte"], "s": round(fim, 2),
                             "palavra": _palavra(v.get("texto")), "motivo": motivo})
         if v["id"] not in sem_inicio:
             ok, motivo = audio_fala.corte_inicial_ok(env, float(v["s0"]) - off)
-            if not ok:
+            if not ok and not _vale_marcado(env, v, "inicio", float(v["s0"]), off):
                 out.append({"id": v["id"], "onde": "inicio", "t": round(float(v["t0"]), 2), "fonte": v["fonte"], "s": round(float(v["s0"]), 2),
                             "palavra": _palavra(v.get("texto"), ultima=False), "motivo": motivo})
+    return out
+
+
+def sem_cabeca(edl: dict, voz: list[dict]) -> list[dict]:
+    """23/12: a peça que ainda começa no meio da oração («... fazer aquela | ceia»), que o resolvedor marcou porque o começo da frase não coube
+    (`origem.fala_limpa.sem_cabeca`). A ponta que andou depois da marca não é mais acusada."""
+    out = []
+    for x in ((edl.get("origem") or {}).get("fala_limpa") or {}).get("sem_cabeca") or []:
+        v = next((v for v in voz if v.get("fala") == x.get("fala") and v["fonte"] == x.get("fonte") and abs(float(v["s0"]) - float(x["s"])) < 0.2), None)
+        if v is not None:
+            out.append({"id": v["id"], "onde": "inicio", "t": round(float(v["t0"]), 2), "fonte": v["fonte"], "s": round(float(v["s0"]), 2), "regua": "frase",
+                        "palavra": _palavra(v.get("texto"), ultima=False), "motivo": f"a fala começa no meio da frase («{x.get('texto')}»): comece antes ou troque o trecho"})
     return out
 
 
@@ -620,6 +654,7 @@ def checar(c):
             obs.append(o)
         fins.append(item)
     probs = _juntar(probs)
+    probs += [p for p in sem_cabeca(c.edl, voz) if (p["id"], p["onde"]) not in {(q["id"], q["onde"]) for q in probs}]
     confirmados = set((c.edl.get("qa") or {}).get("cortes_confirmados") or [])
     falhas = [p for p in probs if p["id"] not in confirmados]
     dispensados = [p for p in probs if p["id"] in confirmados]
