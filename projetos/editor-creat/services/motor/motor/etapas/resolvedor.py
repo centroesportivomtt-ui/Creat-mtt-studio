@@ -2895,9 +2895,8 @@ class Resolvedor:
                 ant = None
                 continue
             kf, fixo = p.get("enquadre") or [], p.get("rampa") or p.get("janela") or p.get("cena") or b.get("push") or b.get("camera")
-            if fixo or (i == 0 and abre.get("como") == "entrou") or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou") and max(q[1] for q in kf) > 1.1):
+            if fixo or (i == 0 and abre.get("como") == "entrou") or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou", "entrou") and max(q[1] for q in kf) > 1.1):
                 ant = (cid, max(q[1] for q in kf) if kf else 1.0)
-                k = 2 if i == 0 and abre.get("como") == "entrou" else k      # quem entrou em cena de longe fala de perto no corte seguinte
                 continue
             dur, vel, s0 = t1 - t0, float(p.get("vel") or 1.0), float(p["s0"])
             leva = dur * vel

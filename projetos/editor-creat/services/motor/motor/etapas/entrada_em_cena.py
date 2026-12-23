@@ -10,6 +10,7 @@ ATE_S = 1.5                          # quanto do filme pode passar antes da prim
 MIN_S = 0.4                          # menos que isto a entrada nem se vê
 ROSTO_MIN = 0.06                     # altura do rosto (fração do quadro) para ser quem fala, não gente passando ao fundo
 SEGURA_S = 0.35                      # o quadro da entrada fica parado até a pessoa assentar
+TITULO_S = 0.8                       # quanto o corte para perto espera o título do gancho sair da tela
 _ENTRA = re.compile(r"\b(?:surg\w+|entra\w*|aparec\w+|levant\w+|pula\w*|salta\w*|cheg\w+)\b", re.I)
 
 
@@ -48,6 +49,11 @@ def abrir(R, planos: list[dict], ent: dict) -> bool:
     fala = max(ent["s"] + ent["leva"], ent["entra"]) + SEGURA_S
     bom = R._quadro_bom(cid, fala, fim)
     corte = fala if bom is None else max(fala, bom)
+    # o rosto grande com o título ainda no ar não deixa lugar para a legenda (ela subia para a testa): o corte espera o título sair
+    sai = float(R.m["gancho"]["dur"]) if (R.d.get("gancho") or {}).get("texto_tela") else 0.0
+    com_titulo = float(p["s0"]) + (sai - float(p["t0"])) * vel
+    if corte < com_titulo <= min(corte + TITULO_S * vel, fim - R.MORTO_PISCA * vel):
+        corte = com_titulo
     teto = min(R.ABRE_ZOOM, R.ABRE_AMPLIA / max(1e-6, R._ampliacao(cid) or 1.0))
     z = min(teto / 1.04, R.LONGE_ZOOM) if cx[3] < R.ROSTO_LONGE else 1.0
     z = max(1.0, z)

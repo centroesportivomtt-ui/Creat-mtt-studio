@@ -15,6 +15,7 @@ from test_ritmo_som_2312 import _edl, _r
 from motor.apoio_externo import completar as AC
 from motor.etapas import cobertura_livre as COBL
 from motor.etapas import conserto_local as CL
+from motor.etapas import entrada_em_cena as ENTRA
 from motor.etapas import produto_falado as PF
 from motor.etapas import resolvedor as R
 from motor.etapas.qa import cobertura_sintonia as CS
@@ -242,6 +243,19 @@ def test_o_filme_abre_com_a_pessoa_entrando_em_cena(resolver):  # noqa: F811
     assert q["enquadre"][0][1] > p["enquadre"][-1][1] * 1.1                              # e no corte seguinte ela está perto
     antes = resolver([clipe], piada=False, hoje=False)
     assert antes["voz"][0]["t0"] == pytest.approx(0.2) and "abertura" not in antes["origem"]
+
+
+def test_o_corte_para_perto_espera_o_titulo_sair():
+    def corte(titulo_s, com_titulo=True):
+        r = types.SimpleNamespace(d={"gancho": {"texto_tela": ["OFERTA"] if com_titulo else []}}, m={"gancho": {"dur": titulo_s}}, ABRE_ZOOM=1.9, ABRE_AMPLIA=2.0, LONGE_ZOOM=1.45, ROSTO_LONGE=0.12,
+                                  MORTO_PISCA=0.5, _quadro_bom=lambda *a: None, _ampliacao=lambda c: 1.0, _aproximar_no_rosto=lambda *a: [[0, 1.8, .5, .4], [1, 1.8, .5, .4]])
+        planos = [{"id": "P1", "_clipe": "C01", "s0": 1.0, "t0": 0.0, "t1": 4.0, "enquadre": [[0, 1, .5, .5], [1, 1, .5, .5]]}]
+        assert ENTRA.abrir(r, planos, {"clipe": "C01", "s": 1.0, "leva": 1.0, "entra": 2.0, "rosto": (.4, .4, .08, .1)})
+        assert planos[1]["s0"] - planos[1]["t0"] == pytest.approx(1.0)                   # a boca continua casada
+        return planos[1]["t0"]
+    seco = corte(2.0, com_titulo=False)
+    assert seco < 1.5 and corte(2.0) == pytest.approx(2.0)                               # rosto grande e título não dividem a tela: a legenda ia para a testa
+    assert corte(3.5) == seco and corte(1.0) == seco                                     # título longo não prende o plano aberto
 
 
 def test_so_ha_entrada_quando_alguem_entra_mesmo(resolver):  # noqa: F811
