@@ -4,6 +4,7 @@ O que o dono ouviu num filme real e o que cada regra faz, sempre com as palavras
 - a fala começava no meio da oração («aquela ceia, temos aqui»): volta ao começo da frase (`_cabeca`);
 - resmungo curto que nenhuma escuta entende, ou recomeço gaguejado sem conteúdo: sai (`_resmungo`);
 - emenda de falas distantes que repete as palavras («que nós temos | Nós temos aqui»): a cauda da primeira é aparada (`_emenda`);
+- frase que só repete o assunto antes da pergunta da piada: sai (`preparo_piada.encurtar`);
 - a mesma frase dita de novo a poucos segundos: uma das duas sai (`_repetida`);
 - depois do auge, trecho que só repete o que o filme já disse: aviso ao diretor; sem diretor (direção guardada), sai (`_ja_dito`).
 
@@ -192,8 +193,13 @@ def ponto(r, cid: str, i: int, lado: str) -> tuple[float, bool] | None:
     return round(s + off, 4), True
 
 
+def engolida(rf: dict, w) -> bool:
+    """O artigo que se perdeu na vogal da palavra em que o corte caiu (`preparo_piada`): soa junto dela e não é palavra da fala."""
+    return any(abs(float(w[0]) - a) < 1e-3 and abs(float(w[1]) - b) < 1e-3 for a, b in rf.get("engole") or [])
+
+
 def sem_buracos(rf: dict) -> list:
-    return [w for w in rf["palavras"] if not any(a < (float(w[0]) + float(w[1])) / 2 < b for a, b in rf.get("buracos") or [])]
+    return [w for w in rf["palavras"] if not engolida(rf, w) and not any(a < (float(w[0]) + float(w[1])) / 2 < b for a, b in rf.get("buracos") or [])]
 
 
 class _Limpeza:
@@ -256,7 +262,7 @@ class _Limpeza:
     def fica(self, rf: dict) -> list[int]:
         """Índices das palavras da gravação que a fala leva."""
         pal, cur = self.r.pal(rf["clipe"]), rf.get("buracos") or []
-        return [i for i in range(rf["i0"], rf["i1"] + 1) if not any(a < (float(pal[i][0]) + float(pal[i][1])) / 2 < b for a, b in cur)]
+        return [i for i in range(rf["i0"], rf["i1"] + 1) if not engolida(rf, pal[i]) and not any(a < (float(pal[i][0]) + float(pal[i][1])) / 2 < b for a, b in cur)]
 
     def tempos(self) -> dict:
         """{(chave, índice): segundos desde o começo do filme}, pela soma do que cada fala dura (basta para medir a distância entre duas frases)."""
@@ -270,9 +276,10 @@ class _Limpeza:
             t += 0.1
         return out
 
-    def importa(self, ch, idx: list[int], *, cobertura: bool = True, coisa: bool = False) -> str:
+    def importa(self, ch, idx: list[int], *, cobertura: bool = True, coisa: bool = False, textos: bool = True) -> str:
         """Por que estas palavras não podem sair ("" = podem): número, nome do cliente ou do projeto, convite, item obrigatório, coisa que se vê
-        (`coisa`) ou palavra em que a direção prendeu um grafismo e que não é dita em outro ponto do bloco. `cobertura`: a imagem presa também segura."""
+        (`coisa`) ou palavra em que a direção prendeu um grafismo e que não é dita em outro ponto do bloco. `cobertura`, `textos`: a imagem e o texto
+        de tela presos também seguram."""
         if self.trava is not None:
             return "" if self.ja_saiu(ch, idx) else "a fala deste filme já está decidida"
         rf, bloco = self.res[ch], self.blocos[ch[0]]
@@ -293,7 +300,7 @@ class _Limpeza:
         resto = [_t(self.r.pal(self.res[c]["clipe"])[i]) for c in self.ordem() if c[0] == ch[0] for i in self.fica(self.res[c]) if c != ch or i not in set(idx)]
         for na, tipo in self._presas(bloco):
             alvo = [x for x in tokens(na)]
-            if (cobertura or tipo != "cobertura") and _achar(alvo, ts) is not None and _achar(alvo, resto) is None:
+            if (cobertura or tipo != "cobertura") and (textos or tipo != "texto_tela") and _achar(alvo, ts) is not None and _achar(alvo, resto) is None:
                 return f"«{na}» segura um grafismo"
         return ""
 
@@ -366,7 +373,7 @@ class _Limpeza:
         c = self.r.clipe[velho["clipe"]]
         rf = self.r._recortar({**fd, "corrigir": velho.get("corrigir")}, c, velho["fala"], self.r.pal(c["id"]), ws, we)
         rf["id"] = velho["id"]
-        for k in ("fala_usada", "firmes", "vales"):
+        for k in ("fala_usada", "firmes", "vales", "engole"):
             if k in velho:
                 rf[k] = velho[k]
         firmes, vales = dict(rf.get("firmes") or {}), set(rf.get("vales") or ())
@@ -406,8 +413,8 @@ class _Limpeza:
         ws = self._saiu["palavras"]
         self.anotar(regra, ch, ws, f"fala {self._saiu['id']}: «{_frase(ws)[:90]}» saiu do filme ({porque})")
 
-    def tirar(self, ch, idx: list[int], regra: str, porque: str) -> bool:
-        """Tira as palavras `idx` (seguidas) da fala, se houver ponto de corte dos dois lados. -> saíram?"""
+    def tirar(self, ch, idx: list[int], regra: str, porque: str, pontos: tuple | None = None) -> bool:
+        """Tira as palavras `idx` (seguidas) da fala, se houver ponto de corte dos dois lados (`pontos`: os que quem chama já mediu). -> saíram?"""
         rf = self.res[ch]
         cid, pal, fs = rf["clipe"], self.r.pal(rf["clipe"]), self.fica(rf)
         ws = [pal[i] for i in idx]
@@ -417,8 +424,7 @@ class _Limpeza:
             self.tirar_fala(ch, regra, porque)
             return True
         antes, depois = idx[0] == fs[0], idx[-1] == fs[-1]
-        fim = None if antes else ponto(self.r, cid, idx[0] - 1, "fim")
-        ini = None if depois else ponto(self.r, cid, idx[-1], "inicio")
+        fim, ini = pontos or (None if antes else ponto(self.r, cid, idx[0] - 1, "fim"), None if depois else ponto(self.r, cid, idx[-1], "inicio"))
         if (not antes and fim is None) or (not depois and ini is None):
             return False
         if antes:
@@ -546,6 +552,10 @@ class _Limpeza:
         liga = any(re.sub(r"\W", "", str(pa[i][2]).lower()) in ("é", "são", "foi", "era", "eram") for i in fa[max(0, k - 3):k])
         return fa[k:], k >= 3 and not liga and RZ.fecha_sentido(ts[k - 1]) and not _PEDE_ORACAO.match(ts[k - 1])
 
+    def preparo(self) -> None:
+        from motor.etapas import preparo_piada
+        preparo_piada.encurtar(self)
+
     def repetida(self) -> None:
         for _ in range(6):                                    # cada volta mexe numa frase; mais que isto a direção é que precisa de outra
             if not self._uma_repetida():
@@ -666,7 +676,7 @@ class _Limpeza:
                 self.refazer(cb, j, rb["i1"], ini=ini)
 
     def soltar_imagens(self) -> None:
-        """A imagem de apoio presa a uma palavra que saiu sai junto: sem a palavra ela entraria em cima de outra frase."""
+        """A imagem de apoio e o texto de tela presos a uma palavra que saiu saem junto: sem a palavra entrariam em cima de outra frase."""
         d = None
         for bid, antes in self.antes.items():
             hoje = self._ditas(bid)
@@ -677,10 +687,16 @@ class _Limpeza:
             usadas = {f for ch, rf in self.res.items() if ch[0] == bid for f in (rf["id"], self.blocos[bid]["falas"][ch[1]]["id"])}
             fora += [k for k, c in enumerate(self.blocos[bid].get("cobertura") or []) if k not in fora and c.get("sobre") and c["sobre"] not in usadas
                      and c["sobre"] in {f["id"] for f in self.blocos[bid]["falas"]}]
-            if not fora:
+            soltos = [k for k, x in enumerate(self.blocos[bid].get("texto_tela") or []) if isinstance(x, dict) and (alvo := tokens(str(x.get("na_palavra") or "")))
+                      and _achar(alvo, antes) is not None and _achar(alvo, hoje) is None]
+            if not fora and not soltos:
                 continue
             d = d or json.loads(json.dumps(self.r.d))
             b = next(b for b in d["blocos"] if b["id"] == bid)
+            for k in reversed(soltos):
+                self.r.avisos.append(f"bloco {bid}: o texto «{b['texto_tela'].pop(k).get('texto')}» saiu com a frase que ele mostrava")
+            if not fora:
+                continue
             self.r.avisos.append(f"bloco {bid}: {len(fora)} imagem(ns) de apoio saíram com a palavra que elas mostravam")
             b["cobertura"] = [c for k, c in enumerate(b["cobertura"]) if k not in fora]
         if d is not None:
@@ -690,7 +706,7 @@ class _Limpeza:
 def limpar(r, resolvidas: dict) -> None:
     """As regras em ordem, no lugar. Uma regra que quebra não derruba o filme: as falas dela ficam como estavam."""
     lp = _Limpeza(r, resolvidas)
-    for regra in (lp.cabeca, lp.resmungo, lp.emenda, lp.repetida, lp.ja_dito, lp.encostar):
+    for regra in (lp.cabeca, lp.resmungo, lp.emenda, lp.preparo, lp.repetida, lp.ja_dito, lp.encostar):
         try:
             regra()
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu

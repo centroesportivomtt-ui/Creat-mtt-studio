@@ -99,6 +99,7 @@ def _palavra(texto, ultima: bool = True) -> str:
 
 
 # ------------------------------------------------------------------ corte na fala corrida, entre duas palavras (23/12)
+VALE_ATAQUE_DB, VALE_ATAQUE_ACIMA_DB = 14.0, 4.0      # o começo colado de verdade: 15 a 16 dB abaixo da voz, 3 dB acima do limiar; no meio da vogal, 0 a 6 dB
 VALE_PALAVRA_DB = 12.0        # o mesmo limite da emenda pedida pelo dono (EMENDA_LIMITE_DB, medido em fonte real)
 
 
@@ -113,11 +114,22 @@ def vale_entre_palavras(env: dict, s_arq: float) -> bool:
     return aqui <= env["limiar"] and aqui <= float(np.percentile(viz, 90)) - VALE_PALAVRA_DB
 
 
+def vale_do_ataque(env: dict, s_arq: float) -> bool:
+    """23/12: a frase que começa colada na anterior («... também | é o molho o quê?»): em `s_arq` o som está no fundo (pelo menos `VALE_ATAQUE_DB` abaixo do
+    p90 dos 250 ms de cada lado, no máximo `VALE_ATAQUE_ACIMA_DB` acima do limiar) e sobe `VALE_PALAVRA_DB` em 60 ms? Só vale para o COMEÇO marcado."""
+    e, j = env["db"], int(round(s_arq / audio_fala.PASSO))
+    viz = e[max(0, j - 25):j + 26]
+    if j < 1 or j + 6 >= len(e) or len(viz) < 20:
+        return False
+    aqui = float(max(e[j - 1:j + 1]))
+    return aqui <= env["limiar"] + VALE_ATAQUE_ACIMA_DB and aqui <= float(np.percentile(viz, 90)) - VALE_ATAQUE_DB and float(max(e[j + 1:j + 7])) >= aqui + VALE_PALAVRA_DB
+
+
 def _vale_marcado(env: dict, v: dict, onde: str, s_fonte: float, off: float) -> bool:
     """A ponta que o resolvedor cortou de propósito entre duas palavras, para a frase não se repetir (`voz[].corte_vale`, fala_limpa). A marca só vale no
     ponto marcado e quando o som confirma o vale: sozinha ela não aprova nada."""
     m = (v.get("corte_vale") or {}).get(onde)
-    return m is not None and abs(float(m) - s_fonte) < 0.02 and vale_entre_palavras(env, s_fonte - off)
+    return m is not None and abs(float(m) - s_fonte) < 0.02 and (vale_entre_palavras(env, s_fonte - off) or (onde == "inicio" and vale_do_ataque(env, s_fonte - off)))
 
 
 # ------------------------------------------------------------------ régua 1 (audio_fala, arquivo inteiro)
