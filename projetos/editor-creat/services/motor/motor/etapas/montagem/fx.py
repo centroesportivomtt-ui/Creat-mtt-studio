@@ -446,6 +446,9 @@ def aplicar(img, tt: float, efeitos: list[dict], historico: list, vizinhos: dict
         elif tipo == "zoomt":
             img = _escala(img, 1 + 0.08 * f * math.sin(math.pi * min(1.0, u * 1.6)) ** 2 if u < 0.62 else 1 + 0.08 * f * (1 - (u - 0.62) / 0.38) ** 2)
         elif tipo == "bloom":
+            if (e.get("params") or {}).get("claro"):          # 23/12: jaleco e azulejo brancos já são luz alta; com força cheia o quadro lavava por 0,4 s
+                clara = float((img[::8, ::8].min(2) > 170).mean())
+                f = min(f, f + (float(e["params"]["claro"]) - f) * min(1.0, max(0.0, (clara - 0.1) / 0.15)))
             k = f * math.sin(math.pi * u)
             hi = cv2.GaussianBlur(np.clip(img.astype(np.int16) - 170, 0, 255).astype(np.uint8), (0, 0), 28)
             img = cv2.addWeighted(img, 1.0, hi, 1.4 * k, 0)

@@ -161,3 +161,28 @@ def test_backup_leva_as_fichas(tmp_path, dados, monkeypatch):
     monkeypatch.setenv("EDITOR_MEMORIA", str(tmp_path / "mem"))
     z = zipfile.ZipFile(backup.montar(cfg)["zip"])
     assert "biblioteca/trilhas.json" in z.namelist() and not any(n.endswith(".wav") for n in z.namelist())
+
+
+def test_ouvir_a_trilha_e_o_efeito_na_tela(tmp_path, dados, monkeypatch):
+    """23/12: a tela da biblioteca não deixava ouvir nada."""
+    from fastapi.testclient import TestClient
+
+    from motor.api.app import criar
+    cfg = config.carregar()
+    t = B.registrar(cfg, _arm(cfg), _batida(tmp_path), tipo="trilha", titulo="Forró de teste", licenca=LIC)
+    with TestClient(criar()) as c:
+        u = f"/v1/biblioteca/trilha/{t['id']}/ouvir"
+        r = c.get(u)
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and 100_000 < len(r.content) < 400_000      # 12 s a 128 kbps
+        p = c.get(u, headers={"Range": "bytes=0-1"})                                                       # o Safari pergunta assim antes de tocar
+        assert p.status_code == 206 and p.content == r.content[:2] and p.headers["content-range"] == f"bytes 0-1/{len(r.content)}"
+        chamadas = []
+        monkeypatch.setattr("motor.api.biblioteca.subprocess.run", lambda *a, **k: chamadas.append(a))
+        assert c.get(u).content == r.content and chamadas == []                                            # a conversão é uma só
+        monkeypatch.undo()
+        casa = B.sfx_da_casa()[0]["id"]
+        assert c.get(f"/v1/biblioteca/sfx/{casa}/ouvir").status_code == 200
+        assert c.get("/v1/biblioteca/trilha/nao-existe/ouvir").status_code == 404
+        assert c.get("/v1/biblioteca/lut/forro/ouvir").status_code == 422
+        B.retirar(cfg, "trilha", t["id"])
+        assert c.get(u).status_code == 404

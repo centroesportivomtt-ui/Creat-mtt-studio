@@ -233,6 +233,17 @@ def _palavras_cineticas(props: dict) -> list[dict]:
     return cruas
 
 
+def _unidades(ws: list[dict]) -> list[dict]:
+    """A curta colada na seguinte vira uma unidade só (`unidades` de legenda_cinetica.js); `partes` = as palavras dela."""
+    from motor.etapas.montagem import sentido as S
+    g, lista, k = S.colas([{"t": w["b"], "i": w["i"], "f": w["f"], "chave": w["chave"]} for w in ws], COLA), [], 0
+    while k < len(ws):
+        w, junto = ws[k], ws[k:k + 2] if g[k] else ws[k:k + 1]
+        lista.append({"t": " ".join(x["t"] for x in junto), "i": w["i"], "f": junto[-1]["f"], "chave": w["chave"] and not g[k], "partes": junto})
+        k += len(junto)
+    return lista
+
+
 def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
     """As páginas e as unidades que o kit desenha (passos 2 e 3 de legenda_cinetica.js). 22/12: a página quebra pelo sentido
     (montagem/sentido.py, o espelho de kit/sentido.js) sobre o texto como veio, e a cola é feita dentro da página."""
@@ -244,17 +255,7 @@ def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
     for a, b in S.faixas(brutas, por, True, props.get("marcas") or ()):
         if all(S.vazia(w["t"]) for w in brutas[a:b]):
             continue                                   # página só de palavras vazias não é desenhada
-        g, lista, k = S.colas(brutas[a:b], COLA), [], a
-        while k < b:
-            w = cruas[k]
-            if g[k - a]:
-                nx = cruas[k + 1]
-                lista.append({"t": w["t"] + " " + nx["t"], "i": w["i"], "f": nx["f"], "chave": False})
-                k += 2
-            else:
-                lista.append({"t": w["t"], "i": w["i"], "f": w["f"], "chave": w["chave"]})
-                k += 1
-        pags.append(lista)
+        pags.append(_unidades(cruas[a:b]))
     for p in pags:
         if len(p) > 1 and _curta(p[0]["t"]) and p[1]["i"] - p[0]["i"] <= COLA:
             p[0]["i"] = p[1]["i"]
@@ -270,7 +271,32 @@ def largura_maior_cinetica(props: dict) -> float:
     F = corte_ou(props, "fonte", INTER_BLACK)
     ls = -0.035 if F == INTER_BLACK else _em(props.get("espaco"))
     ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
-    return max((largura(w["t"], F, 100, ls) + 100 * ar * w["t"].count(" ") for pag in paginas_cineticas_kit(props) for w in pag if not w["chave"]), default=0.0)
+    pags = paginas_cineticas_kit(props)
+    textos = [w["t"] for pag in pags for w in pag if not w["chave"]]
+    if props.get("semSolta"):                            # 23/12: o artigo ou a preposição sempre cabe com a palavra seguinte
+        from motor.etapas.montagem import sentido as S
+        ws = [[x for w in pag if not w["chave"] for x in w["partes"]] for pag in pags]
+        textos += [f"{a['t']} {b['t']}" for pag in ws for a, b in zip(pag, pag[1:]) if S.solta(a["b"])]
+    return max((largura(t, F, 100, ls) + 100 * ar * t.count(" ") for t in textos), default=0.0)
+
+
+def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float) -> list[dict]:
+    """23/12 (`semSolta`): a página com a linha decidida palavra a palavra e a cola feita dentro de cada linha (o mesmo passo de
+    legenda_cinetica.js). Cada unidade sai com o número da `linha`."""
+    from motor.etapas.montagem import sentido as S
+    k = next((j for j, w in enumerate(pag) if w["chave"]), -1)
+    nova, r = [], 0
+    for lado in ([pag] if k < 0 else [pag[:k], [pag[k]], pag[k + 1:]]):
+        ws = [x for w in lado for x in w["partes"]]
+
+        def da_linha(a, b, ws=ws):
+            us = _unidades(ws[a:b])
+            return sum(mede(u["t"]) for u in us) + vao * (len(us) - 1)
+        for a, b in [[0, 1]] if k >= 0 and lado and lado[0] is pag[k] else S.linhas([w["b"] for w in ws], da_linha, larg):
+            nova += [{**u, "linha": r} for u in _unidades(ws[a:b])]
+            r += 1
+    nova[0]["i"] = pag[0]["i"]
+    return nova
 
 
 def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dict]:
@@ -293,6 +319,8 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
     out = []
     pags = paginas_cineticas_kit(props)
+    if props.get("semSolta"):
+        pags = [_em_linhas_inteiras(pag, lambda t: largura(t, F, tam, ls) + ar * tam * t.count(" "), vao, larg) for pag in pags]
     for n, pag in enumerate(pags):
         k = next((j for j, w in enumerate(pag) if w["chave"]), -1)
         sk = tamK
@@ -313,7 +341,8 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
         def em_linhas(ws):
             linhas = []
             for w in ws:
-                if linhas and len(linhas[-1]) < 2 and linhas[-1][0]["w"] + vao + w["w"] <= larg:
+                if linhas and (linhas[-1][0]["linha"] == w["linha"] if "linha" in w else
+                               len(linhas[-1]) < 2 and linhas[-1][0]["w"] + vao + w["w"] <= larg):
                     linhas[-1].append(w)
                 else:
                     linhas.append([w])
@@ -325,7 +354,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
             x0 = cx + lado * tam * balanco - rw / 2
             x0 = min(max(x0, pL), pR - rw)
             for j, w in enumerate(linha):
-                w["x"], w["y"] = x0, y - (degrau if j == 1 else 0)
+                w["x"], w["y"] = x0, y - (degrau if j == 1 and len(linha) == 2 else 0)
                 x0 += w["w"] + vao
 
         antes = pag[:k] if k >= 0 else pag
@@ -394,9 +423,10 @@ def _tokens_pagina(props: dict, caixa: str) -> list[list[dict]]:
         if m:
             t = m.group(1) + m.group(2)
         cru = t.startswith("~")
-        t = t[1:] if cru else _na_caixa(t, caixa)
+        b = t[1:] if cru else t
+        t = b if cru else _na_caixa(t, caixa)
         i = float(w.get("i", 0))
-        item = {"t": t + ("." if ponto else ""), "chave": chave, "i": i, "f": float(w.get("f", i + 0.25))}
+        item = {"t": t + ("." if ponto else ""), "b": b + ("." if ponto else ""), "chave": chave, "i": i, "f": float(w.get("f", i + 0.25))}
         if not pags or w.get("quebra") or len(pags[-1]) >= por:
             pags.append([item])
         else:
@@ -444,7 +474,11 @@ def layout_fluxo(props: dict, modelo: str, W: int = W_PADRAO, H: int = H_PADRAO)
     for n, pag in enumerate(pags):
         for w in pag:
             w["fonte"], w["esc"] = (FK, esc) if w["chave"] else (F, 1.0)
-        maior = max((largura(w["t"], w["fonte"], 100, ls) / 100 + 2 * marg) * w["esc"] for w in pag)
+        ems = [(largura(w["t"], w["fonte"], 100, ls) / 100 + 2 * marg) * w["esc"] for w in pag]
+        maior = max(ems)
+        if props.get("semSolta"):                        # 23/12: a preposição sempre cabe com a palavra seguinte
+            from motor.etapas.montagem import sentido as S
+            maior = max([maior, *(ems[k] + ems[k + 1] for k in range(len(pag) - 1) if S.solta(pag[k]["t"]))])
         px = float(int(larg / maior)) if maior * tam > larg else tam
         lh = max(lh_min, _entrelinha(pag, float(props.get("contorno") or 0.16) / 2, 0.07) if modelo == "legenda_adesivo" else
                  _entrelinha(pag, traco_estilo(px, props) / 2 / px, 0.05 if props.get("sombra") == "dura" else 0.0))
@@ -453,6 +487,10 @@ def layout_fluxo(props: dict, modelo: str, W: int = W_PADRAO, H: int = H_PADRAO)
         for w in pag:
             w["px"] = px * w["esc"]
             w["w"] = largura(w["t"], w["fonte"], w["px"], ls)
+        if props.get("semSolta"):                        # 23/12: a divisão do kit (`linhas`), não a gulosa do navegador
+            from motor.etapas.montagem import sentido as S
+            linhas = [pag[a:b] for a, b in S.linhas([w["b"] for w in pag], lambda a, b, pag=pag: sum(w["w"] + 2 * marg * w["px"] for w in pag[a:b]), larg + 0.5)]
+        for w in pag if not linhas else ():
             cheio = w["w"] + 2 * marg * w["px"]
             if linhas and usado + cheio <= larg + 0.5:
                 linhas[-1].append(w)
@@ -507,13 +545,17 @@ def layout_cinema(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[dic
         t = m.group(1) + m.group(2) if m else t
         cru = t.startswith("~")
         if t.strip("~"):
-            ws.append({"t": t[1:] if cru else _na_caixa(t, cx_k if chave else cx_l), "chave": chave})
+            ws.append({"t": t[1:] if cru else _na_caixa(t, cx_k if chave else cx_l), "b": t[1:] if cru else t, "chave": chave})
     if not ws:
         return []
 
     def linhas(itens: list[dict], px: float) -> list[dict]:
         out: list[list[str]] = []
-        for w in itens:
+        if props.get("semSolta"):                        # 23/12: a divisão do kit (`linhas`), não a gulosa
+            from motor.etapas.montagem import sentido as S
+            ts = [w["t"] for w in itens]
+            out = [ts[a:b] for a, b in S.linhas([w["b"] for w in itens], lambda a, b: largura(" ".join(ts[a:b]), F, px, ls) - ls * px, larg)]
+        for w in itens if not out else ():
             if out and largura(" ".join(out[-1] + [w["t"]]), F, px, ls) - ls * px <= larg:
                 out[-1].append(w["t"])
             else:
@@ -668,6 +710,15 @@ def caixa_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float
     return (ZONA["esquerda"], float(y), W - ZONA["direita"], float(y) + 190.0)
 
 
+def placa_do_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    """A placa do chip com a largura do texto dela (chip.js: respiro 26 + 40, selo 92 + 26) e as cantoneiras (folga 12)."""
+    x0, y0, x1, y1 = caixa_chip(props, W, H)
+    x = float(props.get("x") or ZONA["margem"])
+    nome, cargo = str(props.get("nome") or "").upper() + ".", str(props.get("cargo") or "")
+    txt = max(largura(nome, ANTON, 74), largura(cargo if props.get("cargoCru") else cargo.upper(), INTER, 27, 0.16))
+    return (x - 12, y0 - 12, min(x1, x + txt + 66 + (118 if props.get("aba") is not False else 0) + 12), y1 + 12)
+
+
 # ---------------------------------------------------------------- 16/12 (releitura, onda 4): caixas para a grade de camadas
 # A grade única de camadas (motor/etapas/camadas.py) precisa da caixa de TODO texto que dá para sobrepor, não só do gancho, da
 # legenda, do rótulo e do chip: a palavra na tela, a palavra em cores e o minimapa entram aqui, com a mesma conta dos modelos
@@ -697,12 +748,17 @@ def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tup
     def cabe(ls):
         return int(min((larg * 0.98) / 1.08 / max(1e-6, largura(s, F, 100) / 100) for s in ls))
     linhas = [s.strip() for s in cru.split("|") if s.strip()][:2] if "|" in cru else [cru]
+    medido = bool(re.match(r"^#[0-9a-fA-F]{6}$", str(props.get("contorno") or "")))     # 23/12: cor medida (o contorno grosso)
     if len(linhas) == 1 and cabe(linhas) < alvo * 0.8 and " " in cru:
+        from motor.etapas.montagem import sentido as S
         ps = cru.split()
-        linhas = min(([" ".join(ps[:k]), " ".join(ps[k:])] for k in range(1, len(ps))),
-                     key=lambda par: max(largura(par[0], F, 100), largura(par[1], F, 100)))
+        pares = [[" ".join(ps[:k]), " ".join(ps[k:])] for k in range(1, len(ps))]
+        if medido:                                      # nenhum artigo ou preposição sozinho na linha; sem jeito, uma linha só, menor
+            pares = [par for par in pares if not any(S.solta(x) for x in par)] or [linhas]
+        linhas = min(pares,
+                     key=lambda par: max(largura(par[0], F, 100), largura(par[-1], F, 100)))
     px = min(alvo, cabe(linhas))
-    pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.09}) if F != ANTON else 0)
+    pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.12 if medido else 0.09}) if F != ANTON or medido else 0)
     alt = sum(_alt_desenho(s, F, px) for s in linhas) + vao * (len(linhas) - 1)
     topo = round(H * float(props.get("y") or 0.7) - alt / 2)
     topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * 0.06)))

@@ -287,9 +287,9 @@ def test_o_kit_nao_parte_de_novo_a_pagina_que_o_motor_manda(tmp_path):
 
 def test_o_modelo_do_kit_chama_a_mesma_conta():
     js = (KIT / "kit" / "modelos" / "legenda_cinetica.js").read_text(encoding="utf-8")
-    assert 'import { paginar, colas, vazia } from "../sentido.js";' in js and "paginar(cruas.map(" in js and "colas(pag, COLA)" in js
+    assert 'import { paginar, colas, vazia, linhas as quebrarLinhas } from "../sentido.js";' in js and "paginar(cruas.map(" in js and "colas(pag, COLA)" in js
     cin = (KIT / "kit" / "modelos" / "legenda_cinema.js").read_text(encoding="utf-8")
-    assert 'import { gruda } from "../sentido.js";' in cin and "gruda(fr, lim, 0, fr.length)" in cin
+    assert 'import { gruda, linhas as quebrarLinhas } from "../sentido.js";' in cin and "gruda(fr, lim, 0, fr.length)" in cin
 
 
 def test_cinema_nao_separa_numero_da_unidade_e_o_kit_pagina_igual(tmp_path):
@@ -1132,7 +1132,8 @@ def _cartao(i, de, ate, texto, na_palavra=None, prefixo="oferta"):
 
 
 def _grandes_na_tela(edl) -> list[str]:
-    return [w["p"].strip("*~") for c in OV.camadas_legenda(edl) for w in c["props"]["palavras"] if w.get("chave") or w["p"].startswith("*")]
+    # (23/12: o artigo que ficaria sozinho em cima da palavra grande entra nela: «e 99»)
+    return [w["p"].strip("*~").split()[-1] for c in OV.camadas_legenda(edl) for w in c["props"]["palavras"] if w.get("chave") or w["p"].startswith("*")]
 
 
 @pytest.mark.parametrize("modelo", ["legenda_cinetica", "legenda"])
@@ -1718,7 +1719,7 @@ def test_a_legenda_nao_fica_colada_no_rotulo_nem_vai_para_o_rosto_por_causa_dele
     assert [c["como"] for c in RO.coladas_no_rotulo(OV, antes, W, H)] == ["colada"]
     assert RO.coladas_no_rotulo(OV, {**antes, "legendas": {**antes["legendas"], "leitura": "antes"}}, W, H) == []
     # o passo novo tem nome novo (o filme encaixado pelo tr5 é encaixado de novo) e o alinhamento sem obstáculos pede os da legenda
-    assert rel["algo"] == RO.ALGO == "tr7" and RO.ALGO not in OV.ALGOS_DE_ANTES
+    assert rel["algo"] == RO.ALGO == "tr8" and RO.ALGO not in OV.ALGOS_DE_ANTES
     pedidos = []
     with monkeypatch.context() as m:
         m.setattr(RO, "_obstaculos_legenda", lambda e, w, h: pedidos.append(1) or [])

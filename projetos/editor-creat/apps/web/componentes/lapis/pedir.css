@@ -16,11 +16,12 @@
 .lp-capa:active { transform: scale(.97); }
 .lp-capa__foto { position: relative; display: block; aspect-ratio: 9 / 16; border-radius: var(--r-quadro); overflow: hidden; background: var(--papel-2); isolation: isolate; color: #fff; }
 .lp-capa__foto > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.lp-capa__foto:has(> img)::after { content: ''; position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / .78)); }
+/* o quadro da capa é do filme e pode trazer título ou legenda: atrás do nome ele desfoca e escurece, para não ler um texto por cima do outro */
+.lp-capa__foto:has(> img)::after { content: ''; position: absolute; inset: 42% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / .72) 34%, rgb(0 0 0 / .84)); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(transparent, #000 34%); mask-image: linear-gradient(transparent, #000 34%); }
 .lp-capa__foto:not(:has(> img)) { color: var(--tinta); }
 .lp-capa__nome { position: absolute; z-index: 1; left: 9px; right: 8px; bottom: 8px; padding-top: .16em; font: 400 17px/1.13 var(--cartaz); text-transform: uppercase; text-wrap: balance; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.lp-capa--grande .lp-capa__nome { left: 14px; right: 14px; bottom: 14px; font-size: 37px; line-height: 1.13; }
+.lp-capa--grande .lp-capa__nome { left: 14px; right: 14px; bottom: 14px; font-size: 37px; line-height: 1.22; }
 .lp-mural > .lp-capa--grande { align-self: stretch; height: calc(100% - 25px); }
 .lp-mural > .lp-capa--grande .lp-capa__foto { aspect-ratio: auto; height: 0; min-height: 100%; }
 /* com menos de três filmes não há coluna do lado para dar a altura: a grande tem a dela */

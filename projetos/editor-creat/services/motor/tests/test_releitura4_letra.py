@@ -187,7 +187,7 @@ def test_fundo_escuro_troca_a_chave_para_ambar_antes_do_render():
     assert edl["legendas"]["corChave"] == "ambar"                            # o campo que o overlay já leva ao kit
     assert edl["origem"]["texto_rosto"]["destaque"]["trechos"] == dq["trechos"]
     cam = OV.camadas_legenda(edl)[0]
-    assert cam["props"]["corChave"] == "ambar"
+    assert cam["props"]["corChave"] == RO.CORES_CHAVE["ambar"]
 
 
 def test_fundo_misto_cada_pagina_com_a_sua_cor():
@@ -196,8 +196,8 @@ def test_fundo_misto_cada_pagina_com_a_sua_cor():
     edl = _edl_legenda()
     rel = RO.encaixar(edl, None, None, detector=SemRosto(), ler=ler, atras_possivel=False)
     cores = [t[2] for t in rel["destaque"]["trechos"]]
-    assert cores == ["#E5231B", "#F5B84D", "#F5B84D"], rel["destaque"]      # vermelho no claro, âmbar no escuro
-    assert all(t[3] is None for t in rel["destaque"]["trechos"])
+    assert cores == ["#CA1F17", "#F5B84D", "#F5B84D"], rel["destaque"]      # vermelho no claro (23/12: a tinta que lê no contorno branco), âmbar no escuro
+    assert [t[3] for t in rel["destaque"]["trechos"]] == ["#FFFFFF", None, None]
 
 
 def test_kit_le_destaque_trechos_por_pagina():
