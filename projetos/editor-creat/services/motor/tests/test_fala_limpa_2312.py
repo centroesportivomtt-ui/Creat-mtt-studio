@@ -55,20 +55,20 @@ def _clipe(aid: str, falas: list, *, dur=40.0, pasta=None, conf=None) -> dict:
     return a
 
 
-def _catalogo(clipes):
-    """Uma fala por segmento da transcrição (o catálogo de verdade junta as vizinhas; aqui cada uma tem o seu id)."""
+def _catalogo(clipes, voz="A"):
+    """Uma fala por segmento da transcrição (o catálogo de verdade junta as vizinhas; aqui cada uma tem o seu id). `voz`: a medida, que a produção tem."""
     from motor.etapas import catalogo
     cat, _ = catalogo.montar(clipes, {"texto": "reel"}, "p_t")
     for c, a in zip(cat["clipes"], clipes):
         n = int(c["id"][1:])
-        c["falas"] = [{"id": f"F{n:02d}.{k}", "t0": s["s"], "t1": s["e"], "texto": s["texto"], "voz": None} for k, s in enumerate(a["transcricao"]["segmentos"], 1)]
+        c["falas"] = [{"id": f"F{n:02d}.{k}", "t0": s["s"], "t1": s["e"], "texto": s["texto"], "voz": voz} for k, s in enumerate(a["transcricao"]["segmentos"], 1)]
     return cat
 
 
 def _direcao(blocos: list) -> dict:
     """[(função, [falas], {campos do bloco})] -> direção; fala é o id ou (id, de, até)."""
     d = direcao()
-    d.update(gancho={"texto_tela": []}, duracao_alvo=20, vel_fala=1.0, tipografia={"par": "acougue_de_bairro"})
+    d.update(tipo_video="anuncio", gancho={"texto_tela": []}, duracao_alvo=20, vel_fala=1.0, tipografia={"par": "acougue_de_bairro"})
     d["blocos"] = [{"id": f"B{k}", "funcao": f, "intensidade": 3, "cobertura": [], "texto_tela": [], "chips": [], "saida": "corte_batida",
                     "falas": [{"id": x, "de": None, "ate": None, "corrigir": None, "imagem": "falante"} if isinstance(x, str) else
                               {"id": x[0], "de": x[1], "ate": x[2], "corrigir": None, "imagem": "falante"} for x in falas], **extra}
@@ -126,6 +126,15 @@ def test_quem_pede_continuacao():
         return FL.pede_continuacao(ws[k - 1], ws[k])
     assert liga("pra fazer aquela mesa", 3) and liga("temos opções do mercado", 2) and liga("o doce que cai bem", 2) and liga("não tem erro", 1)
     assert liga("você que vai fazer", 2) and liga("quer comprar um doce", 2)
+    def forca(texto, k):
+        ws = _palavras(1.0, texto)
+        return FL.pede_continuacao(ws[k - 1], ws[k], ws[k + 1] if k + 1 < len(ws) else None)
+    assert forca("pra fazer aquela mesa", 3) == "certa" and forca("ele não tem erro", 2) == "certa" and forca("que vai fazer aquela mesa", 3) == "certa"
+    assert forca("vamos começar o bolo de hoje", 2) == "pista"
+    assert forca("o doce que cai bem", 2) == "pista" and forca("temos opções do mercado", 2) == "pista"          # só aviso
+    for texto, k in (("rapaz que corte bonito", 1), ("gente que lugar maravilhoso", 1), ("chegou de noite a festa", 1), ("loja de segunda a sábado", 1),
+                     ("eu quero esse leva dois", 3), ("a loja é sua vem ver", 4), ("gosto muito hoje tem", 2)):
+        assert not forca(texto, k), texto
     for texto, k in (("mas eu indicaria", 1), ("acho que o doce é bom", 2), ("é aquela. mesa posta", 2), ("fazer aquela | mesa", 2), ("e o bolo", 1), ("o doce bom agora", 2)):
         assert not liga(texto, k), texto
 
@@ -164,7 +173,8 @@ def test_resmungo_gaguejado_sai_e_o_buraco_dele_tambem(dados):
 
 
 def test_jeito_de_falar_nao_e_gagueira():
-    for t in ("o que é que tem", "não é não", "um dia após o outro", "vem vem", "de pouco em pouco"):
+    for t in ("o que é que tem", "não é não", "um dia após o outro", "vem vem", "de pouco em pouco", "eu atendo um a um", "aqui é um por um", "costurada uma a uma",
+              "a gente escolhe uma por uma", "de um em um", "ou é ou não é", "é sua é nossa", "é um é outro"):
         assert not FL.gagueja([FL._t(w) for w in t.split()]), t
     assert FL.gagueja(["e", "uma", "e", "opcao"])
 
@@ -185,6 +195,33 @@ def test_frase_que_nenhuma_escuta_entendeu_sai(dados):
     assert "mala azul" in filme(ouvido={"trocas": [{**troca, "cega": "igual"}]}) and "mala azul" in filme(ouvido={"trocas": [troca]})
 
 
+def test_frase_de_venda_com_um_a_um_fica(dados):
+    for texto in ("eu atendo um a um", "costurada uma a uma", "aqui é um por um"):
+        edl = _filme([(5.0, "o bolo já vem cortado."), (9.0, texto), (13.0, "temos também o doce.")], [("prova", ["F01.2", "F01.3"], {}), ("prova", ["F01.4"], {})])
+        assert texto in _dito(edl) and "fala_limpa" not in edl["origem"]
+
+
+def test_tropeco_que_se_completa_fica_com_aviso(dados):
+    edl = _filme([(5.0, "o bolo já vem cortado."), (9.0, "é a é a melhor")], [("prova", ["F01.2", "F01.3"], {})])
+    assert "é a melhor" in _dito(edl) and any("se completa depois do tropeço" in a for a in edl["origem"]["avisos"])
+
+
+def test_efeito_preso_so_pela_fala_segura_o_resmungo(dados):
+    meio = [(5.0, "o bolo já vem cortado."), (9.0, "é uma é opção massa aí")]
+    for extra in ({"efeitos": [{"tipo": "texto_objeto", "texto": "BOLO", "sobre": "F01.3"}]}, {"chips": [{"nome": "ANA", "funcao": "CONFEITEIRA", "sobre": "F01.3"}]}):
+        edl = _filme(meio, [("prova", ["F01.2", "F01.3"], extra)])
+        assert "opção massa" in _dito(edl) and any("um efeito do bloco entra nela" in a for a in edl["origem"]["avisos"])
+
+
+def test_comeco_que_so_parece_no_meio_e_aviso_e_nao_mexe_nem_segura(dados):
+    """Exclamação e adjunto de tempo abrem frase; «que cai bem» pode ser corte, mas a pista é fraca: ninguém passa por cima do `de` do diretor."""
+    for antes, texto, avisa in (("minha filha saiu sorrindo gente", "que lugar maravilhoso esse", False), ("eu perdi o ônibus", "de noite a festa começa", False),
+                                ("eu trouxe um doce", "que cai bem com café", True)):
+        edl = _filme(_segue(5.0, antes, texto), [("prova", [("F01.3", " ".join(texto.split()[:3]), None)], {})])
+        assert antes.split()[-1] not in _dito(edl) and texto in _dito(edl) and not (edl["origem"].get("fala_limpa") or {}).get("sem_cabeca"), texto
+        assert FC.sem_cabeca(edl, edl["voz"]) == [] and any("parece começar no meio" in a for a in edl["origem"]["avisos"]) == avisa
+
+
 # ---------------------------------------------------------------- repetição
 def test_emenda_que_repete_as_palavras_e_aparada(dados):
     meio = [(5.0, "eu iria do bom e velho docinho mineiro / que nós temos."), (14.0, "nós temos aqui ó / pudim de leite.")]
@@ -195,6 +232,43 @@ def test_emenda_que_repete_as_palavras_e_aparada(dados):
     # as duas falas seguidas na gravação: é quem fala que repete, e fica
     junto = _filme([(5.0, "leva o doce bom demais."), (7.2, "bom demais esse doce aqui.")], bl)
     assert "doce bom demais bom demais esse" in _dito(junto)
+
+
+def _vozes(**por):
+    def mexer(cat, _d):
+        for c in cat["clipes"]:
+            for f in c["falas"]:
+                f["voz"] = por.get(f["id"].replace(".", "_"), f["voz"])
+    return mexer
+
+
+@pytest.mark.parametrize("um,dois", [
+    ("me conta uma coisa qual / é / o melhor corte?", "o melhor corte / é o degradê."),
+    ("amiga você gostou / do vestido azul?", "vestido azul / é a minha cor."),
+    ("você gosta de / doce de leite?", "doce de leite / é o meu preferido."),
+    ("eu sempre quis conhecer / essa clínica.", "essa clínica / mudou a minha vida."),
+    ("eu amo / o vestido azul", "vestido azul / é a minha cor.")])
+def test_pergunta_resposta_e_complemento_do_verbo_ficam_inteiros(dados, um, dois):
+    for quem in ({}, {"F01_3": "B"}, {"F01_2": None, "F01_3": None}):
+        edl = _filme([(5.0, um), (14.0, dois)], [("prova", ["F01.2", "F01.3"], {})], mexer=_vozes(**quem))
+        limpo = lambda x: " ".join("".join(c for c in x if c not in ".?/").split())      # noqa: E731
+        assert limpo(f"{um} {dois}") in limpo(_dito(edl)), quem
+        assert "fala_limpa" not in edl["origem"]
+
+
+def test_oracao_pendurada_so_e_aparada_com_a_mesma_pessoa_medida(dados):
+    meio, bl = [(5.0, "eu iria do bom e velho docinho mineiro / que nós temos."), (14.0, "nós temos aqui ó / pudim de leite.")], [("prova", ["F01.2", "F01.3"], {})]
+    avisou = lambda e: any(a.startswith("emenda") for a in e["origem"]["avisos"])      # noqa: E731
+    outra, sem = _filme(meio, bl, mexer=_vozes(F01_3="B")), _filme(meio, bl, mexer=_vozes(F01_3=None))
+    assert "que nós temos nós temos aqui" in _dito(outra) and not avisou(outra)
+    assert "que nós temos nós temos aqui" in _dito(sem) and avisou(sem)
+    # «eu acho» não fecha sentido: a segunda é que segue de onde a primeira parou
+    acho = _filme([(5.0, "pra festa eu acho / que nós temos /"), (14.0, "/ nós temos / o melhor doce.")], bl)
+    assert "eu acho que nós temos o melhor doce" in _dito(acho)
+    preco = _filme([(5.0, "gente esse é o preço / que você paga /"), (14.0, "/ você paga / e leva na hora.")], bl)
+    assert "esse é o preço que você paga e leva na hora" in _dito(preco)
+    fechada = _filme([(5.0, "a vida é tudo / que eu tenho."), (14.0, "eu tenho / amor pela família.")], bl)
+    assert "tudo que eu tenho eu tenho amor" in _dito(fechada) and avisou(fechada)
 
 
 FRASE_2X = [(5.0, "então mostra o tempero. / nós temos tudo aqui na loja. / aqui tem cobertura pra bolo."),
@@ -208,6 +282,22 @@ def test_frase_repetida_em_poucos_segundos_fica_uma_vez(dados):
     assert "coco ralado serve em casa" in _dito(hoje) and "coco ralado serve em casa" in _legenda(hoje)      # o «também» não fica solto
     peca = [v for v in hoje["voz"] if v["fala"] == "F01.3"]
     assert len(peca) == 2 and peca[1]["s0"] - peca[0]["s1"] > 2.0                                              # as palavras saíram do som também
+
+
+def test_refrao_e_frase_de_outra_pessoa_ficam(dados):
+    def dep(_cat, d):
+        d["tipo_video"] = "depoimento"
+    bl = [("prova", ["F01.2", "F01.3"], {})]
+    conta = lambda e: _dito(e).count("temos tudo aqui na loja")      # noqa: E731
+    assert conta(_filme(FRASE_2X, bl, mexer=dep)) == 2 and conta(_filme(FRASE_2X, bl, mexer=_vozes(F01_3="B"))) == 2 and conta(_filme(FRASE_2X, bl, mexer=_vozes(F01_3=None))) == 2
+    # dentro de uma fala só, o diretor escolheu a repetição inteira
+    refrao = "eu não desisti da minha loja. / faltou dinheiro. / eu não desisti da minha loja. / e hoje ela tá aqui."
+    edl = _filme([(5.0, refrao)], [("prova", ["F01.2"], {})])
+    assert _dito(edl).count("não desisti da minha loja") == 2 and any("dito duas vezes" in a for a in edl["origem"]["avisos"])
+    # três gravações, ninguém mediu a voz: três pessoas
+    clipes = [_clipe("a001", [ABRE, *FIM]), _clipe("a002", [(2.0, "parabéns vó. / que deus abençoe a senhora sempre.")]), _clipe("a003", [(2.0, "te amo muito. / que deus abençoe a senhora sempre.")])]
+    edl = _resolver(clipes, [("gancho", ["F01.1"], {}), ("prova", ["F02.1", "F03.1"], {}), ("convite", ["F01.2", "F01.3"], {})], mexer=lambda cat, _d: [f.update(voz=None) for c in cat["clipes"] for f in c["falas"]])
+    assert _dito(edl).count("deus abençoe a senhora") == 2
 
 
 def test_o_que_segura_grafismo_ou_marca_nao_sai(dados):
@@ -235,6 +325,44 @@ def test_depois_do_auge_o_que_so_repete_volta_ao_diretor_ou_sai(dados):
     assert "temperozinho" in _dito(_filme(DEPOIS, [("climax", ["F01.2"], {})][:0] + [("prova", ["F01.2"], {}), ("prova", ["F01.3", "F01.4"], {})], sem_diretor=True))
     pede = {"texto": "reel", "obrigatorio": ["temperozinho"]}
     assert "temperozinho" in _dito(_filme(DEPOIS, bl, sem_diretor=True, pedido=pede))
+
+
+@pytest.mark.parametrize("texto", ["leva o bolo de nozes pra sua casa ainda hoje gente.", "vocês precisam ver o bolo de nozes com o tempero da casa gente.",
+                                   "eu falo mesmo que o bolo de nozes é o melhor bolo gente."])
+def test_sem_diretor_so_sai_o_preparo_nunca_a_chamada(dados, texto):
+    meio = [*DEPOIS[:2], (15.0, f"{texto} | e pronto jogou canela em pau.")]
+    edl = _filme(meio, [("prova", ["F01.2"], {}), ("climax", ["F01.3"], {}), ("prova", ["F01.4"], {})], sem_diretor=True)
+    assert texto[:-1] in _dito(edl).replace(".", "")
+
+
+# ---------------------------------------------------------------- o filme que já existe
+def test_a_fala_do_filme_que_ja_existe_nao_muda(dados):
+    """Ajuste, troca de música e correção com a fala travada: só sai o que já tinha saído, e o filme feito antes da limpeza continua sem ela."""
+    from motor.etapas import conserto_local as CL
+    bl = [("prova", ["F01.2"], {}), ("climax", ["F01.3"], {}), ("prova", ["F01.4"], {})]
+    peca = lambda e: [(v["fonte"], v["fala"], v["s0"], v["s1"], v["t0"]) for v in e["voz"]]      # noqa: E731
+    ant = _filme(DEPOIS, bl, sem_diretor=True)
+    kw = FL.do_filme(ant)
+    kw = {"sem_diretor": kw["sem_diretor"], **kw["fala"]}
+    assert ant["origem"]["fala_regua"] == 1 and kw["fala_hoje"] is True and kw["sem_diretor"] is True
+    # a direção paga que só devia mexer na imagem prende um texto na palavra que tinha saído
+    novo = [*bl[:2], ("prova", ["F01.4"], {"texto_tela": [{"texto": "TEMPERINHO", "na_palavra": "de um temperozinho"}]})]
+    assert "temperozinho" in _dito(_filme(DEPOIS, novo, sem_diretor=True))
+    assert peca(_filme(DEPOIS, novo, **kw)) == peca(ant) and CL.sequencia_de_falas(_filme(DEPOIS, novo, **kw)) == CL.sequencia_de_falas(ant)
+    # o contrário: o grafismo que segurava a frase saiu no ajuste, e a frase fica
+    com = _filme(FRASE_2X, [("prova", ["F01.2", "F01.3"], {"texto_tela": [{"texto": "TUDO NA LOJA", "na_palavra": "tudo aqui na loja"}, {"texto": "TAMBÉM", "na_palavra": "na loja também"}]})])
+    kc = FL.do_filme(com)["fala"]
+    assert peca(_filme(FRASE_2X, [("prova", ["F01.2", "F01.3"], {})], **kc)) == peca(com)
+    # a frase que voltou ao começo volta de novo
+    volta = _segue(5.0, "olá. | pra você que vai fazer aquela", "mesa de festa / temos aqui o bolo de nozes.")
+    v1 = _filme(volta, [("prova", ["F01.3"], {})])
+    assert peca(_filme(volta, [("prova", ["F01.3"], {})], **FL.do_filme(v1)["fala"])) == peca(v1)
+    # filme com a cena de hoje, feito antes da limpeza (sem a régua): nada sai, nada volta, e a batida espera como esperava
+    v0 = _filme(DEPOIS, bl, fala_hoje=False)
+    velho = {"origem": {"cena_hoje": True}}
+    assert "fala_regua" not in v0["origem"] and FL.do_filme(velho) == {"sem_diretor": False, "fala": {"fala_hoje": False, "fala_antes": {}}} and FL.do_filme(None)["fala"]["fala_hoje"] is False
+    for meio, b in ((DEPOIS, bl), (FRASE_2X, [("prova", ["F01.2", "F01.3"], {})]), (volta, [("prova", ["F01.3"], {})])):
+        assert _dito(_filme(meio, b, **FL.do_filme(velho)["fala"])) == _dito(_filme(meio, b, hoje=False))
 
 
 def test_imagem_presa_na_palavra_que_saiu_sai_junto(dados):
@@ -326,6 +454,30 @@ def test_a_piada_sem_a_continuacao_volta_ao_diretor(dados):
     assert HIST.trazer(d, cat) == [] and HIST.pontos(d, cat) == [], "repetir não muda nada"
 
 
+def test_conversa_de_gravacao_e_outro_assunto_nao_viram_continuacao(dados):
+    base, d = _da_piada()
+
+    def com(texto, **extra):
+        cat = copy.deepcopy(base)
+        cat["clipes"][0]["falas"][2].update(texto=texto, **extra)
+        return cat
+    for texto in ("corta! qual é o próximo take? agora grava lá na frente do balcão.", "como é que eu falo isso? pera aí que eu errei, vou de novo.",
+                  "que horas você fecha hoje? hoje a gente fecha às seis.", "corta! serve pra quê esse doce? agora fala do bolo de nozes."):
+        assert HIST.continuacao(d, com(texto)) is None and HIST.pontos(d, com(texto)) == [], texto
+        e = copy.deepcopy(d)
+        assert HIST.trazer(e, com(texto)) == [] and e == d
+    boa = "é bom demais. serve pra quê esse doce aí? serve pra fazer a sogra feliz no domingo."
+    assert HIST.continuacao(d, com(boa))["certa"] is True
+    assert HIST.continuacao(d, com(boa, voz="B")) is None and HIST.continuacao(d, com(boa, ditado="F01.4")) is None
+    # quem responde está atrás da câmera
+    fora = {"a001": {"transcricao": {"ouvido": {"fora": [[10.0, 16.0]]}}}}
+    assert HIST.continuacao(d, com(boa), fora) is None and HIST.continuacao(d, com(boa), {"a001": {}})
+    # voz que ninguém mediu: avisa, não põe sozinho
+    e, cat = copy.deepcopy(d), com(boa, voz=None)
+    av = HIST.trazer(e, cat)
+    assert e["blocos"] == d["blocos"] and len(av) == 1 and "ninguém mediu" in av[0] and "confira" in HIST.pontos(d, cat)[0]
+
+
 def test_sem_piada_ou_sem_pergunta_de_verdade_nao_inventa(dados):
     cat, d = _da_piada()
     sem = copy.deepcopy(d)
@@ -377,6 +529,16 @@ def test_o_critico_recebe_a_historia_e_a_direcao_guardada_ganha_a_continuacao(da
     assert vistos[-1][0] is True and r["direcao"]["blocos"][2]["falas"][0]["id"] == "F01.3" and any("ganhou a continuação" in a for a in r["avisos"])
     r = D.dirigir_e_resolver(cerebro=D.DirecaoGuardada(d), correcao={"direcao_anterior": d, "cena_hoje": False}, **base)
     assert r["direcao"]["blocos"][2]["falas"][0]["id"] == "F02.1", "filme de antes, já aprovado, sai como era"
+    # correção paga com a fala travada: leva do filme de antes o que saiu, e a piada não volta à conversa; sem a trava, o diretor é livre
+    do_ant = {"sem_diretor": True, "fala": {"fala_hoje": True, "fala_antes": {"tirados": [{"fonte": "C01"}]}}}
+    levou = []
+    monkeypatch.setattr(D, "_resolver_uma", lambda d, **kw: (levou.append((kw["sem_diretor"], kw["fala"])), falso(d, **kw))[1])
+    for travada in (True, False):
+        novo = Cerebro(d)
+        novo.recebeu = []
+        D.dirigir_e_resolver(cerebro=novo, correcao={"direcao_anterior": d, "cena_hoje": True, "fala_do_filme": do_ant, "fala_travada": travada}, **base)
+        assert levou[-1] == ((True, do_ant["fala"]) if travada else (False, {"fala_hoje": True}))
+        assert any("piada sem a continuação" in x for x in novo.recebeu) is not travada
 
 
 def test_o_que_a_limpeza_tirou_nao_e_fala_perdida():

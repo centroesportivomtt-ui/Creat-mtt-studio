@@ -2,17 +2,25 @@
 a direção parava antes e o bloco seguinte abria do nada, com outra pessoa.
 
 `continuacao(d, catalogo)` acha, só com o catálogo e a direção, a pergunta e a resposta ditas logo depois da piada na mesma gravação. Direção nova:
-`pontos` devolve a frase para o diretor/crítico. Direção guardada (reencaixe, sem diretor): `trazer` abre o bloco seguinte com ela."""
+`pontos` devolve a frase para o diretor/crítico. Direção guardada (reencaixe, sem diretor): `trazer` abre o bloco seguinte com ela.
+
+Só é continuação quando a pergunta puxa a piada (fala da mesma coisa ou pergunta para que serve) e quem responde é quem respondeu a piada. Conversa de
+gravação («corta», «vou de novo») e ditado nunca são; sem a voz medida, `trazer` só avisa."""
 from __future__ import annotations
 
 import re
 
-from motor.etapas.catalogo import tokens
+from motor.apoio_externo import regras as RG
+from motor.etapas.catalogo import norm, tokens
 
 PERTO_S = 10.0                # a pergunta começa até isto depois da resposta da piada
 CABE_S = 9.0                  # pergunta e resposta juntas
 _INTERROGA = frozenset("que qual quais como quando onde quem quanto quantos quanta quantas".split())
 _MULETA = frozenset("entendeu ne certo viu ok hein".split())
+_EXPLICA = re.compile(r"\bserve\b|\b(pra|para|por) que$|\bpor que (isso|esse|essa)\b|\bcomo assim\b|\bcomo (se |que )?(usa|faz|come|funciona)\b")
+_BASTIDOR = re.compile(r"\b(corta|cortou|grava|gravar|gravando|gravou|gravei|take|errei|errou|errad[oa]|de novo|outra vez|repete|repetir|refaz\w*|pera|perai|espera ai|camera|microfone|"
+                       r"enquadr\w+|roteiro|cena|eu (falo|digo)|falo isso|proxim[oa]|valendo|posicao|olha pra ca)\b")
+_GERAIS = frozenset("loja casa gente hoje pessoal preco dia coisa horas hora".split())      # em comum, não dizem que é o mesmo assunto
 
 
 def _frases(c: dict) -> list[dict]:
@@ -42,12 +50,21 @@ def _da_piada(d: dict, catalogo: dict) -> tuple[int, dict, str] | None:
     return None
 
 
-def continuacao(d: dict, catalogo: dict) -> dict | None:
+def _responde_fora(c: dict, analises, f: dict) -> bool:
+    """O segundo ouvido disse que esta frase é de quem está fora da câmera? A pergunta pode ser (quem filma pergunta); a resposta, não."""
+    a = (analises or {}).get(c.get("arquivo")) if isinstance(analises, dict) else None
+    fora = (((a or {}).get("transcricao") or {}).get("ouvido") or {}).get("fora") or []
+    return sum(max(0.0, min(f["t1"], float(y)) - max(f["t0"], float(x))) for x, y in fora) > 0.5 * (f["t1"] - f["t0"])
+
+
+def continuacao(d: dict, catalogo: dict, analises=None) -> dict | None:
+    """{"bloco", "fala", "de", "ate", "texto", "certa"}: a pergunta e a resposta que continuam a piada, ou None. `certa`: a voz medida confirma quem responde."""
     achado = _da_piada(d, catalogo)
     if achado is None or achado[0] + 1 >= len(d["blocos"]):
         return None
     k, c, resposta = achado
     fr, alvo = _frases(c), tokens(resposta)
+    por = {f["id"]: f for f in c.get("falas") or []}
     do_bloco = {fd["id"] for fd in d["blocos"][k].get("falas") or []}
     onde = [i for i, f in enumerate(fr) if f["id"] in do_bloco and any(tokens(f["texto"])[j:j + len(alvo)] == alvo for j in range(len(tokens(f["texto"]))))]
     if not onde:
@@ -70,8 +87,17 @@ def continuacao(d: dict, catalogo: dict) -> dict | None:
         for fd in d["blocos"][k].get("falas") or []:
             if fd["id"] in (fr[i]["id"], fr[j]["id"]) and (not fd.get("ate") or set(tokens(fd["ate"])[-2:]) <= set(ts + tokens(fr[j]["texto"]))):
                 return None                                   # a fala da piada já segue até ela
+        pergunta = " ".join(f["texto"] for f in fr[i:j])
+        assunto = RG.radicais(" ".join([resposta, *(f["texto"] for f in fr[max(0, i0 - 1):i0 + 1])])) - _GERAIS
+        if not any(_EXPLICA.search(" ".join(tokens(f["texto"]))) for f in fr[i:j]) and not RG.mesma_coisa(RG.radicais(pergunta) - _GERAIS, assunto):
+            return None                                       # pergunta de outro assunto («que horas você fecha?»)
+        if any(_BASTIDOR.search(norm(f["texto"])) for f in fr[i0 + 1:j + 1]) or any(por[f["id"]].get("ditado") for f in fr[i:j + 1]) or _responde_fora(c, analises, fr[j]):
+            return None                                       # conversa de gravação, ditado ou resposta de quem está atrás da câmera
+        quem, conta = por[fr[j]["id"]].get("voz"), por[fr[i0]["id"]].get("voz")
+        if quem and conta and quem != conta:
+            return None                                       # quem responde não é quem contou a piada
         return {"bloco": d["blocos"][k + 1]["id"], "fala": fr[i]["id"], "de": " ".join(fr[i]["texto"].split()[:4]), "ate": " ".join(fr[j]["texto"].split()[-4:]),
-                "texto": " ".join(f["texto"] for f in fr[i:j + 1])}
+                "texto": " ".join(f["texto"] for f in fr[i:j + 1]), "certa": bool(quem and conta)}
     return None
 
 
@@ -83,18 +109,20 @@ def pontos(d: dict, catalogo: dict) -> list[str]:
         return []
     if x is None:
         return []
-    return [f"piada sem a continuação: logo depois da resposta, na mesma gravação, vem «{x['texto'][:160]}» ({x['fala']}). Abra o bloco {x['bloco']} com ela "
+    return [f"piada sem a continuação{'' if x['certa'] else ' (confira se é a mesma pessoa respondendo)'}: logo depois da resposta, na mesma gravação, vem «{x['texto'][:160]}» ({x['fala']}). Abra o bloco {x['bloco']} com ela "
             f"(de «{x['de']}» até «{x['ate']}»)"]
 
 
-def trazer(d: dict, catalogo: dict) -> list[str]:
+def trazer(d: dict, catalogo: dict, analises=None) -> list[str]:
     """NO LUGAR: a continuação abre o bloco seguinte ao da piada. Repetir não muda nada. -> notas."""
     try:
-        x = continuacao(d, catalogo)
+        x = continuacao(d, catalogo, analises)
     except Exception:  # noqa: BLE001 - a história a mais nunca derruba o encaixe
         return []
     if x is None:
         return []
+    if not x["certa"]:                                        # ninguém vai rever este filme: sem saber quem fala, a frase não entra sozinha
+        return [f"depois da piada vem «{x['texto'][:120]}» ({x['fala']}), e ninguém mediu de quem é a voz: se explicar a graça, abra o bloco {x['bloco']} com ela"]
     b = next(b for b in d["blocos"] if b["id"] == x["bloco"])
     b["falas"] = [{"id": x["fala"], "de": x["de"], "ate": x["ate"], "corrigir": None, "imagem": "falante"}, *(b.get("falas") or [])]
     return [f"a piada ganhou a continuação dela: o bloco {x['bloco']} abre com «{x['texto'][:120]}»"]

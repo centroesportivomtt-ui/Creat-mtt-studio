@@ -396,7 +396,7 @@ class Resolvedor:
     # 16/12 (onda 5): padrões de classe para quem monta o resolvedor sem o __init__ (testes e ferramentas com __new__): sem
     # linguagem, tudo como antes
     contrato5 = False
-    sem_diretor = False
+    sem_diretor, fala_hoje, fala_antes = False, False, None
     ling: dict | None = None
     _ctx_bloco: str | None = None
     _cam_ultimo: dict | None = None
@@ -412,7 +412,8 @@ class Resolvedor:
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
                  formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
                  contrato_linguagem: bool | None = None, acervo: dict | None = None, musica_anterior: dict | None = None,
-                 manter_musica: bool | None = None, cena_hoje: bool | None = None, sem_diretor: bool = False):
+                 manter_musica: bool | None = None, cena_hoje: bool | None = None, sem_diretor: bool = False,
+                 fala_hoje: bool | None = None, fala_antes: dict | None = None):
         # 22/12 (batida: 77 s no mesmo corredor): o produto falado que APARECE num momento sem fala de outro vídeo do projeto vira
         # cobertura muda na palavra (produto_falado.cenas_do_material). A direção de quem chamou fica como veio; sem cena, é a mesma.
         entrada, self._apoio_cena = direcao, []
@@ -433,6 +434,8 @@ class Resolvedor:
         self.exigir_ancora = bool(exigir_ancora)
         self.cena_hoje = self.exigir_ancora if cena_hoje is None else bool(cena_hoje)      # 23/12: ver `cena_de_hoje`
         self.sem_diretor = bool(sem_diretor)              # 23/12: direção guardada encaixada de novo, ninguém reescreve o trecho (fala_limpa)
+        # 23/12: a limpeza da fala tem régua própria (`cena_hoje` já saiu em filme feito antes dela); `fala_antes`: ver fala_limpa.do_filme
+        self.fala_hoje, self.fala_antes = self.cena_hoje and fala_hoje is not False, fala_antes
         self._ancoras: list[dict] = []
         self._pal_filme_memo: tuple | None = None
         # 15/12 (onda 2, música; pedido da frente de música): o cliente para o livro de uso das trilhas e se a trilha foi
@@ -1398,7 +1401,7 @@ class Resolvedor:
             if bi > 0:
                 solto = round(t, 4)
                 # só com fala dos dois lados do corte e o respiro de sempre: depois do riso da piada e da imagem muda, a espera é de propósito
-                fala_fala = getattr(self, "cena_hoje", False) and voz and any((b["id"], k) in resolvidas for k in range(len(b["falas"]))) \
+                fala_fala = getattr(self, "fala_hoje", False) and voz and any((b["id"], k) in resolvidas for k in range(len(b["falas"]))) \
                     and abs(t - voz[-1]["t1"] - self.r.get("gap_fala", 0.1) - self.r.get("gap_bloco", 0.22)) < 1e-3
                 t = self._entrada_na_batida(t, trilha, voz[-1]["t1"]) if fala_fala else self._na_batida(t, trilha)
                 # 23/12: a batida empurrava só o bloco seguinte, e a transição tocava antes do corte (o plano que saía voltava à tela)
@@ -1814,7 +1817,7 @@ class Resolvedor:
                                "padrão do bloco")
         if self.problemas:
             raise ErroResolucao(self.problemas)
-        if self.cena_hoje:                                 # 23/12: começo no meio da frase, resmungo, repetição e emenda que tropeça
+        if self.fala_hoje:                                 # 23/12: começo no meio da frase, resmungo, repetição e emenda que tropeça
             FL.limpar(self, resolvidas)
         self._resolvidas = resolvidas
         self._vales_todas(resolvidas)
@@ -1920,7 +1923,7 @@ class Resolvedor:
                        # conferência, o portão e o conserto julgarem com a MESMA régua (legenda_palavras.nomes_do_projeto)
                        **({"legenda_nomes": self._legenda_nomes} if getattr(self, "_legenda_nomes", None) else {}),
                        # 23/12: o ajuste direto e a troca de música deste filme aparam o repetido de novo, em vez de devolvê-lo (direcao)
-                       **({"sem_diretor": True} if self.cena_hoje and self.sem_diretor else {}),
+                       **({"sem_diretor": True} if self.fala_hoje and self.sem_diretor else {}), **({"fala_regua": 1} if self.fala_hoje else {}),
                        **({"fala_limpa": self._fala_limpa} if getattr(self, "_fala_limpa", None) else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,
@@ -1936,7 +1939,7 @@ class Resolvedor:
                    "falas_confirmadas": sorted({fd["id"] for b in d["blocos"] for fd in b["falas"] if fd.get("corrigir")}),
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
-        if self.cena_hoje:
+        if self.fala_hoje:
             FL.marcar_vales(self, edl["voz"], resolvidas)
         for v, vl in zip(edl["voz"], L["voz"]):
             pal_v = _palavras_da_peca(vl, resolvidas)

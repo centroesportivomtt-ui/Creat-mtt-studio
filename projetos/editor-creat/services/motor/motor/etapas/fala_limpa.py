@@ -7,6 +7,9 @@ O que o dono ouviu num filme real e o que cada regra faz, sempre com as palavras
 - a mesma frase dita de novo a poucos segundos: uma das duas sai (`_repetida`);
 - depois do auge, trecho que só repete o que o filme já disse: aviso ao diretor; sem diretor (direção guardada), sai (`_ja_dito`).
 
+Só sai o que é certo: a mesma pessoa medida, sinal claro e frase inteira dos dois lados do corte. Pista fraca vira aviso.
+O filme que já existe não muda de fala: `do_filme` leva a régua e o que já tinha saído para o ajuste, a troca de música e a correção.
+
 Nada disso corta palavra no meio, tira preço, número, nome do cliente, convite, piada ou palavra em que um grafismo está preso: na dúvida a
 fala fica como estava e o aviso diz por quê. O que saiu fica em `origem.fala_limpa` (a conferência do reencaixe lê: não é fala perdida)."""
 from __future__ import annotations
@@ -31,12 +34,30 @@ JA_DITO_MAX_S = 10.0
 
 _PEDE = RZ.PENDENTES - frozenset("e ou mas que se quando como porque pois isso isto tipo ja nos esta mesmo bem mais menos".split()) | frozenset("nunca jamais nossa".split())
 _DE = frozenset("de do da dos das".split())
+_TEMPO = frozenset("noite manha tarde madrugada dia segunda terca quarta quinta sexta sabado domingo hoje amanha agora repente novo volta fato verdade "
+                   "nada vez qualquer graca licenca uma um".split())      # «de noite a festa começa», «de repente», «do nada»: a frase pode abrir assim
+# palavras que também fecham frase («eu quero esse», «a loja é sua», «gosto muito», «acho que não»): sozinhas não provam que a frase foi cortada
+_ADVERBIOS = frozenset("muito tao nao nunca jamais so ate".split())
+_SOLTAS = frozenset("um uma uns umas essa esse esses essas este estes estas aquela aquele minha minhas meu meus sua suas seu seus nossa nosso nossas nossos me te lhe vos".split())
 _DET = frozenset("a o as os um uma uns umas aquele aquela aqueles aquelas esse essa este esta seu sua seus suas nosso nossa".split())
 _VERBOS = frozenset("e sao vai vao ta tao esta estao quer querem tem procura procuram gosta busca precisa".split())
+# depois de «que», o que liga à frase de antes («que cai bem», «que nós temos»); nome ou adjetivo é exclamação («que corte bonito»)
+_SEGUE_QUE = _VERBOS | frozenset("eu nos voce voces ele ela eles elas a o as os se me te lhe nao ja so nunca sempre tambem cai vem faz fica era foi vai deu da pode podem serve custa vale "
+                                 "leva sai chega vende combina usa precisa estava tava teve tinha veio fazem ficam vem".split())
 _SOBRAS = frozenset("tambem ne viu hein entendeu ta ok".split())
 _ENTRADAS = frozenset("eu nos voce voces ele ela eles elas a e aqui hoje entao".split())
+_COMECA = _ENTRADAS | _DET | _VERBOS | RZ.PENDENTES | frozenset("vem vamos bora leva olha pode agora ai la ali amanha chega venha passa pega traz".split())
+_PEDE_OBJETO = frozenset("fazer comprar montar preparar servir ter botar colocar usar escolher dar levar pegar trazer encontrar".split())      # «vai fazer | aquela ceia»
+_LIGA_ORACAO = frozenset("que e mas porque quando onde".split())
+_SUJEITO = frozenset("eu nos voce voces ele ela eles elas a aqui".split())
+_ARTIGOS = frozenset("a o as os um uma uns umas".split())
+# antes de «que», verbo ou palavra que só fecha sentido com a oração («eu acho que nós temos», «é tudo que nós temos»)
+_PEDE_ORACAO = re.compile(r"^(ach\w*|sei|sab\w*|diz\w*|diss\w*|digo|fal\w*|quer\w*|quis|esper\w*|pens\w*|vi|vej\w*|ve|viu|lembr\w*|te[mr]|tenho|tinha|garant\w*|apost\w*|parece\w*|e|foi|era|sao|"
+                          r"claro|certeza|tudo|nada|isso|aquilo|unic\w*|melhor\w*|\w+(?:ei|ou|iu|ava|ando|endo|indo|amos|emos|imos|aram|eram|iram|ria|sse))$")
+_INDICA = re.compile(r"\b(indic\w*|suger\w*|sugest\w*|recomend\w*|dicas?|procur\w*|querendo|buscando)\b")      # a cara de quem prepara o assunto
 _CONVITE = re.compile(r"\b(vem|venha\w*|passa la|passe|corr[ae]|corram|aproveit\w+|esper\w+ (?:voce|vc|por)|te espero|garant\w+|chega (?:pra|para) ca|acess[ae]|lig(?:ue|a)|chama no|"
-                      r"clica|clique|link|arroba|segue a|siga|compr[ae]|peca o seu|so encontra|feliz natal|abraco)\b")
+                      r"clica|clique|link|arroba|segue a|siga|compr[ae]|peca|pede|so encontra|feliz natal|abraco|lev[ae]m?|pode(?:m)? levar|prov[ae]m?|experiment[ae]m?|escolh[ae]m?|"
+                      r"agend\w+|marque|visit[ae]m?|reserv[ae]|(?:nao|nem) perc?[da]\w*|ainda hoje|(?:precisam?|tem que|tem de) (?:ver|conhecer|provar|experimentar))\b")
 _NUMERO = re.compile(r"\d|\b(reais|real|centavos?|por cento|metade|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|vinte|trinta|quarenta|cinquenta|cem|mil)\b")
 # palavras de quem prepara o assunto, sem dizer nada dele («pra você que está querendo uma indicação»)
 _PREPARO = re.compile(r"^(quer\w*|procur\w*|busc\w*|indic\w*|suger\w*|sugest\w*|dica|dicas|fal(?:ar|o|ou|ando|amos)|diz\w*|diss\w*|cont(?:ar|o|ando)|olh\w*|v(?:er|iu|endo)|mostr\w*|"
@@ -66,18 +87,30 @@ def _frase(ws) -> str:
 
 
 # ------------------------------------------------------------------ o começo da frase
-def pede_continuacao(antes, w) -> bool:
-    """A fala que começa em `w`, logo depois de `antes` na gravação, começa no meio da oração? Só o caso certo: artigo, preposição, posse, negação ou
-    infinitivo ficaram para trás («fazer aquela | ceia»), ou a primeira palavra só existe ligada à de antes («do mercado», «que cai bem»)."""
+def pede_continuacao(antes, w, prox=None) -> str:
+    """A fala que começa em `w`, logo depois de `antes` na gravação, começa no meio da oração? "certa": artigo, preposição, posse ou negação ficaram para
+    trás («fazer aquela | ceia»); "pista": a primeira palavra costuma ligar à de antes («do mercado», «que cai bem»), mas também abre frase («que corte
+    bonito», «de noite a festa começa»): só serve de aviso; "": não. `prox`: a palavra depois de `w`, quando quem chama sabe."""
     if _fecha(antes) or float(w[0]) - float(antes[1]) >= PAUSA_FRASE_S:
-        return False
-    a, b = _t(antes), _t(w)
+        return ""
+    a, b, c = _t(antes), _t(w), _t(prox) if prox is not None else None
     if b == "que":
-        return a not in ("e", "mas", "entao", "ai")
+        return "" if a in ("e", "mas", "entao", "ai") or (c is not None and c not in _SEGUE_QUE) else "pista"
     if _virgula(antes):
-        return False
-    return (b in _DE or a in _PEDE or (a == "que" and b in _VERBOS)
-            or (b in _DET and len(a) >= 4 and a not in ("lugar", "mulher", "qualquer", "sabor", "favor") and a.endswith(("ar", "er", "ir"))))
+        return ""
+    if b in _DE:
+        return "" if c in _TEMPO else "pista"
+    if a == "que":
+        return "certa" if b in _VERBOS else ""
+    if a in _ADVERBIOS:
+        return "certa" if a in ("nao", "nunca", "jamais") and b in _VERBOS else "" if b in _COMECA else "pista"
+    if a in _SOLTAS:
+        return "" if b in _COMECA else "certa"
+    if a in _PEDE:
+        return "certa"
+    if a in _PEDE_OBJETO and b in _DET - {"a", "o", "as", "os"}:
+        return "certa"
+    return "pista" if b in _DET and len(a) >= 4 and a not in ("lugar", "mulher", "qualquer", "sabor", "favor") and a.endswith(("ar", "er", "ir")) else ""
 
 
 def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
@@ -105,10 +138,24 @@ def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
     return serve
 
 
+def tropeco(ts: list[str]) -> list[str] | None:
+    """O recomeço de quem se atrapalhou («é uma é», «eu a eu»): o verbo ou o pronome volta logo depois de um artigo que ficou sem nome. -> as palavras depois
+    dele, ou None. «Um a um», «uma por uma», «ou é ou não é», «é sua é nossa» são jeito de falar."""
+    for k in range(len(ts) - 2):
+        if ts[k] == ts[k + 2] and ts[k] in ("e", "eu") and ts[k + 1] in _ARTIGOS and not (ts[k + 3:] and ts[k + 3].startswith("outr")):
+            return ts[k + 3:]
+    return None
+
+
 def gagueja(ts: list[str]) -> bool:
-    """O recomeço de quem se atrapalhou: a palavra pequena volta depois de outra palavra pequena («é uma é»), e a frase não é repetição de propósito."""
-    leve = (RZ.PENDENTES | {"e", "eu"}) - {"que", "nao", "ja", "so", "mais", "ate"}      # «o que é que tem», «não é não» são jeito de falar
-    return any(ts[k] == ts[k + 2] and ts[k] != ts[k + 1] and {ts[k], ts[k + 1]} <= leve for k in range(len(ts) - 2))
+    return tropeco(ts) is not None
+
+
+def do_filme(edl_ant: dict | None) -> dict:
+    """O que o ajuste, a troca de música e a correção com a fala travada levam do filme de antes para `_resolver_uma`: a fala dele fica igual.
+    `fala_hoje`: ele já nasceu com esta limpeza (`origem.fala_regua`)? `fala_antes`: só sai de novo o que já tinha saído nele."""
+    o = (edl_ant or {}).get("origem") or {} if isinstance(edl_ant, dict) else {}
+    return {"sem_diretor": bool(o.get("sem_diretor")), "fala": {"fala_hoje": bool(o.get("fala_regua")), "fala_antes": dict(o.get("fala_limpa") or {})}}
 
 
 # ------------------------------------------------------------------ o ponto de corte
@@ -155,6 +202,8 @@ class _Limpeza:
         self.blocos = {b["id"]: b for b in r.d["blocos"]}
         self.tirados: list[dict] = []
         self.sem_cabeca: list[dict] = []
+        self.voltas: list[dict] = []
+        self.trava = getattr(r, "fala_antes", None)           # a limpeza do filme de antes: a fala dele não muda mais (None: filme livre)
         self.antes = {b: self._ditas(b) for b in self.blocos}
         self.obrigatorio = [ts for o in ((r._dono_disse or [{}])[0] or {}).get("obrigatorio") or [] if (ts := tokens(str(o)))]
         try:
@@ -179,6 +228,31 @@ class _Limpeza:
             return "fora"
         return next((f.get("voz") for f in self.r.clipe[cid].get("falas") or [] if f["t0"] - 0.05 <= m <= f["t1"] + 0.05), None)
 
+    def mesma_pessoa(self, cida, i: int, cidb, j: int) -> bool | None:
+        """As duas palavras são da mesma pessoa? None: ninguém mediu a voz (e não é o mesmo falante da mesma gravação)."""
+        a, b = self.voz(cida, i), self.voz(cidb, j)
+        if a is not None or b is not None:
+            return a == b and a != "fora" if a is not None and b is not None else None
+        quem = [next((f.get("falante") for f in self.r.clipe[c].get("falas") or [] if f["t0"] - 0.05 <= float(self.r.pal(c)[k][0]) + 0.05 <= f["t1"] + 0.05), None)
+                for c, k in ((cida, i), (cidb, j))]
+        return True if cida == cidb and quem[0] == quem[1] else None
+
+    def _marcado(self, lista: str, cid: str, a: float, b: float) -> bool:
+        """O trecho [a, b] da gravação está em `lista` da limpeza do filme de antes?"""
+        fid = self.r.fonte_de(cid, a)
+        return any(x.get("fonte") == fid and min(b, float(x["s1"])) - max(a, float(x["s0"])) > 0.5 * max(b - a, 0.01) for x in (self.trava or {}).get(lista) or [])
+
+    def ja_saiu(self, ch, idx: list[int]) -> bool:
+        pal = self.r.pal(self.res[ch]["clipe"])
+        return self._marcado("tirados", self.res[ch]["clipe"], float(pal[idx[0]][0]), float(pal[idx[-1]][1]))
+
+    def efeito_na_fala(self, ch) -> bool:
+        """Um efeito, chip ou elemento entra nesta fala (`sobre`)? A imagem de apoio não conta: ela sai junto (`soltar_imagens`)."""
+        ids = {self.res[ch]["id"], self.blocos[ch[0]]["falas"][ch[1]]["id"]}
+        if any(c[0] == ch[0] and c != ch and self.res[c]["id"] in ids for c in self.ordem()):
+            return False                                      # a mesma fala continua no bloco por outro trecho
+        return any(isinstance(x, dict) and x.get("sobre") in ids for k, v in self.blocos[ch[0]].items() if k not in ("falas", "cobertura") and isinstance(v, list) for x in v)
+
     def fica(self, rf: dict) -> list[int]:
         """Índices das palavras da gravação que a fala leva."""
         pal, cur = self.r.pal(rf["clipe"]), rf.get("buracos") or []
@@ -199,6 +273,8 @@ class _Limpeza:
     def importa(self, ch, idx: list[int], *, cobertura: bool = True, coisa: bool = False) -> str:
         """Por que estas palavras não podem sair ("" = podem): número, nome do cliente ou do projeto, convite, item obrigatório, coisa que se vê
         (`coisa`) ou palavra em que a direção prendeu um grafismo e que não é dita em outro ponto do bloco. `cobertura`: a imagem presa também segura."""
+        if self.trava is not None:
+            return "" if self.ja_saiu(ch, idx) else "a fala deste filme já está decidida"
         rf, bloco = self.res[ch], self.blocos[ch[0]]
         ws = [self.r.pal(rf["clipe"])[i] for i in idx]
         ts, txt = [_t(w) for w in ws], norm(_frase(ws))
@@ -336,7 +412,7 @@ class _Limpeza:
         cid, pal, fs = rf["clipe"], self.r.pal(rf["clipe"]), self.fica(rf)
         ws = [pal[i] for i in idx]
         if set(fs) <= set(idx):
-            if not self.pode_sair(ch):
+            if not self.pode_sair(ch) or (self.trava is None and self.efeito_na_fala(ch)):
                 return False
             self.tirar_fala(ch, regra, porque)
             return True
@@ -368,20 +444,28 @@ class _Limpeza:
         for ch in self.ordem():
             rf = self.res[ch]
             cid, pal, ws = rf["clipe"], self.r.pal(rf["clipe"]), rf["i0"]
-            if ws == 0 or not pede_continuacao(pal[ws - 1], pal[ws]) or self.voz(cid, ws - 1) != self.voz(cid, ws):
+            forca = pede_continuacao(pal[ws - 1], pal[ws], pal[ws + 1] if ws + 1 < len(pal) else None) if ws else ""
+            if not forca or self.voz(cid, ws - 1) != self.voz(cid, ws):
                 continue
+            if self.trava is not None and not any(self._marcado(x, cid, float(pal[ws][0]), float(pal[ws][1])) for x in ("voltas", "sem_cabeca")):
+                continue                                      # o filme de antes começava aqui, e foi assim que ficou
             usadas = {i for c, o in self.res.items() if c != ch and o["clipe"] == cid for i in self.fica(o)}
             o = self.ordem()
             k = o.index(ch)
             if k and self.res[o[k - 1]]["clipe"] == cid and ws - 1 in usadas and self.res[o[k - 1]]["i1"] == ws - 1:
                 continue                                      # a fala de antes, no filme, é a que diz o começo
+            if forca == "pista":                              # «que», «de»: pode ser o começo de verdade; quem dirige é que sabe
+                self.r.avisos.append(f"fala {rf['id']}: parece começar no meio da frase («{_t(pal[ws - 1])} | {_frase(rf['palavras'][:4])}»): confira o `de`")
+                continue
             j = comeco_da_frase(pal, ws, lambda i, u=usadas, q=self.voz(cid, ws), c=cid: i not in u and self.voz(c, i) == q)
             dito = _frase(rf["palavras"][:4])
             if j is None:
-                self.sem_cabeca.append({"fala": rf["id"], "fonte": self.r.fonte_de(cid, float(pal[ws][0])), "s": round(float(pal[ws][0]), 3), "texto": dito})
+                self.sem_cabeca.append({"fala": rf["id"], "fonte": self.r.fonte_de(cid, float(pal[ws][0])), "s": round(float(pal[ws][0]), 3), "texto": dito,
+                                        "s0": round(float(pal[ws][0]), 3), "s1": round(float(pal[ws][1]), 3)})
                 self.r.avisos.append(f"fala {rf['id']}: começa no meio da frase («{_t(pal[ws - 1])} | {dito}») e o começo dela não cabe (é longo, é de outra pessoa ou já está "
                                      "no filme): comece antes (`de`) ou troque o trecho")
                 continue
+            self.voltas.append({"fala": rf["id"], "fonte": self.r.fonte_de(cid, float(pal[ws][0])), "s0": round(float(pal[ws][0]), 3), "s1": round(float(pal[ws][1]), 3)})
             self.desinchar(cid, j, ws)
             self.refazer(ch, j, rf["i1"])
             self.r.avisos.append(f"fala {rf['id']}: começava no meio da frase; voltou ao começo dela: «{_frase(pal[j:ws])[:80]}»")
@@ -392,13 +476,20 @@ class _Limpeza:
             ws, fs = rf["palavras"], self.fica(rf)
             if len(ws) < 2 or float(ws[-1][1]) - float(ws[0][0]) > RESMUNGO_MAX_S or not self.pode_sair(ch) or self.da_piada(ch):
                 continue
+            if self.trava is not None and not self.ja_saiu(ch, fs):
+                continue
             confs = [float(w[3]) for w in ws if len(w) > 3 and w[3] is not None]
-            motivo = ("quem fala se atrapalhou e a frase não diz nada" if gagueja([_t(w) for w in ws]) else
+            resto = tropeco([_t(w) for w in ws])
+            motivo = ("quem fala se atrapalhou e a frase não diz nada" if resto is not None else
                       "a transcrição não entendeu a frase" if confs and sum(confs) / len(confs) < CONF_RESMUNGO else
                       "as duas escutas ouviram coisas diferentes" if self._divergem(rf) else "")
             if not motivo:
                 continue
             segura = self.importa(ch, fs, coisa=True, cobertura=False)
+            if not segura and self.trava is None:
+                # «é a é a melhor da cidade»: depois do tropeço a frase recomeça e se completa
+                segura = ("a frase se completa depois do tropeço" if resto and (len(resto) > 4 or resto[0] in _DET or set(resto) & (_VERBOS - {"e"})) else
+                          "um efeito do bloco entra nela" if self.efeito_na_fala(ch) else "")
             if segura:
                 self.r.avisos.append(f"fala {rf['id']}: «{_frase(ws)[:60]}» é difícil de entender ({motivo}) e ficou porque {segura}: ouça ou troque o trecho")
                 continue
@@ -428,17 +519,32 @@ class _Limpeza:
             if not n:
                 continue
             dito = _frase([pb[i] for i in fb[:n]])
-            corta = fa[-n:]
-            while len(fa) > len(corta) and len(corta) < n + 3 and _t(pa[fa[len(fa) - len(corta) - 1]]) in RZ.PENDENTES:      # «brasileiro que | nós temos»: a ligação sai junto
-                corta = fa[-len(corta) - 1:]
-            porque = "a fala seguinte começa com as mesmas palavras"
-            if len(fa) - len(corta) >= 3 and not set(corta) & self.da_piada(ca) and not self.importa(ca, corta, cobertura=False) and self.tirar(ca, corta, "emenda", porque):
-                continue
-            corta = fb[:n]
-            if len(fb) - n >= 2 and not pede_continuacao(pb[corta[-1]], pb[fb[n]]) and not set(corta) & self.da_piada(cb) and not self.importa(cb, corta, cobertura=False) \
-                    and self.tirar(cb, corta, "emenda", "a fala anterior acaba com as mesmas palavras"):
-                continue
-            self.r.avisos.append(f"emenda {ra['id']} | {rb['id']}: as duas dizem «{dito}» e não há ponto limpo para tirar uma delas: termine a primeira antes (`ate`)")
+            mesma = self.mesma_pessoa(ra["clipe"], fa[-1], rb["clipe"], fb[0])
+            if mesma is False or str(pa[fa[-1]][2]).strip().endswith("?"):
+                continue                                      # pergunta e resposta, ou outra pessoa retomando: é conversa, não tropeço
+            corta, resta = self._oracao_solta(pa, fa, n)
+            if mesma and corta:
+                if resta and not set(corta) & self.da_piada(ca) and not self.importa(ca, corta, cobertura=False) \
+                        and self.tirar(ca, corta, "emenda", "a fala seguinte começa com as mesmas palavras"):
+                    continue
+                corta = fb[:n]                                # «eu acho que nós temos | nós temos o doce»: a segunda segue de onde a primeira parou
+                if len(fb) - n >= 2 and not _fecha(pa[fa[-1]]) and not set(corta) & self.da_piada(cb) and not self.importa(cb, corta, cobertura=False) \
+                        and self.tirar(cb, corta, "emenda", "a fala anterior acaba com as mesmas palavras"):
+                    continue
+            self.r.avisos.append(f"emenda {ra['id']} | {rb['id']}: as duas dizem «{dito}» e tirar uma delas quebraria a frase ou não tem corte limpo: se for a mesma pessoa repetindo, termine a primeira antes (`ate`)")
+
+    @staticmethod
+    def _oracao_solta(pa: list, fa: list[int], n: int) -> tuple[list[int], bool]:
+        """A repetição no fim da fala é uma oração pendurada («... mineiro | que nós temos»), com a ligação e quem fala? -> (as palavras dela, o que fica
+        antes é frase inteira?). «Conhecer | essa clínica», «gosta | de doce de leite» são o complemento do verbo: ([], False), ninguém mexe."""
+        ts = [_t(pa[i]) for i in fa]
+        ini = len(fa) - n
+        k = next((k for k in (ini, ini - 1, ini - 2) if 0 <= k < len(ts) - 1 and ts[k] in _LIGA_ORACAO and ts[k + 1] in _SUJEITO), None)
+        if k is None:
+            return [], False
+        # «esse é o preço | que você paga»: depois de «é» a oração é a frase, não um enfeite dela
+        liga = any(re.sub(r"\W", "", str(pa[i][2]).lower()) in ("é", "são", "foi", "era", "eram") for i in fa[max(0, k - 3):k])
+        return fa[k:], k >= 3 and not liga and RZ.fecha_sentido(ts[k - 1]) and not _PEDE_ORACAO.match(ts[k - 1])
 
     def repetida(self) -> None:
         for _ in range(6):                                    # cada volta mexe numa frase; mais que isto a direção é que precisa de outra
@@ -448,6 +554,7 @@ class _Limpeza:
     def _uma_repetida(self) -> bool:
         """Acha UMA frase dita duas vezes e tira uma delas (ou avisa). -> achou?"""
         from motor.apoio_externo import regras as RG
+        from motor.etapas.elementos import filme_que_vende
         tempo, o = self.tempos(), self.ordem()
         linha = [(ch, i, _t(self.r.pal(self.res[ch]["clipe"])[i])) for ch in o for i in self.fica(self.res[ch])]
         linha = [x for x in linha if x[2]]
@@ -465,14 +572,19 @@ class _Limpeza:
                 ca, cb = linha[p][0], linha[q][0]
                 cida, cidb = self.res[ca]["clipe"], self.res[cb]["clipe"]
                 ws = [self.r.pal(cidb)[i] for i in b]
-                if n < REPETE_PALAVRAS or len(RG.radicais(_frase(ws))) < 2 or self.voz(cida, a[0]) != self.voz(cidb, b[0]) or (ca, a[0], cb, b[0]) in ditos:
+                if n < REPETE_PALAVRAS or len(RG.radicais(_frase(ws))) < 2 or (ca, a[0], cb, b[0]) in ditos:
                     continue
+                mesma = self.mesma_pessoa(cida, a[0], cidb, b[0])
+                if mesma is False:
+                    continue                                  # duas pessoas dizendo a mesma frase
                 if self.blocos[ca[0]].get("funcao") == "gancho" and ca[0] != cb[0] and cida == cidb and a == b:
                     continue                                  # o gancho mostra de propósito um pedaço da fala do corpo
                 ditos.add((ca, a[0], cb, b[0]))
-                if self._tirar_frase(cb, b, "já foi dito pouco antes") or self._tirar_frase(ca, a, "é dito de novo logo depois"):
+                # no discurso e no depoimento a frase que volta é refrão, e dentro da mesma fala o diretor a escolheu inteira: ali é só aviso
+                if mesma and ca != cb and filme_que_vende(self.r.d) and \
+                        (self._tirar_frase(cb, b, "já foi dito pouco antes") or self._tirar_frase(ca, a, "é dito de novo logo depois")):
                     return True
-                self.r.avisos.append(f"fala {self.res[cb]['id']}: «{_frase(ws)[:70]}» é dito duas vezes em poucos segundos e não há corte limpo: use de/ate para ficar com uma só")
+                self.r.avisos.append(f"fala {self.res[cb]['id']}: «{_frase(ws)[:70]}» é dito duas vezes em poucos segundos: se não for de propósito nem de outra pessoa, use de/ate para ficar com uma só")
                 return True
         return False
 
@@ -529,7 +641,8 @@ class _Limpeza:
                 if dur < JA_DITO_S or total + dur > JA_DITO_MAX_S or (depois and pede_continuacao(pal[idx[-1]], pal[depois[0]])):
                     continue
                 txt = f"«{_frase([pal[i] for i in idx])[:110]}»"
-                if self.r.sem_diretor and self.tirar(ch, idx, "ja_dito", "depois do auge, só repete o que o filme já disse"):
+                # sem diretor só sai o que tem cara de preparo («pra você que está querendo indicação de»); o resto vira aviso
+                if (self.trava is not None or (self.r.sem_diretor and _INDICA.search(norm(txt)))) and self.tirar(ch, idx, "ja_dito", "depois do auge, só repete o que o filme já disse"):
                     total += dur
                     continue
                 self.r.avisos.append(f"fala {self.res[ch]['id']} (bloco {ch[0]}): {txt} repete o que já foi dito ({f'{dur:.1f}'.replace('.', ',')} s depois do auge "
@@ -583,8 +696,7 @@ def limpar(r, resolvidas: dict) -> None:
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu
             r.avisos.append(f"a limpeza da fala ({regra.__name__}) não rodou ({type(e).__name__})")
     lp.soltar_imagens()
-    if lp.tirados or lp.sem_cabeca:
-        r._fala_limpa = {**({"tirados": lp.tirados} if lp.tirados else {}), **({"sem_cabeca": lp.sem_cabeca} if lp.sem_cabeca else {})}
+    r._fala_limpa = {k: v for k, v in (("tirados", lp.tirados), ("sem_cabeca", lp.sem_cabeca), ("voltas", lp.voltas)) if v}
 
 
 def marcar_vales(r, voz: list[dict], resolvidas: dict) -> None:
