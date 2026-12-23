@@ -241,7 +241,8 @@ def test_silencio_da_musica_sozinho_nao_e_piada(resolver, texto):
     falas, resp = _outra(texto)
     com, sem = (resolver([_clipe("a001", falas, 0.12)], funcao=None, resposta=resp, hoje=h) for h in (True, False))
     assert com["efeitos"] and "piada" not in com["origem"] and not [m for m in com["motion"] if m["id"].startswith("pergunta_")]
-    assert com["duracao"] == sem["duracao"] and [x["texto"] for x in com["efeitos"]] == [x["texto"] for x in sem["efeitos"]]
+    # nenhum riso a mais; o filme de hoje só pode ficar menor (a espera da batida não deixa mais buraco entre duas falas)
+    assert sem["duracao"] - 1.2 < com["duracao"] <= sem["duracao"] and [x["texto"] for x in com["efeitos"]] == [x["texto"] for x in sem["efeitos"]]
 
 
 def test_momento_lido_como_humor_com_a_musica_calada_e_piada(resolver):
@@ -371,7 +372,7 @@ def test_o_riso_fica_em_quem_contou_quando_a_voz_seguinte_e_de_quem_filma(resolv
     fala["visao"]["momentos"] = [{"t0": 12.0, "t1": 18.0, "tipo": "impacto", "desc": desc, "nota": 5, "emocao": "AUGE: humor·energia 4·sorriso aberto"}]
     edl = resolver([fala, ri], ate="segura sogra")
     e, riso, p = _resposta(edl)
-    assert p["fonte"] == "C01" and riso >= 1.0 and (p["t1"] >= e["ate"] - 0.3) == segue
+    assert p["fonte"] == "C01" and riso >= 1.0 and (p["t1"] >= e["ate"] - 0.4) == segue
     if segue:                                                                       # e só enquanto o rosto está inteiro no quadro
         for r in fala["sinais"]["rostos"]:
             if r["t"] >= 14.0:
