@@ -122,6 +122,87 @@ def test_sem_piada_nada_sai(dados):
     assert _saiu(_filme(piada=False)) == [] and "é o básico" in _dito(_filme(piada=False))
 
 
+# palavra de produto, serviço, lugar ou vantagem em qualquer ramo, sem ter sido dita antes: a lista fechada não a conhece, e ela fica
+@pytest.mark.parametrize("frase", ["nós temos sabonete aqui na loja.", "nós temos sabão aqui também.", "tem estacionamento aqui na loja.", "nós temos estampa aqui na loja.",
+                                   "aqui nós temos podologia também.", "aqui a gente faz poda também.", "aqui nós temos massa também.", "nós temos casa aqui também.",
+                                   "nós temos bola aqui na loja.", "nós temos top aqui na loja.", "tem show aqui na loja.", "o molho aqui é da casa.", "o molho aqui é da fazenda.",
+                                   "aqui tem molho da Estância.", "aqui o molho é bem mais em conta.", "nós temos loja aqui também.", "o molho aqui é nosso.", "o molho é aqui na loja.",
+                                   "nós temos molho pra salada também.", "o molho aqui tem opção pronta."])
+def test_o_que_a_loja_tem_de_novo_fica_em_qualquer_ramo(dados, frase):
+    edl = _filme((ENROLA[0], frase))
+    assert frase.rstrip(".").lower() in _dito(edl) and sorted(_saiu(edl)) == sorted([ENROLA[0], SOBRA]), frase
+
+
+def _antes(texto) -> list:
+    return [ABRE, (4.0, texto)]
+
+
+def test_lista_dita_em_varias_frases_fica_inteira(dados):
+    """Os itens já tinham sido citados no filme: continuam sendo a lista que a piada fecha."""
+    lista = ("nós temos salzinho e mostarda.", "temos molho de churrasco também.", "e temos o molho segura sogra.")
+    falas = [*_antes("chegou salzinho e mostarda pra churrasco."), (7.0, " / ".join([PEDE, *lista])), (18.0, f"{SOBRA} / {PERGUNTA} {RESPOSTA}"), *FIM]
+    edl = _filme(falas=falas)
+    assert all(x.rstrip(".") in _dito(edl) for x in lista) and _saiu(edl) == [SOBRA]
+    usos = ("temos molho pra salada também.", "temos molho pra churrasco também.")
+    edl = _filme(falas=[*_antes("temos salada e churrasco."), (7.0, " / ".join([PEDE, *usos, ENROLA[1]])), (18.0, f"{LISTA} {PERGUNTA} {RESPOSTA}"), *FIM])
+    assert all(x.rstrip(".") in _dito(edl) for x in usos) and _saiu(edl) == [ENROLA[1]]
+
+
+@pytest.mark.parametrize("abre, historia, perg, graca", [
+    ("conta do cachorro e do gato gente.", ("aí o cachorro mordeu o gato.", "aí o gato mordeu o cachorro."), "e o gato é o quê?", "é bravo demais"),
+    ("meu marido pediu molho pra sogra.", ("a sogra falou que quer o marido.", "o marido falou que quer a sogra."), "é o molho o quê?", "então segura sogra"),
+    ("meu marido pediu molho pra sogra.", ("o molho é pra sogra gente.", "aqui o molho é da sogra."), "é o molho o quê?", "então segura sogra")])
+def test_a_historia_da_piada_nao_perde_o_enredo(dados, abre, historia, perg, graca):
+    falas = [*_antes("temos o assado pra churrasco."), (7.0, " / ".join([abre, *historia])), (18.0, f"tudo isso aconteceu lá em casa no domingo passado gente / {perg} | {graca}."), *FIM]
+    edl = _filme(falas=falas, mexer=lambda cat, d: (d["trilha"].update(cala=[{"bloco": "B3", "palavra": perg.rstrip("?")}]),
+                                                    d["blocos"][2]["efeitos"][0].update(texto=graca.upper(), na_palavra=graca)))
+    assert _saiu(edl) == [] and all(x.rstrip(".") in _dito(edl) for x in historia)
+
+
+@pytest.mark.parametrize("pede", ["Que molho você põe no churrasco", "então que molho você põe no churrasco.", "vocês têm molho aí pra gente", "E o molho é o quê"])
+def test_pergunta_sem_o_sinal_tambem_segura_a_resposta(dados, pede):
+    edl = _filme(("O molho aqui é o básico", "Nós temos tudo aqui na loja", "aqui nós temos molho pra churrasco"), pede=pede)
+    assert "molho aqui é o básico" in _dito(edl) and "nós temos tudo aqui na loja aqui" not in _dito(edl), pede
+
+
+def test_pergunta_do_meio_sem_o_sinal_fica_com_a_resposta_dela(dados):
+    edl = _filme(("o que é que tem de molho aqui", ENROLA[0], ENROLA[1]))
+    assert "o que é que tem de molho aqui o molho aqui é o básico" in _dito(edl) and _saiu(edl) == [SOBRA]
+
+
+def test_texto_do_dono_ou_com_numero_segura_mesmo_quando_a_ancora_cruza_a_emenda(dados):
+    tela = lambda e: " ".join(str(m["props"]) for m in e["motion"]).upper()      # noqa: E731
+    texto = lambda t: {"texto_tela": [{"texto": t, "na_palavra": "pra gente o molho"}]}      # noqa: E731
+    assert "é o básico" not in _dito(_filme(bloco=texto("MOLHO DA CASA")))
+    edl = _filme(bloco=texto("MOLHO DA CASA"), pedido={"texto": "escreve Molho da casa quando ele falar"})
+    assert "pra gente o molho aqui é o básico" in _dito(edl) and not any("saiu com a frase" in a for a in edl["origem"]["avisos"])
+    edl = _filme(bloco=texto("SO R$ 9,90"))
+    assert "pra gente o molho aqui é o básico" in _dito(edl) and not any("«SO R$ 9,90» saiu com a frase" in a for a in edl["origem"]["avisos"])
+    # outro grafismo preso à palavra que cruza a emenda também segura
+    edl = _filme(bloco={"elementos": [{"tipo": "lista", "na_palavra": "pra gente o molho", "itens": [{"texto": "Mostarda", "na_palavra": "mostarda"}, {"texto": "Salzinho", "na_palavra": "salzinho"}]}]})
+    assert "pra gente o molho aqui é o básico" in _dito(edl) and tela(edl)
+
+
+def test_imagem_que_o_dono_pediu_segura_a_frase(dados):
+    bloco = {"cobertura": [{"m": "M01.1", "sobre": "F01.3", "dur": 1.5, "efeito": "nenhum", "na_palavra": "tudo aqui na loja"}]}
+    assert "tudo aqui na loja aqui" not in _dito(_filme(bloco=bloco))
+    edl = _filme(bloco=bloco, pedido={"texto": "reel do molho. mostra a loja vazia quando ele falar que tem tudo aqui na loja"})
+    assert "nós temos tudo aqui na loja" in _dito(edl) and "é o básico" not in _dito(edl) and not any("imagem(ns) de apoio" in a for a in edl["origem"]["avisos"])
+    # pedido que não manda mostrar nada daquilo não segura
+    assert "tudo aqui na loja aqui" not in _dito(_filme(bloco=bloco, pedido={"texto": "reel do molho da loja. coloca a logo no fim"}))
+
+
+def test_a_mesma_ancora_em_duas_frases_que_saem(dados):
+    """O texto do dono está preso a palavras ditas duas vezes no preparo: uma das duas frases fica. A imagem sai quando a palavra some da fala dela."""
+    texto = {"texto_tela": [{"texto": "TUDO AQUI", "na_palavra": "tudo aqui na loja"}]}
+    edl = _filme(bloco=texto, pedido={"texto": "escreve tudo aqui na hora certa"})
+    assert _dito(edl).count("tudo aqui na loja") == 1 and "TUDO AQUI" in " ".join(str(m["props"]) for m in edl["motion"]).upper()
+    bloco = {"cobertura": [{"m": "M01.1", "sobre": "F01.3", "dur": 1.5, "efeito": "nenhum", "na_palavra": "tudo aqui na loja"}]}
+    edl = _filme(sobra="nós temos tudo aqui na loja e temos geleia.", bloco=bloco)
+    assert "nós temos tudo aqui na loja e temos geleia" in _dito(edl) and ENROLA[1] in " ".join(_saiu(edl))
+    assert any("1 imagem(ns) de apoio saíram" in a for a in edl["origem"]["avisos"])
+
+
 # ---------------------------------------------------------------- o filme que já existe
 def test_a_fala_do_filme_que_ja_existe_nao_muda(dados):
     voz = lambda e: [(v["fala"], v["s0"], v["s1"], v["texto"]) for v in e["voz"]]      # noqa: E731
@@ -198,3 +279,48 @@ def test_comeco_colado_so_vale_onde_a_palavra_arranca():
 def test_artigo_colado_na_ultima_palavra_some_com_ela():
     rf = {"engole": [(5.0, 5.08)], "palavras": [[4.7, 5.0, "gente", 0.9], [5.0, 5.08, "O", 0.9]], "buracos": []}
     assert [w[2] for w in FL.sem_buracos(rf)] == ["gente"] and FL.engolida(rf, rf["palavras"][1]) and not FL.engolida({}, rf["palavras"][1])
+
+
+# ---------------------------------------------------------------- o gancho que mostra a piada, a régua e a ordem das regras
+@pytest.mark.parametrize("de", ["pra gente", None])
+def test_no_filme_que_ja_existe_o_gancho_que_reusa_o_trecho_nao_muda(dados, de):
+    voz = lambda e: [(v["bloco"], v["fala"], v["s0"], v["s1"], v["texto"]) for v in e["voz"]]      # noqa: E731
+
+    def filme(**kw):
+        a = _clipe("a001", [ABRE, ANTES, (7.0, " / ".join([PEDE, *ENROLA])), (18.0, f"{LISTA} {SOBRA} / {PERGUNTA} {RESPOSTA}"), *FIM])
+        a["visao"]["momentos"].append({"t0": 17.0, "t1": 29.5, "tipo": "humor", "desc": "conta rindo", "nota": 4, "emocao": "humor·energia 4·ri"})
+        return _resolver([a], [("gancho", [("F01.3", de, "é o básico")], {}), ("prova", ["F01.2"], {}), ("climax", ["F01.3", "F01.4"], {"efeitos": [dict(e) for e in GRACA]}),
+                               ("convite", ["F01.5", "F01.6"], {})], mexer=lambda cat, d: d["trilha"].update(cala=[{"bloco": "B3", "palavra": "molho o quê"}]), **kw)
+    hoje = filme()
+    guardado = FL.do_filme(hoje)["fala"]
+    assert any(b == "B1" and "é o básico" in t for b, _, _, _, t in voz(hoje)) and _saiu(hoje) and voz(filme(**guardado)) == voz(hoje)
+    # a direção de hoje chama o bloco por outro nome: continua saindo do bloco da piada, e só dele
+    guardado["fala_antes"]["tirados"] = [{**x, "bloco": "B9"} for x in guardado["fala_antes"]["tirados"]]
+    assert voz(filme(**guardado)) == voz(hoje)
+
+
+def test_texto_do_filme_que_ja_existe_nao_sai_por_outra_regra(dados):
+    """Só a frase tirada de antes da piada leva o texto dela; o filme limpo antes desta regra fica com os textos que tinha."""
+    bloco = {"texto_tela": [{"texto": "MOLHO DE CHURRASCO", "na_palavra": "molho pra churrasco"}]}
+    edl = _filme(bloco=bloco, fala_hoje=True, fala_antes={"tirados": []})
+    assert "MOLHO DE CHURRASCO" in " ".join(str(m["props"]) for m in edl["motion"]).upper() and _saiu(edl) == []
+
+
+def test_filme_reencaixado_com_a_regua_de_antes_ganha_a_regra(dados):
+    from motor.etapas import direcao as D
+    from motor.etapas import resolvedor as R
+    velho = {"origem": {"encaixe": "2026-12-23-revisao-do-filme-inteiro", "cerebro": "reencaixe"}}
+    assert D.vale_reencaixar(velho, {"blocos": [{}]}, None, pedido_da_equipe=True)
+    assert not D.vale_reencaixar({"origem": {"encaixe": R.ENCAIXE}}, {"blocos": [{}]}, None, pedido_da_equipe=True)
+
+
+def test_as_regras_das_duas_frentes_rodam_na_ordem(dados, monkeypatch):
+    rodou = []
+    for nome in ("cabeca", "gaguejo", "resmungo", "emenda", "preparo", "repetida", "ja_dito", "encostar"):
+        def regra(self, _n=nome, _f=getattr(FL._Limpeza, nome)):
+            rodou.append(_n)
+            return _f(self)
+        regra.__name__ = nome
+        monkeypatch.setattr(FL._Limpeza, nome, regra)
+    edl = _filme()
+    assert rodou == ["cabeca", "gaguejo", "resmungo", "emenda", "preparo", "repetida", "ja_dito", "encostar"] and _saiu(edl)

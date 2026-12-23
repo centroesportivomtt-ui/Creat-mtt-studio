@@ -392,7 +392,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 23/12 (retorno da produção sobre o v23): capa nítida, piada com preparo, apoio que sai com a palavra, nome só no produto certo
 # 23/12 (noite, contra o filme feito à mão): apoio em vídeo da coisa certa, câmera viva, título em tempos, piada que dá tempo de ler, fecho de 3 s
 # 23/12 (revisão quadro a quadro): boca e trecho certos, fala limpa, texto que é dito, cama de som constante
-ENCAIXE = "2026-12-23-revisao-do-filme-inteiro"
+# 23/12 (depois de no ar): a piada chega sem enrolar (preparo_piada)
+ENCAIXE = "2026-12-23-preparo-da-piada"
 
 
 class Resolvedor:

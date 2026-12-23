@@ -101,6 +101,8 @@ def por_no_lugar(edl: dict, rostos: dict, letras: dict, W: int, H: int, eps: flo
     from motor.etapas import texto_tela as TT
     letras = dict(sorted(letras.items()))
     mudou, avisos = [], []
+    pl = sorted(edl.get("planos") or [], key=lambda x: float(x["t0"]))
+    cortes = [float(y["t0"]) for x, y in zip(pl, pl[1:]) if x.get("fonte") != y.get("fonte")]
     for m in _alvos(edl):
         p, de, ate = m["props"], float(m["de"]), float(m["ate"])
         ref = dict(p)
@@ -119,6 +121,8 @@ def por_no_lugar(edl: dict, rostos: dict, letras: dict, W: int, H: int, eps: flo
                 cand = {**ref, **({"altura": round(alt0 * f, 4)} if i else {}), "y": round(y0 + dy, 4)}
                 for s in ESPERAS if not fixa else ESPERAS[:1]:
                     a, b = de + s, max(ate, min(ate + s, teto))
+                    if s:                                     # a espera nunca leva o letreiro para cima da cena seguinte
+                        b = min([b] + [t0 - 0.034 for t0 in cortes if ate - 0.06 <= t0 < b])
                     if s and b - a < TT.MINIMO:
                         continue
                     rosto, letra = _pisa(cand, a, b, rostos, letras, W, H)

@@ -139,6 +139,37 @@ def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
     return serve
 
 
+# palavra de ligação que ninguém repete para dar força (ao contrário de «muito muito», «vem vem», «oferta, oferta»)
+_GAGA = frozenset("algum alguns alguma algumas para pra pro com que porque quando como essa esse essas esses esta este nosso minha meu seu sua "
+                  "do da dos das no na nos nas".split())
+GAGA_VAO_S = 0.6
+# medido em 8.572 pares de palavras de gravações reais: a mesma palavra fica em 1,6 a 2,9 (metade abaixo de 2,2); de 100 pares diferentes, 1 fica abaixo de 2,1
+SOM_IGUAL, SOM_IGUAL_ESCRITO = 2.05, 2.5      # só no som (a pista é fraca) e quando as duas escutas escreveram a palavra duas vezes
+
+
+def distancia_do_som(a, b) -> float | None:
+    """O quanto dois trechos de fala (16 kHz) soam diferentes: os coeficientes do timbre alinhados no tempo, sem o nível nem a voz de quem fala."""
+    import numpy as np
+    from scipy.fft import dct
+    from motor.etapas.falante import fbank
+    fa, fb = fbank(np.asarray(a)), fbank(np.asarray(b))
+    if min(len(fa), len(fb)) < 8 or max(len(fa), len(fb)) > 200:
+        return None
+
+    def timbre(f):
+        c = dct(f, axis=1, norm="ortho")[:, 1:14]
+        return (c - c.mean(0)) / (c.std(0) + 1e-6)
+    A, B = timbre(fa), timbre(fb)
+    D = np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
+    n, m = D.shape
+    C = np.full((n + 1, m + 1), np.inf)
+    C[0, 0] = 0.0
+    for i in range(n):
+        for j in range(m):
+            C[i + 1, j + 1] = D[i, j] + min(C[i, j], C[i, j + 1], C[i + 1, j])
+    return float(C[n, m] / (n + m))
+
+
 def tropeco(ts: list[str]) -> list[str] | None:
     """O recomeço de quem se atrapalhou («é uma é», «eu a eu»): o verbo ou o pronome volta logo depois de um artigo que ficou sem nome. -> as palavras depois
     dele, ou None. «Um a um», «uma por uma», «ou é ou não é», «é sua é nossa» são jeito de falar."""
@@ -211,6 +242,7 @@ class _Limpeza:
         self.voltas: list[dict] = []
         self.trava = getattr(r, "fala_antes", None)           # a limpeza do filme de antes: a fala dele não muda mais (None: filme livre)
         self.antes = {b: self._ditas(b) for b in self.blocos}
+        self.antes_fala = {ch: [_t(w) for w in rf["palavras"]] for ch, rf in resolvidas.items()}
         self.obrigatorio = [ts for o in ((r._dono_disse or [{}])[0] or {}).get("obrigatorio") or [] if (ts := tokens(str(o)))]
         try:
             from motor.etapas.qa import legenda_palavras as LP
@@ -404,7 +436,7 @@ class _Limpeza:
 
     def anotar(self, regra: str, ch, ws: list, aviso: str) -> None:
         rf = self.res.get(ch) or self._saiu
-        self.tirados.append({"regra": regra, "fala": rf["id"], "fonte": self.r.fonte_de(rf["clipe"], float(ws[0][0])), "s0": round(float(ws[0][0]), 3),
+        self.tirados.append({"regra": regra, "bloco": ch[0], "fala": rf["id"], "fonte": self.r.fonte_de(rf["clipe"], float(ws[0][0])), "s0": round(float(ws[0][0]), 3),
                              "s1": round(float(ws[-1][1]), 3), "texto": _frase(ws)[:160]})
         self.r.avisos.append(aviso)
 
@@ -475,6 +507,80 @@ class _Limpeza:
             self.desinchar(cid, j, ws)
             self.refazer(ch, j, rf["i1"])
             self.r.avisos.append(f"fala {rf['id']}: começava no meio da frase; voltou ao começo dela: «{_frase(pal[j:ws])[:80]}»")
+
+    def gaguejo(self) -> None:
+        """A palavra de ligação dita duas vezes seguidas («procurando algumas... algumas maçãs») fica uma vez. Só a palavra que ninguém repete para
+        dar força (_GAGA). O segundo ouvido escreve a repetida uma vez só e o som continua com as duas: ali a pista está na troca que ele anotou."""
+        for ch in self.ordem():
+            rf = self.res[ch]
+            cid, pal, piada = rf["clipe"], self.r.pal(rf["clipe"]), self.da_piada(ch)
+            fs = self.fica(rf)
+            for i in fs[1:-1]:                                # a ponta da fala não: ali quem manda é o começo e o fim da frase
+                if i + 1 not in fs or _t(pal[i]) not in _GAGA or i in piada or re.search(r"[?!]$|(?<!\.)\.$", str(pal[i][2]).strip()):      # «quando? quando quiser»
+                    continue
+                if self.trava is not None and not self.ja_saiu(ch, [i]) and not any(
+                        x.get("regra") == "gagueira" and -0.05 <= float(x["s0"]) - float(pal[i][1]) <= GAGA_VAO_S for x in self.trava.get("tirados") or []):
+                    continue
+                if _t(pal[i + 1]) == _t(pal[i]) and float(pal[i + 1][0]) - float(pal[i][1]) <= GAGA_VAO_S:
+                    if self._mesmo_som(cid, pal[i], pal[i + 1], SOM_IGUAL_ESCRITO) is not False and self.tirar(ch, [i], "gagueira", "a palavra foi dita duas vezes seguidas"):
+                        break
+                elif self._gagueira_escondida(ch, i):
+                    break
+
+    def _gagueira_escondida(self, ch, i: int) -> bool:
+        """A segunda vez da palavra `i` está no som, embaixo do começo da palavra seguinte: sai a segunda, de silêncio a silêncio. O texto já está certo."""
+        rf = self.res[ch]
+        cid, pal = rf["clipe"], self.r.pal(rf["clipe"])
+        trocas = ((self.r.an[self.r.clipe[cid]["arquivo"]].get("transcricao") or {}).get("ouvido") or {}).get("trocas") or []
+        for t in trocas:
+            de, para, s = tokens(str(t.get("de") or "")), tokens(str(t.get("para") or "")), float(t["s"])
+            if not de or de[0] != _t(pal[i]) or de[0] in para[:1] or not -0.05 <= s - float(pal[i][1]) <= GAGA_VAO_S or float(pal[i + 1][0]) < s - 0.05:
+                continue
+            fim, ini = ponto(self.r, cid, i, "fim"), self._volta_do_som(cid, s, float(pal[i][1]) - float(pal[i][0]))
+            if fim is None or ini is None or not 0.12 <= ini - fim[0] <= 1.2 or self._mesmo_som(cid, pal[i], (s, ini), SOM_IGUAL) is not True:
+                continue
+            prox = list(pal[i + 1])
+            if float(prox[1]) < ini + 0.1:
+                continue
+            for x in (pal[i + 1], *(x for x in rf["palavras"] if x is not pal[i + 1] and x[0] == prox[0] and x[2] == prox[2])):      # a fala pode levar cópias
+                x[0] = max(float(prox[0]), round(ini + 0.03, 3))
+            rf["firmes"] = dict(rf.get("firmes") or {})
+            rf["vales"] = set(rf.get("vales") or ()) | ({("fim", fim[0])} if fim[1] else set()) | {("inicio", ini)}
+            self._furar(rf, fim[0], ini)
+            self.anotar("gagueira", ch, [[s, ini, pal[i][2]]], f"fala {rf['id']}: «{pal[i][2]}» foi dita duas vezes seguidas; ficou uma")
+            return True
+        return False
+
+    def _mesmo_som(self, cid: str, a, b, teto: float) -> bool | None:
+        """Os dois trechos (tempo da fonte) soam como a mesma palavra? None: sem som para comparar. A transcrição também dobra palavra que foi dita uma vez
+        só, e aí o que vem depois é o começo da palavra seguinte."""
+        fid = self.r.fonte_de(cid, float(a[0]))
+        ev, audio = self.r._env(fid) if self.r.ouvido is not None else None, getattr(self.r.ouvido, "audio", None)
+        x = audio(ev[2]) if ev is not None and audio is not None else None
+        if x is None:
+            return None
+        ta, tb = (x[max(0, int((float(p[0]) - ev[1]) * AV.SR)):max(0, int((float(p[1]) - ev[1]) * AV.SR))] for p in (a, b))
+        d = distancia_do_som(ta, tb)
+        return None if d is None else d <= teto
+
+    def _volta_do_som(self, cid: str, s: float, dur: float) -> float | None:
+        """O primeiro silêncio depois da palavra que começa em `s` e dura perto de `dur` (tempo da fonte). Sem som para medir, None."""
+        ev = self.r._env(self.r.fonte_de(cid, s)) if self.r.ouvido is not None else None
+        if ev is None:
+            return None
+        from motor.etapas.qa import fala_cortada as FC
+        env, off = ev[0], ev[1]
+        db = env["db"]
+        a, b = int((s + 0.45 * dur - off) / AV.PASSO), min(len(db) - 1, int((s + 1.3 * dur + 0.1 - off) / AV.PASSO))
+        vales = [k for k in range(max(0, a), b) if FC.vale_entre_palavras(env, k * AV.PASSO)]
+        if not vales:
+            return None
+        fundo = [vales[0]]
+        while fundo[-1] + 1 in vales:
+            fundo.append(fundo[-1] + 1)
+        k = min(fundo, key=lambda k: float(db[k]))
+        k = next((q for q in (k - 2, k - 1) if q in fundo), k)              # um respiro antes: a consoante seca da palavra seguinte fica inteira
+        return round(k * AV.PASSO + off, 4)
 
     def resmungo(self) -> None:
         for ch in self.ordem():
@@ -676,7 +782,9 @@ class _Limpeza:
                 self.refazer(cb, j, rb["i1"], ini=ini)
 
     def soltar_imagens(self) -> None:
-        """A imagem de apoio e o texto de tela presos a uma palavra que saiu saem junto: sem a palavra entrariam em cima de outra frase."""
+        """A imagem de apoio presa a uma palavra que saiu sai junto: sem a palavra ela entraria em cima de outra frase. O texto de tela, só o que mostrava a
+        frase tirada de antes da piada, e nunca o que o dono escreveu ou que traz número."""
+        from motor.etapas import preparo_piada as PP
         d = None
         for bid, antes in self.antes.items():
             hoje = self._ditas(bid)
@@ -687,7 +795,9 @@ class _Limpeza:
             usadas = {f for ch, rf in self.res.items() if ch[0] == bid for f in (rf["id"], self.blocos[bid]["falas"][ch[1]]["id"])}
             fora += [k for k, c in enumerate(self.blocos[bid].get("cobertura") or []) if k not in fora and c.get("sobre") and c["sobre"] not in usadas
                      and c["sobre"] in {f["id"] for f in self.blocos[bid]["falas"]}]
-            soltos = [k for k, x in enumerate(self.blocos[bid].get("texto_tela") or []) if isinstance(x, dict) and (alvo := tokens(str(x.get("na_palavra") or "")))
+            andou = any(x["regra"] == PP.REGRA and x["bloco"] == bid for x in self.tirados)
+            fora += [k for k, c in enumerate(self.blocos[bid].get("cobertura") or []) if andou and k not in fora and isinstance(c.get("na_palavra"), str) and PP.imagem_perdeu(self, bid, c)]
+            soltos = [k for k, x in enumerate(self.blocos[bid].get("texto_tela") or []) if andou and isinstance(x, dict) and not PP.texto_segura(self.r, x) and (alvo := tokens(str(x.get("na_palavra") or "")))
                       and _achar(alvo, antes) is not None and _achar(alvo, hoje) is None]
             if not fora and not soltos:
                 continue
@@ -706,7 +816,7 @@ class _Limpeza:
 def limpar(r, resolvidas: dict) -> None:
     """As regras em ordem, no lugar. Uma regra que quebra não derruba o filme: as falas dela ficam como estavam."""
     lp = _Limpeza(r, resolvidas)
-    for regra in (lp.cabeca, lp.resmungo, lp.emenda, lp.preparo, lp.repetida, lp.ja_dito, lp.encostar):
+    for regra in (lp.cabeca, lp.gaguejo, lp.resmungo, lp.emenda, lp.preparo, lp.repetida, lp.ja_dito, lp.encostar):
         try:
             regra()
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu

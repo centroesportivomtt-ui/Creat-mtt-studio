@@ -1029,8 +1029,19 @@ def sob_os_textos(edl: dict, pal: list, marcas=None) -> tuple[set[int], dict[int
 
 
 def adiar_sob_texto(edl: dict, pal: list, novo: dict[float, float]) -> list:
-    """`pal` com as palavras de `novo` ({começo: quando aparece}) no tempo em que a legenda as desenha."""
-    return [[t, max(float(w[1]), t + 0.05), *w[2:]] if (t := novo.get(round(float(w[0]), 3))) is not None else w for w in pal] if novo else pal
+    """`pal` com as palavras de `novo` ({começo: quando aparece}) no tempo em que a legenda as desenha. A palavra seguinte, dita na hora em que o
+    texto sai, espera as adiadas: o kit desenha em ordem de tempo, e a frase saía de trás para a frente (a última palavra em cima)."""
+    if not novo:
+        return pal
+    out, ult = {}, None
+    for k in sorted(range(len(pal)), key=lambda k: float(pal[k][0])):
+        w = pal[k]
+        t = novo.get(round(float(w[0]), 3))
+        if t is None and ult is not None and float(w[0]) < ult:
+            t = round(ult + 0.001, 3)
+        out[k] = w if t is None else [t, max(float(w[1]), t + 0.05), *w[2:]]
+        ult = max(ult or t, t) if t is not None else ult
+    return [out[k] for k in range(len(pal))]
 
 
 def fora_da_tela(edl: dict, pal: list, cartoes: list, marcas=None, nova: bool = True, adiadas: dict | None = None) -> tuple[list, list[float]]:
