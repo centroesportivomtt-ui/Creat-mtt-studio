@@ -571,6 +571,7 @@ def apoio_que_nao_serve(edl: dict | None) -> list[str]:
     saído para ela entrar volta inteiro. EDL sem apoio da prateleira, ou com tudo em ordem: nada muda. Nunca levanta. -> notas."""
     from motor.apoio_externo import fonte as AF
     from motor.apoio_externo import prateleira
+    from motor.etapas.montagem.comum import montagem_de_hoje
     notas: list[str] = []
     try:
         if not isinstance(edl, dict) or not prateleira.ligada():
@@ -583,7 +584,7 @@ def apoio_que_nao_serve(edl: dict | None) -> list[str]:
             et = next((p["etiqueta"] for p in planos if isinstance(p.get("etiqueta"), dict)), None)
             if not planos or not et:
                 continue                                         # sem a busca do plano não dá para perguntar: fica como está
-            porque = prateleira.responde(lic.get("id"), {"busca": et.get("pt"), "busca_en": et.get("en")})
+            porque = prateleira.responde(lic.get("id"), {"busca": et.get("pt"), "busca_en": et.get("en")}, hoje=montagem_de_hoje(edl))
             if not porque:
                 continue
             t0s = [float(p["t0"]) for p in planos]

@@ -52,9 +52,6 @@ def situacao(edl: dict, fontes) -> dict:
     return {"fontes": n, "ouvidas": m}
 
 
-DONO_DA_GRAVACAO = 0.65                                    # quem fala pelo menos isto do que se diz na gravação é quem ela filma
-
-
 def vozes_de_fora(voz: list[dict], fora_por_fonte: dict) -> list[list[float]]:
     """[[t0, t1]] no tempo do filme do que foi dito por quem está fora da câmera (`legendas.vozes`: o estilo pode dar outra cor)."""
     out = []
@@ -65,34 +62,6 @@ def vozes_de_fora(voz: list[dict], fora_por_fonte: dict) -> list[list[float]]:
             if b - a >= 0.08:
                 out.append([round(t0 + (a - s0) / vel, 3), round(t0 + (b - s0) / vel, 3)])
     return sorted(out)
-
-
-def segunda_voz(voz: list[dict], falas: dict[str, list[dict]]) -> list[list[float]]:
-    """[[t0, t1]] do que é dito por quem NÃO é a pessoa filmada (`legendas.dialogo`: a legenda dela ganha outra cor, como no filme aprovado, em que
-    os dois açougueiros têm a cor comum e só quem pergunta tem a outra). `falas`: {gravação: [falas do catálogo, com `voz` A ou B]}. A pessoa
-    filmada é a que fala a maior parte da gravação; sem uma maioria clara (dois na mesma cena) ou sem assinatura de voz, uma cor só."""
-    dono: dict[str, str | None] = {}
-    quem: dict[str, str | None] = {}
-    for cid, fs in (falas or {}).items():
-        tempo = {"A": 0.0, "B": 0.0}
-        for f in fs or []:
-            quem[f["id"]] = f.get("voz")
-            if f.get("voz") in tempo:
-                tempo[f["voz"]] += float(f["t1"]) - float(f["t0"])
-        g = max(tempo, key=tempo.get)
-        dono[cid] = g if tempo[g] > 0 and tempo[g] >= DONO_DA_GRAVACAO * sum(tempo.values()) else None
-    out: list[list[float]] = []
-    antes = False
-    for v in sorted(voz or [], key=lambda v: float(v["t0"])):
-        q, d = quem.get(v.get("fala")), dono.get(v.get("fonte"))
-        dela = bool(q and d and q != d)
-        t0, t1 = round(float(v["t0"]), 3), round(float(v["t1"]), 3)
-        if dela and antes:
-            out[-1][1] = max(out[-1][1], t1)
-        elif dela:
-            out.append([t0, t1])
-        antes = dela
-    return out
 
 
 def _meio(w) -> float:

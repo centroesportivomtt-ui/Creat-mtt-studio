@@ -24,7 +24,7 @@ def valida(f) -> bool:
         return False
 
 
-def nao_serve_mais(f, *, palavra=None, produtos=()) -> str:
+def nao_serve_mais(f, *, palavra=None, produtos=(), hoje: bool = False) -> str:
     """22/12: a ficha GUARDADA ainda responde à busca dela? "" = sim (ou não dá para saber); senão o porquê. Só a ficha da prateleira
     da casa é perguntada de novo (regra muda sem rede: `so_com`, produto do cliente, ficha que perdeu o conceito); a de banco de fora
     foi escolhida pela prévia e fica. Com a prateleira desligada ninguém pergunta: o filme sai como saía. Nunca levanta."""
@@ -34,7 +34,7 @@ def nao_serve_mais(f, *, palavra=None, produtos=()) -> str:
             return ""
         if f.get("situacao"):                               # a imagem da situação («botou na brasa»), longe do nome do produto: broll_frase.completar_apoio
             produtos = ()
-        return prateleira.responde(f.get("ref"), {"busca": f.get("busca"), "busca_en": f.get("busca_en"), "palavra": palavra}, produtos)
+        return prateleira.responde(f.get("ref"), {"busca": f.get("busca"), "busca_en": f.get("busca_en"), "palavra": palavra}, produtos, hoje=hoje)
     except Exception:  # noqa: BLE001 - a pergunta nova nunca derruba a resolução: na dúvida a imagem fica
         return ""
 

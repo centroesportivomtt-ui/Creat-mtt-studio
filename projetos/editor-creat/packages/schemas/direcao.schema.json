@@ -501,6 +501,9 @@
           "situacao": {
             "type": "boolean"
           },
+          "corrido": {
+            "type": "boolean"
+          },
           "parado": {
             "type": "boolean"
           },

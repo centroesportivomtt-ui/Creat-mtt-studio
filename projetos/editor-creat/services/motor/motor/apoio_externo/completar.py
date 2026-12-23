@@ -23,12 +23,13 @@ TETO_DE_ARQUIVOS = 30                 # num filme comprido: metade e pouco do te
 ABRE_S = 2.6                          # o gancho é de quem fala
 RESPIRO_S = 1.3                       # o rosto entre duas imagens: menos que isto é pisca (a lista dita, «sal grosso ou chimichurri», emenda)
 LISTA_S = 1.2
+PECA_S = 4.0                          # «… o coxão duro, que é uma carne muito boa»: até aqui a «carne» ainda é a peça que a fala acabou de nomear
 DURA_S, ENTRA_S = 1.6, 0.4            # o tamanho que uma imagem ocupa na conta, antes de o resolvedor decidir
 REPETE_S = 12.0                       # a mesma coisa de novo só depois disto, e com outra imagem
 PASSADAS = 4
 # a coisa dita sem vídeo próprio aceita o vídeo desta outra, que mostra a mesma coisa (nunca outro produto nem outro preparo)
 TAMBEM = {"carne": ("carne_crua", "bife", "cortar"), "carne_crua": ("carne",), "churrasco": ("brasa",), "brasa": ("churrasco", "fogo"), "chimichurri": ("ervas",),
-          "corte_boi": ("carne_crua",), "peru": ("ceia",), "batata": ("batata_frita",)}
+          "corte_boi": ("carne_crua",), "peru": ("ceia",)}
 
 
 # ---------------------------------------------------------------- a medida
@@ -128,21 +129,21 @@ def da_vez(d: dict, catalogo: dict | None):
 
 
 def foto_vira_video(d: dict, fora, catalogo: dict | None = None) -> list[str]:
-    """A foto da prateleira que a direção trazia dá lugar ao vídeo da mesma coisa, quando hoje há um."""
+    """A foto da prateleira que a direção trazia dá lugar ao vídeo da MESMA coisa, quando hoje há um. Vídeo de coisa parente não serve (23/12: a
+    batata assada do peru virou batata frita): ali fica a foto, com a câmera andando."""
     from motor.apoio_externo import prateleira
     notas = []
     itens = [(b, c) for b in d.get("blocos") or [] for c in b.get("cobertura") or [] if isinstance(c, dict) and isinstance(c.get("apoio"), dict)]
+    for _, c in itens:                                         # o vídeo guardado entra na cadência de hoje
+        if hasattr(fora, "corrida"):
+            c["apoio"] = fora.corrida(c["apoio"])
     vistos, falado, vez = {c["apoio"].get("id") for _, c in itens}, assunto(d, catalogo) if itens else [], da_vez(d, catalogo)
-    cat = prateleira.catalogo()["conceitos"]
     for b, c in itens:
         f = c["apoio"]
         if f.get("provedor") != prateleira.PROVEDOR or f.get("tipo") != "imagem":
             continue
         q = {"busca": c.get("busca") or f.get("busca"), "busca_en": c.get("busca_en") or f.get("busca_en"), "palavra": c.get("na_palavra")}
-        parentes = [{"busca": cat[x]["nome"], "busca_en": (cat[x].get("en") or [None])[0], "palavra": cat[x]["nome"]}
-                    for x in TAMBEM.get(prateleira.entender(q)[1], ()) if x in cat]
-        nova = next((n for x in (q, *parentes) if (n := fora._na_prateleira({**x, "produtos": _produtos(b), "assunto": falado, "da_vez": vez(c.get("sobre"), c.get("na_palavra"))},
-                                                                              vistos, tipo="video"))), None)
+        nova = fora._na_prateleira({**q, "produtos": _produtos(b), "assunto": falado, "da_vez": vez(c.get("sobre"), c.get("na_palavra"))}, vistos, tipo="video")
         if nova:
             vistos.add(nova["id"])
             c["apoio"] = nova
@@ -202,7 +203,8 @@ def _ditas(edl: dict, d: dict, catalogo: dict, pedido: dict | None = None) -> li
                 continue
             dito, t = " ".join(ws[i:i + n]).strip(".,;:!?… "), f["palavras"][i][0]
             out.append({"b": f["b"], "fala": f["fala"], "t": t, "ate": f["palavras"][i + n - 1][1], "dito": dito, "conceito": c, "na_palavra": _expressao(ws, i, n),
-                        "da_vez": prateleira.comida_da_vez(ate + ws[:i + n]), "nomes": PF._nomes_de_produto(dito), "momento": _momento_da_fala(edl, catalogo, t),
+                        "da_vez": prateleira.comida_da_vez(ate + ws[:i + n]), "nomes": PF._nomes_de_produto(dito),
+                        "peca": PF._nomes_de_produto(" ".join(w[2] for w in f["palavras"] if t - PECA_S <= w[0] <= t)), "momento": _momento_da_fala(edl, catalogo, t),
                         "perto": " ".join(w[2] for w in f["palavras"] if abs(w[0] - t) < 1.5)})
         ate += ws
     return out
@@ -227,10 +229,11 @@ class _Imagens:
         self.vistos = {c["apoio"].get("id") for b in d.get("blocos") or [] for c in b.get("cobertura") or [] if isinstance(c.get("apoio"), dict)}
 
     def do_material(self, x: dict) -> dict | None:
-        """A gravação do cliente que mostra SÓ o produto dito, sem rosto falando. Peça sem nome («carnes») aceita a bancada de carnes."""
+        """A gravação do cliente que mostra SÓ o produto dito, sem rosto falando. Peça sem nome («carnes») aceita a bancada de carnes, menos
+        logo depois de a fala nomear uma: ali a imagem tem de ser a dela (o contrafilé etiquetado entrava em «coxão duro, que é uma carne…»)."""
         for c in sorted(self.cenas, key=lambda c: (c["tipo"] != "produto", -c["nota"], c["t0"] - c["t1"])):
             nomes = self.PF._nomes_de_produto(c["desc"])
-            if c["t1"] - c["t0"] >= 1.4 and (nomes == x["nomes"] if x["nomes"] else x["conceito"] in ("carne", "carne_crua") and c["tipo"] == "produto" and
+            if c["t1"] - c["t0"] >= 1.4 and (nomes == x["nomes"] if x["nomes"] else x["conceito"] in ("carne", "carne_crua") and c["tipo"] == "produto" and (not x.get("peca") or nomes == x["peca"]) and
                                             self.PF._bate("carne", next((w for w in self.PF._raizes(c["desc"]) if w == "carne"), ""))):
                 return c
         return None
@@ -269,6 +272,7 @@ def _oferecer(d: dict, edl: dict, imagens: _Imagens, catalogo: dict, recusadas: 
     fim = max((float(v["t0"]) for v in edl.get("voz") or [] if v.get("fala") == (edl.get("voz") or [{}])[-1].get("fala")), default=dur)
     ditas = [x for x in _ditas(edl, d, catalogo, getattr(imagens.fora, "pedido", None)) if ABRE_S <= x["t"] < fim and (x["fala"], round(x["t"], 1)) not in recusadas]
     conceito_em = [(t, c) for t, c in _ja_mostrado(d, edl)]
+    produto_em = _produto_mostrado(edl, catalogo)
     novos: list[tuple[dict, dict, dict]] = []
     teto = max(1, min(TETO_DE_ARQUIVOS, int(dur / TETO_A_CADA_S)))
 
@@ -283,6 +287,8 @@ def _oferecer(d: dict, edl: dict, imagens: _Imagens, catalogo: dict, recusadas: 
     def cabe(x: dict, vao: tuple[float, float]) -> bool:
         if any(x["conceito"] == c and abs(x["t"] - t) < REPETE_S for t, c in conceito_em):
             return False
+        if any((x["nomes"] or x["peca"]) & nomes and abs(x["t"] - t) < REPETE_S for t, nomes in produto_em):
+            return False                                     # o diretor já mostra o produto ali, na gravação do cliente
         return (emenda(x, vao) or x["t"] - ENTRA_S >= vao[0] + (RESPIRO_S if vao[0] > 0 else 0)) and x["ate"] + 0.2 <= vao[1] and (vao[1] - x["t"] >= DURA_S - 0.2)
 
     def imagem_de(x: dict) -> dict | None:
@@ -346,6 +352,22 @@ def _ja_mostrado(d: dict, edl: dict) -> list[tuple[float, str]]:
     from motor.apoio_externo import prateleira
     return [(float(p["t0"]), c) for p in edl.get("planos") or [] if p.get("origem") == "apoio"
             for c in prateleira.conceitos_de((p.get("etiqueta") or {}).get("pt"))[:1]]
+
+
+def _produto_mostrado(edl: dict, catalogo: dict | None) -> list[tuple[float, set]]:
+    """[(quando, nomes)] dos produtos que as coberturas do próprio material já mostram no filme, pela leitura do momento."""
+    from motor.etapas import produto_falado as PF
+    from motor.etapas.qa import cobertura_sintonia as COB
+    clipes, out = (catalogo or {}).get("clipes") or [], []
+    cobre = COB.coberturas(edl.get("planos") or [], edl.get("voz") or [])
+    for p in edl.get("planos") or []:
+        base = str(p.get("fonte")).split("_")[0]
+        c = next((c for c in clipes if c.get("id") == base or base == "S" + "".join(k for k in str(c.get("arquivo")) if k.isalnum())), None) if p["id"] in cobre else None
+        m = next((m for m in (c or {}).get("momentos") or [] if float(m.get("t0") or 0) <= float(p["s0"]) + 0.1 < float(m.get("t1") or 0)), None)
+        nomes = PF._nomes_de_produto(str(m.get("desc") or "")) if m else set()
+        if nomes:
+            out.append((float(p["t0"]), nomes))
+    return out
 
 
 def _entrou(item: dict, edl: dict) -> bool:

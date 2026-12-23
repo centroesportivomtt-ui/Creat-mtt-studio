@@ -444,7 +444,7 @@ def sintonia_antes_do_render(edl: dict, fontes, cfg, pasta) -> dict | None:
     segura P24, P31 e P38 (as três da conferência) em ~3 s, sem render; v12, v22 e v23 (aprovadas) passam.
     Filme sem nenhum plano por cima de fala que não é dele: None (o portão não acrescenta item; não há o que medir)."""
     from motor.etapas.qa import cobertura_sintonia as CS0
-    if not CS0.coberturas(edl.get("planos") or [], edl.get("voz") or []):     # o atraso medido do diálogo só tira cobertura
+    if not CS0.coberturas(edl.get("planos") or [], edl.get("voz") or []) and not CS0._reprovar_repetidos(edl, []):     # o atraso medido do diálogo só tira cobertura
         return None
     from motor.etapas import qa as QA
     from motor.etapas.qa import cobertura_sintonia as CS

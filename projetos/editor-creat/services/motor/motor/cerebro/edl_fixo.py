@@ -117,7 +117,7 @@ def corte_curto(edl: dict, ate: float, cauda: float | None = None) -> dict:
         e["motion"].append(m)
     if isinstance(e.get("legendas"), dict):
         e["legendas"]["palavras"] += [[round(w[0] + d, 4), round(w[1] + d, 4), *w[2:]] for w in orig["legendas"].get("palavras", []) if dentro(w[0])]
-        for campo in ("vozes", "dialogo", "aperto_trechos"):             # 22/12: o que a legenda guarda pelo relógio anda com a cauda
+        for campo in ("vozes", "aperto_trechos"):             # 22/12: o que a legenda guarda pelo relógio anda com a cauda
             if isinstance(orig["legendas"].get(campo), list):
                 e["legendas"][campo] = ([list(x) for x in orig["legendas"][campo] if x[1] <= ate]
                                         + [[round(x[0] + d, 4), round(x[1] + d, 4), *x[2:]] for x in orig["legendas"][campo] if dentro(x[0])])

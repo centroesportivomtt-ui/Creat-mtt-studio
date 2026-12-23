@@ -68,6 +68,7 @@ import re
 from motor.api.motivos_qa import REGRAS_FIXAS, so_regra_fixa  # noqa: F401 (onda 9)
 from motor.etapas.qa import cobertura_sintonia as CS
 
+SOBRA_PISCA_S = 0.7        # e no apoio que sai do filme de hoje (`tirar_plano`), a que ainda se lê como imagem que pisca
 MIN_SOBRA_S = 0.2          # sobra de plano menor que isto é absorvida pelo trecho trocado (não nasce plano de 2 quadros)
 IDS_CONSERTAVEIS = ("cobertura_sintonia", "fala_cortada", "voz_externa", "tom_sala_sem_voz", "zona_segura", "true_peak", "logo_100",
                     "quadros_pretos", "estab_borda", "voz_natural", "legenda_palavras",
@@ -165,10 +166,10 @@ def ressincronizar_cobertura(edl: dict, reprovados: list[str]) -> tuple[list[str
     return notas, sem
 
 
-def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
+def consertar_cobertura(edl: dict, reprovados: list[str], sobra: float = MIN_SOBRA_S) -> list[str]:
     """Troca, NO LUGAR, o trecho de cada plano reprovado que cobre fala que não é dele pelo plano de quem fala. Devolve as notas.
     15/12: `consertar` não chama mais (o conserto não troca o apoio pelo plano de quem fala para fugir da checagem); fica para
-    quem conserta à mão pedir de propósito."""
+    quem conserta à mão pedir de propósito. `sobra`: pedaço do apoio menor que isto, antes, depois ou entre as falas, vai junto para quem fala."""
     planos = sorted(edl.get("planos") or [], key=lambda p: float(p["t0"]))
     vozes = {v["id"]: v for v in edl.get("voz") or []}
     alvo = set(reprovados or [])
@@ -188,10 +189,13 @@ def consertar_cobertura(edl: dict, reprovados: list[str]) -> list[str]:
             if a == x["a"] or x["b"] - a >= CS.CRUZAMENTO_MIN_S:
                 trechos.append([a, x["b"], x["voz"]])
         for tr in trechos:                                    # sobra pequena nas pontas é absorvida pelo trecho trocado
-            if tr[0] - t0 < MIN_SOBRA_S:
+            if tr[0] - t0 < (sobra if _src(vozes[tr[2]], t0) >= 0 else MIN_SOBRA_S):
                 tr[0] = t0
-            if t1 - tr[1] < MIN_SOBRA_S:
+            if t1 - tr[1] < sobra:
                 tr[1] = t1
+        for tr, seg in zip(trechos, trechos[1:]) if sobra > MIN_SOBRA_S else ():
+            if 0 < seg[0] - tr[1] < sobra:
+                tr[1] = seg[0]
         cursor, n = t0, 0
         for a, b, vid in trechos:
             v = vozes[vid]
@@ -2886,7 +2890,7 @@ def _tirar_janela(edl: dict, a: float, b: float) -> float:
     leg = edl.get("legendas") or {}
     if isinstance(leg.get("palavras"), list):
         leg["palavras"] = [[f(w[0]), f(w[1]), *w[2:]] for w in leg["palavras"] if not (a <= (float(w[0]) + float(w[1])) / 2 < b)]
-    for campo in ("y_trechos", "aperto_trechos", "vozes", "dialogo"):   # 22/12: o aperto da letra por plano e a voz de trás andam junto
+    for campo in ("y_trechos", "aperto_trechos", "vozes"):   # 22/12: o aperto da letra por plano e a voz de trás andam junto
         if isinstance(leg.get(campo), list):
             leg[campo] = [[f(x[0]), f(x[1]), *x[2:]] for x in leg[campo] if f(x[1]) - f(x[0]) > 0.05]
     for lg in (edl.get("qa") or {}).get("logos", []) or []:
@@ -3492,6 +3496,18 @@ def _usados_da_camera(edl: dict, fid: str, excluir: str) -> list[tuple[float, fl
     return out
 
 
+def _retrato_de_quem_fala(edl: dict, fid: str, ouvido) -> list[tuple[float, float]]:
+    """23/12: onde quem dá voz ao filme aparece de rosto grande nesta gravação. Calado por cima de uma voz, ele lê como boca parada na própria fala: o
+    trecho «sem fala» que o conserto procura não pode ser esse. Só no filme de hoje."""
+    from motor.etapas import cobertura_livre as COBL
+    from motor.etapas.montagem.comum import montagem_de_hoje
+    if not montagem_de_hoje(edl) or not any(CS._base(v.get("fonte", "")) == CS._base(fid) for v in edl.get("voz") or []):
+        return []
+    rs = ((CS.analise_da_fonte(ouvido.fontes, fid) or {}).get("sinais") or {}).get("rostos") or []
+    ms = [(float(r["t"]), max((c for c in r.get("caixas") or [] if len(c) >= 4), key=lambda c: c[2] * c[3], default=None)) for r in rs if r.get("t") is not None]
+    return COBL.rosto_grande(sorted(ms, key=lambda x: x[0]))
+
+
 def apoio_sem_fala(edl: dict, pid: str, ouvido) -> tuple[list[str], str | None]:
     """O apoio em que a pessoa na tela fala outra frase (v16 P31: C03 12,65 s mostra a voz de B5.0.1, 188 x 178 Hz) troca de trecho
     na MESMA câmera (o mesmo enquadre, cor e tratamento): o trecho mais perto do original em que ninguém fala, medido com a régua da
@@ -3519,7 +3535,7 @@ def apoio_sem_fala(edl: dict, pid: str, ouvido) -> tuple[list[str], str | None]:
         return [], f"a fonte {fid} não se lê ({type(e).__name__})"
     total = len(x) / sr + off
     pal = C.palavras(ouvido.fontes, fid)
-    usados = _usados_da_camera(edl, fid, pid)
+    usados = _usados_da_camera(edl, fid, pid) + _retrato_de_quem_fala(edl, fid, ouvido)
     s_orig = float(p["s0"])
     cand = sorted((round(s, 3) for s in np.arange(max(0.0, off), total - dur, APOIO_PASSO_S)), key=lambda s: (abs(s - s_orig), s))
     vozes = edl.get("voz") or []
@@ -3708,9 +3724,11 @@ def tirar_plano(edl: dict, pid: str) -> list[str]:
     p = next((q for q in edl.get("planos") or [] if q.get("id") == pid), None)
     if p is None or p.get("rampa"):
         return []
+    from motor.etapas.montagem.comum import montagem_de_hoje
     jan = p.get("janela")
     p["janela"] = None
-    notas = consertar_cobertura(edl, [pid])
+    # 23/12: a imagem tirada piscava 0,3 a 0,6 s no vão entre o fim da voz e o corte
+    notas = consertar_cobertura(edl, [pid], **({"sobra": SOBRA_PISCA_S} if montagem_de_hoje(edl) else {}))
     if not notas:
         p["janela"] = jan
         return []
@@ -3734,6 +3752,8 @@ def consertar_sintonia(edl: dict, reprovados: list[str], ouvido=None, *, manual:
         n, _ = ressincronizar_cobertura(edl, [pid])
         if not n:
             n = partir_na_emenda(edl, pid)
+        if not n and not manual and any(r["id"] == pid for r in CS.repetidos(edl)):
+            n = tirar_plano(edl, pid)                         # 23/12: trecho que o filme já mostrou não se troca por vizinho: volta quem fala
         if not n and not manual and ouvido is None:
             # sem as fontes não dá para saber se há trecho sem fala: tirar o plano às cegas pularia a 2a saída (o diretor decide)
             porque[pid] = "sem as fontes para ouvir o take: o conserto não troca o apoio às cegas"

@@ -388,7 +388,7 @@ def _acelerar(edl: dict, k: float) -> None:
     for x in (*(edl.get("fx") or []), *(edl.get("sfx") or [])):
         par(x, "t")
     leg = edl.get("legendas") or {}
-    for campo in ("palavras", "y_trechos", "aperto_trechos", "vozes", "dialogo"):
+    for campo in ("palavras", "y_trechos", "aperto_trechos", "vozes"):
         if isinstance(leg.get(campo), list):
             leg[campo] = [[f(x[0]), f(x[1]), *x[2:]] for x in leg[campo]]
     for i in (edl.get("origem") or {}).get("itens_pedido") or []:

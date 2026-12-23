@@ -148,7 +148,8 @@ def montar_audio(edl: dict, fontes, cfg, pasta, *, cronometro=None) -> dict:
             except Exception as e:  # noqa: BLE001 - conta que quebra na pista não derruba o áudio: sai sem os sons reais
                 pista, rel_reais = None, {"sons": [], "erro": f"{type(e).__name__}: {str(e)[:120]}"}
         rel_reais = rel_reais or {"sons": []}
-    rel_mix = cronometro("mix", MIX.mixar, edl, voz, trilha, sfx, fontes, pasta / "audio", cfg, reais=pista, apoio=apoio)
+    rel_mix = cronometro("mix", MIX.mixar, edl, voz, trilha, sfx, fontes, pasta / "audio", cfg, reais=pista, apoio=apoio,
+                        limpeza={r["id"]: r.get("limpeza_abaixa_db", 0.0) for r in rel_voz})
     shutil.rmtree(pasta / "tmp_audio", ignore_errors=True)
     return {"voz": rel_voz, "trilha": rel_tr, "sfx": rel_sfx, **({"reais": rel_reais} if rel_reais is not None else {}), **rel_mix}
 

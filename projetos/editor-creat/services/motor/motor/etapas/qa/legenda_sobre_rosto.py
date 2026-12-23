@@ -22,6 +22,7 @@ from motor.etapas.qa.zona_segura import rostos_no_quadro
 BLOQUEIO_LIGADO = False
 ID, BLOQUEIA = "legenda_sobre_rosto", BLOQUEIO_LIGADO
 LIMIAR = 0.08
+LIMIAR_QUEIXO = 0.25        # da boca ao queixo é uma faixa curta: a ponta de uma letra não conta
 
 
 def _amostra(c, leg) -> list[tuple[float, str]]:
@@ -48,8 +49,18 @@ def _alfa(p: str):
     return (np.packbits(o[:, :, 3] > 128, axis=None), o.shape[:2])
 
 
+def _texto_grande_em(edl: dict, t: float) -> str | None:
+    """O id da palavra na tela no ar em t, no filme novo (`overlay.tela_dita`): ela também não pode encostar no queixo."""
+    from motor.etapas.montagem.overlay import tela_dita
+    if not tela_dita(edl):
+        return None
+    return next((str(m.get("id")) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") == "palavra_tela"
+                 and float(m["de"]) <= t < float(m["ate"])), None)
+
+
 def _achados_no_quadro(det, q, a, c, t) -> list[dict]:
     out = []
+    grande = _texto_grande_em(getattr(c, "edl", None) or {}, t)
     for x, y, w, h, _ in rostos_no_quadro(det, q):
         x0, x1 = int((x + w * 0.2) * c.W), int((x + w * 0.8) * c.W)
         y0, y1 = int((y + h * 0.25) * c.H), int((y + h * 0.85) * c.H)
@@ -57,6 +68,12 @@ def _achados_no_quadro(det, q, a, c, t) -> list[dict]:
         if cob > LIMIAR:
             # 15/12: a caixa do rosto (fração da altura) vai junto: o conserto rápido decide para onde a legenda sai
             out.append({"t": round(t, 2), "cobertura": round(float(cob), 2), "rosto": [round(float(y), 3), round(float(y + h), 3)]})
+        elif grande:
+            # 23/12 (noite): «CARNES» no queixo de quem fala passava com zero cruzamentos: o miolo acaba na boca. Sem a caixa do rosto de
+            # propósito: o conserto rápido muda a altura da LEGENDA, e quem está em cima é a palavra na tela (`montagem/lugar_texto.py`)
+            qx = a[max(0, y1):max(0, int((y + h) * c.H)), max(0, x0):x1]
+            if qx.size and qx.mean() > LIMIAR_QUEIXO:
+                out.append({"t": round(t, 2), "cobertura": round(float(qx.mean()), 2), "texto": grande, "onde": "queixo"})
     return out
 
 

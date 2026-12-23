@@ -176,7 +176,8 @@ def sem_contornos(perto: list) -> list:
 # 1º quadro da página (palavra de 60 ms + a chave entrando em escala 1,18 -> 1) e o quadro FINAL lido pode estar a 1 quadro do PNG:
 # a letra vinha de um quadro e o «fundo» do vizinho, que ainda não tinha a legenda (a cena crua) ou a tinha em outro tamanho.
 # A régua mede a leitura com a legenda PARADA: a amostra anda até o 1º quadro em que o overlay é igual ao anterior e ao seguinte.
-REGUA = "2026-12-21-legenda-parada"
+REGUA = "2026-12-23-palavra-grande-na-borda"
+BORDA_QUADROS = 2         # a camada pode aparecer ou sumir até 2 quadros fora do que o EDL diz (arredondamento do desenho)
 PARADO_MAX = 8            # quadros que a amostra pode andar (0,27 s a 30 qps: o soco da chave dura 0,12 a 0,17 s)
 PARADO_TOL = 0.01         # fração da letra que pode mudar entre quadros vizinhos (antisserrilhado)
 
@@ -233,7 +234,11 @@ def _faixa(c, t) -> tuple[int, int] | None:
     # 21/12 (Super Kal do açougue): com palavra grande na tela a legenda não é desenhada (overlay.COBRE_LEGENDA). A régua media a
     # letra da palavra como se fosse a legenda (1,1:1) e o editor parava perguntando ao dono por um defeito que não existia
     from motor.etapas.montagem.overlay import COBRE_LEGENDA
-    if any(m.get("modelo") in TELA_CHEIA or m.get("modelo") in COBRE_LEGENDA for m in ativos):
+    # 23/12: no quadro em que ela entra (47,467 s com `de` 47,48) a palavra grande já está desenhada e ainda não contava: a régua media a
+    # palavra branca contra a amarela dela mesma (1,7:1) e o filme inteiro ficava segurado por um defeito que não existia
+    borda = BORDA_QUADROS / float(getattr(c, "FPS", 30) or 30)
+    vizinhos = [m for m in c.edl.get("motion") or [] if float(m["de"]) - borda <= t < float(m["ate"]) + borda]
+    if any(m.get("modelo") in TELA_CHEIA or m.get("modelo") in COBRE_LEGENDA for m in vizinhos):
         return (-1, -1)
     outros = [m for m in ativos if m.get("modelo") not in MODELOS_LEGENDA]
     if not outros:

@@ -131,7 +131,7 @@ export default function legenda_cinema(ctx, c) {
   function linhas(ws, px) {
     let out = [];
     let atual = [];
-    if (p.semSolta) out = quebrarLinhas(ws, (a, b) => largura(ws.slice(a, b).map(caixaAlta).join(" "), fonteL(px), ls) - lsPx(px), larg).map(([a, b]) => ws.slice(a, b));
+    if (p.semSolta) out = quebrarLinhas(ws, (a, b) => largura(ws.slice(a, b).map(caixaAlta).join(" "), fonteL(px), ls) - lsPx(px), larg, p.semSolta === 2).map(([a, b]) => ws.slice(a, b));
     else for (const w of ws) {
       const tenta = [...atual, w].map(caixaAlta).join(" ");
       if (atual.length && largura(tenta, fonteL(px), ls) - lsPx(px) > larg) { out.push(atual); atual = [w]; } else atual.push(w);

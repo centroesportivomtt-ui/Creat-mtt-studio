@@ -19,7 +19,10 @@ from motor import movimento as MV
 from motor import musica as MU
 from motor.etapas import audio_vales as AV
 from motor.etapas import camadas as CAM
+from motor.etapas import cobertura_livre as COBL
+from motor.etapas import entrada_em_cena as ENTRA
 from motor.etapas import cor as COR
+from motor.etapas import fala_limpa as FL
 from motor.etapas import linguagens as LING
 from motor.etapas import produto_falado as PF
 from motor.etapas import sem_fala as SF
@@ -388,13 +391,15 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 23/12 (açougue v15 a v18): a imagem de apoio guardada é perguntada de novo à prateleira e o texto que perde palavra sai bem formado
 # 23/12 (retorno da produção sobre o v23): capa nítida, piada com preparo, apoio que sai com a palavra, nome só no produto certo
 # 23/12 (noite, contra o filme feito à mão): apoio em vídeo da coisa certa, câmera viva, título em tempos, piada que dá tempo de ler, fecho de 3 s
-ENCAIXE = "2026-12-23-apoio-camera-fecho"
+# 23/12 (revisão quadro a quadro): boca e trecho certos, fala limpa, texto que é dito, cama de som constante
+ENCAIXE = "2026-12-23-revisao-do-filme-inteiro"
 
 
 class Resolvedor:
     # 16/12 (onda 5): padrões de classe para quem monta o resolvedor sem o __init__ (testes e ferramentas com __new__): sem
     # linguagem, tudo como antes
     contrato5 = False
+    sem_diretor, fala_hoje, fala_antes = False, False, None
     ling: dict | None = None
     _ctx_bloco: str | None = None
     _cam_ultimo: dict | None = None
@@ -410,7 +415,8 @@ class Resolvedor:
                  pedido: dict | None = None, nome_projeto: str | None = None, perfil: dict | None = None, marcas_cadastradas=None,
                  formato=None, trilha_do_dono: bool = False, exigir_ancora: bool | None = None,
                  contrato_linguagem: bool | None = None, acervo: dict | None = None, musica_anterior: dict | None = None,
-                 manter_musica: bool | None = None, cena_hoje: bool | None = None):
+                 manter_musica: bool | None = None, cena_hoje: bool | None = None, sem_diretor: bool = False,
+                 fala_hoje: bool | None = None, fala_antes: dict | None = None):
         # 22/12 (batida: 77 s no mesmo corredor): o produto falado que APARECE num momento sem fala de outro vídeo do projeto vira
         # cobertura muda na palavra (produto_falado.cenas_do_material). A direção de quem chamou fica como veio; sem cena, é a mesma.
         entrada, self._apoio_cena = direcao, []
@@ -430,6 +436,9 @@ class Resolvedor:
         # ajuste que funcionava. Agora o padrão (None/False) é aviso: direção guardada nunca é recusada por âncora.
         self.exigir_ancora = bool(exigir_ancora)
         self.cena_hoje = self.exigir_ancora if cena_hoje is None else bool(cena_hoje)      # 23/12: ver `cena_de_hoje`
+        self.sem_diretor = bool(sem_diretor)              # 23/12: direção guardada encaixada de novo, ninguém reescreve o trecho (fala_limpa)
+        # 23/12: a limpeza da fala tem régua própria (`cena_hoje` já saiu em filme feito antes dela); `fala_antes`: ver fala_limpa.do_filme
+        self.fala_hoje, self.fala_antes = self.cena_hoje and fala_hoje is not False, fala_antes
         self._ancoras: list[dict] = []
         self._pal_filme_memo: tuple | None = None
         # 15/12 (onda 2, música; pedido da frente de música): o cliente para o livro de uso das trilhas e se a trilha foi
@@ -676,6 +685,10 @@ class Resolvedor:
         ap = fd.get("_apara")                               # 22/12: contagem solta na ponta que o contador não fecha (`_sem_contagem_na_ponta`)
         if isinstance(ap, (list, tuple)) and len(ap) == 2 and we - int(ap[1]) - (ws + int(ap[0])) >= 1:
             ws, we = ws + int(ap[0]), we - int(ap[1])
+        return self._recortar(fd, c, f, pal, ws, we)
+
+    def _recortar(self, fd: dict, c: dict, f: dict, pal: list, ws: int, we: int) -> dict:
+        """As palavras `ws` a `we` da gravação viram peças (23/12: à parte, para `fala_limpa` refazer a fala com outra ponta)."""
         folga_in, folga_out = self.r.get("folga_in", 0.06), self.r.get("folga_out", 0.09)
         s0 = pal[ws][0] - folga_in
         if ws > 0:
@@ -725,8 +738,9 @@ class Resolvedor:
             antes = [b for k, c, _, b in usos if k != ch and c == rf["clipe"] and b < w0 + 1e-6]
             self._fala_no_vale = rf.get("id")          # 16/12 (onda 8): a marca da outra pessoa medida leva o id da fala
             self._raiz_perdeu = set()                   # 17/12 (onda 10): pontas em que a raiz da fala colada tirou uma palavra
+            fixos = {*(rf.get("firmes") or {}).values(), *(x for q in rf.get("buracos") or [] for x in q)}      # 23/12: o ponto que `fala_limpa` mediu
             pecas, coladas, notas = self._no_vale(rf["clipe"], rf["pecas"], pal, ws, we,
-                                                  teto=min(depois) if depois else None, piso=max(antes) if antes else None)
+                                                  teto=min(depois) if depois else None, piso=max(antes) if antes else None, fixos=fixos)
             self._fala_no_vale = None
             s0, s1 = pecas[0][0], pecas[-1][1]
             dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1]
@@ -734,12 +748,14 @@ class Resolvedor:
             i1 = max(dentro) if dentro and "fim" in self._raiz_perdeu else max([we] + dentro)
             if (i0, i1) != (ws, we):
                 rf["palavras"] = aplicar_corrigir(pal[i0:i1 + 1], rf["corrigir"])
+                if rf.get("buracos"):
+                    rf["palavras"] = FL.sem_buracos(rf)
             rf.update(pecas=pecas, coladas=coladas, s0=s0, s1=s1, i0=i0, i1=i1)
             for nota in notas:
                 self.avisos.append(f"fala {rf['id']}: {nota}")
 
     def _no_vale(self, cid: str, pecas: list, pal: list, ws: int, we: int, teto: float | None = None,
-                 piso: float | None = None) -> tuple[list, list, list[str]]:
+                 piso: float | None = None, fixos=frozenset()) -> tuple[list, list, list[str]]:
         """Cada ponta de peça vai para o vale de energia que passa na régua da conferência (audio_vales). Peças da mesma fala que
         se encostam (ou ficam sem corte limpo entre si) viram uma. `teto`/`piso` (tempo da fonte): a peça não passa daqui (outra
         fala da direção começa/acaba ali). Sem estender, o fim nunca passa do começo da próxima palavra transcrita e o começo
@@ -760,9 +776,10 @@ class Resolvedor:
             ant = pal[idx[0] - 1][1] - off if idx and idx[0] > 0 else None
             estender = self._estender(env, off, chave, a, b, notas)
             dialogo = self._dialogo(env, off, chave, a, b)
-            ri = AV.ajustar_inicio(env, a - off, teto=w_ini - off + AV.PALAVRA_DENTRO, pal=pal, off=off,
+            preso = lambda x: any(abs(x - q) < 1e-3 for q in fixos)      # noqa: E731
+            ri = {"s": a - off, "como": "ok", "nota": ""} if preso(a) else AV.ajustar_inicio(env, a - off, teto=w_ini - off + AV.PALAVRA_DENTRO, pal=pal, off=off,
                                    piso=(piso - off) if piso is not None else None, estender=estender, ant=ant, dialogo=dialogo)
-            rf = AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
+            rf = {"s": b - off, "como": "ok", "nota": ""} if preso(b) else AV.ajustar_fim(env, b - off, piso=w_fim - off - AV.PALAVRA_DENTRO, pal=pal, off=off,
                                 teto=(teto - off) if teto is not None else None, estender=estender, prox=prox,
                                 dialogo=dialogo, ini_peca=a - off)
             # 17/12 (onda 10, frente B): a ponta que cai em fala que CONTINUA colada (palavra seguinte sem pausa) se resolve aqui,
@@ -999,7 +1016,8 @@ class Resolvedor:
         for b in direcao.get("blocos", []):
             for cb in [x for x in b.get("cobertura") or [] if isinstance(x, dict) and x.get("apoio") and x.get("m")]:
                 porque = AF.nao_serve_mais(cb["apoio"], palavra=cb.get("na_palavra"),
-                                           produtos=[f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)]) \
+                                           produtos=[f"{p.get('nome') or ''} {p.get('na_palavra') or ''}" for p in b.get("produtos") or [] if isinstance(p, dict)],
+                                           hoje=self.cena_hoje) \
                     if AF.valida(cb["apoio"]) else ""
                 if porque:
                     b["cobertura"] = [x for x in b["cobertura"] if x is not cb]
@@ -1354,6 +1372,20 @@ class Resolvedor:
         fase = trilha.get("fase", 0.0)
         return round(fase + math.ceil((t - fase - 1e-6) / batida) * batida, 4)
 
+    ESPERA_MAX = 0.45                                       # silêncio entre a última palavra de um bloco e a primeira do outro
+
+    def _entrada_na_batida(self, t: float, trilha, fim_voz: float) -> float:
+        """23/12: esperar a batida seguinte deixava buraco (música de 100 bpm: até 0,6 s além do respiro). Quando a espera passa de `ESPERA_MAX` sem
+        voz, vale a batida anterior ou a meia batida que caiba a pelo menos 0,12 s da última palavra; sem nenhuma, entra sem casar."""
+        alvo = self._na_batida(t, trilha)
+        limite = max(self.ESPERA_MAX, t - fim_voz)
+        if alvo - fim_voz <= limite + 1e-6:
+            return alvo
+        meia, fase = 30.0 / trilha["bpm"], trilha.get("fase", 0.0)
+        ks = range(math.ceil((fim_voz + 0.12 - fase) / meia - 1e-6), math.floor((fim_voz + limite - fase) / meia + 1e-6) + 1)
+        cabem = [(abs(fase + k * meia - t) + 0.1 * (k % 2), round(fase + k * meia, 4)) for k in ks]      # a batida inteira vale um pouco mais
+        return min(cabem)[1] if cabem else t
+
     def _vel_da_fala(self, fd: dict, vel: float) -> float:
         """16/12 (onda 5): a velocidade do trecho (fala.vel, validada em linguagens.velocidade_trecho) ou a do filme."""
         if fd.get("vel") is None:
@@ -1366,12 +1398,19 @@ class Resolvedor:
     # --- linha do tempo
     def _layout(self, vel: float, resolvidas: dict, trilha) -> dict:
         t = self.r.get("t0", 0.2)
-        blocos, voz, cobs = [], [], []
+        self._entrada = ENTRA.achar(self, resolvidas) if getattr(self, "cena_hoje", False) and not getattr(self, "_sem_entrada", False) else None
+        if self._entrada:                                       # 23/12: quem abre surge em cena antes de falar: a voz espera
+            t = max(t, self._entrada["leva"] / (self._vel_da_fala(self.d["blocos"][0]["falas"][0], vel) or 1.0))
+        blocos, voz, cobs, reserva = [], [], [], {}
         janelas_fala, janelas_chave, riso = {}, {}, None
         cob_padrao = self.m.get("cobertura", {}).get("dur_padrao", 2.0)
         for bi, b in enumerate(self.d["blocos"]):
             if bi > 0:
-                solto, t = round(t, 4), self._na_batida(t, trilha)
+                solto = round(t, 4)
+                # só com fala dos dois lados do corte e o respiro de sempre: depois do riso da piada e da imagem muda, a espera é de propósito
+                fala_fala = getattr(self, "fala_hoje", False) and voz and any((b["id"], k) in resolvidas for k in range(len(b["falas"]))) \
+                    and abs(t - voz[-1]["t1"] - self.r.get("gap_fala", 0.1) - self.r.get("gap_bloco", 0.22)) < 1e-3
+                t = self._entrada_na_batida(t, trilha, voz[-1]["t1"]) if fala_fala else self._na_batida(t, trilha)
                 # 23/12: a batida empurrava só o bloco seguinte, e a transição tocava antes do corte (o plano que saía voltava à tela)
                 if getattr(self, "cena_hoje", False) and blocos[-1]["t1"] == solto:
                     blocos[-1]["t1"] = round(t, 4)
@@ -1423,6 +1462,11 @@ class Resolvedor:
                     cobs.append((cb, b, None))
                 else:
                     d = cb.get("dur") or cob_padrao
+                    if getattr(self, "cena_hoje", False):   # 23/12: o tempo cede quando o material não tem mais o que mostrar sem repetir
+                        d = COBL.reservar(self, cb, d, resolvidas, reserva, ultima=cb is b["cobertura"][-1],
+                                          sozinha=not b["falas"] and cb is b["cobertura"][-1] and not any(x[1] is b for x in cobs))
+                        if d is None:
+                            continue
                     cobs.append((cb, b, (t, t + d)))
                     t += d
             if not b["falas"] and not b["cobertura"]:
@@ -1434,7 +1478,7 @@ class Resolvedor:
         fecho_t = t
         dur = round(fecho_t + self.m["fecho"]["dur"], 4)
         return {"blocos": blocos, "voz": voz, "cobs": cobs, "janelas": janelas_fala, "janelas_chave": janelas_chave, "fecho_t": fecho_t, "duracao": dur,
-                **({"riso": riso} if riso else {})}
+                **({"riso": riso} if riso else {}), **({"reserva": reserva} if reserva else {})}
 
     # --- principal
     def _equipe_confirmada(self) -> set:
@@ -1501,6 +1545,7 @@ class Resolvedor:
             self.avisos.append(f"elementos na tela ficaram de fora (erro: {str(ex)[:80]})")
         self._lista_nao_conta_a_piada(edl)
         self._so_o_dito(edl)                                # e depois dos elementos, que também escrevem na tela
+        self._tela_com_a_fala(edl)
         self._gravar_sfx(edl)
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
@@ -1509,6 +1554,40 @@ class Resolvedor:
         if self._ancoras:
             org["ancoras"] = list(self._ancoras)
         return self._avisos_em_riscos(edl, n)
+
+    def _tela_com_a_fala(self, edl: dict) -> None:
+        """23/12 (noite): o texto grande com o tempo da fala, sem calar nem repetir o que é dito (`etapas/texto_tela.py`). Só o filme novo."""
+        if not getattr(self, "cena_hoje", False):
+            return
+        try:
+            from motor.etapas import texto_tela as TT
+            self.avisos.extend(a for a in TT.no_edl(edl) if a not in self.avisos)
+            if desceram := sorted(m["id"] for m in edl["motion"] if m.get("modelo") == "rotulo" and m.get("id") in getattr(self, "_desceram", ())):
+                edl["origem"]["texto_desceu"] = desceram
+        except Exception as ex:  # noqa: BLE001 - a régua nova nunca derruba a resolução: o texto fica no tempo da direção
+            self.avisos.append(f"o texto grande ficou no tempo da direção (erro: {type(ex).__name__})")
+
+    def _nome_da_casa(self, texto: str, L, onde: str) -> str:
+        """23/12 (o fecho mandava para «MERCADO AZUL» e a voz só diz «Novo Mercado Azul»): o texto com o nome da loja como a fala o diz, quando
+        ela diz assim todas as vezes, duas ou mais. O texto que o dono escreveu no pedido fica como ele escreveu."""
+        nome = (getattr(self, "perfil", None) or {}).get("nome")
+        if not getattr(self, "cena_hoje", False) or not nome or not texto:
+            return texto
+        from motor.etapas import texto_dito as TD
+        from motor.etapas import texto_tela as TT
+        completo, vezes = TT.nome_completo_dito(self._palavras_filme(L), nome)
+        novo, duvida = TT.com_nome_completo(texto, nome, completo, TD.texto_do_dono((getattr(self, "_dono_disse", None) or [{}])[0]),
+                                            TT.genero_do_nome(self._palavras_filme(L), completo))
+        if novo == texto and not duvida:
+            return texto
+        if duvida:
+            self.avisos.append(f"{onde} «{texto}»: a fala diz «{completo}»; confira o nome da loja")
+            return texto
+        if vezes < 2:
+            self.avisos.append(f"{onde} «{texto}»: a fala diz «{completo}» (uma vez só); confira o nome da loja")
+            return texto
+        self.avisos.append(f"{onde}: «{texto}» virou «{novo}», o nome da loja como a fala diz as {vezes} vezes")
+        return novo
 
     def _so_o_dito(self, edl: dict) -> None:
         """22/12 (batida de loja: o fecho «OFERTAS IMBATÍVEIS HOJE», que ninguém disse; açougue: o rótulo «CHÃ DE FORA · LOMBO», com a
@@ -1785,6 +1864,8 @@ class Resolvedor:
                                "padrão do bloco")
         if self.problemas:
             raise ErroResolucao(self.problemas)
+        if self.fala_hoje:                                 # 23/12: começo no meio da frase, resmungo, repetição e emenda que tropeça
+            FL.limpar(self, resolvidas)
         self._resolvidas = resolvidas
         self._vales_todas(resolvidas)
         self._juntar_falas(resolvidas)
@@ -1804,7 +1885,7 @@ class Resolvedor:
                 L = self._layout(vel, resolvidas, trilha)
         if abs(L["duracao"] - alvo) > 0.1 * alvo:
             self.avisos.append(f"duração {L['duracao']:.1f} s fora de ±10% do alvo {alvo:.0f} s")
-        planos = self._planos(L)
+        L, planos = ENTRA.planos(self, L, lambda: self._layout(vel, resolvidas, trilha))
         sons = SONS.resolver_seguro(self, L, planos)              # som real pedido pela direção (M6); sem pedido: None, EDL igual
         motion, fx, sfx = self._motion(L)
         self._titulo_em_batidas(planos, motion, sfx)
@@ -1841,15 +1922,6 @@ class Resolvedor:
                 SENT.prender_troca_de_voz(pal_l, outras)               # a página nunca mistura quem fala com quem filma
         except (KeyError, TypeError, ValueError):
             pass
-        if self.cena_hoje and getattr(self, "vozes", None) == "varias" and legendas.get("palavras"):
-            # 23/12: quem pergunta atrás da câmera tem a cor dele, como no filme aprovado, mesmo sem o segundo ouvido (a assinatura de voz do
-            # catálogo diz quem é). Fora de `vozes` de propósito: a assinatura pode errar, e um erro aqui só muda a cor, nunca tira o preço
-            from motor.etapas.legenda_ouvido import segunda_voz
-            from motor.etapas.montagem import sentido as SENT
-            dela = segunda_voz(L["voz"], {cid: c.get("falas") for cid, c in self.clipe.items()})
-            if dela:
-                legendas["dialogo"] = dela
-                SENT.prender_troca_de_voz(legendas["palavras"], dela)
         if self.contrato5:
             # 16/12 (onda 5): família (o modelo do kit, já decidido pelo estilo), cor da palavra-chave e peso da linguagem ou da
             # direção. `cor_de` diz quem decidiu: a escolha explícita da direção não deve ser desfeita por conserto automático.
@@ -1887,7 +1959,10 @@ class Resolvedor:
                        **({"som_direto_mudo": self._som_mudo} if getattr(self, "_som_mudo", None) else {}),
                        # 16/12 (fecho da onda 9): os nomes que a régua da legenda aceitou aqui (vocabulário, perfil) para a
                        # conferência, o portão e o conserto julgarem com a MESMA régua (legenda_palavras.nomes_do_projeto)
-                       **({"legenda_nomes": self._legenda_nomes} if getattr(self, "_legenda_nomes", None) else {})},
+                       **({"legenda_nomes": self._legenda_nomes} if getattr(self, "_legenda_nomes", None) else {}),
+                       # 23/12: o ajuste direto e a troca de música deste filme aparam o repetido de novo, em vez de devolvê-lo (direcao)
+                       **({"sem_diretor": True} if self.fala_hoje and self.sem_diretor else {}), **({"fala_regua": 1} if self.fala_hoje else {}),
+                       **({"fala_limpa": self._fala_limpa} if getattr(self, "_fala_limpa", None) else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,
             "blocos": L["blocos"],
@@ -1902,6 +1977,8 @@ class Resolvedor:
                    "falas_confirmadas": sorted({fd["id"] for b in d["blocos"] for fd in b["falas"] if fd.get("corrigir")}),
                    "riscos": list(d.get("riscos", [])) + self.avisos},
         }
+        if self.fala_hoje:
+            FL.marcar_vales(self, edl["voz"], resolvidas)
         for v, vl in zip(edl["voz"], L["voz"]):
             pal_v = _palavras_da_peca(vl, resolvidas)
             fora = desmentidas([p[2] for p in pal_v])
@@ -2510,6 +2587,8 @@ class Resolvedor:
                                             pushes.get(v["bloco"], 1.02), **extra))
                 continue
             base.append(self._plano(f"P{len(base)}", v["bloco"], v["t0"], v["t1"], v["clipe"], v["s0"], v["vel"], zoom, pushes.get(v["bloco"], 1.02), **extra))
+        if getattr(self, "_entrada", None) and base and base[0]["t0"] > 0:      # 23/12: a entrada é do plano de quem fala, não da cobertura que vier por cima
+            base[0].update(s0=round(max(0.0, base[0]["s0"] - base[0]["t0"] * base[0]["vel"]), 4), t0=0.0)
         cobertos = []
         som = self.m.get("cobertura", {}).get("som_direto_db", {})
         lento = self.m.get("cobertura", {}).get("lento_vel", 0.5)
@@ -2519,7 +2598,7 @@ class Resolvedor:
         for chave, itens in por_fala.items():
             if itens[0][2] is not None:
                 cb, b, (t0, t1) = itens[0]
-                cobertos.append(self._cob(cb, b, t0, t1, som, lento))
+                cobertos.append(self._cob(cb, b, t0, t1, som, lento, (base, cobertos, L, False)))
                 continue
             f0, f1, imagem, b = L["janelas"][chave]
             span = f1 - f0
@@ -2535,12 +2614,17 @@ class Resolvedor:
                     t += d
             faixas = self._cob_na_palavra(itens, faixas, f0, f1, L)
             for (cb, b, _), (t0, t1) in zip(itens, faixas):
+                if self.cena_hoje and not cb.get("apoio"):
+                    t1 = COBL.fim_da_frase(self, cb, t0, t1, L)
                 if t1 - t0 >= 0.25:
-                    cobertos.append(self._cob(cb, b, t0, t1, som, lento))
+                    c = self._cob(cb, b, t0, t1, som, lento, (base, cobertos, L, True))
+                    if c is not None:
+                        cobertos.append(c)
         # cobertura recorta o plano do falante (o depois continua a fonte no ponto certo)
         planos = base
         if self.cena_hoje:
             self._sem_lasca(cobertos, base, L)
+            COBL.acertar(self, base, cobertos, L)
         for c in sorted(cobertos, key=lambda p: p["t0"]):
             novos = []
             for p in planos:
@@ -2580,6 +2664,7 @@ class Resolvedor:
                 k0 = out[-1]["enquadre"][0]
                 out[-1]["enquadre"] = LING.enquadre("afastar", k0[2], k0[3])
         if self.cena_hoje:                                 # 23/12: a abertura e o trecho morto, com medida (filme de antes sai igual)
+            self._voz_no_ar = L["voz"]
             self._abertura(out)
             self._cobertura_sem_chicote(out)
             self._sem_trecho_morto(out, L)
@@ -2589,6 +2674,7 @@ class Resolvedor:
         for k, p in enumerate(out):
             p["id"] = f"P{k:02d}"
             p.pop("_cob", None)
+            p.pop("_livre", None)
             p.pop("_m0", None)
             p.pop("_clipe", None)
             ref = p.pop("_cena_ref", None)
@@ -2854,6 +2940,9 @@ class Resolvedor:
     ROSTO_MEDIO, ROSTO_PERTO = 0.18, 0.29                     # a altura do rosto na tela (fração), no plano médio e no fechado
     ANDA_S, ANDA_MAX, ANDA_TREME = 0.04, 0.12, 0.02           # quanto a câmera anda por segundo, até quanto, e quando a gravação treme
     SOCO_CADA_S, SOCO_S, SOCO_MIN = 6.0, 0.13, 1.18           # a aproximação na palavra: espaço entre duas, quanto dura, quanto fecha no mínimo
+    # 23/12 (noite): 0,3 s de plano aberto e a imagem dobrando de tamanho em 2 quadros lia como corte errado. Antes disto o plano já entra fechado; e
+    # o salto não passa deste tamanho (o resto do caminho a câmera anda)
+    SOCO_ABERTO_MIN, SOCO_MAX = 0.8, 1.7
     BORDA = 0.14                                              # o meio do rosto mais perto que isto da borda da gravação: a pessoa está saindo do quadro
     SALTO_MIN = 1.15                                          # dois planos seguidos da mesma gravação mudam de tamanho pelo menos isto
 
@@ -2881,7 +2970,7 @@ class Resolvedor:
                 ant = None
                 continue
             kf, fixo = p.get("enquadre") or [], p.get("rampa") or p.get("janela") or p.get("cena") or b.get("push") or b.get("camera")
-            if fixo or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou") and max(q[1] for q in kf) > 1.1):
+            if fixo or (i == 0 and abre.get("como") == "entrou") or any(a < t1 - 0.02 and z > t0 + 0.02 for a, z in dele) or (i < 2 and abre.get("como") in ("aproximou", "trocou", "entrou") and max(q[1] for q in kf) > 1.1):
                 ant = (cid, max(q[1] for q in kf) if kf else 1.0)
                 continue
             dur, vel, s0 = t1 - t0, float(p.get("vel") or 1.0), float(p["s0"])
@@ -2924,10 +3013,11 @@ class Resolvedor:
             alto = max(0.03, r[3] - r[1])
             medio, perto = (min(teto / 1.03, max(1.0, alvo / alto)) for alvo in (self.ROSTO_MEDIO, self.ROSTO_PERTO))
             t = next((w for w in fortes if t0 + 0.3 <= w <= t1 - 0.45 and w - ult_soco >= self.SOCO_CADA_S), None)
-            soco = t is not None and perto >= self.SOCO_MIN
+            entra = t is not None and perto >= self.SOCO_MIN and t < t0 + self.SOCO_ABERTO_MIN
+            soco = t is not None and perto >= self.SOCO_MIN and not entra
             if not soco:
                 medio, perto = (min(z, max(1.0, teto / (1 + anda))) for z in (medio, perto))      # sobra para a câmera andar
-            base = 1.0 if soco or perto < self.SOCO_MIN else (medio, 1.0, perto)[k % 3]
+            base = 1.0 if soco or perto < self.SOCO_MIN else perto if entra else (medio, 1.0, perto)[k % 3]
             salta = bool(ant) and len(ant) > 2 and abs(s0 - ant[2]) > 0.1      # um pedaço da gravação saiu entre os dois: no mesmo quadro o corpo pula de lugar
             if ant and ant[0] == cid and dur < self.MORTO_PISCA and not salta:      # pedaço de fala menor que um olhar segue o quadro do anterior
                 base = min(ant[1], teto)
@@ -2935,6 +3025,10 @@ class Resolvedor:
                 base = max((1.0, medio, perto), key=lambda z: max(z, ant[1]) / min(z, ant[1]))      # noqa: B023
             k += 1
             pts = [(0.0, base), (1.0, min(teto, base * (1 + anda)))]
+            if entra and base == perto:                        # a palavra cai logo depois do corte: é o corte que fecha
+                ult_soco = t
+                reg["fechou_na_palavra"].append(round(t, 2))
+            perto = min(perto, self.SOCO_MAX * base * (1 + anda * (t - t0) / dur)) if soco else perto
             if soco and perto / base >= self.SOCO_MIN:
                 u = (t - t0) / dur
                 pts = [(0.0, base), (max(0.01, u - 0.04 / dur), min(teto, base * (1 + anda * u))), (u + (self.SOCO_S - 0.04) / dur, perto), (1.0, min(teto, perto * 1.03))]
@@ -3052,6 +3146,8 @@ class Resolvedor:
         c = self.clipe.get(cid)
         if c is None or c.get("_apoio") or p.get("_cena_ref") is not None or p.get("rampa") or p.get("janela") or p.get("cena"):
             return
+        if getattr(self, "_entrada", None) and ENTRA.abrir(self, planos, self._entrada):
+            return
         vel, dur = float(p.get("vel") or 1.0), float(p["t1"]) - float(p["t0"])
 
         def por_cima(q: dict) -> bool:
@@ -3143,6 +3239,9 @@ class Resolvedor:
         usado += [(q["_clipe"], q["s0"] - 0.3, q["s0"] + (q["t1"] - q["t0"]) * float(q.get("vel") or 1.0) + 0.3) for q in planos if q.get("_clipe")]
         melhor = None
         for cid, s, _, h, ag, m, kf in self._trechos_livres(p["_clipe"], dur, usado):
+            # 23/12: o rosto calado de um por cima da voz do outro, ou da própria
+            if h and (self._outra_pessoa(cid, p["_clipe"]) or COBL.voz_do_filme(self, self.clipe[cid], {"voz": getattr(self, "_voz_no_ar", None)})):
+                continue
             if h < self.ABRE_ROSTO and ag < self.ABRE_AGITO:
                 continue
             nota = min(1.0, h / self.ABRE_ALVO) + 1.2 * min(1.0, ag / (2 * self.ABRE_AGITO)) + 0.1 * float(m.get("nota") or 0)
@@ -3158,6 +3257,11 @@ class Resolvedor:
         q = self._plano("C", p["bloco"], float(p["t0"]), float(p["t0"]) + dur, cid, s, kf=kf, _cob=True)
         q["_medida"] = medida
         return q
+
+    def _outra_pessoa(self, a: str, b: str) -> bool:
+        """As vozes conhecidas das duas gravações (`voz`, a mesma letra no projeto inteiro) são de gente diferente? Na dúvida, não."""
+        va, vb = ({str(f.get("voz") or "") for f in (self.clipe.get(c) or {}).get("falas") or []} - {""} for c in (a, b))
+        return bool(va and vb and not va & vb)
 
     def _trechos_livres(self, de: str, dur: float, usado: list):
         """Trechos de `dur` s do material com medida de rosto, nítidos, sem ninguém falando e fora de `usado` [(clipe, de, até)]; nunca mais
@@ -3186,7 +3290,7 @@ class Resolvedor:
         """A imagem do material que cobre a fala não começa com a câmera ainda virando: até 1 s mais adiante, se a gravação tem e segue calada."""
         for p in planos:
             c = self.clipe.get(p.get("_clipe"))
-            if not p.get("_cob") or c is None or c.get("_apoio") or p.get("rampa"):
+            if not p.get("_cob") or c is None or c.get("_apoio") or p.get("rampa") or p.get("_livre"):      # `_livre`: já escolhida sem chicote
                 continue
             leva, fim = (p["t1"] - p["t0"]) * float(p.get("vel") or 1.0), self._fim_da_fonte(c["id"], p["s0"]) or 1e9
             mudo = self._sem_voz(c["id"], p["s0"] + leva, True)      # andar não pode trazer a boca dizendo o que o filme não toca
@@ -3249,13 +3353,14 @@ class Resolvedor:
             if falta <= self.MORTO_PUXA and cn in self.clipe and not n.get("rampa") and n.get("_cena_ref") is None:
                 s = n["s0"] - falta * vn
                 piso = max(self._limites_da_fonte(cn, n["s0"])[0], float(n.get("_m0", 0.0)))
-                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]) and (fala_muda or n["s0"] - s <= self._sem_voz(cn, n["s0"], False) + 0.05):
+                if s >= piso - 1e-6 and not self._borrado(cn, s, n["s0"]) and not COBL.no_filme(self, planos, (p, n), cn, s, n["s0"]) and (fala_muda or n["s0"] - s <= self._sem_voz(cn, n["s0"], False) + 0.05):
                     n["t0"], n["s0"], como = ini, round(s, 4), "o plano seguinte entrou mais cedo"
             if como is None and ant is not None and not ant.get("rampa") and ant.get("_cena_ref") is None:
                 s1 = ant["s0"] + (ant["t1"] - ant["t0"]) * float(ant.get("vel") or 1.0)
                 fim = self._limites_da_fonte(ant["_clipe"], ant["s0"])[1] if ant.get("_clipe") in self.clipe else None
                 mais = falta * float(ant.get("vel") or 1.0)
                 if (not fim or s1 + mais <= fim - MARGEM_FIM_FONTE) and not self._borrado(ant.get("_clipe"), s1, s1 + falta) \
+                        and not COBL.no_filme(self, planos, (p, ant), ant.get("_clipe"), s1, s1 + mais) \
                         and (ant.get("_clipe") not in self.clipe or mais <= self._sem_voz(ant["_clipe"], s1, True) + 0.05):
                     ant["t1"], como = b, "o plano de antes segurou"
             if como is None:
@@ -3747,7 +3852,9 @@ class Resolvedor:
         if trocas:
             self.avisos.append(f"{trocas} som(ns) iguais seguidos trocados pelo próximo do banco (nenhum som igual duas vezes seguidas)")
 
-    def _cob(self, cb, b, t0, t1, som, lento) -> dict:
+    def _cob(self, cb, b, t0, t1, som, lento, livre=None) -> dict | None:
+        """O plano da cobertura. `livre` = (planos da fala, coberturas já decididas, L, há fala embaixo): no filme de hoje o pedaço do material sai
+        de `cobertura_livre` (nem boca dizendo outra coisa, nem trecho que o filme já mostra); None = não entrou, e fica quem fala."""
         c, m = self.mom[cb["m"]]
         dur = t1 - t0
         ef = cb.get("efeito", "nenhum")
@@ -3775,6 +3882,23 @@ class Resolvedor:
             lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
             s0 = MV.melhor_trecho(serie, consome, lo, m["t1"], escala=self._escala_tremor(c["id"], 1.0))[0]
         extra = {"_cob": True, "_m0": float(m["t0"])}
+        if livre and self.cena_hoje and not c.get("_apoio"):
+            lo = m["t0"] + 0.15 if m["t1"] - m["t0"] > consome + 0.3 else m["t0"]
+            s, leva, porque = COBL.trecho(self, c, m, consome, lo, t0, t1, *livre[:3], sobre=livre[3], encolhe=livre[3] and ef not in ("rampa", "congela"), eu=id(cb))
+            fala = COBL.no_take(self, c, m, t0, t1, livre[0]) if s is None and livre[3] and ef == "punch" else None
+            extra["_livre"] = {"m": m, "sobre": livre[3], "lo": lo, "fixo": s is None}
+            if fala is not None:                             # zoom de impacto em quem fala: o próprio take, em sincronia
+                t1, vel = min(t1, fala["t1"]), fala["vel"]
+                s0, dur = fala["s0"] + (t0 - fala["t0"]) * vel, t1 - t0
+            elif s is None:
+                self.avisos.append(f"cobertura {m['id']} ({b['id']}, {_br(t0, 1)} s): " + (f"não entrou, {porque}; fica quem fala" if livre[3] else porque))
+                if livre[3]:
+                    return None
+            else:
+                s0 = s
+                if leva < consome - 1e-6:                    # o pedaço livre é menor que o pedido: a imagem sai antes
+                    t1 = t0 + leva / vel
+                    dur = t1 - t0
         if not c.get("_apoio") and (cb.get("busca_en") or cb.get("origem_ok")):
             # 22/12: com `m` do material, `busca_en` é a reserva: se a conferência reprovar o take, o conserto procura esta imagem.
             # Vão junto o limite que o diretor pôs (`origem_ok`) e os produtos do bloco: o que o cliente vende nunca vem de banco
@@ -4509,6 +4633,7 @@ class Resolvedor:
                 sfx.append({"t": round(de, 3), "som": m["sfx"]["chip"], "g": -10, "pan": 0})
             for k, item in enumerate(b.get("texto_tela") or []):
                 tx, na = item_texto_tela(item)
+                tx = self._nome_da_casa(tx, L, f"texto de tela ({b['id']})")
                 if nome_de_ajuste(tx, [v.get("texto") for v in L["voz"]]):
                     self.avisos.append(f"texto de tela «{tx}» ({b['id']}): é nome de cor ou de ajuste, e ninguém fala isso; não vai para a tela")
                     continue
@@ -4542,6 +4667,21 @@ class Resolvedor:
                             forte = [x for x in tokens(tx) if len(x) > 2 and not palavra_fraca(x)]
                             if forte and all(x in dita for x in forte):
                                 modelo_tt = "palavra_tela"
+                        if self.cena_hoje and modelo_tt in ("palavra_tela", "palavra_cores"):
+                            # 23/12 (noite; «DIRETO PRO FORNO» por cima de «bota pra assar»): o texto grande que a fala não diz ali calava a legenda
+                            # da fala verdadeira. No filme que vende a frase de efeito vira o trecho dito em que a direção a prendeu; o que informa
+                            # (oferta, data, condição) e o texto dos outros filmes descem inteiros para a etiqueta; o que o dono escreveu fica como está
+                            from motor.etapas import texto_dito as TD
+                            from motor.etapas import texto_tela as TT
+                            dito = TT.fala_do_texto(tx, na, self._palavras_filme(L), de, palavra_fraca, ate=min(ate, de + TIPO_DUR["palavra_tela"]),
+                                                    troca=self._vende(), pedido=TD.texto_do_dono((self._dono_disse or [{}])[0]),
+                                                    nomes=((getattr(self, "perfil", None) or {}).get("nome"),))
+                            if dito is not None:
+                                self.avisos.append(f"texto de tela «{tx}» ({b['id']}): a fala não diz isso ali; " + (f"foi escrito o que ela diz, «{dito}»" if dito else "ficou na etiqueta do alto, e a legenda segue"))
+                                tx, modelo_tt = dito or tx, modelo_tt if dito else "rotulo"
+                                if not dito:                  # o encaixe procura mais lugares para ela antes de desistir (rostos.tirar_rotulo_do_rosto)
+                                    self.__dict__.setdefault("_desceram", set()).add(f"texto_{b['id']}_{k}")
+                                props_tt["titulo"], self._tt_ant = tx, modelo_tt
                     props_tt = self._props_texto_tela(modelo_tt, tx, props_tt)
                     if modelo_tt in ("palavra_tela", "palavra_cores"):
                         ate = min(ate, de + TIPO_DUR["palavra_tela" if modelo_tt == "palavra_tela" else "cores"])
@@ -4568,6 +4708,7 @@ class Resolvedor:
                 fx.append({"tipo": "impacto", "t": round(bl["t0"], 3), "dur": 0.2, "forca": 1.0})
                 sfx.append({"t": round(bl["t0"], 3), "som": m["sfx"]["drop"], "g": -3, "pan": 0})
         fe = d["fecho"]
+        fe = {**fe, "cta": self._nome_da_casa(fe["cta"], L, "fecho")}
         arroba = fe.get("arroba")
         if self.perfil.get("dona") == MARCA.CLIENTE:
             # 15/12: em peça de cliente o @ só fica se é do cliente (o da ficha da marca, ou um que o diretor escreveu e não é

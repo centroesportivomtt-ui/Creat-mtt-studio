@@ -195,7 +195,7 @@ def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: s
         for k, fam in enumerate(papeis[papel] if melhor is None else ()):
             for e in banco.get(fam) or []:
                 eid = int(e["id"])
-                if sobre is not None and _ESTRANHO.search(e["n"]):
+                if sobre is not None and (_ESTRANHO.search(e["n"]) or (papel == "troca_rapida" and float(e["b"]) - float(e["a"]) < VIRADA_MIN_S)):
                     continue
                 if len(usados) >= MAX_NO_FILME and eid not in usados:
                     continue
@@ -283,6 +283,14 @@ APOIO_G_EVENTO, APOIO_G_TEXTURA = -11.0, -15.0     # medido no filme de referên
 MAX_APOIOS = 16
 # 23/12: o som da comida e do fogo é ouvido, não adivinhado. No filme aprovado a energia acima de 5 kHz sobe 18 a 21 dB no corte e fica entre -26
 # e -32 dB; aqui, com ganho fixo, sumia debaixo da música (batata -46, brasa -51). O nível passa a ser o do que se ouve no filme pronto
+# 23/12 (noite): sal e faca são GESTOS. A palavra na etiqueta não basta: «tigela de sal grosso» parada tocava um moedor girando, e a frase de quem
+# olhou a imagem diz se há gesto. Sem gesto, a imagem fica muda; com faca de outro ofício (tesoura, serra), procura o som dele
+ATO = {"sal": r"jog\w*|cai|caindo|espalh\w*|esfreg\w*|temperando|salgando|polvilh\w*|pitada|moendo|moedor|sprinkl\w*|rubbing|seasoning|grinder",
+       "faca": r"cortando|cortar|picando|picar|fatiando|limpando|descascando|abrindo|chopping|slicing|cutting"}
+NAO_ATO = {"sal": r"salto|confete|danc\w*",
+           "faca": r"cabelos?|tesoura|serra|ferro|metal|esmerilhadeira|audio|videos?|ceu|laser|raio|torta|bolo|rocambole|massa|torneira|chopeira|carro"}
+MOEDOR = re.compile(r"moedor|moendo|grinder")
+VIRADA_MIN_S = 0.2                                     # gravação mais curta que isto é um raspão: a virada de cena passava muda
 CHIADO = frozenset({"sal", "afiar_faca", "faca", "grelha", "brasa", "fritura", "panela"})
 AGUDO_DB = -29.0
 
@@ -293,15 +301,25 @@ def _plano_texto(x) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", "".join(c for c in t if not unicodedata.combining(c)))
 
 
-def conceito_de(*textos) -> str | None:
+def conceito_de(*textos, fora=()) -> str | None:
     """O que a imagem mostra, em um conceito que tem gravação; None se nenhuma palavra casa. O primeiro texto manda (a etiqueta
-    vale mais que a busca)."""
+    vale mais que a busca). `fora`: conceitos que não servem para esta imagem."""
     for t in textos:
         t = _plano_texto(t)
         for k, r in _RE_CONCEITOS:
-            if t.strip() and r.search(t) and por_conceito().get(k):
+            if t.strip() and r.search(t) and k not in fora and por_conceito().get(k):
                 return k
     return None
+
+
+def som_do_gesto(visto: str | None, k: str | None) -> str | None:
+    """O conceito `k` conferido com a frase de quem olhou a imagem (`visto`): sal parado não faz som; barbeiro «cortando» não é faca na tábua."""
+    if k not in ATO or not visto:
+        return k
+    t = _plano_texto(visto)
+    if re.search(rf"\b(?:{NAO_ATO[k]})\b", t):
+        return som_do_gesto(visto, conceito_de(visto, fora=(k,))) if k == "faca" else None
+    return k if re.search(rf"\b(?:{ATO[k]})\b", t) else None
 
 
 def _da_prateleira(ident) -> str | None:
@@ -329,6 +347,7 @@ def vestir_apoios(edl: dict) -> int:
             et = p.get("etiqueta") if isinstance(p.get("etiqueta"), dict) else {"pt": p.get("etiqueta")}
             visto = (_da_prateleira(lic.get("id")),) if hoje else ()        # «tempero» na fala e uma faca picando alho na tela: o som é o da faca
             k = conceito_de(*visto, et.get("pt"), et.get("en"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
+            k = som_do_gesto(visto[0], k) if hoje and k == conceito_de(*visto) else k
             dur = float(p.get("t1") or 0) - float(p.get("t0") or 0)
             if k is None or dur < 0.3 or len(novos) >= MAX_APOIOS:
                 continue
@@ -337,6 +356,8 @@ def vestir_apoios(edl: dict) -> int:
                 continue
             # 23/12: a faca antiga dá um golpe surdo a cada 1,2 s; a nova corta em ritmo. Filme de antes fica com a dele
             servem = [e for e in por_conceito()[k] if e.get("so") != ("antes" if hoje else "hoje")]
+            if hoje and k == "sal" and not MOEDOR.search(_plano_texto(" ".join(str(x or "") for x in (*visto, et.get("pt"), et.get("en"))))):
+                servem = [e for e in servem if not MOEDOR.search(e["n"].lower())] or servem      # mão jogando sal não gira moedor
             e = min(servem, key=lambda e: (usados.get(int(e["id"]), 0), _sorteio(sem, k, p.get("id"), e["id"])))
             usados[int(e["id"])] = usados.get(int(e["id"]), 0) + 1
             ev = k in EVENTOS

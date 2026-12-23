@@ -34,7 +34,8 @@ import pathlib
 
 import numpy as np
 
-from motor.etapas.montagem.comum import SR
+from motor.etapas.montagem import nivel_som as NIV
+from motor.etapas.montagem.comum import SR, montagem_de_hoje
 
 
 def _st(x: np.ndarray) -> np.ndarray:
@@ -403,7 +404,7 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
     tr = edl.get("trilha", {}) or {}
     if tr.get("faixas") and arquivos:
         out, rel = montar_faixas(edl, arquivos)
-        return _saida(out, tr, N), rel
+        return _saida(out, tr, N, hoje=montagem_de_hoje(edl), acaba=any(0 < x.get("faltou_s", 0) <= ACABA_S for x in rel["faixas"][-1:])), rel
     if arq is None:
         return out, {"musica": False}
     m = ler_trilha(arq)
@@ -468,7 +469,9 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
                 fonte = int(round(fase * SR)) if bpm else 0
                 pos -= int(0.03 * SR)
         rel["laco"] = len(m) < N
-    return _saida(out, tr, N), rel
+    # onde a gravação está quando o filme acaba: a música só "termina sozinha" se o arquivo acaba ali
+    fim_m = float(emendas[-1][1]) + N / SR - float(emendas[-1][0]) if emendas else (fonte + n) / SR if len(m) else 0.0
+    return _saida(out, tr, N, hoje=montagem_de_hoje(edl), acaba=abs(len(m) / SR - fim_m) <= ACABA_S), rel
 
 
 CALA_SAI_S, CALA_VOLTA_S = 0.09, 0.16
@@ -491,11 +494,24 @@ def calar(out: np.ndarray, trechos: list | None) -> np.ndarray:
     return out
 
 
-def _saida(out: np.ndarray, tr: dict, N: int) -> np.ndarray:
+ACABA_S = 0.3
+
+
+def _saida(out: np.ndarray, tr: dict, N: int, hoje: bool = False, acaba: bool = False) -> np.ndarray:
+    """`hoje` (23/12): o resolvedor marca `acorde_final` em todo filme, sem ouvir a música, e ela era cortada em volume cheio. No filme novo ela sai
+    devagar sempre, menos quando a gravação de fato termina no fim do filme (`acaba`)."""
+    toca = out
+    if hoje and len(out):                              # a gravação pode acabar um pouco antes do filme: a saída termina com ela, não no vazio
+        p = np.abs(out[-int(3 * SR):]).max(1)
+        soa = np.flatnonzero(p > 1e-3 * p.max())
+        vazio = len(p) - 1 - int(soa[-1]) if len(soa) else 0
+        toca = out[:len(out) - vazio] if vazio < int(1.4 * SR) else out
     calar(out, tr.get("cala"))
     fim = int(1.4 * SR)                                # sem acorde final marcado, a música sai devagar (0,5 s soava interrompida)
-    if N > fim and np.abs(out[-fim:]).max() > 0 and not tr.get("acorde_final"):
-        out[-fim:] *= (np.linspace(1, 0, fim) ** 1.5)[:, None]
+    if acaba:                                          # arquivo cortado no meio da música também "acaba": só vale se o som já vem morrendo
+        acaba = _rms(toca[-int(0.3 * SR):]) < 0.3 * _rms(toca[-int(3 * SR):])
+    if len(toca) > fim and np.abs(toca[-fim:]).max() > 0 and not (acaba if hoje else tr.get("acorde_final")):
+        toca[-fim:] *= (np.linspace(1, 0, fim) ** (1.0 if hoje else 1.5))[:, None]      # no filme novo ela é ouvida até quase o fim, como no aprovado
     return out
 
 
@@ -591,16 +607,33 @@ def som(nome: str, biblioteca: str | None) -> tuple[np.ndarray, str]:
     return _SFX[chave]
 
 
-def no_agudo(x: np.ndarray, alvo_db: float) -> np.ndarray:
+def no_agudo(x: np.ndarray, alvo_db: float, hoje: bool = False) -> np.ndarray:
     """23/12: a gravação do que se vê (chiado, faca, sal) no nível em que ela é OUVIDA: a energia acima de 5 kHz vai para `alvo_db` no filme
     pronto (a voz já entra no mix a -14 LUFS: o master quase não mexe). O corpo abaixo de 1,8 kHz desce 8 dB: ali mora a voz, e o que faz a boca salivar está em cima."""
     from scipy.signal import butter, sosfilt
     x = x - 0.6 * sosfilt(butter(2, 1800, "lp", fs=SR, output="sos"), x, axis=0).astype(np.float32)
     h = sosfilt(butter(4, 5000, "hp", fs=SR, output="sos"), x.mean(1))
+    if hoje:
+        return NIV.chiado(x, h, alvo_db)
     n = max(1, len(h) // int(0.05 * SR))
     q = np.sqrt(np.mean(h[:n * (len(h) // n)].reshape(n, -1) ** 2, axis=1))
     g = 10 ** (alvo_db / 20) / max(1e-6, float(np.percentile(q, 60)))
     return (x * min(g, 0.4 / max(1e-6, float(np.abs(x).max())))).astype(np.float32)
+
+
+def outra_vez(x: np.ndarray, k: int, dur: float) -> np.ndarray:
+    """A k-ésima repetição da mesma gravação no filme (0 = a primeira, sem mexer): o pedaço seguinte dela, se couber e soar tão forte
+    quanto o primeiro (o brinde é só no começo); senão, a mesma em outro tom, 4% para cima ou para baixo. Repetir a amostra idêntica soa de máquina."""
+    if k <= 0 or len(x) < int(0.1 * SR):
+        return x
+    n = int(dur * SR)
+    if n and len(x) >= (k + 1) * n and NIV.ouvido_db(x[k * n:(k + 1) * n]) > NIV.ouvido_db(x[:n]) - 6.0:
+        y = np.array(x[k * n:])
+        r = int(0.02 * SR)
+        y[:r] *= np.linspace(0, 1, r, dtype=np.float32)[:, None]
+        return y
+    from scipy.signal import resample_poly
+    return resample_poly(x, 100, 100 + 4 * min(3, (k + 1) // 2) * (1 if k % 2 else -1), axis=0).astype(np.float32)
 
 
 def montar_sfx(edl: dict, biblioteca: str | None, cfg=None, apoio: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
@@ -614,6 +647,8 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None, apoio: np.ndarray | 
     transicoes = []
     gravados, reserva = 0, []
     fps = float(edl.get("formato", {}).get("fps", 30))
+    hoje = montagem_de_hoje(edl)
+    tocadas: dict[int, int] = {}
     for c in edl.get("sfx", []) or []:
         gr = SFXG.ler(c.get("real"), cfg)
         do_apoio = (c.get("real") or {}).get("papel") == "foley"
@@ -623,6 +658,9 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None, apoio: np.ndarray | 
         if gr is not None:
             x, pico_s = gr
             origem = "gravado"
+            if hoje and do_apoio:                           # a mesma gravação outra vez no filme: outro pedaço dela, ou outro tom
+                k = tocadas[int(c["real"]["id"])] = tocadas.get(int(c["real"]["id"]), 0) + 1
+                x = outra_vez(x, k - 1, float(c.get("dur") or 0))
             gravados += 1
         else:
             x, origem = som(c["som"], biblioteca)
@@ -638,7 +676,9 @@ def montar_sfx(edl: dict, biblioteca: str | None, cfg=None, apoio: np.ndarray | 
         g = 10 ** ((float(c.get("g", -8)) - 1.0) / 20)
         agudo = (c.get("real") or {}).get("agudo") if gr is not None and apoio is not None else None
         if agudo is not None:
-            x, g = no_agudo(x, float(agudo)), 1.0
+            x, g = no_agudo(x, float(agudo), hoje), 1.0
+        elif hoje:
+            x, g = NIV.nivelar_efeito(x * g, float(c.get("g", -8)), (c.get("real") or {}).get("papel") or ""), 1.0
         x = x * g * np.array([np.sqrt(0.5 - pan / 2) * 1.414, np.sqrt(0.5 + pan / 2) * 1.414], np.float32)
         t_som = c["t"] + 1 / fps                            # 1 quadro depois: o som casa com o quadro do corte
         if c.get("ancora") == "fim":                        # riser (sfx_variado): o som TERMINA no corte
