@@ -138,6 +138,12 @@ def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
     return serve
 
 
+# palavra de ligação que ninguém repete para dar força (ao contrário de «muito muito», «vem vem», «oferta, oferta»)
+_GAGA = frozenset("algum alguns alguma algumas um uns uma umas para pra pro com que porque quando como essa esse essas esses esta este nosso minha meu seu sua "
+                  "do da dos das no na nos nas".split())
+GAGA_VAO_S = 0.6
+
+
 def tropeco(ts: list[str]) -> list[str] | None:
     """O recomeço de quem se atrapalhou («é uma é», «eu a eu»): o verbo ou o pronome volta logo depois de um artigo que ficou sem nome. -> as palavras depois
     dele, ou None. «Um a um», «uma por uma», «ou é ou não é», «é sua é nossa» são jeito de falar."""
@@ -470,6 +476,68 @@ class _Limpeza:
             self.refazer(ch, j, rf["i1"])
             self.r.avisos.append(f"fala {rf['id']}: começava no meio da frase; voltou ao começo dela: «{_frase(pal[j:ws])[:80]}»")
 
+    def gaguejo(self) -> None:
+        """A palavra de ligação dita duas vezes seguidas («procurando algumas... algumas maçãs») fica uma vez. Só a palavra que ninguém repete para
+        dar força (_GAGA). O segundo ouvido escreve a repetida uma vez só e o som continua com as duas: ali a pista está na troca que ele anotou."""
+        for ch in self.ordem():
+            rf = self.res[ch]
+            pal, piada = self.r.pal(rf["clipe"]), self.da_piada(ch)
+            fs = self.fica(rf)
+            for i in fs[1:-1]:                                # a ponta da fala não: ali quem manda é o começo e o fim da frase
+                if i + 1 not in fs or _t(pal[i]) not in _GAGA or i in piada:
+                    continue
+                if self.trava is not None and not self.ja_saiu(ch, [i]) and not any(
+                        x.get("regra") == "gagueira" and 0 <= float(x["s0"]) - float(pal[i][1]) <= GAGA_VAO_S for x in self.trava.get("tirados") or []):
+                    continue
+                if _t(pal[i + 1]) == _t(pal[i]) and float(pal[i + 1][0]) - float(pal[i][1]) <= GAGA_VAO_S:
+                    if self.tirar(ch, [i], "gagueira", "a palavra foi dita duas vezes seguidas"):
+                        break
+                elif self._gagueira_escondida(ch, i):
+                    break
+
+    def _gagueira_escondida(self, ch, i: int) -> bool:
+        """A segunda vez da palavra `i` está no som, embaixo do começo da palavra seguinte: sai a segunda, de silêncio a silêncio. O texto já está certo."""
+        rf = self.res[ch]
+        cid, pal = rf["clipe"], self.r.pal(rf["clipe"])
+        trocas = ((self.r.an[self.r.clipe[cid]["arquivo"]].get("transcricao") or {}).get("ouvido") or {}).get("trocas") or []
+        for t in trocas:
+            de, para, s = tokens(str(t.get("de") or "")), tokens(str(t.get("para") or "")), float(t["s"])
+            if not de or de[0] != _t(pal[i]) or de[0] in para[:1] or not -0.05 <= s - float(pal[i][1]) <= GAGA_VAO_S or float(pal[i + 1][0]) < s - 0.05:
+                continue
+            fim, ini = ponto(self.r, cid, i, "fim"), self._volta_do_som(cid, s, float(pal[i][1]) - float(pal[i][0]))
+            if fim is None or ini is None or not 0.12 <= ini - fim[0] <= 1.2:
+                continue
+            prox = list(pal[i + 1])
+            if float(prox[1]) < ini + 0.1:
+                continue
+            for x in (pal[i + 1], *(x for x in rf["palavras"] if x is not pal[i + 1] and x[0] == prox[0] and x[2] == prox[2])):      # a fala pode levar cópias
+                x[0] = max(float(prox[0]), round(ini + 0.03, 3))
+            rf["firmes"] = dict(rf.get("firmes") or {})
+            rf["vales"] = set(rf.get("vales") or ()) | ({("fim", fim[0])} if fim[1] else set()) | {("inicio", ini)}
+            self._furar(rf, fim[0], ini)
+            self.anotar("gagueira", ch, [[s, ini, pal[i][2]]], f"fala {rf['id']}: «{pal[i][2]}» foi dita duas vezes seguidas; ficou uma")
+            return True
+        return False
+
+    def _volta_do_som(self, cid: str, s: float, dur: float) -> float | None:
+        """O primeiro silêncio depois da palavra que começa em `s` e dura perto de `dur` (tempo da fonte). Sem som para medir, None."""
+        ev = self.r._env(self.r.fonte_de(cid, s)) if self.r.ouvido is not None else None
+        if ev is None:
+            return None
+        from motor.etapas.qa import fala_cortada as FC
+        env, off = ev[0], ev[1]
+        db = env["db"]
+        a, b = int((s + 0.45 * dur - off) / AV.PASSO), min(len(db) - 1, int((s + 1.3 * dur + 0.1 - off) / AV.PASSO))
+        vales = [k for k in range(max(0, a), b) if FC.vale_entre_palavras(env, k * AV.PASSO)]
+        if not vales:
+            return None
+        fundo = [vales[0]]
+        while fundo[-1] + 1 in vales:
+            fundo.append(fundo[-1] + 1)
+        k = min(fundo, key=lambda k: float(db[k]))
+        k = next((q for q in (k - 2, k - 1) if q in fundo), k)              # um respiro antes: a consoante seca da palavra seguinte fica inteira
+        return round(k * AV.PASSO + off, 4)
+
     def resmungo(self) -> None:
         for ch in self.ordem():
             rf = self.res[ch]
@@ -690,7 +758,7 @@ class _Limpeza:
 def limpar(r, resolvidas: dict) -> None:
     """As regras em ordem, no lugar. Uma regra que quebra não derruba o filme: as falas dela ficam como estavam."""
     lp = _Limpeza(r, resolvidas)
-    for regra in (lp.cabeca, lp.resmungo, lp.emenda, lp.repetida, lp.ja_dito, lp.encostar):
+    for regra in (lp.cabeca, lp.gaguejo, lp.resmungo, lp.emenda, lp.repetida, lp.ja_dito, lp.encostar):
         try:
             regra()
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu

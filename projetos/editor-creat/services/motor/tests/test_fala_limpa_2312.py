@@ -551,3 +551,29 @@ def test_o_que_a_limpeza_tirou_nao_e_fala_perdida():
     assert D.fala_que_sairia(novo, ant) == ""
     novo["voz"].pop()
     assert D.fala_que_sairia(novo, ant) == "dois que nós temos"
+
+
+# ---------------------------------------------------------------- a palavra dita duas vezes
+def test_palavra_de_ligacao_gaguejada_fica_uma_vez(dados, tmp_path):
+    edl = _filme([(5.0, "aqui você está procurando / algumas / algumas frutas maduras da feira.")], [("prova", ["F01.2"], {})])
+    assert _dito(edl).count("algumas") == 1 and "procurando algumas frutas maduras" in _legenda(edl)
+    assert edl["origem"]["fala_limpa"]["tirados"][0]["regra"] == "gagueira"
+    # a que dá força, o filme de antes e a fala sem repetição ficam como estão
+    assert _legenda(_filme([(5.0, "aqui tem fruta muito / muito boa da feira.")], [("prova", ["F01.2"], {})])).count("muito") == 2
+    assert _dito(_filme([(5.0, "está procurando / algumas / algumas frutas maduras.")], [("prova", ["F01.2"], {})], hoje=False)).count("algumas") == 2
+
+
+def test_gagueira_que_o_segundo_ouvido_escreveu_uma_vez_sai_do_som(dados, tmp_path):
+    """O texto já vem limpo («algumas frutas») e o som continua com as duas: a troca anotada diz onde está a segunda."""
+    a = _clipe("a001", [ABRE, (5.0, "aqui você está procurando algumas / algumas / frutas maduras da feira."), *FIM], pasta=tmp_path)
+    ws = a["transcricao"]["segmentos"][1]["palavras"]
+    k = [i for i, w in enumerate(ws) if w[2] == "algumas"][1]
+    s, segunda = ws[k][0], ws.pop(k)
+    ws[k][0] = s                                               # «frutas» fica esticada por cima do segundo «algumas»
+    bl = [("gancho", ["F01.1"], {}), ("prova", ["F01.2"], {}), ("convite", ["F01.3", "F01.4"], {})]
+    sem = _resolver([copy.deepcopy(a)], bl, ouvido=AV.ouvido())
+    a["transcricao"]["ouvido"] = {"trocas": [{"s": s, "e": ws[k][1], "de": "algumas fruta", "para": "frutas"}]}
+    edl = _resolver([a], bl, ouvido=AV.ouvido())
+    meio = (segunda[0] + segunda[1]) / 2
+    assert any(v["s0"] < meio < v["s1"] for v in sem["voz"]) and not any(v["s0"] < meio < v["s1"] for v in edl["voz"])
+    assert "procurando algumas frutas maduras" in _legenda(edl) and [x["regra"] for x in edl["origem"]["fala_limpa"]["tirados"]] == ["gagueira"]

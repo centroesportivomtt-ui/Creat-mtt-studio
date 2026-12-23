@@ -569,3 +569,15 @@ def test_a_palavra_dita_quando_o_texto_sai_nao_passa_na_frente_das_adiadas():
     out = OV.adiar_sob_texto({}, pal, {1.0: 1.65, 1.1: 1.651, 1.4: 1.652})
     assert [w[2] for w in sorted(out, key=lambda w: w[0])] == ["é", "especial", "pra", "churrasco", "leva"]
     assert out[3][0] < 1.7 and out[4] == pal[4] and OV.adiar_sob_texto({}, pal, {}) is pal
+
+
+def test_o_letreiro_que_espera_nao_passa_para_a_cena_seguinte():
+    """23/12: para não cobrir a marca da cena o texto entrava 0,2 s depois e saía 0,2 s depois, já em cima de outra pessoa."""
+    def roda(outra):
+        e = _com_tela()
+        e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 1.48, "fonte": "A", "s0": 0.0}, {"id": "P2", "t0": 1.48, "t1": 9.0, "fonte": outra, "s0": 5.0}]
+        topo = TC.linhas_palavra_tela({**e["motion"][0]["props"], "contorno": "#10223E"})[0][1]
+        fundo, alto = (400.0, 760.0, 680.0, topo + 260), (400.0, 500.0, 680.0, topo - 60)
+        LT.por_no_lugar(e, {0.32: [fundo], 0.44: [fundo], 0.56: [alto], 0.9: [alto], 1.4: [alto]}, {}, W, H)
+        return e["motion"][0]
+    assert roda("B")["de"] > 0.35 and roda("B")["ate"] < 1.48 < roda("A")["ate"]
