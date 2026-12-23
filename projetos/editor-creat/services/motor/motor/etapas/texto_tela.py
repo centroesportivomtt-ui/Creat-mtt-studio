@@ -7,8 +7,10 @@ Funções puras sobre palavras e EDL. Quem liga é o resolvedor, só no filme do
 o que o texto não escreve."""
 from __future__ import annotations
 
+import copy
 import re
 
+from motor.etapas import por_extenso as PE
 from motor.etapas.montagem import overlay as OV
 from motor.etapas.montagem import sentido as S
 
@@ -26,14 +28,99 @@ def _fichas(t) -> list[str]:
     return [p for x in str(t or "").split() for p in OV._partes(x)]
 
 
-def fala_do_texto(texto: str, na_palavra: str | None, palavras: list, de: float, fraca=None) -> str | None:
-    """O que o texto de tela vira quando a fala não diz as palavras dele ali: o trecho dito em que ele foi preso («BOTA PRA ASSAR»), ou "" quando
-    não há trecho que sirva (ele desce para a etiqueta e a legenda segue). None: o texto é dito, fica como está. `palavras`: [t0, t1, texto]."""
-    ali = {p for w in palavras if de - 0.6 <= float(w[0]) < de + 2.6 for p in _fichas(w[2])}
-    forte = [p for t in str(texto).split() if not S.vazia(t) and not (fraca and fraca(t)) for p in OV._partes(t)]
-    ditas = sum(1 for p in forte if any(OV._mesma_coisa(d, p) or OV._mesma_coisa(p, d) for d in ali))
-    if not forte or 2 * ditas >= len(forte):
+# a condição da oferta, a data e o endereço: é informação que ninguém precisa dizer, e trocar por um pedaço de fala a apagaria
+_CONDICAO = frozenset("""entrega entregamos delivery frete taxa juros pix cartao credito debito boleto parcela parcelas parcelado vale ticket troca aberto
+aberta abre fecha funcionamento horario horarios manha tarde noite dia dias rua avenida av travessa praca rodovia estrada bairro centro shopping galeria
+quadra telefone whatsapp whats zap link site inscricao inscricoes inscreva vaga vagas ingresso ingressos entrada retirada retire reserva reservas agenda agende
+encomenda encomendas segunda terca quarta quinta sexta sabado domingo feira feriado janeiro fevereiro marco abril maio junho julho agosto setembro outubro
+novembro dezembro metade dobro compre leve pague ganhe por""".split())
+_NUMEROS = frozenset(p for x in (*PE._UNID, *PE._DEZ, *PE._CEM, "cem", "quatorze", "mil", "milhão", "milhões") for p in OV._partes(x)) - {"um"}
+COBRE_PALAVRAS = 2          # a fala dita com o texto no ar que faz falta a quem vê sem som: duas palavras com conteúdo (`overlay.fala_sem_letra`)
+
+
+def _numero_igual(p: str) -> str:
+    """«duas», «uma» e «duzentas» são o mesmo número que «dois», «um» e «duzentos»."""
+    return {"duas": "dois", "uma": "um", "quatorze": "catorze"}.get(p, re.sub("entas$", "entos", p))
+
+
+def _como_se_fala(palavras: list[str]) -> list[list[str]]:
+    """Cada palavra do jeito que se diz: «50» é «cinquenta», «20%» é «vinte por cento», «9H» é «nove horas»."""
+    ditas, _ = PE.soletrar_frase([str(p).lower() for p in palavras])
+    return [d.split() for d in ditas]
+
+
+def _fichas_ditas(palavras: list[str]) -> list[list[str]]:
+    """As fichas de cada palavra como ela se diz, com o número numa forma só."""
+    return [[_numero_igual(p) for x in d for p in OV._partes(x)] for d in _como_se_fala(palavras)]
+
+
+def ditas_com_numero(edl: dict, pal: list) -> set[float]:
+    """Os começos das palavras que o texto grande com número escreve em algarismo («3 CORTES POR 50» / «três cortes por cinquenta reais»):
+    ele cala a legenda como cartão, e isso não é fala sem letra."""
+    out: set[float] = set()
+    for m in edl.get("motion") or []:
+        if not isinstance(m, dict) or m.get("modelo") not in OV.TEXTO_GRANDE or OV.texto_e_fala(m):
+            continue
+        dele = {p for ps in _fichas_ditas(str((m.get("props") or {}).get("texto") or "").split()) for p in ps} | {"real", "reais", "centavos"}
+        sob = [w for w in pal if float(m["de"]) - OV.FORA_DO_TEXTO <= float(w[0]) < float(m["ate"])]
+        out |= {round(float(w[0]), 3) for w, ps in zip(sob, _fichas_ditas([w[2] for w in sob])) if ps and all(any(OV._mesma_coisa(p, d) for d in dele) for p in ps)}
+    return out
+
+
+def no_pedido(texto: str, pedido: str) -> bool:
+    """O dono escreveu este texto, com estas palavras em seguida, no pedido ou nos ajustes."""
+    fs = " ".join(_fichas(texto))
+    return bool(fs) and f" {fs} " in f" {' '.join(_fichas(pedido))} "
+
+
+def traz_informacao(texto: str, nomes=()) -> bool:
+    """O texto informa alguma coisa (número, oferta, condição, data, lugar, produto, qualidade, nome da casa)? Só a frase de efeito, que não
+    informa nada, pode dar lugar ao que a fala diz («DIRETO PRO FORNO» / «bota pra assar»)."""
+    from motor.etapas import texto_dito as TD
+    fs = TD.fichas(texto)
+    casa = {f for n in nomes or () for f in TD.fichas(n) if f not in TD.SEM_PESO}
+    return S.tem_digito(texto) or bool(re.search(r"[%$€£@#]", str(texto))) or any(
+        f in _CONDICAO or f in _NUMEROS or f in casa or f in TD._SO or f in TD._ULTIMO or f in TD._NEGA
+        or any(TD.raiz(f) in g for g in (TD.AFIRMA, TD.COMPARA, TD.ALCANCE, TD.VAREJO, TD.QUALIDADE)) for f in fs)
+
+
+def _le_sozinho(dito: list[str]) -> bool:
+    """O trecho da fala se entende sozinho, grande na tela? «bota pra assar» sim; «quando eu», «essa aqui» e «a carne fica» não."""
+    from motor.etapas import texto_dito as TD
+    return (TRECHO_PALAVRAS[0] <= len(dito) <= TRECHO_PALAVRAS[1] and not S.vazia(dito[-1]) and S.nu(dito[-1]) not in S.AUXILIAR
+            and not any(S.tem_digito(x) for x in dito) and any(f not in TD.SEM_PESO for x in dito for f in TD.fichas(x))
+            and TD.fichas(dito[-1])[-1] not in TD.SEM_PESO and TD.bem_formado(" ".join(dito).upper()))
+
+
+def fala_do_texto(texto: str, na_palavra: str | None, palavras: list, de: float, fraca=None, *, ate: float | None = None, troca: bool = True,
+                  pedido: str = "", nomes=()) -> str | None:
+    """O que o texto grande vira quando a fala não diz as palavras dele ali e ele a esconderia. None: fica como está (é dito, com o número por
+    extenso ou não, ou não há fala embaixo dele). "": desce para a etiqueta com o texto INTEIRO e a legenda segue. Outro texto: o trecho dito em
+    que a direção o prendeu («BOTA PRA ASSAR»), só com `troca` (o filme que vende) e só para a frase de efeito: a que o dono escreveu no
+    `pedido` e a que informa alguma coisa (`traz_informacao`) nunca perdem as palavras. `palavras`: [t0, t1, texto]."""
+    perto = [w for w in palavras if de - 0.6 <= float(w[0]) < de + 2.6]
+    ali = {p for ps in _fichas_ditas([w[2] for w in perto]) for p in ps}
+    crus = str(texto).split()
+    forte, todas, numeros = [], [], []
+    for t, dito in zip(crus, _como_se_fala(crus)):
+        com_digito = S.tem_digito(t)
+        for x in dito:
+            ps = [_numero_igual(p) for p in OV._partes(x)]
+            numeros += [p for p in ps if p in _NUMEROS or (com_digito and p == "um")]
+            todas += ps if not S.vazia(x) else []
+            forte += ps if not S.vazia(x) and not (fraca and fraca(x)) else []
+    forte = forte or todas                                    # «SÓ HOJE»: nenhuma vende sozinha, e o texto inteiro diz
+    if not forte and not numeros:
         return None
+    bate = lambda p: any(OV._mesma_coisa(d, p) or OV._mesma_coisa(p, d) for d in ali)      # noqa: E731
+    if 2 * sum(1 for p in forte if bate(p)) >= len(forte) and all(p in ali for p in numeros):
+        return None
+    dele = {p for ps in _fichas_ditas(crus) for p in ps}
+    sob = [w for w in palavras if de - 0.05 <= float(w[0]) < (de + MAXIMO / 2 if ate is None else ate) and not S.vazia(w[2])]
+    if sum(1 for w in sob if not all(any(OV._mesma_coisa(p, d) for d in dele) for p in _fichas(w[2]))) < COBRE_PALAVRAS:
+        return None                                           # nada que faça falta é dito embaixo dele
+    if not troca or no_pedido(texto, pedido) or traz_informacao(texto, nomes):
+        return ""
     alvo = _fichas(na_palavra)
     ws = sorted((w for w in palavras if de - 0.3 <= float(w[0]) < de + 3.0), key=lambda w: float(w[0]))
     for i in range(len(ws)):
@@ -43,10 +130,8 @@ def fala_do_texto(texto: str, na_palavra: str | None, palavras: list, de: float,
             j += 1
         if fs == alvo and alvo:
             dito = [re.sub(r"[.,;:!?…]+$", "", str(w[2]).strip()) for w in ws[i:j]]
-            if TRECHO_PALAVRAS[0] <= len(dito) <= TRECHO_PALAVRAS[1] and not S.solta(dito[-1]) and not all(S.vazia(x) for x in dito) \
-                    and not any(S.tem_digito(x) for x in dito):
-                return " ".join(dito).upper()
-            break
+            return " ".join(dito).upper() if _le_sozinho(dito) and all(
+                float(b[0]) - float(a[1]) < 0.3 and not S.fim_forte(a[2]) for a, b in zip(ws[i:j], ws[i + 1:j])) else ""
     return ""
 
 
@@ -76,21 +161,45 @@ def nome_completo_dito(palavras: list, nome: str | None) -> tuple[str | None, in
     return f"{antes[0]} {str(nome).strip()}", vezes
 
 
-def com_nome_completo(texto: str, nome: str | None, completo: str | None, pedido: str = "") -> str:
-    """O texto com o nome da marca trocado pelo nome completo dito. O texto que o dono escreveu assim no pedido fica como ele escreveu."""
+_NO_LUGAR = {"no": "na", "do": "da", "ao": "à", "pro": "pra", "pelo": "pela"}                   # o nome como lugar: «no», «do», «ao»... e o par feminino
+_PAR = {**_NO_LUGAR, **{f: m for m, f in _NO_LUGAR.items()}}
+
+
+def genero_do_nome(palavras: list, completo: str | None) -> str | None:
+    """"m" ou "f", pelo artigo que a fala usa antes do nome completo («na Barbearia...»); None quando ela não usa ou varia. O «pra» não conta:
+    na fala ele serve aos dois."""
+    alvo, out = _fichas(completo), set()
+    ws = sorted(palavras, key=lambda w: float(w[0]))
+    for i in range(1, len(ws)):
+        if alvo and [p for w in ws[i: i + len(alvo)] for p in _fichas(w[2])][: len(alvo)] == alvo:
+            a = S.nu(ws[i - 1][2])
+            if a != "pra" and (a in _PAR or a in ("o", "a")):
+                out.add("m" if a in _NO_LUGAR or a == "o" else "f")
+    return out.pop() if len(out) == 1 else None
+
+
+def com_nome_completo(texto: str, nome: str | None, completo: str | None, pedido: str = "", genero: str | None = None) -> tuple[str, bool]:
+    """(o texto com o nome da casa como a fala o diz, dúvida?). Só troca onde o nome é LUGAR («PASSE NO MERCADO AZUL»), com o artigo do nome
+    completo. Perfil (@), endereço de site e o texto que o dono escreveu no pedido nunca mudam. Dúvida, sem troca: nome de uma palavra só (pode
+    ser a palavra comum: «ACABAMENTO NA NAVALHA») ou fala que não diz o artigo."""
     if not texto or not nome or not completo:
-        return texto
+        return texto, False
     a_mais = completo[: len(completo) - len(str(nome).strip())].strip()
-    if not a_mais or f" {' '.join(_fichas(texto))} " in f" {' '.join(_fichas(pedido))} ":
-        return texto
-    acha = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(p) for p in str(nome).split()) + r"(?!\w)", re.I)
+    if not a_mais or no_pedido(texto, pedido):
+        return texto, False
+    acha = re.compile(r"(?<![\w@#/.&-])(" + "|".join(_PAR) + r")(\s+[*~]?)(" + r"\s+".join(re.escape(p) for p in str(nome).split())
+                      + r")(?![\w@/&-]|\.\w)", re.I)
+    if not acha.search(texto):
+        return texto, False
+    if len(_fichas(nome)) < 2 or genero not in ("m", "f"):
+        return texto, True
 
     def por(m: re.Match) -> str:
-        antes = re.findall(r"[^\W_]+", texto[: m.start()])
-        if antes and S.nu(antes[-1]) == S.nu(a_mais):
-            return m[0]                                       # o texto já traz o nome inteiro
-        return f"{a_mais.upper() if m[0].isupper() else a_mais} {m[0]}"
-    return acha.sub(por, texto)
+        art = m[1].lower()
+        novo = art if (art in _NO_LUGAR) == (genero == "m") else _PAR[art]
+        novo = novo.upper() if m[1].isupper() else novo.capitalize() if m[1][0].isupper() else novo
+        return f"{novo}{m[2]}{a_mais.upper() if m[3].isupper() else a_mais} {m[3]}"
+    return acha.sub(por, texto), False
 
 
 # ---------------------------------------------------------------- o tempo do texto
@@ -205,6 +314,25 @@ def _resposta_da_vez(edl: dict, ws: list, L: list) -> list[str]:
     return []
 
 
+PISCA_S, ATRASA_S = 0.3, 0.2     # página de legenda mais curta que isto antes do texto grande só pisca; o texto espera por ela até ATRASA_S
+
+
+def sem_piscar(edl: dict) -> None:
+    """NO LUGAR: a palavra dita logo antes do texto grande ganhava página própria e ele entrava 0,12 s depois: piscava e ninguém lia. O texto
+    espera a página ter PISCA_S no ar, quando ainda sobra tempo para ele."""
+    from motor.etapas import camadas as CAM
+    grandes = [m for m in edl.get("motion") or [] if OV.texto_e_fala(m)]
+    if not grandes or not (edl.get("legendas") or {}).get("palavras"):
+        return
+    for c in OV.camadas_legenda(copy.deepcopy(edl)):
+        de, ate = float(c["de"]), float(c["ate"])
+        m = next((m for m in grandes if abs(float(m["de"]) - ate) < 0.045), None) if ate - de < PISCA_S - 1e-3 else None
+        novo = round(de + PISCA_S, 3)
+        if m is not None and 0 < novo - float(m["de"]) <= ATRASA_S and float(m["ate"]) - novo >= MINIMO:
+            CAM._mover_som(edl, m, novo)
+            m["de"] = novo
+
+
 def no_edl(edl: dict) -> list[str]:
     """NO LUGAR, no fim da resolução do filme do olhar de hoje: marca a régua nova (`overlay.tela_dita`), manda a linha quebrar pelo sentido
     e acerta o tempo dos textos grandes. -> avisos"""
@@ -212,4 +340,6 @@ def no_edl(edl: dict) -> list[str]:
     for m in edl.get("motion") or []:
         if isinstance(m, dict) and m.get("modelo") == "palavra_tela" and isinstance(m.get("props"), dict):
             m["props"]["semSolta"] = 2
-    return acertar_tempos(edl)
+    avs = acertar_tempos(edl)
+    sem_piscar(edl)
+    return avs

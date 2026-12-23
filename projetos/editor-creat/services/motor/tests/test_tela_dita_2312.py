@@ -156,6 +156,38 @@ def test_o_que_ainda_fica_sem_letra_vira_aviso_com_o_tempo():
     assert t.endswith("aqui na loja nova da rua") and _t(pal, "fresca") < a <= _t(pal, "aqui") < b
 
 
+def test_a_conferencia_so_espera_na_legenda_o_que_ela_desenha():
+    from motor.etapas.qa import olho_ia as OL
+    pal = _pal("a banda tocou até o sol nascer na praia | foi lindo demais", 0.9)
+    e = _edl(pal, [_tela("UMA NOITE PRA SEMPRE", 1.5, 2.7)])
+    desenha = " ".join(w["p"].lstrip("~").lower() for c in OV.camadas_legenda(copy.deepcopy(e)) for w in c["props"]["palavras"]).split()
+    espera = " ".join(x for _, _, x in OL._frases_legenda(e)).lower().split()
+    assert set(espera) <= set(desenha) and "tocou" not in espera and "lindo" in espera
+    q = next(x for x in OL.pontos_de_risco(e) if x["esperado"] and "UMA NOITE" in x["esperado"])
+    assert "legenda" not in q["esperado"]
+    # a palavra dita sob o texto e escrita quando ele sai é esperada na hora em que aparece
+    pal = _pal("temos a maminha de forno que é o corte macio | que rende muito")
+    m = _t(pal, "maminha")
+    e = _edl(pal, [_tela("MAMINHA DE FORNO", m - 0.1, _t(pal, "corte") - 0.02)])
+    a = min(a for a, _, x in OL._frases_legenda(e) if "corte" in x)
+    assert a >= e["motion"][0]["ate"] - 1e-3
+
+
+def test_a_palavra_de_antes_do_texto_grande_nao_pisca():
+    pal = [[0.2, 0.5, "olha", 0, 0], [0.5, 0.8, "só", 0, 0], [0.8, 1.1, "isso", 0, 0], [2.2, 2.33, "barba", 0, 3], [2.33, 2.7, "alinhada", 0, 0], [2.7, 3.1, "sempre", 0, 0],
+           [3.9, 4.2, "venha", 0, 3], [4.2, 4.5, "provar", 0, 0]]
+    e = _edl(pal, [_tela("ALINHADA SEMPRE", 2.23, 3.4)])
+    e["sfx"] = [{"t": 2.23, "som": "embaralha", "g": -12}]
+    dura = lambda x: [c["ate"] - c["de"] for c in OV.camadas_legenda(copy.deepcopy(x)) if any("barba" in w["p"].lower() for w in c["props"]["palavras"])]      # noqa: E731
+    so_tempo = copy.deepcopy(e)
+    so_tempo["origem"]["tela_dita"] = True
+    TT.acertar_tempos(so_tempo)
+    assert dura(so_tempo) and dura(so_tempo)[0] < 0.25         # o defeito: piscava
+    TT.no_edl(e)
+    m = e["motion"][0]
+    assert dura(e)[0] >= TT.PISCA_S - 0.01 and m["ate"] - m["de"] >= TT.MINIMO and e["sfx"][0]["t"] == m["de"] <= 2.33 + TT.ATRASA_S
+
+
 # ---------------------------------------------------------------- o texto diz o que a fala diz
 def test_texto_que_ninguem_diz_vira_o_trecho_dito_ou_desce_para_a_etiqueta():
     pal = _pal("fica show | bota pra grelhar e fica pronto")
@@ -164,23 +196,71 @@ def test_texto_que_ninguem_diz_vira_o_trecho_dito_ou_desce_para_a_etiqueta():
     assert TT.fala_do_texto("BOTA PRA GRELHAR", "bota pra grelhar", pal, de) is None
     assert TT.fala_do_texto("DIRETO NA CHAMA", "bota", pal, de) == ""          # uma palavra só não é frase
     assert TT.fala_do_texto("DIRETO NA CHAMA", "outra coisa", pal, de) == ""
-    # metade dita (com o diminutivo da fala) fica como a direção escreveu
+    # o pedaço que não se entende sozinho não vai para a tela
+    assert TT.fala_do_texto("DIRETO NA CHAMA", "quando eu", _pal("quando eu chego em casa cansado"), 0.0) == ""
+    assert TT.fala_do_texto("DIRETO NA CHAMA", "a carne fica", _pal("a carne fica macia demais na brasa"), 0.0) == ""
+    # metade dita (com o diminutivo da fala), ou sem fala embaixo que faça falta, fica como a direção escreveu
+    assert TT.fala_do_texto("DIRETO NA CHAMA", None, _pal("vem _ _ _ _ _ bota pra grelhar"), 0.0) is None
     assert TT.fala_do_texto("SAL NA GRELHA", "salzinho grosso", _pal("eu iria de salzinho grosso"), 0.8) is None
+
+
+@pytest.mark.parametrize("texto,na,fala,fica", [
+    ("3 CORTES POR 50", "leva três cortes", "leva três cortes por cinquenta reais", None),          # o número dito por extenso é o mesmo
+    ("20% OFF", "vinte por cento", "tudo com vinte por cento de desconto hoje", None),
+    ("2 CAIXAS", "duas caixas", "leva duas caixas de morango fresco", None),
+    ("LEVE 3 PAGUE 2", "leva três", "leva três bandejas de carne moída fresca", ""),
+    ("40% NA MAMINHA", "maminha maturada", "essa maminha maturada tem desconto grande", ""),
+    ("SÁBADO, 28/12, 9H", "nesse sábado", "nesse sábado tem festa na loja inteira", ""),
+    ("ENTREGA GRÁTIS", "chega na sua", "chega na sua casa rapidinho e quentinho", ""),
+    ("SÓ HOJE", "corre pra loja", "corre pra loja que acaba tudo rapidinho", ""),
+    ("SEM TAXA", "chega na sua", "chega na sua casa rapidinho e quentinho", ""),
+    ("RUA DAS FLORES", "vem visitar", "vem visitar nossa casa nova bonita", ""),
+    ("FRALDINHA", "essa aqui", "essa aqui fica macia demais na brasa", ""),
+    ("LEVE TRÊS PAGUE DOIS", "essa aqui", "essa aqui fica macia demais na brasa", "")])
+def test_oferta_data_e_condicao_nunca_viram_um_pedaco_de_fala(texto, na, fala, fica):
+    assert TT.fala_do_texto(texto, na, _pal(fala), 0.0) == fica
+
+
+def test_o_texto_que_o_dono_escreveu_e_o_de_filme_que_nao_vende_descem_inteiros():
+    pal = _pal("bota pra grelhar e fica pronto na hora")
+    f = lambda **k: TT.fala_do_texto("DIRETO NA CHAMA", "bota pra grelhar", pal, 0.0, **k)      # noqa: E731
+    assert f() == "BOTA PRA GRELHAR"
+    assert f(pedido="Escreve na tela «direto na chama», por favor") == "" and f(troca=False) == ""
+    assert f(pedido="quero a chama aparecendo") == "BOTA PRA GRELHAR"
+    assert TT.fala_do_texto("CHAMA DO SOL", "bota pra grelhar", pal, 0.0, nomes=("Casa do Sol",)) == ""
 
 
 # ---------------------------------------------------------------- o nome da loja
 def test_o_fecho_leva_o_nome_da_loja_como_a_fala_diz():
     pal = _pal("aqui no Novo Mercado Azul você acha _ só no Novo Mercado Azul")
     assert TT.nome_completo_dito(pal, "Mercado Azul") == ("Novo Mercado Azul", 2)
-    f = TT.com_nome_completo
-    assert f("PASSE NO AÇOUGUE DO MERCADO AZUL", "Mercado Azul", "Novo Mercado Azul") == "PASSE NO AÇOUGUE DO NOVO MERCADO AZUL"
-    assert f("SÓ NO NOVO MERCADO AZUL", "Mercado Azul", "Novo Mercado Azul") == "SÓ NO NOVO MERCADO AZUL"
+    assert TT.genero_do_nome(pal, "Novo Mercado Azul") == "m"
+    f = lambda t, pedido="", g="m": TT.com_nome_completo(t, "Mercado Azul", "Novo Mercado Azul", pedido, g)      # noqa: E731
+    assert f("PASSE NO AÇOUGUE DO MERCADO AZUL") == ("PASSE NO AÇOUGUE DO NOVO MERCADO AZUL", False)
+    assert f("SÓ NO NOVO MERCADO AZUL") == ("SÓ NO NOVO MERCADO AZUL", False)
     # o texto que o dono ditou no pedido fica
-    assert f("PASSE NO MERCADO AZUL", "Mercado Azul", "Novo Mercado Azul", "fecha com: passe no Mercado Azul, por favor") == "PASSE NO MERCADO AZUL"
+    assert f("PASSE NO MERCADO AZUL", "fecha com: passe no Mercado Azul, por favor") == ("PASSE NO MERCADO AZUL", False)
+    # sem o artigo na fala ninguém sabe se é «no» ou «na»: fica, com aviso
+    assert f("PASSE NO MERCADO AZUL", g=None) == ("PASSE NO MERCADO AZUL", True)
     # dito uma vez pelo nome curto, ou com outra palavra antes, o cadastro manda
     assert TT.nome_completo_dito(_pal("no Novo Mercado Azul _ no Mercado Azul"), "Mercado Azul") == (None, 2)
     assert TT.nome_completo_dito(_pal("no Novo Mercado Azul _ hoje Grande Mercado Azul"), "Mercado Azul")[0] is None
     assert TT.nome_completo_dito(_pal("venha no Mercado Azul _ Você Mercado Azul"), "Mercado Azul")[0] is None
+
+
+def test_o_nome_completo_nao_entra_em_perfil_site_nem_palavra_comum_e_leva_o_artigo_dele():
+    pal = _pal("aqui na Barbearia Bom Corte você relaxa _ só na Barbearia Bom Corte")
+    assert TT.nome_completo_dito(pal, "Bom Corte") == ("Barbearia Bom Corte", 2) and TT.genero_do_nome(pal, "Barbearia Bom Corte") == "f"
+    f = lambda t: TT.com_nome_completo(t, "Bom Corte", "Barbearia Bom Corte", "", "f")      # noqa: E731
+    assert f("CORTE NO BOM CORTE") == ("CORTE NA BARBEARIA BOM CORTE", False) and f("Agende pelo Bom Corte")[0] == "Agende pela Barbearia Bom Corte"
+    assert f("O FIM DE UM BOM CORTE") == ("O FIM DE UM BOM CORTE", False)
+    # nome de uma palavra só: pode ser a palavra comum, então só avisa; e perfil e site nunca mudam nem avisam
+    um = lambda t: TT.com_nome_completo(t, "Navalha", "Barbearia Navalha", "", "f")      # noqa: E731
+    assert um("ACABAMENTO NA NAVALHA") == ("ACABAMENTO NA NAVALHA", True)
+    for t in ("SIGA @navalha", "SIGA NO @navalha", "AGENDE EM navalha.com.br", "AGENDE NO navalha.com.br", "FIO DE NAVALHA", "#navalha"):
+        assert um(t) == (t, False)
+    dois = lambda t: TT.com_nome_completo(t, "bom corte", "Barbearia bom corte", "", "f")      # noqa: E731
+    assert dois("VEJA NO bom corte.com.br")[0] == "VEJA NO bom corte.com.br"
 
 
 # ---------------------------------------------------------------- como se escreve
@@ -205,9 +285,24 @@ def test_a_forma_falada_vira_a_escrita_no_texto_e_o_nome_proprio_fica():
 
 
 @pytest.mark.parametrize("fala", ["bota sal | ó você vai botar uma cebola", "bota sal | ó pra botar uma cebola", "ó aqui botar uma cebola do lado",
-                                  "bota sal | eu gosto de aqui botar uma cebola", "bota sal | o segredo é botar uma cebola"])
+                                  "bota sal | eu gosto de aqui botar uma cebola", "bota sal | o segredo é botar uma cebola",
+                                  "você compra pelo celular | aqui comprar é fácil demais", "todo mundo trabalha junto | ó aqui trabalhar é alegria",
+                                  "ela trabalha | agora trabalhar com isso é bom", "a gente janta | aí jantar fora é caro", "ela casa hoje | então casar é um sonho",
+                                  "ele malha | agora malhar cedo muda tudo", "olha só | então olhar de perto ajuda", "compra logo | ó aqui comprar um carro é fácil",
+                                  "compra logo | ó aqui comprar um carro na loja ajuda muito", "compra logo | olha comprar uma casa _ é um sonho",
+                                  "compra logo | ó aqui comprar um carro fazer um seguro é fácil",
+                                  "bota sal | aqui botar uma cebola do lado"])
 def test_infinitivo_de_verdade_fica(fala):
     assert OV.infinitivo_solto(_pal(fala)) == {}
+
+
+@pytest.mark.parametrize("fala", ["bota pra assar | ó aqui botar uma cebola do lado", "bota pra assar | olha botar um limão no peixe também",
+                                  "bota pra assar | ó aqui botar uma cebola do lado fazer um molho | é uma opção boa"])
+def test_a_ordem_dita_no_infinitivo_e_escrita_como_ordem(fala):
+    assert list(OV.infinitivo_solto(_pal(fala)).values()) == ["bota"]
+    # sem marca nenhuma, a maiúscula depois da pausa abre a frase; sem ela, o «é» é o verbo e o infinitivo fica
+    for e, sai in (("É", ["bota"]), ("é", [])):
+        assert list(OV.infinitivo_solto(_pal("bota pra assar | ó aqui botar uma cebola") + _pal(f"{e} uma opção", 2.7)).values()) == sai
 
 
 # ---------------------------------------------------------------- a linha quebra pelo sentido
@@ -374,14 +469,14 @@ def test_o_chromium_desenha_a_palavra_na_tela_onde_o_motor_mediu():
 
 
 # ---------------------------------------------------------------- pelo resolvedor inteiro
-def _pelo_resolvedor(hoje: bool):
+def _pelo_resolvedor(hoje: bool, mexe=None, falas=None, pedido="reel do Mercado Azul", nome="Mercado Azul", cliente="mercado-azul"):
     from b_sintetico import TRILHAS, analise, direcao
 
     from motor.etapas import catalogo
     from motor.etapas import resolvedor as R
     from motor.memoria.loja import Loja
     f = {"de": None, "ate": None, "corrigir": None, "imagem": "falante"}
-    falas = [(2.0, "aqui no Novo Mercado Azul tem carne para o seu churrasco"), (8.0, "coloca pra grelhar com calma e fica pronto na hora"), (14.0, "vem no Novo Mercado Azul")]
+    falas = falas or [(2.0, "aqui no Novo Mercado Azul tem carne para o seu churrasco"), (8.0, "coloca pra grelhar com calma e fica pronto na hora"), (14.0, "vem no Novo Mercado Azul")]
     clipe = analise(aid="a001", nome="20261118_101000.mov", falas=falas, dur=30.0)
     cat, _ = catalogo.montar([clipe], {"texto": "reel do Mercado Azul"}, "p_t")
     d = copy.deepcopy(direcao())
@@ -393,15 +488,17 @@ def _pelo_resolvedor(hoje: bool):
     d["fecho"] = {"cta": "PASSE NO AÇOUGUE DO MERCADO AZUL", "apoio": None, "arroba": None, "logo_cliente": "mercado-azul"}
     d["tipografia"] = {"par": "acougue_de_bairro"}
     d["linguagem"] = "bastidor_vivo"
+    if mexe:
+        mexe(d)
     loja = Loja()
 
     def existe(slug):
         return True
     existe.chave_logo = lambda slug: f"marcas/{slug}/logo.svg"
-    existe.listar = lambda: [{"slug": "mercado-azul", "nome": "Mercado Azul"}]
-    existe.ficha = lambda slug: {"slug": "mercado-azul", "nome": "Mercado Azul"}
-    return R.resolver(d, cat, [clipe], loja.modelo("evento-reel"), TRILHAS, vocabulario=loja.vocabulario(), cena_hoje=hoje, cliente="mercado-azul",
-                      marca_existe=existe, pedido={"texto": "reel do Mercado Azul", "cliente": "mercado-azul"}, nome_projeto="reel")
+    existe.listar = lambda: [{"slug": "mercado-azul", "nome": nome}]
+    existe.ficha = lambda slug: {"slug": "mercado-azul", "nome": nome}
+    return R.resolver(d, cat, [clipe], loja.modelo("evento-reel"), TRILHAS, vocabulario=loja.vocabulario(), cena_hoje=hoje, cliente=cliente,
+                      marca_existe=existe, pedido={"texto": pedido, **({"cliente": cliente} if cliente else {})}, nome_projeto="reel")
 
 
 def test_o_resolvedor_escreve_a_fala_e_o_nome_inteiro_so_no_filme_novo(dados):
@@ -414,3 +511,40 @@ def test_o_resolvedor_escreve_a_fala_e_o_nome_inteiro_so_no_filme_novo(dados):
     assert m["modelo"] == "palavra_tela" and texto(novo) == ["COLOCA PRA GRELHAR"] and any("a fala não diz isso ali" in a for a in novo["origem"]["avisos"])
     assert texto(velho) == ["DIRETO NA CHAMA"]
     assert not OV.fala_sem_letra(novo)
+
+
+def _texto(e):
+    return next((m["modelo"], str(m["props"].get("texto") or m["props"].get("titulo"))) for m in e["motion"] if m["id"].startswith("texto_"))
+
+
+@pytest.mark.parametrize("texto,na,fala,esperado", [
+    ("3 CORTES POR 50", "leva três cortes", "leva três cortes por cinquenta reais e volta feliz pra casa", ("palavra_tela", "3 CORTES POR 50")),
+    ("LEVE 3 PAGUE 2", "leva três", "leva três bandejas de carne moída fresca pra família", ("rotulo", "LEVE 3 PAGUE 2")),
+    ("SÁBADO, 28/12, 9H", "nesse sábado", "nesse sábado tem festa na loja inteira com muita música", ("rotulo", "SÁBADO, 28/12, 9H"))])
+def test_pelo_resolvedor_a_oferta_e_a_data_ficam_inteiras(dados, texto, na, fala, esperado):
+    def mexe(d):
+        d["blocos"][1]["texto_tela"] = [{"texto": texto, "na_palavra": na}]
+    e = _pelo_resolvedor(True, mexe, [(2.0, "aqui no Novo Mercado Azul tem carne para o seu churrasco"), (8.0, fala), (14.0, "vem no Novo Mercado Azul")],
+                         "reel com 3 cortes por 50, leve 3 pague 2, sábado 28/12 às 9h")
+    assert _texto(e) == esperado and not OV.fala_sem_letra(e)
+
+
+def test_pelo_resolvedor_o_texto_do_dono_e_o_do_filme_que_nao_vende_ficam_inteiros(dados):
+    e = _pelo_resolvedor(True, pedido="Reel do Mercado Azul. Escreve na tela \"DIRETO NA CHAMA\"")
+    assert _texto(e) == ("rotulo", "DIRETO NA CHAMA") and not OV.fala_sem_letra(e)
+
+    def evento(d):
+        d.update(tipo_video="evento", modelo="evento-reel")
+    e = _pelo_resolvedor(True, evento)
+    assert _texto(e) == ("rotulo", "DIRETO NA CHAMA") and not OV.fala_sem_letra(e)
+    assert _texto(_pelo_resolvedor(False, evento)) == ("palavra_tela", "DIRETO NA CHAMA")
+
+
+def test_pelo_resolvedor_o_perfil_no_fecho_nao_muda(dados):
+    def mexe(d):
+        d["fecho"]["cta"] = "SIGA @navalha"
+        d["blocos"][1]["texto_tela"] = [{"texto": "ACABAMENTO NA NAVALHA", "na_palavra": "acabamento na lâmina"}]
+    e = _pelo_resolvedor(True, mexe, [(2.0, "aqui na Barbearia Navalha tem corte para o seu estilo"), (8.0, "com acabamento na lâmina e toalha quente na hora"),
+                                      (14.0, "vem na Barbearia Navalha")], "reel da Navalha", "Navalha")
+    cta = " ".join(next(m for m in e["motion"] if m["id"] == "fecho")["props"]["cta"]).replace("*", "")
+    assert "@navalha" in cta and "Barbearia" not in cta and "BARBEARIA" not in _texto(e)[1]

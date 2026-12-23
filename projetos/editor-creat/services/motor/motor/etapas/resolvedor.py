@@ -1530,8 +1530,12 @@ class Resolvedor:
         from motor.etapas import texto_dito as TD
         from motor.etapas import texto_tela as TT
         completo, vezes = TT.nome_completo_dito(self._palavras_filme(L), nome)
-        novo = TT.com_nome_completo(texto, nome, completo, TD.texto_do_dono((getattr(self, "_dono_disse", None) or [{}])[0]))
-        if novo == texto:
+        novo, duvida = TT.com_nome_completo(texto, nome, completo, TD.texto_do_dono((getattr(self, "_dono_disse", None) or [{}])[0]),
+                                            TT.genero_do_nome(self._palavras_filme(L), completo))
+        if novo == texto and not duvida:
+            return texto
+        if duvida:
+            self.avisos.append(f"{onde} «{texto}»: a fala diz «{completo}»; confira o nome da loja")
             return texto
         if vezes < 2:
             self.avisos.append(f"{onde} «{texto}»: a fala diz «{completo}» (uma vez só); confira o nome da loja")
@@ -4572,11 +4576,15 @@ class Resolvedor:
                             forte = [x for x in tokens(tx) if len(x) > 2 and not palavra_fraca(x)]
                             if forte and all(x in dita for x in forte):
                                 modelo_tt = "palavra_tela"
-                        if self.cena_hoje and self._vende() and modelo_tt in ("palavra_tela", "palavra_cores"):
+                        if self.cena_hoje and modelo_tt in ("palavra_tela", "palavra_cores"):
                             # 23/12 (noite; «DIRETO PRO FORNO» por cima de «bota pra assar»): o texto grande que a fala não diz ali calava a legenda
-                            # da fala verdadeira. Vira o trecho dito em que a direção o prendeu; sem trecho que sirva, desce para a etiqueta
+                            # da fala verdadeira. No filme que vende a frase de efeito vira o trecho dito em que a direção a prendeu; o que informa
+                            # (oferta, data, condição), o que o dono escreveu e o texto dos outros filmes descem inteiros para a etiqueta
+                            from motor.etapas import texto_dito as TD
                             from motor.etapas import texto_tela as TT
-                            dito = TT.fala_do_texto(tx, na, self._palavras_filme(L), de, palavra_fraca)
+                            dito = TT.fala_do_texto(tx, na, self._palavras_filme(L), de, palavra_fraca, ate=min(ate, de + TIPO_DUR["palavra_tela"]),
+                                                    troca=self._vende(), pedido=TD.texto_do_dono((self._dono_disse or [{}])[0]),
+                                                    nomes=((getattr(self, "perfil", None) or {}).get("nome"),))
                             if dito is not None:
                                 self.avisos.append(f"texto de tela «{tx}» ({b['id']}): a fala não diz isso ali; " + (f"foi escrito o que ela diz, «{dito}»" if dito else "ficou na etiqueta do alto, e a legenda segue"))
                                 tx, modelo_tt = dito or tx, modelo_tt if dito else "rotulo"

@@ -537,20 +537,49 @@ def como_se_escreve(texto: str, ficam=()) -> str:
     return re.sub(r"[^\W\d_]+", por, texto)
 
 
+_OLHA = ("ó", "olha", "olhe")
+_ARTIGO = frozenset(("o", "a", "os", "as", "um", "uma", "uns", "umas"))
+_LIGA_NOME = frozenset(("de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "em", "com", "pra", "pro", "por"))
+_FIM_DA_ORDEM = frozenset(("aqui", "aí", "ali", "lá", "né", "também", "hoje", "agora", "gente", "pessoal"))
+_VERBO_DA_FRASE = frozenset(("não", "já", "era", "ficou", "ajuda", "custa", "vale", "muda", "faz", "dá"))
+
+
+def _so_o_objeto(ws: list, nus: list[str], L: list, M: list, k: int) -> bool:
+    """Depois da palavra k a oração tem só o objeto da ordem («uma batatinha do lado»), ou outra ordem igual emendada («fazer um molho»)?
+    Qualquer outra palavra pode ser o verbo da frase («aqui comprar um carro é fácil», «...na loja ajuda muito»), e aí o infinitivo está certo.
+    O verbo depois da pausa também conta («comprar uma casa... é um sonho»), a não ser que abra frase nova."""
+    abre = lambda x: S.maiuscula(ws[x][0]) and ws[x][1] - ws[x - 1][2] >= PAUSA_ORACAO      # noqa: E731 - a maiúscula depois da pausa abre frase («... É uma opção»)
+    j, fim = k + 1, next((x for x in range(k + 1, len(nus)) if L[x] >= 2 or abre(x)), len(nus))
+    while True:
+        if fim - j < 2 or nus[j] not in _ARTIGO:
+            return False
+        j += 2                                                # o artigo e o nome
+        while j < fim and nus[j] in _LIGA_NOME:
+            j += 2 if j + 1 < fim and nus[j + 1] not in _ARTIGO else 3
+        while j < fim and nus[j] in _FIM_DA_ORDEM:
+            j += 1
+        if j >= fim or not re.fullmatch(r"[^\W\d_]{2,}[aei]r", nus[j]):
+            break
+        j += 1
+    frase_nova = fim >= len(nus) or M[fim] >= 2 or S.fim_forte(ws[fim - 1][0]) or S.maiuscula(ws[fim][0])
+    return j == fim and (frase_nova or nus[fim] not in S.AUXILIAR | _VERBO_DA_FRASE)
+
+
 def infinitivo_solto(pal: list) -> dict[int, str]:
-    """{índice: a forma sem o «r»} do infinitivo que abre a oração como ordem («ó, aqui botar uma batatinha»). Só depois do chamado que o
-    anuncia («ó», «aqui», «aí», aberto por um limite de frase ou por «ó»/«olha»), sem auxiliar nem preposição antes, e quando a mesma fala
-    já disse o verbo sem o «r» («bota pra assar»): aí é o jeito de falar, e o texto escreve a ordem."""
+    """{índice: a forma sem o «r»} do infinitivo dito como ordem («ó, aqui botar uma batatinha do lado»). Infinitivo é português certo quase
+    sempre («aqui comprar é fácil», «agora malhar cedo muda tudo»), então vale só com tudo junto: o chamado «ó» ou «olha» na mesma oração, sem
+    auxiliar nem preposição antes; depois dele só o objeto (`_so_o_objeto`); e a mesma fala já disse o verbo sem o «r» («bota pra assar»)."""
     ws, out = [S._v(w) for w in pal], {}
-    L, nus = S.limites(ws, S.marcas_das_palavras(pal)), [S.nu(w[0]) for w in ws]
+    M = S.forcas_das_marcas(ws, S.marcas_das_palavras(pal))
+    L, nus = S.limites(ws, (), M), [S.nu(w[0]) for w in ws]
     for k in range(1, len(ws) - 1):
         v = nus[k]
         if not re.fullmatch(r"[^\W\d_]{2,}ar", v) or L[k] >= 2 or L[k + 1] >= 2 or nus[k - 1] not in _CHAMA - {"e"}:
             continue
         a = k - 1
-        while a > 0 and L[a] < 2 and nus[a] not in ("ó", "olha", "olhe") and nus[a - 1] in _CHAMA:
+        while a > 0 and L[a] < 2 and nus[a] not in _OLHA and nus[a - 1] in _CHAMA:
             a -= 1
-        if not (a == 0 or L[a] >= 2 or nus[a] in ("ó", "olha", "olhe")):
+        if not set(nus[a:k]) & set(_OLHA) or not _so_o_objeto(ws, nus, L, M, k):
             continue
         if not any(nus[j] == v[:-1] and abs(ws[j][1] - ws[k][1]) <= FALA_PERTO_S for j in range(len(ws)) if j != k):
             continue
@@ -1053,16 +1082,31 @@ def tempos_ditos_na_tela(edl: dict) -> set[float]:
         return set()
 
 
+def _palavras_e_cartoes(edl: dict) -> tuple[list, list, list]:
+    """(as palavras da legenda depois das limpezas de texto, os cartões que a cobrem, as marcas de sentido), como o desenho as recebe."""
+    pal = sorted((edl.get("legendas") or {}).get("palavras") or [], key=lambda w: w[0])
+    marcas = marcas_de_sentido(edl) if pal else []
+    if pal:
+        pal = sem_destaque_de_oferta(edl, sem_gaguejo(sem_hesitacao(sem_contagem_do_filme(edl, pal, marcas), marcas)))
+    return pal, sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA), marcas
+
+
+def palavras_desenhadas(edl: dict) -> list:
+    """As palavras que a legenda do filme novo (`tela_dita`) desenha, no tempo em que aparecem: sem as que um texto de tela escreve ou esconde, e a
+    dita sob o texto grande na hora em que ele sai. É o que a conferência pode esperar ver na faixa da legenda (`qa/olho_ia._frases_legenda`)."""
+    pal, cartoes, marcas = _palavras_e_cartoes(edl)
+    return sorted(fora_da_tela(edl, pal, cartoes, marcas)[0], key=lambda w: float(w[0])) if pal else []
+
+
 def fala_sem_letra(edl: dict) -> list[tuple[float, float, str]]:
     """[(de, ate, o que é dito)] dos trechos de fala do filme novo com duas palavras de conteúdo ou mais que nem a legenda nem outro texto escreve:
     quem vê sem som perde a frase. É aviso, com o tempo, para quem confere o filme."""
-    pal = sorted((edl.get("legendas") or {}).get("palavras") or [], key=lambda w: w[0])
-    if not pal or not tela_dita(edl):
+    if not tela_dita(edl):
         return []
-    marcas = marcas_de_sentido(edl)
-    pal = sem_destaque_de_oferta(edl, sem_gaguejo(sem_hesitacao(sem_contagem_do_filme(edl, pal, marcas), marcas)))
-    cartoes = sorted((float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if isinstance(m, dict) and m.get("modelo") in COBRE_LEGENDA)
+    from motor.etapas.texto_tela import ditas_com_numero
+    pal, cartoes, marcas = _palavras_e_cartoes(edl)
     escrita = {round(float(w[0]), 3) for w in fora_da_tela(edl, pal, cartoes, marcas, adiadas={})[0]} | tempos_ditos_na_tela(edl)
+    escrita |= ditas_com_numero(edl, pal)
     out, grupo = [], []
     for w in [*pal, None]:
         if w is not None and round(float(w[0]), 3) not in escrita:
