@@ -88,6 +88,12 @@ class Meta:
 _META: dict = {}
 
 
+def montagem_de_hoje(edl: dict | None) -> bool:
+    """23/12 (noite): o jeito de montar desta entrega (transição, mix, efeito do que se vê) só vale para o EDL encaixado com ela. `cena_hoje` já existia
+    desde a manhã: o filme feito com aquela marca monta de novo igual."""
+    return bool(((edl or {}).get("origem") or {}).get("montagem_hoje"))
+
+
 def meta(arq: pathlib.Path | str) -> Meta:
     arq = str(arq)
     st = os.stat(arq)

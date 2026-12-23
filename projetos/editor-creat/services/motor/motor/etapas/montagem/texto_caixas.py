@@ -126,10 +126,19 @@ def _palavras_gancho(linha: str) -> list[dict]:
     return out
 
 
+def da_letra(props: dict) -> bool:
+    """23/12: a camada está com a letra do filme (contorno grosso, sem placa: `daLetra` de gancho.js e rotulo.js)."""
+    return bool(props.get("letra") and props.get("corContorno")) and corte_ou(props, "fonte", ANTON) != ANTON
+
+
+def gancho_centrado(props: dict) -> bool:
+    return da_letra(props) and bool(props.get("centro"))
+
+
 def tamanho_gancho(props: dict, W: int = W_PADRAO) -> list[float]:
     """Corpo (px) de cada linha do título, a conta do gancho.js (ajustar na largura útil, entre 34 e `maximo`)."""
     x0 = props.get("x", ZONA["margem"])
-    larg = min(W * float(props.get("largura") or 0.84), W - x0 - ZONA["direita"] - 8)
+    larg = (W - ZONA["direita"] - ZONA["esquerda"] - 28) if gancho_centrado(props) else min(W * float(props.get("largura") or 0.84), W - x0 - ZONA["direita"] - 8)
     troca = props.get("troca") or None
     fonte = corte_ou(props, "fonte", ANTON)
     out = []
@@ -163,14 +172,26 @@ def _vaos_gancho(props: dict, tams: list[float], gap: float) -> list[float]:
         ps = _palavras_gancho(ln)
         txt = " ".join(w["t"] for w in ps) + (f" {troca.get('para', '')}." if troca else "") + ("." if any(w["ponto"] for w in ps) else "")
         a, d = (v / 100 for v in _tinta(txt.upper(), F, 100))
-        fora = traco_estilo(px, {"contorno": 0.08}) / 2
+        fora = traco_estilo(px, {"contorno": 0.13, "tetoTraco": 28} if da_letra(props) else {"contorno": 0.08}) / 2
         out.append(max(gap, math.floor(pe + (a - base) * px + fora + gap + 0.5)))
         pe = (d - (0.92 - base)) * px + fora
     return out[1:]
 
 
+def batidas_do_titulo(props: dict) -> list[list[str]]:
+    """As linhas de cada tempo do título (kit: gancho.js, `batidas`), ou [] quando ele fica inteiro na tela."""
+    bs, ls = props.get("batidas") or [], list(props.get("linhas") or [])
+    if len(bs) < 2 or sum(int(b["n"]) for b in bs) != len(ls) or props.get("troca"):
+        return []
+    fins = [sum(int(b["n"]) for b in bs[:k + 1]) for k in range(len(bs))]
+    return [ls[a:b] for a, b in zip([0, *fins], fins)]
+
+
 def caixa_gancho(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
-    """(x0, y0, x1, y1) do título do gancho com as cantoneiras, em px do quadro."""
+    """(x0, y0, x1, y1) do título do gancho com as cantoneiras, em px do quadro. Título em batidas: a caixa que cabe todas."""
+    if (gr := batidas_do_titulo(props)):
+        cs = [caixa_gancho({**props, "batidas": None, "linhas": ls}, W, H) for ls in gr]
+        return min(c[0] for c in cs), min(c[1] for c in cs), max(c[2] for c in cs), max(c[3] for c in cs)
     tams = tamanho_gancho(props, W)
     gap = float(props.get("entrelinha") or 6)
     linhas = sum(t * 0.92 for t in tams) + sum(_vaos_gancho(props, tams, gap))
@@ -184,6 +205,8 @@ def caixa_gancho(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[flo
     alta = (lambda t: t) if fonte == ANTON else str.upper      # com fonte própria a medida é a da caixa alta que vai à tela
     larg = max([largura(alta(" ".join(w["t"] for w in _palavras_gancho(ln))), fonte, t) for ln, t in zip(props.get("linhas") or [], tams)] or [0])
     top = round(yc - alt_kit / 2)
+    if gancho_centrado(props):
+        x0 = (ZONA["esquerda"] + W - ZONA["direita"] - larg) / 2
     return (x0 - GANCHO_FOLGA, top - GANCHO_FOLGA, x0 + larg + GANCHO_FOLGA, top + alt_real + GANCHO_FOLGA)
 
 
@@ -228,7 +251,7 @@ def _palavras_cineticas(props: dict) -> list[dict]:
             continue
         i = float(w.get("i", 0))
         f = float(w.get("f", i + 0.25))
-        cruas.append({"t": t if cru else _na_caixa(t, cx_k if chave else cx_p), "b": t, "i": i, "f": f if f > i else i + 0.25, "chave": chave})
+        cruas.append({"t": t if cru else _na_caixa(t, cx_k if chave else cx_p), "b": t, "i": i, "f": f if f > i else i + 0.25, "chave": chave, "cor": bool(w.get("cor"))})
     cruas.sort(key=lambda w: w["i"])
     return cruas
 
@@ -252,7 +275,8 @@ def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
     cruas = _palavras_cineticas(props)
     brutas = [{"t": w["b"], "i": w["i"], "f": w["f"], "chave": w["chave"]} for w in cruas]
     pags: list[list[dict]] = []
-    for a, b in S.faixas(brutas, por, True, props.get("marcas") or ()):
+    inteira = props.get("inteira") and props.get("fonte") and brutas       # 23/12: a página vem pronta do motor
+    for a, b in [[0, len(brutas)]] if inteira else S.faixas(brutas, por, True, props.get("marcas") or ()):
         if all(S.vazia(w["t"]) for w in brutas[a:b]):
             continue                                   # página só de palavras vazias não é desenhada
         pags.append(_unidades(cruas[a:b]))
@@ -265,6 +289,17 @@ def paginas_cineticas_kit(props: dict) -> list[list[dict]]:
 AR_RETA = 0.1          # 23/12: o ar a mais no espaço dentro da unidade (word-spacing do kit) com `reta` e a Inter Black apertada
 
 
+def _mede_unidade(props: dict, F: str, tam: float, ls: float, ar: float):
+    """(a largura de uma unidade, o vão entre duas) da letra comum, a conta de `medirU` de legenda_cinetica.js: com `vao` ou `escalaCor` (a letra
+    do filme) cada palavra é medida no corpo dela, com o mesmo vão dentro e fora da cola."""
+    proprio = F != INTER_BLACK
+    vao = tam * (float(props["vao"]) if proprio and props.get("vao") is not None else 0.32)
+    esc = float(props.get("escalaCor") or 1) if proprio else 1.0
+    if proprio and (props.get("vao") is not None or esc != 1.0):
+        return (lambda u: sum(largura(x["t"], F, tam * (esc if x.get("cor") else 1.0), ls) for x in u["partes"]) + vao * (len(u["partes"]) - 1)), vao
+    return (lambda u: largura(u["t"], F, tam, ls) + ar * tam * u["t"].count(" ")), vao
+
+
 def largura_maior_cinetica(props: dict) -> float:
     """22/12 (piso de leitura): a largura, em px a 100 px de corpo, da unidade comum mais larga da camada (a chave tem a conta dela).
     O overlay usa para o piso do tamanho nunca passar da largura útil."""
@@ -272,12 +307,13 @@ def largura_maior_cinetica(props: dict) -> float:
     ls = -0.035 if F == INTER_BLACK else _em(props.get("espaco"))
     ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
     pags = paginas_cineticas_kit(props)
-    textos = [w["t"] for pag in pags for w in pag if not w["chave"]]
+    mede, vao = _mede_unidade(props, F, 100.0, ls, ar)
+    larguras = [mede(w) for pag in pags for w in pag if not w["chave"]]
     if props.get("semSolta"):                            # 23/12: o artigo ou a preposição sempre cabe com a palavra seguinte
         from motor.etapas.montagem import sentido as S
         ws = [[x for w in pag if not w["chave"] for x in w["partes"]] for pag in pags]
-        textos += [f"{a['t']} {b['t']}" for pag in ws for a, b in zip(pag, pag[1:]) if S.solta(a["b"])]
-    return max((largura(t, F, 100, ls) + 100 * ar * t.count(" ") for t in textos), default=0.0)
+        larguras += [mede({"t": f"{a['t']} {b['t']}", "partes": [a, b]}) for pag in ws for a, b in zip(pag, pag[1:]) if S.solta(a["b"])]
+    return max(larguras, default=0.0)
 
 
 def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float) -> list[dict]:
@@ -291,7 +327,7 @@ def _em_linhas_inteiras(pag: list[dict], mede, vao: float, larg: float) -> list[
 
         def da_linha(a, b, ws=ws):
             us = _unidades(ws[a:b])
-            return sum(mede(u["t"]) for u in us) + vao * (len(us) - 1)
+            return sum(mede(u) for u in us) + vao * (len(us) - 1)
         for a, b in [[0, 1]] if k >= 0 and lado and lado[0] is pag[k] else S.linhas([w["b"] for w in ws], da_linha, larg):
             nova += [{**u, "linha": r} for u in _unidades(ws[a:b])]
             r += 1
@@ -315,12 +351,13 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
     ls, lsK = (-0.035, -0.055) if F == INTER_BLACK else (_em(props.get("espaco")), _em(props.get("espacoChave"), _em(props.get("espaco"))))
     balanco = (0.0 if props.get("reta") else 0.7) if F == INTER_BLACK or props.get("balanco") is None else float(props["balanco"])
     gira = 0.0 if F == INTER_BLACK else max(-4.0, min(4.0, float(props.get("inclinar") or 0)))
-    hb, passo, degrau, folgaK, vao = tam * 1.08, tam * 1.12, (0.0 if props.get("reta") else tam * 0.22), tam * 0.12, tam * 0.32
+    hb, passo, degrau, folgaK = tam * 1.08, tam * float((props.get("entrelinha") if F != INTER_BLACK else None) or 1.12), (0.0 if props.get("reta") else tam * 0.22), tam * 0.12
     ar = AR_RETA if props.get("reta") and F == INTER_BLACK else 0.0
+    mede, vao = _mede_unidade(props, F, tam, ls, ar)
     out = []
     pags = paginas_cineticas_kit(props)
     if props.get("semSolta"):
-        pags = [_em_linhas_inteiras(pag, lambda t: largura(t, F, tam, ls) + ar * tam * t.count(" "), vao, larg) for pag in pags]
+        pags = [_em_linhas_inteiras(pag, mede, vao, larg) for pag in pags]
     for n, pag in enumerate(pags):
         k = next((j for j, w in enumerate(pag) if w["chave"]), -1)
         sk = tamK
@@ -336,7 +373,7 @@ def layout_cinetica(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> list[d
                     linha, fora = float(cortes()[FK]["sobe"]) - 0.12, traco_estilo(sk, props) / 2
                     w["ar"] = (max(0.0, (ta - linha) * sk + fora), max(0.0, (td - (0.96 - linha)) * sk + fora))
             else:
-                w["w"], w["h"] = largura(w["t"], F, tam, ls) + ar * tam * w["t"].count(" "), hb
+                w["w"], w["h"] = mede(w), hb
 
         def em_linhas(ws):
             linhas = []
@@ -440,7 +477,7 @@ _FLUXO = {"legenda": (0.12, 1.22, 0.0, 0.0), "legenda_adesivo": (0.26, 1.18, 0.0
 
 def traco_estilo(px: float, props: dict) -> int:
     """O traço (px) do contorno de um estilo com fonte própria (tracoEstilo de kit/destaque.js): metade fica fora da letra."""
-    return min(20, max(8, math.floor(px * float(props.get("contorno") or 0.055) + 0.5)))
+    return min(int(props.get("tetoTraco") or 20), max(8, math.floor(px * float(props.get("contorno") or 0.055) + 0.5)))
 
 
 def _entrelinha(pag: list[dict], fora: float, pe: float) -> float:
@@ -650,7 +687,7 @@ def linhas_rotulo(props: dict, W: int = W_PADRAO) -> int:
     x = max(ZONA["esquerda"], min(float(props.get("x", 60)), W - ZONA["direita"] - 260))
     fonte = corte_ou(props, "fonte", INTER_BLACK)
     esp = 0.03 if fonte == INTER_BLACK else 0.01
-    util = (W - ZONA["direita"] - x) - 75
+    util = (W - ZONA["direita"] - x) - (45 if da_letra(props) else 75)
     n, linha = 1, ""
     for palavra in str(props.get("titulo", "")).split():
         tenta = f"{linha} {palavra}".strip()
@@ -668,7 +705,7 @@ def caixa_rotulo(props: dict, W: int = W_PADRAO) -> tuple[float, float, float, f
     fonte = corte_ou(props, "fonte", INTER_BLACK)
     n = linhas_rotulo(props, W)
     # título que quebra ocupa o cartão inteiro (até a zona segura) e uma linha a mais de altura
-    w = (W - ZONA["direita"] - x) if n > 1 else 18 + 16 + 14 + largura(str(props.get("titulo", "")), fonte, tam, 0.03 if fonte == INTER_BLACK else 0.01) + 22
+    w = (W - ZONA["direita"] - x) if n > 1 else 18 + (0 if da_letra(props) else 16 + 14) + largura(str(props.get("titulo", "")), fonte, tam, 0.03 if fonte == INTER_BLACK else 0.01) + 22
     h = 28 + n * tam * 1.21 + ((3 + float(props.get("tamSub") or 18) * 1.3) if props.get("sub") else 0)
     return (x, y, min(W - ZONA["direita"], x + w), y + h)
 
@@ -740,13 +777,15 @@ def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tup
     na zona segura. A caixa inclui o respiro (pd) das linhas."""
     cru = str(props.get("texto") or "").strip().upper()
     L, R = ZONA["esquerda"] + 14, W - ZONA["direita"] - 14
-    larg, cx = R - L, (L + R) / 2
     F = corte_ou(props, "fonte", ANTON)
+    com_realce = bool(props.get("letra")) and F != ANTON and props.get("realce") is not None      # 23/12: a letra do filme (palavra_tela.js)
+    larg, cx = (R - L) * (0.96 if com_realce else 1.0), (L + R) / 2
+    corpo = lambda i, n: 0.75 if com_realce and n > 1 and props["realce"] != "tudo" and i != props["realce"] else 1.0       # noqa: E731
     h100 = max(1e-6, _alt_desenho("H", F, 100))
     alvo = int(float(props.get("altura") or 0.09) * H / (h100 / 100))
 
     def cabe(ls):
-        return int(min((larg * 0.98) / 1.08 / max(1e-6, largura(s, F, 100) / 100) for s in ls))
+        return int(min((larg * 0.98) / 1.08 / max(1e-6, corpo(i, len(ls)) * largura(s, F, 100) / 100) for i, s in enumerate(ls)))
     linhas = [s.strip() for s in cru.split("|") if s.strip()][:2] if "|" in cru else [cru]
     medido = bool(re.match(r"^#[0-9a-fA-F]{6}$", str(props.get("contorno") or "")))     # 23/12: cor medida (o contorno grosso)
     if len(linhas) == 1 and cabe(linhas) < alvo * 0.8 and " " in cru:
@@ -758,12 +797,13 @@ def caixa_palavra_tela(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tup
         linhas = min(pares,
                      key=lambda par: max(largura(par[0], F, 100), largura(par[-1], F, 100)))
     px = min(alvo, cabe(linhas))
-    pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.12 if medido else 0.09}) if F != ANTON or medido else 0)
-    alt = sum(_alt_desenho(s, F, px) for s in linhas) + vao * (len(linhas) - 1)
+    pd, vao = round(px * 0.05), round(px * 0.1) + (traco_estilo(px, {"contorno": 0.18, "tetoTraco": 36} if com_realce else {"contorno": 0.12 if medido else 0.09}) if F != ANTON or medido else 0)
+    alt = sum(_alt_desenho(s, F, px * corpo(i, len(linhas))) for i, s in enumerate(linhas)) + vao * (len(linhas) - 1)
     topo = round(H * float(props.get("y") or 0.7) - alt / 2)
-    topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * 0.06)))
-    w = max(largura(s, F, px) for s in linhas)
-    return (cx - w / 2 - pd, topo - pd, cx + w / 2 + pd, topo + alt + pd)
+    topo = max(ZONA["topo"] + 16, min(topo, H - ZONA["base"] - 16 - alt - round(px * (0.3 if com_realce else 0.06))))      # (o pulo de entrada e o giro ficam na zona)
+    w = max(largura(s, F, px * corpo(i, len(linhas))) for i, s in enumerate(linhas))
+    cx4 = (cx - w / 2 - pd, topo - pd, cx + w / 2 + pd, topo + alt + pd)
+    return _girado(cx4, 2.5) if com_realce and "?" not in cru else cx4
 
 
 def caixa_palavra_cores(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:

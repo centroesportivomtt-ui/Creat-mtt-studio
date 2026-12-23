@@ -562,6 +562,8 @@ def fecho_de_cliente(m: dict, perfil: dict, logo: str | None) -> list[str]:
         # véu: a logo do cliente (de qualquer cor) e o convite leem sobre qualquer plano, como o fecho com logo_cliente fazia
         novo = {"cta": cta or [perfil.get("nome", "").upper()], "apoio": apoio, "arroba": arroba, "logo": logo,
                 "larguraLogo": perfil.get("largura_logo") or 440, "veu": True}
+        if p.get("vende"):                                   # 23/12: o fecho grande do anúncio (resolvedor) passa por aqui de novo quando a marca é aplicada
+            novo.update({k: p[k] for k in ("vende", "larguraLogo", "alturaLogo", "yLogo", "y", "icone") if k in p})
         m["props"] = {k: v for k, v in novo.items() if v is not None}
         return avisos
     linhas = [str(x) for x in (cta or [])] or [perfil.get("nome", "").upper()]

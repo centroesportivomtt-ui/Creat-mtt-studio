@@ -27,6 +27,7 @@ ARQ = Path(__file__).with_name("linguagens.json")
 # (decisão dele, não padrão); "punch_auge" só vale no bloco do AUGE marcado (trilha.drop_em ou função de auge).
 CAMERAS = ("parado", "afastar", "punch_auge", "deriva", "troca_eixo")
 FECHOS = ("logo", "texto", "nenhum")
+FECHO_VENDE_S = 3.2                   # 23/12: o anúncio de cliente que o dono aprovou fecha em 3,2 s: logo grande e o convite lido inteiro
 FECHO_MAX_S = 2.0                     # regra do dono (onda 4/5): fecho de no máximo 2 s, com movimento
 FECHO_NENHUM_CAUDA = 0.3              # sem fecho: só um respiro depois da última fala
 FUNCOES_AUGE = ("climax", "clímax", "virada", "auge", "drop", "pico")
@@ -448,9 +449,11 @@ def legenda_estilo(lg: dict, pedido: dict | None, estilo_direcao: str | None) ->
     return {"familia": fam, "estilo": LEGENDA_FAMILIA_ESTILO.get(fam, "padrao"), "cor": cor, "peso": peso}, avisos
 
 
-def musica(lg: dict, trilha: dict | None) -> tuple[float, dict, list[str]]:
-    """(ganho_db, ducking, avisos): o volume pedido na direção (`trilha.volume_db`, dentro de MUSICA_DB) ou o da linguagem."""
-    mix = lg.get("mix") or {}
+def musica(lg: dict, trilha: dict | None, hoje: bool = False) -> tuple[float, dict, list[str]]:
+    """(ganho_db, ducking, avisos): o volume pedido na direção (`trilha.volume_db`, dentro de MUSICA_DB) ou o da linguagem. `hoje` (filme
+    novo): a linguagem que vende toca a música mais alto e a baixa menos sob a fala (`mix.hoje`): no aprovado ela empurra o filme inteiro (a
+    pausa fica 7,7 dB abaixo da fala; aqui ficava 12). A voz segue 9 dB acima na faixa dela (mix.mixar)."""
+    mix = {**(lg.get("mix") or {}), **((lg.get("mix") or {}).get("hoje") or {} if hoje else {})}
     duck = dict(mix.get("ducking") or {"db": 10, "desce": 0.4, "sobe": 0.55})
     ganho = float(mix.get("musica_db", -14))
     avisos = []

@@ -225,6 +225,18 @@ def _cos(a, b) -> float | None:
     return None if na < 1e-9 or nb < 1e-9 else float(a @ b / (na * nb))
 
 
+def com_rosto_na_tela(cruz: list[tuple[dict, float, float]], vistos: list[float] | None) -> list[tuple[dict, float, float]]:
+    """Função pura (23/12): os cruzamentos só no tempo em que o rosto aparece (a amostra e um passo para cada lado). O take que começa
+    em quem segura o produto e desce para o produto era reprovado pela fala dita DEPOIS, com o rosto já fora do quadro."""
+    janelas: list[list[float]] = []
+    for t in sorted(vistos or []):
+        if janelas and t - PASSO_AMOSTRA <= janelas[-1][1] + 1e-6:
+            janelas[-1][1] = t + PASSO_AMOSTRA
+        else:
+            janelas.append([t - PASSO_AMOSTRA, t + PASSO_AMOSTRA])
+    return [(v, max(a, j0), min(b, j1)) for v, a, b in cruz for j0, j1 in janelas if min(b, j1) - max(a, j0) >= CRUZAMENTO_MIN_S]
+
+
 def fala_na_tela(c, p: dict, cruz: list[tuple[dict, float, float]]) -> dict | None:
     """15/12: quem fala aparece falando outra coisa no take `p`? `cruz` = [(peça de voz, a, b)] cruzamentos fora de sincronia.
     -> {"fala": bool, "motivo"} ou None (não medido: sem as fontes, áudio que não se lê, voz no take sem como identificar)."""
@@ -335,7 +347,7 @@ def medir_rosto(c, det, ts: list[float]) -> dict:
     if not lidos:
         return {"fracao": None, "quadro": None, "seguidas": 0, "larguras": [], "primeiro_plano": None}
     grandes = [w for w in larguras if w >= ROSTO_MIN]
-    return {"fracao": com / lidos, "quadro": (melhor[1], melhor[2]), "seguidas": sequencia_max(tt, marcas), "larguras": larguras,
+    return {"fracao": com / lidos, "quadro": (melhor[1], melhor[2]), "seguidas": sequencia_max(tt, marcas), "larguras": larguras, "vistos": [t for t, r in zip(tt, marcas) if r],
             "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
 
 
@@ -373,7 +385,7 @@ def medir_rosto_de(caixas_t: dict, ts: list[float]) -> dict:
     if not lidos:
         return {"fracao": None, "quadro": None, "seguidas": 0, "larguras": [], "primeiro_plano": None}
     grandes = [w for w in larguras if w >= ROSTO_MIN]
-    return {"fracao": com / lidos, "quadro": (melhor[1], None), "seguidas": sequencia_max(tt, marcas), "larguras": larguras,
+    return {"fracao": com / lidos, "quadro": (melhor[1], None), "seguidas": sequencia_max(tt, marcas), "larguras": larguras, "vistos": [t for t, r in zip(tt, marcas) if r],
             "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
 
 
@@ -522,7 +534,7 @@ def rosto_pela_analise(p: dict, ts: list[float], analise: dict | None, W: int, H
     if not lidos:
         return vazio
     grandes = [w for w in larguras if w >= ROSTO_MIN]
-    return {"fracao": com / lidos, "quadro": None, "seguidas": sequencia_max(tt, marcas), "larguras": larguras,
+    return {"fracao": com / lidos, "quadro": None, "seguidas": sequencia_max(tt, marcas), "larguras": larguras, "vistos": [t for t, r in zip(tt, marcas) if r],
             "primeiro_plano": max(grandes) if len(grandes) * 2 > len(larguras) else None}
 
 
@@ -557,7 +569,7 @@ def checar_antes_do_render(c, analises: dict | None = None) -> dict:
         na_tela = f_i is not None and (f_i >= FRACAO_ROSTO_MIN or int(seguidas.get(i) or 0) >= SEGUIDAS_ROSTO_MIN or primeiro.get(i) is not None)
         if not na_tela or (cob_i.get("olhar") in OLHARES and str(cob_i.get("assunto") or "").strip()):
             continue
-        cruz = [(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]]
+        cruz = com_rosto_na_tela([(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]], med[i].get("vistos"))
         try:
             fala_tela[i] = fala_na_tela(c, pid[i], cruz)
         except Exception:  # noqa: BLE001 - medida que quebra: fica para a conferência completa
@@ -641,7 +653,7 @@ def checar(c, detector=None):
         na_tela = f_i is not None and (f_i >= FRACAO_ROSTO_MIN or int(seguidas.get(i) or 0) >= SEGUIDAS_ROSTO_MIN or primeiro.get(i) is not None)
         if not na_tela or (cob_i.get("olhar") in OLHARES and str(cob_i.get("assunto") or "").strip()):
             continue
-        cruz = [(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]]
+        cruz = com_rosto_na_tela([(vid[x["voz"]], x["a"], x["b"]) for x in cruzamentos([pid[i]], vozes, deltas) if not x["sincronizado"]], med[i].get("vistos"))
         try:
             fala_tela[i] = fala_na_tela(c, pid[i], cruz)
         except Exception:  # noqa: BLE001 - medida que quebra: régua antiga (não passa calado)

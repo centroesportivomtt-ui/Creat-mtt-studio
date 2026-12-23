@@ -144,10 +144,19 @@ PALAVRA_PX = 31          # letras da mesma tinta a até ~30 px na horizontal sã
 
 
 def sem_contornos(perto: list) -> list:
-    """As máscaras de cada tinta sem os componentes que são contorno de outra tinta (ver o bloco acima)."""
+    """As máscaras de cada tinta sem os componentes que são contorno de outra tinta (ver o bloco acima).
+    23/12 (a letra do filme, contorno de 9 a 10 px): com contorno grosso as duas tintas estão a menos de 12 px uma da outra, cada uma passava
+    por contorno da outra e as duas saíam da conta (nada medido, ou o contorno medido contra a cena). Quem está cercado de tinta a 3 e 4 px de
+    distância é a letra; o contorno tem a cena do lado de fora."""
     import cv2
     if len(perto) < 2:
         return perto
+    todas = np.any(perto, axis=0)
+
+    def cercada(comp) -> bool:
+        c = comp.astype(np.uint8)
+        anel = (cv2.dilate(c, np.ones((9, 9), np.uint8)) > 0) & ~(cv2.dilate(c, np.ones((5, 5), np.uint8)) > 0)
+        return bool(anel.any()) and float(todas[anel].mean()) >= 0.9
     dist = [cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 3) for m in perto]
     out = []
     for i, m in enumerate(perto):
@@ -156,7 +165,7 @@ def sem_contornos(perto: list) -> list:
         for k in range(1, n):
             comp = lab == k
             if any(j != i and float((dist[j][comp] <= CONTORNO_PX).mean()) >= 0.9 and perto[j].sum() >= 0.2 * comp.sum()
-                   for j in range(len(perto))):
+                   for j in range(len(perto))) and not cercada(comp):
                 limpo &= ~comp
         out.append(limpo)
     return out

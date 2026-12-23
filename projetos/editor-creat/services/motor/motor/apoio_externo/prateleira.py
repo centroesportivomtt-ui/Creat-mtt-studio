@@ -37,6 +37,7 @@ RE_SHA = re.compile(r"^[0-9a-f]{64}$")
 DESCANSO_S = 3 * 86400
 DESCANSO_REDE_S = 1800
 USOS_MAX = 2000
+ZOOM_MAX = 1.45                                             # mais que isto, com a câmera andando, amolece a imagem de 1080
 TERMO_MAX = 5                                              # palavras do maior termo
 _TRAVA = threading.Lock()
 
@@ -125,6 +126,18 @@ def foco(ref) -> tuple[float, float]:
     """O centro do assunto: é em volta dele que o recorte da tela e o zoom acontecem."""
     m = item(ref)
     return (float(m["cx"]), float(m["cy"])) if m else (0.5, 0.5)
+
+
+def aperto(ref) -> float:
+    """23/12: quanto a câmera já começa fechada em volta do assunto. No vídeo do sal, metade do quadro em pé eram potes desfocados."""
+    return max(1.0, min(ZOOM_MAX, float((item(ref) or {}).get("zoom") or 1.0)))
+
+
+def comeco(ref) -> float | None:
+    """O segundo do vídeo em que o que a ficha promete está na tela (o sal caindo, as ervas saindo da tábua), marcado por quem olhou o vídeo. None: a
+    conta do preparo escolhe pelo movimento."""
+    x = (item(ref) or {}).get("ini")
+    return float(x) if x is not None else None
 
 
 def nome_da_fonte(ref) -> str:
@@ -348,21 +361,56 @@ NOTA_PERTO = 1.5                                           # a imagem que é mai
 
 # 23/12 (açougue v23 contra o filme feito à mão): o que dá fome é a ação (a mão que tempera, a fumaça na grelha, o vinho caindo na taça); depois a
 # comida pronta; por último a coisa parada. A descrição da ficha (`pt`) diz qual é
-_RE_ACAO = re.compile(r"\b(sendo|\w{3,}(?:ando|endo|indo)|derramad\w+|fumaca|vapor|labaredas?|chamas?|faiscas|brasa viva|chapa quente|pinca|maos?)\b")
+_RE_ACAO = re.compile(r"\b(sendo|\w{3,}(?:ando|endo|indo)|derramad\w+|caindo|fumaca|vapor|labaredas?|chamas?|faiscas|brasa viva|chapa quente|pinca|maos?)\b")
 _RE_PRONTA = re.compile(r"\b(assad|grelhad|dourad|frit|crocant|suculent|gratinad|derretid)\w*\b")
 
 
 def apetite(m: dict) -> int:
-    """0 = a imagem mostra a ação (ou é vídeo); 1 = a comida pronta; 2 = a coisa parada."""
+    """0 = a imagem mostra a ação; 1 = a comida pronta, ou o vídeo sem ação na descrição; 2 = a coisa parada."""
     pt = norm(m.get("pt"))
-    return 0 if m.get("tipo") == "video" or _RE_ACAO.search(pt) else 1 if _RE_PRONTA.search(pt) else 2
+    return 0 if _RE_ACAO.search(pt) else 1 if m.get("tipo") == "video" or _RE_PRONTA.search(pt) else 2
+
+
+# comidas que são o mesmo assunto na tela: num filme de carne, sal caindo na costela serve; sal caindo no salmão, não
+_ASSUNTOS = (frozenset(("carne", "carne_crua", "bife", "corte_boi", "picanha", "costela", "porco", "churrasco", "espeto", "linguica", "carne_moida", "marinada")),
+             frozenset(("frango", "peru", "frango_frito", "marinada")), frozenset(("peixe", "camarao", "sushi")))
+
+
+def _vale_no_filme(assunto) -> set[str]:
+    return set(assunto or ()) | {x for g in _ASSUNTOS if g & set(assunto or ()) for x in g}
+
+
+def comida_da_vez(palavras) -> list[str]:
+    """23/12 (o tempero do peru saiu com a mão num bife cru): o produto de que a fala está tratando na última destas palavras, isto é, a última carne,
+    ave ou peixe que ela nomeou. Lista de um só, ou vazia."""
+    return next(([c] for *_, c in reversed(coisas_ditas(list(palavras), comida=None)) if any(c in g for g in _ASSUNTOS)), [])
+
+
+def _fora_do_assunto(m: dict, c: str, assunto) -> bool:
+    """A imagem responde a «sal», mas o que ela mostra é uma comida de que este filme não trata?"""
+    if not assunto or m["conceitos"][0] == c:
+        return False
+    vale = _vale_no_filme(assunto)
+    return any(x not in vale and x != c for x in m["conceitos"] if any(x in g for g in _ASSUNTOS))
+
+
+_PRATOS = frozenset(x for g in _ASSUNTOS for x in g) - {"marinada"} | {"pizza", "pao", "bolo", "hamburguer", "ovo", "macarrao", "lasanha", "salada", "doces", "biscoito", "sorvete",
+                                                                        "cachorro_quente", "sanduiche", "croissant", "salgados", "sopa", "arroz", "feijao", "frios"}
+
+
+def _outro_prato(m: dict, c: str, da_vez) -> bool:
+    """A fala está no peru: «tempero» e «bota pra assar» não mostram bife, ovo nem pizza. A refeição («ceia») é a mesa inteira: fica com a regra dela."""
+    if not da_vez or catalogo()["conceitos"].get(c, {}).get("so_com"):
+        return False
+    vale = _vale_no_filme(da_vez)
+    return any(x in _PRATOS and x not in vale and x != c for x in m["conceitos"])
 
 
 def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal_vale: bool = False) -> list[dict]:
     """Os itens que servem para a frase, melhor primeiro. `usados` = refs já no filme. Entre os que servem quase igual
     (até NOTA_PERTO da melhor), o que nenhum filme usou vem antes, primeiro o que mostra a ação (`apetite`); usados todos, o de há mais
     tempo (a mesma imagem não vira a de todo filme); depois a nota, e o resto é sorteado pelo projeto. O que este filme já usou continua sendo o dele. `natal_vale` = quem pergunta não sabe a palavra falada (`responde`
-    sobre o EDL já montado): a imagem com cara de Natal não é barrada por isso."""
+    sobre o EDL já montado): a imagem com cara de Natal não é barrada por isso. `x.assunto` (23/12) = os conceitos que o filme inteiro diz."""
     cs, principal = entender(x)
     if not principal:
         return []
@@ -378,7 +426,7 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal
     pede = _pede(x, principal)
     for m in cat["por"].get(onde, []):
         meus = set(m["conceitos"])
-        if not _mostra(m, pede) or m["id"] in usados or meus & vende or ("natal" in meus and not de_natal):
+        if _fora_do_assunto(m, onde, x.get("assunto")) or _outro_prato(m, onde, x.get("da_vez")) or not _mostra(m, pede) or m["id"] in usados or meus & vende or ("natal" in meus and not de_natal):
             continue
         if float(est["fora"].get(m["id"]) or 0) > agora:
             continue
@@ -388,8 +436,15 @@ def candidatos(x: dict, *, projeto: str, cfg=None, usados=(), produtos=(), natal
         sorte = hashlib.sha1(f"{projeto}:{m['id']}".encode()).hexdigest()
         out.append((nota, quando, sorte, m))
     melhor = max((nota for nota, *_ in out), default=0.0)
-    return [m for *_, m in sorted(out, key=lambda t: (melhor - t[0] > NOTA_PERTO, (t[1] > 0) - (t[1] < 0) if melhor - t[0] <= NOTA_PERTO else 0,
-                                                      apetite(t[3]) if t[1] == 0 else 0, t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
+    # entre duas ceias, a do filme de peru é a do assado, não a do pão; entre dois churrascos, o do filme de contrafilé é o do bife
+    dito, comidas = set(x.get("assunto") or ()), set((cat["conceitos"].get("ceia") or {}).get("so_com") or ())
+    vale = _vale_no_filme(dito)
+    longe = lambda m: (m["conceitos"][0] != onde, len(comidas & set(m["conceitos"]) - vale), len(comidas & set(m["conceitos"]) - dito), -len(dito & set(m["conceitos"]))) if dito else ()      # noqa: E731
+    # 23/12 (o filme feito à mão tem 14 cenas de comida em vídeo; o do editor, 4 fotos): o vídeo que é disto vem antes de qualquer foto
+    # (não vale para o ambiente: em «mão escrevendo» só «mão» é conhecida, e o vídeo de mãos dadas não é disto)
+    video = lambda nota, m: m["tipo"] == "video" and "a" not in _classe(principal) and (m["conceitos"][0] == onde or melhor - nota <= NOTA_PERTO)      # noqa: E731
+    return [m for *_, m in sorted(out, key=lambda t: (not video(t[0], t[3]), melhor - t[0] > NOTA_PERTO, (t[1] > 0) - (t[1] < 0) if melhor - t[0] <= NOTA_PERTO else 0,
+                                                      apetite(t[3]) if t[1] <= 0 else 0, longe(t[3]), t[1] if melhor - t[0] <= NOTA_PERTO else 0, -t[0], t[1], t[2]))]
 
 
 def responde(ref, x: dict, produtos=()) -> str:
@@ -430,6 +485,80 @@ def achado(m: dict) -> dict:
             "dur": m.get("dur"), "licenca": m["licenca"], "autor": m.get("autor") or f["nome"], "pagina": m["pagina"], "tags": m.get("en") or "", "ia": False,
             "sha256": m["sha256"], "declaracao_url": f["declaracao"],
             "variantes": [{"url": m["url"], "w": m["w"], "h": m["h"], "mb": round(m["bytes"] / (1 << 20), 1)}]}
+
+
+# a fala diz a ação, e a prateleira guarda a coisa: «bota pra assar» é forno, «jogou, temperou» é tempero
+_VERBOS = {v: c for c, vs in {"forno": "assar assa assando assado assada assou", "temperos": "tempera temperou temperando tempere",
+                                    "churrasco": "grelhar grelhou grelhando", "cortar": "corta cortou cortado fatiado fatiou"}.items() for v in vs.split()}
+# de sentido fraco, só a cozinha: «massa», «hora», «conta» e «caminho» na fala quase nunca são a coisa
+_DE_COZINHA = frozenset(("forno", "cortar", "cozinhar", "marinada", "fogo", "mesa_posta", "salgados"))
+_FIM_FALADO = re.compile(r"z?inh[ao]s?$|z?a(?:o|os)$")
+
+
+def _como_se_escreve(w: str, conhece: frozenset) -> str:
+    """«temperozinho», «salzinho» e «churrascão» ditos na fala são tempero, sal e churrasco. Palavra que o dicionário já tem («salsinha»,
+    «coxinha», «limão») e a que não vira nenhuma conhecida ficam como estão."""
+    if w in conhece:
+        return w
+    d = _FIM_FALADO.sub("", w)
+    if d == w or len(d) < 3:
+        return w
+    d = d[:-2] + "c" if d.endswith("qu") else d
+    return next((x for x in (d, d + "o", d + "a", d + "e") if x in conhece), w)
+
+
+# comida sem `parte` na ficha do conceito
+_COMIDAS = frozenset(("churrasco", "brasa", "carne_crua", "costela", "espeto", "batata_frita", "ceia", "cerveja", "panela", "frigideira", "fogao", "cafe_da_manha", "carne_moida", "frango_frito",
+                      "cachorro_quente", "sanduiche", "chimichurri", "pure", "lasanha", "croissant", "sopa", "drinque", "sushi", "corte_boi", "couve_flor", "molho", "refrigerante", "cha",
+                      "doces")) | _DE_COZINHA
+# «calça vinho», «blusa café», «cor chocolate», «esmalte uva»: é a cor da peça, não a comida
+_TEM_COR = frozenset(_tokens("cor tom calca blusa camisa camiseta vestido saia short bermuda jaqueta casaco sapato tenis bolsa sandalia cinto roupa look batom esmalte cabelo parede "
+                             "tinta sofa cadeira cortina tecido couro"))
+
+
+def _de_comer(c: str) -> bool:
+    return c in _COMIDAS or catalogo()["conceitos"].get(c, {}).get("parte") in ("comida", "planta")
+
+
+def _e_cor(toks: list[str], i: int) -> bool:
+    return any(t in _TEM_COR for t in toks[max(0, i - 2):i]) and (i < 1 or toks[i - 1] not in _DE)
+
+
+def filme_de_comida(palavras, pedido: dict | None = None) -> bool | None:
+    """23/12: o filme é de comida? Quem diz primeiro é o pedido (o ramo do cliente); sem ele, a fala que nomeia duas comidas diferentes. None: não se sabe."""
+    from motor.etapas import tipografia
+    ramos = tipografia.assuntos_do_filme(pedido)
+    if ramos:
+        return "comida" in ramos
+    return True if len({c for *_, c in coisas_ditas(list(palavras), comida=None) if _de_comer(c)}) >= 2 else None
+
+
+def coisas_ditas(palavras: list, comida: bool | None = True) -> list[tuple[int, int, str]]:
+    """23/12: tudo o que a fala nomeia e a prateleira mostra, na ordem: [(1a palavra, quantas, conceito)]. Ao contrário de `busca_na_fala`,
+    vale também a cozinha (forno, cortar, cozinhar); gente, lugar e sentimento não. «pós-ceia» não é a ceia.
+    `comida` (ver `filme_de_comida`): só no filme de comida «corta» é faca e «assa» é forno; no filme de outro ramo nem o nome de comida vale
+    (a barbearia que corta não é alho na tábua). None = não se sabe: vale a coisa, não a ação. Comida que é cor («blusa café») nunca vale."""
+    cat, toks, dono = catalogo(), [], []
+    conhece = frozenset(t for chave in cat["indice"]["pt"] for t in chave)
+    for i, w in enumerate(palavras):
+        for t in _palavras(w) if not norm(w).startswith(("pos ", "pre ", "pos-", "pre-")) else ["-"]:
+            toks.append(_raiz(_como_se_escreve(t, conhece) if _raiz(t) not in conhece else t))
+            dono.append(i)
+    termos: dict = {}
+    _ler(" ".join(toks), termos=termos)
+    lidas = {j for i, (n, _) in termos.items() for j in range(i, i + n)}
+    if comida:
+        termos.update({i: (1, _VERBOS[t]) for i, t in enumerate(toks) if t in _VERBOS and i not in lidas and _VERBOS[t] in cat["conceitos"]})
+    out = []
+    for i, (n, c) in sorted(termos.items()):
+        x = cat["conceitos"][c]
+        if n == 1 and toks[i].startswith("temperad"):          # «já vem temperado» é como o produto é, não alguém temperando
+            continue
+        if _de_comer(c) and (comida is False or _e_cor(toks, i)) or c in _DE_COZINHA and not comida:
+            continue
+        if (not _classe(c) or c in _DE_COZINHA) and (cat["por"].get(c) or x.get("parente")):
+            out.append((dono[i], dono[min(len(dono), i + n) - 1] - dono[i] + 1, c))
+    return out
 
 
 def busca_na_fala(texto) -> dict | None:

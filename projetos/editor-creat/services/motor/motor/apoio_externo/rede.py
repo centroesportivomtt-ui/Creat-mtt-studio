@@ -24,7 +24,7 @@ HOSTS = ("pixabay.com", "pexels.com", "commons.wikimedia.org", "upload.wikimedia
          # 22/12: de onde a prateleira da casa baixa (prateleira.json). O endereço r2.dev inteiro é o depósito de fotos do Foodiesfeed
          "pub-aaa82e9851064d22b954c3ebbafc9ae6.r2.dev", "isorepublic.com", "negativespace.co", "freestocks.org")
 UM_POR_VEZ = ("wikimedia.org", "openverse.org")         # etiqueta dos dois: uma requisição por vez
-RECUSA_S = 6 * 3600.0                                   # 403 de um deles (identificação genérica recusada): descansa, ninguém insiste
+RECUSA_S = 6 * 3600.0                                   # 403 (identificação genérica recusada): o site descansa, ninguém insiste
 # onde a página de um item pode morar (vai para o relatório de licenças e para a tela): fora daqui, o endereço fica vazio
 PAGINAS = (*HOSTS, "flickr.com", "wikipedia.org", "foodiesfeed.com")
 
@@ -130,7 +130,7 @@ class Rede:
                 # Pexels manda a hora da virada (epoch), não os segundos que faltam
                 self.recuar(host, espera - time.time() if espera > 1e9 else espera or None)
                 raise Recuo(f"{host} respondeu {e.code}: pediu para esperar") from None
-            if e.code == 403 and trava:
+            if e.code == 403:                                    # 23/12: era só dos abertos; no site dos vídeos cada ficha descansava 3 dias e a foto nem era tentada
                 self.recuar(host, RECUSA_S)
                 raise Recuo(f"{host} recusou o acesso (403): descansa") from None
             raise ErroRede(f"{host} respondeu {e.code}") from None

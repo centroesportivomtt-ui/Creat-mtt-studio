@@ -435,7 +435,10 @@ def medir_fecho(edl: dict, diffs=None, passo: float = 0.25) -> dict | None:
     fe = fecho_ate_o_fim(edl)
     if fe is None:
         return None
-    out = {"t0": round(fe[0], 2), "dur": round(fe[1] - fe[0], 2), "longo": fe[1] - fe[0] > LIMITE_FECHO_S + FOLGA_FECHO_S}
+    from motor.etapas.linguagens import FECHO_VENDE_S
+    vende = any(m.get("id") == "fecho" and (m.get("props") or {}).get("vende") for m in edl.get("motion") or [])      # 23/12: anúncio de cliente
+    limite = FECHO_VENDE_S if vende else LIMITE_FECHO_S
+    out = {"t0": round(fe[0], 2), "dur": round(fe[1] - fe[0], 2), "longo": fe[1] - fe[0] > limite + FOLGA_FECHO_S}
     if diffs is not None and len(diffs):
         mexe = np.asarray(diffs) >= LIMIAR_MOV
         maior, run = 0, 0

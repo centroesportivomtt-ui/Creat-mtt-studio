@@ -48,7 +48,8 @@ def _caixa(m: dict, W: int, H: int) -> tuple[int, int, int, int] | None:
             caixa = (40, cy - 0.6 * hc, 1040, cy + 0.6 * hc)
         else:
             w = float(p.get("larguraLogo") or 620)
-            caixa = (540 - 0.55 * w, 576 - 0.35 * w, 540 + 0.55 * w, 576 + 0.35 * w)
+            cy, meia = 1920 * float(p.get("yLogo") or 0.30), min(0.35 * w, 0.5 * float(p.get("alturaLogo") or 1e9))
+            caixa = (540 - 0.55 * w, cy - meia, 540 + 0.55 * w, cy + meia)
     else:
         return None
     x0, y0, x1, y1 = caixa

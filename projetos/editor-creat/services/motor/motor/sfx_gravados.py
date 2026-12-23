@@ -62,6 +62,15 @@ PAPEIS = {
     "risco": ("papel", "whoosh_curto"),
     "fecho": ("sino", "whoosh_longo", "impacto"),
 }
+# 23/12 (açougue v23: 13 dos 24 efeitos eram lápis, caneta, baralho e folha, num filme de carne): o papel só toca em filme que fala de papel,
+# e o texto entra com sopro e toque seco. Em filme de comida, até dois textos ganham o som da casa: a faca na chaira
+PAPEIS_HOJE = {**PAPEIS, "texto": ("whoosh_curto", "pop", "roupa_toque"), "embaralha": ("whoosh_curto", "clique"), "risco": ("whoosh_curto",),
+               "corte_seco": ("camera", "clique", "pop")}
+ASSUNTOS = (("papel", r"livros?|cadernos?|escola|aulas?|curso|contratos?|documentos?|cartas?|escritorio|papelaria|jornal|assinatura"),
+            ("comida", r"carnes?|churras\w*|temper\w*|ceia|receitas?|cozinha|picanha|contrafile|costela|linguica|frango|peixe|acougue|padaria|pao|paes|bolos?|pizza|feijao|almoco|jantar"))
+FAMILIA_MAX = 3                                        # da mesma família no filme, antes de passar para a seguinte
+_ESTRANHO = re.compile(r"bullet|spell|evil|soldier|magic|fight|laser|zombie", re.I)
+DA_CASA, DA_CASA_MAX, DA_CASA_CADA_S = {"comida": "afiar_faca"}, 2, 20.0
 SOM_PAPEL = {"whoosh_curto": "troca_rapida", "abre": "troca_larga", "impacto": "impacto", "chip": "chip", "cta": "fecho",
              "embaralha": "embaralha", "risco": "risco"}
 FX_PAPEL = {"whip": "troca_rapida", "chicote": "troca_rapida", "zoom_blur": "troca_rapida", "mascara": "troca_larga", "aba71": "troca_larga",
@@ -147,10 +156,18 @@ def clima_do_filme(origem: dict | None, blocos: list | None = None) -> str:
     return "pancada" if media >= 3.8 else ("calmo" if media <= 2.0 else "medio")
 
 
-def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: str = "medio", evitar=()) -> dict:
+def assunto(texto: str) -> str:
+    """Do que o filme fala, para os efeitos de texto não saírem de outro mundo: "papel", "comida" ou "" (nada especial)."""
+    t = _plano_texto(texto)
+    n = {k: len(re.findall(rf"\b(?:{r})\b", t)) for k, r in ASSUNTOS}
+    k = max(n, key=n.get)
+    return k if n[k] >= 2 else ""
+
+
+def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: str = "medio", evitar=(), sobre: str | None = None) -> dict:
     """Escolhe a gravação de cada som, NO LUGAR (`c["real"]`). Nunca a mesma gravação duas vezes no filme enquanto a família
     tiver outra; vizinhos nunca da mesma biblioteca+nome-base (três variações do mesmo sopro em seguida soam iguais).
-    Devolve {"vestidos", "sem_gravacao", "papeis": {papel: n}}."""
+    `sobre` (filme novo): o `assunto` do filme; None = as famílias de antes. Devolve {"vestidos", "sem_gravacao", "papeis": {papel: n}}."""
     rel = {"vestidos": 0, "sem_gravacao": 0, "papeis": {}}
     banco = lista()
     if not ligado() or not banco:
@@ -161,20 +178,31 @@ def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: s
     evitar = {int(x) for x in evitar or ()}
     usados: dict[int, int] = {}
     ultimo_grupo: dict[str, str] = {}
+    papeis = PAPEIS if sobre is None or sobre == "papel" else PAPEIS_HOJE
+    da_familia: dict[str, int] = {}
+    casa = [e for e in banco.get("foley") or [] if e.get("c") == DA_CASA.get(sobre or "")]
+    da_casa: list[float] = []
     ordem = sorted(range(len(sfx)), key=lambda i: (float(sfx[i].get("t") or 0), i))
     for n, i in enumerate(ordem):
         c = sfx[i]
         papel = papel_do_item(c, motion or [])
         rel["papeis"][papel] = rel["papeis"].get(papel, 0) + 1
         melhor = None
-        for k, fam in enumerate(PAPEIS[papel]):
+        t = float(c.get("t") or 0)
+        if casa and papel in ("texto", "embaralha") and len(da_casa) < min(DA_CASA_MAX, len(casa)) and (not da_casa or t - da_casa[-1] >= DA_CASA_CADA_S):
+            melhor = (0.0, casa[(len(da_casa) + int(2 * _sorteio(semente, "casa"))) % len(casa)], "foley")
+            da_casa.append(t)
+        for k, fam in enumerate(papeis[papel] if melhor is None else ()):
             for e in banco.get(fam) or []:
                 eid = int(e["id"])
+                if sobre is not None and _ESTRANHO.search(e["n"]):
+                    continue
                 if len(usados) >= MAX_NO_FILME and eid not in usados:
                     continue
                 fora = max(0.0, lo - e["e"], e["e"] - hi)
                 nota = (usados.get(eid, 0) * 10 + (3.0 if eid in evitar else 0.0) + (1.5 if ultimo_grupo.get(fam) == e.get("gr") else 0.0)
-                        + fora * 4 + k * 0.55 + _sorteio(semente, papel, n, eid))
+                        + fora * 4 + k * 0.55 + _sorteio(semente, papel, n, eid)
+                        + (0.0 if sobre is None or len(papeis[papel]) < 2 else 1.2 * (da_familia.get(fam, 0) // FAMILIA_MAX)))
                 if melhor is None or nota < melhor[0]:
                     melhor = (nota, e, fam)
         if melhor is None:
@@ -184,6 +212,7 @@ def vestir(sfx: list, motion: list | None = None, *, semente: str = "", clima: s
         _, e, fam = melhor
         usados[int(e["id"])] = usados.get(int(e["id"]), 0) + 1
         ultimo_grupo[fam] = e.get("gr")
+        da_familia[fam] = da_familia.get(fam, 0) + 1
         c["real"] = {"id": int(e["id"]), "familia": fam, "papel": papel, "nome": e["n"][:60]}
         rel["vestidos"] += 1
     return rel
@@ -204,6 +233,7 @@ CONCEITOS = (
     ("abrir_lata", r"abrindo (?:a )?lat\w*|latinha|opening (?:a )?can"),
     ("gelo", r"gelo|\bice\b"),
     ("cafe", r"cafe\w*|expresso|coffee|espresso"),
+    ("pratos", r"servindo (?:o |a )?(?:assado|assada|comida|prato|refeicao)"),      # travessa, não garrafa
     ("servir_bebida", r"servindo|enchendo o copo|suco|refrigerante|cerveja|vinho|bebida\w*|drink\w*|pour\w*|juice|beer|wine|soda"),
     ("pratos", r"mesa posta|mesa de natal|ceia|jantar|almoco|pratos?|talher\w*|dinner|lunch|table setting|feast|plates?|cutlery"),
     ("panela", r"panelas?|cozinhando|fogao|cooking|stove|saucepan"),
@@ -251,6 +281,10 @@ _RE_CONCEITOS = tuple((k, re.compile(rf"\b(?:{r})\b")) for k, r in CONCEITOS)
 EVENTOS = frozenset({"abrir_lata", "abrir_garrafa", "brinde", "gelo", "beijo", "foto", "martelo", "ovo", "balao", "porta", "moedas"})
 APOIO_G_EVENTO, APOIO_G_TEXTURA = -11.0, -15.0     # medido no filme de referência: evento 5 a 15 dB abaixo da fala, textura 13 a 20
 MAX_APOIOS = 16
+# 23/12: o som da comida e do fogo é ouvido, não adivinhado. No filme aprovado a energia acima de 5 kHz sobe 18 a 21 dB no corte e fica entre -26
+# e -32 dB; aqui, com ganho fixo, sumia debaixo da música (batata -46, brasa -51). O nível passa a ser o do que se ouve no filme pronto
+CHIADO = frozenset({"sal", "afiar_faca", "faca", "grelha", "brasa", "fritura", "panela"})
+AGUDO_DB = -29.0
 
 
 def _plano_texto(x) -> str:
@@ -270,12 +304,20 @@ def conceito_de(*textos) -> str | None:
     return None
 
 
+def _da_prateleira(ident) -> str | None:
+    """O que a imagem da prateleira MOSTRA (a frase de quem olhou o arquivo), e não a palavra que a chamou."""
+    from motor.apoio_externo import prateleira
+    return (prateleira.item(ident) or {}).get("pt") if ident else None
+
+
 def vestir_apoios(edl: dict) -> int:
     """Refaz os sons dos planos de apoio que vieram de fora (`planos[].origem == "apoio"`), NO LUGAR. Sai da lista de planos a cada
     montagem: plano que o conserto tirou ou moveu leva o som junto. Devolve quantos planos ganharam som."""
     antes = edl.get("sfx") or []
     outros = [c for c in antes if (c.get("real") or {}).get("papel") != "foley"]
     planos = [p for p in edl.get("planos") or [] if isinstance(p, dict) and p.get("origem") == "apoio" and not p.get("janela")]
+    from motor.etapas.montagem.comum import montagem_de_hoje
+    hoje = montagem_de_hoje(edl)
     novos: list[dict] = []
     if ligado() and planos and por_conceito():
         sem = str(edl.get("projeto") or "")
@@ -285,18 +327,21 @@ def vestir_apoios(edl: dict) -> int:
             res = p.get("reserva") or {}
             lic = (((edl.get("fontes") or {}).get(p.get("fonte")) or {}).get("licenca") or {}) if isinstance(edl.get("fontes"), dict) else {}
             et = p.get("etiqueta") if isinstance(p.get("etiqueta"), dict) else {"pt": p.get("etiqueta")}
-            k = conceito_de(et.get("pt"), et.get("en"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
+            visto = (_da_prateleira(lic.get("id")),) if hoje else ()        # «tempero» na fala e uma faca picando alho na tela: o som é o da faca
+            k = conceito_de(*visto, et.get("pt"), et.get("en"), res.get("busca"), res.get("busca_en"), lic.get("nome"))
             dur = float(p.get("t1") or 0) - float(p.get("t0") or 0)
             if k is None or dur < 0.3 or len(novos) >= MAX_APOIOS:
                 continue
             if ultimo is not None and ultimo[0] == k and float(p["t0"]) - ultimo[1]["t"] - ultimo[1]["dur"] < 0.06 and k not in EVENTOS:
                 ultimo[1]["dur"] = round(float(p["t1"]) - ultimo[1]["t"], 3)          # dois planos de brasa colados: um som só, sem emenda
                 continue
-            e = min(por_conceito()[k], key=lambda e: (usados.get(int(e["id"]), 0), _sorteio(sem, k, p.get("id"), e["id"])))
+            # 23/12: a faca antiga dá um golpe surdo a cada 1,2 s; a nova corta em ritmo. Filme de antes fica com a dele
+            servem = [e for e in por_conceito()[k] if e.get("so") != ("antes" if hoje else "hoje")]
+            e = min(servem, key=lambda e: (usados.get(int(e["id"]), 0), _sorteio(sem, k, p.get("id"), e["id"])))
             usados[int(e["id"])] = usados.get(int(e["id"]), 0) + 1
             ev = k in EVENTOS
             c = {"t": round(float(p["t0"]), 3), "som": "ar_sala", "g": APOIO_G_EVENTO if ev else APOIO_G_TEXTURA, "pan": 0, "dur": round(dur, 3),
-                 "real": {"id": int(e["id"]), "familia": "foley", "papel": "foley", "nome": e["n"][:60]}}
+                 "real": {"id": int(e["id"]), "familia": "foley", "papel": "foley", "nome": e["n"][:60], **({"agudo": AGUDO_DB} if hoje and k in CHIADO else {})}}
             novos.append(c)
             ultimo = (k, c)
     if novos or len(outros) != len(antes):
@@ -311,8 +356,11 @@ def pasta(cfg=None) -> pathlib.Path:
 
 
 def _arquivo(e: dict, cfg=None) -> pathlib.Path:
-    assin = hashlib.sha1(json.dumps([VERSAO, e["a"], e["p"], e["b"], e["g"]]).encode()).hexdigest()[:8]
+    assin = hashlib.sha1(json.dumps([VERSAO, e["a"], e["p"], e["b"], e["g"], *e.get("golpes", ())]).encode()).hexdigest()[:8]
     return pasta(cfg) / f"{int(e['id'])}_{assin}.flac"
+
+
+GOLPE_S = 0.36
 
 
 def cortar(x: np.ndarray, sr: int, e: dict) -> np.ndarray:
@@ -326,6 +374,12 @@ def cortar(x: np.ndarray, sr: int, e: dict) -> np.ndarray:
         x = resample_poly(x, SR // d, int(sr) // d, axis=0)
     a, p, b = (int(round(float(e[k]) * SR)) for k in ("a", "p", "b"))
     y = np.array(x[max(0, a):max(a + 1, min(len(x), b))], np.float64)
+    if e.get("golpes"):                                               # golpes soltos na gravação viram um corte em ritmo: um a cada GOLPE_S, na mão
+        y = np.zeros((int(SR * GOLPE_S * len(e["golpes"])), 2))
+        for k, t in enumerate(e["golpes"]):
+            i = int((k * GOLPE_S + 0.03 * (k % 2)) * SR)
+            z = x[int((t - (p - a) / SR) * SR):][:len(y) - i][:int(1.4 * GOLPE_S * SR)] * np.linspace(1, 0, int(1.4 * GOLPE_S * SR))[:len(y) - i, None] ** 0.5
+            y[i:i + len(z)] += z
     if len(y) < 64:
         raise ValueError("trecho curto demais")
     ent = max(48, min(int(0.35 * max(0, p - a)), int(0.12 * SR)))      # entrada: até um terço do caminho até o pico

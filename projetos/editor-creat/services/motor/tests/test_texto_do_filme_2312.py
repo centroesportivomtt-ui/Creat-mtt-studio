@@ -76,7 +76,7 @@ def _linhas(camada: dict) -> list[str]:
         out = []
         for pag in TC.paginas_cineticas_kit(p):
             F = TC.corte_ou(p, "fonte", TC.INTER_BLACK)
-            pag = TC._em_linhas_inteiras(pag, lambda t: TC.largura(t, F, p["tamanho"], -0.035) + 0.1 * p["tamanho"] * t.count(" "), p["tamanho"] * 0.32, W * 0.78)
+            pag = TC._em_linhas_inteiras(pag, lambda u: TC.largura(u["t"], F, p["tamanho"], -0.035) + 0.1 * p["tamanho"] * u["t"].count(" "), p["tamanho"] * 0.32, W * 0.78)
             for n in sorted({u["linha"] for u in pag}):
                 out.append(" ".join(u["t"] for u in pag if u["linha"] == n))
         return out

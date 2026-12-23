@@ -20,6 +20,7 @@ from motor import audio_fala
 from motor import banco
 from motor import pedido as PED
 from motor import serie as SERIE
+from motor.apoio_externo import completar as AC
 from motor.cerebro import orcamento, prompts_texto
 from motor.etapas import ErroDefinitivo, armazem_b, etapa, passos
 from motor.etapas import audio_vales
@@ -691,9 +692,10 @@ APOIO_META_TXT = "Uso: 35% a 50% do filme coberto quando a fala dá motivo, 0,7 
 APOIO_SEM_BANCO_TXT = ("Neste servidor o banco de fora é pequeno e quase nunca tem a cena: conte com o `m`. Frase sem imagem fica com a gravação, sem "
                        "meta de cobertura; 0,7 a 3 s cada, sem repetir imagem. ")
 # 22/12: com a prateleira da casa (apoio_externo/prateleira.py, funciona sem chave) há imagem pronta para estas palavras: o diretor vê os nomes
-APOIO_PRATELEIRA_TXT = ("PRATELEIRA DA CASA (foto real pronta, sem depender de banco): {nomes}. A fala nomeou uma destas coisas e nenhum M.. a mostra? Peça "
+APOIO_PRATELEIRA_TXT = ("PRATELEIRA DA CASA (vídeo e foto reais prontos, sem depender de banco): {nomes}. A fala nomeou uma destas coisas e nenhum M.. a mostra? Peça "
                         "o apoio com esse nome em `busca`: é para usar. {resto}")
-APOIO_PRATELEIRA_RESTO_TXT = "O que não está na lista quase nunca aparece: conte com o `m`. 0,7 a 3 s cada, sem repetir imagem. "
+APOIO_PRATELEIRA_RESTO_TXT = ("O que não está na lista quase nunca aparece: conte com o `m`. Comida ou produto: uma imagem a cada 5 a 6 s, "
+                              "1,2 a 3 s cada, sem repetir. ")
 APOIO_IA_TXT = "Se nenhum banco tiver a cena, o editor pode gerar uma imagem; `origem_ok`: \"banco\" impede. "
 APOIO_TXT = ("Apoio de fala: palavra concreta pede imagem. Disse «batatinha», entra batata; disse «brasa», entra brasa. Primeiro o M.. do "
              "catálogo que mostra isso (`m`). Sem ele, `busca` no lugar de `m`: {\"busca\": \"carne na grelha\", \"busca_en\": \"meat grill\", "
@@ -1174,12 +1176,13 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
     # 16/12 (onda 8): apoio por frase. `busca` vira `m` antes do resolvedor (que exige `m`); cobertura sem `m` que não achou
     # imagem sai com aviso. Vale para toda direção que passa aqui (a guardada já vem com `m`: nada muda).
     rastro_apoio = apoio_por_frase(d, catalogo, buscar_broll)
-    if nova and cena_hoje is not False:             # 23/12: e a fala de comida que ficou sem imagem ganha a da prateleira da casa, de graça
-        from motor.etapas import broll_frase as BF
+    fora, trocas, completa = getattr(buscar_broll, "fora", None), [], False
+    if nova and cena_hoje is not False:             # 23/12: o filme de hoje chega na cobertura do aprovado (AC.completar)
         try:
-            rastro_apoio = [*rastro_apoio, *BF.oferecer_apoio(d, catalogo, getattr(buscar_broll, "fora", None))]
-        except Exception as e:  # noqa: BLE001 - a oferta é a mais: a direção segue com o apoio que tem
-            log.warning("a oferta de apoio não rodou (%s: %s)", type(e).__name__, e)
+            completa = AC.serve_para(d, fora)
+            trocas = AC.foto_vira_video(d, fora, catalogo) if completa else []
+        except Exception as e:  # noqa: BLE001 - o vídeo no lugar da foto é a mais: a direção segue com o apoio que tem
+            log.warning("a foto do apoio não virou vídeo (%s: %s)", type(e).__name__, e)
     soltas = _sem_familia_solta(d)                  # fecho da onda 8: escolha do acervo sem id que ninguém sorteou sai, com aviso
     # 16/12 (fechamento da onda 6, achado do revisor): o corte no vale ouve com o Silero só na direção NOVA, e o EDL leva a marca
     # (origem.ouvido_onda6) para a montagem e a conferência ouvirem igual. Direção guardada re-resolve por volume, como foi entregue.
@@ -1205,12 +1208,24 @@ def _resolver_uma(d: dict, *, catalogo: dict, analises, loja: Loja, pedido: dict
         # direção do contrato de 16/12: a nova, a guardada com a fala a 1,0 gravada, ou a guardada com alguma âncora na palavra
         # (âncora só existe desde 16/12; cobre a direção nova em que o diretor decidiu acelerar)
         contrato_novo = nova or (decidida is not None and decidida <= PADRAO_VEL_FALA + 1e-3) or tem_ancora(d)
-        if nova:
-            r = sem_acelerar_para_caber(com_padrao_de_velocidade(d), uma)
-        elif contrato_novo:
-            r = sem_acelerar_para_caber(d, uma)         # direção guardada do contrato de 16/12 (fala a 1,0): mesma conta da entrega
-        else:
-            r = uma(d)                                  # guardada antes de 16/12: re-resolve como foi entregue (compatível)
+        def encaixar():
+            if nova:
+                return sem_acelerar_para_caber(com_padrao_de_velocidade(d), uma)
+            if contrato_novo:
+                return sem_acelerar_para_caber(d, uma)  # direção guardada do contrato de 16/12 (fala a 1,0): mesma conta da entrega
+            return uma(d)                               # guardada antes de 16/12: re-resolve como foi entregue (compatível)
+        r = encaixar()
+        if completa and isinstance(r[0], dict):
+            antes = [(b, list(b.get("cobertura") or [])) for b in d["blocos"]]
+            try:
+                edl, mais = AC.completar(d, r[0], lambda: encaixar()[0], catalogo=catalogo, analises=analises, fora=fora)
+                r, rastro_apoio = (edl, []), [*rastro_apoio, *mais]
+                edl["origem"]["avisos"].extend(trocas)
+                AC.registrar(edl)
+            except Exception as e:  # noqa: BLE001 - o apoio a mais nunca derruba a direção: o filme segue com o que tinha
+                log.warning("o apoio não foi completado (%s: %s)", type(e).__name__, e)
+                for b, cob in antes:
+                    b["cobertura"] = cob
         if isinstance(r[0], dict) and contrato_novo:
             # a montagem só casa a virada no auge e automatiza o volume da música no EDL deste contrato (trilha.contrato_onda4)
             r[0].setdefault("origem", {})["ritmo_onda4"] = True
@@ -2623,10 +2638,11 @@ class DirecaoGuardada:
 
 
 def itens_perdidos(edl: dict | None) -> list[str]:
-    """Os efeitos do conceito que a direção escreveu e o filme não tem: não entraram, sumiram ou o conserto desistiu deles."""
+    """Os efeitos do conceito que a direção escreveu e o filme não tem: não entraram, sumiram ou o conserto desistiu deles. O que o editor
+    deixou de fora de propósito (`de_proposito`) não é perda: contado como perda, ele impedia o reencaixe grátis do próprio filme."""
     from motor.etapas.qa import pedido_atendido as PA
     from motor.itens_pedido import TIPOS_EFEITO
-    return [str(i.get("id")) for i in PA.itens_pedido(edl or {}) if i.get("efeito") in TIPOS_EFEITO
+    return [str(i.get("id")) for i in PA.itens_pedido(edl or {}) if i.get("efeito") in TIPOS_EFEITO and not i.get("de_proposito")
             and (i.get("entrou") is False or i.get("desistido") or PA._efeito_no_edl(edl, i) is None)]
 
 

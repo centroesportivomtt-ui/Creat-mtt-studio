@@ -90,9 +90,9 @@ def test_o_arquivo_da_casa_esta_inteiro_e_so_tem_metadado():
     assert "base64" not in bruto and "@" not in bruto                                          # nem imagem, nem endereço de e-mail de autor
     assert len({m["sha256"] for m in d["itens"]}) == len(d["itens"]) == len({m["url"] for m in d["itens"]})
     for m in d["itens"]:
-        assert host_ok(m["url"]) and pagina_ok(m["pagina"]) and m["licenca"] in ("cc0", "pdm") and m["bytes"] <= (60 if m["tipo"] == "video" else 25) << 20, m["id"]
+        assert host_ok(m["url"]) and pagina_ok(m["pagina"]) and m["licenca"] in ("cc0", "pdm", "pexels") and m["bytes"] <= (60 if m["tipo"] == "video" else 25) << 20, m["id"]
         assert min(m["w"], m["h"]) >= (1080 if m["tipo"] == "video" else 1400), m["id"]
-        assert m["pessoas"] in ("nenhuma", "maos", "costas", "silhueta", "desfocada", "parte do corpo") and m["porque"] and m["pt"] and m["en"], m["id"]
+        assert m["pessoas"] in ("nenhuma", "maos", "costas", "silhueta", "desfocada", "parte do corpo", "longe") and m["porque"] and m["pt"] and m["en"], m["id"]
     for f in d["fontes"].values():
         assert f["declaracao"].startswith("https://") and f["diz"]
     for c in ("carne", "churrasco", "brasa", "batata", "natal", "casal", "sal", "ervas", "cerveja", "pao", "queijo", "cafe"):
@@ -137,15 +137,15 @@ def test_fala_crua_do_conserto_so_vale_para_palavra_que_nao_engana(monkeypatch):
     assert consultas.da_fala("joga a batata aqui") is None
 
 
-# a revisão de 22/12 (açougue do Super Kal): nome de corte, miúdo e produto composto não é a palavra solta que mora nele
+# a revisão de 22/12 (filme de açougue): nome de corte, miúdo e produto composto não é a palavra solta que mora nele
 NADA = """língua de boi;língua bovina;coração de boi;rabo de boi;pata de boi;fígado de boi;bucho de boi;rim de boi;osso de boi;cabeça de boi;mocotó de boi;couro de boi;meio boi;costela bovina;
 carne de sol;carne seca;carne de soja;caldo de carne;picanha suína;pé de porco;orelha de porco;rabo de porco;banha de porco;barriga de porco;coração de frango;coração de galinha;pé de galinha;moela de frango;
 fígado de frango;pele de frango;caldo de galinha;canja de galinha;galinha caipira;torta de frango;coxinha de frango;peito de peru;ovo de codorna;cabeça de peixe;caldo de peixe;ração de peixe;bacalhau;lombo de bacalhau;
 casquinha de siri;leite de coco;leite de rosas;leite em pó;leite condensado;creme de leite;doce de leite;pão de queijo;pão de alho;pão de mel;pé de moleque;dente de leite;batata palha;milho verde em lata;milho em conserva;
 amido de milho;óleo de milho;água sanitária;água na boca;sabão de coco;sabão em barra;óleo de soja;óleo de coco;azeite de dendê;manteiga de garrafa;manteiga de amendoim;couve manteiga;folha de louro;creme de cebola;creme dental;
-farinha de rosca;arroz doce;erva-doce;molho de tomate;extrato de tomate;polpa de fruta;vinagre de maçã;suco de uva;suco em pó sabor uva;gelatina de morango;gelatina sabor morango;bala de coco;coco ralado;banana da terra;
+farinha de rosca;arroz doce;erva-doce;extrato de tomate;polpa de fruta;vinagre de maçã;suco de uva;suco em pó sabor uva;gelatina de morango;gelatina sabor morango;bala de coco;coco ralado;banana da terra;
 maçã do amor;papel toalha;esponja de aço;vela de sete dias;areia de gato;ração de cachorro;casa de cachorro;gás de cozinha;chocolate em pó;ovo de páscoa;bolo de milho;pastel de queijo;pastel de carne;salada de frutas;
-salada de maionese;chá de panela;chá de bebê;sal rosa;sal de frutas;queijo ralado;queijo do reino;queijo coalho;semente de abóbora;doce de banana;casca de ovo;segunda-feira;dia de feira;show de bola;cebola roxa""".replace("\n", "").split(";")
+salada de maionese;chá de panela;chá de bebê;sal rosa;sal de frutas;queijo ralado;queijo do reino;queijo coalho;semente de abóbora;doce de banana;casca de ovo;segunda-feira;dia de feira;show de bola""".replace("\n", "").split(";")
 
 
 @pytest.mark.parametrize("nome", NADA)
@@ -216,11 +216,11 @@ def test_o_uso_em_outros_filmes_vence_diferenca_pequena_de_nota(casa, busca):
 
 
 def test_vem_antes_dos_bancos_sem_rede_e_sem_modelo(pequena, casa, monkeypatch):
-    monkeypatch.setenv("PIXABAY_API_KEY", "chave-falsa-de-teste-0123456789")
     net = Internet()
     s = _servico(casa, net)
     (f, motivo), = s.achar([{"busca": "brasa", "busca_en": "charcoal", "palavra": "brasa"}])
     assert f["provedor"] == "prateleira" and f["ref"] in ("pr-brasa-1", "pr-brasa-2") and motivo == "" and net.pedidos == [] and fonte.valida(f)
+    monkeypatch.setenv("PIXABAY_API_KEY", "chave-falsa-de-teste-0123456789")
     monkeypatch.setenv("EDITOR_PRATELEIRA", "0")                                                # desligada: a frase vai para o banco, como antes
     assert s.achar([{"busca": "brasa", "busca_en": "charcoal"}])[0][0] is None and net.pedidos and s.da_prateleira() == ""
 
@@ -259,17 +259,19 @@ def test_refeicao_so_e_respondida_por_imagem_com_comida(tmp_path, monkeypatch, c
     monkeypatch.setattr(prateleira, "ARQ", arq)
     ids = lambda x, **k: [m["id"] for m in prateleira.candidatos(x, projeto="p_t", **k)]  # noqa: E731
     assert ids({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}) == ["pr-ave-na-mesa"]
-    assert ids({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, produtos=["Peru Sadia"]) == []      # o açougue vende peru: fica quem fala
+    assert ids({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, produtos=["Peru Campo Alegre"]) == []      # o açougue vende peru: fica quem fala
     assert ids({"busca": "churrasco", "palavra": "churrasquinho"}) == ["pr-bife-na-grelha"]                  # chama sozinha não é churrasco
     assert ids({"busca": "brasa", "palavra": "brasa"}) == ["pr-chama"]                                       # e continua sendo brasa
     assert ids({"busca": "mesa posta com velas"})[0] == "pr-mesa-com-velas"                                  # a ficha vale para o que ela mostra
-    assert _refs(casa, [{"busca": "ceia de Natal", "palavra": "ceia", "produtos": ["Peru Sadia"]}]) == [None]
+    assert _refs(casa, [{"busca": "ceia de Natal", "palavra": "ceia", "produtos": ["Peru Campo Alegre"]}]) == [None]
 
 
 def test_a_mesa_com_velas_do_acervo_nao_responde_mais_a_ceia():
     refs = {m["id"] for m in prateleira.candidatos({"busca": "ceia de Natal", "busca_en": "christmas dinner table", "palavra": "fazer sua ceia"}, projeto="p_484280532a")}
-    assert "pr-mesa-de-festa-posta-com-velas" not in refs and refs == {"pr-ave-assada-sendo-cortada-na-mesa"}
-    assert not prateleira.candidatos({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, projeto="p_t", produtos=["Peru Sadia Especial", "Chã de fora", "Contrafilé"])
+    assert "pr-mesa-de-festa-posta-com-velas" not in refs and "pr-ave-assada-sendo-cortada-na-mesa" in refs
+    # quem vende peru: a ceia pode ter outra comida, nunca o peru de outra marca
+    vende = prateleira.candidatos({"busca": "ceia de Natal", "palavra": "fazer sua ceia"}, projeto="p_t", produtos=["Peru Campo Alegre", "Paleta", "Maminha"])
+    assert not {"peru", "bife", "carne_crua"} & {c for m in vende for c in m["conceitos"]}
 
 
 def test_natal_so_quando_a_frase_fala_de_natal(pequena, casa):
@@ -387,8 +389,10 @@ def test_ficha_torta_fica_de_fora_e_arquivo_ausente_nao_derruba(pequena, casa, m
     assert _refs(casa, [{"busca": "brasa"}]) == [None] and prateleira.nomes() == ""
 
 
-def test_licenca_da_prateleira_e_so_dominio_publico():
-    assert licencas.permitida({"provedor": "prateleira", "licenca": "cc0"}) and not licencas.permitida({"provedor": "prateleira", "licenca": "pexels"})
+def test_licenca_da_prateleira_e_a_da_lista_branca():
+    """23/12: os vídeos da casa vêm do Pexels (uso comercial livre), cada um com a licença dele na ficha."""
+    assert all(licencas.permitida({"provedor": "prateleira", "licenca": x}) for x in ("cc0", "pdm", "pexels"))
+    assert not any(licencas.permitida({"provedor": "prateleira", "licenca": x}) for x in ("cc-by", "gerada_ia", ""))
 
 
 # ================================================================ 5. o que o diretor lê

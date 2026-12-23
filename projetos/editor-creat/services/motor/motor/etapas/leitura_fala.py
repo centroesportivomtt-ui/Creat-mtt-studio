@@ -463,6 +463,37 @@ def musica_sugerida(clipes: list[dict], analises: list[dict]) -> dict | None:
     return out
 
 
+# o que o filme fala puxa a música brasileira do assunto (a receita que o dono aprovou no açougue: divertida, com samba no churrasco)
+ASSUNTO_MUSICA = ((re.compile(r"\b(churras\w*|cerveja|feijoada|picanha|espetinho|pagode|praia|carnaval)\b"), "tropical", "samba brasileiro bem-humorado", "cavaquinho, violão e percussão", (98, 118)),)
+LEVES = ("humor", "alegria", "anuncio", "empolgacao", "neutro")
+
+
+def musica_do_filme(d: dict, cat: dict) -> dict | None:
+    """23/12: o pedido de música quando o catálogo não traz `musica_sugerida` (leitura antiga ou sem o Gemini): a emoção que mais aparece nos
+    momentos de nota 3 ou mais e, em filme leve, o assunto da fala. O açougue saía com rock de 190 bpm porque a direção só dizia «energia»."""
+    from motor.etapas.catalogo import norm
+    peso: dict[str, float] = {}
+    usadas = {f.get("id") for b in d.get("blocos") or [] for f in b.get("falas") or []}
+    texto = " ".join(str(f.get("texto") or "") for c in cat.get("clipes") or [] for f in c.get("falas") or [] if f.get("id") in usadas)
+    for c in cat.get("clipes") or []:
+        for m in c.get("momentos") or []:
+            e = ler_emocao(m.get("emocao"))
+            if e and (m.get("nota") or 0) >= 3:
+                k = norm(e["estado"])
+                peso[k] = peso.get(k, 0.0) + (m["t1"] - m["t0"]) * (m["nota"] - 2) * (0.5 if k == "neutro" else 1.0)
+    if d.get("tipo_video") == "anuncio":
+        peso.pop("neutro", None)
+        peso.setdefault("anuncio", 0.01)
+    if not peso:
+        return None
+    estado = max(peso, key=lambda k: (peso[k], k))
+    clima, genero, instrumentos, (b0, b1) = CLIMA_DO_ESTADO.get(estado, CLIMA_DO_ESTADO["neutro"])
+    if estado in LEVES:
+        clima, genero, instrumentos, (b0, b1) = next(((c, g, i, b) for r, c, g, i, b in ASSUNTO_MUSICA if r.search(norm(texto))),
+                                                     (clima, genero, instrumentos, (b0, b1)))
+    return {"clima": clima, "genero": genero, "instrumentos": instrumentos, "bpm": round((b0 + b1) / 2), "estado": estado}
+
+
 # ================================================================ o texto que o diretor lê
 # O que cai primeiro quando o catálogo não cabe (do menos útil para a decisão do diretor ao mais útil). O JSON guarda sempre tudo.
 RICOS = [

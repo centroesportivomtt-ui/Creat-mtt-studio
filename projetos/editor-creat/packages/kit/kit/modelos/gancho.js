@@ -8,10 +8,16 @@
 //   cantos: true (cantoneiras vermelhas no bloco)
 //   fonte: corte de assets/fonts/fontes.json (22/12, par tipográfico do filme); sem ela, a Anton
 //          (com ela o título também leva o contorno de leitura da legenda: lê em parede clara)
+//   letra, corTexto, corDestaque, corContorno, centro (23/12): a letra do filme (motor/etapas/tipografia.vestir): as cores e o contorno grosso
+//          dela; `centro` = linhas centradas, como a legenda
+//   batidas: [{ n: 2, ate: 1.2 }, { n: 2 }]  (23/12) o título em tempos: as `n` primeiras linhas sozinhas na tela, grandes, depois as seguintes,
+//          e a troca cai no corte do filme (`ate` em segundos locais). O 1o já se lê no quadro 0; os outros batem. Conta que não fecha: título inteiro
 import { corte, larguraCorte, tintaCorte } from "../fontes.js";
 import { cssEstilo, tracoEstilo } from "../destaque.js";
 
 export default function gancho(ctx, c) {
+  const nb = (c.props.batidas ?? []).reduce((a, b) => a + b.n, 0);
+  if (c.props.batidas?.length > 1 && nb === c.props.linhas.length && !c.props.troca) return emBatidas(ctx, c);
   const { el, tl, EASE, DUR, W, H, palavras, ajustar, semente } = ctx;
   const p = c.props;
   const F = corte(p.fonte);
@@ -19,11 +25,14 @@ export default function gancho(ctx, c) {
   const cabe = (v, l, max, min) => (F ? Math.max(min, Math.min(max, Math.floor((l / larguraCorte(F, v.toUpperCase(), 100)) * 100))) : ajustar(v, "Anton", l, max, min));
   const modo = p.modo ?? "quadro0";
   const x0l = p.x ?? ctx.ZONA.margem;
-  const larg = Math.min(W * (p.largura ?? 0.84), W - x0l - ctx.ZONA.direita - 8); // nunca invade a coluna de ícones
-  const x0 = p.x ?? ctx.ZONA.margem;
+  const daLetra = !!(p.letra && F && p.corContorno);
+  const zE = ctx.ZONA.esquerda + 14, zD = W - ctx.ZONA.direita - 14, centro = daLetra && !!p.centro;
+  const larg = centro ? zD - zE : Math.min(W * (p.largura ?? 0.84), W - x0l - ctx.ZONA.direita - 8); // nunca invade a coluna de ícones
+  const x0 = centro ? zE : p.x ?? ctx.ZONA.margem;
   const troca = p.troca;
 
-  const bloco = el("div", "", c.el, { position: "absolute", left: x0 + "px", top: "0px" });
+  const bloco = el("div", "", c.el, { position: "absolute", left: x0 + "px", top: "0px", ...(centro ? { width: larg + "px", textAlign: "center" } : {}) });
+  if (daLetra) bloco.style.setProperty("--mk-destaque", p.corDestaque);
   const linhasEl = [];
   let alturaTotal = 0;
   const gap = p.entrelinha ?? 6;
@@ -32,7 +41,7 @@ export default function gancho(ctx, c) {
   if (sobre) { sobre.textContent = p.sobrelinha; alturaTotal += 28 + 18; }
 
   // com fonte própria, o vão entre linhas conta a tinta e o contorno: o til do Ã nunca entra na linha de cima (erro real nosso)
-  const CT = { contorno: 0.08 };
+  const CT = daLetra ? { contorno: 0.13, tetoTraco: 28 } : { contorno: 0.08 }, corCT = daLetra ? p.corContorno : "#000000";
   let peAntes = 0;
   const vao = (txt, px) => {
     if (!F) return gap;
@@ -52,7 +61,7 @@ export default function gancho(ctx, c) {
     const tam = p.tamanho ?? Math.min(...versoes.map((v) => cabe(v + (ps.some((w) => w.ponto) ? "." : ""), larg / 1.03, p.maximo ?? 300, 34)));
     const v = vao(versoes.join(" ") + (ps.some((w) => w.ponto) ? "." : ""), tam);
     const ln = el("div", "mk-display mk-sombra", bloco, { fontSize: tam + "px", marginTop: (linhasEl.length ? v : 0) + "px",
-      ...(F ? { fontFamily: F.familia, fontWeight: String(F.peso), letterSpacing: "0", fontVariantLigatures: "none", ...cssEstilo(tam, "#000000", CT) } : {}) });
+      ...(F ? { fontFamily: F.familia, fontWeight: String(F.peso), letterSpacing: "0", fontVariantLigatures: "none", ...cssEstilo(tam, corCT, CT), ...(daLetra ? { color: p.corTexto } : {}) } : {}) });
     ps.forEach((w, i) => {
       const s = el("span", "mk-palavra" + (w.destaque ? " mk-destaque" : ""), ln);
       s.textContent = w.t;
@@ -126,8 +135,26 @@ export default function gancho(ctx, c) {
   }
 
   // regra da casa: título pousado fica parado (o checar mede)
-  const pousa = troca ? c.de + (troca.em ?? 0.55) + (troca.dur ?? 0.36) + 0.45 : c.de + (modo === "entrada" ? 0.9 : 0);
+  const pousa = troca ? c.de + (troca.em ?? 0.55) + (troca.dur ?? 0.36) + 0.45 : c.de + (modo === "entrada" ? 0.9 : (c.bate ?? 0));
   ctx.exigir({ tipo: "parado", alvo: `[data-id="${c.id}"] .mk-display`, de: pousa, ate: c.ate - 0.2 });
   ctx.exigir({ tipo: "seguro", alvo: `[data-id="${c.id}"] .mk-display`, de: c.de, ate: c.ate - 0.2 });
-  if (modo === "quadro0") ctx.exigir({ tipo: "legivel-no-inicio", alvo: `[data-id="${c.id}"] .mk-palavra`, em: c.de });
+  if (modo === "quadro0" && !c.bate) ctx.exigir({ tipo: "legivel-no-inicio", alvo: `[data-id="${c.id}"] .mk-palavra`, em: c.de });
+}
+
+function emBatidas(ctx, c) {
+  const { el, tl } = ctx;
+  let de = c.de, i0 = 0;
+  c.props.batidas.forEach((b, i, todas) => {
+    const ate = i + 1 < todas.length ? c.de + b.ate : c.ate, id = `${c.id}-b${i}`;
+    const no = el("div", "", c.el, { position: "absolute", inset: "0", transformOrigin: `50% ${100 * (c.props.y ?? 0.42)}%`, opacity: i ? 0 : 1 });
+    no.dataset.id = id;
+    gancho(ctx, { ...c, id, el: no, de, ate, bate: i ? 0.22 : 0, props: { ...c.props, batidas: null, linhas: c.props.linhas.slice(i0, i0 + b.n) } });
+    if (i) {
+      tl.set(no, { opacity: 1 }, de);
+      tl.fromTo(no, { scale: 0.86 }, { scale: 1, duration: 0.2, ease: ctx.EASE.chegadaForte, immediateRender: false }, de);
+    }
+    if (i + 1 < todas.length) tl.set(no, { opacity: 0 }, ate);
+    de = ate;
+    i0 += b.n;
+  });
 }

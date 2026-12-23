@@ -529,6 +529,109 @@ def colas(pag: list, cola: float = PAUSA) -> list[bool]:
     return g
 
 
+# ---------------------------------------------------------------- 23/12: a página da LETRA DO FILME (tipografia.vestir)
+# O filme do açougue feito à mão mostra de 2 a 5 palavras que dizem alguma coisa, e o do editor mostrava «as maiores | ofertas da
+# cidade», «um queijo muito | bom pra pizza», «pra você o molho | aqui é simples» e palavra sozinha. A causa é o corte guloso de
+# `_cortar`: enche a página e só depois olha o que ficou. Aqui a fala corrida inteira é dividida de uma vez, na divisão de menor custo.
+# O kit desenha a página como ela chega (`inteira`): não há segunda conta para espelhar. Filme sem a letra segue em `faixas`.
+ANTEPOSTAS = frozenset(("melhor", "melhores", "maior", "maiores", "bom", "boa", "bons", "boas", "grande", "grandes", "novo", "nova", "novos",
+                        "novas", "próximo", "próxima", "feliz", "belo", "bela", "velho", "velha", "primeiro", "primeira", "último", "última",
+                        "algum", "alguma", "alguns", "algumas", "muito", "muita", "muitos", "muitas", "pouco", "pouca", "mais", "menos", "tão",
+                        "bem", "super", "todo", "toda", "todos", "todas", "qualquer", "outro", "outra", "outros", "outras"))
+SUJEITO = frozenset(("eu", "você", "vocês", "nós", "ele", "ela", "eles", "elas", "gente", "quem"))
+AUXILIAR = frozenset(("vai", "vou", "vão", "vamos", "está", "estão", "estou", "tô", "tá", "é", "são", "foi", "quer", "quero", "pode", "podem", "fica",
+                      "ficam", "tem", "temos", "tenho"))
+ABRE_FRASE = VAZIAS | LIGA_FRENTE | SUJEITO | AUXILIAR | frozenset(("então", "já", "agora", "aqui", "aí", "hoje", "ó", "olha", "também", "vem"))
+PAGINA_MIN, PAGINA_BOA = 2, 5
+
+
+def _entre(ws: list, L: list, k: int, ini: int, fim: int, juntas) -> float:
+    """O custo de virar a página antes da palavra k (negativo: é ali que a fala vira)."""
+    if k in juntas:
+        return 1e5                                            # nome de produto ou da casa: nunca em duas páginas
+    a, b = ws[k - 1], ws[k]
+    sa, sb = nu(a[0]), nu(b[0])
+    abre = L[k] == 2 or (maiuscula(b[0]) and sb in ABRE_FRASE)       # sem pontuação na transcrição, a maiúscula do «Nós», do «O», do «Então»
+    if abre:
+        return -40.0
+    if L[k] == 1:
+        return -15.0
+    g = gruda(ws, k, ini, fim)
+    if g:
+        return 1e4 if g == 2 else 60.0
+    if sa in ANTEPOSTAS:
+        return 45.0
+    if sa in SUJEITO:
+        return 25.0
+    if sa in AUXILIAR:
+        return 20.0
+    solto = -8.0 if b[1] - a[2] >= 0.2 else 0.0
+    return solto + (0.0 if sb in LIGA_FRENTE or sb in SUJEITO else 12.0)
+
+
+def paginas_de_fala(pal: list, marcas=(), *, por: int = PAGINA_BOA, por_de=None, juntas=(), quebras=(), linhas_de=None) -> list[list]:
+    """As páginas da legenda, cada uma com sentido. `juntas`: os índices k em que as palavras k-1 e k são o mesmo nome. `quebras`: os índices
+    em que a página vira sempre (um cartão entrou, a voz trocou). `linhas_de(a, b)`: em quantas linhas a página [a, b) é escrita.
+    `por_de(t)`: menos palavras na página que começa em t (o aperto por plano do passo do rosto). Um nome mais comprido que a página fica
+    inteiro nela."""
+    ws = [_v(w) for w in pal]
+    L = limites(ws, marcas)
+    juntas = set(juntas)
+    out, bloco = [], 0
+
+    def limite(i: int) -> int:
+        try:
+            n = int((por_de(ws[i][1]) if por_de else 0) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        return max(1, min(por, n)) if n > 0 else por
+
+    def pagina(a: int, b: int, ini: int, fim: int) -> float:
+        n, c = b - a, 10.0
+        sobra = n - limite(a)
+        if sobra > 0:                                         # uma a mais fecha a frase («o molho aqui é bem simples»), se cabe em duas linhas; o nome, sempre
+            if not any(k in juntas for k in range(b - sobra, b)) and (sobra > 1 or limite(a) < por):
+                return float("inf")
+            c += 15.0 * sobra
+        if _todas_vazias(ws, a, b):
+            c += 150.0
+        elif n < PAGINA_MIN:
+            c += 30.0 if _forte(ws[a]) else 55.0
+        nasce_outra = ws[b][1] if b < len(ws) else float("inf")
+        no_ar = min(ws[b - 1][2] + LEITURA_SOBRA, nasce_outra) - ws[a][1]
+        if no_ar < LEITURA_MIN - 1e-9:
+            c += 300.0 * (1.0 - no_ar / LEITURA_MIN)          # 0,55 s com a frase inteira vale mais que 0,8 s com o começo da seguinte
+        elif no_ar < LEITURA_PALAVRA * n:
+            c += 10.0 - 10.0 * no_ar / (LEITURA_PALAVRA * n)
+        if linhas_de is not None:
+            c += {1: 0.0, 2: 0.0, 3: 35.0}.get(linhas_de(a, b), 120.0)
+        for k in range(a + 1, b):                             # o que a página atravessa: fim de frase, vírgula, respiração
+            if L[k] == 2 or (maiuscula(ws[k][0]) and nu(ws[k][0]) in ABRE_FRASE and k not in juntas):
+                c += 35.0
+            elif L[k] == 1:
+                c += 6.0
+            elif ws[k][1] - ws[k - 1][2] >= 0.25:
+                c += 8.0
+        return c
+
+    for fb in range(1, len(ws) + 1):
+        if fb < len(ws) and L[fb] != 3 and fb not in quebras:
+            continue
+        n = fb - bloco
+        melhor, de = [0.0] + [float("inf")] * n, [0] * (n + 1)
+        for j in range(1, n + 1):
+            for i in range(max(0, j - por - 3), j):
+                c = melhor[i] + pagina(bloco + i, bloco + j, bloco, fb) + (_entre(ws, L, bloco + i, bloco, fb, juntas) if i else 0.0)
+                if c < melhor[j] - 1e-9:
+                    melhor[j], de[j] = c, i
+        cortes, j = [], n
+        while j > 0:
+            cortes.append([bloco + de[j], bloco + j])
+            j = de[j]
+        out += cortes[::-1]
+        bloco = fb
+    return [pal[a:b] for a, b in out]
+
 # ---------------------------------------------------------------- contagem solta (gancho para o contador)
 _CONTA = frozenset(x for x in EXTENSO if x not in ("meio", "meia", "cem", "cento", "duzentos", "trezentos", "quinhentos", "mil"))
 _VALOR = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "três": 3, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8,

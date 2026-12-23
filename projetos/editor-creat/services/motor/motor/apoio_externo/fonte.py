@@ -32,6 +32,8 @@ def nao_serve_mais(f, *, palavra=None, produtos=()) -> str:
     try:
         if not isinstance(f, dict) or f.get("provedor") != prateleira.PROVEDOR or not prateleira.ligada():
             return ""
+        if f.get("situacao"):                               # a imagem da situação («botou na brasa»), longe do nome do produto: broll_frase.completar_apoio
+            produtos = ()
         return prateleira.responde(f.get("ref"), {"busca": f.get("busca"), "busca_en": f.get("busca_en"), "palavra": palavra}, produtos)
     except Exception:  # noqa: BLE001 - a pergunta nova nunca derruba a resolução: na dúvida a imagem fica
         return ""
@@ -71,18 +73,38 @@ def etiqueta(busca: str, busca_en: str | None) -> dict:
 
 
 FOTO_ZOOM, FOTO_ANDA = 1.16, 0.03
+PARADO_ZOOM = 1.14                                    # vídeo de banco em que quase nada se mexe
 
 
-def camera(k: int, cx: float = 0.5, cy: float = 0.5, foto: bool = False) -> list[list[float]]:
+def camera(k: int, cx: float = 0.5, cy: float = 0.5, foto: bool = False, parado: bool = False, perto: float = 1.0) -> list[list[float]]:
     """Movimento em todo plano de fora, nunca o mesmo duas vezes seguidas. O vídeo já se mexe: zoom lento de 8%, aproximando e afastando
     (receita do filme aprovado pelo dono: 5 a 10%). A FOTO com 8% em 2 s lia como parada (23/12, açougue v23: as 4 imagens de apoio
     eram fotos): 16%, em rodízio de aproximar, correr de lado, afastar e subir, sempre em volta do assunto (`cx`, `cy`)."""
     if not foto:
-        a, b = (1.0, 1.08) if k % 2 == 0 else (1.08, 1.0)
+        z = PARADO_ZOOM if parado else 1.08
+        a, b = (round(perto * q, 4) for q in ((1.0, z) if k % 2 == 0 else (z, 1.0)))
         return [[0, a, cx, cy], [1, b, cx, cy]]
     z, d = FOTO_ZOOM, FOTO_ANDA
     a, b = (((1.0, 0, 0), (z, 0, 0)), ((z, -d, 0), (z, d, 0)), ((z, 0, 0), (1.0, 0, 0)), ((z, 0, d), (z, 0, -d)))[k % 4]
     return [[t, q[0], round(min(1.0, max(0.0, cx + q[1])), 4), round(min(1.0, max(0.0, cy + q[2])), 4)] for t, q in ((0, a), (1, b))]
+
+
+def vestir(p: dict, k: int, f: dict, hoje: bool = False) -> None:
+    """A câmera do plano de fora e, no filme de hoje, o que só se sabe com o arquivo na mão (servico.materializar): o vídeo parado ganha mais
+    câmera, e a luz e o branco andam metade do caminho até o filme. Só metade, e a luz pouco: brasa no escuro é escura mesmo."""
+    p["enquadre"] = camera(k, *foco(f), **({"parado": True} if hoje and f.get("parado") else {}), perto=_aperto(f))
+    if not hoje:
+        return
+    p["apoio_tipo"] = f["tipo"]
+    if isinstance(f.get("luz"), dict):
+        from motor.etapas import cor as COR
+        b = COR.balanco({**f["luz"], "pele": None}, p.get("cor") or "neutro")
+        p["balanco"] = {"ganho": [round(1 + (g - 1) / 2, 3) for g in b["ganho"]], "exp": round(min(1.1, max(0.88, b["exp"] ** 0.5)), 3)}
+
+
+def _aperto(f: dict) -> float:
+    from motor.apoio_externo import prateleira
+    return prateleira.aperto(f.get("ref")) if f.get("provedor") == prateleira.PROVEDOR else 1.0
 
 
 def foco(f: dict) -> tuple[float, float, bool]:

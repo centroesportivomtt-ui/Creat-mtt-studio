@@ -63,6 +63,8 @@ def _item_de(reg: dict | None, ident: str, descricao: str, verificar: str | None
             it["plano"] = reg["plano"]
     else:
         it.update(ref=None, quando=None, entrou=False, motivo=str(reg.get("motivo") or "o efeito ficou de fora")[:200])
+        if reg.get("de_proposito"):                           # 23/12: o editor trocou a ideia por outra melhor para o filme (a peça de perto)
+            it.update(desistido=it["motivo"], de_proposito=True)
     if reg.get("spec"):
         it["spec"] = {k: v for k, v in reg["spec"].items() if v is not None}
     return it

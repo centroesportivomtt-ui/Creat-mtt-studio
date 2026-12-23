@@ -1180,9 +1180,10 @@ def compor_piada(texto: str, sobre: str | None, ident: str | None, cores: tuple,
     return {"itens": itens, "zona": tuple(v * k4 for v in (esq, topo, dir_, pe)), "caixa": tuple(v * k4 for v in caixa)}
 
 
-def espalhar_figuras(comp: dict, figura: str, cores: tuple, ident, W: int, H: int, rostos: list, semente: int) -> list[dict]:
+def espalhar_figuras(comp: dict, figura: str, cores: tuple, ident, W: int, H: int, rostos: list, semente: int, livre: bool = False) -> list[dict]:
     """As figuras de humor em volta da resposta: fora das letras, do rosto e umas das outras, dentro da zona segura. A conta é no quadro de
-    1080 de largura, com as caixas arredondadas: o master 4K sorteia os mesmos lugares."""
+    1080 de largura, com as caixas arredondadas: o master 4K sorteia os mesmos lugares. `livre` (23/12): a faixa do rosto fica vazia até o começo do
+    peito; as figuras sobem devagar e a pessoa se mexe, e o coração solto embaixo do queixo ia parar na boca."""
     import random
     r = random.Random(semente)
     k = W / 1080.0
@@ -1195,6 +1196,8 @@ def espalhar_figuras(comp: dict, figura: str, cores: tuple, ident, W: int, H: in
     cxb, cyb = (comp["caixa"][0] + comp["caixa"][2]) / 2, (comp["caixa"][1] + comp["caixa"][3]) / 2
     presas = [(it["x"] - it["w"] / 2, it["y"] - it["h"] / 2, it["x"] + it["w"] / 2, it["y"] + it["h"] / 2) for it in comp["itens"]]
     presas += [(q[0] - 0.1 * (q[2] - q[0]), q[1] - 0.45 * (q[3] - q[1]), q[2] + 0.1 * (q[2] - q[0]), q[3]) for q in rostos]
+    if livre:
+        presas += [(q[0] - 0.35 * (q[2] - q[0]), q[1] - 0.45 * (q[3] - q[1]), q[2] + 0.35 * (q[2] - q[0]), q[3] + 0.6 * (q[3] - q[1])) for q in rostos]
     perto = (max(y0, comp["caixa"][1] - 0.16 * H), min(y1, comp["caixa"][3] + 0.08 * H))
     out: list[dict] = []
     for _ in range(900):
@@ -1451,10 +1454,11 @@ class Efeitos:
         rostos = [(x, y, x + w, y + h) for x, y, w, h in caixas if h >= 0.6 * maior]
         cores = cores_da_piada(self.edl)
         comp = compor_piada(e["texto"], self.piada.get("sobre"), ident, cores, self.W, self.H, rostos)
+        from motor.etapas.montagem.comum import montagem_de_hoje
         fig = self.piada.get("figura")
         sem = int(hashlib.sha256(str(e["texto"]).encode()).hexdigest()[:7], 16)
         return {"comp": comp, "dur": n / self.FPS, "figura": fig, "tempos": tempos_da_piada(self.edl, e, [i["txt"] for i in comp["itens"] if not i["sobre"]]),
-                "figuras": espalhar_figuras(comp, fig, cores, ident, self.W, self.H, rostos, sem) if fig else []}
+                "figuras": espalhar_figuras(comp, fig, cores, ident, self.W, self.H, rostos, sem, montagem_de_hoje(self.edl)) if fig else []}
 
     def _amostras(self, arq: str, off: int, n: int) -> list[np.ndarray]:
         """Quadros do meio e do fim do trecho do efeito (para a janela ser a que fica no plano, não um reflexo de passagem)."""

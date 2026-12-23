@@ -11,7 +11,7 @@ BRANCA = {
 }
 # quem pode usar qual licença: um item do Openverse nunca entra dizendo-se "pixabay"
 POR_PROVEDOR = {"pixabay": {"pixabay"}, "pexels": {"pexels"}, "commons": {"cc0", "pdm"}, "openverse": {"cc0", "pdm"},
-                "prateleira": {"cc0", "pdm"}, "ia": {"gerada_ia"}}
+                "prateleira": {"cc0", "pdm", "pexels", "pixabay"}, "ia": {"gerada_ia"}}
 
 
 def permitida(achado: dict) -> bool:

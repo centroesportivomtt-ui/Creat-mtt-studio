@@ -493,7 +493,43 @@
            "type": "number"
           },
           "escolha": {
-           "type": "string"
+            "type": "string"
+          },
+          "trecho": {
+            "type": "string"
+          },
+          "situacao": {
+            "type": "boolean"
+          },
+          "parado": {
+            "type": "boolean"
+          },
+          "luz": {
+            "type": "object"
+          }
+         }
+        },
+        "cena": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "arquivo",
+          "t0",
+          "t1"
+         ],
+         "description": "23/12: preenchido pelo EDITOR (o trecho calado da gravação do cliente que mostra o que é dito). Quem dirige não escreve; numa correção, copia igual.",
+         "properties": {
+          "arquivo": {
+            "type": "string"
+          },
+          "t0": {
+            "type": "number"
+          },
+          "t1": {
+            "type": "number"
+          },
+          "desc": {
+            "type": "string"
           }
          }
         },

@@ -104,7 +104,8 @@ export function chaveDoEstilo(p, dq) {
 }
 
 // o traço (px) do contorno de um estilo com fonte própria; metade dele fica para fora da letra
-export const tracoEstilo = (px, p = {}) => Math.min(20, Math.max(8, Math.round(px * (p.contorno ?? 0.055))));
+// (23/12: `tetoTraco` = o texto de impacto, letra de 180 px ou mais, pede contorno mais grosso que os 10 px de fora da legenda)
+export const tracoEstilo = (px, p = {}) => Math.min(p.tetoTraco ?? 20, Math.max(8, Math.round(px * (p.contorno ?? 0.055))));
 
 // Contorno em ANEL: cópias da letra em volta dela (sombras sem borrão). O -webkit-text-stroke do Chromium junta as pontas em bico
 // (não lê stroke-linejoin em texto) e fonte de cartaz ou pincel, cheia de nós, saía com espinhos no contorno (visto a 100% na
