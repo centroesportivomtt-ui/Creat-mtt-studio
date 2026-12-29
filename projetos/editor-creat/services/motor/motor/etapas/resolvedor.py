@@ -3594,6 +3594,10 @@ class Resolvedor:
                 if x["de"] < de - 0.6:
                     x["ate"] = round(de - 0.05, 3)
                     continue
+                # 29/12: o rótulo do bloco seguinte saía por cruzar 0,09 s com o fim da janela: ele espera a piada acabar, se ainda der para ler
+                if getattr(self, "fala_regua", 1) >= 2 and x["de"] >= e["ate"] - 0.6 and x["ate"] - e["ate"] - 0.05 >= 1.2:
+                    x["de"] = round(e["ate"] + 0.05, 3)
+                    continue
                 motion.remove(x)
                 self.avisos.append(f"{x['id']} ({x['modelo']}) saiu: a tela é da piada de {_br(de)} a {_br(e['ate'])} s")
         return ficha

@@ -721,3 +721,9 @@ def test_a_imagem_entra_na_fala_que_diz_a_palavra(dados, monkeypatch):
     # o filme feito antes desta régua fica como a direção escreveu
     _filme(meio, [("climax", ["F01.2", "F01.3"], {"efeitos": itens})], fala_hoje=True, fala_antes={})
     assert [x["sobre"] for x in d["blocos"][1]["efeitos"]] == ["F01.2"] * 3
+
+
+def test_a_ancora_quase_igual_fica_na_fala_dela():
+    q = FL._Limpeza._quase
+    assert q("a picanha maturada".split(), "chegaram as picanhas maturadas hoje".split()) and q("bolo de milho".split(), "um bolo de milho".split())
+    assert not q("então segura sogra".split(), "ou molho segura sogra".split()) and not q("batata assada".split(), "fica show de bola".split())

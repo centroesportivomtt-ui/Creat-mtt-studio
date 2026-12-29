@@ -702,10 +702,11 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # 22/12: o título de trás pode ter de entrar na frente (a composição decide quadro a quadro). O lugar dele na frente é
     # escolhido já, sem a legenda, e a legenda é posta em volta desse lugar: os dois planos (atrás e na frente) cabem na tela
     obst_res = list(obst) + _extra_gancho(edl, W, H)       # (revisão) o título da frente também é obstáculo para a reserva
-    obst_tit = list(obst)
+    obst_tit, com_lugar = list(obst), set()
     for m in _titulos_de_tras(edl):
         r0 = reserva_frente(m, rostos, obst_res, [], W, H)
         if r0 is not None:
+            com_lugar.add(m.get("id"))
             obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
     # 22/12 (açougue v18): para a legenda o rótulo vale com respiro (a página não fica colada nele); o título segue com a placa
     obst_leg = _obstaculos_legenda(edl, W, H) + obst_tit[len(obst):]
@@ -759,7 +760,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # altura, a legenda ainda toca o título que este passo moveu, ela espera o título sair (ele já diz o que a fala diz) e a
     # altura do resto do filme é decidida de novo, sem as palavras que saíram
     leg_titulo = None
-    if tem_leg and tit is not None and ((sozinho and regua2) or not tit.get("atras")) and (sozinho or (como_g is not None and legenda_toca_o_titulo(OV, edl, tit, W, H))):
+    if tem_leg and tit is not None and ((sozinho and regua2 and tit.get("id") in com_lugar) or not tit.get("atras")) and (sozinho or (como_g is not None and legenda_toca_o_titulo(OV, edl, tit, W, H))):
         de_g, ate_g = float(tit["de"]), float(tit["ate"])
         todas = leg_orig.get("palavras") or []                # (22/12: a marca de fim de frase da palavra tirada passa para a seguinte)
         sai = {k for k, w in enumerate(todas) if de_g - 0.05 <= float(w[0]) < ate_g}

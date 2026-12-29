@@ -16,6 +16,7 @@ fala fica como estava e o aviso diz por quê. O que saiu fica em `origem.fala_li
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import re
 
@@ -896,6 +897,12 @@ class _Limpeza:
                 self.refazer(ca, ra["i0"], j - 1, fim=fim)
                 self.refazer(cb, j, rb["i1"], ini=ini)
 
+    @staticmethod
+    def _quase(alvo: list[str], ts: list[str]) -> bool:
+        """`alvo` está em `ts`, ao pé da letra ou quase («a picanha», «as picanhas»)? «Então segura sogra» e «molho segura sogra» não são a mesma."""
+        n = len(alvo)
+        return any(difflib.SequenceMatcher(None, " ".join(alvo), " ".join(ts[k:k + n])).ratio() >= 0.85 for k in range(len(ts) - n + 1))
+
     def reancorar(self) -> None:
         """A imagem, o texto ou o efeito escrito para uma fala (`sobre`) com a palavra que é dita em outra do mesmo bloco («batatinha do lado», «então
         segura sogra») passa para a fala que a diz: presa à vizinha, ela entrava segundos antes da palavra."""
@@ -910,7 +917,7 @@ class _Limpeza:
                     alvo = tokens(x["na_palavra"]) if isinstance(x, dict) and isinstance(x.get("na_palavra"), str) and x.get("sobre") else []
                     dela = [c for c in chs if alvo and x["sobre"] in ids[c]]
                     diz = [c for c in chs if alvo and _achar(alvo, [_t(w) for w in self.res[c]["palavras"]]) is not None]
-                    if not dela or not diz or set(dela) & set(diz) or any(_achar(alvo, self.antes_fala.get(c, [])) is not None for c in dela):
+                    if not dela or not diz or set(dela) & set(diz) or any(self._quase(alvo, self.antes_fala.get(c, [])) for c in dela):
                         continue                              # a fala dela dizia, e a frase saiu: a imagem sai junto (`soltar_imagens`)
                     c = min(diz, key=lambda c, n=chs.index(dela[0]): abs(chs.index(c) - n))
                     d = d or json.loads(json.dumps(self.r.d))
