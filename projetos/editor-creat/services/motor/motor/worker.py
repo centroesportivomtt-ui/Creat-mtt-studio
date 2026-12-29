@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 
-from motor import banco, config, disco, isolado, pipeline
+from motor import banco, config, disco, isolado, pipeline, soltar_cache
 from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
 from motor.etapas import prevoo as _prevoo  # noqa: F401  16/12 (onda 7): registra a etapa "portao" (fora de etapas.ORDEM)
 from motor.provedores import armazenamento_de
@@ -464,6 +464,10 @@ def main(argv=None) -> int:
         if not rodar_um(con, cfg, arm, dono, etapas, sem):
             if a.ate_ocioso:
                 return 0
+            try:
+                soltar_cache.talvez(con, cfg)    # 29/12: parado, não paga memória de vídeo que já foi feito
+            except Exception:  # noqa: BLE001 - economia nunca derruba o worker
+                traceback.print_exc()
             time.sleep(a.espera)
 
 
