@@ -16,7 +16,9 @@ RECUA = 1.3                          # o rosto que nasce tanto maior que na fala
 SEGURA_S = 0.35                      # o quadro da entrada fica parado até a pessoa assentar
 TITULO_S = 0.8                       # quanto o corte para perto espera o título do gancho sair da tela
 # surgir, sem objeto: «entrada da loja», «levanta a peça» e «chega o rosto perto» não são ninguém entrando em cena
-_SURGE = re.compile(r"\b(?:surg(?:e|em|iu|indo)|aparec(?:e|em|eu|endo)|(?:entra|entram|entrou|entrando) (?:em cena|n[oa] (?:quadro|cena|imagem|tela))|(?:pula|salta) d[eo]|(?:se )?levant(?:a|am|ou|ando)(?:-se)? (?:de|por) (?:tr[aá]s|detr[aá]s|baixo)|(?:sai|saem|saiu|saindo) de (?:tr[aá]s|detr[aá]s|baixo))\b", re.I)
+_SURGE = re.compile(r"\b(?:surg(?:e|em|iu|indo)|aparec(?:e|em|eu|endo)|(?:entra|entram|entrou|entrando) (?:em cena|n[oa] (?:quadro|cena|imagem|tela))|(?:pula|salta) d[eo])\b", re.I)
+# 29/12: só no filme que nasceu com as pontas da fala medidas (`fala_limpa`, régua 2); no de antes, a abertura mudaria no ajuste
+_LEVANTA = re.compile(r"\b(?:(?:se )?levant(?:a|am|ou|ando)(?:-se)? (?:de|por)|(?:sai|saem|saiu|saindo) de) (?:tr[aá]s|detr[aá]s|baixo)\b", re.I)
 # quem liga a própria câmera e se ajeita também «aparece» no quadro: isso é sobra de gravação
 _LIGA = re.compile(r"\b(?:lig\w+|ajust\w+|posicion\w+|ajeit\w+|apoi\w+) (?:a|o|seu) (?:c[aâ]mera|celular|telefone|trip[eé])\b|\bse afast\w+", re.I)
 
@@ -38,7 +40,9 @@ def achar(R, resolvidas: dict) -> dict | None:
         return None
     va, vb = ms[i][0], ms[i + 1][0]
     ditos = [str(m.get("desc") or "") for m in c.get("momentos") or [] if float(m["t0"]) < vb and float(m["t1"]) > va]
-    if any(r for _, r in ms[:i]) or any(_LIGA.search(x) for x in ditos) or (i == 0 and not any(_SURGE.search(x) for x in ditos)):
+    trava = getattr(R, "fala_antes", None)
+    novo = trava is None or bool(trava.get("pontas"))
+    if any(r for _, r in ms[:i]) or any(_LIGA.search(x) for x in ditos) or (i == 0 and not any(_SURGE.search(x) or (novo and _LEVANTA.search(x)) for x in ditos)):
         return None
     depois = R._rosto_perto(cid, max(s0, vb) + 0.5)[1]
     if depois and ms[i + 1][1][3] > RECUA * depois[3]:                             # nasce colado na lente e se afasta: acabou de ligar a câmera

@@ -677,6 +677,32 @@ def test_as_palavras_depois_da_gaguejada_se_apertam_no_que_sobra(dados, tmp_path
 def test_quem_levanta_de_tras_do_balcao_surge_e_quem_levanta_a_peca_nao():
     from motor.etapas import entrada_em_cena as EC
     for d in ("funcionário levanta de trás do balcão de mármore", "ela se levanta de trás da mesa", "a pessoa sai de trás da porta"):
-        assert EC._SURGE.search(d), d
+        assert EC._LEVANTA.search(d) and not EC._SURGE.search(d), d
     for d in ("funcionário levanta a peça de trás do balcão", "levanta a mão", "ela sai da loja"):
-        assert not EC._SURGE.search(d), d
+        assert not EC._SURGE.search(d) and not EC._LEVANTA.search(d), d
+
+
+@pytest.mark.parametrize("texto", ["temos queijo coalho, manteiga da terra, doce de leite e", "temos goiabada cremosa, rapadura, mel de engenho e muito mais"])
+def test_a_lista_que_acaba_aberta_nao_perde_produto(dados, tmp_path, texto):
+    ws = _palavras(5.0, texto)
+    v = [(a[1] + b[0]) / 2 for a, b in zip(ws, ws[1:]) if a[2].endswith(",")]
+    edl = _colado(tmp_path, [(5.0, texto)], [("prova", ["F01.2"], {})], mudo=[t + d for t in v for d in (-0.05, 0, 0.05)])
+    assert " ".join(texto.replace(",", "").split()[-5:-1]) in _dito(edl).replace(",", "")
+
+
+@pytest.mark.parametrize("trava,nova", [(None, True), ({"pontas": True}, True), ({}, False)])
+def test_a_abertura_do_filme_que_ja_existe_nao_muda(trava, nova):
+    """«Levanta de trás do balcão» só vale para o filme novo: no ajuste do antigo a voz passaria a esperar pela entrada."""
+    import types
+
+    from motor.etapas import entrada_em_cena as EC
+    rosto = [0.4, 0.3, 0.25, 0.22]
+    c = {"id": "C01", "momentos": [{"t0": 0.0, "t1": 3.0, "desc": "funcionário levanta de trás do balcão"}]}
+    R_ = types.SimpleNamespace(d={"blocos": [{"id": "B1", "falas": [{"id": "F01.1"}]}]}, clipe={"C01": c}, fala_antes=trava, _rostos_medidos=lambda cid: [(0.0, None), (1.0, rosto), (2.0, rosto)],
+                               _rosto_perto=lambda cid, t: (t, rosto), _limites_da_fonte=lambda cid, s: (0.0, 20.0), _sem_voz=lambda cid, s, d: 99.0,
+                               _serie=lambda cid: None)
+    limpo, EC._limpo = EC._limpo, lambda *a: True
+    try:
+        assert bool(EC.achar(R_, {("B1", 0): {"clipe": "C01", "pecas": [(1.3, 4.0)]}})) is nova
+    finally:
+        EC._limpo = limpo
