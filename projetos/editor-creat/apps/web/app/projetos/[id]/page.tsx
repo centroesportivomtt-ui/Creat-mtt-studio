@@ -46,7 +46,7 @@ export default async function PaginaProjeto({ params, searchParams }: { params: 
   if (tela === 'envio') return <Projeto inicial={r.dados} parteMB={parteMB} usuario={u ? USUARIOS[u] : undefined} />;
   // 23/12: as telas do lápis (?tela=lapis) cobrem o projeto inteiro, do envio à aprovação
   if (tela === 'lapis') return <>{pedida && <ChaveTela valor={pedida} />}<ProjetoLapis inicial={r.dados} parteMB={parteMB} usuario={u ? USUARIOS[u] : undefined} /></>;
-  // 18/12 (dono: "já deveria estar no ar com layout novo"): a tela nova é o padrão; ?tela=atual (cookie ec_tela=atual) volta à antiga
+  // 29/12: o lápis é o padrão; ?tela=nova e ?tela=atual abrem as de antes neste aparelho
   // envio fechado sem pedido ('lendo'): só o dono destrava, e o campo do pedido mora na tela do envio
   const temPedido = Boolean(r.dados.dados?.pedido?.texto);
   const recebendo = (r.dados.estado === 'recebendo' && !(r.dados.dados?.envio_fechado && temPedido)) || (r.dados.estado === 'lendo' && !temPedido);

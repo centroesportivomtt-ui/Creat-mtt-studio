@@ -72,7 +72,7 @@ const conta = async (pid) => (await motor(`_falso/contagem${pid ? `?projeto=${pi
 async function abrir(op = {}) {
   const c = await nav.newContext({ viewport: { width: 390, height: 664 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'pt-BR', timezoneId: 'America/Bahia', colorScheme: 'light', ...op });
   await c.grantPermissions(['microphone'], { origin: B });
-  await c.addCookies([{ name: 'ec_tela', value: 'lapis', url: B }]);
+  await c.addCookies([{ name: 'ec_tela2', value: 'lapis', url: B }]);
   const p = await c.newPage();
   p.erros = [];
   p.on('console', (m) => m.type() === 'error' && p.erros.push(m.text()));
@@ -193,7 +193,7 @@ try {
     await p.getByRole('radio', { name: 'Escura' }).tap(); ok('Aparência: escura na hora e guardada', (await p.evaluate(() => [document.documentElement.dataset.tema, localStorage.tema].join())) === 'escuro,escuro');
     await p.getByRole('radio', { name: 'Automática' }).tap();
     await p.getByRole('button', { name: 'Avisos no celular' }).tap(); ok('Avisos no celular abre a folha dele', await vem(p, 'folha-avisos')); await dormir(500); await confere(p, 'Folha dos avisos');
-    for (const [nome, rota] of [['Clientes e logos', '/clientes'], ['Gastos do mês', '/gastos'], ['Sistema', '/sistema']]) {
+    for (const [nome, rota] of [['Ferramentas', '/ferramentas'], ['Filtros e legendas', '/acervo'], ['Trilhas e efeitos', '/biblioteca'], ['Caderno de regras', '/caderno'], ['Novidades', '/atualizacoes'], ['Clientes e logos', '/clientes'], ['Gastos do mês', '/gastos'], ['Sistema e cérebro', '/sistema']]) {
       await p.goto(`${B}/projetos`); await p.tap(T('ajustes')); await vem(p, 'folha-ajustes'); await dormir(400);
       await p.getByRole('button', { name: nome }).tap(); await dormir(1800); const la = new URL(p.url()).pathname;
       await p.goBack(); await dormir(900);

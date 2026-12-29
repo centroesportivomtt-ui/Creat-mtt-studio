@@ -6,7 +6,7 @@
 // Dentro do projeto (/projetos/p_…): "‹ Projetos" à esquerda, a luz NO AR à direita e o "…" do menu Mais. A navegação
 // inferior NÃO aparece: a barra de ação do projeto toma o lugar dela (a parte fixa cai para 17% da tela).
 // A luz lê o estado único (lib/estadoUnico) que a página anuncia em lib/noTopo; sem anúncio, o topo lê o projeto sozinho.
-import { ChartColumn, Check, ChevronLeft, Clapperboard, Ellipsis, Hand, LogOut, Music, Notebook, Plus, Server, Sparkles, Users } from 'lucide-react';
+import { ChartColumn, Check, ChevronLeft, Clapperboard, Ellipsis, Hand, LogOut, Music, Notebook, Palette, Plus, Server, Sparkles, Users, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -154,7 +154,7 @@ export default function Topo() {
     destino.current = e.currentTarget.getAttribute('href');
     setMaisAberto(false);
   };
-  const emMais = /^\/(gastos|clientes|biblioteca|sistema|atualizacoes)(\/|$)/.test(rota);
+  const emMais = /^\/(gastos|clientes|biblioteca|acervo|ferramentas|sistema|atualizacoes)(\/|$)/.test(rota);
   const numero = esperando.length > 0 && (
     <span className="nav__numero" data-teste="nav-esperando">{esperando.length}</span>
   );
@@ -217,6 +217,8 @@ export default function Topo() {
             </>}
             <li><Link className="linha nav__menu-item" href="/gastos" onClick={irDepois}><ChartColumn aria-hidden="true" />Gastos do mês</Link></li>
             <li><Link className="linha nav__menu-item" href="/clientes" onClick={irDepois}><Users aria-hidden="true" />Clientes e marcas</Link></li>
+            <li><Link className="linha nav__menu-item" href="/ferramentas" onClick={irDepois}><Wrench aria-hidden="true" />Ferramentas</Link></li>
+            <li><Link className="linha nav__menu-item" href="/acervo" onClick={irDepois}><Palette aria-hidden="true" />Filtros e legendas</Link></li>
             <li><Link className="linha nav__menu-item" href="/biblioteca" onClick={irDepois}><Music aria-hidden="true" />Trilhas e efeitos</Link></li>
             <li><Link className="linha nav__menu-item" href="/atualizacoes" onClick={irDepois}><Sparkles aria-hidden="true" />Atualizações</Link></li>
             <li><Link className="linha nav__menu-item" href="/sistema" onClick={irDepois}><Server aria-hidden="true" />Sistema e backup</Link></li>

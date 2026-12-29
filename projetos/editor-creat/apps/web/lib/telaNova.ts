@@ -5,15 +5,15 @@ import { estadoDoProjeto, versoesVisiveis, type EstadoUnico, type ProjetoParaEst
 import type { Evento, Versao } from './estados';
 import { nomeDoFilme } from './versao';
 
-/** Cookie da preferência: `nova` liga a tela nova neste aparelho. `?tela=nova` liga, `?tela=atual` desliga. */
-export const COOKIE_TELA = 'ec_tela';
+/** Cookie da preferência deste aparelho. O nome mudou em 29/12, quando o lápis virou o padrão: quem tinha `nova` guardada também passa a vê-lo. */
+export const COOKIE_TELA = 'ec_tela2';
 
-// 23/12: as telas do lápis ("o roteiro riscado") entram pela mesma chave: `?tela=lapis` liga e grava o cookie; `nova` e `atual` voltam.
+// 23/12: as telas do lápis ("o roteiro riscado") entram pela mesma chave: são o padrão; `?tela=nova` e `?tela=atual` abrem as de antes e gravam o cookie.
 export type ChaveDaTela = 'lapis' | 'nova' | 'atual';
 /** O que o endereço pede (`?tela=`), ou null. */
 export const telaPedida = (tela: string | string[] | undefined): ChaveDaTela | null => (tela === 'lapis' || tela === 'nova' || tela === 'atual' ? tela : null);
-/** A preferência deste aparelho. Sem cookie, ou com valor desconhecido, a nova (o padrão desde 18/12). */
-export const telaDoAparelho = (cookie: string | undefined): ChaveDaTela => (cookie === 'lapis' || cookie === 'atual' ? cookie : 'nova');
+/** A preferência deste aparelho. Sem cookie, ou com valor desconhecido, o lápis (o padrão desde 29/12, pedido do dono). */
+export const telaDoAparelho = (cookie: string | undefined): ChaveDaTela => (cookie === 'nova' || cookie === 'atual' ? cookie : 'lapis');
 
 export type Tela = 'recebendo' | 'trabalhando' | 'esperando' | 'conferindo' | 'precisa' | 'pronta' | 'aprovado' | 'entregue' | 'parou';
 

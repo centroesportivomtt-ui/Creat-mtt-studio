@@ -135,7 +135,7 @@ async function entrar(p, volta = '/projetos') {
   await p.waitForURL((u) => u.pathname !== '/entrar');
 }
 const lp = (p) => p.locator('.lp-app').count();
-const cookie = async (p) => (await p.context().cookies()).find((c) => c.name === 'ec_tela')?.value ?? null;
+const cookie = async (p) => (await p.context().cookies()).find((c) => c.name === 'ec_tela2')?.value ?? null;
 const criar = async (nome) => (await (await fetch(`${M}/v1/projetos`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ nome, usuario: 'marcos' }) })).json()).id;
 
 try {
@@ -144,13 +144,14 @@ try {
   let p = await abrir();
   await entrar(p);
   const paginas = ['/projetos', '/projetos/novo', `/projetos/${pid}`];
-  for (const [chave, nome] of [['', 'sem chave'], ['?tela=envio', 'envio'], ['?tela=atual', 'atual'], ['?tela=nova', 'nova']]) {
+  for (const [chave, nome] of [['?tela=envio', 'envio'], ['?tela=atual', 'atual'], ['?tela=nova', 'nova']]) {
     const n = [];
     for (const r of paginas) { await p.goto(B + r + chave); n.push(await lp(p), Number(await p.locator('header.topo').isVisible())); }
     ok(`${nome}: nenhuma tela do lápis e o topo de sempre`, n.join() === '0,1,0,1,0,1', n.join());
   }
-  await p.context().clearCookies({ name: 'ec_tela' });
+  await p.context().clearCookies({ name: 'ec_tela2' });
   await p.goto(`${B}/projetos`);
+  ok('sem chave, o lápis é o padrão', (await lp(p)) === 1);
   ok('abrir sem chave não grava preferência', (await cookie(p)) === null);
   await p.goto(`${B}/projetos?tela=lapis`);
   for (let i = 0; i < 40 && (await cookie(p)) !== 'lapis'; i++) await dormir(50);      // quem grava é a página, depois de abrir

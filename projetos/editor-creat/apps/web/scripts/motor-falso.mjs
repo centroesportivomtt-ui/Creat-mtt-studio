@@ -446,6 +446,8 @@ async function rotear(req, res) {
     }
     return falha(res, 404, 'rota não encontrada');
   }
+  if (r1 === 'ferramentas' && M === 'GET') return json(res, 200, { mes: agora().slice(0, 7), funcoes: [{ funcao: 'transcricao', nome: 'Transcrição da fala', vai: 'faster_whisper', vai_nome: 'Whisper', tipo: 'local', tipo_nome: 'aberta e local, grátis', nota: 8, medida: true, custo_usd: 0, custo_unidade: 'por filme', fila: false, porque: 'a melhor nota', avisos: [], usos_mes: 3, gasto_mes_usd: 0, ultimo_uso: null }] });
+  if (r1 === 'geracao' && pid === 'fila' && M === 'GET') return json(res, 200, { pedidos: [] });
   if (r1 === 'gastos' && M === 'GET') {
     const mes = url.searchParams.get('mes') || agora().slice(0, 7);
     const ultimas = [

@@ -1,6 +1,6 @@
 'use client';
-// A chave da tela (preferência deste aparelho): `?tela=lapis`, `?tela=nova` ou `?tela=atual` grava o cookie ec_tela com o próprio
-// valor. Sem nada no endereço, vale o cookie; sem cookie, a tela NOVA (padrão desde 18/12, pedido do dono).
+// A chave da tela (preferência deste aparelho): `?tela=lapis`, `?tela=nova` ou `?tela=atual` grava o cookie da tela com o próprio
+// valor. Sem nada no endereço, vale o cookie; sem cookie, o LÁPIS (padrão desde 29/12, pedido do dono).
 import { useEffect } from 'react';
 import { COOKIE_TELA, type ChaveDaTela } from '@/lib/telaNova';
 

@@ -60,10 +60,19 @@ export default function Ajustes({ aberta, aoFechar, usuario }: { aberta: boolean
       <Folha aberta={aberta} aoFechar={aoFechar} titulo="Ajustes" teste="folha-ajustes">
         <div className="lp-grupo"><h3>Aparência</h3><Trio nome="Aparência" opcoes={TEMAS} valor={tema} aoMudar={(t) => { aplicarTema(t); setTema(t); }} /></div>
         <div className="lp-grupo">
+          <h3>A equipe</h3>
+          <Linha rotulo="Ferramentas" aoTocar={ir('/ferramentas')} />
+          <Linha rotulo="Filtros e legendas" aoTocar={ir('/acervo')} />
+          <Linha rotulo="Trilhas e efeitos" aoTocar={ir('/biblioteca')} />
+          <Linha rotulo="Caderno de regras" aoTocar={ir('/caderno')} />
+          <Linha rotulo="Novidades" aoTocar={ir('/atualizacoes')} />
+        </div>
+        <div className="lp-grupo">
+          <h3>A conta</h3>
           <Linha rotulo="Clientes e logos" aoTocar={ir('/clientes')} />
           <Linha rotulo="Gastos do mês" aoTocar={ir('/gastos')} />
           <Linha rotulo="Avisos no celular" aoTocar={() => { aoFechar(); setAvisos(true); }} />
-          <Linha rotulo="Sistema" aoTocar={ir('/sistema')} />
+          <Linha rotulo="Sistema e cérebro" aoTocar={ir('/sistema')} />
           {/* antes de sair, o aparelho esquece o que ele escreveu e gravou; depois o formulário segue normal */}
           <form ref={sair} action="/api/sair" method="post">
             <Linha rotulo={saindo ? 'Saindo' : 'Sair'} aoTocar={() => { if (saindo) return; setSaindo(true); void limparAparelho().finally(() => sair.current?.submit()); }} />
