@@ -17,6 +17,7 @@ import { fraseDaFalta, naLinguaDoDono } from '@/lib/vocabulario';
 import Casca from './Casca';
 import { Mic, useFalar } from './Falar';
 import Folha from './Folha';
+import Guardar from './Guardar';
 import Icone from './Icone';
 import { MandarLogo, useClientes } from './pedir/ParaQuem';
 import './pedir.css';
@@ -37,7 +38,7 @@ function Moldura({ vivo, titulo, children, acoes, aoVerFilme }: { vivo: Vivo; ti
   return (
     <>
       <div className="lp-mesa">
-        <div className="lp-topo"><Link className="lp-leve" href="/projetos"><Icone nome="volta" />Filmes</Link></div>
+        <div className="lp-topo"><Link className="lp-leve" href="/projetos"><Icone nome="volta" />Filmes</Link>{et.tela !== 'esperando' && <Guardar vivo={vivo} leve />}</div>
         <div className="lp-bancada">
           {foto && !semFoto && <div className="lp-vaga"><div className="lp-filme"><img ref={(el) => { if (el?.complete && !el.naturalWidth) setSemFoto(true); }} src={foto} alt="" onError={() => setSemFoto(true)} /></div></div>}
           <div className="lp-ao-lado" style={{ ['--linhas' as string]: aoVerFilme ? 2 : 3 }}>

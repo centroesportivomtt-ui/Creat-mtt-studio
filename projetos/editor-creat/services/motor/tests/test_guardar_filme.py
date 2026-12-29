@@ -56,10 +56,20 @@ def test_o_que_volta_a_andar_reaparece(cli):
     assert "p_a000000001" in _ids(cli)
 
 
+def test_trabalho_de_fundo_nao_segura(cli):
+    k = con()
+    try:
+        for e in ("master", "entregas", "dropbox", "espelho"):
+            banco.enfileirar(k, e, "p_a000000001", "v1")
+    finally:
+        k.close()
+    assert cli.post("/v1/projetos/p_a000000001/guardar", json={"guardado": True}).status_code == 200
+
+
 def test_em_edicao_nao_guarda_e_desconhecido_404(cli):
     k = con()
     try:
-        banco.enfileirar(k, "entrega", "p_a000000001", "v1")
+        banco.enfileirar(k, "montagem", "p_a000000001", "v1")
     finally:
         k.close()
     assert cli.post("/v1/projetos/p_a000000001/guardar", json={"guardado": True}).status_code == 409

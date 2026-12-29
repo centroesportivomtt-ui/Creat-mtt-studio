@@ -123,8 +123,9 @@ def guardar(pid: str, corpo: Guardar):
     editado agora não sai."""
     with _con() as con:
         p = _projeto(con, pid)
-        if corpo.guardado and con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
-            raise HTTPException(409, "este filme está sendo editado agora; espere terminar")
+        if corpo.guardado and con.execute(          # o master, a entrega e a cópia correm depois do filme pronto: não seguram
+                f"SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') AND etapa NOT IN ({','.join('?' * len(pipeline.FUNDO))}) LIMIT 1", (pid, *pipeline.FUNDO)).fetchone():
+            raise HTTPException(409, "Este filme está sendo editado agora. Espere terminar.")
         if corpo.guardado:
             con.execute("UPDATE projetos SET dados=json_set(COALESCE(dados, '{}'), '$.guardado', ?) WHERE id=?", (p["dados"].get("guardado") or banco.agora_iso(), pid))
         else:
