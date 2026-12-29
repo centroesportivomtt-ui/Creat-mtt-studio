@@ -1,8 +1,8 @@
 """29/12: alarme antes do prejuízo. O worker ocioso confere e avisa o dono no celular (o mesmo aviso de "vídeo pronto"):
   - memória alta com a fila parada (foi o que fez a fatura de US$ 110: ~18 GB presos por 3 dias sem trabalho);
   - disco no fim (com pouco espaço o próximo filme pode falhar).
-Só avisa e registra `[vigia]` no log: não apaga, não reinicia, não desliga nada. No máximo um aviso por assunto a cada 24 h, mesmo com
-reinício no meio (vigia.json nos dados). EDITOR_VIGIA=0 desliga."""
+Só avisa e registra `[vigia]` no log: não apaga, não reinicia, não desliga nada. Um aviso entregue por assunto a cada 24 h, mesmo com
+reinício no meio (vigia.json nos dados); sem ninguém para receber, tenta de novo a cada hora. EDITOR_VIGIA=0 desliga."""
 from __future__ import annotations
 
 import fcntl
@@ -13,6 +13,7 @@ import time
 
 OLHAR_S = 300.0
 REPETIR_S = 24 * 3600.0
+INSISTIR_S = 3600.0             # ninguém recebeu (nenhum celular inscrito, ou o envio falhou): tenta de novo em 1 h
 PARADO_S = 1800.0                # meia hora sem job: memória que ainda está presa não é trabalho
 MEM_GB = 4.0                     # parado ele usa menos de 1 GB; 4 GB o mês inteiro dariam ~US$ 40
 DISCO_GB = 8.0
@@ -44,6 +45,16 @@ def problemas(con, cfg) -> list[tuple[str, str, str]]:
 
 def _n(v) -> str:
     return str(v).replace(".", ",")
+
+
+def _adiar(cfg, assunto: str) -> None:
+    with open(pathlib.Path(cfg.dados) / "vigia.json", "r+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        ja = json.loads(f.read() or "{}")
+        ja[assunto] = time.time() - REPETIR_S + INSISTIR_S
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(ja))
 
 
 def talvez(con, cfg) -> list[str]:
@@ -80,4 +91,6 @@ def talvez(con, cfg) -> list[str]:
                                 ap._topico(f"vigia-{assunto}"), dono=ap.DONO_DA_CASA)
         print(f"[vigia] {titulo}: {corpo} (avisos enviados: {r['enviados']}, falhas: {r['falhas']})", flush=True)
         feitos.append(assunto)
+        if not r["enviados"]:
+            _adiar(cfg, assunto)
     return feitos

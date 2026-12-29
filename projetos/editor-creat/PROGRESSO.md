@@ -850,5 +850,5 @@ Por quê: uma reedição levou mais de 2 h (cada tentativa = montagem completa d
 - Teto de memória do serviço no Railway: 24 -> 16 GB (o pico depois de 21/12, com trabalho, foi 15 GB contando cache). 8 GB foi descartado por risco de derrubar filme pesado.
 
 ## 29/12/2026 · Alarme de disco e de memória parada (pedido do dono: "não deixe isso acontecer nunca mais")
-- `motor/vigia.py` (novo): o worker ocioso confere a cada 5 min e manda aviso no celular do dono (Web Push que já existia) com menos de 8 GB livres no disco, ou mais de 4 GB de memória presos com a fila parada há 30 min. Um aviso por assunto a cada 24 h; log `[vigia]`. Só avisa: não apaga nem reinicia. `EDITOR_VIGIA=0` desliga.
+- `motor/vigia.py` (novo): o worker ocioso confere a cada 5 min e manda aviso no celular do dono (Web Push que já existia) com menos de 8 GB livres no disco, ou mais de 4 GB de memória presos com a fila parada há 30 min. Um aviso entregue por assunto a cada 24 h; sem celular inscrito, tenta de novo a cada hora. Log `[vigia]`. Só avisa: não apaga nem reinicia. `EDITOR_VIGIA=0` desliga.
 - Testes: `tests/test_vigia.py`.

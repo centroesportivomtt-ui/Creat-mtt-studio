@@ -60,3 +60,14 @@ def test_desliga_e_aguenta_arquivo_estragado(amb, monkeypatch):
     monkeypatch.delenv("EDITOR_VIGIA")
     (cfg.dados / "vigia.json").write_text("{quebrado")
     assert vigia.talvez(con, cfg) == ["disco"]
+
+
+def test_sem_ninguem_para_receber_insiste_em_uma_hora(amb, monkeypatch):
+    con, cfg, env = amb
+    monkeypatch.setattr(disco, "estado", lambda c: {"livre_gb": 2.3, "total_gb": 87.6})
+    monkeypatch.setattr(avisos_push, "enviar_todos", lambda c, m, topico, dono=None: {"enviados": 0, "falhas": 0})
+    assert vigia.talvez(con, cfg) == ["disco"]
+    assert vigia.talvez(con, cfg) == []
+    agora = time.time()
+    monkeypatch.setattr(vigia.time, "time", lambda: agora + 3700)
+    assert vigia.talvez(con, cfg) == ["disco"]
