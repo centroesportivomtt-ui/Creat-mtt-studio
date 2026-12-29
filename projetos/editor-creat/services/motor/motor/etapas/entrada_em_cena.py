@@ -16,7 +16,7 @@ RECUA = 1.3                          # o rosto que nasce tanto maior que na fala
 SEGURA_S = 0.35                      # o quadro da entrada fica parado até a pessoa assentar
 TITULO_S = 0.8                       # quanto o corte para perto espera o título do gancho sair da tela
 # surgir, sem objeto: «entrada da loja», «levanta a peça» e «chega o rosto perto» não são ninguém entrando em cena
-_SURGE = re.compile(r"\b(?:surg(?:e|em|iu|indo)|aparec(?:e|em|eu|endo)|(?:entra|entram|entrou|entrando) (?:em cena|n[oa] (?:quadro|cena|imagem|tela))|(?:pula|salta) d[eo])\b", re.I)
+_SURGE = re.compile(r"\b(?:surg(?:e|em|iu|indo)|aparec(?:e|em|eu|endo)|(?:entra|entram|entrou|entrando) (?:em cena|n[oa] (?:quadro|cena|imagem|tela))|(?:pula|salta) d[eo]|(?:se )?levant(?:a|am|ou|ando)(?:-se)? (?:de|por) (?:tr[aá]s|detr[aá]s|baixo)|(?:sai|saem|saiu|saindo) de (?:tr[aá]s|detr[aá]s|baixo))\b", re.I)
 # quem liga a própria câmera e se ajeita também «aparece» no quadro: isso é sobra de gravação
 _LIGA = re.compile(r"\b(?:lig\w+|ajust\w+|posicion\w+|ajeit\w+|apoi\w+) (?:a|o|seu) (?:c[aâ]mera|celular|telefone|trip[eé])\b|\bse afast\w+", re.I)
 

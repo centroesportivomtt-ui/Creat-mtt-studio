@@ -393,7 +393,7 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 23/12 (noite, contra o filme feito à mão): apoio em vídeo da coisa certa, câmera viva, título em tempos, piada que dá tempo de ler, fecho de 3 s
 # 23/12 (revisão quadro a quadro): boca e trecho certos, fala limpa, texto que é dito, cama de som constante
 # 23/12 (depois de no ar): a piada chega sem enrolar (preparo_piada)
-ENCAIXE = "2026-12-23-preparo-da-piada"
+ENCAIXE = "2026-12-29-pontas-da-fala"
 
 
 class Resolvedor:
@@ -1962,7 +1962,7 @@ class Resolvedor:
                        # conferência, o portão e o conserto julgarem com a MESMA régua (legenda_palavras.nomes_do_projeto)
                        **({"legenda_nomes": self._legenda_nomes} if getattr(self, "_legenda_nomes", None) else {}),
                        # 23/12: o ajuste direto e a troca de música deste filme aparam o repetido de novo, em vez de devolvê-lo (direcao)
-                       **({"sem_diretor": True} if self.fala_hoje and self.sem_diretor else {}), **({"fala_regua": 1} if self.fala_hoje else {}),
+                       **({"sem_diretor": True} if self.fala_hoje and self.sem_diretor else {}), **({"fala_regua": getattr(self, "fala_regua", 1)} if self.fala_hoje else {}),
                        **({"fala_limpa": self._fala_limpa} if getattr(self, "_fala_limpa", None) else {})},
             "formato": dict(self.formato),
             "duracao": L["duracao"], "vel_fala": vel,

@@ -15,6 +15,7 @@ Nada disso corta palavra no meio, tira preço, número, nome do cliente, convite
 fala fica como estava e o aviso diz por quê. O que saiu fica em `origem.fala_limpa` (a conferência do reencaixe lê: não é fala perdida)."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 
@@ -121,7 +122,7 @@ def comeco_da_frase(pal: list, ws: int, pode=lambda j: True) -> int | None:
     for j in range(ws - 1, -1, -1):
         if not pode(j):
             return serve
-        fala += min(float(pal[j + 1][0]) - float(pal[j][0]), float(pal[j][1]) - float(pal[j][0]) + 0.3)
+        fala += min(float(pal[j + 1][0]) - float(pal[j][0]), min(0.6, float(pal[j][1]) - float(pal[j][0])) + 0.3)      # a palavra esticada por cima da pausa não conta a pausa
         if fala > VOLTA_MAX_S:
             return serve
         b = _t(pal[j])
@@ -185,9 +186,10 @@ def gagueja(ts: list[str]) -> bool:
 
 def do_filme(edl_ant: dict | None) -> dict:
     """O que o ajuste, a troca de música e a correção com a fala travada levam do filme de antes para `_resolver_uma`: a fala dele fica igual.
-    `fala_hoje`: ele já nasceu com esta limpeza (`origem.fala_regua`)? `fala_antes`: só sai de novo o que já tinha saído nele."""
+    `fala_hoje`: ele já nasceu com esta limpeza (`origem.fala_regua`)? `fala_antes`: só sai de novo o que já tinha saído nele.
+    `fala_regua` 2: as pontas das falas também foram acertadas pela gravação (`palavras_dela`, `assentar`, `rabo`), e o ajuste as acerta igual."""
     o = (edl_ant or {}).get("origem") or {} if isinstance(edl_ant, dict) else {}
-    return {"sem_diretor": bool(o.get("sem_diretor")), "fala": {"fala_hoje": bool(o.get("fala_regua")), "fala_antes": dict(o.get("fala_limpa") or {})}}
+    return {"sem_diretor": bool(o.get("sem_diretor")), "fala": {"fala_hoje": bool(o.get("fala_regua")), "fala_antes": {**(o.get("fala_limpa") or {}), **({"pontas": True} if (o.get("fala_regua") or 0) >= 2 else {})}}}
 
 
 # ------------------------------------------------------------------ o ponto de corte
@@ -241,6 +243,7 @@ class _Limpeza:
         self.sem_cabeca: list[dict] = []
         self.voltas: list[dict] = []
         self.trava = getattr(r, "fala_antes", None)           # a limpeza do filme de antes: a fala dele não muda mais (None: filme livre)
+        self.pontas = self.trava is None or bool(self.trava.get("pontas"))      # as pontas dependem só da gravação: o filme que nasceu com elas as refaz iguais
         self.antes = {b: self._ditas(b) for b in self.blocos}
         self.antes_fala = {ch: [_t(w) for w in rf["palavras"]] for ch, rf in resolvidas.items()}
         self.obrigatorio = [ts for o in ((r._dono_disse or [{}])[0] or {}).get("obrigatorio") or [] if (ts := tokens(str(o)))]
@@ -508,6 +511,106 @@ class _Limpeza:
             self.refazer(ch, j, rf["i1"])
             self.r.avisos.append(f"fala {rf['id']}: começava no meio da frase; voltou ao começo dela: «{_frase(pal[j:ws])[:80]}»")
 
+    def palavras_dela(self) -> None:
+        """O trecho da gravação entra com 0,3 s de folga de cada lado, e a palavra da frase vizinha vinha junto («bola. Ó, aqui...», «quê? O molho»): com
+        o texto da fala achado inteiro nas palavras, ela fica só com as dela. A ponta que a direção escreveu (`de`, `ate`) não muda."""
+        if not self.pontas:
+            return
+        for ch in self.ordem():
+            rf, fd = self.res[ch], self.blocos[ch[0]]["falas"][ch[1]]
+            pal, alvo = self.r.pal(rf["clipe"]), tokens(str(rf["fala"].get("texto") or ""))
+            idx = [i for i in range(rf["i0"], rf["i1"] + 1) if _t(pal[i])]
+            if len(alvo) < 3 or rf.get("buracos") or rf.get("firmes"):
+                continue
+            ts, n = [_t(pal[i]) for i in idx], min(4, len(alvo))
+            a, b = _achar(alvo[:n], ts), _achar(alvo[-n:][::-1], ts[::-1])
+            ws = rf["i0"] if fd.get("de") or a is None or a > 3 else idx[a]
+            we = rf["i1"] if fd.get("ate") or b is None or b > 3 else idx[len(ts) - 1 - b]
+            if (ws, we) != (rf["i0"], rf["i1"]) and we > ws:
+                self.refazer(ch, ws, we)
+
+    def _pouso(self, ch) -> tuple[int, int]:
+        """(primeira, última) palavra que a fala leva depois do corte na pausa, que estende a ponta colada até a pausa mais perto: a mesma conta, sem mexer."""
+        r, rf = self.r, self.res[ch]
+        pal, ws, we = r.pal(rf["clipe"]), rf["i0"], rf["i1"]
+        usos = [(float(r.pal(o["clipe"])[o["i0"]][0]), float(r.pal(o["clipe"])[o["i1"]][1])) for c, o in self.res.items() if c != ch and o["clipe"] == rf["clipe"]]
+        depois, antes = [a for a, _ in usos if a > float(pal[we][1]) - 1e-6], [b for _, b in usos if b < float(pal[ws][0]) + 1e-6]
+        fixos = {*(rf.get("firmes") or {}).values(), *(x for q in rf.get("buracos") or [] for x in q)}
+        guarda = {k: copy.deepcopy(r.__dict__.get(k)) for k in ("_vales", "_raiz_perdeu", "_fala_no_vale")}
+        try:
+            r._fala_no_vale, r._raiz_perdeu = rf["id"], set()
+            pecas = r._no_vale(rf["clipe"], rf["pecas"], pal, ws, we, teto=min(depois) if depois else None, piso=max(antes) if antes else None, fixos=fixos)[0]
+        finally:
+            r.__dict__.update(guarda)
+        dentro = [i for i, w in enumerate(pal) if pecas[0][0] <= (float(w[0]) + float(w[1])) / 2 < pecas[-1][1]]
+        return min([ws, *dentro]), max([we, *dentro])
+
+    def assentar(self) -> None:
+        """Sem pausa antes da palavra pedida, o corte volta até a pausa e traz palavras que ninguém pediu. Quando elas abrem no meio da frase («aquela |
+        ceia de Natal temos aqui o doce»), a fala começa no vale antes da palavra pedida ou, sem vale, no começo da frase. Nos outros casos as palavras
+        que vêm junto passam a contar para as regras seguintes: era por elas que o tropeço («é uma, é...») escapava."""
+        if not self.pontas or self.r.ouvido is None:
+            return
+        for ch in self.ordem():
+            rf = self.res[ch]
+            cid, pal, ws, we = rf["clipe"], self.r.pal(rf["clipe"]), rf["i0"], rf["i1"]
+            if not ws or "s0" in (rf.get("firmes") or {}):
+                continue
+            j = self._pouso(ch)[0]
+            if j == ws:
+                continue
+            meio = j and not _fecha(pal[j - 1]) and float(pal[j][0]) - float(pal[j - 1][1]) < PAUSA_FRASE_S and self.voz(cid, j - 1) == self.voz(cid, j)
+            pede = meio and pede_continuacao(pal[j - 1], pal[j], pal[j + 1])
+            if not pede and not _fecha(pal[ws - 1]):          # quem fecha a frase antes de `ws` é resto da vizinha, e não vem junto
+                self.refazer(ch, j, we)
+                continue
+            p = ponto(self.r, cid, ws - 1, "inicio")
+            if p is not None:
+                self.refazer(ch, ws, we, ini=p)
+                continue
+            if not pede:
+                self.refazer(ch, j, we)
+                continue
+            usadas = {i for c, o in self.res.items() if c != ch and o["clipe"] == cid for i in self.fica(o)}
+            k = comeco_da_frase(pal, j, lambda i, u=usadas, q=self.voz(cid, ws), c=cid: i not in u and self.voz(c, i) == q)
+            if k is not None:
+                self.desinchar(cid, k, ws)
+                self.refazer(ch, k, we)
+                self.r.avisos.append(f"fala {rf['id']}: sem pausa antes dela, a fala voltou ao começo da frase: «{_frase(pal[k:ws])[:80]}»")
+
+    def rabo(self) -> None:
+        """A fala que acaba num recomeço largado («um molho do lado, fazer bonito. molho...», «é, uma»): volta à última frase inteira, com corte medido."""
+        if not self.pontas or self.r.ouvido is None:
+            return
+        o = self.ordem()
+        for n, ch in enumerate(o):
+            rf = self.res[ch]
+            cid, pal, fs = rf["clipe"], self.r.pal(rf["clipe"]), self.fica(rf)
+            prox = self.res[o[n + 1]] if n + 1 < len(o) else None
+            segue = prox and prox["clipe"] == cid and prox["i0"] == rf["i1"] + 1 and float(pal[prox["i0"]][0]) - float(pal[rf["i1"]][1]) < PAUSA_FRASE_S
+            if segue or len(fs) < 5 or "s1" in (rf.get("firmes") or {}) or set(fs[-6:]) & self.da_piada(ch):
+                continue
+            fim = self._pouso(ch)[1]
+            fs += range(fs[-1] + 1, fim + 1)
+            ts = [_t(pal[i]) for i in fs]
+            if not (bool(re.search(r"(\.\.\.|…)$", str(pal[fs[-1]][2]).strip())) and ts[-1] in ts[-13:-1]) and (RZ.fecha_sentido(pal[fs[-1]][2]) or _fecha(pal[fs[-1]])):
+                continue
+            sobra = pal[fs[-1]] if fs[-1] == rf["i1"] + 1 and _fecha(pal[rf["i1"]]) else None
+            for k in range(len(fs) - 2, max(2, len(fs) - 9), -1):
+                w = pal[fs[k]]
+                if not (_fecha(w) or _virgula(w)) or re.search(r"(\.\.\.|…)$", str(w[2]).strip()) or not RZ.fecha_sentido(w[2]):
+                    continue
+                fora = [i for i in fs[k + 1:] if i <= rf["i1"]]
+                p = ponto(self.r, cid, fs[k], "fim")
+                if p is None or (fora and self.importa(ch, fora, cobertura=False)):
+                    continue
+                self.refazer(ch, rf["i0"], fs[k], fim=p)
+                self.anotar("rabo", ch, [pal[i] for i in fs[k + 1:]], f"fala {rf['id']}: «{_frase([pal[i] for i in fs[k + 1:]])[:90]}» saiu do filme (a frase recomeçava e não acabava)")
+                break
+            else:
+                if sobra is not None:                         # sem pausa nenhuma até ali, o som é o fim da palavra pedida: só a legenda não a escreve
+                    rf["engole"] = [*(rf.get("engole") or []), (float(sobra[0]), float(sobra[1]))]
+
     def gaguejo(self) -> None:
         """A palavra de ligação dita duas vezes seguidas («procurando algumas... algumas maçãs») fica uma vez. Só a palavra que ninguém repete para
         dar força (_GAGA). O segundo ouvido escreve a repetida uma vez só e o som continua com as duas: ali a pista está na troca que ele anotou."""
@@ -539,11 +642,17 @@ class _Limpeza:
             fim, ini = ponto(self.r, cid, i, "fim"), self._volta_do_som(cid, s, float(pal[i][1]) - float(pal[i][0]))
             if fim is None or ini is None or not 0.12 <= ini - fim[0] <= 1.2 or self._mesmo_som(cid, pal[i], (s, ini), SOM_IGUAL) is not True:
                 continue
-            prox = list(pal[i + 1])
-            if float(prox[1]) < ini + 0.1:
+            # as palavras corrigidas dividiram entre si o tempo da troca inteira, com a repetida dentro: elas se apertam no que sobra depois dela
+            t0, e = float(pal[i + 1][0]), float(t.get("e") or pal[i + 1][1])
+            n = next((k for k in range(i + 1, len(pal)) if float(pal[k][1]) >= e - 0.02), i + 1)
+            e = float(pal[n][1])
+            if (e - ini - 0.03) < 0.1 * (n - i) or e - t0 <= 0:
                 continue
-            for x in (pal[i + 1], *(x for x in rf["palavras"] if x is not pal[i + 1] and x[0] == prox[0] and x[2] == prox[2])):      # a fala pode levar cópias
-                x[0] = max(float(prox[0]), round(ini + 0.03, 3))
+            anda = lambda x, a=t0, z=e, b=max(t0, ini + 0.03): round(z - (z - float(x)) * (z - b) / (z - a), 3)      # noqa: E731
+            for velha in [list(w) for w in pal[i + 1:n + 1]]:
+                copias = [x for x in (*pal[i + 1:n + 1], *rf["palavras"]) if x[0] == velha[0] and x[1] == velha[1] and x[2] == velha[2]]
+                for x in {id(x): x for x in copias}.values():      # a fala pode levar cópias
+                    x[0], x[1] = anda(velha[0]), anda(velha[1])
             rf["firmes"] = dict(rf.get("firmes") or {})
             rf["vales"] = set(rf.get("vales") or ()) | ({("fim", fim[0])} if fim[1] else set()) | {("inicio", ini)}
             self._furar(rf, fim[0], ini)
@@ -559,9 +668,11 @@ class _Limpeza:
         x = audio(ev[2]) if ev is not None and audio is not None else None
         if x is None:
             return None
-        ta, tb = (x[max(0, int((float(p[0]) - ev[1]) * AV.SR)):max(0, int((float(p[1]) - ev[1]) * AV.SR))] for p in (a, b))
-        d = distancia_do_som(ta, tb)
-        return None if d is None else d <= teto
+        def pedaco(p, mais=0.0):
+            return x[max(0, int((float(p[0]) - ev[1]) * AV.SR)):max(0, int((float(p[1]) + mais - ev[1]) * AV.SR))]
+        # a ponta da segunda vez é estimada, e 20 ms mudavam a resposta: vale a melhor de três (de 451 pares diferentes, 2 ficam abaixo de 2,05)
+        ds = [d for m in (0.0, -0.02, 0.02) if (d := distancia_do_som(pedaco(a), pedaco(b, m))) is not None]
+        return min(ds) <= teto if ds else None
 
     def _volta_do_som(self, cid: str, s: float, dur: float) -> float | None:
         """O primeiro silêncio depois da palavra que começa em `s` e dura perto de `dur` (tempo da fonte). Sem som para medir, None."""
@@ -816,12 +927,13 @@ class _Limpeza:
 def limpar(r, resolvidas: dict) -> None:
     """As regras em ordem, no lugar. Uma regra que quebra não derruba o filme: as falas dela ficam como estavam."""
     lp = _Limpeza(r, resolvidas)
-    for regra in (lp.cabeca, lp.gaguejo, lp.resmungo, lp.emenda, lp.preparo, lp.repetida, lp.ja_dito, lp.encostar):
+    for regra in (lp.palavras_dela, lp.cabeca, lp.assentar, lp.gaguejo, lp.resmungo, lp.assentar, lp.rabo, lp.emenda, lp.preparo, lp.repetida, lp.ja_dito, lp.encostar):
         try:
             regra()
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu
             r.avisos.append(f"a limpeza da fala ({regra.__name__}) não rodou ({type(e).__name__})")
     lp.soltar_imagens()
+    r.fala_regua = 2 if lp.pontas else 1
     r._fala_limpa = {k: v for k, v in (("tirados", lp.tirados), ("sem_cabeca", lp.sem_cabeca), ("voltas", lp.voltas)) if v}
 
 

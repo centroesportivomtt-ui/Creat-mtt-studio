@@ -163,13 +163,30 @@ def _tirar(lp, ch, idx: list[int], porque: str) -> bool:
     if idx != list(range(idx[0], idx[-1] + 1)) or set(fs) <= set(idx):
         return False                                          # a fala inteira nunca sai por aqui: a direção a escolheu
     k0, k1 = fs.index(idx[0]), fs.index(idx[-1])
+    # a fala vizinha que continua a mesma gravação também ganha a ponta medida: sem isto ela acabava colada no que saiu, e o portão a tirava inteira
+    o, viz = lp.ordem(), {}
+    for lado, n, falta in (("fim", o.index(ch) - 1, k0 == 0), ("inicio", o.index(ch) + 1, k1 == len(fs) - 1)):
+        c = o[n] if falta and 0 <= n < len(o) else None
+        rf = lp.res[c] if c else None
+        if rf and rf["clipe"] == cid and (rf["i1"] == idx[0] - 1 if lado == "fim" else rf["i0"] == idx[-1] + 1) and ("s1" if lado == "fim" else "s0") not in (rf.get("firmes") or {}):
+            viz[lado] = (c, _pontos(lp, cid, rf["i1"], idx, None) if lado == "fim" else _pontos(lp, cid, None, idx, rf["i0"]))
+            if viz[lado][1] is None:
+                return False
     ps = _pontos(lp, cid, fs[k0 - 1] if k0 else None, idx, fs[k1 + 1] if k1 + 1 < len(fs) else None)
     if ps is None:
         return False
     if ps[2] is not None:                                     # antes de cortar: `_furar` e `refazer` já leem as palavras sem ele
         w = lp.r.pal(cid)[ps[2]]
         lp.res[ch]["engole"] = [*(lp.res[ch].get("engole") or []), (float(w[0]), float(w[1]))]
-    return lp.tirar(ch, idx, REGRA, porque, pontos=ps[:2])
+    if not lp.tirar(ch, idx, REGRA, porque, pontos=ps[:2]):
+        return False
+    for c, (fim, ini, engole) in viz.values():
+        rf = lp.res[c]
+        if engole is not None:
+            w = lp.r.pal(cid)[engole]
+            rf["engole"] = [*(rf.get("engole") or []), (float(w[0]), float(w[1]))]
+        lp.refazer(c, rf["i0"], rf["i1"], ini=ini, fim=fim)
+    return True
 
 
 def _de_novo(lp) -> None:

@@ -344,7 +344,7 @@ def test_a_fala_do_filme_que_ja_existe_nao_muda(dados):
     ant = _filme(DEPOIS, bl, sem_diretor=True)
     kw = FL.do_filme(ant)
     kw = {"sem_diretor": kw["sem_diretor"], **kw["fala"]}
-    assert ant["origem"]["fala_regua"] == 1 and kw["fala_hoje"] is True and kw["sem_diretor"] is True
+    assert ant["origem"]["fala_regua"] == 2 and kw["fala_hoje"] is True and kw["sem_diretor"] is True
     # a direção paga que só devia mexer na imagem prende um texto na palavra que tinha saído
     novo = [*bl[:2], ("prova", ["F01.4"], {"texto_tela": [{"texto": "TEMPERINHO", "na_palavra": "de um temperozinho"}]})]
     assert "temperozinho" in _dito(_filme(DEPOIS, novo, sem_diretor=True))
@@ -599,3 +599,84 @@ def test_o_som_da_mesma_palavra_fica_perto_e_o_de_outra_longe():
     um, outro = [(300, 1, 0.1), (900, 0.1, 1), (2500, 0.5, 0.2)], [(600, 0.1, 1), (1800, 1, 0.1), (4000, 0.1, 0.8)]
     assert FL.distancia_do_som(fala(um, 8000), fala(um, 6500)) < FL.distancia_do_som(fala(um, 8000), fala(outro, 6500))
     assert FL.distancia_do_som(x[:100], x) is None
+
+
+# ---------------------------------------------------------------- 29/12: as pontas da fala, no som e nas palavras do servidor
+def test_a_palavra_da_frase_vizinha_nao_entra_na_fala(dados):
+    meio = [(5.0, "isso aqui é bom demais."), (round(_palavras(5.0, "isso aqui é bom demais.")[-1][1] + 0.04, 2), "nosso molho da casa leva pimenta.")]
+    bl = [("prova", ["F01.3"], {})]
+    antes, hoje = (_filme(meio, bl, hoje=h) for h in (False, True))
+    assert "demais nosso molho" in _dito(antes) and "demais" not in _dito(hoje) and "nosso molho da casa leva pimenta" in _dito(hoje)
+    # a palavra que a direção escreveu na ponta manda
+    assert "demais nosso molho" in _dito(_filme(meio, [("prova", [("F01.3", "demais. nosso molho", None)], {})]))
+
+
+def _colado(pasta, meio, bl, *, mudo=(), vizinha=None, **kw):
+    """O filme com som: as palavras de `meio` são fala corrida, e entre as posições `mudo` (tempo da gravação) o som some por 60 ms (o vale)."""
+    a = _clipe("a001", [ABRE, *meio, *FIM], pasta=pasta)
+    x, _ = sf.read(pasta / "a001.wav", dtype="float32")
+    ws = a["transcricao"]["segmentos"][1]["palavras"]
+    v = _voz(ws[-1][1] - ws[0][0], 180, 0.3, SR, silabas=False)
+    x[int(ws[0][0] * SR):int(ws[0][0] * SR) + len(v)] = v
+    for t in mudo:
+        x[int((t - 0.03) * SR):int((t + 0.03) * SR)] = 0.0002
+    sf.write(pasta / "a001.wav", x, SR)
+    n = len(a["transcricao"]["segmentos"])
+    if vizinha:
+        vizinha(a)
+    return _resolver([a], [("gancho", ["F01.1"], {}), *bl, ("convite", [f"F01.{n - 1}", f"F01.{n}"], {})], ouvido=AV.ouvido(), **kw)
+
+
+def test_a_pausa_longe_nao_traz_o_resto_da_frase_de_antes(dados, tmp_path):
+    """«Fazer aquela / mesa farta temos aqui o doce»: a direção pediu desde «temos», e a volta até a pausa trazia «mesa farta» sem começo."""
+    texto = "pra você que vai fazer aquela / mesa farta temos aqui o doce de nozes."
+    ws = _palavras(5.0, texto)
+    k = next(i for i, w in enumerate(ws) if w[2] == "temos")
+    vale = (ws[k - 1][1] + ws[k][0]) / 2
+    pausa = (ws[k - 3][1] + ws[k - 2][0]) / 2
+    bl = [("prova", [("F01.2", "temos aqui o doce", None)], {})]
+    fala = lambda e: next(v for v in e["voz"] if v["fala"] == "F01.2")      # noqa: E731
+    edl = _colado(tmp_path, [(5.0, texto)], bl, mudo=(vale, pausa - 0.05, pausa, pausa + 0.05))
+    assert fala(edl)["texto"].startswith("temos aqui") and abs(fala(edl)["s0"] - vale) < 0.06
+    # o ajuste do filme pronto acerta a ponta igual; o filme da régua de antes não ganha ponta nova
+    kw = FL.do_filme(edl)["fala"]
+    assert edl["origem"]["fala_regua"] == 2 and kw["fala_antes"]["pontas"] is True
+    outro = _colado(tmp_path, [(5.0, texto)], bl, mudo=(vale, pausa - 0.05, pausa, pausa + 0.05), **kw)
+    assert [(v["s0"], v["s1"]) for v in outro["voz"]] == [(v["s0"], v["s1"]) for v in edl["voz"]] and outro["origem"]["fala_regua"] == 2
+    velho = _colado(tmp_path, [(5.0, texto)], bl, mudo=(vale, pausa - 0.05, pausa, pausa + 0.05), fala_hoje=True, fala_antes={})
+    assert velho["origem"]["fala_regua"] == 1
+
+
+def test_a_fala_que_acaba_num_recomeco_volta_a_frase_inteira(dados, tmp_path):
+    texto = "aqui vai a batata do lado, fazer bonito batata..."
+    ws = _palavras(5.0, texto)
+    k = next(i for i, w in enumerate(ws) if w[2] == "lado,")
+    vale = (ws[k][1] + ws[k + 1][0]) / 2
+    edl = _colado(tmp_path, [(5.0, texto)], [("prova", ["F01.2"], {})], mudo=(vale - 0.05, vale, vale + 0.05))
+    assert "do lado" in _dito(edl) and "bonito" not in _dito(edl) and edl["origem"]["fala_limpa"]["tirados"][0]["regra"] == "rabo"
+    # sem ponto de corte no som, a fala fica como estava
+    assert "bonito batata" in _dito(_colado(tmp_path, [(5.0, texto)], [("prova", ["F01.2"], {})]))
+
+
+def test_as_palavras_depois_da_gaguejada_se_apertam_no_que_sobra(dados, tmp_path, monkeypatch):
+    """A correção dividiu o tempo da troca inteira («algumas fruta madura») entre as palavras certas: a primeira acabava antes de a repetida acabar."""
+    a = _clipe("a001", [ABRE, (5.0, "aqui você está procurando algumas / algumas / frutas maduras da feira."), *FIM], pasta=tmp_path)
+    ws = a["transcricao"]["segmentos"][1]["palavras"]
+    k = [i for i, w in enumerate(ws) if w[2] == "algumas"][1]
+    s, e = ws[k][0], ws[k + 2][1]
+    segunda = ws.pop(k)
+    meio = round(s + 0.25, 3)
+    ws[k][:2], ws[k + 1][:2] = [s, meio], [meio, e]
+    a["transcricao"]["ouvido"] = {"trocas": [{"s": s, "e": e, "de": "algumas fruta madura", "para": "frutas maduras"}]}
+    monkeypatch.setattr(FL, "distancia_do_som", lambda x, y: 1.9)
+    edl = _resolver([a], [("gancho", ["F01.1"], {}), ("prova", ["F01.2"], {}), ("convite", ["F01.3", "F01.4"], {})], ouvido=AV.ouvido())
+    m = (segunda[0] + segunda[1]) / 2
+    assert not any(v["s0"] < m < v["s1"] for v in edl["voz"]) and "procurando algumas frutas maduras" in _legenda(edl)
+
+
+def test_quem_levanta_de_tras_do_balcao_surge_e_quem_levanta_a_peca_nao():
+    from motor.etapas import entrada_em_cena as EC
+    for d in ("funcionário levanta de trás do balcão de mármore", "ela se levanta de trás da mesa", "a pessoa sai de trás da porta"):
+        assert EC._SURGE.search(d), d
+    for d in ("funcionário levanta a peça de trás do balcão", "levanta a mão", "ela sai da loja"):
+        assert not EC._SURGE.search(d), d
