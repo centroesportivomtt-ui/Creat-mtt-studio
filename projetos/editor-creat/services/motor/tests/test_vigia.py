@@ -71,3 +71,20 @@ def test_sem_ninguem_para_receber_insiste_em_uma_hora(amb, monkeypatch):
     agora = time.time()
     monkeypatch.setattr(vigia.time, "time", lambda: agora + 3700)
     assert vigia.talvez(con, cfg) == ["disco"]
+
+
+def test_inventario_conta_por_projeto_sem_nome_e_sem_apagar(amb):
+    import os
+    from motor import inventario
+    con, cfg, _ = amb
+    t = banco.agora_iso()
+    con.execute("INSERT INTO projetos (id, nome, criado, atualizado, dados) VALUES ('p_vivo1','Cliente Secreto',?,?,'{}')", (t, t))
+    b = cfg.dados / "armazenamento"
+    for rel in ("entrada/p_vivo1/a.mp4", "saidas/p_vivo1/v1/f.mp4", "entrada/p_sumiu/b.mp4"):
+        (b / rel).parent.mkdir(parents=True, exist_ok=True)
+        (b / rel).write_bytes(b"x" * 30_000_000)
+    os.link(b / "entrada/p_sumiu/b.mp4", b / "entrada/p_vivo1/b.mp4")
+    li = "\n".join(inventario.linhas(cfg, con))
+    assert "p_sumiu 0.03 GB (SEM PROJETO NO BANCO)" in li and "saidas/v1 0.03" in li and "dividido com outro 0.03" in li
+    assert "Secreto" not in li and "a.mp4" not in li
+    assert (b / "entrada/p_sumiu/b.mp4").exists()
