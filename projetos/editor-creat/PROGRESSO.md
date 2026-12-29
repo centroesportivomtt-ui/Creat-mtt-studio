@@ -852,3 +852,4 @@ Por quê: uma reedição levou mais de 2 h (cada tentativa = montagem completa d
 ## 29/12/2026 · Alarme de disco e de memória parada (pedido do dono: "não deixe isso acontecer nunca mais")
 - `motor/vigia.py` (novo): o worker ocioso confere a cada 5 min e manda aviso no celular do dono (Web Push que já existia) com menos de 8 GB livres no disco, ou mais de 4 GB de memória presos com a fila parada há 30 min. Um aviso entregue por assunto a cada 24 h; sem celular inscrito, tenta de novo a cada hora. Log `[vigia]`. Só avisa: não apaga nem reinicia. `EDITOR_VIGIA=0` desliga.
 - Testes: `tests/test_vigia.py`.
+- `motor/inventario.py` (novo, só leitura): com o disco baixo, o log ganha `[inventario]` com os GB por projeto (só o código dele), versão e estado, e o que ficou sem projeto no banco.

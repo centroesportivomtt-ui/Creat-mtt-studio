@@ -14,6 +14,7 @@ import time
 OLHAR_S = 300.0
 REPETIR_S = 24 * 3600.0
 INSISTIR_S = 3600.0             # ninguém recebeu (nenhum celular inscrito, ou o envio falhou): tenta de novo em 1 h
+INVENTARIO_S = 6 * 3600.0        # com o disco baixo, a lista de quem ocupa o quê
 PARADO_S = 1800.0                # meia hora sem job: memória que ainda está presa não é trabalho
 MEM_GB = 4.0                     # parado ele usa menos de 1 GB; 4 GB o mês inteiro dariam ~US$ 40
 DISCO_GB = 8.0
@@ -78,12 +79,16 @@ def talvez(con, cfg) -> list[str]:
         except ValueError:
             ja = {}
         novos = [a for a in achados if time.time() - float(ja.get(a[0]) or 0) >= REPETIR_S]
-        if not novos:
+        listar = any(a[0] == "disco" for a in achados) and time.time() - float(ja.get("inventario") or 0) >= INVENTARIO_S
+        if not novos and not listar:
             return []
-        ja |= {a[0]: time.time() for a in novos}
+        ja |= {a[0]: time.time() for a in novos} | ({"inventario": time.time()} if listar else {})
         f.seek(0)
         f.truncate()
         f.write(json.dumps(ja))
+    if listar:
+        from motor import inventario
+        inventario.registrar(cfg, con)                   # quem ocupa o quê, para decidir o que sai
     for assunto, titulo, corpo in novos:
         r = {"enviados": 0, "falhas": 0}
         if not ap.desligado_por_variavel():
