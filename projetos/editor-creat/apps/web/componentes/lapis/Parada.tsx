@@ -149,7 +149,7 @@ function Precisa({ vivo, aoVerFilme }: Parte) {
   const titulo = pergunta ? 'O editor tem uma pergunta' : confirma ? confirma.titulo : esperandoResposta ? 'O editor recebeu a sua resposta' : resposta ? 'O editor respondeu' : 'Falta uma decisão sua';
 
   let acoes: ReactNode;
-  if (desligada) acoes = <a className="lp-botao lp-botao--vez" href={`/projetos/${pid}?tela=nova`} data-teste="tela-antes">Abrir na tela de antes</a>;
+  if (desligada) acoes = <a className="lp-botao lp-botao--vez" href={`/projetos/${pid}?tela=envio`} data-teste="tela-antes">Abrir na tela de antes</a>;
   else if (pergunta) acoes = (
     <>
       {pergunta.opcoes.map((o) => (
