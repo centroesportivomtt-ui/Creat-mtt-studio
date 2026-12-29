@@ -392,7 +392,8 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 23/12 (retorno da produção sobre o v23): capa nítida, piada com preparo, apoio que sai com a palavra, nome só no produto certo
 # 23/12 (noite, contra o filme feito à mão): apoio em vídeo da coisa certa, câmera viva, título em tempos, piada que dá tempo de ler, fecho de 3 s
 # 23/12 (revisão quadro a quadro): boca e trecho certos, fala limpa, texto que é dito, cama de som constante
-ENCAIXE = "2026-12-23-revisao-do-filme-inteiro"
+# 23/12 (depois de no ar): a piada chega sem enrolar (preparo_piada)
+ENCAIXE = "2026-12-23-preparo-da-piada"
 
 
 class Resolvedor:
@@ -743,7 +744,7 @@ class Resolvedor:
                                                   teto=min(depois) if depois else None, piso=max(antes) if antes else None, fixos=fixos)
             self._fala_no_vale = None
             s0, s1 = pecas[0][0], pecas[-1][1]
-            dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1]
+            dentro = [i for i, p in enumerate(pal) if s0 <= (p[0] + p[1]) / 2 < s1 and not FL.engolida(rf, p)]
             i0 = min(dentro) if dentro and "inicio" in self._raiz_perdeu else min([ws] + dentro)
             i1 = max(dentro) if dentro and "fim" in self._raiz_perdeu else max([we] + dentro)
             if (i0, i1) != (ws, we):
@@ -3392,11 +3393,29 @@ class Resolvedor:
         serve ao susto e à notícia triste. Linguagem ou modo sério não tem piada. Direção que marcou a piada e esqueceu o efeito ganha um com a última frase da fala, se
         ela é curta. Guarda em `self._piada`: o efeito, a fala, a pergunta que a prepara e a figura de humor. Os outros auges do filme
         (`elementos` com `auge`, máscara de coração) descem de tamanho: o auge é este."""
-        self._piada = None
+        d = json.loads(json.dumps(self.d))
+        self._piada = pi = self._qual_piada(d, resolvidas)
+        if pi is None:
+            return
+        ts = set(tokens(pi["texto"]))
+        pi["figura"] = next((f for f, ws in self.HUMOR if ts & set(ws.split())), "tracos")
+        for b in d["blocos"]:
+            for x in b.get("elementos") or []:
+                x.pop("auge", None)
+                if x.get("tipo") == "mascara_coracao":
+                    x["tipo"] = "coracao"
+        self.d = d
+        if pi["fecha"]:
+            pi["imagem"] = self._imagem_do_riso(resolvidas)
+            # a resposta que é a última fala do filme já tem o plano do fecho por baixo: ali não entra reação
+            curto = sum(pi["imagem"]) < self.PIADA_RESPIRO + 0.5 and pi["fecha"] != list(resolvidas)[-1]
+            pi["reacao"] = self._reacao(resolvidas, resolvidas[pi["fecha"]]["clipe"]) if curto else None
+
+    def _qual_piada(self, d: dict, resolvidas: dict) -> dict | None:
+        """A ficha da piada (`_marcar_piada`; o preparo dela, `preparo_piada`), ou None. O efeito esquecido pela direção entra em `d`."""
         from motor.etapas import elementos as ELEM
         if not self.cena_hoje or (self.ling or {}).get("id") in ELEM.SERIAS or self.m.get("modo") in ELEM.MODOS_SERIOS:
-            return
-        d = json.loads(json.dumps(self.d))
+            return None
         calas = [(x.get("bloco"), set(tokens(str(x.get("palavra") or "")))) for x in (d.get("trilha") or {}).get("cala") or [] if isinstance(x, dict)]
         melhor = None
         for b in d.get("blocos") or []:
@@ -3428,22 +3447,7 @@ class Resolvedor:
                 if melhor is None or nota > melhor[0]:
                     melhor = (nota, {"bloco": b["id"], "k": k, "fala": kf, "texto": str(e["texto"]), "pergunta": pergunta,
                                      "fecha": (b["id"], kf) if i1 == len(ditas) - 1 or ditas[i1 + 1][0] != kf else None, "abre": i0 == 0 or ditas[i0 - 1][0] != kf})
-        if melhor is None:
-            return
-        self._piada = pi = melhor[1]
-        ts = set(tokens(pi["texto"]))
-        pi["figura"] = next((f for f, ws in self.HUMOR if ts & set(ws.split())), "tracos")
-        for b in d["blocos"]:
-            for x in b.get("elementos") or []:
-                x.pop("auge", None)
-                if x.get("tipo") == "mascara_coracao":
-                    x["tipo"] = "coracao"
-        self.d = d
-        if pi["fecha"]:
-            pi["imagem"] = self._imagem_do_riso(resolvidas)
-            # a resposta que é a última fala do filme já tem o plano do fecho por baixo: ali não entra reação
-            curto = sum(pi["imagem"]) < self.PIADA_RESPIRO + 0.5 and pi["fecha"] != list(resolvidas)[-1]
-            pi["reacao"] = self._reacao(resolvidas, resolvidas[pi["fecha"]]["clipe"]) if curto else None
+        return melhor[1] if melhor else None
 
     def _momento_de_humor(self, cid, s: float) -> bool:
         """A leitura da imagem e do tom viu graça neste segundo da fonte? (`tipo` humor, ou a emoção «humor», «alegria e humor», «riso»)."""
