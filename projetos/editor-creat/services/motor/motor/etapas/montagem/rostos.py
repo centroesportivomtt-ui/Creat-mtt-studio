@@ -666,9 +666,11 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # 23/12 (o filme aprovado da produção): o título da abertura fica SOZINHO na tela. A legenda colada em cima dele (quatro linhas de
     # dois estilos) lia como amontoado. Título comprido (mais de 3,5 s) segue a regra de antes: só espera se tocar nele
     # O preço dito junto com o título não some da tela (biscoito: «a partir de 39 | centavos»): com número na fala, a regra de antes
-    ditas = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if g is not None and float(g["de"]) - 0.05 <= float(w[0]) < float(g["ate"])]
-    sozinho = (g is not None and uma and not any(OV.S.tem_digito(w[2]) for w in ditas)
-               and TITULO_SOZINHO_MIN <= float(g["ate"]) - float(g["de"]) <= TITULO_SOZINHO_MAX)
+    regua2 = int(origem.get("fala_regua") or 0) >= 2
+    tit = g if g is not None else next((m for m in _titulos_de_tras(edl) if m.get("id") == "gancho"), None) if regua2 else None      # já de trás: a segunda volta
+    ditas = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if tit is not None and float(tit["de"]) - 0.05 <= float(w[0]) < float(tit["ate"])]
+    sozinho = (tit is not None and uma and not any(OV.S.tem_digito(w[2]) for w in ditas)
+               and TITULO_SOZINHO_MIN <= float(tit["ate"]) - float(tit["de"]) <= TITULO_SOZINHO_MAX)
     if g is not None:
         cands = _candidatos_gancho(g, rostos, obst, W, H, atras_possivel)
         melhor = None
@@ -707,6 +709,10 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             obst_tit.append((float(m["de"]), float(m["ate"]), _caixa_ds(TC.caixa_gancho(m.get("props") or {}, W, H), r0[0] * H, r0[1])))
     # 22/12 (açougue v18): para a legenda o rótulo vale com respiro (a página não fica colada nele); o título segue com a placa
     obst_leg = _obstaculos_legenda(edl, W, H) + obst_tit[len(obst):]
+    # 29/12 (abertura do açougue: «PRA VOCÊ QUE» escrito em cima de «RESOLVE»): o título de trás também é letra na tela. A legenda só
+    # conhecia o lugar guardado para ele na frente, fugia dele e caía no título de verdade. Só no filme que nasceu com a régua 2 da fala
+    if regua2:
+        obst_leg = obst_leg + [(float(m["de"]), float(m["ate"]), TC.caixa_gancho(m.get("props") or {}, W, H)) for m in _titulos_de_tras(edl)]
     leg_orig = copy.deepcopy(edl.get("legendas")) if tem_leg else None
 
     def decidir_legenda() -> tuple[dict, dict, list]:
@@ -753,8 +759,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # altura, a legenda ainda toca o título que este passo moveu, ela espera o título sair (ele já diz o que a fala diz) e a
     # altura do resto do filme é decidida de novo, sem as palavras que saíram
     leg_titulo = None
-    if tem_leg and g is not None and not g.get("atras") and (sozinho or (como_g is not None and legenda_toca_o_titulo(OV, edl, g, W, H))):
-        de_g, ate_g = float(g["de"]), float(g["ate"])
+    if tem_leg and tit is not None and ((sozinho and regua2) or not tit.get("atras")) and (sozinho or (como_g is not None and legenda_toca_o_titulo(OV, edl, tit, W, H))):
+        de_g, ate_g = float(tit["de"]), float(tit["ate"])
         todas = leg_orig.get("palavras") or []                # (22/12: a marca de fim de frase da palavra tirada passa para a seguinte)
         sai = {k for k, w in enumerate(todas) if de_g - 0.05 <= float(w[0]) < ate_g}
         if not OV.regua_de_antes(edl):                        # a unidade do número que saiu sai com ele («39 | centavos é o nosso»)
@@ -767,7 +773,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         tiradas = len(todas) - len(fica)
         if tiradas:
             edl["legendas"] = {**leg_orig, "palavras": fica}
-            guardar_palavras_do_titulo(edl, g, todas, sai)
+            guardar_palavras_do_titulo(edl, tit, todas, sai)
             leg_titulo = {"de": round(de_g, 3), "ate": round(ate_g, 3), "tiradas": tiradas}
             tem_leg = _legenda_do_overlay(edl)
             leg_rel, extra_rel, mud_leg = decidir_legenda() if tem_leg else (None, {}, [])

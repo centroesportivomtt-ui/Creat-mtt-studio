@@ -896,6 +896,28 @@ class _Limpeza:
                 self.refazer(ca, ra["i0"], j - 1, fim=fim)
                 self.refazer(cb, j, rb["i1"], ini=ini)
 
+    def reancorar(self) -> None:
+        """A imagem, o texto ou o efeito escrito para uma fala (`sobre`) com a palavra que é dita em outra do mesmo bloco («batatinha do lado», «então
+        segura sogra») passa para a fala que a diz: presa à vizinha, ela entrava segundos antes da palavra."""
+        if not self.pontas:
+            return
+        d = None
+        for bid, b in self.blocos.items():
+            chs = [c for c in self.ordem() if c[0] == bid]
+            ids = {c: {self.res[c]["id"], b["falas"][c[1]]["id"]} for c in chs}
+            for campo, v in b.items():
+                for k, x in enumerate(v if isinstance(v, list) and campo != "falas" else []):
+                    alvo = tokens(x["na_palavra"]) if isinstance(x, dict) and isinstance(x.get("na_palavra"), str) and x.get("sobre") else []
+                    dela = [c for c in chs if alvo and x["sobre"] in ids[c]]
+                    diz = [c for c in chs if alvo and _achar(alvo, [_t(w) for w in self.res[c]["palavras"]]) is not None]
+                    if not dela or not diz or set(dela) & set(diz) or any(_achar(alvo, self.antes_fala.get(c, [])) is not None for c in dela):
+                        continue                              # a fala dela dizia, e a frase saiu: a imagem sai junto (`soltar_imagens`)
+                    c = min(diz, key=lambda c, n=chs.index(dela[0]): abs(chs.index(c) - n))
+                    d = d or json.loads(json.dumps(self.r.d))
+                    next(q for q in d["blocos"] if q["id"] == bid)[campo][k]["sobre"] = b["falas"][c[1]]["id"]
+        if d is not None:
+            self.r.d = d
+
     def soltar_imagens(self) -> None:
         """A imagem de apoio presa a uma palavra que saiu sai junto: sem a palavra ela entraria em cima de outra frase. O texto de tela, só o que mostrava a
         frase tirada de antes da piada, e nunca o que o dono escreveu ou que traz número."""
@@ -936,6 +958,11 @@ def limpar(r, resolvidas: dict) -> None:
             regra()
         except Exception as e:  # noqa: BLE001 - a limpeza é a mais: sem ela, o filme sai como a direção escreveu
             r.avisos.append(f"a limpeza da fala ({regra.__name__}) não rodou ({type(e).__name__})")
+    try:
+        lp.reancorar()
+    except Exception as e:  # noqa: BLE001 - sem isto a âncora fica como a direção escreveu
+        r.avisos.append(f"a âncora das imagens não foi conferida ({type(e).__name__})")
+    lp.blocos = {b["id"]: b for b in r.d["blocos"]}
     lp.soltar_imagens()
     r.fala_regua = 2 if lp.pontas else 1
     r._fala_limpa = {k: v for k, v in (("tirados", lp.tirados), ("sem_cabeca", lp.sem_cabeca), ("voltas", lp.voltas)) if v}

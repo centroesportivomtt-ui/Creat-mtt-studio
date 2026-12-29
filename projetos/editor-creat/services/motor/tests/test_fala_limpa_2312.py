@@ -707,3 +707,17 @@ def test_a_abertura_do_filme_que_ja_existe_nao_muda(trava, nova):
         assert bool(EC.achar(R_, {("B1", 0): {"clipe": "C01", "pecas": [(1.3, 4.0)]}})) is nova
     finally:
         EC._limpo = limpo
+
+
+def test_a_imagem_entra_na_fala_que_diz_a_palavra(dados, monkeypatch):
+    """A direção prendeu a imagem à fala vizinha: ela entrava antes de a palavra ser dita."""
+    meio = [(5.0, "bota no forno e fica muito bom demais."), (9.0, "aqui do lado vai um bolo de milho quentinho.")]
+    d, o = {}, FL.limpar
+    monkeypatch.setattr(FL, "limpar", lambda r, res: (o(r, res), d.update(r.d))[0])
+    itens = [{"tipo": "texto_objeto", "texto": "BOLO", "sobre": "F01.2", "na_palavra": "bolo de milho"}, {"tipo": "texto_objeto", "texto": "BOM", "sobre": "F01.2", "na_palavra": "muito bom"},
+             {"tipo": "texto_objeto", "texto": "NADA", "sobre": "F01.2", "na_palavra": "palavra que ninguém diz"}]
+    _filme(meio, [("climax", ["F01.2", "F01.3"], {"efeitos": itens})])
+    assert [x["sobre"] for x in d["blocos"][1]["efeitos"]] == ["F01.3", "F01.2", "F01.2"]
+    # o filme feito antes desta régua fica como a direção escreveu
+    _filme(meio, [("climax", ["F01.2", "F01.3"], {"efeitos": itens})], fala_hoje=True, fala_antes={})
+    assert [x["sobre"] for x in d["blocos"][1]["efeitos"]] == ["F01.2"] * 3

@@ -445,3 +445,18 @@ def test_fecho_entra_na_chave_das_partes_da_composicao():
     edl["motion"] = [{"id": "fecho", "modelo": "fecho", "de": 2.0, "ate": 4.0, "props": {}}]
     com = COMP.chaves_partes(edl, {}, None, None, [(0, 120)], crf=17, threads=2)
     assert sem != com
+
+
+def test_titulo_de_tras_da_abertura_tambem_fica_sozinho_no_filme_novo():
+    """29/12: a legenda da abertura («pra você que») foi escrita em cima do título que estava atrás da pessoa."""
+    def filme(regua):
+        edl = _edl_tras()
+        edl["origem"] = {"fala_regua": regua} if regua else {}
+        rel = RO.encaixar(edl, None, None, detector=Detector([ROSTO_ALTO]), ler=ler_vertical, atras_possivel=True)
+        assert edl["motion"][0]["atras"] is True
+        return edl, rel
+    edl, rel = filme(2)
+    assert rel["legenda_no_titulo"]["tiradas"] == 5 and [w[2] for w in edl["legendas"]["palavras"]] == ["lá", "do", "centro"]
+    for regua in (0, 1):                                            # filme que já existe: como era
+        edl, rel = filme(regua)
+        assert "legenda_no_titulo" not in rel and len(edl["legendas"]["palavras"]) == 8
