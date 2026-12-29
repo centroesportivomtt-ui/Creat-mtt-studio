@@ -94,6 +94,17 @@ def sem_apoio(v: dict, pal: list, pp: dict) -> list[dict]:
     return out
 
 
+def _so_a_escrita(edl: dict, v: dict, x: dict, pp: dict) -> bool:
+    """A palavra é a que foi dita, na forma em que a legenda de hoje a escreve («parrilha» para «parrilla», «bota» para «botar»)? Sem isto a
+    conferência desfazia o que `overlay._escrita_certa` acertou, e o filme inteiro ficava segurado por uma grafia."""
+    from motor.etapas.montagem import overlay as OV
+    if len(x["w"]) != 1 or not OV.tela_dita(edl):
+        return False
+    dita = str(x["w"][0][2]).lower().strip(" .,;:!?…")
+    ditas = {fala for fala, escrita in OV._COMO_SE_ESCREVE.items() if escrita == dita} | {dita + "r"}
+    return any(LP._par(pp.get(v.get("fonte")) or [], (x["s"] + x["e"]) / 2, d) is not None for d in ditas)
+
+
 def velhas(edl: dict, ouv: dict, pp: dict) -> list[dict]:
     """[{peca, t0, de, para}]: o que a legenda ainda mostra do jeito que a transcrição errou. `pp`: as palavras de hoje das fontes. Só acusa
     a palavra que (1) a transcrição de hoje não tem naquele ponto e (2) é a que o segundo ouvido trocou ali."""
@@ -104,7 +115,7 @@ def velhas(edl: dict, ouv: dict, pp: dict) -> list[dict]:
         trocas = [t for t in (ouv.get(v.get("fonte")) or {}).get("trocas") or [] if t.get("de") and not (_leve(t["de"]) and _leve(t.get("para")))]
         if not trocas:
             continue
-        soltas = sem_apoio(v, pal, pp)
+        soltas = [x for x in sem_apoio(v, pal, pp) if not _so_a_escrita(edl, v, x, pp)]
         for t in trocas:
             a, b = float(t["s"]) - FOLGA_S, float(t.get("e") or t["s"]) + FOLGA_S
             ditas = [[0.0, 0.0, x] for x in str(t["de"]).split()]

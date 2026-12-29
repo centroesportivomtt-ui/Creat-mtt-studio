@@ -561,3 +561,17 @@ def test_preco_confirmado_volta_a_legenda_que_estava_muda():
     assert LO.velhas(edl, ouv, pp) == [] and [x["peca"] for x in LO.mudas(edl, ouv, pp)] == ["B1"]
     LO.refazer(edl, {"B1"}, pp)
     assert OC.valores(" ".join(w[2] for w in edl["legendas"]["palavras"])) == OC.valores("49 centavos") and LO.mudas(edl, ouv, pp) == []
+
+
+def test_a_grafia_que_a_legenda_acerta_nao_e_erro_da_transcricao():
+    """29/12: a legenda escreve «parrilha» e «bota»; o ouvido escreveu «parrilla» e «botar». O filme inteiro ficou segurado por isso."""
+    def edl(palavra, hoje=True):
+        return {"origem": {"montagem_hoje": True, "tela_dita": True} if hoje else {}, "voz": [{"id": "B1", "fonte": "C01", "s0": 0.0, "s1": 3.0, "t0": 0.0, "t1": 3.0}],
+                "legendas": {"palavras": [[0.2, 0.6, "sal", 0], [1.0, 1.5, palavra, 0]]}}
+    for escrita, dita in (("parrilha", "parrilla"), ("bota", "botar"), ("pouquinho", "poucozinho")):
+        pp = {"C01": [[0.2, 0.6, "sal", 0.9], [1.0, 1.5, dita, 0.9]]}
+        ouv = {"C01": {"trocas": [{"s": 1.0, "e": 1.5, "de": escrita + ",", "para": dita + ","}]}}
+        assert LO.velhas(edl(escrita), ouv, pp) == [], escrita
+        assert LO.velhas(edl(escrita, hoje=False), ouv, pp)      # o filme de antes segue a régua dele
+    pp, ouv = {"C01": [[1.0, 1.5, "sanduíche", 0.9]]}, {"C01": {"trocas": [{"s": 1.0, "e": 1.5, "de": "sonduria", "para": "sanduíche"}]}}
+    assert LO.velhas(edl("sonduria"), ouv, pp)                 # o erro de verdade continua acusado
