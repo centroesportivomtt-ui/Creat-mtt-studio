@@ -2,7 +2,7 @@
 
 Sai: arquivo de mídia com 1 MB ou mais em `saidas/<projeto>/<versão>/` de versão reprovada, com erro ou abandonada no meio.
 Fica, sempre: as gravações (entrada/) e as leituras delas, toda versão entregue, aprovada, montada ou na página de entregas, a versão mais
-nova do projeto, as 2 mais novas que o dono vê com filme, o que foi criado há menos de 2 dias, projeto com job na fila, e a receita (edl.json,
+nova do projeto, as 2 mais novas que o dono vê com filme, os 2 últimos filmes que chegaram a ele, o que foi criado há menos de 2 dias, projeto com job na fila, e a receita (edl.json,
 qa.json, montagem.json...) de TODAS as versões: a que fizer falta pode ser montada de novo.
 
 Só roda com EDITOR_FAXINA=simular (conta e não apaga) ou EDITOR_FAXINA=apagar, uma vez por modo (faxina.json nos dados guarda o que saiu)."""
@@ -42,6 +42,7 @@ def sair(con, arm, pid: str) -> list[str]:
     try:
         d = json.loads(r["dados"] or "{}")
         fica = set(d.get("aprovadas") or {}) | set(d.get("entregas") or {})
+        internas = {str(x) for x in d.get("internas") or []}
     except (TypeError, ValueError, AttributeError):
         return []                                        # sem ler o projeto não se decide nada
     vs = sorted(con.execute("SELECT id, estado, criado FROM versoes WHERE projeto=?", (pid,)).fetchall(), key=lambda v: _n(v["id"]), reverse=True)
@@ -50,6 +51,8 @@ def sair(con, arm, pid: str) -> list[str]:
     fica.add(vs[0]["id"])
     com_filme = [v for v in vs if arm.existe(f"saidas/{pid}/{v['id']}/final.mp4")]
     fica |= {v["id"] for v in [v for v in com_filme if v["estado"] != "tentativa_reprovada"][:VISIVEIS]} | {v["id"] for v in com_filme[:1]}
+    # o filme que chegou ao dono e ele mandou mudar vira "reprovada": as tentativas seguradas depois dele não ocupam a vaga
+    fica |= {v["id"] for v in [v for v in com_filme if v["estado"] in ("entregue", "reprovada") and v["id"] not in internas][:VISIVEIS]}
     return [v["id"] for v in vs if v["estado"] in RETIRADAS and v["id"] not in fica and _idade_s(v["criado"]) > NOVO_S]
 
 

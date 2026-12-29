@@ -66,3 +66,11 @@ def test_com_trabalho_na_fila_recente_ou_desligada_nao_mexe(amb, monkeypatch):
     assert faxina.talvez(con, cfg) is None
     faxina.rodar(con, cfg, apagar=True)
     assert len(com_filme("p_abcd3")) == 6 and len(com_filme("p_abcd4")) == 6
+
+
+def test_o_filme_que_ele_mandou_mudar_nao_perde_a_vaga_para_as_seguradas(amb):
+    cfg, con, _, projeto, com_filme = amb
+    projeto("p_abcd5", {"v1": "reprovada", "v2": "reprovada_qa", "v3": "reprovada_qa"})
+    projeto("p_abcd6", {"v1": "reprovada", "v2": "reprovada", "v3": "reprovada", "v4": "entregue"}, {"internas": ["v2", "v3"]})
+    faxina.rodar(con, cfg, apagar=True)
+    assert "v1" in com_filme("p_abcd5") and {"v1", "v4"} <= set(com_filme("p_abcd6"))
