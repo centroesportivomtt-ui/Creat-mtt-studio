@@ -281,6 +281,15 @@ try {
     ok('só linhas com dado do editor', l[0].startsWith('Você pediu') && l.includes('Escolheu 6 falas de 63.') && l.includes('De 0:32 de gravação ficou 0:24.') && l.includes('Pôs a música «Maré alta».') && !l.some((x) => /mudou neste filme|undefined|null|NaN/.test(x)), JSON.stringify(l));
     await print(p, 'feito');
     ok('apagar o projeto fica no fim', await p.locator('[data-teste=apagar-abrir]').count() === 1);
+    // guardar tira da lista sem apagar; o mesmo botão devolve
+    await p.locator('[data-teste=guardar-filme]').tap(); await p.waitForURL(/\/projetos(\?|$)/); await dormir(900);
+    ok('guardar: volta para Filmes, e ele não está mais lá', (await p.locator(`[data-filme=${pid}]`).count()) === 0 && (await p.locator('.lp-filmes').count()) === 1);
+    await irPara(p, pid);
+    await p.locator('.lp-ficha h1 button').tap(); await p.waitForSelector('[data-teste=guardar-filme]'); await dormir(400);
+    ok('guardado: o botão devolve', (await p.locator('[data-teste=guardar-filme]').innerText()) === 'Voltar para a lista');
+    await p.locator('[data-teste=guardar-filme]').tap(); await p.waitForURL(/\/projetos(\?|$)/); await p.waitForSelector(`[data-filme=${pid}]`);
+    await irPara(p, pid);
+    await p.locator('.lp-ficha h1 button').tap(); await p.waitForSelector('[data-teste=folha-feito] li'); await dormir(400);
     // apagado: o aparelho não guarda frase nenhuma deste filme, e o rascunho dos outros fica
     await p.evaluate((id) => { for (const k of [`ec-mudar|${id}|v1`, `ec-aprovar|${id}|v1`, 'ec-mudar|p_outro|v1']) localStorage.setItem(k, '{}'); sessionStorage.setItem(`ec-pedido-lapis-${id}`, '{}'); }, pid);
     await p.locator('[data-teste=apagar-abrir]').tap(); await p.fill('[data-teste=apagar-nome]', 'Filme de 23/12, 11h40'); await p.locator('[data-teste=apagar-confirmar]').tap();

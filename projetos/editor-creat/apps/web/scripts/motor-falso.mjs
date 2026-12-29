@@ -447,6 +447,8 @@ async function rotear(req, res) {
     return falha(res, 404, 'rota não encontrada');
   }
   if (r1 === 'ferramentas' && M === 'GET') return json(res, 200, { mes: agora().slice(0, 7), funcoes: [{ funcao: 'transcricao', nome: 'Transcrição da fala', vai: 'faster_whisper', vai_nome: 'Whisper', tipo: 'local', tipo_nome: 'aberta e local, grátis', nota: 8, medida: true, custo_usd: 0, custo_unidade: 'por filme', fila: false, porque: 'a melhor nota', avisos: [], usos_mes: 3, gasto_mes_usd: 0, ultimo_uso: null }] });
+  if (r1 === 'acervo' && !pid && M === 'GET') return json(res, 200, { tipos: [], totais: {} });
+  if (r1 === 'atualizacoes' && !pid && M === 'GET') return json(res, 200, { itens: [], ligada: true });
   if (r1 === 'geracao' && pid === 'fila' && M === 'GET') return json(res, 200, { pedidos: [] });
   if (r1 === 'gastos' && M === 'GET') {
     const mes = url.searchParams.get('mes') || agora().slice(0, 7);
@@ -512,7 +514,8 @@ async function rotear(req, res) {
 
   if (!pid) {
     if (M === 'GET') {
-      const lista = [...projetos.values()].sort((a, b) => b.atualizado.localeCompare(a.atualizado))
+      const so = url.searchParams.get('guardados') === '1';
+      const lista = [...projetos.values()].filter((p) => Boolean(p.dados.guardado) === so).sort((a, b) => b.atualizado.localeCompare(a.atualizado))
         .map((p) => ({ id: p.id, nome: p.nome, estado: p.estado, tipo_video: p.tipo_video, criado: p.criado, atualizado: p.atualizado, arquivos: p.arquivos.length, espera: CONVERSA.espera.get(p.id)?.tipo ?? null, titulo: tituloL(p) }));
       return json(res, 200, lista);
     }
@@ -544,6 +547,11 @@ async function rotear(req, res) {
   }
   if (r3 === 'versoes' && r4 && r5 === 'mudar' && !partes[6]) return rotaMudarL(req, res, p, r4, M);
   if (r3 === 'versoes' && r4 && r5 === 'fita' && !partes[6] && (M === 'GET' || M === 'HEAD')) return rotaFitaL(req, res, p, r4);
+  if (r3 === 'guardar' && !r4 && M === 'POST') {
+    const { guardado } = await lerCorpo(req);
+    if (guardado) p.dados.guardado = agora(); else delete p.dados.guardado;
+    return json(res, 200, { guardado });
+  }
   if (r3 === 'apagar' && !r4) return rotaApagar(req, res, p, M);                    // R13 / R14 (onda 3)
   if (r3 === 'versoes' && r4 && r5 === 'retirar' && M === 'POST') return rotaRetirar(res, p, r4);   // R15 (onda 3)
   if (r3 === 'eventos' && M === 'GET') return sse(req, res, pid, url);

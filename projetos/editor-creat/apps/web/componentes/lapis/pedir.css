@@ -39,6 +39,20 @@
 .lp-capa__abrindo { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; background: rgb(10 9 9 / .62); color: #fff; font-size: var(--t-apoio); font-weight: 650; animation: lp-surge .15s linear .18s backwards; }
 .lp-mais { margin-top: 14px; }
 
+/* a casa limpa: o cartaz ocupa a tela, e o lápis passa embaixo do que o editor faz */
+.lp-vazia { padding-top: clamp(4px, 3.2dvh, 36px); }
+.lp-filmes .lp-vazia h1 { font: 400 clamp(50px, min(19.5vw, 10.4dvh), 84px)/1.15 var(--cartaz); letter-spacing: -.005em; text-transform: uppercase; text-wrap: initial; margin: 0; padding-top: .12em; }
+.lp-vazia h1 span { position: relative; display: inline-block; white-space: nowrap; }
+.lp-vazia h1 svg { position: absolute; left: -2%; bottom: -.2em; width: 104%; height: .28em; overflow: visible; }
+.lp-vazia h1 path { fill: none; stroke: var(--lapis); stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100 400; animation: lp-sublinha .75s var(--entra) .35s backwards; }
+@keyframes lp-sublinha { from { stroke-dasharray: 0 400; } }
+.lp-vazia ol { list-style: none; counter-reset: passo; margin: clamp(28px, 5dvh, 52px) 0 0; padding: 0; }
+.lp-vazia li { counter-increment: passo; display: grid; grid-template-columns: 34px 1fr; align-items: baseline; padding: clamp(9px, 1.6dvh, 15px) 0; border-top: 1px solid var(--linha); }
+.lp-vazia li::before { content: counter(passo); grid-row: span 2; font: 400 24px/1 var(--cartaz); }
+.lp-vazia li b { font-size: 19px; line-height: 1.2; font-weight: 650; }
+.lp-vazia li span { grid-column: 2; margin-top: 3px; font-size: var(--t-apoio); line-height: 1.35; color: var(--tinta-2); }
+@media (prefers-reduced-motion: reduce) { .lp-vazia h1 path { animation: none; } }
+
 /* ---------- 2. Pedir ---------- */
 .lp-videos { display: flex; gap: 8px; width: 100%; flex: none; padding: 4px 16px 0; align-items: stretch; }
 .lp-video { position: relative; height: clamp(118px, 27dvh, 232px); flex: 1 1 0; min-width: 0; max-width: calc(clamp(118px, 27dvh, 232px) * .6); border-radius: var(--r-quadro); overflow: hidden; background: var(--mesa-2); color: #fff; }

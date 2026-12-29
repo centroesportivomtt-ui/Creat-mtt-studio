@@ -18,6 +18,7 @@ import Folha from './Folha';
 import Icone from './Icone';
 import Logo from './Logo';
 import { Escolher } from './pedir/Videos';
+import { CERA } from './Tracos';
 import './pedir.css';
 
 const ETAPAS = 4;
@@ -75,11 +76,25 @@ function CapaFilme({ c, grande }: { c: Capa; grande?: boolean }) {
 }
 const Tres = ({ titulo, l }: { titulo: string; l: Capa[] }) => (l.length ? <><h2>{titulo}</h2><div className="lp-tres">{l.map((c) => <CapaFilme key={c.id} c={c} />)}</div></> : null);
 
+/** A casa limpa: sem filme nenhum, a tela diz o que ela faz e os três passos, no tamanho de um cartaz. */
+function Vazia() {
+  return (
+    <div className="lp-vazia" data-teste="casa-limpa">
+      <h1>Manda o vídeo que <span>eu edito<svg viewBox="0 0 300 26" preserveAspectRatio="none" aria-hidden="true" style={{ filter: `url(#${CERA})` }}><path pathLength="100" d="M4 15C70 5 180 4 296 10 220 12 120 15 58 22" /></svg></span></h1>
+      <ol>
+        <li><b>Escolha os vídeos</b><span>Do celular, um ou vários.</span></li>
+        <li><b>Fale como quer o filme</b><span>Do seu jeito, por voz ou escrito.</span></li>
+        <li><b>Assista e aprove</b><span>Quer mudar algo? É só pedir.</span></li>
+      </ol>
+    </div>
+  );
+}
+
 // a leitura mais nova do servidor que esta aba já mostrou. O voltar do celular traz uma lista guardada, com os filmes como estavam:
 // ela é igual ou mais velha que essa
 let jaMostrada = 0;
 
-export default function Filmes({ cartoes, erro, usuario, lidoEm }: { cartoes: CartaoDados[]; erro?: string; usuario?: string; /** a hora do servidor nesta leitura */ lidoEm: number }) {
+export default function Filmes({ cartoes, erro, usuario, lidoEm, guardados = false }: { /** a gaveta dos que saíram da lista */ guardados?: boolean; cartoes: CartaoDados[]; erro?: string; usuario?: string; /** a hora do servidor nesta leitura */ lidoEm: number }) {
   const router = useRouter();
   useEffect(() => {
     if (lidoEm <= jaMostrada && navigator.onLine) router.refresh();      // sem internet, quem relê é o AtualizaLista quando ela volta
@@ -105,15 +120,17 @@ export default function Filmes({ cartoes, erro, usuario, lidoEm }: { cartoes: Ca
 
   const novo = (f: File[]) => { if (!f.length) { setOrigem(true); return; } guardarEscolhidos(f); setOrigem(false); depoisDeFechar(() => router.push('/projetos/novo')); };
   const n = l.filter((c) => c.grupo === 'comvoce').length;
-  const resto = l.slice(3), do_ = (g: Grupo) => resto.filter((c) => c.grupo === g);
+  const resto = guardados ? [] : l.slice(3), do_ = (g: Grupo) => resto.filter((c) => c.grupo === g);
   const aprovados = do_('aprovado');
   return (
     <Casca tela="filmes">
-      <div className="lp-topo lp-topo--logo"><Logo /><button type="button" className="lp-quadrado" aria-label="Ajustes" onClick={() => setAjustes(true)} data-teste="ajustes"><Icone nome="ajuste" /></button></div>
+      {guardados ? <div className="lp-topo"><Link className="lp-leve" href="/projetos" prefetch={false} data-teste="voltar-lista"><Icone nome="volta" />Filmes</Link></div>
+        : <div className="lp-topo lp-topo--logo"><Logo /><button type="button" className="lp-quadrado" aria-label="Ajustes" onClick={() => setAjustes(true)} data-teste="ajustes"><Icone nome="ajuste" /></button></div>}
       <div className="lp-rolo"><div className="lp-filmes">
-        <h1>{erro ? 'Não consegui abrir os seus filmes. Tentando de novo.' : !l.length ? 'Nenhum filme ainda'
-          : n === 1 ? 'Tem um filme esperando você' : n ? `Tem ${n} filmes esperando você` : 'Nada esperando você agora'}</h1>
-        {l.length > 0 && (
+        {!l.length && !erro && !guardados ? <Vazia /> : <h1>{erro ? 'Não consegui abrir os seus filmes. Tentando de novo.' : guardados ? (l.length ? 'Filmes guardados' : 'Nenhum filme guardado')
+          : n === 1 ? 'Tem um filme esperando você' : n ? `Tem ${n} filmes esperando você` : 'Nada esperando você agora'}</h1>}
+        {guardados && l.length > 0 && <div className="lp-tres">{l.map((c) => <CapaFilme key={c.id} c={c} />)}</div>}
+        {!guardados && l.length > 0 && (
           <div className="lp-mural" data-poucos={l.length < 3 || undefined}>
             <CapaFilme c={l[0]} grande />
             {l.slice(1, 3).map((c) => <CapaFilme key={c.id} c={c} />)}
@@ -125,7 +142,7 @@ export default function Filmes({ cartoes, erro, usuario, lidoEm }: { cartoes: Ca
         <Tres titulo="Já aprovados" l={todos ? aprovados : aprovados.slice(0, APROVADOS_NA_TELA)} />
         {!todos && aprovados.length > APROVADOS_NA_TELA && <button type="button" className="lp-leve lp-mais" onClick={() => setTodos(true)}>Ver todos os {aprovados.length} aprovados</button>}
       </div></div>
-      <div className="lp-flutua"><Escolher className="lp-botao lp-botao--vez" aoEscolher={novo} aoDesistir={() => setOrigem(true)} teste="novo-filme"><Icone nome="mais" />Novo filme</Escolher></div>
+      {!guardados && <div className="lp-flutua"><Escolher className="lp-botao lp-botao--vez" aoEscolher={novo} aoDesistir={() => setOrigem(true)} teste="novo-filme"><Icone nome="mais" />{l.length || erro ? 'Novo filme' : 'Escolher os vídeos'}</Escolher></div>}
       <Ajustes aberta={ajustes} aoFechar={() => setAjustes(false)} usuario={usuario} />
       {/* abriu o seletor e não escolheu nada: talvez os vídeos não estejam no celular */}
       <Folha aberta={origem} aoFechar={() => setOrigem(false)} titulo="De onde vêm os vídeos" teste="folha-origem">

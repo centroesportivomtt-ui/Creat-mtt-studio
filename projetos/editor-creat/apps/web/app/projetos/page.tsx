@@ -62,7 +62,8 @@ export default async function Projetos({ searchParams }: { searchParams: Busca }
   const usuario = (await usuarioAtual()) ?? 'marcos';
   const busca = await searchParams;
   const apagado = busca.apagado === '1';   // volta do "Apagar projeto"
-  const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}`, { signal: AbortSignal.timeout(8000) });
+  const guardados = busca.guardados === '1' && tela === 'lapis';      // os que ele tirou da lista
+  const r = await motorJson<ResumoProjeto[]>(`/v1/projetos?limite=100&usuario=${usuario}${guardados ? '&guardados=1' : ''}`, { signal: AbortSignal.timeout(8000) });
   const andando = r.ok && r.dados.some((p) => !['recebendo', 'entregue', 'reprovado_qa', 'parado', 'erro'].includes(p.estado));
   const lista = r.ok ? r.dados : [];
   const cartoes = r.ok ? await detalhar(lista) : [];
@@ -74,7 +75,8 @@ export default async function Projetos({ searchParams }: { searchParams: Busca }
         {pedida && <ChaveTela valor={pedida} />}
         {relendo}
         {apagado && <AvisaAoAbrir texto="Filme apagado" tirar="apagado" />}
-        <Filmes cartoes={cartoes} erro={r.ok ? undefined : r.erro} usuario={USUARIOS[usuario]} lidoEm={Date.now()} />
+        {busca.guardado === '1' && <AvisaAoAbrir texto="Guardado. Está em Ajustes, Filmes guardados." tirar="guardado" />}
+        <Filmes key={guardados ? 'guardados' : 'lista'} guardados={guardados} cartoes={cartoes} erro={r.ok ? undefined : r.erro} usuario={USUARIOS[usuario]} lidoEm={Date.now()} />
       </>
     );
   }

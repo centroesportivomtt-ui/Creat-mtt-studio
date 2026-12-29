@@ -87,6 +87,8 @@ export const previaApagar = async (pid: string): Promise<Resultado<Previa>> => {
 };
 export const apagar = (pid: string, nome: string) => chamar<{ apagado: true; arquivos: string }>(`/projetos/${pid}/apagar`, post({ nome }));
 /** Série: começa este filme sem esperar o anterior ficar pronto (só vale com o projeto em `esperando`). */
+/** Tira o filme da lista (ou devolve); nada é apagado. */
+export const guardar = (pid: string, guardado: boolean) => chamar<{ guardado: boolean }>(`/projetos/${pid}/guardar`, post({ guardado }));
 export const soltarDaSerie = (pid: string) => chamar<{ solto: string; n: number; titulo: string }>(`/projetos/${pid}/serie/soltar`, post({}));
 export const retirar = (pid: string, versao: string) => chamar<{ estado: 'retirando' }>(`/projetos/${pid}/versoes/${versao}/retirar`, post({}));
 const ROTA_MEMORIA: Record<TipoMemoria, string> = { regra: 'regras', checagem: 'checagens', vocabulario: 'vocabulario' };

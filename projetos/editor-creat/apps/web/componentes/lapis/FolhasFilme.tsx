@@ -2,6 +2,7 @@
 // As folhas das telas Filme e Mudar: o que foi feito, mandar para o cliente, pedir falando e corrigir a legenda.
 // Só linha com dado do editor aparece; o que ele não sabe não vira frase.
 import { useEffect, useState, type ReactNode } from 'react';
+import * as A from '@/lib/acoes';
 import ApagarProjeto from '@/componentes/ApagarProjeto';
 import { lerDoEditor, lerRoteiro, type Roteiro } from '@/lib/apiLapis';
 import { dataCurta, type LinkCliente } from '@/lib/cliente';
@@ -15,6 +16,26 @@ import { avisa } from './Casca';
 import { Mic, useFalar } from './Falar';
 import Folha from './Folha';
 import Icone from './Icone';
+
+// ---------- guardar: sai da lista, e nada é apagado ----------
+function Guardar({ pid, guardado }: { pid: string; guardado: boolean }) {
+  const [indo, setIndo] = useState(false);
+  const [erro, setErro] = useState('');
+  const ir = async () => {
+    if (indo) return;
+    setIndo(true); setErro('');
+    const r = await A.guardar(pid, !guardado);
+    if (r.ok) { window.location.assign(guardado ? '/projetos' : '/projetos?guardado=1'); return; }
+    setErro(r.erro); setIndo(false);
+  };
+  return (
+    <div className="lp-guardar">
+      <button type="button" className="lp-botao" disabled={indo} onClick={() => void ir()} data-teste="guardar-filme">{guardado ? 'Voltar para a lista' : 'Guardar este filme'}</button>
+      {!guardado && <p>Ele sai da lista, e nada é apagado.</p>}
+      {erro && <p className="lp-erro" role="alert">{erro}</p>}
+    </div>
+  );
+}
 
 // ---------- o que foi feito ----------
 type VersaoInteira = { id: string; origem?: { mudancas?: unknown } | null };
@@ -52,6 +73,7 @@ function DentroDoFeito({ vivo, vid, dur, m }: { vivo: Vivo; vid: string; dur: nu
   return (
     <>
       {linhas.length ? <ul className="lp-lista">{linhas.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p>O editor não guardou os detalhes deste filme.</p>}
+      <Guardar pid={pid} guardado={Boolean((vivo.p.dados as { guardado?: string } | undefined)?.guardado)} />
       <div className="lp-apagar"><ApagarProjeto pid={pid} nome={vivo.p.nome} enviando={0} filme /></div>
     </>
   );

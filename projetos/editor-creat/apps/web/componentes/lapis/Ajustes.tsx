@@ -69,6 +69,7 @@ export default function Ajustes({ aberta, aoFechar, usuario }: { aberta: boolean
         </div>
         <div className="lp-grupo">
           <h3>A conta</h3>
+          <Linha rotulo="Filmes guardados" aoTocar={ir('/projetos?guardados=1')} />
           <Linha rotulo="Clientes e logos" aoTocar={ir('/clientes')} />
           <Linha rotulo="Gastos do mês" aoTocar={ir('/gastos')} />
           <Linha rotulo="Avisos no celular" aoTocar={() => { aoFechar(); setAvisos(true); }} />

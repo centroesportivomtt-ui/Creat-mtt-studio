@@ -144,8 +144,24 @@ try {
   if (roda('filmes')) {
     let p = await abrir();
     await p.goto(`${B}/projetos`);
-    ok('lista vazia: «Nenhum filme ainda» e só o âmbar', (await p.innerText('.lp-filmes h1')) === 'Nenhum filme ainda' && (await p.locator('.lp-capa').count()) === 0 && (await medir(p)).vez === 1);
+    ok('casa limpa: o convite, os três passos e só o âmbar', /^manda o vídeo que\s+eu edito$/i.test((await p.innerText('.lp-filmes h1')).trim()) && (await p.locator('.lp-vazia li').count()) === 3
+      && (await p.innerText('[data-teste=novo-filme]')).trim() === 'Escolher os vídeos' && (await p.locator('.lp-capa').count()) === 0 && (await medir(p)).vez === 1);
+    await dormir(1300);
     await foto(p, 'filmes-vazio');
+    // guardar: o filme sai da lista, aparece em Filmes guardados e volta
+    const g = await criar('Vai para a gaveta'); await cena(g, 'lapis_aprovado');
+    await motor(`projetos/${g}/guardar`, { guardado: true });
+    await p.goto(`${B}/projetos`);
+    ok('filme guardado não está na lista', (await p.locator('.lp-capa').count()) === 0 && (await p.locator('.lp-vazia').count()) === 1);
+    await p.click('[data-teste=ajustes]'); await p.getByRole('button', { name: 'Filmes guardados' }).click();
+    await p.waitForURL(/guardados=1/); await p.waitForSelector('.lp-capa');
+    ok('Ajustes leva aos guardados: o filme está lá, sem botão de filme novo', (await p.innerText('.lp-filmes h1')) === 'Filmes guardados' && (await p.locator(`[data-filme=${g}]`).count()) === 1 && (await p.locator('[data-teste=novo-filme]').count()) === 0);
+    await confere(p, 'filmes guardados', 0);
+    await foto(p, 'filmes-guardados');
+    await motor(`projetos/${g}/guardar`, { guardado: false });
+    await p.goto(`${B}/projetos`);
+    ok('devolvido, volta para a lista', (await p.locator(`[data-filme=${g}]`).count()) === 1);
+    await motor(`projetos/${g}/guardar`, { guardado: true });
     const ids = {};
     for (const n of ['Aprovado um', 'Aprovado dois', 'Aprovado três']) { ids[n] = await criar(n); await cena(ids[n], 'lapis_aprovado'); }
     ids.edita = await criar('Editando'); await cena(ids.edita, 'lapis_editando', { etapa: 'montagem' }); await dormir(4500);

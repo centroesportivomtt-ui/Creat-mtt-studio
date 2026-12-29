@@ -291,6 +291,8 @@ def eventos_desde(con, projeto: str, depois_de: int = 0, limite: int = 200, sem:
 
 def mudar_estado(con, projeto: str, estado: str, mensagem: str | None = None, dados: dict | None = None) -> None:
     con.execute("UPDATE projetos SET estado=?, atualizado=? WHERE id=?", (estado, agora_iso(), projeto))
+    # 29/12: o filme guardado que volta a andar (um ajuste pedido) reaparece na lista sozinho
+    con.execute("UPDATE projetos SET dados=json_remove(dados, '$.guardado') WHERE id=? AND CASE WHEN json_valid(dados) THEN json_extract(dados, '$.guardado') END IS NOT NULL", (projeto,))
     emitir(con, projeto, "estado", estado=estado, mensagem=mensagem, dados=dados)
 
 

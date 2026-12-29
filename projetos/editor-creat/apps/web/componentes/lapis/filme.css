@@ -108,7 +108,10 @@
 .lp-link b { user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; font-weight: 600; }
 .lp-deu-errado { margin-top: 12px; color: var(--lapis-texto); font-weight: 600; }
 /* o quadro de apagar é o de sempre (componentes/ApagarProjeto.tsx), com a letra e as cores daqui */
-.lp-apagar { margin-top: 12px; border-top: 1px solid var(--linha); }
+.lp-guardar { margin-top: 18px; }
+.lp-guardar .lp-botao { width: 100%; }
+.lp-guardar p { margin-top: 8px; font-size: var(--t-apoio); color: var(--tinta-2); }
+.lp-apagar { margin-top: 18px; border-top: 1px solid var(--linha); }
 .lp-apagar :is(section, h2, p, b, span, button, input, li) { font-family: var(--texto); }
 .lp-apagar .apagar { margin: 0; padding: 18px 0 0; border: 0; background: none; box-shadow: none; }
 .lp-apagar .cartao__titulo { font-size: var(--t-corpo); font-weight: 650; }

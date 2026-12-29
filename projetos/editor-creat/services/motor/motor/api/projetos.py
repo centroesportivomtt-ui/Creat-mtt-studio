@@ -113,12 +113,33 @@ def criar_projeto(corpo: NovoProjeto, x_editor_usuario: Optional[str] = Header(d
         return _projeto(con, pid)
 
 
+class Guardar(BaseModel):
+    guardado: bool = True
+
+
+@rotas.post("/projetos/{pid}/guardar")
+def guardar(pid: str, corpo: Guardar):
+    """29/12 (dono: «tem que ser um editor de cara limpa»): o filme sai da lista, e nada dele é apagado. `guardado` falso devolve. O que está sendo
+    editado agora não sai."""
+    with _con() as con:
+        p = _projeto(con, pid)
+        if corpo.guardado and con.execute("SELECT 1 FROM jobs WHERE projeto=? AND estado IN ('pendente','rodando') LIMIT 1", (pid,)).fetchone():
+            raise HTTPException(409, "este filme está sendo editado agora; espere terminar")
+        if corpo.guardado:
+            con.execute("UPDATE projetos SET dados=json_set(COALESCE(dados, '{}'), '$.guardado', ?) WHERE id=?", (p["dados"].get("guardado") or banco.agora_iso(), pid))
+        else:
+            con.execute("UPDATE projetos SET dados=json_remove(COALESCE(dados, '{}'), '$.guardado') WHERE id=?", (pid,))
+    return {"guardado": corpo.guardado}
+
+
 @rotas.get("/projetos")
-def listar_projetos(limite: int = 50, usuario: Optional[str] = None):
-    """`usuario`: o Marcos (dono) vê todos; Ruan e Xande veem os próprios. Projeto antigo, sem dono, é do Marcos."""
+def listar_projetos(limite: int = 50, usuario: Optional[str] = None, guardados: bool = False):
+    """`usuario`: o Marcos (dono) vê todos; Ruan e Xande veem os próprios. Projeto antigo, sem dono, é do Marcos.
+    `guardados`: só os que saíram da lista (`guardar`); sem isto, só os que estão nela."""
     limite = max(1, min(200, limite))
     u = _usuario(usuario) if usuario else None
-    filtro, args = ("", ()) if u in (None, "marcos") else ("WHERE COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') = ?", (u,))
+    filtro, args = ("", ()) if u in (None, "marcos") else (" AND COALESCE(json_extract(p.dados, '$.usuario'), 'marcos') = ?", (u,))
+    filtro = f"WHERE json_extract(p.dados, '$.guardado') IS {'NOT ' if guardados else ''}NULL{filtro}"
     with _con() as con:
         linhas = con.execute(
             f"""SELECT p.id, p.nome, p.estado, p.tipo_video, p.criado, p.atualizado,
