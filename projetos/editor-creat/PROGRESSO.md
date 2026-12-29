@@ -841,3 +841,14 @@ Por quê: uma reedição levou mais de 2 h (cada tentativa = montagem completa d
 - (a) `etapas/por_extenso.py` (novo): números e símbolos como se falam ("100%" -> "cem por cento", "1.250" -> "mil duzentos e cinquenta", "R$19,90" -> "dezenove reais e noventa", horas, ordinais, unidades). O alinhador usa as letras faladas e devolve o tempo para a palavra escrita; "R$" sozinho fica com o tempo do número.
 - (b) `alinhar.bordas_por_energia`: entre duas palavras seguidas, a fronteira é o vale de energia entre o último pico de uma e o primeiro da outra (grade de 20 ms, ajuste fino de 5 ms em ±30 ms); se o vale é pausa, cada palavra fica com a sua borda e a pausa continua; antes de pausa, o fim é onde a energia cai. Nunca encurta o CTC; trecho sem faixa de energia fica como antes. `ALGO` alinha-3 (o cache do ouvido fino refaz).
 - Medido aqui com o modelo real (q4) e fala sintética: erro médio de borda ponta a ponta 44,4 -> 5,0 ms; contra o Whisper small 55,0 -> 11,9 ms (fim p90 112 -> 7 ms). Na outra sessão, mediana do ponto de corte de -6,4 para -9,9 dB abaixo do pico da palavra e cortes em cima do som de 68% para 50%.
+
+## 29/12/2026 · Custo do Railway: memória devolvida com a fila vazia (pedido do dono: a fatura de 27/11 a 27/12 veio em US$ 110,80)
+- Medido nas métricas do Railway: ~82 dólares de memória, ~15 de CPU, ~7 de saída. O pior era o worker eterno segurando ~18 GB por 3 dias parado (05 a 08/12); o processo por job (21/12) já resolveu essa parte.
+- Sobrava o cache de arquivo, que o Railway também cobra: em 26/12, sem job desde ~1h, o contêiner ficou entre 12 e 2 GB até a noite. `motor/soltar_cache.py` (novo): o worker ocioso, com a fila parada há 3 min e mais de 300 MB de cache, pede ao sistema para soltar (`posix_fadvise`). Não muda nem apaga arquivo; reedição em seguida continua rápida. `EDITOR_SOLTAR_CACHE=0` desliga.
+- O log ganha `[memoria]` (antes e depois) e `[disco]` (GB por pasta da casa); `/v1/saude` ganha `memoria_mb`.
+- Testes: `tests/test_soltar_cache.py` (8) e prova com o worker real (305 MB de vídeo presos -> 0, arquivos com o mesmo sha256).
+- Teto de memória do serviço no Railway: 24 -> 16 GB (o pico depois de 21/12, com trabalho, foi 15 GB contando cache). 8 GB foi descartado por risco de derrubar filme pesado.
+
+## 29/12/2026 · Alarme de disco e de memória parada (pedido do dono: "não deixe isso acontecer nunca mais")
+- `motor/vigia.py` (novo): o worker ocioso confere a cada 5 min e manda aviso no celular do dono (Web Push que já existia) com menos de 8 GB livres no disco, ou mais de 4 GB de memória presos com a fila parada há 30 min. Um aviso entregue por assunto a cada 24 h; sem celular inscrito, tenta de novo a cada hora. Log `[vigia]`. Só avisa: não apaga nem reinicia. `EDITOR_VIGIA=0` desliga.
+- Testes: `tests/test_vigia.py`.

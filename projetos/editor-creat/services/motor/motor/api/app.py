@@ -148,6 +148,8 @@ def criar():
             from motor.etapas.montagem.comum import ler_cgroup
             cg = ler_cgroup() or {}
             out["tarefas"] = {"agora": cg.get("pids"), "pico": cg.get("pids_peak"), "teto": cg.get("pids_max")}
+            out["memoria_mb"] = {k: round(v / 1e6) for k, v in (("processos", cg.get("mem_sem_cache")), ("cache_de_arquivo", cg.get("mem_cache")),
+                                                                ("teto", cg.get("mem_max"))) if v is not None}   # 29/12
         except Exception:  # noqa: BLE001
             pass
         from motor import entregas_r2 as _ent

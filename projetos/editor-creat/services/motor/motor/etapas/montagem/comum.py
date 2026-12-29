@@ -261,6 +261,7 @@ def ler_cgroup(raiz: str | pathlib.Path = CGROUP, proc: str = PROC_CGROUP) -> di
     # 02/12: sem NENHUM page cache (ativo ou não): o arquivo de vídeo lido várias vezes vira active_file e o mem_anon acima o
     # conta. Para decidir quantos processos ainda cabem (comp.decidir_partes), vale esta (o kernel devolve o cache antes do OOM).
     f["mem_sem_cache"] = max(0, atual - cache_total) if (atual is not None and cache_total is not None) else f["mem_anon"]
+    f["mem_cache"] = cache_total                                  # 29/12: o cache de arquivo que o Railway também cobra
     f["cpu_cota"] = round(quota / periodo, 3) if quota and quota > 0 and periodo else None   # 'max' ou -1 = sem cota
     return f if any(v is not None for k, v in f.items() if k != "cgroup") else None
 
