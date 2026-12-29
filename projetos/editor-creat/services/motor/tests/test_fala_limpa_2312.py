@@ -682,7 +682,8 @@ def test_quem_levanta_de_tras_do_balcao_surge_e_quem_levanta_a_peca_nao():
         assert not EC._SURGE.search(d) and not EC._LEVANTA.search(d), d
 
 
-@pytest.mark.parametrize("texto", ["temos queijo coalho, manteiga da terra, doce de leite e", "temos goiabada cremosa, rapadura, mel de engenho e muito mais"])
+@pytest.mark.parametrize("texto", ["temos queijo coalho, manteiga da terra, doce de leite e", "temos goiabada cremosa, rapadura, mel de engenho e muito mais",
+                                   "temos vestido de festa, calça jeans, sabonete e", "temos bolo de milho, cocada, pudim de tapioca e"])
 def test_a_lista_que_acaba_aberta_nao_perde_produto(dados, tmp_path, texto):
     ws = _palavras(5.0, texto)
     v = [(a[1] + b[0]) / 2 for a, b in zip(ws, ws[1:]) if a[2].endswith(",")]

@@ -594,7 +594,8 @@ class _Limpeza:
             fim = self._pouso(ch)[1]
             fs += range(fs[-1] + 1, fim + 1)
             ts = [_t(pal[i]) for i in fs]
-            if ts[-2:] == ["muito", "mais"] or not (bool(re.search(r"(\.\.\.|…)$", str(pal[fs[-1]][2]).strip())) and ts[-1] in ts[-13:-1]) and (RZ.fecha_sentido(pal[fs[-1]][2]) or _fecha(pal[fs[-1]])):
+            larga = bool(re.search(r"(\.\.\.|…)$", str(pal[fs[-1]][2]).strip())) and ts[-1] in ts[-13:-1]
+            if ts[-2:] == ["muito", "mais"] or not larga and (RZ.fecha_sentido(pal[fs[-1]][2]) or _fecha(pal[fs[-1]])):
                 continue
             sobra = pal[fs[-1]] if fs[-1] == rf["i1"] + 1 and _fecha(pal[rf["i1"]]) else None
             for k in range(len(fs) - 2, max(2, len(fs) - 9), -1):
@@ -603,8 +604,8 @@ class _Limpeza:
                     continue
                 fora = [i for i in fs[k + 1:] if i <= rf["i1"]]
                 p = ponto(self.r, cid, fs[k], "fim")
-                # «queijo, manteiga da terra, doce de leite e»: a lista sem fim ainda vende; só sai o que não traz coisa nova
-                novo = any(RG.coisa_concreta(str(pal[i][2])) and _t(pal[i]) not in ts[:fs.index(i)] for i in fora)
+                # «queijo, manteiga da terra, camisa e»: a lista sem fim ainda vende. Sem o recomeço marcado, só sai ligação e palavra já dita
+                novo = any(_t(pal[i]) not in ts[:fs.index(i)] and (RG.coisa_concreta(str(pal[i][2])) or not (larga or _t(pal[i]) in RZ.PENDENTES | _VERBOS | _SOBRAS)) for i in fora)
                 if p is None or novo or (fora and self.importa(ch, fora, cobertura=False)):
                     continue
                 self.refazer(ch, rf["i0"], fs[k], fim=p)
