@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 
-from motor import banco, config, disco, isolado, pipeline, soltar_cache, vigia
+from motor import banco, config, disco, faxina, isolado, pipeline, soltar_cache, vigia
 from motor.etapas import Contexto, ErroDefinitivo, carregar_todas, obter, passos
 from motor.etapas import prevoo as _prevoo  # noqa: F401  16/12 (onda 7): registra a etapa "portao" (fora de etapas.ORDEM)
 from motor.provedores import armazenamento_de
@@ -467,6 +467,10 @@ def main(argv=None) -> int:
             try:
                 soltar_cache.talvez(con, cfg)    # 29/12: parado, não paga memória de vídeo que já foi feito
             except Exception:  # noqa: BLE001 - economia nunca derruba o worker
+                traceback.print_exc()
+            try:
+                faxina.talvez(con, cfg)          # 29/12: só com EDITOR_FAXINA ligada
+            except Exception:  # noqa: BLE001
                 traceback.print_exc()
             try:
                 vigia.talvez(con, cfg)           # 29/12: avisa o dono antes de o disco acabar ou a memória parada virar fatura
