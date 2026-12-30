@@ -83,16 +83,20 @@ def test_o_item_entra_no_pedido():
 
 
 @pytest.mark.parametrize("ajuste,vale", [
-    ("quero a legenda cursiva", None), ("não gostei, quero outra letra na legenda", None), ("muda o estilo da legenda", None), ("troca a fonte", None), ("deixa a letra mais fina", None),
+    ("quero a legenda cursiva", None), ("não gostei, quero outra letra na legenda", None), ("muda o estilo da legenda", None), ("troca a fonte", None), ("deixa a letra da legenda mais fina", None),
     *((a, V([2, 4], "montserrat_black", True)) for a in (
         "não muda a legenda, ficou ótima", "a legenda ficou bonita, só tira o começo", "deixa a legenda maior", "legenda maior", "muda a letra do calendário",
         "a letra do horário está fina", "no calendário usa letra bold", "quero a data com letra cursiva", "sobe a legenda", "a legenda ficou feia no começo",
         "a letra da música é ruim, troca", "não troca a letra", "a legenda ficou com 6 palavras por vez, está errado", "essa letra bold ficou feia",
-        "muda a legenda pra cima", "a legenda ficou ótima com a letra Anton do título", "quero a legenda mais embaixo", "no aviso usa letra bold",
+        "muda a legenda pra cima", "aumenta a letra", "aumenta a letra da legenda", "diminui a fonte da legenda", "faz um ajuste fino", "deixa a letra mais fina",
+        "troca essa fonte Anton da legenda", "para de usar Anton na legenda", "troca a legenda que está em Anton", "muda essa legenda com 6 palavras por bloco",
+        "diminui as 6 palavras por bloco", "deixa de fazer blocos de 6 palavras", "chega de 6 palavras por bloco", "coloca o pix em letra bold", "a legenda ficou ótima com a letra Anton do título", "quero a legenda mais embaixo", "no aviso usa letra bold",
         "a letra do cardápio em Anton", "muda a legenda onde diz cinco para cinco por dois", "a legenda está atrasada, coloca no tempo certo")),
     *((a, V([1, 3], "montserrat_black", True)) for a in ("a legenda está com 6 palavras por bloco, quero no máximo 3", "deixa a legenda com no máximo 3 palavras")),
     *((a, V([3, 3], "montserrat_black", True)) for a in ("tem 6 palavras por bloco, coloca 3", "muda a legenda de 6 para 3 palavras por bloco", "legenda com 3 palavras por vez")),
-    *((a, V([2, 4], "poppins_extra", False)) for a in ("troca a fonte de Montserrat para Poppins", "a legenda veio em Anton, troca pra Poppins", "coloca a legenda na fonte Poppins")),
+    ("usa menos de 6 palavras por bloco", V([1, 5], "montserrat_black", True)),
+    *((a, V([2, 4], "poppins_extra", False)) for a in ("troca a fonte de Montserrat para Poppins", "a legenda veio em Anton, troca pra Poppins", "coloca a legenda na fonte Poppins",
+        "troca a Montserrat pela Poppins na legenda", "usa a fonte Poppins", "muda a fonte da legenda, usa Poppins")),
     *((a, V([2, 4], None, True)) for a in ("tira essa letra cursiva", "não quero letra cursiva na legenda")),
     ("quero a legenda em Anton", V([2, 4], "anton", False)),
     ("quero a legenda com 5 palavras", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton na legenda", V([2, 4], "anton", False)),
@@ -113,7 +117,8 @@ def test_o_ajuste_manda_mais_e_a_conferencia_cobra_o_mesmo(ajuste, vale):
     assert PED.legenda_viva(antigo, PEDIDO) == vale          # projeto de antes do item
 
 
-@pytest.mark.parametrize("ajuste", ["no calendário usa letra bold", "no aviso usa letra bold", "no convite usa letra bold", "a letra da assinatura em Anton", "essa letra bold ficou feia", "a letra está muito grossa", "quero a data com letra bold", "o título em Anton", "a legenda ficou ótima", "letra da música mais alta"])
+@pytest.mark.parametrize("ajuste", ["coloca o whatsapp com letra grossa", "coloca o pix em letra bold", "faz o 5x2 em letra bold", "coloca a contagem em letra grossa",
+    "no começo usa letra bold", "usa letra bold na tela final", "quero letra bold", "no calendário usa letra bold", "no aviso usa letra bold", "no convite usa letra bold", "a letra da assinatura em Anton", "essa letra bold ficou feia", "a letra está muito grossa", "quero a data com letra bold", "o título em Anton", "a legenda ficou ótima", "letra da música mais alta"])
 def test_ajuste_de_outra_coisa_nao_vira_regra_da_legenda(ajuste):
     dados: dict = {}
     PED.registrar(dados, "faz um vídeo", PED.ler("faz um vídeo", inicial=True), de=None, antes=None)
