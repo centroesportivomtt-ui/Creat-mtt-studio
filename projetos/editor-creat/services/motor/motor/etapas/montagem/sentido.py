@@ -179,30 +179,38 @@ NEGAM = ("não", "nao", "nunca", "nem", "jamais", "sem")
 
 
 def com_o_resto_da_negacao(pal: list, fora: set, max_palavras: int = 6) -> set:
-    """`fora` e o que sobraria da frase cuja negação saiu. 30/12 (prova real, painel «FECHADO: DOMINGOS E FERIADOS»): a página «não vamos mais»
-    esperou o painel sair e a seguinte ficou na tela dizendo o contrário da fala: «ABRIR INFELIZMENTE». A sobra sai junto até o fim da frase
-    (marca de frase nova, pausa de 0,6 s ou pontuação), no máximo `max_palavras`."""
+    """`fora` e o que sobraria da oração cuja negação saiu. 30/12 (prova real, painel «FECHADO: DOMINGOS E FERIADOS»): a página «não vamos mais»
+    esperou o painel sair e a seguinte ficou na tela dizendo o contrário da fala: «ABRIR INFELIZMENTE». A sobra sai junto até o fim da oração
+    (vírgula, frase nova ou pausa). Só com o «não» colado no corte (até 3 palavras antes), nunca com número na sobra (é o preço, a hora) e nunca
+    pela metade: oração que passa de `max_palavras` fica como está."""
     fora = set(fora or ())
     sai = set(fora)
     for k in sorted(fora):
         if k + 1 in fora or k + 1 >= len(pal):
             continue
-        ini = k                                             # o trecho tirado que termina em k, dentro da mesma frase
-        while ini - 1 in fora and not _frase_nova(pal, ini):
-            ini -= 1
-        if not any(nu(pal[i][2]) in NEGAM for i in range(ini, k + 1)):
-            continue
-        for j in range(k + 1, min(len(pal), k + 1 + max_palavras)):
-            if _frase_nova(pal, j):
+        i, perto = k, []                                    # as últimas palavras tiradas, dentro da mesma oração
+        while i in fora and len(perto) < 4:
+            perto.append(nu(pal[i][2]))
+            if _oracao_nova(pal, i):
                 break
-            sai.add(j)
+            i -= 1
+        if not any(p in NEGAM for p in perto):
+            continue
+        resto = []
+        for j in range(k + 1, len(pal)):
+            if _oracao_nova(pal, j):
+                break
+            resto.append(j)
+        if resto and len(resto) <= max_palavras and not any(numero(pal[j][2]) for j in resto):
+            sai |= set(resto)
     return sai
 
 
-def _frase_nova(pal: list, j: int) -> bool:
+def _oracao_nova(pal: list, j: int) -> bool:
+    if j <= 0:
+        return True
     w, a = pal[j], pal[j - 1]
-    marca = int(w[4] or 0) if len(w) > 4 else 0
-    return marca >= 2 or float(w[0]) - float(a[1]) > 0.6 or bool(re.search(r"[.!?;]$", str(a[2])))
+    return int((w[4] if len(w) > 4 else 0) or 0) >= 1 or float(w[0]) - float(a[1]) > 0.6 or bool(re.search(r"[.,!?;:]$", str(a[2])))
 
 
 def sem_palavras(pal: list, fora) -> list:

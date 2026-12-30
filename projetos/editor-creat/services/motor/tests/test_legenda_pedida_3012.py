@@ -25,12 +25,23 @@ PEDIDO = """1. CORTE:
 """
 
 
+V = lambda p=None, f=None, r=False: {"palavras": p, "fonte": f, "reta": r}      # noqa: E731
+
+
 @pytest.mark.parametrize("texto,espera", [
-    (PEDIDO, {"palavras": [2, 4], "fonte": "montserrat_black", "reta": True}),
-    ("legenda com 3 palavras por vez", {"palavras": [3, 3], "fonte": None, "reta": False}),
-    ("quero a legenda com no máximo 2 palavras", {"palavras": [1, 2], "fonte": None, "reta": False}),
-    ("legenda grande, fonte Bebas Neue", {"palavras": None, "fonte": "bebas", "reta": False}),
-    ("legendas em letra grossa e sem serifa", {"palavras": None, "fonte": None, "reta": True}),
+    (PEDIDO, V([2, 4], "montserrat_black", True)),
+    ("Vídeo do aviso. Legenda: 2 a 4 palavras por bloco, letra sans-serif bold (ex: Montserrat ExtraBold).", V([2, 4], "montserrat_black", True)),
+    ("legenda com 3 palavras por vez", V([3, 3])),
+    ("legenda uma palavra por vez", V([1, 1])),
+    ("quero a legenda com 5 palavras", V([5, 5])),
+    ("quero a legenda com no máximo 2 palavras", V([1, 2])),
+    ("legenda: não quero mais que 3 palavras por vez", V([1, 3])),
+    ("legenda grande, fonte Bebas Neue", V(None, "bebas")),
+    ("usa a fonte Anton na legenda", V(None, "anton")),
+    ("Legenda grande. Fonte Montserrat.", V(None, "montserrat_black")),
+    ("legendas em letra grossa e sem serifa", V(None, None, True)),
+    ("No título quero a fonte Bebas, e a legenda em fonte Anton", V(None, "anton")),
+    ("o título em fonte Bebas e a legenda em fonte Anton", V(None, "anton")), ("usa a fonte Anton na legenda e a Bebas no título", V(None, "anton")),
 ])
 def test_le_o_que_o_dono_disse_da_legenda(texto, espera):
     assert LEG.ler(texto) == espera
@@ -39,32 +50,48 @@ def test_le_o_que_o_dono_disse_da_legenda(texto, espera):
 @pytest.mark.parametrize("texto", [
     "", None, "Edita com legenda e música animada", "o Inter ganhou, põe legenda", "um vídeo forte, em 3 blocos, com 4 palavras do dono",
     "legenda bonita, sem fonte bold", "título em negrito: PROMOÇÃO", "legenda com letra cursiva forte", "tira a legenda",
+    "Legenda: nada de 1 palavra por vez", "Coloca legenda bonita, letra clara, e uma música forte", "Põe legenda. No título use no máximo 3 palavras",
+    "Legenda simples. No título quero a fonte Anton", "Põe legenda. A letra da música fala do Inter", "Legenda simples, no título a fonte Anton, bem grossa",
+    "Legendas no vídeo e um cartão com até 2 palavras em cada linha.", "Legenda com a letra destacando a palavra forte da frase.",
+    "Legenda normal. Na black friday as letras do preço em destaque.", "Legenda ok. Na letra miúda avisa que o outfit é da loja.",
+    "Não quero legenda com 1 palavra por vez, fica cansativo.", "Quero legenda em tudo e o título com letra bold grande.",
+    "No cartão, 3 palavras por linha. Põe legenda", "LEGENDAS:\n- em português\n\nTÍTULO:\n- fonte Anton\n- 2 palavras por linha",
 ])
 def test_o_que_nao_e_pedido_de_letra(texto):
     assert LEG.ler(texto) is None
 
 
-def test_o_item_entra_no_pedido_e_so_no_comeco():
+def _projeto(*ajustes, inicial=PEDIDO):
+    dados: dict = {}
+    PED.registrar(dados, inicial, PED.ler(inicial, inicial=True), de=None, antes=None)
+    for k, a in enumerate(ajustes):
+        PED.registrar(dados, a, PED.ler(a), de=f"v{k + 1}", antes={})
+    return PED.vivos(dados)
+
+
+def test_o_item_entra_no_pedido():
     its = {i["id"]: i for i in PED.ler(PEDIDO, inicial=True)["itens"]}
     assert its[LEG.ID]["campo"] == "legenda" and its[LEG.ID]["texto"] == "Legenda com 2 a 4 palavras por vez e letra reta e forte (Montserrat)"
-    assert LEG.ID not in {i["id"] for i in PED.ler("legenda com 3 palavras por vez")["itens"]}
-    dados: dict = {}
-    PED.registrar(dados, PEDIDO, PED.ler(PEDIDO, inicial=True), de=None, antes=None)
-    assert PED.legenda_viva(PED.vivos(dados), "") == its[LEG.ID]["valor"] and LEG.ID not in PED.restricoes(PED.vivos(dados))
-    PED.registrar(dados, "tira o trecho do começo e muda a cor da legenda", PED.ler("x"), de="v1", antes=None)
-    assert PED.legenda_viva(PED.vivos(dados), "")
-    PED.registrar(dados, "quero outra letra na legenda", PED.ler("x"), de="v2", antes=None)       # daí em diante quem decide é o ajuste
-    assert PED.legenda_viva(PED.vivos(dados), PEDIDO) is None
+    assert PED.legenda_viva(_projeto()) == its[LEG.ID]["valor"] and LEG.ID not in PED.restricoes(_projeto())
 
 
-@pytest.mark.parametrize("ajuste,muda", [
-    ("quero outra letra na legenda", True), ("troca a fonte", True), ("muda o estilo da legenda", True), ("legenda maior", True), ("legenda com 5 palavras por vez", True),
-    ("muda a cor da legenda", False), ("a legenda do novo horário está errada", False), ("troca a palavra Oi na legenda", False), ("tira a legenda do começo", False),
-    ("nova música", False), ("sobe a legenda", False),
+@pytest.mark.parametrize("ajuste,vale", [
+    ("quero a legenda cursiva", None), ("não gostei, quero outra letra na legenda", None), ("muda o estilo da legenda", None), ("legenda maior", None),
+    ("quero a legenda com 5 palavras", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton na legenda", V([2, 4], "anton", False)),
+    ("não gostei, quero outra letra", None), ("coloca 5 palavras por bloco", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton", V([2, 4], "anton", False)),
+    ("a letra do cartão tem que ser maior", V([2, 4], "montserrat_black", True)),
+    ("coloca 5 palavras por bloco na legenda", V([5, 5], "montserrat_black", True)),
+    ("muda a letra do título", V([2, 4], "montserrat_black", True)), ("muda a cor da legenda", V([2, 4], "montserrat_black", True)),
+    ("a legenda do novo horário está errada", V([2, 4], "montserrat_black", True)), ("troca a palavra Oi na legenda", V([2, 4], "montserrat_black", True)),
+    ("tira a legenda do começo", V([2, 4], "montserrat_black", True)), ("nova música", V([2, 4], "montserrat_black", True)),
 ])
-def test_o_ajuste_que_troca_a_letra_manda_mais(ajuste, muda):
-    vivos = [{"id": "pd1", "texto": PEDIDO, "itens": [], "estado": "aberto", "de": None}, {"id": "pd2", "texto": ajuste, "itens": [], "estado": "aberto", "de": "v1"}]
-    assert (PED.legenda_viva(vivos, PEDIDO) is None) is muda
+def test_o_ajuste_manda_mais_e_a_conferencia_cobra_o_mesmo(ajuste, vale):
+    vivos = _projeto(ajuste)
+    assert PED.legenda_viva(vivos, PEDIDO) == vale
+    cobrados = [i["valor"] for p in vivos for i in p["itens"] if i["campo"] == "legenda" and i["estado"] != "revogado"]
+    assert cobrados == ([vale] if vale else [])              # nunca cobra o que ninguém vai pôr
+    antigo = [{"id": "pd1", "texto": PEDIDO, "itens": [], "estado": "aberto", "de": None}, {"id": "pd2", "texto": ajuste, "itens": [], "estado": "aberto", "de": "v1"}]
+    assert PED.legenda_viva(antigo, PEDIDO) == vale          # projeto de antes do item
 
 
 def test_projeto_de_antes_sem_o_item_le_o_texto_do_pedido():
@@ -90,12 +117,57 @@ def test_a_legenda_do_dono_vence_a_da_linguagem_e_a_do_encarte():
     assert LEG.atende(e, v) is True
 
 
-def test_so_o_tamanho_do_bloco_mantem_a_letra_do_filme():
-    e = _edl(modelo="legenda", acervo={"id": "classica-bebas-aviso", "modelo": "legenda", "props": {"fonte": "bebas", "tamanho": 124, "porPagina": 3}})
-    assert LEG.aplicar(e, LEG.ler("legenda com 2 palavras por vez"))
-    assert e["legendas"]["acervo"]["props"]["fonte"] == "bebas" and e["legendas"]["acervo"]["props"]["porPagina"] == 2
+@pytest.mark.parametrize("modelo,props,pedido,por", [
+    ("legenda", {"fonte": "bebas", "tamanho": 124, "porPagina": 3}, "legenda com 2 palavras por vez", 2),
+    ("legenda_cinetica", {"fonte": "lilita"}, "legenda com no máximo 3 palavras por bloco", 3),
+    ("legenda_cinema", {}, "legenda com 5 a 6 palavras por bloco", None),
+    ("legenda_cinema", {}, "legenda com 2 a 4 palavras por bloco", 3),
+])
+def test_so_o_tamanho_do_bloco_mantem_o_estilo_do_filme(modelo, props, pedido, por):
+    e = _edl(modelo=modelo, acervo={"id": "x", "modelo": modelo, "props": dict(props)})
+    v = LEG.ler(pedido)
+    assert LEG.aplicar(e, v) and e["legendas"]["modelo"] == modelo and LEG.atende(e, v) is True
+    p = e["legendas"]["acervo"]["props"]
+    assert p.get("fonte") == props.get("fonte") and p.get("porPagina") == por
+
+
+def test_no_encarte_o_pedido_so_do_bloco_mantem_a_letra_do_encarte(monkeypatch):
+    monkeypatch.setattr(TI, "e_encarte", lambda e: True)
+    v = LEG.ler("legenda com 2 a 3 palavras por vez")
+    e = _edl(modelo="legenda_cinetica")
+    LEG.aplicar(e, v)
+    TI.vestir(e)
+    p = e["legendas"]["acervo"]["props"]
+    assert e["origem"]["letra"]["encarte"] is True and p["fonte"] == "lilita" and p["porPagina"] == 3 and LEG.atende(e, v) is True
+
+
+def test_sem_pedido_nada_muda():
     antes = _edl()
     assert not LEG.aplicar(antes, None) and antes == _edl()
+
+
+@pytest.mark.parametrize("item", [
+    {"id": "a1", "modelo": "legenda_cinetica", "props": {"fonte": "caveat", "porPagina": 6}},
+    {"id": "a1", "modelo": "legenda", "props": {"fonte": "anton", "porPagina": 3}},
+])
+def test_o_estilo_que_o_diretor_escolhe_no_acervo_nao_passa_por_cima(item):
+    e, v = _edl(), LEG.ler(PEDIDO)
+    LEG.aplicar(e, v)
+    nav = {"legenda": [{**item, "no_filme": True, "provado": True}]}
+    DIR.aplicar_no_edl({"linguagem": "comunicado_claro", "acervo": {"legenda": {"id": "a1"}}, "blocos": []}, e, nav=nav)
+    assert LEG.atende(e, v) is True and e["legendas"]["acervo"]["props"]["fonte"] == "montserrat_black"
+    e = _edl()
+    DIR.aplicar_no_edl({"linguagem": "comunicado_claro", "acervo": {"legenda": {"id": "a1"}}, "blocos": []}, e, nav=nav)
+    assert e["legendas"]["acervo"]["id"] == "a1"             # sem pedido do dono, o estilo do diretor vale
+
+
+def test_o_conserto_que_parte_de_outra_legenda_poe_a_do_dono():
+    e = _edl(y_trechos=[[0.0, 1.0, 0.5], [2.0, 3.0, 0.6]])
+    e["origem"].update(letra={"id": "x"}, texto_rosto={"algo": "tr8", "trechos_escritos": [[0.0, 1.0, 0.5]]})
+    feitos = DIR.aplicar_restricoes(e, _projeto())
+    assert any("legenda" in f for f in feitos) and LEG.atende(e, LEG.ler(PEDIDO)) is True
+    assert "letra" not in e["origem"] and "texto_rosto" not in e["origem"] and e["legendas"]["y_trechos"] == [[2.0, 3.0, 0.6]]
+    assert DIR.aplicar_restricoes(e, _projeto()) == []       # a segunda vez não mexe
 
 
 def test_o_resolvedor_poe_a_legenda_do_pedido(acervo, casa):  # noqa: F811
@@ -123,6 +195,17 @@ def test_a_sobra_da_frase_negada_sai_junto():
     pal[2][0] += 2.0
     assert S.com_o_resto_da_negacao(pal, {0, 1}) == {0, 1}                         # pausa longa: é outra fala
     assert S.com_o_resto_da_negacao(pal, set()) == set() and S.com_o_resto_da_negacao(pal, {2}) == {2}
+
+
+@pytest.mark.parametrize("txt,fora", [
+    ("não perca, a costela está por 29,90 o quilo hoje", {0, 1}),
+    ("não perca a costela por 29,90 o quilo", {0, 1}),
+    ("sem taxa de entrega, pedido mínimo de 30 reais", {0, 1, 2, 3}),
+    ("não esquece que a gente vai estar aqui esperando todo mundo", {0, 1}),
+    ("não sei se vocês viram a loja nova", {0, 1, 2, 3, 4}),
+])
+def test_a_sobra_com_preco_longa_ou_longe_do_nao_fica(txt, fora):
+    assert S.com_o_resto_da_negacao(_pal(txt), fora) == fora
 
 
 # ---------------------------------------------------------------- o título com painel

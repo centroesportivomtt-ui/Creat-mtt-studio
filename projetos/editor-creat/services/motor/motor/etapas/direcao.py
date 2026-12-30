@@ -1092,6 +1092,9 @@ def aplicar_no_edl(d: dict, edl: dict, *, nav: dict | None = None, hf_estado=Non
                     # paleta é só a cor dele, senão uma página saía âmbar e a seguinte vermelha no mesmo filme
                     origem["paleta_destaque"] = [cor.upper()] if props.get("fonte") else [cor.upper(), "#F5B84D", "#E5231B"]
                 rastro["legenda"] = {"pedido": pid, "entrou": pid, "modelo": item["modelo"], "de": lg["acervo"]["de"]}
+        if isinstance(origem.get("legenda_do_dono"), dict):       # 30/12: o estilo do diretor vale até onde não contraria o que o dono pediu da legenda
+            from motor import legenda_pedida as LEG
+            LEG.aplicar(edl, origem["legenda_do_dono"])
     elif pid:
         avisos.append(f"estilo de legenda «{pid}» não entrou (o filme não tem legenda de fala ou já traz a legenda do formato)")
         if pid.startswith("hf_leg_"):

@@ -709,7 +709,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # 30/12 (prova real: «vamos falar de 5 por 2» com o título «ESCALA 5x2»): o número que o título já escreve não some da tela. Com a legenda
     # dividindo o lugar, o título que o dono pediu grande saía com 34 px
     no_titulo = set(re.findall(r"\d+", " ".join(str(x) for x in ((tit or {}).get("props") or {}).get("linhas") or [])))
-    numero_so_na_fala = any(not set(re.findall(r"\d+", str(w[2]))) <= no_titulo for w in ditas)
+    dinheiro = any(re.search(r"r\$|\d,\d{2}|^(?:reais|real|centavos?)\b", str(w[2]).lower()) for w in ditas)      # preço nunca espera o título
+    numero_so_na_fala = dinheiro or any(not set(re.findall(r"\d+", str(w[2]))) <= no_titulo for w in ditas)
     sozinho = (tit is not None and uma and not numero_so_na_fala
                and TITULO_SOZINHO_MIN <= float(tit["ate"]) - float(tit["de"]) <= TITULO_SOZINHO_MAX)
     if g is not None:

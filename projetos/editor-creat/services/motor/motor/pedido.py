@@ -252,8 +252,7 @@ def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, forma
         elif valido != FMT.PADRAO:
             w, h = FMT.FORMATOS[valido]
             avisos.append(AVISO_FORMATO.format(f=valido, w=w, h=h))
-    if inicial:
-        itens += LEG.itens(texto)                              # 30/12: palavras por bloco e tipo de letra da legenda
+    itens += LEG.itens(texto, ajuste=not inicial)                                       # 30/12: palavras por bloco e tipo de letra da legenda
     itens += TELAS.itens(texto, inicial)                            # 30/12: título, calendário, cartão, coração e barra que ele descreveu
     if _TRES_D.search(txt):
         itens.append({"id": "tres_d", "texto": "Elemento em 3D", "tipo": "mudanca", "campo": None, "possivel": False})
@@ -429,12 +428,6 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
     return None
 
 
-# o ajuste que troca a letra ou o tamanho do bloco da legenda (a cor e a altura não mexem nisso)
-_MEXE_NA_LETRA = re.compile(r"\b(?:legenda|letra|fonte)s?\s+(?:(?:da|na|de) legendas?\s+)?(?:(?:mais|bem|muito|um pouco|esta|ta|ficou|com)\s+){0,2}"
-                            r"(?:outr[ao]|diferentes?|nov[ao]s?|maior\w*|menor\w*|cursiva|fin[ao]s?|gross[ao]s?|bonit\w+|fei\w+|\d (?:a \d )?palavras?)\b"
-                            r"|\b(?:outr[ao]s?|mud\w+|troc\w+|nov[ao]s?)\s+(?:(?:a|as|de|o|tipo|modelo|estilo|da)\s+){0,3}(?:legenda|letra|fonte)s?\b")
-
-
 # ---------------- a lista viva dos pedidos do projeto (projetos.dados["pedidos"]) ----------------
 def _estado_pedido(p: dict) -> str:
     its = p.get("itens") or []
@@ -457,7 +450,14 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
         telas, g = telas_vivas(lista), str((antes or {}).get("gancho") or "").replace("*", "")
         leitura["itens"] = [i for i in leitura.get("itens") or [] if i.get("campo") != "tela" or not TELAS.ja_no_filme(i["valor"], telas, g)]
     novos = {i["id"] for i in leitura.get("itens") or []}
+    legenda = next((i for i in leitura.get("itens") or [] if i.get("campo") == "legenda"), None)
+    outra_letra = legenda is None and bool(de) and LEG.mexe_na_letra(texto)       # «quero a legenda cursiva»: daí em diante quem escolhe é o diretor
     for p in lista:
+        for i in p.get("itens") or [] if legenda or outra_letra else []:
+            if i.get("campo") == "legenda" and i.get("estado") != "revogado":
+                i["estado"] = "revogado"
+                if legenda:                                # «5 palavras por bloco» depois de «Montserrat»: a letra continua
+                    legenda.update(LEG.item(LEG.juntar(i["valor"], legenda["valor"])))
         for i in p.get("itens") or []:
             contra = set(OPOSTOS.get(i.get("id")) or ()) & novos
             # 15/12 (onda 2): o formato é restrição, mas um formato novo substitui o antigo («agora em 1:1» depois de «4:5»)
@@ -515,14 +515,17 @@ def sem_telas(leitura: dict) -> dict:
 
 
 def legenda_viva(pedidos: list[dict] | None, texto: str | None = None) -> dict | None:
-    """30/12: a legenda que o dono descreveu no pedido (motor/legenda_pedida.py). O projeto de antes não tem o item registrado: lê o `texto` do
-    pedido. Ajuste de depois que fala da letra da legenda manda mais: aí quem decide é o diretor, com o ajuste."""
-    v, depois = None, False
+    """30/12: a legenda que o dono descreveu (motor/legenda_pedida.py), a do pedido mais novo que vale. O projeto de antes não tem o item
+    registrado: lê o `texto` do pedido, a não ser que um ajuste de depois já tenha falado da letra."""
+    todos = [i for p in pedidos or [] for i in p.get("itens") or [] if i.get("campo") == "legenda" and isinstance(i.get("valor"), dict)]
+    if todos:
+        return next((i["valor"] for i in reversed(todos) if i.get("estado") != "revogado"), None)
+    v = LEG.ler(texto)
     for p in pedidos or []:
-        its = [i for i in p.get("itens") or [] if i.get("estado") != "revogado"] if p.get("estado") != "revogado" else []
-        meu = next((i["valor"] for i in its if i.get("campo") == "legenda" and isinstance(i.get("valor"), dict)), None)
-        v, depois = (meu, False) if meu else (v, depois or bool(p.get("de") and _MEXE_NA_LETRA.search(_n(p.get("texto")))))
-    return None if depois else v or LEG.ler(texto)
+        if p.get("de"):
+            novo = LEG.ler(p.get("texto"), ajuste=True)
+            v = LEG.juntar(v, novo) if novo else None if LEG.mexe_na_letra(p.get("texto")) else v
+    return v
 
 
 def telas_vivas(pedidos: list[dict] | None) -> list[dict]:
@@ -597,6 +600,15 @@ def reaplicar(edl: dict, itens: list[dict]) -> list[str]:
                     mexeu = True
         if mexeu:
             feitos.append("tirei o @ do fecho de novo (pedido do dono)")
+    leg = next((i["valor"] for i in reversed(itens) if i.get("campo") == "legenda" and isinstance(i.get("valor"), dict)), None)
+    if leg and LEG.atende(edl, leg) is False and LEG.aplicar(edl, leg):      # 30/12: o conserto ou o ajuste partiu de um filme com outra legenda
+        o = edl.get("origem") or {}
+        meus = [list(x) for x in (o.pop("texto_rosto", None) or {}).get("trechos_escritos") or []]
+        lg = edl["legendas"]
+        if lg.get("y_trechos"):                            # as alturas que o encaixe escreveu para a letra de antes
+            lg["y_trechos"] = [x for x in lg["y_trechos"] if list(x) not in meus]
+        o.pop("letra", None)                               # a letra dos outros textos e o encaixe são refeitos com ela
+        feitos.append("a legenda voltou para a que o dono pediu")
     return feitos
 
 

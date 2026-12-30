@@ -287,7 +287,9 @@ def letra_do_filme(edl: dict) -> dict | None:
     ac = lg.get("acervo") if isinstance(lg.get("acervo"), dict) else {}
     est = dict(ac.get("props") or {}) if ac.get("modelo") in (None, modelo) else {}
     cortes = TC.cortes()
-    o_dono_pediu = isinstance((edl.get("origem") or {}).get("legenda_do_dono"), dict)      # 30/12: a letra e o bloco são os do pedido dele
+    dono = (edl.get("origem") or {}).get("legenda_do_dono")                    # 30/12: a letra e o bloco do pedido dele valem mais que o encarte
+    dono = dono if isinstance(dono, dict) else {}
+    o_dono_pediu = bool(dono.get("fonte") or dono.get("reta"))
     pedida = (lg.get("estilo") or {}).get("cor") if (lg.get("estilo") or {}).get("cor_de") == "direcao" else None
     pedida = pedida.upper() if isinstance(pedida, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", pedida) else None      # a cor que o dono disse
     if e_encarte(edl) and not o_dono_pediu:
@@ -299,6 +301,9 @@ def letra_do_filme(edl: dict) -> dict | None:
         props = {**ENCARTE, **{k: v for k, v in base.items() if k != "id"}, "tamanho": corpo, "contorno": _contorno_em(CONTORNO_FORA, corpo)}
         if pedida:
             props["corChave"] = pedida
+        if dono.get("palavras"):
+            from motor import legenda_pedida as LEG
+            props["porPagina"] = LEG.por_pagina(dono, int(props.get("porPagina") or LEG.POR_PAGINA["legenda_cinetica"]))
         return {"id": base["id"], "modelo": "legenda_cinetica", "encarte": True, "props": props}
     fonte = est.get("fonte") if est.get("fonte") in cortes else FONTE_DO_MODELO[modelo]
     corpo = max(float(est.get("tamanho") or 0), 60.0) if est.get("tamanho") else float(CORPO_DO_MODELO[modelo])
