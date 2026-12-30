@@ -93,6 +93,7 @@ export function gruda(ws, k, ini, fim) {
   if (numero(a.t) && unidade(b.t)) return 2;
   if (sa === "r" && /\$/.test(String(a.t)) && temDigito(b.t)) return 2;
   if (numero(a.t) && ENTRE_NUMEROS.has(sb) && k + 1 < fim && numero(ws[k + 1].t)) return 2;
+  if (numero(b.t) && ENTRE_NUMEROS.has(sa) && k - 2 >= ini && numero(ws[k - 2].t)) return 2;   // «5 por | 2»: a outra metade do mesmo número
   if (k - 1 > ini && maiuscula(a.t) && maiuscula(b.t)) return 2;
   if (LIGA_FRENTE.has(sa) && !temDigito(a.t)) return 1;
   return 0;

@@ -311,3 +311,39 @@ def test_no_quadrado_e_no_feed_a_legenda_nao_sobe_para_a_boca(w, h, y):
     rostos = {0.4 * k: [(0.30, 0.30, 0.40, 0.22)] for k in range(14)}
     novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], w, h)
     assert len(pgs) >= 2 and novo == y and not trechos
+
+
+def _telas(texto, chaves=(), marca=None):
+    """As telas da legenda pedida para a fala `texto` (0,3 s por palavra)."""
+    from motor.etapas.montagem import overlay as OV
+    e = _edl()
+    e["legendas"]["palavras"] = [[0.3 * i, 0.3 * i + 0.28, w, int(i in chaves), 0] for i, w in enumerate(texto.split())]
+    e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 20.0, "fonte": "C01"}]
+    if marca:
+        e.setdefault("origem", {})["marca"] = {"nome": marca}
+    LEG.aplicar(e, LEG.ler(PEDIDO))
+    out = []
+    for c in OV._camadas_legenda(e):
+        for w in c["props"]["palavras"]:
+            if w["quebra"] or not out or w is c["props"]["palavras"][0]:
+                out.append([])
+            out[-1].append(w["p"].strip("*"))
+        assert max(map(len, out)) <= c["props"]["porPagina"]      # o kit vira a página sozinho a cada `porPagina`
+    return [" ".join(p) for p in out]
+
+
+def test_o_ne_nao_e_escrito_e_continua_na_fala():
+    telas = _telas("podem ficar tranquilos né vamos pedir calma né")
+    assert "né" not in " ".join(telas).lower().split()
+
+
+def test_o_numero_e_o_nome_da_casa_ficam_inteiros():
+    telas = _telas("importante falar de 5 por 2 hoje no Grupo Boa Feira em todas as lojas", chaves=(3, 4, 5, 8, 9, 10), marca="Boa Feira")
+    assert any("5 por 2" in t for t in telas) and any("Grupo Boa Feira" in t for t in telas), telas
+    assert all(len(t.split()) <= 4 for t in telas), telas
+
+
+def test_a_outra_metade_do_numero_nao_abre_pagina():
+    from motor.etapas.montagem import sentido as S
+    ws = [(t, 0.3 * i, 0.3 * i + 0.28, False) for i, t in enumerate("falar de 5 por 2".split())]
+    assert [S.gruda(ws, k, 0, 5) for k in (3, 4)] == [2, 2]

@@ -219,6 +219,17 @@ def sem_gaguejo(pal: list) -> list:
                                                  and float(w[0]) - float(pal[k - 1][1]) <= GAGUEJO_S)]
 
 
+def letra_pedida(edl: dict) -> bool:
+    """A legenda deste filme é a que o dono escreveu no pedido (`legenda_pedida`)."""
+    return isinstance((edl.get("origem") or {}).get("legenda_do_dono"), dict)
+
+
+def sem_ne(pal: list) -> list:
+    """30/12 (prova real: «NÉ» sozinho na tela quatro vezes e no fim de metade das frases): na legenda pedida pelo dono a muleta «né» não é
+    escrita. Continua na voz e em `legendas.palavras` para o QA."""
+    return [w for w in pal if S.nu(w[2]) != "né"]
+
+
 def sem_contagem_do_filme(edl: dict, pal: list, marcas) -> list:
     """22/12 (regra 3 da produção: «contagem como fala solta: vira contador ou sai»): os números da CONTAGEM do filme
     (`sentido.sequencia_de_contagem`: soltos, ditos quase sempre por quem filma, e subindo: «quatro ... seis ... sete», pelo menos
@@ -1747,6 +1758,34 @@ def palavra_do_auge(edl: dict, pal: list) -> list | None:
     return next((w for w in pal if float(alvo["t0"]) - 0.05 <= w[0] < float(alvo["t1"]) and len(w) > 3 and w[3]), None)
 
 
+def _inicios(paginas: list[list]) -> set[int]:
+    """O índice da palavra que abre cada página."""
+    out, n = set(), 0
+    for g in paginas:
+        out.add(n)
+        n += len(g)
+    return out
+
+
+def _paginas_pedidas(edl: dict, g: list, marcas, por: int) -> tuple[list, list[list]]:
+    """A fala `g` dividida nas páginas da legenda que o dono pediu: até o máximo de palavras dele, com o nome da casa e o destaque de até três
+    palavras inteiros («novo horário», «5 por 2»). -> (as palavras desenhadas, as páginas). A página só de ligação que ficaria menos de
+    0,35 s no ar («com a») não é desenhada."""
+    dono = ((edl.get("origem") or {}).get("legenda_do_dono") or {}).get("palavras")
+    juntas, k = set(nomes_inteiros(edl, g)), 0
+    chave = lambda w: len(w) > 3 and bool(w[3])               # noqa: E731
+    while k < len(g):
+        n = k
+        while n < len(g) and chave(g[n]) and (n == k or not (len(g[n]) > 4 and g[n][4])):
+            n += 1
+        if 2 <= n - k <= 3:
+            juntas |= set(range(k + 1, n))
+        k = max(n, k + 1)
+    pags = S.paginas_de_fala(g, marcas, por=por, juntas=juntas, teto=max(por, int(dono[1])) if dono else por)
+    fica = [p for n, p in enumerate(pags) if not (n + 1 < len(pags) and all(S.vazia(w[2]) for w in p) and pags[n + 1][0][0] - p[0][0] < 0.35)]
+    return [w for p in fica for w in p], fica
+
+
 def _camadas_legenda(edl: dict) -> list[dict]:
     lg = edl.get("legendas") or {}
     pal = sorted(lg.get("palavras") or [], key=lambda w: w[0])
@@ -1758,6 +1797,7 @@ def _camadas_legenda(edl: dict) -> list[dict]:
         pal = sem_contagem_do_filme(edl, pal, marcas)         # a contagem de quem filma vira contador ou sai
         pal = sem_hesitacao(pal, marcas)                      # o «é,» de quem procura a palavra não é desenhado
         pal = sem_gaguejo(pal) if letra(edl) else pal         # «aí, aí» é escrito uma vez
+        pal = sem_ne(pal) if letra_pedida(edl) else pal
         pal = sem_destaque_de_oferta(edl, pal)                # um estilo só para preço e produto: o do apoio de fala
     if not pal:
         return []
@@ -1842,9 +1882,15 @@ def _camadas_legenda(edl: dict) -> list[dict]:
             return out
         # 21/12 (prova 18, legenda_adesivo): a legenda padrão e a adesivo também seguem `y_trechos` (fora do rosto, de cima do
         # chip); antes só a cinética e a cinema seguiam e o conserto mudava a altura sem nada mudar na tela
+        # 30/12: na legenda pedida a frase é dividida de uma vez, pelo menor custo: enchendo página a página ficava «JÁ» e «COM A» 0,15 s no ar
+        pedida = nova and letra_pedida(edl)
+        inicio, cabem = None, por
+        if pedida:
+            g, pags = _paginas_pedidas(edl, g, marcas, por)
+            inicio, cabem = _inicios(pags), max(len(x) for x in pags)      # o kit também vira a página a cada `porPagina` palavras
         contadas = {k for k in range(len(g)) if k % por == 0}     # a quebra de linha de antes de 22/12 (a cada `por` palavras)
-        props = {"palavras": palavras_com({a for a, _ in S.faixas(g, por, False, marcas)} if nova else contadas),
-                 "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": por, "tamanho": lg.get("tamanho", 94), "largura": 0.72}
+        props = {"palavras": palavras_com(inicio if pedida else {a for a, _ in S.faixas(g, por, False, marcas)} if nova else contadas, g),
+                 "y": _y_trecho(lg, de, ate, lg.get("y", 0.62)), "porPagina": max(por, cabem), "tamanho": lg.get("tamanho", 94), "largura": 0.72}
         if est:
             props.update({k: v for k, v in est.items() if k != "porPagina"})
         if nova:

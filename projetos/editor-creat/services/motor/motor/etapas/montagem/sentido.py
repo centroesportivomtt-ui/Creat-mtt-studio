@@ -263,6 +263,8 @@ def gruda(ws: list, k: int, ini: int, fim: int) -> int:
         return 2
     if numero(a) and sb in ENTRE_NUMEROS and k + 1 < fim and numero(ws[k + 1][0]):
         return 2
+    if numero(b) and sa in ENTRE_NUMEROS and k - 2 >= ini and numero(ws[k - 2][0]):      # 30/12: «5 por | 2»: a outra metade do mesmo número
+        return 2
     if k - 1 > ini and maiuscula(a) and maiuscula(b):
         return 2
     return 1 if sa in LIGA_FRENTE and not tem_digito(a) else 0
@@ -608,11 +610,11 @@ def _entre(ws: list, L: list, k: int, ini: int, fim: int, juntas) -> float:
     return solto + (0.0 if sb in LIGA_FRENTE or sb in SUJEITO else 12.0)
 
 
-def paginas_de_fala(pal: list, marcas=(), *, por: int = PAGINA_BOA, por_de=None, juntas=(), quebras=(), linhas_de=None) -> list[list]:
+def paginas_de_fala(pal: list, marcas=(), *, por: int = PAGINA_BOA, por_de=None, juntas=(), quebras=(), linhas_de=None, teto=0) -> list[list]:
     """As páginas da legenda, cada uma com sentido. `juntas`: os índices k em que as palavras k-1 e k são o mesmo nome. `quebras`: os índices
     em que a página vira sempre (um cartão entrou, a voz trocou). `linhas_de(a, b)`: em quantas linhas a página [a, b) é escrita.
     `por_de(t)`: menos palavras na página que começa em t (o aperto por plano do passo do rosto). Um nome mais comprido que a página fica
-    inteiro nela."""
+    inteiro nela. `teto`: o máximo que o dono pediu; nada passa dele, só um nome inteiro sozinho na página."""
     ws = [_v(w) for w in pal]
     L = limites(ws, marcas)
     juntas = set(juntas)
@@ -629,7 +631,10 @@ def paginas_de_fala(pal: list, marcas=(), *, por: int = PAGINA_BOA, por_de=None,
         n, c = b - a, 10.0
         sobra = n - limite(a)
         if sobra > 0:                                         # uma a mais fecha a frase («o molho aqui é bem simples»), se cabe em duas linhas; o nome, sempre
-            if not any(k in juntas for k in range(b - sobra, b)) and (sobra > 1 or limite(a) < por):
+            if teto:
+                if n > teto and not all(k in juntas for k in range(a + 1, b)):
+                    return float("inf")
+            elif not any(k in juntas for k in range(b - sobra, b)) and (sobra > 1 or limite(a) < por):
                 return float("inf")
             c += 15.0 * sobra
         if _todas_vazias(ws, a, b):
