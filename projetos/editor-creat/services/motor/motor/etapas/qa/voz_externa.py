@@ -253,15 +253,15 @@ MESMA_VOZ_PERTO_DB = 6.0       # quem dirige está longe do microfone: a palavra
 MESMA_VOZ_EMENDA_S = 0.15
 
 
-def mesma_pessoa_outro_tom(c, v: dict, achado: dict) -> bool:
+def mesma_pessoa_outro_tom(c, v: dict, achado: dict, trecho: np.ndarray) -> bool:
     """30/12 (comunicado real, «por uma boa CAUSA, tá bom?»): palavra do meio da frase em tom baixo, que a régua do tom contava como outra
     pessoa. É quem fala quando o trecho é curto, sai no nível da fala dela, tem palavra do texto da peça em cima, e essa palavra vem
-    emendada na anterior e na seguinte da mesma frase. A assinatura da peça é conferida por quem chama."""
+    emendada na anterior e na seguinte da mesma frase, e o tom volta dali SUBINDO sem salto até o dela (`trecho` = o áudio da peça). A assinatura da peça é conferida por quem chama."""
     r, perto = achado.get("razao_tom"), achado.get("abaixo_db")
     a, b = (float(x) for x in achado["s"])
     if not r or float(r) < MESMA_VOZ_GRAVE or perto is None or perto > MESMA_VOZ_PERTO_DB or b - a > MESMA_VOZ_MAX_S:
         return False
-    if not longe_no_dialogo(c, v, achado)[0]:
+    if not longe_no_dialogo(c, v, achado)[0] or not audio_fala.volta_subindo(trecho, SR_FALA, b - float(v["s0"]), float(achado.get("f0_fala") or 0)):
         return False
     pal = sorted((w for w in fala_cortada._palavras_fonte(c, v["fonte"]) or [] if len(w) >= 3 and float(v["s0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["s1"]) + 0.05),
                  key=lambda w: float(w[0]))
@@ -420,6 +420,7 @@ def checar(c):
              "s": [round(v["s0"] + r["a"], 2), round(v["s0"] + r["b"], 2)], "motivo": motivo, "medida": medida}
         if r.get("f0") and r.get("f0_fala"):
             a["razao_tom"] = round(float(r["f0"]) / float(r["f0_fala"]), 3)
+            a["f0_fala"] = int(r["f0_fala"])
         if r.get("nivel") is not None and r.get("fala") is not None:
             a["abaixo_db"] = round(float(r["fala"]) - float(r["nivel"]), 1)
         (permitidos if de_tom and not tom_reprova else achados).append(a)
@@ -483,7 +484,7 @@ def checar(c):
             if a.get("motivo") == "longe do microfone" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_mais_baixo(a) \
                     and longe_no_dialogo(c, vid[a["id"]], a)[0]:
                 permitidos.append({**a, "motivo": "a mesma pessoa falando mais baixo"})
-            elif a.get("motivo") == "tom de outra pessoa" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_outro_tom(c, vid[a["id"]], a):
+            elif a.get("motivo") == "tom de outra pessoa" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_outro_tom(c, vid[a["id"]], a, trechos[a["id"]]):
                 permitidos.append({**a, "motivo": "a mesma pessoa em tom mais baixo"})
             else:
                 resto.append(a)

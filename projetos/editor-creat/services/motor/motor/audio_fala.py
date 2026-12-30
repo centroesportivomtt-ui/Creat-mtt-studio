@@ -550,6 +550,26 @@ def _fim_de_frase(f: np.ndarray, lv: np.ndarray, g: np.ndarray, i: int, j: int, 
     return abs(b / a - 1) <= 0.15 and salto <= TOM_CONTINUO and float(np.median(f[dentro])) <= b * 1.05
 
 
+VOLTA_SAI, VOLTA_CHEGA = 0.85, 0.90      # de grave (abaixo de 85% do tom de quem fala) até o tom dele (90%)
+
+
+def volta_subindo(x: np.ndarray, sr: int, b: float, f0_fala: float) -> bool:
+    """30/12 (revisão): depois do trecho grave que acaba em `b` (s, no trecho `x`), a linha de tom sai grave em até 120 ms e SOBE sem salto
+    até o tom de quem fala? É a mesma garganta voltando ao tom. A palavra de outra pessoa no meio da frase acaba, e quem fala recomeça já
+    no tom dele."""
+    ts, f, _ = f0_serie(x, sr)
+    i = int(np.searchsorted(ts, b - 1e-6))
+    ini = next((k for k in range(i, min(len(f), i + ENCOSTA_Q + 1)) if f[k] > 0), None)
+    if ini is None or f0_fala <= 0 or f[ini] >= VOLTA_SAI * f0_fala:
+        return False
+    k = ini
+    while f[k] < VOLTA_CHEGA * f0_fala:
+        if k + 1 >= len(f) or f[k + 1] <= 0 or not 1 / TOM_CONTINUO <= f[k + 1] / f[k] <= TOM_CONTINUO:
+            return False
+        k += 1
+    return True
+
+
 def _colado_no_falante(f: np.ndarray, g: np.ndarray, i: int, j: int) -> bool:
     """O trecho [i, j] (quadros de F0) encosta, a até 2 quadros (40 ms), num quadro do falante principal com F0 contínuo?"""
     def cont(k_trecho: int, k_viz: int) -> bool:

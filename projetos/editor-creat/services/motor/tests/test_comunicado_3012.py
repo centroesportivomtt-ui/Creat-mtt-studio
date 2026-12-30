@@ -38,21 +38,25 @@ def test_outra_pessoa_que_entra_colada_continua_sendo_ouvida():
 
 PAL = [[180.24, 180.33, "por", .9], [180.46, 180.64, "uma", .9], [180.64, 180.79, "boa", .9], [180.85, 181.17, "causa,", .9], [181.27, 181.35, "tá", .9], [181.35, 181.56, "bom?", .9]]
 V = {"id": "B5.2.0", "fonte": "C01", "s0": 179.9, "s1": 181.7, "texto": "Mas é por uma boa causa, tá bom?"}
-A = {"id": "B5.2.0", "tipo": "voz", "fonte": "C01", "s": [180.9, 181.24], "motivo": "tom de outra pessoa", "razao_tom": .616, "abaixo_db": 1.1}
+A = {"id": "B5.2.0", "tipo": "voz", "fonte": "C01", "s": [180.9, 181.24], "motivo": "tom de outra pessoa", "razao_tom": .616, "abaixo_db": 1.1, "f0_fala": 219}
+# do tom normal ao grave da palavra, e dali subindo até o tom dela de novo; ou a outra voz, que acaba e ela recomeça no tom dela
+SOBE = _fala([(0.86, 230, 219, .2), (0.14, 0, 0, 0), (0.34, 139, 116, .2), (0.02, 0, 0, 0), (0.24, 155, 250, .2), (0.2, 0, 0, 0)])
+OUTRA = _fala([(0.86, 230, 219, .2), (0.14, 0, 0, 0), (0.34, 139, 130, .2), (0.02, 0, 0, 0), (0.24, 215, 250, .2), (0.2, 0, 0, 0)])
 
 
 def test_palavra_grave_no_meio_da_frase_e_a_mesma_pessoa(monkeypatch):
     monkeypatch.setattr(fala_cortada, "_palavras_fonte", lambda c, f: PAL)
-    assert VE.mesma_pessoa_outro_tom(None, V, A)
-    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "razao_tom": .53})             # homem junto da apresentadora
-    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "abaixo_db": 9.0})             # longe do microfone: quem dirige
-    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "s": [180.4, 181.24]})         # longo demais
-    assert not VE.mesma_pessoa_outro_tom(None, {**V, "texto": "Mas é por uma boa, tá bom?"}, A)      # a palavra não é da fala dela
+    assert VE.mesma_pessoa_outro_tom(None, V, A, SOBE)
+    assert not VE.mesma_pessoa_outro_tom(None, V, A, OUTRA)                            # quem fala recomeça já no tom dela: a palavra era de outra pessoa
+    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "razao_tom": .53}, SOBE)             # homem junto da apresentadora
+    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "abaixo_db": 9.0}, SOBE)             # longe do microfone: quem dirige
+    assert not VE.mesma_pessoa_outro_tom(None, V, {**A, "s": [180.4, 181.24]}, SOBE)         # longo demais
+    assert not VE.mesma_pessoa_outro_tom(None, {**V, "texto": "Mas é por uma boa, tá bom?"}, A, SOBE)      # a palavra não é da fala dela
     solta = [*PAL[:3], [181.05, 181.2, "causa,", .9], *PAL[4:]]                        # entrou depois de uma pausa
     monkeypatch.setattr(fala_cortada, "_palavras_fonte", lambda c, f: solta)
-    assert not VE.mesma_pessoa_outro_tom(None, V, A)
+    assert not VE.mesma_pessoa_outro_tom(None, V, A, SOBE)
     monkeypatch.setattr(fala_cortada, "_palavras_fonte", lambda c, f: PAL[:4])          # nada depois: não dá para provar
-    assert not VE.mesma_pessoa_outro_tom(None, V, A)
+    assert not VE.mesma_pessoa_outro_tom(None, V, A, SOBE)
 
 
 def test_diretor_que_repetiria_ganha_a_volta_final_gratis_antes_de_perguntar(dados):
