@@ -33,6 +33,9 @@ FECHO_NENHUM_CAUDA = 0.3              # sem fecho: só um respiro depois da últ
 FUNCOES_AUGE = ("climax", "clímax", "virada", "auge", "drop", "pico")
 # a transição que é corte seco (não tem efeito): repetir corte não é "transição igual duas vezes seguidas"
 CORTE_SECO = "corte_batida"
+# 30/12: as transições desenhadas entre dois quadros da mesma pessoa falando. Estas passam limpas (borram, clareiam, escurecem ou cortam); a `luma`, a
+# `mascara`, o `match` e os outros shaders recortam ou fundem as duas imagens e o rosto sai rasgado ou em dobro
+LIMPAS_NO_ROSTO = (CORTE_SECO, "whip", "chicote", "zoom_blur", "pixelize", "glitch", "flash", "impacto", "fade", "aba71")
 # transições com a marca da casa (Aba 71): nunca em peça de cliente (decisão do dono, 15/12)
 TRANSICOES_DA_CASA = ("aba71",)
 # grafismos que desenham o texto de tela do bloco (props adaptadas no resolvedor); os outros do kit têm contrato próprio

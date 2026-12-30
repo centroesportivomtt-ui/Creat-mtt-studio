@@ -79,3 +79,13 @@ def test_o_painel_do_dono_nao_e_medido_como_legenda_e_a_legenda_ao_lado_e(cor, p
     assert m and (m["razao"] >= 4.5) is passa, m
     # fora do tempo do painel o overlay é o mesmo; e o original nunca é mexido
     assert LC.sem_paineis(c, 5.0, ov) is ov and ov[:, :, 3].max() == 255 and ov[int(0.70 * H), 200, 3] == 255
+
+
+def test_o_instante_da_revisao_por_ia_e_o_do_defeito():
+    from motor.api.motivos_qa import quando
+    pontos = [{"t": 0.9, "tipo": "gancho"}, {"t": 22.3, "tipo": "transicao"}, {"t": 40.0, "tipo": "miolo"}]
+    v = {"defeitos": [{"t": 22.3, "gravidade": "bloqueia"}, {"t": 30.1, "gravidade": "aviso"}, {"t": 5.0, "gravidade": "bloqueia", "desmentida": "x"},
+                      {"t": 52.9, "gravidade": "bloqueia"}], "pontos": pontos}
+    assert quando(v, 67.0) == [22.3, 52.9]
+    assert quando({"defeitos": [{"t": 30.1, "gravidade": "aviso"}], "pontos": pontos}, 67.0) == [30.1]
+    assert quando({"defeitos": [], "pontos": pontos}, 67.0) is None

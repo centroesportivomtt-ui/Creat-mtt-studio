@@ -547,6 +547,10 @@ class Resolvedor:
         for b, prox in zip(d.get("blocos") or [], [*(d.get("blocos") or [])[1:], None]):
             # 23/12: o recorte da pessoa revela a cena por trás da silhueta. Com a MESMA pessoa dos dois lados ela aparecia duas vezes na tela
             banco = sem_recorte if self.cena_hoje and not self._troca_de_pessoa(b, prox) else todas
+            if self.cena_hoje and self._mesma_pessoa(b, prox):
+                # 30/12 (prova real: a testa flutuando ao lado do rosto e o rosto partido em dois, na `luma`): a transição que recorta ou funde as
+                # duas imagens rasga o rosto quando quem fala é a mesma pessoa dos dois lados. Ali só entra a que borra, clareia ou corta
+                banco = [t for t in banco if t in LING.LIMPAS_NO_ROSTO] or [LING.CORTE_SECO]
             t, av = LING.escolher_transicao(b.get("saida"), banco, anterior, f"bloco {b.get('id')}")
             if av:
                 self.avisos.append(av)
@@ -2940,6 +2944,18 @@ class Resolvedor:
         a, z = ((self.fala.get((f or {}).get("id")) or (None, {}))[1] for f in falas)
         va, vz = (str(f.get("voz") or "") for f in (a, z))
         return bool(va and vz and va != vz)
+
+    def _mesma_pessoa(self, b: dict, prox: dict | None) -> bool:
+        """Quem fala no fim deste bloco é a mesma pessoa que abre o seguinte? Pela voz; sem ela nos dois lados, pela gravação. Bloco sem fala: não.
+        Depois do último bloco vem o fecho, desenhado sobre o fim do mesmo plano: conta como a mesma pessoa."""
+        falas = (b.get("falas") or [None])[-1], ((prox or {}).get("falas") or [None])[0]
+        (ca, a), (cz, z) = (self.fala.get((f or {}).get("id")) or (None, None) for f in falas)
+        if prox is None:
+            return a is not None
+        if a is None or z is None:
+            return False
+        va, vz = str(a.get("voz") or ""), str(z.get("voz") or "")
+        return va == vz if va and vz else ca is not None and ca is cz
 
     def _anuncio(self) -> bool:
         """Filme novo que vende, numa linguagem de venda. A mesma linguagem serve ao evento e ao depoimento: ali a música, a câmera e os textos ficam

@@ -187,6 +187,27 @@ def test_recorte_da_pessoa_so_entre_duas_pessoas():
     assert not any(r._troca_de_pessoa(x, y) for x, y in ((b("a"), b("a2")), (b("x"), b("y")), (b("a"), None), (b(), b("a"))))
 
 
+def test_a_mesma_pessoa_pela_voz_ou_pela_gravacao():
+    r, c1, c2 = _r(), {"id": "C01"}, {"id": "C02"}
+    r.fala = {"a": (c1, {"voz": "A"}), "a2": (c2, {"voz": "A"}), "b": (c1, {"voz": "B"}), "x": (c1, {}), "y": (c1, {}), "z": (c2, {})}
+    b = lambda *f: {"falas": [{"id": i} for i in f]}      # noqa: E731
+    assert all(r._mesma_pessoa(x, y) for x, y in ((b("a"), b("a2")), (b("x"), b("y")), (b("a"), b("x")), (b("b", "a"), b("a2", "b")), (b("a"), None)))
+    assert not any(r._mesma_pessoa(x, y) for x, y in ((b("a"), b("b")), (b("x"), b("z")), (b(), None), (b(), b("a")), (b("a"), b())))
+
+
+@pytest.mark.parametrize("ling,saida", [("comunicado_claro", "luma"), ("bastidor_vivo", "mascara"), ("institucional_premium", "CrossWarp")])
+def test_transicao_que_rasga_o_rosto_nao_entra_com_a_mesma_pessoa_dos_dois_lados(acervo, casa, ling, saida):  # noqa: F811
+    """30/12 (prova real): a `luma` entre dois planos do mesmo apresentador deixou a testa flutuando ao lado do rosto."""
+    falas = [f"{VAGO} {VAGO}", f"{VAGO} {VAGO}", f"{VAGO} até mais"]
+    d, _, _ = _dirige(casa, falas, tipo_video="evento", linguagem=ling)
+    for b in d["blocos"]:
+        b["saida"] = saida
+    _, e, _ = _dirige(casa, falas, d=d)
+    usadas = {f.get("nome") or f["tipo"] for f in e["fx"]}
+    assert e["origem"]["linguagem"]["id"] == ling and saida not in usadas
+    assert usadas <= set(LING.LIMPAS_NO_ROSTO) | {"bloom", "fundo_fecho"}, usadas
+
+
 def test_a_camera_chega_em_quem_esta_longe_com_a_peca_na_mao():
     r, e = _r(rosto=(0.24, 0.44, 0.14, 0.10), tipo="produto"), _edl([0.0, 2.0])
     r._camera_viva(e)

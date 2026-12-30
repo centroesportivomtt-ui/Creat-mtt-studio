@@ -91,6 +91,10 @@ def _tempos(valor, out: list[float], prof: int = 0) -> None:
 def quando(valor, duracao: float | None = None) -> list[float] | None:
     """Instantes no filme (até 6, em ordem, sem repetir o mesmo segundo); None quando a checagem não grava tempo."""
     achados: list[float] = []
+    if isinstance(valor, dict) and isinstance(valor.get("defeitos"), list):
+        # 30/12: a revisão por IA guarda também todos os pontos que ela só olhou; o dono lia «em 1 s» com o defeito aos 22 e aos 52 s
+        graves = [d for d in valor["defeitos"] if isinstance(d, dict) and d.get("gravidade") == "bloqueia" and not d.get("desmentida")]
+        valor = graves or valor["defeitos"]
     _tempos(valor, achados)
     lim = (float(duracao) + 0.5) if isinstance(duracao, (int, float)) and duracao > 0 else None
     out: list[float] = []
