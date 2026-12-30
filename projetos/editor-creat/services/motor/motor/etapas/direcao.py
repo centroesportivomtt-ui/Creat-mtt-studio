@@ -2180,8 +2180,11 @@ def rodar(ctx) -> dict:
             # 17/12 (onda 10, frente C; regra do dono: "não ter essas repetições"): o diretor pago já fez a tentativa anterior e ela
             # voltou a barrar no MESMO ponto, e o conserto local não tem saída nova. Outra direção paga seria a mesma tentativa
             # (p_03f1398673: v27 devolveu o trecho da v26). Nada monta; o pipeline para e pergunta ao dono numa frase.
-            return sem_versao(ctx, p, correcao, f"o diretor já tentou {repetido} e voltou no mesmo ponto; repetir daria o mesmo filme",
-                              "conserto_local")
+            # 30/12 (comunicado real): parava aqui e perguntava «tiro esse trecho?» sem passar pela volta final grátis, que faz isso sozinha
+            r = sem_versao(ctx, p, correcao, f"o diretor já tentou {repetido} e voltou no mesmo ponto; repetir daria o mesmo filme", "conserto_local")
+            r["teto"], r["repetiu_ponto"] = True, True
+            r["corrigir_qa"] = correcao.get("corrigir_qa")
+            return r
         from motor import pipeline as _PL
         teto = None if reencaixada else _PL.teto_do_filme(ctx.cfg, ctx.con, p)
         if teto:

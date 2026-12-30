@@ -290,7 +290,7 @@ def test_escuta_usa_os_nucleos_da_cota(monkeypatch):
     monkeypatch.setattr(C, "nucleos", lambda: 2)
     assert escuta.threads() == 2
     monkeypatch.setattr(C, "nucleos", lambda: 48)
-    assert escuta.threads() == 4
+    assert escuta.threads() == 8        # 30/12: eram 4
 
 
 def test_filter_threads_nunca_um(monkeypatch):

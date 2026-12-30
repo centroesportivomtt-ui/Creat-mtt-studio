@@ -448,7 +448,7 @@ def vozes_de_fora(x: np.ndarray, sr: int, dur_min: float = 0.18, abaixo_db: floa
             ff_ = f[i:j + 1][f[i:j + 1] > 0]
             tom_igual = bool(med and len(ff_) and abs(float(np.median(ff_)) / med - 1) <= TOM_IGUAL)
             consoante = continuidade and so_fraco and tom_igual and _encostado(f, lv, g, i, j, forte)
-            if ts[j] - ts[i] >= dur_min and not consoante and not (continuidade and _colado_no_falante(f, g, i, j)):
+            if ts[j] - ts[i] >= dur_min and not consoante and not (continuidade and (_colado_no_falante(f, g, i, j) or _fim_de_frase(f, lv, g, i, j, forte))):
                 ff = f[i:j + 1]
                 ff = ff[ff > 0]
                 out.append({"a": round(float(ts[i]), 2), "b": round(float(ts[j] + 0.02), 2), "f0": int(np.median(ff)),
@@ -497,6 +497,7 @@ def tom_estavel(x: np.ndarray, sr: int, dur_min: float = 0.18, ac_min: float = 0
             ff = f[i:j + 1]
             parado = float(np.ptp(ff)) / float(np.median(ff)) < TOM_PARADO     # zumbido de freezer/ar-condicionado: tom imóvel
             encosta = any(0 <= k < len(f) and fala[k] for k in (i - 1, i - 2, j + 1, j + 2))   # cauda/começo da fala principal
+            encosta = encosta or (nivel_fala is not None and _fim_de_frase(f, lv, ~fala, i, j, float(nivel_fala)))      # 30/12
             if ts[j] - ts[i] + 0.02 >= dur_min and not parado and not encosta:
                 out.append({"a": round(float(ts[i]), 2), "b": round(float(ts[j] + 0.02), 2), "f0": int(np.median(f[i:j + 1])),
                             "nivel": round(float(lv[i:j + 1].max()), 1)})
@@ -528,6 +529,25 @@ def referencia(trechos: list[np.ndarray], sr: int) -> dict | None:
     pico = (b[int(np.argmax(h))] + b[int(np.argmax(h)) + 1]) / 2
     perto = fv[np.abs(lg - pico) <= np.log2(1 + TOM_IGUAL)]
     return {"f0": float(np.median(perto)) if len(perto) else float(np.median(fv)), "nivel": forte}
+
+
+FIM_JUNTO_Q = 4           # quadros de 20 ms medidos de cada lado da consoante
+
+
+def _fim_de_frase(f: np.ndarray, lv: np.ndarray, g: np.ndarray, i: int, j: int, forte: float) -> bool:
+    """30/12 (comunicado real: «até as 18 horas e 24 minutos» segurado como voz de fora): o tom do falante DESCE ao fechar a frase, e a
+    consoante muda («minu-tos», «cau-sa») corta a linha de tom por até 120 ms. É ele mesmo quando, dos dois lados da consoante, a
+    altura é a mesma (±15%), o lado de lá é fala dele em nível de fala, e dali em diante o tom só desliza, sem salto. Outra pessoa
+    entra com a altura dela: não emenda com a última sílaba dele."""
+    antes = [k for k in range(max(0, i - ENCOSTA_Q - FIM_JUNTO_Q), i) if f[k] > 0 and not g[k] and lv[k] > forte - 12]
+    if len(antes) < 3 or i - antes[-1] > ENCOSTA_Q:
+        return False
+    dentro = [k for k in range(i, j + 1) if f[k] > 0]
+    if len(dentro) < 3:
+        return False
+    a, b = float(np.median(f[antes[-FIM_JUNTO_Q:]])), float(np.median(f[dentro[:FIM_JUNTO_Q]]))
+    salto = max((max(f[k], f[q]) / min(f[k], f[q]) for q, k in zip(dentro, dentro[1:])), default=1.0)
+    return abs(b / a - 1) <= 0.15 and salto <= TOM_CONTINUO and float(np.median(f[dentro])) <= b * 1.05
 
 
 def _colado_no_falante(f: np.ndarray, g: np.ndarray, i: int, j: int) -> bool:

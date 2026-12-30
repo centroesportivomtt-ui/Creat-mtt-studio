@@ -248,6 +248,30 @@ def mesma_pessoa_mais_baixo(achado: dict) -> bool:
     return bool(r) and abs(float(r) - 1.0) <= MESMA_VOZ_TOM and float(achado["s"][1]) - float(achado["s"][0]) <= MESMA_VOZ_MAX_S
 
 
+MESMA_VOZ_GRAVE = 0.55         # medido 0,57 a 0,62 na própria pessoa; homem da equipe junto de uma apresentadora fica em ~0,52 do tom dela
+MESMA_VOZ_PERTO_DB = 6.0       # quem dirige está longe do microfone: a palavra dela sai no nível da própria fala
+MESMA_VOZ_EMENDA_S = 0.15
+
+
+def mesma_pessoa_outro_tom(c, v: dict, achado: dict) -> bool:
+    """30/12 (comunicado real, «por uma boa CAUSA, tá bom?»): palavra do meio da frase em tom baixo, que a régua do tom contava como outra
+    pessoa. É quem fala quando o trecho é curto, sai no nível da fala dela, tem palavra do texto da peça em cima, e essa palavra vem
+    emendada na anterior e na seguinte da mesma frase. A assinatura da peça é conferida por quem chama."""
+    r, perto = achado.get("razao_tom"), achado.get("abaixo_db")
+    a, b = (float(x) for x in achado["s"])
+    if not r or float(r) < MESMA_VOZ_GRAVE or perto is None or perto > MESMA_VOZ_PERTO_DB or b - a > MESMA_VOZ_MAX_S:
+        return False
+    if not longe_no_dialogo(c, v, achado)[0]:
+        return False
+    pal = sorted((w for w in fala_cortada._palavras_fonte(c, v["fonte"]) or [] if len(w) >= 3 and float(v["s0"]) - 0.05 <= (float(w[0]) + float(w[1])) / 2 <= float(v["s1"]) + 0.05),
+                 key=lambda w: float(w[0]))
+    em_cima = [k for k, w in enumerate(pal) if min(b, float(w[1])) - max(a, float(w[0])) > 0.04]
+    if not em_cima or em_cima[0] == 0 or em_cima[-1] == len(pal) - 1:
+        return False
+    i, j = em_cima[0], em_cima[-1]
+    return float(pal[i][0]) - float(pal[i - 1][1]) <= MESMA_VOZ_EMENDA_S and float(pal[j + 1][0]) - float(pal[j][1]) <= MESMA_VOZ_EMENDA_S
+
+
 def _db(x) -> float:
     x = np.asarray(x, np.float64)
     return float(20 * np.log10(np.sqrt(np.mean(x * x)) + 1e-9)) if len(x) else -120.0
@@ -396,6 +420,8 @@ def checar(c):
              "s": [round(v["s0"] + r["a"], 2), round(v["s0"] + r["b"], 2)], "motivo": motivo, "medida": medida}
         if r.get("f0") and r.get("f0_fala"):
             a["razao_tom"] = round(float(r["f0"]) / float(r["f0_fala"]), 3)
+        if r.get("nivel") is not None and r.get("fala") is not None:
+            a["abaixo_db"] = round(float(r["fala"]) - float(r["nivel"]), 1)
         (permitidos if de_tom and not tom_reprova else achados).append(a)
 
     for v in ouvidas:
@@ -457,6 +483,8 @@ def checar(c):
             if a.get("motivo") == "longe do microfone" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_mais_baixo(a) \
                     and longe_no_dialogo(c, vid[a["id"]], a)[0]:
                 permitidos.append({**a, "motivo": "a mesma pessoa falando mais baixo"})
+            elif a.get("motivo") == "tom de outra pessoa" and a["id"] in vid and a["id"] not in de_fora and mesma_pessoa_outro_tom(c, vid[a["id"]], a):
+                permitidos.append({**a, "motivo": "a mesma pessoa em tom mais baixo"})
             else:
                 resto.append(a)
         achados = resto

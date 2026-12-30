@@ -212,7 +212,8 @@ def depois(con, job: dict, saida: dict | None) -> None:
                 con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), projeto))
                 banco.enfileirar(con, "direcao", projeto, entrada={"corrigir_qa": cq, "versao_anterior": saida["de"], "volta_final": True},
                                  prioridade=1)
-                banco.mudar_estado(con, projeto, "dirigindo", "Teto do filme: sem gastar mais, consertando no próprio filme o que ainda segura.")
+                banco.mudar_estado(con, projeto, "dirigindo", ("Sem repetir a direção" if saida.get("repetiu_ponto") else "Teto do filme: sem gastar mais")
+                                    + ": consertando no próprio filme o que ainda segura.")
                 return
         if saida.get("sem_versao") and voltar_ao_entregue(con, projeto, str(saida.get("motivo") or ""),
                                                           frase=saida.get("mensagem") if saida.get("estado_projeto") == "entregue" else
