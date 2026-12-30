@@ -1194,7 +1194,7 @@ def _candidatos_gancho(g: dict, rostos: dict, obst: list, W: int, H: int, atras_
 
 
 # ---------------------------------------------------------------- legenda
-def _custo_pagina(pg: dict, y: float, rostos: dict, obst: list, extra: list, H: int) -> float:
+def _custo_pagina(pg: dict, y: float, rostos: dict, obst: list, extra: list, H: int, zona: dict | None = None) -> float:
     """Cruzamento médio da página com os rostos dos instantes dela + batida em rótulo/chip/título no ar junto."""
     rects = TC.posicionar(pg, y, H)
     amostras = _rostos_entre(rostos, pg["de"], pg["ate"])
@@ -1205,7 +1205,7 @@ def _custo_pagina(pg: dict, y: float, rostos: dict, obst: list, extra: list, H: 
             toca = sum(sobrepoe(r, o) for r in rects)
             bate += toca + (PESO_CARTAO if toca > 0 and isinstance(o, CaixaCartao) else 0.0)      # 22/12: o cartão do dono não se cobre
             if isinstance(o, CaixaCartao) and o.quadro:        # 30/12: nem foge dele para baixo da zona segura (atrás dos botões do Reels)
-                bate += PESO_CARTAO * _fora_da_zona(pg, y, H)
+                bate += PESO_CARTAO * _fora_da_zona(pg, y, H, zona)
     return c + bate
 
 
@@ -1220,7 +1220,7 @@ def _custo_legenda_no_gancho(OV, edl: dict, g: dict, rostos: dict, obst: list, W
     total = 0.0
     for pg in _paginas(OV, edl, W, H):
         if pg["de"] < ate and pg["ate"] > de:
-            total += min(_custo_pagina(pg, y, rostos, obst, extra, H) for y in GRADE_Y)
+            total += min(_custo_pagina(pg, y, rostos, obst, extra, H, FMT.zona(W, H)) for y in GRADE_Y)
     return total
 
 
@@ -1259,7 +1259,7 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     presa = lambda pg: not _olhar_de_antes(edl) and str((pg.get("camada") or {}).get("modelo") or "") in ("legenda", "legenda_adesivo")      # noqa: E731
     zona = FMT.zona(W, H)                                  # a do formato: com a do 9:16, o quadrado e o 4:5 subiam a legenda para a boca
     vaza = {id(pg): {y: presa(pg) and _fora_da_zona(pg, y, H, zona) > 0 for y in GRADE_Y + [y_antes]} for pg in livres}
-    tab = {id(pg): {y: _custo_pagina(pg, y, rostos, obst, extra, H) + PESO_ZONA * vaza[id(pg)][y] for y in GRADE_Y + [y_antes]} for pg in livres}
+    tab = {id(pg): {y: _custo_pagina(pg, y, rostos, obst, extra, H, zona) + PESO_ZONA * vaza[id(pg)][y] for y in GRADE_Y + [y_antes]} for pg in livres}
 
     def soma(pgs, y):
         return sum(tab[id(pg)][y] for pg in pgs)
@@ -1381,7 +1381,7 @@ def _apertar_legenda(OV, edl: dict, rostos: dict, obst: list, trechos_fixos: lis
         return pgs, len(piscam), sum(len(c["props"].get("palavras") or []) for c in ordem)
 
     def soma(pgs: list, y: float | None) -> float:
-        return sum(_custo_pagina(pg, float(pg["camada"]["props"].get("y", 0.62)) if y is None else y, rostos, obst, extra, H) for pg in pgs)
+        return sum(_custo_pagina(pg, float(pg["camada"]["props"].get("y", 0.62)) if y is None else y, rostos, obst, extra, H, FMT.zona(W, H)) for pg in pgs)
 
     def no_miolo(pgs: list, y: float) -> float:
         """Quanto do miolo do rosto (olhos à boca) a pior página cobre: a régua da conferência (acima de 8% reprova)."""
@@ -1565,7 +1565,7 @@ def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list |
     zona = FMT.zona(W, H)
 
     def custo(p, y):
-        return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H) + _fora_da_zona(pg, y, H, zona) for pg in por_plano.get(p["id"]) or [])
+        return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H, zona) + _fora_da_zona(pg, y, H, zona) for pg in por_plano.get(p["id"]) or [])
     # 21/12 (prova 14, v41-v43): o trecho que tira a legenda de cima do chip (conserto_local.tirar_legenda_do_chip: as bordas são as
     # do chip) vale do jeito que está, por cima do alinhamento e na frente da lista (o overlay usa o primeiro trecho que cobre a
     # página). Alinhado ao plano ele sumia quando o plano era maior que o chip, e a legenda seguia em cima do chip a cada volta.

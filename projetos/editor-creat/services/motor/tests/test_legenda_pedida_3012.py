@@ -347,3 +347,14 @@ def test_a_outra_metade_do_numero_nao_abre_pagina():
     from motor.etapas.montagem import sentido as S
     ws = [(t, 0.3 * i, 0.3 * i + 0.28, False) for i, t in enumerate("falar de 5 por 2".split())]
     assert [S.gruda(ws, k, 0, 5) for k in (3, 4)] == [2, 2]
+
+
+def test_o_painel_no_quadrado_nao_empurra_a_legenda_para_o_meio():
+    """A multa de fugir do painel para baixo usa a zona do formato: no 1:1 a altura 0,76 é segura e não é multada."""
+    from motor.etapas.montagem import formatos as FMT, texto_caixas as TC
+    pg = {"de": 0.0, "ate": 1.0, "camada": {"modelo": "legenda", "props": {}}, "rects": [(200, 0, 880, 90)], "topo": 0.0, "base": 90.0, "topoZ": 0.0, "baseZ": 1080.0}
+    painel = R.CaixaCartao((100, 100, 900, 200))
+    painel.quadro = True
+    assert TC.posicionar(pg, 0.76, 1080)
+    assert R._custo_pagina(pg, 0.76, {}, [(0.0, 1.0, painel)], [], 1080, FMT.zona(1080, 1080)) == 0.0
+    assert R._custo_pagina(pg, 0.76, {}, [(0.0, 1.0, painel)], [], 1080) > 0
