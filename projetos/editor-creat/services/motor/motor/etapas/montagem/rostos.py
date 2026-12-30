@@ -1310,7 +1310,8 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
         if soma(pgs, y_loc) < c0 - GANHO_TRECHO or (uma and sum(sai(pg, y_loc) for pg in pgs) < sum(sai(pg, y_glob) for pg in pgs)) or (
                 sum(vaza[id(pg)][y_loc] for pg in pgs) < sum(vaza[id(pg)][y_glob] for pg in pgs)):
             t0, t1 = round(float(p["t0"]), 3), round(float(p["t1"]), 3)
-            if escritos and abs(escritos[-1][1] - t0) < 1e-3 and abs(escritos[-1][2] - y_loc) < 0.015:
+            if escritos and abs(escritos[-1][1] - t0) < 1e-3 and abs(escritos[-1][2] - y_loc) < 0.015 and not any(
+                    vaza[id(pg)][escritos[-1][2]] and not vaza[id(pg)][y_loc] for pg in pgs):      # 30/12: herdar a altura do vizinho não tira da zona segura
                 escritos[-1][1] = t1                       # plano vizinho com a mesma altura: um trecho só
             else:
                 escritos.append([t0, t1, y_loc])

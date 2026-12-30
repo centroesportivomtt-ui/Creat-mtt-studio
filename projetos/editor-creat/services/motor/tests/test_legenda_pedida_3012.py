@@ -387,3 +387,16 @@ def test_ficar_na_zona_segura_vem_antes_de_encostar_no_rosto(y, curtas):
     rostos = {0.5 * k: [(162.0, 384.0, 918.0, 1267.0)] for k in range(20)}
     novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], 1080, 1920)
     assert not R._fora_da_zona(pgs[0], trechos[0][2] if trechos else novo, 1920)
+
+
+def test_o_plano_vizinho_nao_herda_altura_que_o_tira_da_zona_segura():
+    """Alturas a 0,01 uma da outra viravam um trecho só, e a tela alta do segundo plano passava 23 px dos botões."""
+    def pg(k, alto):
+        return {"de": float(k), "ate": k + 0.9, "camada": {"modelo": "legenda", "props": {}}, "rects": [(200.0, 0.0, 880.0, float(alto))],
+                "topo": 0.0, "base": float(alto), "topoZ": 0.0, "baseZ": 1920.0}
+    pgs = [pg(0, 212), pg(1, 212), pg(2, 250), pg(3, 250)]
+    e = {"origem": {"cena_hoje": True}, "planos": [{"id": "P1", "t0": 0.0, "t1": 2.0}, {"id": "P2", "t0": 2.0, "t1": 4.0}], "motion": []}
+    rostos = {0.5 * k: [(162.0, 384.0, 918.0, 1267.0)] for k in range(8)}
+    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], 0.60, [], 1080, 1920)
+    altura = lambda p: next((yy for a, b, yy in trechos if a <= p["de"] < b), novo)      # noqa: E731
+    assert not [p["de"] for p in pgs if R._fora_da_zona(p, altura(p), 1920)], (novo, trechos)
