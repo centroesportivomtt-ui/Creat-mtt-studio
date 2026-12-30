@@ -328,6 +328,9 @@ def vestir(edl: dict) -> dict | None:
                               "corChave": p["corChave"], "corContorno": p["corContorno"], "corAuge": p.get("corAuge")}
         lg = edl["legendas"]
         lg["modelo"], lg["acervo"] = nova["modelo"], {"id": nova["id"], "modelo": nova["modelo"], "props": p}
+        if o.get("chaves_do_dono") and nova["modelo"] == "legenda":
+            # 30/12: o dono listou as palavras que levam cor: a palavra comum fica na cor da letra também quando é falada (o pulo dela continua)
+            lg["acervo"]["props"] = {**p, "corFala": p.get("cor") or "#FFFFFF", "escalaChave": 1.12}
         if nova["encarte"]:
             lg.pop("letras", None)
         o["paleta_destaque"] = [c for c in (p["corChave"], p.get("corAuge")) if c]
@@ -342,6 +345,9 @@ def vestir(edl: dict) -> dict | None:
 def _vestir_camada(m: dict, letra: dict) -> None:
     """O corte, as cores e o contorno da letra do filme numa camada de texto. A cor do `palavra_tela` é medida no fundo pelo passo do rosto."""
     p, modelo = m["props"], m.get("modelo")
+    if modelo == "quadro_pedido":                            # 30/12: o painel tem fundo próprio: só a fonte e as cores do filme
+        p.update(fonte=letra["fonte"], corDestaque=letra["corChave"], corTexto="#FFFFFF")
+        return
     if modelo not in ("gancho", "rotulo", "palavra_tela", "palavra_cores", "fecho") or p.get("letra") == letra["id"]:
         return
     p.update(letra=letra["id"], fonte=letra["fonte"])

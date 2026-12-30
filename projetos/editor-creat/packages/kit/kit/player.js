@@ -70,6 +70,7 @@ import texto_balcao from "./modelos/texto_balcao.js";
 import lista_mao from "./modelos/lista_mao.js";
 // 22/12: contador de itens e cronômetro do filme de desafio, contagem ou lista numerada
 import placar from "./modelos/placar.js";
+import quadro_pedido from "./modelos/quadro_pedido.js";   // 30/12: o grafismo que o dono descreveu no pedido
 
 const modelos = { fundo, gancho, legenda, chip, transicao, hud, fecho, heroi, abas, gancho2, selo, checklist, rotulo, camadas, stats, pilha, fecho2, revelacao, legenda_revelada, laboratorio, papel, semana, legenda_adesivo, carimbo, receita, vitrine, legenda_cinetica, cartao_tipo, moldura_cartao, legenda_cinema, chip_serie };
 Object.assign(modelos, { cartao_numero, cartao_relogio, palavra_tela, palavra_contorno, palavra_cores, legenda_letra });
@@ -80,6 +81,7 @@ Object.assign(modelos, { corte_vertical, marca_texto, contador, produto_palavra 
 Object.assign(modelos, { emoji, seta, destaque, foto_flutuante, adesivo, icone_linha });
 Object.assign(modelos, { coracao, mascara_coracao, texto_balcao, lista_mao });
 Object.assign(modelos, { placar });
+Object.assign(modelos, { quadro_pedido });
 
 async function fontes() {
   await Promise.all([

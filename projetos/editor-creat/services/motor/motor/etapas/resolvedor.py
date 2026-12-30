@@ -1547,6 +1547,7 @@ class Resolvedor:
         self._lista_nao_conta_a_piada(edl)
         self._so_o_dito(edl)                                # e depois dos elementos, que também escrevem na tela
         self._tela_com_a_fala(edl)
+        self._telas_do_pedido(edl)                          # 30/12: por último: nenhum passo de cima tira o que o dono descreveu
         self._gravar_sfx(edl)
         org = edl.setdefault("origem", {})
         if org.get("avisos") is not self.avisos:
@@ -1555,6 +1556,22 @@ class Resolvedor:
         if self._ancoras:
             org["ancoras"] = list(self._ancoras)
         return self._avisos_em_riscos(edl, n)
+
+    def _telas_do_pedido(self, edl: dict) -> None:
+        """30/12: o título, o calendário, o cartão de horário, o coração e a barra das redes que o dono descreveu (motor/telas_pedidas.py)."""
+        dono = (getattr(self, "_dono_disse", None) or [{}])[0] or {}
+        telas = dono.get("_telas")
+        from motor import telas_pedidas as TELAS
+        if dono.get("_chaves"):
+            TELAS.destacar(edl, dono["_chaves"])
+        if not telas:
+            return
+        from motor.etapas import elementos as ELEM
+
+        def icone(nome):
+            i = ELEM.achar_figura(nome, "icones")
+            return ELEM.caminho_figura(i, "icones") if i else None
+        self.avisos.extend(a for a in TELAS.no_edl(edl, telas, icone=icone) if a not in self.avisos)
 
     def _tela_com_a_fala(self, edl: dict) -> None:
         """23/12 (noite): o texto grande com o tempo da fala, sem calar nem repetir o que é dito (`etapas/texto_tela.py`). Só o filme novo."""

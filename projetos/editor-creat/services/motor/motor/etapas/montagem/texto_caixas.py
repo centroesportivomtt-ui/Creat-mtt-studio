@@ -739,6 +739,25 @@ def caixa_placar(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[flo
     return (float(x), float(y), float(x + w), float(y + h))
 
 
+# 30/12: o painel do elemento que o dono descreveu no pedido (quadro_pedido.js, `ALTURA` e `medidas`: a mesma conta)
+QUADRO_ALTURA = {"calendario": 252, "relogio": 300, "coracao": 156, "redes": 236, "aviso": 220}
+QUADRO_Y = 0.685
+
+
+def y_do_quadro(props: dict, H: int = H_PADRAO, alto: bool = False) -> float:
+    """O centro do painel (fração da altura) encostado no pé da zona segura, ou no topo dela."""
+    h = QUADRO_ALTURA.get(str(props.get("tipo")), QUADRO_ALTURA["aviso"])
+    return round((ZONA["topo"] + 6 + h / 2) / H if alto else (H - ZONA["base"] - 6 - h / 2) / H, 4)
+
+
+def caixa_quadro(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
+    util = W - ZONA["esquerda"] - ZONA["direita"]
+    w = min(760, util) if props.get("tipo") == "coracao" else util
+    h = QUADRO_ALTURA.get(str(props.get("tipo")), QUADRO_ALTURA["aviso"])
+    x, y = ZONA["esquerda"] + (util - w) / 2, H * float(props.get("y") or QUADRO_Y) - h / 2
+    return (float(x), float(y), float(x + w), float(y + h))
+
+
 def caixa_chip(props: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[float, float, float, float]:
     """A placa do chip (a base encosta em y 1480 sem `y`; topo ~1290)."""
     y = props.get("y")
@@ -1006,6 +1025,8 @@ def caixa_camada(camada: dict, W: int = W_PADRAO, H: int = H_PADRAO) -> tuple[fl
             return caixa_placar(p, W, H)
         if mod == "chip_serie":                         # canto de baixo, placa mais baixa que o chip de nome (topo ~1365)
             return (ZONA["esquerda"], H - ZONA["base"] - 115.0, W - ZONA["direita"], H - ZONA["base"])
+        if mod == "quadro_pedido":
+            return caixa_quadro(p, W, H)
         if mod == "palavra_tela":
             return caixa_palavra_tela(p, W, H)
         if mod == "palavra_cores":

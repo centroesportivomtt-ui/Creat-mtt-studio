@@ -1,0 +1,157 @@
+"""30/12: o grafismo que o dono descreve no pedido vai para a tela, na palavra certa, e a conferência cobra (prova: comunicado de loja)."""
+import copy
+
+import pytest
+
+from motor import pedido as PED
+from motor import telas_pedidas as T
+from motor.etapas import tipografia as TI
+from motor.etapas.montagem import rostos as R
+from motor.etapas.montagem import texto_caixas as TC
+
+PEDIDO = """Edite o vídeo anexo (formato vertical 9:16) para a Loja Azul.
+1. CORTE:
+- Faça um corte seco (jump cut) removendo pausas e conversas de bastidores (ex: falas sobre "fazer card agora de tarde", "né guerreiro").
+  1) Gancho (00:00-00:05): "Vamos falar de 5x2! Novos horários na Loja Azul."
+2. RITMO:
+- Aplique zoom a cada corte de frase para manter o ritmo acelerado e disfarçar os cortes.
+- Efeitos sonoros (SFX): sons de "pop" e "whoosh" na entrada dos elementos gráficos e textos.
+3. MOTION GRAPHICS:
+- [Gancho]: Insira um título animado grande no topo/centro: "AVISO IMPORTANTE: ESCALA 5x2" com fundo preto translúcido e destaque em amarelo.
+- [Domingos e Feriados]: Exiba um motion graphic de ícone de calendário com um "X" vermelho e a tag "FECHADO: DOMINGOS E FERIADOS".
+- [Novo Horário]: Crie um card animado comparativo na tela mostrando: "SÁBADO: DE 15h ➔ AGORA ATÉ 18h24" com ícone de relógio pulsando.
+- [Descanso da Equipe]: Elemento visual sutil (ícone de coração ou aperto de mão) reforçando a valorização dos colaboradores.
+- [CTA Final]: Barra animada no terço inferior com os ícones do Instagram, TikTok, YouTube e Facebook + "@lojaazul" (ou texto "Siga a Loja Azul").
+4. LEGENDAS:
+- Legendas dinâmicas (2 a 4 palavras por bloco), centralizadas.
+- Destaques automáticos (em amarelo) nas palavras-chave: "5x2", "NOVOS HORÁRIOS", "DOMINGOS E FERIADOS", "SÁBADO", "18h24", "DESCANSO"."""
+
+FALA = [(2.7, "falar"), (2.9, "5"), (3.1, "por"), (3.3, "2"), (4.2, "novos"), (4.5, "horários"), (6.0, "sábado"), (10.0, "feriados"), (10.4, "não"), (10.7, "vamos"),
+        (11.0, "abrir"), (15.0, "domingos"), (15.5, "também"), (16.0, "né"), (20.0, "para"), (20.2, "o"), (20.4, "sábado"), (21.0, "até"), (21.3, "6"), (21.6, "horas"),
+        (21.9, "e"), (22.1, "24"), (26.0, "nosso"), (26.3, "funcionário"), (26.8, "descansando"), (27.4, "mais"), (28.0, "descanso"), (32.0, "siga"), (32.4, "Instagram"),
+        (33.0, "YouTube"), (33.5, "Facebook"), (35.0, "gente")]
+
+
+def _edl(**k):
+    e = {"formato": {"w": 1080, "h": 1920}, "duracao": 40.0, "origem": {"cena_hoje": True}, "sfx": [], "efeitos": [],
+         "planos": [{"id": "P0", "fonte": "C1", "t0": 0.0, "t1": 38.0, "s0": 0.0, "vel": 1.0, "enquadre": [[0, 1, 0.5, 0.5], [1, 1, 0.5, 0.5]]}],
+         "legendas": {"modelo": "legenda", "y": 0.62, "palavras": [[t, t + 0.3, w, 0, 0] for t, w in FALA]},
+         "motion": [{"id": "gancho", "modelo": "gancho", "de": 0.0, "ate": 2.3, "atras": True, "props": {"linhas": ["*AVISO*"], "y": 0.3, "troca": {"de": "a", "para": "b"}}},
+                    {"id": "fecho", "modelo": "fecho", "de": 38.0, "ate": 40.0, "props": {"cta": ["SIGA"], "arroba": "@lojaazul"}}]}
+    e.update(k)
+    return e
+
+
+def test_le_os_cinco_elementos_e_nada_mais():
+    its = T.ler(PEDIDO)
+    assert [i["tipo"] for i in its] == ["titulo", "calendario", "relogio", "coracao", "redes"]
+    assert its[0]["texto"] == "AVISO IMPORTANTE: ESCALA 5x2" and its[0]["placa"]
+    assert its[3]["texto"] == "DESCANSO DA EQUIPE"                     # sem aspas: o rótulo da seção
+    assert its[4]["redes"] == ["instagram", "tiktok", "youtube", "facebook"] and its[4]["texto"] == "@lojaazul"
+
+
+@pytest.mark.parametrize("texto", ["", "Corta as pausas e deixa dinâmico", 'ele fala "bom dia" no começo', 'legenda em amarelo na palavra "preço"',
+                                   'tira o texto "PROMOÇÃO"', 'sem título, e nada de "OFERTA" na tela', "coloca um coração quando ele fala amor",
+                                   'não coloca o selo "NOVIDADE"', "faz um vídeo com a barra de chocolate"])
+def test_conversa_comum_nao_vira_grafismo(texto):
+    assert T.ler(texto) == []
+
+
+def test_dois_elementos_na_mesma_frase():
+    its = T.ler('Quero um título "OFERTA DO DIA" e no final uma barra com instagram e whatsapp.')
+    assert [(i["tipo"], i["texto"]) for i in its] == [("titulo", "OFERTA DO DIA"), ("redes", "")]
+
+
+def test_ritmo_acelerado_nao_e_queixa():
+    ids = lambda t: [i["id"] for i in PED.ler(t)["itens"]]                      # noqa: E731
+    assert "fala_natural" not in ids(PEDIDO) and "fala_natural" not in ids("quero um vídeo com ritmo acelerado")
+    for q in ("o vídeo ficou muito acelerado", "a fala está acelerada", "voz acelerada demais", "não quero acelerado", "ficou rápido demais", "sem acelerar"):
+        assert "fala_natural" in ids(q), q
+
+
+def test_cada_elemento_entra_na_palavra_dele():
+    e = _edl()
+    assert T.no_edl(e, T.ler(PEDIDO)) == []
+    q = {m["props"]["tipo"]: m for m in e["motion"] if m["modelo"] == T.MODELO}
+    assert q["calendario"]["de"] == pytest.approx(9.9) and q["calendario"]["props"]["sobre"] == "FECHADO"
+    assert 20.2 < q["relogio"]["de"] < 20.5                             # o «sábado» do horário, não o do começo
+    assert q["relogio"]["props"]["horas"] == [15, 18.4] and q["relogio"]["props"]["antes"] == "DE 15h" and q["relogio"]["props"]["agora"] == "AGORA ATÉ 18h24"
+    assert 26 < q["coracao"]["de"] < 27.5 and 31.8 < q["redes"]["de"] < 32.5
+    g = e["motion"][0]
+    assert g["props"]["linhas"] == ["AVISO IMPORTANTE", "*ESCALA 5x2*"] and g["props"]["placa"] and "atras" not in g and "troca" not in g["props"]
+    assert e["motion"][-1]["id"] == "fecho" and len([s for s in e["sfx"] if s["som"] == "chip"]) == 4
+    ord_ = sorted(q.values(), key=lambda m: m["de"])
+    assert all(a["ate"] < b["de"] for a, b in zip(ord_, ord_[1:])) and all(m["ate"] - m["de"] >= T.MIN_S - 0.31 for m in ord_)
+    for m in ord_:
+        x0, y0, x1, y1 = TC.caixa_camada(m)
+        assert x0 >= TC.ZONA["esquerda"] and x1 <= 1080 - TC.ZONA["direita"] and y1 <= 1920 - TC.ZONA["base"]
+    antes = copy.deepcopy(e["motion"])
+    T.no_edl(e, T.ler(PEDIDO))
+    assert e["motion"] == antes                                         # segunda passada não duplica
+
+
+def test_o_que_a_direcao_escreveu_igual_sai_e_o_resto_fica():
+    e = _edl()
+    e["motion"][1:1] = [{"id": "r1", "modelo": "rotulo", "de": 14.0, "ate": 16.0, "props": {"titulo": "FECHADO DOMINGOS/FERIADOS", "x": 60, "y": 330}},
+                        {"id": "r2", "modelo": "rotulo", "de": 4.0, "ate": 5.5, "props": {"titulo": "LOJA CENTRO", "x": 60, "y": 330}}]
+    T.no_edl(e, T.ler(PEDIDO))
+    ids = [m["id"] for m in e["motion"]]
+    assert "r1" not in ids and "r2" in ids
+
+
+def test_a_fala_nao_diz_e_mesmo_assim_aparece():
+    e = _edl(legendas={"modelo": "legenda", "palavras": [[5.0, 5.4, "oi", 0, 0]]})
+    av = T.no_edl(e, T.ler(PEDIDO))
+    assert len([m for m in e["motion"] if m["modelo"] == T.MODELO]) == 4 and len(av) == 4
+
+
+def test_a_conferencia_cobra_e_o_dono_pode_tirar():
+    lei = PED.ler(PEDIDO)
+    dados = {}
+    PED.registrar(dados, PEDIDO, lei, de=None, antes=None)
+    e = _edl()
+    r = {x["item"]: x["atendido"] for x in PED.marcar(dados, e, "v1")}
+    assert [r[f"tela_{k}"] for k in range(1, 6)] == [False] * 5            # o filme de antes, que passou «2 de 2», agora é cobrado
+    T.no_edl(e, PED.telas_vivas(PED.vivos(dados)))
+    assert all(x["atendido"] for x in PED.marcar(dados, e, "v2") if x["item"].startswith("tela_"))
+    assert not any(x.startswith("tela") for x in PED.restricoes(PED.vivos(dados)))
+    PED.registrar(dados, "tira o calendário", PED.ler("tira o calendário"), de="v2", antes=None)
+    assert [v["tipo"] for v in PED.telas_vivas(PED.vivos(dados))] == ["titulo", "relogio", "coracao", "redes"]
+
+
+def test_so_as_palavras_do_dono_levam_cor():
+    ch = T.palavras_chave(PEDIDO)
+    assert ch[:2] == ["5x2", "NOVOS HORÁRIOS"] and len(ch) == 6
+    assert T.palavras_chave('destaca a palavra "preço"') == []
+    e = _edl()
+    e["legendas"]["palavras"][13][3] = 1                                # «né», marcado pela casa
+    n = T.destacar(e, ch)
+    marc = [w[2] for w in e["legendas"]["palavras"] if w[3]]
+    assert n == len(marc) and "né" not in marc and "descansando" not in marc
+    assert marc == ["5", "por", "2", "novos", "horários", "sábado", "feriados", "domingos", "sábado", "6", "horas", "e", "24", "descanso"]
+    TI.vestir(e)
+    if e["legendas"].get("acervo") and e["legendas"]["modelo"] == "legenda":
+        assert e["legendas"]["acervo"]["props"]["corFala"] != e["legendas"]["acervo"]["props"]["corChave"]
+
+
+def test_legenda_nunca_sobe_no_rosto_nem_desce_da_zona_por_causa_do_painel():
+    q = {"id": "q", "modelo": T.MODELO, "de": 5.0, "ate": 8.0, "props": {"tipo": "relogio", "y": TC.y_do_quadro({"tipo": "relogio"})}}
+    ob = R._obstaculos({"motion": [q]}, 1080, 1920)
+    assert len(ob) == 1 and isinstance(ob[0][2], R.CaixaCartao) and ob[0][2].quadro
+    # rosto baixo no quadro: o painel vai para o alto, nunca some
+    e = {"motion": [q]}
+    R.encaixar_quadros(e, {5.5: [(300, 1150, 700, 1450)]}, 1080, 1920)
+    assert TC.caixa_quadro(q["props"])[1] == pytest.approx(TC.ZONA["topo"] + 6, abs=2)
+    R.encaixar_quadros(e, {5.5: [(300, 400, 700, 900)]}, 1080, 1920)
+    assert TC.caixa_quadro(q["props"])[3] == pytest.approx(1920 - TC.ZONA["base"] - 6, abs=2)
+
+
+def test_o_desenho_e_a_conta_do_motor_batem():
+    import re
+
+    from motor import config
+    js = (config.KIT / "kit" / "modelos" / "quadro_pedido.js").read_text(encoding="utf-8")
+    alt = {k: int(v) for k, v in re.findall(r"(\w+): (\d+)", js[js.index("export const ALTURA"):js.index("};", js.index("export const ALTURA"))])}
+    assert alt == TC.QUADRO_ALTURA and set(T.DUR) == set(alt)
+    for r in T.REDES:
+        assert (config.KIT / "assets" / "elementos" / "icones" / f"brand-{r}.svg").is_file()

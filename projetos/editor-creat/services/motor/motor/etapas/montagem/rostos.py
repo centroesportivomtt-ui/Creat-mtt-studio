@@ -318,6 +318,9 @@ def _obstaculos(edl: dict, W: int, H: int, respiro: float = 0.0) -> list[tuple[f
                 out.append((float(m["de"]), float(m["ate"]), tuple(TC.caixa_placar(m.get("props") or {}, W, H))))
             except Exception:  # noqa: BLE001 - sem a caixa da placa o passo segue como antes
                 pass
+        elif m.get("modelo") == "quadro_pedido":            # 30/12: o elemento que o dono descreveu: a legenda sobe ou espera, nunca passa por cima
+            cx = TC.caixa_quadro(m.get("props") or {}, W, H)
+            out.append((float(m["de"]) - 0.05, float(m["ate"]) + 0.02, _caixa_do_quadro(cx, H)))
         elif m.get("modelo") == "produto_palavra":
             # 16/12 (pendência da onda 5b): o produto citado na fala também é obstáculo; sem isso este passo podia
             # levar a legenda ou o título do gancho para cima da imagem do produto
@@ -336,9 +339,38 @@ def _obstaculos(edl: dict, W: int, H: int, respiro: float = 0.0) -> list[tuple[f
     return out
 
 
+RESPIRO_QUADRO = 26        # folga (px) entre a legenda e o painel do elemento pedido
+
+
+def encaixar_quadros(edl: dict, rostos: dict | None, W: int, H: int) -> list[dict]:
+    """NO LUGAR, 30/12: o painel do elemento pedido fica embaixo do rosto; com o rosto baixo no quadro, vai para o alto, se lá ele cobre menos.
+    O que o dono pediu nunca sai da tela por falta de lugar."""
+    out = []
+    for m in edl.get("motion") or []:
+        if not isinstance(m, dict) or m.get("modelo") != "quadro_pedido":
+            continue
+        p = m["props"]
+        baixo, alto = TC.y_do_quadro(p, H), TC.y_do_quadro(p, H, alto=True)
+        rs = [protegido(r, H) for _, lista in _rostos_entre(rostos or {}, float(m["de"]), float(m["ate"])) for r in lista]
+        custo = lambda y: sum(sobrepoe(TC.caixa_quadro({**p, "y": y}, W, H), r) for r in rs)                    # noqa: E731, B023
+        y = min((baixo, alto), key=lambda y: (custo(y) > EPS, custo(y)))
+        if abs(float(p.get("y") or 0) - y) > 1e-4:
+            p["y"] = round(y, 4)
+            out.append({"texto": "quadro", "id": m.get("id"), "y": p["y"], "como": "embaixo do rosto" if y == baixo else "no alto, acima do rosto"})
+    return out
+
+
+def _caixa_do_quadro(cx: tuple, H: int) -> "CaixaCartao":
+    c = CaixaCartao((cx[0], cx[1] - RESPIRO_QUADRO * H / 1920, cx[2], cx[3] + RESPIRO_QUADRO * H / 1920))
+    c.quadro = True
+    return c
+
+
 class CaixaCartao(tuple):
     """22/12 (conferência do açougue v17): a caixa do lugar reservado do cartão da janela. É obstáculo DURO para a legenda: rótulo e
     chip somam à conta do rosto (a legenda pode encostar neles para sair do rosto), o cartão pedido pelo dono não (`PESO_CARTAO`)."""
+
+    quadro = False          # 30/12: True = o painel do elemento pedido (quadro_pedido)
 
 
 PESO_CARTAO = 100.0        # a página que toca o cartão custa mais que qualquer rosto coberto: só fica ali se não houver outra altura
@@ -349,15 +381,19 @@ def _cartoes_no_ar(obst: list) -> list[tuple[float, float, tuple]]:
     return [(a, b, o) for a, b, o in obst or [] if isinstance(o, CaixaCartao)]
 
 
-def paginas_no_cartao(OV, edl: dict, obst: list, W: int, H: int) -> list[tuple[float, float]]:
-    """[de, ate] das páginas da legenda que, na altura final, ainda tocam o lugar reservado de um cartão no ar."""
+def paginas_no_cartao(OV, edl: dict, obst: list, W: int, H: int, rostos: dict | None = None) -> list[tuple[float, float]]:
+    """[de, ate] das páginas da legenda que, na altura final, ainda tocam o lugar reservado de um cartão no ar. 30/12, painel do elemento pedido
+    (com `rostos`): a página que só escapou dele subindo para o rosto, ou descendo para fora da zona segura, também espera."""
     cart = _cartoes_no_ar(obst)
     if not cart:
         return []
     out = []
     for pg in _paginas(OV, edl, W, H):
         rects = TC.posicionar(pg, float(pg["camada"]["props"].get("y", 0.62)), H)
-        if any(a < pg["ate"] and b > pg["de"] and any(sobrepoe(r, o) > 0 for r in rects) for a, b, o in cart):
+        juntos = [(a, b, o) for a, b, o in cart if a + (0.12 if o.quadro else 0.0) < pg["ate"] and b > pg["de"]]     # o painel entra em 0,3 s
+        y = float(pg["camada"]["props"].get("y", 0.62))
+        if any(sobrepoe(r, o) > 0 for _a, _b, o in juntos for r in rects) or (rostos is not None and any(o.quadro for *_, o in juntos) and (
+                _fora_da_zona(pg, y, H) > 0 or _custo_pagina(pg, y, rostos, [], [], H) > APERTO_OK)):
             out.append((float(pg["de"]), float(pg["ate"])))
     return out
 
@@ -417,7 +453,7 @@ def marca(edl: dict, algo: str | None = None) -> str:
     (`ALGO_ANTES`), a conta é a de antes de 22/12 (sem o aperto), para a marca gravada num filme antigo continuar valendo."""
     algo = algo or ALGO
     mot = [{k: m.get(k) for k in ("id", "modelo", "de", "ate", "props", "atras")} for m in edl.get("motion") or []
-           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto"))
+           if str(m.get("modelo", "")).startswith(("gancho", "rotulo", "chip", "legenda", "fecho", "cartao", "palavra", "produto", "quadro_pedido"))
            or m.get("modelo") in TC.ELEMENTOS]
     lg = edl.get("legendas") or {}
     pl = [{k: p.get(k) for k in ("fonte", "t0", "t1", "s0", "vel", "rampa", "enquadre", "seguir", "trajeto", "estab_zoom")}
@@ -591,7 +627,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
             tempos.add(round(t, 3))
             t += PASSO_GANCHO
     for m in edl.get("motion") or []:                    # 23/12: o lugar da tarja de nome e o fundo do texto de impacto
-        if isinstance(m, dict) and m.get("modelo") in ("chip", "palavra_tela"):
+        if isinstance(m, dict) and m.get("modelo") in ("chip", "palavra_tela", "quadro_pedido"):
             t = float(m["de"]) + 0.1
             while t < float(m["ate"]):
                 tempos.add(round(t, 3))
@@ -627,7 +663,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     rostos = _medir_rostos(edl, sorted(tempos), ler, detector, W, H, threads, fundos=fundos, **({"letras": letras, "ler_letra": set(LT.instantes(edl))} if novo else {}))
     if uma:
         rostos = sem_fantasma(edl, rostos)
-        mud_rot = tirar_rotulo_do_rosto(edl, rostos, W, H)
+        mud_rot = encaixar_quadros(edl, rostos, W, H) + tirar_rotulo_do_rosto(edl, rostos, W, H)
         if novo:
             mud_pt, av_pt = LT.por_no_lugar(edl, rostos, letras, W, H, EPS)
             mud_rot += mud_pt
@@ -784,7 +820,7 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     # daquelas páginas não são desenhadas e o resto do filme é decidido de novo sem elas
     leg_cartao = None
     if tem_leg and _cartoes_no_ar(obst):
-        tocam = paginas_no_cartao(OV, edl, obst, W, H)
+        tocam = paginas_no_cartao(OV, edl, obst, W, H, rostos)
         todas = (edl.get("legendas") or {}).get("palavras") or []
         fora = {k for k, w in enumerate(todas) if any(a - 1e-3 <= float(w[0]) < b - 1e-3 for a, b in tocam)}
         if fora:
@@ -1132,8 +1168,11 @@ def _candidatos_gancho(g: dict, rostos: dict, obst: list, W: int, H: int, atras_
         return res
 
     out += posicoes(p0, "")
-    if atras_possivel:
+    if atras_possivel and not p0.get("placa"):               # 30/12: o título com painel pedido pelo dono não vai para trás da pessoa
         out.append(("atras", {**p0, "y": Y_ATRAS}, True))
+    if p0.get("placa") and len(p0.get("linhas") or []) > 1:   # 30/12: no painel encolhe só a linha maior: a primeira segue na largura toda
+        for mx in (104, 94, 86):
+            out += posicoes({**p0, "maximo": mx}, f"_menor{mx}")
     tams = TC.tamanho_gancho(p0, W)
     if tams:
         for f in (0.85, 0.72, 0.6):
@@ -1152,6 +1191,8 @@ def _custo_pagina(pg: dict, y: float, rostos: dict, obst: list, extra: list, H: 
         if a < pg["ate"] and b > pg["de"]:
             toca = sum(sobrepoe(r, o) for r in rects)
             bate += toca + (PESO_CARTAO if toca > 0 and isinstance(o, CaixaCartao) else 0.0)      # 22/12: o cartão do dono não se cobre
+            if isinstance(o, CaixaCartao) and o.quadro:        # 30/12: nem foge dele para baixo da zona segura (atrás dos botões do Reels)
+                bate += PESO_CARTAO * _fora_da_zona(pg, y, H)
     return c + bate
 
 

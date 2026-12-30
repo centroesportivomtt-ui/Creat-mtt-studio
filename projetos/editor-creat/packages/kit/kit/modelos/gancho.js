@@ -12,6 +12,7 @@
 //          dela; `centro` = linhas centradas, como a legenda
 //   batidas: [{ n: 2, ate: 1.2 }, { n: 2 }]  (23/12) o título em tempos: as `n` primeiras linhas sozinhas na tela, grandes, depois as seguintes,
 //          e a troca cai no corte do filme (`ate` em segundos locais). O 1o já se lê no quadro 0; os outros batem. Conta que não fecha: título inteiro
+//   placa: true (30/12) painel preto translúcido atrás do título, quando o dono pede «fundo preto translúcido» no pedido
 import { corte, larguraCorte, tintaCorte } from "../fontes.js";
 import { cssEstilo, tracoEstilo } from "../destaque.js";
 
@@ -74,6 +75,14 @@ export default function gancho(ctx, c) {
   }
   const yc = H * (p.y ?? 0.42);
   bloco.style.top = Math.round(yc - alturaTotal / 2) + "px";
+
+  if (p.placa) {
+    const f = 30;                                      // o título fica por cima do painel, na mesma caixa
+    const placa = el("div", "mk-gancho-placa", null, { position: "absolute", left: -f + "px", right: -f + "px", top: -f + "px", bottom: -f + "px",
+      background: "rgba(11,13,18,0.74)", borderRadius: "30px", zIndex: "-1" });
+    bloco.style.isolation = "isolate";
+    bloco.insertBefore(placa, bloco.firstChild);
+  }
 
   if (p.cantos !== false) {
     const cs = ctx.cantos(bloco, { arm: 40, esp: 7, folga: 26 });

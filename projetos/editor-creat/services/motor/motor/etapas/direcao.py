@@ -548,6 +548,12 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovac
     ditos = [str(x.get("texto")) for x in vivos or [] if isinstance(x, dict) and x.get("texto")] + ([str(reprovacao)] if reprovacao else [])
     if ditos:
         base["_ajustes_do_dono"] = ditos
+    telas = PED.telas_vivas(vivos)                          # 30/12: os elementos gráficos que ele descreveu; o resolvedor põe cada um
+    if telas:
+        base["_telas"] = telas
+    chaves = PED.TELAS.palavras_chave(base.get("texto"))     # e as palavras que ele mandou destacar na legenda
+    if chaves:
+        base["_chaves"] = chaves
     if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
         # 21/12: o alvo escrito no texto («1 minuto», «vídeos grandes») chega ao prompt, ao júri e à conferência como se fosse o campo. Ajuste
         # do dono que fala de duração vale mais que o pedido do começo e que a duração que a série deu ao filme.

@@ -10,7 +10,7 @@ Os arquivos desta pasta são de terceiros e podem ser redistribuídos com este a
 
 Modificações: os SVG passaram pelo SVGO (casas decimais, sem mudar o desenho); `familia`, `casal` e `pessoas` juntam figuras do próprio
 Fluent Emoji num arquivo só (os originais desses três são silhuetas); `apontar_direita` foi espelhado; dos ícones ficou só o traço.
-Logos em ícone (`brand-whatsapp`, `brand-instagram`) são marcas dos donos delas: use só para dizer "chama no WhatsApp" e afins.
+Logos em ícone (`brand-whatsapp`, `brand-instagram`, `brand-tiktok`, `brand-youtube`, `brand-facebook`) são marcas dos donos delas: use só para dizer "chama no WhatsApp", "segue lá" e afins.
 A seta, o círculo, o sublinhado e o risco são desenhados por código da casa (`kit/elementos_comum.js`), sem o código do rough.js.
 
 O texto da Apache 2.0 está em `assets/fonts/LICENSE-Apache-2.0.txt`.

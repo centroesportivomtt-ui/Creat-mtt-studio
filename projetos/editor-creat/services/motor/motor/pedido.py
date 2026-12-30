@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from motor import telas_pedidas as TELAS
+
 CLASSES = ("pontual", "revisao", "recriacao")
 MAX_PEDIDOS = 30          # a lista viva guarda os 30 pedidos mais novos do projeto
 
@@ -88,7 +90,10 @@ ITENS = (
                                r"|melhor|mais forte|chato|chata|ruim|sem graca)|\b(?:nov[oa]|outr[oa]|mud\w*|troc\w*|melhor\w*)\b[^.;,!?]{0,15}?\b"
                                r"(?:gancho|abertura|comeco|inicio)\b"),
      "Gancho novo", "mudanca", "gancho", True),
-    ("fala_natural", re.compile(r"\bacelerad\w*|\b(?:rapid\w*|corrid\w*) demais|\bmuito (?:rapid\w*|corrid\w*)|\bfora de tempo|\bmais devagar"
+    # 30/12: «manter o ritmo acelerado» do pedido real virou «sem acelerar» (o contrário), reprovou a versão e custou outra direção e outra
+    # montagem. «acelerado» só é queixa com o verbo de resultado, com a fala/voz ou com «demais/muito»
+    ("fala_natural", re.compile(r"\b(?:muito|demais|tao|bastante|meio|ficou|esta|ta|saiu|veio|parece|soa|continua)\s+(?:\w+\s+){0,2}?acelerad\w*|\bacelerad\w* demais"
+                                r"|(?<!mantendo a )(?<!manter a )(?<!quero a )\b(?:fala|voz|audio)\s+(?:\w+\s+){0,2}?acelerad\w*|\b(?:sem|nao|tir\w+)\s+(?:\w+\s+){0,3}?acelerad\w*|\b(?:rapid\w*|corrid\w*) demais|\bmuito (?:rapid\w*|corrid\w*)|\bfora de tempo|\bmais devagar"
                                 r"|\bmais lent\w*|\bvelocidade normal|\bsem acelerar|\bnao acelera\w*|\btempo normal|\bvoz natural|\bfala natural"),
      "Fala na velocidade natural (sem acelerar)", "restricao", "vel_fala", True),
     ("fala_mais_rapida", re.compile(r"\b(?:acelera|acelerar|acelere)\b[^.;,!?]{0,12}?\b(?:fala|voz)|\b(?:fala|voz)\b[^.;,!?]{0,12}?\bmais rapid"),
@@ -246,6 +251,7 @@ def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, forma
         elif valido != FMT.PADRAO:
             w, h = FMT.FORMATOS[valido]
             avisos.append(AVISO_FORMATO.format(f=valido, w=w, h=h))
+    itens += TELAS.itens(texto)                            # 30/12: título, calendário, cartão, coração e barra que ele descreveu
     if _TRES_D.search(txt):
         itens.append({"id": "tres_d", "texto": "Elemento em 3D", "tipo": "mudanca", "campo": None, "possivel": False})
         avisos.append(AVISO_3D)
@@ -399,6 +405,8 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
         return a["vel_max"] <= 1.001
     if ident == "formato":
         return a["formato"] == item.get("valor")
+    if item.get("campo") == "tela" and isinstance(item.get("valor"), dict):
+        return TELAS.presente(edl, item["valor"])
     if antes is None:
         return None
     if ident == "trilha_diferente":
@@ -439,6 +447,9 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
             # 15/12 (onda 2): o formato é restrição, mas um formato novo substitui o antigo («agora em 1:1» depois de «4:5»)
             if i.get("estado") != "revogado" and (contra or (i.get("id") in novos and (i.get("tipo") == "mudanca" or i.get("id") == "formato"))):
                 i["estado"] = "revogado"
+        vivas = [i for i in p.get("itens") or [] if i.get("campo") == "tela" and i.get("estado") != "revogado"]
+        for k in TELAS.negados(texto, [i["valor"] for i in vivas]):      # 30/12: «tira o calendário»
+            vivas[k]["estado"] = "revogado"
         p["estado"] = _estado_pedido(p)
     n = 1 + max((int(str(p.get("id", "pd0"))[2:] or 0) for p in lista if str(p.get("id", "")).startswith("pd")
                  and str(p.get("id"))[2:].isdigit()), default=0)
@@ -458,7 +469,13 @@ def vivos(dados: dict | None) -> list[dict]:
 
 def restricoes(pedidos: list[dict]) -> list[str]:
     """Ids das restrições vivas (sem_arroba, fala_natural...): vão em edl.origem.restricoes, que a conferência lê."""
-    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado"})
+    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado" and i.get("campo") != "tela"})
+
+
+def telas_vivas(pedidos: list[dict] | None) -> list[dict]:
+    """30/12: os elementos gráficos que o dono descreveu e ainda valem (motor/telas_pedidas.py), do pedido mais antigo ao mais novo."""
+    return [i["valor"] for p in pedidos or [] if p.get("estado") != "revogado" for i in p.get("itens") or []
+            if i.get("campo") == "tela" and i.get("estado") != "revogado" and isinstance(i.get("valor"), dict)]
 
 
 def marcar(dados: dict, edl: dict, versao: str) -> list[dict]:
