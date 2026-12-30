@@ -41,6 +41,13 @@ _GRAFICO = re.compile(r"\b(?:titulos?|letreiros?|motion|icones?|card|cards|carta
 # seção que fala de legenda, fonte, corte ou som: aspas ali são exemplo de palavra ou de fala, não grafismo
 _NAO_GRAFICO = re.compile(r"\b(?:legendas?|fonte:|sans|palavras?.chave|sfx|efeitos? sonoros?|trilha|jump cut|corte seco|gaguejos?|fala positiva|falas? sobre)\b")
 _NEGA = re.compile(r"\b(?:sem|nao (?:quero|coloc\w*|poe|ponha|precisa|bota|us[ae]\w*)|tir\w+|remov\w+|apag\w+|retir\w+)\b")
+# só vira painel o que ele MANDA criar: verbo de pôr na tela, ou item de lista com rótulo («[Gancho]: ...», «Título: ...»)
+_MANDA = re.compile(r"\b(?:insir\w+|inser\w+|exib\w+|mostr\w+|coloc\w+|coloqu\w+|poe|por|ponh\w+|cri[ae]\w*|escrev\w+|adicion\w+|bot[ae]\w*|quer\w*|fa[zc]\w*|ger[ae]\w*|us[ae]\w*"
+                    r"|aparec\w+|inclu\w+|mont[ae]\w*|anim\w+|entra\w*|precis\w+)\b|^\W*\[[^\]]+\]|^\W*(?:titulo|tag|card|cartao|selo|barra|texto|motion)[^:]{0,24}:")
+# fala do que JÁ está na tela ou na cena: correção, elogio, queixa, descrição
+_FALA_DE = re.compile(r"\b(?:esta(?:va)?|ta|ficou|ficaram|diz(?:endo)?|certo|corrig\w+|errad\w+|aquel[ea]s?|ess[ea]s?|tem (?:um|uma|o|a)|apareceu|apareceram|saiu|veio|gost\w+|curti|mas|tir[ae]\w*|escrev\w+ certo|corret\w+|substitu\w+|em vez|no lugar)\b")
+_TROCA = re.compile(r"\b(?:troc\w+|troqu\w+|mud\w+|alter\w+)\b")
+_NO_FECHO = re.compile(r"\bn[oa] (?:fecho|final|fim|encerramento|assinatura)\b")
 _ROTULO = re.compile(r"^\W*\[([^\]\n]{3,40})\]")
 _NOME = {"titulo": "título", "calendario": "calendário", "relogio": "relógio", "coracao": "coração", "redes": "barra das redes", "aviso": "texto"}
 _PALAVRA_TIPO = {"titulo": r"titulos?", "calendario": r"calendario", "relogio": r"relogio|cartao d[eo] horario", "coracao": r"coracao|aperto de mao",
@@ -63,7 +70,7 @@ def _frases(texto: str) -> list[str]:
     return out
 
 
-_OUTRO = re.compile(r",?\s+e\s+(?=(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:um |uma |o |a )?(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo)\b)")
+_OUTRO = re.compile(r"(?:,?\s+e\s+|,\s+)(?=(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:com )?(?:um |uma |o |a )?(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo)\b)")
 
 
 def _por_elemento(frase: str) -> list[str]:
@@ -75,7 +82,7 @@ def _por_elemento(frase: str) -> list[str]:
         if _GRAFICO.search(n[ini:m.start()]) and _aspas(frase[ini:m.start()]):
             out.append(frase[ini:m.start()])
             ini = m.end()
-    return [*out, frase[ini:]]
+    return [out[0], *("insira " + x for x in [*out[1:], frase[ini:]])] if out else [frase]      # a ordem («quero...») vale para os dois
 
 
 def _aspas(frase: str) -> list[str]:
@@ -120,7 +127,15 @@ def ler(texto: str | None) -> list[dict]:
         g = _GRAFICO.search(n)
         if not g or _NAO_GRAFICO.search(n) or _NEGA.search(n[max(0, g.start() - 28):g.start() + 1]):
             continue
+        if _FALA_DE.search(n) or not (_MANDA.search(n) or _TROCA.search(n)):
+            continue
         tipo = _tipo(n, frase, aspas)
+        if _TROCA.search(n):
+            if tipo != "titulo":
+                continue                                   # trocar um texto que já está no filme é do ajuste, não painel novo
+            aspas = aspas[-1:]                             # «muda o título "A" para "B"»: vale o B
+        if tipo == "aviso" and (_NO_FECHO.search(n) or re.search(r"r\$|\d,\d{2}\b", _n(aspas[0]))):
+            continue                                       # o texto do fecho e o preço têm caminho próprio
         rot = _ROTULO.match(frase)
         rot = rot[1].strip() if rot else None
         if tipo is None:
@@ -158,8 +173,11 @@ def rotulo(v: dict) -> str:
 
 
 def itens(texto: str | None) -> list[dict]:
-    """Os itens do pedido vivo (pedido.ler)."""
-    return [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto))]
+    """Os itens do pedido vivo (pedido.ler). As palavras-chave da legenda vão junto: o projeto de antes, sem o item, sai igual ao refazer."""
+    ch = palavras_chave(texto)
+    chaves = [{"id": "palavras_chave", "texto": "Legenda com cor só em: " + ", ".join(ch), "tipo": "restricao", "campo": "chaves", "possivel": True,
+               "valor": ch}] if ch else []
+    return chaves + [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto))]
 
 
 def negados(texto: str | None, telas: list[dict]) -> list[int]:
@@ -236,6 +254,11 @@ def _textos(m: dict) -> list[str]:
     return [str(x) for x in crus if isinstance(x, str) and x.strip()]
 
 
+def ficou_de_fora(edl: dict, v: dict) -> bool:
+    """O filme é curto demais para mais este elemento (`no_edl` avisou): a conferência informa e não segura a entrega."""
+    return rotulo(v) in ((edl.get("origem") or {}).get("telas_de_fora") or [])
+
+
 def presente(edl: dict, v: dict) -> bool:
     """O elemento pedido está no EDL: o painel dele, ou o texto dele escrito inteiro numa camada (a barra das redes e o desenho só valem no painel)."""
     alvo = _toks(v.get("texto"))
@@ -244,7 +267,7 @@ def presente(edl: dict, v: dict) -> bool:
             continue
         p = m.get("props") or {}
         tem = [t for x in _textos(m) for t in _toks(x)]
-        if m.get("modelo") == MODELO and p.get("tipo") == v["tipo"] and all(t in tem for t in alvo):
+        if m.get("modelo") == MODELO and v["tipo"] in (p.get("tipo"), p.get("pedido")) and all(t in tem for t in alvo):
             return True
         if v["tipo"] in ("titulo", "aviso") and alvo and str(m.get("modelo") or "").startswith(("gancho", "rotulo", "palavra", "carimbo", "cartao", "fecho")) \
                 and all(t in tem for t in alvo):
@@ -380,6 +403,7 @@ def no_edl(edl: dict, telas: list[dict], *, icone=None) -> list[str]:
         teto = tempos[k] - 0.12
     livre = ini
     postos: list[dict] = []
+    fora: list[str] = []
     for i, k in enumerate(ordem):
         v = quadros[k]
         de = max(livre, tempos[k] - 0.1)
@@ -387,6 +411,7 @@ def no_edl(edl: dict, telas: list[dict], *, icone=None) -> list[str]:
         ate = min(de + DUR[v["tipo"]], prox, fim)
         if ate - de < MIN_S - 0.3:
             avisos.append(f"{rotulo(v)}: não sobrou tempo no filme para ler; ficou de fora")
+            fora.append(rotulo(v))
             continue
         m = {"id": f"pedido_{k + 1}", "modelo": MODELO, "de": round(de, 3), "ate": round(ate, 3), "props": props(v, icone)}
         m["props"]["y"] = TC.y_do_quadro(m["props"])       # embaixo do rosto; o passo do rosto confere e, se preciso, manda para o alto
@@ -405,6 +430,10 @@ def no_edl(edl: dict, telas: list[dict], *, icone=None) -> list[str]:
                 avisos.append(f"{o.get('id')} saiu: o elemento que o dono pediu ocupa o lugar dele")
         edl["motion"].append(m)
         edl.setdefault("sfx", []).append({"t": m["de"], "som": "chip", "g": -9, "pan": 0})
+    if fora:
+        edl.setdefault("origem", {})["telas_de_fora"] = fora
+    else:
+        (edl.get("origem") or {}).pop("telas_de_fora", None)
     # o fecho é sempre a última camada
     edl["motion"].sort(key=lambda m: m.get("id") == "fecho")
     return avisos

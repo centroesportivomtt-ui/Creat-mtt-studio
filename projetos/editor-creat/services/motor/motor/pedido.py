@@ -406,7 +406,9 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
     if ident == "formato":
         return a["formato"] == item.get("valor")
     if item.get("campo") == "tela" and isinstance(item.get("valor"), dict):
-        return TELAS.presente(edl, item["valor"])
+        return TELAS.presente(edl, item["valor"]) or (None if TELAS.ficou_de_fora(edl, item["valor"]) else False)
+    if item.get("campo") == "chaves":                      # nenhuma delas dita no filme: não há o que destacar
+        return True if (edl.get("origem") or {}).get("chaves_do_dono") else None
     if antes is None:
         return None
     if ident == "trilha_diferente":
@@ -450,6 +452,9 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
         vivas = [i for i in p.get("itens") or [] if i.get("campo") == "tela" and i.get("estado") != "revogado"]
         for k in TELAS.negados(texto, [i["valor"] for i in vivas]):      # 30/12: «tira o calendário»
             vivas[k]["estado"] = "revogado"
+        for i in vivas:                                    # um título, um calendário, uma barra por filme: o pedido novo do mesmo tipo substitui
+            if i["valor"]["tipo"] != "aviso" and any(x.get("campo") == "tela" and x["valor"]["tipo"] == i["valor"]["tipo"] for x in leitura.get("itens") or []):
+                i["estado"] = "revogado"
         p["estado"] = _estado_pedido(p)
     n = 1 + max((int(str(p.get("id", "pd0"))[2:] or 0) for p in lista if str(p.get("id", "")).startswith("pd")
                  and str(p.get("id"))[2:].isdigit()), default=0)
@@ -469,7 +474,13 @@ def vivos(dados: dict | None) -> list[dict]:
 
 def restricoes(pedidos: list[dict]) -> list[str]:
     """Ids das restrições vivas (sem_arroba, fala_natural...): vão em edl.origem.restricoes, que a conferência lê."""
-    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado" and i.get("campo") != "tela"})
+    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado" and i.get("campo") not in ("tela", "chaves")})
+
+
+def chaves_vivas(pedidos: list[dict] | None) -> list[str]:
+    """30/12: as palavras que o dono mandou destacar na legenda (o pedido mais novo que lista)."""
+    return next((list(i["valor"]) for p in reversed(pedidos or []) if p.get("estado") != "revogado" for i in p.get("itens") or []
+                 if i.get("campo") == "chaves" and i.get("estado") != "revogado"), [])
 
 
 def telas_vivas(pedidos: list[dict] | None) -> list[dict]:
@@ -518,7 +529,7 @@ def campos_atendidos(pedidos: list[dict]) -> list[str]:
     for p in pedidos or []:
         for i in p.get("itens") or []:
             c = i.get("campo")
-            if i.get("estado") == "atendido" and c and c != "formato" and c not in cs:
+            if i.get("estado") == "atendido" and c and c not in ("formato", "tela", "chaves") and c not in cs:
                 cs.append(c)
     return cs
 

@@ -52,7 +52,13 @@ def test_le_os_cinco_elementos_e_nada_mais():
 
 @pytest.mark.parametrize("texto", ["", "Corta as pausas e deixa dinâmico", 'ele fala "bom dia" no começo', 'legenda em amarelo na palavra "preço"',
                                    'tira o texto "PROMOÇÃO"', 'sem título, e nada de "OFERTA" na tela', "coloca um coração quando ele fala amor",
-                                   'não coloca o selo "NOVIDADE"', "faz um vídeo com a barra de chocolate"])
+                                   'não coloca o selo "NOVIDADE"', "faz um vídeo com a barra de chocolate",
+                                   'o texto na tela está "SAL DE ERVA", o certo é "SAL DE ERVAS"', 'está escrito "Loja Asul", corrige para "Loja Azul"',
+                                   'troca o texto "SAL" por "SAL GROSSO" na tela', 'a placa da loja diz "ABERTO", mostra ela', 'aquele "PROMOÇÃO" na tela ficou feio',
+                                   'o título "OFERTA" ficou ótimo', 'no vídeo tem um cartaz escrito "PROMOÇÃO"', 'no fecho escreve "SIGA A LOJA"',
+                                   'na tela apareceu "R$ 9,90", tira isso', 'escreve certo "Loja Azul"', 'tá escrito "picanha" mas é "fraldinha"',
+                                   'o título está errado: "OFERTA IMPORTNTE"', 'não gostei do selo "novo"', 'corrige o letreiro que diz "PROMOSSÃO"',
+                                   'coloca o preço "R$ 9,99" na tela'])
 def test_conversa_comum_nao_vira_grafismo(texto):
     assert T.ler(texto) == []
 
@@ -60,6 +66,36 @@ def test_conversa_comum_nao_vira_grafismo(texto):
 def test_dois_elementos_na_mesma_frase():
     its = T.ler('Quero um título "OFERTA DO DIA" e no final uma barra com instagram e whatsapp.')
     assert [(i["tipo"], i["texto"]) for i in its] == [("titulo", "OFERTA DO DIA"), ("redes", "")]
+
+
+def test_lista_por_virgula_nao_mistura_os_textos():
+    its = T.ler('Quero um título "OFERTA DO DIA", um calendário "FECHADO DOMINGO" e uma barra com instagram e whatsapp')
+    assert [(i["tipo"], i["texto"]) for i in its] == [("titulo", "OFERTA DO DIA"), ("calendario", "FECHADO DOMINGO"), ("redes", "")]
+
+
+def test_relogio_sem_seta_e_filme_curto_nao_prendem_a_entrega():
+    v = T.ler('coloca um relógio com o texto "Aberto até 18h"')
+    e = _edl()
+    T.no_edl(e, v)
+    assert v[0]["tipo"] == "relogio" and T.presente(e, v[0])
+    c = _edl(duracao=9.0)
+    c["motion"][-1].update(de=7.2, ate=9.0)
+    av = T.no_edl(c, T.ler(PEDIDO))
+    r = [PED.atende(i, c) for i in PED.ler(PEDIDO)["itens"] if i["campo"] == "tela"]
+    assert False not in r and None in r and any("ficou de fora" in a for a in av)
+
+
+def test_projeto_de_antes_sai_igual():
+    velho = [{"id": "pd1", "texto": PEDIDO, "estado": "atendido", "itens": [{"id": "formato", "campo": "formato", "tipo": "restricao", "valor": "9:16"}]}]
+    assert PED.telas_vivas(velho) == [] and PED.chaves_vivas(velho) == []
+
+
+def test_ordem_simples_do_dono():
+    um = lambda t: [(i["tipo"], i["texto"]) for i in T.ler(t)]                  # noqa: E731
+    assert um('Escreva na tela "Sábado até 18h24" quando ele falar do horário') == [("aviso", "Sábado até 18h24")]
+    assert um('põe um cartão com o endereço "Rua A, 10"') == [("aviso", "Rua A, 10")]
+    assert um('muda o título "OFERTA" para "PROMOÇÃO"') == [("titulo", "PROMOÇÃO")]
+    assert um('Título: "5x2 CHEGOU"') == [("titulo", "5x2 CHEGOU")]
 
 
 def test_ritmo_acelerado_nao_e_queixa():
@@ -117,6 +153,9 @@ def test_a_conferencia_cobra_e_o_dono_pode_tirar():
     assert not any(x.startswith("tela") for x in PED.restricoes(PED.vivos(dados)))
     PED.registrar(dados, "tira o calendário", PED.ler("tira o calendário"), de="v2", antes=None)
     assert [v["tipo"] for v in PED.telas_vivas(PED.vivos(dados))] == ["titulo", "relogio", "coracao", "redes"]
+    t = 'muda o título para "LOJA NOVA"'
+    PED.registrar(dados, t, PED.ler(t), de="v3", antes=None)
+    assert [v["texto"] for v in PED.telas_vivas(PED.vivos(dados)) if v["tipo"] == "titulo"] == ["LOJA NOVA"]      # o antigo não fica cobrando
 
 
 def test_so_as_palavras_do_dono_levam_cor():

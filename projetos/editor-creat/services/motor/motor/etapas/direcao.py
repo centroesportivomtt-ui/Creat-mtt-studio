@@ -551,7 +551,7 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovac
     telas = PED.telas_vivas(vivos)                          # 30/12: os elementos gráficos que ele descreveu; o resolvedor põe cada um
     if telas:
         base["_telas"] = telas
-    chaves = PED.TELAS.palavras_chave(base.get("texto"))     # e as palavras que ele mandou destacar na legenda
+    chaves = PED.chaves_vivas(vivos)     # e as palavras que ele mandou destacar na legenda
     if chaves:
         base["_chaves"] = chaves
     if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
