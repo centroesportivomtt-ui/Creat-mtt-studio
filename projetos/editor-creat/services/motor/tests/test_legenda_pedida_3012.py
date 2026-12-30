@@ -295,3 +295,19 @@ def test_a_legenda_pedida_fica_dentro_da_zona_segura(y, rosto):
     for pg in pgs:
         pe = max(r[3] for r in TC.posicionar(pg, altura(pg), 1920))
         assert pe <= 1920 - TC.ZONA["base"] + R.TOL_ZONA, (altura(pg), pe)
+
+
+@pytest.mark.parametrize("w,h,y", [(1080, 1080, 0.76), (1080, 1350, 0.73)])
+def test_no_quadrado_e_no_feed_a_legenda_nao_sobe_para_a_boca(w, h, y):
+    """A zona que conta é a do formato: com a do 9:16 a legenda que já cabia no 1:1 e no 4:5 subia para cima do rosto."""
+    from motor.etapas.montagem import overlay as OV
+    e = _edl()
+    e["formato"] = {"w": w, "h": h, "fps": 30}
+    e["legendas"]["palavras"] = [[0.4 * i, 0.4 * i + 0.38, p, 0, 0] for i, p in enumerate("hoje o posto vai abrir mais cedo para todos".split())]
+    e["legendas"]["y"] = y
+    e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 10.0, "fonte": "C01"}]
+    LEG.aplicar(e, LEG.ler(PEDIDO))
+    pgs = R._paginas(OV, e, w, h)
+    rostos = {0.4 * k: [(0.30, 0.30, 0.40, 0.22)] for k in range(14)}
+    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], w, h)
+    assert len(pgs) >= 2 and novo == y and not trechos

@@ -39,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from motor.etapas.montagem import formatos as FMT
 from motor.etapas.montagem import lugar_texto as LT
 from motor.etapas.montagem import texto_caixas as TC
 from motor.etapas.montagem.comum import hash_obj, interp_kf
@@ -394,7 +395,7 @@ def paginas_no_cartao(OV, edl: dict, obst: list, W: int, H: int, rostos: dict | 
         juntos = [(a, b, o) for a, b, o in cart if a + (0.12 if o.quadro else 0.0) < pg["ate"] and b > pg["de"]]     # o painel entra em 0,3 s
         y = float(pg["camada"]["props"].get("y", 0.62))
         if any(sobrepoe(r, o) > 0 for _a, _b, o in juntos for r in rects) or (rostos is not None and any(o.quadro for *_, o in juntos) and (
-                _fora_da_zona(pg, y, H) > 0 or _custo_pagina(pg, y, rostos, [], [], H) > APERTO_OK)):
+                _fora_da_zona(pg, y, H, FMT.zona(W, H)) > 0 or _custo_pagina(pg, y, rostos, [], [], H) > APERTO_OK)):
             out.append((float(pg["de"]), float(pg["ate"])))
     return out
 
@@ -1256,7 +1257,8 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     # 30/12 (prova real: a letra do pedido, Montserrat em 2 linhas, desceu para 0,75 e passou 54 px da zona segura em 108 quadros): a legenda
     # clássica e a de adesivo são desenhadas onde o motor manda; só a cinética e a de cinema o kit empurra para dentro da zona (`_meio`)
     presa = lambda pg: not _olhar_de_antes(edl) and str((pg.get("camada") or {}).get("modelo") or "") in ("legenda", "legenda_adesivo")      # noqa: E731
-    vaza = {id(pg): {y: presa(pg) and _fora_da_zona(pg, y, H) > 0 for y in GRADE_Y + [y_antes]} for pg in livres}
+    zona = FMT.zona(W, H)                                  # a do formato: com a do 9:16, o quadrado e o 4:5 subiam a legenda para a boca
+    vaza = {id(pg): {y: presa(pg) and _fora_da_zona(pg, y, H, zona) > 0 for y in GRADE_Y + [y_antes]} for pg in livres}
     tab = {id(pg): {y: _custo_pagina(pg, y, rostos, obst, extra, H) + PESO_ZONA * vaza[id(pg)][y] for y in GRADE_Y + [y_antes]} for pg in livres}
 
     def soma(pgs, y):
@@ -1471,12 +1473,14 @@ def _cruzamentos(OV, edl: dict, rostos: dict, W: int, H: int) -> int:
 # no mesmo plano, pulava de altura (a régua da releitura: "altura da legenda fixa dentro do plano e trocada só no corte").
 # Agora cada plano fica com UMA altura: a do trecho que melhor serve aquele plano inteiro (menos rosto coberto, sem sair da
 # zona segura, sem bater em rótulo/chip/título; empate: o que cobre mais tempo do plano). As bordas viram os cortes.
-def _fora_da_zona(pg: dict, y: float, H: int) -> float:
+def _fora_da_zona(pg: dict, y: float, H: int, zona: dict | None = None) -> float:
+    """1.0 se a página pedida em `y` sai da zona segura. `zona`: a do formato do filme; sem ela vale a do 9:16."""
+    z = zona or TC.ZONA
     rects = TC.posicionar(pg, y, H)
     if not rects:
         return 0.0
     topo, pe = min(r[1] for r in rects), max(r[3] for r in rects)
-    return 1.0 if (topo < TC.ZONA["topo"] - TOL_ZONA or pe > H - TC.ZONA["base"] + TOL_ZONA) else 0.0
+    return 1.0 if (topo < z["topo"] - TOL_ZONA or pe > H - z["base"] + TOL_ZONA) else 0.0
 
 
 def alinhar_trechos(planos: list[dict], trechos: list, y_padrao: float, custo=None) -> list[list[float]]:
@@ -1558,9 +1562,10 @@ def _alinhar_no_edl(edl: dict, rostos: dict | None, W: int, H: int, obst: list |
             por_plano.setdefault(p["id"], []).append(pg)
     obst = _obstaculos_legenda(edl, W, H) if obst is None else obst      # 22/12: o rótulo com respiro, como em `encaixar`
     extra = _extra_gancho(edl, W, H)
+    zona = FMT.zona(W, H)
 
     def custo(p, y):
-        return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H) + _fora_da_zona(pg, y, H) for pg in por_plano.get(p["id"]) or [])
+        return sum(_custo_pagina(pg, y, rostos or {}, obst, extra, H) + _fora_da_zona(pg, y, H, zona) for pg in por_plano.get(p["id"]) or [])
     # 21/12 (prova 14, v41-v43): o trecho que tira a legenda de cima do chip (conserto_local.tirar_legenda_do_chip: as bordas são as
     # do chip) vale do jeito que está, por cima do alinhamento e na frente da lista (o overlay usa o primeiro trecho que cobre a
     # página). Alinhado ao plano ele sumia quando o plano era maior que o chip, e a legenda seguia em cima do chip a cada volta.
