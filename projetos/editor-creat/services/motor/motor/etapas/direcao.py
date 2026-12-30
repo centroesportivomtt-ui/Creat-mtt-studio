@@ -554,6 +554,9 @@ def pedido_para_resolver(pedido: dict | None, vivos: list[dict] | None, reprovac
     chaves = PED.chaves_vivas(vivos)     # e as palavras que ele mandou destacar na legenda
     if chaves:
         base["_chaves"] = chaves
+    leg = PED.legenda_viva(vivos, base.get("texto"))         # e quantas palavras por bloco, com que letra
+    if leg:
+        base["_legenda"] = leg
     if not base.get("duracao_alvo") or isinstance(base.get("serie"), dict):
         # 21/12: o alvo escrito no texto («1 minuto», «vídeos grandes») chega ao prompt, ao júri e à conferência como se fosse o campo. Ajuste
         # do dono que fala de duração vale mais que o pedido do começo e que a duração que a série deu ao filme.

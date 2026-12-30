@@ -206,6 +206,7 @@ def test_transicao_que_rasga_o_rosto_nao_entra_com_a_mesma_pessoa_dos_dois_lados
     usadas = {f.get("nome") or f["tipo"] for f in e["fx"]}
     assert e["origem"]["linguagem"]["id"] == ling and saida not in usadas
     assert usadas <= set(LING.LIMPAS_NO_ROSTO) | {"bloom", "fundo_fecho"}, usadas
+    assert any(f"«{saida}» rasgaria o rosto" in a for a in e["origem"]["avisos"])
 
 
 def test_a_camera_chega_em_quem_esta_longe_com_a_peca_na_mao():

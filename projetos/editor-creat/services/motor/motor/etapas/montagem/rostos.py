@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import os
 import pathlib
+import re
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -705,7 +706,11 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
     regua2 = int(origem.get("fala_regua") or 0) >= 2
     tit = g if g is not None else next((m for m in _titulos_de_tras(edl) if m.get("id") == "gancho"), None) if regua2 else None      # já de trás: a segunda volta
     ditas = [w for w in (edl.get("legendas") or {}).get("palavras") or [] if tit is not None and float(tit["de"]) - 0.05 <= float(w[0]) < float(tit["ate"])]
-    sozinho = (tit is not None and uma and not any(OV.S.tem_digito(w[2]) for w in ditas)
+    # 30/12 (prova real: «vamos falar de 5 por 2» com o título «ESCALA 5x2»): o número que o título já escreve não some da tela. Com a legenda
+    # dividindo o lugar, o título que o dono pediu grande saía com 34 px
+    no_titulo = set(re.findall(r"\d+", " ".join(str(x) for x in ((tit or {}).get("props") or {}).get("linhas") or [])))
+    numero_so_na_fala = any(not set(re.findall(r"\d+", str(w[2]))) <= no_titulo for w in ditas)
+    sozinho = (tit is not None and uma and not numero_so_na_fala
                and TITULO_SOZINHO_MIN <= float(tit["ate"]) - float(tit["de"]) <= TITULO_SOZINHO_MAX)
     if g is not None:
         cands = _candidatos_gancho(g, rostos, obst, W, H, atras_possivel)
@@ -823,6 +828,8 @@ def encaixar(edl: dict, fontes, cfg=None, *, detector=None, ler=None, atras_poss
         tocam = paginas_no_cartao(OV, edl, obst, W, H, rostos)
         todas = (edl.get("legendas") or {}).get("palavras") or []
         fora = {k for k, w in enumerate(todas) if any(a - 1e-3 <= float(w[0]) < b - 1e-3 for a, b in tocam)}
+        if any(o.quadro for *_, o in _cartoes_no_ar(obst)):
+            fora = OV.S.com_o_resto_da_negacao(todas, fora)
         if fora:
             base = dict(leg_orig, palavras=todas)             # as palavras de agora (o título pode já ter tirado as dele)
             edl["legendas"] = {**base, "palavras": OV.S.sem_palavras(todas, fora)}
@@ -1140,6 +1147,9 @@ def _cabe(caixa: tuple, de: float, ate: float, obst: list, H: int) -> bool:
     return not any(a < ate and b > de and sobrepoe(caixa, o) > 0 for a, b, o in obst)
 
 
+PISO_PAINEL = 58          # 30/12: o título com painel que o dono pediu «grande» nunca sai menor que isto (px)
+
+
 def _candidatos_gancho(g: dict, rostos: dict, obst: list, W: int, H: int, atras_possivel: bool) -> list[tuple[str, dict, bool]]:
     """Na ordem de preferência: onde está (se não cruza), abaixo do queixo, acima da cabeça, atrás da pessoa, menor."""
     p0 = dict(g.get("props") or {})
@@ -1175,8 +1185,9 @@ def _candidatos_gancho(g: dict, rostos: dict, obst: list, W: int, H: int, atras_
             out += posicoes({**p0, "maximo": mx}, f"_menor{mx}")
     tams = TC.tamanho_gancho(p0, W)
     if tams:
+        piso = PISO_PAINEL if p0.get("placa") else 34
         for f in (0.85, 0.72, 0.6):
-            out += posicoes({**p0, "tamanho": max(34, int(min(tams) * f))}, f"_menor{int(f * 100)}")
+            out += posicoes({**p0, "tamanho": max(piso, int(min(tams) * f))}, f"_menor{int(f * 100)}")
     return out
 
 

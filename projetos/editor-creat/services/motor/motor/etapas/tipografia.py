@@ -287,9 +287,10 @@ def letra_do_filme(edl: dict) -> dict | None:
     ac = lg.get("acervo") if isinstance(lg.get("acervo"), dict) else {}
     est = dict(ac.get("props") or {}) if ac.get("modelo") in (None, modelo) else {}
     cortes = TC.cortes()
+    o_dono_pediu = isinstance((edl.get("origem") or {}).get("legenda_do_dono"), dict)      # 30/12: a letra e o bloco são os do pedido dele
     pedida = (lg.get("estilo") or {}).get("cor") if (lg.get("estilo") or {}).get("cor_de") == "direcao" else None
     pedida = pedida.upper() if isinstance(pedida, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", pedida) else None      # a cor que o dono disse
-    if e_encarte(edl):
+    if e_encarte(edl) and not o_dono_pediu:
         # o estilo do acervo que já é de encarte (letra gorda, contorno próprio) fica, para dois clientes não saírem iguais
         forte = (cortes.get(est.get("fonte")) or {}).get("classe") in CLASSES_DE_ENCARTE and est.get("corContorno") and not est.get("fonteChave")
         base = {**VAREJO_FORTE, **({"id": ac.get("id"), **{k: est[k] for k in ("fonte", "cor", "corChave", "corContorno", "corVoz2", "corAuge") if est.get(k)}}

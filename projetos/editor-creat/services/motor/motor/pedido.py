@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from motor import legenda_pedida as LEG
 from motor import telas_pedidas as TELAS
 
 CLASSES = ("pontual", "revisao", "recriacao")
@@ -251,6 +252,8 @@ def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, forma
         elif valido != FMT.PADRAO:
             w, h = FMT.FORMATOS[valido]
             avisos.append(AVISO_FORMATO.format(f=valido, w=w, h=h))
+    if inicial:
+        itens += LEG.itens(texto)                              # 30/12: palavras por bloco e tipo de letra da legenda
     itens += TELAS.itens(texto, inicial)                            # 30/12: título, calendário, cartão, coração e barra que ele descreveu
     if _TRES_D.search(txt):
         itens.append({"id": "tres_d", "texto": "Elemento em 3D", "tipo": "mudanca", "campo": None, "possivel": False})
@@ -407,6 +410,8 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
         return a["formato"] == item.get("valor")
     if item.get("campo") == "tela" and isinstance(item.get("valor"), dict):
         return TELAS.presente(edl, item["valor"]) or (None if TELAS.ficou_de_fora(edl, item["valor"]) else False)
+    if item.get("campo") == "legenda" and isinstance(item.get("valor"), dict):
+        return LEG.atende(edl, item["valor"])
     if item.get("campo") == "chaves":                      # nenhuma delas dita no filme: não há o que destacar
         return True if (edl.get("origem") or {}).get("chaves_do_dono") else None
     if antes is None:
@@ -422,6 +427,12 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
     if ident == "fala_mais_rapida":
         return a["vel_max"] > float(antes.get("vel_max") or 1.0) + 0.005
     return None
+
+
+# o ajuste que troca a letra ou o tamanho do bloco da legenda (a cor e a altura não mexem nisso)
+_MEXE_NA_LETRA = re.compile(r"\b(?:legenda|letra|fonte)s?\s+(?:(?:da|na|de) legendas?\s+)?(?:(?:mais|bem|muito|um pouco|esta|ta|ficou|com)\s+){0,2}"
+                            r"(?:outr[ao]|diferentes?|nov[ao]s?|maior\w*|menor\w*|cursiva|fin[ao]s?|gross[ao]s?|bonit\w+|fei\w+|\d (?:a \d )?palavras?)\b"
+                            r"|\b(?:outr[ao]s?|mud\w+|troc\w+|nov[ao]s?)\s+(?:(?:a|as|de|o|tipo|modelo|estilo|da)\s+){0,3}(?:legenda|letra|fonte)s?\b")
 
 
 # ---------------- a lista viva dos pedidos do projeto (projetos.dados["pedidos"]) ----------------
@@ -477,7 +488,7 @@ def vivos(dados: dict | None) -> list[dict]:
 
 def restricoes(pedidos: list[dict]) -> list[str]:
     """Ids das restrições vivas (sem_arroba, fala_natural...): vão em edl.origem.restricoes, que a conferência lê."""
-    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado" and i.get("campo") not in ("tela", "chaves")})
+    return sorted({i["id"] for p in pedidos for i in p.get("itens") or [] if i.get("tipo") == "restricao" and i.get("estado") != "revogado" and i.get("campo") not in ("tela", "chaves", "legenda")})
 
 
 def chaves_vivas(pedidos: list[dict] | None) -> list[str]:
@@ -500,7 +511,18 @@ def sem_telas_do_tema(pedidos: list[dict]) -> list[dict]:
 def sem_telas(leitura: dict) -> dict:
     """A releitura do ajuste na etapa de direção: as telas registradas já têm quem as ponha (resolvedor) e quem as cobre (pedido_atendido). Reler sem
     o filtro de `registrar` cobrava do diretor um item que ninguém ia pôr, e a rodada acabava sem versão."""
-    return {**leitura, "itens": [i for i in leitura.get("itens") or [] if i.get("campo") not in ("tela", "chaves")]}
+    return {**leitura, "itens": [i for i in leitura.get("itens") or [] if i.get("campo") not in ("tela", "chaves", "legenda")]}
+
+
+def legenda_viva(pedidos: list[dict] | None, texto: str | None = None) -> dict | None:
+    """30/12: a legenda que o dono descreveu no pedido (motor/legenda_pedida.py). O projeto de antes não tem o item registrado: lê o `texto` do
+    pedido. Ajuste de depois que fala da letra da legenda manda mais: aí quem decide é o diretor, com o ajuste."""
+    v, depois = None, False
+    for p in pedidos or []:
+        its = [i for i in p.get("itens") or [] if i.get("estado") != "revogado"] if p.get("estado") != "revogado" else []
+        meu = next((i["valor"] for i in its if i.get("campo") == "legenda" and isinstance(i.get("valor"), dict)), None)
+        v, depois = (meu, False) if meu else (v, depois or bool(p.get("de") and _MEXE_NA_LETRA.search(_n(p.get("texto")))))
+    return None if depois else v or LEG.ler(texto)
 
 
 def telas_vivas(pedidos: list[dict] | None) -> list[dict]:
@@ -549,7 +571,7 @@ def campos_atendidos(pedidos: list[dict]) -> list[str]:
     for p in pedidos or []:
         for i in p.get("itens") or []:
             c = i.get("campo")
-            if i.get("estado") == "atendido" and c and c not in ("formato", "tela", "chaves") and c not in cs:
+            if i.get("estado") == "atendido" and c and c not in ("formato", "tela", "chaves", "legenda") and c not in cs:
                 cs.append(c)
     return cs
 

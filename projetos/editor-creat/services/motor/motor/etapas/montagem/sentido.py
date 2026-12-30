@@ -175,6 +175,36 @@ def prender_marcas(pal: list, marcas) -> None:
         w[4] = max(int(w[4] or 0), m)
 
 
+NEGAM = ("não", "nao", "nunca", "nem", "jamais", "sem")
+
+
+def com_o_resto_da_negacao(pal: list, fora: set, max_palavras: int = 6) -> set:
+    """`fora` e o que sobraria da frase cuja negação saiu. 30/12 (prova real, painel «FECHADO: DOMINGOS E FERIADOS»): a página «não vamos mais»
+    esperou o painel sair e a seguinte ficou na tela dizendo o contrário da fala: «ABRIR INFELIZMENTE». A sobra sai junto até o fim da frase
+    (marca de frase nova, pausa de 0,6 s ou pontuação), no máximo `max_palavras`."""
+    fora = set(fora or ())
+    sai = set(fora)
+    for k in sorted(fora):
+        if k + 1 in fora or k + 1 >= len(pal):
+            continue
+        ini = k                                             # o trecho tirado que termina em k, dentro da mesma frase
+        while ini - 1 in fora and not _frase_nova(pal, ini):
+            ini -= 1
+        if not any(nu(pal[i][2]) in NEGAM for i in range(ini, k + 1)):
+            continue
+        for j in range(k + 1, min(len(pal), k + 1 + max_palavras)):
+            if _frase_nova(pal, j):
+                break
+            sai.add(j)
+    return sai
+
+
+def _frase_nova(pal: list, j: int) -> bool:
+    w, a = pal[j], pal[j - 1]
+    marca = int(w[4] or 0) if len(w) > 4 else 0
+    return marca >= 2 or float(w[0]) - float(a[1]) > 0.6 or bool(re.search(r"[.!?;]$", str(a[2])))
+
+
 def sem_palavras(pal: list, fora) -> list:
     """`pal` sem as palavras de índice em `fora`, numa lista nova. 22/12 (conserto da junção): a marca de fim de frase mora na
     PRIMEIRA palavra da frase; quem tirava essa palavra (palavra duvidosa, preço proibido, segunda escuta) levava a marca embora e

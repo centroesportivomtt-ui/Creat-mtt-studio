@@ -393,7 +393,7 @@ def ancoras_que_faltam(d: dict) -> list[str]:
 # 23/12 (noite, contra o filme feito à mão): apoio em vídeo da coisa certa, câmera viva, título em tempos, piada que dá tempo de ler, fecho de 3 s
 # 23/12 (revisão quadro a quadro): boca e trecho certos, fala limpa, texto que é dito, cama de som constante
 # 23/12 (depois de no ar): a piada chega sem enrolar (preparo_piada)
-ENCAIXE = "2026-12-29-pontas-da-fala"
+ENCAIXE = "2026-12-30-legenda-e-telas-do-pedido"
 
 
 class Resolvedor:
@@ -552,6 +552,8 @@ class Resolvedor:
                 # duas imagens rasga o rosto quando quem fala é a mesma pessoa dos dois lados. Ali só entra a que borra, clareia ou corta
                 banco = [t for t in banco if t in LING.LIMPAS_NO_ROSTO] or [LING.CORTE_SECO]
             t, av = LING.escolher_transicao(b.get("saida"), banco, anterior, f"bloco {b.get('id')}")
+            if av and b.get("saida") in todas and b.get("saida") not in banco:
+                av = f"bloco {b.get('id')}: transição «{b['saida']}» rasgaria o rosto entre dois planos da mesma pessoa; entrou «{t}»"
             if av:
                 self.avisos.append(av)
             if t not in trans and t != LING.CORTE_SECO:      # shader do gl-transitions curado pela linguagem
@@ -1565,7 +1567,10 @@ class Resolvedor:
         """30/12: o título, o calendário, o cartão de horário, o coração e a barra das redes que o dono descreveu (motor/telas_pedidas.py)."""
         dono = (getattr(self, "_dono_disse", None) or [{}])[0] or {}
         telas = dono.get("_telas")
+        from motor import legenda_pedida as LEG
         from motor import telas_pedidas as TELAS
+        if self.cena_hoje:
+            LEG.aplicar(edl, dono.get("_legenda"))
         if dono.get("_chaves"):
             TELAS.destacar(edl, dono["_chaves"])
         if not telas:
@@ -1576,6 +1581,21 @@ class Resolvedor:
             i = ELEM.achar_figura(nome, "icones")
             return ELEM.caminho_figura(i, "icones") if i else None
         self.avisos.extend(a for a in TELAS.no_edl(edl, telas, icone=icone) if a not in self.avisos)
+        self._banco_cede_ao_painel(edl)
+
+    def _banco_cede_ao_painel(self, edl: dict) -> None:
+        """30/12 (prova real: uma criança de costas por baixo do «DESCANSO DA EQUIPE»): onde o dono descreveu o elemento da tela, a imagem de banco
+        que a direção pôs no mesmo momento sai e quem fala continua no quadro. Imagem do próprio material fica."""
+        from motor.etapas import conserto_local as CL
+        paineis = [(float(m["de"]), float(m["ate"])) for m in edl.get("motion") or [] if m.get("modelo") == "quadro_pedido"]
+        for p in [p for p in edl.get("planos") or [] if p.get("origem") == "apoio"]:
+            if any(a < float(p["t1"]) - 0.05 and b > float(p["t0"]) + 0.05 for a, b in paineis):
+                try:
+                    saiu = CL.tirar_plano(edl, p["id"])
+                except Exception:  # noqa: BLE001 - sem trecho de quem fala para pôr no lugar, a imagem fica
+                    saiu = []
+                if saiu:
+                    self.avisos.append(f"a imagem de banco de {_br(p['t0'], 1)} s saiu: ali o dono pediu um elemento na tela")
 
     def _tela_com_a_fala(self, edl: dict) -> None:
         """23/12 (noite): o texto grande com o tempo da fala, sem calar nem repetir o que é dito (`etapas/texto_tela.py`). Só o filme novo."""
