@@ -1767,10 +1767,20 @@ def _inicios(paginas: list[list]) -> set[int]:
     return out
 
 
-def _paginas_pedidas(edl: dict, g: list, marcas, por: int) -> tuple[list, list[list]]:
+def _paginas_pedidas(edl: dict, g: list, marcas, por: int, props: dict, W: int, H: int) -> tuple[list, list[list]]:
     """A fala `g` dividida nas páginas da legenda que o dono pediu: até o máximo de palavras dele, com o nome da casa e o destaque de até três
     palavras inteiros («novo horário», «5 por 2»). -> (as palavras desenhadas, as páginas). A página só de ligação que ficaria menos de
-    0,35 s no ar («com a») não é desenhada."""
+    0,35 s no ar («com a») não é desenhada. `props`: o desenho da legenda, para a página ficar em até duas linhas."""
+    from motor.etapas.montagem import texto_caixas as TC
+    modelo = str((edl.get("legendas") or {}).get("modelo") or "legenda")
+
+    def linhas_de(a: int, b: int) -> int:
+        ws = [{"p": str(w[2]).strip(), "i": w[0], "f": w[1]} for w in g[a:b]]
+        try:
+            n = len({round((r[1] + r[3]) / 2) for pg in TC.layout_fluxo({**props, "palavras": ws, "porPagina": len(ws)}, modelo, W, H) for r in pg["rects"]})
+        except Exception:  # noqa: BLE001 - sem a medida da fonte, valem só as palavras
+            return 1
+        return n if n <= 2 else 4                             # três linhas no meio do peito: só se não há outro jeito
     dono = ((edl.get("origem") or {}).get("legenda_do_dono") or {}).get("palavras")
     juntas, k = set(nomes_inteiros(edl, g)), 0
     chave = lambda w: len(w) > 3 and bool(w[3])               # noqa: E731
@@ -1781,7 +1791,7 @@ def _paginas_pedidas(edl: dict, g: list, marcas, por: int) -> tuple[list, list[l
         if 2 <= n - k <= 3:
             juntas |= set(range(k + 1, n))
         k = max(n, k + 1)
-    pags = S.paginas_de_fala(g, marcas, por=por, juntas=juntas, teto=max(por, int(dono[1])) if dono else por)
+    pags = S.paginas_de_fala(g, marcas, por=por, juntas=juntas, teto=max(por, int(dono[1])) if dono else por, linhas_de=linhas_de)
     fica = [p for n, p in enumerate(pags) if not (n + 1 < len(pags) and all(S.vazia(w[2]) for w in p) and pags[n + 1][0][0] - p[0][0] < 0.35)]
     return [w for p in fica for w in p], fica
 
@@ -1886,7 +1896,8 @@ def _camadas_legenda(edl: dict) -> list[dict]:
         pedida = nova and letra_pedida(edl)
         inicio, cabem = None, por
         if pedida:
-            g, pags = _paginas_pedidas(edl, g, marcas, por)
+            g, pags = _paginas_pedidas(edl, g, marcas, por, {"tamanho": lg.get("tamanho", 94), "largura": 0.72, **est,
+                                         **({} if olhar_de_antes(edl) else {"semSolta": 2 if tela_dita(edl) else True})}, W, H)
             inicio, cabem = _inicios(pags), max(len(x) for x in pags)      # o kit também vira a página a cada `porPagina` palavras
         contadas = {k for k in range(len(g)) if k % por == 0}     # a quebra de linha de antes de 22/12 (a cada `por` palavras)
         props = {"palavras": palavras_com(inicio if pedida else {a for a, _ in S.faixas(g, por, False, marcas)} if nova else contadas, g),
