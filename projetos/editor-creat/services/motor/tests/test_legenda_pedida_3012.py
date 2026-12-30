@@ -358,3 +358,33 @@ def test_o_painel_no_quadrado_nao_empurra_a_legenda_para_o_meio():
     assert TC.posicionar(pg, 0.76, 1080)
     assert R._custo_pagina(pg, 0.76, {}, [(0.0, 1.0, painel)], [], 1080, FMT.zona(1080, 1080)) == 0.0
     assert R._custo_pagina(pg, 0.76, {}, [(0.0, 1.0, painel)], [], 1080) > 0
+
+
+@pytest.mark.parametrize("pedido,fala", [
+    ("legenda com 1 palavra por vez", "parcela sem juros no cartão"),
+    ("legenda com 1 palavra por vez", "entrega sem taxa nenhuma"),
+    ("legenda com 1 a 2 palavras por bloco", "só na loja do centro"),
+    ("legenda com 1 palavra por vez", "R$ 99 o quilo"),
+    ("legenda com 2 a 4 palavras por bloco", "não vamos mais abrir sem hora marcada nem só no centro"),
+])
+def test_a_legenda_pedida_nao_come_palavra_que_muda_o_sentido(pedido, fala):
+    from motor.etapas.montagem import overlay as OV
+    e = _edl(modelo="legenda")
+    e["legendas"]["palavras"] = [[0.2 * i, 0.2 * i + 0.19, w, 0, 0] for i, w in enumerate(fala.split())]
+    assert LEG.aplicar(e, LEG.ler(pedido))
+    ditas = [w["p"].strip("*") for c in OV._camadas_legenda(e) for w in c["props"]["palavras"]]
+    assert ditas == fala.split()
+
+
+def test_ficar_na_zona_segura_vem_antes_de_encostar_no_rosto():
+    """Rosto grande: toda altura que cabe encosta um pouco no rosto; a página não pode ir para trás dos botões por isso."""
+    from motor.etapas.montagem import overlay as OV
+    e = _edl()
+    e["legendas"]["palavras"] = [[0.4 * i, 0.4 * i + 0.38, w, 0, 0] for i, w in enumerate("funcionamento extraordinário importante sindicato infelizmente funcionávamos".split() * 2)]
+    e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 10.0, "fonte": "C01"}]
+    LEG.aplicar(e, LEG.ler(PEDIDO))
+    pgs = R._paginas(OV, e, 1080, 1920)
+    rostos = {0.4 * k: [(0.15, 0.22, 0.70, 0.46)] for k in range(14)}
+    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], 0.75, [], 1080, 1920)
+    altura = lambda pg: next((yy for a, b, yy in trechos if a <= pg["de"] < b), novo)      # noqa: E731
+    assert not [pg for pg in pgs if R._fora_da_zona(pg, altura(pg), 1920)]

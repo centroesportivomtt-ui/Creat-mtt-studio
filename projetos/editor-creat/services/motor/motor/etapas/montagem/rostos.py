@@ -1269,13 +1269,14 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     # fim da zona segura: a página de 3 linhas subia, a de 1 ficava). Vale a altura em que menos planos precisam sair; entre essas, a
     # mais perto da que a direção escolheu (o plano que sai ganha a altura dele logo abaixo)
     uma = not _olhar_de_antes(edl)
+    # 30/12 (revisão): sair da zona segura reprova o filme, e contava igual a encostar no rosto: a página fora da zona (`vaza`) é decidida antes
 
     def sai(pg, y) -> bool:
         return tab[id(pg)][y] > APERTO_OK or abs(_meio(pg, y, H) - y) > FORA_DO_LUGAR
 
     def escolhe(pgs, ref):
         if uma:                                            # a mais perto da altura do filme que resolve o plano inteiro
-            return min(GRADE_Y + [ref], key=lambda y: (sum(1 for pg in pgs if sai(pg, y)), round(max(0.0, soma(pgs, y) - APERTO_OK), 3), abs(y - ref)))
+            return min(GRADE_Y + [ref], key=lambda y: (sum(vaza[id(pg)][y] for pg in pgs), sum(1 for pg in pgs if sai(pg, y)), round(max(0.0, soma(pgs, y) - APERTO_OK), 3), abs(y - ref)))
         return min(GRADE_Y + [ref], key=lambda y: (round(soma(pgs, y), 3), abs(y - ref)))
 
     # 22/12 (batida de loja, filme 1 v11: a legenda do filme inteiro desceu de 0,63 para 0,72 por causa do título do começo e
@@ -1288,7 +1289,7 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
     if uma:
         donos = {id(pg): (_plano_da_pagina(edl, pg) or {}).get("id") for pg in livres}
         y_glob = min([y for y in {*GRADE_Y, y_antes} if FILME_Y[0] <= y <= FILME_Y[1]] or [y_antes],
-                     key=lambda y: (len({donos[id(pg)] for pg in sem_titulo if sai(pg, y)}), abs(y - y_antes), y))
+                     key=lambda y: (len({donos[id(pg)] for pg in sem_titulo if vaza[id(pg)][y]}), len({donos[id(pg)] for pg in sem_titulo if sai(pg, y)}), abs(y - y_antes), y))
     elif soma(sem_titulo, y_antes) <= soma(sem_titulo, y_glob) + EPS:
         y_glob = y_antes                                   # não cruza (ou não melhora): fica a altura da direção
     # planos em que o y do filme ainda cruza ganham altura própria (o plano inteiro: nada de pular por palavra)
@@ -1306,7 +1307,8 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
         if (not any(sai(pg, y_glob) for pg in pgs)) if uma else c0 <= EPS:
             continue
         y_loc = escolhe(pgs, y_glob)
-        if soma(pgs, y_loc) < c0 - GANHO_TRECHO or (uma and sum(sai(pg, y_loc) for pg in pgs) < sum(sai(pg, y_glob) for pg in pgs)):
+        if soma(pgs, y_loc) < c0 - GANHO_TRECHO or (uma and sum(sai(pg, y_loc) for pg in pgs) < sum(sai(pg, y_glob) for pg in pgs)) or (
+                sum(vaza[id(pg)][y_loc] for pg in pgs) < sum(vaza[id(pg)][y_glob] for pg in pgs)):
             t0, t1 = round(float(p["t0"]), 3), round(float(p["t1"]), 3)
             if escritos and abs(escritos[-1][1] - t0) < 1e-3 and abs(escritos[-1][2] - y_loc) < 0.015:
                 escritos[-1][1] = t1                       # plano vizinho com a mesma altura: um trecho só

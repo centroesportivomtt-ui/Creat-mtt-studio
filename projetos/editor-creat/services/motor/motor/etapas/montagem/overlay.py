@@ -27,6 +27,7 @@ Imagens das camadas (src/imagem/logo) que são chaves do armazenamento ou caminh
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import pathlib
@@ -1767,23 +1768,34 @@ def _inicios(paginas: list[list]) -> set[int]:
     return out
 
 
+# a página que abre a fala só com estas não faz falta («com a» 0,15 s antes de «5 por 2»); «sem», «só», «não», «mais» e «R$» mudam o sentido: ficam
+_ABRE_SEM_FALTA = frozenset(("a", "o", "as", "os", "de", "do", "da", "dos", "das", "com", "em", "no", "na", "e", "que"))
+
+
+@functools.lru_cache(maxsize=20000)
+def _linhas_do_fluxo(textos: tuple, modelo: str, props: str, W: int, H: int) -> int:
+    """Em quantas linhas a página com estas palavras é escrita na legenda clássica ou na de adesivo."""
+    from motor.etapas.montagem import texto_caixas as TC
+    ws = [{"p": t, "i": float(k), "f": k + 0.5} for k, t in enumerate(textos)]
+    try:
+        return len({round((r[1] + r[3]) / 2) for pg in TC.layout_fluxo({**json.loads(props), "palavras": ws, "porPagina": len(ws)}, modelo, W, H) for r in pg["rects"]})
+    except Exception:  # noqa: BLE001 - sem a medida da fonte, valem só as palavras
+        return 1
+
+
 def _paginas_pedidas(edl: dict, g: list, marcas, por: int, props: dict, W: int, H: int) -> tuple[list, list[list]]:
     """A fala `g` dividida nas páginas da legenda que o dono pediu: até o máximo de palavras dele, com o nome da casa e o destaque de até três
-    palavras inteiros («novo horário», «5 por 2»). -> (as palavras desenhadas, as páginas). A página só de ligação que ficaria menos de
-    0,35 s no ar («com a») não é desenhada. `props`: o desenho da legenda, para a página ficar em até duas linhas."""
-    from motor.etapas.montagem import texto_caixas as TC
+    palavras inteiros («novo horário», «5 por 2»). -> (as palavras desenhadas, as páginas). A página que abre a fala só com artigo ou preposição e
+    ficaria menos de 0,35 s no ar («com a») não é desenhada. `props`: o desenho da legenda, para a página ficar em até duas linhas."""
     modelo = str((edl.get("legendas") or {}).get("modelo") or "legenda")
+    chave = lambda w: len(w) > 3 and bool(w[3])               # noqa: E731
+    desenho = json.dumps(piso_leitura_fluxo(dict(props)), sort_keys=True, default=str)      # com a letra do tamanho que vai à tela
 
     def linhas_de(a: int, b: int) -> int:
-        ws = [{"p": str(w[2]).strip(), "i": w[0], "f": w[1]} for w in g[a:b]]
-        try:
-            n = len({round((r[1] + r[3]) / 2) for pg in TC.layout_fluxo({**props, "palavras": ws, "porPagina": len(ws)}, modelo, W, H) for r in pg["rects"]})
-        except Exception:  # noqa: BLE001 - sem a medida da fonte, valem só as palavras
-            return 1
+        n = _linhas_do_fluxo(tuple(f"*{str(w[2]).strip()}*" if chave(w) else str(w[2]).strip() for w in g[a:b]), modelo, desenho, W, H) if b - a > 1 else 1
         return n if n <= 2 else 4                             # três linhas no meio do peito: só se não há outro jeito
     dono = ((edl.get("origem") or {}).get("legenda_do_dono") or {}).get("palavras")
     juntas, k = set(nomes_inteiros(edl, g)), 0
-    chave = lambda w: len(w) > 3 and bool(w[3])               # noqa: E731
     while k < len(g):
         n = k
         while n < len(g) and chave(g[n]) and (n == k or not (len(g[n]) > 4 and g[n][4])):
@@ -1792,7 +1804,8 @@ def _paginas_pedidas(edl: dict, g: list, marcas, por: int, props: dict, W: int, 
             juntas |= set(range(k + 1, n))
         k = max(n, k + 1)
     pags = S.paginas_de_fala(g, marcas, por=por, juntas=juntas, teto=max(por, int(dono[1])) if dono else por, linhas_de=linhas_de)
-    fica = [p for n, p in enumerate(pags) if not (n + 1 < len(pags) and all(S.vazia(w[2]) for w in p) and pags[n + 1][0][0] - p[0][0] < 0.35)]
+    solta = len(pags) > 1 and por > 1 and all(S.nu(w[2]) in _ABRE_SEM_FALTA and not S.tem_digito(w[2]) for w in pags[0]) and pags[1][0][0] - pags[0][0][0] < 0.35
+    fica = pags[1:] if solta else pags
     return [w for p in fica for w in p], fica
 
 
@@ -1913,7 +1926,7 @@ def _camadas_legenda(edl: dict) -> list[dict]:
         # bloco de um estilo de letra grande (138 px) descia para fora da zona segura. Se isso acontece e a quebra contada de
         # antes cabia, vale a contada naquela página
         if nova and not _legenda_na_zona(cam, W, H):
-            contada = {**cam, "props": {**props, "palavras": palavras_com(contadas)}}
+            contada = {**cam, "props": {**props, "palavras": palavras_com(contadas, g)}}
             if _legenda_na_zona(contada, W, H):
                 cam = contada
         camadas.append(cam)
