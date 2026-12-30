@@ -109,9 +109,9 @@ def limite_mb() -> int:
 
 
 def threads() -> int:
-    # 27/11: núcleos pela cota do contêiner (cpu.max), não os do host que os.cpu_count() mostra
+    # 27/11: núcleos pela cota do contêiner (cpu.max), não os do host que os.cpu_count() mostra. 30/12: até 8 (eram 4: 3 min de fala levavam 9,5 min)
     from motor.etapas.montagem.comum import nucleos
-    return max(1, int(_num("EDITOR_ESCUTA_THREADS", min(4, nucleos()))))
+    return max(1, int(_num("EDITOR_ESCUTA_THREADS", min(8, nucleos()))))
 
 
 def beam() -> int:
