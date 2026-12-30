@@ -196,10 +196,11 @@ def itens(texto: str | None, inicial: bool = True) -> list[dict]:
     return chaves + [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto, inicial))]
 
 
-def ja_no_filme(v: dict, escritos: list[str]) -> bool:
+def ja_no_filme(v: dict, telas: list[dict], gancho: str = "") -> bool:
     """Ajuste que só CITA o que já está na tela («faz o título "OFERTAS" durar mais»): não é elemento novo nem título mais curto."""
     alvo = _toks(v.get("texto"))
-    return bool(alvo) and not v.get("troca") and any(" ".join(alvo) in " ".join(_toks(e)) for e in escritos)
+    escritos = [t.get("texto") for t in telas if t["tipo"] == v["tipo"]] + ([gancho] if v["tipo"] == "titulo" else [])
+    return bool(alvo) and not v.get("troca") and any(f" {' '.join(alvo)} " in f" {' '.join(_toks(e))} " for e in escritos)
 
 
 def negados(texto: str | None, telas: list[dict]) -> list[int]:

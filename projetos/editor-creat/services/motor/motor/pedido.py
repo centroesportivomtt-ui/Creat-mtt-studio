@@ -443,8 +443,8 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
     if not isinstance(lista, list):
         lista = dados["pedidos"] = []
     if de:                                                 # ajuste: o texto citado que já está na tela não vira elemento (nem encurta o título)
-        escritos = [str((antes or {}).get("gancho") or "").replace("*", ""), *(str(v.get("texto") or "") for v in telas_vivas(lista))]
-        leitura["itens"] = [i for i in leitura.get("itens") or [] if i.get("campo") != "tela" or not TELAS.ja_no_filme(i["valor"], escritos)]
+        telas, g = telas_vivas(lista), str((antes or {}).get("gancho") or "").replace("*", "")
+        leitura["itens"] = [i for i in leitura.get("itens") or [] if i.get("campo") != "tela" or not TELAS.ja_no_filme(i["valor"], telas, g)]
     novos = {i["id"] for i in leitura.get("itens") or []}
     for p in lista:
         for i in p.get("itens") or []:
@@ -495,6 +495,12 @@ def sem_telas_do_tema(pedidos: list[dict]) -> list[dict]:
     saber de qual: em cada filme fica só a barra das redes, que é de todos; o resto é do diretor, que lê o pedido e o tema."""
     fica = lambda i: i.get("campo") != "tela" or i["valor"]["tipo"] == "redes"                  # noqa: E731
     return [{**p, "itens": [i for i in p.get("itens") or [] if fica(i)]} for p in pedidos or []]
+
+
+def sem_telas(leitura: dict) -> dict:
+    """A releitura do ajuste na etapa de direção: as telas registradas já têm quem as ponha (resolvedor) e quem as cobre (pedido_atendido). Reler sem
+    o filtro de `registrar` cobrava do diretor um item que ninguém ia pôr, e a rodada acabava sem versão."""
+    return {**leitura, "itens": [i for i in leitura.get("itens") or [] if i.get("campo") not in ("tela", "chaves")]}
 
 
 def telas_vivas(pedidos: list[dict] | None) -> list[dict]:

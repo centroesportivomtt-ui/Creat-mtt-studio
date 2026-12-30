@@ -106,6 +106,14 @@ def test_ajuste_que_cita_o_que_ja_esta_na_tela(texto):
     assert "OFERTAS" in [v["texto"] for v in PED.telas_vivas(d["pedidos"])] and len(PED.telas_vivas(d["pedidos"])) == 2
 
 
+def test_a_releitura_nao_cobra_tela_do_diretor_e_a_conta_e_por_palavra_inteira():
+    le = PED.sem_telas(PED.ler('bota o título "OFERTA" embaixo'))
+    assert not [i for i in le["itens"] if i["campo"] in ("tela", "chaves")]
+    t = [{"tipo": "titulo", "texto": "OFERTAS DE NATAL"}]
+    assert not T.ja_no_filme({"tipo": "titulo", "texto": "OFERTA"}, t) and T.ja_no_filme({"tipo": "titulo", "texto": "de natal"}, t)
+    assert not T.ja_no_filme({"tipo": "calendario", "texto": "NATAL"}, t) and T.ja_no_filme({"tipo": "titulo", "texto": "OFERTAS"}, [], "OFERTAS DE / *NATAL*")
+
+
 def test_serie_nao_leva_o_titulo_de_um_filme_para_o_outro():
     d = {}
     PED.registrar(d, PEDIDO, PED.ler(PEDIDO, inicial=True), de=None, antes=None)

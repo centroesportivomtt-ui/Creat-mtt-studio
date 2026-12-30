@@ -304,7 +304,7 @@ def leitura_do_ajuste(correcao: dict | None) -> dict | None:
     if isinstance(c.get("leitura"), dict):
         return c["leitura"]
     if isinstance(c.get("reprovacao"), str) and c["reprovacao"].strip():
-        return PED.ler(c["reprovacao"], t_player=c.get("t_player"))
+        return PED.sem_telas(PED.ler(c["reprovacao"], t_player=c.get("t_player")))
     return None
 
 
@@ -1310,7 +1310,7 @@ def preservar_no_ajuste(nova, anterior, pedido_ajuste: str | None = None, *, cam
     proteger = list(campos or [])
     volume = bool(volume)
     if pedido_ajuste:
-        leitura = PED.ler(pedido_ajuste)
+        leitura = PED.sem_telas(PED.ler(pedido_ajuste))
         proteger += [c for c in leitura["manter"] if c not in proteger]
         volume = volume or any(str(i.get("id", "")).startswith("volume_musica") for i in leitura["itens"])
     # 16/12 (onda 8): a cara protegida («mantém a legenda», «a cor está boa», ou o ajuste pontual que não toca nela) inclui o
@@ -2153,7 +2153,7 @@ def rodar(ctx) -> dict:
                 n_trilhas = len(armazem_b.trilhas(ctx.cfg))
             except Exception:  # noqa: BLE001 - sem a biblioteca, o item de música fica como possível
                 n_trilhas = None
-            correcao["leitura"] = PED.ler(correcao["reprovacao"], t_player=correcao.get("t_player"), n_trilhas=n_trilhas)
+            correcao["leitura"] = PED.sem_telas(PED.ler(correcao["reprovacao"], t_player=correcao.get("t_player"), n_trilhas=n_trilhas))
         correcao["musica_anterior"] = musica_do_filme(correcao, edl_ant)
     classe = (leitura_do_ajuste(correcao) or {}).get("classe")
     if edl_ant is not None and classe != "recriacao":       # 23/12: correção de filme de antes não troca a abertura nem a piada dele
