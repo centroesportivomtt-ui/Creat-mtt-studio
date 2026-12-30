@@ -89,11 +89,13 @@ def contraste_no_quadro(ov: np.ndarray, q: np.ndarray, faixa: tuple[int, int] | 
         if n < 0.10 * D.sum():
             continue
         cor = np.median(cores[D][chave == v], axis=0)
-        tintas.append(cor)
+        # 30/12: a mesma cor partida em duas faixas da quantização é uma tinta só (as duas passavam uma por contorno da outra)
+        if not any(np.abs(cor - x).max() <= 40 for x in tintas):
+            tintas.append(cor)
     if not tintas:
         return None
     perto = [(np.abs(cores - cor).max(2) <= 40) & G for cor in tintas]
-    perto = sem_contornos(perto)
+    perto = sem_contornos(perto, G)
     todas = np.zeros_like(G)
     for m in perto:
         todas |= m
@@ -143,32 +145,84 @@ CONTORNO_PX = 12
 PALAVRA_PX = 31          # letras da mesma tinta a até ~30 px na horizontal são a mesma palavra (o vão entre palavras é maior)
 
 
-def sem_contornos(perto: list) -> list:
+def _outras_letras(resto: np.ndarray, cercada) -> np.ndarray:
+    """As letras de cor que não é tinta medida (a palavra curta: «A» branco ao lado de «SÁBADO» amarelo, menos de 10% do miolo). Não são
+    medidas, mas dizem de quem é o contorno em volta delas: sem elas ele ficava órfão e era medido como letra. Só o que tem corpo (não o
+    antisserrilhado) e está cercado de tinta."""
+    import cv2
+    n, lab, st, _ = cv2.connectedComponentsWithStats(resto.astype(np.uint8))
+    fica = np.zeros_like(resto)
+    for k in range(1, n):
+        if st[k, cv2.CC_STAT_AREA] < 150:
+            continue
+        comp = lab == k
+        if cv2.erode(comp.astype(np.uint8), np.ones((3, 3), np.uint8)).sum() >= 60 and cercada(comp):
+            fica |= comp
+    return fica
+
+
+def sem_contornos(perto: list, opaco: np.ndarray | None = None) -> list:
     """As máscaras de cada tinta sem os componentes que são contorno de outra tinta (ver o bloco acima).
     23/12 (a letra do filme, contorno de 9 a 10 px): com contorno grosso as duas tintas estão a menos de 12 px uma da outra, cada uma passava
     por contorno da outra e as duas saíam da conta (nada medido, ou o contorno medido contra a cena). Quem está cercado de tinta a 3 e 4 px de
     distância é a letra; o contorno tem a cena do lado de fora."""
     import cv2
-    if len(perto) < 2:
+    if not perto:
         return perto
-    todas = np.any(perto, axis=0)
+    medidas, todas = len(perto), np.any(perto, axis=0)
 
     def cercada(comp) -> bool:
         c = comp.astype(np.uint8)
         anel = (cv2.dilate(c, np.ones((9, 9), np.uint8)) > 0) & ~(cv2.dilate(c, np.ones((5, 5), np.uint8)) > 0)
         return bool(anel.any()) and float(todas[anel].mean()) >= 0.9
+    if opaco is not None:
+        outras = _outras_letras(opaco & ~todas, cercada)
+        if outras.any():
+            perto = [*perto, outras]
+    if len(perto) < 2:
+        return perto
     dist = [cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 3) for m in perto]
-    out = []
+    out, dentro, letras = [], [], []
     for i, m in enumerate(perto):
         n, lab = cv2.connectedComponents(m.astype(np.uint8))
-        limpo = m.copy()
+        limpo, ilhas, cheias = m.copy(), [], []
         for k in range(1, n):
             comp = lab == k
-            if any(j != i and float((dist[j][comp] <= CONTORNO_PX).mean()) >= 0.9 and perto[j].sum() >= 0.2 * comp.sum()
-                   for j in range(len(perto))) and not cercada(comp):
+            ilha = cercada(comp)
+            if ilha:
+                cheias.append(comp)
+            if not any(j != i and float((dist[j][comp] <= CONTORNO_PX).mean()) >= 0.9 and perto[j].sum() >= 0.2 * comp.sum()
+                       for j in range(len(perto))):
+                continue
+            if ilha:
+                ilhas.append(comp)
+            else:
                 limpo &= ~comp
         out.append(limpo)
-    return out
+        dentro.append(ilhas)
+        letras.append(cheias)                    # a letra grossa tem o miolo a mais de CONTORNO_PX do contorno: entra pelo cerco
+    # 30/12 (prova real: legenda nítida em 19 dos 85 estilos do acervo media 1,1 a 3,9:1 e segurava o filme): o olho do A, do O e do D
+    # tem a tinta do contorno e está cercado de letra por todos os lados; passava por letra e era medido contra a cena. Ele é contorno
+    # quando a letra em volta dele está cercada e leva, por fora, o contorno já reconhecido da mesma tinta
+    limpas = [m.copy() for m in out]
+    for i, ilhas in enumerate(dentro):
+        contorno = perto[i] & ~out[i]
+        if not ilhas or not contorno.any():
+            continue
+        com_contorno = np.zeros_like(contorno)
+        for j, cheias in enumerate(letras):
+            for letra in cheias if j != i else ():
+                c = letra.astype(np.uint8)
+                volta = (cv2.dilate(c, np.ones((9, 9), np.uint8)) > 0) & ~letra
+                if float(contorno[volta].mean()) >= 0.3:
+                    com_contorno |= letra
+        if not com_contorno.any():
+            continue
+        longe = cv2.distanceTransform((~com_contorno).astype(np.uint8), cv2.DIST_L2, 3)
+        for ilha in ilhas:
+            if float((longe[ilha] <= CONTORNO_PX).mean()) >= 0.9:
+                limpas[i] &= ~ilha
+    return limpas[:medidas]
 
 
 # 21/12 (açougue do Super Kal, v8 e v9: «O tempero aqui é o» deu 2,0 e 2,9:1 com a chave lendo a 16:1 no próprio contorno). Provado
@@ -176,7 +230,7 @@ def sem_contornos(perto: list) -> list:
 # 1º quadro da página (palavra de 60 ms + a chave entrando em escala 1,18 -> 1) e o quadro FINAL lido pode estar a 1 quadro do PNG:
 # a letra vinha de um quadro e o «fundo» do vizinho, que ainda não tinha a legenda (a cena crua) ou a tinha em outro tamanho.
 # A régua mede a leitura com a legenda PARADA: a amostra anda até o 1º quadro em que o overlay é igual ao anterior e ao seguinte.
-REGUA = "2026-12-23-palavra-grande-na-borda"
+REGUA = "2026-12-30-olho-da-letra-e-painel"
 BORDA_QUADROS = 2         # a camada pode aparecer ou sumir até 2 quadros fora do que o EDL diz (arredondamento do desenho)
 PARADO_MAX = 8            # quadros que a amostra pode andar (0,27 s a 30 qps: o soco da chave dura 0,12 a 0,17 s)
 PARADO_TOL = 0.01         # fração da letra que pode mudar entre quadros vizinhos (antisserrilhado)
@@ -224,7 +278,26 @@ def _amostra(c, leg) -> list[float]:
 def _outras(c, t) -> list[str]:
     """Os modelos de texto que não são legenda no ar no instante t (o aviso diz que a letra medida pode ser deles)."""
     return sorted({str(m.get("modelo")) for m in c.edl.get("motion") or []
-                   if float(m["de"]) <= t < float(m["ate"]) and m.get("modelo") not in MODELOS_LEGENDA})
+                   if float(m["de"]) <= t < float(m["ate"]) and m.get("modelo") not in MODELOS_LEGENDA and m.get("modelo") != PAINEL})
+
+
+PAINEL = "quadro_pedido"
+PAINEL_FOLGA = 16         # px em volta da caixa do painel (sombra e o pulo da entrada)
+
+
+def sem_paineis(c, t, ov: np.ndarray) -> np.ndarray:
+    """O overlay sem o painel do elemento que o dono pediu. 30/12 (prova real): o painel tem fundo próprio e a legenda nunca passa por
+    cima dele (rostos.encaixar), mas ele cabe na faixa da legenda: os ícones amarelos do calendário e do coração eram medidos como letra
+    (1,0 e 1,4:1) e três tentativas pararam com a legenda nítida."""
+    from motor.etapas.montagem.texto_caixas import caixa_quadro
+    borda = BORDA_QUADROS / float(getattr(c, "FPS", 30) or 30)
+    for m in c.edl.get("motion") or []:
+        if m.get("modelo") != PAINEL or not float(m["de"]) - borda <= t < float(m["ate"]) + borda:
+            continue
+        x0, y0, x1, y1 = caixa_quadro(m.get("props") or {}, c.W, c.H)
+        ov = ov.copy()
+        ov[max(0, int(y0) - PAINEL_FOLGA):int(y1) + PAINEL_FOLGA, max(0, int(x0) - PAINEL_FOLGA):int(x1) + PAINEL_FOLGA] = 0
+    return ov
 
 
 def _faixa(c, t) -> tuple[int, int] | None:
@@ -240,7 +313,7 @@ def _faixa(c, t) -> tuple[int, int] | None:
     vizinhos = [m for m in c.edl.get("motion") or [] if float(m["de"]) - borda <= t < float(m["ate"]) + borda]
     if any(m.get("modelo") in TELA_CHEIA or m.get("modelo") in COBRE_LEGENDA for m in vizinhos):
         return (-1, -1)
-    outros = [m for m in ativos if m.get("modelo") not in MODELOS_LEGENDA]
+    outros = [m for m in ativos if m.get("modelo") not in MODELOS_LEGENDA and m.get("modelo") != PAINEL]
     if not outros:
         return None
     leg = c.edl.get("legendas") or {}
@@ -289,7 +362,7 @@ def checar(c):
         ov = cv2.imread(p, cv2.IMREAD_UNCHANGED)
         if q is None or ov is None or ov.ndim != 3 or ov.shape[2] != 4 or ov.shape[:2] != q.shape[:2]:
             continue
-        m = contraste_no_quadro(ov, q, fx)
+        m = contraste_no_quadro(sem_paineis(c, t, ov), q, fx)
         if m is not None:
             outras = _outras(c, t) if fx is not None else []
             medidas.append({"t": round(t, 2), **m, "texto": _texto(leg, t), **({"junto": outras} if outras else {})})
