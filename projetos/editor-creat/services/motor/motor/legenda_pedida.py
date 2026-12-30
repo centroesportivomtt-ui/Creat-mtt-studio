@@ -144,6 +144,7 @@ _LARGA = re.compile(r"\b(?:para|pare|deixa|deixe|chega|cansei|nada)\s+de\b")
 _PARA = re.compile(r"\b(?:para|pra|pro|por|pel[ao])\b(?!\s+(?:de|bloco|vez|tela|linha|pagina|quadro|legenda|favor)\b)")
 _MENOS_DE = re.compile(rf"\bmenos (?:de|que|do que)\s+{_D}\s+palavras?\b")
 _NOMES = "|".join(sorted((n for n, _ in _FONTES), key=len, reverse=True))
+_TEM_VALOR = re.compile(rf"\b(?:{_NOMES}|{_D[1:-1]})\b")
 # sem a palavra «legenda», só a frase inteira que não pode ser de outra coisa: «quero outra letra», «troca a fonte de Montserrat para Poppins»
 _SO_A_LETRA = re.compile(rf"\s*(?:(?:{_POE}|muda|mude|troca|troque)\s+)(?:(?:a|outra|nova|uma|de)\s+)*(?:letra|fonte)\s*"
                          rf"(?:(?:(?:de|do|da)\s+)?(?:{_NOMES})(?:\s+\w*bold)?\s*)?(?:(?:para|pra|por|pela)\s+(?:a\s+)?(?:{_NOMES})(?:\s+\w*bold)?\s*)?")
@@ -163,7 +164,7 @@ def _do_ajuste(texto: str | None) -> list[str]:
         if _OUTRO.search(n) or _CITADO.search(n):
             return []
         bloco = any(_BLOCO.search(o) for o in os_)
-        return [o for o in os_ if _SO_A_LETRA.fullmatch(o) or _SEM_CURVA.search(o) or (bloco and (_BLOCO.search(o) or _so_numero(o)))]
+        return [o for o in os_ if _SO_A_LETRA.fullmatch(o) or _SEM_CURVA.fullmatch(o.strip()) or (bloco and (_BLOCO.search(o) or _so_numero(o)))]
     out, dentro = [], False
     for o in os_:
         leg, m = _LEGENDA.search(o), _OUTRO.search(o) or _CITADO.search(o)
@@ -196,9 +197,12 @@ def _valor_pedido(o: str) -> str | None:
     if not m or re.search(r"\b(?:nao|nunca|sem)\s+(?:\w+\s+){0,2}$", o[:m.start()]):
         return None
     resto = o[m.end():] if _LEGENDA.search(m.group(0)) is None else " com" + o[m.end():]
-    if para := _PARA.search(resto):
+    troca = bool(re.fullmatch(_TROCA, m.group(0).strip()))
+    if (para := _PARA.search(resto)) and (troca or _TEM_VALOR.search(resto[para.end():])):
         return resto[para.end():]
-    return None if re.fullmatch(_TROCA, m.group(0).strip()) else resto
+    if troca:
+        return None
+    return resto[:para.start()] if para else resto         # «usa Poppins na legenda pra ficar mais legível»: o valor vem antes do motivo
 
 
 def ler_ajuste(texto: str | None) -> dict | None:

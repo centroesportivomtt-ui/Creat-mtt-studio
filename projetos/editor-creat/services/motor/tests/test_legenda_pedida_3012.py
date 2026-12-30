@@ -93,10 +93,11 @@ def test_o_item_entra_no_pedido():
         "diminui as 6 palavras por bloco", "deixa de fazer blocos de 6 palavras", "chega de 6 palavras por bloco", "coloca o pix em letra bold", "a legenda ficou ótima com a letra Anton do título", "quero a legenda mais embaixo", "no aviso usa letra bold",
         "a letra do cardápio em Anton", "muda a legenda onde diz cinco para cinco por dois", "a legenda está atrasada, coloca no tempo certo")),
     *((a, V([1, 3], "montserrat_black", True)) for a in ("a legenda está com 6 palavras por bloco, quero no máximo 3", "deixa a legenda com no máximo 3 palavras")),
-    *((a, V([3, 3], "montserrat_black", True)) for a in ("tem 6 palavras por bloco, coloca 3", "muda a legenda de 6 para 3 palavras por bloco", "legenda com 3 palavras por vez")),
+    *((a, V([3, 3], "montserrat_black", True)) for a in ("tem 6 palavras por bloco, coloca 3", "muda a legenda de 6 para 3 palavras por bloco", "legenda com 3 palavras por vez",
+        "coloca 3 palavras por bloco na legenda pra ficar mais fácil de ler")),
     ("usa menos de 6 palavras por bloco", V([1, 5], "montserrat_black", True)),
     *((a, V([2, 4], "poppins_extra", False)) for a in ("troca a fonte de Montserrat para Poppins", "a legenda veio em Anton, troca pra Poppins", "coloca a legenda na fonte Poppins",
-        "troca a Montserrat pela Poppins na legenda", "usa a fonte Poppins", "muda a fonte da legenda, usa Poppins")),
+        "troca a Montserrat pela Poppins na legenda", "usa a fonte Poppins", "usa Poppins na legenda pra ficar mais legível", "muda a fonte da legenda, usa Poppins")),
     *((a, V([2, 4], None, True)) for a in ("tira essa letra cursiva", "não quero letra cursiva na legenda")),
     ("quero a legenda em Anton", V([2, 4], "anton", False)),
     ("quero a legenda com 5 palavras", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton na legenda", V([2, 4], "anton", False)),
@@ -117,7 +118,7 @@ def test_o_ajuste_manda_mais_e_a_conferencia_cobra_o_mesmo(ajuste, vale):
     assert PED.legenda_viva(antigo, PEDIDO) == vale          # projeto de antes do item
 
 
-@pytest.mark.parametrize("ajuste", ["coloca o whatsapp com letra grossa", "coloca o pix em letra bold", "faz o 5x2 em letra bold", "coloca a contagem em letra grossa",
+@pytest.mark.parametrize("ajuste", ["tira a letra cursiva do pix", "coloca o pix sem letra cursiva", "remove a letra fina do começo", "coloca o whatsapp com letra grossa", "coloca o pix em letra bold", "faz o 5x2 em letra bold", "coloca a contagem em letra grossa",
     "no começo usa letra bold", "usa letra bold na tela final", "quero letra bold", "no calendário usa letra bold", "no aviso usa letra bold", "no convite usa letra bold", "a letra da assinatura em Anton", "essa letra bold ficou feia", "a letra está muito grossa", "quero a data com letra bold", "o título em Anton", "a legenda ficou ótima", "letra da música mais alta"])
 def test_ajuste_de_outra_coisa_nao_vira_regra_da_legenda(ajuste):
     dados: dict = {}
