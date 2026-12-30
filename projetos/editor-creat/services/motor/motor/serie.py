@@ -798,6 +798,9 @@ def _lista(titulos: list[str]) -> str:
 def _dados_do_irmao(d: dict, pedido: dict, s: dict) -> dict:
     """O que passa para o irmão: de quem é, o pedido, as restrições vivas do dono, as dicas e a pasta do Dropbox. Nada da esteira do original."""
     out = {k: d[k] for k in ("usuario", "dicas", "pedidos") if d.get(k)}
+    if out.get("pedidos"):
+        from motor import pedido as PED
+        out["pedidos"] = PED.sem_telas_do_tema(out["pedidos"])
     out.update(envio_fechado=True, serie=s, pedido=d["pedido"] if isinstance(d.get("pedido"), dict) else {"texto": str(pedido.get("texto") or "")[:200]})
     db = d.get("dropbox") if isinstance(d.get("dropbox"), dict) else {}
     db = {k: db[k] for k in ("pedido", "empresa", "remetente") if db.get(k)}
@@ -919,6 +922,9 @@ def _abrir(ctx, arm, analises, pedido, quer, pronta: dict | None = None) -> dict
                 banco.mudar_estado(con, pid, ESPERANDO, f"Filme {s['n']} de {de}: «{s['titulo']}». O material já está lido. Esperando o filme {s['n'] - 1} ficar pronto "
                                    "para começar.", dados={"serie": resumo(s)})
             d["serie"] = {**series[0], "irmaos": [f["projeto"] for f, _ in novos]}
+            if d.get("pedidos"):
+                from motor import pedido as PED
+                d["pedidos"] = PED.sem_telas_do_tema(d["pedidos"])
             con.execute("UPDATE projetos SET dados=? WHERE id=?", (json.dumps(d), p))
             banco.emitir(con, p, "aviso", mensagem=_anuncio(pl, series[0], len(set(linhas) - {a for f in filmes for a in f["arquivos"]})),
                          dados={"serie": {"id": pl["id"], "de": de, "pauta": pl["por"], "fora": pl["fora"], "custo_previsto_usd": custo, "filmes": [

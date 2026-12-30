@@ -41,11 +41,15 @@ _GRAFICO = re.compile(r"\b(?:titulos?|letreiros?|motion|icones?|card|cards|carta
 # seção que fala de legenda, fonte, corte ou som: aspas ali são exemplo de palavra ou de fala, não grafismo
 _NAO_GRAFICO = re.compile(r"\b(?:legendas?|fonte:|sans|palavras?.chave|sfx|efeitos? sonoros?|trilha|jump cut|corte seco|gaguejos?|fala positiva|falas? sobre)\b")
 _NEGA = re.compile(r"\b(?:sem|nao (?:quero|coloc\w*|poe|ponha|precisa|bota|us[ae]\w*)|tir\w+|remov\w+|apag\w+|retir\w+)\b")
-# só vira painel o que ele MANDA criar: verbo de pôr na tela, ou item de lista com rótulo («[Gancho]: ...», «Título: ...»)
-_MANDA = re.compile(r"\b(?:insir\w+|inser\w+|exib\w+|mostr\w+|coloc\w+|coloqu\w+|poe|por|ponh\w+|cri[ae]\w*|escrev\w+|adicion\w+|bot[ae]\w*|quer\w*|fa[zc]\w*|ger[ae]\w*|us[ae]\w*"
-                    r"|aparec\w+|inclu\w+|mont[ae]\w*|anim\w+|entra\w*|precis\w+)\b|^\W*\[[^\]]+\]|^\W*(?:titulo|tag|card|cartao|selo|barra|texto|motion)[^:]{0,24}:")
-# fala do que JÁ está na tela ou na cena: correção, elogio, queixa, descrição
-_FALA_DE = re.compile(r"\b(?:esta(?:va)?|ta|ficou|ficaram|diz(?:endo)?|certo|corrig\w+|errad\w+|aquel[ea]s?|ess[ea]s?|tem (?:um|uma|o|a)|apareceu|apareceram|saiu|veio|gost\w+|curti|mas|tir[ae]\w*|escrev\w+ certo|corret\w+|substitu\w+|em vez|no lugar)\b")
+# Duas leituras (30/12, revisão). O pedido do COMEÇO descreve um filme que ainda não existe: aspas junto de elemento gráfico são para criar,
+# menos a correção de grafia e a descrição do que já está escrito na cena. O AJUSTE fala de um filme pronto: queixa e elogio também citam o
+# texto entre aspas, então só vale ordem direta de pôr, dita ANTES do elemento.
+_MANDA = re.compile(r"\b(?:insir\w+|inser\w+|exib\w+|mostr\w+|coloc\w+|coloqu\w+|poe|ponh\w+|cri[ae]\w*|escrev\w+|adicion\w+|bot[ae]\w*|quer\w*|fa[zc]\w*|ger[ae]\w*|us[ae]\w*"
+                    r"|aparec\w+|inclu\w+|mont[ae]\w*|anim\w+|entra\w*|precis\w+|mand[ae]\w*|deix[ae]\w*|com|titulo|tag|card|cartao|selo|barra)\b|^\W*\[[^\]]+\]|:\s*$")
+_ORDEM = re.compile(r"\b(?:insir\w+|insere|inserir|coloca|colocar|coloque|coloquem|poe|por na tela|ponha|bota|bote|botar|adicion\w+|inclui|inclua|incluir|cria|crie|criar|escreve|escreva"
+                    r"|escrever|quero|queria|faz|faca|fazer|manda|mande|exib[ae]|acrescent\w+)\b")
+_CENA = re.compile(r"\b(?:diz(?:endo)?|esta(?:va)? escrit\w+|ta escrit\w+|tem (?:um|uma|o|a) \w+ escrit\w+|cert[oa]|errad\w+|corrig\w+|corret\w+)\b")
+_QUEIXA = re.compile(r"\b(?:cert[oa]|errad\w+|corrig\w+|corret\w+|maior|menor|mais (?:tempo|alto|baixo)|sumi\w+|some|cortad\w+|ficou|apareceu|saiu|diz)\b")
 _TROCA = re.compile(r"\b(?:troc\w+|troqu\w+|mud\w+|alter\w+)\b")
 _NO_FECHO = re.compile(r"\bn[oa] (?:fecho|final|fim|encerramento|assinatura)\b")
 _ROTULO = re.compile(r"^\W*\[([^\]\n]{3,40})\]")
@@ -70,7 +74,7 @@ def _frases(texto: str) -> list[str]:
     return out
 
 
-_OUTRO = re.compile(r"(?:,?\s+e\s+|,\s+)(?=(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:com )?(?:um |uma |o |a )?(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo)\b)")
+_OUTRO = re.compile(r"(?:,?\s+e\s+|,\s+)(?=(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:com )?(?:um |uma )(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo)\b)")
 
 
 def _por_elemento(frase: str) -> list[str]:
@@ -118,7 +122,7 @@ def _tipo(n: str, frase: str, aspas: list[str]) -> str | None:
     return "aviso" if aspas else None
 
 
-def ler(texto: str | None) -> list[dict]:
+def ler(texto: str | None, inicial: bool = True) -> list[dict]:
     """[{tipo, texto, linhas..., redes}] na ordem do pedido. Frase sem elemento gráfico, seção de legenda ou de corte e frase que NEGA ficam fora."""
     out, vistos = [], set()
     for frase in _frases(texto or ""):
@@ -127,10 +131,16 @@ def ler(texto: str | None) -> list[dict]:
         g = _GRAFICO.search(n)
         if not g or _NAO_GRAFICO.search(n) or _NEGA.search(n[max(0, g.start() - 28):g.start() + 1]):
             continue
-        if _FALA_DE.search(n) or not (_MANDA.search(n) or _TROCA.search(n)):
-            continue
+        ate = next((m.start() for m in _ASPAS.finditer(frase)), len(frase))
+        if inicial:
+            if _CENA.search(n) or not _MANDA.search(n):
+                continue
+        else:
+            o = _ORDEM.search(_n(frase))
+            if _QUEIXA.search(n) or not (_TROCA.search(n) or (o and o.start() < min(ate, g.start() if g.start() < ate else ate) + 1)):
+                continue
         tipo = _tipo(n, frase, aspas)
-        if _TROCA.search(n):
+        if not inicial and _TROCA.search(n):
             if tipo != "titulo":
                 continue                                   # trocar um texto que já está no filme é do ajuste, não painel novo
             aspas = aspas[-1:]                             # «muda o título "A" para "B"»: vale o B
@@ -172,12 +182,12 @@ def rotulo(v: dict) -> str:
     return f"Na tela, {nome}" + (f": «{v['texto']}»" if v.get("texto") else "")
 
 
-def itens(texto: str | None) -> list[dict]:
+def itens(texto: str | None, inicial: bool = True) -> list[dict]:
     """Os itens do pedido vivo (pedido.ler). As palavras-chave da legenda vão junto: o projeto de antes, sem o item, sai igual ao refazer."""
     ch = palavras_chave(texto)
     chaves = [{"id": "palavras_chave", "texto": "Legenda com cor só em: " + ", ".join(ch), "tipo": "restricao", "campo": "chaves", "possivel": True,
-               "valor": ch}] if ch else []
-    return chaves + [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto))]
+               "valor": ch, **({"soma": True} if re.search(r"\b(?:tambem|alem d\w+|mais)\b", _n(_ASPAS.sub(" ", texto or ""))) and not inicial else {})}] if ch else []
+    return chaves + [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto, inicial))]
 
 
 def negados(texto: str | None, telas: list[dict]) -> list[int]:

@@ -200,7 +200,7 @@ def fala_da_musica(texto: str | None) -> bool:
     return bool(_MUSICA.search(t) or _POR_GENERO.search(t))
 
 
-def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None) -> dict:
+def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, formato: str | None = None, inicial: bool = False) -> dict:
     """Leitura do pedido: {classe, itens[], manter[], avisos[], vago}. Função pura, sem custo de API.
     `n_trilhas`: quantas músicas a biblioteca tem (1 = trocar a música não vai mudar nada: vira aviso).
     `formato`: o formato escolhido no formulário do pedido (diferente de 9:16 vira aviso)."""
@@ -251,7 +251,7 @@ def ler(texto: str | None, *, t_player=None, n_trilhas: int | None = None, forma
         elif valido != FMT.PADRAO:
             w, h = FMT.FORMATOS[valido]
             avisos.append(AVISO_FORMATO.format(f=valido, w=w, h=h))
-    itens += TELAS.itens(texto)                            # 30/12: título, calendário, cartão, coração e barra que ele descreveu
+    itens += TELAS.itens(texto, inicial)                            # 30/12: título, calendário, cartão, coração e barra que ele descreveu
     if _TRES_D.search(txt):
         itens.append({"id": "tres_d", "texto": "Elemento em 3D", "tipo": "mudanca", "campo": None, "possivel": False})
         avisos.append(AVISO_3D)
@@ -479,8 +479,19 @@ def restricoes(pedidos: list[dict]) -> list[str]:
 
 def chaves_vivas(pedidos: list[dict] | None) -> list[str]:
     """30/12: as palavras que o dono mandou destacar na legenda (o pedido mais novo que lista)."""
-    return next((list(i["valor"]) for p in reversed(pedidos or []) if p.get("estado") != "revogado" for i in p.get("itens") or []
-                 if i.get("campo") == "chaves" and i.get("estado") != "revogado"), [])
+    out: list[str] = []
+    for p in pedidos or []:
+        for i in p.get("itens") or [] if p.get("estado") != "revogado" else []:
+            if i.get("campo") == "chaves" and i.get("estado") != "revogado":
+                out = [*out, *(x for x in i["valor"] if x not in out)] if i.get("soma") else list(i["valor"])      # «destaca também» soma
+    return out
+
+
+def sem_telas_do_tema(pedidos: list[dict]) -> list[dict]:
+    """30/12: pedido que vira SÉRIE. O título e os painéis falam de um filme só («no do açougue, título X; no da padaria, título Y») e não dá para
+    saber de qual: em cada filme fica só a barra das redes, que é de todos; o resto é do diretor, que lê o pedido e o tema."""
+    fica = lambda i: i.get("campo") != "tela" or i["valor"]["tipo"] == "redes"                  # noqa: E731
+    return [{**p, "itens": [i for i in p.get("itens") or [] if fica(i)]} for p in pedidos or []]
 
 
 def telas_vivas(pedidos: list[dict] | None) -> list[dict]:
@@ -574,7 +585,7 @@ def para_prompt(pedidos: list[dict]) -> str:
     """Linhas dos pedidos vivos para o diretor (o que já foi atendido não pode ser desfeito)."""
     linhas = []
     for p in pedidos or []:
-        its = [i for i in p.get("itens") or [] if i.get("estado") != "revogado"]
+        its = [i for i in p.get("itens") or [] if i.get("estado") != "revogado" and i.get("campo") != "chaves"]
         feitos = [i["texto"] for i in its if i.get("estado") == "atendido"]
         abertos = [i["texto"] for i in its if i.get("estado") != "atendido" and i.get("possivel", True)]
         if not feitos and not abertos:

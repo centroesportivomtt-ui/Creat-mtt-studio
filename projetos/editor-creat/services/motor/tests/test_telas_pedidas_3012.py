@@ -51,16 +51,50 @@ def test_le_os_cinco_elementos_e_nada_mais():
 
 
 @pytest.mark.parametrize("texto", ["", "Corta as pausas e deixa dinâmico", 'ele fala "bom dia" no começo', 'legenda em amarelo na palavra "preço"',
-                                   'tira o texto "PROMOÇÃO"', 'sem título, e nada de "OFERTA" na tela', "coloca um coração quando ele fala amor",
-                                   'não coloca o selo "NOVIDADE"', "faz um vídeo com a barra de chocolate",
-                                   'o texto na tela está "SAL DE ERVA", o certo é "SAL DE ERVAS"', 'está escrito "Loja Asul", corrige para "Loja Azul"',
-                                   'troca o texto "SAL" por "SAL GROSSO" na tela', 'a placa da loja diz "ABERTO", mostra ela', 'aquele "PROMOÇÃO" na tela ficou feio',
-                                   'o título "OFERTA" ficou ótimo', 'no vídeo tem um cartaz escrito "PROMOÇÃO"', 'no fecho escreve "SIGA A LOJA"',
+                                   'sem título, e nada de "OFERTA" na tela', "coloca um coração quando ele fala amor", 'não coloca o selo "NOVIDADE"',
+                                   "faz um vídeo com a barra de chocolate", 'a placa da loja diz "ABERTO", mostra ela',
+                                   'no vídeo tem um cartaz escrito "PROMOÇÃO"', 'no fecho escreve "SIGA A LOJA"', 'coloca o preço "R$ 9,99" na tela'])
+def test_conversa_comum_nao_vira_grafismo(texto):
+    assert T.ler(texto, True) == [] and T.ler(texto, False) == []
+
+
+@pytest.mark.parametrize("texto", ['tira o texto "PROMOÇÃO"', 'o texto na tela está "SAL DE ERVA", o certo é "SAL DE ERVAS"', 'está escrito "Loja Asul", corrige para "Loja Azul"',
+                                   'troca o texto "SAL" por "SAL GROSSO" na tela', 'aquele "PROMOÇÃO" na tela ficou feio', 'o título "OFERTA" ficou ótimo',
                                    'na tela apareceu "R$ 9,90", tira isso', 'escreve certo "Loja Azul"', 'tá escrito "picanha" mas é "fraldinha"',
                                    'o título está errado: "OFERTA IMPORTNTE"', 'não gostei do selo "novo"', 'corrige o letreiro que diz "PROMOSSÃO"',
-                                   'coloca o preço "R$ 9,99" na tela'])
-def test_conversa_comum_nao_vira_grafismo(texto):
-    assert T.ler(texto) == []
+                                   'o título mostra "Sabado" sem o acento', 'por que o título "PROMOÇÃO" sumiu?', 'o título "OFERTAS" aparece cortado',
+                                   'no card aparece "picanha", é fraldinha', 'o card "DOMINGOS" some rápido, precisa ficar mais tempo', 'o card "X10" entra cedo',
+                                   'o selo "velho" pode sair', 'deixa o título "OFERTA" maior'])
+def test_queixa_de_filme_pronto_nao_cria_painel(texto):
+    assert T.ler(texto, inicial=False) == []
+
+
+@pytest.mark.parametrize("texto,tipo,escrito", [
+    ('coloca esse texto na tela: "ABERTO HOJE"', "aviso", "ABERTO HOJE"), ('coloca um card "SEMANA AZUL" para essa semana', "aviso", "SEMANA AZUL"),
+    ('põe um selo "ÚLTIMOS DIAS" porque tá acabando', "aviso", "ÚLTIMOS DIAS"), ('coloca um cartão "ENTREGA HOJE", mas discreto', "aviso", "ENTREGA HOJE"),
+    ('insere um calendário "FECHADO: DOMINGO", a loja está fechada', "calendario", "FECHADO: DOMINGO"), ('manda um texto na tela "VEM PRA LOJA"', "aviso", "VEM PRA LOJA"),
+    ('muda o título para "SEMANA DA CARNE"', "titulo", "SEMANA DA CARNE")])
+def test_ordem_do_dono_vale_no_ajuste(texto, tipo, escrito):
+    assert [(i["tipo"], i["texto"]) for i in T.ler(texto, inicial=False)] == [(tipo, escrito)]
+
+
+def test_pedido_do_comeco_numa_linha_so():
+    t = ('Vídeo da loja, mas sem exagero, para essa semana que a loja está cheia: título "SEMANA AZUL" bem grande, um calendário com a tag "ATÉ SEXTA", '
+         'um cartão com "SÁBADO: DE 15h -> AGORA ATÉ 18h" e no final uma barra com instagram e tiktok, o vídeo que saiu antes ficou lento')
+    assert [i["tipo"] for i in T.ler(t)] == ["titulo", "calendario", "relogio", "redes"]
+
+
+def test_serie_nao_leva_o_titulo_de_um_filme_para_o_outro():
+    d = {}
+    PED.registrar(d, PEDIDO, PED.ler(PEDIDO, inicial=True), de=None, antes=None)
+    assert [v["tipo"] for v in PED.telas_vivas(PED.sem_telas_do_tema(d["pedidos"]))] == ["redes"]
+
+
+def test_destaca_tambem_soma():
+    d = {}
+    for t, ini in ((PEDIDO, True), ('destaca também "carne", "frango", "linguiça"', False)):
+        PED.registrar(d, t, PED.ler(t, inicial=ini), de=None, antes=None)
+    assert PED.chaves_vivas(d["pedidos"])[0] == "5x2" and PED.chaves_vivas(d["pedidos"])[-1] == "linguiça"
 
 
 def test_dois_elementos_na_mesma_frase():
@@ -81,7 +115,7 @@ def test_relogio_sem_seta_e_filme_curto_nao_prendem_a_entrega():
     c = _edl(duracao=9.0)
     c["motion"][-1].update(de=7.2, ate=9.0)
     av = T.no_edl(c, T.ler(PEDIDO))
-    r = [PED.atende(i, c) for i in PED.ler(PEDIDO)["itens"] if i["campo"] == "tela"]
+    r = [PED.atende(i, c) for i in PED.ler(PEDIDO, inicial=True)["itens"] if i["campo"] == "tela"]
     assert False not in r and None in r and any("ficou de fora" in a for a in av)
 
 
@@ -94,7 +128,7 @@ def test_ordem_simples_do_dono():
     um = lambda t: [(i["tipo"], i["texto"]) for i in T.ler(t)]                  # noqa: E731
     assert um('Escreva na tela "Sábado até 18h24" quando ele falar do horário') == [("aviso", "Sábado até 18h24")]
     assert um('põe um cartão com o endereço "Rua A, 10"') == [("aviso", "Rua A, 10")]
-    assert um('muda o título "OFERTA" para "PROMOÇÃO"') == [("titulo", "PROMOÇÃO")]
+    assert [i["texto"] for i in T.ler('muda o título "OFERTA" para "PROMOÇÃO"', inicial=False)] == ["PROMOÇÃO"]
     assert um('Título: "5x2 CHEGOU"') == [("titulo", "5x2 CHEGOU")]
 
 
@@ -142,7 +176,7 @@ def test_a_fala_nao_diz_e_mesmo_assim_aparece():
 
 
 def test_a_conferencia_cobra_e_o_dono_pode_tirar():
-    lei = PED.ler(PEDIDO)
+    lei = PED.ler(PEDIDO, inicial=True)
     dados = {}
     PED.registrar(dados, PEDIDO, lei, de=None, antes=None)
     e = _edl()

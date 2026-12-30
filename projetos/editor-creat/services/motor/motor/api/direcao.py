@@ -165,12 +165,14 @@ def gravar_pedido(pid: str, corpo: PedidoEntrada):
         dados.pop(pipeline.DO_ENTREGUE, None)
         # 15/12 (releitura, onda 1): o pedido do começo também é lido; o que ele restringe (sem @, fala natural) entra na lista
         # viva e o que o editor ainda não faz (formato 4:5, 3D) é dito agora, antes da direção
-        leitura = ler_pedido(cfg, texto, formato=corpo.formato)
+        leitura = ler_pedido(cfg, texto, formato=corpo.formato, inicial=True)
         # no pedido do começo só valem as restrições (não há versão anterior para "música diferente" ou "gancho novo")
         leitura = dict(leitura, itens=[i for i in leitura["itens"] if i["tipo"] == "restricao"],
                        avisos=[a for a in leitura["avisos"] if a != PED.AVISO_VAGO])
         if leitura["itens"]:
             PED.registrar(dados, texto, leitura, de=None, antes=None, em=banco.agora_iso())
+            if pedido.get("serie"):
+                dados["pedidos"] = PED.sem_telas_do_tema(dados["pedidos"])
         con.execute("UPDATE projetos SET dados=?, atualizado=? WHERE id=?", (json.dumps(dados), banco.agora_iso(), pid))
         banco.emitir(con, pid, "estado", mensagem="Pedido recebido.", dados={"pedido": texto[:200]})
         if leitura.get("itens") or leitura.get("avisos"):
@@ -764,13 +766,13 @@ def reprovar(pid: str, versao: str, corpo: Reprovacao):
         return {"regra": r["regra"], "checagem": r["checagem"], "vocabulario": r["vocabulario"], "nova_direcao": True, "leitura": leitura}
 
 
-def ler_pedido(cfg, texto: str, *, t_player=None, formato: str | None = None) -> dict:
+def ler_pedido(cfg, texto: str, *, t_player=None, formato: str | None = None, inicial: bool = False) -> dict:
     """15/12: a leitura do pedido (motor/pedido.py), com quantas músicas a biblioteca tem (uma só: trocar a música vira aviso)."""
     try:
         n = len(armazem_b.trilhas(cfg))
     except Exception:  # noqa: BLE001 - sem a biblioteca, sem o aviso de música
         n = None
-    return PED.ler(texto, t_player=t_player, n_trilhas=n, formato=formato)
+    return PED.ler(texto, t_player=t_player, n_trilhas=n, formato=formato, inicial=inicial)
 
 
 def avisar_leitura(con, pid: str, leitura: dict, *, versao: str | None = None) -> None:
