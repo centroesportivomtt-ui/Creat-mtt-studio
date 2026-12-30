@@ -13,7 +13,7 @@
 }
 :root[data-tema='claro']:has(.lp-dentro) { --cor-fundo: #F1F0EC; --cor-superficie: #FFFFFF; --cor-superficie-2: #E4E2DC; --cor-linha: #D0CDC5; --cor-tinta: #141312; --cor-tinta-2: #625E56; --cor-tinta-3: #625E56; }
 
-.lp-dentro { min-height: 100dvh; background: var(--cor-fundo); color: var(--cor-tinta); font: 400 17px/1.4 var(--fonte-texto); }
+.lp-dentro { --lapis: #E8261C; --tinta: var(--cor-tinta); min-height: 100dvh; background: var(--cor-fundo); color: var(--cor-tinta); font: 400 17px/1.4 var(--fonte-texto); }
 .lp-dentro__topo { position: sticky; top: 0; z-index: var(--z-topo); background: var(--cor-fundo); display: flex; align-items: center; justify-content: space-between;
   width: min(100%, var(--largura)); margin: 0 auto; min-height: calc(52px + var(--seguro-cima)); padding: calc(var(--seguro-cima) + 4px) var(--margem) 4px calc(var(--margem) - 10px); }
 .lp-dentro__volta { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding-right: 10px; font-weight: 600; font-size: 17px; color: inherit; text-decoration: none; }
@@ -46,3 +46,7 @@
 .lp-fora .pg-entrar .botao { min-height: 56px; font-size: 18px; }
 .lp-fora .cliente__titulo { font-family: var(--fonte-display); }
 .lp-fora .cliente__marca { margin-bottom: clamp(18px, 4dvh, 36px); }
+
+/* as folhas moram fora da moldura: a caixa crua do navegador some, o título do grupo vira título */
+:root:has(.lp-dentro) .gaveta fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+:root:has(.lp-dentro) .gaveta legend { padding: 0; margin-bottom: 8px; font-weight: 600; }

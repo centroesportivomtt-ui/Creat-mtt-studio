@@ -21,7 +21,7 @@ export const ATUALIZACOES: Atualizacao[] = [
       'Ferramentas, Filtros e legendas, Trilhas, Caderno, Clientes, Gastos e Sistema no mesmo desenho das outras telas.',
       'Corte da fala: o editor tira gaguejo, começo errado e frase repetida sem comer o fim da frase.',
       'Imagem de apoio entra na palavra certa e não sai antes de a palavra terminar.',
-      'Cérebro no Gemini 4 Carbon. Se uma conta fica sem crédito, o editor segue com a outra sozinho.',
+      'Cérebro no Gemini 4 Carbon, na direção e na conversa. O Claude sem crédito não trava mais nada.',
     ],
   },
   {

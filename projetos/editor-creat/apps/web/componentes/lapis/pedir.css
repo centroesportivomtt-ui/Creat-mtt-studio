@@ -39,6 +39,9 @@
 .lp-capa__abrindo { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; background: rgb(10 9 9 / .62); color: #fff; font-size: var(--t-apoio); font-weight: 650; animation: lp-surge .15s linear .18s backwards; }
 .lp-mais { margin-top: 14px; }
 
+.lp-quadrado[data-alerta] { position: relative; }
+.lp-quadrado[data-alerta]::after { content: ''; position: absolute; right: 6px; top: 7px; width: 10px; height: 10px; border-radius: 50%; background: var(--tinta); box-shadow: 0 0 0 2px var(--fundo); }
+
 /* a casa limpa: o cartaz ocupa a tela, e o lápis passa embaixo do que o editor faz */
 .lp-vazia { padding-top: clamp(4px, 3.2dvh, 36px); }
 .lp-vazia ol { list-style: none; counter-reset: passo; margin: clamp(28px, 5dvh, 52px) 0 0; padding: 0; }

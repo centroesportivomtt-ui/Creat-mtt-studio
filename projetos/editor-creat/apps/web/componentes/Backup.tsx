@@ -14,7 +14,9 @@ const NOME_COPIA: Record<string, string> = { R2: 'Cloudflare', Dropbox: 'Dropbox
 export const ROTULO_BACKUP: Record<string, string> = {
   ok: 'em dia', falha: 'falhou', rodando: 'fazendo agora…', 'sem destino': 'falta o endereço do Dropbox', 'nunca rodou': 'ainda não rodou',
 };
-const mb = (n?: number) => (typeof n === 'number' ? `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1).replace('.', ',')} MB` : '');
+/** o motor guarda o erro como veio; o texto de programador não chega ao dono */
+const limpo = (t: string) => (/error|exception|timeout|traceback|\bpage\.|errno/i.test(t) ? (/dropbox/i.test(t) ? 'A cópia no Dropbox não entrou. Quase sempre é a conta cheia: libere espaço lá e toque em Fazer o backup agora. A cópia no Cloudflare continua valendo.' : 'A última cópia não entrou. Toque em Fazer o backup agora para tentar de novo.') : t);
+const mb = (n?: number) => (typeof n === 'number' ? n >= 1073741824 ? `${(n / 1073741824).toFixed(0)} GB` : `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1).replace('.', ',')} MB` : '');
 const quando = (iso?: string) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
 // Backup diário: o que não se refaz (banco, memória da casa, direções e relatórios) vai para o Cloudflare (R2) e/ou o Dropbox
@@ -69,7 +71,7 @@ export default function Backup() {
         </ul>
       )}
       {erro && <p className="cartela cartela--pequena erro" role="alert"><CircleAlert aria-hidden="true" /><span>{erro}</span></p>}
-      {e?.erro && <p className="cartela cartela--pequena erro"><CircleAlert aria-hidden="true" /><span>{e.erro}</span></p>}
+      {e?.erro && <p className="cartela cartela--pequena erro"><CircleAlert aria-hidden="true" /><span>{limpo(e.erro)}</span></p>}
       {e?.midia_fora && e.midia_fora.arquivos > 0 && (
         <p className="pg-nota">Vídeo e áudio não entram no backup ({e.midia_fora.arquivos} arquivos, {mb(e.midia_fora.bytes)}): continuam guardados no servidor.</p>
       )}

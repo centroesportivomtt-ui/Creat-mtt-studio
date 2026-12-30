@@ -103,6 +103,16 @@ export default function Filmes({ cartoes, erro, usuario, lidoEm, guardados = fal
   const aqui = useNoAparelho();
   const [ajustes, setAjustes] = useState(false);
   const [origem, setOrigem] = useState(false);
+  // servidor fora do ar ou cópia de segurança com falha: o botão de Ajustes ganha um ponto, e a linha Sistema diz
+  const [alerta, setAlerta] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    void fetch('/api/saude', { cache: 'no-store' }).then(async (r) => {
+      const c = (await r.json().catch(() => null)) as { motor?: string; backup?: { estado?: string } } | null;
+      if (vivo && c) setAlerta(c.motor !== 'ok' || c.backup?.estado === 'falha');
+    }, () => {});
+    return () => { vivo = false; };
+  }, []);
   const [todos, setTodos] = useState(false);
   const l = useMemo(() => {
     // o servidor não sabe a hora do celular: o primeiro desenho usa o relógio dos próprios filmes, igual nos dois lados
@@ -125,7 +135,7 @@ export default function Filmes({ cartoes, erro, usuario, lidoEm, guardados = fal
   return (
     <Casca tela="filmes">
       {guardados ? <div className="lp-topo"><Link className="lp-leve" href="/projetos" prefetch={false} data-teste="voltar-lista"><Icone nome="volta" />Filmes</Link></div>
-        : <div className="lp-topo lp-topo--logo"><Logo /><button type="button" className="lp-quadrado" aria-label="Ajustes" onClick={() => setAjustes(true)} data-teste="ajustes"><Icone nome="ajuste" /></button></div>}
+        : <div className="lp-topo lp-topo--logo"><Logo /><button type="button" className="lp-quadrado" aria-label={alerta ? 'Ajustes: o sistema precisa de atenção' : 'Ajustes'} data-alerta={alerta || undefined} onClick={() => setAjustes(true)} data-teste="ajustes"><Icone nome="ajuste" /></button></div>}
       <div className="lp-rolo"><div className="lp-filmes">
         {!l.length && !erro && !guardados ? <Vazia /> : <h1>{erro ? 'Não consegui abrir os seus filmes. Tentando de novo.' : guardados ? (l.length ? 'Filmes guardados' : 'Nenhum filme guardado')
           : n === 1 ? 'Tem um filme esperando você' : n ? `Tem ${n} filmes esperando você` : 'Nada esperando você agora'}</h1>}
@@ -143,7 +153,7 @@ export default function Filmes({ cartoes, erro, usuario, lidoEm, guardados = fal
         {!todos && aprovados.length > APROVADOS_NA_TELA && <button type="button" className="lp-leve lp-mais" onClick={() => setTodos(true)}>Ver todos os {aprovados.length} aprovados</button>}
       </div></div>
       {!guardados && <div className="lp-flutua"><Escolher className="lp-botao lp-botao--vez" aoEscolher={novo} aoDesistir={() => setOrigem(true)} teste="novo-filme"><Icone nome="mais" />{l.length || erro ? 'Novo filme' : 'Escolher os vídeos'}</Escolher></div>}
-      <Ajustes aberta={ajustes} aoFechar={() => setAjustes(false)} usuario={usuario} />
+      <Ajustes alerta={alerta} aberta={ajustes} aoFechar={() => setAjustes(false)} usuario={usuario} />
       {/* abriu o seletor e não escolheu nada: talvez os vídeos não estejam no celular */}
       <Folha aberta={origem} aoFechar={() => setOrigem(false)} titulo="De onde vêm os vídeos" teste="folha-origem">
         <Escolher className="lp-botao lp-botao--vez" aoEscolher={novo} teste="origem-celular">Escolher no celular</Escolher>

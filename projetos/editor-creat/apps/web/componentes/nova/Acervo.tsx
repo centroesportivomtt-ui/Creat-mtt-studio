@@ -17,7 +17,7 @@ const ABAS: { id: Aba; nome: string }[] = [
   { id: 'lut', nome: 'Filtros de cor' }, { id: 'textura', nome: 'Texturas' }, { id: 'legenda', nome: 'Legendas' }, { id: 'trilha', nome: 'Trilhas' }, { id: 'imagem', nome: 'Achar imagem' },
 ];
 const APOIO: Record<Exclude<Aba, 'imagem'>, string> = {
-  lut: 'Cada filtro muda a cor do filme inteiro. A força usada em cada filme aparece na gaveta "Feito com" da versão.',
+  lut: 'Cada filtro muda a cor do filme inteiro. O editor escolhe pelo clima da cena.',
   textura: 'No filme a textura vai sempre fraquinha: a porcentagem é a força usada.',
   legenda: 'Os estilos de legenda que o editor escolhe para cada linguagem.',
   trilha: 'As trilhas da casa, liberadas para filme de cliente e anúncio.',
@@ -92,7 +92,7 @@ export default function Acervo() {
                   <li key={i.id} className={aba === 'trilha' ? 'nv-pg__linha' : 'nv-pg__ladrilho'} data-tipo={aba}>
                     {aba === 'legenda' && <span className="nv-pg__aa" aria-hidden="true">Aa</span>}
                     <p className="nv-pg__nome">{maiuscula(naLinguaDoDono(i.titulo ?? i.id.replace(/[_-]+/g, ' ')))}</p>
-                    {i.descricao && <p className="nv-pg__frase">{naLinguaDoDono(i.descricao)}</p>}
+                    {i.descricao && <p className="nv-pg__frase">{naLinguaDoDono(i.descricao.replace(/ (da|na) onda \d+/g, ''))}</p>}
                     <p className="nv-pg__meta">
                       {aba === 'trilha'
                         ? [typeof i.bpm === 'number' ? `${Math.round(i.bpm)} batidas por minuto` : null, typeof i.dur === 'number' ? `${Math.round(i.dur)} s` : null].filter(Boolean).join(' · ')

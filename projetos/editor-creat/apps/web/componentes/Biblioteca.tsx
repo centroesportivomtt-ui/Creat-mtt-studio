@@ -64,7 +64,7 @@ export default function Biblioteca() {
     <div data-teste="biblioteca">
       <div className="resumo pg-resumo" data-teste="biblioteca-resumo">
         <p className="resumo__frase">{l ? (casa && casa.trilhas >= trilhas.length ? `${casa.trilhas} trilhas e ${casa.efeitos} efeitos no editor` : `${trilhas.length} ${trilhas.length === 1 ? 'trilha' : 'trilhas'} e ${efeitos.length} ${efeitos.length === 1 ? 'efeito' : 'efeitos'}`) : 'Lendo a biblioteca…'}</p>
-        {l && <p className="resumo__apoio">{naoTocam ? `${naoTocam} ainda não ${naoTocam === 1 ? 'toca' : 'tocam'}: falta licença ou o áudio.` : 'Todos liberados para usar em vídeo de cliente e anúncio.'}{casa && casa.trilhas > trilhas.length ? ` Aqui dá para ouvir ${trilhas.length} trilhas e ${efeitos.length} efeitos.` : ''}</p>}
+        {l && <p className="resumo__apoio">{naoTocam ? `${naoTocam} ainda não ${naoTocam === 1 ? 'toca' : 'tocam'}: falta licença ou o áudio.` : 'Todos liberados para usar em vídeo de cliente e anúncio.'}{casa && casa.trilhas > trilhas.length ? ` Aqui dá para ouvir ${trilhas.filter((s) => s.pode_tocar).length} trilhas e ${efeitos.filter((s) => s.pode_tocar).length} efeitos.` : ''}</p>}
       </div>
       <div className="segmentos pg-segmentos" role="group" aria-label="Mostrar">
         <button type="button" className="pg-alvo" aria-pressed={ver === 'trilha'} onClick={() => { parar(); setVer('trilha'); }} data-teste="bib-ver-trilhas"><span className="chip">Trilhas</span></button>

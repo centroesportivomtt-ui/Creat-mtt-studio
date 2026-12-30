@@ -45,7 +45,7 @@ function Avisos({ usuario }: { usuario?: string }) {
   );
 }
 
-export default function Ajustes({ aberta, aoFechar, usuario }: { aberta: boolean; aoFechar: () => void; usuario?: string }) {
+export default function Ajustes({ aberta, aoFechar, usuario, alerta }: { aberta: boolean; aoFechar: () => void; usuario?: string; /** o servidor ou a cópia de segurança falhou */ alerta?: boolean }) {
   const router = useRouter();
   // fecha antes de ir: estas páginas são de fora das telas do lápis, e a folha que some junto com a tela puxaria de volta para Filmes
   const ir = (destino: string) => () => { aoFechar(); depoisDeFechar(() => router.push(destino)); };
@@ -73,7 +73,7 @@ export default function Ajustes({ aberta, aoFechar, usuario }: { aberta: boolean
           <Linha rotulo="Clientes e logos" aoTocar={ir('/clientes')} />
           <Linha rotulo="Gastos do mês" aoTocar={ir('/gastos')} />
           <Linha rotulo="Avisos no celular" aoTocar={() => { aoFechar(); setAvisos(true); }} />
-          <Linha rotulo="Sistema e cérebro" aoTocar={ir('/sistema')} />
+          <Linha rotulo="Sistema e cérebro" valor={alerta ? 'Veja o que houve' : undefined} aoTocar={ir('/sistema')} />
           {/* antes de sair, o aparelho esquece o que ele escreveu e gravou; depois o formulário segue normal */}
           <form ref={sair} action="/api/sair" method="post">
             <Linha rotulo={saindo ? 'Saindo' : 'Sair'} aoTocar={() => { if (saindo) return; setSaindo(true); void limparAparelho().finally(() => sair.current?.submit()); }} />
