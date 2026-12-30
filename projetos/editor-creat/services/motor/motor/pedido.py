@@ -520,10 +520,12 @@ def legenda_viva(pedidos: list[dict] | None, texto: str | None = None) -> dict |
     todos = [i for p in pedidos or [] for i in p.get("itens") or [] if i.get("campo") == "legenda" and isinstance(i.get("valor"), dict)]
     if todos:
         return next((i["valor"] for i in reversed(todos) if i.get("estado") != "revogado"), None)
+    if pedidos and all(p.get("de") for p in pedidos):       # o pedido do começo foi todo revogado: a legenda dele também
+        return None
     v = LEG.ler(texto)
     for p in pedidos or []:
         if p.get("de"):
-            novo = LEG.ler(p.get("texto"), ajuste=True)
+            novo = LEG.ler_ajuste(p.get("texto"))
             v = LEG.juntar(v, novo) if novo else None if LEG.mexe_na_letra(p.get("texto")) else v
     return v
 

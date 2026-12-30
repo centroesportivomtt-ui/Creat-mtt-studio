@@ -41,6 +41,12 @@ V = lambda p=None, f=None, r=False: {"palavras": p, "fonte": f, "reta": r}      
     ("Legenda grande. Fonte Montserrat.", V(None, "montserrat_black")),
     ("legendas em letra grossa e sem serifa", V(None, None, True)),
     ("No título quero a fonte Bebas, e a legenda em fonte Anton", V(None, "anton")),
+    ("Legendas dinâmicas. Use de 2 a 4 palavras por bloco, com fonte bold.", V([2, 4], None, True)),
+    ("Coloca legenda em todo o vídeo. Quero letra bold e no máximo 3 palavras por vez.", V([1, 3], None, True)),
+    ("Legendas com destaque nos preços, fonte Montserrat.", V(None, "montserrat_black")),
+    ("Legenda com fonte sans-serif bold, ex: Montserrat ExtraBold", V(None, "montserrat_black", True)),
+    ("legenda em fonte Montserrat, destaque no preço em amarelo, 3 palavras por vez", V([3, 3], "montserrat_black")),
+    ("quero a legenda em Anton", V(None, "anton")), ("usa Bebas na legenda", V(None, "bebas")), ("legenda em Poppins", V(None, "poppins_extra")),
     ("o título em fonte Bebas e a legenda em fonte Anton", V(None, "anton")), ("usa a fonte Anton na legenda e a Bebas no título", V(None, "anton")),
 ])
 def test_le_o_que_o_dono_disse_da_legenda(texto, espera):
@@ -76,7 +82,13 @@ def test_o_item_entra_no_pedido():
 
 
 @pytest.mark.parametrize("ajuste,vale", [
-    ("quero a legenda cursiva", None), ("não gostei, quero outra letra na legenda", None), ("muda o estilo da legenda", None), ("legenda maior", None),
+    ("quero a legenda cursiva", None), ("não gostei, quero outra letra na legenda", None), ("muda o estilo da legenda", None), ("troca a fonte", None), ("deixa a letra mais fina", None),
+    *((a, V([2, 4], "montserrat_black", True)) for a in (
+        "não muda a legenda, ficou ótima", "a legenda ficou bonita, só tira o começo", "deixa a legenda maior", "legenda maior", "muda a letra do calendário",
+        "a letra do horário está fina", "no calendário usa letra bold", "quero a data com letra cursiva", "sobe a legenda", "a legenda ficou feia no começo",
+        "a letra da música é ruim, troca", "não troca a letra")),
+    *((a, V([2, 4], None, True)) for a in ("tira essa letra cursiva", "não quero letra cursiva na legenda")),
+    ("quero a legenda em Anton", V([2, 4], "anton", False)),
     ("quero a legenda com 5 palavras", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton na legenda", V([2, 4], "anton", False)),
     ("não gostei, quero outra letra", None), ("coloca 5 palavras por bloco", V([5, 5], "montserrat_black", True)), ("usa a fonte Anton", V([2, 4], "anton", False)),
     ("a letra do cartão tem que ser maior", V([2, 4], "montserrat_black", True)),
@@ -88,10 +100,31 @@ def test_o_item_entra_no_pedido():
 def test_o_ajuste_manda_mais_e_a_conferencia_cobra_o_mesmo(ajuste, vale):
     vivos = _projeto(ajuste)
     assert PED.legenda_viva(vivos, PEDIDO) == vale
+    # (no de Anton e no de letra reta a regra nova leva o que o ajuste disse; o resto do pedido continua)
     cobrados = [i["valor"] for p in vivos for i in p["itens"] if i["campo"] == "legenda" and i["estado"] != "revogado"]
     assert cobrados == ([vale] if vale else [])              # nunca cobra o que ninguém vai pôr
     antigo = [{"id": "pd1", "texto": PEDIDO, "itens": [], "estado": "aberto", "de": None}, {"id": "pd2", "texto": ajuste, "itens": [], "estado": "aberto", "de": "v1"}]
     assert PED.legenda_viva(antigo, PEDIDO) == vale          # projeto de antes do item
+
+
+@pytest.mark.parametrize("ajuste", ["no calendário usa letra bold", "quero a data com letra bold", "o título em Anton", "a legenda ficou ótima", "letra da música mais alta"])
+def test_ajuste_de_outra_coisa_nao_vira_regra_da_legenda(ajuste):
+    dados: dict = {}
+    PED.registrar(dados, "faz um vídeo", PED.ler("faz um vídeo", inicial=True), de=None, antes=None)
+    PED.registrar(dados, ajuste, PED.ler(ajuste), de="v1", antes={})
+    e = _edl(modelo="legenda_cinetica")
+    assert PED.legenda_viva(PED.vivos(dados), "faz um vídeo") is None and DIR.aplicar_restricoes(e, PED.vivos(dados)) == [] and e["legendas"]["modelo"] == "legenda_cinetica"
+
+
+def test_a_regra_revogada_nao_volta_sozinha():
+    assert PED.legenda_viva(_projeto("quero a legenda cursiva e troca a música", "troca a música de novo", inicial="legenda em fonte Anton"), "legenda em fonte Anton") is None
+
+
+def test_filme_da_regua_de_antes_nao_e_cobrado_nem_trocado():
+    e = _edl()
+    e["origem"] = {}
+    antes = copy.deepcopy(e)
+    assert LEG.atende(e, LEG.ler(PEDIDO)) is None and DIR.aplicar_restricoes(e, _projeto()) == [] and e["legendas"] == antes["legendas"]
 
 
 def test_projeto_de_antes_sem_o_item_le_o_texto_do_pedido():
