@@ -308,7 +308,7 @@ def test_no_quadrado_e_no_feed_a_legenda_nao_sobe_para_a_boca(w, h, y):
     e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 10.0, "fonte": "C01"}]
     LEG.aplicar(e, LEG.ler(PEDIDO))
     pgs = R._paginas(OV, e, w, h)
-    rostos = {0.4 * k: [(0.30, 0.30, 0.40, 0.22)] for k in range(14)}
+    rostos = {0.4 * k: [(0.30 * w, 0.30 * h, 0.70 * w, 0.52 * h)] for k in range(14)}
     novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], w, h)
     assert len(pgs) >= 2 and novo == y and not trechos
 
@@ -376,15 +376,14 @@ def test_a_legenda_pedida_nao_come_palavra_que_muda_o_sentido(pedido, fala):
     assert ditas == fala.split()
 
 
-def test_ficar_na_zona_segura_vem_antes_de_encostar_no_rosto():
-    """Rosto grande: toda altura que cabe encosta um pouco no rosto; a página não pode ir para trás dos botões por isso."""
-    from motor.etapas.montagem import overlay as OV
-    e = _edl()
-    e["legendas"]["palavras"] = [[0.4 * i, 0.4 * i + 0.38, w, 0, 0] for i, w in enumerate("funcionamento extraordinário importante sindicato infelizmente funcionávamos".split() * 2)]
-    e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 10.0, "fonte": "C01"}]
-    LEG.aplicar(e, LEG.ler(PEDIDO))
-    pgs = R._paginas(OV, e, 1080, 1920)
-    rostos = {0.4 * k: [(0.15, 0.22, 0.70, 0.46)] for k in range(14)}
-    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], 0.75, [], 1080, 1920)
-    altura = lambda pg: next((yy for a, b, yy in trechos if a <= pg["de"] < b), novo)      # noqa: E731
-    assert not [pg for pg in pgs if R._fora_da_zona(pg, altura(pg), 1920)]
+@pytest.mark.parametrize("y,curtas", [(0.65, 1), (0.70, 3), (0.72, 3)])
+def test_ficar_na_zona_segura_vem_antes_de_encostar_no_rosto(y, curtas):
+    """Rosto grande e uma tela de duas linhas entre telas curtas: descer livrava as curtas do rosto e punha a alta atrás dos botões."""
+    def pg(k, alto):
+        return {"de": float(k), "ate": k + 0.9, "camada": {"modelo": "legenda", "props": {}}, "rects": [(200.0, 0.0, 880.0, float(alto))],
+                "topo": 0.0, "base": float(alto), "topoZ": 0.0, "baseZ": 1920.0}
+    pgs = [pg(0, 250)] + [pg(k + 1, 90) for k in range(curtas)]
+    e = {"origem": {"cena_hoje": True}, "planos": [{"id": "P1", "t0": 0.0, "t1": 10.0}], "motion": []}
+    rostos = {0.5 * k: [(162.0, 384.0, 918.0, 1267.0)] for k in range(20)}
+    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], 1080, 1920)
+    assert not R._fora_da_zona(pgs[0], trechos[0][2] if trechos else novo, 1920)
