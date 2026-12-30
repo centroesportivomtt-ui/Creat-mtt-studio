@@ -274,3 +274,24 @@ def test_a_imagem_de_banco_cede_ao_painel_e_a_do_material_fica():
     RES.Resolvedor._banco_cede_ao_painel(r, e)
     assert [p["fonte"] for p in e["planos"]] == ["C01", "C01", "C01", "Adef"] and len(r.avisos) == 1
     assert e["planos"][1]["s0"] == pytest.approx(3.0) and "origem" not in e["planos"][1]
+
+
+# ---------------------------------------------------------------- a letra maior e a zona segura
+@pytest.mark.parametrize("y,rosto", [(0.76, None), (0.65, None), (0.70, (330.0, 420.0, 750.0, 1010.0))])
+def test_a_legenda_pedida_fica_dentro_da_zona_segura(y, rosto):
+    """A Montserrat em duas linhas descia para 0,75 e passava 54 px dos botões do Reels; a conferência barrava o filme pronto."""
+    from motor.etapas.montagem import overlay as OV
+    from motor.etapas.montagem import texto_caixas as TC
+    e = _edl()
+    e["legendas"]["palavras"] = [[0.4 * i, 0.4 * i + 0.38, w, 0, 0] for i, w in enumerate("funcionamento extraordinário importante sindicato infelizmente funcionávamos".split() * 2)]
+    e["legendas"]["y"] = y
+    e["planos"] = [{"id": "P1", "t0": 0.0, "t1": 10.0, "fonte": "C01"}]
+    LEG.aplicar(e, LEG.ler(PEDIDO))
+    pgs = R._paginas(OV, e, 1080, 1920)
+    rostos = {0.4 * k: [rosto] if rosto else [] for k in range(14)}
+    novo, trechos = R._decidir_legenda(e, pgs, rostos, [], y, [], 1080, 1920)
+    altura = lambda pg: next((yy for a, b, yy in trechos if a <= pg["de"] < b), novo)      # noqa: E731
+    assert len(pgs) >= 3
+    for pg in pgs:
+        pe = max(r[3] for r in TC.posicionar(pg, altura(pg), 1920))
+        assert pe <= 1920 - TC.ZONA["base"] + R.TOL_ZONA, (altura(pg), pe)

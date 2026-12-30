@@ -1243,6 +1243,9 @@ def _plano_da_pagina(edl: dict, pg: dict) -> dict | None:
     return melhor
 
 
+PESO_ZONA = 0.5            # a página fora da zona segura vale meio rosto coberto: sai dali, mas não para cima do rosto
+
+
 def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -> tuple[float, list]:
     extra = _extra_gancho(edl, W, H)
     # páginas que já têm altura de um trecho que não é deste passo ficam fora da conta (a direção decidiu)
@@ -1250,7 +1253,11 @@ def _decidir_legenda(edl, paginas, rostos, obst, y_antes, trechos_fixos, W, H) -
                                               for tr in trechos_fixos)]
     if not livres:
         return y_antes, []
-    tab = {id(pg): {y: _custo_pagina(pg, y, rostos, obst, extra, H) for y in GRADE_Y + [y_antes]} for pg in livres}
+    # 30/12 (prova real: a letra do pedido, Montserrat em 2 linhas, desceu para 0,75 e passou 54 px da zona segura em 108 quadros): a legenda
+    # clássica e a de adesivo são desenhadas onde o motor manda; só a cinética e a de cinema o kit empurra para dentro da zona (`_meio`)
+    presa = lambda pg: not _olhar_de_antes(edl) and str((pg.get("camada") or {}).get("modelo") or "") in ("legenda", "legenda_adesivo")      # noqa: E731
+    vaza = {id(pg): {y: presa(pg) and _fora_da_zona(pg, y, H) > 0 for y in GRADE_Y + [y_antes]} for pg in livres}
+    tab = {id(pg): {y: _custo_pagina(pg, y, rostos, obst, extra, H) + PESO_ZONA * vaza[id(pg)][y] for y in GRADE_Y + [y_antes]} for pg in livres}
 
     def soma(pgs, y):
         return sum(tab[id(pg)][y] for pg in pgs)
