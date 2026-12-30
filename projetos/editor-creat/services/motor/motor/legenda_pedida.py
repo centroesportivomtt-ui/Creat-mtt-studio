@@ -22,8 +22,12 @@ _LETRA = re.compile(r"\b(?:fontes?|letras?|tipografia)\b")
 # o que também tem letra e palavra num pedido, e não é a legenda. Os de `_OUTRO` seguem donos das orações seguintes («no título, fonte Anton, bem
 # grossa»); os de `_CITADO` só da própria («destaque no preço em amarelo»)
 _OUTRO = re.compile(r"\b(?:titulo\w*|gancho|abertura|capa|cart(?:ao|oes|az)|cards?|placas?|paine[li]s?|tarja\w*|chips?|selos?|music\w+|trilha|cancao|fecho|"
-                    r"encerramento|cta|logo\w*|arte|banner|bio|post|descricao|calendario\w*|relogio\w*|coracao|barra|placar|contador|etiqueta\w*|rotulo\w*|letreiro\w*)\b")
+                    r"encerramento|cta|logo\w*|arte|banner|bio|post|descricao|calendario\w*|relogio\w*|coracao|barra|placar|contador|etiqueta\w*|rotulo\w*|letreiro\w*|"
+                    r"avisos?|quadros?|faixas?|convites?|cupo[nm]\w*|cardapio\w*|assinatura|chamada|frases?|lista\w*|elementos?|animac\w+)\b")
 _CITADO = re.compile(r"\b(?:precos?|valor\w*|nomes?|marca|datas?|horarios?|textos?|enderecos?|telefones?|numeros?|promoc\w+|ofertas?|@|arroba|redes)\b")
+# na frase que não nomeia a legenda, qualquer «no/do X» diz que a letra é de X («no aviso usa letra bold», «a letra do cardápio»)
+_DE_OUTRO_LUGAR = re.compile(r"\b(?:n[oa]s?|d[oa]s?|dess[ea]s?|dest[ea]s?|ness[ea]s?|nest[ea]s?)\s+(?!(?:maximo|minimo|video|filme|reel|tela|fala|bloco|vez|estilo|tipo|comeco|fim|geral|"
+                             r"mesm[oa]|the)\b)\w+")
 _NUM = {"uma": 1, "um": 1, "duas": 2, "dois": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6}
 _D = r"(\d|uma|duas|dois|tres|quatro|cinco|seis)"
 _BLOCO = re.compile(rf"\b{_D}\s*(?:(?:a|ate|ou|e|-|–)\s*{_D}\s*)?palavras?\s+(?:por|em cada|de cada|a cada)\s+(?:bloco|vez|tela|linha|pagina|quadro|legenda)\b")
@@ -78,7 +82,7 @@ def _oracoes(texto: str) -> list[tuple[str, bool]]:
         for frase in re.split(r"[.;!?](?:\s+|$)", linha):
             if not frase.strip():
                 continue
-            continua = antes and not _OUTRO.search(frase) and not _CITADO.search(frase) and (_LETRA.search(frase) or _BLOCO.search(frase) or _MAXIMO.search(frase))
+            continua = antes and not _OUTRO.search(frase) and not _CITADO.search(frase) and not _DE_OUTRO_LUGAR.search(frase) and (_LETRA.search(frase) or _BLOCO.search(frase) or _MAXIMO.search(frase))
             dono, antes = ("legenda" if herda or continua else None), False
             for o in re.split(r",(?!\d)|\bmas\b", frase):
                 leg, m = _LEGENDA.search(o), _OUTRO.search(o)
@@ -130,43 +134,90 @@ def ler(texto: str | None) -> dict | None:
     return _ler(_oracoes(texto or ""))
 
 
-_QUER = r"(?:quero|queria|prefiro|deixa\w*|deixe|coloc\w+|poe|ponha|bota\w*|usa\w*|use|faz|faca|muda\w*|mude|troc\w+|troque|precisa\w*|tem que)"
-_OUTRA_LETRA = re.compile(rf"\b(?:outra|nova)\s+(?:letra|fonte|tipografia|legenda)\b|\boutro\s+(?:tipo|modelo|estilo)\s+de\s+(?:letra|fonte|legenda)\b"
-                          r"|\b(?:mud\w+|troc\w+|troque)\s+(?:(?:a|o|as|de)\s+)?(?:(?:estilo|tipo|modelo|fonte|letra)\s+(?:da\s+|de\s+)?)?(?:legendas?|letras?|fontes?)\b")
-_QUER_CURVA = re.compile(rf"\b{_QUER}\b[^,.;!?]*{_CURVA.pattern}|^\s*(?:legendas?|letras?)\s+(?:\w+\s+){{0,2}}{_CURVA.pattern}")
-_SEM_CURVA = re.compile(rf"\b(?:tir\w+|remov\w+|troc\w+)\s+(?:\w+\s+){{0,3}}{_CURVA.pattern}")
-_NAO_E_LETRA = re.compile(r"\b(?:cor|cores|lugar|altura|posicao|palavras?|erro|errad\w+|hora|tempo|tamanho|grande|maior\w*|menor\w*|pequen\w+)\b")
+# ---------------------------------------------------------------- o ajuste
+# Três rodadas de revisão acharam, cada uma, frases novas que o leitor do começo entendia ao contrário («a legenda está com 6 palavras por bloco, quero
+# no máximo 3» virava 6). O ajuste só muda a regra com VERBO DE PEDIDO seguido do valor; qualquer outra frase mantém o que já valia.
+_PEDE = re.compile(r"\b(?:quero|queria|prefiro|coloc\w+|poe|ponha|por favor|bota\w*|usa|use|usar|faz|faca|deixa|deixe|muda|mude|mudar|troca|troque|trocar|passa|passe|"
+                   r"diminu\w+|aument\w+|precisa\w*|tem que)\b|^\s*(?:a\s+)?legendas?\s+(?:com|em|de)\b")
+_PARA = re.compile(r"\b(?:para|pra|pro|por)\b(?!\s+(?:bloco|vez|tela|linha|pagina|quadro|legenda|favor)\b)")
+_SO_O_NUMERO = re.compile(rf"^\s*(?:(?:so|apenas|ate|no maximo|maximo|com|de)\s+)*{_D}(?:\s*(?:a|ate|ou)\s*{_D})?\s*(?:palavras?)?\s*(?:por\s+(?:bloco|vez|tela|linha))?\s*$")
+_CURVA_PEDIDA = re.compile(rf"^(?:\s+(?!sem\b|nao\b)\w+){{0,5}}?\s+{_CURVA.pattern}")
+_SEM_CURVA = re.compile(rf"\b(?:sem|nao quero|tir\w+|remov\w+)\s+(?:\w+\s+){{0,3}}?(?:legendas?|letras?|fontes?)\s+(?:\w+\s+){{0,1}}?{_CURVA.pattern}")
+_OUTRA_LETRA = re.compile(r"^\s+(?:(?:a|o|uma|um|de)\s+)*(?:(?:outr[ao]|nov[ao])\s+(?:letra|fonte|tipografia|(?:tipo|modelo|estilo)\s+de\s+(?:letra|fonte|legenda))"
+                          r"|(?:letra|fonte|tipografia|(?:tipo|modelo|estilo)\s+d[ea]\s+(?:letra|fonte|legenda)))(?:\s+(?:d[ao]s?|n[ao]s?)\s+(?:legendas?|video|filme))?\s*$")
 
 
-def _do_ajuste(texto: str | None) -> list[tuple[str, bool]]:
-    """As orações do ajuste que são da legenda. Sem nomear a legenda nem outra coisa da tela, «quero outra letra» e «5 palavras por bloco» são dela."""
+def _do_ajuste(texto: str | None) -> list[str]:
+    """As orações do ajuste que podem ser da legenda: da que a nomeia em diante, até nomear outra coisa. Texto que não a nomeia só vale inteiro, e se
+    não fala de mais nada da tela."""
     n = _n(texto)
-    if _LEGENDA.search(n):
-        return _oracoes(texto or "")
-    if _OUTRO.search(n) or _CITADO.search(n):
-        return []
-    return [(o, True) for o in re.split(r"[.;!?\n]|,(?!\d)|\bmas\b", n) if _LETRA.search(o) or _BLOCO.search(o)]
+    os_ = [o for o in re.split(r"[.;!?\n]|,(?!\d)|\bmas\b", n) if o.strip()]
+    if not _LEGENDA.search(n):
+        return [] if _OUTRO.search(n) or _CITADO.search(n) or _DE_OUTRO_LUGAR.search(n) else os_
+    out, dentro = [], False
+    for o in os_:
+        leg, m = _LEGENDA.search(o), _OUTRO.search(o) or _CITADO.search(o)
+        if leg and m:
+            # «usa Anton na legenda e Bebas no título»: a metade de cada um
+            partes = [x for x in re.split(r"\be\b", o) if _LEGENDA.search(x) and not _OUTRO.search(x) and not _CITADO.search(x)]
+            out += partes
+            dentro = False
+        elif leg:
+            out.append(o)
+            dentro = True
+        elif m or _DE_OUTRO_LUGAR.search(o):
+            dentro = False
+        elif dentro:
+            out.append(o)
+    return out
+
+
+def _valor_pedido(o: str) -> str | None:
+    """O que vem depois do verbo de pedido; com «para», depois dele («troca a fonte de Montserrat para Poppins»)."""
+    m = _PEDE.search(o)
+    if not m or re.search(r"\b(?:nao|nunca|sem)\s+(?:\w+\s+){0,2}$", o[:m.start()]):
+        return None
+    resto = o[m.end():] if _LEGENDA.search(m.group(0)) is None else " com" + o[m.end():]
+    para = _PARA.search(resto)
+    return resto[para.end():] if para else resto
 
 
 def ler_ajuste(texto: str | None) -> dict | None:
-    """O que o ajuste pede da legenda, e só o que ele diz com todas as letras. Reclamar da cursiva é pedir letra reta."""
-    os_ = _do_ajuste(texto)
-    v = _ler(os_)
-    if v is None and any(_SEM_CURVA.search(o) or (m := _CURVA.search(o)) and _NEGA.search(o[:m.start()]) for o, _ in os_):
-        v = {"palavras": None, "fonte": None, "reta": True}
-    return v
+    palavras = fonte = None
+    reta = falou_de_bloco = False
+    for o in _do_ajuste(texto):
+        bloco = _BLOCO.search(o) or _SOLTO.search(o) or _MAXIMO.search(o)
+        if _SEM_CURVA.search(o):                           # reclamar da cursiva é pedir letra reta
+            reta = True
+        x = _valor_pedido(o)
+        if x is not None:
+            m = _MAXIMO.search(x)
+            b = None if m else _BLOCO.search(x) or _SOLTO.search(x) or (_SO_O_NUMERO.search(x) if bloco or falou_de_bloco else None)
+            if m:
+                palavras = [1, _v(m.group(1))]
+            elif b and not _NEGA.search(x[:b.start()]):
+                lo, hi = _v(b.group(1)), _v(b.group(2) or b.group(1))
+                palavras = [1, hi] if re.search(r"\b(?:no maximo|maximo|ate)\b", x[:b.end()]) else [lo, hi] if lo <= hi else palavras
+            cita = [(q.start(), c) for nome, c in _FONTES
+                    if (q := re.search(rf"\b{_CHAMA_FONTE}{nome}\b" if nome in _COMUNS else rf"\b{nome}\b", " em " + x)) and not _NEGA.search((" em " + x)[:q.start()])]
+            fonte = min(cita)[1] if cita else fonte
+            for rx in (_RETA, _FORTE):
+                q = rx.search(x)
+                reta = reta or bool(q and _LETRA.search(o) and not _CURVA.search(x) and not _NEGA.search(x[:q.start()]))
+        falou_de_bloco = falou_de_bloco or bool(bloco)
+    if palavras and not 1 <= palavras[1] <= 8:
+        palavras = None
+    return {"palavras": palavras, "fonte": fonte, "reta": reta} if palavras or fonte or reta else None
 
 
 def mexe_na_letra(texto: str | None) -> bool:
-    """O ajuste quer outra letra na legenda e não diz qual conferir («quero a legenda cursiva», «outra letra»)? Só o pedido claro conta: elogio,
-    «não muda a legenda», tamanho, cor e lugar deixam valendo o que o dono já tinha pedido."""
+    """«quero a legenda cursiva», «troca a fonte»: o dono quer outra letra e não diz qual conferir. Daí em diante quem escolhe é o diretor."""
     if ler_ajuste(texto) is not None:
         return False
-    for o, _ in _do_ajuste(texto):
-        for rx in (_OUTRA_LETRA, _QUER_CURVA):
-            m = rx.search(o)
-            if m and not _NEGA.search(o[:m.start()]) and not re.search(r"\b(?:sem|nao)\b", m.group(0)) and not _NAO_E_LETRA.search(o):
-                return True
+    for o in _do_ajuste(texto):
+        m = _PEDE.search(o)
+        if m and not re.search(r"\b(?:nao|nunca|sem)\s+(?:\w+\s+){0,2}$", o[:m.start()]) and (_OUTRA_LETRA.search(o[m.end():]) or _CURVA_PEDIDA.search(o[m.end():])):
+            return True
     return False
 
 
