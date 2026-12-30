@@ -4,6 +4,7 @@ import { motorJson } from '@/lib/motor';
 import { ipDe, podeTentar, registrarTentativa } from '@/lib/sessao';
 import { RE_TOKEN_CLIENTE } from '@/lib/cliente';
 import AprovacaoCliente, { type Publico } from '@/componentes/AprovacaoCliente';
+import Fora, { LogoFora } from '@/componentes/lapis/Fora';
 import Iso from '@/componentes/Iso';
 
 export const dynamic = 'force-dynamic';
@@ -11,22 +12,19 @@ export const metadata = { title: 'Aprovação do vídeo', robots: { index: false
 
 function Fechado({ titulo, texto }: { titulo: string; texto: string }) {
   return (
-    <main className="cliente">
+    <Fora><main className="cliente">
       <div className="cliente__caixa">
         <Marca />
         <h1 className="cliente__titulo">{titulo}</h1>
         <p className="aviso" data-teste="cliente-fechado">{texto}</p>
         <Assina />
       </div>
-    </main>
+    </main></Fora>
   );
 }
 function Marca() {
   return (
-    <div className="cliente__marca">
-      <img className="topo__logo logo-claro" src="/marca/logo_creatMTT_claro.png" alt="creat.MTT" width={128} height={22} />
-      <img className="topo__logo logo-escuro" src="/marca/logo_creatMTT_escuro.png" alt="creat.MTT" width={128} height={22} />
-    </div>
+    <div className="cliente__marca"><LogoFora /></div>
   );
 }
 function Assina() {
@@ -51,12 +49,12 @@ export default async function PaginaCliente({ params }: { params: Promise<{ toke
     return <Fechado titulo="Fora do ar agora" texto="Tente de novo em alguns minutos." />;
   }
   return (
-    <main className="cliente">
+    <Fora><main className="cliente">
       <div className="cliente__caixa">
         <Marca />
         <AprovacaoCliente token={token} inicial={r.dados} />
         <Assina />
       </div>
-    </main>
+    </main></Fora>
   );
 }

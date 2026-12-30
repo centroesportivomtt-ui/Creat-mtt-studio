@@ -13,6 +13,7 @@ type Lista = { trilhas: Som[]; sfx: Som[]; tipos_licenca: Record<string, string>
 
 const tempo = (n?: number) => (typeof n === 'number' ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : '');
 const CURTA: Record<string, string> = { livre: 'livre', propria: 'própria', comprada: 'comprada', gerada_ia: 'gerada por IA' };
+const CLIMA: Record<string, string> = { energetico: 'energético', cinematografico: 'cinematográfico', epico: 'épico', comico: 'cômico', dramatico: 'dramático', misterio: 'mistério', romantico: 'romântico', nostalgico: 'nostálgico', comico_leve: 'cômico leve', tecnologico: 'tecnológico' };
 const curta = (l?: Licenca | null) => (!l ? 'sem licença' : l.atribuicao ? 'com crédito' : CURTA[l.tipo] ?? l.tipo);
 
 export default function Biblioteca() {
@@ -26,6 +27,14 @@ export default function Biblioteca() {
   const som = useRef<HTMLAudioElement | null>(null);
   const [tocando, setTocando] = useState<string | null>(null);
   const [mudo, setMudo] = useState<string | null>(null);      // o que não abriu
+  const [casa, setCasa] = useState<{ trilhas: number; efeitos: number } | null>(null);      // tudo o que o editor tem para usar, além dos que dão para ouvir aqui
+  useEffect(() => {
+    const ler = (u: string) => fetch(`/api/motor/v1/${u}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null), () => null);
+    void Promise.all([ler('acervo?tipo=trilha&itens=false'), ler('saude')]).then(([a, s]) => {
+      const t = Number(a?.totais?.trilha), e = Number(s?.efeitos?.gravacoes);
+      if (t > 0 && e > 0) setCasa({ trilhas: t, efeitos: e });
+    });
+  }, []);
   const parar = useCallback(() => { som.current?.pause(); som.current = null; setTocando(null); }, []);
   useEffect(() => parar, [parar]);
   const ouvir = (s: Som) => {
@@ -54,8 +63,8 @@ export default function Biblioteca() {
   return (
     <div data-teste="biblioteca">
       <div className="resumo pg-resumo" data-teste="biblioteca-resumo">
-        <p className="resumo__frase">{l ? `${trilhas.length} ${trilhas.length === 1 ? 'trilha' : 'trilhas'} e ${efeitos.length} ${efeitos.length === 1 ? 'efeito' : 'efeitos'}` : 'Lendo a biblioteca…'}</p>
-        {l && <p className="resumo__apoio">{naoTocam ? `${naoTocam} ainda não ${naoTocam === 1 ? 'toca' : 'tocam'}: falta licença ou o áudio.` : 'Todos liberados para usar em vídeo de cliente e anúncio.'}</p>}
+        <p className="resumo__frase">{l ? (casa && casa.trilhas >= trilhas.length ? `${casa.trilhas} trilhas e ${casa.efeitos} efeitos no editor` : `${trilhas.length} ${trilhas.length === 1 ? 'trilha' : 'trilhas'} e ${efeitos.length} ${efeitos.length === 1 ? 'efeito' : 'efeitos'}`) : 'Lendo a biblioteca…'}</p>
+        {l && <p className="resumo__apoio">{naoTocam ? `${naoTocam} ainda não ${naoTocam === 1 ? 'toca' : 'tocam'}: falta licença ou o áudio.` : 'Todos liberados para usar em vídeo de cliente e anúncio.'}{casa && casa.trilhas > trilhas.length ? ` Aqui dá para ouvir ${trilhas.length} trilhas e ${efeitos.length} efeitos.` : ''}</p>}
       </div>
       <div className="segmentos pg-segmentos" role="group" aria-label="Mostrar">
         <button type="button" className="pg-alvo" aria-pressed={ver === 'trilha'} onClick={() => { parar(); setVer('trilha'); }} data-teste="bib-ver-trilhas"><span className="chip">Trilhas</span></button>
@@ -74,7 +83,7 @@ export default function Biblioteca() {
                 {s.dur ? <span className="pg-contador">{tempo(s.dur)}</span> : null}
                 {s.pode_tocar ? <span>pode tocar</span> : <span className="pg-som__nao">não toca: {s.problema ?? 'áudio não encontrado'}</span>}
                 {mudo === `${s.tipo}/${s.id}` && <span className="pg-som__nao" role="alert">não consegui abrir</span>}
-                {s.tipo === 'sfx' ? <span>{s.id}</span> : s.clima ? <span>{s.clima}</span> : null}
+                {s.tipo === 'sfx' ? <span>{s.id}</span> : s.clima ? <span>{CLIMA[s.clima] ?? s.clima.replace(/_/g, ' ')}</span> : null}
               </span>
             </span>
             <span className="pg-licenca">{curta(s.licenca)}</span>

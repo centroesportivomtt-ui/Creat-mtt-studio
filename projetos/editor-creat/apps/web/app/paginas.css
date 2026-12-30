@@ -214,7 +214,7 @@ button.linha[disabled] { cursor: not-allowed; }
 .pg-logo { grid-column: 1; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--raio-1); background: var(--cor-superficie-2); overflow: hidden; }
 .pg-logo img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
 .pg-logo span { font: 900 var(--t-apoio)/1 var(--fonte-marca); color: var(--cor-tinta-2); }
-.pg-etiqueta { display: inline-block; font: 700 var(--t-dado)/1.2 var(--fonte-dado); letter-spacing: .06em; text-transform: uppercase; color: var(--cor-tinta-2); }
+.pg-etiqueta { display: inline-block; font: 600 var(--t-dado)/1.2 var(--fonte-dado); color: var(--cor-tinta-2); }
 /* só dentro da gaveta: o xadrez que confere se o fundo é transparente de verdade */
 .pg-xadrez {
   display: grid; place-items: center; width: 128px; aspect-ratio: 1; border-radius: var(--raio-1); overflow: hidden;

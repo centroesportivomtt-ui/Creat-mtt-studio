@@ -3,7 +3,7 @@ import Novidades from '@/componentes/Novidades';
 import { ATUALIZACOES } from '@/lib/atualizacoes';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Atualizações' };
+export const metadata = { title: "Novidades" };
 
 // Atualizações (redesenho, seção 5.7): em cima, o que a pesquisa da semana instalou (com Desfazer); embaixo, o que mudou
 // no próprio editor, uma linha por entrega, recolhida (tocar abre a lista).
@@ -11,7 +11,7 @@ export default function Atualizacoes() {
   const [fila, ...entregues] = ATUALIZACOES[0]?.data === 'Próximas' ? ATUALIZACOES : [null, ...ATUALIZACOES];
   return (
     <main className="pagina">
-      <div className="pg-cabeca"><h1 className="pg-titulo">Atualizações</h1></div>
+      <div className="pg-cabeca"><h1 className="pg-titulo">Novidades</h1></div>
       <Novidades />
       <section className="pg-secao" aria-labelledby="c-mudou">
         <h2 className="pg-secao__titulo" id="c-mudou">O que mudou no editor</h2>

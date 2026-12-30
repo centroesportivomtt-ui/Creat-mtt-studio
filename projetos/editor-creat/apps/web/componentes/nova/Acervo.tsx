@@ -49,7 +49,7 @@ export default function Acervo() {
 
   return (
     <main className="pagina nv-pg" data-teste="acervo">
-      <h1 className="nv-pg__titulo">Acervo</h1>
+      <h1 className="nv-pg__titulo">Filtros e legendas</h1>
       {tipos && (
         <p className="nv-pg__lead">{plural(n('lut'), 'filtro de cor', 'filtros de cor')}, {plural(n('textura'), 'textura', 'texturas')}, {plural(n('legenda'), 'estilo de legenda', 'estilos de legenda')} e {plural(n('trilha'), 'trilha da casa', 'trilhas da casa')}.</p>
       )}

@@ -26,6 +26,7 @@ function nomeComTipo(f: Funcao) {
   const tipo = f.tipo_nome ? naLinguaDoDono(f.tipo_nome) : '';
   return <>{nome}{tipo && !nome.toLowerCase().includes(tipo.toLowerCase()) ? <span className="nv-pg__meta"> · {tipo}</span> : null}</>;
 }
+const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const NOTA = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export default function Ferramentas() {
@@ -66,27 +67,27 @@ export default function Ferramentas() {
 
       {gasto && (
         <section className="nv-pg__secao" aria-labelledby="t-gasto">
-          <h2 className="nv-pg__subtitulo" id="t-gasto">GASTO NESTE MÊS</h2>
+          <h2 className="nv-pg__subtitulo" id="t-gasto">Gasto com as plataformas neste mês</h2>
           <p className="nv-pg__corpo">{usd(gasto.total_usd)}{gasto.estimado_usd ? ` · ${usd(gasto.estimado_usd)} ainda estimado` : ''}{typeof gasto.usos === 'number' ? ` · ${gasto.usos} usos` : ''}</p>
           <ul className="nv-pg__lista">
             {(gasto.por_ferramenta ?? []).filter((x) => x.custo_usd > 0).map((x) => (
               <li key={x.id} className="nv-pg__linha"><p className="nv-pg__nome">{curto(x.nome)}</p><p className="nv-pg__meta">{usd(x.custo_usd)} · {x.usos} {x.usos === 1 ? 'uso' : 'usos'}</p></li>
             ))}
           </ul>
-          <p className="nv-pg__apoio">O saldo de cada plataforma ainda não chega a esta página.</p>
+          <p className="nv-pg__apoio">Só as ferramentas desta lista. A conta inteira, com o cérebro, está em <Link className="nv-link" href="/gastos">Gastos do mês</Link>.</p>
         </section>
       )}
 
       {painel?.funcoes && painel.funcoes.length > 0 && (
         <section className="nv-pg__secao" aria-labelledby="t-funcoes">
-          <h2 className="nv-pg__subtitulo" id="t-funcoes">A ESCOLHIDA DE CADA FUNÇÃO</h2>
+          <h2 className="nv-pg__subtitulo" id="t-funcoes">A escolhida de cada função</h2>
           <ul className="nv-pg__lista">
             {painel.funcoes.map((f) => (
               <li key={f.funcao} className="nv-pg__linha nv-pg__funcao">
                 <div>
-                  <p className="nv-pg__nome">{naLinguaDoDono(f.nome)}</p>
+                  <p className="nv-pg__nome">{maiuscula(naLinguaDoDono(f.nome))}</p>
                   <p className="nv-pg__corpo">{nomeComTipo(f)}</p>
-                  {f.porque && <p className="nv-pg__frase">{naLinguaDoDono(f.porque)}</p>}
+                  {f.porque && <details className="nv-pg__porque"><summary>Por quê</summary><p className="nv-pg__frase">{naLinguaDoDono(f.porque)}</p></details>}
                 </div>
                 {typeof f.nota === 'number' && (
                   <p className="nv-pg__nota" data-medida={f.medida ? 'sim' : 'nao'}>
@@ -101,7 +102,7 @@ export default function Ferramentas() {
       )}
 
       <section className="nv-pg__secao" aria-labelledby="pedidos" id="pedidos-secao">
-        <h2 className="nv-pg__subtitulo" id="pedidos">PEDIDOS PARA AS SUAS PLATAFORMAS</h2>
+        <h2 className="nv-pg__subtitulo" id="pedidos">Pedidos para as suas plataformas</h2>
         <p className="nv-pg__apoio">Quando a melhor ferramenta é uma conta sua, o pedido entra nesta fila e a equipe gera lá. fal e Higgsfield já têm o seu pode permanente; nas outras, autorize pela conversa.</p>
         {fila && !abertos.length && <p className="nv-pg__corpo">Nenhum pedido esperando agora.</p>}
         <ul className="nv-pg__lista">
@@ -114,7 +115,7 @@ export default function Ferramentas() {
           ))}
         </ul>
       </section>
-      <p><Link className="nv-link" href="/acervo">Ver o acervo ›</Link></p>
+      <p><Link className="nv-link" href="/acervo">Ver filtros e legendas ›</Link></p>
     </main>
   );
 }

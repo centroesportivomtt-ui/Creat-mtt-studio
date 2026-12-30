@@ -259,7 +259,7 @@ try {
   ok('voltou dela: a folha não reabre', !(await aberta('folha-a')));
   await p.tap('[data-abre]'); await espera('folha-a', true); await dormir(400);
   await p.getByRole('link', { name: 'Clientes e logos' }).tap(); await p.waitForURL(`${B}/clientes`, { timeout: 10000 }).catch(() => {});
-  ok('link dentro da folha navega e o topo volta', rota() === '/clientes' && await p.locator('header.topo').isVisible(), rota());
+  ok('link dentro da folha navega e o topo volta', rota() === '/clientes' && await p.locator('.lp-dentro__topo').isVisible(), rota());
   ok('folha: console limpo', p.erros.length === 0, p.erros.slice(0, 3).join(' | '));
 
   // ---------- 3. o risco ----------

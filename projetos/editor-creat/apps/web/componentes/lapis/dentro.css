@@ -1,0 +1,48 @@
+/* AS PÁGINAS DE DENTRO no desenho do lápis. Nada aqui desenha página nova: troca letra, cor, raio e topo do que já existe.
+   Os tokens entram no :root (e não na moldura) porque as gavetas moram fora dela. */
+:root:has(.lp-dentro) {
+  --lapis: #E8261C; --tinta: var(--cor-tinta);
+  --fonte-texto: 'Familjen', system-ui, sans-serif; --fonte-dado: 'Familjen', system-ui, sans-serif; --fonte-marca: 'Familjen', system-ui, sans-serif;
+  --t-dado: 15px;
+  --raio-2: 14px; --raio-3: 22px;
+  --altura-nav: 0px; --altura-topo: 52px; --largura: 760px;
+  --cor-fundo: #100F0E; --cor-superficie: #1B1917; --cor-superficie-2: #292623; --cor-linha: #3A3631; --cor-tinta: #F5F2EC; --cor-tinta-2: #ADA79D; --cor-tinta-3: #ADA79D;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-tema='escuro']):has(.lp-dentro) { --cor-fundo: #F1F0EC; --cor-superficie: #FFFFFF; --cor-superficie-2: #E4E2DC; --cor-linha: #D0CDC5; --cor-tinta: #141312; --cor-tinta-2: #625E56; --cor-tinta-3: #625E56; }
+}
+:root[data-tema='claro']:has(.lp-dentro) { --cor-fundo: #F1F0EC; --cor-superficie: #FFFFFF; --cor-superficie-2: #E4E2DC; --cor-linha: #D0CDC5; --cor-tinta: #141312; --cor-tinta-2: #625E56; --cor-tinta-3: #625E56; }
+
+.lp-dentro { min-height: 100dvh; background: var(--cor-fundo); color: var(--cor-tinta); font: 400 17px/1.4 var(--fonte-texto); }
+.lp-dentro__topo { position: sticky; top: 0; z-index: var(--z-topo); background: var(--cor-fundo); display: flex; align-items: center; justify-content: space-between;
+  width: min(100%, var(--largura)); margin: 0 auto; min-height: calc(52px + var(--seguro-cima)); padding: calc(var(--seguro-cima) + 4px) var(--margem) 4px calc(var(--margem) - 10px); }
+.lp-dentro__volta { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding-right: 10px; font-weight: 600; font-size: 17px; color: inherit; text-decoration: none; }
+.lp-dentro__logo { display: grid; place-items: center; min-height: 44px; }
+.lp-dentro__logo .lp-logo { height: 20px; }
+
+/* página: o título no tamanho das telas do lápis, e o respiro sem a barra de baixo */
+.lp-dentro .pagina { padding-top: 10px; padding-bottom: calc(48px + var(--seguro-baixo)); }
+.lp-dentro :is(.pg-titulo, .nv-pg__titulo) { font: 700 28px/1.1 var(--fonte-texto); letter-spacing: -.01em; }
+.lp-dentro .pg-cabeca { padding: 0 0 14px; }
+/* número e etiqueta deixam de ser letra de máquina em caixa alta: a casa tem uma letra só */
+:root:has(.lp-dentro) :is(.linha__valor, .selo, .chip, .t-dado, .pg-contador, .sobretitulo, .nv-mono) { letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+
+/* Ferramentas e Filtros: a margem e a largura das outras; cartão vira linha limpa */
+.lp-dentro .nv-pg { max-width: var(--largura); padding: 10px var(--margem) calc(48px + var(--seguro-baixo)); }
+.lp-dentro .nv-pg__titulo { margin: 0 0 14px; }
+.lp-dentro .nv-pg__meta, .lp-dentro .nv-pg__uso, .lp-dentro .nv-pg__nota span { font-size: 15px; }
+.lp-dentro .nv-pg__meta { font-weight: 500; }
+.nv-pg__porque summary { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; font-weight: 600; color: var(--cor-tinta-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; list-style: none; }
+.nv-pg__porque summary::-webkit-details-marker { display: none; }
+@media (min-width: 1024px) { .lp-dentro .nv-pg__grade { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* de fora: sem topo; a logo abre a página */
+.lp-fora__logo { display: block; }
+.lp-fora__logo .lp-logo { height: 27px; }
+.lp-fora .pg-entrar { place-items: start center; padding-top: calc(clamp(20px, 6dvh, 72px) + var(--seguro-cima)); }
+.lp-fora .pg-entrar__bloco { gap: 0; }
+.lp-fora .lp-manda { margin: clamp(18px, 5dvh, 48px) 0 clamp(34px, 6dvh, 56px); }
+.lp-fora input.campo { min-height: 56px; font-size: 18px; }
+.lp-fora .pg-entrar .botao { min-height: 56px; font-size: 18px; }
+.lp-fora .cliente__titulo { font-family: var(--fonte-display); }
+.lp-fora .cliente__marca { margin-bottom: clamp(18px, 4dvh, 36px); }

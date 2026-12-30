@@ -13,12 +13,12 @@ import { estadoDaTela, type Tela } from '@/lib/telaNova';
 import { diaCurto, horaCurta, midia, plural, useNoAparelho } from '@/lib/textoLapis';
 import type { ProjetoLapisDados } from '@/lib/useProjetoVivo';
 import Ajustes from './Ajustes';
+import Cartaz from './Cartaz';
 import Casca, { avisa } from './Casca';
 import Folha from './Folha';
 import Icone from './Icone';
 import Logo from './Logo';
 import { Escolher } from './pedir/Videos';
-import { CERA } from './Tracos';
 import './pedir.css';
 
 const ETAPAS = 4;
@@ -80,7 +80,7 @@ const Tres = ({ titulo, l }: { titulo: string; l: Capa[] }) => (l.length ? <><h2
 function Vazia() {
   return (
     <div className="lp-vazia" data-teste="casa-limpa">
-      <h1>Manda o vídeo que <span>eu edito<svg viewBox="0 0 300 26" preserveAspectRatio="none" aria-hidden="true" style={{ filter: `url(#${CERA})` }}><path pathLength="100" d="M4 15C70 5 180 4 296 10 220 12 120 15 58 22" /></svg></span></h1>
+      <Cartaz />
       <ol>
         <li><b>Escolha os vídeos</b><span>Do celular, um ou vários.</span></li>
         <li><b>Fale como quer o filme</b><span>Do seu jeito, por voz ou escrito.</span></li>

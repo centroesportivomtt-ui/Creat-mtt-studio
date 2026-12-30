@@ -164,7 +164,7 @@ function FichaMarca({ slug, m, aoMudar }: { slug: string; m: Marca | null; aoMud
           {m?.logo
             ? <>Logo cadastrada{med?.w ? ` · ${med.w} × ${med.h} px` : ''}{med?.alfa === true ? ' · fundo transparente' : med?.alfa === false ? ' · fundo cheio' : ''}. O fecho dos filmes de {nome} assina com ela.</>
             : slug === 'creat-mtt' ? <>A marca da casa: sem cliente no pedido, o fecho já assina com a creat.MTT.</>
-              : <>Sem logo: o fecho dos filmes de {nome} sai com a marca da creat.MTT. Mande PNG com fundo transparente, de 512 a 2048 px.</>}
+              : <>Sem a logo, o editor para e pede o arquivo antes de fechar o filme de {nome}. Mande PNG com fundo transparente, de 512 a 2048 px.</>}
         </p>
       </div>
       <div className="pg-acoes">

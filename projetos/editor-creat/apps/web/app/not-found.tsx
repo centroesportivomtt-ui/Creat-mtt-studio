@@ -1,5 +1,6 @@
 import './paginas.css';
 import Link from 'next/link';
+import Fora from '@/componentes/lapis/Fora';
 
 export const metadata = { title: 'Corte perdido' };
 
@@ -7,7 +8,7 @@ export const metadata = { title: 'Corte perdido' };
 // lápis (o X da mão do montador, parado), a frase e o botão âmbar, juntos, sem meia tela vazia no meio.
 export default function NaoEncontrado() {
   return (
-    <main className="pg-perdido">
+    <Fora><main className="pg-perdido">
       <span className="pg-perdido__pelicula" aria-hidden="true">
         <span className="pg-perdido__quadro" />
         <span className="pg-perdido__quadro">
@@ -20,7 +21,7 @@ export default function NaoEncontrado() {
       </span>
       <h1 className="pg-titulo">Corte perdido</h1>
       <p className="pg-nota">Essa página não existe.</p>
-      <Link className="botao botao--vez" href="/projetos">Voltar aos projetos</Link>
-    </main>
+      <Link className="botao botao--vez" href="/projetos">Voltar para Filmes</Link>
+    </main></Fora>
   );
 }

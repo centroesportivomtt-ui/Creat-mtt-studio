@@ -5,10 +5,23 @@ export type Atualizacao = { data: string; titulo: string; itens: string[] };
 export const ATUALIZACOES: Atualizacao[] = [
   {
     data: 'Próximas',
-    titulo: 'Na fila da engenharia (código a construir)',
+    titulo: 'Na fila para construir',
     itens: [
       'Trocar a senha dos três logins por uma forte.',
       'Calibrar as conferências novas (estabilização, fundo da voz, contraste, logo parada) em filmes reais antes de deixá-las segurar a entrega.',
+    ],
+  },
+  {
+    data: '30/12/2026',
+    titulo: 'Editor de cara limpa',
+    itens: [
+      'Tela inicial nova: "Manda o vídeo que eu edito", três passos e um botão.',
+      'Os filmes antigos saíram da lista sem apagar nada. Estão em Ajustes, em "Filmes guardados".',
+      'Botão Guardar: tira da lista qualquer filme pronto ou parado, e o mesmo botão devolve.',
+      'Ferramentas, Filtros e legendas, Trilhas, Caderno, Clientes, Gastos e Sistema no mesmo desenho das outras telas.',
+      'Corte da fala: o editor tira gaguejo, começo errado e frase repetida sem comer o fim da frase.',
+      'Imagem de apoio entra na palavra certa e não sai antes de a palavra terminar.',
+      'Cérebro no Gemini 4 Carbon. Se uma conta fica sem crédito, o editor segue com a outra sozinho.',
     ],
   },
   {

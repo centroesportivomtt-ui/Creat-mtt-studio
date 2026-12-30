@@ -1,0 +1,7 @@
+/* o cartaz ocupa a largura do celular; serve dentro e fora da Casca, por isso não usa os tokens dela */
+.lp-filmes .lp-manda, .lp-manda { font: 400 clamp(50px, min(19.5vw, 10.4dvh), 84px)/1.15 'Anton', 'Impact', sans-serif; letter-spacing: -.005em; text-transform: uppercase; text-wrap: initial; margin: 0; padding-top: .12em; }
+.lp-manda span { position: relative; display: inline-block; white-space: nowrap; }
+.lp-manda svg { position: absolute; left: -2%; bottom: -.2em; width: 104%; height: .28em; overflow: visible; }
+.lp-manda path { fill: none; stroke: #E8261C; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100 400; animation: lp-sublinha .75s cubic-bezier(.22, 1, .36, 1) .35s backwards; }
+@keyframes lp-sublinha { from { stroke-dasharray: 0 400; } }
+@media (prefers-reduced-motion: reduce) { .lp-manda path { animation: none; } }
