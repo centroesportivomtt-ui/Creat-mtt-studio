@@ -84,6 +84,28 @@ def test_pedido_do_comeco_numa_linha_so():
     assert [i["tipo"] for i in T.ler(t)] == ["titulo", "calendario", "relogio", "redes"]
 
 
+@pytest.mark.parametrize("texto,tipos", [
+    ('Quero o título "OFERTA DO DIA" e o calendário "FECHADO DOMINGO"', ["titulo", "calendario"]),
+    ('Quero o título "OFERTA DO DIA" e a barra com instagram e tiktok "@loja"', ["titulo", "redes"]),
+    ('Quero um título "OFERTA DO DIA" e calendário "FECHADO DOMINGO"', ["titulo", "calendario"]),
+    ('Quero um card "ENTREGA HOJE", com ícone de caminhão', ["aviso"])])
+def test_cada_texto_fica_com_o_elemento_dele(texto, tipos):
+    its = T.ler(texto)
+    assert [i["tipo"] for i in its] == tipos and its[0]["texto"] in ("OFERTA DO DIA", "ENTREGA HOJE") and all(i["texto"] != "OFERTA DO DIA" for i in its[1:])
+
+
+@pytest.mark.parametrize("texto", ['faz o título "OFERTAS" durar mais', 'bota o título "OFERTAS" embaixo', 'coloca o título "OFERTAS" em vermelho', 'quero o selo "NOVO" piscando'])
+def test_ajuste_que_cita_o_que_ja_esta_na_tela(texto):
+    d = {}
+    t = 'Título: "OFERTAS DE NATAL LOJA AZUL"\nColoca um selo "NOVO" na tela'
+    PED.registrar(d, t, PED.ler(t, inicial=True), de=None, antes=None)
+    PED.registrar(d, texto, PED.ler(texto), de="v1", antes={"gancho": "OFERTAS DE / *NATAL*"})
+    assert [v["texto"] for v in PED.telas_vivas(d["pedidos"])] == ["OFERTAS DE NATAL LOJA AZUL", "NOVO"]
+    t = 'muda o título para "OFERTAS"'
+    PED.registrar(d, t, PED.ler(t), de="v1", antes=None)
+    assert "OFERTAS" in [v["texto"] for v in PED.telas_vivas(d["pedidos"])] and len(PED.telas_vivas(d["pedidos"])) == 2
+
+
 def test_serie_nao_leva_o_titulo_de_um_filme_para_o_outro():
     d = {}
     PED.registrar(d, PEDIDO, PED.ler(PEDIDO, inicial=True), de=None, antes=None)

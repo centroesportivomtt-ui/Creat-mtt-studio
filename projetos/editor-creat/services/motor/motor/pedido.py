@@ -442,6 +442,9 @@ def registrar(dados: dict, texto: str, leitura: dict, *, de: str | None, antes: 
     lista = dados.setdefault("pedidos", [])
     if not isinstance(lista, list):
         lista = dados["pedidos"] = []
+    if de:                                                 # ajuste: o texto citado que já está na tela não vira elemento (nem encurta o título)
+        escritos = [str((antes or {}).get("gancho") or "").replace("*", ""), *(str(v.get("texto") or "") for v in telas_vivas(lista))]
+        leitura["itens"] = [i for i in leitura.get("itens") or [] if i.get("campo") != "tela" or not TELAS.ja_no_filme(i["valor"], escritos)]
     novos = {i["id"] for i in leitura.get("itens") or []}
     for p in lista:
         for i in p.get("itens") or []:

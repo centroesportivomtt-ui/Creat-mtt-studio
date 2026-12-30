@@ -58,7 +58,7 @@ _PALAVRA_TIPO = {"titulo": r"titulos?", "calendario": r"calendario", "relogio": 
                  "redes": r"barra|icones? d[ae]s? redes|redes sociais", "aviso": r"(?!)"}
 
 
-def _frases(texto: str) -> list[str]:
+def _frases(texto: str, inicial: bool = True) -> list[str]:
     """Linha a linha; dentro da linha, frase a frase, sem partir o que está entre aspas."""
     out = []
     for linha in str(texto or "").splitlines():
@@ -69,20 +69,24 @@ def _frases(texto: str) -> list[str]:
             ini = m.end()
         partes.append(linha[ini:])
         rot = _ROTULO.match(linha)
-        soltas = [q for p in partes for q in _por_elemento(p)]
+        soltas = [q for p in partes for q in _por_elemento(p, inicial)]
         out += [(f"[{rot[1]}] " if rot and k and p.strip() else "") + p for k, p in enumerate(soltas) if p.strip()]
     return out
 
 
-_OUTRO = re.compile(r"(?:,?\s+e\s+|,\s+)(?=(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:com )?(?:um |uma )(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo)\b)")
+_NOVO = r"(?:no (?:final|fim|fecho)\W+|depois\W+|tambem\W+)?(?:com )?(?P<art>um |uma |o |a )?(?:barra|cartao|card|icones?|titulo|calendario|relogio|selo|tag|texto)\b"
+_OUTRO = re.compile(r"(?:,?\s+e\s+|,\s+)(?=" + _NOVO + ")")
 
 
-def _por_elemento(frase: str) -> list[str]:
+def _por_elemento(frase: str, inicial: bool = True) -> list[str]:
     """«um título "OFERTA DO DIA" e no final uma barra com as redes»: dois elementos numa frase só viram dois pedaços."""
     n, ini, out = _n(frase), 0, []
     if len(n) != len(frase):
         return [frase]
     for m in _OUTRO.finditer(n):
+        resto = frase[m.end():]
+        if not ((_aspas(resto) if inicial else m["art"] in ("um ", "uma ")) or sum(r in n[m.end():] for r in REDES) >= 2):
+            continue                                       # no começo separa o que traz o próprio texto (ou as redes); no ajuste, só o elemento NOVO
         if _GRAFICO.search(n[ini:m.start()]) and _aspas(frase[ini:m.start()]):
             out.append(frase[ini:m.start()])
             ini = m.end()
@@ -125,7 +129,7 @@ def _tipo(n: str, frase: str, aspas: list[str]) -> str | None:
 def ler(texto: str | None, inicial: bool = True) -> list[dict]:
     """[{tipo, texto, linhas..., redes}] na ordem do pedido. Frase sem elemento gráfico, seção de legenda ou de corte e frase que NEGA ficam fora."""
     out, vistos = [], set()
-    for frase in _frases(texto or ""):
+    for frase in _frases(texto or "", inicial):
         n = _n(_ASPAS.sub(" ", frase))
         aspas = _aspas(frase)
         g = _GRAFICO.search(n)
@@ -169,6 +173,8 @@ def ler(texto: str | None, inicial: bool = True) -> list[dict]:
                 v["icone"] = m[1]
         if any(x["tipo"] == "titulo" for x in out) and tipo == "titulo":
             v["tipo"] = "aviso"                            # um título de abertura só
+        if not inicial and _TROCA.search(n):
+            v["troca"] = True
         ch = (v["tipo"], _n(v["texto"]))
         if ch not in vistos:
             vistos.add(ch)
@@ -188,6 +194,12 @@ def itens(texto: str | None, inicial: bool = True) -> list[dict]:
     chaves = [{"id": "palavras_chave", "texto": "Legenda com cor só em: " + ", ".join(ch), "tipo": "restricao", "campo": "chaves", "possivel": True,
                "valor": ch, **({"soma": True} if re.search(r"\b(?:tambem|alem d\w+|mais)\b", _n(_ASPAS.sub(" ", texto or ""))) and not inicial else {})}] if ch else []
     return chaves + [{"id": f"tela_{k + 1}", "texto": rotulo(v), "tipo": "restricao", "campo": "tela", "possivel": True, "valor": v} for k, v in enumerate(ler(texto, inicial))]
+
+
+def ja_no_filme(v: dict, escritos: list[str]) -> bool:
+    """Ajuste que só CITA o que já está na tela («faz o título "OFERTAS" durar mais»): não é elemento novo nem título mais curto."""
+    alvo = _toks(v.get("texto"))
+    return bool(alvo) and not v.get("troca") and any(" ".join(alvo) in " ".join(_toks(e)) for e in escritos)
 
 
 def negados(texto: str | None, telas: list[dict]) -> list[int]:
