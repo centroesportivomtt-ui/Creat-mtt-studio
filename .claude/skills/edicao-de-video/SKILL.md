@@ -20,6 +20,10 @@ A reação esperada de quem assiste é "como eles conseguiram fazer isso?". Todo
 - **Música com ducking** sob a fala, sound design nas transições.
 - Transições criativas e tipografia cinematográfica onde servirem à história, não por enfeite.
 
+## Stories não são Reels (ordem do dono, 31/12)
+
+Antes de editar ou publicar qualquer story, ler [`stories.md`](stories.md): é a base do estudo. Em resumo: estudo antes, aplicação depois; story de até 60 s com começo, meio e fim ligados; abre pela frase mais forte; capítulos escritos; termina com pergunta; sem capa animada nem cartela de Reels; medir 24 h depois.
+
 ## 0. O pedido, em 5 linhas
 
 Antes de tocar no material, escreva: **EMPRESA** (para quem é: creat.MTT, Creat Nuvem, o nome do cliente), **NOME DO VÍDEO**, **objetivo** (anúncio que vende um produto, Reel de marca, bastidor), **para quem** (o padrão é o desconhecido de outra cidade que chega por anúncio) e **próximo passo** que o vídeo pede. Se for anúncio: a oferta passa na `calculadora-de-oferta`? Vídeo bom vendendo oferta que não fecha a conta é dinheiro jogado fora; diga isso antes de editar. Verba só em produto (regra 8 do dono).
