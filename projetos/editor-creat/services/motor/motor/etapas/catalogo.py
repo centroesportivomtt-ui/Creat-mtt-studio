@@ -353,6 +353,10 @@ def _texto(cat: dict, nivel: int, palavras_pedido: set[str], protegidas=frozense
               *([f"# {cat['banco_musicas']}"] if cat.get("banco_musicas") else []),
               "# C=clipe (arquivo \"nome\" dur · câmera · pessoas · ambientes · resumo) · M=momento t0-t1 tipo nota(1-5) desc ♥emoção(estado·energia 1-5·detalhe; AUGE=ponto forte) · "
               "F=fala t0-t1 FALANTE e.energia «texto». Tempos em s da fonte. Use só estes ids."]
+    from motor.etapas import show as SHOW
+    if SHOW.achar(cat):                                       # 31/12: o som do filme é o da apresentação (etapas/show.py)
+        linhas.append("# SHOW AO VIVO: o som do filme é o da própria apresentação, numa passagem contínua que o editor escolhe. As falas aqui são letra de música: "
+                      "não use fala, trilha nem efeito sonoro (`sem_fala`: true). Títulos curtos sobre quem se apresenta e a festa, que sirvam para qualquer passagem.")
     com_mov = [c for c in cl if c.get("movimento")]
     if com_mov:                                       # pedido do dono: foco nos vídeos de mais alta qualidade
         melhores = [c for c in sorted(com_mov, key=lambda c: (-_qualidade(c), c["id"])) if _qualidade(c) >= 0.5][:6]

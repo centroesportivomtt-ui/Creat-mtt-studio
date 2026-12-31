@@ -158,3 +158,46 @@ def test_falha_do_envio_avisa_em_portugues_simples_uma_vez(con, dados, tmp_path,
     assert "cheio" in DB.frase_da_falha("quota") and "Se o Dropbox estiver cheio" in DB.frase_da_falha("tempo esgotado")
     d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
     assert d["dropbox"]["falhas_avisadas"] == ["v19"] and not d["dropbox"].get("enviados")
+
+
+CASA = "https://www.dropbox.com/request/casaCASA99887766"
+
+
+def _entregue(con):
+    con.execute("INSERT INTO versoes (id, projeto, estado, criado) VALUES ('v19','p1','entregue',?)", (banco.agora_iso(),))
+
+
+def test_projeto_sem_endereco_vai_para_a_pasta_da_casa(con, dados, tmp_path, monkeypatch):
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    _projeto(con, {}), _entregue(con)
+    urls = []
+    monkeypatch.setattr(backup, "enviar", lambda cfg, a, url, **k: (urls.append(url), (True, "ok"))[1])
+    assert obter("dropbox")(_ctx(con, tmp_path))["versao"] == "v19"
+    assert urls == [CASA]
+
+
+def test_endereco_da_casa_invalido_ou_entrega_desligada_nao_envia(con, dados, tmp_path, monkeypatch):
+    from motor.etapas.dropbox import pedido_do
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", "https://exemplo.com/x")
+    assert pedido_do({}) == ""
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    assert pedido_do({"desligado": True}) == "" and pedido_do({"pedido": URL}) == URL and pedido_do(None) == CASA
+
+
+def test_pasta_do_projeto_cheia_usa_a_da_casa(con, dados, tmp_path, monkeypatch):
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    _projeto(con, {"dropbox": {"pedido": URL}}), _entregue(con)
+    urls = []
+    monkeypatch.setattr(backup, "enviar", lambda cfg, a, url, **k: (urls.append(url), (url == CASA, "over_quota"))[1])
+    assert obter("dropbox")(_ctx(con, tmp_path))["versao"] == "v19"
+    assert urls == [URL, CASA]
+
+
+def test_falha_que_nao_e_espaco_nao_muda_de_pasta(con, dados, tmp_path, monkeypatch):
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    _projeto(con, {"dropbox": {"pedido": URL}}), _entregue(con)
+    urls = []
+    monkeypatch.setattr(backup, "enviar", lambda cfg, a, url, **k: (urls.append(url), (False, "tempo esgotado"))[1])
+    with pytest.raises(RuntimeError):
+        obter("dropbox")(_ctx(con, tmp_path))
+    assert urls == [URL]

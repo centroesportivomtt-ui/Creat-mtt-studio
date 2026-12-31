@@ -33,6 +33,19 @@ from motor.etapas import ErroDefinitivo, ainda_e_minha, etapa
 REMETENTE_PADRAO = "creat.MTT"
 
 
+def pedido_padrao() -> str:
+    """31/12 (pedido do dono: o outro Dropbox, que tem espaço): a pasta de todo filme que não tem endereço próprio. O endereço vive só
+    na hospedagem (EDITOR_DROPBOX_PEDIDO), nunca no repositório."""
+    url = (os.environ.get("EDITOR_DROPBOX_PEDIDO") or "").strip()
+    return url if backup.PEDIDO_OK.match(url) else ""
+
+
+def pedido_do(db: dict | None) -> str:
+    """O endereço do projeto; sem ele, o da casa. Quem desligou a entrega neste projeto não recebe nada."""
+    db = db or {}
+    return "" if db.get("desligado") else str(db.get("pedido") or pedido_padrao())
+
+
 def sem_acento(texto: str, limite: int = 80) -> str:
     """Nome de arquivo que a solicitação do Dropbox aceita: sem acento, sem caractere proibido, espaços simples."""
     t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
@@ -167,7 +180,7 @@ def etapa_dropbox(ctx) -> dict:
     import json
     dados = json.loads(r["dados"] or "{}")
     cfg_db = dados.get("dropbox") or {}
-    url = cfg_db.get("pedido") or ""
+    url = pedido_do(cfg_db)
     if not backup.PEDIDO_OK.match(url):
         return {"pulado": "sem endereço do Dropbox no projeto"}
     if (cfg_db.get("enviados") or {}).get(v) and not (ctx.job.get("entrada") or {}).get("de_novo"):
@@ -205,6 +218,10 @@ def etapa_dropbox(ctx) -> dict:
             arquivos.append(str(destino))
         ainda_e_minha(ctx)
         ok, linha = backup.enviar(ctx.cfg, arquivos, url, remetente=remetente)
+        reserva = pedido_padrao()
+        if not ok and _SEM_ESPACO.search(linha or "") and reserva and reserva != url:      # a pasta do projeto está cheia: vai para a da casa
+            ainda_e_minha(ctx)
+            ok, linha = backup.enviar(ctx.cfg, arquivos, reserva, remetente=remetente)
         if not ok:
             avisar_falha(ctx, p, v, linha)
             raise RuntimeError(f"envio ao Dropbox falhou: {linha[-300:]}")

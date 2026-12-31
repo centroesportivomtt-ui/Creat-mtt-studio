@@ -622,14 +622,17 @@ def configurar_dropbox(pid: str, corpo: DropboxProjeto):
             if url:
                 db.update(pedido=url, nome=(corpo.nome or "").strip() or db.get("nome"), remetente=(corpo.remetente or "").strip() or db.get("remetente"),
                           empresa=(corpo.empresa or "").strip() or db.get("empresa"))
+                db.pop("desligado", None)
             else:
                 db.pop("pedido", None)
+                db["desligado"] = True          # 31/12: sem isto, o endereço da casa religaria a entrega que o dono desligou
         d = banco.atualizar_dados(con, pid, mexer)
         return _resumo_dropbox(d.get("dropbox") or {})
 
 
 def _resumo_dropbox(db: dict) -> dict:
-    return {"ligado": bool(db.get("pedido")), "nome": db.get("nome"), "remetente": db.get("remetente"), "empresa": db.get("empresa"),
+    from motor.etapas.dropbox import pedido_do
+    return {"ligado": bool(pedido_do(db)), "nome": db.get("nome"), "remetente": db.get("remetente"), "empresa": db.get("empresa"),
             "enviados": db.get("enviados") or {}, "mover_para_antigas": db.get("mover_para_antigas") or []}
 
 
@@ -661,7 +664,8 @@ def mandar_dropbox(pid: str, v: str, forcar: bool = False):
         r = con.execute("SELECT dados FROM projetos WHERE id=?", (pid,)).fetchone()
         if r is None:
             raise HTTPException(404, "projeto não encontrado")
-        if not ((json.loads(r["dados"] or "{}").get("dropbox") or {}).get("pedido")):
+        from motor.etapas.dropbox import pedido_do
+        if not pedido_do(json.loads(r["dados"] or "{}").get("dropbox")):
             raise HTTPException(409, "este projeto ainda não tem o endereço do Dropbox (PUT /projetos/{pid}/dropbox)")
         est = con.execute("SELECT estado FROM versoes WHERE projeto=? AND id=?", (pid, v)).fetchone()
         if est is None or est["estado"] != "entregue":

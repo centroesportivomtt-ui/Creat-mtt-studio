@@ -507,6 +507,13 @@ class Resolvedor:
         self.ling, av_ling = LING.da_direcao(self.d, forcar=contrato_linguagem, modelo=self.m.get("id"), modo=self.m.get("modo"))
         self.avisos.extend(av_ling)
         self.contrato5 = self.ling is not None
+        # 31/12: apresentação musical (etapas/show.py): o que o diretor marcou como fala é letra de música, e o som do filme é o do show
+        self.show = None
+        if self.cena_hoje and not self.trilha_do_dono:
+            from motor.etapas import show as SHOW
+            self.show = SHOW.achar(self.cat, pedido)
+            if self.show:
+                self.d = {**self.d, "sem_fala": True, "blocos": [{**b, "falas": []} for b in self.d.get("blocos") or []]}
         self._cam_i = 0                                     # posição na curva de câmera da linguagem
         self._cam_ultimo: dict | None = None                # último plano de fala {clipe, kf}: corte do mesmo take não salta
         self._ctx_bloco: str | None = None                  # bloco do plano em montagem (cor por bloco)
@@ -5340,6 +5347,8 @@ class Resolvedor:
         dt = self.d.get("trilha") or {}
         ids = list(dict.fromkeys(getattr(self, "_ids_musica", None) or dt.get("ids") or []))
         tr = edl.get("trilha") or {}
+        if tr.get("show"):
+            return edl
         if len(ids) < 2 or not tr.get("chave"):
             return edl
         n_avisos = len(self.avisos)            # tudo o que for avisado daqui em diante vai para qa.riscos (a cópia já foi feita)

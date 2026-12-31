@@ -430,6 +430,9 @@ def _mais_forte(R, jan: list[dict], n: float, usados: dict) -> tuple[dict, float
 # ---------------------------------------------------------------- principal
 def resolver(R) -> dict:
     from motor.etapas.resolvedor import ErroResolucao
+    if getattr(R, "show", None):                             # 31/12: apresentação musical: o som é o do show
+        from motor.etapas import show as SHOW
+        return SHOW.resolver(R)
     d, blocos_d = R.d, R.d["blocos"]
     descartadas = sum(len(b.get("falas") or []) for b in blocos_d)
     if descartadas:                                          # sem_fala: true com fala na direção: não some calado
@@ -662,14 +665,20 @@ def resolver(R) -> dict:
         tr_edl["ducking"] = {"db": 0.0, "desce": 0.4, "sobe": 0.55}
     musica = {"inicio": round(g.ini, 3), "bpm": g.bpm, "virada_filme": vf, "bloco_auge": blocos_d[k]["id"],
               "partes": [[round(s["t0"], 2), round(s["t1"], 2), s["energia"]] for s in secoes]}
-    edl = {
+    return montar_edl(R, L, planos, motion, fx, sfx, tr_edl, {"modo": "sem_fala", "musica": musica}, sons)
+
+
+def montar_edl(R, L: dict, planos: list, motion: list, fx: list, sfx: list, tr_edl: dict, origem: dict, sons=None) -> dict:
+    """O EDL do filme sem voz (cortado pela música, ou show ao vivo: etapas/show.py)."""
+    d, D = R.d, L["duracao"]
+    return {
         "versao": "1", "projeto": R.projeto,
         "origem": {"direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
                    "catalogo": R.cat.get("projeto"), "modelo": R.m["id"], "vel_aplicada": 1.0, "avisos": R.avisos,
-                   "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []), "modo": "sem_fala", "musica": musica,
+                   "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []), **origem,
                    **({"ampliacao": R._ampliados} if R._ampliados else {}),
                    **({"sons_reais": R._sons_reais} if sons is not None else {})},
-        "formato": dict(R.formato), "duracao": D, "vel_fala": 1.0, "blocos": L_blocos,
+        "formato": dict(R.formato), "duracao": D, "vel_fala": 1.0, "blocos": L["blocos"],
         "fontes": R._fontes({p["fonte"] for p in planos}), "voz": [], "planos": planos, "motion": motion,
         "legendas": {"modelo": R.m.get("legenda", {}).get("modelo", "legenda"), "y": R.m.get("legenda", {}).get("y", 0.62), "palavras": []},
         "fx": fx, "trilha": tr_edl, "sfx": sfx, **({"sons_reais": sons} if sons is not None else {}), "tom_sala": None,
@@ -678,4 +687,3 @@ def resolver(R) -> dict:
                + ([{"t": round(L["fecho_t"] + pouso_logo(R.m), 3), "chave": R.chave_logo_cliente(d['fecho']['logo_cliente'])}] if d["fecho"].get("logo_cliente") else []),
                "falas_confirmadas": [], "riscos": list(d.get("riscos", [])) + R.avisos},
     }
-    return edl

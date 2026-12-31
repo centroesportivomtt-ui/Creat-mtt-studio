@@ -193,6 +193,8 @@ def _chave_ok(pid: str, tipo: str, chave: str | None, trilhas: set[str] | None =
     if tipo in ("gravacao", "trecho"):
         return chave if chave.startswith((f"entrada/{pid}/", f"derivados/{pid}/")) else None
     if tipo == "trilha":
+        if chave.startswith(f"entrada/{pid}/"):               # 31/12, show ao vivo: a trilha é o som da gravação do próprio projeto
+            return chave
         conhecidas = trilhas_conhecidas() if trilhas is None else trilhas
         return chave if RE_TRILHA.match(chave) and chave in conhecidas else None
     return None

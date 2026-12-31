@@ -555,7 +555,7 @@ def mixar(edl: dict, voz: np.ndarray, trilha: np.ndarray, fx: np.ndarray, fontes
     # contrato de 16/12: a remontagem de versão antiga não muda a mixagem que o dono já ouviu.
     rel_auto: dict = {"automacao": None}
     from motor.etapas.montagem.trilha import contrato_onda4
-    if np.abs(trilha).max() > 0 and contrato_onda4(edl):
+    if np.abs(trilha).max() > 0 and contrato_onda4(edl) and not tr.get("show"):
         g_auto, rel_auto = automacao_trilha(edl, N)
         if g_auto is not None:
             trilha = trilha * g_auto[: len(trilha), None]

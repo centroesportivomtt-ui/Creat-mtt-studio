@@ -291,7 +291,8 @@ def depois(con, job: dict, saida: dict | None) -> None:
         except Exception:  # noqa: BLE001 - a entrega nunca cai por causa do próximo filme; a varredura do worker solta depois
             import logging
             logging.getLogger("motor.serie").exception("não soltei o próximo filme depois de %s", projeto)
-        if (_dados(con, projeto).get("dropbox") or {}).get("pedido"):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
+        from motor.etapas.dropbox import pedido_do
+        if pedido_do(_dados(con, projeto).get("dropbox")):     # 10/12: o filme cai sozinho na pasta do Dropbox do dono
             banco.enfileirar(con, "dropbox", projeto, alvo, prioridade=6)
         avisos_push.avisar(None, projeto, "pronta", versao=alvo, estado="entregue")             # aviso no celular do dono
         banco.emitir(con, projeto, "entregue", etapa="entrega", alvo=alvo, dados=saida)
@@ -420,7 +421,35 @@ def _gancho_depois_da_direcao(ctx, saida: dict) -> dict:
         roteador["camera_lenta"] = {"usar": e.get("usar"), "sugestao": e.get("sugestao"), "porque": e.get("porque"),
                                     "avisos": (e.get("avisos") or [])[:2]}
     feito["roteador"] = roteador
+    for fid, det in usos_do_filme(edl):
+        R.registrar_uso(ctx.cfg, fid, projeto=p, versao=v, custo_usd=0.0, detalhe=det)
     return feito
+
+
+def usos_do_filme(edl: dict) -> list[tuple[str, str]]:
+    """31/12: as ferramentas do próprio servidor que este filme usa (o painel mostrava zero em grafismo, legenda, cor, efeitos e câmera
+    lenta porque ninguém anotava). Só leitura do EDL: o que está nele é o que a montagem desenha."""
+    from motor.etapas.montagem.planos import camera_lenta
+    usos = []
+    leg = str((edl.get("legendas") or {}).get("modelo") or "")
+    hf = [m for m in edl.get("motion") or [] if str(m.get("modelo") or "").startswith("hf_") or (m.get("props") or {}).get("hf")]
+    if hf:
+        usos.append(("hyperframes", f"{len(hf)} transições ou títulos"))
+    if leg.startswith("hf_leg_"):
+        usos.append(("hyperframes_legenda", leg))
+    elif leg and (edl["legendas"].get("palavras")):
+        usos.append(("kit_legenda", leg))
+    if any(not (str(m.get("modelo") or "").startswith("hf_")) for m in edl.get("motion") or []):
+        usos.append(("kit_casa", "títulos e gráficos da casa"))
+    if edl.get("sfx"):
+        usos.append(("kit_sons_reais", f"{len(edl['sfx'])} efeitos"))
+    planos = edl.get("planos") or []
+    if planos:
+        usos.append(("looks_casa", f"{len(planos)} planos"))
+    lentos = sum(1 for x in planos if camera_lenta(x))
+    if lentos:
+        usos.append(("mistura_quadros", f"{lentos} planos em câmera lenta"))
+    return usos
 
 
 def reprovou(con, job: dict, saida: dict, *, onde: str) -> None:

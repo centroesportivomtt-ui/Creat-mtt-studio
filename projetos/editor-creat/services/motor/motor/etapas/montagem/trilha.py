@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import math
 import pathlib
+import subprocess
 
 import numpy as np
 
@@ -38,11 +39,20 @@ from motor.etapas.montagem import nivel_som as NIV
 from motor.etapas.montagem.comum import SR, montagem_de_hoje
 
 
+VIDEO = frozenset((".mov", ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".3gp"))
+
+
 def _st(x: np.ndarray) -> np.ndarray:
     return np.stack([x, x], 1) if x.ndim == 1 else x[:, :2]
 
 
 def ler_trilha(arq: pathlib.Path) -> np.ndarray:
+    if pathlib.Path(arq).suffix.lower() in VIDEO:             # 31/12, show ao vivo: a trilha é o som da própria gravação
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(arq), "-map", "0:a:0", "-vn", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
+                           capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"ffmpeg não leu o som de {arq}: {r.stderr[-300:]!r}")
+        return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
     import soundfile as sf
     x, sr = sf.read(str(arq), dtype="float32", always_2d=True)
     x = _st(x if x.shape[1] > 1 else x[:, 0])
@@ -410,7 +420,9 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
     m = ler_trilha(arq)
     emendas = tr.get("emendas") or []
     # 16/12 (onda 4): a virada da música no AUGE do filme; o EDL antigo sem bpm/auge só ganha o porquê no relatório
-    if contrato_onda4(edl):
+    if tr.get("show"):                                        # 31/12: mover a música tiraria a boca da voz
+        novas, rel_auge = None, {"casada": None, "por_que": "show ao vivo: o som anda junto com a imagem"}
+    elif contrato_onda4(edl):
         novas, rel_auge = casar_auge(edl, m)
     else:
         novas, rel_auge = None, {"casada": None, "por_que": "EDL de antes de 16/12: a música toca como foi entregue"}
