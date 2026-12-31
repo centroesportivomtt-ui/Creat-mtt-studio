@@ -28,6 +28,7 @@ import hashlib
 import itertools
 import json
 import math
+import re
 
 from motor import movimento as MV
 
@@ -45,6 +46,7 @@ PLANO_MIN_S = 0.4        # abaixo disto o olho não registra o plano (bpm muito 
 PLANO_MAX_S = 6.0        # parte calma em bpm lento: 3 compassos a 60 bpm seriam 12 s, ar morto (retenção)
 FPS_LENTO = 59.0         # 59,94 conta como 60
 SOM_DIRETO_DB = -12      # som da fonte sob a trilha: -35 dB no mix (a montagem soma -23)
+CENA_S = 900.0                # clipes gravados com até 15 min de diferença são a mesma cena
 JANELA_MIN_S = 0.5
 POOL_FATOR = 2.5         # material bom guardado para espalhar: 2,5x o que o filme consome
 FUSO_PADRAO = _dt.timezone(_dt.timedelta(hours=-3))   # data sem fuso (nome do arquivo) vale como horário de Brasília
@@ -386,14 +388,66 @@ def _distribuir(R, jan: list[dict], pedidos: list[float], usados: dict) -> list[
     return out
 
 
-def _livre_qualquer(jan: list[dict], n: float, usados: dict) -> tuple[dict, float] | None:
-    """Último recurso antes de repetir: qualquer trecho livre do tamanho certo (melhor nota), mesmo fora da ordem."""
+def _livre_qualquer(jan: list[dict], n: float, usados: dict, variar: bool = False) -> tuple[dict, float] | None:
+    """Último recurso antes de repetir: qualquer trecho livre do tamanho certo (melhor nota), mesmo fora da ordem.
+    31/12 (`variar`, praia: o mesmo píer em 5 de 16 planos com 4 clipes bons parados): o clipe perde metade da nota a cada plano que já tem."""
     cands = [w for w in _livres(jan, usados) if w["b"] - w["a"] >= n - 1e-6]
     if not cands:
         return None
-    w = max(cands, key=lambda w: w["q"])
+    w = max(cands, key=lambda w: w["q"] * (0.5 ** len(usados.get(w["c"]["id"], [])) if variar else 1.0))
     _usar(usados, w["c"]["id"], w["a"], w["a"] + n)
     return w, w["a"]
+
+
+def _abertura(R, n: float, usados: dict) -> tuple[dict, float] | None:
+    """31/12 (a praia abriu 3 s num deck vazio): o primeiro plano é o momento mais forte do material, com gente e emoção, não o mais firme."""
+    melhor = None
+    for i, c in enumerate(R.cat["clipes"]):
+        if _clipe_morto(c):
+            continue
+        for m in c.get("momentos") or []:
+            e = re.search(r"energia (\d)", str(m.get("emocao") or ""))
+            forca = float(m.get("nota") or 0) + (int(e.group(1)) if e else 2) / 2 + (1.0 if "AUGE" in str(m.get("emocao") or "") else 0.0)
+            for w in _livres(_janelas_do_clipe(R, c, i, [m]), usados):
+                if w["b"] - w["a"] >= n - 1e-6 and (melhor is None or (forca + w["q"]) > melhor[0]):
+                    melhor = (forca + w["q"], w)
+    if melhor is None:
+        return None
+    w = melhor[1]
+    a = _refinar(R, w, w["a"], n, w["b"] - w["a"] - n)
+    _usar(usados, w["c"]["id"], a, a + n)
+    return w, round(a, 4)
+
+
+def _espalhar(R, planos_g: list[dict], escolha: list, jan: list[dict], usados: dict, livres: set[int]) -> int:
+    """31/12: o clipe que volta ao filme dá a vez a um que apareceu menos (primeiro os que ainda não apareceram), com pelo menos 60% da
+    nota e da mesma cena dos vizinhos. Só os planos de `livres` (nunca a virada nem a primeira aparição de um clipe). Devolve quantos trocou."""
+    ids = [e[0]["c"]["id"] if e else None for e in escolha]
+    trocou = set()
+    for _ in range(3):                                       # cada volta equilibra um pouco mais; para quando ninguém muda
+        mexeu = False
+        for i in sorted(livres):
+            cid, vezes = ids[i], ids.count(ids[i])
+            n = planos_g[i]["t1"] - planos_g[i]["t0"]
+            lado = [escolha[k][0] for k in (i - 1, i + 1) if 0 <= k < len(escolha) and escolha[k]]
+            novos = [w for w in _livres(jan, usados) if ids.count(w["c"]["id"]) + 1 < vezes and w["b"] - w["a"] >= n - 1e-6
+                     and w["q"] >= 0.6 * escolha[i][0]["q"] and all(w["c"]["id"] != x["c"]["id"] for x in lado)]
+            # a troca não joga um plano da rua no meio da praia. Sem clipe da cena, o de antes fica (a não ser que ele já esteja em mais
+            # de 3 planos: aí o outro lugar cansa menos que ver o mesmo de novo)
+            dist = lambda w: min((abs(w["quando"][1] - x["quando"][1]) + abs(w["quando"][2] - x["quando"][2]) for x in lado), default=0.0)      # noqa: E731
+            da_cena = [w for w in novos if dist(w) <= CENA_S]
+            if not novos or (not da_cena and vezes <= 3):
+                continue
+            w = min(da_cena or novos, key=lambda w: (ids.count(w["c"]["id"]), round(dist(w) / CENA_S), -w["q"]))
+            a = _refinar(R, w, w["a"], n, w["b"] - w["a"] - n)
+            velho = (escolha[i][1], escolha[i][1] + n)
+            usados[cid] = [u for u in usados.get(cid, []) if abs(u[0] - velho[0]) > 1e-3 or abs(u[1] - velho[1]) > 1e-3]
+            _usar(usados, w["c"]["id"], a, a + n)
+            escolha[i], ids[i], mexeu = (w, round(a, 4)), w["c"]["id"], True
+            trocou.add(i)
+        if not mexeu:
+            break
+    return len(trocou)
 
 
 def _repetir(R, jan: list[dict], n: float) -> tuple[dict, float]:
@@ -542,9 +596,12 @@ def resolver(R) -> dict:
     # bloco do diretor cujos momentos acabaram: completa AGORA, antes de a distribuição geral picotar o material
     # (depois dela só sobram retalhos menores que o plano e o bloco cairia em repetição)
     fora_do_pedido: dict = {}
+    variar = bool(getattr(R, "cena_hoje", False))
+    if variar and planos_g and escolha[0] is None:
+        escolha[0] = _abertura(R, planos_g[0]["t1"] - planos_g[0]["t0"], usados)
     for i, p in enumerate(planos_g):
         if escolha[i] is None and p["bloco"] in jan_bloco:
-            escolha[i] = _livre_qualquer(jan_todas, p["t1"] - p["t0"], usados)
+            escolha[i] = _livre_qualquer(jan_todas, p["t1"] - p["t0"], usados, variar)
             if escolha[i] is not None:
                 fora_do_pedido[p["bloco"]] = fora_do_pedido.get(p["bloco"], 0) + 1
     idx = [i for i, p in enumerate(planos_g) if escolha[i] is None and p["bloco"] not in jan_bloco]
@@ -557,7 +614,7 @@ def resolver(R) -> dict:
         if escolha[i] is not None:
             continue
         n_s = p["t1"] - p["t0"]
-        escolha[i] = _livre_qualquer(jan_todas, n_s, usados)
+        escolha[i] = _livre_qualquer(jan_todas, n_s, usados, variar)
         if escolha[i] is not None:
             if p["bloco"] in jan_bloco:                       # o bloco tinha momentos do diretor, e eles acabaram
                 fora_do_pedido[p["bloco"]] = fora_do_pedido.get(p["bloco"], 0) + 1
@@ -566,6 +623,17 @@ def resolver(R) -> dict:
             continue
         escolha[i] = _repetir(R, jan_todas, n_s)
         repetidos += 1
+    if variar:
+        vistos: set = set()
+        livres = set()
+        for i, p in enumerate(planos_g):
+            cid = escolha[i][0]["c"]["id"]
+            if cid in vistos and not p["forte"]:
+                livres.add(i)
+            vistos.add(cid)
+        q = _espalhar(R, planos_g, escolha, jan_todas, usados, livres)
+        if q:
+            R.avisos.append(f"filme sem fala: {q} plano(s) trocado(s) por outro clipe, para o mesmo lugar não voltar demais")
     if fora_de_ordem:
         R.avisos.append(f"filme sem fala: {fora_de_ordem} plano(s) fora da ordem de gravação (o material em ordem acabou)")
     for bid, q in fora_do_pedido.items():

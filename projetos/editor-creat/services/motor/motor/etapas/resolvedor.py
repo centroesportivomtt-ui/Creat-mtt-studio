@@ -509,6 +509,8 @@ class Resolvedor:
         self.contrato5 = self.ling is not None
         # 31/12: apresentação musical (etapas/show.py): o que o diretor marcou como fala é letra de música, e o som do filme é o do show
         self.show = None
+        self._pedido_fecho = " ".join(str(x) for k in ("texto", "obrigatorio", "proibido", "_ajustes_do_dono") for x in (
+            [(pedido or {}).get(k)] if not isinstance((pedido or {}).get(k), (list, tuple)) else (pedido or {})[k]) if x)
         if self.cena_hoje and not self.trilha_do_dono:
             from motor.etapas import show as SHOW
             ant = musica_anterior if isinstance(musica_anterior, dict) and musica_anterior.get("chave") else None
@@ -617,6 +619,10 @@ class Resolvedor:
             # Peça de CLIENTE com a logo em vetor cadastrada fecha com ela animada: é a assinatura do anúncio
             tipo, modelo_fecho, dur, av = LING.fecho(lg, {**(d.get("fecho") or {}), "tipo": "logo"})
             av = list(av) + ["fecho: a direção pediu nenhum, mas peça de cliente com logo cadastrada fecha com a logo animada do cliente"]
+        elif tipo == "nenhum" and self.cena_hoje and (self.show or SF.ativo(self.d)) and not self._dono_sem_fecho():
+            # 31/12 (praia e cantor: os dois perderam a primeira montagem nisto): «nenhum» quer dizer «o convite está na fala», e aqui não há fala
+            tipo, modelo_fecho, dur, av = LING.fecho(lg, {**(d.get("fecho") or {}), "tipo": "logo"})
+            av = list(av) + ["fecho: a direção pediu nenhum, mas filme sem fala não tem quem faça o convite; fecha com a logo animada"]
         self.avisos.extend(av)
         self._fecho_tipo = tipo
         if tipo == "logo" and self._vende():
@@ -625,6 +631,10 @@ class Resolvedor:
         if tipo == "nenhum":
             self.avisos.append("fecho: nenhum (decisão da direção); o convite tem de estar na fala do fim")
         self.m, self.d = m, d
+
+    def _dono_sem_fecho(self) -> bool:
+        p = self._pedido_fecho
+        return bool(re.search(r"\bsem\s+(?:a\s+|o\s+)?(?:logo\w*|fecho|assinatura|encerramento|arroba|@)", p, re.I))
 
     def _cor_grafismo(self) -> str:
         """Cor dos grafismos de texto: a do perfil em peça de cliente, senão a da linguagem."""
