@@ -421,7 +421,7 @@ def _abertura(R, n: float, usados: dict) -> tuple[dict, float] | None:
 
 def _espalhar(R, planos_g: list[dict], escolha: list, jan: list[dict], usados: dict, livres: set[int]) -> int:
     """31/12: o clipe que volta ao filme dá a vez a um que apareceu menos (primeiro os que ainda não apareceram), com pelo menos 60% da
-    nota e da mesma cena dos vizinhos. Só os planos de `livres` (nunca a virada nem a primeira aparição de um clipe). Devolve quantos trocou."""
+    nota e da mesma cena dos vizinhos. Só os planos de `livres` (nunca a virada, a primeira aparição de um clipe nem a de um momento pedido). Devolve quantos trocou."""
     ids = [e[0]["c"]["id"] if e else None for e in escolha]
     trocou = set()
     for _ in range(3):                                       # cada volta equilibra um pouco mais; para quando ninguém muda
@@ -627,10 +627,13 @@ def resolver(R) -> dict:
         vistos: set = set()
         livres = set()
         for i, p in enumerate(planos_g):
-            cid = escolha[i][0]["c"]["id"]
-            if cid in vistos and not p["forte"]:
+            cid, meio = escolha[i][0]["c"]["id"], escolha[i][1] + (p["t1"] - p["t0"]) / 2
+            # o momento que a direção pediu para este bloco fica na primeira vez dele: «corre, pula, cai» do mesmo clipe é uma sequência
+            pedido = next((cb["m"] for cb in explicitos.get(p["bloco"], []) if R.mom[cb["m"]][0]["id"] == cid
+                           and float(R.mom[cb["m"]][1]["t0"]) <= meio <= float(R.mom[cb["m"]][1]["t1"])), None)
+            if not p["forte"] and (pedido in vistos if pedido else cid in vistos):
                 livres.add(i)
-            vistos.add(cid)
+            vistos |= {cid, pedido} - {None}
         q = _espalhar(R, planos_g, escolha, jan_todas, usados, livres)
         if q:
             R.avisos.append(f"filme sem fala: {q} plano(s) trocado(s) por outro clipe, para o mesmo lugar não voltar demais")
@@ -744,6 +747,9 @@ def montar_edl(R, L: dict, planos: list, motion: list, fx: list, sfx: list, tr_e
         "origem": {"direcao": hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
                    "catalogo": R.cat.get("projeto"), "modelo": R.m["id"], "vel_aplicada": 1.0, "avisos": R.avisos,
                    "conceito": d.get("conceito"), "alem_do_pedido": d.get("alem_do_pedido", []), **origem,
+                   # 31/12: sem a marca o conserto resolvia o filme sem fala pela régua de antes de 23/12 (o show do cantor voltou a ter
+                   # música do banco por cima na segunda tentativa) e a montagem usava o jeito antigo de transição e de som
+                   **({"cena_hoje": True, "montagem_hoje": True} if R.cena_hoje else {}),
                    **({"ampliacao": R._ampliados} if R._ampliados else {}),
                    **({"sons_reais": R._sons_reais} if sons is not None else {})},
         "formato": dict(R.formato), "duracao": D, "vel_fala": 1.0, "blocos": L["blocos"],

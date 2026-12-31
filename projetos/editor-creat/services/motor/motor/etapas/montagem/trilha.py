@@ -411,6 +411,36 @@ def montar_faixas(edl: dict, arquivos: dict) -> tuple[np.ndarray, dict]:
     return out, rel
 
 
+ABRE_S, ABRE_ABAIXO_DB = 3.0, 12.0      # quanto o começo do filme sem fala pode ficar abaixo da parte cheia da música
+
+
+def pular_intro_muda(m: np.ndarray, emenda: list, bpm: float | None) -> list | None:
+    """Função pura. 31/12 (praia): sem voz, a música é o único som, e a faixa de introdução sussurrada deixou os 10 primeiros segundos do
+    filme 30 dB abaixo do resto: no celular é vídeo mudo. A entrada anda para a frente em compassos inteiros (os cortes continuam na
+    batida) até a abertura ficar a no máximo 12 dB da parte cheia. None: a abertura já se ouve, ou não há para onde andar."""
+    tf, sa, sb, xf = (float(x) for x in emenda)
+    D, dur = sb - sa, len(m) / SR
+    h = SR // 2
+    n = len(m) // h
+    if tf > 0.05 or n < 8:
+        return None
+    mono = m[:n * h].mean(1).reshape(n, h)
+    p = np.einsum("ij,ij->i", mono, mono, dtype=np.float64) / h
+    trecho = lambda a, b: 10 * np.log10(p[max(0, int(a * 2)):max(int(a * 2) + 1, int(b * 2))].mean() + 1e-12)      # noqa: E731
+    abre = lambda a: min(trecho(a, a + 1.0), trecho(a, a + ABRE_S))      # noqa: E731 - o primeiro segundo já se ouve, e os três seguem assim
+    cheia = 10 * np.log10(np.percentile(p, 80) + 1e-12)
+    if abre(sa) >= cheia - ABRE_ABAIXO_DB:
+        return None
+    passo = 240.0 / float(bpm) if bpm else 2.0
+    cabem = [round(sa + k * passo, 3) for k in range(1, int((dur - D - sa) / passo + 1e-6) + 1)]
+    if not cabem:
+        return None
+    novo = next((x for x in cabem if abre(x) >= cheia - ABRE_ABAIXO_DB), None) or max(cabem, key=lambda x: abre(x))
+    if abre(novo) < abre(sa) + 3.0:
+        return None
+    return [0.0, novo, round(novo + D, 3), max(xf, 0.05)]
+
+
 def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = None) -> tuple[np.ndarray, dict]:
     N = int(round(edl["duracao"] * SR))
     out = np.zeros((N, 2), np.float32)
@@ -429,6 +459,11 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
         novas, rel_auge = casar_auge(edl, m)
     else:
         novas, rel_auge = None, {"casada": None, "por_que": "EDL de antes de 16/12: a música toca como foi entregue"}
+    if montagem_de_hoje(edl) and not edl.get("voz") and not tr.get("show") and len(novas or emendas) == 1:
+        depois = pular_intro_muda(m, (novas or emendas)[0], tr.get("bpm"))
+        if depois:
+            rel_auge = {**rel_auge, "intro_pulada_s": round(depois[1] - float((novas or emendas)[0][1]), 2)}
+            novas = [depois]
     if novas is not None:
         # 16/12 (fechamento, achado do revisor): as emendas novas voltam ao EDL (trilha.emendas descreve o filme que sai; a
         # conferência e a próxima montagem leem dali, e a próxima já acha a virada casada)

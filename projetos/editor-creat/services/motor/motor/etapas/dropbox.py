@@ -233,15 +233,16 @@ def etapa_dropbox(ctx) -> dict:
         ainda_e_minha(ctx)
         capas = arquivos[1:] if url == pedido_padrao() and pedido_das_capas() else []
         ok, linha = backup.enviar(ctx.cfg, arquivos[:1] if capas else arquivos, url, remetente=remetente)
+        reserva = pedido_padrao()
+        if not ok and _SEM_ESPACO.search(linha or "") and reserva and reserva != url:      # a pasta do projeto está cheia: vai para a da casa
+            ainda_e_minha(ctx)
+            capas = arquivos[1:] if pedido_das_capas() else []
+            ok, linha = backup.enviar(ctx.cfg, arquivos[:1] if capas else arquivos, reserva, remetente=remetente)
         if ok and capas:
             ok_capa, linha_capa = backup.enviar(ctx.cfg, capas, pedido_das_capas(), remetente=remetente)
             if not ok_capa:                       # o filme já chegou: mandar tudo de novo por causa da capa deixaria o vídeo em dobro
                 banco.emitir(ctx.con, p, "aviso", alvo=v, mensagem="O filme foi ao Dropbox, mas a capa não. Ela continua aqui no editor.", dados={"dropbox": True})
                 nomes_env = nomes_env[:1]
-        reserva = pedido_padrao()
-        if not ok and _SEM_ESPACO.search(linha or "") and reserva and reserva != url:      # a pasta do projeto está cheia: vai para a da casa
-            ainda_e_minha(ctx)
-            ok, linha = backup.enviar(ctx.cfg, arquivos, reserva, remetente=remetente)
         if not ok:
             avisar_falha(ctx, p, v, linha)
             raise RuntimeError(f"envio ao Dropbox falhou: {linha[-300:]}")

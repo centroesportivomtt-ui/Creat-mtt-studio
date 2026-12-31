@@ -511,7 +511,7 @@ class Resolvedor:
         self.show = None
         self._pedido_fecho = " ".join(str(x) for k in ("texto", "obrigatorio", "proibido", "_ajustes_do_dono") for x in (
             [(pedido or {}).get(k)] if not isinstance((pedido or {}).get(k), (list, tuple)) else (pedido or {})[k]) if x)
-        if self.cena_hoje and not self.trilha_do_dono:
+        if (self.cena_hoje or (musica_anterior or {}).get("show")) and not self.trilha_do_dono:
             from motor.etapas import show as SHOW
             ant = musica_anterior if isinstance(musica_anterior, dict) and musica_anterior.get("chave") else None
             self.show = SHOW.achar(self.cat, pedido) if ant is None or ant.get("show") else None      # conserto e ajuste mantêm o som que o filme já tinha
@@ -634,7 +634,8 @@ class Resolvedor:
 
     def _dono_sem_fecho(self) -> bool:
         p = self._pedido_fecho
-        return bool(re.search(r"\bsem\s+(?:a\s+|o\s+)?(?:logo\w*|fecho|assinatura|encerramento|arroba|@)", p, re.I))
+        return bool(re.search(r"\b(?:sem|nenhuma?|tir\w+|remov\w+|retir\w+|n[aã]o\s+(?:\w+\s+)?(?:coloc\w+|coloqu\w+|p[oõ]e\w*|ponha|bot\w+|quero|precisa|us\w+))\s+(?:de\s+)?"
+                              r"(?:(?:a|o|as|os|uma?|nenhuma?|essa?|minha|nossa)\s+)*(?:logo\w*|fecho|assinatura|encerramento|arroba|@|(?:cart[aã]o|tela)\s+(?:final|do fim))", p, re.I))
 
     def _cor_grafismo(self) -> str:
         """Cor dos grafismos de texto: a do perfil em peça de cliente, senão a da linguagem."""
