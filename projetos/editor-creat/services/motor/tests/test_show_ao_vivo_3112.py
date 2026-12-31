@@ -192,6 +192,11 @@ def test_audio_que_comeca_depois_do_video_fica_no_relogio_da_imagem(tmp_path):
 @pytest.mark.parametrize("momentos", [
     [_m("M1", 0, 20, "Cantor canta no palco"), _m("M2", 20, 30, "Solo de teclado ao vivo", som="teclado, conversas ao fundo")],
     [_m("M1", 0, 20, "Vocalista se apresenta no palco"), _m("M2", 20, 30, "Cantora interpreta a canção")],
+    [_m("M1", 0, 20, "Cantor canta no microfone com a banda ao fundo")],
+    [_m("M1", 0, 20, "Cantor canta com o show de luzes ao fundo")],
+    [_m("M1", 0, 20, "Cantor canta no palco", som="banda e gente falando")],
+    [_m("M1", 0, 20, "Público conversando enquanto o cantor canta")],
+    [_m("M1", 0, 20, "Cantor interpreta um clássico no palco")],
 ])
 def test_show_com_plateia_conversando_ou_sem_o_verbo_cantar_continua_show(momentos):
     assert SHOW.achar(_cat(momentos), {})
