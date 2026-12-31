@@ -182,3 +182,10 @@ def test_a_direcao_que_esquece_o_arroba_nao_perde_a_montagem(tipo, texto, tem):
     f = [m for m in e["motion"] if m.get("id") == "fecho"]
     assert len(f) == 1 and ("@creat.mtt" in str(f[0]["props"])) is tem
     assert _checa_arroba(e) is tem
+
+
+@pytest.mark.parametrize("texto,sem", [("sem o nosso @", True), ("não precisa do @", True), ("não quero que apareça o @", True), ("apaga o @", True),
+                                       ("tira o nosso arroba", True), ("vídeo de praia", False), ("coloca o @ no fim", False)])
+def test_o_pedido_de_tirar_o_arroba_e_lido_igual_a_conferencia(texto, sem):
+    import types
+    assert resolvedor.Resolvedor._dono_sem_arroba(types.SimpleNamespace(_pedido_fecho=texto)) is sem

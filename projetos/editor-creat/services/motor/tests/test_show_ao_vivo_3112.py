@@ -200,3 +200,19 @@ def test_audio_que_comeca_depois_do_video_fica_no_relogio_da_imagem(tmp_path):
 ])
 def test_show_com_plateia_conversando_ou_sem_o_verbo_cantar_continua_show(momentos):
     assert SHOW.achar(_cat(momentos), {})
+
+
+def test_o_apoio_nunca_deixa_um_clarao_de_quem_canta():
+    for e in [x / 20 for x in range(10, 120)]:
+        for tem in (1.7, 2.0, 2.4, 5.0):
+            d = SHOW._dur_do_apoio(e, tem)
+            assert d is None or (1.6 - 1e-9 <= d <= min(2.6, tem) + 1e-9 and (abs(e - d) < 1e-9 or e - d >= 1.0 - 1e-9))
+
+
+def test_ajuste_de_show_entregue_antes_nao_muda_os_cortes():
+    novo = _resolver(_cat(SHOW_CAT))
+    assert novo["trilha"]["show"]["ritmo"] == 2
+    antigo = _resolver(_cat(SHOW_CAT), musica_anterior={"chave": "/x/C01.mp4", "show": {"clipe": "C01", "ini": 10.0}})
+    assert "ritmo" not in antigo["trilha"]["show"] and len(antigo["planos"]) < len(novo["planos"])
+    de_novo = _resolver(_cat(SHOW_CAT), musica_anterior=novo["trilha"])
+    assert [(p["t0"], p["t1"]) for p in de_novo["planos"]] == [(p["t0"], p["t1"]) for p in novo["planos"]]

@@ -160,7 +160,7 @@
     "trilha": {
       "type": "object", "additionalProperties": false, "required": ["chave"],
       "properties": {
-        "show": { "type": "object", "description": "31/12: show ao vivo: a trilha é o som da própria apresentação (etapas/show.py), presa à imagem; nada a move nem muda de volume.", "additionalProperties": false, "properties": { "clipe": { "type": "string" }, "ini": { "type": "number" } } },
+        "show": { "type": "object", "description": "31/12: show ao vivo: a trilha é o som da própria apresentação (etapas/show.py), presa à imagem; nada a move nem muda de volume.", "additionalProperties": false, "properties": { "clipe": { "type": "string" }, "ini": { "type": "number" }, "ritmo": { "type": "integer" } } },
         "chave": { "type": ["string", "null"] },
         "bpm": { "type": ["number", "null"] },
         "bpm_medido": { "type": "boolean", "default": true, "description": "16/12 (onda 4): false = o bpm é o 120 de reserva da biblioteca, não medido; a montagem não o usa como grade para casar a virada no auge. Ausente (EDL antigo) = medido." },

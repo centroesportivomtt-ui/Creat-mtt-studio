@@ -633,7 +633,9 @@ class Resolvedor:
         self.m, self.d = m, d
 
     def _dono_sem_arroba(self) -> bool:
-        return bool(re.search(r"(?:\bsem|\btir\w+|\bremov\w+|\bretir\w+|\bn[aã]o\s+\w+)\s+(?:(?:o|a|nenhum)\s+)?(?:@|arroba\b|instagram\b|insta\b)", self._pedido_fecho, re.I))
+        """O dono pediu o filme sem o @? A mesma leitura do pedido que a conferência usa (motor/pedido.py)."""
+        from motor import pedido as PED
+        return bool(next(i[1] for i in PED.ITENS if i[0] == "sem_arroba").search(PED._n(self._pedido_fecho)))
 
     def _dono_sem_fecho(self) -> bool:
         p = self._pedido_fecho

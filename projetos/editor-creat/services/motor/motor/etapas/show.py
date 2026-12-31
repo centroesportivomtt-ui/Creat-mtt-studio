@@ -50,6 +50,7 @@ PARTE_FALA = 0.2             # mais que isto de fala: o filme é de fala, e show
 #                              o agradecimento à plateia no fim da música cabe num show)
 PESO_DONO = 1.5              # por segundo com quem é o assunto do filme cantando
 MIN_S = 8.0                  # passagem mais curta que isto não sustenta um filme
+PASSO_ANTES_S = {5: 3.0, 4: 3.6, 3: 4.2, 2: 4.8, 1: 4.8}      # o show entregue antes do ritmo novo não muda de corte num ajuste
 PASSO_S = {5: 2.2, 4: 2.6, 3: 3.0, 2: 3.4, 1: 3.4}      # quanto dura cada enquadre pela energia do momento
 ZOOM = (1.0, 1.16)
 APOIO_S = (1.6, 2.4)         # imagem de quem não está cantando
@@ -195,12 +196,12 @@ def _no_ataque(t: float, ats: list[tuple[float, float]], folga: float = 0.4) -> 
     return max(perto, key=lambda a: a[1])[0] if perto else t
 
 
-def cortes(ms: list[dict], ini: float, D: float, ats: list[tuple[float, float]]) -> list[float]:
+def cortes(ms: list[dict], ini: float, D: float, ats: list[tuple[float, float]], passo: dict[int, float] | None = None) -> list[float]:
     """Função pura: os instantes de troca de enquadre no filme (sem 0 e D), pela energia do momento e no ataque mais forte por perto."""
     out, t = [], 0.0
     while True:
         m = next((m for m in ms if float(m["t0"]) <= ini + t < float(m["t1"])), None)
-        p = PASSO_S.get(_energia(m) if m else 3, 3.0)
+        p = (passo or PASSO_S).get(_energia(m) if m else 3, 3.0)
         prox = _no_ataque(t + p, ats)
         if prox > D - 1.5:
             return out
@@ -225,6 +226,14 @@ def _apoios(R, passa: dict) -> list[dict]:
     return sorted(out, key=lambda x: -x["q"])
 
 
+def _dur_do_apoio(enquadre: float, tem: float) -> float | None:
+    """Quanto o apoio ocupa do enquadre: ele inteiro quando é curto, ou uma parte que deixe pelo menos 1 s para voltar a quem canta (menos que
+    isso lê como clarão). None: não cabe direito, fica para o próximo."""
+    if APOIO_S[0] <= enquadre <= min(APOIO_S[1] + 0.2, tem):
+        return enquadre
+    return min(APOIO_S[1], tem, enquadre - 1.0) if min(tem, enquadre - 1.0) >= APOIO_S[0] else None
+
+
 def resolver(R) -> dict:
     from motor.etapas import sem_fala as SF
     from motor.etapas.resolvedor import ErroResolucao
@@ -240,7 +249,8 @@ def resolver(R) -> dict:
     ats = _ataques(R, c, ini, ini + D)
     n = len(d["blocos"])
     ms = c.get("momentos") or []
-    ts = [0.0] + cortes(ms, ini, D, ats) + [D]
+    antes = (getattr(R, "musica_anterior", None) or {}).get("show")
+    ts = [0.0] + cortes(ms, ini, D, ats, PASSO_ANTES_S if antes and not antes.get("ritmo") else None) + [D]
     # os blocos repartem o filme por igual; a borda de cada um é o corte mais perto (sem corte sobrando, a divisão exata)
     bordas = [0.0]
     for k in range(1, n):
@@ -257,12 +267,8 @@ def resolver(R) -> dict:
         return next((b["id"] for b in blocos if b["t0"] - 1e-6 <= t < b["t1"] - 1e-6), blocos[-1]["id"])
 
     for a, b in zip(ts, ts[1:]):
-        if apoios and a - ultimo_apoio >= APOIO_A_CADA_S and b < fecho_t:      # nunca na abertura nem no fecho
-            x = apoios.pop(0)
-            dur = min(APOIO_S[1], x["s1"] - x["s0"], b - a)
-            if b - a - dur < 1.0:
-                # volta a quem canta por pelo menos 1 s; enquadre curto demais para os dois fica inteiro com o apoio (nunca mais que APOIO_S)
-                dur = b - a - 1.0 if b - a - 1.0 >= APOIO_S[0] else b - a if b - a <= min(APOIO_S[1], x["s1"] - x["s0"]) + 0.2 else APOIO_S[0]
+        if apoios and a - ultimo_apoio >= APOIO_A_CADA_S and b < fecho_t and (dur := _dur_do_apoio(b - a, apoios[0]["s1"] - apoios[0]["s0"])):
+            x = apoios.pop(0)                                                  # nunca na abertura nem no fecho
             s0 = x["s0"] + (x["s1"] - x["s0"] - dur) / 2       # o meio do momento: nas pontas ainda há alguém acabando de cantar
             planos.append(R._plano("P", bloco(a), a, a + dur, x["cid"], s0))
             a, ultimo_apoio = round(a + dur, 4), a + dur
@@ -283,6 +289,6 @@ def resolver(R) -> dict:
     motion, _fx, _sfx = R._motion(L)
     motion = [m for m in motion if m.get("modelo") != "transicao"]
     trilha = {"chave": R.an[c["arquivo"]]["arquivo"]["chave"], "bpm": None, "fase": 0.0, "emendas": [[0.0, ini, round(ini + D, 4), 0.05]],
-              "ganho_db": -14, "ducking": {"db": 0.0, "desce": 0.4, "sobe": 0.55}, "show": {"clipe": c["id"], "ini": ini}}
+              "ganho_db": -14, "ducking": {"db": 0.0, "desce": 0.4, "sobe": 0.55}, "show": {"clipe": c["id"], "ini": ini, **({} if antes and not antes.get("ritmo") else {"ritmo": 2})}}
     R.avisos.append(f"show ao vivo: o som do filme é o da apresentação ({c['id']}, a partir de {ini:.1f} s), sem música do banco")
     return SF.montar_edl(R, L, planos, motion, [], [], trilha, {"modo": "show"})

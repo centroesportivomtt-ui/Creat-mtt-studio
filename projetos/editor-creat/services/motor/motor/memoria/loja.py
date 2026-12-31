@@ -502,7 +502,7 @@ def avaliar(c: dict, edl: dict) -> dict:
         # 31/12: e o fecho só de texto (cartao_tipo com id "fecho"): a praia tinha o @ na tela e perdeu uma montagem inteira por esta conta
         # fecho = camada fecho*, a vitrine de produto ou o cartão de papel da linguagem "Em Revelação" (papel modo cartao)
         fechos = [json.dumps(m["props"], ensure_ascii=False) for m in edl.get("motion", [])
-                  if m["modelo"].startswith("fecho") or m.get("id") == "fecho" or m["modelo"] == "vitrine" or (m["modelo"] == "papel" and (m.get("props") or {}).get("modo") == "cartao")]
+                  if m["modelo"].startswith("fecho") or (m["modelo"] == "cartao_tipo" and m.get("id") == "fecho") or m["modelo"] == "vitrine" or (m["modelo"] == "papel" and (m.get("props") or {}).get("modo") == "cartao")]
         if not fechos and (edl.get("origem") or {}).get("modelo") == "story":
             # story curto não tem cartão final: a assinatura vale em qualquer camada de texto que fique na tela
             fechos = [json.dumps(m["props"], ensure_ascii=False) for m in edl.get("motion", [])]
