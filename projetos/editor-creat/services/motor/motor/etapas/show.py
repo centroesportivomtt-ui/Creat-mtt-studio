@@ -261,7 +261,8 @@ def resolver(R) -> dict:
             x = apoios.pop(0)
             dur = min(APOIO_S[1], x["s1"] - x["s0"], b - a)
             if b - a - dur < 1.0:
-                dur = b - a if b - a <= x["s1"] - x["s0"] else max(APOIO_S[0], b - a - 1.0)
+                # volta a quem canta por pelo menos 1 s; enquadre curto demais para os dois fica inteiro com o apoio (nunca mais que APOIO_S)
+                dur = b - a - 1.0 if b - a - 1.0 >= APOIO_S[0] else b - a if b - a <= min(APOIO_S[1], x["s1"] - x["s0"]) + 0.2 else APOIO_S[0]
             s0 = x["s0"] + (x["s1"] - x["s0"] - dur) / 2       # o meio do momento: nas pontas ainda há alguém acabando de cantar
             planos.append(R._plano("P", bloco(a), a, a + dur, x["cid"], s0))
             a, ultimo_apoio = round(a + dur, 4), a + dur

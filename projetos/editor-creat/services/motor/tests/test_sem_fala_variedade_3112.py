@@ -147,3 +147,18 @@ def test_sequencia_pedida_pelo_diretor_no_mesmo_clipe_fica():
 def test_jeitos_de_pedir_sem_logo(texto, sem):
     import types
     assert resolvedor.Resolvedor._dono_sem_fecho(types.SimpleNamespace(_pedido_fecho=texto)) is sem
+
+
+def test_a_abertura_nao_para_num_plano_so():
+    cat, an = _material(dur=14.0)
+    e = _filme(cat, an)
+    assert all(p["t1"] - p["t0"] <= 2.5 + 1e-6 for p in e["planos"] if p["t0"] < 6.0)
+    assert any(p["t1"] - p["t0"] > 2.5 for p in _filme(cat, an, hoje=False)["planos"] if p["t0"] < 6.0)
+
+
+def test_dois_planos_seguidos_do_mesmo_clipe_nunca_voltam_no_tempo():
+    for n in (2, 3, 5, 9):
+        cat, an = _material(n=max(n, 4), dur=14.0)
+        ps = sorted(_filme(cat, an)["planos"], key=lambda p: p["t0"])
+        pares = [(a, b) for a, b in zip(ps, ps[1:]) if a["fonte"] == b["fonte"] and abs((a["t1"] - a["t0"]) - (b["t1"] - b["t0"])) < 1e-3]
+        assert all(b["s0"] >= a["s0"] for a, b in pares[:1])

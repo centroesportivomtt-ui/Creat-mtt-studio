@@ -46,6 +46,7 @@ PLANO_MIN_S = 0.4        # abaixo disto o olho não registra o plano (bpm muito 
 PLANO_MAX_S = 6.0        # parte calma em bpm lento: 3 compassos a 60 bpm seriam 12 s, ar morto (retenção)
 FPS_LENTO = 59.0         # 59,94 conta como 60
 SOM_DIRETO_DB = -12      # som da fonte sob a trilha: -35 dB no mix (a montagem soma -23)
+ABERTURA_S, PLANO_ABERTURA_S = 6.0, 2.5      # nos primeiros 6 s o olho ganha imagem nova a cada 2,5 s no máximo
 CENA_S = 900.0                # clipes gravados com até 15 min de diferença são a mesma cena
 JANELA_MIN_S = 0.5
 POOL_FATOR = 2.5         # material bom guardado para espalhar: 2,5x o que o filme consome
@@ -430,8 +431,9 @@ def _espalhar(R, planos_g: list[dict], escolha: list, jan: list[dict], usados: d
             cid, vezes = ids[i], ids.count(ids[i])
             n = planos_g[i]["t1"] - planos_g[i]["t0"]
             lado = [escolha[k][0] for k in (i - 1, i + 1) if 0 <= k < len(escolha) and escolha[k]]
-            novos = [w for w in _livres(jan, usados) if ids.count(w["c"]["id"]) + 1 < vezes and w["b"] - w["a"] >= n - 1e-6
-                     and w["q"] >= 0.6 * escolha[i][0]["q"] and all(w["c"]["id"] != x["c"]["id"] for x in lado)]
+            colado = any(x["c"]["id"] == cid for x in lado)      # dois planos seguidos do mesmo clipe: pulo de imagem, vale trocar por um quase tão bom
+            novos = [w for w in _livres(jan, usados) if ids.count(w["c"]["id"]) + (0 if colado else 1) < vezes and w["b"] - w["a"] >= n - 1e-6
+                     and w["q"] >= (0.5 if colado else 0.6) * escolha[i][0]["q"] and all(w["c"]["id"] != x["c"]["id"] for x in lado)]
             # a troca não joga um plano da rua no meio da praia. Sem clipe da cena, o de antes fica (a não ser que ele já esteja em mais
             # de 3 planos: aí o outro lugar cansa menos que ver o mesmo de novo)
             dist = lambda w: min((abs(w["quando"][1] - x["quando"][1]) + abs(w["quando"][2] - x["quando"][2]) for x in lado), default=0.0)      # noqa: E731
@@ -447,6 +449,12 @@ def _espalhar(R, planos_g: list[dict], escolha: list, jan: list[dict], usados: d
             trocou.add(i)
         if not mexeu:
             break
+    for i in range(len(escolha) - 1):                        # o que sobrou colado anda para a frente: o segundo plano nunca volta no tempo do clipe
+        a, b = escolha[i], escolha[i + 1]
+        na, nb = (planos_g[k]["t1"] - planos_g[k]["t0"] for k in (i, i + 1))
+        if {i, i + 1} & livres and a[0]["c"]["id"] == b[0]["c"]["id"] and b[1] < a[1] and not planos_g[i]["forte"] and not planos_g[i + 1]["forte"] \
+                and abs(na - nb) < 1e-3:
+            escolha[i], escolha[i + 1] = b, a
     return len(trocou)
 
 
@@ -560,6 +568,8 @@ def resolver(R) -> dict:
                 dur += g.b
             while dur > PLANO_MAX_S + 1e-6 and dur - g.c >= PLANO_MIN_S:
                 dur -= g.c
+            while getattr(R, "cena_hoje", False) and t < ABERTURA_S - 1e-6 and dur > PLANO_ABERTURA_S + 1e-6 and dur - g.b >= PLANO_MIN_S - 1e-6:
+                dur -= g.b                                       # 31/12: a música calma abria com planos de 4 s; quem rola a tela decide antes
             fim = t + dur
             tr = next((x for x in trocas if t + 1e-6 < x < fim - 1e-6), None)
             if tr is not None:
