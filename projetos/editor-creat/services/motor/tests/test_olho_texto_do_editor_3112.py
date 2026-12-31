@@ -33,6 +33,9 @@ def test_texto_que_o_editor_escreveu_nao_segura_o_filme(desc):
     ("O texto '@CREAT.MTT' aparece espelhado e não está na lista de textos.", 19.3),
     ("O texto 'logo.svg' não está na lista de textos aprovados.", 19.3),                               # caminho de arquivo na tela é defeito
     ("Um texto estranho não está na lista de textos aprovados.", 19.3),                                # não diz qual
+    ("O texto '@CREAT.MTT' aparece em dobro, o que não está previsto nos textos.", 19.3),
+    ("O texto '@CREAT.MTT' não aparece no cartão, apesar de estar na lista.", 19.3),
+    ("O texto '@CREAT.MTT' não corresponde ao texto falado.", 19.3),
     ("O texto '@CREAT.MTT' e o texto 'XYZW' não estão na lista de textos.", 19.3),
 ])
 def test_defeito_de_verdade_continua_segurando(desc, t):

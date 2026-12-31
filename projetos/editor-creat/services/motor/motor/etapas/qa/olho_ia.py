@@ -41,7 +41,7 @@ import numpy as np
 
 ID, BLOQUEIA = "olho_ia", True
 VERSAO = "o7"                    # o7 (22/12): recebe a lista dos textos do filme, sabe que a grafia deles está certa por construção e que texto da cena filmada não é texto de tela; o6 (22/12): transição gráfica é de propósito, mas tela de uma cor só sem o filme é defeito; o5 (22/12): sabe da transição gráfica da casa no quadro; o4 (22/12): figura sem palavras não toma vaga de texto; o3 (22/12): o que cada quadro mostra vem completo; o2 (bloco 7): gancho, cortes secos, legendas e recortes 1:1 entram na revisão
-REGRA = "r2"                     # como a resposta é julgada (r2, 22/12: queixa de acento ou de «X em vez de Y» sobre texto da lista não segura; r1: acusação confrontada com o texto da tela); mudar só ela reconfere sem pagar de novo
+REGRA = "r3"                     # como a resposta é julgada (r3, 31/12: texto que o próprio editor escreveu no instante não é «fora da lista»; r2, 22/12: queixa de acento ou de «X em vez de Y» sobre texto da lista não segura; r1: acusação confrontada com o texto da tela); mudar só ela reconfere sem pagar de novo
 CONFIANCA_MIN = 0.7
 MAX_RISCO = 14
 LADO_RISCO = 1280                # quadro de risco inteiro (o recorte 1:1 cobre o detalhe)
@@ -248,7 +248,8 @@ def acusacao_desmentida(d: dict, no_ar: str) -> str | None:
     return None
 
 
-_FORA_DA_LISTA = re.compile(r"n[ãa]o\s+(?:est(?:á|a|ava)|consta|faz\s+parte|pertence|corresponde|aparece|foi)\b[^.]{0,80}\b(?:lista|texto|textos|esperad\w+|aprovad\w+|previst\w+|pedid\w+)", re.I)
+_FORA_DA_LISTA = re.compile(r"n[ãa]o\s+(?:est(?:á|a|ão|ava|avam)|constam?|fa(?:z|zem)\s+parte|pertencem?|aparecem?|figuram?)\s+(?:(?:em|na|no|nas|nos|da|do|das|dos|de|entre|à|a|os|as)\s+)*"
+                            r"(?:lista|textos?\s+(?:do\s+filme|de\s+tela|esperad\w+|aprovad\w+|previst\w+))", re.I)
 _NAO_E_TEXTO = frozenset(("logo", "logo_cliente", "logo_parceiro", "src", "arquivo", "imagem", "imgs", "fonte", "fonteApoio", "cor", "tipo", "modo", "entrada", "saida", "icone"))
 
 

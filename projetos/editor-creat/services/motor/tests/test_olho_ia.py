@@ -621,7 +621,7 @@ def _acusa(descricao, visto=None):
 
 def test_olho_recebe_a_lista_dos_textos_e_a_cedilha_mal_lida_vira_aviso(tmp_path, dados, monkeypatch):
     from motor.etapas.qa import olho_ia
-    assert olho_ia.VERSAO == "o7" and olho_ia.REGRA == "r2"                                   # o filme já visto é conferido de novo
+    assert olho_ia.VERSAO == "o7" and olho_ia.REGRA == "r3"                                   # o filme já visto é conferido de novo
     visto = {}
     monkeypatch.setattr(olho_ia, "perguntar", _acusa("A palavra no rótulo está escrita sem cedilha, exibindo 'LOUCARIA' em vez do esperado 'LOUÇARIA'.", visto))
     c = _conf(tmp_path, monkeypatch, edl=_edl_tarja())
