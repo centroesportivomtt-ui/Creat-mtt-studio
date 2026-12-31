@@ -54,7 +54,9 @@ NOME_TIPO = {"rosto_manchado_transicao": "rosto manchado na transição", "texto
              "nome_no_produto_errado": "nome do produto sobre outro produto", "quadro_quebrado": "quadro quebrado", "outro": "outro defeito"}
 
 CHAVES_DE_TEXTO = ("linhas", "texto", "titulo", "sub", "apoio", "cta", "nome", "cargo", "itens", "rotulo", "sobrelinha", "rodape",
-                   "arroba", "troca", "de", "para", "abas", "valor")
+                   "arroba", "troca", "de", "para", "abas", "valor",
+                   # 31/12: o fecho de texto (cartao_tipo) escreve em `partes`; fora da lista, o @ da casa virou «texto que não é do filme»
+                   "partes", "corpo", "assinatura", "tese", "selo", "carimbo", "preco", "resposta", "pergunta", "timecode")
 
 ESQUEMA = {
     "type": "object", "additionalProperties": False, "required": ["resumo", "defeitos"],
@@ -243,6 +245,43 @@ def acusacao_desmentida(d: dict, no_ar: str) -> str | None:
     m = _ACENTO.fullmatch(desc)
     if m and na_tela(m[1]) and _acentuada(m[1], m[3]) and not _acentuada(m[1], m[2]):
         return f"o acento de «{m[1]}» está na letra certa"
+    return None
+
+
+_FORA_DA_LISTA = re.compile(r"n[ãa]o\s+(?:est(?:á|a|ava)|consta|faz\s+parte|pertence|corresponde|aparece|foi)\b[^.]{0,80}\b(?:lista|texto|textos|esperad\w+|aprovad\w+|previst\w+|pedid\w+)", re.I)
+_NAO_E_TEXTO = frozenset(("logo", "logo_cliente", "logo_parceiro", "src", "arquivo", "imagem", "imgs", "fonte", "fonteApoio", "cor", "tipo", "modo", "entrada", "saida", "icone"))
+
+
+def texto_do_proprio_editor(d: dict, edl: dict, t: float | None, no_ar: str = "") -> str | None:
+    """31/12 (show do cantor: duas montagens e o filme parado por «o texto '@CREAT.MTT' não consta na lista de textos do filme», que era o @
+    do fecho, escrito pelo editor): a queixa de que um texto «não está na lista» cai quando TODO texto citado está escrito numa camada no ar
+    naquele instante, seja qual for o campo dela (a lista é fechada e um modelo novo pode ficar fora). Queixa de desenho continua segurando."""
+    if d.get("tipo") != "texto_invertido_ou_errado" or t is None:
+        return None
+    desc = unicodedata.normalize("NFC", str(d.get("descricao") or ""))
+    if not _FORA_DA_LISTA.search(desc) or _DESENHO.search(desc) or _SIMBOLO.search(desc):
+        return None
+    citados = [_plano(x) for x in _CITADO.findall(desc)]
+    if not citados or not all(citados):
+        return None
+    escritos = [_plano(no_ar)]
+
+    def anda(v, k=None):
+        if isinstance(v, str) and k not in _NAO_E_TEXTO:
+            escritos.append(_plano(v))
+        elif isinstance(v, list):
+            for x in v:
+                anda(x, k)
+        elif isinstance(v, dict):
+            for kk, x in v.items():
+                anda(x, kk)
+    for m in edl.get("motion") or []:
+        if isinstance(m, dict) and float(m.get("de") or 0) - 0.3 <= t <= float(m.get("ate") or 0) + 0.3:
+            linhas = m.get("props") if isinstance(m.get("props"), dict) else {}
+            anda(linhas)
+            escritos += [_plano(" ".join(str(x) for x in v)) for v in linhas.values() if isinstance(v, list) and all(isinstance(x, str) for x in v)]
+    if all(any(c == e[i:i + len(c)] for e in escritos for i in range(len(e) - len(c) + 1)) for c in citados):
+        return "o texto citado foi escrito pelo próprio editor neste instante"
     return None
 
 
@@ -1001,6 +1040,8 @@ def checar(c):
         porque = None if t is None else acusacao_desmentida(d, " / ".join(x for x in (_legenda_no_ar(paginas, t), *(x for a, b, x in de_tela if x and a <= t <= b)) if x))
         if not porque:                                      # 22/12: grafia de texto que a lista traz é leitura do revisor, não defeito
             porque = grafia_de_texto_listado(d, listados)
+        if not porque:
+            porque = texto_do_proprio_editor(d, c.edl, t, _legenda_no_ar(paginas, t) if t is not None else "")
         if porque:
             item["desmentida"] = porque
             item["descricao"] = f"(conferido no filme: {porque}) " + item["descricao"]
