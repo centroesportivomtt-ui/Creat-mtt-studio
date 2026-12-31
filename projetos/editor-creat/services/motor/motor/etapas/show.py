@@ -17,7 +17,7 @@ import re
 
 # só o verbo: «cantor» e «cantora» dizem quem é, não que está cantando (o depoimento de uma cantora perdia a fala)
 _CANTA = re.compile(r"\b(?:canta|cantam|cantou|cantando|refr[aã]o|dueto|solta a voz|retoma a m[uú]sica|repete (?:o )?verso"
-                    r"|interpreta(?:ndo|m)?|vocalista (?:se )?apresenta)\b", re.I)
+                    r"|interpreta(?:ndo|m)? (?:a |o |uma |um )?(?:can[cç][aã]o|m[uú]sica|forr[oó]|refr[aã]o|sucesso|hino|samba)|vocalista (?:se )?apresenta)\b", re.I)
 _GALO = re.compile(r"\b(?:galo|p[aá]ssaro|passarinho|aves?)\b", re.I)
 _TOCA = re.compile(r"\b(?:banda|m[uú]sica ao vivo|ao vivo|solo|teclad\w+|sanfon\w+|viol[aã]o|guitarr\w+|bateria|percuss[aã]o|forr[oó]|arrocha|samba|pagode"
                    r"|instrumental|arranjo|voz e)\b", re.I)
@@ -28,7 +28,10 @@ _FALA_MESMO = re.compile(r"\b(?:fal(?:a|am|ando|ou) (?:que|sobre|d[aeo]s?)|diz(?
                          r"|cont(?:a|am|ando|ou) (?:que|como|sobre)|explic\w+|convid(?:a|am|ando|ou)|depoimento|entrevist\w+|discurs\w+|fal(?:a|am|ando) (?:para|pra|com|[aà]) (?:a )?c[aâ]mera)\b", re.I)
 # conversa de fundo é ambiente, não é o assunto; e quando a leitura diz o que se OUVE e o que se ouve é fala, ninguém está cantando
 _AO_FUNDO = re.compile(r"\b(?:convers\w+|falas?|falando|vozes|gente)\b[^.,;]{0,20}\b(?:ao|de) fundo\b", re.I)
-_SOM_FALA = re.compile(r"^\W*(?:fala|voz (?:d[aeo]s? )?(?:falad\w+|apresentador\w*|locutor\w*|narrador\w*)|discurso|depoimento|entrevista|locu[cç][aã]o|narra[cç][aã]o)\b", re.I)
+# evento: alguém fala (ou atende, ou apresenta) com a banda cantando atrás: o assunto é quem fala
+_FALA_ANTES = re.compile(r"\b(?:fal(?:a|am|ando|ou)|rep[oó]rter|apresentador\w*|convers\w+)\b.*\b(?:canta|cantam|cantou|cantando|refr[aã]o)\b"
+                         r"|\b(?:canta|cantam|cantando|cantor\w*|banda|show)\b[^.,;]{0,20}\b(?:ao|de) fundo\b", re.I)
+_SOM_FALA = re.compile(r"\bfalando\b|^\W*(?:fala|voz (?:d[aeo]s? )?(?:falad\w+|apresentador\w*|locutor\w*|narrador\w*)|discurso|depoimento|entrevista|locu[cç][aã]o|narra[cç][aã]o)\b", re.I)
 _MUSICA = r"(?:m[uú]sicas?|trilha(?: sonora)?)"
 _QUER_MUSICA = re.compile(rf"\b(?:coloc\w+|coloqu\w+|bot\w+|p[oõ]e\w*|ponha|us[ae]\w*|quero|troc\w+|troqu\w+|mud\w+)\s+(?:(?:uma?|outra|a|nova)\s+)*{_MUSICA}\b"
                           rf"|\bm[uú]sica (?:de fundo|animada|calma|emocionante|instrumental)\b|\btrilha sonora\b|\b(?:outra|nova) {_MUSICA}\b", re.I)
@@ -63,7 +66,7 @@ _TROCA_SHOW = re.compile(r"\b(?:troc\w+|troqu\w+|substitu\w+|tir\w+|remov\w+|ret
 
 def canta(m: dict) -> bool:
     t = _txt(m)
-    return bool(_CANTA.search(t)) and not _GALO.search(t) and not _FALA_MESMO.search(t) and not _SOM_FALA.search(str(m.get("som") or ""))
+    return bool(_CANTA.search(t)) and not _GALO.search(t) and not _FALA_MESMO.search(t) and not _FALA_ANTES.search(str(m.get("desc") or "")) and not _SOM_FALA.search(str(m.get("som") or ""))
 
 
 def fala(m: dict) -> bool:

@@ -144,6 +144,10 @@ def test_pedir_para_manter_o_som_nao_e_pedir_outra_musica(texto, outra):
     [_m("M1", 0, 20, "Mulher relata que o cantor cantou")],
     [_m("M1", 0, 20, "Noiva comenta como a banda cantou")],
     [_m("M1", 0, 20, "Homem no bar, a banda canta sábado", som="fala do homem")],
+    [_m("M1", 0, 20, "Apresentadora fala no palco enquanto a banda canta ao fundo")],
+    [_m("M1", 0, 20, "Vendedor atende o cliente, cantora canta ao fundo na loja")],
+    [_m("M1", 0, 20, "Dono empolgado: sábado a banda canta", som="homem falando")],
+    [_m("M1", 0, 20, "Homem interpreta um cliente indeciso")],
 ])
 def test_video_falado_nunca_vira_show(momentos):
     assert SHOW.achar(_cat(momentos, 60.0), {}) is None
