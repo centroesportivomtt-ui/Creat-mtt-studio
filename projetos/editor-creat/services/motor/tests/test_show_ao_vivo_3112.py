@@ -123,6 +123,9 @@ def test_a_edicao_externa_leva_o_som_do_show():
     ("sem música de fundo", False), ("tira a música de fundo", False), ("deixa o som dele, sem trilha", False), ("quero a música que ele canta", False),
     ("edita o vídeo do cantor", False), ("coloca uma música animada por cima", True), ("troca a música", True), ("quero outra música", True),
     ("não gostei. troca a música", True), ("coloca uma trilha sonora épica", True), ("troca a música. não, volta a música do show", False),
+    ("usa essa música", False), ("quero a música inteira", False), ("usa a música toda", False), ("coloca a música do começo", False),
+    ("quero a música que está tocando", False), ("não troca a música do show por outra", False),
+    ("troca a música do show por outra", True), ("tira o som original e põe uma música animada", True), ("substitui a voz dele por uma música", True),
 ])
 def test_pedir_para_manter_o_som_nao_e_pedir_outra_musica(texto, outra):
     assert SHOW.quer_outra_musica(texto) is outra
@@ -136,6 +139,11 @@ def test_pedir_para_manter_o_som_nao_e_pedir_outra_musica(texto, outra):
     [_m("M1", 0, 12, "Cantor convida o público para o show ao vivo"), _m("M2", 12, 20, "Cantor canta um trecho no violão")],
     [_m("M1", 0, 40, "Alunos cantam no palco"), _m("M2", 40, 60, "Diretora fala com os pais no microfone")],
     [_m("M1", 0, 20, "Cantor explica como canta o refrão")],
+    [_m("M1", 0, 20, "Dono do bar fala que sábado a banda canta")],
+    [_m("M1", 0, 20, "Locutor anuncia que a cantora canta")],
+    [_m("M1", 0, 20, "Mulher relata que o cantor cantou")],
+    [_m("M1", 0, 20, "Noiva comenta como a banda cantou")],
+    [_m("M1", 0, 20, "Homem no bar, a banda canta sábado", som="fala do homem")],
 ])
 def test_video_falado_nunca_vira_show(momentos):
     assert SHOW.achar(_cat(momentos, 60.0), {}) is None
@@ -175,3 +183,11 @@ def test_audio_que_comeca_depois_do_video_fica_no_relogio_da_imagem(tmp_path):
     x = TR.ler_trilha(w)
     assert abs(np.flatnonzero(np.abs(x[:, 0]) > 0.4)[0] / SR - 2.48) < 0.03
     assert len(TR.ler_trilha(w, 3.0)) == pytest.approx(3.0 * SR, abs=2000)
+
+
+@pytest.mark.parametrize("momentos", [
+    [_m("M1", 0, 20, "Cantor canta no palco"), _m("M2", 20, 30, "Solo de teclado ao vivo", som="teclado, conversas ao fundo")],
+    [_m("M1", 0, 20, "Vocalista se apresenta no palco"), _m("M2", 20, 30, "Cantora interpreta a canção")],
+])
+def test_show_com_plateia_conversando_ou_sem_o_verbo_cantar_continua_show(momentos):
+    assert SHOW.achar(_cat(momentos), {})
