@@ -50,7 +50,7 @@ PARTE_FALA = 0.2             # mais que isto de fala: o filme é de fala, e show
 #                              o agradecimento à plateia no fim da música cabe num show)
 PESO_DONO = 1.5              # por segundo com quem é o assunto do filme cantando
 MIN_S = 8.0                  # passagem mais curta que isto não sustenta um filme
-PASSO_S = {5: 3.0, 4: 3.6, 3: 4.2, 2: 4.8, 1: 4.8}      # quanto dura cada enquadre pela energia do momento
+PASSO_S = {5: 2.2, 4: 2.6, 3: 3.0, 2: 3.4, 1: 3.4}      # quanto dura cada enquadre pela energia do momento
 ZOOM = (1.0, 1.16)
 APOIO_S = (1.6, 2.4)         # imagem de quem não está cantando
 APOIO_A_CADA_S = 8.0
@@ -200,7 +200,7 @@ def cortes(ms: list[dict], ini: float, D: float, ats: list[tuple[float, float]])
     out, t = [], 0.0
     while True:
         m = next((m for m in ms if float(m["t0"]) <= ini + t < float(m["t1"])), None)
-        p = PASSO_S.get(_energia(m) if m else 3, 4.2)
+        p = PASSO_S.get(_energia(m) if m else 3, 3.0)
         prox = _no_ataque(t + p, ats)
         if prox > D - 1.5:
             return out

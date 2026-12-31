@@ -162,3 +162,23 @@ def test_dois_planos_seguidos_do_mesmo_clipe_nunca_voltam_no_tempo():
         ps = sorted(_filme(cat, an)["planos"], key=lambda p: p["t0"])
         pares = [(a, b) for a, b in zip(ps, ps[1:]) if a["fonte"] == b["fonte"] and abs((a["t1"] - a["t0"]) - (b["t1"] - b["t0"])) < 1e-3]
         assert all(b["s0"] >= a["s0"] for a, b in pares[:1])
+
+
+def _checa_arroba(e):
+    from motor.memoria import loja
+    c = {"id": "c_arroba_fecho", "executor": "edl", "tipo": "fecho_contem", "params": {"texto": "@creat.mtt"}, "gravidade": "bloqueia"}
+    return loja.avaliar(c, e)["ok"]
+
+
+@pytest.mark.parametrize("tipo", ["texto", "logo"])
+@pytest.mark.parametrize("texto,tem", [("", True), ("faz sem o @ no fim", False)])
+def test_a_direcao_que_esquece_o_arroba_nao_perde_a_montagem(tipo, texto, tem):
+    cat, an = _material()
+    d = copy.deepcopy(DIRECAO)
+    d.update(duracao_alvo=16, linguagem="bastidor_vivo", trilha={"id": "t", "clima": "lofi", "curva": [2, 5, 4], "drop_em": "B2"})
+    d["fecho"] = {"cta": "SINTA A VIBE", "apoio": "NA SUA FESTA", "arroba": None, "logo_cliente": None, "tipo": tipo}
+    e = resolvedor.resolver(d, cat, an, Loja().modelo("evento-reel"), [{"id": "t", "bpm": 120.0, "fase": 0.0, "dur": 60.0, "chave": "biblioteca/trilhas/x.wav"}],
+                            cena_hoje=True, contrato_linguagem=True, pedido={"texto": texto})
+    f = [m for m in e["motion"] if m.get("id") == "fecho"]
+    assert len(f) == 1 and ("@creat.mtt" in str(f[0]["props"])) is tem
+    assert _checa_arroba(e) is tem

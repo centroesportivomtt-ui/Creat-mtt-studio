@@ -632,6 +632,9 @@ class Resolvedor:
             self.avisos.append("fecho: nenhum (decisão da direção); o convite tem de estar na fala do fim")
         self.m, self.d = m, d
 
+    def _dono_sem_arroba(self) -> bool:
+        return bool(re.search(r"(?:\bsem|\btir\w+|\bremov\w+|\bretir\w+|\bn[aã]o\s+\w+)\s+(?:(?:o|a|nenhum)\s+)?(?:@|arroba\b|instagram\b|insta\b)", self._pedido_fecho, re.I))
+
     def _dono_sem_fecho(self) -> bool:
         p = self._pedido_fecho
         return bool(re.search(r"\b(?:sem|nenhuma?|tir\w+|remov\w+|retir\w+|n[aã]o\s+(?:\w+\s+)?(?:coloc\w+|coloqu\w+|p[oõ]e\w*|ponha|bot\w+|quero|precisa|us\w+))\s+(?:de\s+)?"
@@ -4799,6 +4802,8 @@ class Resolvedor:
             # 15/12: em peça de cliente o @ só fica se é do cliente (o da ficha da marca, ou um que o diretor escreveu e não é
             # da casa); «@creat.mtt» nunca. Sem @ conhecido, o fecho sai sem @ (não se inventa perfil de rede de ninguém).
             arroba = MARCA.arroba_do_cliente(arroba) or self.perfil.get("arroba")
+        elif not arroba and self.cena_hoje and not self._dono_sem_arroba():
+            arroba = self.perfil.get("arroba")               # 31/12: a direção esqueceu o @ da casa e a conferência barrava depois de montar tudo
         palavras = fe["cta"].split()
         meio = max(1, len(palavras) // 2)
         linhas = [" ".join(palavras[:meio]), "*" + " ".join(palavras[meio:]) + "*"] if len(palavras) > 1 else [fe["cta"]]
