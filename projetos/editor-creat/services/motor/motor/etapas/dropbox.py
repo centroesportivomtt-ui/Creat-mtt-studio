@@ -43,7 +43,8 @@ def pedido_padrao() -> str:
 def pedido_do(db: dict | None) -> str:
     """O endereço do projeto; sem ele, o da casa. Quem desligou a entrega neste projeto não recebe nada."""
     db = db or {}
-    return "" if db.get("desligado") else str(db.get("pedido") or pedido_padrao())
+    desligou_antes = not db.get("pedido") and bool(db.get("nome"))      # até 30/12 desligar só apagava o endereço e deixava o nome do filme
+    return "" if db.get("desligado") or desligou_antes else str(db.get("pedido") or pedido_padrao())
 
 
 def sem_acento(texto: str, limite: int = 80) -> str:

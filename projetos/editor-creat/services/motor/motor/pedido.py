@@ -326,7 +326,7 @@ def assinatura(edl: dict | None) -> dict | None:
     vels = [float(v.get("vel") or 1.0) for v in edl.get("voz") or [] if isinstance(v.get("vel"), (int, float))]
     fm = edl.get("formato") or {}
     w, h = fm.get("w"), fm.get("h")
-    return {"trilha": tr.get("chave") if not aj.get("sem_trilha") else None, "ganho_db": float(tr.get("ganho_db", -14) or 0),
+    return {"show": bool(tr.get("show")), "trilha": tr.get("chave") if not aj.get("sem_trilha") else None, "ganho_db": float(tr.get("ganho_db", -14) or 0),
             "gancho": " / ".join(str(x) for x in (g.get("linhas") or g.get("texto_tela") or [])) + (
                 f" > {(g.get('troca') or {}).get('para')}" if isinstance(g.get("troca"), dict) else ""),
             "arroba": any(_tem_arroba(m.get("props")) for m in fechos),
@@ -402,7 +402,7 @@ def atende(item: dict, edl: dict, antes: dict | None = None) -> bool | None:
     if ident == "com_arroba":
         return a["arroba"]
     if ident == "sem_musica":
-        return a["trilha"] is None
+        return a["trilha"] is None or a["show"]             # show ao vivo: o som é o da gravação, música nenhuma foi posta
     if ident == "fala_natural":
         return a["vel_max"] <= 1.001
     if ident == "formato":

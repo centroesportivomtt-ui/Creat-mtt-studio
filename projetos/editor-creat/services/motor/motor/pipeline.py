@@ -412,7 +412,7 @@ def _gancho_depois_da_direcao(ctx, saida: dict) -> dict:
     feito["fila"] = [x.get("id") for x in pedidos]
     roteador = {}
     trilha = (edl.get("trilha") or {}).get("chave")
-    if trilha:                                             # música: a do acervo (grátis) é a que toca; conector melhor vira sugestão
+    if trilha and not edl["trilha"].get("show"):           # música: a do acervo (grátis) é a que toca; conector melhor vira sugestão
         e = R.no_fluxo(ctx.cfg, "musica", 6.5, padrao="acervo_biblioteca", projeto=p, versao=v)
         R.usou(ctx.cfg, "acervo_biblioteca", projeto=p, versao=v, custo_usd=0.0, detalhe=f"trilha do acervo: {str(trilha)[-60:]}")
         roteador["musica"] = {"usar": e.get("usar"), "sugestao": e.get("sugestao"), "porque": e.get("porque")}

@@ -46,10 +46,13 @@ def _st(x: np.ndarray) -> np.ndarray:
     return np.stack([x, x], 1) if x.ndim == 1 else x[:, :2]
 
 
-def ler_trilha(arq: pathlib.Path) -> np.ndarray:
-    if pathlib.Path(arq).suffix.lower() in VIDEO:             # 31/12, show ao vivo: a trilha é o som da própria gravação
-        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(arq), "-map", "0:a:0", "-vn", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
-                           capture_output=True)
+def ler_trilha(arq: pathlib.Path, ate_s: float | None = None) -> np.ndarray:
+    if pathlib.Path(arq).suffix.lower() in VIDEO:
+        # 31/12, show ao vivo: a trilha é o som da própria gravação, no relógio da imagem (o áudio que começa depois do vídeo ganha o
+        # silêncio que falta). `ate_s`: numa gravação de meia hora só vem até onde o filme usa
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", str(arq), "-map", "0:a:0", "-vn", "-af", "aresample=async=1:first_pts=0",
+                            "-f", "f32le", "-ac", "2", "-ar", str(SR),
+                           *(["-t", f"{float(ate_s):.3f}"] if ate_s else []), "-"], capture_output=True)
         if r.returncode != 0:
             raise RuntimeError(f"ffmpeg não leu o som de {arq}: {r.stderr[-300:]!r}")
         return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).copy()
@@ -417,7 +420,7 @@ def montar_trilha(edl: dict, arq: pathlib.Path | None, arquivos: dict | None = N
         return _saida(out, tr, N, hoje=montagem_de_hoje(edl), acaba=any(0 < x.get("faltou_s", 0) <= ACABA_S for x in rel["faixas"][-1:])), rel
     if arq is None:
         return out, {"musica": False}
-    m = ler_trilha(arq)
+    m = ler_trilha(arq, max((float(e[2]) for e in tr.get("emendas") or []), default=0) + 1.0 if tr.get("show") else None)
     emendas = tr.get("emendas") or []
     # 16/12 (onda 4): a virada da música no AUGE do filme; o EDL antigo sem bpm/auge só ganha o porquê no relatório
     if tr.get("show"):                                        # 31/12: mover a música tiraria a boca da voz

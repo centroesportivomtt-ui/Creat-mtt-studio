@@ -564,6 +564,8 @@ def aplicar(direcao_ant: dict, ops: list[dict], *, edl_ant: dict, catalogo: dict
                 raise NaoDireto("o filme já está sem música")
             if not TIRAR_TRILHA.search(str(pedido).lower()):
                 raise NaoDireto("tirar a música só com pedido explícito")
+            if (edl_ant.get("trilha") or {}).get("show"):    # 31/12: a trilha é a voz de quem canta; sem ela o filme fica mudo
+                raise NaoDireto("o som deste filme é o da apresentação, não há música posta por cima para tirar")
             ap.ajustes["sem_trilha"] = True
             ap.ajustes.pop("trilha_db", None)
             ap.itens.append("Tirei a música")
@@ -705,7 +707,7 @@ def aplicar_no_edl(edl: dict, ajustes: dict, base: dict | None = None) -> dict:
     aj = {k: v for k, v in (ajustes or {}).items() if v not in (None, 0, 0.0, False)}
     ja = {k: v for k, v in (base or {}).items() if v not in (None, 0, 0.0, False)}
     tr = edl.setdefault("trilha", {"chave": None})
-    if aj.get("sem_trilha"):
+    if aj.get("sem_trilha") and not tr.get("show"):
         tr["chave"] = None
         tr["emendas"] = []
         tr.pop("faixas", None)

@@ -511,8 +511,14 @@ class Resolvedor:
         self.show = None
         if self.cena_hoje and not self.trilha_do_dono:
             from motor.etapas import show as SHOW
-            self.show = SHOW.achar(self.cat, pedido)
+            ant = musica_anterior if isinstance(musica_anterior, dict) and musica_anterior.get("chave") else None
+            self.show = SHOW.achar(self.cat, pedido) if ant is None or ant.get("show") else None      # conserto e ajuste mantêm o som que o filme já tinha
+            if self.show and not SHOW.cabe(self):
+                self.show = None
+                self.avisos.append("show ao vivo: nenhum clipe com som tem uma passagem contínua que sirva; o filme segue com música do banco")
             if self.show:
+                if any(b.get("falas") for b in self.d.get("blocos") or []):
+                    self.avisos.append("show ao vivo: as falas marcadas pela direção são letra da música e não viram legenda")
                 self.d = {**self.d, "sem_fala": True, "blocos": [{**b, "falas": []} for b in self.d.get("blocos") or []]}
         self._cam_i = 0                                     # posição na curva de câmera da linguagem
         self._cam_ultimo: dict | None = None                # último plano de fala {clipe, kf}: corte do mesmo take não salta

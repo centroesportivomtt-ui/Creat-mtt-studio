@@ -201,3 +201,10 @@ def test_falha_que_nao_e_espaco_nao_muda_de_pasta(con, dados, tmp_path, monkeypa
     with pytest.raises(RuntimeError):
         obter("dropbox")(_ctx(con, tmp_path))
     assert urls == [URL]
+
+
+def test_quem_desligou_antes_da_pasta_da_casa_continua_desligado(monkeypatch):
+    from motor.etapas.dropbox import pedido_do
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    assert pedido_do({"nome": "Super Kal - Reel", "remetente": "Super Kal"}) == ""
+    assert pedido_do({"falhas_avisadas": ["v1"]}) == CASA

@@ -15,19 +15,29 @@ from __future__ import annotations
 import math
 import re
 
-_CANTA = re.compile(r"\b(?:cant(?:a|am|ou|ando|or|ora|ores|oras)|refr[aã]o|dueto)\b", re.I)
+# só o verbo: «cantor» e «cantora» dizem quem é, não que está cantando (o depoimento de uma cantora perdia a fala)
+_CANTA = re.compile(r"\b(?:canta|cantam|cantou|cantando|refr[aã]o|dueto|solta a voz|retoma a m[uú]sica|repete (?:o )?verso)\b", re.I)
 _GALO = re.compile(r"\b(?:galo|p[aá]ssaro|passarinho|aves?)\b", re.I)
 _TOCA = re.compile(r"\b(?:banda|m[uú]sica ao vivo|ao vivo|solo|teclad\w+|sanfon\w+|viol[aã]o|guitarr\w+|bateria|percuss[aã]o|forr[oó]|arrocha|samba|pagode"
                    r"|instrumental|arranjo|voz e)\b", re.I)
-_FALA = re.compile(r"\b(?:fala com|agradece|discurs\w+|entrevist\w+|explica|conversa)\b", re.I)
-_QUER_MUSICA = re.compile(r"\b(?:coloc\w+|coloqu\w+|bot\w+|p[oõ]e\w*|ponha|us[ae]\w*|quero|troc\w+)\s+(?:uma?\s+|outra\s+|a\s+)?(?:m[uú]sica|trilha)\b"
-                          r"|\bm[uú]sica (?:de fundo|animada|calma|emocionante|instrumental)\b|\btrilha sonora\b", re.I)
-_CANTANDO = re.compile(r"\b(?:canta|cantam|cantando|cantou|refr[aã]o|dueto)\b", re.I)      # o verbo: «cantora aguarda no palco» não está cantando
+_FALA = re.compile(r"\b(?:fal(?:a|am|ando|ou)|agradece\w*|discurs\w+|entrevist\w+|explic\w+|convers\w+|convid(?:a|am|ando|ou)|depoimento|cont(?:a|ando) (?:que|como|sobre|a hist)"
+                   r"|responde\w*|apresenta (?:o|a|os|as|sua|seu)|pergunta\w*|diz(?:endo)?)\b", re.I)
+# fala com a câmera ou com quem assiste ao vídeo: mesmo que a frase cite o canto («explica como canta»), o momento é de fala
+_FALA_MESMO = re.compile(r"\b(?:explic\w+|convid(?:a|am|ando|ou)|depoimento|entrevist\w+|discurs\w+|fal(?:a|am|ando) (?:para|pra|com|[aà]) (?:a )?c[aâ]mera)\b", re.I)
+_MUSICA = r"(?:m[uú]sicas?|trilha(?: sonora)?)"
+_QUER_MUSICA = re.compile(rf"\b(?:coloc\w+|coloqu\w+|bot\w+|p[oõ]e\w*|ponha|us[ae]\w*|quero|troc\w+|troqu\w+|mud\w+)\s+(?:(?:uma?|outra|a|essa|nova)\s+)*{_MUSICA}\b"
+                          rf"|\bm[uú]sica (?:de fundo|animada|calma|emocionante|instrumental)\b|\btrilha sonora\b|\b(?:outra|nova) {_MUSICA}\b", re.I)
+_NAO_QUER = re.compile(r"\b(?:n[aã]o|nem|nunca|jamais|sem|tir\w+|remov\w+|retir\w+)\b", re.I)
+# a música que já está na gravação: «usa a música do show», «quero a música original», «deixa o som dele»
+_DO_SHOW = re.compile(r"\b(?:m[uú]sica|som|[aá]udio|voz|trilha)\s+(?:original|ao vivo|d(?:ele|ela|eles|elas)|d[oa]s? (?:show|banda|cantor\w*|v[ií]deo|grava\w+|pr[oó]pri\w+|palco|m[uú]sicos?)"
+                      r"|que (?:ele|ela|eles|elas|a banda|o cantor|a cantora) (?:cant|toc|est)\w+)", re.I)
 # o que vale mostrar enquanto a voz canta: quem toca, quem assiste, o lugar. O próprio cantor calado enquanto se ouve a voz dele parece erro
 _OUTRA = re.compile(r"\b(?:teclad\w+|m[uú]sicos?|sanfoneir\w+|bateris\w+|guitarris\w+|violonis\w+|toca(?:ndo)?|solo|plateia|p[uú]blico|convidad\w+|casa(?:l|is)"
                     r"|dan[cç]arin\w+|m[aã]os|instrumentos?|decora\w+|fachada)\b", re.I)
 PARTE_SHOW = 0.75            # parte do tempo lido em que alguém canta ou toca
 PARTE_CANTO = 0.5            # e em que o catálogo diz que alguém canta
+PARTE_FALA = 0.2             # mais que isto de fala: o filme é de fala, e show nenhum tira a voz dela (depoimento, convite e discurso contam em dobro;
+#                              o agradecimento à plateia no fim da música cabe num show)
 PESO_DONO = 1.5              # por segundo com quem é o assunto do filme cantando
 MIN_S = 8.0                  # passagem mais curta que isto não sustenta um filme
 PASSO_S = {5: 3.0, 4: 3.6, 3: 4.2, 2: 4.8, 1: 4.8}      # quanto dura cada enquadre pela energia do momento
@@ -42,7 +52,33 @@ def _txt(m: dict) -> str:
 
 def canta(m: dict) -> bool:
     t = _txt(m)
-    return bool(_CANTA.search(t)) and not _GALO.search(t)
+    return bool(_CANTA.search(t)) and not _GALO.search(t) and not _FALA_MESMO.search(t)
+
+
+def quer_outra_musica(texto: str) -> bool:
+    """O dono pediu música que não é a do show? Frase por frase, a última que decide vale. «Não coloca música por cima da voz dele», «sem música
+    de fundo» e «usa a música do show» pedem justamente o som da gravação."""
+    outra = False
+    for f in re.split(r"[.;!?,\n]+|\bmas\b", str(texto or "")):
+        q = _QUER_MUSICA.search(f)
+        if _DO_SHOW.search(f):
+            outra = False
+        elif q:
+            outra = not _NAO_QUER.search(f[:q.end()])
+    return outra
+
+
+def cabe(R) -> bool:
+    """Algum clipe do show tem som e duração para uma passagem contínua? Sem isso o filme segue o caminho de sempre."""
+    alvo = float(R.d.get("duracao_alvo") or 0) or MIN_S
+    return any(_duracao(R, R.clipe[cid]) >= min(MIN_S, alvo) for cid in R.show["clipes"] if cid in R.clipe)
+
+
+def _duracao(R, c: dict) -> float:
+    midia = (R.an.get(c["arquivo"]) or {}).get("midia") or {}
+    if not midia.get("tem_audio", True) or not midia.get("tem_video", True):
+        return 0.0
+    return float(midia.get("duracao") or c["dur"]) - 0.15
 
 
 def _energia(m: dict) -> int:
@@ -52,9 +88,13 @@ def _energia(m: dict) -> int:
 
 def achar(cat: dict, pedido: dict | None = None) -> dict | None:
     """{"clipes": [ids]} quando o material é uma apresentação musical; None no resto. O dono que pede outra música é obedecido."""
-    if _QUER_MUSICA.search(" ".join(str((pedido or {}).get(k) or "") for k in ("texto", "obrigatorio"))):
+    p = pedido or {}
+    partes = [p.get("texto"), *(p.get("obrigatorio") or [] if isinstance(p.get("obrigatorio"), list) else [p.get("obrigatorio")])]
+    aj = p.get("_ajustes_do_dono")
+    partes += aj if isinstance(aj, (list, tuple)) else [aj]
+    if quer_outra_musica(". ".join(str(x.get("texto") if isinstance(x, dict) else x) for x in partes if x)):
         return None
-    total = toca = cantado = 0.0
+    total = toca = cantado = fala = 0.0
     clipes: dict[str, float] = {}
     for c in cat.get("clipes") or []:
         for m in c.get("momentos") or []:
@@ -63,9 +103,11 @@ def achar(cat: dict, pedido: dict | None = None) -> dict | None:
             if canta(m):
                 cantado += d
                 clipes[c["id"]] = clipes.get(c["id"], 0.0) + d
-            if canta(m) or _TOCA.search(_txt(m)):
+            if canta(m) or (_TOCA.search(_txt(m)) and not _FALA.search(_txt(m))):
                 toca += d
-    if total < MIN_S or toca < PARTE_SHOW * total or cantado < PARTE_CANTO * total:
+            elif _FALA.search(_txt(m)):
+                fala += d * (2 if _FALA_MESMO.search(_txt(m)) else 1)
+    if total < MIN_S or toca < PARTE_SHOW * total or cantado < PARTE_CANTO * total or fala > PARTE_FALA * total:
         return None
     return {"clipes": sorted(clipes, key=lambda k: -clipes[k])}
 
@@ -92,9 +134,8 @@ def passagem(R, alvo: float) -> dict | None:
     melhor, dono = None, principal(R.cat)
     for cid in R.show["clipes"]:
         c = R.clipe[cid]
-        midia = R.an[c["arquivo"]]["midia"]
-        dur = float(midia.get("duracao") or c["dur"]) - 0.15
-        if not midia.get("tem_audio", True) or not midia.get("tem_video", True) or dur < min(MIN_S, alvo):
+        dur = _duracao(R, c)
+        if dur < min(MIN_S, alvo):
             continue
         D = min(alvo, dur)
         ruins = SF._ruins(R, c)
@@ -152,7 +193,7 @@ def _apoios(R, passa: dict) -> list[dict]:
     out = []
     for i, c in enumerate(R.cat["clipes"]):
         for m in c.get("momentos") or []:
-            if _CANTANDO.search(_txt(m)) or m.get("fala_de") or int(m.get("nota") or 0) < 3 or _FALA.search(_txt(m)) \
+            if _CANTA.search(_txt(m)) or m.get("fala_de") or int(m.get("nota") or 0) < 3 or _FALA.search(_txt(m)) \
                     or not _OUTRA.search(" ".join(str(m.get(k) or "") for k in ("desc", "acao"))):
                 continue
             for w in SF._janelas_do_clipe(R, c, i, [m]):

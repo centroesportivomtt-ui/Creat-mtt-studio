@@ -115,3 +115,63 @@ def test_a_edicao_externa_leva_o_som_do_show():
     from motor.api import editavel
     assert editavel._chave_ok("p_abcd1234", "trilha", "entrada/p_abcd1234/a001.mov", set()) == "entrada/p_abcd1234/a001.mov"
     assert editavel._chave_ok("p_abcd1234", "trilha", "entrada/p_outro123/a001.mov", set()) is None
+
+
+# ---------------------------------------------------------------- revisão de 31/12: o modo show errava para os dois lados
+@pytest.mark.parametrize("texto,outra", [
+    ("não coloca música por cima da voz dele", False), ("usa a música do show", False), ("não troca a música", False), ("quero a música original", False),
+    ("sem música de fundo", False), ("tira a música de fundo", False), ("deixa o som dele, sem trilha", False), ("quero a música que ele canta", False),
+    ("edita o vídeo do cantor", False), ("coloca uma música animada por cima", True), ("troca a música", True), ("quero outra música", True),
+    ("não gostei. troca a música", True), ("coloca uma trilha sonora épica", True), ("troca a música. não, volta a música do show", False),
+])
+def test_pedir_para_manter_o_som_nao_e_pedir_outra_musica(texto, outra):
+    assert SHOW.quer_outra_musica(texto) is outra
+    assert bool(SHOW.achar(_cat(SHOW_CAT), {"texto": "edita", "_ajustes_do_dono": [texto]})) is not outra
+
+
+@pytest.mark.parametrize("momentos", [
+    [_m("M1", 0, 20, "Cantor explica para a câmera como foi o show")],
+    [_m("M1", 0, 20, "Cantora dá depoimento sentada no camarim")],
+    [_m("M1", 0, 20, "Dono do bar fala da promoção com banda ao fundo")],
+    [_m("M1", 0, 12, "Cantor convida o público para o show ao vivo"), _m("M2", 12, 20, "Cantor canta um trecho no violão")],
+    [_m("M1", 0, 40, "Alunos cantam no palco"), _m("M2", 40, 60, "Diretora fala com os pais no microfone")],
+    [_m("M1", 0, 20, "Cantor explica como canta o refrão")],
+])
+def test_video_falado_nunca_vira_show(momentos):
+    assert SHOW.achar(_cat(momentos, 60.0), {}) is None
+
+
+def test_clipes_curtos_seguem_o_caminho_de_sempre_em_vez_de_falhar():
+    outros = [(f"C0{k}", 6.5, [_m(f"M0{k}.1", 0, 6.5, "Cantor canta o refrão", 5, 5)]) for k in range(2, 6)]
+    e = _resolver(_cat([_m("M01.1", 0, 6.5, "Cantor canta o refrão", 5, 5)], 6.5, outros), _direcao(20.0))
+    assert not e["trilha"].get("show") and any("passagem contínua" in a for a in e["origem"]["avisos"])
+
+
+def test_conserto_mantem_o_som_que_o_filme_ja_tinha():
+    com_musica = {"chave": "biblioteca/trilhas/x.wav"}
+    assert "show" not in _resolver(_cat(SHOW_CAT), musica_anterior=com_musica)["trilha"]
+    assert _resolver(_cat(SHOW_CAT), musica_anterior={"chave": "/x/C01.mp4", "show": {"ini": 1}})["trilha"]["show"]
+
+
+def test_sem_musica_num_show_esta_atendido_e_nao_deixa_o_filme_mudo():
+    from motor import pedido as PED
+    from motor.etapas import ajuste_direto as AD
+    e = _resolver(_cat(SHOW_CAT))
+    assert PED.assinatura(e)["show"]
+    assert PED.atende({"id": "sem_musica"}, e) is True
+    chave = e["trilha"]["chave"]
+    AD.aplicar_no_edl(e, {"sem_trilha": True})
+    assert e["trilha"]["chave"] == chave
+    with pytest.raises(AD.NaoDireto):
+        AD.aplicar(_direcao(), [{"op": "tirar_trilha"}], edl_ant=e, catalogo=_cat(SHOW_CAT), pedido="tira a música")
+
+
+def test_audio_que_comeca_depois_do_video_fica_no_relogio_da_imagem(tmp_path):
+    from motor.etapas.montagem import trilha as TR
+    v, w = tmp_path / "v.mp4", tmp_path / "atraso.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64:r=30:d=6", "-c:v", "libx264", str(v)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-itsoffset", "0.48", "-f", "lavfi", "-i",
+                    "aevalsrc='if(between(t,2,2.2),0.8*sin(2*PI*440*t),0)':d=5:s=48000", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", str(w)], check=True)
+    x = TR.ler_trilha(w)
+    assert abs(np.flatnonzero(np.abs(x[:, 0]) > 0.4)[0] / SR - 2.48) < 0.03
+    assert len(TR.ler_trilha(w, 3.0)) == pytest.approx(3.0 * SR, abs=2000)
