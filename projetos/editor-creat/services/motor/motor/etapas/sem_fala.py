@@ -449,10 +449,10 @@ def _espalhar(R, planos_g: list[dict], escolha: list, jan: list[dict], usados: d
             trocou.add(i)
         if not mexeu:
             break
-    for i in range(len(escolha) - 1):                        # o que sobrou colado anda para a frente: o segundo plano nunca volta no tempo do clipe
+    for i in range(len(escolha) - 1):                        # o que sobrou colado anda para a frente, menos a abertura (o momento mais forte fica no primeiro plano)
         a, b = escolha[i], escolha[i + 1]
         na, nb = (planos_g[k]["t1"] - planos_g[k]["t0"] for k in (i, i + 1))
-        if {i, i + 1} & livres and a[0]["c"]["id"] == b[0]["c"]["id"] and b[1] < a[1] and not planos_g[i]["forte"] and not planos_g[i + 1]["forte"] \
+        if i and {i, i + 1} & livres and a[0]["c"]["id"] == b[0]["c"]["id"] and b[1] < a[1] and not planos_g[i]["forte"] and not planos_g[i + 1]["forte"] \
                 and abs(na - nb) < 1e-3:
             escolha[i], escolha[i + 1] = b, a
     return len(trocou)
