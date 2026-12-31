@@ -65,7 +65,9 @@ def test_envia_filme_e_capa_sem_acento_e_registra(con, dados, tmp_path, monkeypa
     saida = obter("dropbox")(ctx)
     # 17/12 (onda 10): o arquivo leva o número que o dono vê (a v19 é a única versão que ele viu: "versao 1"), nunca o técnico
     # 17/12 (onda 11): padrão da casa "Empresa - nome do vídeo - V<n>" (o nome que já traz a empresa não a repete)
-    assert enviados["arquivos"] == ["creat.MTT - Na Linha - filme final.mp4", "creat.MTT - Na Linha - filme final capa.jpg"]
+    # 31/12: o Dropbox põe «creat.MTT - » na frente; o arquivo sobe sem a empresa para o nome não sair em dobro, e o registro leva o nome inteiro
+    assert enviados["arquivos"] == ["Na Linha - filme final.mp4", "Na Linha - filme final capa.jpg"]
+    assert saida["arquivos"] == ["creat.MTT - Na Linha - filme final.mp4", "creat.MTT - Na Linha - filme final capa.jpg"]
     assert enviados["url"] == URL and enviados["remetente"] == "creat.MTT" and enviados["existiam"]
     assert saida["versao"] == "v19"
     d = json.loads(con.execute("SELECT dados FROM projetos WHERE id='p1'").fetchone()["dados"])
@@ -79,7 +81,7 @@ def test_nome_padrao_e_o_do_projeto_sem_acento(con, dados, tmp_path, monkeypatch
     nomes = []
     monkeypatch.setattr(backup, "enviar", lambda cfg, arqs, url, **k: (nomes.extend(pathlib.Path(a).name for a in arqs), (True, "ok"))[1])
     obter("dropbox")(_ctx(con, tmp_path))
-    assert nomes[0] == "creat.MTT - A Linha Que Vira Filme versao acao - filme final.mp4"
+    assert nomes[0] == "A Linha Que Vira Filme versao acao - filme final.mp4"
 
 
 def test_falha_do_envio_volta_a_fila_e_nao_registra(con, dados, tmp_path, monkeypatch):
@@ -208,3 +210,24 @@ def test_quem_desligou_antes_da_pasta_da_casa_continua_desligado(monkeypatch):
     monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
     assert pedido_do({"nome": "Super Kal - Reel", "remetente": "Super Kal"}) == ""
     assert pedido_do({"falhas_avisadas": ["v1"]}) == CASA
+
+
+CAPAS = "https://www.dropbox.com/request/capasCAPAS11223344"
+
+
+@pytest.mark.parametrize("capa_ok", [True, False])
+def test_na_pasta_da_casa_a_capa_vai_para_a_pasta_das_capas(con, dados, tmp_path, monkeypatch, capa_ok):
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO", CASA)
+    monkeypatch.setenv("EDITOR_DROPBOX_PEDIDO_CAPAS", CAPAS)
+    _projeto(con, {}), _entregue(con)
+    idas = []
+    monkeypatch.setattr(backup, "enviar", lambda cfg, a, url, **k: (idas.append((url, [pathlib.Path(x).suffix for x in a])), (url == CASA or capa_ok, "x"))[1])
+    s = obter("dropbox")(_ctx(con, tmp_path))
+    assert idas == [(CASA, [".mp4"]), (CAPAS, [".jpg"])]
+    assert len(s["arquivos"]) == (2 if capa_ok else 1)          # a capa que falha não manda o filme de novo
+
+
+def test_nome_da_empresa_nao_sai_em_dobro():
+    from motor.etapas.dropbox import nome_no_envio
+    assert nome_no_envio("Super Kal - Escola - filme final.mp4", "Super Kal") == "Escola - filme final.mp4"
+    assert nome_no_envio("Super Kal - Escola - filme final.mp4", "creat.MTT") == "Super Kal - Escola - filme final.mp4"

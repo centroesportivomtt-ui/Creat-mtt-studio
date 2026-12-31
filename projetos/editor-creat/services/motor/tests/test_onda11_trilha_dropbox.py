@@ -219,7 +219,7 @@ def test_peca_de_cliente_leva_o_nome_e_o_remetente_do_cliente(con, dados, tmp_pa
     monkeypatch.setattr(backup, "enviar", lambda cfg, arqs, url, **k: (env.update(arqs=[pathlib.Path(a).name for a in arqs],
                                                                                      rem=k.get("remetente")), (True, "ok"))[1])
     saida = _rodar(con, tmp_path, "v3")
-    assert env["arqs"] == ["Super Kal - Ofertas de Verao - filme final.mp4", "Super Kal - Ofertas de Verao - filme final capa.jpg"]
+    assert env["arqs"] == ["Ofertas de Verao - filme final.mp4", "Ofertas de Verao - filme final capa.jpg"]      # 31/12: o Dropbox põe «Super Kal - » na frente
     assert env["rem"] == "Super Kal"                                           # nunca "creat.MTT" na peça do cliente
     assert _dados(con)["dropbox"]["enviados"]["v3"]["sha256"] == saida["sha256"]
 

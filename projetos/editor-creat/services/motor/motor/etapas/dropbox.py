@@ -40,6 +40,18 @@ def pedido_padrao() -> str:
     return url if backup.PEDIDO_OK.match(url) else ""
 
 
+def pedido_das_capas() -> str:
+    """A pasta das capas da casa (EDITOR_DROPBOX_PEDIDO_CAPAS): regra do dono, capa nunca misturada com vídeo. Sem ela, vai junto."""
+    url = (os.environ.get("EDITOR_DROPBOX_PEDIDO_CAPAS") or "").strip()
+    return url if backup.PEDIDO_OK.match(url) else ""
+
+
+def nome_no_envio(nome: str, remetente: str) -> str:
+    """O Dropbox põe «<remetente> - » na frente do arquivo: o nome que já começa por ele saía «Super Kal - Super Kal - ...» (visto na pasta)."""
+    m = re.match(r"^(.+?)\s+-\s+(.+)$", nome)
+    return m.group(2) if m and _chave(m.group(1)) == _chave(remetente) else nome
+
+
 def pedido_do(db: dict | None) -> str:
     """O endereço do projeto; sem ele, o da casa. Quem desligou a entrega neste projeto não recebe nada."""
     db = db or {}
@@ -206,11 +218,12 @@ def etapa_dropbox(ctx) -> dict:
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
     try:
-        arquivos = []
+        arquivos, nomes_env = [], []
         for chave, nome in ((f"{base}/final.mp4", n_video), (f"{base}/capa.jpg", n_capa)):
             if not arm.existe(chave):
                 continue
-            destino = tmp / nome
+            destino = tmp / nome_no_envio(nome, remetente)
+            nomes_env.append(nome)
             origem = pathlib.Path(arm.caminho_local(chave))
             try:
                 os.link(origem, destino)          # mesmo disco: sem copiar 200 MB
@@ -218,7 +231,13 @@ def etapa_dropbox(ctx) -> dict:
                 shutil.copyfile(origem, destino)
             arquivos.append(str(destino))
         ainda_e_minha(ctx)
-        ok, linha = backup.enviar(ctx.cfg, arquivos, url, remetente=remetente)
+        capas = arquivos[1:] if url == pedido_padrao() and pedido_das_capas() else []
+        ok, linha = backup.enviar(ctx.cfg, arquivos[:1] if capas else arquivos, url, remetente=remetente)
+        if ok and capas:
+            ok_capa, linha_capa = backup.enviar(ctx.cfg, capas, pedido_das_capas(), remetente=remetente)
+            if not ok_capa:                       # o filme já chegou: mandar tudo de novo por causa da capa deixaria o vídeo em dobro
+                banco.emitir(ctx.con, p, "aviso", alvo=v, mensagem="O filme foi ao Dropbox, mas a capa não. Ela continua aqui no editor.", dados={"dropbox": True})
+                nomes_env = nomes_env[:1]
         reserva = pedido_padrao()
         if not ok and _SEM_ESPACO.search(linha or "") and reserva and reserva != url:      # a pasta do projeto está cheia: vai para a da casa
             ainda_e_minha(ctx)
@@ -230,7 +249,6 @@ def etapa_dropbox(ctx) -> dict:
         shutil.rmtree(tmp, ignore_errors=True)
     quando = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-    nomes_env = [pathlib.Path(a).name for a in arquivos]
     antigas: list[dict] = []
 
     def mexer(d):
