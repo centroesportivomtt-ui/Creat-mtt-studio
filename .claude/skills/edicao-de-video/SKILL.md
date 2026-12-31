@@ -20,6 +20,18 @@ A reação esperada de quem assiste é "como eles conseguiram fazer isso?". Todo
 - **Música com ducking** sob a fala, sound design nas transições.
 - Transições criativas e tipografia cinematográfica onde servirem à história, não por enfeite.
 
+## Stories não são Reels (ordem do dono, 31/12)
+
+"Sempre lembrando que os stories têm que ser vídeos direcionados para stories": pensar em como o público assiste story (toque para avançar, pressa, resposta por direct). **Estudo de caso antes, aplicação depois.**
+
+1. **Antes:** ler os números de stories da própria conta (saídas, alcance ao longo do bloco, respostas) e a referência do tema. Número de blog sem estudo original não vale como prova.
+2. **Série, não filme:** uma história vira 3 a 5 stories de até 15 s, uma ideia por story, no máximo 6 por bloco.
+3. **O primeiro segura:** abre com rosto e pergunta no primeiro segundo. Cada story termina puxando o próximo.
+4. **Cara de story:** conversa direta, corte simples, legenda grande. Sem capa animada e sem cartela final de Reels.
+5. **O último pede resposta.** Enquete e caixinha nativas não entram pela publicação automática: deixar o espaço livre e avisar quem vai colar à mão.
+6. **Área segura:** nada importante no topo (14%) nem no rodapé (20%).
+7. **Depois:** 24 h após publicar, comparar saídas e respostas e ajustar. Dado de cliente nunca entra no repositório.
+
 ## 0. O pedido, em 5 linhas
 
 Antes de tocar no material, escreva: **EMPRESA** (para quem é: creat.MTT, Creat Nuvem, o nome do cliente), **NOME DO VÍDEO**, **objetivo** (anúncio que vende um produto, Reel de marca, bastidor), **para quem** (o padrão é o desconhecido de outra cidade que chega por anúncio) e **próximo passo** que o vídeo pede. Se for anúncio: a oferta passa na `calculadora-de-oferta`? Vídeo bom vendendo oferta que não fecha a conta é dinheiro jogado fora; diga isso antes de editar. Verba só em produto (regra 8 do dono).
