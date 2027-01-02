@@ -2,6 +2,61 @@
 
 Mantido pelo agente `cacador-de-creditos`. Cada linha tem data da checagem e fonte. Promoção com prazo vem marcada.
 
+## Rodada de 30/12/2026: tráfego pago na Meta (Instagram e Facebook)
+
+Só pesquisa: nada cadastrado, pago ou alterado. Câmbio assumido R$ 5,50 por US$ (não verificado), sem IOF. **Confiança:** A = página oficial lida hoje; B = fonte séria ou oficial só em parte; C = relato de blog ou terceiro.
+
+**O que mudou desde a última rodada**
+- A cobrança da CBS foi adiada para **1º/3/2027**; PIS/Cofins seguem até 28/2 (comunicado conjunto Receita e Comitê Gestor, 23/12, atualizado 28/12; depende de referendo do STF) (A). Em janeiro e fevereiro a conta do anúncio na Meta não muda. A Meta não publicou como vai cobrar de março em diante (B/C).
+- mLabs: R$ 29,90/marca/mês no anual aparece hoje na página de planos sem promoção nem data (em 09/11 estava como Black Friday) (A).
+
+### Fazer agora
+1. No Gerenciador, Cobrança, olhar se há "créditos de anúncio" já depositado e procurar e-mail da Meta com cupom. Custo zero. Não há oferta pública para resgatar.
+2. Começar só com o que é grátis: Gerenciador de Anúncios, conector oficial de anúncios da Meta (já ligado na casa), Biblioteca de Anúncios e Metricool já conectado.
+3. Pagar por Pix pré-pago se quiser trava de gasto; cartão se quiser prazo e pontos. O imposto é o mesmo.
+4. Reservar a verba com imposto: cada R$ 1.000 pagos = R$ 878,50 de mídia.
+5. Nenhuma assinatura nova antes de haver verba rodando e uma dor real. Se o dono quiser testar regra automática: Birch (14 dias sem cartão).
+
+### Cupom e crédito da Meta
+| Achado | Condição | Fonte (30/12) | Conf. |
+|---|---|---|---|
+| Cupom existe, mas é a Meta que escolhe quem recebe (e-mail ou depósito direto na conta). Valor e critério não são públicos | Conta em bom estado, pagamento válido; só admin resgata; tem validade; não vale para dívida nem anúncio político | facebook.com/legal/couponterms; busca na Central de Ajuda (131439120265224) | A (termos), B (resgate) |
+| Cupom comprado, repassado ou revendido é **nulo**; vale só o recebido da Meta ou de distribuidor autorizado por ela | | facebook.com/legal/couponterms | A |
+| Não achei programa público de crédito para conta nova ou pequena no Brasil em 2026 (nem com Sebrae) | Busca não prova que não existe | buscas de 30/12 | B |
+
+### Cartão x Pix pré-pago
+| Forma | Você paga | Vira mídia | Fonte | Conf. |
+|---|---|---|---|---|
+| Cartão | R$ 113,83 | R$ 100 | pt-br.facebook.com/government-nonprofits/blog/reforma-tributaria (01/09/2025) | A |
+| Pix, boleto ou Mercado Pago pré-pago | R$ 100 | R$ 87,85 (saldo não usado é reembolsado) | mesma | A |
+
+100 / 1,1383 = 87,85: **custo igual**. Imposto: PIS/Cofins 9,25% + ISS 2,9%. IOF: a cobrança é em real por empresa brasileira (Facebook Serviços Online do Brasil), então não deve haver IOF (inferência minha, conferir a fatura) (B). Cartão: cashback é bônus, depende do emissor.
+
+### Ferramentas de apoio
+| Ferramenta | Grátis / teste | Preço | Vale para verba pequena? | Fonte (30/12) | Conf. |
+|---|---|---|---|---|---|
+| Gerenciador + conector oficial de anúncios da Meta (mcp.facebook.com/ads) | Grátis; gratuidade do conector foi anunciada para o beta | US$ 0 | **Sim, é a base** | developers.facebook.com (endereço); preço só por terceiros | B |
+| Metricool | Free: 1 marca, 20 posts/mês, 30 dias de análise | Starter US$ 20/mês anual ou US$ 25 mensal (+ VAT) | Sim, já na casa | metricool.com/pricing | A |
+| mLabs | 7 dias sem cartão | R$ 29,90/marca/mês anual (R$ 358,80 no Pix) | Só para relatório de marca de cliente | mlabs.com.br/planos | A |
+| Reportei | teste de 3 dias | Pro até 5 projetos R$ 109,90/mês | Só com clientes para relatar | busca (página de promoção de out/2026); tabela oficial não abriu | C |
+| Birch (ex-Revealbot) | 14 dias sem cartão, sem plano grátis | Essential US$ 49/mês (US$ 540/ano); regras automáticas só no Pro, US$ 99 | Não agora; o Essential não tem regras | bir.ch/pricing | A |
+| Madgicx | 7 dias | gasto < US$ 1 mil: US$ 45/mês (US$ 32 no anual) | Não: ~R$ 248/mês, 14% a 28% de uma verba de R$ 900 a 1.800 | madgicx.com/pricing | A |
+| Foreplay | 7 dias **com cartão, cobra sozinho** | US$ 59/mês (US$ 49 anual) | Não; a Biblioteca de Anúncios cobre o começo | foreplay.co/pricing | A |
+| Motion | plano grátis "em breve" (lista de espera) | pagos sob consulta | Não agora | motionapp.com/pricing | A |
+| AdCreative.ai | 7 dias, 20 créditos | US$ 39/mês (a partir de US$ 20/mês em ciclos longos, cobrados adiantado) | Não: a casa já produz criativo; há relatos de cobrança após o teste e reembolso difícil | adcreative.ai (A); queixas em blogs (C) | A/C |
+
+Se usar teste com cartão, anotar a data de cancelamento no mesmo dia. Com dado de cliente, ler os termos da ferramenta antes (não li a política de treino de nenhuma).
+
+### Armadilhas
+- **"Vendo cupom Meta":** nulo pelos próprios termos (A).
+- **Conta de anúncios comprada, alugada ou "de agência" com crédito:** a política da Meta proíbe vender, alugar ou comprar acesso de administrador (B: trecho da página oficial via busca); risco de perder conta, saldo e dados. Agência de verdade entra como parceira no SEU Business Manager.
+- **Pagar verba a terceiro "que recarrega mais barato":** não há desconto legítimo sobre o imposto; desconfiar (opinião minha).
+- **Teste grátis com cartão** (Foreplay; AdCreative segundo relatos): vira cobrança.
+- **Contas novas para repetir bônus:** não fazer; derruba as contas.
+
+### Março de 2027 (hipótese)
+CBS 10,4% + IBS 0,1% substituem PIS/Cofins; ISS 2,9% continua. Se a Meta mantiver o repasse, o total pode ficar perto do atual, mas ela não publicou a regra. Reconferir em fevereiro (marketingconcept.com.br/blog/meta-ads-2027-o-que-muda, 29/12; gov.br/fazenda, 28/12).
+
 ## Velocidade do editor (01/12/2026)
 
 Pedido do dono: entregar cada versão de filme muito mais rápido, aceitando pagar. Conta de referência: Reel de 100 s, fonte 4K vertical, ~15 min de montagem + ~4 min de conferência (QA) = **~19 min por versão**. Câmbio assumido R$ 5,50 por US$ 1 (não verificado). "Estimativa minha" = conta feita em cima de dado de fonte e do código, **sem medição real**; o ganho em minutos só vale depois de medir uma versão (o `montagem.json` já traz `tempos` por etapa).
